@@ -13,12 +13,8 @@ const GUARD_CACHE = fs.mkdtempSync(path.join(os.tmpdir(), "losat-wasi-guard-test
 process.env.LOSAT_WASI_GUARD_CACHE = GUARD_CACHE;
 process.on("exit", () => fs.rmSync(GUARD_CACHE, { recursive: true, force: true }));
 
-// NCBI reference: c++/src/app/blast/blastn_app.cpp:172-176
-// CATCH_ALL(status)
-// return status;
-// NCBI reference: c++/src/app/blast/blast_app_util.hpp:260-266
-// LOG_POST(Error << "Error: " << e.what());
-// exit_code = BLAST_UNKNOWN_ERROR;
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-266
 // Exercise the host failure boundary with tiny real Wasm commands, including
 // a worker trap while its parent waits in Wasm. No BLAST behavior is simulated.
 // Encode fixtures directly so this test needs only Node, not a Wasm compiler.
@@ -51,14 +47,15 @@ const body = (instructions, locals = 0) => {
   return [...uleb(bytes.length), ...bytes];
 };
 
-// NCBI reference: c++/src/app/blast/blastn_app.cpp:172-176
-// CATCH_ALL(status); ... return status;
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
 // Entry/export/memory variations exercise Wasm ABI inspection only. `writes` appends that many
 // fd_write calls of 4,096 bytes to descriptor `fd` (standard output, or 2 for standard error)
 // after the worker part, exiting with the first nonzero WASI errno; a command that writes ends
-// with exit 0 after its writes (`status` is not used).
+// with exit 0 after its writes (`status` is not used). `abort`: the command ends with the trap of
+// `unreachable` (the module's abort, wasi_artifact.js `endOnAbortTrap`) after its writes; a
+// `worker` "abort" is a guest thread whose body is that trap.
 function command({ threaded, status = 0, worker = null, entry = "_start",
-  aliases = [], exportMemory = true, memoryLimits = [1, 0, 1], writes = 0, fd = 1 }) {
+  aliases = [], exportMemory = true, memoryLimits = [1, 0, 1], writes = 0, fd = 1, abort = false }) {
   const types = vector([
     [0x60, 1, 0x7f, 0],                 // proc_exit(i32)
     [0x60, 0, 0],                       // _start()
@@ -90,6 +87,7 @@ function command({ threaded, status = 0, worker = null, entry = "_start",
     if (worker !== "missing-export") exports.push([...name("wasi_thread_start"), 0, imported + 1]);
     bodies.push(body(worker === "trap"
       ? [...i32(-1), ...i32(0), ...i32(1), 0xfc, 11, 0] // OOB memory.fill
+      : worker === "abort" ? [0x00]                     // unreachable
       : [...i32(0), ...i32(1), 0xfe, 0x17, 2, 0,      // atomic store + notify
         ...i32(0), ...i32(1), 0xfe, 0, 2, 0, 0x1a]));
   }
@@ -108,6 +106,7 @@ function command({ threaded, status = 0, worker = null, entry = "_start",
       0x20, 1, ...i32(1), 0x6a, 0x22, 1, ...i32(writes), 0x49, 0x0d, 0,
       0x0b];
   }
+  if (abort) main = [...(writes ? main : []), 0x00];
   return Buffer.from([
     0, 97, 115, 109, 1, 0, 0, 0,
     ...section(1, types),
@@ -119,8 +118,7 @@ function command({ threaded, status = 0, worker = null, entry = "_start",
   ]);
 }
 
-// NCBI reference: c++/src/app/blast/blastn_app.cpp:172-176
-// CATCH_ALL(status); ... return status;
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
 // Host memory boundary only: one WASI call whose pointer argument is above 2 GiB.
 // clock_time_get writes the time to 0x80000008; the command exits with the call's
 // errno, or with 99 if no time arrived there. The serial memory starts at 2 GiB and
@@ -173,7 +171,7 @@ function run(options) {
     fs.writeFileSync(fixture, bytes);
     const runner = options.threaded ? "run_losat_wasi_threads.js" : "run_losat_wasi.js";
     const result = spawnSync(process.execPath, [path.join(__dirname, runner), fixture], {
-      env: hostEnv(), encoding: "utf8", timeout: 10000, killSignal: "SIGKILL",
+      env: hostEnv(), encoding: "utf8", timeout: options.timeout || 10000, killSignal: "SIGKILL",
     });
     assert.ifError(result.error);
     return result;
@@ -198,6 +196,28 @@ test("worker memory trap terminates the command while its main thread waits", ()
   assert.match(result.stderr, /RuntimeError: memory access out of bounds/);
 });
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
+// The module's abort, a trap of `unreachable` (wasi_artifact.js `endOnAbortTrap`), ends the command
+// as the native command's abort ends: by SIGABRT, with the module's text on standard error and none
+// of the host's, on the main thread of either runner and on a guest thread. Another trap keeps its
+// report (the worker's memory trap above). The abort may dump core first, where the system takes
+// its time (WSL's crash capture: 4-10 s for each under load, 2026-11-23), so these runs get a
+// longer limit than the others.
+const ABORT_TIMEOUT_MS = 120000;
+for (const threaded of [false, true]) {
+  test(`${threaded ? "threaded" : "serial"} runner ends the module's abort by SIGABRT`, () => {
+    const result = run({ threaded, writes: 1, fd: 2, abort: true, timeout: ABORT_TIMEOUT_MS });
+    assert.equal(result.signal, "SIGABRT", result.stderr);
+    assert.equal(result.stderr, "\0".repeat(4096));
+  });
+}
+
+test("a guest thread's abort ends the command by SIGABRT while its main thread waits", () => {
+  const result = run({ threaded: true, worker: "abort", timeout: ABORT_TIMEOUT_MS });
+  assert.equal(result.signal, "SIGABRT", result.stderr);
+  assert.equal(result.stderr, "");
+});
+
 test("serial runner reports a rejected artifact and exits 1", () => {
   const result = run({ threaded: false, bytes: command({ threaded: true }) });
   assert.equal(result.signal, null, result.stderr);
@@ -218,7 +238,7 @@ test("successful worker releases its parent and exits successfully", () => {
   assert.equal(result.status, 0, result.stderr);
 });
 
-// NCBI reference: c++/src/algo/blast/format/blast_format.cpp:68-93
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
 // CBlastFormat::CBlastFormat(..., CNcbiOstream& outfile, ...) : ..., m_Outfile(outfile),
 // The native command's write to standard output or error blocks while a slow reader drains a full
 // pipe. Node can leave a piped descriptor 1 or 2 non-blocking (wasi_artifact.js, the comment above
@@ -264,8 +284,7 @@ for (const threaded of [false, true]) {
   }
 }
 
-// NCBI reference: c++/src/app/blast/blastn_app.cpp:172-176
-// CATCH_ALL(status); ... return status;
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
 // node:wasi answers EINVAL (28) to a pointer argument that JavaScript sees as negative;
 // both runners pass WASI arguments as unsigned values (wasi_artifact.js).
 for (const threaded of [false, true]) {
@@ -289,8 +308,7 @@ test("WASI imports receive i32 arguments as unsigned values", () => {
   assert.deepEqual(seen, [[1, 1n, 2147483656], [4294967295]]);
 });
 
-// NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
-// m_NumThreads = num_threads;
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
 // Host memory only: when the declared maximum cannot be reserved, the host provides a
 // shared memory with a smaller one. An engine either refuses to create the memory or
 // creates one that cannot grow; an explicit maximum is never replaced.
@@ -334,8 +352,7 @@ test("shared memory steps down when the declared maximum cannot be reserved", ()
   assert.ok(real.memory.buffer instanceof SharedArrayBuffer);
 });
 
-// NCBI reference: c++/src/app/blast/blastn_app.cpp:172-176
-// CATCH_ALL(status); ... return status;
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
 // Check the Wasm-host preparation boundary independently from search behavior:
 // metadata stays serializable and the returned module executes with the same status.
 test("prepared serial module preserves metadata and executes the inspected bytes", async () => {
@@ -362,8 +379,7 @@ test("prepared serial module preserves metadata and executes the inspected bytes
   assert.equal(secondWasi.start(second), 23);
 });
 
-// NCBI reference: c++/src/app/blast/blastn_app.cpp:172-176
-// CATCH_ALL(status); ... return status;
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
 // Wasm validation and ABI errors remain errors in both public entry points.
 test("artifact preparation preserves validation and ABI rejection", () => {
   const { prepareArtifact, inspectArtifact } = require("./wasi_artifact");
@@ -394,6 +410,43 @@ test("artifact preparation preserves validation and ABI rejection", () => {
       /expected serial-command, got threaded-command/);
     assert.throws(() => inspect(command({ threaded: true, worker: "missing-export" })),
       /requires wasi_thread_start/);
+  }
+});
+
+// A command that LOSAT builds carries no Web ABI (feature `no-web-abi-v1`, line RG item K4i-3d):
+// the check of the artifacts LOSAT records refuses one that does; the runners still run it (a
+// command built before the feature), and reactors keep their exports.
+test("a recorded command with Web ABI exports is refused; the runners still prepare it", () => {
+  const { prepareArtifact, inspectArtifact, refuseWebAbiInCommand } = require("./wasi_artifact");
+  for (const threaded of [false, true]) {
+    const kind = `${threaded ? "threaded" : "serial"}-command`;
+    for (const name of ["losat_web_run_pair", "losat_web2_tool"]) {
+      const bytes = command({ threaded, aliases: [name] });
+      assert.equal(prepareArtifact(bytes, kind).identity.kind, kind);
+      assert.throws(() => refuseWebAbiInCommand(inspectArtifact(bytes, kind)),
+        new RegExp(`command exports the Web ABI: ${name}`));
+    }
+    assert.equal(refuseWebAbiInCommand(inspectArtifact(command({ threaded }), kind)).kind, kind);
+  }
+  const api = ["losat_web_run_pair", "losat_web_alloc", "losat_web_dealloc",
+    "losat_web_result_ptr", "losat_web_result_len", "losat_web_error_ptr", "losat_web_error_len"];
+  const reactor = inspectArtifact(command({ threaded: false, entry: "_initialize", aliases: api }), "serial-reactor");
+  assert.equal(refuseWebAbiInCommand(reactor).kind, "serial-reactor");
+  // The command line that LOSAT's build and release scripts call (`node wasi_artifact.js FILE KIND`).
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "losat-wasi-artifact-cli-"));
+  try {
+    const script = path.join(__dirname, "wasi_artifact.js");
+    const web = path.join(dir, "web.wasm"), plain = path.join(dir, "plain.wasm");
+    fs.writeFileSync(web, command({ threaded: false, aliases: ["losat_web_run_pair"] }));
+    fs.writeFileSync(plain, command({ threaded: false }));
+    const refused = spawnSync(process.execPath, [script, web, "serial-command"], { encoding: "utf8" });
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /command exports the Web ABI: losat_web_run_pair/);
+    const passed = spawnSync(process.execPath, [script, plain, "serial-command"], { encoding: "utf8" });
+    assert.equal(passed.status, 0, passed.stderr);
+    assert.equal(JSON.parse(passed.stdout).kind, "serial-command");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -446,8 +499,7 @@ test("the default guard cache directory follows each platform's convention", () 
   assert.equal(defaultGuardCacheDir({}, "win32"), path.join(home, "AppData", "Local", "losat", "wasi-guard"));
 });
 
-// NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
-// m_NumThreads = num_threads;
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
 // An artifact guarded at build time (`wasi_shared_memory.js guard`) runs as it is: the host
 // does not guard it again and writes nothing to the guard cache.
 test("the host runs an artifact guarded at build time as it is, without a guard cache entry", () => {
@@ -564,8 +616,7 @@ test("the guard cache keeps the entries used last", () => {
   }
 });
 
-// NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
-// m_NumThreads = num_threads;
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
 // The guard cache's index: a run compiles the cached bytes that the input file's index names at
 // once, and the checks that fail (cached bytes changed, another input's entry under this file's
 // index, an index that is not JSON) send it the way without the index, to its own input's output.
@@ -644,13 +695,6 @@ test("LOSAT_WASI_GUARD_CACHE's index compiles the cached bytes at once and keeps
 });
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:176-181
-// ```c++
-//     // ... and wait for the threads to finish
-//     Uint8 retv(0);
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         void * result(0);
-//         (*thread)->Join(&result);
-// ```
 // The join of the test modules (spawner, reactorSpawner): wait until the thread count at address
 // 0 is `spawns` (the instructions that push it), keeping the count it compares in the i32 local
 // `counted`:
@@ -670,17 +714,6 @@ function awaitCount(spawns, counted, late = false) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:156-180
-// ```c++
-//     // Create the threads ...
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         thread->Reset(new CPrelimSearchThread(internal_data,
-//     ...
-//     // ... launch the threads ...
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         (*thread)->Run();
-//     ...
-//         (*thread)->Join(&result);
-// ```
 // A command that starts `spawns` threads (start_arg 1, 2, 4, ...; exit 90 when a spawn
 // fails) and waits until every thread has added its start_arg and tid (awaitCount). It prints
 // the thread count and 'a' + the tid sum and exits with the start_arg sum, so a lost,
@@ -802,8 +835,7 @@ const tidsOf = (events, type) => events.filter((e) => e.event === type).map((e) 
 const countOf = (events, type) => events.filter((e) => e.event === type).length;
 const outcome = (result) => ({ status: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr });
 
-// NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:145-188
-// TBlastThreads the_threads(GetNumberOfThreads()); (*thread)->Run(); (*thread)->Join(&result);
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
 // The lifecycle events keep their meaning for the guest's threads; standby workers have
 // their own events, and the unused ones are terminated at close.
 function checkLifecycle(events, spawned, standby, label) {
@@ -877,8 +909,7 @@ test("invalid LOSAT_WASI_PRESPAWN values fail before the command starts", () => 
   }
 });
 
-// NCBI reference: c++/src/app/blast/blast_app_util.hpp:260-266
-// LOG_POST(Error << "Error: " << e.what()); exit_code = BLAST_UNKNOWN_ERROR;
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-266
 // Each test-only fault ends the command the same way with and without standby workers.
 for (const [fault, message] of [
   ["startup-timeout", /timed out waiting for WASI thread 1 to start/],
@@ -906,11 +937,6 @@ for (const [fault, message] of [
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:171-174
-// ```c++
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         (*thread)->Run();
-//     }
-// ```
 // A spawn that takes a standby worker which already waits for its thread returns the tid without
 // waiting for the start confirmation; the threads, the output and the lifecycle are the same.
 test("a spawn returns at once when its standby worker waits, with the same threads and output", () => {
@@ -929,13 +955,6 @@ test("a spawn returns at once when its standby worker waits, with the same threa
 });
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:176-181
-// ```c++
-//     // ... and wait for the threads to finish
-//     Uint8 retv(0);
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         void * result(0);
-//         (*thread)->Join(&result);
-// ```
 // The test modules' join (awaitCount) when every thread adds its count between the join's compare
 // and its wait and notifies nobody (spawner's `late`): the wait sees a count other than the one
 // compared and the join compares again. A wait that expected a second load of the count slept on
@@ -971,8 +990,7 @@ test("a rejected spawn has the same result with LOSAT_WASI_PRESPAWN", () => {
   }
 });
 
-// NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
-// m_NumThreads = num_threads;
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
 // The guard cache returns exactly the guard's bytes, cold or warm, and rebuilds an entry
 // whose bytes or sidecar do not check out.
 test("LOSAT_WASI_GUARD_CACHE returns the guard's bytes and rebuilds a bad entry", () => {
@@ -1061,17 +1079,6 @@ test("LOSAT_WASI_GUARD_CACHE runs give the default host's output, cold and warm"
 });
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:156-180
-// ```c++
-//     // Create the threads ...
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         thread->Reset(new CPrelimSearchThread(internal_data,
-//     ...
-//     // ... launch the threads ...
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         (*thread)->Run();
-//     ...
-//         (*thread)->Join(&result);
-// ```
 // A threaded reactor whose `run(spawns)` export clears its counters, starts `spawns` threads
 // (start_arg 1, 2, 4, ...; -1 when a spawn fails), waits until every thread has added its
 // start_arg and tid, releases them, and returns the start_arg sum (the tid sum stays at
@@ -1181,11 +1188,6 @@ test("LOSAT_WASI_PRESPAWN is auto when unset and 0 boots no worker", () => {
 });
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:114-127
-// ```c++
-// CMemoryFile* CSeqDBAtlas::GetMemoryFile(const string& fileName)
-// ...
-//     m_FileMemMap[fileName].reset(file);
-// ```
 // A command whose main thread opens `file` (path_open on the preopened "/") and whose one
 // thread reads up to 64 bytes of it with that descriptor (fd_read); the main thread waits,
 // writes what the thread read to standard output and exits with the thread's errno.
@@ -1241,6 +1243,41 @@ function descriptorReader(file) {
   ]);
 }
 
+// The table's descriptors belong to the table (threadWorkerOptions in wasi_thread_host.js): a thread
+// worker's exit leaves alone a descriptor that the worker opened and another thread closed, whose
+// number the process has given out again (2026-11-22: Node aborted when a worker's exit closed the
+// event loop of another worker under that number).
+test("a thread worker's exit leaves the number of a descriptor that it opened and another thread closed", async () => {
+  const { Worker } = require("node:worker_threads");
+  const { once } = require("node:events");
+  const { threadWorkerOptions } = require("./wasi_thread_host");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "losat-wasi-worker-fds-"));
+  try {
+    const first = path.join(directory, "first.txt"), second = path.join(directory, "second.txt");
+    fs.writeFileSync(first, "first");
+    fs.writeFileSync(second, "second");
+    const worker = new Worker(`
+      const { parentPort, workerData } = require("node:worker_threads");
+      parentPort.postMessage(require("node:fs").openSync(workerData, "r"));
+      parentPort.once("message", () => parentPort.close());`, { ...threadWorkerOptions(first), eval: true });
+    const [opened] = await once(worker, "message");
+    fs.closeSync(opened);
+    // The process gives out the lowest free number: open until it gives this one again.
+    const held = [];
+    while (held.length < 64 && held.at(-1) !== opened) held.push(fs.openSync(second, "r"));
+    for (const descriptor of held.slice(0, -1)) fs.closeSync(descriptor);
+    assert.equal(held.at(-1), opened, "the number came back");
+    const exited = once(worker, "exit");
+    worker.postMessage("exit");
+    await exited;
+    const read = Buffer.alloc(16);
+    assert.equal(read.toString("latin1", 0, fs.readSync(opened, read, 0, 16, 0)), "second");
+    fs.closeSync(opened);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("a descriptor that the main thread opened reads on a thread worker (-num_threads 2)", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "losat-wasi-descriptor-"));
   try {
@@ -1258,12 +1295,6 @@ test("a descriptor that the main thread opened reads on a thread worker (-num_th
 });
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:225-228
-// ```c++
-//         CBlastFormat formatter(opt, *db_adapter,
-//                                fmt_args->GetFormattedOutputChoice(),
-//                                query_opts->GetParseDeflines(),
-//                                m_CmdLineArgs->GetOutputStream(),
-// ```
 // A command whose main thread creates `file` (path_open on the preopened "/" with create and
 // truncate, for writing) and writes "main\n" to it, whose one thread writes "thread\n" with that
 // descriptor (fd_write), and whose main thread then writes "main again\n", closes it and exits with
@@ -1340,9 +1371,6 @@ test("a file that the main thread created is written on a thread worker (-num_th
 });
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:727-729
-// ```c++
-//             fstrm->open(AsString().c_str(),IOS_BASE::in | mode);
-// ```
 // The hosts' table of files (wasi_files.js, the comment above SHARED_FD_BASE) writes a
 // regular file at the OS's offset, as native write() does, until the guest seeks or reads it, and
 // at the table's position from then on. Another write to the same open file (as the descriptor 1
@@ -1384,6 +1412,83 @@ test("the table of files writes at the OS's offset until a seek or a read, then 
     assert.equal(wasi.fd_close(fd), 0);
     assert.equal(fs.readFileSync(file, "utf8"), "aXYzzQd");
   } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// A LOSAT Web reactor's run directory, preopened as "." (wasi_thread_worker.js createWasi; line WQA
+// D12a, 2026-11-20): the table opens a name in that directory, and leaves a path out of it (`..`)
+// to the thread's own uvwasi, which refuses it.
+test("the table of files opens names in the run directory of a reactor and leaves `..` to uvwasi", () => {
+  const { sharedFileTable, sharedFileImports } = require("./wasi_files");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "losat-wasi-run-"));
+  try {
+    fs.writeFileSync(path.join(directory, "db.pin"), "pin");
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    const local = Object.fromEntries(["path_open", "fd_read", "fd_close"].map(name => [name, () => 76]));
+    const wasi = sharedFileImports(sharedFileTable(), memory, local, directory), bytes = new Uint8Array(memory.buffer);
+    const open = (name) => {
+      bytes.set(Buffer.from(name), 64);
+      // path_open(3, follow, 64, len, 0, FD_READ, 0, 0, 8)
+      return wasi.path_open(3, 1, 64, name.length, 0, 1n << 1n, 0n, 0, 8);
+    };
+    assert.equal(open("db.pin"), 0);
+    const fd = new DataView(memory.buffer).getUint32(8, true);
+    new DataView(memory.buffer).setUint32(16, 512, true);
+    new DataView(memory.buffer).setUint32(20, 3, true);
+    assert.equal(wasi.fd_read(fd, 16, 1, 24), 0);
+    assert.equal(Buffer.from(bytes.subarray(512, 515)).toString(), "pin");
+    assert.equal(wasi.fd_close(fd), 0);
+    assert.equal(open(`../${path.basename(directory)}/db.pin`), 76);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// Real rustc wasm32-wasip1-threads check on LOSAT/src/lib.rs's `wasm_guard_cells` module and
+// LOSAT/.cargo/config.toml's target rustflags: ensures the cfg gate actually compiles the .bss
+// static on stable Rust with `feature = "wasm-threads"` and places `cells_base >= 1 MiB` when
+// passed through `guardSharedMemoryCached` (both miss and hit) and `runThreaded`.
+test("LOSAT's wasm_guard_cells places WASI threaded command guard cells at or above 1 MiB", (t) => {
+  const probe = spawnSync("rustc", ["--print", "target-libdir", "--target", "wasm32-wasip1-threads"], { encoding: "utf8" });
+  if (probe.status !== 0 || !fs.existsSync(probe.stdout.trim())) {
+    t.skip("wasm32-wasip1-threads sysroot is not installed");
+    return;
+  }
+  const { guardSharedMemoryCached } = require("./wasi_thread_host");
+  const crateRoot = path.resolve(__dirname, "..");
+  const libSource = fs.readFileSync(path.join(crateRoot, "src", "lib.rs"), "utf8");
+  const blockMatch = libSource.match(/#\[cfg\([^\n]*\)\]\s*mod wasm_guard_cells\s*\{[\s\S]*?\n\}/);
+  assert.ok(blockMatch, "mod wasm_guard_cells block not found in LOSAT/src/lib.rs");
+  const cargoConfig = fs.readFileSync(path.join(crateRoot, ".cargo", "config.toml"), "utf8");
+  const sectionMatch = cargoConfig.match(/\[target\.wasm32-wasip1-threads\][\s\S]*?rustflags\s*=\s*\[([\s\S]*?)\]/);
+  assert.ok(sectionMatch, "wasm32-wasip1-threads rustflags not found in LOSAT/.cargo/config.toml");
+  const rustflags = [...sectionMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "losat-wasi-real-bss-"));
+  const saved = process.env.LOSAT_WASI_GUARD_CACHE;
+  try {
+    const srcFile = path.join(directory, "main.rs");
+    const wasmFile = path.join(directory, "losat_probe.wasm");
+    fs.writeFileSync(
+      srcFile,
+      `${blockMatch[0]}\nfn main() {\n  std::thread::spawn(|| {\n    let cell = core::sync::atomic::AtomicU32::new(0);\n    cell.fetch_add(1, core::sync::atomic::Ordering::SeqCst);\n  }).join().unwrap();\n}\n`,
+    );
+    const rustcArgs = ["--edition", "2021", "-O", "--target", "wasm32-wasip1-threads", "--cfg", 'feature="wasm-threads"', ...rustflags, "-o", wasmFile, srcFile];
+    const built = spawnSync("rustc", rustcArgs, { encoding: "utf8" });
+    assert.equal(built.status, 0, built.stderr);
+    const raw = fs.readFileSync(wasmFile);
+    process.env.LOSAT_WASI_GUARD_CACHE = path.join(directory, "cache");
+    const miss = guardSharedMemoryCached(raw);
+    assert.equal(miss.cache, "miss");
+    assert.ok(miss.record && miss.record.cells_base >= 1_048_576, `expected cells_base >= 1048576, got ${JSON.stringify(miss.record)}`);
+    const hit = guardSharedMemoryCached(raw);
+    assert.equal(hit.cache, "hit");
+    assert.equal(hit.record?.cells_base, miss.record.cells_base);
+    const run = runThreaded(raw, []);
+    assert.equal(run.status, 0, run.stderr);
+  } finally {
+    if (saved === undefined) delete process.env.LOSAT_WASI_GUARD_CACHE;
+    else process.env.LOSAT_WASI_GUARD_CACHE = saved;
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });

@@ -39,7 +39,8 @@ path:
 Not seen, by design or as known limits: `$crate::` paths (macros); a reference that passes through
 a module outside the programs (a re-export in `api/`, `blastinput/` or another top-level module,
 or in a module under `algorithm/` that is not a program directory); a file brought in by
-`include!`. A `mod x;` under `algorithm` whose file cannot be found, or one with
+`include!`; a file outside `LOSAT/src/` that test code brings in by `#[path]` (test sites are not
+counted). A `mod x;` under `algorithm` whose file cannot be found, or one with
 `#[cfg_attr(..., path = "...")]`, stops the check (exit 2) instead of being skipped.
 
 Usage: python3 LOSAT/tests/check_program_edges.py --root .
@@ -89,6 +90,9 @@ PATH_ATTR_RE = re.compile(r'\s*path\s*=\s*"([^"]*)"\s*')
 CFG_ATTR_RE = re.compile(r"cfg\((.*)\)")
 WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MOD_RE = re.compile(r"\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*([;{])")
+# The word `mod` in the raw text: a file without it declares no module (masking only blanks text, so
+# every MOD_RE match in the masked text is one of these). A leading `\b` would be 30 times slower.
+MOD_WORD_RE = re.compile(r"mod(?![A-Za-z0-9_])(?<![A-Za-z0-9_]mod)")
 VISIBILITY_BEFORE_RE = re.compile(r"\bpub\s*(?:\([^()]*\))?\s*$")
 CFG_ATTR_PATH_RE = re.compile(r"cfg_attr\(.*\bpath=")
 
@@ -109,6 +113,9 @@ FIELD_RE = re.compile(r"(?:pub\s*(?:\([^()]*\))?\s*)?[A-Za-z_][A-Za-z0-9_]*\s*:(
 EXTERN_CRATE_RE = re.compile(r"extern\s+crate\b")
 ELSE_RE = re.compile(r"\s*else\b\s*")
 SCAN_RE = re.compile(r"[;,()\[\]{}]")
+ARM_SCAN_RE = re.compile(r"=>|[(\[{]")
+# What may stand before an arm's block body: a label `'a:` and `const`.
+ARM_BODY_PREFIX_RE = re.compile(r"(?:'[A-Za-z_][A-Za-z0-9_]*\s*:\s*)?(?:const\b\s*)?")
 FIELD_SCAN_RE = re.compile(r"->|[;,()\[\]{}<>]")
 
 # A path that starts at the crate root or a parent module (also `self::super::`). `$crate` (macros)
@@ -437,7 +444,32 @@ class SourceFile:
             return pairs.get(i, len(masked) - 1) + 1
         if FIELD_RE.match(masked, i):
             return self._field_end(i)
-        return self._scan(i, stop_at_block=False, stop_at_comma=True)
+        end = self._scan(i, stop_at_block=False, stop_at_comma=True)
+        return self._arm_end(i, end) or end
+
+    def _arm_end(self, i: int, end: int) -> int | None:
+        """A match arm `pat => { .. }` (or `=> if ..`, `=> match ..`, a labelled block or loop
+        `=> 'a: { .. }`, `=> const { .. }`) needs no `,`: it ends at its body's block, not at the
+        next `,` after the arms that follow."""
+        masked, pairs = self.masked, self.pairs
+        while True:
+            m = ARM_SCAN_RE.search(masked, i, end)
+            if m is None:
+                return None
+            if m.group() != "=>":
+                close = pairs.get(m.start())
+                if close is None:
+                    return None
+                i = close + 1
+                continue
+            body = ARM_BODY_PREFIX_RE.match(masked, SPACE_RE.match(masked, m.end()).end()).end()
+            if masked.startswith("{", body):
+                close = pairs.get(body)
+                return None if close is None else close + 1
+            flow = ITEM_RE.match(masked, body)
+            if flow and flow.group(1) in FLOW_ITEMS:
+                return self._extent(body)
+            return None
 
     def in_test(self, offset: int) -> bool:
         return self.whole_file_test or any(a <= offset < b for a, b in self.test_spans)
@@ -492,10 +524,9 @@ def join(directory: str, path: str) -> str:
     return posixpath.normpath(posixpath.join(directory, path) if directory else path)
 
 
-def child_file(
-    ctx: Context, chain: list[ModDecl], decl: ModDecl, existing: set[str]
-) -> tuple[str, Context] | None:
-    """The file and context of `mod <decl>;` in the inline modules `chain` of a file at `ctx`."""
+def mod_directory(ctx: Context, chain: list[ModDecl]) -> tuple[str, str | None]:
+    """The directory (and the module file's name, for a non-`mod.rs` file) against which a
+    `mod x;` in the inline modules `chain` of a file at `ctx` is looked for."""
     directory, relative = ctx.dir, ctx.relative
     for inline in chain:
         if inline.path is not None:
@@ -505,6 +536,24 @@ def child_file(
                 directory = join(directory, relative)
             directory = join(directory, inline.name)
         relative = None
+    return directory, relative
+
+
+def leaves_tree(ctx: Context, chain: list[ModDecl], decl: ModDecl) -> bool:
+    """Whether the `#[path]` of `mod <decl>;` names a file outside the walked tree (`../x.rs`
+    from `src/`: a support file under `LOSAT/tests/` that a unit test shares with the test
+    targets)."""
+    if decl.path is None:
+        return False
+    target = join(mod_directory(ctx, chain)[0], decl.path)
+    return target == ".." or target.startswith("../")
+
+
+def child_file(
+    ctx: Context, chain: list[ModDecl], decl: ModDecl, existing: set[str]
+) -> tuple[str, Context] | None:
+    """The file and context of `mod <decl>;` in the inline modules `chain` of a file at `ctx`."""
+    directory, relative = mod_directory(ctx, chain)
     modpath = ctx.modpath + tuple(inline.name for inline in chain) + (decl.name,)
     if decl.path is not None:
         rel = join(directory, decl.path)
@@ -606,6 +655,87 @@ def find_edges(root: Path) -> dict[tuple[str, str], Edge]:
     return scan(root).edges
 
 
+def read_utf8(path: Path) -> str:
+    """The text of `path`; a file that is not UTF-8 raises ValueError naming it (a bare
+    UnicodeDecodeError names no file). The checkers that walk with this module read through it."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path}: not UTF-8 ({error.reason} at byte {error.start})") from error
+
+
+def walk_modules(
+    src_root: Path,
+    only_under: tuple[str, ...] | None = None,
+    roots: Sequence[str] = ("lib.rs",),
+) -> tuple[dict[str, SourceFile], dict[str, Context], set[str]]:
+    """Walk the module trees from the crate roots `roots` (files under `src_root`): every file
+    reached (with its module path and whether it is test code), the files parsed on the way, and
+    every `.rs` file under `src_root`. Only a file whose text has the word `mod` can declare a
+    child, so only those are parsed; `parsed` parses any other file when it is needed. With
+    `only_under`, only the modules whose path starts with it are followed. A file reached twice
+    keeps its first module path; it is test code only if every way to it is. A `mod x;` that
+    cannot be followed raises ValueError, except one in test code whose `#[path]` leaves the tree
+    (`leaves_tree`), which is not followed."""
+    existing: set[str] = set()
+    for directory, subdirs, files in os.walk(src_root):
+        subdirs.sort()
+        for name in files:
+            if name.endswith(".rs"):
+                existing.add(Path(directory, name).relative_to(src_root).as_posix())
+    sources: dict[str, SourceFile] = {}
+    contexts: dict[str, Context] = {}
+    for rel in roots:
+        contexts[rel] = Context((), posixpath.dirname(rel), None, False)
+    stack = list(reversed(roots))
+    while stack:
+        rel = stack.pop()
+        ctx = contexts[rel]
+        source = sources.get(rel)
+        if source is None:
+            text = read_utf8(src_root.joinpath(rel))
+            if not MOD_WORD_RE.search(text):
+                continue
+            source = sources[rel] = SourceFile(rel, text)
+        for decl in source.mods:
+            chain = source.inline_chain(decl.at)
+            modpath = ctx.modpath + tuple(inline.name for inline in chain) + (decl.name,)
+            if only_under is not None and modpath[: len(only_under)] != only_under:
+                continue
+            where = f"{'/'.join(SRC_DIR)}/{rel}:{source.line(decl.at)}"
+            if decl.cfg_attr_path:
+                raise ValueError(
+                    f"{where}: `mod {decl.name};` takes its path from `cfg_attr`, which this check "
+                    "cannot follow: write one `#[cfg(...)] #[path = \"...\"] mod x;` per case"
+                )
+            test = ctx.test or source.whole_file_test or source.in_test(decl.at)
+            child = child_file(ctx, chain, decl, existing)
+            if child is None:
+                # Test code may take a file from outside the tree (nothing there is counted:
+                # test sites never are); code may not, so no code escapes the walk that way.
+                if test and leaves_tree(ctx, chain, decl):
+                    continue
+                raise ValueError(f"{where}: no file found for `mod {decl.name};`")
+            child_rel, child_ctx = child
+            child_ctx.test = test
+            seen = contexts.get(child_rel)
+            if seen is None:
+                contexts[child_rel] = child_ctx
+                stack.append(child_rel)
+            elif seen.test and not child_ctx.test:
+                seen.test = False
+                stack.append(child_rel)
+    return sources, contexts, existing
+
+
+def parsed(src_root: Path, sources: dict[str, SourceFile], rel: str) -> SourceFile:
+    """`sources[rel]`, parsed from `src_root/rel` and kept there the first time it is asked for."""
+    source = sources.get(rel)
+    if source is None:
+        source = sources[rel] = SourceFile(rel, read_utf8(src_root.joinpath(rel)))
+    return source
+
+
 def scan(root: Path) -> Graph:
     """The edges between programs and the paths that name the `algorithm` module itself."""
     src_root = root.joinpath(*SRC_DIR)
@@ -616,67 +746,21 @@ def scan(root: Path) -> Graph:
         entry.name for entry in algorithm_dir.iterdir()
         if entry.is_dir() and any(entry.rglob("*.rs"))
     )
-    existing = set()
-    for directory, subdirs, files in os.walk(src_root):
-        subdirs.sort()
-        for name in files:
-            if name.endswith(".rs"):
-                existing.add(Path(directory, name).relative_to(src_root).as_posix())
-
-    sources: dict[str, SourceFile] = {}
-    contexts: dict[str, Context] = {}
-
-    def load(rel: str) -> SourceFile:
-        if rel not in sources:
-            text = src_root.joinpath(rel).read_text(encoding="utf-8")
-            sources[rel] = SourceFile(rel, text)
-        return sources[rel]
-
-    # Walk the module tree from lib.rs into `algorithm` (only modules under it can be a source). A
-    # file reached twice keeps its first module path; it is test code only if every way to it is.
-    stack = ["lib.rs"]
-    contexts["lib.rs"] = Context((), "", None, False)
-    while stack:
-        rel = stack.pop()
-        ctx = contexts[rel]
-        source = load(rel)
-        for decl in source.mods:
-            chain = source.inline_chain(decl.at)
-            modpath = ctx.modpath + tuple(inline.name for inline in chain) + (decl.name,)
-            if modpath[:1] != (ALGORITHM,):
-                continue
-            where = f"{'/'.join(SRC_DIR)}/{rel}:{source.line(decl.at)}"
-            if decl.cfg_attr_path:
-                raise ValueError(
-                    f"{where}: `mod {decl.name};` takes its path from `cfg_attr`, which this check "
-                    "cannot follow: write one `#[cfg(...)] #[path = \"...\"] mod x;` per case"
-                )
-            child = child_file(ctx, chain, decl, existing)
-            if child is None:
-                raise ValueError(f"{where}: no file found for `mod {decl.name};`")
-            child_rel, child_ctx = child
-            child_ctx.test = ctx.test or source.whole_file_test or source.in_test(decl.at)
-            seen = contexts.get(child_rel)
-            if seen is None:
-                contexts[child_rel] = child_ctx
-                stack.append(child_rel)
-            elif seen.test and not child_ctx.test:
-                seen.test = False
-                stack.append(child_rel)
+    sources, contexts, _ = walk_modules(src_root, (ALGORITHM,))
 
     # The modules right under `algorithm`; any other name after `algorithm::` is an item of
     # algorithm/mod.rs (a re-export would hide the program it comes from).
     children = {ctx.modpath[1] for ctx in contexts.values() if len(ctx.modpath) >= 2}
     for rel, ctx in contexts.items():
         if ctx.modpath == (ALGORITHM,):
-            source = sources[rel]
+            source = parsed(src_root, sources, rel)
             children.update(d.name for d in source.inline_mods if not source.inline_chain(d.at))
     edges: dict[tuple[str, str], Edge] = {}
     opaque: dict[str, Edge] = {}
     prefix = "/".join(SRC_DIR) + "/"
     for rel in sorted(contexts):
         ctx = contexts[rel]
-        source = sources[rel]
+        source = parsed(src_root, sources, rel)
         if len(ctx.modpath) >= 2 and program_of(ctx.modpath, programs) is None:
             continue
         masked = source.masked
@@ -711,7 +795,7 @@ def scan(root: Path) -> Graph:
 def load_listed(path: Path) -> dict[tuple[str, str], str]:
     """The rows of the edge list: (src, dst) -> scope."""
     rows: list[tuple[int, list[str]]] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for number, line in enumerate(read_utf8(path).splitlines(), start=1):
         if not line.strip() or line.startswith("#"):
             continue
         rows.append((number, line.split("\t")))

@@ -1,0 +1,25 @@
+Bioseq-set ::= {
+  class segset,
+  seq-set {
+    seq {
+      id { local str "M" },
+      descr { title "master" },
+      inst { repr seg, mol dna, length 10, ext seg { int { from 0, to 9, id prf { name "OTHERPRF", accession "PRF2000" } } } }
+    },
+    set {
+      class parts,
+      seq-set {
+        seq {
+          id { genbank { accession "AB009400", version 1 } },
+          descr { title "htgs delta", molinfo { biomol genomic, tech standard }, genbank { keywords { "UNORDERED" } } },
+          inst { repr delta, mol dna, length 30, ext delta { loc whole prf { accession "PRF1119" }, literal { length 10 }, literal { length 10, seq-data iupacna "ACGTACGTAC" } } }
+        },
+        seq {
+          id { prf { name "PRF1119" } },
+          descr { title "nuc 119" },
+          inst { repr raw, mol dna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" }
+        }
+      }
+    }
+  }
+}

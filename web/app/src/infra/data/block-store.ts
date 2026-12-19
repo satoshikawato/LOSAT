@@ -2,22 +2,41 @@
 // only read. Two implementations pass the same contract
 // (tests/contract/block-store.contract.ts): OPFS (opfs-block-store.ts), used when the
 // browser supports it, and memory (memory-block-store.ts).
+import { failureName, isInstanceOf } from 'losat/domain';
 import { MEMORY_RESULTS_CAPACITY, type StorageBackend } from '../../ports/data';
 
 export interface BlockWriter {
   /**
-   * Appends a copy of `bytes`. Throws StorageFullError when the storage is full; the block
-   * can then only be discarded.
+   * Appends a copy of `bytes`. Throws StorageFullError when the storage is full, and the block is then as it was
+   * before the call, and open: once space is given back (another block's `discard`), the same append can succeed (the
+   * data layer drops a run's archive to keep its other outputs: data-service.ts `dropArchive`). Where the store cannot
+   * undo the write (the browser refuses to truncate the file back), the block can then only be discarded.
    */
   append(bytes: Uint8Array): void;
   /**
-   * Drops every byte appended so far: the block stays open, empty, and gives the space back (a run
-   * output that the engine discards, docs/web/abi_v2.md §5).
+   * Writes a copy of `bytes` at byte `offset` (POSIX semantics: a write past the end leaves
+   * zero bytes between). Throws StorageFullError when the storage is full; the block can then only be
+   * discarded (a failed write may have overwritten bytes, so it is not undone), also at the block's end.
+   */
+  writeAt(offset: number, bytes: Uint8Array): void;
+  /**
+   * Sets the block's length to `length`, truncating or zero-extending it. Throws StorageFullError
+   * when extending beyond capacity; the block can then only be discarded.
+   */
+  truncate(length: number): void;
+  /**
+   * Drops every byte appended so far: the block stays open and empty (a run output that the engine discards,
+   * docs/web/abi_v2.md §5). It promises no space back to other blocks: OPFS keeps the file's space with its open
+   * access handle until the block closes (`discard`, `seal`; Chromium, line WUX's W3 notes, 2026-12-09).
    */
   clear(): void;
   /** Seals the block: it takes no more bytes and becomes readable. Resolves to its length. */
   seal(): Promise<number>;
-  /** Drops the block, sealed or not. */
+  /**
+   * Drops the block, sealed or not. An open block's space is given back before this returns (memory: the bytes are
+   * dropped; OPFS: the access handle closes before the first await), so that another block's append can use it at
+   * once (data-service.ts `dropArchive`); the promise settles when the block's entry is removed.
+   */
   discard(): Promise<void>;
 }
 
@@ -27,6 +46,8 @@ export interface BlockStore {
   create(path: string): Promise<BlockWriter>;
   /** Reads `length` bytes at `offset` of a sealed block, as a new buffer. */
   read(path: string, offset: number, length: number): Promise<Uint8Array>;
+  /** Returns a `File` backed by a sealed block without copying its bytes into JS heap when OPFS is used. */
+  readFile(path: string, name: string, type?: string): Promise<File>;
   /** The length of a sealed block. */
   size(path: string): Promise<number>;
   /** Removes every block under the directory `prefix`, sealed or not. */
@@ -67,7 +88,7 @@ export class StorageRemovedError extends Error {
 
 /** True for the browser's NotFoundError (and StorageRemovedError): a file or directory that is not there. */
 export function isStorageRemoved(error: unknown): boolean {
-  return error instanceof StorageRemovedError || errorName(error) === 'NotFoundError';
+  return isInstanceOf(error, StorageRemovedError) || failureName(error) === 'NotFoundError';
 }
 
 /**
@@ -76,12 +97,9 @@ export function isStorageRemoved(error: unknown): boolean {
  * so this only says that the directory should be looked at.
  */
 export function mayBeStorageRemoved(error: unknown): boolean {
-  return isStorageRemoved(error) || errorName(error) === 'UnknownError';
+  return isStorageRemoved(error) || failureName(error) === 'UnknownError';
 }
 
-function errorName(error: unknown): unknown {
-  return typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined;
-}
 
 /** When results kept in memory reach MEMORY_RESULTS_CAPACITY_BYTES (ports/data.ts, which the storage note names too). */
 export const MEMORY_FULL_MESSAGE =
@@ -90,15 +108,12 @@ export const MEMORY_FULL_MESSAGE =
 
 /** The StorageFullError of a storage-full error, keeping its message (memory or browser storage), or the browser's error as its cause. */
 export function asStorageFull(error: unknown): StorageFullError {
-  return error instanceof StorageFullError ? error : new StorageFullError(undefined, error);
+  return isInstanceOf(error, StorageFullError) ? error : new StorageFullError(undefined, error);
 }
 
 /** True for StorageFullError and for the browser's QuotaExceededError. */
 export function isStorageFull(error: unknown): boolean {
-  return (
-    error instanceof StorageFullError ||
-    (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'QuotaExceededError')
-  );
+  return isInstanceOf(error, StorageFullError) || failureName(error) === 'QuotaExceededError';
 }
 
 /** Splits a block path into its names; rejects empty and relative names. */

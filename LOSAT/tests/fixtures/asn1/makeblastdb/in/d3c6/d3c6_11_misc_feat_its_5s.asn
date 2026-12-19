@@ -1,0 +1,44 @@
+Seq-entry ::= seq {
+  id { local str "mf1" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "KeepMiscRecomb", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data imp { key "D-loop" }, location int { from 0, to 29, id local str "mf1" } },
+            { data imp { key "misc_recomb" }, location int { from 30, to 59, id local str "mf1" } },
+            { data imp { key "misc_feature" }, comment "contains promoter and 5' UTR", location int { from 60, to 89, id local str "mf1" } },
+            { data imp { key "misc_feature" }, comment "nonfunctional cytochrome b due to frameshift", location int { from 90, to 119, id local str "mf1" } }
+             } } }
+}
+Seq-entry ::= seq {
+  id { local str "mf2" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data {} } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data rna { type other, ext name "internal transcribed spacer 1, 5.8S ribosomal RNA, and internal transcribed spacer 2" }, location int { from 0, to 69, id local str "mf2" } },
+            { data imp { key "misc_feature" }, comment "tRNA-Leu-tRNA-Phe intergenic spacer", location int { from 70, to 119, id local str "mf2" } }
+             } } }
+}
+Seq-entry ::= seq {
+  id { local str "mf3" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data {} } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data rna { type rRNA, ext name "5S ribosomal RNA" }, location int { from 0, to 49, id local str "mf3" } },
+            { data imp { key "misc_feature" }, comment "nontranscribed spacer", location int { from 50, to 119, id local str "mf3" } }
+             } } }
+}

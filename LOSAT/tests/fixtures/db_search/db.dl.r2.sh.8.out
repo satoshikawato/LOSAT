@@ -1,0 +1,916 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "deltablast",
+          data int 14
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "dbs.faa",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 1185
+        },
+        {
+          id str "blast_score",
+          value int 1185
+        },
+        {
+          id str "e_value",
+          value real { 481289316345259, 10, -181 }
+        },
+        {
+          id str "bit_score",
+          value real { 460181276575786, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 291
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 292
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 997252747252747, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          general {
+            db "CDD",
+            tag id 29117
+          }
+        },
+        starts {
+          1,
+          1
+        },
+        lens {
+          363
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 1109
+        },
+        {
+          id str "blast_score",
+          value int 1109
+        },
+        {
+          id str "e_value",
+          value real { 209918405367199, 10, -169 }
+        },
+        {
+          id str "bit_score",
+          value real { 430875518157406, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 214
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 248
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 997252747252747, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 5,
+        ids {
+          local str "Query_1",
+          general {
+            db "CDD",
+            tag id 200983
+          }
+        },
+        starts {
+          1,
+          2,
+          218,
+          -1,
+          219,
+          219,
+          -1,
+          254,
+          254,
+          256
+        },
+        lens {
+          217,
+          1,
+          35,
+          2,
+          110
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 935
+        },
+        {
+          id str "blast_score",
+          value int 935
+        },
+        {
+          id str "e_value",
+          value real { 387781035597221, 10, -143 }
+        },
+        {
+          id str "bit_score",
+          value real { 363809234947023, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 177
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 222
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 988516483516484, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 15,
+        ids {
+          local str "Query_1",
+          general {
+            db "CDD",
+            tag id 197513
+          }
+        },
+        starts {
+          6,
+          0,
+          -1,
+          50,
+          56,
+          52,
+          -1,
+          121,
+          125,
+          122,
+          145,
+          -1,
+          147,
+          142,
+          -1,
+          193,
+          198,
+          194,
+          218,
+          -1,
+          219,
+          214,
+          230,
+          -1,
+          231,
+          225,
+          332,
+          -1,
+          334,
+          326
+        },
+        lens {
+          50,
+          2,
+          69,
+          1,
+          20,
+          2,
+          51,
+          1,
+          20,
+          1,
+          11,
+          1,
+          101,
+          2,
+          30
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "deltablast",
+          data int 14
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "dbs.faa",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 1010
+        },
+        {
+          id str "blast_score",
+          value int 1010
+        },
+        {
+          id str "e_value",
+          value real { 472324326524375, 10, -152 }
+        },
+        {
+          id str "bit_score",
+          value real { 393070859730966, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 157
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 204
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 997252747252747, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 5,
+        ids {
+          local str "Query_1",
+          general {
+            db "BL_ORD_ID",
+            tag id 0
+          }
+        },
+        starts {
+          1,
+          2,
+          220,
+          -1,
+          221,
+          221,
+          -1,
+          258,
+          258,
+          260
+        },
+        lens {
+          219,
+          1,
+          37,
+          2,
+          106
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 605
+        },
+        {
+          id str "blast_score",
+          value int 605
+        },
+        {
+          id str "e_value",
+          value real { 505280730906836, 10, -91 }
+        },
+        {
+          id str "bit_score",
+          value real { 237065031484438, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 120
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 158
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 985769230769231, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 15,
+        ids {
+          local str "Query_1",
+          general {
+            db "BL_ORD_ID",
+            tag id 1
+          }
+        },
+        starts {
+          7,
+          1,
+          -1,
+          48,
+          54,
+          50,
+          -1,
+          114,
+          118,
+          115,
+          144,
+          -1,
+          146,
+          141,
+          -1,
+          192,
+          197,
+          193,
+          217,
+          -1,
+          218,
+          213,
+          227,
+          -1,
+          228,
+          222,
+          330,
+          -1,
+          332,
+          324
+        },
+        lens {
+          47,
+          2,
+          64,
+          1,
+          26,
+          2,
+          51,
+          1,
+          20,
+          1,
+          9,
+          1,
+          102,
+          2,
+          32
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 68
+        },
+        {
+          id str "blast_score",
+          value int 68
+        },
+        {
+          id str "e_value",
+          value real { 599688077464705, 10, -16 }
+        },
+        {
+          id str "bit_score",
+          value real { 302128592168193, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 10
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 18
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 128626373626374, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 3,
+        ids {
+          local str "Query_1",
+          general {
+            db "BL_ORD_ID",
+            tag id 182
+          }
+        },
+        starts {
+          89,
+          216,
+          118,
+          -1,
+          124,
+          245
+        },
+        lens {
+          29,
+          6,
+          10
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 60
+        },
+        {
+          id str "blast_score",
+          value int 60
+        },
+        {
+          id str "e_value",
+          value real { 722124859642877, 10, -15 }
+        },
+        {
+          id str "bit_score",
+          value real { 271312626094805, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 11
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 20
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 134120879120879, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 7,
+        ids {
+          local str "Query_1",
+          general {
+            db "BL_ORD_ID",
+            tag id 138
+          }
+        },
+        starts {
+          0,
+          2729,
+          -1,
+          2739,
+          10,
+          2747,
+          17,
+          -1,
+          22,
+          2754,
+          36,
+          -1,
+          39,
+          2768
+        },
+        lens {
+          10,
+          8,
+          7,
+          5,
+          14,
+          3,
+          8
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 53
+        },
+        {
+          id str "blast_score",
+          value int 53
+        },
+        {
+          id str "e_value",
+          value real { 352141681039666, 10, -14 }
+        },
+        {
+          id str "bit_score",
+          value real { 24434865578059, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 20
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 39
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 296208791208791, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 15,
+        ids {
+          local str "Query_1",
+          general {
+            db "BL_ORD_ID",
+            tag id 375
+          }
+        },
+        starts {
+          28,
+          172,
+          -1,
+          187,
+          43,
+          190,
+          -1,
+          193,
+          46,
+          195,
+          51,
+          -1,
+          52,
+          200,
+          -1,
+          224,
+          76,
+          225,
+          87,
+          -1,
+          91,
+          236,
+          -1,
+          240,
+          95,
+          242,
+          -1,
+          249,
+          102,
+          252
+        },
+        lens {
+          15,
+          3,
+          3,
+          2,
+          5,
+          1,
+          24,
+          1,
+          11,
+          4,
+          4,
+          2,
+          7,
+          3,
+          32
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 50
+        },
+        {
+          id str "blast_score",
+          value int 50
+        },
+        {
+          id str "e_value",
+          value real { 729611920815383, 10, -14 }
+        },
+        {
+          id str "bit_score",
+          value real { 232792668503069, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 8
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 16
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 101153846153846, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 5,
+        ids {
+          local str "Query_1",
+          general {
+            db "BL_ORD_ID",
+            tag id 115
+          }
+        },
+        starts {
+          282,
+          65,
+          -1,
+          76,
+          293,
+          77,
+          305,
+          -1,
+          306,
+          89
+        },
+        lens {
+          11,
+          1,
+          12,
+          1,
+          11
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}

@@ -2,26 +2,15 @@
 //! `src/algorithm/tblastx/lookup/x_clut_direct.rs` `x_try_build_flat_by_buckets`) on whole searches.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175
-//! ```c
-//!     for (loc = location; loc; loc = loc->next){
-//!         Int4 from = loc->ssr->left;
-//!         Int4 to = loc->ssr->right - lookup->word_length + 1;
-//!
-//!         for (offset = from; offset <= to; offset++){
-//!             s_CompressedAddWordHits(&info, query->sequence, offset);
-//!         }
-//!     }
-//! ```
 //! The switch is in the strict set (on unless it is `0`). The bucket fill builds the table of the
 //! count-and-fill builder slot for slot (the lib test `x_bucket_fill_is_the_count_and_fill_build`),
 //! so the property under test is that the report does not depend on it, for subjects read from
 //! FASTA (`-subject`) and from a database (`-db`). That reports equal NCBI's is the business of the
 //! BLASTP fixtures. `LOSAT_X_REACH` shows the side each run took: at one thread (and at any thread
 //! count in a build without the `parallel` feature) the serial builder runs and takes the bucket
-//! fill (its other side needs a query of 2^22 letters or more given to one table, or a table past
-//! NCBI's overflow capacity); at two threads the pool builds the table and no side is recorded, nor
-//! with the reference compressed table (`LOSAT_X_BPCLUT=0`) or with exact blastp, which builds no
-//! compressed table.
+//! fill (its other side needs a query of 2^22 letters or more given to one table); at two threads
+//! the pool builds the table and no side is recorded, nor with the reference compressed table
+//! (`LOSAT_X_BPCLUT=0`) or with exact blastp, which builds no compressed table.
 //!
 //! The dense query is the first 30 proteins of AP027131 (9,948 residues; its table uses 30.9 % of
 //! the cells, cells of more than 5 offsets among them), the sparse one its first protein (455

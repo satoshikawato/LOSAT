@@ -11,61 +11,32 @@ use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::utils::matrix::{ncbistdaa, BLASTAA_SIZE, BLAST_SCORE_MIN};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:55-61
-// ```c
-// const double kPSINearIdentical = 0.94;
-// const double kPSIIdentical = 1.0;
-// const unsigned int kQueryIndex = 0;
-// const double kEpsilon = 0.0001;
-// const int kPSIScaleFactor = 200;
-// const double kPositScalingPercent = 0.05;
-// const Uint4 kPositScalingNumIterations = 10;
-// ```
 const K_PSI_NEAR_IDENTICAL: f64 = 0.94;
 const K_PSI_IDENTICAL: f64 = 1.0;
 const K_QUERY_INDEX: usize = 0;
-const K_EPSILON: f64 = 0.0001;
+pub(super) const K_EPSILON: f64 = 0.0001;
 const K_PSI_SCALE_FACTOR: i32 = 200;
 const K_POSIT_SCALING_PERCENT: f64 = 0.05;
 const K_POSIT_SCALING_NUM_ITERATIONS: u32 = 10;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:550
-// ```c
-// #define EFFECTIVE_ALPHABET 20 /**< size of alphabet used for pseudocounts calculations */
-// ```
 const EFFECTIVE_ALPHABET: usize = 20;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2065-2066
-// ```c
-// #define MAX_IND_OBSERVATIONS  400 /**< max number of independent observation for pseudocount calculation */
-// #define PSEUDO_MAX 1000000 /**< effective infinity */
-// ```
 const MAX_IND_OBSERVATIONS: usize = 400;
-const PSEUDO_MAX: f64 = 1000000.0;
+pub(super) const PSEUDO_MAX: f64 = 1000000.0;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/ncbi_math.h:161
-// ```c
-// #define NCBIMATH_LN2	0.69314718055994530941723212145818
-// ```
 const NCBIMATH_LN2: f64 = std::f64::consts::LN_2; // the same f64 as NCBI's literal
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_stat.h:122
-// ```c
-// #define BLAST_SCORE_MAX INT2_MAX   /**< maximum allowed score (for one letter comparison). */
-// ```
 const BLAST_SCORE_MAX: i32 = i16::MAX as i32;
 
-const GAP: u8 = ncbistdaa::GAP;
-const X: u8 = ncbistdaa::X;
+pub(super) const GAP: u8 = ncbistdaa::GAP;
+pub(super) const X: u8 = ncbistdaa::X;
 const STAR: u8 = ncbistdaa::STOP;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/ncbi_math.c:437-441
-// ```c
-// long BLAST_Nint(double x)
-// {
-//    x += (x >= 0. ? 0.5 : -0.5);
-//    return (long)x;
-// }
-// ```
 fn blast_nint(x: f64) -> i64 {
     let x = x + if x >= 0.0 { 0.5 } else { -0.5 };
     x as i64
@@ -82,40 +53,19 @@ pub(super) struct PackedMsa {
 
 impl PackedMsa {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:159-178
-    // ```c
-    //     /* Copy the multiple sequence alignment data */
-    //     for (s = 0; s < msa->dimensions->num_seqs + 1; s++) {
-    //         for (p = 0; p < msa->dimensions->query_length; p++) {
-    //             ASSERT(msa->data[s][p].letter <= BLASTAA_SIZE);
-    //             retval->data[s][p].letter = msa->data[s][p].letter;
-    //             retval->data[s][p].is_aligned = msa->data[s][p].is_aligned;
-    //         }
-    //     }
-    //     ...
-    //     for (s = 0; s < msa->dimensions->num_seqs + 1; s++) {
-    //         retval->use_sequence[s] = TRUE;
-    //     }
-    // ```
-    pub(super) fn new(msa: &PsiMsa) -> Self {
+    // `_PSIPackedMsaNew` copies the rows; LOSAT's packed alignment takes them, as the engine reads
+    // the input alignment no more.
+    pub(super) fn new(msa: PsiMsa) -> Self {
+        let use_sequence = vec![true; msa.rows.len()];
         Self {
             query_length: msa.query_length,
             num_seqs: msa.rows.len() - 1,
-            data: msa.rows.clone(),
-            use_sequence: vec![true; msa.rows.len()],
+            data: msa.rows,
+            use_sequence,
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:209-224
-    // ```c
-    // _PSIPackedMsaGetNumberOfAlignedSeqs(const _PSIPackedMsa* msa)
-    // {
-    //     ...
-    //     for (i = 0; i < msa->dimensions->num_seqs + 1; i++) {
-    //         if (msa->use_sequence[i]) {
-    //             retval++;
-    //         }
-    //     }
-    // ```
     // The count includes the query, so `_PSIMsaNew`'s `num_seqs` is one more than the
     // sequences it keeps: its last row stays empty (`Msa::new`).
     fn number_of_aligned_seqs(&self) -> usize {
@@ -145,37 +95,6 @@ pub(super) struct Msa {
 
 impl Msa {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:325-385
-    // ```c
-    //     retval->dimensions->num_seqs = _PSIPackedMsaGetNumberOfAlignedSeqs(msa);
-    //
-    //     retval->cell = (_PSIMsaCell**)
-    //         _PSIAllocateMatrix(retval->dimensions->num_seqs + 1,
-    //                            retval->dimensions->query_length,
-    //                            sizeof(_PSIMsaCell));
-    //     ...
-    //         for (s = 0; s < msa->dimensions->num_seqs + 1; s++) {
-    //
-    //             if ( !msa->use_sequence[s] ) {
-    //                 continue;
-    //             }
-    //
-    //             for (p = 0; p < retval->dimensions->query_length; p++) {
-    //                 retval->cell[ss][p].letter = msa->data[s][p].letter;
-    //                 retval->cell[ss][p].is_aligned = msa->data[s][p].is_aligned;
-    //                 retval->cell[ss][p].extents.left = -1;
-    //                 retval->cell[ss][p].extents.right =
-    //                     msa->dimensions->query_length;
-    //             }
-    //             ss++;
-    //         }
-    //     ...
-    //     for (p = 0; p < retval->dimensions->query_length; p++) {
-    //         ASSERT(IS_residue(msa->data[kQueryIndex][p].letter));
-    //         retval->query[p] = msa->data[kQueryIndex][p].letter;
-    //     }
-    //     ...
-    //     _PSIUpdatePositionCounts(retval);
-    // ```
     // `_PSIAllocateMatrix` allocates with `calloc`: the rows not copied hold zeros.
     pub(super) fn new(packed: &PackedMsa) -> Self {
         let query_length = packed.query_length;
@@ -213,23 +132,13 @@ impl Msa {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1011-1024
-    // ```c
-    //     for (s = 0; s < kNumberOfSeqs; s++) {
-    //         _PSIMsaCell* pos = msa->cell[s];   /* entry in MSA matrix */
-    //
-    //         for (p = 0; p < kQueryLength; p++, pos++) {
-    //             if (pos->is_aligned) {
-    //                 const Uint1 res = pos->letter;
-    //                 if (res >= msa->alphabet_size) {
-    //                     continue;
-    //                 }
-    //                 msa->residue_counts[p][res]++;
-    //                 msa->num_matching_seqs[p]++;
-    //             }
-    //         }
-    //     }
-    // ```
     fn update_position_counts(&mut self) {
+        // Reset the data in case this function is called again after the initial counts (the
+        // structure group's compatibility mode).
+        self.num_matching_seqs.fill(0);
+        for counts in &mut self.residue_counts {
+            *counts = [0; BLASTAA_SIZE];
+        }
         for row in &self.cell {
             for (p, pos) in row.iter().enumerate() {
                 if pos.is_aligned {
@@ -243,6 +152,18 @@ impl Msa {
             }
         }
     }
+
+    /// `_PSIStructureGroupCustomization` of the `msa`: the query row is made of gaps that are not
+    /// aligned (`ignore_msa_master`), and the counts are made again.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:799-808
+    pub(super) fn structure_group_customization(&mut self) {
+        for cell in &mut self.cell[K_QUERY_INDEX] {
+            cell.letter = 0;
+            cell.is_aligned = false;
+        }
+        self.update_position_counts();
+    }
 }
 
 /// `_PSIAlignedBlock`.
@@ -255,14 +176,6 @@ pub(super) struct AlignedBlock {
 
 impl AlignedBlock {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:511-528
-    // ```c
-    //     retval->size = (Uint4*) calloc(query_length, sizeof(Uint4));
-    //     ...
-    //     for (i = 0; i < query_length; i++) {
-    //         retval->pos_extnt[i].left = -1;
-    //         retval->pos_extnt[i].right = query_length;
-    //     }
-    // ```
     pub(super) fn new(query_length: usize) -> Self {
         Self {
             pos_extnt: vec![(-1, query_length as i32); query_length],
@@ -286,41 +199,7 @@ pub(super) struct SequenceWeights {
 
 impl SequenceWeights {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:564-616
-    // ```c
-    //     retval->row_sigma = (double*) calloc(dimensions->num_seqs + 1,
-    //                                          sizeof(double));
-    //     ...
-    //     retval->norm_seq_weights = (double*) calloc(dimensions->num_seqs + 1,
-    //                                                 sizeof(double));
-    //     ...
-    //     retval->sigma = (double*) calloc(dimensions->query_length, sizeof(double));
-    //     ...
-    //     retval->match_weights = (double**)
-    //         _PSIAllocateMatrix(dimensions->query_length,
-    //                            sbp->alphabet_size,
-    //                            sizeof(double));
-    //     ...
-    //     retval->std_prob = BLAST_GetStandardAaProbabilities();
-    //     ...
-    //     retval->gapless_column_weights = (double*)
-    //         calloc(dimensions->query_length, sizeof(double));
-    //     ...
-    //     retval->posDistinctDistrib = (int**)
-    //         _PSIAllocateMatrix(1+dimensions->query_length,
-    //                            1+EFFECTIVE_ALPHABET,
-    //                            sizeof(int));
-    //     ...
-    //     retval->posNumParticipating = (int*) calloc(1+dimensions->query_length, sizeof(int));
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1341-1346
-    // ```c
-    //     standard_probabilities = Blast_ResFreqNew(&sbp);
-    //     Blast_ResFreqStdComp(&sbp, standard_probabilities);
-    //
-    //     for (i = 0; i < (Uint4) sbp.alphabet_size; i++) {
-    //         retval[i] = standard_probabilities->prob[i];
-    //     }
-    // ```
     pub(super) fn new(num_seqs: usize, query_length: usize) -> Self {
         Self {
             row_sigma: vec![0.0; num_seqs + 1],
@@ -339,22 +218,12 @@ impl SequenceWeights {
 pub(super) struct InternalPssm {
     pssm: Vec<[i32; BLASTAA_SIZE]>,
     scaled_pssm: Vec<[i32; BLASTAA_SIZE]>,
-    freq_ratios: Vec<[f64; BLASTAA_SIZE]>,
+    pub(super) freq_ratios: Vec<[f64; BLASTAA_SIZE]>,
     pseudocounts: Vec<f64>,
 }
 
 impl InternalPssm {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:435-460
-    // ```c
-    //     retval->ncols = query_length;
-    //     retval->nrows = alphabet_size;
-    //
-    //     retval->pssm = (int**) _PSIAllocateMatrix(retval->ncols,
-    //                                               retval->nrows,
-    //                                               sizeof(int));
-    //     ...
-    //     retval->pseudocounts = (double*) calloc(query_length, sizeof(double));
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:434-460
     pub(super) fn new(query_length: usize) -> Self {
         Self {
             pssm: vec![[0; BLASTAA_SIZE]; query_length],
@@ -370,30 +239,6 @@ impl InternalPssm {
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:947-988
-// ```c
-// _PSIPurgeBiasedSegments(_PSIPackedMsa* msa)
-// {
-//     ...
-//     s_PSIPurgeSelfHits(msa);
-//     s_PSIPurgeNearIdenticalAlignments(msa);
-//     ...
-// s_PSIPurgeSelfHits(_PSIPackedMsa* msa)
-// {
-//     ...
-//     for (s = kQueryIndex + 1; s < msa->dimensions->num_seqs + 1; s++) {
-//         s_PSIPurgeSimilarAlignments(msa, kQueryIndex, s, kPSIIdentical);
-//     }
-// }
-// ...
-//     for (i = 1; i < msa->dimensions->num_seqs + 1; i++) {
-//         for (j = 1; (i + j) < msa->dimensions->num_seqs + 1; j++) {
-//             /* N.B.: The order of comparison of sequence pairs is deliberate,
-//              * tests on real data indicated that this approach allowed more
-//              * sequences to be purged */
-//             s_PSIPurgeSimilarAlignments(msa, j, (i + j), kPSINearIdentical);
-//         }
-//     }
-// ```
 pub(super) fn purge_biased_segments(msa: &mut PackedMsa) {
     for s in K_QUERY_INDEX + 1..msa.num_seqs + 1 {
         purge_similar_alignments(msa, K_QUERY_INDEX, s, K_PSI_IDENTICAL);
@@ -424,14 +269,6 @@ struct AlignmentTraits {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1066-1072
-// ```c
-// _PSIResetAlignmentTraits(_PSIAlignmentTraits* traits, Uint4 position)
-// {
-//     ASSERT(traits);
-//     memset((void*) traits, 0, sizeof(_PSIAlignmentTraits));
-//     traits->start = position;
-// }
-// ```
 fn reset_alignment_traits(traits: &mut AlignmentTraits, position: u32) {
     *traits = AlignmentTraits {
         start: position,
@@ -440,28 +277,6 @@ fn reset_alignment_traits(traits: &mut AlignmentTraits, position: u32) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1076-1112
-// ```c
-//     switch (*state) {
-//     case eCounting:
-//         /* Purge aligned region if max_percent_identity is exceeded */
-//         {
-//             if (traits->effective_length > 0) {
-//                 const double percent_identity =
-//                     ((double)traits->n_identical) / traits->effective_length;
-//                 if (percent_identity >= max_percent_identity) {
-//                     const unsigned int align_stop =
-//                         traits->start + traits->effective_length +
-//                         traits->n_x_residues;
-//                     int rv = _PSIPurgeAlignedRegion(msa, seq_index,
-//                                                     traits->start, align_stop);
-//                     ...
-//         *state = eResting;
-//         break;
-//
-//     case eResting:
-//         /* No-op */
-//         break;
-// ```
 fn handle_neither_aligned(
     traits: &AlignmentTraits,
     state: &mut PurgeState,
@@ -482,65 +297,7 @@ fn handle_neither_aligned(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1185-1252
-// ```c
-//     if ( seq_index1 == seq_index2 ||
-//          !msa->use_sequence[seq_index1] ||
-//          !msa->use_sequence[seq_index2] ) {
-//         return;
-//     }
-//
-//     _PSIResetAlignmentTraits(&traits, p);
-//     ...
-//     for (p = 0; p < kQueryLength; p++, seq1++, seq2++) {
-//         Boolean kPos1Aligned = (seq_index1 == kQueryIndex ?
-//                                       FALSE : seq1->is_aligned);
-//         Boolean kPos2Aligned = seq2->is_aligned;
-//
-//         /* if neither position is aligned */
-//         if (!kPos1Aligned && !kPos2Aligned) {
-//             _handleNeitherAligned(&traits, &state, msa, seq_index2,
-//                                   max_percent_identity);
-//         } else {
-//             Boolean neither_is_X =
-//                seq1->letter != kXResidue && seq2->letter != kXResidue;
-//
-//             /* Either one of the is aligned*/
-//             if (neither_is_X) {
-//                 _handleEitherAlignedNeitherX(&traits, &state, p);
-//             } else {    /* either is X */
-//                 _handleEitherAlignedEitherX(&traits, &state);
-//             }
-//
-//             if (neither_is_X && (kPos2Aligned && seq1->is_aligned) &&
-//                 (seq1->letter == seq2->letter)) {
-//                 _handleBothAlignedSameResidueNoX(&traits, &state);
-//             }
-//         }
-//     }
-//     _handleNeitherAligned(&traits, &state, msa, seq_index2,
-//                           max_percent_identity);
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1118-1183
-// ```c
-// _handleBothAlignedSameResidueNoX(...)
-//     case eCounting:
-//         traits->n_identical++;
-// ...
-// _handleEitherAlignedEitherX(...)
-//     case eCounting:
-//         traits->n_x_residues++;
-// ...
-// _handleEitherAlignedNeitherX(...)
-//     case eCounting:
-//         traits->effective_length++;
-//         break;
-//
-//     case eResting:
-//         _PSIResetAlignmentTraits(traits, position);
-//         traits->effective_length = 1;   /* count this residue */
-//         *state = eCounting;
-//         break;
-// ```
 // The cells are read as they are when each position is reached: a purge rewrites the cells of
 // `seq_index2` that the loop has passed.
 fn purge_similar_alignments(
@@ -593,44 +350,6 @@ fn purge_similar_alignments(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2762-2806
-// ```c
-// s_PSIDiscardIfUnused(_PSIPackedMsa* msa, unsigned int seq_index)
-// {
-//     ...
-//     for (i = 0; i < msa->dimensions->query_length; i++) {
-//         if (msa->data[seq_index][i].is_aligned) {
-//             contains_aligned_regions = TRUE;
-//             break;
-//         }
-//     }
-//
-//     if ( !contains_aligned_regions ) {
-//         msa->use_sequence[seq_index] = FALSE;
-//     }
-// }
-//
-// int
-// _PSIPurgeAlignedRegion(_PSIPackedMsa* msa,
-//                        unsigned int seq_index,
-//                        unsigned int start,
-//                        unsigned int stop)
-// {
-//     ...
-//     if ( !msa ||
-//         seq_index == 0 ||
-//         seq_index > msa->dimensions->num_seqs + 1 ||
-//         stop > msa->dimensions->query_length) {
-//         return PSIERR_BADPARAM;
-//     }
-//
-//     sequence_position = msa->data[seq_index];
-//     for (i = start; i < stop; i++) {
-//         sequence_position[i].letter = 0;
-//         sequence_position[i].is_aligned = FALSE;
-//     }
-//
-//     s_PSIDiscardIfUnused(msa, seq_index);
-// ```
 fn purge_aligned_region(msa: &mut PackedMsa, seq_index: usize, start: usize, stop: usize) {
     if seq_index == 0 || seq_index > msa.num_seqs + 1 || stop > msa.query_length {
         return;
@@ -652,64 +371,14 @@ fn purge_aligned_region(msa: &mut PackedMsa, seq_index: usize, start: usize, sto
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:827-859
-// ```c
-//     retval = s_PSIValidateNoFlankingGaps(msa);
-//     ...
-//     if ( !ignore_unaligned_positions ) {
-//         retval = s_PSIValidateAlignedColumns(msa);
-//     ...
-//     retval = s_PSIValidateNoGapsInQuery(msa);
-//     ...
-//     retval = s_PSIValidateParticipatingSequences(msa);
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:703-797
-// ```c
-//     /* Look for starting gaps in alignments */
-//     for (s = 0; s < msa->dimensions->num_seqs + 1; s++) {
-//         /* find the first aligned residue */
-//         for (p = 0; p < (Int4) msa->dimensions->query_length; p++) {
-//             if (msa->cell[s][p].is_aligned) {
-//                 if (msa->cell[s][p].letter == kGapResidue) {
-//                     return PSIERR_STARTINGGAP;
-//                 } else {
-//                     break;
-//     ...
-//     /* Look for ending gaps in alignments */
-//     ...
-//         for (p = msa->dimensions->query_length - 1; p >= 0; p--) {
-//             if (msa->cell[s][p].is_aligned) {
-//                 if (msa->cell[s][p].letter == kGapResidue) {
-//                     return PSIERR_ENDINGGAP;
-//     ...
-//     for (p = 0; p < msa->dimensions->query_length; p++) {
-//         Boolean found_aligned_sequence = FALSE;
-//         Boolean found_non_gap_residue = FALSE;
-//         for (s = kQueryIndex; s < msa->dimensions->num_seqs + 1; s++) {
-//             if (msa->cell[s][p].is_aligned) {
-//                 found_aligned_sequence = TRUE;
-//                 if (msa->cell[s][p].letter != kGapResidue) {
-//                     found_non_gap_residue = TRUE;
-//                     break;
-//         ...
-//         if ( !found_aligned_sequence ) {
-//             return PSIERR_UNALIGNEDCOLUMN;
-//         }
-//         if ( !found_non_gap_residue ) {
-//             return PSIERR_COLUMNOFGAPS;
-//         }
-//     ...
-//     return msa->dimensions->num_seqs ? PSI_SUCCESS : PSIERR_NOALIGNEDSEQS;
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:683-696
-// ```c
-//     for (p = 0; p < msa->dimensions->query_length; p++) {
-//         if (msa->cell[kQueryIndex][p].letter == kGapResidue ||
-//             msa->query[p] == kGapResidue) {
-//             return PSIERR_GAPINQUERY;
-//         }
-//     }
-// ```
-pub(super) fn validate_msa(msa: &Msa) -> Result<(), PsiError> {
+///
+/// `ignore_unaligned_positions` (`PSIBlastOptions`, set by `CPsiBlastInputClustalW`) skips the
+/// check of the aligned columns:
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:836-848
+pub(super) fn validate_msa(msa: &Msa, ignore_unaligned_positions: bool) -> Result<(), PsiError> {
     for row in &msa.cell {
         if let Some(cell) = row.iter().find(|cell| cell.is_aligned) {
             if cell.letter == GAP {
@@ -724,7 +393,11 @@ pub(super) fn validate_msa(msa: &Msa) -> Result<(), PsiError> {
             }
         }
     }
-    for p in 0..msa.query_length {
+    for p in 0..(if ignore_unaligned_positions {
+        0
+    } else {
+        msa.query_length
+    }) {
         let mut found_aligned_sequence = false;
         let mut found_non_gap_residue = false;
         for row in &msa.cell {
@@ -754,21 +427,22 @@ pub(super) fn validate_msa(msa: &Msa) -> Result<(), PsiError> {
     Ok(())
 }
 
+/// `_PSIValidateMSA_StructureGroup` of the `msa`: only the check that sequences take part
+/// (`s_PSIValidateParticipatingSequences`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:810-819
+pub(super) fn validate_msa_structure_group(msa: &Msa) -> Result<(), PsiError> {
+    if msa.num_seqs == 0 {
+        return Err(PsiError::NoAlignedSeqs);
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Alignment blocks
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1306-1313
-// ```c
-//     /* no need to compute extents for query sequence */
-//     for (s = kQueryIndex + 1; s < msa->dimensions->num_seqs + 1; s++) {
-//         _PSIGetLeftExtents(msa, s);
-//         _PSIGetRightExtents(msa, s);
-//         _PSIComputePositionExtents(msa, s, aligned_blocks);
-//     }
-//
-//     _PSIComputeAlignedRegionLengths(msa, aligned_blocks);
-// ```
 pub(super) fn compute_alignment_blocks(msa: &mut Msa, aligned_blocks: &mut AlignedBlock) {
     for s in K_QUERY_INDEX + 1..msa.num_seqs + 1 {
         get_left_extents(&mut msa.cell[s]);
@@ -779,27 +453,6 @@ pub(super) fn compute_alignment_blocks(msa: &mut Msa, aligned_blocks: &mut Align
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1330-1349
-// ```c
-//     if (sequence_position[prev].is_aligned &&
-//         sequence_position[prev].letter != kGapResidue) {
-//         sequence_position[prev].extents.left = prev;
-//     }
-//
-//     for (curr = prev + 1; curr < msa->dimensions->query_length;
-//          curr++, prev++) {
-//
-//         if ( !sequence_position[curr].is_aligned ) {
-//             continue;
-//         }
-//
-//         if (sequence_position[prev].is_aligned) {
-//             sequence_position[curr].extents.left =
-//                 sequence_position[prev].extents.left;
-//         } else {
-//             sequence_position[curr].extents.left = curr;
-//         }
-//     }
-// ```
 fn get_left_extents(row: &mut [MsaCell]) {
     if row.is_empty() {
         return;
@@ -820,28 +473,6 @@ fn get_left_extents(row: &mut [MsaCell]) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1364-1383
-// ```c
-//     last = msa->dimensions->query_length - 1;
-//
-//     if (sequence_position[last].is_aligned &&
-//         sequence_position[last].letter != kGapResidue) {
-//         sequence_position[last].extents.right = last;
-//     }
-//
-//     for (curr = last - 1; curr >= 0; curr--, last--) {
-//
-//         if ( !sequence_position[curr].is_aligned ) {
-//             continue;
-//         }
-//
-//         if (sequence_position[last].is_aligned) {
-//             sequence_position[curr].extents.right =
-//                 sequence_position[last].extents.right;
-//         } else {
-//             sequence_position[curr].extents.right = curr;
-//         }
-//     }
-// ```
 fn get_right_extents(row: &mut [MsaCell]) {
     let Some(last) = row.len().checked_sub(1) else {
         return;
@@ -862,22 +493,6 @@ fn get_right_extents(row: &mut [MsaCell]) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1401-1417
-// ```c
-//     for (i = 0; i < msa->dimensions->query_length; i++) {
-// #ifdef PSI_IGNORE_GAPS_IN_COLUMNS
-//         ...
-// #else
-//         if (sequence_position[i].is_aligned) {
-// #endif
-//             aligned_blocks->pos_extnt[i].left =
-//                 MAX(aligned_blocks->pos_extnt[i].left,
-//                     sequence_position[i].extents.left);
-//             aligned_blocks->pos_extnt[i].right =
-//                 MIN(aligned_blocks->pos_extnt[i].right,
-//                     sequence_position[i].extents.right);
-//         }
-//     }
-// ```
 // `PSI_IGNORE_GAPS_IN_COLUMNS` is not defined (blast_psi_priv.c:50).
 fn compute_position_extents(row: &[MsaCell], aligned_blocks: &mut AlignedBlock) {
     for (i, cell) in row.iter().enumerate() {
@@ -890,35 +505,6 @@ fn compute_position_extents(row: &[MsaCell], aligned_blocks: &mut AlignedBlock) 
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1431-1459
-// ```c
-//     for (i = 0; i < kQueryLength; i++) {
-//         aligned_blocks->size[i] = aligned_blocks->pos_extnt[i].right -
-//                                    aligned_blocks->pos_extnt[i].left + 1;
-//         ...
-//     }
-//
-//     /* Do not include X's in aligned region lengths */
-//     for (i = 0; i < kQueryLength; i++) {
-//
-//         if (msa->query[i] == kXResidue) {
-//
-//             Uint4 idx = 0;
-//             for (idx = 0; idx < i; idx++) {
-//                 if ((Uint4)aligned_blocks->pos_extnt[idx].right >= i &&
-//                     msa->query[idx] != kXResidue) {
-//                     aligned_blocks->size[idx]--;
-//                 }
-//             }
-//             for (idx = msa->dimensions->query_length - 1; idx > i; idx--) {
-//                 if ((Uint4)aligned_blocks->pos_extnt[idx].left <= i &&
-//                     msa->query[idx] != kXResidue) {
-//                     aligned_blocks->size[idx]--;
-//                 }
-//             }
-//         }
-//
-//     }
-// ```
 fn compute_aligned_region_lengths(msa: &Msa, aligned_blocks: &mut AlignedBlock) {
     let query_length = msa.query_length;
     for i in 0..query_length {
@@ -947,69 +533,24 @@ fn compute_aligned_region_lengths(msa: &Msa, aligned_blocks: &mut AlignedBlock) 
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1580-1639
-// ```c
-//     for (pos = 0; pos < kQueryLength; pos++) {
-//
-//         /* ignore positions of no interest */
-//         if (aligned_blocks->size[pos] == 0 ||
-//             msa->num_matching_seqs[pos] <= kExpectedNumMatchingSeqs) {
-//             continue;
-//         }
-//
-//         DynamicUint4Array_Copy(prev_pos_aligned_seqs, aligned_seqs);
-//         _PSIGetAlignedSequencesForPosition(msa, pos, aligned_seqs);
-//         ASSERT(msa->num_matching_seqs[pos] == aligned_seqs->num_used);
-//         if (aligned_seqs->num_used <= kExpectedNumMatchingSeqs) {
-//             continue;
-//         }
-//         last_calc_pos = pos;
-//
-//         if (last_calc_pos != pos - 1 ||
-//             !DynamicUint4Array_AreEqual(aligned_seqs, prev_pos_aligned_seqs)) {
-//
-//             memset((void*)seq_weights->norm_seq_weights, 0,
-//                    sizeof(double)*(msa->dimensions->num_seqs+1));
-//             memset((void*)seq_weights->row_sigma, 0,
-//                    sizeof(double)*(msa->dimensions->num_seqs+1));
-//
-//             _PSICalculateNormalizedSequenceWeights(msa, aligned_blocks, pos,
-//                                                    aligned_seqs, seq_weights);
-//         } else {
-//             ...
-//         }
-//         seq_weights->posNumParticipating[pos] = aligned_seqs->num_used;
-//
-//         /* Uses seq_weights->norm_seq_weights to populate match_weights */
-//         _PSICalculateMatchWeights(msa, pos, aligned_seqs, seq_weights);
-//     }
-//     ...
-//     retval = _PSICheckSequenceWeights(msa, seq_weights,
-//                                       nsg_compatibility_mode);
-//     ...
-// #ifndef PSI_IGNORE_GAPS_IN_COLUMNS
-//     _PSISpreadGapWeights(msa, seq_weights, nsg_compatibility_mode);
-//     retval = _PSICheckSequenceWeights(msa, seq_weights,
-//                                       nsg_compatibility_mode);
-// #endif
-// ```
-// `last_calc_pos` is set to `pos` just before the test, so `last_calc_pos != pos - 1` always
-// holds and the weights are computed at every position: the `else` branch is never taken.
-// Without the structure group compatibility mode, `kExpectedNumMatchingSeqs` is 1.
+// `last_calc_pos` is set to `pos` just before the test, so it always differs from one less than
+// `pos`: the test always holds and the weights are computed at every position: the `else` branch is
+// never taken. Without the structure group compatibility mode, `kExpectedNumMatchingSeqs` is 1.
 pub(super) fn compute_sequence_weights(
     msa: &Msa,
     aligned_blocks: &AlignedBlock,
+    nsg_compatibility_mode: bool,
     seq_weights: &mut SequenceWeights,
 ) -> Result<(), PsiError> {
-    const K_EXPECTED_NUM_MATCHING_SEQS: u32 = 1;
+    let expected_num_matching_seqs = expected_matching_seqs(nsg_compatibility_mode);
     let mut aligned_seqs: Vec<usize> = Vec::with_capacity(msa.num_seqs + 1);
     for pos in 0..msa.query_length {
-        if aligned_blocks.size[pos] == 0
-            || msa.num_matching_seqs[pos] <= K_EXPECTED_NUM_MATCHING_SEQS
+        if aligned_blocks.size[pos] == 0 || msa.num_matching_seqs[pos] <= expected_num_matching_seqs
         {
             continue;
         }
         get_aligned_sequences_for_position(msa, pos, &mut aligned_seqs);
-        if aligned_seqs.len() as u32 <= K_EXPECTED_NUM_MATCHING_SEQS {
+        if aligned_seqs.len() as u32 <= expected_num_matching_seqs {
             continue;
         }
         seq_weights.norm_seq_weights.fill(0.0);
@@ -1018,25 +559,24 @@ pub(super) fn compute_sequence_weights(
         seq_weights.pos_num_participating[pos] = aligned_seqs.len() as i32;
         calculate_match_weights(msa, pos, &aligned_seqs, seq_weights);
     }
-    check_sequence_weights(msa, seq_weights)?;
-    spread_gap_weights(msa, seq_weights);
-    check_sequence_weights(msa, seq_weights)
+    check_sequence_weights(msa, seq_weights, nsg_compatibility_mode)?;
+    spread_gap_weights(msa, seq_weights, nsg_compatibility_mode);
+    check_sequence_weights(msa, seq_weights, nsg_compatibility_mode)
+}
+
+/// `kExpectedNumMatchingSeqs` of `_PSIComputeSequenceWeights`, `_PSISpreadGapWeights` and
+/// `_PSICheckSequenceWeights`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1566
+fn expected_matching_seqs(nsg_compatibility_mode: bool) -> u32 {
+    if nsg_compatibility_mode {
+        0
+    } else {
+        1
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1915-1928
-// ```c
-//     aligned_sequences->num_used = 0;    /* reset the array */
-//
-//     for (i = 0; i < msa->dimensions->num_seqs + 1; i++) {
-// #ifdef PSI_IGNORE_GAPS_IN_COLUMNS
-//         ...
-// #else
-//         if (msa->cell[i][position].is_aligned) {
-// #endif
-//             DynamicUint4Array_Append(aligned_sequences, i);
-//         }
-//     }
-// ```
 fn get_aligned_sequences_for_position(msa: &Msa, position: usize, aligned: &mut Vec<usize>) {
     aligned.clear();
     for (i, row) in msa.cell.iter().enumerate() {
@@ -1046,73 +586,7 @@ fn get_aligned_sequences_for_position(msa: &Msa, position: usize, aligned: &mut 
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1786-1871
-// ```c
-//     for (i = (Uint4)aligned_blocks->pos_extnt[position].left;
-//          i <= (Uint4)aligned_blocks->pos_extnt[position].right; i++) {
-//
-//         Uint4 residue_counts_for_column[BLASTAA_SIZE] = { 0 };
-//         Uint4 num_distinct_residues_for_column = 0;
-//         Uint4 num_local_std_letters = 0;
-//         ...
-//         for (asi = 0; asi < aligned_seqs->num_used; asi++) {
-//             const Uint4 kSeqIdx = aligned_seqs->data[asi];
-//             const Uint1 kResidue = msa->cell[kSeqIdx][i].letter;
-//
-//             if (residue_counts_for_column[kResidue] == 0) {
-//                 num_distinct_residues_for_column++;
-//                 if (kResidue != kGapResidue && kResidue != kXResidue)
-//                     num_local_std_letters++;
-//             }
-//             residue_counts_for_column[kResidue]++;
-//         }
-//
-//         sigma += num_distinct_residues_for_column;
-//         num_local_std_letters = MIN(num_local_std_letters,EFFECTIVE_ALPHABET);
-//         seq_weights->posDistinctDistrib[position][num_local_std_letters]++;
-//         if (num_distinct_residues_for_column > 1) {
-//             distinct_residues_found = TRUE;
-//         }
-//
-//         for (asi = 0; asi < aligned_seqs->num_used; asi++) {
-//             const Uint4 seq_idx = aligned_seqs->data[asi];
-//             const Uint1 residue = msa->cell[seq_idx][i].letter;
-//             seq_weights->row_sigma[seq_idx] +=
-//                 (1.0 / (double)
-//                  (residue_counts_for_column[residue] *
-//                   num_distinct_residues_for_column) );
-//         }
-//     }
-//
-//     /* Save sigma for this position */
-//     seq_weights->sigma[position] = sigma;
-//
-//     if (distinct_residues_found) {
-//         double weight_sum = 0.0;
-//
-//         for (asi = 0; asi < aligned_seqs->num_used; asi++) {
-//             const Uint4 seq_idx = aligned_seqs->data[asi];
-//             seq_weights->norm_seq_weights[seq_idx] =
-//                 seq_weights->row_sigma[seq_idx] /
-//                 (aligned_blocks->pos_extnt[position].right -
-//                  aligned_blocks->pos_extnt[position].left + 1);
-//             weight_sum += seq_weights->norm_seq_weights[seq_idx];
-//         }
-//
-//         /* Normalize */
-//         for (asi = 0; asi < aligned_seqs->num_used; asi++) {
-//             const Uint4 seq_idx = aligned_seqs->data[asi];
-//             seq_weights->norm_seq_weights[seq_idx] /= weight_sum;
-//         }
-//
-//     } else {
-//         for (asi = 0; asi < aligned_seqs->num_used; asi++) {
-//             const Uint4 seq_idx = aligned_seqs->data[asi];
-//             seq_weights->norm_seq_weights[seq_idx] =
-//                 (1.0/(double) aligned_seqs->num_used);
-//         }
-//     }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1785-1871
 fn calculate_normalized_sequence_weights(
     msa: &Msa,
     aligned_blocks: &AlignedBlock,
@@ -1172,21 +646,6 @@ fn calculate_normalized_sequence_weights(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1888-1900
-// ```c
-//     for (asi = 0; asi < aligned_seqs->num_used; asi++) {
-//         const Uint4 seq_idx = aligned_seqs->data[asi];
-//         const Uint1 residue = msa->cell[seq_idx][position].letter;
-//
-//         seq_weights->match_weights[position][residue] +=
-//             seq_weights->norm_seq_weights[seq_idx];
-//
-//         /* Collected for diagnostics information, not used elsewhere */
-//         if (residue != kGapResidue) {
-//             seq_weights->gapless_column_weights[position] +=
-//              seq_weights->norm_seq_weights[seq_idx];
-//         }
-//     }
-// ```
 fn calculate_match_weights(
     msa: &Msa,
     position: usize,
@@ -1204,29 +663,12 @@ fn calculate_match_weights(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1945-1963
-// ```c
-//     for (pos = 0; pos < msa->dimensions->query_length; pos++) {
-//
-//         if (msa->num_matching_seqs[pos] <= kExpectedNumMatchingSeqs ||
-//             msa->cell[kQueryIndex][pos].letter == kXResidue) {
-//             continue;
-//         }
-//
-//         /* Disperse method of spreading the gap weights */
-//         for (res = 0; res < msa->alphabet_size; res++) {
-//             if (seq_weights->std_prob[res] > kEpsilon) {
-//                 seq_weights->match_weights[pos][res] +=
-//                     (seq_weights->match_weights[pos][kGapResidue] *
-//                      seq_weights->std_prob[res]);
-//             }
-//         }
-//         seq_weights->match_weights[pos][kGapResidue] = 0.0;
-//
-//     }
-// ```
-fn spread_gap_weights(msa: &Msa, seq_weights: &mut SequenceWeights) {
+fn spread_gap_weights(msa: &Msa, seq_weights: &mut SequenceWeights, nsg_compatibility_mode: bool) {
+    let expected_num_matching_seqs = expected_matching_seqs(nsg_compatibility_mode);
     for pos in 0..msa.query_length {
-        if msa.num_matching_seqs[pos] <= 1 || msa.cell[K_QUERY_INDEX][pos].letter == X {
+        if msa.num_matching_seqs[pos] <= expected_num_matching_seqs
+            || msa.cell[K_QUERY_INDEX][pos].letter == X
+        {
             continue;
         }
         for res in 0..BLASTAA_SIZE {
@@ -1240,33 +682,20 @@ fn spread_gap_weights(msa: &Msa, seq_weights: &mut SequenceWeights) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1990-2016
-// ```c
-//     for (pos = 0; pos < msa->dimensions->query_length; pos++) {
-//
-//         double running_total = 0.0;
-//         Uint4 residue = 0;
-//
-//         if (msa->num_matching_seqs[pos] <= kExpectedNumMatchingSeqs ||
-//             msa->cell[kQueryIndex][pos].letter == kXResidue) {
-//             ...
-//             continue;
-//         }
-//
-//         for (residue = 0; residue < msa->alphabet_size; residue++) {
-//             running_total += seq_weights->match_weights[pos][residue];
-//         }
-//
-//         if (running_total < 0.99 || running_total > 1.01) {
-//             return PSIERR_BADSEQWEIGHTS;
-//         }
-// ```
 // `!(0.99..=1.01).contains(..)` is NCBI's two comparisons for every number but NaN, which
 // NCBI's lets through and this rejects. The weights are finite (sums of finite products,
 // normalised by a positive total in `_PSICalculateNormalizedSequenceWeights`), so no NaN
 // reaches this check.
-fn check_sequence_weights(msa: &Msa, seq_weights: &SequenceWeights) -> Result<(), PsiError> {
+fn check_sequence_weights(
+    msa: &Msa,
+    seq_weights: &SequenceWeights,
+    nsg_compatibility_mode: bool,
+) -> Result<(), PsiError> {
+    let expected_num_matching_seqs = expected_matching_seqs(nsg_compatibility_mode);
     for pos in 0..msa.query_length {
-        if msa.num_matching_seqs[pos] <= 1 || msa.cell[K_QUERY_INDEX][pos].letter == X {
+        if msa.num_matching_seqs[pos] <= expected_num_matching_seqs
+            || msa.cell[K_QUERY_INDEX][pos].letter == X
+        {
             continue;
         }
         let mut running_total = 0.0;
@@ -1285,78 +714,16 @@ fn check_sequence_weights(msa: &Msa, seq_weights: &SequenceWeights) -> Result<()
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2093-2180
-// ```c
-//     s_initializeExpNumObservations(&(expno[0]),  backgroundProbabilities);
-//
-//     for (p = 0; p < msa->dimensions->query_length; p++) {
-//         double columnCounts = 0.0; /*column-specific pseudocounts*/
-//         double observations = 0.0;
-//         double pseudoWeight; /*multiplier for pseudocounts term*/
-//         if (msa->cell[kQueryIndex][p].letter != kXResidue)
-//         {
-//            observations = s_effectiveObservations(aligned_blocks, seq_weights, p, msa->dimensions->query_length, expno);
-//            ...
-//            if (0 == pseudo_count)
-//               columnCounts = s_columnSpecificPseudocounts(seq_weights, p, backgroundProbabilities, observations);
-//            else
-//               columnCounts = pseudo_count;
-//         }
-//         if (columnCounts >= PSEUDO_MAX) {
-//            pseudoWeight = kZeroObsPseudo;
-//            observations = 0;
-//         }
-//         else {
-//            pseudoWeight = columnCounts;
-//         }
-//
-//         for (r = 0; r < msa->alphabet_size; r++) {
-//
-//             if (msa->cell[kQueryIndex][p].letter == kXResidue ||
-//                 seq_weights->std_prob[r] <= kEpsilon) {
-//                 internal_pssm->freq_ratios[p][r] = 0.0;
-//             } else {
-//                 ...
-//                 const double kBeta = pseudoWeight;
-//                 ...
-//                 internal_pssm->pseudocounts[p] = kBeta;
-//
-//                 for (i = 0; i < msa->alphabet_size; i++) {
-//                     if (sbp->matrix->data[r][i] != BLAST_SCORE_MIN) {
-//                         pseudo += (seq_weights->match_weights[p][i] *
-//                                    freq_ratios->data[r][i]);
-//                     }
-//                 }
-//                 pseudo *= kBeta;
-//
-//                 numerator =
-//                     (observations * seq_weights->match_weights[p][r] /
-//                      seq_weights->std_prob[r])
-//                     + pseudo;
-//
-//                 denominator = observations + kBeta;
-//                 ...
-//                 qOverPEstimate = numerator/denominator;
-//
-//                 internal_pssm->freq_ratios[p][r] = qOverPEstimate *
-//                     seq_weights->std_prob[r];
-//
-//             }
-//         }
-//     }
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2084-2085
-// ```c
-//     const double kZeroObsPseudo = 30.0; /*arbitrary constant to use for columns with
-//                              zero observations in actual data (ZERO_OBS_PSEUDO in posit.c) */
-// ```
 pub(super) fn compute_freq_ratios(
     msa: &Msa,
     seq_weights: &mut SequenceWeights,
     sbp: &PsiScoreBlk,
     aligned_blocks: &AlignedBlock,
     pseudo_count: i32,
+    nsg_compatibility_mode: bool,
     internal: &mut InternalPssm,
-) {
+) -> Result<(), PsiError> {
     const K_ZERO_OBS_PSEUDO: f64 = 30.0;
     let expno = initialize_exp_num_observations(sbp.background);
     for p in 0..msa.query_length {
@@ -1372,7 +739,11 @@ pub(super) fn compute_freq_ratios(
                 &expno,
             );
             column_counts = if pseudo_count == 0 {
-                column_specific_pseudocounts(seq_weights, p, sbp.background, observations)
+                column_specific_pseudocounts(
+                    &seq_weights.match_weights[p],
+                    sbp.background,
+                    observations,
+                )
             } else {
                 pseudo_count as f64
             };
@@ -1383,39 +754,81 @@ pub(super) fn compute_freq_ratios(
         } else {
             column_counts
         };
-        for r in 0..BLASTAA_SIZE {
-            if query_is_x || seq_weights.std_prob[r] <= K_EPSILON {
-                internal.freq_ratios[p][r] = 0.0;
-                continue;
-            }
-            let beta = pseudo_weight;
-            internal.pseudocounts[p] = beta;
-            let mut pseudo = 0.0;
-            for i in 0..BLASTAA_SIZE {
-                if sbp.matrix[r][i] != BLAST_SCORE_MIN {
-                    pseudo += seq_weights.match_weights[p][i] * sbp.freq_ratios[r][i];
-                }
-            }
-            pseudo *= beta;
-            let numerator =
-                observations * seq_weights.match_weights[p][r] / seq_weights.std_prob[r] + pseudo;
-            let denominator = observations + beta;
-            let q_over_p_estimate = numerator / denominator;
-            internal.freq_ratios[p][r] = q_over_p_estimate * seq_weights.std_prob[r];
-        }
+        column_freq_ratios(
+            ColumnPseudocounts {
+                query_is_x,
+                pseudo_weight,
+                observations,
+            },
+            &seq_weights.match_weights[p],
+            &seq_weights.std_prob,
+            sbp,
+            nsg_compatibility_mode,
+            &mut internal.freq_ratios[p],
+            Some(&mut internal.pseudocounts[p]),
+        )?;
     }
+    Ok(())
+}
+
+/// What the frequency ratios of one column read besides its weighted residue frequencies
+/// (`s_columnSpecificPseudocounts` and the effective number of observations of the column).
+#[derive(Clone, Copy)]
+pub(super) struct ColumnPseudocounts {
+    /// The query's letter at the column is X: the column's ratios are 0.
+    pub(super) query_is_x: bool,
+    /// The weight of the pseudocounts (`pseudoWeight`).
+    pub(super) pseudo_weight: f64,
+    /// The observations (`alpha` of the 2001 paper's equation 2).
+    pub(super) observations: f64,
+}
+
+/// The frequency ratios of one column (the loop over the residues of `_PSIComputeFreqRatios` and
+/// of `_PSIComputeFreqRatiosFromCDs`, one function for both: the arithmetic is the same, in the
+/// same order): `match_weights` are the column's weighted residue frequencies, `ratios` receives
+/// its 28 ratios, `pseudocounts` the column's weight of the pseudocounts, set at the first residue
+/// whose standard probability is not near zero (the alignment path's diagnostics read it).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2127-2176
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2231-2283
+pub(super) fn column_freq_ratios(
+    column: ColumnPseudocounts,
+    match_weights: &[f64; BLASTAA_SIZE],
+    std_prob: &[f64; BLASTAA_SIZE],
+    sbp: &PsiScoreBlk,
+    nsg_compatibility_mode: bool,
+    ratios: &mut [f64; BLASTAA_SIZE],
+    mut pseudocounts: Option<&mut f64>,
+) -> Result<(), PsiError> {
+    for r in 0..BLASTAA_SIZE {
+        if column.query_is_x || std_prob[r] <= K_EPSILON {
+            ratios[r] = 0.0;
+            continue;
+        }
+        let beta = column.pseudo_weight;
+        if let Some(pseudocounts) = pseudocounts.as_deref_mut() {
+            *pseudocounts = beta;
+        }
+        let mut pseudo = 0.0;
+        for i in 0..BLASTAA_SIZE {
+            if sbp.matrix[r][i] != BLAST_SCORE_MIN {
+                pseudo += match_weights[i] * sbp.freq_ratios[r][i];
+            }
+        }
+        pseudo *= beta;
+        let numerator = column.observations * match_weights[r] / std_prob[r] + pseudo;
+        let denominator = column.observations + beta;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2162-2166
+        if nsg_compatibility_mode && denominator == 0.0 {
+            return Err(PsiError::Unknown);
+        }
+        let q_over_p_estimate = numerator / denominator;
+        ratios[r] = q_over_p_estimate * std_prob[r];
+    }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:3068-3084
-// ```c
-//    expno[0] = 0;
-//    for (j=1;j<MAX_IND_OBSERVATIONS;++j) {
-//      weighted_sum = 0;
-//      for (k=0;k<EFFECTIVE_ALPHABET;++k)
-//        weighted_sum += exp(j*log(1.0-backgroundProbabilities[k]));
-//      expno[j] = EFFECTIVE_ALPHABET-weighted_sum;
-//    }
-// ```
 // `expno[MAX_IND_OBSERVATIONS]` is never written nor read (`s_effectiveObservations` stops at
 // `MAX_IND_OBSERVATIONS - 1`).
 fn initialize_exp_num_observations(background: &[f64; 20]) -> [f64; MAX_IND_OBSERVATIONS] {
@@ -1430,43 +843,17 @@ fn initialize_exp_num_observations(background: &[f64; 20]) -> [f64; MAX_IND_OBSE
     expno
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:3135-3175
-// ```c
-//  if (align_blk->pos_extnt[columnNumber].left < 0)
-//    return(0);
-//  if (align_blk->pos_extnt[columnNumber].right >= queryLength)
-//    return(0);
-//
-//  halfNumColumns = MAX(1,(align_blk->pos_extnt[columnNumber].right -
-//                          align_blk->pos_extnt[columnNumber].left+2)/2);
-//  k = EFFECTIVE_ALPHABET;
-//  columnsAccountedFor = 0;
-//  totalDistinctCounts = 0;
-//  while (columnsAccountedFor < halfNumColumns) {
-//    ASSERT(k >= 0);
-//    totalDistinctCounts += (seq_weights->posDistinctDistrib[columnNumber][k] *k);
-//    columnsAccountedFor += seq_weights->posDistinctDistrib[columnNumber][k];
-//    if (columnsAccountedFor > halfNumColumns) {
-//      totalDistinctCounts -=
-//        ((columnsAccountedFor - halfNumColumns) * k);
-//      columnsAccountedFor = halfNumColumns;
-//    }
-//    k--;
-//  }
-//  aveDistinctAA = ((double) totalDistinctCounts)/
-//    ((double) columnsAccountedFor);
-//
-//  for (i=1;i<MAX_IND_OBSERVATIONS && expno[i]<=aveDistinctAA;++i);
-//  indep = (i==MAX_IND_OBSERVATIONS) ? i :
-//    i-(expno[i]-aveDistinctAA)/(expno[i]-expno[i-1]);
-//  indep = MIN(indep, seq_weights->posNumParticipating[columnNumber]);
-//  indep = MAX(0,indep - 1);
-//  return(indep);
-// ```
-// The distribution of a column whose extent was set holds one count per column of the extent
-// (`_PSICalculateNormalizedSequenceWeights`), at least `halfNumColumns`, so `k` stays at 0 or
-// above. The loop's `k >= 0` stands for NCBI's `ASSERT(k >= 0)`, which only debug builds check:
-// a release build of NCBI would read before the row there; LOSAT stops instead (not reached).
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:3135-3175, 1580-1616
+// The distribution of a column that `_PSIComputeSequenceWeights` fills holds one count per
+// column of the extent (`_PSICalculateNormalizedSequenceWeights`), at least `halfNumColumns`, so
+// `k` stays at 0 or above there. A column it skips (`blast_psi_priv.c:1583-1593`: one matching
+// sequence or none) keeps a row of zeros and a `posNumParticipating` of 0, while the extent that
+// another sequence's aligned run gave it stays set (a lower-case master residue, which the MSA
+// reader leaves unaligned, under such a run: row db.ps.inmsa.r.lower.q). There NCBI's walk
+// passes `k = 0` and reads before the row (its check that `k` stays at 0 or above, :3152, is
+// compiled only into debug builds), and returns 0 whatever it reads: `MIN` with the participating count of 0 and
+// `MAX(0, indep - 1)` (:3173-3174). The loop's `k >= 0` stops LOSAT at the row's start; the
+// result is the same 0 (`0 / 0` is NaN, and `NaN < 0.0` is false).
 fn effective_observations(
     align_blk: &AlignedBlock,
     seq_weights: &SequenceWeights,
@@ -1506,7 +893,7 @@ fn effective_observations(
         i as f64 - (expno[i] - ave_distinct_aa) / (expno[i] - expno[i - 1])
     };
     let participating = seq_weights.pos_num_participating[column] as f64;
-    // MIN(a, b) and MAX(a, b) as NCBI's macros compare.
+    // Minimum and maximum comparison order matching NCBI's `MIN` and `MAX` macros.
     indep = if indep < participating {
         indep
     } else {
@@ -1520,83 +907,14 @@ fn effective_observations(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2972-3004
-// ```c
-//    charOrder[0] =  1;  /*A*/
-//    charOrder[1] =  16; /*R*/
-//    charOrder[2] =  13; /*N*/
-//    charOrder[3] =  4;  /*D*/
-//    charOrder[4] =  3;  /*C*/
-//    charOrder[5] =  15; /*Q*/
-//    charOrder[6] =  5;  /*E*/
-//    charOrder[7] =  7;  /*G*/
-//    charOrder[8] =  8;  /*H*/
-//    charOrder[9] =  9;  /*I*/
-//    charOrder[10] = 11; /*L*/
-//    charOrder[11] = 10; /*K*/
-//    charOrder[12] = 12; /*M*/
-//    charOrder[13] =  6; /*F*/
-//    charOrder[14] = 14; /*P*/
-//    charOrder[15] = 17; /*S*/
-//    charOrder[16] = 18; /*T*/
-//    charOrder[17] = 20; /*W*/
-//    charOrder[18] = 22; /*Y*/
-//    charOrder[19] = 19; /*V*/
-//
-//    for(c = 0; c < EFFECTIVE_ALPHABET; c++)
-//      probabilities[c] = posSearch->match_weights[columnNumber][charOrder[c]];
-// ```
 const CHAR_ORDER: [usize; EFFECTIVE_ALPHABET] = [
     1, 16, 13, 4, 3, 15, 5, 7, 8, 9, 11, 10, 12, 6, 14, 17, 18, 20, 22, 19,
 ];
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:3086-3118
-// ```c
-//   const double kPseudoMult = 500.0;  /* Was PSEUDO_MULTIPLIER */
-//   const double kPseudoNumerator = 0.0457;  /*numerator of entropy-based method, was PSEUDO_NUMERATOR */
-//   const double kPseudoExponent = 0.8;  /*exponent of denominator, was PSEUDO_EXPONENT */
-//   const double kPseudoSmallInitial = 5.5; /*small number of pseudocounts to
-//                               avoid 0 probabilities in entropy-based method, was PSEUDO_SMALL_INITIAL */
-//
-//   s_fillColumnProbabilities(&(columnProbabilitiesInitial[0]), posSearch, columnNumber);
-//   s_adjustColumnProbabilities(&(columnProbabilitiesInitial[0]),
-//                             &(columnProbabilitiesAdjusted[0]),
-//                               kPseudoSmallInitial,
-//                               backgroundProbabilities, observations);
-//   relativeEntropy = s_computeRelativeEntropy(&(columnProbabilitiesAdjusted[0]),
-//                                            backgroundProbabilities);
-//   pseudoDenominator = pow(relativeEntropy, kPseudoExponent);
-//   alpha = kPseudoNumerator/pseudoDenominator;
-//   if (alpha < (1.0 - kPosEpsilon))
-//     returnValue = kPseudoMult * alpha/ (1- alpha);
-//   else
-//     returnValue = PSEUDO_MAX;
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:3014-3060
-// ```c
-//   overallSum = 0.0;
-//   for(c = 0; c < EFFECTIVE_ALPHABET; c++) {
-//     intermediateSums[c] =
-//       (initialProbabilities[c] * observations) +
-//       (standardProbabilities[c] * standardWeight);
-//     overallSum += intermediateSums[c];
-//   }
-//   for(c = 0; c < EFFECTIVE_ALPHABET; c++)
-//     probabilitiesToReturn[c] = intermediateSums[c]/overallSum;
-// ...
-// const double kPosEpsilon = 0.0001; /**< minimum return value of s_computeRelativeEntropy */
-// ...
-//    returnValue = 0.0;
-//    for(c = 0; c < EFFECTIVE_ALPHABET; c++) {
-//      if (newDistribution[c] > kPosEpsilon)
-//        returnValue += (newDistribution[c] *
-//                        log (newDistribution[c]/backgroundProbabilities[c]));
-//    }
-//    if (returnValue < kPosEpsilon)
-//      returnValue = kPosEpsilon;
-// ```
-fn column_specific_pseudocounts(
-    seq_weights: &SequenceWeights,
-    column: usize,
+pub(super) fn column_specific_pseudocounts(
+    match_weights: &[f64; BLASTAA_SIZE],
     background: &[f64; 20],
     observations: f64,
 ) -> f64 {
@@ -1608,7 +926,7 @@ fn column_specific_pseudocounts(
     let mut intermediate_sums = [0.0; EFFECTIVE_ALPHABET];
     let mut overall_sum = 0.0;
     for c in 0..EFFECTIVE_ALPHABET {
-        let initial = seq_weights.match_weights[column][CHAR_ORDER[c]];
+        let initial = match_weights[CHAR_ORDER[c]];
         intermediate_sums[c] = initial * observations + background[c] * K_PSEUDO_SMALL_INITIAL;
         overall_sum += intermediate_sums[c];
     }
@@ -1636,66 +954,6 @@ fn column_specific_pseudocounts(
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2409-2469
-// ```c
-//     ideal_lambda = sbp->kbp_ideal->Lambda;
-//     freq_ratios = _PSIMatrixFrequencyRatiosNew(sbp->name);
-//
-//     /* Each column is a position in the query */
-//     for (i = 0; i < internal_pssm->ncols; i++) {
-//
-//         /* True if all frequencies in column i are zero */
-//         Boolean is_unaligned_column = TRUE;
-//         const Uint4 kResidue = query[i];
-//
-//         for (j = 0; j < (Uint4) sbp->alphabet_size; j++) {
-//
-//             double qOverPEstimate = 0.0;
-//
-//             /* Division compensates for multiplication in
-//              * _PSIComputeFreqRatios */
-//             if (std_probs[j] > kEpsilon) {
-//                 qOverPEstimate =
-//                     internal_pssm->freq_ratios[i][j] / std_probs[j];
-//             }
-//
-//             if (is_unaligned_column && qOverPEstimate != 0.0) {
-//                 is_unaligned_column = FALSE;
-//             }
-//
-//             /* Populate scaled matrix */
-//             if (qOverPEstimate == 0.0 || std_probs[j] < kEpsilon) {
-//                 internal_pssm->scaled_pssm[i][j] = BLAST_SCORE_MIN;
-//             } else {
-//                 double tmp = log(qOverPEstimate)/ideal_lambda;
-//                 internal_pssm->scaled_pssm[i][j] = (int)
-//                     BLAST_Nint(kPSIScaleFactor * tmp);
-//             }
-//
-//             if ( (j == kXResidue || j == kStarResidue) &&
-//                  (sbp->matrix->data[kResidue][kXResidue] != BLAST_SCORE_MIN) ) {
-//                 internal_pssm->scaled_pssm[i][j] =
-//                     sbp->matrix->data[kResidue][j] * kPSIScaleFactor;
-//             }
-//         }
-//
-//         if (is_unaligned_column) {
-//             for (j = 0; j < (Uint4) sbp->alphabet_size; j++) {
-//
-//                 internal_pssm->pssm[i][j] = sbp->matrix->data[kResidue][j];
-//
-//                 if (freq_ratios->data[kResidue][j] != 0.0) {
-//                     double tmp =
-//                         kPSIScaleFactor * freq_ratios->bit_scale_factor *
-//                         log(freq_ratios->data[kResidue][j])/NCBIMATH_LN2;
-//
-//                     internal_pssm->scaled_pssm[i][j] = (int)BLAST_Nint(tmp);
-//                 } else {
-//                     internal_pssm->scaled_pssm[i][j] = BLAST_SCORE_MIN;
-//                 }
-//             }
-//         }
-//     }
-// ```
 pub(super) fn convert_freq_ratios_to_pssm(
     internal: &mut InternalPssm,
     query: &[u8],
@@ -1743,76 +1001,23 @@ pub(super) fn convert_freq_ratios_to_pssm(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2509-2593
-// ```c
-//     factor = 1.0;
-//     for ( ; ; ) {
-//         ...
-//         for (i = 0; i < internal_pssm->ncols; i++) {
-//             for (j = 0; j < internal_pssm->nrows; j++) {
-//                 if (scaled_pssm[i][j] != BLAST_SCORE_MIN) {
-//                     pssm[i][j] =
-//                         (int)BLAST_Nint(factor*scaled_pssm[i][j]/kPSIScaleFactor);
-//                 } else {
-//                     pssm[i][j] = BLAST_SCORE_MIN;
-//                 }
-//             }
-//         }
-//         _PSIUpdateLambdaK((const int**)pssm, query, query_length,
-//                           std_probs, sbp);
-//
-//         new_lambda = sbp->kbp_psi[0]->Lambda;
-//
-//         if (new_lambda > ideal_lambda) {
-//             if (first_time) {
-//                 factor_high = 1.0 + kPositScalingPercent;
-//                 factor = factor_high;
-//                 factor_low = 1.0;
-//                 too_high = TRUE;
-//                 first_time = FALSE;
-//             } else {
-//                 if (too_high == FALSE) {
-//                     break;
-//                 }
-//                 factor_high += (factor_high - 1.0);
-//                 factor = factor_high;
-//             }
-//         } else if (new_lambda > 0) {
-//             if (first_time) {
-//                 factor_high = 1.0;
-//                 factor_low = 1.0 - kPositScalingPercent;
-//                 factor = factor_low;
-//                 too_high = FALSE;
-//                 first_time = FALSE;
-//             } else {
-//                 if (too_high == TRUE) {
-//                     break;
-//                 }
-//                 factor_low += (factor_low - 1.0);
-//                 factor = factor_low;
-//             }
-//         } else {
-//             return PSIERR_POSITIVEAVGSCORE;
-//         }
-//     }
-//
-//     /* Binary search for kPositScalingNumIterations times */
-//     for (index = 0; index < kPositScalingNumIterations; index++) {
-//         ...
-//         factor = (factor_high + factor_low)/2;
-//         ... (the same rescaling and _PSIUpdateLambdaK)
-//         if (new_lambda > ideal_lambda) {
-//             factor_low = factor;
-//         } else {
-//             factor_high = factor;
-//         }
-//     }
-// ```
 /// Returns `kbp_psi[0]` after the scaling: the block of its last `_PSIUpdateLambdaK`.
+///
+/// `stale` is `kbp_psi[0]` before the scaling where the caller models it (makeprofiledb's engine
+/// on frequency ratios, `pssm_from_freq_ratios_engine`): at a factor whose PSSM gives
+/// `_PSIComputeScoreProbabilities` no score frequencies (`factor_one_score_range_is_valid`),
+/// `_PSIUpdateLambdaK` leaves the block as it was and the search reads its Lambda again. A PSSM
+/// that never leaves that range makes NCBI's bracket search grow its factor without end; LOSAT
+/// stops with [`PsiError::ScalingUndefined`] where a score of the rescaled PSSM leaves `int`
+/// (`rescale`). `None` (psiblast) takes such a PSSM as one without Lambda (-1,
+/// [`PsiError::PositiveAvgScore`]): a round's scores never reach it (cited above
+/// `compute_score_probabilities`), and psiblast's `-in_pssm` refuses that error.
 pub(super) fn scale_matrix(
     query: &[u8],
     std_probs: &[f64; BLASTAA_SIZE],
     internal: &mut InternalPssm,
     sbp: &PsiScoreBlk,
+    stale: Option<KarlinBlk>,
 ) -> Result<KarlinBlk, PsiError> {
     let ideal_lambda = sbp.ideal_lambda;
     let mut first_time = true;
@@ -1820,10 +1025,18 @@ pub(super) fn scale_matrix(
     let mut factor_low = 1.0;
     let mut factor_high = 1.0;
     let mut too_high = true;
-    let mut kbp_psi;
+    let mut kbp_psi = stale.unwrap_or(KarlinBlk {
+        lambda: -1.0,
+        k: -1.0,
+        h: -1.0,
+    });
+    let update = |internal: &InternalPssm, kbp_psi: &mut KarlinBlk| match stale {
+        Some(_) if !factor_one_score_range_is_valid(&internal.pssm, query) => {}
+        _ => *kbp_psi = update_lambda_k(&internal.pssm, query, std_probs),
+    };
     loop {
-        rescale(internal, factor);
-        kbp_psi = update_lambda_k(&internal.pssm, query, std_probs);
+        rescale(internal, factor, stale.is_some())?;
+        update(internal, &mut kbp_psi);
         let new_lambda = kbp_psi.lambda;
         if new_lambda > ideal_lambda {
             if first_time {
@@ -1859,8 +1072,8 @@ pub(super) fn scale_matrix(
     }
     for _ in 0..K_POSIT_SCALING_NUM_ITERATIONS {
         factor = (factor_high + factor_low) / 2.0;
-        rescale(internal, factor);
-        kbp_psi = update_lambda_k(&internal.pssm, query, std_probs);
+        rescale(internal, factor, stale.is_some())?;
+        update(internal, &mut kbp_psi);
         let new_lambda = kbp_psi.lambda;
         if new_lambda > ideal_lambda {
             factor_low = factor;
@@ -1871,54 +1084,34 @@ pub(super) fn scale_matrix(
     Ok(kbp_psi)
 }
 
-/// The rescaling of `_PSIScaleMatrix`'s loops (quoted above `scale_matrix`).
-fn rescale(internal: &mut InternalPssm, factor: f64) {
+/// The rescaling of `_PSIScaleMatrix`'s loops (cited above `scale_matrix`). With `checked`
+/// (makeprofiledb's engine, whose factor can grow without end) a score past `int` stops the
+/// scaling: `BLAST_Nint`'s conversion of it to `long` and NCBI's narrowing to `int` leave C's
+/// defined behaviour there.
+fn rescale(internal: &mut InternalPssm, factor: f64, checked: bool) -> Result<(), PsiError> {
     for (pssm, scaled) in internal.pssm.iter_mut().zip(&internal.scaled_pssm) {
         for (score, &scaled) in pssm.iter_mut().zip(scaled) {
             *score = if scaled != BLAST_SCORE_MIN {
-                blast_nint(factor * scaled as f64 / K_PSI_SCALE_FACTOR as f64) as i32
+                let value = factor * scaled as f64 / K_PSI_SCALE_FACTOR as f64;
+                if checked && !int_holds(value) {
+                    return Err(PsiError::ScalingUndefined);
+                }
+                blast_nint(value) as i32
             } else {
                 BLAST_SCORE_MIN
             };
         }
     }
+    Ok(())
+}
+
+/// Whether `value` rounds (`BLAST_Nint`) or truncates (`(int)`) to an `int`.
+fn int_holds(value: f64) -> bool {
+    value > i32::MIN as f64 - 0.5 && value < i32::MAX as f64 + 0.5
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2732-2753
-// ```c
-//     Blast_ScoreFreq* score_freqs =
-//         _PSIComputeScoreProbabilities(pssm, query, query_length,
-//                                       std_probs, sbp);
-//
-//     /* Calculate lambda and K */
-//     Blast_KarlinBlkUngappedCalc(sbp->kbp_psi[0], score_freqs);
-//
-//     ASSERT(sbp->kbp_ideal);
-//     ASSERT(sbp->kbp_psi[0]);
-//     ASSERT(sbp->kbp_gap_std[0]);
-//     ASSERT(sbp->kbp_gap_psi[0]);
-//
-//     sbp->kbp_gap_psi[0]->K =
-//         sbp->kbp_psi[0]->K * sbp->kbp_gap_std[0]->K / sbp->kbp_ideal->K;
-//     sbp->kbp_gap_psi[0]->logK = log(sbp->kbp_gap_psi[0]->K);
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2699-2734
-// ```c
-//    kbp->Lambda = Blast_KarlinLambdaNR(sfp, BLAST_KARLIN_LAMBDA0_DEFAULT);
-//    if (kbp->Lambda < 0.)
-//       goto ErrExit;
-//    ...
-//    kbp->H = BlastKarlinLtoH(sfp, kbp->Lambda);
-//    if (kbp->H < 0.)
-//       goto ErrExit;
-//    ...
-//    kbp->K = BlastKarlinLHtoK(sfp, kbp->Lambda, kbp->H);
-//    if (kbp->K < 0.)
-//       goto ErrExit;
-//    ...
-// ErrExit:
-//    kbp->Lambda = kbp->H = kbp->K = -1.;
-// ```
 /// `kbp_psi[0]` after `_PSIUpdateLambdaK`: Lambda, K and H, all -1 when any of them cannot be
 /// computed. The gapped PSI K that the call also sets depends on this block only
 /// (`gapped_psi_k`), so it is computed once, from the last block.
@@ -1942,37 +1135,39 @@ fn update_lambda_k(
     }
 }
 
-/// `sbp->kbp_gap_psi[0]->K` after `_PSIUpdateLambdaK` (quoted above `update_lambda_k`).
+/// `sbp->kbp_gap_psi[0]->K` after `_PSIUpdateLambdaK` (cited above `update_lambda_k`).
 pub(super) fn gapped_psi_k(kbp_psi: KarlinBlk, sbp: &PsiScoreBlk) -> f64 {
     kbp_psi.k * sbp.gap_std_k / sbp.ideal_k
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:385-414
+/// `_PSICreateAndScalePssmFromFrequencyRatios`, the end of both of NCBI's PSSM engines (from an
+/// alignment, `PSICreatePssmWithDiagnostics`, and from conserved domains, `PSICreatePssmFromCDD`):
+/// the frequency ratios made scores and scaled to the query's ungapped Lambda. Returns the
+/// ungapped block that the scaling leaves (`kbp_psi[0]`) and the gapped one with its K
+/// (`kbp_gap_psi[0]`). `ungapped_block_missing`: the score block has no `kbp_psi[0]`
+/// (`PsiOptions::ungapped_block_missing`).
+pub(super) fn create_and_scale_pssm(
+    internal: &mut InternalPssm,
+    query: &[u8],
+    sbp: &PsiScoreBlk,
+    std_probs: &[f64; BLASTAA_SIZE],
+    ungapped_block_missing: bool,
+) -> Result<(KarlinBlk, KarlinBlk), PsiError> {
+    convert_freq_ratios_to_pssm(internal, query, sbp, std_probs);
+    if ungapped_block_missing {
+        return Err(PsiError::NoUngappedKarlinBlock);
+    }
+    let ungapped = scale_matrix(query, std_probs, internal, sbp, None)?;
+    let gapped = KarlinBlk {
+        k: gapped_psi_k(ungapped, sbp),
+        ..sbp.gap_psi
+    };
+    Ok((ungapped, gapped))
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2100-2119
-// ```c
-// BlastScoreChk(Int4 lo, Int4 hi)
-// {
-//    if (lo >= 0 || hi <= 0 ||
-//          lo < BLAST_SCORE_MIN || hi > BLAST_SCORE_MAX)
-//       return 1;
-//
-//    if (hi - lo > BLAST_SCORE_RANGE_MAX)
-//       return 1;
-//
-//    return 0;
-// }
-// ...
-//    if (BlastScoreChk(score_min, score_max) != 0)
-//       return NULL;
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2699-2704
-// ```c
-// Blast_KarlinBlkUngappedCalc(Blast_KarlinBlk* kbp, Blast_ScoreFreq* sfp)
-// {
-//
-//
-//    if (kbp == NULL || sfp == NULL)
-//       return 1;
-// ```
 /// Whether `Blast_ScoreFreqNew` makes the score frequencies of `pssm` in
 /// `_PSIComputeScoreProbabilities` (the range of the 20 standard letters' scores over the
 /// positions that are not X, without `BLAST_SCORE_MIN` and `BLAST_SCORE_MAX`, passes
@@ -1994,28 +1189,7 @@ fn factor_one_score_range_is_valid(pssm: &[[i32; BLASTAA_SIZE]], query: &[u8]) -
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:355-378
-// ```c
-//     std_prob = BLAST_GetStandardAaProbabilities();
-//     *pssm = PSIMatrixNew(query_length, (Uint4) sbp->alphabet_size);
-//     internal_pssm = _PSIInternalPssmDataNew(query_length, sbp->alphabet_size);
-//     ...
-//     _PSICopyMatrix_double(internal_pssm->freq_ratios, freq_ratios,
-//                           internal_pssm->ncols, internal_pssm->nrows);
-//
-//     status = _PSICreateAndScalePssmFromFrequencyRatios(internal_pssm,
-//                                                        query, query_length,
-//                                                        std_prob, sbp,
-//                                                        impala_scaling_factor);
-//     ...
-//     s_PSISavePssm(internal_pssm, sbp, *pssm);
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:399-414
-// ```c
-//     status = _PSIConvertFreqRatiosToPSSM(internal_pssm, query, sbp, std_prob);
-//     ...
-//     if (impala_scaling_factor == kPSSM_NoImpalaScaling) {
-//         status = _PSIScaleMatrix(query, std_prob, internal_pssm, sbp);
-// ```
 /// `PSICreatePssmFromFrequencyRatios` without IMPALA's scaling (`CPsiBlastInputFreqRatios`'s
 /// default): the scores of the PSSM of `freq_ratios` (28 per position) and `kbp_psi[0]` of its
 /// scaling.
@@ -2028,54 +1202,227 @@ pub(super) fn pssm_from_freq_ratios(
     let mut internal = InternalPssm::new(query.len());
     internal.freq_ratios.copy_from_slice(freq_ratios);
     convert_freq_ratios_to_pssm(&mut internal, query, sbp, &std_probs);
-    let ungapped = scale_matrix(query, &std_probs, &mut internal, sbp)?;
+    let ungapped = scale_matrix(query, &std_probs, &mut internal, sbp, None)?;
     Ok((internal.into_scores(), ungapped))
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:715-742
-// ```c
-//     _PSICopyMatrix_int(internal_pssm->pssm, posSearch->posMatrix,
-//                        internal_pssm->ncols, internal_pssm->nrows);
-//     _PSICopyMatrix_int(internal_pssm->scaled_pssm,
-//                        posSearch->posPrivateMatrix,
-//                        internal_pssm->ncols, internal_pssm->nrows);
-//     _PSICopyMatrix_double(internal_pssm->freq_ratios,
-//                           posSearch->posFreqs, internal_pssm->ncols,
-//                           internal_pssm->nrows);
-//     status = _PSIConvertFreqRatiosToPSSM(internal_pssm, query, sbp,
-//                                          compactSearch->standardProb);
-//     ...
-//     status = Kappa_impalaScaling(posSearch, compactSearch, (double)
-//                                  scale_factor, FALSE, sbp);
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:343-381
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:399-414
+/// `PSICreatePssmFromFrequencyRatios` as `CPssmEngine` runs it for `CPsiBlastInputFreqRatios`
+/// (makeprofiledb's PSSMs of frequency ratios only): the scores of `freq_ratios` (28 per
+/// position) scaled by `_PSIScaleMatrix` when `impala_scaling_factor` is
+/// `kPSSM_NoImpalaScaling` (1.0), by `_IMPALAScaleMatrix` otherwise, and `kbp_psi[0]` after the
+/// scaling. `kbp_psi` is `kbp_psi[0]` of the engine's score block before it (the query's ungapped
+/// block, which `_PSIUpdateLambdaK` keeps where it computes none).
+pub(super) fn pssm_from_freq_ratios_engine(
+    query: &[u8],
+    freq_ratios: &[[f64; BLASTAA_SIZE]],
+    sbp: &PsiScoreBlk,
+    kbp_psi: KarlinBlk,
+    impala_scaling_factor: f64,
+) -> Result<(Vec<[i32; BLASTAA_SIZE]>, KarlinBlk), PsiError> {
+    let std_probs = crate::stats::karlin_calc::compute_std_aa_composition();
+    let mut internal = InternalPssm::new(query.len());
+    internal.freq_ratios.copy_from_slice(freq_ratios);
+    convert_freq_ratios_to_pssm(&mut internal, query, sbp, &std_probs);
+    let ungapped = if impala_scaling_factor == 1.0 {
+        scale_matrix(query, &std_probs, &mut internal, sbp, Some(kbp_psi))?
+    } else {
+        impala_scale_matrix(
+            query,
+            &std_probs,
+            &mut internal,
+            sbp,
+            kbp_psi,
+            impala_scaling_factor,
+        )?
+    };
+    Ok((internal.into_scores(), ungapped))
+}
+
+/// `PRO_TRUE_ALPHABET_SIZE` letters of `trueCharPositions`, the NCBIstdaa codes `fillSfp` reads.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_posit.c:39-40
+const TRUE_CHAR_POSITIONS: [usize; 20] = [
+    1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22,
+];
+
+/// `kScoreMatrixScoreRange`: the span of scores `fillSfp` takes.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_posit.h:49
+const K_SCORE_MATRIX_SCORE_RANGE: i32 = 10000;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_posit.c:168-214
+/// `fillSfp` of the PSSM `matrix` (its positions all count, X too): the score probabilities from
+/// the smallest score that is not `BLAST_SCORE_MIN` to the largest, with their average; `Ok(None)`
+/// where the scores span `kScoreMatrixScoreRange` or more (NCBI's NULL). A PSSM whose scores of
+/// the 20 letters are all `BLAST_SCORE_MIN` or `BLAST_SCORE_MAX` and more leaves NCBI's smallest
+/// score at `BLAST_SCORE_MAX` and points its probabilities outside its array:
+/// [`PsiError::ScalingUndefined`].
+fn fill_sfp(
+    matrix: &[[i32; BLASTAA_SIZE]],
+    std_probs: &[f64; BLASTAA_SIZE],
+) -> Result<Option<(Vec<f64>, i32, i32)>, PsiError> {
+    let (mut min_score, mut max_score) = (BLAST_SCORE_MAX, BLAST_SCORE_MIN);
+    for row in matrix {
+        for &k in &TRUE_CHAR_POSITIONS {
+            if row[k] != BLAST_SCORE_MIN && row[k] < min_score {
+                min_score = row[k];
+            }
+            if row[k] > max_score {
+                max_score = row[k];
+            }
+        }
+    }
+    if min_score == BLAST_SCORE_MAX {
+        return Err(PsiError::ScalingUndefined);
+    }
+    if max_score as i64 - min_score as i64 >= K_SCORE_MATRIX_SCORE_RANGE as i64 {
+        return Ok(None);
+    }
+    let mut sprob = vec![0.0; (max_score - min_score + 1) as usize];
+    let one_pos_frac = 1.0 / matrix.len() as f64;
+    for row in matrix {
+        for &k in &TRUE_CHAR_POSITIONS {
+            if row[k] >= min_score {
+                sprob[(row[k] - min_score) as usize] += one_pos_frac * std_probs[k];
+            }
+        }
+    }
+    Ok(Some((sprob, min_score, max_score)))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2597-2623
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_posit.c:228-366
+/// `_IMPALAScaleMatrix` (`impalaScaleMatrix` with its binary search): the scaled PSSM of
+/// `internal.scaled_pssm` scaled by `scaling_factor` replaces both of `internal`'s PSSMs, and the
+/// result is `kbp_psi[0]` after its `_PSIUpdateLambdaK` (`kbp_psi`, the block before it, where
+/// that call computes none). `fillSfp`'s NULL is NCBI's status 1
+/// ([`PsiError::ImpalaScoreRange`]). The bracket search has no error of its own: a Lambda of -1
+/// (`Blast_KarlinLambdaNR`'s failure) counts as too small, so the factor can shrink without end;
+/// a score that the truncation `(int)` cannot hold stops it ([`PsiError::ScalingUndefined`]).
+fn impala_scale_matrix(
+    query: &[u8],
+    std_probs: &[f64; BLASTAA_SIZE],
+    internal: &mut InternalPssm,
+    sbp: &PsiScoreBlk,
+    kbp_psi: KarlinBlk,
+    scaling_factor: f64,
+) -> Result<KarlinBlk, PsiError> {
+    let lambda = sbp.ideal_lambda / scaling_factor;
+    let div_factor = K_PSI_SCALE_FACTOR as f64 / scaling_factor;
+    let lambda_guess = kbp_psi.lambda / scaling_factor;
+    let mut factor = 1.0;
+    let (mut factor_low, mut factor_high) = (1.0, 1.0);
+    let mut too_high = true;
+    let mut first_time = true;
+    // `posMatrix`: a matrix of its own (`Kappa_posSearchItemsNew`), `posPrivateMatrix` the
+    // scaled PSSM itself.
+    let mut matrix = vec![[0i32; BLASTAA_SIZE]; query.len()];
+    let truncate = |matrix: &mut [[i32; BLASTAA_SIZE]],
+                    private: &[[i32; BLASTAA_SIZE]],
+                    factor: f64|
+     -> Result<(), PsiError> {
+        for (row, private) in matrix.iter_mut().zip(private) {
+            for (score, &private) in row.iter_mut().zip(private) {
+                *score = if private == BLAST_SCORE_MIN {
+                    BLAST_SCORE_MIN
+                } else {
+                    let value = (factor * private as f64) / div_factor;
+                    if !(value > i32::MIN as f64 - 1.0 && value < i32::MAX as f64 + 1.0) {
+                        return Err(PsiError::ScalingUndefined);
+                    }
+                    value as i32
+                };
+            }
+        }
+        Ok(())
+    };
+    let new_lambda_at = |matrix: &[[i32; BLASTAA_SIZE]]| -> Result<f64, PsiError> {
+        let Some((sprob, min_score, max_score)) = fill_sfp(matrix, std_probs)? else {
+            return Err(PsiError::ImpalaScoreRange);
+        };
+        Ok(crate::stats::karlin_calc::calc_lambda_of_score_probs(
+            sprob,
+            min_score,
+            max_score,
+            lambda_guess,
+        ))
+    };
+    loop {
+        truncate(&mut matrix, &internal.scaled_pssm, factor)?;
+        let new_lambda = new_lambda_at(&matrix)?;
+        if new_lambda > lambda {
+            if first_time {
+                factor_high = 1.0 + K_POSIT_SCALING_PERCENT;
+                factor = factor_high;
+                factor_low = 1.0;
+                too_high = true;
+                first_time = false;
+            } else {
+                if !too_high {
+                    break;
+                }
+                factor_high += factor_high - 1.0;
+                factor = factor_high;
+            }
+        } else if first_time {
+            factor_high = 1.0;
+            factor_low = 1.0 - K_POSIT_SCALING_PERCENT;
+            factor = factor_low;
+            too_high = false;
+            first_time = false;
+        } else {
+            if too_high {
+                break;
+            }
+            factor_low += factor_low - 1.0;
+            factor = factor_low;
+        }
+    }
+    for _ in 0..K_POSIT_SCALING_NUM_ITERATIONS {
+        factor = 0.5 * (factor_high + factor_low);
+        truncate(&mut matrix, &internal.scaled_pssm, factor)?;
+        let new_lambda = new_lambda_at(&matrix)?;
+        if new_lambda > lambda {
+            factor_low = factor;
+        } else {
+            factor_high = factor;
+        }
+    }
+    for (row, private) in matrix.iter_mut().zip(&internal.scaled_pssm) {
+        for (score, &private) in row.iter_mut().zip(private) {
+            if private != BLAST_SCORE_MIN {
+                let value = private as f64 * factor / K_PSI_SCALE_FACTOR as f64;
+                if !int_holds(value) {
+                    return Err(PsiError::ScalingUndefined);
+                }
+                *score = blast_nint(value) as i32;
+            }
+        }
+    }
+    let kbp_psi = if factor_one_score_range_is_valid(&matrix, query) {
+        update_lambda_k(&matrix, query, std_probs)
+    } else {
+        kbp_psi
+    };
+    let scalefactor = scaling_factor / K_PSI_SCALE_FACTOR as f64;
+    for row in internal.scaled_pssm.iter_mut() {
+        for score in row.iter_mut() {
+            if *score != BLAST_SCORE_MIN {
+                let value = *score as f64 * factor * scalefactor;
+                if !int_holds(value) {
+                    return Err(PsiError::ScalingUndefined);
+                }
+                *score = blast_nint(value) as i32;
+            }
+        }
+    }
+    // `_PSICopyMatrix_int` of `scaled_pssm` into `pssm`: the scaled PSSM is the result.
+    internal.pssm.clone_from(&internal.scaled_pssm);
+    Ok(kbp_psi)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:715-743
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_posit.c:357-386
-// ```c
-//     for (c = 0; c < dim1; c++) {
-//         for (a = 0; a < dim2; a++) {
-//             if (BLAST_SCORE_MIN != private_matrix[c][a]) {
-//                 matrix[c][a] = (int)BLAST_Nint((double) private_matrix[c][a] *
-//                                         factor / kPSIScaleFactor);
-//             }
-//         }
-//     }
-//
-//     _PSIUpdateLambdaK((const int**) matrix,
-//                       compactSearch->query,
-//                       compactSearch->qlength,
-//                       compactSearch->standardProb,
-//                       sbp);
-//
-//     scalefactor = ((double) scalingFactor) / kPSIScaleFactor;
-//     for (c = 0; c < dim1; c++) {
-//         for (a = 0; a < dim2; a++) {
-//             if (BLAST_SCORE_MIN != private_matrix[c][a]) {
-//                 private_matrix[c][a] =
-//                     (int)BLAST_Nint((double) private_matrix[c][a] * factor *
-//                              scalefactor);
-//             }
-//         }
-//     }
-// ```
 /// `s_ScalePosMatrix` of the position-based composition-based statistics: the scaled PSSM
 /// (`posPrivateMatrix`, the redo's `startMatrix`) and `kbp_psi[0]` of the factor-1 PSSM
 /// (`posMatrix`), or `None` where `_PSIUpdateLambdaK` leaves `kbp_psi[0]` as it was
@@ -2115,16 +1462,6 @@ pub(super) fn scale_pos_matrix(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1795-1815
-// ```c
-// static BLAST_LetterProb Robinson_prob[] = {
-//       { 'A', 78.05 },
-//       { 'C', 19.25 },
-//       { 'D', 53.64 },
-//       ...
-//       { 'W', 13.30 },
-//       { 'Y', 32.16 }
-//    };
-// ```
 // `Blast_GetStdAlphabet` (blast_stat.c:1863-1883) gives these letters in NCBIstdaa, in this order.
 const STD_ALPHABET: [u8; 20] = [
     ncbistdaa::A,
@@ -2150,65 +1487,8 @@ const STD_ALPHABET: [u8; 20] = [
 ];
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2675-2727
-// ```c
-//     effective_length = _PSISequenceLengthWithoutX(query, query_length);
-//
-//     /* Get the minimum and maximum scores */
-//     for (p = 0; p < query_length; p++) {
-//         if (query[p] == kXResidue) {
-//             continue;
-//         }
-//         for (r = 0; r < alphabet_size; r++) {
-//             const int kScore = pssm[p][aa_alphabet[r]];
-//
-//             if (kScore <= BLAST_SCORE_MIN || kScore >= BLAST_SCORE_MAX) {
-//                 continue;
-//             }
-//             max_score = MAX(kScore, max_score);
-//             min_score = MIN(kScore, min_score);
-//         }
-//     }
-//     ...
-//     score_freqs = Blast_ScoreFreqNew(min_score, max_score);
-//     ...
-//     score_freqs->obs_min = min_score;
-//     score_freqs->obs_max = max_score;
-//     for (p = 0; p < query_length; p++) {
-//         if (query[p] == kXResidue) {
-//             continue;
-//         }
-//
-//         for (r = 0; r < alphabet_size; r++) {
-//             const int kScore = pssm[p][aa_alphabet[r]];
-//
-//             if (kScore <= BLAST_SCORE_MIN || kScore >= BLAST_SCORE_MAX) {
-//                 continue;
-//             }
-//
-//             /* Increment the weight for the score in position p, residue r */
-//             score_freqs->sprob[kScore] +=
-//                 (std_probs[aa_alphabet[r]]/effective_length);
-//         }
-//     }
-//
-//     ASSERT(score_freqs->score_avg == 0.0);
-//     for (s = min_score; s <= max_score; s++) {
-//         score_freqs->score_avg += (s * score_freqs->sprob[s]);
-//     }
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2102-2104, 2118-2119 and
 // 2703-2704
-// ```c
-//    if (lo >= 0 || hi <= 0 ||
-//          lo < BLAST_SCORE_MIN || hi > BLAST_SCORE_MAX)
-//       return 1;
-//    ...
-//    if (BlastScoreChk(score_min, score_max) != 0)
-//       return NULL;
-//    ...
-//    if (kbp == NULL || sfp == NULL)
-//       return 1;
-// ```
 // NCBI's `Blast_ScoreFreqNew` returns NULL when the PSSM's smallest score is 0 or more or its
 // largest 0 or less; `Blast_KarlinBlkUngappedCalc` then leaves `kbp_psi[0]` as it was (the
 // previous Lambda). The scaled scores of a BLOSUM62 round (the only matrix LOSAT's psiblast
@@ -2254,89 +1534,7 @@ fn compute_score_probabilities(
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2826-2898
-// ```c
-//     if (diagnostics->information_content) {
-//         double* info = _PSICalculateInformationContentFromFreqRatios(
-//                 internal_pssm->freq_ratios, seq_weights->std_prob,
-//                 diagnostics->query_length,
-//                 diagnostics->alphabet_size);
-//         ...
-//     if (diagnostics->weighted_residue_freqs) {
-//         for (p = 0; p < diagnostics->query_length; p++) {
-//             for (r = 0; r < diagnostics->alphabet_size; r++) {
-//                 diagnostics->weighted_residue_freqs[p][r] =
-//                     seq_weights->match_weights[p][r];
-//             }
-//         }
-//     }
-//
-//     if (diagnostics->frequency_ratios) {
-//         for (p = 0; p < diagnostics->query_length; p++) {
-//             for (r = 0; r < diagnostics->alphabet_size; r++) {
-//                 diagnostics->frequency_ratios[p][r] =
-//                     internal_pssm->freq_ratios[p][r];
-//             }
-//         }
-//     }
-//
-//     if (diagnostics->gapless_column_weights) {
-//         for (p = 0; p < diagnostics->query_length; p++) {
-//             if (msa->num_matching_seqs[p] > 1
-//                 && msa->cell[0][p].letter != kXResidue) {
-//
-//                 diagnostics->gapless_column_weights[p] =
-//                     seq_weights->gapless_column_weights[p]
-//                     / internal_pssm->pseudocounts[p];
-//
-//                 diagnostics->gapless_column_weights[p] *=
-//                     (seq_weights->sigma[p] / aligned_block->size[p] - 1);
-//             }
-//             else {
-//                 diagnostics->gapless_column_weights[p] = 0.0;
-//             }
-//         }
-//     }
-//
-//     if (diagnostics->sigma) {
-//         for (p = 0; p < diagnostics->query_length; p++) {
-//             diagnostics->sigma[p] = seq_weights->sigma[p];
-//         }
-//     }
-//
-//     if (diagnostics->interval_sizes) {
-//         for (p = 0; p < diagnostics->query_length; p++) {
-//             diagnostics->interval_sizes[p] = aligned_block->size[p];
-//         }
-//     }
-//
-//     if (diagnostics->num_matching_seqs) {
-//         for (p = 0; p < diagnostics->query_length; p++) {
-//             diagnostics->num_matching_seqs[p] = msa->num_matching_seqs[p];
-//         }
-//     }
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2360-2378
-// ```c
-//     for (p = 0; p < query_length; p++) {
-//
-//         double info_sum = 0.0;
-//
-//         for (r = 0; r < alphabet_sz; r++) {
-//
-//             if (std_prob[r] > kEpsilon) {
-//                 /* Division compensates for multiplication in
-//                  * _PSIComputeFreqRatios */
-//                 double qOverPEstimate = freq_ratios[p][r] / std_prob[r];
-//                 if (qOverPEstimate > kEpsilon) {
-//                     info_sum +=
-//                         freq_ratios[p][r] * log(qOverPEstimate) / NCBIMATH_LN2;
-//                 }
-//             }
-//
-//         }
-//         retval[p] = info_sum;
-//     }
-// ```
 // Each diagnostic is computed only when `request` asks for it (`PSIDiagnosticsResponseNew`
 // allocates only those, blast_psi.c:618-714).
 pub(super) fn save_diagnostics(

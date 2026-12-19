@@ -1,0 +1,6 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:180
+@SQ	SN:Query_2	LN:100
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/mask_n.asn -outfmt 17 	PN:blastn
+Subject_1	0	Query_1	1	255	30H180M30H	*	0	0	*	*	AS:i:180	EV:f:2.85107e-96	NM:i:0	PI:f:100.00	BS:f:333.517
+Subject_2	0	Query_2	1	255	100M100H	*	0	0	*	*	AS:i:100	EV:f:4.54379e-52	NM:i:0	PI:f:100.00	BS:f:185.785

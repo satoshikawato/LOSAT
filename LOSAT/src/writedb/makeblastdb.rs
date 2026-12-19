@@ -1,201 +1,138 @@
 //! `losat makeblastdb`: the application layer of makeblastdb
-//! (`c++/src/app/blastdb/makeblastdb.cpp`, `CMakeBlastDBApp`) for FASTA
-//! input and a database of format version 5 or 4 without parsed Seq-ids.
+//! (`c++/src/app/blastdb/makeblastdb.cpp`, `CMakeBlastDBApp`) for FASTA input and for the
+//! sequences of existing databases (`-input_type blastdb`), and a database of format version 5
+//! or 4.
 
+use crate::wording::DATABASE_ERROR;
+use std::ffi::OsString;
 use std::io::{BufRead, Read, Write};
 
-use clap::Args;
-
-use super::build_db::BuildDatabase;
+use super::asn_source::AsnFormat;
+use super::build_db::{endl, stop_at_closed_pipe, BuildDatabase};
 use super::data_size::uint8_to_string_data_size;
 use super::format_guess::appears_fasta;
 use super::mask_data::process::{process_mask_data, MaskDataOptions};
-use super::metadata::{db_files_metadata, last_updated, write_metadata_file, DbMetadata};
+use super::metadata::{db_files_metadata, metadata_user_path, write_metadata_file, DbMetadata};
+use super::ofstream::{end_at_closed_pipe, ended_at_closed_pipe, StreamBuf};
 use super::platform::Platform;
+use super::raw_source::{scan_leaf_tax_ids, RawCopyError, RawSeqDbSource};
 use super::taxid_set::{TaxIdMapError, TaxIdSet};
 use super::time::LocalTime;
-use super::writer::{build_lmdb_file_name, DbVersion, Indices};
+use super::writer::{DbVersion, Indices};
 use super::WriteDbError;
 use crate::blastinput::compressed::{compression_of_name, Compression};
-use crate::blastinput::ncbi_environment::{
-    diag_target, ApplicationSettings, DiagStream, DiagTarget,
-};
-use crate::ncbi_str::string_to_uint8_data_size;
+use crate::blastinput::ncbi_environment::{ApplicationSettings, DiagTarget, PathRules, TextPlace};
+use crate::ncbi_str::string_to_uint8_data_size_bytes;
+use crate::report::ostream::{ends_like_sigpipe, StreamEnd};
+use crate::report::run_files::{LogOutput, OpenFiles, OpenedFile, ToolLog, Unopened};
+use crate::seqdb::date::iso8601_date_time_exception;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
+use std::cell::RefCell;
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:224-244
-// ```c++
-//     arg_desc->SetCurrentGroup("Input options");
-//     arg_desc->AddDefaultKey(kInput, "input_file",
-//                             "Input file/database name",
-//                             CArgDescriptions::eInputFile, "-");
-//     arg_desc->AddDefaultKey("input_type", "type",
-//                              "Type of the data specified in input_file",
-//                              CArgDescriptions::eString, "fasta");
-//     arg_desc->SetConstraint("input_type", &(*new CArgAllow_Strings,
-//                                             "fasta", "blastdb",
-//                                             "asn1_bin",
-//                                             "asn1_txt"));
-//
-//     arg_desc->AddKey(kArgDbType, "molecule_type",
-//                      "Molecule type of target db", CArgDescriptions::eString);
-//     arg_desc->SetConstraint(kArgDbType, &(*new CArgAllow_Strings,
-//                                         "nucl", "prot"));
-//
-//     arg_desc->SetCurrentGroup("Configuration options");
-//     arg_desc->AddOptionalKey(kArgDbTitle, "database_title",
-//                              "Title for BLAST database\n" + dflt,
-//                              CArgDescriptions::eString);
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:292-306
-// ```c++
-//     arg_desc->SetCurrentGroup("Output options");
-//     arg_desc->AddOptionalKey(kOutput, "database_name",
-//                              "Name of BLAST database to be created\n" + dflt +
-//                              "Required if multiple file(s)/database(s) are "
-//                              "provided as input",
-//                              CArgDescriptions::eString);
-//     arg_desc->AddDefaultKey("blastdb_version", "version",
-//                              "Version of BLAST database to be created",
-//                              CArgDescriptions::eInteger,
-//                              NStr::NumericToString(static_cast<int>(eBDB_Version5)));
-//     arg_desc->SetConstraint("blastdb_version",
-//                             new CArgAllow_Integers(eBDB_Version4, eBDB_Version5));
-//     arg_desc->AddDefaultKey("max_file_sz", "number_of_bytes",
-//                             "Maximum file size for BLAST database files",
-//                             CArgDescriptions::eString, "3GB");
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:309-312
-// ```c++
-//     arg_desc->AddOptionalKey("logfile", "File_Name",
-//                              "File to which the program log should be redirected",
-//                              CArgDescriptions::eOutputFile,
-//                              CArgDescriptions::fAppend);
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:246-251
-// ```c++
-//     arg_desc->AddFlag("parse_seqids",
-//                       "Option to parse seqid for FASTA input if set, for all other input types seqids are parsed automatically", true);
-//
-//     arg_desc->AddFlag("hash_index",
-//                       "Create index of sequence hash values.",
-//                       true);
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:319-329
-// ```c++
-//     arg_desc->AddOptionalKey("taxid", "TaxID",
-//                              "Taxonomy ID to assign to all sequences",
-//                              CArgDescriptions::eInteger);
-//     arg_desc->SetConstraint("taxid", new CArgAllowValuesGreaterThanOrEqual(0));
-//     arg_desc->SetDependency("taxid", CArgDescriptions::eExcludes, "taxid_map");
-//
-//     arg_desc->AddOptionalKey("taxid_map", "TaxIDMapFile",
-//              "Text file mapping sequence IDs to taxonomy IDs.\n"
-//              "Format:<SequenceId> <TaxonomyId><newline>",
-//              CArgDescriptions::eInputFile);
-//     arg_desc->SetDependency("taxid_map", CArgDescriptions::eRequires, "parse_seqids");
-// ```
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:257-277
-// ```c++
-//     arg_desc->SetCurrentGroup("Sequence masking options");
-//     arg_desc->AddOptionalKey("mask_data", "mask_data_files",
-//                              "Comma-separated list of input files containing "
-//                              "masking data as produced by NCBI masking "
-//                              "applications (e.g. dustmasker, segmasker, "
-//                              "windowmasker)",
-//                              CArgDescriptions::eString);
-//
-//     arg_desc->AddOptionalKey("mask_id", "mask_algo_ids",
-//                              "Comma-separated list of strings to uniquely "
-//                              "identify the masking algorithm",
-//                              CArgDescriptions::eString);
-//
-//     arg_desc->AddOptionalKey("mask_desc", "mask_algo_descriptions",
-//                              "Comma-separated list of free form strings to "
-//                              "describe the masking algorithm details",
-//                              CArgDescriptions::eString);
-//
-//     arg_desc->SetDependency("mask_id", CArgDescriptions::eRequires, "mask_data");
-//     arg_desc->SetDependency("mask_desc", CArgDescriptions::eRequires, "mask_id");
-// ```
-// LOSAT's parser checks the range of `-taxid`, the exclusion and the requirements (`-taxid_map`
-// needs `-parse_seqids`, `-mask_id` needs `-mask_data`, `-mask_desc` needs `-mask_id`); its errors
-// are the parser's (exit status 2, PD-LOSAT-CLI-NONSEARCH-DIFFERENCES) where NCBI's argument
-// reader prints its usage (exit status 1). `check_arguments` repeats the two dependencies for
-// the library. The options of makeblastdb that LOSAT does not support are not registered;
-// `crate::cli` names them in its error.
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:257-288
+// NCBI's argument reader (`cli::reader`) checks the constraints, the exclusions and the
+// requirements (`-taxid_map` needs `-parse_seqids`, `-mask_id` needs `-mask_data`, `-mask_desc`
+// needs `-mask_id`, `-gi_mask` needs `-parse_seqids` and excludes `-mask_id`, `-gi_mask_name`
+// needs `-mask_data` and `-gi_mask`) of the command line and of a library call, in NCBI's order
+// and words (its usage, exit status 1); `from_args` then reads the arguments it read. The options
+// of makeblastdb that LOSAT does not support are refused by name after the reader
+// (`ncbi_app::args::refusal`).
 /// Arguments of `losat makeblastdb`, under makeblastdb's names.
-#[derive(Args, Debug, Clone)]
-#[command(rename_all = "snake_case")]
+#[derive(Debug, Clone)]
 pub struct MakedbArgs {
-    /// Input FASTA file (`-` is standard input)
-    #[arg(long = "in", default_value = "-", value_name = "input_file")]
-    pub input: String,
-    /// Type of the data specified in input_file (only fasta is supported)
-    #[arg(long, default_value = "fasta", value_name = "type",
-          value_parser = ["fasta", "blastdb", "asn1_bin", "asn1_txt"])]
+    /// Input FASTA or ASN.1 file (`-` is standard input), or the input databases of -input_type
+    /// blastdb
+    pub input: OsString,
+    /// Type of the data specified in input_file (fasta, blastdb, asn1_txt and asn1_bin are
+    /// supported)
     pub input_type: String,
     /// Molecule type of target db
-    #[arg(long, value_name = "molecule_type", value_parser = ["nucl", "prot"])]
     pub dbtype: String,
-    /// Title for BLAST database [default: the input file name given to -in]
-    #[arg(long, value_name = "database_title")]
-    pub title: Option<String>,
+    /// Title for BLAST database [default: the input file name given to -in; for -input_type
+    /// blastdb, the title of the input database]
+    pub title: Option<OsString>,
     /// Name of BLAST database to be created [default: the input file name given to -in]
-    #[arg(long, value_name = "database_name")]
-    pub out: Option<String>,
+    pub out: Option<OsString>,
     /// Version of BLAST database to be created
-    #[arg(long, default_value_t = 5, value_name = "version",
-          value_parser = clap::value_parser!(i32).range(4..=5))]
     pub blastdb_version: i32,
     /// Maximum file size for BLAST database files
-    #[arg(long, default_value = "3GB", value_name = "number_of_bytes")]
-    pub max_file_sz: String,
+    pub max_file_sz: OsString,
+    /// Path prefix for location of database files in metadata
+    pub metadata_output_prefix: Option<OsString>,
     /// File to which the program log should be redirected
-    #[arg(long, value_name = "File_Name")]
-    pub logfile: Option<String>,
+    pub logfile: Option<OsString>,
     /// Create index of sequence hash values.
-    #[arg(long)]
     pub hash_index: bool,
     /// Taxonomy ID to assign to all sequences
-    // NCBI's integer and its constraint (`nonnegative_ncbi_integer`): `0x10` is 16 (NCBI BLAST+
-    // 2.17.0, line RG item E1b probe `makeblastdb.k.taxid.12`: rc 0 with `-dryrun`).
-    #[arg(long, value_name = "TaxID",
-          value_parser = crate::blastinput::value_parsers::nonnegative_ncbi_integer,
-          conflicts_with = "taxid_map")]
+    // NCBI's integer and its constraint, at least 0 (NCBI's reader, `ncbi_app::constraint`): `0x10`
+    // is 16 (NCBI BLAST+ 2.17.0, line RG item E1b probe `makeblastdb.k.taxid.12`: rc 0 with
+    // `-dryrun`).
     pub taxid: Option<i32>,
-    /// Text file mapping sequence IDs to taxonomy IDs. Format:<SequenceId> <TaxonomyId><newline>
-    #[allow(rustdoc::invalid_html_tags, reason = "NCBI's help, printed by clap")]
-    #[arg(long, value_name = "TaxIDMapFile", requires = "parse_seqids")]
-    pub taxid_map: Option<String>,
+    /// Text file mapping sequence IDs to taxonomy IDs. Format: `<SequenceId> <TaxonomyId><newline>`
+    pub taxid_map: Option<OsString>,
     /// Comma-separated list of input files containing masking data as produced by NCBI masking
     /// applications (e.g. dustmasker, segmasker, windowmasker)
-    #[arg(long, value_name = "mask_data_files")]
-    pub mask_data: Option<String>,
+    pub mask_data: Option<OsString>,
     /// Comma-separated list of strings to uniquely identify the masking algorithm
-    #[arg(long, value_name = "mask_algo_ids", requires = "mask_data")]
-    pub mask_id: Option<String>,
+    pub mask_id: Option<OsString>,
     /// Comma-separated list of free form strings to describe the masking algorithm details
-    #[arg(long, value_name = "mask_algo_descriptions", requires = "mask_id")]
-    pub mask_desc: Option<String>,
+    pub mask_desc: Option<OsString>,
+    /// Create GI indexed masking data.
+    pub gi_mask: bool,
+    /// Comma-separated list of masking data output files.
+    pub gi_mask_name: Option<OsString>,
     /// Option to parse seqid for FASTA input if set, for all other input types seqids are
     /// parsed automatically
-    #[arg(long)]
     pub parse_seqids: bool,
+    /// 0x01 Exclude Model
+    // NCBI's integer (`AsInteger`, an `int`: `0x01` is 1, `-1` sets every bit), made an `Uint8`
+    // (makeblastdb.cpp:1227-1230).
+    pub oid_masks: Option<i32>,
+    /// Copy the sequences of -input_type blastdb in a random order, seeded by the clock's second
+    // NCBI's argument is hidden (`fHidden`, makeblastdb.cpp:253-254): its help lists it with
+    // `-help-full` only. LOSAT's help is NCBI's text (`cli::reader`): `-help-full` lists it, `-help` does not.
+    pub randomize: bool,
 }
 
-/// The options of makeblastdb 2.17.0 that `losat makeblastdb` refuses
-/// (makeblastdb.cpp:246-333). `-h` and `-version` are served (`crate::cli`);
-/// `-logfile`, `-parse_seqids`, `-hash_index`, `-taxid`, `-taxid_map`, `-mask_data`, `-mask_id`
-/// and `-mask_desc` are read. `-gi_mask` and `-gi_mask_name` write GI-indexed mask files
-/// (item M4c), which LOSAT does not write yet.
-pub const UNSUPPORTED_OPTIONS: [&str; 5] = [
-    "randomize",
-    "gi_mask",
-    "gi_mask_name",
-    "metadata_output_prefix",
-    "oid_masks",
-];
+impl MakedbArgs {
+    // No NCBI counterpart: NCBI's programs read `CArgs` where their option handles take each value
+    // (line RG DECISIONS K4i-3-1).
+    /// The options of `args`, makeblastdb's arguments as NCBI's argument reader read them
+    /// (`ncbi_app::args`): each key as given, or its default in NCBI's tables where the option
+    /// has one, each flag whether it was given, and the run's state, which the run fills in at
+    /// its start.
+    pub(crate) fn from_args(
+        args: &crate::ncbi_app::args::Args,
+    ) -> Result<Self, crate::ncbi_app::args::NotConverted> {
+        Ok(MakedbArgs {
+            input: args.option_or_default("in")?,
+            input_type: args.option_or_default("input_type")?,
+            dbtype: args.option_or_default("dbtype")?,
+            title: args.given_option("title")?,
+            out: args.given_option("out")?,
+            blastdb_version: args.option_or_default("blastdb_version")?,
+            max_file_sz: args.option_or_default("max_file_sz")?,
+            metadata_output_prefix: args.given_option("metadata_output_prefix")?,
+            logfile: args.given_option("logfile")?,
+            hash_index: args.flag("hash_index"),
+            taxid: args.given_option("taxid")?,
+            taxid_map: args.given_option("taxid_map")?,
+            mask_data: args.given_option("mask_data")?,
+            mask_id: args.given_option("mask_id")?,
+            mask_desc: args.given_option("mask_desc")?,
+            gi_mask: args.flag("gi_mask"),
+            gi_mask_name: args.given_option("gi_mask_name")?,
+            parse_seqids: args.flag("parse_seqids"),
+            oid_masks: args.given_option("oid_masks")?,
+            randomize: args.flag("randomize"),
+        })
+    }
+}
 
 /// How `losat makeblastdb` ends when it does not build a database, or cannot
 /// open the one it built.
@@ -203,9 +140,9 @@ pub const UNSUPPORTED_OPTIONS: [&str; 5] = [
 pub enum MakedbError {
     /// An error of makeblastdb, with makeblastdb's exit code.
     Build(WriteDbError),
-    /// The database was written and cannot be opened: NCBI's
-    /// `CSeqDBException`, the text makeblastdb prints after "BLAST Database
-    /// error: ".
+    /// A database cannot be opened or read (the input databases of `-input_type blastdb`, or
+    /// the database written): NCBI's `CSeqDBException`, the text makeblastdb prints after
+    /// "BLAST Database error: ".
     Database(SeqDbError),
     /// A request makeblastdb serves and LOSAT does not.
     Unsupported(String),
@@ -213,101 +150,53 @@ pub enum MakedbError {
     /// prints after "BLAST failed to write output: ", exit status 6.
     Output(&'static str),
     /// NCBI's `CArgException` raised after the arguments were parsed: the text
-    /// makeblastdb prints after "Command line argument error: ".
-    Argument(String),
+    /// makeblastdb prints after "Command line argument error: ", as bytes.
+    Argument(Vec<u8>),
 }
 
 impl MakedbError {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:149-163
-    // ```c++
-    // #define BLAST_EXIT_SUCCESS          0
-    // /// Command line binary exit code: error in input query/options
-    // #define BLAST_INPUT_ERROR           1
-    // /// Command line binary exit code: error in database/subject
-    // #define BLAST_DATABASE_ERROR        2
-    // /// Command line binary exit code: error in BLAST engine
-    // #define BLAST_ENGINE_ERROR          3
-    // /// Command line binary exit code: BLAST run out of memory
-    // #define BLAST_OUT_OF_MEMORY         4
-    // /// Command line binary exit code: Network error encountered
-    // #define BLAST_NETWORK_ERROR         5
-    // /// Command line binary exit code: error when writing output
-    // #define BLAST_OUTPUT_ERROR          6
-    // /// Command line binary exit code: unknown error
-    // #define BLAST_UNKNOWN_ERROR         255
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:167-171
-    // ```c++
-    // #define CATCH_ALL(exit_code)                                                \
-    //     catch (const CInvalidDataException& e) {                                \
-    //         LOG_POST(Error << "BLAST options error: " << e.GetMsg());           \
-    //         exit_code = BLAST_INPUT_ERROR;                                      \
-    //     }                                                                       \
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:199-203
-    // ```c++
-    //         else {                                                              \
-    //         	LOG_POST(Error << "BLAST Database error: " << e.GetMsg());      \
-    //         	exit_code = BLAST_DATABASE_ERROR;                               \
-    //         }                                                                   \
-    //     }                                                                       \
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
-    // ```c++
-    //     catch (const CArgException& e) {                                        \
-    //         LOG_POST(Error << "Command line argument error: " << e.GetMsg());   \
-    //         exit_code = BLAST_INPUT_ERROR;                                      \
-    //     }                                                                       \
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:212-215
-    // ```c++
-    //     catch (const CWriteDBException& e) {                                    \
-    //         LOG_POST(Error << "BLAST Database creation error: " << e.GetMsg()); \
-    //         exit_code = BLAST_INPUT_ERROR;                                      \
-    //     }                                                                       \
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
-    // ```c++
-    //     catch (const CException& e) {                                           \
-    //         LOG_POST(Error << "Error: " << e.what());                           \
-    //         exit_code = BLAST_UNKNOWN_ERROR;                                    \
-    //     }                                                                       \
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:256-259
-    // ```c++
-    //     catch (const std::bad_alloc&) {                                         \
-    //         LOG_POST(Error << "BLAST ran out of memory");                       \
-    //         exit_code = BLAST_OUT_OF_MEMORY;                                    \
-    //     }                                                                       \
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
-    // ```c++
-    //     catch (const CIOException& e) {                                         \
-    //         if (e.GetErrCode() == CIOException::eFlush) {                       \
-    //             LOG_POST(Error << "BLAST failed to write output: " << e.GetMsg());\
-    //             exit_code = BLAST_OUTPUT_ERROR;                                 \
-    //         }                                                                   \
-    //     }                                                                       \
-    // ```
     /// The exit code: 1 (`BLAST_INPUT_ERROR`) for an error of the options or
     /// of the database creation, 2 (`BLAST_DATABASE_ERROR`) when the new
     /// database cannot be opened, 4 (`BLAST_OUT_OF_MEMORY`) for a failed
     /// allocation, 6 (`BLAST_OUTPUT_ERROR`) when the metadata file's stream cannot be
-    /// flushed, and 255 (`BLAST_UNKNOWN_ERROR`) otherwise, which includes LOSAT's own
-    /// refusals and an input file that cannot be read.
+    /// flushed or a write met a closed pipe (LOSAT's end of a failed write, `finish`), and 255
+    /// (`BLAST_UNKNOWN_ERROR`) otherwise, which includes LOSAT's own refusals and an input file
+    /// that cannot be read.
     pub fn exit_code(&self) -> i32 {
         match self {
+            MakedbError::Build(WriteDbError::Native(native)) => native.exit,
             MakedbError::Build(
-                WriteDbError::Exception(_) | WriteDbError::Other(_) | WriteDbError::Io { .. },
+                WriteDbError::Exception(_)
+                | WriteDbError::Other(_)
+                | WriteDbError::Lmdb(_)
+                | WriteDbError::Std(_)
+                | WriteDbError::Io { .. },
             ) => 255,
             MakedbError::Build(WriteDbError::OutOfMemory) => 4,
+            MakedbError::Build(WriteDbError::ClosedPipe) => {
+                crate::cli::NativeError::write_failure().exit
+            }
             MakedbError::Output(_) => 6,
-            MakedbError::Database(_) | MakedbError::Build(WriteDbError::Database(_)) => 2,
-            MakedbError::Build(
+            MakedbError::Database(error) if !is_refusal(error) => 2,
+            MakedbError::Build(WriteDbError::Database(_)) => 2,
+            MakedbError::Database(_)
+            | MakedbError::Build(
                 WriteDbError::Creation(_)
                 | WriteDbError::CreationBytes(_)
+                | WriteDbError::GiOnlyBetweenKeys { .. }
+                | WriteDbError::CloseRefusal(_)
                 | WriteDbError::Options(_)
-                | WriteDbError::Unsupported(_),
+                | WriteDbError::OptionsBytes(_)
+                | WriteDbError::Unsupported(_)
+                | WriteDbError::OrdinalIdWithoutIds,
             )
             | MakedbError::Unsupported(_)
             | MakedbError::Argument(_) => 1,
@@ -315,16 +204,72 @@ impl MakedbError {
     }
 }
 
-impl std::fmt::Display for MakedbError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl MakedbError {
+    /// Whether the run ended at a closed pipe ([`WriteDbError::ClosedPipe`]).
+    fn is_closed_pipe(&self) -> bool {
+        matches!(self, MakedbError::Build(error) if error.is_closed_pipe())
+    }
+
+    /// The message makeblastdb prints for the error (without the line feed that ends it), as
+    /// bytes ([`WriteDbError::message`]). NCBI's texts that name NCBI's C++ Toolkit read in
+    /// LOSAT's words (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
+    /// exception 12).
+    pub fn message(&self) -> Vec<u8> {
+        crate::wording::internal_names_bytes(&self.ncbi_message()).into_owned()
+    }
+
+    /// [`MakedbError::message`] before LOSAT's words: NCBI's texts as the producers hold them.
+    fn ncbi_message(&self) -> Vec<u8> {
         match self {
-            MakedbError::Build(error) => error.fmt(f),
-            MakedbError::Database(error) => write!(f, "BLAST Database error: {error}"),
-            MakedbError::Unsupported(message) => write!(f, "losat makeblastdb: {message}"),
-            MakedbError::Output(message) => write!(f, "BLAST failed to write output: {message}"),
-            MakedbError::Argument(message) => write!(f, "Command line argument error: {message}"),
+            MakedbError::Build(error) => error.message(),
+            // LOSAT's refusal of a database where NCBI crashes or reads memory outside its
+            // mapping, in LOSAT's words.
+            MakedbError::Database(error) if is_refusal(error) => {
+                format!("losat makeblastdb: {error}").into_bytes()
+            }
+            MakedbError::Database(SeqDbError::Ncbi(exception)) => [
+                DATABASE_ERROR.as_bytes(),
+                b" ",
+                exception.what().trim_ascii_end(),
+            ]
+            .concat(),
+            // NCBI prints `e.GetMsg()` of the `CSeqDBException`; the text of an error that is
+            // NCBI's own is what `SeqDbError::ncbi_message` gives (the file's path is not part
+            // of it; `SeqDbError::NotFound` is bytes), and any other is LOSAT's error in its
+            // own words.
+            MakedbError::Database(error) => match error.ncbi_message() {
+                Some(text) => [DATABASE_ERROR.as_bytes(), b" ", &text].concat(),
+                None => format!("{DATABASE_ERROR} {error}").into_bytes(),
+            },
+            MakedbError::Unsupported(message) => format!("losat makeblastdb: {message}").into(),
+            MakedbError::Output(message) => {
+                format!("BLAST failed to write output: {message}").into()
+            }
+            MakedbError::Argument(message) => {
+                [b"Command line argument error: ".as_slice(), message].concat()
+            }
         }
     }
+}
+
+impl std::fmt::Display for MakedbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&String::from_utf8_lossy(&self.message()))
+    }
+}
+
+/// Whether `error` is LOSAT's refusal of a database where NCBI crashes, throws what LOSAT does
+/// not report or gives a result that depends on its memory ([`SeqDbError::NcbiCrashes`],
+/// [`SeqDbError::NcbiThrows`], [`SeqDbError::Unsupported`]), which is printed as the other
+/// refusals of makeblastdb are, with exit status 1.
+fn is_refusal(error: &SeqDbError) -> bool {
+    matches!(
+        error,
+        SeqDbError::NcbiCrashes { .. }
+            | SeqDbError::NcbiThrows { .. }
+            | SeqDbError::Unsupported { .. }
+            | SeqDbError::TaxdbNullMap { .. }
+    )
 }
 
 impl From<WriteDbError> for MakedbError {
@@ -337,67 +282,74 @@ fn options_error(message: impl Into<String>) -> MakedbError {
     MakedbError::Build(WriteDbError::Options(message.into()))
 }
 
+fn options_error_bytes(message: Vec<u8>) -> MakedbError {
+    MakedbError::Build(WriteDbError::OptionsBytes(message))
+}
+
 fn unsupported(message: impl Into<String>) -> MakedbError {
     MakedbError::Unsupported(message.into())
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:247-250
+/// An error of LOSAT's reader of the input databases (`-input_type blastdb`), as the other
+/// programs that read a database report it: NCBI's own (`SeqDbError::ncbi_message`) is a
+/// database error ("BLAST Database error: ", exit status 2), another exception of NCBI's
+/// (`SeqDbError::ncbi_exception`) is reported as "Error: " and its report (exit status 255), and
+/// anything else is LOSAT's refusal.
+fn input_error(error: SeqDbError) -> MakedbError {
+    match error {
+        SeqDbError::Ncbi(exception) => MakedbError::Build(WriteDbError::Exception(exception)),
+        error if error.ncbi_message().is_some() => MakedbError::Database(error),
+        error => unsupported(format!(
+            "{error}; this database is not supported as input by LOSAT's makeblastdb"
+        )),
+    }
+}
+
+/// The error of the copy of the input databases.
+fn raw_copy_error(error: RawCopyError) -> MakedbError {
+    match error {
+        RawCopyError::Read(error) => input_error(error),
+        RawCopyError::Build(error) => MakedbError::Build(error),
+    }
+}
+
+/// Whether `error` is LOSAT's own end of the run rather than an error of NCBI's: a refusal or a
+/// failed write of LOSAT's (`MakedbError::Unsupported`, `WriteDbError::is_losat_own`), or LOSAT's
+/// refusal of the database it built where NCBI's reader crashes or reads outside its mapping
+/// (`MakedbError::Database` with `is_refusal`). The one rule for LOSAT's ends: the report keeps
+/// LOSAT's words (`catch_all_report`) and its exit status where it meets a closed pipe
+/// (`finish`), no message of `~CBuildDatabase` follows it (`destructor_messages`), and one inside
+/// the build leaves no file of it (`erases_build`).
+fn is_losat_error(error: &MakedbError) -> bool {
+    match error {
+        MakedbError::Unsupported(_) => true,
+        MakedbError::Build(error) => error.is_losat_own(),
+        MakedbError::Database(error) => is_refusal(error),
+        _ => false,
+    }
+}
+
+/// Whether the build that ended with `error` loses every file of its own
+/// (`BuildDatabase::erase_after_refusal`): an end of LOSAT's ([`is_losat_error`]) inside the
+/// build. After an error of NCBI's makeblastdb's writer is closed when it is destroyed
+/// (`BuildDatabase::close_at_destruction`) and the files that NCBI leaves stay; so do the files
+/// of a database that LOSAT refuses to open after the build's close (`MakedbError::Database`,
+/// `open_new_database`), as NCBI's process leaves them where its reader crashes.
+fn erases_build(error: &MakedbError) -> bool {
+    is_losat_error(error) && !matches!(error, MakedbError::Database(_))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1807
-// ```c++
-// void SeqDB_SplitQuoted(const string             & dbname,
-//                        vector<CSeqDB_Substring> & dbs,
-//                        bool keep_quote)
-// {
-//     // split names
-//
-//     const char * sp = dbname.data();
-//
-//     bool quoted = false;
-//     unsigned begin = 0;
-//
-//     for(unsigned i = 0; i < dbname.size(); i++) {
-//         char ch = dbname[i];
-//
-//         if (quoted) {
-//             // Quoted mode sees '"' as the only actionable token.
-//             if (ch == '"') {
-//                 if (begin < i) {
-//                 	if(keep_quote) i++;
-//                     dbs.push_back(CSeqDB_Substring(sp + begin, sp + i));
-//                 }
-//                 begin = i + 1;
-//                 quoted = false;
-//             }
-//         } else {
-//             // Non-quote mode: Space or quote starts the next string.
-//
-//             if (ch == ' ') {
-//                 if (begin < i) {
-//                     dbs.push_back(CSeqDB_Substring(sp + begin, sp + i));
-//                 }
-//                 begin = i + 1;
-//             } else if (ch == '"') {
-//                 if (begin < i) {
-//                     dbs.push_back(CSeqDB_Substring(sp + begin, sp + i));
-//                 }
-//                 begin = keep_quote ? i : i + 1;
-//                 quoted = true;
-//             }
-//         }
-//     }
-//
-//     if (begin < dbname.size()) {
-//         dbs.push_back(CSeqDB_Substring(sp + begin, sp + dbname.size()));
-//     }
-// }
-// ```
 // makeblastdb splits `-in` without keeping the quotes (`keep_quote` false).
 /// `SeqDB_SplitQuoted`: the input names of `-in` (spaces separate names,
 /// double quotes keep a name with spaces together).
-fn split_quoted(names: &str) -> Vec<&str> {
+fn split_quoted(names: &[u8]) -> Vec<&[u8]> {
     let mut out = Vec::new();
     let mut quoted = false;
     let mut begin = 0;
-    for (i, ch) in names.bytes().enumerate() {
+    for (i, &ch) in names.iter().enumerate() {
         if quoted {
             if ch == b'"' {
                 if begin < i {
@@ -420,56 +372,78 @@ fn split_quoted(names: &str) -> Vec<&str> {
     out
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1717-1741
+/// `SeqDB_CombineAndQuote`: the names as one database list, separated by spaces, a name with a
+/// space between double quotes.
+fn combine_and_quote(names: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for name in names {
+        if !out.is_empty() {
+            out.push(b' ');
+        }
+        if name.contains(&b' ') {
+            out.push(b'"');
+            out.extend_from_slice(name);
+            out.push(b'"');
+        } else {
+            out.extend_from_slice(name);
+        }
+    }
+    out
+}
+
+/// Makeblastdb's own environment variables (`makeblastdb.cpp:1130-1136`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MakedbEnv {
+    /// `NCBI_MAKEBLASTDB_SKIP_UNVERIFIED_BIOSEQS` non-empty.
+    pub(crate) skip_unverified: bool,
+    /// `NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS` unset or empty.
+    pub(crate) scan_cfastareader: bool,
+}
+
+impl Default for MakedbEnv {
+    fn default() -> Self {
+        Self {
+            skip_unverified: false,
+            scan_cfastareader: true,
+        }
+    }
+}
+
+impl MakedbEnv {
+    /// Reads makeblastdb's two environment variables via `env`.
+    pub(crate) fn from_env(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+        Self {
+            skip_unverified: env("NCBI_MAKEBLASTDB_SKIP_UNVERIFIED_BIOSEQS")
+                .is_some_and(|value| !value.is_empty()),
+            scan_cfastareader: env(
+                "NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS",
+            )
+            .is_none_or(|value| value.is_empty()),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1128-1136
-// ```c++
-// void CMakeBlastDBApp::x_BuildDatabase()
-// {
-//     const string env_skip =
-//             GetEnvironment().Get("NCBI_MAKEBLASTDB_SKIP_UNVERIFIED_BIOSEQS");
-//     m_SkipUnver = (env_skip.empty() == false);
-//
-//     const string dont_scan_bioseq =
-//         GetEnvironment().Get("NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS");
-//     const bool scan_bioseq_4_cfastareader_usrobj = static_cast<bool>(dont_scan_bioseq.empty());
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:562-566
-// ```c++
-// 	try {
-//         while(!data.eof())
-//         {
-//             CSeqEntrySource src(data, fmt, m_SkipUnver);
-//             found = found || m_DB->AddSequences(src);
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1733-1738,1764-1766
-// ```c++
-//     string fasta;
+// makeblastdb reads two variables of its own. ASN.1 inputs (`asn1_txt`, `asn1_bin`) honor both
+// variables directly (`MakedbEnv`). Neither is read for `-input_type blastdb`.
 //
-//     // Scan the CBioseq for the CFastaReader user object.
-//
-//     if (scan_bioseq_4_cfastareader_usrobj) {
-//         ITERATE(list< CRef< CSeqdesc > >, iter, bioseq.GetDescr().Get()) {
-// ...
-//
-//     }
-//     if (fasta.empty())
-// ```
-// makeblastdb reads two variables of its own. LOSAT reproduces makeblastdb
-// with both unset (or empty, which `Get` cannot tell from unset).
-//
-// * `NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS`: with a
-//   value, the definition line that the FASTA reader keeps in its user
-//   object is not used, and the title stored for a sequence comes from the
-//   title descriptor instead. The titles differ for a definition line with a
-//   tab, a Ctrl-A or white space at its ends, so the variable changes the
-//   database of a FASTA input; LOSAT refuses to run with it.
-// * `NCBI_MAKEBLASTDB_SKIP_UNVERIFIED_BIOSEQS`: `m_SkipUnver` is read by
-//   `CSeqEntrySource` only, the source of ASN.1 input. A FASTA input goes
-//   through `x_AddFasta`, which does not look at it, so the variable changes
-//   nothing here and is not refused.
+// * `NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS`: for FASTA input, LOSAT
+//   reproduces makeblastdb with this variable unset and refuses to run with it set.
+// * `NCBI_MAKEBLASTDB_SKIP_UNVERIFIED_BIOSEQS`: read by `CSeqEntrySource` only (ASN.1 input),
+//   so it changes nothing for FASTA and is not refused there.
 /// Refuses the environment variable of makeblastdb that changes the database
-/// of a FASTA input. `env` gives the value of a variable.
-pub fn check_environment(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result<(), String> {
+/// of a FASTA input (`args`). `env` gives the value of a variable.
+pub fn check_environment(
+    args: &MakedbArgs,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<(), String> {
     const DONT_SCAN: &str = "NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS";
+    if args.input_type != "fasta" {
+        return Ok(());
+    }
     if env(DONT_SCAN).is_some_and(|value| !value.is_empty()) {
         return Err(format!(
             "the environment variable {DONT_SCAN}, with which NCBI makeblastdb stores other \
@@ -480,52 +454,9 @@ pub fn check_environment(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Re
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:739-747
-// ```c++
-//     CNcbiApplication* app = CNcbiApplication::Instance();
-//     if (app) {
-//         const CNcbiRegistry& registry = app->GetConfig();
-//         const string& value = registry.Get("BLAST", "MAX_SEQID_LENGTH");
-//         if (!value.empty()) {
-//             try { m_FastaReader->SetMaxIDLength(NStr::StringToUInt(value)); }
-//             catch (const exception&) {}  // Ignore errors
-//         }
-//     }
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1211-1216
-// ```c++
-//     bool long_seqids = false;
-//     CNcbiApplication* app = CNcbiApplication::Instance();
-//     if (app) {
-//         const CNcbiRegistry& registry = app->GetConfig();
-//         long_seqids = (registry.Get("BLAST", "LONG_SEQID") == "1");
-//     }
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:485-491,647-653
-// ```c++
-// void CFastaReader::SetMaxIDLength(Uint4 max_len)
-// {
-//     CFastaDeflineReader::s_MaxLocalIDLength =
-//     CFastaDeflineReader::s_MaxGeneralTagLength =
-//     CFastaDeflineReader::s_MaxAccessionLength = m_MaxIDLength = max_len;
-//     m_bModifiedMaxIdLength=true;
-// }
-// ...
-// void CFastaReader::x_SetDeflineParseInfo(SDefLineParseInfo& info)
-// {
-//     info.fBaseFlags = m_iFlags;
-//     info.fFastaFlags = GetFlags();
-//     info.maxIdLength = m_bModifiedMaxIdLength ?
-//                        m_MaxIDLength :
-//                        0;
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:430-434
-// ```c++
-//     if (info.maxIdLength) {
-//         s_IdValidate.SetMaxLocalIDLength(info.maxIdLength);
-//         s_IdValidate.SetMaxGeneralTagLength(info.maxIdLength);
-//         s_IdValidate.SetMaxAccessionLength(info.maxIdLength);
-//     }
-// ```
 // The registry's limit of a Seq-id's length changes which FASTA ids makeblastdb parses with
 // `-parse_seqids` when `NStr::StringToUInt` converts the value and the value is not 0 (0 is
 // the reader's "not set"; the static `s_Max*` copies are read nowhere). A value it cannot
@@ -533,7 +464,8 @@ pub fn check_environment(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Re
 // limits (makedb-v5 DECISIONS 12), so it refuses the entry with `-parse_seqids` exactly when
 // makeblastdb would use it. `[BLAST] LONG_SEQID` is refused for every program by the
 // application settings (`ApplicationStart::settings`; it is not one of the entries that change
-// nothing).
+// nothing). The FASTA reader reads only a FASTA input: the entry changes nothing for
+// `-input_type blastdb`, whose Seq-ids are copied as they are stored.
 /// Refuses `[BLAST] MAX_SEQID_LENGTH` (`max_seqid_length`, from
 /// `ApplicationSettings::max_seqid_length`: the value of the first layer that has the entry,
 /// `Err` for a file value LOSAT cannot read) for a build with `-parse_seqids` when makeblastdb
@@ -542,7 +474,7 @@ pub fn check_registry_settings(
     args: &MakedbArgs,
     max_seqid_length: Result<Option<&str>, &str>,
 ) -> Result<(), String> {
-    if !args.parse_seqids {
+    if !args.parse_seqids || args.input_type != "fasta" {
         return Ok(());
     }
     match max_seqid_length {
@@ -550,7 +482,7 @@ pub fn check_registry_settings(
             "{reason} ([BLAST] MAX_SEQID_LENGTH changes the Seq-ids NCBI makeblastdb parses \
              with -parse_seqids)"
         )),
-        // `NStr::StringToUInt(value)` with no flags: no limit where it throws.
+        // `NStr::StringToUInt` of `value` with no flags: no limit where it throws.
         Ok(Some(value))
             if crate::ncbi_str::string_to_uint(value.as_bytes()).is_ok_and(|limit| limit != 0) =>
         {
@@ -563,93 +495,21 @@ pub fn check_registry_settings(
     }
 }
 
-/// The checks of the arguments that LOSAT makes first: what LOSAT does not
-/// support, and the format version.
-fn check_arguments(args: &MakedbArgs) -> Result<DbVersion, MakedbError> {
-    if args.input_type != "fasta" {
-        return Err(unsupported(format!(
-            "-input_type {} is not supported; only fasta input is",
-            args.input_type
-        )));
-    }
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1218-1219
-    // ```c++
-    //     const EBlastDbVersion dbver =
-    //         static_cast<EBlastDbVersion>(args["blastdb_version"].AsInteger());
-    // ```
-    // The parser allows 4 and 5 only (`CArgAllow_Integers(eBDB_Version4, eBDB_Version5)`).
-    let Some(version) = DbVersion::from_number(args.blastdb_version) else {
-        return Err(unsupported(format!(
+/// The format version of `-blastdb_version`, which NCBI's argument reader allows only as 4 or 5
+/// (`CArgAllow_Integers` from `eBDB_Version4` to `eBDB_Version5`); a library caller that set the
+/// field itself gets LOSAT's refusal of another number.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1218-1219
+fn db_version(args: &MakedbArgs) -> Result<DbVersion, MakedbError> {
+    DbVersion::from_number(args.blastdb_version).ok_or_else(|| {
+        unsupported(format!(
             "-blastdb_version {} is not a version makeblastdb writes (4 or 5)",
             args.blastdb_version
-        )));
-    };
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:322-329
-    // ```c++
-    //     arg_desc->SetConstraint("taxid", new CArgAllowValuesGreaterThanOrEqual(0));
-    //     arg_desc->SetDependency("taxid", CArgDescriptions::eExcludes, "taxid_map");
-    //
-    //     arg_desc->AddOptionalKey("taxid_map", "TaxIDMapFile",
-    //              "Text file mapping sequence IDs to taxonomy IDs.\n"
-    //              "Format:<SequenceId> <TaxonomyId><newline>",
-    //              CArgDescriptions::eInputFile);
-    //     arg_desc->SetDependency("taxid_map", CArgDescriptions::eRequires, "parse_seqids");
-    // ```
-    // The parser checks these on the command line (`-taxid` has its range there); a caller of
-    // the library that sets the fields is checked here with the parser's sentences.
-    // The same for the masking options: `-mask_id` requires `-mask_data`, `-mask_desc` requires
-    // `-mask_id` (makeblastdb.cpp:276-277, quoted at `MakedbArgs`).
-    for (name, given, needed, needed_given) in [
-        (
-            "mask_id",
-            args.mask_id.is_some(),
-            "mask_data",
-            args.mask_data.is_some(),
-        ),
-        (
-            "mask_desc",
-            args.mask_desc.is_some(),
-            "mask_id",
-            args.mask_id.is_some(),
-        ),
-    ] {
-        if given && !needed_given {
-            return Err(MakedbError::Argument(format!(
-                "Argument \"{needed}\". Must be specified, as it is required by argument:  \
-                 `{name}'"
-            )));
-        }
-    }
-    if args.taxid_map.is_some() {
-        if !args.parse_seqids {
-            return Err(MakedbError::Argument(
-                "Argument \"parse_seqids\". Must be specified, as it is required by argument:  \
-                 `taxid_map'"
-                    .to_string(),
-            ));
-        }
-        if args.taxid.is_some() {
-            return Err(MakedbError::Argument(
-                "Argument \"taxid\". Incompatible with argument:  `taxid_map'".to_string(),
-            ));
-        }
-    }
-    Ok(version)
+        ))
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1278-1287
-// ```c++
-//     if (args["taxid"].HasValue()) {
-//         _ASSERT( !args["taxid_map"].HasValue() );
-//         CRef<CTaxIdSet> taxids(new CTaxIdSet(TAX_ID_FROM(int, args["taxid"].AsInteger())));
-//         m_DB->SetTaxids(*taxids);
-//     } else if (args["taxid_map"].HasValue()) {
-//         _ASSERT( !args["taxid"].HasValue() );
-//         CRef<CTaxIdSet> taxids(new CTaxIdSet());
-//         taxids->SetMappingFromFile(args["taxid_map"].AsInputFile());
-//         m_DB->SetTaxids(*taxids);
-//     }
-// ```
 // `AsInputFile` opens the file here: one that cannot be opened is the parser's error
 // "File is not accessible" (makeblastdb 2.17.0: "Command line argument error: Argument
 // "taxid_map". File is not accessible:  `<name>'", exit status 1, after the head of the
@@ -657,44 +517,7 @@ fn check_arguments(args: &MakedbArgs) -> Result<DbVersion, MakedbError> {
 // (`CATCH_ALL`, "Error: ", exit status 255; the build tree in its path is the official
 // release's, makedb-v5 DECISIONS 29).
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:717-737
-// ```c++
-//     if (AsString() == "-") {
-// #if defined(NCBI_OS_MSWIN)
-//         NcbiSys_setmode(NcbiSys_fileno(stdin), (mode & IOS_BASE::binary) ? O_BINARY : O_TEXT);
-// #endif
-//         m_Ios  = &cin;
-//     } else if ( !AsString().empty() ) {
-//         if (!fstrm) {
-//             fstrm = new CNcbiIfstream;
-//         }
-//         if (fstrm) {
-//             fstrm->open(AsString().c_str(),IOS_BASE::in | mode);
-//             if ( !fstrm->is_open() ) {
-//                 delete fstrm;
-//                 fstrm = NULL;
-//             } else {
-//                 m_DeleteFlag = true;
-//             }
-//         }
-//         m_Ios = fstrm;
-//     }
-//     CArg_Ios::x_Open(flags);
-// ```
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:615-621,95-99
-// ```c++
-// void CArg_Ios::x_Open(CArgValue::TFileFlags /*flags*/) const
-// {
-//     if ( !m_Ios ) {
-//         NCBI_THROW(CArgException,eNoFile, s_ArgExptMsg(GetName(),
-//             "File is not accessible",AsString()));
-//     }
-// }
-// string s_ArgExptMsg(const string& name, const string& what, const string& attr)
-// {
-//     return string("Argument \"") + (name.empty() ? s_ExtraName : name) +
-//         "\". " + what + (attr.empty() ? attr : ":  `" + attr + "'");
-// }
-// ```
 // `-` is the standard input: the map is read before the FASTA input, so with `-in -` as well
 // the map takes all of it and the FASTA reader finds none ("No volumes were created.", as
 // makeblastdb). The empty name opens nothing and its message has no name part.
@@ -712,22 +535,23 @@ fn read_taxids(
     let Some(name) = args.taxid_map.as_deref() else {
         return Ok((None, None));
     };
+    let name_bytes = crate::utils::os_bytes::os_str_bytes(name);
     let not_accessible = || {
-        let attr = if name.is_empty() {
-            String::new()
-        } else {
-            format!(":  `{name}'")
-        };
-        MakedbError::Argument(format!(
-            "Argument \"taxid_map\". File is not accessible{attr}"
-        ))
+        let mut msg = b"Argument \"taxid_map\". File is not accessible".to_vec();
+        if !name_bytes.is_empty() {
+            msg.extend_from_slice(b":  `");
+            msg.extend_from_slice(&name_bytes);
+            msg.push(b'\'');
+        }
+        MakedbError::Argument(msg)
     };
     let mut file;
     let mut standard_input;
-    let reader: &mut dyn BufRead = if name == "-" {
+    let is_stdin = name_bytes.as_ref() == b"-";
+    let reader: &mut dyn BufRead = if is_stdin {
         standard_input = std::io::BufReader::new(stdin);
         &mut standard_input
-    } else if name.is_empty() {
+    } else if name_bytes.is_empty() {
         return Err(not_accessible());
     } else {
         file = std::io::BufReader::new(std::fs::File::open(name).map_err(|_| not_accessible())?);
@@ -742,31 +566,25 @@ fn read_taxids(
         .map_err(|error| match error {
             TaxIdMapError::Exception(e) => MakedbError::Build(WriteDbError::Exception(e)),
             TaxIdMapError::BlankLine(line) => unsupported(format!(
-                "line {line} of the -taxid_map file {name} holds only white space, which \
-                 makeblastdb 2.17.0 cannot read (it crashes)"
+                "line {line} of the -taxid_map file {} holds only white space, which \
+                 makeblastdb 2.17.0 cannot read (it crashes)",
+                String::from_utf8_lossy(&name_bytes)
             )),
         })?;
-    Ok((Some(taxids), (name == "-").then_some(failed)))
+    Ok((Some(taxids), is_stdin.then_some(failed)))
 }
 
 /// The value of `-max_file_sz`, read where makeblastdb reads it: after the constructor of
 /// `CBuildDatabase` (the checks of the output directory, then the head of the log and the
-/// removal of an existing database of the same name, build_db.cpp:1165-1177), before the log
+/// removal of an existing database of the same name, build_db.cpp:1102-1114), before the log
 /// line "Maximum file size".
 fn max_file_size(args: &MakedbArgs) -> Result<u64, MakedbError> {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1267-1272
-    // ```c++
-    //     Uint8 bytes = NStr::StringToUInt8_DataSize(args["max_file_sz"].AsString());
-    //     static const Uint8 MAX_VOL_FILE_SIZE = 0x100000000;
-    //     if (bytes >= MAX_VOL_FILE_SIZE) {
-    //         NCBI_THROW(CInvalidDataException, eInvalidInput,
-    //                 "max_file_sz must be < 4 GiB");
-    //     }
-    // ```
     // A value NCBI cannot convert throws a `CStringException`, which `CATCH_ALL` reports
     // through its `CException` clause (`MakedbError::exit_code`): "Error: " and the
     // exception's report, exit status 255.
-    let bytes = string_to_uint8_data_size(&args.max_file_sz)
+    let raw = crate::utils::os_bytes::os_str_bytes(&args.max_file_sz);
+    let bytes = string_to_uint8_data_size_bytes(&raw)
         .map_err(|error| MakedbError::Build(WriteDbError::Exception(error.exception())))?;
     if bytes >= 0x1_0000_0000 {
         return Err(options_error("max_file_sz must be < 4 GiB"));
@@ -791,18 +609,6 @@ fn warn_to(err: &mut dyn Write) -> impl FnMut(&[u8]) + '_ {
 /// the build can name it (`fault`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1037-1050
-/// ```c++
-/// 		if( (is_gz  = NStr::EndsWith( seq_file, ".gz", NStr::eNocase)) ||
-/// 		    (is_bz2 = NStr::EndsWith( seq_file, ".bz2",NStr::eNocase)) ||
-/// 		    (is_zst = NStr::EndsWith( seq_file, ".zst",NStr::eNocase))
-/// 		  )
-/// 		{
-/// 		    if( is_bz2  ) method = CDecompressIStream::eBZip2;
-/// 		    if( is_zst  ) method = CDecompressIStream::eZstd;
-/// 		    comp_seq_istream.reset(new CDecompressIStream(f , method ));
-/// 		    data_in =  comp_seq_istream.get();
-/// 		}
-/// ```
 struct CompressedInput<'a> {
     inflater: Box<dyn Read + 'a>,
     /// Set by `ReadWatch` when a read of the file itself failed.
@@ -867,233 +673,215 @@ impl Read for CompressedInput<'_> {
 /// The sentence of a `-in` name ending in `.gz`, `.bz2` or `.zst` whose bytes are not that
 /// format, or are cut short (line GZ, DECISIONS 5; for `.gz`: where makeblastdb's decompressor
 /// fails, `compressed::GzipMembers`): exit status 1, the files of the build removed.
-fn compressed_fault_error(name: &str, compression: Compression, fault: &str) -> MakedbError {
-    unsupported(format!("-in: {}", compression.not_data(name, fault)))
+fn compressed_fault_error(name: &[u8], compression: Compression, fault: &str) -> MakedbError {
+    unsupported(format!(
+        "-in: {}",
+        compression.not_data(&String::from_utf8_lossy(name), fault)
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:792-836
-// ```c++
-// void
-// CMakeBlastDBApp::x_VerifyInputFilesType(const vector<CTempString>& filenames,
-//                                    CMakeBlastDBApp::ESupportedInputFormats input_type)
-// {
-//     //Let other part of the program deal with blastdb input
-//     if(eBlastDb == input_type)
-//         return;
-//
-//     // Guess the input data type
-//     for (size_t i = 0; i < filenames.size(); i++) {
-//         string seq_file = filenames[i];
-//
-//         CFile input_file(seq_file);
-//         if ( !input_file.Exists() ) {
-//             string error_msg = "File " + seq_file + " does not exist";
-//             NCBI_THROW(CInvalidDataException, eInvalidInput, error_msg);
-//         }
-//         if (input_file.GetLength() == 0) {
-//             string error_msg = "File " + seq_file + " is empty";
-//             NCBI_THROW(CInvalidDataException, eInvalidInput, error_msg);
-//         }
-//
-//         CNcbiIfstream f(seq_file.c_str(), ios::binary);
-//         ...
-//         if(input_type == eFasta && x_ConvertToSupportedType(x_GuessFileType( *data_in ) ) != eFasta) {
-//             string msg = "\nInput file " + seq_file + " does NOT appear to be FASTA (processing anyway).\n" \
-//                  + "Advise validating database with 'blastdbcheck -dbtype [prot|nucl] -db ${DBNAME}'\n";
-//             ERR_POST(Warning << msg);
-//         }
-//     }
-//     return;
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:296-313
 // Every file is checked, in the order of `-in`, before the first one is read.
 // `CFile::Exists` is true for a regular file, also through a link; anything
-// else "does not exist". The test of the format opens the file again, so the
-// build reads it from its start. `ERR_POST` ends the message with a line feed.
-/// `x_VerifyInputFilesType` for FASTA input.
-fn verify_input_files(names: &[&str], err: &mut dyn Write) -> Result<(), MakedbError> {
+// else "does not exist". `CFile` keeps the name without its trailing separators
+// (`CDirEntry::Reset`, `PathRules::reset`), so `Exists` and `GetLength` look at
+// `in.fa` for `in.fa/`, while the test of the format opens the name as written:
+// a name that does not open is "NOT FASTA", and the build adds nothing from it
+// (makeblastdb 2.17.0, probe of 2026-11-28, line NP WW4f). The test of the format
+// opens the file again, so the build reads it from its start. `ERR_POST` ends the
+// message with a line feed.
+/// `x_VerifyInputFilesType` for FASTA and ASN.1 inputs (`check_fasta` is true only for FASTA).
+fn verify_input_files(
+    names: &[&[u8]],
+    check_fasta: bool,
+    err: &mut dyn Write,
+) -> Result<(), MakedbError> {
     for &seq_file in names {
-        match std::fs::metadata(seq_file) {
+        let path = crate::utils::os_bytes::path_of_bytes(seq_file);
+        let entry = crate::utils::os_bytes::path_of_bytes(PathRules::HOST.reset(seq_file));
+        match std::fs::metadata(&entry) {
             Ok(meta) if meta.is_file() && meta.len() == 0 => {
-                return Err(options_error(format!("File {seq_file} is empty")));
+                return Err(options_error_bytes(
+                    [b"File ".as_slice(), seq_file, b" is empty"].concat(),
+                ));
             }
             Ok(meta) if meta.is_file() => {}
-            _ => return Err(options_error(format!("File {seq_file} does not exist"))),
+            _ => {
+                return Err(options_error_bytes(
+                    [b"File ".as_slice(), seq_file, b" does not exist"].concat(),
+                ));
+            }
+        }
+        if !check_fasta {
+            continue;
         }
         // A compressed name is guessed on its inflated bytes, as `x_VerifyInputFilesType` guesses
         // on its `CDecompressIStream` (makeblastdb.cpp:815-830); a fault of the compressed data
         // reads as "not FASTA".
-        let looks_like_fasta = std::fs::File::open(seq_file).is_ok_and(|file| {
-            match compression_of_name(std::path::Path::new(seq_file)) {
+        let looks_like_fasta =
+            std::fs::File::open(&path).is_ok_and(|file| match compression_of_name(&path) {
                 Some(compression) => appears_fasta(CompressedInput::new(file, compression)),
                 None => appears_fasta(file),
-            }
-        });
+            });
         if !looks_like_fasta {
-            let _ = write!(
-                err,
-                "Warning: [makeblastdb] \nInput file {seq_file} does NOT appear to be \
-                 FASTA (processing anyway).\nAdvise validating database with \
-                 'blastdbcheck -dbtype [prot|nucl] -db ${{DBNAME}}'\n\n"
+            let _ = err.write_all(
+                &[
+                    b"Warning: [makeblastdb] \nInput file ".as_slice(),
+                    seq_file,
+                    b" does NOT appear to be FASTA (processing anyway).\n\
+                      Advise validating database with 'blastdbcheck -dbtype [prot|nucl] -db ${DBNAME}'\n\n",
+                ]
+                .concat(),
             );
         }
     }
     Ok(())
 }
 
+/// The reader of `-input_type`'s ASN.1 formats; `None` for the others.
+fn asn_format(args: &MakedbArgs) -> Option<AsnFormat> {
+    match args.input_type.as_str() {
+        "asn1_txt" => Some(AsnFormat::Text),
+        "asn1_bin" => Some(AsnFormat::Binary),
+        _ => None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1197
+/// The first steps of `x_BuildDatabase` (`build_database_with_log`), before it opens the log of
+/// `-logfile`: the database version, the checks of the database's name and the title (for
+/// `-input_type blastdb` without `-title`, the title of the input database, which it opens);
+/// `(version, dbname, title)`. LOSAT Web's check takes them too (`Steps::Check`; line NP WW4f,
+/// 2026-11-28). The lines of the input database's open go to the standard error stream
+/// (`cerr_lines`).
+fn database_names(
+    args: &MakedbArgs,
+    settings: &ApplicationSettings,
+    cerr: &mut Option<&mut dyn Write>,
+    err: &mut dyn Write,
+) -> Result<(DbVersion, Vec<u8>, Vec<u8>), MakedbError> {
+    let registry_blastdb = registry_blastdb(settings);
+    let version = db_version(args)?;
+    let is_protein = args.dbtype == "prot";
+    let blastdb_input = args.input_type == "blastdb";
+    let asn_format = asn_format(args);
+
+    let input_bytes = crate::utils::os_bytes::os_str_bytes(&args.input);
+    let out_bytes = args
+        .out
+        .as_deref()
+        .map(crate::utils::os_bytes::os_str_bytes);
+    let dbname: &[u8] = out_bytes.as_deref().unwrap_or(&input_bytes);
+    if blastdb_input && dbname == input_bytes.as_ref() {
+        return Err(options_error(
+            "Cannot create a BLAST database from an existing one without changing the output \
+             name, please provide a (different) database name using -out",
+        ));
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1156-1159
+    if args.randomize && !blastdb_input {
+        return Err(options_error(
+            "Option randomize is only applicable to blastdb input type",
+        ));
+    }
+    // The input types LOSAT does not read are refused after NCBI's checks of the input type.
+    if args.input_type != "fasta" && !blastdb_input && asn_format.is_none() {
+        return Err(unsupported(format!(
+            "-input_type {} is not supported; only fasta, blastdb, asn1_txt and asn1_bin input are",
+            args.input_type
+        )));
+    }
+    // NCBI reference (598d8ae6): c++/include/corelib/ncbistr_util.hpp:264-275,282-301
+    // `NStr::Split` of `dbname` at `" "` into `input_files` runs with no flag
+    // (ncbistr.hpp:2551-2555): adjacent delimiters are not merged and none is
+    // truncated, so every space ends a token, an empty one included ("db "
+    // is "db" and "", " db" is "" and "db"). A name with a space anywhere
+    // gives more than one token; the empty name gives none.
+    if dbname == b"-" || dbname.contains(&b' ') {
+        return Err(options_error("Please provide a database name using -out"));
+    }
+    let title = match args.title.as_deref() {
+        Some(title) => crate::utils::os_bytes::os_str_bytes(title).into_owned(),
+        None if blastdb_input => {
+            input_database_title(&input_bytes, is_protein, registry_blastdb, cerr, err)?
+        }
+        None => input_bytes.as_ref().to_vec(),
+    };
+    if title == b"-" {
+        return Err(options_error("Please provide a title using -title"));
+    }
+    Ok((version, dbname.to_vec(), title))
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1201
-// ```c++
-//     string dbname = (args[kOutput].HasValue()
-//                      ? args[kOutput]
-//                      : args[kInput]).AsString();
-//     ...
-//     vector<string> input_files;
-//     NStr::Split(dbname, kInputSeparators, input_files);
-//     if (dbname == "-" || input_files.size() > 1) {
-//         NCBI_THROW(CInvalidDataException, eInvalidInput,
-//             "Please provide a database name using -" + kOutput);
-//     }
-//     ...
-//     string title = (args[kArgDbTitle].HasValue()
-//                     ? args[kArgDbTitle]
-//                     : args[kInput]).AsString();
-//     ...
-//     if (title == "-") {
-//         NCBI_THROW(CInvalidDataException, eInvalidInput,
-//                          "Please provide a title using -title");
-//     }
-//
-//     m_LogFile = & (args["logfile"].HasValue()
-//                    ? args["logfile"].AsOutputFile()
-//                    : cout);
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1273-1276
-// ```c++
-//     *m_LogFile << "Maximum file size: "
-//                << Uint8ToString_DataSize(bytes) << endl;
-//
-//     m_DB->SetMaxFileSize(bytes);
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1294-1296
-// ```c++
-//     x_ProcessInputData(args[kInput].AsString(), is_protein);
-//
-//     bool success = m_DB->EndBuild();
-// ```
 // The title defaults to the whole value of `-in`, several names included. After a
 // successful build makeblastdb opens the new database with its reader and writes
 // the JSON metadata file (`open_new_database`); an error of that open ends
 // makeblastdb with "BLAST Database error" and exit status 2 although the database
 // was written.
+//
+// For `-input_type blastdb` the output must be named apart from `-in` (the same string is an
+// error even when `-out` is given), the title defaults to the title of the one input database,
+// which is opened for it before the log is opened (several names need `-title`), and the
+// indices are always full (`x_ShouldParseSeqIds`: every input but FASTA has its Seq-ids
+// parsed).
 /// `CMakeBlastDBApp::x_BuildDatabase`. The log goes to `out` (makeblastdb's
 /// standard output, or the file of `-logfile`), warnings and diagnostics to
-/// `err`; `stdin` is read when `-in` is `-`. `now` is the local time for the
-/// database's date (`None` where the platform has no clock), `platform` the
-/// platform whose makeblastdb the files follow ([`Platform::host`] for a build).
+/// `err`; `stdin` is read when `-in` is `-`. `steps` is the build (with the local
+/// time for the database's date, `None` where the platform has no clock, and the
+/// platform whose makeblastdb the files follow, [`Platform::host`] for a build), or
+/// LOSAT Web's check, which ends after the log's opening.
+///
+/// `cerr` is the standard error stream itself where it is not `err` (under `-logfile`): the lines
+/// of the reader's opens of `-input_type blastdb` go there.
 ///
 /// `logfile_error` is the error of a `-logfile` that could not be opened, raised where
 /// makeblastdb opens the file. `end_messages` gets the messages of `~CBuildDatabase` (no
 /// sequence matched a mask, `-taxid_map` matched no sequence), which makeblastdb posts after
 /// everything else, the error of the build included.
+///
+/// The database's folder is checked and made, and its files made, as the run's `files` answer
+/// and place them (`BuildDatabase::new`: LOSAT Web's database outside the run's directory;
+/// the caller hands its files back, `handed_back`).
 #[allow(clippy::too_many_arguments)]
 fn build_database_with_log(
     args: &MakedbArgs,
-    registry_blastdb: Option<&str>,
-    now: Option<&LocalTime>,
-    platform: Platform,
+    steps: &Steps<'_>,
+    settings: &ApplicationSettings,
     stdin: &mut dyn Read,
     out: &mut dyn Write,
+    cout: Option<&mut dyn Write>,
     err: &mut dyn Write,
+    mut cerr: Option<&mut dyn Write>,
     logfile_error: Option<MakedbError>,
-    end_messages: &mut Vec<String>,
+    end_messages: &mut Vec<Vec<u8>>,
+    files: &OpenFiles,
 ) -> Result<(), MakedbError> {
-    let version = check_arguments(args)?;
+    let registry_blastdb = registry_blastdb(settings);
     let is_protein = args.dbtype == "prot";
-
-    let dbname = args.out.as_deref().unwrap_or(&args.input);
-    // NCBI reference (598d8ae6): c++/include/corelib/ncbistr_util.hpp:264-275,282-301
-    // ```c++
-    //     void Do(TContainer&     target,
-    //             TPosContainer&  token_pos,
-    //             const TString&  empty_str = TString())
-    //     {
-    //         auto target_initial_size = target.size();
-    //
-    //         // Special cases
-    //         if (m_Str.empty()) {
-    //             return;
-    //         } else if (m_Delim.empty()) {
-    //             target.push_back(m_Str);
-    //             token_pos.push_back(0);
-    // ...
-    //
-    //         CTempStringList part_collector(m_Storage);
-    //         SIZE_TYPE prev_pos;
-    //         SIZE_TYPE delim_pos = NPOS;
-    //         m_Pos = 0;
-    //         do {
-    //             Advance(&part_collector, &prev_pos, &delim_pos);
-    //             target.push_back(empty_str); // reserve space for value added next line
-    //             part_collector.Join(&target.back());
-    //             part_collector.Clear();
-    //             token_pos.push_back(prev_pos);
-    //         } while ( !AtEnd() );
-    //
-    //         if ( (m_Flags & NStr::fSplit_Truncate_End) == 0 ) {
-    //             // account training delimiter
-    //             if (delim_pos != NPOS) {
-    //                 // add empty token after last delimiter
-    //                 target.push_back(empty_str);
-    //                 token_pos.push_back(delim_pos + 1);
-    //             }
-    // ```
-    // `NStr::Split(dbname, " ", input_files)` runs with no flag
-    // (ncbistr.hpp:2551-2555): adjacent delimiters are not merged and none is
-    // truncated, so every space ends a token, an empty one included ("db "
-    // is "db" and "", " db" is "" and "db"). A name with a space anywhere
-    // gives more than one token; the empty name gives none.
-    if dbname == "-" || dbname.contains(' ') {
-        return Err(options_error("Please provide a database name using -out"));
-    }
-    let title = args.title.as_deref().unwrap_or(&args.input);
-    if title == "-" {
-        return Err(options_error("Please provide a title using -title"));
-    }
+    let blastdb_input = args.input_type == "blastdb";
+    let asn_format = asn_format(args);
+    let input_bytes = crate::utils::os_bytes::os_str_bytes(&args.input);
+    let (version, dbname, title) = database_names(args, settings, &mut cerr, err)?;
     if let Some(error) = logfile_error {
         return Err(error);
     }
+    // LOSAT Web's check ends here, at the log's opening, before the writer makes the database's
+    // folders and deletes an older database of its name (`BuildDatabase::new`).
+    let &Steps::Build { env, now, platform } = steps else {
+        return Ok(());
+    };
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1016-1028
-    // ```c++
-    // void CMakeBlastDBApp::x_ProcessInputData(const string & paths,
-    //                                          bool           is_protein)
-    // {
-    //     vector<CTempString> names;
-    //     SeqDB_SplitQuoted(paths, names);
-    //     ...
-    //     if(eBlastDb != input_fmt) {
-    //         if (names[0] == "-") {
-    //             x_AddSequenceData(cin, build_fmt);
-    //         }
-    // ```
     // A first name `-` reads the standard input and nothing else. With no name at
     // all (`-in ""`) NCBI reads `names[0]` of an empty vector (makeblastdb 2.17.0: a
     // segmentation fault after the log line "Maximum file size"); LOSAT refuses that where
     // NCBI reads it, after `-max_file_sz` and `-taxid_map`, whose errors come first.
-    let names = split_quoted(&args.input);
+    let names = split_quoted(&input_bytes);
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1037-1050
-    // ```c++
-    // 		if( (is_gz  = NStr::EndsWith( seq_file, ".gz", NStr::eNocase)) ||
-    // 		    (is_bz2 = NStr::EndsWith( seq_file, ".bz2",NStr::eNocase)) ||
-    // 		    (is_zst = NStr::EndsWith( seq_file, ".zst",NStr::eNocase))
-    // 		  )
-    // 		{
-    // 		    if( is_bz2  ) method = CDecompressIStream::eBZip2;
-    // 		    if( is_zst  ) method = CDecompressIStream::eZstd;
-    // 		    comp_seq_istream.reset(new CDecompressIStream(f , method ));
-    // 		    data_in =  comp_seq_istream.get();
-    // 		}
-    // ```
     // A name ending in `.gz`, `.bz2` or `.zst` is read through its decoder (`CompressedInput`).
 
     let Some(now) = now else {
@@ -1102,40 +890,70 @@ fn build_database_with_log(
         ));
     };
     let mut db = BuildDatabase::new(
-        dbname,
-        title,
+        &dbname,
+        &title,
         is_protein,
         out,
         now,
         version,
         platform,
         Indices {
-            full: args.parse_seqids,
+            // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1005-1014
+            full: args.parse_seqids || args.input_type != "fasta",
             hash: args.hash_index,
+            trace: false,
         },
+        files.clone(),
+        registry_blastdb,
     )?;
+    if let Some(cout) = cout {
+        db.set_cout(cout);
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1205,1231-1241
+    // makeblastdb gives `-gi_mask` to the writer when it makes it, before any masking algorithm is
+    // registered.
+    if args.gi_mask {
+        db.use_gi_masks();
+    }
+    if let Some(oid_masks) = args.oid_masks {
+        db.set_oid_masks(oid_masks as u64);
+    }
     let max_file_size = max_file_size(args)?;
-    let _ = writeln!(
+    let _ = write!(
         db.log(),
         "Maximum file size: {}",
         uint8_to_string_data_size(max_file_size)
     );
+    endl(db.log())?;
     db.set_max_file_size(max_file_size);
     let (taxids, stdin_map) = read_taxids(args, stdin, err)?;
     if let Some(taxids) = taxids {
         db.set_taxids(taxids);
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1288-1294
-    // ```c++
-    //     x_ProcessMaskData();
-    //     x_ProcessInputData(args[kInput].AsString(), is_protein);
-    // ```
     // The mask files are read before the input is looked at. A failure ends the run at once
     // (`CATCH_ALL`), and the destructor's messages follow it (`end_messages`).
+    let mask_data = args
+        .mask_data
+        .as_deref()
+        .map(crate::utils::os_bytes::os_str_bytes);
+    let mask_id = args
+        .mask_id
+        .as_deref()
+        .map(crate::utils::os_bytes::os_str_bytes);
+    let mask_desc = args
+        .mask_desc
+        .as_deref()
+        .map(crate::utils::os_bytes::os_str_bytes);
+    let gi_mask_name = args
+        .gi_mask_name
+        .as_deref()
+        .map(crate::utils::os_bytes::os_str_bytes);
     let mask_options = MaskDataOptions {
-        mask_data: args.mask_data.as_deref(),
-        mask_id: args.mask_id.as_deref(),
-        mask_desc: args.mask_desc.as_deref(),
+        mask_data: mask_data.as_deref(),
+        mask_id: mask_id.as_deref(),
+        mask_desc: mask_desc.as_deref(),
+        gi_mask_name: gi_mask_name.as_deref(),
         root: None,
     };
     let masked = {
@@ -1147,106 +965,288 @@ fn build_database_with_log(
         *end_messages = destructor_messages(&db, error.as_ref());
         return error.map_or(Ok(()), Err);
     }
-    if names.is_empty() {
+    let metadata_prefix = args
+        .metadata_output_prefix
+        .as_deref()
+        .map(crate::utils::os_bytes::os_str_bytes);
+    let user_path = metadata_user_path(metadata_prefix.as_deref());
+    let mut asn_io_aborted = false;
+    let result = if blastdb_input {
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:665-668
+        // The seed of `-randomize` is the seconds of the clock (`time` with a null pointer), which
+        // `mt19937` takes modulo 2^32. NCBI reads the clock again when the copy starts, after the
+        // input's headers are read; LOSAT reads it once for the build (`now`), so that a build
+        // whose clock is fixed (the tests) has one instant. Under a clock that runs, the two may
+        // take different seconds.
+        let randomize = args.randomize.then_some(now.unix_seconds as u32);
+        copy_input_databases(
+            &mut db,
+            &names,
+            &user_path,
+            is_protein,
+            registry_blastdb,
+            randomize,
+            err,
+            &mut cerr,
+        )
+    } else if names.is_empty() {
+        let what = if asn_format.is_some() {
+            "ASN.1"
+        } else {
+            "FASTA"
+        };
+        Err(unsupported(format!(
+            "-in names no input file; losat makeblastdb reads {what} files or the standard input"
+        )))
+    } else if let Some(format) = asn_format {
+        add_asn_and_close(
+            &mut db,
+            &names,
+            (names[0] == b"-").then_some(stdin_map),
+            format,
+            env,
+            &user_path,
+            is_protein,
+            registry_blastdb,
+            stdin,
+            err,
+        )
+        .map(|ended| asn_io_aborted = !ended)
+    } else {
+        add_input_and_close(
+            &mut db,
+            &names,
+            (names[0] == b"-").then_some(stdin_map),
+            &user_path,
+            is_protein,
+            registry_blastdb,
+            stdin,
+            err,
+        )
+    };
+    // One rule for every input and every point of a refusal: a build that LOSAT refuses leaves
+    // no file of its own.
+    // A post that met a closed pipe ended the run where SIGPIPE ends NCBI's process (`Posts`):
+    // what the build gave after it is not looked at, and the files stay as they were then (no
+    // refusal's erasure, no destructor's close).
+    let result = match ended_at_closed_pipe() {
+        true => Err(MakedbError::Build(WriteDbError::ClosedPipe)),
+        false => result,
+    };
+    if result.as_ref().is_err_and(erases_build) {
+        db.erase_after_refusal();
+    }
+    *end_messages = destructor_messages(&db, result.as_ref().err());
+    // NCBI's error (or a swallowed `CIOException::eRead` on an unopenable ASN.1 input) ends a copy
+    // or an ASN.1 build without `EndBuild`: the writer is closed when it is destroyed. A FASTA
+    // input's error has ended the build (`AddFasta`). After the end at a closed pipe (the result
+    // above) no destructor runs, the swallowed exception's included.
+    if (asn_io_aborted && result.is_ok())
+        || ((blastdb_input || asn_format.is_some())
+            && result
+                .as_ref()
+                .is_err_and(|error| !erases_build(error) && !error.is_closed_pipe()))
+    {
+        end_messages.extend(db.close_at_destruction());
+    }
+    result
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1175-1188
+// The names are split as the reader splits a list; with no name at all NCBI opens the first of
+// none, which LOSAT refuses.
+/// The title of `-input_type blastdb` without `-title`: the title of the one database `input`
+/// names (`GetTitle`). The lines of its open go to the standard error stream (`cerr_lines`).
+fn input_database_title(
+    input: &[u8],
+    is_protein: bool,
+    registry_blastdb: Option<&[u8]>,
+    cerr: &mut Option<&mut dyn Write>,
+    err: &mut dyn Write,
+) -> Result<Vec<u8>, MakedbError> {
+    let names = split_quoted(input);
+    if names.len() > 1 {
+        return Err(options_error("Please provide a title using -title"));
+    }
+    let Some(&name) = names.first() else {
         return Err(unsupported(
-            "-in names no input file; losat makeblastdb reads FASTA files or the standard input",
+            "-in names no database and -title is not given; NCBI makeblastdb then reads the \
+             title of the first database of none (no defined result)",
+        ));
+    };
+    let search = SearchPath::from_environment(registry_blastdb);
+    let mut lines = Vec::new();
+    let db = SeqDb::open_in_cerr(name, seq_type(is_protein), &search, &mut lines);
+    cerr_lines(cerr, err, &lines);
+    Ok(db.map_err(input_error)?.title().to_vec())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1059-1120
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1185-1187
+// Each `CSeqDB` of the input writes the lines of the alias files' id lists when it builds its OID
+// list: the title's and each name's check in their constructors (where they scan the totals),
+// the input of the leaf taxids and the raw source's own (`CSeqDBExpert`) in theirs or at their
+// first request of OIDs (probe O4-4 of line RG-F3: 4 lines of one name whose alias file scans,
+// 2 where `NSEQ` and `LENGTH` cover it). They go to the standard error stream itself, which
+// `-logfile` does not take.
+/// Writes `lines` (the lines of the reader's opens, [`SeqDb::take_cerr`]) to the standard error
+/// stream: `cerr` under `-logfile`, else `err`.
+fn cerr_lines(cerr: &mut Option<&mut dyn Write>, err: &mut dyn Write, lines: &[Vec<u8>]) {
+    let stream: &mut dyn Write = match cerr {
+        Some(cerr) => &mut **cerr,
+        None => err,
+    };
+    for line in lines {
+        let _ = stream.write_all(line);
+    }
+    let _ = stream.flush();
+}
+
+fn seq_type(is_protein: bool) -> SeqType {
+    if is_protein {
+        SeqType::Protein
+    } else {
+        SeqType::Nucleotide
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1077-1124
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:792-798
+// The names are not checked as files. Each is opened alone first: one NCBI's reader cannot
+// open is posted and kept, and the open of all of them together then fails with the reader's
+// error. A name LOSAT's reader refuses, or one that raises another exception of NCBI's (which
+// the check does not catch), ends the build there. The leaf taxids of all the input's
+// definition lines are read before the copy; the count of sequences is not checked (a copy of
+// none ends with "No volumes were created.").
+//
+// The copy is not inside a `try` that ends the build: an error of NCBI's leaves the output
+// open, and `build_database_with_log` closes it after the messages, as makeblastdb's
+// destructors do. LOSAT's refusals and its own errors end the build and remove its files.
+/// `x_ProcessInputData` for `-input_type blastdb`, then `EndBuild` and the metadata file
+/// (`open_new_database`); `randomize` is the seed of `-randomize`. The lines of the reader's opens
+/// go to `cerr` (`cerr_lines`).
+#[allow(clippy::too_many_arguments)]
+fn copy_input_databases(
+    db: &mut BuildDatabase<'_>,
+    names: &[&[u8]],
+    user_path: &[u8],
+    is_protein: bool,
+    registry_blastdb: Option<&[u8]>,
+    randomize: Option<u32>,
+    err: &mut dyn Write,
+    cerr: &mut Option<&mut dyn Write>,
+) -> Result<(), MakedbError> {
+    let seqtype = seq_type(is_protein);
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114,1133
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:640-646
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+    // The reader of the input makes its search path when it opens the input, after
+    // `BuildDatabase::new` has removed the old database: a link on the path or the current
+    // directory that the removal deletes is no longer followed (`normalize_path`).
+    let search = SearchPath::from_environment(registry_blastdb);
+    for &name in names {
+        let mut lines = Vec::new();
+        let opened = SeqDb::open_in_cerr(name, seqtype, &search, &mut lines);
+        cerr_lines(cerr, err, &lines);
+        match opened {
+            Ok(_) => {}
+            Err(error) if error.ncbi_message().is_some() => {
+                let _ = err.write_all(
+                    &[
+                        b"Error: [makeblastdb] Unable to open input ".as_slice(),
+                        name,
+                        b" as BLAST db\n",
+                    ]
+                    .concat(),
+                );
+            }
+            Err(error) => return Err(input_error(error)),
+        }
+    }
+    if names.is_empty() {
+        return Err(options_error(
+            "No valid input FASTA file or BLAST db is found.",
         ));
     }
-    let from_stdin = names[0] == "-";
-    let result = add_input_and_close(
-        &mut db,
-        &names,
-        from_stdin.then_some(stdin_map),
-        title,
-        is_protein,
-        registry_blastdb,
-        now,
-        stdin,
-        err,
-    );
-    *end_messages = destructor_messages(&db, result.as_ref().err());
-    result
+    let mut lines = Vec::new();
+    let input = SeqDb::open_in_cerr(&combine_and_quote(names), seqtype, &search, &mut lines);
+    cerr_lines(cerr, err, &lines);
+    let input = input.map_err(input_error)?;
+    // The walk of the leaf taxids requests the OIDs first; the raw source's own `CSeqDB` builds
+    // the list again (`SeqDb::oid_list_cerr`).
+    cerr_lines(cerr, err, &input.take_search_cerr());
+    let leafs = {
+        let mut warn = warn_to(err);
+        scan_leaf_tax_ids(&input, &mut warn, db.utf8_once())
+    };
+    db.set_leaf_tax_ids(leafs.map_err(raw_copy_error)?)?;
+    cerr_lines(cerr, err, input.oid_list_cerr());
+    let mut source = RawSeqDbSource::new(&input, db, randomize).map_err(raw_copy_error)?;
+    let copied = {
+        let mut warn = warn_to(err);
+        db.add_raw_sequences(&mut source, &mut warn)
+    };
+    if let Err(error) = copied {
+        let error = raw_copy_error(error);
+        if erases_build(&error) {
+            let mut warn = warn_to(err);
+            // A closed pipe at the log of that `EndBuild` ends the run there (`endl`); the
+            // refused build leaves no file all the same (`build_database_with_log`).
+            if let Err(stop) = db.end_build(true, &mut warn) {
+                if stop.is_closed_pipe() {
+                    db.erase_after_refusal();
+                    return Err(stop.into());
+                }
+            }
+        }
+        return Err(error);
+    }
+    let closed = {
+        let mut warn = warn_to(err);
+        db.end_build(false, &mut warn)
+    };
+    if closed? {
+        open_new_database(db, user_path, is_protein, registry_blastdb, err)?;
+    }
+    Ok(())
 }
 
 /// What `~CBuildDatabase` posts (build_db.cpp:1204-1213), in its order: the message about the
 /// masks, then the one about the taxids. Each entry is one message, without its final newline.
-/// Nothing after a refusal of LOSAT (`error`): those messages are NCBI's words about the state
-/// of NCBI's run, which LOSAT did not follow (the refusal of `-in ""` posts none either).
-fn destructor_messages(db: &BuildDatabase<'_>, error: Option<&MakedbError>) -> Vec<String> {
-    if matches!(
-        error,
-        Some(MakedbError::Unsupported(_) | MakedbError::Build(WriteDbError::Unsupported(_)))
-    ) {
+/// Nothing after an end of LOSAT's (`error`, [`is_losat_error`]): those messages are NCBI's
+/// words about the state of NCBI's run, which LOSAT did not follow (the refusal of `-in ""` posts
+/// none either).
+fn destructor_messages(db: &BuildDatabase<'_>, error: Option<&MakedbError>) -> Vec<Vec<u8>> {
+    if error.is_some_and(is_losat_error) {
         return Vec::new();
     }
     let mut messages = Vec::new();
     db.post_destruction_diagnostics(&mut |line: &[u8]| {
-        messages.push(String::from_utf8_lossy(line).into_owned());
+        messages.push(line.to_vec());
     });
-    messages.extend(db.taxid_message().map(str::to_string));
+    messages.extend(db.taxid_message());
     messages
 }
 
 /// The rest of `x_BuildDatabase`: the input files, `EndBuild` and the metadata file.
 /// `from_stdin` is `Some(map)` for `-in -`, `map` being `Some(failed)` when `-taxid_map -`
-/// read the standard input first (`failed`: whether it left the stream failed).
+/// read the standard input first (`failed`: whether it left the stream failed). `user_path`
+/// comes before the names of the metadata's files (`metadata_user_path`).
 #[allow(clippy::too_many_arguments)]
 fn add_input_and_close(
     db: &mut BuildDatabase<'_>,
-    names: &[&str],
+    names: &[&[u8]],
     from_stdin: Option<Option<bool>>,
-    title: &str,
+    user_path: &[u8],
     is_protein: bool,
-    registry_blastdb: Option<&str>,
-    now: &LocalTime,
+    registry_blastdb: Option<&[u8]>,
     stdin: &mut dyn Read,
     err: &mut dyn Write,
 ) -> Result<(), MakedbError> {
     if let Some(stdin_map) = from_stdin {
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1398-1420
-        // ```c++
-        // bool CBuildDatabase::AddFasta(CNcbiIstream & fasta_file)
-        // {
-        //     // Add any fasta sequences as well.
-        //     bool success = true;
-        //
-        //     if (fasta_file) {
-        //         CFastaBioseqSource fbs(fasta_file,
-        // ...
-        //     }
-        //     return success;
-        // }
-        // ```
         // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:619-636
-        // ```c++
-        // bool CBufferedLineReader::x_ReadBuffer()
-        // {
-        //     _ASSERT(m_Reader);
-        //
-        //     if ( m_Eof ) {
-        //         return false;
-        //     }
-        //
-        //     m_InputPos += CT_OFF_TYPE(m_End - m_Buffer.get());
-        //     m_Pos = m_End = m_Buffer.get();
-        //     for (bool flag = true; flag; ) {
-        //         size_t size;
-        //         ERW_Result result =
-        //             m_Reader->Read(m_Buffer.get(), m_BufferSize, &size);
-        //         switch (result) {
-        //         case eRW_NotImplemented:
-        //         case eRW_Error:
-        //             NCBI_THROW(CIOException, eRead, "Read error");
-        // ```
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
-        // ```c++
-        //     catch (const CIOException& e) {                                         \
-        //         if (e.GetErrCode() == CIOException::eFlush) {                       \
-        //             LOG_POST(Error << "BLAST failed to write output: " << e.GetMsg());\
-        //             exit_code = BLAST_OUTPUT_ERROR;                                 \
-        //         }                                                                   \
-        //     }                                                                       \
-        // ```
         // After `-taxid_map -` has read the standard input to its end (a read that found
         // nothing) or to an error, `cin` has failed: makeblastdb adds nothing from it and
         // reports no error ("No volumes were created.", exit status 0). A map whose last
@@ -1262,19 +1262,8 @@ fn add_input_and_close(
             Some(true) => {}
         }
     } else {
-        verify_input_files(names, err)?;
+        verify_input_files(names, true, err)?;
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1030-1054
-        // ```c++
-        //              x_VerifyInputFilesType(names, input_fmt);
-        //             for (size_t i = 0; i < names.size(); i++) {
-        //                 string seq_file = names[i];
-        //                 CNcbiIfstream f(seq_file.c_str(), ios::binary);
-        // 		CNcbiIstream *data_in = &f;  // uncompressed by default
-        //         ...
-        // 		// common part
-        // 		x_AddSequenceData( *data_in , build_fmt);
-        //             }
-        // ```
         // Each file goes to its own `AddFasta` (`x_AddSequenceData` ->
         // `x_AddFasta`): its own FASTA reader (line numbers and local ids start
         // again), its own "Adding sequences" line, and "No sequences added" for a
@@ -1287,26 +1276,14 @@ fn add_input_and_close(
             // volumes were created." and exit status 0 (makeblastdb 2.17.0, a compressed name
             // too). A deterministic NCBI result, reproduced.
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1398-1408
-            // ```c++
-            // bool CBuildDatabase::AddFasta(CNcbiIstream & fasta_file)
-            // {
-            //     // Add any fasta sequences as well.
-            //     bool success = true;
-            //
-            //     if (fasta_file) {
-            //         CFastaBioseqSource fbs(fasta_file,
-            //                                m_IsProtein,
-            //                                m_ParseIDs,
-            //                                m_LongIDs);
-            //
-            // ```
-            let Ok(mut file) = std::fs::File::open(name) else {
+            let path = crate::utils::os_bytes::path_of_bytes(name);
+            let Ok(mut file) = std::fs::File::open(&path) else {
                 continue;
             };
             // A compressed name is inflated while it is read (`CompressedInput`); a fault of
             // its data is reported by name, after the build removed its files as for any
             // failed input.
-            match compression_of_name(std::path::Path::new(name)) {
+            match compression_of_name(&path) {
                 Some(compression) => {
                     let mut input = CompressedInput::new(file, compression);
                     let result = add_fasta(db, &mut input, err);
@@ -1325,48 +1302,127 @@ fn add_input_and_close(
         db.end_build(false, &mut warn)
     };
     if closed? {
-        open_new_database(db, title, is_protein, registry_blastdb, now, err)?;
+        open_new_database(db, user_path, is_protein, registry_blastdb, err)?;
     }
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1026-1055,559-578
+/// `x_ProcessInputData` + `EndBuild` + `open_new_database` for `-input_type asn1_txt` and
+/// `-input_type asn1_bin`. Returns `Ok(true)` after `EndBuild` ran, or `Ok(false)` when an
+/// unopenable input file triggers NCBI's swallowed `CIOException::eRead` before `EndBuild`. Unlike
+/// FASTA (`AddFasta`), an error from NCBI (or `Ok(false)`) leaves the build open so
+/// `build_database_with_log` runs `close_at_destruction` (writing any sequences already added);
+/// a refusal of LOSAT's writes no `EndBuild` log line, and `build_database_with_log` removes
+/// every file of the build (`erase_after_refusal`).
+#[allow(clippy::too_many_arguments)]
+fn add_asn_and_close(
+    db: &mut BuildDatabase<'_>,
+    names: &[&[u8]],
+    from_stdin: Option<Option<bool>>,
+    format: AsnFormat,
+    env: MakedbEnv,
+    user_path: &[u8],
+    is_protein: bool,
+    registry_blastdb: Option<&[u8]>,
+    stdin: &mut dyn Read,
+    err: &mut dyn Write,
+) -> Result<bool, MakedbError> {
+    let feed_one = |db: &mut BuildDatabase<'_>,
+                    reader: &mut dyn Read,
+                    err: &mut dyn Write|
+     -> Result<(), MakedbError> {
+        let res = {
+            let mut warn = warn_to(err);
+            db.add_seq_entries(
+                reader,
+                format,
+                env.skip_unverified,
+                env.scan_cfastareader,
+                &mut warn,
+            )
+        };
+        res.map_err(MakedbError::Build)
+    };
+
+    if let Some(stdin_map) = from_stdin {
+        // After `-taxid_map -` drained stdin, NCBI's `x_AddSeqEntries` sees EOF, posts
+        // `No sequences written`, and ends with `No volumes were created.` (exit 0).
+        let mut empty = std::io::empty();
+        let reader: &mut dyn Read = match stdin_map {
+            None => stdin,
+            Some(_) => &mut empty,
+        };
+        feed_one(db, reader, err)?;
+    } else {
+        verify_input_files(names, false, err)?;
+        for &name in names {
+            let path = crate::utils::os_bytes::path_of_bytes(name);
+            let Ok(mut file) = std::fs::File::open(&path) else {
+                // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:443-464,559-578,1034,1294-1296
+                // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:419-440
+                // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
+                // The file exists and is non-empty, but cannot be opened (mode 000 or a trailing
+                // `/`): `CNcbiIfstream` fails without `eofbit`, so `CSeqEntrySource` reads from it
+                // and `CIStreamBuffer::FillBuffer` throws `CIOException::eRead`, which escapes
+                // `x_AddSeqEntries`, `x_ProcessInputData` and `x_BuildDatabase` (no "No sequences
+                // written", no later `-in` files, no `EndBuild`, no metadata file); `CATCH_ALL`
+                // swallows non-`eFlush` `CIOException` (exit status 0), and `~CBuildDatabase` /
+                // `~CWriteDB_Impl` post destructor diagnostics and close already-written volumes.
+                return Ok(false);
+            };
+            match compression_of_name(&path) {
+                Some(compression) => {
+                    let mut input = CompressedInput::new(file, compression);
+                    let res = feed_one(db, &mut input, err);
+                    if let Some(fault) = input.fault() {
+                        return Err(compressed_fault_error(name, compression, fault));
+                    }
+                    res?;
+                }
+                None => feed_one(db, &mut file, err)?,
+            }
+        }
+    }
+
+    let closed = {
+        let mut warn = warn_to(err);
+        db.end_build(false, &mut warn)
+    };
+    if closed? {
+        open_new_database(db, user_path, is_protein, registry_blastdb, err)?;
+    }
+    Ok(true)
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1328
-// ```c++
-//     bool success = m_DB->EndBuild();
-//     if(success) {
-//     	string new_db = m_DB->GetOutputDbName();
-//     	CSeqDB::ESeqType t = is_protein? CSeqDB::eProtein: CSeqDB::eNucleotide;
-//     	CSeqDB sdb(new_db, t);
-//         string output_prefix = args["metadata_output_prefix"]
-//                 ? args["metadata_output_prefix"].AsString()
-//                 : kEmptyStr;
-//         ...
-//     	CRef<CBlast_db_metadata> m = sdb.GetDBMetaData(output_prefix);
-//     	string extn (kEmptyStr);
-//     	SeqDB_GetMetadataFileExtension(is_protein, extn);
-//     	string metadata_filename = new_db + "." + extn;
-//         ofstream out(metadata_filename.c_str());
-//         ...
-//         out << NcbiEndl;
-//     }
-// ```
-// `CSeqDB sdb(new_db, t)` throws a `CSeqDBException` when the reader cannot
+// The `CSeqDB` `sdb` made from `new_db` and `t` throws a `CSeqDBException` when the reader cannot
 // open what was written; the usual causes are an alias file of an earlier
 // database of the same name that `DeleteBlastDb` could not resolve and
 // therefore left in place, which now hides the new single volume, and an
 // index file or alias file that is not a file (one that could not be created
-// or renamed, a link to a device: `CFile::Exists` asks for a regular file).
+// or renamed, a link to a device: `CFile::Exists` asks for a regular file), or
+// an index file that a failed write left short (below).
 // The other files of a volume are not opened then: one that is missing is
 // left out of the metadata (`db_files_metadata`). LOSAT
 // resolves the database here for that outcome and for the values of the
-// metadata, and it only resolves: the alias files are read and every volume is
-// located, but no volume is opened. The volumes were written a moment ago, and
+// metadata: the alias files are read, every volume is located and the header of
+// its index file is read as NCBI's reader reads it (`SeqDb::locate_one_name_metadata`),
+// but no volume is opened. The volumes were written a moment ago, and
 // LOSAT's reader holds the index of an open volume in memory (12 bytes for each
 // sequence). So the error `CSeqDB` gives for more volumes than the process may
 // hold open files ("Too many open files, please raise the open file limit",
-// exit status 2 after a complete build) is not reproduced. The totals of the
-// metadata are those of the volumes written that the database resolves to (what
-// the reader would read from their index files), and their date is the build's.
+// exit status 2 after a complete build) is not reproduced. The totals, the
+// title, the date and the version of the metadata are those the headers hold,
+// which are the writer's unless an index file's write failed: NCBI's reader
+// takes a file that ends early to be zeros up to the end of its last page
+// (a missing string is empty, a missing count is 0, a missing version is not 4
+// or 5 and ends the build with "Not a valid version 4 or 5 database."), and a
+// file of no bytes is mapped as a null pointer, and NCBI's process is killed
+// by SIGSEGV (no metadata file). LOSAT refuses it ("NCBI crashes on it"; the
+// files of the build stay as NCBI leaves them). A read past the last page
+// reads memory that is not the file's: what NCBI does there depends on its
+// memory (it may go on, or fault), so LOSAT refuses that too, in other words.
 //
 // The path is one database name (`SeqDb::locate_one_name_metadata`), which
 // departs from NCBI on purpose: `CSeqDB` splits the name at spaces and double
@@ -1379,146 +1435,89 @@ fn add_input_and_close(
 /// database and writes its metadata file.
 fn open_new_database(
     db: &BuildDatabase<'_>,
-    title: &str,
+    user_path: &[u8],
     is_protein: bool,
-    registry_blastdb: Option<&str>,
-    now: &LocalTime,
+    registry_blastdb: Option<&[u8]>,
     err: &mut dyn Write,
 ) -> Result<(), MakedbError> {
-    let new_db = db.output_dbname();
-    let seqtype = if is_protein {
-        SeqType::Protein
-    } else {
-        SeqType::Nucleotide
+    // The serializer's posts of `EndBuild` may have ended the run: no metadata file after them.
+    stop_at_closed_pipe()?;
+    // The database's files where the run made them (`BuildDatabase::database_path`), while any
+    // not-found diagnostic names NCBI's `m_OutputDbName` (`BuildDatabase::output_dbname`).
+    let new_db = db.database_path();
+    let output_dbname = db.output_dbname();
+    let seqtype = seq_type(is_protein);
+    // `CSeqDB` finds the new database along its search path and names that path in the message
+    // of a database that is not there: the current directory, `BLASTDB` and the registry entry
+    // `[BLAST] BLASTDB` (`registry_blastdb`, of the application settings that the callers of
+    // `run_in` read before the build: the command line through `run_with`, the library's
+    // `run_makeblastdb` and LOSAT Web through `api::tools::makeblastdb_call`). The path is made
+    // only where the answer depends on it (`SearchPath::find_db`): the name is not rooted, the
+    // working directory is not read, or the database is not there.
+    let search = || SearchPath::from_environment(registry_blastdb);
+    let located = match SeqDb::locate_one_name_metadata(new_db, output_dbname, seqtype, &search) {
+        Ok(located) => located,
+        Err(error) => return Err(MakedbError::Database(error)),
     };
-    // `CSeqDB` names its search path in the message of a database that is not there: the
-    // current directory, `BLASTDB` and the registry entry `[BLAST] BLASTDB` (`registry_blastdb`,
-    // of the application settings that the callers of `run_with` read before the build; a value
-    // that LOSAT does not read is left out).
-    let search = SearchPath::from_environment(registry_blastdb).map_err(MakedbError::Database)?;
-    let located = SeqDb::locate_one_name_metadata(new_db, seqtype, &search, &|_| {
-        Some(title.as_bytes().to_vec())
-    })
-    .map_err(MakedbError::Database)?;
-    let output_db = db.output_db();
-    let version = output_db.version();
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1649-1656
-    // ```c++
-    //     case CSeqDB::eFilteredAll:
-    //         if (oid_count) {
-    //             *oid_count = GetNumSeqs();
-    //         }
-    //         if (total_length) {
-    //             *total_length = GetTotalLength();
-    //         }
-    //         break;
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1638-1644,1662-1668
-    // ```c++
-    // Int8 CSeqDBAliasNode::GetNumSeqs(const CSeqDBVolSet & vols) const
-    // {
-    //     CSeqDB_NSeqsWalker walk;
-    //     WalkNodes(& walk, vols);
-    //
-    //     return walk.GetNum();
-    // }
-    // ...
-    // Uint8 CSeqDBAliasNode::GetTotalLength(const CSeqDBVolSet & volset) const
-    // {
-    //     CSeqDB_TotalLengthWalker walk;
-    //     WalkNodes(& walk, volset);
-    //
-    //     return walk.GetLength();
-    // }
-    // ```
     // The totals are those of the volumes `CSeqDB` opened: the ones the alias file names (a
     // cut alias file names fewer than the writer made), or the one volume. Each volume's
-    // count and length are the ones its index file holds in its header, which are the writer's
-    // (`volume_totals`); no volume is opened. A volume the resolution finds that the writer did
-    // not make (one of the same name in the current directory, found first) adds nothing. The
-    // names are compared as paths (by their components: the separators of Windows).
-    let written: std::collections::HashMap<std::path::PathBuf, (u32, u64)> = output_db
-        .volume_totals()
-        .into_iter()
-        .map(|(name, oids, letters)| (std::path::PathBuf::from(name), (oids, letters)))
-        .collect();
-    let totals: Vec<(u32, u64)> = located
-        .volumes
+    // count and length are the ones its index file holds in its header
+    // (`LocatedDatabase::volume_totals`); no volume is opened.
+    let totals = &located.volume_totals;
+    let dbname = match output_dbname
         .iter()
-        .filter_map(|path| written.get(std::path::Path::new(path)).copied())
-        .collect();
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1705-1747
-    // ```c++
-    // 	GetTotals(CSeqDB::eFilteredAll, &num_seqs, &total_length, true);
-    // 	vector<string> dblist;
-    //     NStr::Split(GetDBNameList(), " ", dblist, NStr::fSplit_Tokenize);
-    //     NON_CONST_ITERATE(vector<string>, itr, dblist) {
-    //         size_t off = (*itr).find_last_of(CFile::GetPathSeparator());
-    //         if (off != string::npos ) {
-    //         	(*itr).erase(0, off+1);
-    //         }
-    //     }
-    //
-    // 	string dbnames = NStr::Join(dblist, " ");
-    // 	m->SetDbname(dbnames);
-    //
-    //     m->SetDbtype(GetSequenceType() == CSeqDB::eProtein ? "Protein" : "Nucleotide" );
-    // 	m->SetDb_version(GetBlastDbVersion() == EBlastDbVersion::eBDB_Version5?5:4);
-    // 	m->SetDescription(GetTitle());
-    // 	m->SetNumber_of_letters(total_length);
-    // 	m->SetNumber_of_sequences(num_seqs);
-    //     ...
-    // 	Int8 disk_bytes(0), cached_bytes(0);
-    // 	x_GetDBFilesMetaData(disk_bytes, cached_bytes, m->SetFiles(), user_path);
-    // 	m->SetBytes_total(disk_bytes);
-    // 	m->SetBytes_to_cache(cached_bytes);
-    //
-    // 	m->SetNumber_of_volumes(m_Impl->GetNumOfVols());
-    //
-    // 	if (GetBlastDbVersion() == EBlastDbVersion::eBDB_Version5) {
-    // 		set<TTaxId> tax_ids;
-    // 		GetDBTaxIds(tax_ids);
-    // 		if((tax_ids.size() > 1) || ((tax_ids.size() == 1) && (0 != *tax_ids.begin()))){
-    // 			m->SetNumber_of_taxids(static_cast<int>(tax_ids.size()));
-    // 		}
-    // 	}
-    // ```
-    // Without `-taxid` and `-taxid_map` every OID has tax id 0, so
-    // `number-of-taxids` is not set. `GetDBTaxIds` reads the taxids of the tax id files,
-    // which are the ones the writer gave them (`WriteDb::db_tax_ids`).
-    let dbname = match new_db.rfind(std::path::MAIN_SEPARATOR) {
-        Some(off) => &new_db[off + 1..],
-        None => new_db,
+        .rposition(|&byte| byte == std::path::MAIN_SEPARATOR as u8)
+    {
+        Some(off) => &output_dbname[off + 1..],
+        None => output_dbname,
     };
-    let lmdb: Vec<String> = (version == DbVersion::V5)
-        .then(|| build_lmdb_file_name(new_db, is_protein))
-        .into_iter()
-        .collect();
+    let version5 = located.version5;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1730-1732
+    // The date is the one the volumes' indexes hold; `CTime` throws where a date that a failed
+    // write cut short does not read, and makeblastdb ends with the exception (exit status
+    // 255), after the files of the build were written.
+    let last_updated = match &located.date {
+        Ok(date) => iso8601_date_time_exception(date),
+        Err(error) => Err((*error.exception).clone()),
+    }
+    .map_err(|exception| MakedbError::Build(WriteDbError::Exception(exception)))?;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1660-1667
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:2680-2683
+    // The LMDB files are those the opening opened (`GetLMDBFileNames`), at NCBI's join of each
+    // volume's directory and the name its index holds: the file makeblastdb wrote unless a
+    // volume sits in the root directory or was found in the current directory.
     let (bytes_total, bytes_to_cache, files) = db_files_metadata(
         &located.volumes,
         &located.alias_files,
-        &lmdb,
+        &located.lmdb_files,
         is_protein,
-        "",
+        user_path,
     );
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1740-1746
+    // `GetDBTaxIds` reads the taxid files beside those LMDB files (without `-taxid` and
+    // `-taxid_map` the writer gives every OID tax id 0, so `number-of-taxids` is not set); a
+    // file that does not read ends the run with the reader's error before the metadata file.
+    let tax_ids = if version5 {
+        Some(located.db_tax_ids().map_err(MakedbError::Database)?)
+    } else {
+        None
+    };
     let metadata = DbMetadata {
-        dbname: dbname.as_bytes().to_vec(),
+        dbname: dbname.to_vec(),
         dbtype: if is_protein { "Protein" } else { "Nucleotide" },
-        db_version: version.number(),
+        db_version: if version5 { 5 } else { 4 },
         description: located.title,
         number_of_letters: totals.iter().map(|(_, letters)| letters).sum(),
         // NCBI reference (598d8ae6): c++/src/objects/blastdb/blastdb.def:11-12
-        // ```
-        // number-of-letters._type = Uint8
-        // number-of-sequences._type = Int8
-        // ```
-        // NCBI's `GetDBMetaData` counts in an `int num_seqs` (seqdb.cpp:1707), which a
-        // database of more than 2^31 - 1 sequences would overflow; LOSAT sums in `Int8`.
+        // NCBI's `GetDBMetaData` counts in `num_seqs`, an `int`
+        // (c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1707), which a database of more than
+        // 2^31 - 1 sequences would overflow; LOSAT sums in `Int8`.
         number_of_sequences: totals.iter().map(|(oids, _)| i64::from(*oids)).sum(),
-        last_updated: last_updated(now),
+        last_updated,
         number_of_volumes: located.volumes.len() as i32,
-        number_of_taxids: (version == DbVersion::V5)
-            .then(|| output_db.db_tax_ids())
+        number_of_taxids: tax_ids
             .filter(|tax_ids| {
                 tax_ids.len() > 1 || (tax_ids.len() == 1 && tax_ids.first() != Some(&0))
             })
@@ -1527,9 +1526,16 @@ fn open_new_database(
         bytes_to_cache,
         files,
     };
-    match write_metadata_file(new_db, is_protein, &metadata, err) {
-        Some(message) => Err(MakedbError::Output(message)),
-        None => Ok(()),
+    let line_ends = db.platform().text_line_ends;
+    match write_metadata_file(new_db, is_protein, &metadata, line_ends, err) {
+        Err(message) => Err(MakedbError::Output(message)),
+        // A write that failed otherwise (NCBI's `eWrite`, exit status 0) is the run's failed
+        // write, which its end reports (`finish`).
+        Ok(StreamEnd::Failed) => {
+            db.files().note_failed_write();
+            Ok(())
+        }
+        Ok(StreamEnd::Closed | StreamEnd::Written) => Ok(()),
     }
 }
 
@@ -1545,110 +1551,101 @@ fn add_fasta(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1167-1171
-// ```c++
-//     m_LogFile << "\n\nBuilding a new DB, current time: "
-//               << CTime(CTime::eCurrent).AsString() << endl;
-//
-//     m_LogFile << "New DB name:   " << output_dbname << endl;
-//     m_LogFile << "New DB title:  " << title << endl;
-// ```
-// Every line of the log ends with `endl`, which flushes the stream, so the
-// log and the messages of the standard error stream reach a common
-// destination (`2>&1`) in the order of the events. The standard output of
-// the Rust library is line buffered whatever it is connected to; the log
-// goes to it without another buffer.
+// The log is `cout`, and every line of it ends with a new line and a flush (`build_db::endl`),
+// so the log and the messages of the standard error stream reach a common destination (`2>&1`)
+// in the order of the events. `CoutLog` writes it as NCBI's `cout` (`writedb::cout`) over the
+// process's standard output with no buffer of Rust's (`cli::standard_output`). The buffer
+// writes a line where NCBI's does, a write that fails loses what the buffer held, and the
+// stream writes nothing after it (`badbit`; line RG item KC-11b-2).
 /// Runs `losat makeblastdb` with the settings of its application start and returns the exit code.
 pub fn run(args: &MakedbArgs, settings: &ApplicationSettings) -> i32 {
     let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
     let stderr = std::io::stderr();
-    let mut out = stdout.lock();
+    let mut device = crate::cli::standard_output();
+    let mut out = CoutLog(super::cout::cout(
+        &mut device,
+        crate::cli::NcbiStdio::cout(),
+    ));
     let mut err = stderr.lock();
     let now = LocalTime::now();
     let status = run_with(
         args,
-        registry_blastdb(settings),
+        settings,
         now.as_ref(),
         Platform::host(),
         &mut stdin.lock(),
         &mut out,
         &mut err,
     );
-    let _ = out.flush();
+    // The exit's flush of `cout`; none after the end at a closed pipe, where NCBI's process,
+    // ended by SIGPIPE, loses what the buffer holds (`CoutLog`).
+    if !ended_at_closed_pipe() {
+        let _ = out.flush();
+    }
     status
 }
 
-/// The registry entry `[BLAST] BLASTDB` of `settings` that `run_with` takes: `None` when the
-/// registry has no such entry or LOSAT does not read its value (`ApplicationSettings::blastdb`).
-pub(crate) fn registry_blastdb(settings: &ApplicationSettings) -> Option<&str> {
-    settings.blastdb.as_ref().ok().and_then(Option::as_deref)
+/// makeblastdb's log on NCBI's `cout`: a write is an insertion, a flush is the stream's flush
+/// (the end of each line, `build_db::endl`). The stream's state, which NCBI's makeblastdb does not
+/// read, is the result of each write and flush: for a write that found the pipe closed where
+/// SIGPIPE ends NCBI's process (`StreamBuf::closed_pipe`), from that write on, every write and
+/// flush returns the error of a closed pipe, and the build ends at the end of the line
+/// (`build_db::endl`); after a write that failed otherwise (the stream's bad bit: a full device),
+/// every write and flush returns an error that the build drops, as NCBI's stream drops the later
+/// insertions, and the run's end reports (`Noted`, `finish`). After the run ended at a post that
+/// met a closed pipe (`Posts`), a write or a flush adds and writes nothing and returns the error
+/// of a closed pipe: NCBI's process wrote no more.
+struct CoutLog<'a>(super::cout::Cout<'a>);
+
+impl CoutLog<'_> {
+    /// The error of a closed pipe once a write found one, or that of a failed write once one
+    /// failed otherwise.
+    fn state(&self) -> std::io::Result<()> {
+        if self.0.rdbuf().closed_pipe() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        if self.0.bad() {
+            return Err(failed_cout_write());
+        }
+        Ok(())
+    }
+}
+
+/// The error of `CoutLog` after a write of the standard output failed (`CoutLog::state`), out of
+/// the line of a run whose writes are made.
+#[cold]
+fn failed_cout_write() -> std::io::Error {
+    std::io::Error::other("a write of the standard output failed")
+}
+
+impl Write for CoutLog<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if ended_at_closed_pipe() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        self.0.insert(buf);
+        self.state().map(|()| buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if ended_at_closed_pipe() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        self.0.flush();
+        self.state()
+    }
+}
+
+/// The registry entry `[BLAST] BLASTDB` of `settings` that `run_with` takes (its bytes): `None`
+/// when the registry has no such entry (`ApplicationSettings::blastdb`).
+pub(crate) fn registry_blastdb(settings: &ApplicationSettings) -> Option<&[u8]> {
+    settings.blastdb.as_deref()
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:843-871
-// ```c++
-//     // Check if logfile is set in the args.
-//     m_LogFile = 0;
-//     if (!m_DisableArgDesc && argc > 1  &&  argv  &&  diag != eDS_User) {
-//         for (int i = 1;  i < argc;  i++) {
-//             ...
-//             if ( NStr::strcmp(argv[i], s_ArgLogFile) == 0 ) {
-//                 if (!argv[++i]) {
-//                     continue;
-//                 }
-//                 m_LogFile = argv[i];
-//             } else if (NStr::StartsWith(argv[i], s_ArgLogFile)) {
-//                 const char *a = argv[i] + strlen(s_ArgLogFile);
-//                 if (*a == '=') {
-//                     m_LogFile = ++a;
-//                 }
-//             }
-//         }
-//     }
-//
-//     // Setup logging as soon as possible.
-//     // Setup for diagnostics
-//     try {
-//         CDiagContext::SetupDiag(diag, 0, eDCM_NoChange, m_LogFile);
-// ```
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:615-620
-// ```c++
-// void CArg_Ios::x_Open(CArgValue::TFileFlags /*flags*/) const
-// {
-//     ...
-//         NCBI_THROW(CArgException,eNoFile, s_ArgExptMsg(GetName(),
-//                    "File is not accessible", m_Path));
-// ```
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:7593-7601 (SetLogFile)
-// ```c++
-//         // Check special filenames
-//         if ( file_name.empty()  ||  file_name == "/dev/null" ) {
-//             // no output
-//             SetDiagStream(0, quick_flush, 0, 0, kLogName_None);
-//         }
-//         else if (file_name == "-") {
-//             // output to stderr
-//             SetDiagStream(&NcbiCerr, quick_flush, 0, 0, kLogName_Stderr);
-//         }
-// ```
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:776-792 (CArg_OutputFile::x_Open)
-// ```c++
-//     if (AsString() == "-") {
-// #if defined(NCBI_OS_MSWIN)
-//         NcbiSys_setmode(NcbiSys_fileno(stdout), (mode & IOS_BASE::binary) ? O_BINARY : O_TEXT);
-// #endif
-//         m_Ios = &cout;
-//     } else if ( !AsString().empty() ) {
-//         if (!fstrm) {
-//             fstrm = new CNcbiOfstream;
-//         }
-//         if (fstrm) {
-//             if (x_CreatePath(m_CurrentFlags)) {
-//                 fstrm->open(AsString().c_str(),IOS_BASE::out | mode);
-//             }
-//             if ( !fstrm->is_open() ) {
-//                 delete fstrm;
-//                 fstrm = NULL;
-// ```
 // With `-logfile F` makeblastdb sends its diagnostics (warnings, errors and the
 // final error message) to F from the start, and its log to F as well
 // (`AsOutputFile` with `fAppend`, makeblastdb.cpp:1199-1201): both append, in the
@@ -1657,8 +1654,13 @@ pub(crate) fn registry_blastdb(settings: &ApplicationSettings) -> Option<&str> {
 // standard error stream, and the build stops where makeblastdb opens the log,
 // after the checks of the database name and the title, with "Command line
 // argument error: Argument "logfile". File is not accessible:  `F'" and exit
-// status 1. LOSAT opens the file once and writes both streams through the one
-// handle. Three names are special. `-` keeps the diagnostics on the standard
+// status 1. The diagnostics' file is the one that NCBI's diagnostics open for the
+// name (`ncbi_environment::diag_target`) and the log's the one that the system opens
+// under the name as written (`OpenFiles::log_output`): one file for most names, two where NCBI's
+// diagnostics read the name otherwise (` mk.log` is `mk.log` there, `a/../mk.log`
+// the `mk.log` beside the link `a`), and no log for `logs/`, which the
+// diagnostics read as the file `logs` (NCBI BLAST+ 2.17.0; line WQA's D11 round 2,
+// 2026-11-20). Three names are special. `-` keeps the diagnostics on the standard
 // error stream and opens the standard output for the log: makeblastdb runs as
 // without `-logfile`. `/dev/null` (that name, on every platform) and the empty
 // name discard the diagnostics; the log then goes to the file `/dev/null`, and
@@ -1667,350 +1669,528 @@ pub(crate) fn registry_blastdb(settings: &ApplicationSettings) -> Option<&str> {
 // nothing, exit status 1). LOSAT reads `-logfile` as an option of makeblastdb
 // only, not anywhere in the command line as NCBI's application does (for example
 // as the value of `-title`).
-/// One run with the registry entry `[BLAST] BLASTDB` of the application settings
-/// (`registry_blastdb`) and the given time, platform and streams: the build, then the error
-/// message and the exit code of a failed build. With `-logfile` the log and the
-/// messages go where makeblastdb sends them instead of `out` and `err`.
+/// One run with the application settings `settings` (the registry entry `[BLAST] BLASTDB`,
+/// `registry_blastdb`) and the given time, platform and streams: the build, then the error message
+/// and the exit code of a failed build. With `-logfile` the log and the messages go where
+/// makeblastdb sends them instead of `out` and `err`.
 pub(crate) fn run_with(
     args: &MakedbArgs,
-    registry_blastdb: Option<&str>,
+    settings: &ApplicationSettings,
     now: Option<&LocalTime>,
     platform: Platform,
     stdin: &mut dyn Read,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    run_with_env(
+        args,
+        MakedbEnv::from_env(&|name| std::env::var_os(name)),
+        settings,
+        now,
+        platform,
+        stdin,
+        out,
+        err,
+    )
+}
+
+/// [`run_with`] with explicit [`MakedbEnv`] flags (so tests can cover both environment variables
+/// without mutating process environment).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_with_env(
+    args: &MakedbArgs,
+    env: MakedbEnv,
+    settings: &ApplicationSettings,
+    now: Option<&LocalTime>,
+    platform: Platform,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    run_in(
+        args,
+        Steps::Build { env, now, platform },
+        settings,
+        (stdin, out, err),
+        &OpenFiles::disk(),
+    )
+}
+
+/// What `run_in` takes: the build, or LOSAT Web's check of the words (`MakeblastdbCall::WebCheck`
+/// of `api::tools`), which takes the build's own steps up to and with the log's opening of
+/// `-logfile` and ends there (`build_database_with_log`), opening nothing: it resolves the log's
+/// opening as the build opens it (`OpenFiles::log_output_check`) and its diagnostics go where the
+/// start sent them (`target`, which keeps the file of `-logfile` in memory). So a step that the
+/// build takes before the log's opening is the check's too (line NP WW4f, review R0's N2).
+pub(crate) enum Steps<'a> {
+    /// The build, with makeblastdb's own environment, the local time for the database's date
+    /// (`None` where the platform has no clock) and the platform whose makeblastdb the files follow.
+    Build {
+        env: MakedbEnv,
+        now: Option<&'a LocalTime>,
+        platform: Platform,
+    },
+    /// LOSAT Web's check, with the diagnostics' target of its start.
+    Check { target: &'a DiagTarget },
+}
+
+/// [`run_with_env`] whose file of `-logfile` is opened through `files` (`OpenFiles`): the file
+/// system on `Disk` (the command line, the library), and for LOSAT Web's run (a `Receiver` whose
+/// run writes its working directory; line NP WW4b1 R2, 2026-11-28) the file system for a file of
+/// the run's directory and the model of a user's Linux for a name outside it and a device
+/// (`report::run_files`: `/dev/stdout` the run's standard output, `/dev/stderr` its standard
+/// error, the null device lost, `/dev/full` failing its writes, `/tmp/mk.log` a file of the run
+/// that the host gets, as for windowmasker; docs/web/abi_v2.md §4). `steps` is the build or LOSAT Web's check
+/// (`Steps`); `streams` are the standard input, output and error.
+pub(crate) fn run_in(
+    args: &MakedbArgs,
+    steps: Steps<'_>,
+    settings: &ApplicationSettings,
+    (stdin, out, err): (&mut dyn Read, &mut dyn Write, &mut dyn Write),
+    files: &OpenFiles,
+) -> i32 {
+    // The run's own diagnostic stream of the main thread, which the object manager fails on the
+    // ASN.1 input (`objmgr::annot_index`): its later posts are their headers alone
+    // (`ncbi_exception::post_text`), and its end the line feed of its report (`catch_all_report`).
+    let _diag = crate::ncbi_exception::MainDiag::enter(Some(std::sync::Arc::new(
+        crate::ncbi_exception::MainDiag::new(),
+    )));
+    // No NCBI counterpart: enforce Linux's NAME_MAX/PATH_MAX on NCBI's opened paths during a
+    // Receiver run (LOSAT Web), while leaving CLI runs (`OpenFiles::disk`) untouched; the
+    // database's file streams note a failed write in the run's notes, which `finish` reads
+    // (`OpenFiles::enter_run`).
+    let _disk = files.enter_disk_guard();
     let mut end_messages = Vec::new();
-    let name = match args.logfile.as_deref() {
-        None | Some("-") => {
-            let result = build_database_with_log(
-                args,
-                registry_blastdb,
-                now,
-                platform,
-                stdin,
-                out,
-                err,
-                None,
-                &mut end_messages,
-            );
-            return finish(result, &end_messages, err);
-        }
-        Some(name) => name,
+    let Some(name) = args
+        .logfile
+        .as_deref()
+        .filter(|name| crate::utils::os_bytes::os_str_bytes(name).as_ref() != b"-")
+    else {
+        let mut posts = Posts(&mut *err);
+        let result = build_database_with_log(
+            args,
+            &steps,
+            settings,
+            stdin,
+            &mut Noted(out, files),
+            None,
+            &mut posts,
+            None,
+            None,
+            &mut end_messages,
+            files,
+        );
+        let result = handed_back(files, result);
+        let end = finish(result, &end_messages, &mut posts, files);
+        return ended(end, err);
     };
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
-    // ```c++
-    //     m_LogFile = & (args["logfile"].HasValue()
-    //                    ? args["logfile"].AsOutputFile()
-    //                    : cout);
-    // ```
-    // The diagnostics go to the target of `-logfile` (`ncbi_environment::diag_target`, which
-    // owns the special names), and the log to `AsOutputFile` of the same name (`log_of`).
-    let target = diag_target(Some(std::ffi::OsStr::new(name)));
-    let mut opened = None;
-    let log = log_of(&target, name, &mut opened);
-    let mut diag = DiagStream {
-        target: &target,
-        stderr: err,
+    // The diagnostics go to the target of `-logfile` (`OpenFiles::log_target`: on `Disk`
+    // `ncbi_environment::diag_target`, which owns the special names), and the log to
+    // `AsOutputFile` of the same name (`OpenFiles::log_output`). The run's standard streams are
+    // shared: with `-logfile /dev/stdout` (or `/dev/stderr`) of LOSAT Web the diagnostics, the
+    // log and the writer's own lines reach one stream in the order they are written, as the
+    // command line's three openings of it.
+    // One lifetime for both streams (`LogDiagnostics`): the reborrows' coercion shortens them.
+    let mut noted = Noted(out, files);
+    let (out, err): (&mut dyn Write, &mut dyn Write) = (&mut noted, &mut *err);
+    let out = RefCell::new(out);
+    let err = RefCell::new(err);
+    let opened_target;
+    let target = match steps {
+        Steps::Check { target } => Some(target),
+        Steps::Build { .. } => match files.log_target(Some(name)) {
+            Ok(ToolLog::Target(target)) => {
+                opened_target = target;
+                Some(&opened_target)
+            }
+            Ok(ToolLog::Stdout) => None,
+            Err(reason) => {
+                // A refusal of the start's, which comes first (`api::tools::makeblastdb_call`).
+                let refusal = MakedbError::Unsupported(reason);
+                let end = finish(
+                    Err(refusal),
+                    &end_messages,
+                    &mut Posts(&mut **err.borrow_mut()),
+                    files,
+                );
+                return ended(end, &mut **err.borrow_mut());
+            }
+        },
     };
-    match log {
-        Some(mut log) => {
+    let mut diagnostics = LogDiagnostics {
+        target,
+        out: &out,
+        err: &err,
+        files,
+    };
+    let mut diag = Posts(&mut diagnostics);
+    let result = match log_opening(
+        files,
+        name,
+        &steps,
+        SharedStreams {
+            out: &out,
+            err: &err,
+        },
+    ) {
+        Ok(file) => {
+            let mut log = LogLines {
+                file,
+                line: Vec::new(),
+            };
             let result = build_database_with_log(
                 args,
-                registry_blastdb,
-                now,
-                platform,
+                &steps,
+                settings,
                 stdin,
                 &mut log,
+                Some(&mut Shared(&out)),
                 &mut diag,
+                Some(&mut Shared(&err)),
                 None,
                 &mut end_messages,
+                files,
             );
-            finish(result, &end_messages, &mut diag)
+            let result = handed_back(files, result);
+            let _ = log.flush();
+            result
         }
-        None => {
-            let error = MakedbError::Argument(format!(
-                "Argument \"logfile\". File is not accessible:  `{name}'"
-            ));
+        Err(error) => {
             let result = build_database_with_log(
                 args,
-                registry_blastdb,
-                now,
-                platform,
+                &steps,
+                settings,
                 stdin,
-                out,
+                &mut Shared(&out),
+                None,
                 &mut diag,
+                Some(&mut Shared(&err)),
                 Some(error),
                 &mut end_messages,
+                files,
             );
-            finish(result, &end_messages, &mut diag)
+            handed_back(files, result)
         }
-    }
+    };
+    let end = finish(result, &end_messages, &mut diag, files);
+    // A named borrow: one in the tail expression would outlive `err` and `noted`.
+    let mut cerr = err.borrow_mut();
+    ended(end, &mut **cerr)
+}
+
+/// The run's two standard streams that makeblastdb's diagnostics, its log and its writer share
+/// (`run_in`).
+struct SharedStreams<'a, 'w> {
+    out: &'a RefCell<&'w mut dyn Write>,
+    err: &'a RefCell<&'w mut dyn Write>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
-// ```c++
-//     m_LogFile = & (args["logfile"].HasValue()
-//                    ? args["logfile"].AsOutputFile()
-//                    : cout);
-// ```
-/// The log of `-logfile name` (`AsOutputFile`, append) beside its diagnostics' `target`
-/// (`diag_target` of the same name): the target's open file itself; for a name whose
-/// diagnostics go nowhere (`/dev/null`), that file, opened into `opened`; none for the empty name
-/// and a file that cannot be opened. The log writes through this shared reference to the target's
-/// file (`Write for &File`) while the diagnostics write to the target (`DiagStream`, which holds
-/// it by a shared reference too): one handle, so the two streams append in the order they are
-/// written, as NCBI's two appending streams on the file do, on every target. (A copy of the
-/// handle, `try_clone`, is a copy of its descriptor, which the WASI targets cannot make: the run
-/// stopped with "File is not accessible".)
-fn log_of<'a>(
-    target: &'a DiagTarget,
-    name: &str,
-    opened: &'a mut Option<std::fs::File>,
-) -> Option<&'a std::fs::File> {
-    match target {
-        DiagTarget::File(file) => Some(file),
-        _ if name.is_empty() => None,
-        _ => {
-            *opened = std::fs::OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(name)
-                .ok();
-            opened.as_ref()
+/// The log's opening of `-logfile` `name` (`AsOutputFile` with `fAppend`): the build opens it
+/// through `files` (`OpenFiles::log_output`); LOSAT Web's check resolves it the same way without
+/// opening it (`OpenFiles::log_output_check`), and its log, which takes no line (the check ends
+/// at the opening), loses what it would get. `Err` with the error that the build raises where it
+/// opens the log (`build_database_with_log`).
+fn log_opening<'a>(
+    files: &'a OpenFiles,
+    name: &std::ffi::OsStr,
+    steps: &Steps<'_>,
+    streams: SharedStreams<'a, '_>,
+) -> Result<Box<dyn Write + 'a>, MakedbError> {
+    let opened = match steps {
+        Steps::Build { .. } => files.log_output(name),
+        Steps::Check { .. } => files.log_output_check(name).map(|refused| {
+            refused.map_or(LogOutput::File(OpenedFile::Discard), LogOutput::Refused)
+        }),
+    };
+    match opened {
+        Ok(LogOutput::File(file)) => Ok(Box::new(Noted(file, files))),
+        Ok(LogOutput::Stdout) => Ok(Box::new(Shared(streams.out))),
+        Ok(LogOutput::Stderr) => Ok(Box::new(Shared(streams.err))),
+        Ok(LogOutput::Refused(reason)) => Err(MakedbError::Unsupported(reason)),
+        Err(Unopened) => Err(log_unopened(name)),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:615-620
+/// NCBI's `CArgException` of the log of `-logfile` `name` that does not open (`AsOutputFile`).
+fn log_unopened(name: &std::ffi::OsStr) -> MakedbError {
+    let mut msg = b"Argument \"logfile\". File is not accessible:  `".to_vec();
+    msg.extend_from_slice(&crate::utils::os_bytes::os_str_bytes(name));
+    msg.push(b'\'');
+    MakedbError::Argument(msg)
+}
+
+// No NCBI counterpart: NCBI's files are where it made them (line NP WW4i, 2026-11-28).
+/// The result of a build (`build_database_with_log`) after the files that the run placed outside
+/// its directory (`OpenFiles::place`: LOSAT Web's database there) were handed back under their
+/// names (`OpenFiles::hand_back`), whatever the build gave, as the command line's files stay
+/// where it made them; LOSAT's message where the host's files could not be handed back.
+fn handed_back(files: &OpenFiles, result: Result<(), MakedbError>) -> Result<(), MakedbError> {
+    match files.hand_back() {
+        Ok(()) => result,
+        Err(error) => result.and(Err(MakedbError::Unsupported(format!(
+            "the files of the database outside the run's directory could not be handed back \
+             ({error})"
+        )))),
+    }
+}
+
+/// One of the run's standard streams, which makeblastdb's diagnostics, its log and its writer
+/// share with `-logfile` (`run_in`): each write goes to the stream as it comes.
+struct Shared<'a, 'w>(&'a RefCell<&'w mut dyn Write>);
+
+impl Write for Shared<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().write(buf)
+    }
+
+    // The stream's own `write_all`, as `Noted` calls it: the default loop of `write` calls would
+    // turn a write of no bytes into an error above `Noted` and retry an interrupted one below it.
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        self.0.borrow_mut().write_all(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.borrow_mut().flush()
+    }
+}
+
+/// makeblastdb's diagnostics with `-logfile` (`run_in`): each write goes where the diagnostics go
+/// (`DiagTarget::try_write_text`, the standard error for `cerr`), or, where the target is the
+/// run's standard output (`ToolLog::Stdout`, LOSAT Web's `-logfile /dev/stdout`), to the standard
+/// output as it is written, as the command line's file of that name writes it. A write gives its
+/// error, which the run's diagnostic stream reads (`Posts`); a failed write to the file of
+/// `-logfile` other than at a closed pipe, which NCBI's handler drops, is noted in the run's files
+/// `files` too (`OpenFiles::note_write`), whose end reports it (`finish`), as `ncbi_app::Diag`
+/// notes it (`log_end`); one to the standard output is noted there (`Noted`).
+struct LogDiagnostics<'a, 'w> {
+    target: Option<&'a DiagTarget>,
+    out: &'a RefCell<&'w mut dyn Write>,
+    err: &'a RefCell<&'w mut dyn Write>,
+    files: &'a OpenFiles,
+}
+
+impl Write for LogDiagnostics<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self.target {
+            Some(target) => {
+                let written = target.try_write_text(buf, &mut **self.err.borrow_mut());
+                match target.place() {
+                    TextPlace::LogFile => self.files.note_write(written)?,
+                    _ => written?,
+                }
+            }
+            None => self.out.borrow_mut().write_all(buf)?,
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6683-6697 (the handler writes each post
+// at once and ignores what the write returns)
+// NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
+// `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
+/// makeblastdb's diagnostic stream (`run_in`): `cerr`, or the target of `-logfile`
+/// (`LogDiagnostics`). Each post (a warning of the readers, `warn_to`; the serializer's,
+/// `BuildDatabase::post_diagnostics`; the end's report and `~CBuildDatabase`'s messages, `finish`)
+/// is written at once and a failed write is dropped, as NCBI's handler drops it, except a write
+/// that meets a pipe whose reader has closed it, where SIGPIPE ends NCBI's process at the post
+/// (NCBI BLAST+ 2.17.0 makeblastdb with its standard error such a pipe and no `-logfile`, or
+/// `-logfile /dev/stdout` or `/dev/stderr` on it; line RG item T8c round 4): the command line's run
+/// ends there (`ofstream::end_at_closed_pipe`), every later post is dropped, the build stops
+/// before its next sequence, its `EndBuild` or its log's next line (`build_db::stop_at_closed_pipe`,
+/// `CoutLog`, `LogLines`), and the run ends with LOSAT's end of a failed write, "BLAST failed to
+/// write output" and exit status 6 (`finish`, `ended`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
+/// 10, Owner 2026-12-04 Q-RGT-PIPE=A). A library run or a run of LOSAT Web is no process that the
+/// signal ends: its posts are dropped as any failed write, and the run keeps its own result.
+struct Posts<'a>(&'a mut dyn Write);
+
+impl Posts<'_> {
+    /// Notes a write's error: one of a closed pipe ends the run.
+    fn note(result: std::io::Result<()>) {
+        if let Err(error) = result {
+            if ends_like_sigpipe(&error) {
+                end_at_closed_pipe();
+            }
         }
     }
+}
+
+impl Write for Posts<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if !ended_at_closed_pipe() {
+            Self::note(self.0.write_all(buf));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if !ended_at_closed_pipe() {
+            Self::note(self.0.flush());
+        }
+        Ok(())
+    }
+}
+
+/// The file of `-logfile` as NCBI's log stream writes it: each line, ended by its `NcbiEndl`, in
+/// one write (line RG KD-11b2: the pieces of a line are not written one by one); the bytes of a
+/// line not ended yet at the end.
+struct LogLines<'a> {
+    /// The log's opening (`OpenFiles::log_output`).
+    file: Box<dyn Write + 'a>,
+    /// The bytes of the line being written.
+    line: Vec<u8>,
+}
+
+impl Write for LogLines<'_> {
+    /// After the end at a post that met a closed pipe (`Posts`), a write or a flush writes
+    /// nothing and gives the error of a closed pipe, as `CoutLog`.
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if ended_at_closed_pipe() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        let mut rest = buf;
+        while let Some(at) = rest.iter().position(|&byte| byte == b'\n') {
+            self.line.extend_from_slice(&rest[..=at]);
+            rest = &rest[at + 1..];
+            let line = std::mem::take(&mut self.line);
+            self.file.write_all(&line)?;
+        }
+        self.line.extend_from_slice(rest);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if ended_at_closed_pipe() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        if !self.line.is_empty() {
+            let line = std::mem::take(&mut self.line);
+            self.file.write_all(&line)?;
+        }
+        self.file.flush()
+    }
+}
+
+/// How a run ends (`finish`): with an exit status, or with LOSAT's end of a failed write
+/// (`ended`).
+enum RunEnd {
+    Status(i32),
+    WriteFailure,
 }
 
 /// The error message and the exit code of a build, then the messages of
-/// `~CBuildDatabase` (`end_messages`).
-fn finish(result: Result<(), MakedbError>, end_messages: &[String], err: &mut dyn Write) -> i32 {
-    let status = match result {
-        Ok(()) => 0,
-        Err(MakedbError::Build(WriteDbError::CreationBytes(message))) => {
-            let _ = err.write_all(b"BLAST Database creation error: ");
-            let _ = err.write_all(&message);
-            let _ = err.write_all(b"\n");
-            1
-        }
+/// `~CBuildDatabase` (`end_messages`), to the run's diagnostic stream (`Posts`); nothing after a
+/// closed pipe. Where the report or a message met a closed pipe, the run ends there, as SIGPIPE
+/// ends NCBI's process, with LOSAT's end of a failed write (`RunEnd::WriteFailure`, exit status 6;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, Owner 2026-12-04 Q-RGT-PIPE=A), but for an
+/// argument error, which keeps its exit status 1 as the reader's do (version 1.19: NCBI's
+/// `-taxid_map` and `-logfile` that are not accessible), and LOSAT's own ends (its refusals, among
+/// them that of the database it built, and its failed writes: [`is_losat_error`]), which keep
+/// theirs as `ncbi_app::Diag::refuse` keeps a refusal's. A build that ended well after a write of
+/// its outputs failed otherwise (the log on standard output or in the file of `-logfile`, the
+/// writer's lines, a post to the file of `-logfile`, the alias or metadata file: `Noted`,
+/// `LogDiagnostics`, noted in the run's files `files`), which NCBI's makeblastdb never reads (exit
+/// status 0), ends so too (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A), as the `ncbi_app`
+/// tools end (`ncbi_app::Diag::write_failure`).
+fn finish(
+    result: Result<(), MakedbError>,
+    end_messages: &[Vec<u8>],
+    err: &mut dyn Write,
+    files: &OpenFiles,
+) -> RunEnd {
+    let (status, kept) = match result {
+        Ok(()) => (0, false),
+        // A closed pipe ends the run where SIGPIPE ends NCBI's process: no message, and none of
+        // `~CBuildDatabase`'s (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+        Err(error) if error.is_closed_pipe() => return RunEnd::WriteFailure,
         Err(error) => {
-            let _ = writeln!(err, "{error}");
-            error.exit_code()
+            let _ = err.write_all(&catch_all_report(&error));
+            let kept = matches!(error, MakedbError::Argument(_)) || is_losat_error(&error);
+            (error.exit_code(), kept)
         }
     };
     for message in end_messages {
-        let _ = writeln!(err, "{message}");
+        let _ = err.write_all(&[message.as_slice(), b"\n"].concat());
     }
-    status
+    let mut end = files.finish_streams();
+    if ended_at_closed_pipe() {
+        end = end.and(StreamEnd::Closed);
+    }
+    match end {
+        StreamEnd::Failed if status == 0 => RunEnd::WriteFailure,
+        StreamEnd::Closed if !kept => RunEnd::WriteFailure,
+        _ => RunEnd::Status(status),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
+// `cli::NativeError::write_failure`)
+/// The exit status of a run that ended with `end` (`finish`): for the end of a failed write,
+/// LOSAT's text of it, "BLAST failed to write output", on the standard error itself `cerr`, also
+/// with `-logfile`, whose file may be the output that failed (as `ncbi_app::Diag::write_failure`
+/// writes it; none where standard error is the closed pipe), and its exit status 6.
+fn ended(end: RunEnd, cerr: &mut dyn Write) -> i32 {
+    match end {
+        RunEnd::Status(status) => status,
+        RunEnd::WriteFailure => {
+            let failure = crate::cli::NativeError::write_failure();
+            let _ = cerr.write_all(&failure.text());
+            failure.exit
+        }
+    }
+}
+
+// No NCBI counterpart: NCBI's makeblastdb never reads its log's or its `cout`'s state.
+/// An output of the run that makeblastdb writes (its log on standard output or in the file of
+/// `-logfile`, the writer's lines on standard output) whose failed write other than at a closed
+/// pipe is noted in the run's files (`OpenFiles::note_write`), which the run's end reads
+/// (`finish`). The writes go on as they went, each by the writer's own `write_all`, as they went
+/// before the note (P4: the default loop of `write` calls costs every line of the log).
+struct Noted<'f, W>(W, &'f OpenFiles);
+
+impl<W: Write> Write for Noted<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.1.note_write(self.0.write(buf))
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        self.1.note_write(self.0.write_all(buf))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.1.note_write(self.0.flush())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-263
+/// What the run writes for `error` at its end: its message and a line feed. NCBI's end is its
+/// general handler's `LOG_POST`, of which a failed diagnostic stream of the main thread writes the
+/// line feed alone (`cli::catch_all_text`; the object manager fails it on the ASN.1 input,
+/// `objmgr::annot_index`), as for the failed write of an object's text, which LOSAT ends as a
+/// failed write, exit status 6 (`WriteDbError::Native`; NCBI writes nothing and exits 0; Owner
+/// decision RGCUT-1, 2026-12-04, Q-RGCUT=A). LOSAT's refusals keep their words.
+fn catch_all_report(error: &MakedbError) -> Vec<u8> {
+    if let MakedbError::Build(WriteDbError::Native(native)) = error {
+        return crate::cli::catch_all_text(&native.message).to_vec();
+    }
+    let report = [error.message().as_slice(), b"\n"].concat();
+    if is_losat_error(error) {
+        return report;
+    }
+    crate::cli::catch_all_text(&report).to_vec()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "makeblastdb_tests.rs"]
+mod tests;
 
-    // makedb-v5 DECISIONS 12: `[BLAST] MAX_SEQID_LENGTH` is refused with `-parse_seqids`
-    // (build_db.cpp:739-747, quoted at `check_registry_settings`), the library's argument
-    // rules are makeblastdb's (makeblastdb.cpp:322-329, quoted at `check_arguments`).
-    #[test]
-    fn registry_and_argument_rules_of_parse_seqids() {
-        use clap::Parser;
-        #[derive(Parser)]
-        struct Wrap {
-            #[command(flatten)]
-            args: MakedbArgs,
-        }
-        let parse = |words: &[&str]| {
-            let mut argv = vec!["makeblastdb"];
-            argv.extend(words);
-            Wrap::try_parse_from(argv).unwrap().args
-        };
-        let plain = parse(&["--dbtype", "prot"]);
-        let parsed = parse(&["--dbtype", "prot", "--parse_seqids"]);
-        assert_eq!(check_registry_settings(&plain, Ok(Some("100"))), Ok(()));
-        assert_eq!(check_registry_settings(&plain, Err("unread")), Ok(()));
-        assert_eq!(check_registry_settings(&parsed, Ok(None)), Ok(()));
-        let error = check_registry_settings(&parsed, Ok(Some("100"))).unwrap_err();
-        assert!(error.contains("[BLAST] MAX_SEQID_LENGTH (100)"), "{error}");
-        // The values makeblastdb uses (StringToUInt converts them, not 0) are refused; the
-        // ones it ignores are accepted (makeblastdb 2.17.0: pr2/fix/n4probe).
-        for used in ["5", "+5", "05", "4294967295"] {
-            assert!(
-                check_registry_settings(&parsed, Ok(Some(used))).is_err(),
-                "{used}"
-            );
-        }
-        for ignored in [
-            "",
-            "0",
-            "+0",
-            "abc",
-            " 5",
-            "5 ",
-            "-5",
-            "+",
-            "4294967296",
-            "5x",
-        ] {
-            assert_eq!(
-                check_registry_settings(&parsed, Ok(Some(ignored))),
-                Ok(()),
-                "{ignored:?}"
-            );
-        }
-        let error =
-            check_registry_settings(&parsed, Err("the registry file x sets ...")).unwrap_err();
-        assert!(error.starts_with("the registry file x sets ..."), "{error}");
-        let mut map = parse(&["--dbtype", "prot"]);
-        map.taxid_map = Some("m.txt".to_string());
-        let error = check_arguments(&map).unwrap_err();
-        assert_eq!(error.exit_code(), 1);
-        assert_eq!(
-            error.to_string(),
-            "Command line argument error: Argument \"parse_seqids\". Must be specified, as it \
-             is required by argument:  `taxid_map'"
-        );
-        map.parse_seqids = true;
-        assert!(check_arguments(&map).is_ok());
-        map.taxid = Some(1);
-        assert_eq!(
-            check_arguments(&map).unwrap_err().to_string(),
-            "Command line argument error: Argument \"taxid\". Incompatible with argument:  \
-             `taxid_map'"
-        );
-    }
-
-    #[test]
-    fn input_names_split_at_spaces_and_quotes() {
-        assert_eq!(split_quoted("a.fa"), ["a.fa"]);
-        assert_eq!(split_quoted("a.fa b.fa"), ["a.fa", "b.fa"]);
-        assert_eq!(split_quoted("\"a b.fa\""), ["a b.fa"]);
-        assert_eq!(split_quoted("\"a b.fa\" c.fa"), ["a b.fa", "c.fa"]);
-        assert_eq!(split_quoted("  a.fa  "), ["a.fa"]);
-        assert!(split_quoted("").is_empty());
-    }
-
-    #[test]
-    fn the_variable_that_changes_stored_titles_is_refused() {
-        const DONT_SCAN: &str = "NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS";
-        let with = |name: &'static str, value: &'static str| {
-            move |asked: &str| (asked == name).then(|| std::ffi::OsString::from(value))
-        };
-        assert!(check_environment(&|_: &str| None).is_ok());
-        let error = check_environment(&with(DONT_SCAN, "1")).unwrap_err();
-        assert!(error.contains(DONT_SCAN), "{error}");
-        // An empty value is no value for makeblastdb.
-        assert!(check_environment(&with(DONT_SCAN, "")).is_ok());
-        // Read by the source of ASN.1 input only.
-        assert!(check_environment(&with("NCBI_MAKEBLASTDB_SKIP_UNVERIFIED_BIOSEQS", "1")).is_ok());
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201 (quoted at
-    // `log_of`): the log appends to the `-logfile` file, where the diagnostics append too.
-    /// The log of `-logfile F` is the diagnostics' open file itself, not a second handle of it
-    /// (which the WASI targets cannot make): the two streams, both open at once, land in F in the
-    /// order they are written, after what F held, and nothing goes to the standard error. The
-    /// empty name and a file in a missing directory have no log.
-    #[test]
-    fn the_log_and_the_diagnostics_write_through_one_open_file() {
-        let tmp = crate::writedb::tests::TempDir::new("log-one-file");
-        let name = tmp.base("mk.log");
-        std::fs::write(&name, b"before\n").unwrap();
-        let target = diag_target(Some(std::ffi::OsStr::new(&name)));
-        let mut opened = None;
-        let mut log = log_of(&target, &name, &mut opened).expect("the log of a file that opens");
-        let DiagTarget::File(file) = &target else {
-            panic!("the target of a file that opens is the file");
-        };
-        assert!(
-            std::ptr::eq(log, file),
-            "the log is the target's own handle"
-        );
-        let mut stderr = Vec::new();
-        {
-            let mut diag = DiagStream {
-                target: &target,
-                stderr: &mut stderr,
-            };
-            log.write_all(b"log 1\n").unwrap();
-            diag.write_all(b"diagnostic\n").unwrap();
-            log.write_all(b"log 2\n").unwrap();
-            diag.write_all(b"diagnostic 2\n").unwrap();
-        }
-        assert!(opened.is_none(), "no other file is opened");
-        assert!(stderr.is_empty());
-        assert_eq!(
-            std::fs::read(&name).unwrap(),
-            b"before\nlog 1\ndiagnostic\nlog 2\ndiagnostic 2\n"
-        );
-        for missing in [String::new(), tmp.base("nodir/mk.log")] {
-            let target = diag_target(Some(std::ffi::OsStr::new(&missing)));
-            let mut opened = None;
-            assert!(
-                log_of(&target, &missing, &mut opened).is_none(),
-                "{missing:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn errors_end_with_makeblastdb_s_exit_codes_and_prefixes() {
-        let io = || std::io::Error::other("no");
-        for (error, code, text) in [
-            (
-                MakedbError::Build(WriteDbError::Options("o".into())),
-                1,
-                "BLAST options error: o",
-            ),
-            (
-                MakedbError::Build(WriteDbError::Creation("c".into())),
-                1,
-                "BLAST Database creation error: c",
-            ),
-            (
-                MakedbError::Database(SeqDbError::NotFound("d".into())),
-                2,
-                "BLAST Database error: d",
-            ),
-            (
-                MakedbError::Build(WriteDbError::OutOfMemory),
-                4,
-                "BLAST ran out of memory",
-            ),
-            (
-                MakedbError::Build(WriteDbError::Exception(
-                    crate::ncbi_exception::NcbiException::new(
-                        crate::ncbi_exception::ThrowSite {
-                            file: "src/f.cpp",
-                            line: 7,
-                            kind: "CException::eUnknown",
-                            function: None,
-                        },
-                        "m",
-                    ),
-                )),
-                255,
-                &*format!(
-                    "Error: NCBI C++ Exception:\n    T0 \"{}/src/f.cpp\", line 7: Error: \
-                     (CException::eUnknown) m\n",
-                    crate::ncbi_exception::NCBI_BUILD_ROOT
-                ),
-            ),
-            (
-                MakedbError::Build(WriteDbError::Other("x".into())),
-                255,
-                "Error: x",
-            ),
-            (
-                MakedbError::Build(WriteDbError::Io {
-                    path: "p".into(),
-                    source: io(),
-                }),
-                255,
-                "Error: p: no",
-            ),
-        ] {
-            assert_eq!(error.exit_code(), code, "{error}");
-            assert_eq!(error.to_string(), text);
-        }
-    }
-}
+#[cfg(test)]
+#[path = "makeblastdb_asn1_tests.rs"]
+mod asn1_tests;

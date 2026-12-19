@@ -1,0 +1,21 @@
+# BLASTX 2.17.0+
+# Query: q1 query one
+# Database: tests/db_search/hr2w2/xa_a tests/db_search/hr2w2/xb_a
+# Fields: query id, subject id, subject ids, subject title, bit score
+# 5 hits found
+q1	ref|NP_800001.1|	ref|NP_800001.1|	A record	318
+q1	ref|NP_800001.1|	ref|NP_800001.1|	A record	20.8
+q1	gb|BBB00001.1|	gb|BBB00001.1|;ref|NP_800001.1|	B record	314
+q1	gb|BBB00001.1|	gb|BBB00001.1|;ref|NP_800001.1|	B record	20.0
+q1	gb|BBB00001.1|	gb|BBB00001.1|;ref|NP_800001.1|	B record	19.6
+# BLASTX 2.17.0+
+# Query: q2 query two
+# Database: tests/db_search/hr2w2/xa_a tests/db_search/hr2w2/xb_a
+# Fields: query id, subject id, subject ids, subject title, bit score
+# 5 hits found
+q2	ref|NP_800001.1|	gb|BBB00001.1|;ref|NP_800001.1|	B record	318
+q2	ref|NP_800001.1|	gb|BBB00001.1|;ref|NP_800001.1|	B record	20.8
+q2	gb|BBB00001.1|	gb|BBB00001.1|;ref|NP_800001.1|	B record	314
+q2	gb|BBB00001.1|	gb|BBB00001.1|;ref|NP_800001.1|	B record	20.0
+q2	gb|BBB00001.1|	gb|BBB00001.1|;ref|NP_800001.1|	B record	19.6
+# BLAST processed 2 queries

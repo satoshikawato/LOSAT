@@ -1,0 +1,64 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: lc_embgi.fa
+Masked using: 'repeat', options: 'repeatmasker,default'
+           1 sequences; 830 total letters
+
+
+
+Query= q1 query
+
+Length=390
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CAA12345.1 subj                                                       665     0.0  
+
+
+
+q1          1    GTTAACGGTGTTGTCGTTAGACCTTGCGAGTCAGCCCCGGGCACAAAAATGAGAGACGTC  60
+CAA12345.1  360  GTTAACGGTGTTGTCGTTAGACCTTGCGAGTCAGCCCCGGGCACAAAAATGAGAGACGTC  301
+
+q1          61   GTACCCCGGTTTAGCGCAGGCCATGCCTGCTGAAGGAGTGTAAGGAAGGTTGACAGGATA  120
+CAA12345.1  300  GTACCCCGGTTTAGCGCAGGCCATGCCTGCTGAAGGAGTGTAAGGAAGGTTGACAGGATA  241
+
+q1          121  TAAGTGCGCAGTATTCAAATTGACTCTTTTAAATAAAATTAGAATGCCCACCGCAGGGCC  180
+CAA12345.1  240  TAAGTGCGCAGTATTCAAATTGACTCTTTTAAATAAAATTAGAATGCCCACCGCAGGGCC  181
+
+q1          181  TCCTAACTTCGGCGAGGATCtttttttttttttttttttttttttttttttttttttttt  240
+CAA12345.1  180  TCCTAACTTCGGCGAGGATCTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT  121
+
+q1          241  ttttttttttttttttttttCTTGAGATTATCCCCTTCGGACACTGCACCACAGGGTCTA  300
+CAA12345.1  120  TTTTTTTTTTTTTTTTTTTTCTTGAGATTATCCCCTTCGGACACTGCACCACAGGGTCTA  61
+
+q1          301  TGGGACTAAAACACGACCTCTAACAAGTAATCGGTAGATCTTGGCCTAGTTTGAATCAAA  360
+CAA12345.1  60   TGGGACTAAAACACGACCTCTAACAAGTAATCGGTAGATCTTGGCCTAGTTTGAATCAAA  1
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 310401
+
+
+  Database: lc_embgi.fa
+  Masked using: 'repeat', options: 'repeatmasker,default'
+    Posted date:  Dec 1, 2026  3:13 PM
+  Number of letters in database: 830
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

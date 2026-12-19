@@ -2,29 +2,11 @@
 //! other than the default `std` fields with a tab) and outfmt 10 and 20: the adapter of the shared
 //! writer (`report::tabular`, NCBI's `CBlastTabularInfo`). For each query in order it writes the
 //! query's warnings, outfmt 7's comment lines (psiblast's with its round) and one row per HSP of
-//! the query's final hit list, in the list's order; outfmt 20's header line comes before the
-//! first query of the run and outfmt 7's count of queries after the last.
+//! the query's final hit list, in the list's order; outfmt 7's count of queries comes after the
+//! last (outfmt 20's header line is the driver's, before the search,
+//! `report::tabular::write_field_names`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-834
-//! ```c++
-//!         if (results.HasAlignments()) {
-//!     	    CSeq_align_set copy_aln_set;
-//!             CBlastFormatUtil::PruneSeqalign(*aln_set, copy_aln_set, m_HitlistSize);
-//!
-//!             {
-//!             	unsigned int scores = CBlastFormatUtil::eNoQuerySubjCov;
-//!             	if(string::npos != m_CustomOutputFormatSpec.find("qcovs"))
-//!             		scores |= CBlastFormatUtil::eQueryCovPerSubj ;
-//!             	if(string::npos != m_CustomOutputFormatSpec.find("qcovus") &&
-//!             			ncbi::NStr::ToLower(m_Program) == string("blastn"))
-//!             		scores |= CBlastFormatUtil::eQueryCovPerUniqSubj ;
-//!             ...
-//!             ITERATE(CSeq_align_set::Tdata, itr, copy_aln_set.Get()) {
-//!                     const CSeq_align& s = **itr;
-//!                     tabinfo.SetFields(s, *m_Scope, &m_ScoringMatrix);
-//!                     tabinfo.Print();
-//!             }
-//! ```
 //! What `SetFields` reads of a BLASTP HSP is its Seq-align (a Dense-seg of two proteins): the
 //! coordinates, the score, e-value and bit score, the alignment's lengths and gaps, and for
 //! `qseq`, `sseq`, `btop`, `positive` and `ppos` the two rows (the rendered alignment that outfmt
@@ -50,21 +32,29 @@ use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, hsp_coverage, taxdb_warning_line, union_length, DeflineIds, SubjectLookup,
-    TabularField, TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec,
-    TabularSubject, TabularTaxonomy, TabularWriter,
+    coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
+    TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec, TabularSubject,
+    TabularTaxonomy, TabularWriter,
 };
 
-/// What the report needs besides the final hit lists.
+/// What the report needs besides the final hit lists (`Copy`: PHI-BLAST's report writes one view
+/// of it for each query, `report_write::write_custom_tabular`).
+#[derive(Clone, Copy)]
 pub(super) struct BlastpTabular<'a> {
     pub spec: &'a TabularSpec,
     /// blastp or psiblast: NCBI's messages name it (`ncbi_name`), LOSAT's refusals too (`name`).
     pub app: BlastpApp,
+    /// The application whose formatter writes the report (`ResolvedBlastpArgs::formatter_app`):
+    /// `app`, or deltablast for a domain section of `-show_domain_hits` (an rpsblast report
+    /// that deltablast's formatter writes: its matrix counts the positives, its warnings name
+    /// deltablast).
+    pub formatter_app: BlastpApp,
     /// outfmt 7's `# BLASTP 2.17.0+` line (`# PSIBLAST 2.17.0+`).
     pub program_version: &'a str,
     /// psiblast's round (`# Iteration: 1`), `None` for blastp.
     pub iteration: Option<u32>,
-    /// The search's matrix, whose formatting matrix counts the positives of the rows.
+    /// The formatter's matrix, which counts the positives of the rows
+    /// (`ResolvedBlastpArgs::shown_matrix`).
     pub matrix: ScoringMatrix,
     /// By query: the shown id (the default outfmt 6 query id), the title (outfmt 7's
     /// `# Query:` line) and the searched length.
@@ -75,16 +65,21 @@ pub(super) struct BlastpTabular<'a> {
     pub searched_lengths: &'a [usize],
     /// The length of the `-query_loc` range as given (NCBI's `m_QueryRange`), `None` without it.
     pub range_length: Option<usize>,
+    /// Without `-query_loc`, in a call with a query whose ids repeat an earlier record's of another
+    /// length, by query the length that the rows show: that record's for such a query, else the
+    /// searched length (`query_batch::shown_lengths`); `None` in the other calls.
+    pub repeat_lengths: Option<&'a [usize]>,
+    /// An ungapped search (`-ungapped`), whose Seq-aligns are Dense-diags (`qcovhsp`,
+    /// `report::tabular::QueryCoveragePerHsp`).
+    pub ungapped: bool,
     /// Outfmt 7's `# Database:` text.
-    pub database: &'a str,
+    pub database: &'a [u8],
     pub subjects: TabularSubjects<'a>,
     /// By query: whether NCBI did not search its batch (outfmt 7's lines without a count).
     pub unsearched: &'a [bool],
     /// psiblast's count of outfmt 7's `# N hits found` line by query (the HSPs of its larger
     /// traceback hit list), `None` for blastp (the HSPs of the final hit list).
     pub hits_found: Option<&'a [usize]>,
-    /// Whether outfmt 20's header line comes before the first query (the run's first report).
-    pub prolog: bool,
     /// The number of queries formatted (outfmt 7's last line), `None` without the epilog.
     pub epilog: Option<usize>,
     /// Whether `taxdb.bti` is on NCBI's search path (`SeqDB_ResolveDbPath`).
@@ -95,10 +90,14 @@ pub(super) struct BlastpTabular<'a> {
     /// (`recount_shown_identities`): NCBI's formatter opens its alignment block, and reads the
     /// subject for `nident`, on the Seq-align's count (`TabularSpec::opens_counts`).
     pub engine_counts: &'a super::seqalign::EngineCounts,
+    /// The query's molecule is `other` (`PsiSearch::query_other_coding`): the first row that reads
+    /// the query's letters ends the run (`report::tabular::query_sequence_end`).
+    pub query_other_coding: Option<i32>,
 }
 
 /// The subjects as the report shows them, by subject index (a subject set) or rank (the
 /// reported sequences of a database).
+#[derive(Clone, Copy)]
 pub(super) enum TabularSubjects<'a> {
     /// The records of `-subject`: the tabular id of each (`sseqid`, `sacc`, `saccver`; the
     /// default report's), the length of its record, and of the records whose ids `-parse_deflines`
@@ -109,6 +108,10 @@ pub(super) enum TabularSubjects<'a> {
         accessions: &'a [Option<[Arc<[u8]>; 2]>],
         parsed: &'a [Option<Arc<ParsedSubject>>],
         length: &'a dyn Fn(usize) -> usize,
+        /// The queries whose Bioseqs NCBI's scope finds for the records, by the call's query and
+        /// the subject index as the ordinal (`report::query_bioseq::check` with `Named::Record`,
+        /// line RG-XT item X7-6): such a row shows the query's, as `Database`'s `seen`.
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
     /// The reported sequences of a database: their tabular ids (`sseqid`, and `sacc` and
     /// `saccver` of a sequence with parsed Seq-ids; the default report's), ordinal ids, stored
@@ -131,6 +134,10 @@ pub(super) enum TabularSubjects<'a> {
         /// subject whose load throws writes its rows as NCBI's `catch` leaves them
         /// (`report::tabular::SubjectLookup::Throws`).
         loads: &'a crate::report::db_subject::HitLoads,
+        /// The queries whose Bioseqs NCBI's scope finds for reported sequences, by the call's
+        /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
+        /// (`TabularSubjects::values_for`).
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
 }
 
@@ -149,12 +156,38 @@ struct SubjectValues<'a> {
 }
 
 impl<'a> SubjectValues<'a> {
+    /// The values of the query Bioseq `bioseq` that NCBI's scope finds for a reported sequence
+    /// (`common::tabular::SubjectValues::of_query_bioseq`).
+    fn of_query_bioseq(
+        bioseq: &'a crate::report::shown_bioseq::FoundBioseq,
+        all_deflines: bool,
+    ) -> Self {
+        let [id, accession, accession_version] = bioseq.tabular_ids();
+        SubjectValues {
+            id: id.as_slice(),
+            accession: accession.as_slice(),
+            accession_version: accession_version.as_slice(),
+            gi: bioseq.gi(),
+            all_ids: if all_deflines {
+                bioseq.all_ids().to_vec()
+            } else {
+                Vec::new()
+            },
+            titles: None,
+            length: bioseq.length(),
+            taxonomy: Cow::Owned(bioseq.taxonomy()),
+            failed: None,
+        }
+    }
+
     /// The values of the database sequence `subject` whose load throws with `exception`
     /// (`common::tabular::SubjectValues::thrown`): its rows print none of its own values, and
-    /// NCBI reads none of its ids, titles or taxonomy.
+    /// NCBI reads none of its ids, titles or taxonomy; of `length`, its own length, the rows print
+    /// the length that NCBI reads after the `catch` (`ParsedSubject::thrown_length`).
     fn thrown(
         subject: &ParsedSubject,
         exception: &'a crate::ncbi_exception::NcbiException,
+        length: usize,
     ) -> Self {
         SubjectValues {
             id: &[],
@@ -163,7 +196,7 @@ impl<'a> SubjectValues<'a> {
             gi: 0,
             all_ids: Vec::new(),
             titles: None,
-            length: 0,
+            length: subject.thrown_length(length),
             taxonomy: Cow::Owned(TabularTaxonomy::default()),
             failed: Some(FailedValues::thrown(subject, exception)),
         }
@@ -207,6 +240,150 @@ impl SubjectValues<'_> {
 }
 
 impl<'a> TabularSubjects<'a> {
+    /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
+    /// `results` pattern occurrences show them, each occurrence a result of its own
+    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds).
+    #[cold]
+    pub(crate) fn of_occurrences<'b>(
+        &self,
+        query: usize,
+        results: usize,
+        occurrences: &'b mut crate::report::query_bioseq::FoundShown,
+    ) -> TabularSubjects<'b>
+    where
+        'a: 'b,
+    {
+        match *self {
+            TabularSubjects::Records {
+                records,
+                ids,
+                accessions,
+                parsed,
+                length,
+                seen,
+            } => {
+                *occurrences = seen.of_occurrences(query, results);
+                TabularSubjects::Records {
+                    records,
+                    ids,
+                    accessions,
+                    parsed,
+                    length,
+                    seen: occurrences.numbered_from(0),
+                }
+            }
+            TabularSubjects::Database {
+                ids,
+                accessions,
+                ordinals,
+                oids,
+                titles,
+                parsed,
+                sources,
+                length,
+                taxonomy,
+                loads,
+                seen,
+            } => {
+                *occurrences = seen.of_occurrences(query, results);
+                TabularSubjects::Database {
+                    ids,
+                    accessions,
+                    ordinals,
+                    oids,
+                    titles,
+                    parsed,
+                    sources,
+                    length,
+                    taxonomy,
+                    loads,
+                    seen: occurrences.numbered_from(0),
+                }
+            }
+        }
+    }
+
+    /// The subjects with parsed Seq-ids by subject index: the records whose ids `-parse_deflines`
+    /// read, or the reported database sequences with them (empty without them).
+    pub(super) fn parsed(&self) -> &'a [Option<Arc<ParsedSubject>>] {
+        match *self {
+            TabularSubjects::Records { parsed, .. } | TabularSubjects::Database { parsed, .. } => {
+                parsed
+            }
+        }
+    }
+
+    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
+    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
+    /// record's title
+    /// (`failed_record_title`), or the database sequence and the load that throws
+    /// (`failed_database_subject`).
+    pub(super) fn stopped_subject(
+        &self,
+        s_idx: usize,
+        lineless: bool,
+    ) -> crate::report::tabular::StoppedSubject {
+        match self {
+            TabularSubjects::Records { records, .. } => {
+                crate::report::tabular::StoppedSubject::record(s_idx, records[s_idx].shown_id())
+            }
+            TabularSubjects::Database {
+                ordinals,
+                oids,
+                parsed,
+                loads,
+                ..
+            } => crate::report::tabular::StoppedSubject::database(
+                oids.oid(ordinals[s_idx]),
+                loads.thrown(s_idx),
+                parsed.get(s_idx).and_then(Option::as_deref),
+                lineless,
+            ),
+        }
+    }
+
+    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; a `-subject` record's by its subject
+    /// index, line RG-XT item X7-6).
+    pub(super) fn seen_at(
+        &self,
+        q_idx: usize,
+        s_idx: usize,
+    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
+        match *self {
+            TabularSubjects::Records { seen, .. } => {
+                if !seen.any() {
+                    return None;
+                }
+                seen.of(q_idx, u32::try_from(s_idx).ok()?)
+            }
+            TabularSubjects::Database { ordinals, seen, .. } => {
+                if !seen.any() {
+                    return None;
+                }
+                seen.of(q_idx, *ordinals.get(s_idx)?)
+            }
+        }
+    }
+
+    /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
+    /// query Bioseq that NCBI's scope finds for it there (`seen_at`), else its own.
+    fn values_for(
+        &self,
+        q_idx: usize,
+        s_idx: usize,
+        spec: &TabularSpec,
+        app: BlastpApp,
+    ) -> Result<SubjectValues<'a>> {
+        match self.seen_at(q_idx, s_idx) {
+            Some(bioseq) => Ok(SubjectValues::of_query_bioseq(
+                bioseq,
+                spec.needs().all_deflines,
+            )),
+            None => self.values(s_idx, spec, app),
+        }
+    }
+
     /// The values of subject `s_idx` that the fields of `spec` show.
     fn values(
         &self,
@@ -217,15 +394,7 @@ impl<'a> TabularSubjects<'a> {
         let needs = spec.needs();
         let shows_length = spec.has(TabularField::SubjectLength);
         match *self {
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:577-582
-            // ```c++
-            //         list<CRef<objects::CSeq_id> > subject_id_list;
-            //         ITERATE(CBioseq_Handle::TId, itr, bh.GetId()) {
-            //             CRef<CSeq_id> next_id = s_ReplaceLocalId(bh, itr->GetSeqId(), m_ParseLocalIds);
-            //             subject_id_list.push_back(next_id);
-            //         }
-            //         m_SubjectIds.push_back(subject_id_list);
-            // ```
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:560-565
             // A FASTA subject has no definition lines: its `sall*` are its own ids after
             // `s_ReplaceLocalId` (the title's first word, `FastaRecord::shown_id`, not the word of
             // `GetSeqIdList`), its title and taxonomy are empty (`N/A`).
@@ -235,6 +404,7 @@ impl<'a> TabularSubjects<'a> {
                 accessions,
                 parsed,
                 length,
+                ..
             } => {
                 // `None`: the lookup throws (`common::tabular::SubjectId`).
                 let found = ids.get(s_idx).and_then(Option::as_deref);
@@ -288,6 +458,7 @@ impl<'a> TabularSubjects<'a> {
                             subject_id: true,
                             all_ids: false,
                             thrown: None,
+                            empty_handle: false,
                         })
                     }
                     _ => None,
@@ -320,7 +491,8 @@ impl<'a> TabularSubjects<'a> {
                     loads.thrown(s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
-                    return Ok(SubjectValues::thrown(subject, exception));
+                    let slen = if shows_length { length(s_idx) } else { 0 };
+                    return Ok(SubjectValues::thrown(subject, exception, slen));
                 }
                 // `None`: the lookup throws (`common::tabular::SubjectId`).
                 let found = ids.get(s_idx).and_then(Option::as_deref);
@@ -364,7 +536,12 @@ impl<'a> TabularSubjects<'a> {
                                     .map(|defline| defline.title.as_deref().unwrap_or_default())
                                     .collect(),
                             ),
-                            length,
+                            // `GetSequenceLength`'s, by the Seq-align id.
+                            length: if shows_length {
+                                subject.read_length(length)
+                            } else {
+                                0
+                            },
                             taxonomy,
                             failed,
                         })
@@ -391,6 +568,7 @@ impl<'a> TabularSubjects<'a> {
                                 subject_id: true,
                                 all_ids: true,
                                 thrown: None,
+                                empty_handle: false,
                             }
                         }),
                     }),
@@ -410,16 +588,6 @@ impl<'a> TabularSubjects<'a> {
 /// their engines, so the rows and the engine agree.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-980
-/// ```c++
-///     if (x_IsFieldRequested(eQuerySeq) ||
-///         x_IsFieldRequested(eSubjectSeq) ||
-///         x_IsFieldRequested(ePositives) ||
-///         x_IsFieldRequested(ePercentPositives) ||
-///         x_IsFieldRequested(eBTOP) ||
-///         (x_IsFieldRequested(eNumIdentical) && !kNoFetchSequence) ||
-///         (x_IsFieldRequested(eMismatches) && !kNoFetchSequence) ||
-///         (x_IsFieldRequested(ePercentIdentical) && !kNoFetchSequence)) {
-/// ```
 /// `rows` is `TabularNeeds::rows` of `spec`.
 pub(super) fn needs_rows(rows: bool, spec: &TabularSpec, app: BlastpApp) -> bool {
     rows || (app == BlastpApp::Rpsblast
@@ -433,79 +601,64 @@ pub(super) fn needs_rows(rows: bool, spec: &TabularSpec, app: BlastpApp) -> bool
 }
 
 /// The spec of a tabular report with a field list or a delimiter, or of outfmt 10 or 20, of a
-/// `-outfmt` value read as NCBI reads it (`app::parse_formatting_string`); `None` for the other
-/// formats and for the default outfmt 6 and 7 (`TabularSpec::of`).
-pub(super) fn custom_tabular_spec(outfmt: &str) -> Option<&'static TabularSpec> {
+/// `-outfmt` value read as NCBI reads it (`app::parse_formatting_string`), as `app`'s formatter
+/// writes it (`TabularSpec::of_app`: psiblast's and rpsblast's without the custom delimiter);
+/// `None` for the other formats and for the default outfmt 6 and 7. Every report of the blastp
+/// engine reads its spec here, from the value of the command line or the library's as given.
+pub(super) fn custom_tabular_spec(
+    outfmt: impl AsRef<[u8]>,
+    app: BlastpApp,
+) -> Option<&'static TabularSpec> {
     let choice = crate::blastinput::app::parse_formatting_string(outfmt).ok()?;
     let format = crate::blastinput::app::ReportFormat::from_number(choice.number)?;
-    TabularSpec::of(format, &choice).map(TabularSpec::intern)
+    TabularSpec::of_app(format, &choice, app.request_kind()).map(TabularSpec::intern)
 }
 
 /// Writes the warning of the formatter that NCBI makes for outfmt 20's header line, which it
 /// writes before it reads the first query batch (`PrintProlog`, blastp_app.cpp:253): the
 /// taxonomy database's warning when the field list checks it and `taxdb.bti` is not found
-/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). The line itself comes with the first report
-/// (`write_tabular_prolog`).
+/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). The line itself comes with outfmt 0 to 4's
+/// prolog (`blast_engine::write_pairwise_prologs`, `report::tabular::write_field_names`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
-/// ```c++
-///     if (m_FormatType == CFormattingArgs::eCommaSeparatedValuesWithHeader) {
-///         const CBlastTabularInfo::EFieldDelimiter kDelim = CBlastTabularInfo::eComma;
-///         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec, kDelim);
-///         if(!m_CustomDelim.empty()) {
-///             tabinfo.SetCustomDelim(m_CustomDelim);
-///         }
-///         tabinfo.PrintFieldSpecs();
-///         return;
-///     }
-/// ```
 pub(super) fn write_tabular_prolog_warning(
     spec: &TabularSpec,
     taxdb_found: bool,
     program: &str,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
-    if spec.kind == TabularKind::CsvWithHeader && spec.checks_taxdb() && !taxdb_found {
-        diagnostics.write_all(taxdb_warning_line(program).as_bytes())?;
+    if let Some(line) = spec
+        .formatter_warning(taxdb_found, program)
+        .filter(|_| spec.kind == TabularKind::CsvWithHeader)
+    {
+        diagnostics.write_all(line.as_bytes())?;
         diagnostics.flush()?;
     }
     Ok(())
 }
 
-/// Writes outfmt 20's line of the field names (`PrintProlog`; nothing for the other kinds).
-pub(super) fn write_tabular_prolog(spec: &TabularSpec, writer: &mut dyn Write) -> Result<()> {
-    TabularWriter::new(spec, "", None).prolog(writer)?;
-    Ok(())
-}
-
-/// The reports of a run without a query batch: outfmt 20's line of the field names
-/// (`PrintProlog`), outfmt 7's count of 0 queries with the warning of the epilog's formatter
-/// (`PrintEpilog`), nothing for outfmt 6 and 10.
+/// The reports of a run without a query batch: outfmt 7's count of 0 queries with the warning of
+/// the epilog's formatter (`PrintEpilog`), nothing for outfmt 6, 10 and 20 (outfmt 20's line of
+/// the field names came before, `report::tabular::write_field_names`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238
-/// ```c++
-///     if (m_FormatType == CFormattingArgs::eTabularWithComments) {
-///         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec);
-///         tabinfo.PrintNumProcessed(m_QueriesFormatted);
-///         return;
-///     } else if (m_FormatType >= CFormattingArgs::eTabular)
-///         return;  // No footer for these.
-/// ```
 pub(super) fn write_tabular_without_queries(
     spec: &TabularSpec,
     taxdb_found: bool,
     program: &str,
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
-    write_tabular_prolog(spec, writer)?;
     if spec.kind == TabularKind::Commented {
-        if spec.checks_taxdb() && !taxdb_found {
+        if let Some(line) = spec.formatter_warning(taxdb_found, program) {
             writer.flush()?;
-            diagnostics.write_all(taxdb_warning_line(program).as_bytes())?;
+            diagnostics.write_all(line.as_bytes())?;
             diagnostics.flush()?;
         }
-        TabularWriter::new(spec, "", None).epilog(writer, 0)?;
+        TabularWriter::new(spec, crate::blastinput::app::Program::Blastp, "", None)
+            .epilog(writer, 0)?;
+        // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
+        writer.ncbi_flush()?;
     }
     Ok(())
 }
@@ -513,7 +666,7 @@ pub(super) fn write_tabular_without_queries(
 /// psiblast's epilog of a tabular report after its last round (`blast_engine::psi_round`): outfmt
 /// 7's count of the rounds formatted, after the warning of the epilog's formatter, as
 /// `write_blastp_tabular` writes it with `tab.epilog`; nothing for the other kinds.
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236 (quoted at
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236 (cited at
 // `write_blastp_tabular`)
 #[cold]
 #[inline(never)]
@@ -521,32 +674,33 @@ pub(super) fn write_tabular_round_epilog(
     spec: &TabularSpec,
     taxdb_found: bool,
     program: &str,
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     diagnostics: &mut dyn Write,
     rounds: usize,
 ) -> Result<()> {
     if spec.kind != TabularKind::Commented {
         return Ok(());
     }
-    if spec.checks_taxdb() && !taxdb_found {
+    if let Some(line) = spec.formatter_warning(taxdb_found, program) {
         writer.flush()?;
-        diagnostics.write_all(taxdb_warning_line(program).as_bytes())?;
+        diagnostics.write_all(line.as_bytes())?;
         diagnostics.flush()?;
     }
-    TabularWriter::new(spec, "", None).epilog(writer, rounds)?;
+    TabularWriter::new(spec, crate::blastinput::app::Program::Blastp, "", None)
+        .epilog(writer, rounds)?;
+    writer.ncbi_flush()?;
     Ok(())
 }
 
 /// Writes the report of every query of `hit_lists` (indexed by query) to `writer`, each query's
-/// warnings (and the taxonomy database's warning of its formatter) before its lines, outfmt 20's
-/// header line first when `tab.prolog` and outfmt 7's last line after the last query when
-/// `tab.epilog`. `probe` marks each row (the format observer). `rows` gives the rendered
-/// alignments of each query's HSPs, in the order of its lists, when a field shows them
-/// (`TabularNeeds::rows`; rpsblast's identities, `needs_rows`).
+/// warnings (and the taxonomy database's warning of its formatter) before its lines, and outfmt 7's
+/// last line after the last query when `tab.epilog`. `probe` marks each row (the format observer).
+/// `rows` gives the rendered alignments of each query's HSPs, in the order of its lists, when a
+/// field shows them (`TabularNeeds::rows`; rpsblast's identities, `needs_rows`).
 pub(super) fn write_blastp_tabular(
     tab: &BlastpTabular<'_>,
     hit_lists: &[Option<BlastpHitList>],
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: Option<&mut QueryWarnings<'_>>,
     probe: Option<&mut FormatProbe<'_>>,
     rows: Option<&mut QueryRows<'_>>,
@@ -562,20 +716,16 @@ pub(super) fn write_blastp_tabular(
 /// `Query=` block of its title (`tab.query_titles`) with the length of its record
 /// (`record_lengths`), and the table of its reported HSPs in the hit lists' order. The report is
 /// made before the batch's first byte (`tax_report::report_batch`), so that LOSAT's refusals come
-/// before it; `tab.names` carries the run's taxonomy database.
+/// before it; `tab.names` carries the run's taxonomy database; `html`: `-html`.
 pub(super) fn write_blastp_tax_report(
     tab: &BlastpTabular<'_>,
     record_lengths: &[usize],
     hit_lists: &[Option<BlastpHitList>],
     writer: &mut crate::cli::NcbiOstream<'_>,
     warnings: Option<&mut QueryWarnings<'_>>,
+    html: bool,
 ) -> Result<()> {
-    use crate::report::tax_report::{report_batch, write_report, TaxHsp, TaxPlain, TaxQuery};
-    let parsed = match &tab.subjects {
-        TabularSubjects::Records { parsed, .. } | TabularSubjects::Database { parsed, .. } => {
-            *parsed
-        }
-    };
+    use crate::report::tax_report::{report_batch, write_report, TaxQuery};
     let queries: Vec<TaxQuery<'_>> = hit_lists
         .iter()
         .enumerate()
@@ -586,21 +736,62 @@ pub(super) fn write_blastp_tax_report(
                 .map_or(&b""[..], |title| title.as_ref()),
             length: record_lengths.get(q_idx).copied().unwrap_or_default(),
             // A query of a batch that NCBI did not search has no Seq-align-set.
-            hsps: (!tab.unsearched.get(q_idx).copied().unwrap_or(false)).then(|| {
-                hit_list
-                    .iter()
-                    .flat_map(reported)
-                    .flat_map(|hsp_list| &hsp_list.hsps)
-                    .map(|hsp| TaxHsp {
-                        subject: hsp.s_idx as usize,
-                        evalue: hsp.e_value,
-                        bit_score: hsp.bit_score,
-                    })
-                    .collect()
-            }),
+            hsps: (!tab.unsearched.get(q_idx).copied().unwrap_or(false))
+                .then(|| tax_hsps(hit_list.as_ref())),
         })
         .collect();
-    let plain = |s_idx: usize| match &tab.subjects {
+    let (parsed, plain, loads) = tax_subjects(tab);
+    let seen = |q_idx: usize, s_idx: usize| tab.subjects.seen_at(q_idx, s_idx);
+    let report = report_batch(
+        &queries,
+        parsed,
+        plain,
+        true,
+        loads,
+        tab.names,
+        tab.app.name(),
+        Some(tab.app.ncbi_name()),
+        html,
+        Some(&seen),
+        &[],
+    )?;
+    write_report(writer, warnings, &queries, &report)?;
+    Ok(())
+}
+
+/// The organism report's HSPs of the final hit list `hit_list` (`TaxHsp`), in its order.
+#[inline(always)]
+fn tax_hsps(hit_list: Option<&BlastpHitList>) -> Vec<crate::report::tax_report::TaxHsp> {
+    hit_list
+        .into_iter()
+        .flat_map(reported)
+        .flat_map(|hsp_list| &hsp_list.hsps)
+        .map(|hsp| crate::report::tax_report::TaxHsp {
+            subject: hsp.s_idx as usize,
+            evalue: hsp.e_value,
+            bit_score: hsp.bit_score,
+        })
+        .collect()
+}
+
+/// What the organism report reads of the subjects of `tab` (`tax_report::report_batch`): their
+/// parsed Seq-ids, each subject's plain values (`TaxPlain`) and the database's loads.
+#[inline(always)]
+#[allow(clippy::type_complexity)]
+fn tax_subjects<'t>(
+    tab: &'t BlastpTabular<'t>,
+) -> (
+    &'t [Option<Arc<ParsedSubject>>],
+    impl Fn(usize) -> crate::report::tax_report::TaxPlain<'t> + 't,
+    Option<&'t crate::report::db_subject::HitLoads>,
+) {
+    use crate::report::tax_report::TaxPlain;
+    let parsed = match &tab.subjects {
+        TabularSubjects::Records { parsed, .. } | TabularSubjects::Database { parsed, .. } => {
+            *parsed
+        }
+    };
+    let plain = move |s_idx: usize| match &tab.subjects {
         TabularSubjects::Records { records, .. } => TaxPlain::Record {
             local_id: records[s_idx].local_id.as_bytes(),
             title: &records[s_idx].title,
@@ -623,6 +814,59 @@ pub(super) fn write_blastp_tax_report(
         TabularSubjects::Records { .. } => None,
         TabularSubjects::Database { loads, .. } => Some(*loads),
     };
+    (parsed, plain, loads)
+}
+
+/// One batch of PHI-BLAST's organism report (`write_phi_tax_report`): its queries (the call's),
+/// its query with letters (`searched`), its messages, each result's query (whose title and record
+/// length head its report) and final hit list (one for each occurrence), and whether NCBI
+/// searched it.
+pub(super) struct PhiTaxBatch {
+    pub(super) queries: std::ops::Range<usize>,
+    pub(super) searched: usize,
+    pub(super) messages: Vec<u8>,
+    pub(super) results: Vec<(usize, Option<BlastpHitList>)>,
+    pub(super) unsearched: bool,
+}
+
+/// psiblast `-phi_pattern`: the organism report (outfmt 18) of PHI-BLAST's batches `batches`
+/// (`PrintPhiResult`): for each, the warnings of its queries (`QueryWarnings::phi_batch`), its
+/// messages, the caption once, then the report of each occurrence in turn
+/// (`TaxReport::write_result`) under the title and length of its first query; a sequence that
+/// the scope finds as the query shows it in each (`seen_at` of the batch's query with letters).
+/// The reports are made before the first byte (`tax_report::report_batch`). Each occurrence's
+/// report reads the subjects of the batch's query with letters (`QueryWarnings::phi_batch`).
+/// Without NCBI's Karlin block for the matrix and gap costs (`no_statistics`, the message) no
+/// batch is searched, and LOSAT refuses the report there, where NCBI's throws.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2058-2065
+#[cold]
+pub(super) fn write_phi_tax_report(
+    tab: &BlastpTabular<'_>,
+    record_lengths: &[usize],
+    batches: &[PhiTaxBatch],
+    writer: &mut crate::cli::NcbiOstream<'_>,
+    mut warnings: Option<&mut QueryWarnings<'_>>,
+    html: bool,
+    no_statistics: Option<&str>,
+) -> Result<()> {
+    use crate::report::tax_report::{report_batch, TaxQuery};
+    let mut queries = Vec::new();
+    let mut query_of = Vec::new();
+    for batch in batches {
+        for (q_idx, list) in &batch.results {
+            queries.push(TaxQuery {
+                title: tab
+                    .query_titles
+                    .get(*q_idx)
+                    .map_or(&b""[..], |title| title.as_ref()),
+                length: record_lengths.get(*q_idx).copied().unwrap_or_default(),
+                hsps: (!batch.unsearched).then(|| tax_hsps(list.as_ref())),
+            });
+            query_of.push(batch.searched);
+        }
+    }
+    let (parsed, plain, loads) = tax_subjects(tab);
+    let seen = |result: usize, s_idx: usize| tab.subjects.seen_at(query_of[result], s_idx);
     let report = report_batch(
         &queries,
         parsed,
@@ -631,8 +875,58 @@ pub(super) fn write_blastp_tax_report(
         loads,
         tab.names,
         tab.app.name(),
+        Some(tab.app.ncbi_name()),
+        html,
+        Some(&seen),
+        &[],
     )?;
-    write_report(writer, warnings, &queries, &report)?;
+    let report = match no_statistics {
+        Some(cause) => report.with_unsearched_cause(cause),
+        None => report,
+    };
+    let mut result = 0;
+    for batch in batches {
+        // The batch's posts here; its results read the subjects of its query with letters.
+        let mut batch_warnings = QueryWarnings::phi_batch(
+            warnings.as_deref_mut(),
+            batch.queries.clone(),
+            batch.searched,
+            &mut *writer,
+        )?;
+        writer.write_all(&batch.messages)?;
+        report.write_caption(writer)?;
+        for _ in &batch.results {
+            let query = &queries[result];
+            match batch_warnings.as_deref_mut() {
+                Some(warnings) => {
+                    let titles = warnings.title_decodes();
+                    let (reads, sink) = warnings.reads_and_sink();
+                    report.write_result(
+                        result,
+                        writer,
+                        sink,
+                        reads.map(|cursor| (cursor, result)),
+                        titles,
+                        query.title,
+                        query.length,
+                    )?;
+                }
+                None => report.write_result(
+                    result,
+                    writer,
+                    &mut std::io::sink(),
+                    None,
+                    None,
+                    query.title,
+                    query.length,
+                )?,
+            }
+            result += 1;
+        }
+    }
+    if let Some(warnings) = warnings {
+        warnings.after_last_query(batches.last().map_or(0, |batch| batch.queries.end), writer)?;
+    }
     Ok(())
 }
 
@@ -644,7 +938,7 @@ pub(super) fn write_blastp_tax_report(
 fn write_rpsblast_tabular(
     tab: &BlastpTabular<'_>,
     hit_lists: &[Option<BlastpHitList>],
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: Option<&mut QueryWarnings<'_>>,
     probe: Option<&mut FormatProbe<'_>>,
     rows: Option<&mut QueryRows<'_>>,
@@ -652,12 +946,22 @@ fn write_rpsblast_tabular(
     write_tabular_rows::<true>(tab, hit_lists, writer, warnings, probe, rows)
 }
 
+/// Bioseq length of a query in a call with a query whose ids repeat an earlier record's of another
+/// length (`BlastpTabular::repeat_lengths`), kept out of line so that the queries of the other
+/// calls test one `Option` in `write_tabular_rows`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
+#[cold]
+#[inline(never)]
+fn repeat_query_length(repeat_lengths: &[usize], q_idx: usize, query_length: usize) -> usize {
+    repeat_lengths.get(q_idx).copied().unwrap_or(query_length)
+}
+
 /// `write_blastp_tabular`; `RPS`: rpsblast's report, whose rows are read for its identities and
 /// handed only to the HSPs whose alignment block opens (`needs_rows`).
 fn write_tabular_rows<const RPS: bool>(
     tab: &BlastpTabular<'_>,
     hit_lists: &[Option<BlastpHitList>],
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     mut warnings: Option<&mut QueryWarnings<'_>>,
     mut probe: Option<&mut FormatProbe<'_>>,
     mut rows: Option<&mut QueryRows<'_>>,
@@ -674,51 +978,34 @@ fn write_tabular_rows<const RPS: bool>(
     // The refusals of `sall*` (`ParsedSubject::all_tabular_ids`) come before the first byte;
     // those of the other ids are made with them (`tabular_subject_ids`).
     if needs.all_deflines {
-        for hit_list in hit_lists.iter().flatten() {
-            for hsp_list in reported(hit_list) {
+        for (q_idx, hit_list) in hit_lists.iter().enumerate() {
+            for hsp_list in hit_list.iter().flat_map(reported) {
                 if let Some(first) = hsp_list.hsps.first() {
-                    tab.subjects.values(first.s_idx as usize, spec, tab.app)?;
+                    tab.subjects
+                        .values_for(q_idx, first.s_idx as usize, spec, tab.app)?;
                 }
             }
         }
     }
     // rpsblast's options carry no matrix name (the `.aux` matrix goes to the search's options
     // only), so NCBI's formatter has no matrix and counts the identities as the positives.
+    // deltablast's formatter, which also writes the domain sections of `-show_domain_hits`, has
+    // deltablast's `-matrix` (`formatter_app`).
     //
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:238
-    // ```c++
-    //           m_MatrixName(opts.GetMatrixName()),
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3552-3556
-    // ```c++
-    //     retval.Resize(0, 0, -1);
-    //     if (matrix_name == NULL ||
-    //         NStr::TruncateSpaces(string(matrix_name)).empty()) {
-    //         return;
-    //     }
-    // ```
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1018-1020
-    // ```c++
-    //                     if (matrix && !matrix->GetData().empty() &&
-    //                            (*matrix)(m_QuerySeq[i], m_SubjectSeq[i]) > 0) {
-    //                         ++num_positives;
-    // ```
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1017-1020
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     let table = TabularWriter::new(
         spec,
+        crate::blastinput::app::Program::Blastp,
         tab.program_version,
-        (tab.app != BlastpApp::Rpsblast).then_some(tab.matrix),
+        (tab.formatter_app != BlastpApp::Rpsblast).then_some(tab.matrix),
     );
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:139-158
-    // ```c++
-    // CBlastTabularInfo::CBlastTabularInfo(CNcbiOstream& ostr, const string& format,
-    // ...
-    //     x_CheckTaxDB();
-    // }
-    // ```
-    let taxdb_warning =
-        (spec.checks_taxdb() && !tab.taxdb_found).then(|| taxdb_warning_line(tab.app.ncbi_name()));
+    let taxdb_warning = spec.formatter_warning(tab.taxdb_found, tab.formatter_app.ncbi_name());
     let warn = |writer: &mut dyn Write, warnings: Option<&mut QueryWarnings<'_>>| -> Result<()> {
         if let (Some(line), Some(warnings)) = (taxdb_warning.as_deref(), warnings) {
             writer.flush()?;
@@ -727,9 +1014,6 @@ fn write_tabular_rows<const RPS: bool>(
         }
         Ok(())
     };
-    if tab.prolog {
-        table.prolog(writer)?;
-    }
     // The bytes of one comment block or one row, written to the report stream as soon as they
     // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
     let mut buf: Vec<u8> = Vec::new();
@@ -744,24 +1028,17 @@ fn write_tabular_rows<const RPS: bool>(
         }
         warn(&mut *writer, warnings.as_deref_mut())?;
         let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
-        // ```c++
-        //             if(m_QueryRange.NotEmpty())
-        //             	m_QueryLength = m_QueryRange.GetLength();
-        //             else
-        //             	m_QueryLength = query_bh.GetBioseqLength();
-        // ```
-        let query_length = tab.range_length.unwrap_or(searched_length);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
+        let mut query_length = tab.range_length.unwrap_or(searched_length);
+        if let Some(repeat_lengths) = tab.repeat_lengths {
+            query_length = repeat_query_length(repeat_lengths, q_idx, query_length);
+        }
         let query = TabularQuery::of_ids(
             tab.query_records.get(q_idx).and_then(FastaRecord::believed),
             tab.query_ids.get(q_idx).map_or(&b""[..], |id| id.as_ref()),
             query_length,
         );
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1277-1278
-        // ```c++
-        //     if (align_set) {
-        //        int num_hits = align_set->Get().size();
-        // ```
         // A query of a batch that NCBI did not search has no Seq-align set, so no count.
         let num_hits = (!tab.unsearched.get(q_idx).copied().unwrap_or(false)).then(|| {
             tab.hits_found.map_or_else(
@@ -779,22 +1056,17 @@ fn write_tabular_rows<const RPS: bool>(
             tab.query_titles
                 .get(q_idx)
                 .map_or(&b""[..], |title| title.as_ref()),
-            tab.database.as_bytes(),
+            tab.database,
             num_hits,
         )?;
         writer.write_all(&buf)?;
         buf.clear();
         let Some(hit_list) = hit_list else {
+            // `~CBlastTabularInfo` of the query's report flushes the stream.
+            writer.ncbi_flush()?;
             continue;
         };
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-986
-        // ```c++
-        //     if (x_IsFieldRequested(eQuerySeq) ||
-        //         x_IsFieldRequested(eSubjectSeq) ||
-        //     ...
-        //         alnVec->GetWholeAlnSeqString(0, m_QuerySeq);
-        //         alnVec->GetWholeAlnSeqString(1, m_SubjectSeq);
-        // ```
         // The rows of the query's HSPs when a field shows them, and the next one's index.
         let query_rows: Option<&[PairwiseHit]> = match rows.as_deref_mut() {
             Some(rows) if rows_read => Some(rows.query(q_idx)?),
@@ -803,45 +1075,58 @@ fn write_tabular_rows<const RPS: bool>(
         let mut row_index = 0usize;
         // The query's (or round's) formatter (`TabularRows`).
         let mut table_rows = TabularRows::default();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+        // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
+        // subject once), with those of the subjects that follow it in its hit
+        // (`report::tabular::subject_coverage`); `qcovus` is blastn's only
+        // (blast_format.cpp:818-820).
+        let lists =
+            &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
+        let coverage = if needs.qcovs {
+            let parsed = tab.subjects.parsed();
+            crate::report::tabular::subject_coverage(
+                lists,
+                |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
+                },
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let mut group_qcovs = -1;
         for (list_index, hsp_list) in reported(hit_list).enumerate() {
             let Some(first) = hsp_list.hsps.first() else {
                 continue;
             };
             let s_idx = first.s_idx as usize;
-            let values = tab.subjects.values(s_idx, spec, tab.app)?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-            // ```c++
-            //     CConstRef<CBioseq> query_bioseq = query_handle.GetCompleteBioseq();
-            //     int query_len = 0;
-            //     if(query_range.NotEmpty())
-            //     {
-            //     	query_len = query_range.GetLength();
-            //     }
-            //     else if (!query_bioseq.Empty() && query_bioseq->IsSetLength())
-            //     {
-            //     	query_len = query_bioseq->GetLength();
-            //     }
-            // ```
-            // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
-            // subject once); `qcovus` is blastn's only (blast_format.cpp:818-820).
-            let qcovs = if needs.qcovs {
-                query_ranges.clear();
-                query_ranges.extend(
-                    hsp_list
-                        .hsps
-                        .iter()
-                        .map(|hsp| (hsp.q_start as u64 - 1, hsp.q_end as u64 - 1)),
-                );
-                coverage_percent(union_length(&mut query_ranges), query_length)
-            } else {
-                -1
+            let values = tab.subjects.values_for(q_idx, s_idx, spec, tab.app)?;
+            let qcovs = match coverage.get(list_index) {
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                    query_ranges.clear();
+                    // An HSP of length 0 has no letter to cover (its range is empty).
+                    query_ranges.extend(
+                        lists[range.clone()]
+                            .iter()
+                            .flat_map(|list| &list.hsps)
+                            .filter(|hsp| hsp.length > 0)
+                            .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
+                    );
+                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs
+                }
+                Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
+                Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
             };
             let subject = values.subject(tab.names, qcovs, s_idx);
             // A subject whose lookups fail shows what the last found subject set
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match table_rows.last_found() {
                 Some(kept) if table.fails(&subject) => {
-                    Some(tab.subjects.values(kept, spec, tab.app)?)
+                    Some(tab.subjects.values_for(q_idx, kept, spec, tab.app)?)
                 }
                 _ => None,
             };
@@ -849,13 +1134,34 @@ fn write_tabular_rows<const RPS: bool>(
                 .as_ref()
                 .zip(table_rows.last_found())
                 .map(|(values, kept)| values.subject(tab.names, -1, kept));
+            // The subject's `qcovhsp` rule: its rows only divide.
+            let qcovhsp = QueryCoveragePerHsp::of_subject(
+                tab.ungapped,
+                hsp_list.hsps.len(),
+                searched_length as i32,
+                query_length as i32,
+            );
             for (index_in_list, hsp) in hsp_list.hsps.iter().enumerate() {
+                if let Some(coding) = tab.query_other_coding.filter(|_| spec.reads_sequences()) {
+                    return Err(crate::report::tabular::query_sequence_end(
+                        writer, &buf, coding,
+                    ));
+                }
                 // The Seq-align's `num_ident` (the engine's count where the reports' recount
                 // replaced it, `BlastpTabular::engine_counts`).
                 let seqalign_num_ident = tab.engine_counts.num_ident(
                     (q_idx as u32, list_index as u32, index_in_list as u32),
                     hsp.num_ident,
                 );
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
+                // A row that reads the subject loads it first where the query's batch did not
+                // prefetch it: the texts of its taxonomy lookups follow the rows before it
+                // (`QueryWarnings::subject_read`), before those of the row's own lookups.
+                if let Some(warnings) = warnings.as_deref_mut() {
+                    if warnings.reads_with_texts(q_idx) && fetch.reads(seqalign_num_ident) {
+                        warnings.subject_read(q_idx, hsp.s_idx, &mut *writer)?;
+                    }
+                }
                 // A row that reads a subject whose load throws outside the subject block ends
                 // the run (`TabularWriter::ends_run`).
                 if let Some(exception) = table.ends_run(
@@ -874,21 +1180,14 @@ fn write_tabular_rows<const RPS: bool>(
                         },
                     ));
                 }
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
-                // ```c++
-                //        		const CBioseq_Handle& subject_bh =
-                //                 scope.GetBioseqHandle(align.GetSeq_id(1));
-                // ```
-                // A row that reads the subject loads it first where the query's batch did not
-                // prefetch it: the texts of its taxonomy lookups follow the rows before it
-                // (`QueryWarnings::subject_read`), before those of the row's own lookups.
-                if let Some(warnings) = warnings.as_deref_mut() {
-                    if warnings.reads_with_texts(q_idx)
-                        && fetch.reads(seqalign_num_ident)
-                        && !subject.throws()
-                    {
-                        warnings.subject_read(q_idx, hsp.s_idx, &mut *writer)?;
-                    }
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
+                // The row's read of the subject's definition line posts for the bytes of its
+                // title that NCBI replaces (`QueryWarnings::title_read`), before the texts of the
+                // row's lookups.
+                if let Some(warnings) = warnings.as_deref_mut().filter(|warnings| {
+                    table.title_posts(&subject, warnings.title_decodes(), hsp.s_idx)
+                }) {
+                    warnings.title_read(hsp.s_idx, &mut *writer)?;
                 }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
                 // `x_SetTaxInfo`) follow the rows before it.
@@ -912,7 +1211,7 @@ fn write_tabular_rows<const RPS: bool>(
                     None => None,
                 };
                 row_index += 1;
-                let mut row = tabular_hsp(hsp, searched_length, rows);
+                let mut row = tabular_hsp(hsp, qcovhsp, rows);
                 // Outside NCBI's alignment block `nident` is the 0 of `x_ResetFields`: with
                 // `nident` the block stays closed only on a Seq-align count of 0, which is that 0.
                 if !spec.opens_counts(&seqalign_num_ident) {
@@ -923,14 +1222,29 @@ fn write_tabular_rows<const RPS: bool>(
                     writer.flush()?;
                     probe.begin(hsp_index);
                 }
-                table.row(
+                // A row where NCBI has no result ends the run after its bytes before the stop
+                // (`report::tabular::RowStop`).
+                if let Some(stop) = table.row(
                     &mut buf,
                     &mut table_rows,
                     &query,
                     &subject,
                     kept.as_ref(),
                     &row,
-                );
+                ) {
+                    return Err(crate::report::tabular::row_stop_end(
+                        writer,
+                        &buf,
+                        stop,
+                        tab.subjects.stopped_subject(stop.subject, stop.lineless),
+                        tab.app.name(),
+                        || {
+                            if let Some(warnings) = warnings.as_deref_mut() {
+                                warnings.end_run();
+                            }
+                        },
+                    ));
+                }
                 writer.write_all(&buf)?;
                 buf.clear();
                 if let Some(probe) = probe.as_deref_mut() {
@@ -940,14 +1254,9 @@ fn write_tabular_rows<const RPS: bool>(
                 hsp_index += 1;
             }
         }
+        writer.ncbi_flush()?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
-    // ```c++
-    //     if (m_FormatType == CFormattingArgs::eTabularWithComments) {
-    //         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec);
-    //         tabinfo.PrintNumProcessed(m_QueriesFormatted);
-    //         return;
-    // ```
     // The warnings after the last query's report (`QueryWarnings::after_last_query`).
     if let Some(warnings) = warnings.as_deref_mut() {
         warnings.after_last_query(hit_lists.len(), &mut *writer)?;
@@ -955,16 +1264,12 @@ fn write_tabular_rows<const RPS: bool>(
     if let (TabularKind::Commented, Some(num_queries)) = (spec.kind, tab.epilog) {
         warn(&mut *writer, warnings)?;
         table.epilog(writer, num_queries)?;
+        writer.ncbi_flush()?;
     }
     Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:271-327
-// ```c
-// *hsp_list_out = hit_list->hsplist_array[last_hsplist_index];
-// (*hsp_list_out)->query_index = index;
-// --hit_list->hsplist_count;
-// ```
 /// The HSP lists of a final hit list that the reports show (its first `hsplist_count`), as the
 /// default report walks them (`write_blastp_tabular_hit_lists`).
 fn reported(hit_list: &BlastpHitList) -> impl Iterator<Item = &super::hsp::BlastpHspList> {
@@ -972,7 +1277,8 @@ fn reported(hit_list: &BlastpHitList) -> impl Iterator<Item = &super::hsp::Blast
 }
 
 /// The rows of the HSP `hsp` (the `index`-th of its query's final list, whose rows are `rows`):
-/// its rendered alignment.
+/// its rendered alignment, whose end gaps the table reads from the HSP's script
+/// (`TabularHsp::ops`).
 fn hsp_rows<'r>(
     rows: &'r [PairwiseHit],
     index: HspIndex,
@@ -987,208 +1293,78 @@ fn hsp_rows<'r>(
     }
 }
 
-/// The values of one HSP's row: its Seq-align's coordinates, scores and lengths (`SetFields`),
-/// `rows` when a field shows them.
+/// The values of one HSP's row: its Seq-align's coordinates (`BlastpHsp::seqalign_ends`), scores
+/// and lengths (`SetFields`), its `qcovhsp` by its subject's rule `coverage`, `rows` when a field
+/// shows them.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1094
-/// ```c++
-///     int query_frame = 1, subject_frame = 1;
-///     if (kTranslated) {
-///     ...
-///     else {
-///     	if (x_IsFieldRequested(eSubjFrame) || x_IsFieldRequested(eFrames)) {
-///     		if ((s_start - s_end) > 0 ) {
-///     			subject_frame = -1;
-///     		}
-///     	}
-///     }
-///     SetCounts(num_ident, align_length, num_gaps, num_gap_opens, num_positives,
-///               query_frame, subject_frame);
-/// ```
-/// NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:543-547
-/// ```c++
-///     int num_mismatches = m_AlignLength - m_NumIdent - m_NumGaps;
-/// ```
-/// The gaps are the alignment's columns that are neither identities nor mismatches, as the
-/// default report's mismatches are the columns of neither (`Hit::gap_letters`); the gap
-/// openings and the identities are the default row's. A protein HSP runs forward on both
-/// sequences: the frames are 1.
+/// The gaps are the alignment's columns that are neither identities nor mismatches
+/// (`BlastpHsp::gap_letters`); the gap openings and the identities are the default row's. A
+/// protein HSP runs forward on both sequences: the frames are 1.
 fn tabular_hsp<'r>(
-    hsp: &BlastpHsp,
-    searched_length: usize,
+    hsp: &'r BlastpHsp,
+    coverage: QueryCoveragePerHsp,
     rows: Option<(&'r [u8], &'r [u8])>,
 ) -> TabularHsp<'r> {
+    let (q_end, s_end) = hsp.seqalign_ends();
+    let ops = hsp.gap_info.as_deref().unwrap_or_default();
+    let (length, gap_opens, gaps) = if hsp.raw_score < 0 {
+        strip_trailing_both_gaps(hsp.length, hsp.gapopen, hsp.gap_letters(), ops)
+    } else {
+        (hsp.length, hsp.gapopen, hsp.gap_letters())
+    };
     TabularHsp {
         q_start: hsp.q_start as i64,
-        q_end: hsp.q_end as i64,
+        q_end: q_end as i64,
         s_start: hsp.s_start as i64,
-        s_end: hsp.s_end as i64,
-        evalue: hsp.e_value,
+        s_end: s_end as i64,
+        evalue: crate::report::serial::seqalign::seqalign_evalue_read(hsp.e_value),
         bit_score: hsp.bit_score,
         score: hsp.raw_score,
-        length: hsp.length,
-        gap_opens: hsp.gapopen,
-        gaps: usize::try_from(hsp.length as i64 - hsp.num_ident as i64 - hsp.mismatch).unwrap_or(0),
+        length,
+        gap_opens,
+        gaps,
         num_ident: hsp.num_ident,
         q_frame: 1,
         s_frame: 1,
         rows,
-        // `Blast_HSPGetQueryCoverage` of the HSP's context, which has the searched length.
-        end_gaps: true,
-        qcovhsp: hsp_coverage((hsp.q_end - hsp.q_start + 1) as i32, searched_length as i32),
+        ops,
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1222-1226
+        // The HSP's query letters, in its context (its own ends: `Blast_HSPGetQueryCoverage` of
+        // the BlastHSP) and in its Seq-align.
+        qcovhsp: coverage.of_hsp(
+            (hsp.q_end + 1 - hsp.q_start) as i32,
+            (q_end + 1 - hsp.q_start) as i32,
+        ),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
+/// Strips any trailing all-gap segment (`length > sum(ops)`) of a remapped `-subject` PHI-BLAST
+/// HSP (`raw_score < 0`) before `TabularHsp::within_query_range` removes query end gaps in `ops`.
+#[cold]
+#[inline(never)]
+fn strip_trailing_both_gaps(
+    length: usize,
+    gap_opens: usize,
+    gaps: usize,
+    ops: &[crate::common::GapEditOp],
+) -> (usize, usize, usize) {
+    if !ops.is_empty() {
+        let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
+        let both_gaps = length.saturating_sub(ops_len);
+        if both_gaps > 0 {
+            return (
+                length.saturating_sub(both_gaps),
+                gap_opens.saturating_sub(1),
+                gaps.saturating_sub(both_gaps),
+            );
+        }
+    }
+    (length, gap_opens, gaps)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::blastinput::app::{FormatChoice, ReportFormat};
-    use crate::common::Hit;
-
-    fn hit(q: (usize, usize), s: (usize, usize), s_idx: u32) -> Hit {
-        Hit {
-            identity: 50.0,
-            length: q.1 - q.0 + 1,
-            mismatch: 2,
-            gapopen: 0,
-            q_start: q.0,
-            q_end: q.1,
-            s_start: s.0,
-            s_end: s.1,
-            e_value: 1.0e-10,
-            bit_score: 40.5,
-            num_ident: q.1 - q.0 - 1,
-            query_frame: 0,
-            query_length: 100,
-            q_idx: 0,
-            s_idx,
-            raw_score: 90,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
-            gap_info: None,
-            num_positives: 0,
-        }
-    }
-
-    fn hit_list(hsp_lists: Vec<Vec<Hit>>, count: usize) -> BlastpHitList {
-        BlastpHitList {
-            hsplist_count: count,
-            hsplist_max: hsp_lists.len(),
-            worst_evalue: 0.0,
-            low_score: 0,
-            heapified: false,
-            hsplist_array: hsp_lists
-                .into_iter()
-                .map(|hits| super::super::hsp::BlastpHspList {
-                    oid: hits[0].s_idx,
-                    query_index: 0,
-                    hsps: hits.into_iter().map(BlastpHsp::from_hit).collect(),
-                    best_evalue: 0.0,
-                })
-                .collect(),
-            hsplist_current: 0,
-            num_hits: 0,
-        }
-    }
-
-    fn report(
-        number: i32,
-        fields: &str,
-        app: BlastpApp,
-        hit_lists: &[Option<BlastpHitList>],
-    ) -> (String, String) {
-        let format = ReportFormat::from_number(number).unwrap();
-        let spec = TabularSpec::of(
-            format,
-            &FormatChoice {
-                number,
-                spec: fields.to_string(),
-                delimiter: String::new(),
-            },
-        )
-        .unwrap();
-        let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
-            vec![Some(Arc::from(&b"s1"[..])), Some(Arc::from(&b"s2"[..]))];
-        let length = |s_idx: usize| 200 + s_idx;
-        let tab = BlastpTabular {
-            spec: &spec,
-            app,
-            program_version: "PSIBLAST 2.17.0+",
-            iteration: (app == BlastpApp::Psiblast).then_some(1),
-            matrix: ScoringMatrix::Blosum62,
-            query_ids: &[Arc::from(&b"q1"[..]), Arc::from(&b"q2"[..])],
-            query_records: &[],
-            query_titles: &[Arc::from(&b"q1 first"[..]), Arc::from(&b"q2"[..])],
-            searched_lengths: &[100, 50],
-            range_length: None,
-            database: "User specified sequence set (Input: s.faa)",
-            subjects: TabularSubjects::Records {
-                records: &[],
-                ids: &ids,
-                accessions: &[],
-                parsed: &[],
-                length: &length,
-            },
-            unsearched: &[false, true],
-            hits_found: None,
-            prolog: true,
-            epilog: Some(2),
-            taxdb_found: false,
-            names: None,
-            engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts::default(),
-        };
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let before = [crate::report::diag_log::Posts::of_lines(
-            b"Warning: q1\n".to_vec(),
-        )];
-        let mut warnings = QueryWarnings::of_posts(&before, None, &mut err);
-        write_blastp_tabular(&tab, hit_lists, &mut out, Some(&mut warnings), None, None).unwrap();
-        drop(warnings);
-        (
-            String::from_utf8(out).unwrap(),
-            String::from_utf8(err).unwrap(),
-        )
-    }
-
-    // NCBI tabular.cpp:1061-1091 (frames 1, `sstrand` N/A of a protein subject), blastfmtutil.cpp
-    // :629-640 (`qcovs`, the union of the subject's HSPs; `qcovus` is blastn's only), tabular.cpp
-    // :1264-1298 (outfmt 7's lines: psiblast's round, no count for an unsearched batch) and the
-    // taxonomy database's warning of each formatter (tabular.cpp:1093-1104).
-    #[test]
-    fn rows_and_comment_lines_are_ncbis() {
-        let lists = [
-            Some(hit_list(
-                vec![
-                    vec![hit((1, 40), (1, 40), 0), hit((31, 60), (101, 130), 0)],
-                    vec![hit((5, 14), (5, 14), 1)],
-                ],
-                1,
-            )),
-            None,
-        ];
-        let (out, err) = report(
-            6,
-            "qseqid sseqid slen qcovs qcovhsp qcovus sstrand frames stitle",
-            BlastpApp::Blastp,
-            &lists,
-        );
-        assert_eq!(
-            out,
-            "q1\ts1\t200\t60\t40\tN/A\tN/A\t1/1\tN/A\nq1\ts1\t200\t60\t30\tN/A\tN/A\t1/1\tN/A\n"
-        );
-        assert_eq!(err, "Warning: q1\n");
-        let (out, err) = report(7, "qseqid sseqid sscinames", BlastpApp::Psiblast, &lists);
-        assert_eq!(
-            out,
-            "# PSIBLAST 2.17.0+\n# Iteration: 1\n# Query: q1 first\n# Database: User specified sequence set (Input: s.faa)\n# Fields: query id, subject id, subject sci names\n# 2 hits found\nq1\ts1\tN/A\nq1\ts1\tN/A\n\
-             # PSIBLAST 2.17.0+\n# Iteration: 1\n# Query: q2\n# Database: User specified sequence set (Input: s.faa)\n# BLAST processed 2 queries\n"
-        );
-        let warning = taxdb_warning_line("psiblast");
-        assert_eq!(err, format!("Warning: q1\n{warning}{warning}{warning}"));
-        let (out, _) = report(20, "qseqid evalue", BlastpApp::Blastp, &lists);
-        assert_eq!(out, "qseqid,evalue\nq1,1.00e-10\nq1,1.00e-10\n");
-    }
-}
+#[path = "tabular_tests.rs"]
+mod tests;

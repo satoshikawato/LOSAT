@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastp</program>
+      <version>BLASTP 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>../db_search/paja</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <filter>F</filter>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>ps251_290 residues 251-290 of YP_009220601.1 TK-TMK</query-title>
+              <query-len>40</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|58</id>
+                      <accession>58</accession>
+                      <title>BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]</title>
+                    </HitDescr>
+                  </description>
+                  <len>1890</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>20.0959</bit-score>
+                      <score>37</score>
+                      <evalue>0.86454</evalue>
+                      <identity>6</identity>
+                      <positive>17</positive>
+                      <query-from>5</query-from>
+                      <query-to>34</query-to>
+                      <hit-from>883</hit-from>
+                      <hit-to>912</hit-to>
+                      <align-len>30</align-len>
+                      <gaps>0</gaps>
+                      <qseq>KKIELDDHAAHLLFSANRWEVCSKIKQLLD</qseq>
+                      <hseq>KRVDVIKHAYSLMYGVSLLDMTVSLPDLID</hseq>
+                      <midline>K++++  HA  L++  +  ++   +  L+D</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|31</id>
+                      <accession>31</accession>
+                      <title>BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]</title>
+                    </HitDescr>
+                  </description>
+                  <len>771</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>18.6978</bit-score>
+                      <score>34</score>
+                      <evalue>2.27849</evalue>
+                      <identity>8</identity>
+                      <positive>13</positive>
+                      <query-from>14</query-from>
+                      <query-to>33</query-to>
+                      <hit-from>291</hit-from>
+                      <hit-to>310</hit-to>
+                      <align-len>20</align-len>
+                      <gaps>0</gaps>
+                      <qseq>AHLLFSANRWEVCSKIKQLL</qseq>
+                      <hseq>AYMMFSRHRVQSGDCIKQFL</hseq>
+                      <midline>A+++FS +R +    IKQ L</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>3</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|81</id>
+                      <accession>81</accession>
+                      <title>BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]</title>
+                    </HitDescr>
+                  </description>
+                  <len>4023</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>17.7657</bit-score>
+                      <score>32</score>
+                      <evalue>4.34731</evalue>
+                      <identity>5</identity>
+                      <positive>7</positive>
+                      <query-from>18</query-from>
+                      <query-to>28</query-to>
+                      <hit-from>1147</hit-from>
+                      <hit-to>1157</hit-to>
+                      <align-len>11</align-len>
+                      <gaps>0</gaps>
+                      <qseq>FSANRWEVCSK</qseq>
+                      <hseq>FVAGLWSMCSQ</hseq>
+                      <midline>F A  W +CS+</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>4</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|17</id>
+                      <accession>17</accession>
+                      <title>BDT63515.1 wsv139-like protein [Pasiphaea japonica whispovirus]</title>
+                    </HitDescr>
+                  </description>
+                  <len>1136</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>17.2997</bit-score>
+                      <score>31</score>
+                      <evalue>6.00493</evalue>
+                      <identity>5</identity>
+                      <positive>8</positive>
+                      <query-from>3</query-from>
+                      <query-to>16</query-to>
+                      <hit-from>680</hit-from>
+                      <hit-to>693</hit-to>
+                      <align-len>14</align-len>
+                      <gaps>0</gaps>
+                      <qseq>LTKKIELDDHAAHL</qseq>
+                      <hseq>IIKNLSENDHTEHL</hseq>
+                      <midline>+ K +  +DH  HL</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>5</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|54</id>
+                      <accession>54</accession>
+                      <title>BDT63552.1 wsv427-like protein [Pasiphaea japonica whispovirus]</title>
+                    </HitDescr>
+                  </description>
+                  <len>531</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>16.8337</bit-score>
+                      <score>30</score>
+                      <evalue>8.29459</evalue>
+                      <identity>5</identity>
+                      <positive>7</positive>
+                      <query-from>16</query-from>
+                      <query-to>26</query-to>
+                      <hit-from>314</hit-from>
+                      <hit-to>324</hit-to>
+                      <align-len>11</align-len>
+                      <gaps>0</gaps>
+                      <qseq>LLFSANRWEVC</qseq>
+                      <hseq>LPIAANFWDFC</hseq>
+                      <midline>L  +AN W+ C</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>86</db-num>
+                  <db-len>66738</db-len>
+                  <hsp-len>25</hsp-len>
+                  <eff-space>968820</eff-space>
+                  <kappa>-1</kappa>
+                  <lambda>-1</lambda>
+                  <entropy>-1</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

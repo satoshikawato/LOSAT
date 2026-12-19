@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "dlpAq",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "dlpAq.fa",
+  "number-of-letters": 80,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T17:28:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49652,
+  "bytes-to-cache": 178,
+  "files": [
+    "dlpAq.pdb",
+    "dlpAq.phr",
+    "dlpAq.pin",
+    "dlpAq.pnd",
+    "dlpAq.pni",
+    "dlpAq.pog",
+    "dlpAq.pos",
+    "dlpAq.pot",
+    "dlpAq.psq",
+    "dlpAq.ptf",
+    "dlpAq.pto"
+  ]
+}

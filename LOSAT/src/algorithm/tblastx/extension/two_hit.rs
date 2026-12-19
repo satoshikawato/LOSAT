@@ -1,11 +1,13 @@
 //! Two-hit ungapped extension algorithm
 //!
-//! Reference: ncbi-blast/c++/src/algo/blast/core/aa_ungapped.c
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c
 
 use crate::algorithm::tblastx::scoring::{Blosum62Score, TbxScore};
 // Where the context's letters lie in the query batch: NCBI's walks go on past the context's ends
 // (query_batch.rs).
 use super::query_batch::InBatch;
+// The letters around a chunk that NCBI's extensions read for a hit before it or past its end.
+use crate::algorithm::common::translated_chunks::ChunkLetters;
 // The table walks of the two-hit extension (x_two_hit_fast.rs).
 use super::x_two_hit_fast;
 
@@ -17,8 +19,11 @@ use super::x_two_hit_fast;
     target_feature = "simd128",
     not(feature = "tblastx-wasm-scalar")
 )))]
+/// # Safety
+///
+/// `q_off <= q_seq.len()` and `s_off <= s_seq.len()` (`extend_left_ungapped`'s).
 #[inline(always)]
-fn extend_left_ungapped_scalar<S: TbxScore>(
+unsafe fn extend_left_ungapped_scalar<S: TbxScore>(
     sc: S,
     q_seq: &[u8],
     qb: InBatch<'_>,
@@ -32,31 +37,13 @@ fn extend_left_ungapped_scalar<S: TbxScore>(
     // the `n` letters before the offsets (the walk's step `i` reads the letters at
     // `k = n - 1 - i`), and the best's `k`; the length is `n - best_k`.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:897-920
-    // ```c
-    //     n = MIN(s_off, q_off);
-    //     best_i = n + 1;
-    //     s = subject->sequence + s_off - n;
-    //     q = query->sequence + q_off - n;
-    //     for (i = n; i >= 0; i--) {
-    //         score += matrix[q[i]][s[i]];
-    //         if (score > maxscore) {
-    //             maxscore = score;
-    //             best_i = i;
-    //         }
-    // ...
-    //         if ((maxscore - score) >= dropoff)
-    //             break;
-    //     }
-    //
-    //     *length = n - best_i + 1;
-    // ```
     // NCBI's offsets are those of the letters before the word (`s_off - 1`, `q_off - 1`), LOSAT's
     // one past them: LOSAT's `n` is NCBI's `n + 1`, its `k` NCBI's `i` (from the same first
     // letter), its `best_k` NCBI's `best_i` and `n - best_k` NCBI's length.
     let n = q_off.min(s_off);
     debug_assert!(q_off <= q_seq.len() && s_off <= s_seq.len());
-    // SAFETY: both callers' offsets are at most the word's end in each sequence, where the word
-    // fits (`two_hit_walks`, `one_hit_walks`); the walk reads the `n` letters before them.
+    // SAFETY: `q_off <= q_seq.len()` and `s_off <= s_seq.len()` (the caller's), and
+    // `n <= q_off` and `n <= s_off`.
     let (q, s) = unsafe {
         (
             q_seq.get_unchecked(q_off - n..q_off),
@@ -87,7 +74,7 @@ fn extend_left_ungapped_scalar<S: TbxScore>(
     }
     let left_disp = n - best_k;
     // The walk read the context's first letter, or the subject's, without a break. NCBI's
-    // `n = MIN(s_off, q_off)` counts the batch's letters before the walk (aa_ungapped.c:897): where
+    // `n`, the smaller of `s_off` and `q_off`, counts the batch's letters before the walk (aa_ungapped.c:897): where
     // the subject has letters left, the walk goes on before the context (query_batch.rs).
     let again = qb.left_at_bound(sc, s_seq, q_off, s_off, score, max_score, x_drop);
 
@@ -95,26 +82,14 @@ fn extend_left_ungapped_scalar<S: TbxScore>(
 }
 
 // NCBI BLAST reference (c++/src/algo/blast/core/aa_ungapped.c:886-921):
-//   n = MIN(s_off, q_off);
-//   best_i = n + 1;
-//   s = subject->sequence + s_off - n;
-//   q = query->sequence + q_off - n;
-//   for (i = n; i >= 0; i--) {
-//       score += matrix[q[i]][s[i]];
-//       if (score > maxscore) {
-//           maxscore = score;
-//           best_i = i;
-//       }
-//       if ((maxscore - score) >= dropoff)
-//           break;
-//   }
-//   *length = n - best_i + 1;
-//   return maxscore;
 #[cfg(all(
     target_arch = "wasm32",
     target_feature = "simd128",
     not(feature = "tblastx-wasm-scalar")
 ))]
+/// # Safety
+///
+/// `q_off <= q_seq.len()` and `s_off <= s_seq.len()` (`extend_left_ungapped`'s).
 #[target_feature(enable = "simd128")]
 unsafe fn extend_left_ungapped_simd128<S: TbxScore>(
     sc: S,
@@ -128,6 +103,7 @@ unsafe fn extend_left_ungapped_simd128<S: TbxScore>(
 ) -> (i32, usize, Option<i32>) {
     use std::arch::wasm32::*;
 
+    debug_assert!(q_off <= q_seq.len() && s_off <= s_seq.len());
     let max_left = q_off.min(s_off);
 
     let mut score = initial_score;
@@ -208,8 +184,16 @@ unsafe fn extend_left_ungapped_simd128<S: TbxScore>(
 /// sum and length, and where the search is to go on on the query batch, the walk's sum at its end
 /// (on `InBatch::ALONE`, which stops at the context's start, where NCBI's walk could go on past
 /// it; a walk of `QueryBatch::at` goes on into the batch as NCBI's, `InBatch::left_at_bound`).
+///
+/// # Safety
+///
+/// `q_off <= q_seq.len()` and `s_off <= s_seq.len()`: the walk reads the letters before the
+/// offsets unchecked. Each caller proves it where it sets the offsets (`one_hit_walks`,
+/// `two_hit_walks`) or checks it before the call (the cold `extend_hit_one_hit_outside`,
+/// `extend_hit_two_hit_outside`); a check here cost the one-hit search 0.66 % more
+/// instructions (one per extension).
 #[inline(always)]
-pub(super) fn extend_left_ungapped<S: TbxScore>(
+pub(super) unsafe fn extend_left_ungapped<S: TbxScore>(
     sc: S,
     q_seq: &[u8],
     qb: InBatch<'_>,
@@ -225,17 +209,12 @@ pub(super) fn extend_left_ungapped<S: TbxScore>(
         not(feature = "tblastx-wasm-scalar")
     ))]
     {
-        // NCBI reference: ncbi-blast/c++/src/algo/blast/core/aa_ungapped.c:886-921
-        // ```c
-        // for (i = n; i >= 0; i--) {
-        //    score += matrix[q[i]][s[i]];
-        //    if (score > maxscore) { ... }
-        //    if ((maxscore - score) >= dropoff) break;
-        // }
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921
         // The `tblastx-wasm-scalar` feature is diagnostic-only: it keeps this
         // exact scalar NCBI control flow available for native-vs-Wasm parity
         // isolation while leaving production SIMD builds unchanged.
+        // SAFETY: compiled with `target_feature = "simd128"`; `q_off <= q_seq.len()` and
+        // `s_off <= s_seq.len()` are this function's precondition.
         unsafe {
             extend_left_ungapped_simd128(sc, q_seq, qb, s_seq, q_off, s_off, initial_score, x_drop)
         }
@@ -246,7 +225,11 @@ pub(super) fn extend_left_ungapped<S: TbxScore>(
         not(feature = "tblastx-wasm-scalar")
     )))]
     {
-        extend_left_ungapped_scalar(sc, q_seq, qb, s_seq, q_off, s_off, initial_score, x_drop)
+        // SAFETY: `q_off <= q_seq.len()` and `s_off <= s_seq.len()` are this function's
+        // precondition.
+        unsafe {
+            extend_left_ungapped_scalar(sc, q_seq, qb, s_seq, q_off, s_off, initial_score, x_drop)
+        }
     }
 }
 
@@ -269,7 +252,7 @@ fn extend_right_ungapped_scalar<S: TbxScore>(
 ) -> (i32, usize, usize, Option<i32>) {
     let q_limit = q_seq.len();
 
-    // NCBI's `n = MIN(subject->length - s_off, query->length - q_off)` (aa_ungapped.c:841), on the
+    // NCBI's `n`, the smaller of `subject->length` less `s_off` and `query->length` less `q_off` (c++/src/algo/blast/core/aa_ungapped.c:841), on the
     // context's letters: one test a step. None where the walk starts past them
     // (`extend_hit_one_hit`).
     let q_rest = q_seq.get(q_start..).unwrap_or_default();
@@ -298,8 +281,8 @@ fn extend_right_ungapped_scalar<S: TbxScore>(
         j += 1;
     }
     // The walk read the context's last letter, or the subject's, without a break; where the
-    // subject has letters left, it read the context's. NCBI's `n = MIN(subject->length - s_off,
-    // query->length - q_off)` counts the batch's letters after the walk (aa_ungapped.c:841): the
+    // subject has letters left, it read the context's. NCBI's `n`, the smaller of `subject->length` less `s_off` and
+    // `query->length` less `q_off`, counts the batch's letters after the walk (aa_ungapped.c:841): the
     // walk goes on after the context (query_batch.rs), and its count is NCBI's `i` there
     // (`*s_last_off = s_off + i`). The one-hit extension can start the walk one past the
     // context's end (`extend_hit_one_hit`): NCBI's walk starts on the next context's first letter
@@ -322,17 +305,6 @@ fn extend_right_ungapped_scalar<S: TbxScore>(
 }
 
 // NCBI BLAST reference (c++/src/algo/blast/core/aa_ungapped.c:846-866):
-//   for (i = 0; i < n; i++) {
-//       score += matrix[q[i]][s[i]];
-//       if (score > maxscore) {
-//           maxscore = score;
-//           best_i = i;
-//       }
-//       if (score <= 0 || (maxscore - score) >= dropoff)
-//           break;
-//   }
-//   *length = best_i + 1;
-//   *s_last_off = s_off + i;
 #[cfg(all(
     target_arch = "wasm32",
     target_feature = "simd128",
@@ -467,17 +439,13 @@ pub(super) fn extend_right_ungapped<S: TbxScore>(
         not(feature = "tblastx-wasm-scalar")
     ))]
     {
-        // NCBI reference: ncbi-blast/c++/src/algo/blast/core/aa_ungapped.c:846-866
-        // ```c
-        // for (i = 0; i < n; i++) {
-        //    score += matrix[q[i]][s[i]];
-        //    if (score > maxscore) { ... }
-        //    if (score <= 0 || (maxscore - score) >= dropoff) break;
-        // }
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:846-866
         // The `tblastx-wasm-scalar` feature is diagnostic-only: it keeps this
         // exact scalar NCBI control flow available for native-vs-Wasm parity
         // isolation while leaving production SIMD builds unchanged.
+        // SAFETY: compiled with `target_feature = "simd128"`; `extend_right_ungapped_simd128`
+        // bounds `n` with `saturating_sub` so pointer loads only run when `q_start + j < q_seq.len()`
+        // and `s_start + j < s_seq.len()`.
         unsafe {
             extend_right_ungapped_simd128(
                 sc,
@@ -604,7 +572,7 @@ pub(crate) fn extend_hit_two_hit_with<S: TbxScore>(
 /// accepted, and `s_full` the buffer of a subject frame `x_two_hit_fast::sent_subject` accepted.
 /// The word at `q_right_off` and `s_right_off` lies in the letters (the buffers without their
 /// sentinels), as for `extend_hit_two_hit_fitting`.
-// NCBI reference: aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
 #[inline(always)]
 pub(crate) unsafe fn extend_hit_two_hit_sent(
     q_full: &[u8],
@@ -635,7 +603,7 @@ pub(crate) unsafe fn extend_hit_two_hit_sent(
 /// The calls `extend_hit_two_hit_sent` leaves to `extend_hit_two_hit_fitting` (an X-drop outside
 /// 1..=127; `two_hit_sent` also refuses a word past the letters, which a lookup hit's is not), out
 /// of the callers' code.
-// NCBI reference: aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
 #[cold]
 #[inline(never)]
 fn extend_hit_two_hit_sent_refused(
@@ -758,10 +726,7 @@ pub(super) fn two_hit_walks<S: TbxScore>(
     s_right_off: usize, // Position of second hit (R) in subject
     q_right_off: usize, // Position of second hit (R) in query
     x_drop: i32,
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/aa_ungapped.c:1089-1096
-    // ```c
-    // s_BlastAaExtendTwoHit(..., Int4 q_right_off, Int4 dropoff, ...)
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1096
     // Existing LOSAT diagnostics only; supplied by the current search owner.
     debug_ext: bool,
     first: bool,
@@ -769,21 +734,14 @@ pub(super) fn two_hit_walks<S: TbxScore>(
     // DEBUG: Print sequence segment for tracing
     static DEBUG_PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-    // NCBI reference: c++/src/algo/blast/core/aa_ungapped.c:1104-1108 (the word length of the
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1108 (the word length of the
     // lookup table, `-word_size`: 3 for BLOSUM62's instance, `TbxScore::word`)
-    // ```c
-    //     /* find one beyond the position (up to word_size-1 letters to the right)
-    //        that gives the largest starting score */
-    //     /* Use "one beyond" to make the numbering consistent with how it's done
-    //        for BlastAaExtendOneHit and the "Extend" functions called here. */
-    //     for (i = 0; i < word_size; i++) {
-    // ```
     let k_size = sc.word();
 
     // First, find the best scoring position within the word at R
     // NCBI BLAST assumes caller provides valid coordinates within bounds.
     // The lookup table and offset generation guarantee valid positions.
-    // Reference: aa_ungapped.c does NOT have bounds checks in word scanning loop.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c does NOT have bounds checks in word scanning loop.
     let mut score = 0i32;
     let mut seed_score = 0i32;
     let mut right_d = 0usize;
@@ -806,9 +764,13 @@ pub(super) fn two_hit_walks<S: TbxScore>(
     // Extend to the left from R, trying to reach L
     // Note: NCBI BLAST does NOT explicitly check for stop codons in s_BlastAaExtendLeft.
     // Stop codons have very negative scores in BLOSUM62 (-4 to -5), so X-drop handles them.
-    // Reference: ncbi-blast/c++/src/algo/blast/core/aa_ungapped.c:886-921
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921
+    debug_assert!(q_right_off <= q_seq.len() && s_right_off <= s_seq.len());
+    // SAFETY: the word at the offsets fits in both sequences (this function's callers', on which
+    // the word's unchecked reads above already rely: `extend_hit_two_hit_fitting`), and
+    // `right_d <= k_size`, so `q_right_off <= q_seq.len()` and `s_right_off <= s_seq.len()`.
     let (left_score, left_disp, left_again) =
-        extend_left_ungapped(sc, q_seq, qb, s_seq, q_right_off, s_right_off, 0, x_drop);
+        unsafe { extend_left_ungapped(sc, q_seq, qb, s_seq, q_right_off, s_right_off, 0, x_drop) };
     if first && left_again.is_some() {
         return ((0, 0, 0, 0, 0, false, 0), true);
     }
@@ -828,7 +790,7 @@ pub(super) fn two_hit_walks<S: TbxScore>(
     if reached_first_hit {
         // NCBI BLAST: right_extend is set to TRUE when we enter this block,
         // regardless of how many characters are actually extended.
-        // Reference: aa_ungapped.c:1140
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1140
         right_extended = true;
 
         // NCBI BLAST extends right starting from left_score as initial score
@@ -851,8 +813,8 @@ pub(super) fn two_hit_walks<S: TbxScore>(
         s_last_off = s_right_off + j;
     }
 
-    // NCBI BLAST returns MAX(left_score, right_score)
-    // Reference: aa_ungapped.c:1157
+    // NCBI BLAST returns the larger of `left_score` and `right_score`.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1157
     let max_score_total = left_score.max(right_score);
 
     let q_start = q_right_off - left_disp;
@@ -865,21 +827,29 @@ pub(super) fn two_hit_walks<S: TbxScore>(
         && max_score_total >= 100
         && !DEBUG_PRINTED.swap(true, std::sync::atomic::Ordering::Relaxed)
     {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG_EXT] left_score={} right_score={} max_score_total={}",
-            left_score, right_score, max_score_total
+            left_score,
+            right_score,
+            max_score_total
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG_EXT] q_start={} q_end={} s_start={} s_end={} score={}",
-            q_start, q_end, s_start, s_end, max_score_total
+            q_start,
+            q_end,
+            s_start,
+            s_end,
+            max_score_total
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG_EXT] left_disp={} right_disp={} x_drop={}",
-            left_disp, right_disp, x_drop
+            left_disp,
+            right_disp,
+            x_drop
         );
         // Print position-by-position scores
         let align_len = q_end - q_start;
-        eprintln!("[DEBUG_EXT] alignment_len={}", align_len);
+        crate::report::ostream::diag_line!("[DEBUG_EXT] alignment_len={}", align_len);
         let mut total = 0i32;
         for i in 0..align_len.min(100) {
             let q_char = q_seq[q_start + i];
@@ -887,15 +857,20 @@ pub(super) fn two_hit_walks<S: TbxScore>(
             let cell = sc.score(q_char, s_char);
             total += cell;
             if i < 10 || i >= align_len - 5 {
-                eprintln!(
+                crate::report::ostream::diag_line!(
                     "[DEBUG_EXT] pos={:2} q={:2} s={:2} score={:3} cumul={:4}",
-                    i, q_char, s_char, cell, total
+                    i,
+                    q_char,
+                    s_char,
+                    cell,
+                    total
                 );
             }
         }
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG_EXT] manual_total={} reported_score={}",
-            total, max_score_total
+            total,
+            max_score_total
         );
     }
 
@@ -910,6 +885,90 @@ pub(super) fn two_hit_walks<S: TbxScore>(
             s_last_off,
         ),
         false,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158, :897 and :841
+/// NCBI's two-hit extension (`s_BlastAaExtendTwoHit`) of a hit whose first hit (`s_left_off`)
+/// lies before its chunk, with the scores of `sc`, on the letters around the chunk (`ChunkLetters`, whose type doc gives NCBI's
+/// reads there): the word on the frame's letters, the left walk down to the chunk's first letter
+/// (none where the word's best end is at or before it), the right walk up to the chunk's last
+/// letter. The walks go on into the query batch `qb` past the context's ends as NCBI's do. The
+/// subject offsets are the chunk's (`Int4`, below 0 before it): `(q_start, q_end, s_start, s_end,
+/// score, right_extend, s_last_off)`.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn extend_hit_two_hit_outside<S: TbxScore>(
+    sc: S,
+    q_seq: &[u8],
+    qb: InBatch<'_>,
+    chunk: &ChunkLetters<'_>,
+    s_left_off: i32,
+    s_right_off: i32,
+    q_right_off: usize,
+    x_drop: i32,
+) -> (usize, usize, i32, i32, i32, bool, i32) {
+    let mut score = 0i32;
+    let mut seed_score = 0i32;
+    let mut right_d = 0usize;
+    for i in 0..sc.word() {
+        score += sc.score(q_seq[q_right_off + i], chunk.at(s_right_off + i as i32));
+        if score > seed_score {
+            seed_score = score;
+            right_d = i + 1;
+        }
+    }
+    let q_right_off = q_right_off + right_d;
+    let s_right_off = s_right_off + right_d as i32;
+    let (left_score, left_disp) = if s_right_off > 0 {
+        let onward = chunk.chunk_onward();
+        // Checked here, on this cold path: the word's checked reads above bound the offsets too.
+        assert!(
+            q_right_off <= q_seq.len() && s_right_off as usize <= onward.len(),
+            "left extension offset exceeds sequence slice"
+        );
+        // SAFETY: checked just above.
+        let (max_score, disp, _) = unsafe {
+            extend_left_ungapped(
+                sc,
+                q_seq,
+                qb,
+                onward,
+                q_right_off,
+                s_right_off as usize,
+                0,
+                x_drop,
+            )
+        };
+        (max_score, disp as i32)
+    } else {
+        (0, 0)
+    };
+    let (mut right_score, mut right_disp, mut right_extend, mut s_last_off) =
+        (0i32, 0i32, false, s_right_off);
+    if left_disp >= s_right_off - s_left_off {
+        right_extend = true;
+        let (max_score, disp, j, _) = extend_right_ungapped(
+            sc,
+            q_seq,
+            qb,
+            chunk.to_chunk_end(),
+            q_right_off,
+            (chunk.lead as i32 + s_right_off) as usize,
+            left_score,
+            x_drop,
+        );
+        (right_score, right_disp, s_last_off) = (max_score, disp as i32, s_right_off + j as i32);
+    }
+    (
+        q_right_off - left_disp as usize,
+        q_right_off + right_disp as usize,
+        s_right_off - left_disp,
+        s_right_off + right_disp,
+        left_score.max(right_score),
+        right_extend,
+        s_last_off,
     )
 }
 
@@ -1010,80 +1069,5 @@ pub(crate) fn x_two_hit_cells<S: TbxScore>(
 }
 
 #[cfg(test)]
-mod x_cells_tests {
-    use super::*;
-
-    // No NCBI counterpart (a statistics helper). The counting copy returns what the extension
-    // returns, on random NCBIstdaa sequences, offsets and X-drops, with the scores and the word
-    // length of the search: BLOSUM62's instance (`extend_hit_two_hit_fitting`), and every matrix at
-    // words of 2, 3 and 4 letters (`extend_hit_two_hit_reference`).
-    #[test]
-    fn the_counting_copy_returns_what_the_extension_returns() {
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = move |n: u64| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state % n
-        };
-        let tables: Vec<crate::algorithm::tblastx::scoring::MatrixScore> = [2, 3, 4]
-            .into_iter()
-            .flat_map(|word| {
-                crate::config::ScoringMatrix::ALL
-                    .into_iter()
-                    .map(move |matrix| {
-                        crate::algorithm::tblastx::scoring::MatrixScore::with_word(matrix, word)
-                    })
-            })
-            .collect();
-        for round in 0..40_000 {
-            let q_len = 4 + next(120) as usize;
-            let s_len = 4 + next(120) as usize;
-            // Mostly a few residues, so that runs of positive scores are common.
-            let alphabet = 1 + next(24);
-            let q: Vec<u8> = (0..q_len).map(|_| 1 + next(alphabet) as u8).collect();
-            let s: Vec<u8> = (0..s_len).map(|_| 1 + next(alphabet) as u8).collect();
-            let x_drop = 1 + next(40) as i32;
-            // Even rounds: BLOSUM62's instance; odd rounds: a matrix and a word length.
-            let sc = (round % 2 == 1).then(|| tables[next(tables.len() as u64) as usize]);
-            let word = sc.map_or(3, |sc| sc.word());
-            let q_right = next((q_len - word) as u64 + 1) as usize;
-            let s_right = next((s_len - word) as u64 + 1) as usize;
-            let s_left = s_right.saturating_sub(next(50) as usize);
-            let (cells, result) = match sc {
-                None => (
-                    x_two_hit_cells(Blosum62Score, &q, &s, s_left, s_right, q_right, x_drop),
-                    extend_hit_two_hit_fitting(
-                        &q,
-                        InBatch::ALONE,
-                        &s,
-                        s_left,
-                        s_right,
-                        q_right,
-                        x_drop,
-                        false,
-                    ),
-                ),
-                Some(sc) => (
-                    x_two_hit_cells(sc, &q, &s, s_left, s_right, q_right, x_drop),
-                    extend_hit_two_hit_reference(
-                        sc,
-                        &q,
-                        InBatch::ALONE,
-                        &s,
-                        s_left,
-                        s_right,
-                        q_right,
-                        x_drop,
-                        false,
-                    ),
-                ),
-            };
-            assert_eq!(cells.result, result, "round {round} word {word}");
-            if !result.5 {
-                assert_eq!(cells.right, 0);
-            }
-            assert!(cells.s_lo <= s_right && cells.s_hi >= s_right + word && cells.s_hi <= s_len);
-        }
-    }
-}
+#[path = "two_hit_x_cells_tests.rs"]
+mod x_cells_tests;

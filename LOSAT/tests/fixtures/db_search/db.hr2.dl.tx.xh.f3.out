@@ -1,0 +1,183 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: dlnA.fa; dlnB.fa; dlnC.fa
+           3 sequences; 720 total letters
+
+
+
+Query= qX
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+XX_000001.1 X copy in Y                                               218     5e-62  1
+YA_000001.1 Y protein                                                 20.8    0.014  1
+HB_000001.1 H protein                                                 13.9    1.6    1
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1      1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  180
+XX_000001.1  1    SKTNFPANSKRYIVAYFRNGMHCWHD.MPDACTIDQ.EQFVMYVGCVGT.PYQYSSYPVA  180
+HB_000001.1  180                   ...                                          188
+
+Query_1      181  ELPDAAHHCSPPQDWHKMDL  240
+XX_000001.1  181  DHKNNPLEKIMNNT.TGAPQ  240
+
+For reading frame +2 of query sequence:
+
+Query_1      2    VFVVPGMVPLTVNVCLMFVTRVTVTLPIVVIFTLVCVGIPFCLLIVNRLIK*LPWLIGNR  181
+XX_000001.1  2    LKPTFRLTLNVTLLLTFVTVCIVGMI.CRMLVP.IS.NSLL.T.V.LVP.RTSTL.TRLL  181
+YA_000001.1  53              .T..IVGMIPCRMLV.LISVNS.L.                          127
+
+Query_1      182  NCRMlliivlrrriGIKWI  238
+XX_000001.1  182  IIKTTRWKK.*TTP.PVLR  238
+
+For reading frame +3 of query sequence:
+
+Query_1      3    CSSYLAWYLLR*TSV*CllpalrlryrllsylrsyalayHSVC*S*TG**NDYPG*LGTG  182
+XX_000001.1  120                                         CY.RWLCWYRSVPVLFLP.C*  182
+XX_000001.1  3    *NQLSG*L*TLHCCLLS                                             53
+
+Query_1      183  TAGCCSSLFSAAGLA*NGS  239
+XX_000001.1  183  S*KQPAGKNYEQH.DRCSA  239
+
+For reading frame -1 of query sequence:
+
+Query_1      240  QIHFMPILRRRTMMSSIRQFRFPISQGNHFINLFTISRQNGMPTHTSVNMTTIGSVTVTR  61
+XX_000001.1  240  LRSTG.GVVHNFFQRVVFMISNRVRRVLVR.GTN.TNVH.KLF.LINGTSIRH.IMPTMH  61
+
+Query_1      60   VTNIKQTFTVRGTMPGTTNT  1
+XX_000001.1  60   TVTKVSNNVTFRVSRKVGFR  1
+
+For reading frame -2 of query sequence:
+
+Query_1      239  RSILCQSCGGEq**aasgssgsqsARVIILSTCLRSADRMVCQRIRA*I*QQSVA*P*RG  60
+XX_000001.1  164                           EYWYG.VPTQPTYITN.S.*SMVQASGM.SCQQCI  60
+XX_000001.1  239  CGAPV.VLFII                                                   207
+
+Query_1      59   *QTSNRRSP*EVPCQVRRT  3
+XX_000001.1  59   PLRK*ATM*RLELAGKLVL  3
+
+For reading frame -3 of query sequence:
+
+Query_1      238  DPFYANPAAENNDEQHPAVPVPNQPG*SFYQPVYDQQTEWYANAYERKYDnnr*rnrNAG  59
+XX_000001.1  238  AEHRSRCCS*FFPAGCFYDQQ.GKKSTGTDRYQHN.R.*QTVH.DQWYKHPAWYHAN..Y  59
+
+Query_1      58   NKHQTDVHRKRYHARYDEH  2
+XX_000001.1  58   RYESKQQCNV*S*PESWF*  2
+HB_000001.1  70       ...YQI*RKTEP...  26
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 12675
+
+
+Query= qH
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+HB_000001.1 H protein                                                 206     1e-58  1
+YA_000001.1 Y protein                                                 17.1    0.18   1
+XX_000001.1 X copy in Y                                               13.9    1.6    1
+
+
+
+For reading frame +1 of query sequence:
+
+Query_2      1    KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  180
+HB_000001.1  1    ............................................................  180
+
+Query_2      181  SVIWIHNFDQRPAQCIFSRK  240
+HB_000001.1  181  ....................  240
+
+For reading frame +2 of query sequence:
+
+Query_2      2    NWVFLLVLMFIWLSFTLNLINVSLKTFLFGRTRWKTTNVFTFVVLVCMVPTKTVNTNRFG  181
+HB_000001.1  2    ............................................................  181
+
+Query_2      182  LLFGFITLISVRLSVFFLV  238
+HB_000001.1  182  ...................  238
+
+For reading frame +3 of query sequence:
+
+Query_2      3    TGYFYWF*CSSGSVLR*I**TSV*KHFCLAEPDGKLQTCLLSSCWSAWYQQKP*IQTVLV  182
+HB_000001.1  3    .......*........*.**...*.............................*......  182
+XX_000001.1  52                                                              R  54
+
+Query_2      183  CYLDS*L*SASGSVYFFS*  239
+HB_000001.1  183  .....*.*..........*  239
+XX_000001.1  55   NG                   60
+
+For reading frame -1 of query sequence:
+
+Query_2      240  FTRKNTLSRTLIKVMNPNNRPKRFVFTVFVGTMQtnttkvntfvvFHLVLPNRNVFKLTF  61
+HB_000001.1  240  ............................................................  61
+
+Query_2      60   IKFSVKLSQMNIKTNKNTQF  1
+HB_000001.1  60   ....................  1
+
+For reading frame -2 of query sequence:
+
+Query_2      239  LREKIH*AGR*SKL*IQITDQNGLYLRFLLVPCRPTRRK*TRL*FSIWFCQTEMFLN*RL  60
+HB_000001.1  239  ......*...*...*........................*...*.............*..  60
+
+Query_2      59   SNLA*N*AR*TSKPIKIPS  3
+HB_000001.1  59   ....*.*..*.........  3
+
+For reading frame -3 of query sequence:
+
+Query_2      238  YEKKYTEPDADQSYESK*QTKTVCIYGFCWYHADQHDESKHVCSFPSGSAKQKCF*TDVY  59
+HB_000001.1  238  .................*.....................................*....  59
+HB_000001.1  211                                  ...SY...                      188
+HB_000001.1  142           ...HD...                                             119
+YA_000001.1  82                                ....N                            68
+XX_000001.1  46                                                           KQQC  35
+
+Query_2      58   QI*RKTEPDEHQNQ*KYPV  2
+HB_000001.1  58   ..*...........*....  2
+XX_000001.1  34   NV*S*P.SWF*          2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 12675
+
+
+  Database: dlnA.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnB.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnC.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

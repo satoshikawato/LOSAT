@@ -1,0 +1,30 @@
+Seq-entry ::= seq {
+  id { other { accession "NC_000001", version 1 } },
+  descr { source { genome chromosome, org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "CustomFeatureClause", data str "custom chr clause" } } }, molinfo { biomol genomic } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "tpa1" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "FeatureListType", data str "Complete Sequence" } } }, genbank { keywords { "TPA:experimental" } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "tsa1" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "FeatureListType", data str "Complete Sequence" } } }, molinfo { biomol mRNA, tech tsa } },
+  inst {
+    repr raw,
+    mol rna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}

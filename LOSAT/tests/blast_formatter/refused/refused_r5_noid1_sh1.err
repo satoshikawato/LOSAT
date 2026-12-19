@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a Seq-align with -sorthits or -sorthsps above 0 whose seq_ scores do not read (NCBI BLAST+ reads those of the Seq-align that the sort puts first in its subject's: its description table, and -sorthits 3 as it compares the subjects) are not supported by LOSAT's BLAST_FORMATTER

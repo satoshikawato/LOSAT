@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "r4ngb_hi_n",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "d_r4ngb_hi.fa",
+  "number-of-letters": 728,
+  "number-of-sequences": 2,
+  "last-updated": "2026-11-30T06:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1123,
+  "bytes-to-cache": 827,
+  "files": [
+    "r4ngb_hi_n.phr",
+    "r4ngb_hi_n.pin",
+    "r4ngb_hi_n.pog",
+    "r4ngb_hi_n.psd",
+    "r4ngb_hi_n.psi",
+    "r4ngb_hi_n.psq"
+  ]
+}

@@ -8,27 +8,7 @@
 //! per chain element on `next_pos` (indexed by query offset, so in no order).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:775-786
-//! ```c
-//!          ecode1 = ComputeDiscontiguousIndex(accum, template_type);
-//!          if (mb_lt->hashtable[ecode1] == 0) {
-//!             PV_SET(pv_array, ecode1, pv_array_bts);
-//!          }
-//!          else {
-//!             helper_array[ecode1/kCompressionFactor]++;
-//!          }
-//!          mb_lt->next_pos[index] = mb_lt->hashtable[ecode1];
-//!          mb_lt->hashtable[ecode1] = index;
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
-//! ```c
-//!     Int4 q_off = lookup->hashtable[index];
-//!
-//!     while (q_off) {
-//!         offset_pairs[i].qs_offsets.q_off   = q_off - 1;
-//!         offset_pairs[i++].qs_offsets.s_off = s_off;
-//!         q_off = lookup->next_pos[q_off];
-//!     }
-//! ```
 //!
 //! Why the runs are the chains. The fill puts each word at the head of its cell's chain, so a
 //! chain lists the cell's words newest first, each word (its `index`, unique) once. The CSR is
@@ -42,7 +22,7 @@
 //! the fill's presence vector and helper counters from the counts: the fill sets the bit of a
 //! cell at its first word (`hashtable[ecode1] == 0`) and adds 1 to the cell's counter at every
 //! further word, i.e. bit `ecode1 & 31` of word `ecode1 >> pv_array_bts` for every non-empty
-//! cell and `count - 1` on counter `ecode1 / kCompressionFactor` (wrapping, as the fill's
+//! cell and `count - 1` on counter `ecode1` divided by `kCompressionFactor` (wrapping, as the fill's
 //! `wrapping_add`); so `pv_array`, `helper_array` and `longest_chain` are the fill's. A scan
 //! that reads `qs[offsets[c] .. offsets[c + 1]]` after the same presence test visits the same
 //! query offsets in the same order as the chain walk, so the offset pairs, and everything made
@@ -65,6 +45,19 @@
 //! stays as it was), and
 //! `TwoStageLookup::contains_hit` and `count_hits` where the table has no chains.
 //!
+//! EXPERIMENT (LOSAT_X_DCQSAHEAD, in the strict set: on unless `LOSAT_X_DCQSAHEAD=0`): the place
+//! pass of a table built on the pool by `x_disc_lookup_par::csr_on_pool_steps` (LOSAT_X_DCSEEDLEAN's
+//! build, at two threads or more) brings in the line of `qs` each entry will be written to before
+//! it writes it. The place pass reads `offsets[cell]`, decrements it and writes `qs` there; it
+//! brought in the `offsets` element of the entry 16 places ahead, but not the `qs` line, and `qs`
+//! has one element per word (tens of MiB for a large query set), so a store's line was often not
+//! in the caches. Now the owner also reads the `offsets` element of the entry `QS_AHEAD` (8)
+//! places ahead (brought in 8 entries before) and brings in the `qs` line it points to. The
+//! entries are placed in the same order at the same places (the value read ahead only chooses
+//! which line is brought in), so the CSR is the same; only the bringing in is new (`prefetch`,
+//! nothing on targets without one). Its sides are DCSEEDLEAN's pooled build's: the serial build
+//! (one thread, no pool) and `csr_on_pool` (`LOSAT_X_DCSEEDLEAN=0`) place as before.
+//!
 //! The scans of a CSR table read their words through `Ring`: each word enters a FIFO of `RING`
 //! words and leaves it, unchanged and in order, `RING` words later. Every `GROUP` words, the
 //! group that just entered gets its `offsets[cell]` brought in, and the group `RING / 2` places
@@ -77,8 +70,8 @@
 //! chunk): a slot is read only after a word was written to it (`Ring::push`).
 //!
 //! With LOSAT_TIMING `main` prints `[TIMING] disc_lookup_csr: builds=<CSR tables> parallel=<on a
-//! pool> words=<their words>` (the build times are in `[TIMING] disc_lookup_build`, the CSR's in
-//! its `loop` or `pool_fill`).
+//! pool> words=<their words> qs_ahead=<tables whose place pass brought in qs ahead>` (the build
+//! times are in `[TIMING] disc_lookup_build`, the CSR's in its `loop` or `pool_fill`).
 
 use super::{build_unmasked_ranges, x_range_words, DiscWords, PvArrayType, PV_ARRAY_MASK};
 #[cfg(test)]
@@ -102,21 +95,51 @@ pub(super) fn on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_DCCSR"))
 }
 
+/// No NCBI counterpart: reads LOSAT_X_DCQSAHEAD once (a switch of the strict set: on unless
+/// `LOSAT_X_DCQSAHEAD=0`): the place pass of `csr_on_pool_steps` brings in `qs` ahead (module
+/// comment). It changes when lines are brought in, not what is written where, so it changes no
+/// value NCBI computes.
+pub(super) fn qs_ahead_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_DCQSAHEAD"))
+}
+
+/// No NCBI counterpart (scheduling only, LOSAT_X_DCQSAHEAD): how many entries before its place an
+/// entry's `qs` line is brought in; its `offsets` element was brought in `16 - QS_AHEAD` entries
+/// before that.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) const QS_AHEAD: usize = 8;
+
 // No NCBI counterpart: counters of the summary lines.
 static BUILDS: AtomicU64 = AtomicU64::new(0);
 static BUILDS_ON_POOL: AtomicU64 = AtomicU64::new(0);
 static BUILT_WORDS: AtomicU64 = AtomicU64::new(0);
+static BUILDS_QS_AHEAD: AtomicU64 = AtomicU64::new(0);
+
+/// No NCBI counterpart (counters only, LOSAT_X_DCQSAHEAD): a build whose place pass brought in
+/// `qs` ahead.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn count_qs_ahead() {
+    BUILDS_QS_AHEAD.fetch_add(1, Ordering::Relaxed);
+}
 
 /// The `[TIMING]` line (with LOSAT_TIMING, when a CSR was built), printed by `main` at exit.
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub fn print_summary() {
     let load = |c: &AtomicU64| c.load(Ordering::Relaxed);
     if std::env::var_os("LOSAT_TIMING").is_some() && load(&BUILDS) > 0 {
-        eprintln!(
-            "[TIMING] disc_lookup_csr: builds={} parallel={} words={}",
+        crate::report::ostream::diag_line!(
+            "[TIMING] disc_lookup_csr: builds={} parallel={} words={} qs_ahead={}",
             load(&BUILDS),
             load(&BUILDS_ON_POOL),
-            load(&BUILT_WORDS)
+            load(&BUILT_WORDS),
+            load(&BUILDS_QS_AHEAD)
         );
     }
 }
@@ -132,29 +155,54 @@ pub struct Csr {
     x_bits: Vec<u64>,
     qs: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's keep that takes `offsets` back when the CSR
-    /// is dropped, with `Keep::take_buffer`'s length and written elements (`x_kept`).
-    x_keep: Option<(std::sync::Arc<super::x_mb_lut_keep::Keep>, usize, usize)>,
+    /// is dropped, with `Keep::take_buffer`'s length and written elements (`x_kept`), and
+    /// whether it is offered `qs` too (LOSAT_X_CSRQSKEEP, `x_kept_with_qs`).
+    x_keep: Option<(
+        std::sync::Arc<super::x_mb_lut_keep::Keep>,
+        usize,
+        usize,
+        bool,
+    )>,
 }
 
 // EXPERIMENT (LOSAT_X_MBLUTKEEP): `offsets` goes back to the batch loop's keep when the build
-// took its buffer from it (`x_kept`).
+// took its buffer from it (`x_kept`); EXPERIMENT (LOSAT_X_CSRQSKEEP) then, for a discontiguous
+// build (`x_kept_with_qs`), `qs` (with the switch off, or once the keep is closed for the loop's
+// last tables, it stays here and is freed with the CSR, as before).
+// No NCBI counterpart (memory only): where the CSR's arrays go when its batch drops it.
 impl Drop for Csr {
     fn drop(&mut self) {
-        if let Some((keep, length, dirty)) = self.x_keep.take() {
+        if let Some((keep, length, dirty, qs_back)) = self.x_keep.take() {
             keep.give_back_buffer(std::mem::take(&mut self.offsets), length, dirty);
+            if qs_back {
+                keep.give_back_qs(&mut self.qs);
+            }
         }
     }
 }
 
 impl Csr {
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the CSR whose `offsets` goes back to `keep` when it is
-    /// dropped (`take` = `Keep::take_buffer`'s length and written elements).
+    /// dropped (`take` = `Keep::take_buffer`'s length and written elements). Its `qs` is freed
+    /// with it (a contiguous build, `x_bn_csr`).
     pub(super) fn x_kept(
         mut self,
         keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>,
         take: (usize, usize),
     ) -> Self {
-        self.x_keep = Some((std::sync::Arc::clone(keep), take.0, take.1));
+        self.x_keep = Some((std::sync::Arc::clone(keep), take.0, take.1, false));
+        self
+    }
+
+    /// EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_kept` for a discontiguous build, which took the kept `qs`
+    /// (`Keep::take_qs`): its `qs` goes back to `keep` after its `offsets` (`Keep::give_back_qs`).
+    /// No NCBI counterpart (memory only).
+    pub(super) fn x_kept_with_qs(
+        mut self,
+        keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>,
+        take: (usize, usize),
+    ) -> Self {
+        self.x_keep = Some((std::sync::Arc::clone(keep), take.0, take.1, true));
         self
     }
 
@@ -212,6 +260,49 @@ impl Csr {
     fn qs(&self) -> &[u32] {
         &self.qs
     }
+
+    /// No NCBI counterpart (tests only): whether the two CSRs hold the same arrays (`offsets`,
+    /// packed head bits and `qs`, each to its length).
+    #[cfg(test)]
+    pub(super) fn x_same_arrays(&self, other: &Csr) -> bool {
+        self.offsets == other.offsets && self.x_bits == other.x_bits && self.qs == other.qs
+    }
+
+    /// No NCBI counterpart (tests only, LOSAT_X_CSRQSKEEP): the address of `qs`'s buffer.
+    #[cfg(test)]
+    pub(super) fn x_qs_ptr(&self) -> *const u32 {
+        self.qs.as_ptr()
+    }
+}
+
+/// No NCBI counterpart (tests only, LOSAT_X_CSRQSKEEP): `build` (one CSR build, given the kept `qs`
+/// it passes to `x_mb_lut_keep::qs_buffer`) on a kept `qs` of stale values with exactly the room
+/// that `fresh` (the same build given `None`) allocated, which it takes, and on one an element
+/// shorter, which it frees for a fresh one: both give `fresh`'s arrays (a build that allocated
+/// nothing, with no words, gets the keep's empty vector only). Panics on a difference.
+#[cfg(test)]
+pub(super) fn x_assert_same_on_a_kept_qs(
+    fresh: &Csr,
+    mut build: impl FnMut(Option<Vec<u32>>) -> Csr,
+    what: &str,
+) {
+    const STALE: u32 = 0xA5A5_A5A5;
+    let room = fresh.qs.capacity();
+    if room == 0 {
+        assert!(
+            build(Some(Vec::new())).x_same_arrays(fresh),
+            "{what}: none kept"
+        );
+        return;
+    }
+    let kept = vec![STALE; room];
+    let ptr = kept.as_ptr();
+    let on_kept = build(Some(kept));
+    assert!(on_kept.x_same_arrays(fresh), "{what}: on a kept qs");
+    assert_eq!(on_kept.qs.as_ptr(), ptr, "{what}: the kept qs taken");
+    let short = build(Some(vec![STALE; room - 1]));
+    assert!(short.x_same_arrays(fresh), "{what}: on a kept qs too small");
+    assert!(short.qs.capacity() >= room, "{what}: a fresh qs");
 }
 
 /// No NCBI counterpart (layout only): EXPERIMENT (LOSAT_X_BNCSRPACK) the head of a CSR in one of
@@ -819,6 +910,7 @@ pub(super) fn build(
     pv_array_bts: usize,
     helper_array: &mut [u32],
     x_offsets: Vec<u32>,
+    x_qs: Option<Vec<u32>>,
 ) -> Csr {
     // Once per table: the bounds the unchecked writes below rely on.
     assert!(!words.two_templates && cells.is_multiple_of(2048) && pv_array_bts >= 5);
@@ -868,7 +960,11 @@ pub(super) fn build(
     debug_assert_eq!(total as usize, n_words);
     // SAFETY: `cells < cells + 1`; `offsets[cells]` is no cell's end.
     unsafe { *ob.add(cells) = total };
-    let mut qs: Vec<u32> = Vec::with_capacity(n_words);
+    // EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_qs` is the batch loop's kept `qs`, taken when it has room
+    // for the words, or `None`. No NCBI counterpart (memory only). The place pass below writes each
+    // of the places `0 .. n_words` once (the runs partition them) before anything reads one, so
+    // a kept `qs` needs no zeroing.
+    let mut qs: Vec<u32> = super::x_mb_lut_keep::qs_buffer(x_qs, n_words);
     let qb = qs.as_mut_ptr();
     each_word(words, |cell, index| {
         // SAFETY: `cell < cells` (the same words as the count pass), `offsets[cell]` is the end
@@ -884,12 +980,15 @@ pub(super) fn build(
     unsafe { assemble(offsets, qs, cells, n_words) }
 }
 
-/// No NCBI counterpart (scheduling only): a spin barrier for the `n` threads of one
-/// `rayon::broadcast` (`x_disc_lookup_par::csr`): the last of the `n` arrivals resets the count
-/// and bumps the generation, the others wait until it changes (spinning, then yielding the CPU
-/// on native targets; WebAssembly only spins). A thread that panics between barriers (`Poison`,
-/// unwinding builds only: the release profile aborts) makes the waiting threads panic instead of
-/// waiting for it forever.
+/// No NCBI counterpart (scheduling only): a barrier for the `n` threads of one
+/// `rayon::broadcast` (`x_disc_lookup_par::csr`, `x_mb_lookup_once`'s pool builds): the last of
+/// the `n` arrivals resets the count and bumps the generation, the others wait until it changes
+/// (spinning `SPINS` times, then yielding the CPU on native targets until they have yielded for
+/// `YIELDING`, and then asleep on `woken` until the last arrival wakes them; WebAssembly only
+/// spins). The last arrival takes the lock only when a thread sleeps
+/// (`sleepers`), so a pass where no waiter sleeps costs it one atomic load. A thread that panics
+/// between barriers (`Poison`, unwinding builds only: the release profile aborts) makes the
+/// waiting threads panic instead of waiting for it forever.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -899,7 +998,45 @@ pub(super) struct SpinBarrier {
     count: AtomicUsize,
     generation: AtomicUsize,
     poisoned: std::sync::atomic::AtomicBool,
+    /// The waiters asleep on `woken` (under `sleeping`).
+    sleepers: AtomicUsize,
+    sleeping: std::sync::Mutex<()>,
+    woken: std::sync::Condvar,
 }
+
+/// No NCBI counterpart (scheduling only): the spins of a thread waiting at a `SpinBarrier` before
+/// it yields its CPU (native targets). A spinning waiter holds its CPU, which, where the threads
+/// outnumber the free CPUs, a thread still to arrive needs: with 2^16 spins (until 2026-12),
+/// `x_disc_lookup_par`'s `csr_on_a_pool_lists_the_chains` took 1,502.7 s on a macOS x64 runner
+/// (v0.2.0's candidate C5, e6bb70549e, Platform checks run 48352324961), with 2^8 spins and
+/// yields after them 161.9 s (rl4-c6-macos at 578bcac3c9, run 48460095397).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+const SPINS: u32 = 1 << 8;
+
+/// No NCBI counterpart (scheduling only): how long a thread waiting at a `SpinBarrier` yields its
+/// CPU after its spins before it sleeps until the last arrival wakes it (native targets).
+/// Where each thread has a CPU, a pass mostly ends within this time and the waiter, awake, sees
+/// the change at once; waking sleepers there made the table builds slower (a sleeper's CPU has
+/// to wake up). Where the threads outnumber the free CPUs (a pool of more threads than
+/// CPUs, other processes running), a waiter that spins or yields stays runnable and shares a CPU
+/// with the thread still to arrive; asleep, it leaves the CPU to it. Workstation (Xeon 6338,
+/// 2026-12-10; ci.yml's test profile and the release profile of rl4-c6-macos at b40d544739, the
+/// form chosen at run time): on 3 CPUs shared with 2 busy processes (nextest's other tests),
+/// `x_mb_lookup_once`'s `csr_on_a_pool_is_the_serial_build` took 41.1 to 45.5 s and
+/// `x_disc_lookup_par`'s `csr_on_a_pool_lists_the_chains` 34.9 s, against 354.2 and 348.3 s
+/// with yields alone (at 57911d9861) and 21.2 and 28.0 s asleep after 2^6 spins. Asleep after
+/// the spins, the release table builds on idle CPUs took longer (MG1655 query, PsCLPV subject:
+/// dc-megablast at 16 threads 25 to 37 ms, blastn task at 8 threads 45 to 66.5 ms); with 300 us
+/// of yields they took as long as with yields alone (medians within 1 ms at 2, 4, 8 and 16
+/// threads), with 100 us not at 16 threads (24 to 27 ms, 31 to 39 ms).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+const YIELDING: std::time::Duration = std::time::Duration::from_micros(300);
 
 /// Held by each thread of a build that waits at a `SpinBarrier`: poisons the barrier when the
 /// thread unwinds.
@@ -916,7 +1053,8 @@ pub(super) struct Poison<'a>(pub(super) &'a SpinBarrier);
 impl Drop for Poison<'_> {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            self.0.poisoned.store(true, Ordering::Release);
+            self.0.poisoned.store(true, Ordering::SeqCst);
+            self.0.wake();
         }
     }
 }
@@ -932,6 +1070,9 @@ impl SpinBarrier {
             count: AtomicUsize::new(0),
             generation: AtomicUsize::new(0),
             poisoned: std::sync::atomic::AtomicBool::new(false),
+            sleepers: AtomicUsize::new(0),
+            sleeping: std::sync::Mutex::new(()),
+            woken: std::sync::Condvar::new(),
         }
     }
 
@@ -939,20 +1080,59 @@ impl SpinBarrier {
         let g = self.generation.load(Ordering::Acquire);
         if self.count.fetch_add(1, Ordering::AcqRel) + 1 == self.n {
             self.count.store(0, Ordering::Relaxed);
-            self.generation.store(g.wrapping_add(1), Ordering::Release);
+            self.generation.store(g.wrapping_add(1), Ordering::SeqCst);
+            self.wake();
             return;
         }
         let mut spins = 0u32;
+        // when the spins ended (native targets)
+        let mut yielding: Option<std::time::Instant> = None;
         while self.generation.load(Ordering::Acquire) == g {
             if self.poisoned.load(Ordering::Acquire) {
                 panic!("DCCSR: another thread of the table's build panicked");
             }
-            if cfg!(target_arch = "wasm32") || spins < 1 << 16 {
+            if spins < SPINS {
                 std::hint::spin_loop();
                 spins += 1;
-            } else {
+            } else if cfg!(target_arch = "wasm32") {
+                std::hint::spin_loop();
+            } else if yielding
+                .get_or_insert_with(std::time::Instant::now)
+                .elapsed()
+                < YIELDING
+            {
                 std::thread::yield_now();
+            } else {
+                self.sleep(g);
             }
+        }
+    }
+
+    /// Sleeps on `woken` until the generation is no longer `g` or the barrier is poisoned. The
+    /// sleeper counts itself and checks both under `sleeping`; `wake`'s caller changes one of
+    /// them before it reads `sleepers` (both sequentially consistent), so either it sees the
+    /// sleeper and notifies it under the lock, or the sleeper sees the change and does not sleep.
+    fn sleep(&self, g: usize) {
+        use std::sync::PoisonError;
+        let mut sleeping = self.sleeping.lock().unwrap_or_else(PoisonError::into_inner);
+        self.sleepers.fetch_add(1, Ordering::SeqCst);
+        while self.generation.load(Ordering::SeqCst) == g && !self.poisoned.load(Ordering::SeqCst) {
+            sleeping = self
+                .woken
+                .wait(sleeping)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        self.sleepers.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Wakes the sleepers after the generation changed or the barrier was poisoned.
+    fn wake(&self) {
+        if self.sleepers.load(Ordering::SeqCst) != 0 {
+            let _sleeping = self
+                .sleeping
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.woken.notify_all();
         }
     }
 }
@@ -1231,6 +1411,7 @@ pub(super) fn x_assert_runs_are_the_chains(
             pv_array_bts,
             &mut helper2,
             Vec::new(),
+            None,
         );
         if serial.offsets != csr.offsets || serial.qs != csr.qs || pv2 != pv || helper2 != helper {
             diffs.push("pool build != serial build".to_string());
@@ -1281,348 +1462,5 @@ fn chains(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::{DiscTemplateType, MaskedInterval};
-    use super::*;
-
-    /// A small deterministic generator (xorshift64*).
-    struct Rng(u64);
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 >> 12;
-            self.0 ^= self.0 << 25;
-            self.0 ^= self.0 >> 27;
-            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-        }
-        fn below(&mut self, n: u64) -> u64 {
-            self.next() % n
-        }
-    }
-
-    /// Random BLASTNA queries over few distinct letters (so cells get long chains), with
-    /// ambiguities and masks.
-    fn queries(
-        rng: &mut Rng,
-        n: usize,
-        len: usize,
-    ) -> (Vec<Vec<u8>>, Vec<i32>, Vec<Vec<MaskedInterval>>) {
-        let mut seqs = Vec::new();
-        let mut offsets = Vec::new();
-        let mut masks = Vec::new();
-        let mut at = 0i32;
-        for q in 0..n {
-            let l = len / 2 + rng.below(len as u64) as usize;
-            let letters = if q % 2 == 0 { 2 } else { 4 };
-            let seq: Vec<u8> = (0..l)
-                .map(|_| {
-                    if rng.below(200) == 0 {
-                        14 // N, an ambiguity
-                    } else {
-                        rng.below(letters) as u8
-                    }
-                })
-                .collect();
-            let mut m = Vec::new();
-            if q % 3 == 1 && l > 40 {
-                let s = rng.below((l - 20) as u64) as usize;
-                m.push(MaskedInterval {
-                    start: s,
-                    end: s + 15,
-                });
-            }
-            offsets.push(at);
-            at += l as i32 + 1;
-            seqs.push(seq);
-            masks.push(m);
-        }
-        (seqs, offsets, masks)
-    }
-
-    fn words<'a>(
-        seqs: &'a [&'a [u8]],
-        offsets: &'a [i32],
-        masks: &'a [Vec<MaskedInterval>],
-        template_length: usize,
-        template_type: DiscTemplateType,
-    ) -> DiscWords<'a> {
-        DiscWords {
-            queries_blastna: seqs,
-            query_offsets: offsets,
-            query_masks: masks,
-            template_length,
-            template_type,
-            second_template_type: DiscTemplateType::Contiguous,
-            two_templates: false,
-        }
-    }
-
-    #[test]
-    fn the_runs_are_the_chains_with_the_fills_presence_vector_and_counters() {
-        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-        let cases = [
-            (DiscTemplateType::T11_16Coding, 16, 22usize, 5usize),
-            (DiscTemplateType::T11_18Optimal, 18, 22, 7),
-            (DiscTemplateType::T12_21Coding, 21, 24, 8),
-        ];
-        for (template_type, template_length, log_cells, pv_array_bts) in cases {
-            let cells = 1usize << log_cells;
-            let pv_len = cells >> pv_array_bts;
-            for (n, len) in [(1, 30), (7, 400), (40, 3000)] {
-                let (seqs, offsets, masks) = queries(&mut rng, n, len);
-                let refs: Vec<&[u8]> = seqs.iter().map(|s| s.as_slice()).collect();
-                let w = words(&refs, &offsets, &masks, template_length, template_type);
-                let (hashtable, next_pos, fill_pv, fill_helper) =
-                    chains(&w, cells, pv_len, pv_array_bts);
-                let mut pv = vec![0 as PvArrayType; pv_len];
-                let mut helper = vec![0u32; cells >> 11];
-                let csr = build(&w, cells, &mut pv, pv_array_bts, &mut helper, Vec::new());
-                let longest = disc_longest_chain(&fill_helper, &[], false);
-                x_assert_runs_are_the_chains(
-                    &w,
-                    &csr,
-                    false,
-                    &pv,
-                    &helper,
-                    pv_array_bts,
-                    &hashtable,
-                    &next_pos,
-                    &fill_pv,
-                    &fill_helper,
-                    longest,
-                );
-                let chained: usize = (0..cells).map(|c| csr.run(c).len()).sum();
-                assert_eq!(chained, csr.words());
-                assert!(csr.words() > 0 || n == 1);
-            }
-        }
-    }
-
-    #[test]
-    fn contains_finds_exactly_the_runs_offsets() {
-        let csr = Csr {
-            offsets: vec![0, 0, 3, 4, 4],
-            x_bits: Vec::new(),
-            qs: vec![90, 40, 7, 12],
-            x_keep: None,
-        };
-        for (cell, q, want) in [
-            (0, 7, false),
-            (1, 90, true),
-            (1, 40, true),
-            (1, 7, true),
-            (1, 41, false),
-            (1, 6, false),
-            (2, 12, true),
-            (2, 7, false),
-            (3, 12, false),
-        ] {
-            assert_eq!(csr.contains(cell, q), want, "{cell} {q}");
-        }
-    }
-
-    #[test]
-    fn the_ring_emits_every_word_once_in_order() {
-        let csr = Csr {
-            offsets: vec![0, 2, 2, 5],
-            x_bits: Vec::new(),
-            qs: vec![9, 3, 30, 20, 10],
-            x_keep: None,
-        };
-        for n in [0usize, 1, 15, 16, 17, 31, 32, 33, 100] {
-            let mut ring: Ring<'_, (u32, usize)> = Ring::new(&csr);
-            let mut out = Vec::new();
-            for i in 0..n {
-                ring.push((i as u32, i % 3), |w| w.1, &mut |w| out.push(w.0));
-            }
-            ring.flush(&mut |w| out.push(w.0));
-            assert_eq!(out, (0..n as u32).collect::<Vec<_>>());
-        }
-    }
-
-    // LOSAT_X_BNCSRPACK: the byte counts of a packed build give each cell its number of words, past
-    // 255 too, and the presence bits of the non-zero counts and the ranks in cell order, built by
-    // two owners of 32 blocks each; a single non-zero byte of any value sets its bit only.
-    #[test]
-    fn byte_counts_give_the_presence_ranks_and_exact_counts() {
-        for k in 0..64 {
-            for v in [1u8, 0x7f, 0x80, 0xff] {
-                let mut c = [0u8; 64];
-                c[k] = v;
-                assert_eq!(x_nonzero_bits(&c), 1u64 << k, "byte {k} = {v}");
-            }
-        }
-        assert_eq!(x_nonzero_bits(&[0; 64]), 0);
-        assert_eq!(x_nonzero_bits(&[0xff; 64]), u64::MAX);
-        let cells = 4096usize;
-        let mut cnt = vec![0u8; cells];
-        let mut more = HashMap::new();
-        let mut want = vec![0u32; cells];
-        let mut x = 0x9E37_79B9u32;
-        for (cell, w) in want.iter_mut().enumerate() {
-            x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            *w = match cell % 9 {
-                0 | 4 | 6 => 0,
-                1 => 254 + (x >> 16) % 4,
-                2 => 1000 + (x >> 16) % 300,
-                _ => (x >> 16) % 3,
-            };
-            for _ in 0..*w {
-                // SAFETY: `cell < cells`; one thread.
-                unsafe { x_count8(cnt.as_mut_ptr(), &mut more, cell) };
-            }
-        }
-        // LOSAT_X_BNPOPCNT: in each form this CPU runs.
-        for pop in XPop::x_forms() {
-            let mut bits = vec![0u64; cells >> 5];
-            let mut starts = vec![0u32; cells];
-            // SAFETY: 64 blocks of 64 cells: `cells` counts, `2 x 64` words, `cells` ranks at most.
-            let (present, r) = unsafe {
-                let present = x_presence8(bits.as_mut_ptr(), cnt.as_ptr(), 0, 32, pop)
-                    + x_presence8(bits.as_mut_ptr(), cnt.as_ptr(), 32, 64, pop);
-                let r = x_rank_counts8(
-                    bits.as_mut_ptr(),
-                    cnt.as_ptr(),
-                    &more,
-                    starts.as_mut_ptr(),
-                    0,
-                    32,
-                    0,
-                );
-                let r = x_rank_counts8(
-                    bits.as_mut_ptr(),
-                    cnt.as_ptr(),
-                    &more,
-                    starts.as_mut_ptr(),
-                    32,
-                    64,
-                    r,
-                );
-                (present, r)
-            };
-            assert_eq!(present, want.iter().filter(|&&w| w > 0).count());
-            assert_eq!(r, present);
-            let mut rank = 0usize;
-            for (cell, &w) in want.iter().enumerate() {
-                if w == 0 {
-                    assert_eq!(x_rank(&bits, cell, pop), None, "cell {cell} {pop:?}");
-                } else {
-                    assert_eq!(x_rank(&bits, cell, pop), Some(rank), "cell {cell} {pop:?}");
-                    assert_eq!(starts[rank], w, "cell {cell} {pop:?}");
-                    rank += 1;
-                }
-            }
-        }
-    }
-
-    // LOSAT_X_BNPOPCNT: both forms count the same bits of random and edge words, and rank every
-    // cell of random presence bits alike (the `popcnt` form where this CPU has it).
-    #[test]
-    fn both_counts_give_the_same_ranks() {
-        let forms = XPop::x_forms();
-        let mut x = 0x2545_F491_4F6C_DD1Du64;
-        let mut words = vec![
-            0u64,
-            1,
-            u64::MAX,
-            1 << 63,
-            u64::MAX >> 1,
-            0x5555_5555_5555_5555,
-        ];
-        for _ in 0..10_000 {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            words.push(x);
-            words.push(x & (x >> 3) & (x >> 5));
-        }
-        for &w in &words {
-            for &pop in &forms {
-                assert_eq!(pop.ones(w), w.count_ones() as usize, "{w:#x} {pop:?}");
-            }
-        }
-        let mut bits = Vec::new();
-        let mut before = 0u64;
-        for &w in &words[..2048] {
-            bits.push(w);
-            bits.push(before);
-            before += u64::from(w.count_ones());
-        }
-        for cell in 0..(bits.len() / 2) * 64 {
-            let want = x_rank(&bits, cell, XPop(false));
-            for &pop in &forms {
-                assert_eq!(x_rank(&bits, cell, pop), want, "cell {cell} {pop:?}");
-            }
-        }
-    }
-
-    // LOSAT_X_BNCSRPACK: the packed head of the table above (cells 0 and 2 non-empty, then 61 empty
-    // cells, then cell 64 with one word) gives the same runs, and its ring emits the words of the
-    // non-empty cells, in order, and no other; a head of one element per cell has no packed reader.
-    #[test]
-    fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
-        let bits = vec![0b101u64, 0, 1, 2];
-        let csr = Csr {
-            offsets: vec![0, 2, 5, 6],
-            x_bits: bits,
-            qs: vec![9, 3, 30, 20, 10, 77],
-            x_keep: None,
-        };
-        let packed = csr.x_packed().expect("a packed head");
-        assert_eq!(packed.run(0), &[9, 3]);
-        assert!(packed.run(1).is_empty() && packed.run(63).is_empty());
-        assert_eq!(packed.run(2), &[30, 20, 10]);
-        assert_eq!(packed.run(64), &[77]);
-        assert_eq!(csr.x_run_any(2), &[30, 20, 10]);
-        assert!(csr.x_run_any(1).is_empty());
-        let cells = [0usize, 1, 2, 64, 5];
-        for n in [0usize, 1, 15, 16, 17, 31, 32, 33, 100] {
-            let mut ring: XRingPacked<'_, (u32, usize)> = packed.ring();
-            let mut out = Vec::new();
-            // LOSAT_X_BNRANKONCE: the element handed over with a word is its run's.
-            let mut emit = |w: (u32, usize), e: usize| {
-                assert_eq!(packed.run_at(e), packed.run(w.1), "word {}", w.0);
-                out.push(w.0);
-            };
-            for i in 0..n {
-                XRing::push(&mut ring, (i as u32, cells[i % 5]), |w| w.1, &mut emit);
-            }
-            XRing::flush(&mut ring, |w| w.1, &mut emit);
-            let want: Vec<u32> = (0..n as u32)
-                .filter(|&i| !packed.run(cells[i as usize % 5]).is_empty())
-                .collect();
-            assert_eq!(out, want);
-        }
-        let dense = Csr {
-            offsets: vec![0, 2, 2, 5],
-            x_bits: Vec::new(),
-            qs: vec![9, 3, 30, 20, 10],
-            x_keep: None,
-        };
-        assert!(dense.x_packed().is_none());
-        assert_eq!(dense.x_run_any(2), dense.run(2));
-        // LOSAT_X_BNRANKONCE: the ring of a head of one element per cell emits every word, with
-        // its cell as the element.
-        for n in [0usize, 1, 31, 32, 33, 100] {
-            let mut ring = XHead::ring::<(u32, usize)>(&dense);
-            let mut out = Vec::new();
-            let mut emit = |w: (u32, usize), e: usize| {
-                assert_eq!(e, w.1, "word {}", w.0);
-                assert_eq!(XHead::run_at(&dense, e), dense.run(w.1), "word {}", w.0);
-                out.push(w.0);
-            };
-            for i in 0..n {
-                XRing::push(&mut ring, (i as u32, i % 3), |w| w.1, &mut emit);
-            }
-            XRing::flush(&mut ring, |w| w.1, &mut emit);
-            assert_eq!(out, (0..n as u32).collect::<Vec<_>>());
-        }
-    }
-
-    #[test]
-    fn the_size_rule_takes_a_quarter_of_the_cells() {
-        assert!(!wanted(0, 1 << 22));
-        assert!(!wanted((1 << 20) - 1, 1 << 22));
-        assert!(wanted(1 << 20, 1 << 22));
-        assert!(wanted(usize::MAX, 1 << 22));
-    }
-}
+#[path = "x_dc_csr_tests.rs"]
+mod tests;

@@ -2,6 +2,7 @@
 // argv reads it, as the engine's start gives it (one rule for the form, the draft and the runs), and
 // the sentence for a chosen file that can no longer be read.
 import type { StartInfo } from 'losat/ports';
+import { failureText } from 'losat/domain';
 
 /**
  * The name of the registry file that the argv's `-conffile` gives, as the engine's start read it: the
@@ -19,6 +20,6 @@ export function registryName(start: StartInfo | undefined): string | undefined {
  * reason, and what to do.
  */
 export function unreadableConffile(name: string, fileName: string, error: unknown): string {
-  const reason = (error instanceof Error ? error.message : String(error)).trim().replace(/\.$/, '');
+  const reason = (failureText(error).message).trim().replace(/\.$/, '');
   return `The file chosen for -conffile ${name} (${fileName}) could not be read: ${reason}. Choose it again.`;
 }

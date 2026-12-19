@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>tblastn</program>
+      <version>TBLASTN 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/tchar/tc_h3t_n</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>1e-10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>L;</filter>
+          <cbs>2</cbs>
+          <db-gencode>1</db-gencode>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>qx other taxid</query-title>
+              <query-len>66</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|1</id>
+                    </HitDescr>
+                  </description>
+                  <len>198</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>140.198</bit-score>
+                      <score>352</score>
+                      <evalue>3.43891e-50</evalue>
+                      <identity>66</identity>
+                      <positive>66</positive>
+                      <query-from>1</query-from>
+                      <query-to>66</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>198</hit-to>
+                      <hit-frame>1</hit-frame>
+                      <align-len>66</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MREFVHQSTPDPGDTGPPFASWCQHRHQARGVPEKEWCEWWWAFDVHFAMFLDEFTFLDFIGDSNC</qseq>
+                      <hseq>MREFVHQSTPDPGDTGPPFASWCQHRHQARGVPEKEWCEWWWAFDVHFAMFLDEFTFLDFIGDSNC</hseq>
+                      <midline>MREFVHQSTPDPGDTGPPFASWCQHRHQARGVPEKEWCEWWWAFDVHFAMFLDEFTFLDFIGDSNC</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>9</db-num>
+                  <db-len>1950</db-len>
+                  <hsp-len>18</hsp-len>
+                  <eff-space>23424</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>tblastn</program>
+      <version>TBLASTN 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/tchar/tc_h3t_n</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>1e-10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>L;</filter>
+          <cbs>2</cbs>
+          <db-gencode>1</db-gencode>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_2</query-id>
+              <query-title>qn a5 title</query-title>
+              <query-len>60</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|6</id>
+                      <accession>6</accession>
+                      <title>a5 nohit#</title>
+                    </HitDescr>
+                  </description>
+                  <len>180</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>125.176</bit-score>
+                      <score>313</score>
+                      <evalue>2.08812e-44</evalue>
+                      <identity>60</identity>
+                      <positive>60</positive>
+                      <query-from>1</query-from>
+                      <query-to>60</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>180</hit-to>
+                      <hit-frame>1</hit-frame>
+                      <align-len>60</align-len>
+                      <gaps>0</gaps>
+                      <qseq>PQTALQFIDSFAAFDVLSMRVEANFCAPMQSVCIGPEFCRNDQASPIVYMTQQNRTPFAG</qseq>
+                      <hseq>PQTALQFIDSFAAFDVLSMRVEANFCAPMQSVCIGPEFCRNDQASPIVYMTQQNRTPFAG</hseq>
+                      <midline>PQTALQFIDSFAAFDVLSMRVEANFCAPMQSVCIGPEFCRNDQASPIVYMTQQNRTPFAG</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>9</db-num>
+                  <db-len>1950</db-len>
+                  <hsp-len>17</hsp-len>
+                  <eff-space>21371</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

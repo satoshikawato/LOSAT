@@ -5,37 +5,22 @@
 //! reads the field list, writes the comment lines of outfmt 7, the header line of outfmt 20 and
 //! the rows.
 //!
-//! `TabularSpec::of` returns `None` for the default reports (outfmt 6 and 7 with the `std` fields
-//! and a tab): BLASTX writes them here too (`TabularSpec::std`), the other programs with their
-//! own writers.
+//! `TabularSpec::of_app` returns `None` for the default reports (outfmt 6 and 7 with the `std`
+//! fields and a tab): BLASTX writes them here too (`TabularSpec::std`), the other programs with
+//! their own writers.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-786
-//! ```c++
-//!     if (m_FormatType == CFormattingArgs::eTabular ||
-//!         m_FormatType == CFormattingArgs::eTabularWithComments ||
-//!         m_FormatType == CFormattingArgs::eCommaSeparatedValues ||
-//!         m_FormatType == CFormattingArgs::eCommaSeparatedValuesWithHeader) {
-//!
-//!       const CBlastTabularInfo::EFieldDelimiter kDelim =
-//!             ((m_FormatType == CFormattingArgs::eCommaSeparatedValues ||
-//!               m_FormatType == CFormattingArgs::eCommaSeparatedValuesWithHeader)
-//!              ? CBlastTabularInfo::eComma : CBlastTabularInfo::eTab);
-//!
-//!         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec, kDelim);
-//!         if(!m_CustomDelim.empty()) {
-//!             tabinfo.SetCustomDelim(m_CustomDelim);
-//!         }
-//! ```
 
 use std::io::{self, Write};
 
 use crate::blastinput::app::{FormatChoice, ReportFormat};
+use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
 use crate::report::outfmt6::{
-    format_bitscore_ncbi, format_evalue_ncbi_tabular, format_percent_identity_ncbi,
+    format_percent_identity_ncbi, write_bitscore_ncbi, write_evalue_ncbi_tabular_raw,
     write_outfmt7_query_line,
 };
-use crate::report::pairwise::end_gap_span;
+use crate::report::serial::seqalign::{has_any_end_gaps, ops_span_len, row_end_gaps, AlignRow};
 
 /// NCBI's `ETabularField`: the fields of a tabular report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -97,19 +82,8 @@ use TabularField::*;
 /// The field names of `-outfmt` (`sc_FormatSpecifiers`) and the names of outfmt 7's
 /// `# Fields:` line (`PrintFieldNames`), by field.
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:47-198
-/// ```c++
-/// const SFormatSpec sc_FormatSpecifiers[kNumTabularOutputFormatSpecifiers] = {
-///     SFormatSpec("qseqid",
-///                 "Query Seq-id",
-///                 eQuerySeqId),
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:44-198
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1111-1236
-/// ```c++
-///         switch (*iter) {
-///         case eQuerySeqId:
-///             m_Ostream << "query id"; break;
-/// ```
 const FIELDS: [(&str, TabularField, &str); 50] = [
     ("qseqid", QuerySeqId, "query id"),
     ("qgi", QueryGi, "query gi"),
@@ -167,15 +141,15 @@ const FIELDS: [(&str, TabularField, &str); 50] = [
     ),
 ];
 
+/// Each field's `-outfmt` name and its name on outfmt 7's `# Fields:` line, in `FIELDS`' order
+/// (NCBI's): the columns that LOSAT Web offers (its `describe`).
+pub fn field_names() -> impl Iterator<Item = (&'static str, &'static str)> {
+    FIELDS.iter().map(|&(name, _, header)| (name, header))
+}
+
 /// The fields of `std` and of a list without a known field.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-43
-/// ```c++
-/// const char* kDfltArgTabularOutputFmt =
-///     "qaccver saccver pident length mismatch gapopen qstart qend sstart send "
-///     "evalue bitscore";
-/// const char* kDfltArgTabularOutputFmtTag("std");
-/// ```
 pub const STD_FIELDS: [TabularField; 12] = [
     QueryAccessionVersion,
     SubjectAccessionVersion,
@@ -226,38 +200,17 @@ impl TabularField {
 /// NCBI's field list of a custom specification (`x_SetFieldsToShow`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:70-99
-/// ```c++
-///     vector<string> format_tokens;
-///     NStr::Split(format, " ", format_tokens);
-///
-///     if (format_tokens.empty())
-///         x_AddDefaultFieldsToShow();
-///
-///     ITERATE (vector<string>, iter, format_tokens) {
-///         if (*iter == kDfltArgTabularOutputFmtTag)
-///             x_AddDefaultFieldsToShow();
-///         else if ((*iter)[0] == '-') {
-///             string field = (*iter).substr(1);
-///             if (m_FieldMap.count(field) > 0)
-///                 x_DeleteFieldToShow(m_FieldMap[field]);
-///         } else {
-///             if (m_FieldMap.count(*iter) > 0)
-///                 x_AddFieldToShow(m_FieldMap[*iter]);
-///         }
-///     }
-///
-///     if (m_FieldsToShow.empty()) {
-///         x_AddDefaultFieldsToShow();
-///     }
-/// ```
-pub fn parse_fields(spec: &str) -> Vec<TabularField> {
+pub fn parse_fields(spec: impl AsRef<[u8]>) -> Vec<TabularField> {
     let mut fields: Vec<TabularField> = Vec::new();
     let add = |fields: &mut Vec<TabularField>, field| {
         if !fields.contains(&field) {
             fields.push(field);
         }
     };
-    for token in spec.split(' ') {
+    for token in spec.as_ref().split(|&b| b == b' ') {
+        let Ok(token) = std::str::from_utf8(token) else {
+            continue;
+        };
         if token == "std" {
             for field in STD_FIELDS {
                 add(&mut fields, field);
@@ -279,52 +232,38 @@ pub fn parse_fields(spec: &str) -> Vec<TabularField> {
 /// NCBI's check that a custom delimiter is not the separator of a field's entries.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2753-2792
-/// ```c++
-/// static void s_ValidateCustomDelim(const string& customFmtSpec,const string& customDelim)
-/// {
-///     bool error = false;
-///     string checkfield;
-///     auto custom_fmt_spec = NStr::TruncateSpaces(customFmtSpec);
-///     if(custom_fmt_spec.empty()) return;
-///
-///     //Check if delim is already used
-///     const string kFieldsWithSemicolSeparator = "sallseqid staxids sscinames scomnames sblastnames sskingdoms";//sep = ";"
-///     const string kFramesField = "frames"; //sep = "/"
-///     const string kAllTitlesField ="salltitles"; //sep = "<>""
-///
-///     if(customDelim == ";") {
-///         ...
-///             if(NStr::Find(custom_fmt_spec,tokens[i]) != NPOS) {
-///     ...
-///     if(error) {
-///         string msg("Your custom record separator (" + customDelim + ") is also used by the format specifier (" + checkfield +
-///                                                                 ") to separate multiple entries. Please use a different record separator (delim keyword).");
-///         NCBI_THROW(CInputException, eInvalidInput, msg);
-/// ```
 /// Returns NCBI's message; the field list (`spec`) is searched as text, as NCBI does.
-pub fn custom_delimiter_conflict(spec: &str, delimiter: &str) -> Option<String> {
-    let spec = crate::ncbi_str::truncate_spaces(spec.as_bytes());
+pub fn custom_delimiter_conflict(
+    spec: impl AsRef<[u8]>,
+    delimiter: impl AsRef<[u8]>,
+) -> Option<String> {
+    let spec = crate::ncbi_str::truncate_spaces(spec.as_ref());
     if spec.is_empty() {
         return None;
     }
+    let delimiter = delimiter.as_ref();
     let contains = |needle: &str| spec.windows(needle.len()).any(|w| w == needle.as_bytes());
-    let field = match delimiter {
-        ";" => [
-            "sallseqid",
-            "staxids",
-            "sscinames",
-            "scomnames",
-            "sblastnames",
-            "sskingdoms",
-        ]
-        .into_iter()
-        .find(|field| contains(field)),
-        "/" => Some("frames").filter(|field| contains(field)),
-        "<>" => Some("salltitles").filter(|field| contains(field)),
-        _ => None,
-    }?;
+    let (shown, field) = match delimiter {
+        b";" => (
+            ";",
+            [
+                "sallseqid",
+                "staxids",
+                "sscinames",
+                "scomnames",
+                "sblastnames",
+                "sskingdoms",
+            ]
+            .into_iter()
+            .find(|field| contains(field)),
+        ),
+        b"/" => ("/", Some("frames").filter(|field| contains(field))),
+        b"<>" => ("<>", Some("salltitles").filter(|field| contains(field))),
+        _ => return None,
+    };
+    let field = field?;
     Some(format!(
-        "Your custom record separator ({delimiter}) is also used by the format specifier ({field}) to separate multiple entries. Please use a different record separator (delim keyword)."
+        "Your custom record separator ({shown}) is also used by the format specifier ({field}) to separate multiple entries. Please use a different record separator (delim keyword)."
     ))
 }
 
@@ -352,7 +291,7 @@ pub struct TabularSpec {
     pub kind: TabularKind,
     pub fields: Vec<TabularField>,
     /// The field delimiter of the rows (and of outfmt 20's header line).
-    pub delimiter: String,
+    pub delimiter: Vec<u8>,
 }
 
 /// What a program's adapter must give the writer besides the values every row has.
@@ -377,6 +316,22 @@ pub struct TabularNeeds {
 /// default field list, whose `saccver` reads it.
 pub fn reads_subject(spec: Option<&TabularSpec>, program: crate::blastinput::app::Program) -> bool {
     spec.is_none_or(|spec| spec.reads_subject(program))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// Whether a tabular report of `spec` (`None`: the default fields) prints identities (`nident`,
+/// `pident`, `mismatch`) without its rows (none of the fields of `TabularNeeds::rows`), which
+/// NCBI counts on the letters of the subject's Bioseq and TBLASTN's tables then on the search's
+/// (`common::database::HolderTables::search_identities`, which `ShownHolders::shown` reads for a
+/// holder of other letters); with the rows they count the rows' letters.
+pub fn prints_identities(spec: Option<&TabularSpec>) -> bool {
+    spec.is_none_or(|spec| {
+        spec.has_any(&[
+            TabularField::NumIdentical,
+            TabularField::PercentIdentical,
+            TabularField::Mismatches,
+        ]) && !spec.needs().rows
+    })
 }
 
 /// [`TabularSpec::writes_rows`] of a tabular report of `spec`, `None` for the default fields:
@@ -415,12 +370,6 @@ impl SubjectFetch {
 // first; `CBlastTabularInfo::x_SetQueryCovSubject`, tabular.cpp:707-719, writes it on the later
 // rows of the same FASTA id and `N/A` on the others).
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:808-811
-// ```c++
-//     // Extract the full list of subject ids
-//     bool setSubjectIds = (x_IsFieldRequested(eSubjectAllSeqIds) ||
-//     					  x_IsFieldRequested(eSubjectAllGis) ||
-//                           x_IsFieldRequested(eSubjectAllAccessions));
-// ```
 /// The subject ids that a tabular report prints of those that NCBI's `GetSeqIdList` makes, in
 /// which the first word of the subject Bioseq's generated title can replace an id
 /// (`ParsedSubject::check_printed_word`): `sseqid`, `sacc` and `saccver` of the subject (the
@@ -467,6 +416,12 @@ impl PrintedIds {
             all: self.all || other.all,
         }
     }
+
+    /// Whether the report prints any subject id column whose word can come from `GenerateDefline`
+    /// (`sseqid`, `sacc`, `saccver`, `sallseqid`, `sallacc`).
+    pub fn any(self) -> bool {
+        self.subject || self.all
+    }
 }
 
 impl TabularNeeds {
@@ -478,34 +433,94 @@ impl TabularNeeds {
 }
 
 impl TabularSpec {
-    /// The tabular report of `format` with the custom specification of `choice`, or `None` for
-    /// a format that is not tabular and for the default outfmt 6 and 7 (the `std` fields and a
-    /// tab), which BLASTX writes with `std`'s spec and the other programs with their own writers.
-    pub fn of(format: ReportFormat, choice: &FormatChoice) -> Option<Self> {
-        let (kind, default_delimiter) = match format {
-            ReportFormat::Tabular => (TabularKind::Tabular, "\t"),
-            ReportFormat::TabularWithComments => (TabularKind::Commented, "\t"),
-            ReportFormat::CommaSeparatedValues => (TabularKind::Csv, ","),
-            ReportFormat::CommaSeparatedValuesWithHeader => (TabularKind::CsvWithHeader, ","),
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:245-249
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:501-505
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:283-288
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:186-189
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:183-186
+    /// The tabular report of `format` with the custom specification of `choice` as the formatter
+    /// of `app`'s application writes it, or `None` for a format that is not tabular and for the
+    /// default outfmt 6 and 7 (the `std` fields and a tab), which BLASTX writes with `std`'s spec
+    /// and the other programs with their own writers. The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and
+    /// tblastx hand `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`,
+    /// blastn_app.cpp:254, blastx_app.cpp:250, tblastn_app.cpp:266, tblastx_app.cpp:169);
+    /// psiblast's, deltablast's, rpsblast's and rpstblastn's never do, so their reports keep the
+    /// format's own delimiter, the tab or the comma (blast_format.cpp:783-785 above), and a
+    /// `delim=` with the `std` fields leaves the default outfmt 6 and 7 (`None`). Their `delim=`
+    /// is still checked against the fields (`custom_delimiter_conflict`). The one reading of a
+    /// tabular `-outfmt` value, of the command line and the library, for every program: no other
+    /// function makes a spec of a format choice.
+    pub fn of_app(
+        format: ReportFormat,
+        choice: &FormatChoice,
+        app: crate::report::archive::options::RequestKind,
+    ) -> Option<Self> {
+        use crate::report::archive::options::RequestKind;
+        let delimiter: &[u8] = match app {
+            RequestKind::Psiblast
+            | RequestKind::Phiblastp
+            | RequestKind::Deltablast
+            | RequestKind::Rpsblast
+            | RequestKind::Rpstblastn => b"",
+            RequestKind::Blastn
+            | RequestKind::Blastp
+            | RequestKind::Blastx
+            | RequestKind::Tblastn
+            | RequestKind::PsiTblastn
+            | RequestKind::Tblastx => &choice.delimiter,
+        };
+        Self::of_fields(format, &choice.spec, delimiter)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:425
+    /// The tabular report (outfmt 6, 7, 10, 20) of blast_formatter's `-outfmt` `choice`:
+    /// blast_formatter hands its custom delimiter to its formatter for every program
+    /// (`SetCustomDelimiter`), and the `std` fields with a tab are `std`'s spec. `None` for a
+    /// format that is not tabular (outfmt 18 included).
+    pub fn of_formatter(choice: &FormatChoice) -> Option<Self> {
+        let format = ReportFormat::from_number(choice.number)?;
+        if !matches!(
+            format,
+            ReportFormat::Tabular
+                | ReportFormat::TabularWithComments
+                | ReportFormat::CommaSeparatedValues
+                | ReportFormat::CommaSeparatedValuesWithHeader
+        ) {
+            return None;
+        }
+        Some(
+            Self::of_fields(format, &choice.spec, &choice.delimiter)
+                .unwrap_or_else(|| Self::std(format == ReportFormat::TabularWithComments).clone()),
+        )
+    }
+
+    /// [`TabularSpec::of_app`] with the delimiter `delimiter` (empty: the format's own).
+    fn of_fields(format: ReportFormat, spec: &[u8], delimiter: &[u8]) -> Option<Self> {
+        let (kind, default_delimiter): (_, &[u8]) = match format {
+            ReportFormat::Tabular => (TabularKind::Tabular, b"\t"),
+            ReportFormat::TabularWithComments => (TabularKind::Commented, b"\t"),
+            ReportFormat::CommaSeparatedValues => (TabularKind::Csv, b","),
+            ReportFormat::CommaSeparatedValuesWithHeader => (TabularKind::CsvWithHeader, b","),
             // NCBI's `ParseFormattingString` keeps no field list for outfmt 18.
             ReportFormat::TaxFormat => {
                 return Some(TabularSpec {
                     kind: TabularKind::TaxReport,
                     fields: Vec::new(),
-                    delimiter: String::new(),
+                    delimiter: Vec::new(),
                 })
             }
             _ => return None,
         };
-        let fields = parse_fields(&choice.spec);
-        let delimiter = if choice.delimiter.is_empty() {
-            default_delimiter.to_string()
+        let fields = parse_fields(spec);
+        let delimiter = if delimiter.is_empty() {
+            default_delimiter
         } else {
-            choice.delimiter.clone()
-        };
+            delimiter
+        }
+        .to_vec();
         let default_report = matches!(kind, TabularKind::Tabular | TabularKind::Commented)
             && fields == STD_FIELDS
-            && delimiter == "\t";
+            && delimiter == b"\t";
         (!default_report).then_some(TabularSpec {
             kind,
             fields,
@@ -514,16 +529,10 @@ impl TabularSpec {
     }
 
     /// The default report of outfmt 6 or 7 (`commented`): the `std` fields and a tab, for which
-    /// `of` gives `None` (BLASTX writes it with this module as any field list,
+    /// `of_app` gives `None` (BLASTX writes it with this module as any field list,
     /// `algorithm::blastx::args::ResolvedOptions::tabular_report`). Made once per process.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:78-81
-    /// ```c++
-    ///     NStr::Split(format, " ", format_tokens);
-    ///
-    ///     if (format_tokens.empty())
-    ///         x_AddDefaultFieldsToShow();
-    /// ```
     pub fn std(commented: bool) -> &'static TabularSpec {
         static TABULAR: std::sync::OnceLock<&'static TabularSpec> = std::sync::OnceLock::new();
         static COMMENTED: std::sync::OnceLock<&'static TabularSpec> = std::sync::OnceLock::new();
@@ -536,7 +545,7 @@ impl TabularSpec {
             TabularSpec {
                 kind,
                 fields: STD_FIELDS.to_vec(),
-                delimiter: "\t".to_string(),
+                delimiter: b"\t".to_vec(),
             }
             .intern()
         })
@@ -576,24 +585,6 @@ impl TabularSpec {
     /// Seq-align has no `hsp_percent_coverage`): one of the query's id fields or `qcovhsp`.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:778-800
-    /// ```c++
-    ///     if (x_IsFieldRequested(eQuerySeqId) || x_IsFieldRequested(eQueryGi) ||
-    ///         x_IsFieldRequested(eQueryAccession) ||
-    ///         x_IsFieldRequested(eQueryAccessionVersion) ||
-    ///         x_IsFieldRequested(eQueryCovSeqalign)) {
-    ///         try {
-    ///             ...
-    ///             x_SetQueryCovSeqalign(align, m_QueryLength);
-    ///         } catch (const CException&) {
-    ///             list<CRef<CSeq_id> > query_ids;
-    ///             CRef<CSeq_id> id(new CSeq_id());
-    ///             id->Assign(align.GetSeq_id(0));
-    ///             query_ids.push_back(id);
-    ///             SetQueryId(query_ids);
-    ///             bioseqs_found = false;
-    ///         }
-    ///     }
-    /// ```
     pub fn reads_query(&self) -> bool {
         self.has_any(&[
             QuerySeqId,
@@ -610,18 +601,6 @@ impl TabularSpec {
     /// an `slen` of 0 without one of them.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-842
-    /// ```c++
-    ///     if(setSubjectIds || setSubjectTaxInfo || setSubjectTaxInfoAll || setSubjectTitle ||
-    ///        x_IsFieldRequested(eSubjectStrand) || setSubjectId)
-    ///     {
-    ///         try {
-    ///        		const CBioseq_Handle& subject_bh =
-    ///                 scope.GetBioseqHandle(align.GetSeq_id(1));
-    ///             if(setSubjectId) {
-    ///             	SetSubjectId(subject_bh);
-    ///             }
-    ///             m_SubjectLength = subject_bh.GetBioseqLength();
-    /// ```
     pub fn reads_subject_bioseq(&self) -> bool {
         self.has_any(&[
             SubjectAllSeqIds,
@@ -647,6 +626,42 @@ impl TabularSpec {
         ])
     }
 
+    /// Whether NCBI's formatter reads the subject's definition line for each row
+    /// (`CSeqDB::ExtractBlastDefline`; the formatter reads at
+    /// `algorithm::common::database::check_reported_title`): one of the subject's `sall*` ids,
+    /// taxonomy or title fields, once for the row whatever their number. Not the organism
+    /// report's, which reads its own.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-842
+    pub fn reads_defline(&self) -> bool {
+        self.kind != TabularKind::TaxReport
+            && self.has_any(&[
+                SubjectAllSeqIds,
+                SubjectAllGis,
+                SubjectAllAccessions,
+                SubjectTaxId,
+                SubjectSciName,
+                SubjectCommonName,
+                SubjectBlastName,
+                SubjectSuperKingdom,
+                SubjectTaxIds,
+                SubjectSciNames,
+                SubjectCommonNames,
+                SubjectBlastNames,
+                SubjectSuperKingdoms,
+                SubjectTitle,
+                SubjectAllTitles,
+            ])
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
+    /// Whether a row writes `slen` without reading the subject's Bioseq (none of the fields of
+    /// [`TabularSpec::reads_subject_bioseq`]): NCBI then asks the scope for the length by the
+    /// Seq-align id (`sequence::GetLength`), apart from the Bioseq's lookup.
+    pub fn light_length(&self) -> bool {
+        self.has(SubjectLength) && !self.reads_subject_bioseq()
+    }
+
     /// Whether NCBI's formatter opens its alignment block for a row whose Seq-align counts
     /// `num_ident` identities (the engine's count): one of its fields, or `nident` with
     /// identities. Only the block counts the identities on the aligned sequences and sets the
@@ -654,17 +669,6 @@ impl TabularSpec {
     /// `x_ResetFields`.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
-    /// ```c++
-    ///     if (x_IsFieldRequested(eQueryStart) || x_IsFieldRequested(eQueryEnd) ||
-    ///         x_IsFieldRequested(eSubjectStart) || x_IsFieldRequested(eSubjectEnd) ||
-    ///         x_IsFieldRequested(eAlignmentLength) || x_IsFieldRequested(eGaps) ||
-    ///         x_IsFieldRequested(eGapOpenings) || x_IsFieldRequested(eQuerySeq) ||
-    ///         x_IsFieldRequested(eSubjectSeq) || (x_IsFieldRequested(eNumIdentical) && num_ident > 0 ) ||
-    ///         x_IsFieldRequested(ePositives) || x_IsFieldRequested(eMismatches) ||
-    ///         x_IsFieldRequested(ePercentPositives) || x_IsFieldRequested(ePercentIdentical) ||
-    ///         x_IsFieldRequested(eQueryFrame) || x_IsFieldRequested(eBTOP) ||
-    ///         x_IsFieldRequested(eSubjectStrand)) {
-    /// ```
     /// Inline, and the count by reference so that it is read only where the condition reaches it:
     /// `TabularWriter::row` evaluates it for every row as the expression it replaced (no NCBI
     /// counterpart: code placement only).
@@ -690,41 +694,26 @@ impl TabularSpec {
         ]) || (self.has(NumIdentical) && *num_ident > 0)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837 and 973-980
-    // ```c++
-    //     if(setSubjectIds || setSubjectTaxInfo || setSubjectTaxInfoAll || setSubjectTitle ||
-    //        x_IsFieldRequested(eSubjectStrand) || setSubjectId)
-    //     {
-    //         try {
-    //        		const CBioseq_Handle& subject_bh =
-    //     ...
-    //     if (x_IsFieldRequested(eQuerySeq) ||
-    //         x_IsFieldRequested(eSubjectSeq) ||
-    //         x_IsFieldRequested(ePositives) ||
-    //         x_IsFieldRequested(ePercentPositives) ||
-    //         x_IsFieldRequested(eBTOP) ||
-    //         (x_IsFieldRequested(eNumIdentical) && !kNoFetchSequence) ||
-    //         (x_IsFieldRequested(eMismatches) && !kNoFetchSequence) ||
-    //         (x_IsFieldRequested(ePercentIdentical) && !kNoFetchSequence)) {
-    // ```
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-980
+    /// Whether NCBI's formatter reads the query's and the subject's letters for a row of this field
+    /// list (`CAlnVec::GetWholeAlnSeqString`) in psiblast, whose formatter fetches sequences
+    /// (`kNoFetchSequence` is false): `qseq`, `sseq`, `positive`, `ppos`, `btop`, `nident`,
+    /// `mismatch` and `pident`, and so the default fields.
+    pub fn reads_sequences(&self) -> bool {
+        self.has_any(&[
+            QuerySeq,
+            SubjectSeq,
+            Positives,
+            PercentPositives,
+            Btop,
+            NumIdentical,
+            Mismatches,
+            PercentIdentical,
+        ])
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837,973-980 and 973-980
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,915,1078-1082
-    // ```c++
-    //     if (x_IsFieldRequested(eQueryStart) || x_IsFieldRequested(eQueryEnd) ||
-    //         x_IsFieldRequested(eSubjectStart) || x_IsFieldRequested(eSubjectEnd) ||
-    //         x_IsFieldRequested(eAlignmentLength) || x_IsFieldRequested(eGaps) ||
-    //         x_IsFieldRequested(eGapOpenings) || x_IsFieldRequested(eQuerySeq) ||
-    //         x_IsFieldRequested(eSubjectSeq) || (x_IsFieldRequested(eNumIdentical) && num_ident > 0 ) ||
-    //     ...
-    //         x_IsFieldRequested(eQueryFrame) || x_IsFieldRequested(eBTOP) ||
-    //         x_IsFieldRequested(eSubjectStrand)) {
-    //     ...
-    //     const bool kTranslated = align.GetSegs().IsStd();
-    //     ...
-    //         if (x_IsFieldRequested(eSubjFrame) || x_IsFieldRequested(eFrames)) {
-    //             subject_frame = CAlignFormatUtil::
-    //                 GetFrame (s_start - 1, ds.GetSeqStrand(kSubjectRow),
-    //                           scope.GetBioseqHandle(align.GetSeq_id(1)));
-    // ```
     /// Which of `program`'s rows read the subject's Bioseq in NCBI's formatter, which loads its
     /// taxonomy where no prefetch loaded it before (`PRE_FETCH_SEQS_LIMIT`): every row for the
     /// subject's ids, taxonomy, titles and strand, and the alignment's letters, also for the
@@ -737,24 +726,26 @@ impl TabularSpec {
     /// `num_ident` above 0): where no other field enters it, only those rows read the subject,
     /// for the letters of `nident` and the frames ([`SubjectFetch::WithIdentities`]).
     pub fn subject_fetch(&self, program: crate::blastinput::app::Program) -> SubjectFetch {
+        self.subject_fetch_rows(program, std_seg_rows(program))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:757,915,978-980
+    /// [`TabularSpec::subject_fetch`] of `program`'s report for rows that are translated
+    /// alignments (Std-segs, `kTranslated`) where `translated`, whatever the program: the report's
+    /// program decides whether the formatter fetches the identities' letters (`GetNoFetch`), the
+    /// row's form whether its frames read the subject (blast_formatter's rows of either form).
+    pub fn subject_fetch_rows(
+        &self,
+        program: crate::blastinput::app::Program,
+        translated: bool,
+    ) -> SubjectFetch {
         use crate::blastinput::app::Program;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1000
-        // ```c++
-        //         try {
-        //             const CBioseq_Handle& handle = m_Scope.GetBioseqHandle(*subid);
-        //             if( !handle ) continue;
-        //
-        //             const CRef<CBlast_def_line_set> bdlRef =  CSeqDB::ExtractBlastDefline(handle);
-        // ```
         // The organism report reads the Bioseq of each HSP that it does not skip.
         if self.kind == TabularKind::TaxReport {
             return SubjectFetch::Every;
         }
         let no_fetch = program == Program::Blastn;
-        let translated = matches!(
-            program,
-            Program::Blastx | Program::Tblastn | Program::Tblastx
-        );
         // The fields that enter the block on every row, and whether the block reads the subject
         // through `nident` or the frames.
         let block = self.has_any(&[
@@ -815,12 +806,6 @@ impl TabularSpec {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
-    // ```c++
-    //     if (x_IsFieldRequested(eSubjectLength) && m_SubjectLength == 0) {
-    //         ...
-    //         m_SubjectLength = sequence::GetLength(align.GetSeq_id(1), &scope);
-    //     }
-    // ```
     /// Whether `program`'s rows read the sequence that NCBI's formatter finds by the subject's
     /// Seq-align id: its Bioseq or letters on some row ([`TabularSpec::subject_fetch`]), or its
     /// length (`slen`, which the scope looks up by that id without loading the Bioseq). A table
@@ -829,34 +814,36 @@ impl TabularSpec {
     /// the same whatever the lookup finds; only the batches' prefetch reads it
     /// (`common::database::ParsedShown::prefetched`).
     pub fn reads_subject(&self, program: crate::blastinput::app::Program) -> bool {
-        self.subject_fetch(program) != SubjectFetch::Never || self.has(SubjectLength)
+        self.subject_lookup(program) != SubjectFetch::Never
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-838, 862-875
-    // ```c++
-    //     if(setSubjectIds || setSubjectTaxInfo || setSubjectTaxInfoAll || setSubjectTitle ||
-    //        x_IsFieldRequested(eSubjectStrand) || setSubjectId)
-    //     {
-    //         try {
-    //        		const CBioseq_Handle& subject_bh =
-    //                 scope.GetBioseqHandle(align.GetSeq_id(1));
-    //     ...
-    //         } catch (const CException&) {
-    //             list<CRef<CSeq_id> > subject_ids;
-    //             CRef<CSeq_id> id(new CSeq_id());
-    //             id->Assign(align.GetSeq_id(1));
-    //             subject_ids.push_back(id);
-    //             SetSubjectId(subject_ids);
-    //             bioseqs_found = false;
-    //         }
-    //
-    //     }
-    //     ...
-    //     if (!bioseqs_found)
-    //         return -1;
-    // ```
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:829-898
+    /// Which of `program`'s rows look the subject up by its Seq-align id in NCBI's formatter:
+    /// the rows of [`TabularSpec::subject_fetch`] and, with `slen`, every row (the scope answers
+    /// `sequence::GetLength` by that id). Where no prefetch looked the subjects up, the first
+    /// such row builds the OID list of a database whose constructor did not (blast_formatter's
+    /// tabular report, `RowPlan::looks_up_subject`).
+    pub fn subject_lookup(&self, program: crate::blastinput::app::Program) -> SubjectFetch {
+        self.subject_lookup_rows(program, std_seg_rows(program))
+    }
+
+    /// [`TabularSpec::subject_lookup`] of rows that are Std-segs where `translated`, whatever
+    /// `program` ([`TabularSpec::subject_fetch_rows`]).
+    pub fn subject_lookup_rows(
+        &self,
+        program: crate::blastinput::app::Program,
+        translated: bool,
+    ) -> SubjectFetch {
+        if self.has(SubjectLength) {
+            SubjectFetch::Every
+        } else {
+            self.subject_fetch_rows(program, translated)
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (the `CATCH_ALL` of
-    // every application, quoted at `cli::NativeError::exception`)
+    // every application, cited at `cli::NativeError::exception`)
     // Where a batch's prefetch is off, the formatter loads each row's subject by its Seq-align id
     // and a lookup that throws on a file throws at each such load (probe of line DBID pfoff-2,
     // `R/pfoff/p2`; DECISIONS 62 (12)).
@@ -873,10 +860,25 @@ impl TabularSpec {
         program: crate::blastinput::app::Program,
         num_ident: usize,
     ) -> Option<crate::report::db_subject::AfterThrow> {
+        self.row_throw_for(program, num_ident, false)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-898
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// [`TabularSpec::row_throw`] with `bioseq_only`: where only `GetBioseqNoData` throws while
+    /// `sequence::GetLength` succeeds (`ParsedSubject::bioseq_load_throws`, line DBID pfoff-9),
+    /// `slen` outside the subject block succeeds and only rows that load the Bioseq
+    /// (`subject_fetch`) end the run.
+    pub fn row_throw_for(
+        &self,
+        program: crate::blastinput::app::Program,
+        num_ident: usize,
+        bioseq_only: bool,
+    ) -> Option<crate::report::db_subject::AfterThrow> {
         use crate::report::db_subject::AfterThrow;
         if self.reads_subject_bioseq() {
             Some(AfterThrow::WritesRow)
-        } else if self.throw_rows(program).reads(num_ident) {
+        } else if self.throw_rows_for(program, bioseq_only).reads(num_ident) {
             Some(AfterThrow::EndsRun)
         } else {
             None
@@ -890,14 +892,40 @@ impl TabularSpec {
     /// rows of HSPs with identities (`SubjectFetch::WithIdentities`): a row of no identities reads
     /// nothing of it and prints the 0 of `x_ResetFields`.
     pub fn throw_rows(&self, program: crate::blastinput::app::Program) -> SubjectFetch {
-        if self.reads_subject_bioseq() || self.has(SubjectLength) {
+        self.throw_rows_for(program, false)
+    }
+
+    /// [`TabularSpec::throw_rows`] with `bioseq_only`: where only the build of the subject's
+    /// Bioseq throws (`ParsedSubject::bioseq_load_throws`), `slen` succeeds
+    /// (`GetSequenceLength`, bdbloader.cpp:312-319) and only the rows of `subject_fetch` load the
+    /// Bioseq. The one answer of both kinds (`row_throw_for`, `format_throw`).
+    pub fn throw_rows_for(
+        &self,
+        program: crate::blastinput::app::Program,
+        bioseq_only: bool,
+    ) -> SubjectFetch {
+        if self.reads_subject_bioseq() || (self.has(SubjectLength) && !bioseq_only) {
             SubjectFetch::Every
         } else {
             self.subject_fetch(program)
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:995-1023 (quoted at
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1050-1055
+    /// Whether `program`'s report of this field list writes what it writes with a readable
+    /// taxonomy database where every load of a database sequence with a positive taxid and every
+    /// taxid lookup throw (a file of that database does not open, `SeqDbError::TaxdbThrows`): a
+    /// table whose rows load no subject's Bioseq ([`TabularSpec::subject_fetch`]; `slen` is read
+    /// without it), and the organism report, whose `catch` leaves out each HSP whose load or lookup
+    /// throws, as it leaves out one whose taxid is not found, as LOSAT does
+    /// (`tax_report::TaxLookups`; such a lookup finds nothing, and every load that throws is of a
+    /// subject with a positive taxid, whose lookup throws too).
+    pub fn unchanged_by_load_throws(&self, program: crate::blastinput::app::Program) -> bool {
+        self.kind == TabularKind::TaxReport || self.subject_fetch(program) == SubjectFetch::Never
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:995-1023 (cited at
     // `report::tax_report::organism_report`: the `catch` of each HSP's load, `continue`)
     /// What the report does with a subject whose lookup throws where its batch's prefetch is off
     /// (`report::db_subject::FormatThrow`, `row_throw` of its rows, at its `throw_rows`): a table
@@ -912,11 +940,15 @@ impl TabularSpec {
         // The organism report's HSPs, and a table's rows with a field of the subject block, catch
         // the throw and go on.
         if self.kind == TabularKind::TaxReport || self.reads_subject_bioseq() {
-            FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow))
+            FormatThrow::Writes(RunThrow {
+                first_row_ends: first_thrown_row_ends_run(Some(self)),
+                ..RunThrow::every_row(AfterThrow::WritesRow)
+            })
         } else if self.reads_subject(program) {
             FormatThrow::Writes(RunThrow {
-                after: AfterThrow::EndsRun,
-                rows: self.throw_rows(program),
+                rows: self.throw_rows_for(program, false),
+                bioseq_rows: self.throw_rows_for(program, true),
+                ..RunThrow::every_row(AfterThrow::EndsRun)
             })
         } else {
             FormatThrow::Unread
@@ -960,21 +992,7 @@ impl TabularSpec {
     /// Whether NCBI writes the taxonomy database's warning each time it builds the report's
     /// formatter (`x_CheckTaxDB`: only for the plural names) when `taxdb.bti` is not found.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1093-1104
-    /// ```c++
-    /// void CBlastTabularInfo::x_CheckTaxDB()
-    /// {
-    ///    	if( x_IsFieldRequested(eSubjectSciNames) ||
-    ///     	x_IsFieldRequested(eSubjectCommonNames) ||
-    ///     	x_IsFieldRequested(eSubjectBlastNames) ||
-    ///     	x_IsFieldRequested(eSubjectSuperKingdoms))
-    ///    	{
-    ///    		string resolved = SeqDB_ResolveDbPath("taxdb.bti");
-    ///    		if(resolved.empty())
-    ///    			ERR_POST(Warning << "Taxonomy name lookup from taxid requires installation of taxdb database with ftp://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz");
-    ///    	}
-    /// }
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
     pub fn checks_taxdb(&self) -> bool {
         self.has_any(&[
             SubjectSciNames,
@@ -982,6 +1000,15 @@ impl TabularSpec {
             SubjectBlastNames,
             SubjectSuperKingdoms,
         ])
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:139-158
+    /// The warning that the formatter NCBI makes for each query's report of this field list
+    /// writes when it is made (`x_CheckTaxDB`: `checks_taxdb` and no `taxdb.bti` found,
+    /// `taxdb_found`), as `program` (lower case) posts it: the one owner of that rule for every
+    /// program's tabular report writer.
+    pub fn formatter_warning(&self, taxdb_found: bool, program: &str) -> Option<String> {
+        (self.checks_taxdb() && !taxdb_found).then(|| taxdb_warning_line(program))
     }
 
     /// Whether the report writes rows of fields: every tabular report but the organism report
@@ -995,28 +1022,6 @@ impl TabularSpec {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:808-811,828-851
-    // ```c++
-    //     bool setSubjectIds = (x_IsFieldRequested(eSubjectAllSeqIds) ||
-    //     					  x_IsFieldRequested(eSubjectAllGis) ||
-    //                           x_IsFieldRequested(eSubjectAllAccessions));
-    //     ...
-    //     bool setSubjectId = (x_IsFieldRequested(eSubjectSeqId) ||
-    //     		 	 	 	 x_IsFieldRequested(eSubjectGi) ||
-    //     		 	 	 	 x_IsFieldRequested(eSubjectAccession) ||
-    //     		 	 	 	 x_IsFieldRequested(eSubjAccessionVersion));
-    //     ...
-    //             if(setSubjectId) {
-    //             	SetSubjectId(subject_bh);
-    //             }
-    //             m_SubjectLength = subject_bh.GetBioseqLength();
-    //
-    //             if(setSubjectIds || setSubjectTaxInfo || setSubjectTitle || setSubjectTaxInfoAll) {
-    //             	CRef<CBlast_def_line_set> bdlRef =
-    //             			CSeqDB::ExtractBlastDefline(subject_bh);
-    //             	if(setSubjectIds) {
-    //             		x_SetSubjectIds(subject_bh, bdlRef);
-    //             	}
-    // ```
     /// Where `SetFields` stops for a row of a subject with the lookup `lookup`: `None` where the
     /// lookup does not fail or no field of the list makes it (the organism report writes no rows).
     pub fn failed_stage(&self, lookup: SubjectLookup<'_>) -> Option<FailedStage> {
@@ -1024,6 +1029,7 @@ impl TabularSpec {
             SubjectLookup::Found => None,
             SubjectLookup::Failed(failed) => self.failure_stage(failed.failure()),
             SubjectLookup::Throws(_) => self.failure_stage(LookupFailure::thrown()),
+            SubjectLookup::MapLength(thrown) => self.failure_stage(thrown.failure()),
         }
     }
 
@@ -1043,6 +1049,12 @@ impl TabularSpec {
             ])
         {
             Some(FailedStage::SubjectId)
+        } else if failure.length {
+            // The subject block stops at `GetBioseqLength`, before it sets the other members,
+            // which stay as the rows before left them (as where the load throws).
+            self.reads_subject_bioseq().then_some(FailedStage::Bioseq)
+        } else if failure.map_length {
+            self.reads_subject_bioseq().then_some(FailedStage::Length)
         } else if failure.all_ids
             && self.has_any(&[SubjectAllSeqIds, SubjectAllGis, SubjectAllAccessions])
         {
@@ -1052,13 +1064,71 @@ impl TabularSpec {
         }
     }
 
-    /// Whether a row of this report can stop where NCBI has no result (`failed_lookup_stop`):
-    /// the report asks `sacc` or `saccver`, or `staxid` (a failed first row: `staxid` loads the
-    /// subject, whose load may throw, `FailedStage::Bioseq`). A report that cannot stop needs no
-    /// check of its rows before it is written.
-    pub fn may_stop_at_failed_lookup(&self) -> bool {
-        self.writes_rows()
-            && self.has_any(&[SubjectAccession, SubjectAccessionVersion, SubjectTaxId])
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878,900-908,973-986
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:93-103
+    /// Whether a row whose subject has an empty Bioseq handle (`LookupFailure::empty_handle`)
+    /// throws `CAlnException::eInvalidSeqId` in `program` when reading the subject's sequence:
+    /// when no field of the subject block (`reads_subject_bioseq`) is requested, `SetFields` skips
+    /// the `try` at `tabular.cpp:833` and enters the alignment block, where
+    /// `CAlnVec::GetWholeAlnSeqString` on the subject row throws on the sequence-reading fields.
+    pub fn empty_handle_reads_letters(&self, program: crate::blastinput::app::Program) -> bool {
+        use crate::blastinput::app::Program;
+        if !self.writes_rows() || self.reads_subject_bioseq() {
+            return false;
+        }
+        self.has_any(&[QuerySeq, SubjectSeq, Positives, PercentPositives, Btop])
+            || (program != Program::Blastn
+                && self.has_any(&[Mismatches, PercentIdentical, NumIdentical]))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878,1071-1085
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiobj.cpp:1002-1014
+    /// Whether a minus-strand subject row whose subject has an empty Bioseq handle
+    /// (`LookupFailure::empty_handle`) throws `CCoreException::eNullPtr` inside
+    /// `CAlignFormatUtil::GetFrame` (`handle.GetBioseqLength()`) where the row is `translated` (a
+    /// Std-seg, `kTranslated`: TBLASTN's and TBLASTX's rows, `translated_subject`, and any
+    /// Std-seg row that blast_formatter reads, whatever the archive's program): when no field of
+    /// the subject block (`reads_subject_bioseq`) is requested, `SetFields` enters the alignment
+    /// block (`opens_counts`) and calls `GetFrame` for `sframe` or `frames`. Plus-strand rows
+    /// compute `(start % 3) + 1` without touching the handle. The row's form decides this, the
+    /// report's program the letters (`empty_handle_reads_letters`).
+    pub fn empty_handle_reads_minus_frame(&self, translated: bool) -> bool {
+        if !self.writes_rows() || self.reads_subject_bioseq() {
+            return false;
+        }
+        translated && self.opens_counts(&1) && self.has_any(&[SubjectFrame, Frames])
+    }
+
+    /// Whether a row whose subject has an empty Bioseq handle (`LookupFailure::empty_handle`) can
+    /// throw in `program` (`empty_handle_reads_letters` or, for a minus-strand subject row,
+    /// `empty_handle_reads_minus_frame`).
+    pub fn empty_handle_throws(&self, program: crate::blastinput::app::Program) -> bool {
+        self.empty_handle_reads_letters(program)
+            || self.empty_handle_reads_minus_frame(translated_subject(program))
+    }
+
+    /// Where a row whose subject has an empty Bioseq handle (`LookupFailure::empty_handle`) and
+    /// that skips the subject block stops inside `SetFields`'s alignment block in `program`'s
+    /// report: the alignment exception of the subject's letters (`empty_handle_reads_letters`,
+    /// the report's program, `RowStopKind::UnresolvedRow`), which `GetWholeAlnSeqString` meets
+    /// before `GetFrame`, then, for a minus-strand subject row that is `translated` (a Std-seg,
+    /// the row's form), the null pointer of its frame (`empty_handle_reads_minus_frame`,
+    /// `RowRefusal::EmptyHandleFrame`); `None`: no stop. The one mapping of
+    /// `failed_lookup_stop_for` (the search's rows, `translated_subject`) and `TabularWriter::row`.
+    pub fn empty_handle_stop(
+        &self,
+        program: crate::blastinput::app::Program,
+        translated: bool,
+        minus_subject_frame: bool,
+    ) -> Option<RowStopKind> {
+        if self.empty_handle_reads_letters(program) {
+            Some(RowStopKind::UnresolvedRow)
+        } else if minus_subject_frame && self.empty_handle_reads_minus_frame(translated) {
+            Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+        } else {
+            None
+        }
     }
 
     /// Whether the report looks every taxid of its subjects up in the taxonomy database, 0 too:
@@ -1080,116 +1150,336 @@ impl TabularSpec {
 
     /// `x_IsCsv`: the names are quoted when the delimiter is a comma.
     fn is_csv(&self) -> bool {
-        self.delimiter == ","
+        self.delimiter == b","
     }
 }
 
+/// Whether the rows of `program`'s search are translated alignments (Std-segs, `kTranslated`:
+/// BLASTX's, TBLASTN's and TBLASTX's), a search's fact for `subject_fetch_rows`.
+fn std_seg_rows(program: crate::blastinput::app::Program) -> bool {
+    use crate::blastinput::app::Program;
+    matches!(
+        program,
+        Program::Blastx | Program::Tblastn | Program::Tblastx
+    )
+}
+
+/// Whether the rows of `program`'s search are translated alignments whose subject has a frame
+/// (TBLASTN's and TBLASTX's Std-segs): a search's fact for `empty_handle_reads_minus_frame`.
+fn translated_subject(program: crate::blastinput::app::Program) -> bool {
+    use crate::blastinput::app::Program;
+    matches!(program, Program::Tblastn | Program::Tblastx)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:174-185
-// ```c++
-//     case CBlastTabularInfo::eAccession:
-//     {
-//         CConstRef<CSeq_id> accid = FindBestChoice(id, CSeq_id::Score);
-//         accid->GetLabel(&id_str, CSeq_id::eContent, 0);
-//         break;
-//     }
-//     case CBlastTabularInfo::eAccVersion:
-//     {
-//         CConstRef<CSeq_id> accid = FindBestChoice(id, CSeq_id::Score);
-//         accid->GetLabel(&id_str, CSeq_id::eContent, CSeq_id::fLabel_Version);
-//         break;
-//     }
-// ```
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:262-268
-// ```c++
-// void CBlastTabularInfo::x_PrintSubjectTaxId()
-// {
-// 	if(m_SubjectTaxId == ZERO_TAX_ID) {
-// 		m_Ostream << NA;
-// 		return;
-// 	}
-// 	m_Ostream << m_SubjectTaxId;
-// ```
-/// Why NCBI has no result for a tabular report of `spec` (`None`: the default fields, whose
-/// `saccver` is the first case) with a row whose subject lookups fail as `failure` says, the row
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:266-273
+/// Where NCBI has no result for a tabular report of `spec` (`None`: the default fields, whose
+/// `saccver` is the first case) at a row whose subject lookups fail as `failure` says, the row
 /// being the first of its result set when `first`: `sacc` and `saccver` of the empty
 /// `m_SubjectId` (`SetSubjectId` threw) take the label of a null `FindBestChoice` (NCBI BLAST+
 /// 2.17.0 stops with `CCoreException::eNullPtr`, exit 255, after the row's earlier fields), and
 /// `staxid` of a first row prints `m_SubjectTaxId` before any row set it (an uninitialised `int`:
-/// a different number in each run). `None`: the report has a result (`TabularWriter::row`).
-pub fn failed_lookup_stop(
+/// a different number in each run). `(null pointer, staxid)`: whether each applies.
+fn failed_lookup_stops(
     spec: Option<&TabularSpec>,
     failure: LookupFailure,
     first: bool,
-) -> Option<&'static str> {
+) -> (bool, bool) {
     let Some(spec) = spec else {
-        return (failure.subject_id || (failure.bioseq && first))
-            .then_some(FAILED_LOOKUP_NULL_POINTER);
+        return (failure.subject_id || (failure.bioseq && first), false);
     };
-    let stage = spec.failure_stage(failure)?;
+    let Some(stage) = spec.failure_stage(failure) else {
+        return (false, false);
+    };
     // A load that throws leaves `m_SubjectId` as the last row that found its subject set it: empty
     // only before such a row (the result set's first row; every row before a later one that
     // throws has thrown too, which this check meets first).
     let empty_id = match stage {
         FailedStage::SubjectId => true,
         FailedStage::Bioseq => first,
-        FailedStage::SubjectIds => false,
+        FailedStage::SubjectIds | FailedStage::Length => false,
     };
-    if empty_id && spec.has_any(&[SubjectAccession, SubjectAccessionVersion]) {
-        Some(FAILED_LOOKUP_NULL_POINTER)
-    } else if first && spec.has(SubjectTaxId) {
-        Some("NCBI BLAST+ prints an uninitialised staxid in the row when it is the first row of a query's report (a different number in each run)")
-    } else {
-        None
-    }
+    (empty_id, first)
 }
 
-const FAILED_LOOKUP_NULL_POINTER: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) at the sacc or saccver of its row (the default fields of outfmt 6, 7, 10 and 20 print saccver)";
-
-/// Whether a tabular report of `spec` (`None`: the default fields) can stop where NCBI has no
-/// result (`TabularSpec::may_stop_at_failed_lookup`), so that its rows are checked
-/// (`check_failed_lookups`) before it is written.
-pub fn may_stop_at_failed_lookup(spec: Option<&TabularSpec>) -> bool {
-    spec.is_none_or(TabularSpec::may_stop_at_failed_lookup)
-}
-
-/// The check, before a tabular report of `spec` (`None`: the default fields) writes the rows of
-/// `result_sets` (each the indices of its subjects in row order, a subject's run of rows once,
-/// one set per query or psiblast round), that NCBI has a result for each row whose subject
-/// lookups fail (`failure`, `None` where they do not): `failed_lookup_stop`'s cases are LOSAT's
-/// refusals, which name the subject (`describe`: what its title is) and the program.
-pub fn check_failed_lookups<S>(
+/// Why NCBI has no result for a tabular report of `spec` at a row whose subject lookups fail as
+/// `failure` says (`failed_lookup_stop_for`, for `Program::Blastp` and a plus-strand row).
+pub fn failed_lookup_stop(
     spec: Option<&TabularSpec>,
-    result_sets: impl IntoIterator<Item = S>,
-    failure: impl Fn(usize) -> Option<LookupFailure>,
-    describe: impl Fn(usize) -> String,
-    program: &str,
-) -> anyhow::Result<()>
-where
-    S: IntoIterator<Item = usize>,
-{
-    if !may_stop_at_failed_lookup(spec) {
-        return Ok(());
-    }
-    for set in result_sets {
-        for (row, s_idx) in set.into_iter().enumerate() {
-            let Some(failure) = failure(s_idx) else {
-                continue;
-            };
-            if let Some(reason) = failed_lookup_stop(spec, failure, row == 0) {
-                return Err(FailedLookupRefusal(format!(
-                    "{}; {reason}, which is not supported by LOSAT's {program}",
-                    describe(s_idx)
-                ))
-                .into());
+    failure: LookupFailure,
+    first: bool,
+) -> Option<RowStopKind> {
+    failed_lookup_stop_for(
+        spec,
+        failure,
+        first,
+        crate::blastinput::app::Program::Blastp,
+        false,
+    )
+}
+
+/// Why NCBI has no result for a tabular report of `spec` in `program` at a row whose subject
+/// lookups fail as `failure` says (`failed_lookup_stops`): the empty-handle alignment-block
+/// exception (`empty_handle_reads_letters`, `RowStopKind::UnresolvedRow`, or, when
+/// `minus_subject_frame`, `empty_handle_reads_minus_frame`), the `sallacc` of a definition line
+/// without a Seq-id (`failure.lineless`, `RowRefusal::LinelessAccession`), the null pointer of
+/// `sacc` or `saccver`, or an uninitialised `staxid`; `None`: the report has a result
+/// (`TabularWriter::row`).
+pub fn failed_lookup_stop_for(
+    spec: Option<&TabularSpec>,
+    failure: LookupFailure,
+    first: bool,
+    program: crate::blastinput::app::Program,
+    minus_subject_frame: bool,
+) -> Option<RowStopKind> {
+    if let Some(spec) = spec {
+        if failure.length {
+            if let Some(stop) =
+                spec.empty_handle_stop(program, translated_subject(program), minus_subject_frame)
+            {
+                return Some(stop);
             }
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
+        if failure.lineless
+            && !failure.bioseq
+            && spec.writes_rows()
+            && spec.has(SubjectAllAccessions)
+            && spec.failure_stage(failure).is_none()
+        {
+            return Some(RowStopKind::Refused(RowRefusal::LinelessAccession));
+        }
     }
-    Ok(())
+    let (null_pointer, taxid) = failed_lookup_stops(spec, failure, first);
+    let reason = match spec {
+        None => null_pointer.then_some(RowRefusal::NullPointerAccession),
+        Some(spec)
+            if null_pointer && spec.has_any(&[SubjectAccession, SubjectAccessionVersion]) =>
+        {
+            Some(RowRefusal::NullPointerAccession)
+        }
+        Some(spec) => (taxid && spec.has(SubjectTaxId)).then_some(RowRefusal::UnsetTaxId),
+    };
+    reason.map(RowStopKind::Refused)
 }
 
-/// LOSAT's refusal of `check_failed_lookups` (exit status 1 with its message in every program; a
-/// type of its own, so that a program that reports its engine's errors otherwise, BLASTX's
-/// `native::report_error`, passes it on as a refusal).
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
+/// The field at which a row of a tabular report of `spec` (`None`: the default fields, whose
+/// `saccver` is the second) stops where NCBI has no result (`failed_lookup_stops`): its first
+/// `sacc` or `saccver` that reads the null `m_SubjectId`, or `staxid` of a first row, whichever
+/// comes first in the field list, with what NCBI does there. `Print` writes each field after the
+/// delimiter before it, so NCBI's bytes of the row are its fields before that one and the
+/// delimiter before it.
+fn row_stop_field(
+    spec: Option<&TabularSpec>,
+    failure: LookupFailure,
+    first: bool,
+) -> Option<(usize, RowRefusal)> {
+    let (stop_acc, stop_taxid) = failed_lookup_stops(spec, failure, first);
+    let Some(spec) = spec else {
+        return stop_acc.then_some((1, RowRefusal::NullPointerAccession));
+    };
+    spec.fields
+        .iter()
+        .enumerate()
+        .find_map(|(at, field)| match field {
+            SubjectAccession | SubjectAccessionVersion if stop_acc => {
+                Some((at, RowRefusal::NullPointerAccession))
+            }
+            SubjectTaxId if stop_taxid => Some((at, RowRefusal::UnsetTaxId)),
+            _ => None,
+        })
+}
+
+const FAILED_LOOKUP_NULL_POINTER: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) at the sacc or saccver of its row, which reads the accession of the subject's Bioseq that its load did not give (the default fields of outfmt 6, 7, 10 and 20 print saccver), and reports the addresses of its own binary";
+
+const FAILED_LOOKUP_UNSET_TAXID: &str = "NCBI BLAST+ prints an uninitialised staxid in the row when it is the first row of a query's report (a different number in each run)";
+
+/// LOSAT's refusal of `RowStopKind::UnresolvedRow` where the end of the run does not know the
+/// subject's Seq-align id (`row_stop_end`; blast_formatter's database subject,
+/// `row_stop_refusal`).
+const FAILED_LOOKUP_EMPTY_HANDLE_SEQ: &str = "NCBI BLAST+ stops with an alignment exception (exit 255) when reading the subject's sequence in its row";
+
+const FAILED_LOOKUP_EMPTY_HANDLE_FRAME: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) when reading the minus-strand subject frame in its row";
+
+/// The reason of `failed_lookup_stop` for the `sallacc` of a subject with a definition line
+/// without a Seq-id (`LookupFailure::lineless`).
+pub const LINELESS_ACCESSION_NULL_POINTER: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) at the sallacc of each row of such a sequence";
+
+/// Whether NCBI's run of a tabular report of `spec` (`None`: the default fields) ends where the
+/// first row of a query's report loads a subject whose load throws (`failed_lookup_stop` of
+/// `LookupFailure::thrown`: the null pointer of `sacc` or `saccver`, exit 255), for
+/// `report::db_subject::RunThrow::first_row_ends`.
+pub fn first_thrown_row_ends_run(spec: Option<&TabularSpec>) -> bool {
+    failed_lookup_stop(spec, LookupFailure::thrown(), true)
+        == Some(RowStopKind::Refused(RowRefusal::NullPointerAccession))
+}
+
+/// What NCBI does at a row where it has no result (`RowStop::kind`, `failed_lookup_stop_for`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowStopKind {
+    /// `CAlnVec::GetBioseqHandle`'s `CAlnException::eInvalidSeqId` at a subject whose Bioseq
+    /// handle is empty, in a row that reads its letters without a field of the subject block
+    /// (`TabularSpec::empty_handle_reads_letters`): the same bytes in every run and at every
+    /// thread count, which LOSAT writes (`unresolved_row`, exit status 255;
+    /// PD-LOSAT-NCBI-DEFECTS rule 2, line RG-KB item 12-exc).
+    UnresolvedRow,
+    /// A stop that no program can write (a stack trace with the run's addresses, an
+    /// uninitialised number), which LOSAT refuses with what NCBI does there (rule 3).
+    Refused(RowRefusal),
+}
+
+/// The stops that LOSAT refuses (`RowStopKind::Refused`), each with its refusal's words
+/// (`RowRefusal::text`, `row_stop_refusal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowRefusal {
+    /// The null pointer of `sacc` or `saccver` (`failed_lookup_stops`).
+    NullPointerAccession,
+    /// The uninitialised `staxid` of a query's first row.
+    UnsetTaxId,
+    /// The null pointer of a minus-strand subject's frame at an empty Bioseq handle
+    /// (`TabularSpec::empty_handle_reads_minus_frame`).
+    EmptyHandleFrame,
+    /// The null pointer of `sallacc` at a definition line without a Seq-id
+    /// (`LookupFailure::lineless`).
+    LinelessAccession,
+}
+
+impl RowRefusal {
+    /// What NCBI does at the stop, in LOSAT's refusal.
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::NullPointerAccession => FAILED_LOOKUP_NULL_POINTER,
+            Self::UnsetTaxId => FAILED_LOOKUP_UNSET_TAXID,
+            Self::EmptyHandleFrame => FAILED_LOOKUP_EMPTY_HANDLE_FRAME,
+            Self::LinelessAccession => LINELESS_ACCESSION_NULL_POINTER,
+        }
+    }
+}
+
+/// A row at which NCBI has no result (`failed_lookup_stop_for`: a null pointer or alignment
+/// exception that ends its run, or an uninitialised number), which its writer
+/// (`TabularWriter::row`, `TabularRows::default_stop`) wrote up to the field where NCBI stops: the
+/// caller ends the run there (`row_stop_end`).
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowStop {
+    /// The row's subject (`TabularSubject::index`: its subject index or rank).
+    pub subject: usize,
+    /// What NCBI does at the field (`failed_lookup_stop_for`).
+    pub kind: RowStopKind,
+    /// Whether the stop is at the `sallacc` of a definition line without a Seq-id
+    /// (`RowRefusal::LinelessAccession`, `failed_database_subject`).
+    pub lineless: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
+/// The end of the run at a row where NCBI has no result (`RowStop`): the report's bytes before
+/// the stop, `written` (the rows before it and the row's fields before its stop, NCBI's bytes),
+/// are written to `writer` and flushed (`ncbi_flush` for NCBI's destructor flush on the report
+/// stream, `flush` for a library writer), the reads end (`end_reads`, as `run_end`: NCBI loads
+/// nothing after it), and the run's error follows. At NCBI's alignment exception
+/// (`RowStopKind::UnresolvedRow`) of a subject whose Seq-align id `subject` holds, that is
+/// NCBI's exception (`unresolved_row`, exit status 255), the same bytes in every run. Otherwise
+/// it is LOSAT's refusal, which names the row's subject (`StoppedSubject`) and the program
+/// (`row_stop_refusal`): NCBI's report of its null pointer prints a stack trace with the run's
+/// memory addresses (and a first row's `staxid` is a different number in each run), so no
+/// program can write those bytes (PD-LOSAT-NCBI-DEFECTS rule 3), and the output is NCBI's up to
+/// them.
+pub fn row_stop_end(
+    writer: &mut dyn crate::report::ostream::ReportWrite,
+    written: &[u8],
+    stop: RowStop,
+    subject: StoppedSubject,
+    program: &str,
+    end_reads: impl FnOnce(),
+) -> anyhow::Error {
+    if let Err(error) = writer
+        .write_all(written)
+        .and_then(|()| writer.ncbi_flush())
+        .and_then(|()| writer.flush())
+    {
+        return error.into();
+    }
+    end_reads();
+    match (stop.kind, subject.alignment_id) {
+        (RowStopKind::UnresolvedRow, Some(id)) => {
+            crate::cli::NativeError::exception(&unresolved_row(&id)).into()
+        }
+        _ => row_stop_refusal(stop, subject.describe, program),
+    }
+}
+
+/// LOSAT's refusal at the row `stop` (`row_stop_end`), for a writer that wrote the bytes before
+/// the stop itself (blast_formatter's report sink): it names the row's subject (`describe`) and
+/// the program.
+pub fn row_stop_refusal(stop: RowStop, describe: String, program: &str) -> anyhow::Error {
+    let reason = match stop.kind {
+        RowStopKind::UnresolvedRow => FAILED_LOOKUP_EMPTY_HANDLE_SEQ,
+        RowStopKind::Refused(reason) => reason.text(),
+    };
+    FailedLookupRefusal(format!(
+        "{describe}; {reason}, which is not supported by LOSAT's {program}"
+    ))
+    .into()
+}
+
+/// Where `CAlnVec::GetBioseqHandle` throws for a row whose Seq-id the scope does not resolve.
+const UNRESOLVED_ROW_SITE: crate::ncbi_exception::ThrowSite = crate::ncbi_exception::ThrowSite {
+    file: "src/objtools/alnmgr/alnvec.cpp",
+    line: 102,
+    kind: "CAlnException::eInvalidSeqId",
+    function: None,
+};
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
+/// `CAlnVec::GetBioseqHandle`'s exception for the row of the Seq-id `id`, which the scope does
+/// not resolve: its FASTA label in the message (`AsFastaString`). The one producer of it: the
+/// search programs' row of a subject with an empty Bioseq handle (`row_stop_end`) and
+/// blast_formatter's row of a query that the scope does not give.
+pub fn unresolved_row(id: &crate::seqid::ParsedSeqId) -> crate::ncbi_exception::NcbiException {
+    let mut message = b"CAlnVec::GetBioseqHandle(): Seq-id cannot be resolved: ".to_vec();
+    crate::seqid::label::fasta(id, &mut message);
+    crate::ncbi_exception::NcbiException::new(UNRESOLVED_ROW_SITE, message)
+}
+
+/// The subject of a row where NCBI has no result as the end of the run there names it
+/// (`row_stop_end`): LOSAT's words of it for a refusal (`failed_record_title`,
+/// `failed_database_subject`) and, for a database sequence with parsed Seq-ids, its Seq-align
+/// id, whose FASTA label NCBI's alignment exception prints (`RowStopKind::UnresolvedRow`).
+#[derive(Debug)]
+pub struct StoppedSubject {
+    describe: String,
+    alignment_id: Option<crate::seqid::ParsedSeqId>,
+}
+
+impl StoppedSubject {
+    /// The `-subject` record `s_idx` (0-based) shown as `shown_id` (`failed_record_title`).
+    pub fn record(s_idx: usize, shown_id: &[u8]) -> Self {
+        StoppedSubject {
+            describe: failed_record_title(s_idx, shown_id),
+            alignment_id: None,
+        }
+    }
+
+    /// The database sequence `oid` (`failed_database_subject`), with the Seq-align id of its
+    /// parsed Seq-ids `parsed`.
+    pub fn database(
+        oid: impl std::fmt::Display,
+        thrown: Option<&crate::ncbi_exception::NcbiException>,
+        parsed: Option<&crate::report::db_subject::ParsedSubject>,
+        lineless: bool,
+    ) -> Self {
+        StoppedSubject {
+            describe: failed_database_subject(oid, thrown, parsed, lineless),
+            alignment_id: parsed.map(|subject| subject.alignment_id().clone()),
+        }
+    }
+}
+
+/// LOSAT's refusal at a row where NCBI has no result (`row_stop_end`; exit status 1 with its
+/// message in every program; a type of its own, so that a program that reports its engine's
+/// errors otherwise, BLASTX's `native::report_error`, passes it on as a refusal).
 #[derive(Debug)]
 pub struct FailedLookupRefusal(String);
 
@@ -1201,7 +1491,7 @@ impl std::fmt::Display for FailedLookupRefusal {
 
 impl std::error::Error for FailedLookupRefusal {}
 
-/// What `check_failed_lookups` says of the `-subject` record `s_idx` (0-based) shown as
+/// What LOSAT's refusal at a row where NCBI has no result (`row_stop_end`) says of the `-subject` record `s_idx` (0-based) shown as
 /// `shown_id`, whose lookup fails (a `Subject_` first word of its title, or a parsed
 /// `lcl|Subject_N` id).
 pub fn failed_record_title(s_idx: usize, shown_id: &[u8]) -> String {
@@ -1212,23 +1502,39 @@ pub fn failed_record_title(s_idx: usize, shown_id: &[u8]) -> String {
     )
 }
 
-/// What `check_failed_lookups` says of the database sequence `oid` whose lookup fails: where its
-/// load throws `thrown` (a batch whose prefetch is off, `SubjectLookup::Throws`), that load;
-/// otherwise its title (`failed_database_title`).
+/// What LOSAT's refusal at a row where NCBI has no result (`row_stop_end`) says of the database
+/// sequence `oid` whose lookup fails: where its load throws `thrown` (a batch whose prefetch is
+/// off, or fails at a lookup that throws on the id: `SubjectLookup::Throws`), that load; where
+/// `lineless` (a definition line without a Seq-id at `sallacc`), that line; otherwise its title
+/// (`failed_database_title`).
 pub fn failed_database_subject(
     oid: impl std::fmt::Display,
     thrown: Option<&crate::ncbi_exception::NcbiException>,
+    parsed: Option<&crate::report::db_subject::ParsedSubject>,
+    lineless: bool,
 ) -> String {
-    match thrown {
-        Some(exception) => format!(
-            "database sequence {oid} has a Seq-align id whose lookup throws '{}' in a batch whose prefetch PRE_FETCH_SEQS_LIMIT turns off, where NCBI BLAST+ 2.17.0 reads the reported sequences one by one",
-            exception.get_msg()
+    match (thrown, parsed) {
+        (Some(exception), _) => format!(
+            "database sequence {oid} has a Seq-align id whose {} throws '{}' where NCBI BLAST+ 2.17.0 reads the reported sequences one by one (a batch whose prefetch PRE_FETCH_SEQS_LIMIT or the format turns off, or whose prefetch fails at a Seq-align id whose lookup throws on the id itself, with its warning Error pre-fetching sequence data)",
+            if parsed.is_some_and(crate::report::db_subject::ParsedSubject::bioseq_load_throws) {
+                "Bioseq load"
+            } else {
+                "lookup"
+            },
+            crate::wording::quoted_ncbi_message(exception.get_msg())
         ),
-        None => failed_database_title(oid),
+        (None, Some(subject)) if subject.scope_finds_none() => format!(
+            "database sequence {oid} has the Seq-align id {}, by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)",
+            String::from_utf8_lossy(&subject.alignment_fasta())
+        ),
+        (None, _) if lineless => format!(
+            "database sequence {oid} has a definition line without a Seq-id (a hand-edited database)"
+        ),
+        (None, _) => failed_database_title(oid),
     }
 }
 
-/// What `check_failed_lookups` says of the database sequence `oid` whose lookup fails.
+/// What `failed_database_subject` says of the database sequence `oid` whose title fails.
 pub fn failed_database_title(oid: impl std::fmt::Display) -> String {
     format!(
         "database sequence {oid} has a title (or a name in the taxonomy database from which NCBI BLAST+ makes an empty one or the end of a protein title ending in ']') in no encoding that NCBI BLAST+ recognises"
@@ -1240,10 +1546,17 @@ pub fn failed_database_title(oid: impl std::fmt::Display) -> String {
 /// The post's header alone after NCBI's main-thread diagnostic stream failed
 /// (`ncbi_exception::post_line`; line RG D3-1 `om/mute/` e09).
 pub fn taxdb_warning_line(program: &str) -> String {
+    taxdb_warning_line_of(Some(program))
+}
+
+/// `taxdb_warning_line` with the post's prefix `tag` (`[blastn] `), none where the application
+/// sets none (blast_formatter: frozen set A of line RG item F3, `6 std qlen slen staxids
+/// sscinames stitle qcovs`).
+pub fn taxdb_warning_line_of(tag: Option<&str>) -> String {
     String::from_utf8(crate::ncbi_exception::post_line(
         crate::ncbi_exception::Severity::Warning,
         None,
-        Some(program),
+        tag,
         b"Taxonomy name lookup from taxid requires installation of taxdb database with ftp://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz",
     ))
     .expect("ASCII")
@@ -1303,6 +1616,8 @@ pub struct DeflineIds {
     pub id: Vec<u8>,
     pub gi: i64,
     pub accession: Vec<u8>,
+    /// Whether the definition line has no Seq-id (`x_PrintSubjectAllAccessions` stops there).
+    pub lineless: bool,
 }
 
 impl DeflineIds {
@@ -1311,23 +1626,13 @@ impl DeflineIds {
     /// `FastaRecord::shown_id`), as `word`. `GetSeqIdList`, which makes `sseqid`, does not run
     /// there, so a title that `GenerateDefline` changes (`Subject_4.`) keeps its first word.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:557-564
-    /// ```c++
-    ///     } else {
-    ///         // Blast-def-line is not filled, hence retrieve all Seq-ids directly
-    ///         // from the Bioseq handle's Seq-id.
-    ///         list<CRef<objects::CSeq_id> > subject_id_list;
-    ///         ITERATE(CBioseq_Handle::TId, itr, bh.GetId()) {
-    ///             CRef<CSeq_id> next_id = s_ReplaceLocalId(bh, itr->GetSeqId(), m_ParseLocalIds);
-    ///             subject_id_list.push_back(next_id);
-    ///         }
-    ///         m_SubjectIds.push_back(subject_id_list);
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:557-565
     pub fn of_record(word: &[u8]) -> Vec<DeflineIds> {
         vec![DeflineIds {
             id: word.to_vec(),
             gi: 0,
             accession: word.to_vec(),
+            lineless: false,
         }]
     }
 }
@@ -1346,34 +1651,7 @@ impl TabularTaxonomy {
     /// The taxonomy of a database sequence with the definition lines `deflines`.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:590-603
-    /// ```c++
-    ///     if (bdlRef.NotEmpty() && bdlRef->CanGet() && bdlRef->IsSet() && !bdlRef->Get().empty()){
-    ///     	ITERATE(CBlast_def_line_set::Tdata, itr, bdlRef->Get()) {
-    ///             if((*itr)->IsSetTaxid()) {
-    ///                     if((*itr)->GetTaxid() != ZERO_TAX_ID) {
-    ///                     	m_SubjectTaxId = (*itr)->GetTaxid();
-    ///                     	break;
-    ///                     }
-    ///             }
-    ///     	}
-    ///     }
-    ///
-    ///     if(m_SubjectTaxId == ZERO_TAX_ID) {
-    ///           m_SubjectTaxId = sequence::GetTaxId(handle);
-    ///     }
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:647-655
-    /// ```c++
-    ///     if (bdlRef.NotEmpty() && bdlRef->CanGet() && bdlRef->IsSet() && !bdlRef->Get().empty()){
-    ///     	ITERATE(CBlast_def_line_set::Tdata, itr, bdlRef->Get()) {
-    ///     		CBlast_def_line::TTaxIds t = (*itr)->GetTaxIds();
-    ///     		m_SubjectTaxIds.insert(t.begin(), t.end());
-    ///     	}
-    ///     }
-    ///
-    ///     if(m_SubjectTaxIds.empty()) {
-    ///             CSeqdesc_CI desc_s(handle, CSeqdesc::e_Source);
-    /// ```
     /// The fallbacks read the Bioseq's sources, which the BLAST database loader makes of the
     /// definition lines' positive `taxid` members only (`CSeqDBVol::x_GetTaxonomy`), so they add
     /// nothing that the definition lines did not give.
@@ -1403,25 +1681,11 @@ impl TabularTaxonomy {
 /// database.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:669-695
-/// ```c++
-///             for(; itr !=  m_SubjectTaxIds.end(); ++itr) {
-///             	try {
-///                     SSeqDBTaxInfo taxinfo;
-///                     CSeqDB::GetTaxInfo(*itr, taxinfo);
-///                     m_SubjectSciNames.push_back(taxinfo.scientific_name);
-///                     m_SubjectCommonNames.push_back(taxinfo.common_name);
-///                     if(s_IsValidName(taxinfo.blast_name))
-///                             m_SubjectBlastNames.insert(taxinfo.blast_name);
-///
-///                     if(s_IsValidName(taxinfo.s_kingdom))
-///                             m_SubjectSuperKingdoms.insert(taxinfo.s_kingdom);
-///
-///             	} catch (const CException&) {
-/// ```
 #[derive(Debug)]
 pub struct TabularNames {
-    /// The program's name in lower case, as NCBI's messages show it.
-    program: String,
+    /// The prefix of NCBI's messages: the program's name in lower case, `None` for
+    /// blast_formatter (`algorithm::common::database::TaxdbRun::prefix`).
+    program: Option<String>,
     /// The texts of opening the database, when the lookups of the report opened it: NCBI writes
     /// them at the first lookup of the process.
     open: Vec<String>,
@@ -1443,10 +1707,10 @@ impl TabularNames {
         spec: &TabularSpec,
         taxdb: &crate::seqdb::taxdb::LazyTaxDb,
         taxonomies: impl IntoIterator<Item = &'t TabularTaxonomy>,
-        program: &str,
+        program: Option<&str>,
     ) -> Result<Self, crate::seqdb::SeqDbError> {
         let mut names = TabularNames {
-            program: program.to_ascii_lowercase(),
+            program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
             opened: std::cell::Cell::new(false),
             answers: Default::default(),
@@ -1510,9 +1774,9 @@ impl TabularNames {
 
     /// The names of the organism report (outfmt 18), which looks each taxid up itself where NCBI's
     /// report does (`report::tax_report::TaxLookups`) in the run's database `db`.
-    pub fn for_report(db: crate::report::tax_report::TaxNamesDb, program: &str) -> Self {
+    pub fn for_report(db: crate::report::tax_report::TaxNamesDb, program: Option<&str>) -> Self {
         TabularNames {
-            program: program.to_ascii_lowercase(),
+            program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
             opened: std::cell::Cell::new(false),
             answers: Default::default(),
@@ -1525,10 +1789,10 @@ impl TabularNames {
         self.report.as_ref()
     }
 
-    /// The standard-error lines of the lookups of one row of a subject of `taxonomy`, in NCBI's
-    /// order (the plural names' lookups, then the singular names'), the texts of opening before
-    /// the first lookup of the report that has them.
-    pub fn row_messages(&self, spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<u8> {
+    /// The taxids that a row of a subject of `taxonomy` looks up for the fields of `spec`, in
+    /// NCBI's order (the plural names' lookups, then the singular names'): none where the row
+    /// asks the taxonomy database nothing.
+    pub fn row_lookups(spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<i32> {
         let mut lookups: Vec<i32> = Vec::new();
         if spec.checks_taxdb() {
             lookups.extend(&taxonomy.taxids);
@@ -1536,10 +1800,18 @@ impl TabularNames {
         if spec.has_singular_names() && taxonomy.taxid != 0 {
             lookups.push(taxonomy.taxid);
         }
+        lookups
+    }
+
+    /// The standard-error lines of the lookups of one row of a subject of `taxonomy`, in NCBI's
+    /// order (the plural names' lookups, then the singular names'), the texts of opening before
+    /// the first lookup of the report that has them.
+    pub fn row_messages(&self, spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<u8> {
+        let lookups = Self::row_lookups(spec, taxonomy);
         let mut text = Vec::new();
         let mut push = |line: &str| {
             text.extend_from_slice(
-                crate::seqdb::taxdb::err_post_line(&self.program, line).as_bytes(),
+                crate::seqdb::taxdb::err_post_line(self.program.as_deref(), line).as_bytes(),
             );
             text.push(b'\n');
         };
@@ -1601,33 +1873,7 @@ impl TabularSubject<'_> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:222-230
-// ```c++
-//         if (((*itr)->IsGeneral() &&
-//             (*itr)->AsFastaString().find("gnl|BL_ORD_ID")
-//             != string::npos) ||
-// 		(*itr)->AsFastaString().find("lcl|Subject_") != string::npos) {
-//             vector<string> title_tokens;
-//             string defline = sequence::CDeflineGenerator().GenerateDefline(bh);
-// ```
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:862-875
-// ```c++
-//         } catch (const CException&) {
-//             list<CRef<CSeq_id> > subject_ids;
-//             CRef<CSeq_id> id(new CSeq_id());
-//             id->Assign(align.GetSeq_id(1));
-//             subject_ids.push_back(id);
-//             SetSubjectId(subject_ids);
-//             bioseqs_found = false;
-//         }
-//
-//     }
-//
-//     // If Bioseq has not been found for one or both of the sequences, all
-//     // subsequent computations cannot proceed. Hence don't set any of the other
-//     // fields.
-//     if (!bioseqs_found)
-//         return -1;
-// ```
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:862-878
 /// Whether NCBI's `GetSeqIdList` makes a subject's tabular ids, or throws: it puts the first word
 /// of the subject Bioseq's generated title in the place of a `gnl|BL_ORD_ID` id or an id with
 /// `lcl|Subject_`, and `GenerateDefline` throws for a title in no encoding that
@@ -1640,6 +1886,9 @@ pub enum SubjectLookup<'a> {
     Failed(FailedLookup<'a>),
     /// The load of the subject throws (`ThrownLookup`), before `GetSeqIdList` runs.
     Throws(ThrownLookup<'a>),
+    /// `GetBioseqLength` of the subject throws at its sequence map (`MapLengthLookup`), after
+    /// `SetSubjectId`.
+    MapLength(MapLengthLookup<'a>),
 }
 
 /// A subject whose ids `GetSeqIdList` cannot make (`SubjectLookup::Failed`): the subject's
@@ -1661,20 +1910,28 @@ pub struct FailedLookup<'a> {
     /// after the ids of the definition lines before the first whose `GetSeqIdList` throws
     /// (tabular.cpp:546-556: each line's list is pushed as it is made).
     pub all_ids: Option<&'a [DeflineIds]>,
+    /// Whether the scope's Bioseq handle of the subject is empty (a database sequence whose
+    /// Bioseq NCBI's scope does not get, `report::db_subject::ParsedSubject::scope_finds_none`):
+    /// `SetSubjectId` throws (`subject_id`), and `GetBioseqLength` where no field of it is asked
+    /// (`LookupFailure::length`).
+    pub empty_handle: bool,
 }
 
 impl FailedLookup<'_> {
-    /// Which of NCBI's two lookups throw.
+    /// Which of NCBI's lookups throw.
     pub fn failure(&self) -> LookupFailure {
         LookupFailure {
             subject_id: self.subject_id,
             all_ids: self.all_ids.is_some(),
             bioseq: false,
+            length: self.empty_handle,
+            lineless: false,
+            map_length: false,
         }
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-838, 862-875 (quoted at
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-838, 862-875 (cited at
 // `TabularSpec::row_throw`)
 /// A subject whose load by its Seq-align id throws where the query's batch has its prefetch off
 /// (`SubjectLookup::Throws`; `report::db_subject::HitLoad::Throws`): the Seq-align id that the
@@ -1688,6 +1945,40 @@ pub struct ThrownLookup<'a> {
     pub gi: i64,
     pub accession: &'a [u8],
     pub exception: &'a crate::ncbi_exception::NcbiException,
+    /// Whether only `GetBioseqNoData` throws while `sequence::GetLength` succeeds
+    /// (`ParsedSubject::bioseq_load_throws`, line DBID pfoff-9).
+    pub bioseq_only: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-871
+// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:676-685
+/// A row of a subject whose `GetBioseqLength` throws in the subject block of `SetFields`: the
+/// subject's sequence map exists (blast_formatter's prefetch with `BL2SEQ_LEGACY` makes it,
+/// `LoadSequencesToScope`) and holds a segment of 4294967295 letters, whose length its
+/// `GetLength` resolves (`Invalid sequence length`). `SetSubjectId` ran before it (the row's
+/// `sseqid`, `sgi`, `sacc`, `saccver` are the subject's own); the catch pushes the row's
+/// Seq-align id onto `m_SubjectIds`. A subject whose `SetSubjectId` throws too (`subject_id`)
+/// stops there where one of those fields is asked (`FailedStage::SubjectId`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MapLengthLookup<'a> {
+    /// The row's Seq-align id as `sallseqid`, `sallgi` and `sallacc` print it (`eFullId`, `eGi`,
+    /// `eAccession` of the id alone).
+    pub full: &'a [u8],
+    pub gi: i64,
+    pub accession: &'a [u8],
+    /// Whether `SetSubjectId` throws first (`FailedLookup::subject_id`).
+    pub subject_id: bool,
+}
+
+impl MapLengthLookup<'_> {
+    /// Which of NCBI's lookups throw.
+    pub fn failure(&self) -> LookupFailure {
+        LookupFailure {
+            subject_id: self.subject_id,
+            map_length: true,
+            ..LookupFailure::default()
+        }
+    }
 }
 
 /// Which of NCBI's lookups of a subject throw (`FailedLookup` without its ids): `SetSubjectId`
@@ -1700,25 +1991,34 @@ pub struct LookupFailure {
     /// Whether the load of the subject's Bioseq by its Seq-align id throws, before both
     /// (`SubjectLookup::Throws`: a lookup that fails on a file where the batch's prefetch is off).
     pub bioseq: bool,
+    /// Whether `GetBioseqLength` throws, after `SetSubjectId` and before `x_SetSubjectIds`: the
+    /// scope's Bioseq handle is empty (`FailedLookup::empty_handle`), on which `SetSubjectId`
+    /// throws too (`subject_id`).
+    pub length: bool,
+    /// Whether a definition line of the subject has no Seq-id
+    /// (`db_subject::ParsedSubject::has_lineless_line`): no lookup fails, but `sallacc` prints the
+    /// label of that line's best id, which is null (`failed_lookup_stop`).
+    pub lineless: bool,
+    /// Whether `GetBioseqLength` throws at the subject's sequence map, after `SetSubjectId`
+    /// (`MapLengthLookup`).
+    pub map_length: bool,
 }
 
 impl LookupFailure {
-    /// The failure of a subject without parsed Seq-ids whose generated title throws: a `-subject`
-    /// record's (`SetSubjectId` only), or a database sequence's (`database`: its one definition
-    /// line holds the `gnl|BL_ORD_ID` id, so `x_SetSubjectIds` throws at it too).
-    pub fn of_plain(database: bool) -> Self {
-        Self {
-            subject_id: true,
-            all_ids: database,
-            bioseq: false,
-        }
-    }
-
     /// The failure of a subject whose load throws (`LookupFailure::bioseq`), whatever its other
     /// lookups would do (NCBI makes none of them).
     pub fn thrown() -> Self {
         Self {
             bioseq: true,
+            ..Self::default()
+        }
+    }
+
+    /// The failure of a subject whose Bioseq handle is empty (`FailedLookup::empty_handle`).
+    pub fn empty_handle() -> Self {
+        Self {
+            subject_id: true,
+            length: true,
             ..Self::default()
         }
     }
@@ -1737,6 +2037,12 @@ pub enum FailedStage {
     /// `x_SetSubjectIds` (`sallseqid`, `sallgi`, `sallacc` asked, none of the above): after
     /// `m_SubjectIds.clear()`, so the Seq-align id is its only list; the length is set.
     SubjectIds,
+    /// `GetBioseqLength` at the subject's sequence map (`MapLengthLookup`), after `SetSubjectId`:
+    /// `m_SubjectId` is the subject's own where a field of it is asked (only rows of database
+    /// subjects print the kept one, `Bioseq`, and those maps are of `-subject` Bioseqs),
+    /// `m_SubjectLength` 0, the other members as the rows before left them, and the Seq-align
+    /// id is added to `m_SubjectIds`.
+    Length,
 }
 
 /// The fields of a row that a row whose subject lookup failed leaves as the last row of the result
@@ -1761,29 +2067,7 @@ fn kept_by_failed_row(field: TabularField) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:780-786
-// ```c++
-//         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec, kDelim);
-//         if(!m_CustomDelim.empty()) {
-//             tabinfo.SetCustomDelim(m_CustomDelim);
-//         }
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:101-114
-// ```c++
-// void CBlastTabularInfo::x_ResetFields()
-// {
-//     m_QueryLength = m_SubjectLength = 0U;
-//     m_Score = m_AlignLength = m_NumGaps = m_NumGapOpens = m_NumIdent =
-//     m_NumPositives = m_QueryStart = m_QueryEnd = m_SubjectStart =
-//     m_SubjectEnd = m_QueryFrame = m_SubjectFrame = 0;
-//     m_BitScore = NcbiEmptyString;
-//     m_Evalue = NcbiEmptyString;
-//     m_QuerySeq = NcbiEmptyString;
-//     m_SubjectSeq = NcbiEmptyString;
-//     m_BTOP = NcbiEmptyString;
-//     m_SubjectStrand = NcbiEmptyString;
-//     m_QueryCovSeqalign = -1;
-// }
-// ```
 /// What NCBI's formatter of one result set (a query's report, or a psiblast round's: one
 /// `CBlastTabularInfo` each) keeps from row to row: the subject ids of `sall*` (`m_SubjectIds`,
 /// to which a row whose lookup fails adds its Seq-align id) and the fields that such a row leaves
@@ -1801,6 +2085,9 @@ pub struct TabularRows {
     /// Whether a row since that one emptied `m_SubjectId` (`FailedStage::SubjectId`), which a
     /// row whose load throws (`FailedStage::Bioseq`) then prints as it is.
     subject_id_emptied: bool,
+    /// Whether the result set has a row before the next: its first row is the one before which
+    /// no row set `m_SubjectId` or `m_SubjectTaxId` (`failed_lookup_stop`).
+    started: bool,
 }
 
 impl TabularRows {
@@ -1818,6 +2105,36 @@ impl TabularRows {
         self.last_found = Some(index);
         self.failed_ids = None;
         self.subject_id_emptied = false;
+        self.started = true;
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108 (cited at
+    // `row_stop_field`)
+    /// Where the next row of the default fields (outfmt 6 and 7 without a field list,
+    /// `outfmt6::write_hit_fields_bytes`) of the query `query_id` stops where NCBI has no result:
+    /// a row of subject `subject` whose lookups fail as `failure` says (`None`: they do not;
+    /// `common::tabular::default_failure` for a `-subject` record's or database sequence's failed
+    /// id or empty handle, or `LookupFailure::thrown` for a load that throws) reads the null
+    /// `m_SubjectId` at `saccver`
+    /// (`failed_lookup_stop`, `None` for the default fields): the bytes of the row before it,
+    /// `qaccver` and a tab, and the stop (`row_stop_end`). `None`: the row is written. The one
+    /// check of every program's default fields.
+    pub fn default_stop(
+        &self,
+        query_id: &[u8],
+        failure: Option<LookupFailure>,
+        subject: usize,
+    ) -> Option<(Vec<u8>, RowStop)> {
+        let (at, reason) = row_stop_field(None, failure?, !self.started)?;
+        debug_assert_eq!(at, 1);
+        Some((
+            [query_id, b"\t"].concat(),
+            RowStop {
+                subject,
+                kind: RowStopKind::Refused(reason),
+                lineless: false,
+            },
+        ))
     }
 
     /// The subject whose `m_SubjectId` a row whose load throws prints (`FailedStage::Bioseq`): the
@@ -1828,7 +2145,7 @@ impl TabularRows {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-838, 862-875
-    // (quoted at `TabularSpec::row_throw`: the subject block's `catch`, `return -1`)
+    // (cited at `TabularSpec::row_throw`: the subject block's `catch`, `return -1`)
     /// Writes the default fields' row (outfmt 6 and 7 without a field list,
     /// `outfmt6::write_hit_fields_bytes`) of the query `query_id` whose subject's load throws where
     /// its batch's prefetch is off (`report::db_subject::HitLoad::Throws`): the catch of the
@@ -1836,10 +2153,10 @@ impl TabularRows {
     /// coordinates keep the 0 of `x_ResetFields` (`pident` 0.000 of an alignment length 0), and
     /// `saccver` prints `m_SubjectId` as the kept subject set it (`kept_id`, whose `saccver` the
     /// caller gives, `saccver(index)`); before such a row `m_SubjectId` is NCBI's null pointer,
-    /// refused before the report (`failed_lookup_stop`). The one writer of such rows of every
-    /// program's default fields.
+    /// where the row stops (`default_stop`, which the caller asks first). The one writer of such
+    /// rows of every program's default fields.
     pub fn write_thrown_default<W: Write + ?Sized, S: AsRef<[u8]>>(
-        &self,
+        &mut self,
         writer: &mut W,
         query_id: &[u8],
         saccver: impl FnOnce(usize) -> S,
@@ -1848,6 +2165,7 @@ impl TabularRows {
         config: &crate::report::outfmt6::OutputConfig,
     ) -> io::Result<()> {
         let kept = self.kept_id().map(saccver);
+        self.started = true;
         crate::report::outfmt6::write_hit_fields_bytes(
             writer,
             query_id,
@@ -1866,6 +2184,15 @@ impl TabularRows {
             config,
         )
     }
+}
+
+/// What outfmt 7's header names after the query (`TabularWriter::header_of`).
+#[derive(Clone, Copy, Debug)]
+pub enum HeaderTarget<'a> {
+    /// The database's name (or `-subject`'s `User specified sequence set (Input: ...)`).
+    Database(&'a [u8]),
+    /// The subject Bioseq's text before its spaces are cut.
+    Subject(&'a [u8]),
 }
 
 /// An HSP of the report, with the values as NCBI's tabular report shows them.
@@ -1891,16 +2218,48 @@ pub struct TabularHsp<'a> {
     /// The query and subject rows of the alignment (`-` for a gap; translated rows in
     /// residues), when `TabularNeeds::rows`.
     pub rows: Option<(&'a [u8], &'a [u8])>,
-    /// Whether a `-` that begins or ends a row of `rows` is an end gap (`end_gap_span`), which NCBI
-    /// shows as its end character, a space (`push_alignment_row`), as in the Smith-Waterman
-    /// alignments of rpsblast's `-use_sw_tback`. NCBI decides by where the `-` comes from
-    /// (alnvec.cpp:279-297): a gap segment outside the row's aligned segments is the end
-    /// character, a fill of a segment that has a start is the gap character. `true` for every
-    /// alignment of the engines; `false` only for `-subject`'s mapped row of BLASTX
-    /// (`blastx::empty_rows::MappedAlignment`), whose `-` past the query's end fills its segment.
-    pub end_gaps: bool,
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:279-297
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
+    /// The HSP's edit script (`gap_info`; the rows of `rows` are its columns), whose rows' aligned
+    /// ranges NCBI's table reads (`serial::seqalign::row_end_gaps`): `length`, `gapopen` and
+    /// `gaps` count the columns inside the query row's (`TabularHsp::within_query_range`, which
+    /// the writer applies), and `qseq`, `sseq` and `btop` show a row's end gaps as NCBI's end
+    /// character, a space (`push_alignment_row`), as in the Smith-Waterman alignments of
+    /// `-use_sw_tback`. NCBI decides by where a `-` comes from: a gap segment outside the row's
+    /// aligned segments is the end character; a `-` that is a residue (a PSSM query's gap residue,
+    /// a database's stored gap character) or fills a segment that has a start is the row's
+    /// letter. Empty for an ungapped HSP and for the rows whose `-` at an end fills a segment past
+    /// the query's end: BLASTN's (whose X-drop and greedy alignments start and end with a
+    /// substitution: `algorithm::blastn::tabular`, remaining-gaps X1b-p) and `-subject`'s mapped
+    /// row of BLASTX (`blastx::empty_rows::MappedAlignment`).
+    pub ops: &'a [GapEditOp],
     /// `qcovhsp` (the integer of NCBI's `hsp_percent_coverage`).
     pub qcovhsp: i32,
+}
+
+impl TabularHsp<'_> {
+    /// The row with `length`, `gaps` and `gap_opens` as NCBI's tables count them
+    /// (`serial::seqalign::AlignLengths::within_query_range` of `ops`, from the whole alignment's;
+    /// `pident` and `ppos` then divide by the shorter length, `mismatch` stays). The writer reads
+    /// every row so (`TabularWriter::row`).
+    pub(crate) fn within_query_range(self) -> Self {
+        let crate::report::serial::seqalign::AlignLengths {
+            length,
+            gaps,
+            gap_opens,
+        } = crate::report::serial::seqalign::AlignLengths {
+            length: self.length,
+            gaps: self.gaps,
+            gap_opens: self.gap_opens,
+        }
+        .within_query_range(self.ops);
+        Self {
+            length,
+            gaps,
+            gap_opens,
+            ..self
+        }
+    }
 }
 
 /// `NStr::Quote` with its default quote (`"`) and escape (`\`) characters.
@@ -1920,29 +2279,109 @@ fn write_quoted(out: &mut Vec<u8>, text: &[u8]) {
 
 const NA: &[u8] = b"N/A";
 
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:548
+/// The exception that ends a tabular report at its first row when the query's Bioseq has the
+/// molecule `other` (psiblast's `-in_msa` with `[molecule=other]`, or `-in_pssm` of such a PSSM):
+/// the object manager reads the query's letters of the coding number `coding` (iupacaa 2, ncbieaa 8,
+/// ncbistdaa 10) as the coding of a nucleotide sequence
+/// (`Incompatible sequence codings: <coding> -> 1`, `CSeqVector_CI::x_FillCache`), where the rows' letters
+/// are read ([`TabularSpec::reads_sequences`]). The report's text before the row stays; the run
+/// ends with NCBI's exception (exit status 255).
+pub fn query_sequence_exception(coding: i32) -> crate::ncbi_exception::NcbiException {
+    crate::ncbi_exception::NcbiException::new(
+        crate::ncbi_exception::ThrowSite {
+            file: "src/objmgr/seq_vector_ci.cpp",
+            line: 548,
+            kind: "CSeqVectorException::eCodingError",
+            function: Some("ncbi::objects::CSeqVector_CI::x_FillCache"),
+        },
+        format!("Incompatible sequence codings: {coding} -> 1"),
+    )
+}
+
+/// The end of a report at a row that reads the letters of a query whose molecule is `other`
+/// ([`query_sequence_exception`]): what the report holds so far is written (`buffered`), the
+/// exception's unwinding flushes the stream (NCBI's flush, as at `run_end`), and the exception is
+/// the run's error.
+pub fn query_sequence_end(
+    writer: &mut dyn crate::report::ostream::ReportWrite,
+    buffered: &[u8],
+    coding: i32,
+) -> anyhow::Error {
+    if let Err(error) = writer
+        .write_all(buffered)
+        .and_then(|()| writer.ncbi_flush())
+    {
+        return error.into();
+    }
+    crate::cli::NativeError::exception(&query_sequence_exception(coding)).into()
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (the `CATCH_ALL` of
-// every application, quoted at `cli::NativeError::exception`)
+// every application, cited at `cli::NativeError::exception`)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163 (cited at
+// `blastn::tabular::write_blastn_tabular`)
 /// The end of the run at a row whose subject's load throws outside the subject block
-/// (`TabularWriter::ends_run`): writes the report's rows before it, `buffered`, to `writer`,
-/// ends the reads (`end_reads`: `QueryWarnings::end_run`, `ReadCursor::end_run`; NCBI loads
-/// nothing after it) and gives NCBI's exception as the run's error
-/// (`blast_xml::writer::run_ending_exception`: `BLAST Database error: <message>`, exit status 2).
+/// (`TabularWriter::ends_run`): writes the report's rows before it, `buffered`, to `writer`, and
+/// the exception's unwinding runs `~CBlastTabularInfo`, which flushes the stream (NCBI's flush,
+/// the one of the query's end: a device that fails there ends the run as any tabular failure,
+/// not at the exception), ends the reads (`end_reads`: `QueryWarnings::end_run`,
+/// `ReadCursor::end_run`; NCBI loads nothing after it) and gives NCBI's exception as the run's
+/// error (`blast_xml::writer::run_ending_exception`: `BLAST Database error: <message>`, exit
+/// status 2).
 pub fn run_end(
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     buffered: &[u8],
     exception: &crate::ncbi_exception::NcbiException,
     end_reads: impl FnOnce(),
 ) -> anyhow::Error {
-    if let Err(error) = writer.write_all(buffered).and_then(|()| writer.flush()) {
+    if let Err(error) = writer
+        .write_all(buffered)
+        .and_then(|()| writer.ncbi_flush())
+    {
         return error.into();
     }
     end_reads();
     crate::report::blast_xml::writer::run_ending_exception(exception)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-358
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
+/// Writes outfmt 20's line of the field names of `program`'s report `spec` on `sink`
+/// (`PrintProlog`), then flushes the stream as the destructor of the formatter that wrote it does
+/// (`ReportWrite::ncbi_flush`; LOSAT's own writers are flushed too); nothing for the other kinds.
+/// The one place of the line in BLASTN, BLASTP, PSIBLAST, RPSBLAST, TBLASTN and TBLASTX: the step
+/// that writes outfmt 0 to 4's prolog before the first query batch is read, so that the line
+/// reaches its device before the first search strategy request, also where the request goes to
+/// another stream object than the report (`-export_search_strategy -` with `-out`, or
+/// `-export_search_strategy /dev/stdout`), and before LOSAT's refusals at a query batch or its
+/// report, as NCBI's bytes before that point. BLASTX and RPSTBLASTN write it with their other
+/// prologs before the search (`blastx::report::write_prolog`).
+pub fn write_field_names(
+    spec: &TabularSpec,
+    program: crate::blastinput::app::Program,
+    sink: &mut crate::api::local_blast::OutputSink<'_>,
+) -> io::Result<()> {
+    use crate::report::ostream::ReportWrite;
+    if spec.kind != TabularKind::CsvWithHeader {
+        return Ok(());
+    }
+    let mut writer = crate::cli::NcbiOstream::sink(sink)?;
+    TabularWriter::new(spec, program, "", None).prolog(&mut writer)?;
+    writer.ncbi_flush()?;
+    writer.flush()
+}
+
 /// The writer of a tabular report (`TabularWriter::new`).
 pub struct TabularWriter<'a> {
     spec: &'a TabularSpec,
+    /// The program of the report, whose rules decide where an empty Bioseq handle's row reads
+    /// letters (`TabularSpec::empty_handle_stop`, `empty_handle_reads_letters`).
+    program: crate::blastinput::app::Program,
+    /// Whether the rows are translated alignments (Std-segs), whose minus-strand subject frame
+    /// reads the handle (`TabularSpec::empty_handle_stop`, `empty_handle_reads_minus_frame`): the search's
+    /// (`translated_subject`) or, for blast_formatter's Std-seg rows, `translated_rows`.
+    translated: bool,
     /// The `# BLASTN 2.17.0+` line's program and version.
     program_version: &'a str,
     /// The matrix that scores the rows' pairs of letters for the positives, where the report
@@ -1951,52 +2390,48 @@ pub struct TabularWriter<'a> {
 }
 
 impl<'a> TabularWriter<'a> {
-    /// The writer of the report `spec`, whose `# BLASTX 2.17.0+` line names `program_version`;
-    /// `matrix` is the matrix of a protein search's positives (`None` for BLASTN and for a
-    /// formatter without one: positives are identities): the formatter's `m_ScoringMatrix`,
-    /// which `CBlastFormat` makes with `GetAsciiProteinMatrix` (outfmt 0's matrix,
-    /// `utils::matrix::protein_display_score`), not the XML's `CBlastFormattingMatrix`.
+    /// The writer of `program`'s report `spec`, whose `# BLASTX 2.17.0+` line names
+    /// `program_version`; `matrix` is the matrix of a protein search's positives (`None` for
+    /// BLASTN and for a formatter without one: positives are identities): the formatter's
+    /// `m_ScoringMatrix`, which `CBlastFormat` makes with `GetAsciiProteinMatrix` (outfmt 0's
+    /// matrix, `utils::matrix::protein_display_score`), not the XML's `CBlastFormattingMatrix`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:183
-    /// ```c++
-    ///     CAlignFormatUtil::GetAsciiProteinMatrix(m_MatrixName, m_ScoringMatrix);
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:828-830
-    /// ```c++
-    ///                     tabinfo.SetFields(s, *m_Scope, &m_ScoringMatrix);
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1017-1020
-    /// ```c++
-    ///                     if (matrix && !matrix->GetData().empty() &&
-    ///                            (*matrix)(m_QuerySeq[i], m_SubjectSeq[i]) > 0) {
-    ///                         ++num_positives;
-    ///                     }
-    /// ```
     /// NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:444-449
-    /// ```c++
-    /// inline void CBlastTabularInfo::x_PrintPercentPositives(void)
-    /// {
-    ///     double perc_positives =
-    ///         (m_AlignLength > 0 ? ((double)m_NumPositives)/m_AlignLength * 100 : 0);
-    ///     m_Ostream << NStr::DoubleToString(perc_positives, 2);
-    /// }
-    /// ```
     /// The count of the positives is read only by `positive` and `ppos` (`x_PrintNumPositives`,
     /// `x_PrintPercentPositives`): the writer of a report without them keeps no matrix, so its
     /// rows score no pair of letters (the same bytes; decided once for the writer, not per row).
     pub fn new(
         spec: &'a TabularSpec,
+        program: crate::blastinput::app::Program,
         program_version: &'a str,
         matrix: Option<ScoringMatrix>,
     ) -> Self {
         Self {
             spec,
+            program,
+            translated: translated_subject(program),
             program_version,
             matrix: matrix.filter(|_| spec.has_any(&[Positives, PercentPositives])),
         }
     }
 
-    /// outfmt 20's line of the field names (`PrintProlog` → `PrintFieldSpecs`).
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:757,915,978-980,1071-1085
+    /// The same report's writer for rows that are translated alignments (Std-segs, `kTranslated`)
+    /// whatever its program: blast_formatter's Std-seg rows, whose letters follow the report's
+    /// program (`GetNoFetch`, `empty_handle_reads_letters`) and whose minus-strand subject frame
+    /// the row's form (`GetFrame`, `empty_handle_reads_minus_frame`).
+    pub fn translated_rows(self) -> Self {
+        Self {
+            translated: true,
+            ..self
+        }
+    }
+
+    /// outfmt 20's line of the field names (`PrintProlog` → `PrintFieldSpecs`; the programs write
+    /// it before the search, `write_field_names`).
     pub fn prolog(&self, out: &mut dyn Write) -> io::Result<()> {
         if self.spec.kind != TabularKind::CsvWithHeader {
             return Ok(());
@@ -2004,7 +2439,7 @@ impl<'a> TabularWriter<'a> {
         let mut line = Vec::new();
         for (i, field) in self.spec.fields.iter().enumerate() {
             if i > 0 {
-                line.extend_from_slice(self.spec.delimiter.as_bytes());
+                line.extend_from_slice(&self.spec.delimiter);
             }
             line.extend_from_slice(field.name().as_bytes());
         }
@@ -2028,19 +2463,34 @@ impl<'a> TabularWriter<'a> {
     /// round after the program's.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1294-1298
-    /// ```c++
-    ///     m_Ostream << "# ";
-    ///     m_Ostream << program_version << "\n";
-    ///
-    ///     if (iteration != numeric_limits<unsigned int>::max())
-    ///         m_Ostream << "# Iteration: " << iteration << "\n";
-    /// ```
     pub fn round_query_header(
         &self,
         out: &mut dyn Write,
         iteration: Option<u32>,
         query_title: &[u8],
         database: &[u8],
+        num_hits: Option<usize>,
+    ) -> io::Result<()> {
+        self.header_of(
+            out,
+            iteration,
+            query_title,
+            HeaderTarget::Database(database),
+            num_hits,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1287-1320
+    /// `round_query_header` with the line of `target` after the query's: `# Database:` and the
+    /// database's name, or where the formatter has no database name (blast_formatter's `-subject`
+    /// archives with `BL2SEQ_LEGACY`) `# Subject:` and the subject Bioseq's text
+    /// (`AcknowledgeBlastSubject`: its spaces cut, as the query's).
+    pub fn header_of(
+        &self,
+        out: &mut dyn Write,
+        iteration: Option<u32>,
+        query_title: &[u8],
+        target: HeaderTarget<'_>,
         num_hits: Option<usize>,
     ) -> io::Result<()> {
         if self.spec.kind != TabularKind::Commented {
@@ -2051,8 +2501,16 @@ impl<'a> TabularWriter<'a> {
             writeln!(out, "# Iteration: {iteration}")?;
         }
         write_outfmt7_query_line(out, query_title)?;
-        out.write_all(b"# Database: ")?;
-        out.write_all(database)?;
+        match target {
+            HeaderTarget::Database(database) => {
+                out.write_all(b"# Database: ")?;
+                out.write_all(database)?;
+            }
+            HeaderTarget::Subject(text) => {
+                out.write_all(b"# Subject: ")?;
+                out.write_all(crate::ncbi_str::truncate_spaces(text))?;
+            }
+        }
         out.write_all(b"\n")?;
         let Some(num_hits) = num_hits else {
             return Ok(());
@@ -2086,10 +2544,38 @@ impl<'a> TabularWriter<'a> {
         self.spec.failed_stage(subject.lookup).is_none()
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-847
+    /// Whether the row of `subject` reads the subject's definition line where its fields ask it
+    /// (`TabularSpec::reads_defline`): unless the subject block stopped before
+    /// `ExtractBlastDefline`, at the load of the subject or its id (`FailedStage::Bioseq`,
+    /// `FailedStage::SubjectId`).
+    pub fn reads_title(&self, subject: &TabularSubject<'_>) -> bool {
+        !matches!(
+            self.spec.failed_stage(subject.lookup),
+            Some(FailedStage::Bioseq | FailedStage::SubjectId)
+        )
+    }
+
+    /// Whether the row of `subject` posts NCBI's error messages of its read of the subject's
+    /// definition line: a read of the title of the writer's key `key` posts (`titles`), the row's
+    /// fields read the definition line (`TabularSpec::reads_defline`) and the subject block reaches
+    /// `ExtractBlastDefline` (`reads_title`). The one gate of the rows of the five programs, which
+    /// then write the posts (`QueryWarnings::title_read`, `TitleDecodes::write_read`).
+    pub fn title_posts(
+        &self,
+        subject: &TabularSubject<'_>,
+        titles: Option<&crate::report::query_warnings::TitleDecodes>,
+        key: u32,
+    ) -> bool {
+        titles.is_some_and(|titles| titles.of(key).is_some())
+            && self.spec.reads_defline()
+            && self.reads_title(subject)
+    }
+
     /// The exception that ends the run at `program`'s row of `subject` with the engine's
     /// identities `num_ident` (`TabularSpec::row_throw` is `EndsRun` for a subject whose load
     /// throws, `SubjectLookup::Throws`: its first row that reads it, the first row of HSPs with
-    /// identities where `nident` alone reads it, as `report::db_subject::HitLoads::of` takes the
+    /// identities where `nident` alone reads it, as `report::db_subject::HitLoads::of_call` takes the
     /// run to end there): the row is not written, and the caller writes the rows before it and
     /// returns the exception (`run_end`); `None` for every other row (a row of such a subject that
     /// reads nothing of it is written as any other).
@@ -2102,7 +2588,9 @@ impl<'a> TabularWriter<'a> {
         let SubjectLookup::Throws(thrown) = subject.lookup else {
             return None;
         };
-        (self.spec.row_throw(program, num_ident)
+        (self
+            .spec
+            .row_throw_for(program, num_ident, thrown.bioseq_only)
             == Some(crate::report::db_subject::AfterThrow::EndsRun))
         .then_some(thrown.exception)
     }
@@ -2117,7 +2605,9 @@ impl<'a> TabularWriter<'a> {
     /// One row (`SetFields` then `Print`) of the result set whose formatter state is `rows`,
     /// appended to `out`. A row whose subject lookup fails (`fails`) is given `kept`, the subject
     /// of `rows.last_found()` (`None` before a row that found its subject), whose titles,
-    /// taxonomy and `sall*` it shows as NCBI's members keep them; other rows ignore it.
+    /// taxonomy and `sall*` it shows as NCBI's members keep them; other rows ignore it. `Some`: the
+    /// row stops where NCBI has no result (`row_stop_field`), after the fields before it, and the
+    /// caller ends the run with the bytes so far (`row_stop_end`).
     pub fn row(
         &self,
         out: &mut Vec<u8>,
@@ -2126,13 +2616,31 @@ impl<'a> TabularWriter<'a> {
         subject: &TabularSubject<'_>,
         kept: Option<&TabularSubject<'_>>,
         hsp: &TabularHsp<'_>,
-    ) {
+    ) -> Option<RowStop> {
+        // The counts inside the query row's aligned range (`TabularHsp::ops`).
+        let hsp = &hsp.within_query_range();
         if let Some(stage) = self.spec.failed_stage(subject.lookup) {
-            self.failed_row(out, rows, query, subject, kept, hsp, stage);
-            return;
+            return self.failed_row(out, rows, query, subject, kept, hsp, stage);
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878,900-908,1071-1085
+        // When no field of the subject block is requested, an empty Bioseq handle enters the
+        // alignment block of `SetFields` and throws before `Print` writes any byte of this row.
+        if let SubjectLookup::Failed(failed) = subject.lookup {
+            if failed.empty_handle {
+                if let Some(kind) =
+                    self.spec
+                        .empty_handle_stop(self.program, self.translated, hsp.s_frame < 0)
+                {
+                    return Some(RowStop {
+                        subject: subject.index,
+                        kind,
+                        lineless: false,
+                    });
+                }
+            }
         }
         rows.found(subject.index);
-        self.found_row(out, query, subject, hsp);
+        self.found_row(out, query, subject, hsp)
     }
 
     /// The row of a subject whose lookup fails at `stage`: the fields before the catch (the
@@ -2140,43 +2648,11 @@ impl<'a> TabularWriter<'a> {
     /// and the kept members of the result set (`TabularRows`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:771-797
-    /// ```c++
-    ///     if (x_IsFieldRequested(eQuerySeqId) || x_IsFieldRequested(eQueryGi) ||
-    ///         x_IsFieldRequested(eQueryAccession) ||
-    ///         x_IsFieldRequested(eQueryAccessionVersion) ||
-    ///         x_IsFieldRequested(eQueryCovSeqalign)) {
-    ///         try {
-    ///             // FIXME: do this only if the query has changed
-    ///             const CBioseq_Handle& query_bh =
-    ///                 scope.GetBioseqHandle(align.GetSeq_id(0));
-    ///             SetQueryId(query_bh);
-    ///             if(m_QueryRange.NotEmpty())
-    ///             	m_QueryLength = m_QueryRange.GetLength();
-    ///             else
-    ///             	m_QueryLength = query_bh.GetBioseqLength();
-    ///             x_SetQueryCovSeqalign(align, m_QueryLength);
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:169-194
-    /// ```c++
-    ///     case CBlastTabularInfo::eAccession:
-    ///     {
-    ///         CConstRef<CSeq_id> accid = FindBestChoice(id, CSeq_id::Score);
-    ///         accid->GetLabel(&id_str, CSeq_id::eContent, 0);
-    ///         break;
-    ///     }
-    ///     ...
-    ///     case CBlastTabularInfo::eGi:
-    ///         id_str = NStr::NumericToString(FindGi(id));
-    ///         break;
-    ///     default: break;
-    ///     }
-    ///
-    ///     if (id_str == NcbiEmptyString)
-    ///         id_str = "Unknown";
-    /// ```
     /// `sseqid` of the empty `m_SubjectId` (`SetSubjectId` threw) is `Unknown` and `sgi` 0;
-    /// `sacc` and `saccver` read a null `FindBestChoice` (NCBI stops: `failed_lookup_stop`, before
-    /// the report), so no row of this writer prints them. Where only `x_SetSubjectIds` threw, the
+    /// `sacc` and `saccver` read a null `FindBestChoice`, where NCBI stops (`row_stop_field`):
+    /// the row ends after the delimiter before that field, without its newline, and gives the
+    /// stop (`RowStop`), as at a first row's `staxid`. Where only `x_SetSubjectIds` threw, the
     /// subject's own ids and length were set. Where the load threw (`FailedStage::Bioseq`), the
     /// subject ids are the kept subject's (the empty ones before a row that found its subject,
     /// or after a row that emptied them).
@@ -2192,13 +2668,22 @@ impl<'a> TabularWriter<'a> {
         kept: Option<&TabularSubject<'_>>,
         hsp: &TabularHsp<'_>,
         stage: FailedStage,
-    ) {
+    ) -> Option<RowStop> {
         let spec = self.spec;
+        let stop = match subject.lookup {
+            SubjectLookup::Failed(failed) => Some(failed.failure()),
+            SubjectLookup::Throws(_) => Some(LookupFailure::thrown()),
+            SubjectLookup::MapLength(thrown) => Some(thrown.failure()),
+            SubjectLookup::Found => None,
+        }
+        .and_then(|failure| row_stop_field(Some(spec), failure, !rows.started));
+        rows.started = true;
         // The Seq-align id that the catch pushes, and where `x_SetSubjectIds` threw, the lists
         // of the definition lines before the one that throws.
         let (pushed, pushed_gi, lines): ([&[u8]; 2], i64, _) = match subject.lookup {
             SubjectLookup::Failed(failed) => ([failed.full, failed.accession], 0, failed.all_ids),
             SubjectLookup::Throws(thrown) => ([thrown.full, thrown.accession], thrown.gi, None),
+            SubjectLookup::MapLength(thrown) => ([thrown.full, thrown.accession], thrown.gi, None),
             SubjectLookup::Found => ([&[][..], &[][..]], 0, None),
         };
         if stage == FailedStage::SubjectId {
@@ -2224,7 +2709,7 @@ impl<'a> TabularWriter<'a> {
                 lists
             });
             // `x_SetSubjectIds` clears the lists and pushes the lists of the definition lines
-            // before the one that throws; `SetSubjectId(list)` of the catch pushes the Seq-align id
+            // before the one that throws; `SetSubjectId` of `list` in the catch pushes the Seq-align id
             // (tabular.cpp:1374-1378).
             if stage == FailedStage::SubjectIds {
                 lists.iter_mut().for_each(Vec::clear);
@@ -2263,16 +2748,25 @@ impl<'a> TabularWriter<'a> {
         ]);
         let names = kept.map(|kept| RowNames::of(spec, kept));
         let subject_set = stage == FailedStage::SubjectIds;
+        // `SetSubjectId` set `m_SubjectId` before the throw (`SubjectIds`, `Length`).
+        let own_id = subject_set || stage == FailedStage::Length;
         for (i, field) in spec.fields.iter().enumerate() {
             if i > 0 {
-                out.extend_from_slice(spec.delimiter.as_bytes());
+                out.extend_from_slice(&spec.delimiter);
+            }
+            if let Some((_, reason)) = stop.filter(|&(at, _)| at == i) {
+                return Some(RowStop {
+                    subject: subject.index,
+                    kind: RowStopKind::Refused(reason),
+                    lineless: false,
+                });
             }
             if kept_by_failed_row(*field) {
                 match (kept, &names) {
                     (Some(kept), Some(names)) => self.subject_field(out, *field, kept, names),
                     // Before a row that found its subject: the members as constructed (empty).
-                    // `staxid` reads an uninitialised `m_SubjectTaxId` there
-                    // (`failed_lookup_stop`, before the report).
+                    // `staxid` reads an uninitialised `m_SubjectTaxId` there in a first row
+                    // (`row_stop_field`, which stopped above).
                     _ => {
                         let quoted = spec.is_csv()
                             && matches!(
@@ -2311,21 +2805,47 @@ impl<'a> TabularWriter<'a> {
                 QueryAccessionVersion => out.extend_from_slice(query.accession_version),
                 QueryGi => push_num(out, query.gi as usize),
                 QueryLength => push_num(out, if query_block { query.length } else { 0 }),
-                SubjectSeqId if subject_set => out.extend_from_slice(subject.id),
-                SubjectAccession if subject_set => out.extend_from_slice(subject.accession),
-                SubjectAccessionVersion if subject_set => {
+                SubjectSeqId if own_id => out.extend_from_slice(subject.id),
+                SubjectAccession if own_id => out.extend_from_slice(subject.accession),
+                SubjectAccessionVersion if own_id => {
                     out.extend_from_slice(subject.accession_version)
                 }
-                SubjectGi if subject_set => push_num(out, subject.gi),
+                SubjectGi if own_id => push_num(out, subject.gi),
                 SubjectSeqId => out.extend_from_slice(b"Unknown"),
                 SubjectGi => push_num(out, 0),
                 SubjectAccession | SubjectAccessionVersion => {}
                 SubjectAllSeqIds => out.extend_from_slice(list(0)),
                 SubjectAllGis => out.extend_from_slice(list(1)),
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
+                // Where `x_SetSubjectIds` pushed a definition line without a Seq-id before the
+                // line that threw, `x_PrintSubjectAllAccessions` stops there with the same null
+                // pointer after the earlier lines' accessions and `;`.
+                SubjectAllAccessions
+                    if subject_set
+                        && lines.unwrap_or_default().iter().any(|line| line.lineless) =>
+                {
+                    for (n, line) in lines.unwrap_or_default().iter().enumerate() {
+                        if n > 0 {
+                            out.push(b';');
+                        }
+                        if line.lineless {
+                            return Some(RowStop {
+                                subject: subject.index,
+                                kind: RowStopKind::Refused(RowRefusal::LinelessAccession),
+                                lineless: true,
+                            });
+                        }
+                        out.extend_from_slice(&line.accession);
+                    }
+                }
                 SubjectAllAccessions => out.extend_from_slice(list(2)),
                 SubjectLength => push_num(out, if subject_set { subject.length } else { 0 }),
-                Evalue => out.extend_from_slice(format_evalue_ncbi_tabular(hsp.evalue).as_bytes()),
-                BitScore => out.extend_from_slice(format_bitscore_ncbi(hsp.bit_score).as_bytes()),
+                Evalue => {
+                    write_evalue_ncbi_tabular_raw(out, hsp.evalue).expect("a Vec takes every byte")
+                }
+                BitScore => {
+                    write_bitscore_ncbi(out, hsp.bit_score).expect("a Vec takes every byte")
+                }
                 Score => push_num(out, hsp.score),
                 PercentIdentical => out.extend_from_slice(b"0.000"),
                 PercentPositives => out.extend_from_slice(b"0.00"),
@@ -2340,6 +2860,7 @@ impl<'a> TabularWriter<'a> {
             }
         }
         out.push(b'\n');
+        None
     }
 
     /// The row of a subject whose lookup does not fail. Inline in its one caller (`row`), so that
@@ -2352,25 +2873,31 @@ impl<'a> TabularWriter<'a> {
         query: &TabularQuery<'_>,
         subject: &TabularSubject<'_>,
         hsp: &TabularHsp<'_>,
-    ) {
+    ) -> Option<RowStop> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-1027
         // (the identities and positives counted again from the rows, and the BTOP string). A pair
         // of letters is scored only by the matrix of a writer whose report prints the positives
         // (`new`).
         let (num_ident, positives) = match hsp.rows {
             Some((qrow, srow)) => {
-                let (mut ident, mut positive) = (0usize, 0usize);
-                for (&q, &s) in qrow.iter().zip(srow) {
-                    if q == s {
-                        ident += 1;
-                        positive += 1;
-                    } else if self.matrix.is_some_and(|matrix| {
-                        crate::utils::matrix::protein_display_score(matrix, q, s) > 0
-                    }) {
-                        positive += 1;
+                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+                if !has_any_end_gaps(hsp.ops) {
+                    let (mut ident, mut positive) = (0usize, 0usize);
+                    for (&q, &s) in qrow.iter().zip(srow) {
+                        if q == s {
+                            ident += 1;
+                            positive += 1;
+                        } else if self.matrix.is_some_and(|matrix| {
+                            crate::utils::matrix::protein_display_score(matrix, q, s) > 0
+                        }) {
+                            positive += 1;
+                        }
                     }
+                    (ident, positive)
+                } else {
+                    count_row_ident_and_positives_end_gaps(qrow, srow, hsp.ops, self.matrix)
                 }
-                (ident, positive)
             }
             None => (hsp.num_ident, hsp.num_ident),
         };
@@ -2388,7 +2915,7 @@ impl<'a> TabularWriter<'a> {
         let names = RowNames::of(spec, subject);
         for (i, field) in spec.fields.iter().enumerate() {
             if i > 0 {
-                out.extend_from_slice(spec.delimiter.as_bytes());
+                out.extend_from_slice(&spec.delimiter);
             }
             match field {
                 QuerySeqId => out.extend_from_slice(query.id),
@@ -2400,17 +2927,25 @@ impl<'a> TabularWriter<'a> {
                 SubjectAccession => out.extend_from_slice(subject.accession),
                 SubjectAccessionVersion => out.extend_from_slice(subject.accession_version),
                 SubjectGi => push_num(out, subject.gi),
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
+                // `x_PrintSubjectAllAccessions`: writes `;` and each earlier line's accession
+                // before `s_GetSeqIdListString` throws on a definition line without a Seq-id.
+                SubjectAllAccessions if !subject.all_ids.is_empty() => {
+                    for (n, ids) in subject.all_ids.iter().enumerate() {
+                        if n > 0 {
+                            out.push(b';');
+                        }
+                        if ids.lineless {
+                            return Some(RowStop {
+                                subject: subject.index,
+                                kind: RowStopKind::Refused(RowRefusal::LinelessAccession),
+                                lineless: true,
+                            });
+                        }
+                        out.extend_from_slice(&ids.accession);
+                    }
+                }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:224-231
-                // ```c++
-                // void CBlastTabularInfo::x_PrintSubjectAllSeqIds(void)
-                // {
-                //     ITERATE(vector<list<CRef<CSeq_id> > >, iter, m_SubjectIds) {
-                //         if (iter != m_SubjectIds.begin())
-                //             m_Ostream << ";";
-                //         m_Ostream << s_GetSeqIdListString(*iter, eFullId);
-                //     }
-                // }
-                // ```
                 // `x_PrintSubjectAllGis` and `x_PrintSubjectAllAccessions` (tabular.cpp:238-264)
                 // are the same loop with `eGi` and `eAccession`.
                 SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions => {
@@ -2421,24 +2956,31 @@ impl<'a> TabularWriter<'a> {
                 QueryEnd => push_num(out, hsp.q_end),
                 SubjectStart => push_num(out, hsp.s_start),
                 SubjectEnd => push_num(out, hsp.s_end),
-                QuerySeq => {
-                    push_alignment_row(out, hsp.rows.map_or(&[][..], |rows| rows.0), hsp.end_gaps)
+                QuerySeq => push_alignment_row(
+                    out,
+                    hsp.rows.map_or(&[][..], |rows| rows.0),
+                    hsp.ops,
+                    AlignRow::Query,
+                ),
+                SubjectSeq => push_alignment_row(
+                    out,
+                    hsp.rows.map_or(&[][..], |rows| rows.1),
+                    hsp.ops,
+                    AlignRow::Subject,
+                ),
+                Evalue => {
+                    write_evalue_ncbi_tabular_raw(out, hsp.evalue).expect("a Vec takes every byte")
                 }
-                SubjectSeq => {
-                    push_alignment_row(out, hsp.rows.map_or(&[][..], |rows| rows.1), hsp.end_gaps)
+                BitScore => {
+                    write_bitscore_ncbi(out, hsp.bit_score).expect("a Vec takes every byte")
                 }
-                Evalue => out.extend_from_slice(format_evalue_ncbi_tabular(hsp.evalue).as_bytes()),
-                BitScore => out.extend_from_slice(format_bitscore_ncbi(hsp.bit_score).as_bytes()),
                 Score => push_num(out, hsp.score),
                 AlignmentLength => push_num(out, hsp.length),
                 PercentIdentical => out.extend_from_slice(
                     format_percent_identity_ncbi(num_ident, hsp.length, 3).as_bytes(),
                 ),
                 NumIdentical => push_num(out, num_ident),
-                // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:543-547
-                // ```c++
-                //     int num_mismatches = m_AlignLength - m_NumIdent - m_NumGaps;
-                // ```
+                // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:478
                 Mismatches => push_num(out, hsp.length as i64 - num_ident as i64 - hsp.gaps as i64),
                 Positives => push_num(out, positives),
                 GapOpenings => push_num(out, hsp.gap_opens),
@@ -2456,7 +2998,7 @@ impl<'a> TabularWriter<'a> {
                 SubjectFrame => push_num(out, frames(hsp).1),
                 Btop => {
                     if let Some((qrow, srow)) = hsp.rows {
-                        write_btop(out, qrow, srow, hsp.end_gaps);
+                        write_btop(out, qrow, srow, hsp.ops);
                     }
                 }
                 SubjectTaxId | SubjectTaxIds | SubjectSciName | SubjectCommonName
@@ -2464,13 +3006,7 @@ impl<'a> TabularWriter<'a> {
                 | SubjectBlastNames | SubjectSuperKingdoms | SubjectTitle | SubjectAllTitles => {
                     self.subject_field(out, *field, subject, &names)
                 }
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1064-1070
-                // ```c++
-                //         	if(!subject_is_na)
-                //         		m_SubjectStrand = NA;
-                //         	else
-                //         		m_SubjectStrand = ((s_start - s_end) > 0 )? "minus":"plus";
-                // ```
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1063-1070
                 SubjectStrand => out.extend_from_slice(if !subject.nucleotide {
                     NA
                 } else if hsp.s_start - hsp.s_end > 0 {
@@ -2484,6 +3020,7 @@ impl<'a> TabularWriter<'a> {
             }
         }
         out.push(b'\n');
+        None
     }
 
     /// A field of `subject` that a row whose lookup fails keeps from the last row that found its
@@ -2517,31 +3054,6 @@ impl<'a> TabularWriter<'a> {
             // plural names `N/A`; the scientific, common and blast names are quoted in a CSV
             // (`NStr::Quote`, so `N/A` too and an empty name not), the super kingdoms never.
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:337-359
-            // ```c++
-            // void CBlastTabularInfo::x_PrintSubjectSciName()
-            // {
-            // 	if(m_SubjectSciName == kEmptyStr) {
-            // 		m_Ostream << NA;
-            // 		return;
-            // 	}
-            // 	m_Ostream << (x_IsCsv() ? NStr::Quote(m_SubjectSciName) : m_SubjectSciName);
-            // }
-            //
-            // void CBlastTabularInfo::x_PrintSubjectSciNames()
-            // {
-            //     CNcbiOstrstream oss;
-            // 	if(m_SubjectSciNames.empty()) {
-            // 		oss << NA;
-            // 	} else {
-            //         ITERATE(vector<string>, iter, m_SubjectSciNames) {
-            //              if (iter != m_SubjectSciNames.begin())
-            //                  oss << ";";
-            //              oss << *iter;
-            //         }
-            //     }
-            //     const string output = CNcbiOstrstreamToString(oss);
-            //     m_Ostream << (x_IsCsv() ? NStr::Quote(output) : output);
-            // ```
             SubjectSciName | SubjectCommonName | SubjectBlastName | SubjectSuperKingdom => {
                 let name = match field {
                     SubjectSciName => names.sci,
@@ -2576,47 +3088,6 @@ impl<'a> TabularWriter<'a> {
                 }
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:387-440
-            // ```c++
-            // void CBlastTabularInfo::x_PrintSubjectAllTitles ()
-            // {
-            // 	if(m_SubjectDefline.NotEmpty() && m_SubjectDefline->CanGet() &&
-            // 	   m_SubjectDefline->IsSet() && !m_SubjectDefline->Get().empty())
-            // 	{
-            // 		const list<CRef<CBlast_def_line> > & defline = m_SubjectDefline->Get();
-            // 		list<CRef<CBlast_def_line> >::const_iterator iter = defline.begin();
-            // 		for(; iter != defline.end(); ++iter)
-            // 		{
-            // 			if (iter != defline.begin())
-            // 						 m_Ostream << "<>";
-            //
-            // 			if((*iter)->IsSetTitle())
-            // 			{
-            // 				if((*iter)->GetTitle().empty())
-            // 					m_Ostream << NA;
-            // 				else
-            // 					m_Ostream << (*iter)->GetTitle();
-            // 			}
-            // 			else
-            // 				m_Ostream << NA;
-            // 		}
-            // 	}
-            // 	else
-            // 		m_Ostream << NA;
-            //
-            // }
-            //
-            // void CBlastTabularInfo::x_PrintSubjectTitle()
-            // ...
-            // 			if(defline.front()->IsSetTitle())
-            // 			{
-            // 				if(defline.front()->GetTitle().empty())
-            // 					m_Ostream << NA;
-            // 				else
-            // 					m_Ostream << defline.front()->GetTitle();
-            // 			}
-            // 			else
-            // 				m_Ostream << NA;
-            // ```
             // `x_PrintSubjectTitle` is the `stitle` arm below, `x_PrintSubjectAllTitles` the
             // `salltitles` arm after it. An absent title is empty in `titles`, so both read as
             // `N/A`.
@@ -2675,30 +3146,6 @@ fn push_defline_id(out: &mut Vec<u8>, field: TabularField, ids: &DeflineIds) {
 /// scientific and common names with `N/A` so that their list matches the taxids.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:612-633
-/// ```c++
-///         try {
-///         	SSeqDBTaxInfo taxinfo;
-///             CSeqDB::GetTaxInfo(m_SubjectTaxId, taxinfo);
-///             m_SubjectSciName = taxinfo.scientific_name;
-///             m_SubjectCommonName = taxinfo.common_name;
-///             if(s_IsValidName(taxinfo.blast_name)) {
-///             	m_SubjectBlastName = taxinfo.blast_name;
-///             }
-///
-///             if(s_IsValidName(taxinfo.s_kingdom)) {
-///             	m_SubjectSuperKingdom = taxinfo.s_kingdom;
-///             }
-///
-///         } catch (const CException&) {
-///         	//only put fillers in if we are going to show tax id
-///             // the fillers are put in so that the name list would
-///             // match the taxid list
-///             if(x_IsFieldRequested(eSubjectTaxIds) ) {
-///             	m_SubjectSciName = NA;
-///                 m_SubjectCommonName = NA;
-///             }
-///         }
-/// ```
 #[derive(Default)]
 struct RowNames<'a> {
     sci: &'a [u8],
@@ -2786,36 +3233,20 @@ fn push_coverage(out: &mut Vec<u8>, value: i32) {
     }
 }
 
-/// The BTOP string of two rows.
+/// The BTOP string of two rows, the columns of the edit script `ops` (`TabularHsp::ops`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1001-1027
-/// ```c++
-///             for (unsigned int i = 0;
-///                  i < min(m_QuerySeq.size(), m_SubjectSeq.size());
-///                  ++i) {
-///                 if (m_QuerySeq[i] == m_SubjectSeq[i]) {
-///                     ++num_ident;
-///                     ++num_positives;
-///                     ++num_matches;
-///                 } else {
-///                     if(num_matches > 0) {
-///                         btop_string +=  NStr::Int8ToString(num_matches);
-///                         num_matches=0;
-///                     }
-///                     btop_string += m_QuerySeq[i];
-///                     btop_string += m_SubjectSeq[i];
-/// ```
 /// The rows' end gaps are spaces (`push_alignment_row`), so an end-gap column is the pair of a
 /// letter and a space. Rows without end gaps (every alignment but some Smith-Waterman redos', and
-/// rows whose `-` fill a segment, `end_gaps` false: `TabularHsp::end_gaps`) take the columns as
-/// they are; `end_gap_span` stops at each row's first letter from each end.
-pub fn write_btop(out: &mut Vec<u8>, qrow: &[u8], srow: &[u8], end_gaps: bool) {
+/// the rows of an empty script) take the columns as they are.
+pub fn write_btop(out: &mut Vec<u8>, qrow: &[u8], srow: &[u8], ops: &[GapEditOp]) {
     let columns = qrow.iter().copied().zip(srow.iter().copied());
-    if !end_gaps {
+    if !has_any_end_gaps(ops) {
         write_btop_columns(out, columns);
         return;
     }
-    let (q_span, s_span) = (end_gap_span(qrow, |_| false), end_gap_span(srow, |_| false));
+    let q_span = row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, qrow.len()));
+    let s_span = row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, srow.len()));
     if q_span == (0, qrow.len()) && s_span == (0, srow.len()) {
         write_btop_columns(out, columns);
     } else {
@@ -2850,7 +3281,7 @@ fn write_btop_columns(out: &mut Vec<u8>, columns: impl Iterator<Item = (u8, u8)>
 }
 
 /// The letter of column `column` of a row whose columns between its end gaps are `span`
-/// (`end_gap_span`): NCBI's end character, a space, outside them.
+/// (`serial::seqalign::RowEndGaps::span`): NCBI's end character, a space, outside them.
 fn end_char(letter: u8, column: usize, span: (usize, usize)) -> u8 {
     if column < span.0 || column >= span.1 {
         b' '
@@ -2859,23 +3290,44 @@ fn end_char(letter: u8, column: usize, span: (usize, usize)) -> u8 {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// Identities and positives of tabular rows that carry leading or trailing end gaps (rendered as
+/// spaces rather than `-`).
+#[cold]
+#[inline(never)]
+fn count_row_ident_and_positives_end_gaps(
+    qrow: &[u8],
+    srow: &[u8],
+    ops: &[GapEditOp],
+    matrix: Option<ScoringMatrix>,
+) -> (usize, usize) {
+    let q_span = row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, qrow.len()));
+    let s_span = row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, srow.len()));
+    let (mut ident, mut positive) = (0usize, 0usize);
+    for (col, (&q, &s)) in qrow.iter().zip(srow).enumerate() {
+        let q = end_char(q, col, q_span);
+        let s = end_char(s, col, s_span);
+        if q == s {
+            ident += 1;
+            positive += 1;
+        } else if matrix.is_some_and(|m| crate::utils::matrix::protein_display_score(m, q, s) > 0) {
+            positive += 1;
+        }
+    }
+    (ident, positive)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
-// ```c++
-//         alnVec->SetGapChar('-');
-//         alnVec->SetGenCode(m_QueryGeneticCode, 0);
-//         alnVec->SetGenCode(m_DbGeneticCode, 1);
-//         alnVec->GetWholeAlnSeqString(0, m_QuerySeq);
-//         alnVec->GetWholeAlnSeqString(1, m_SubjectSeq);
-// ```
-/// `qseq` or `sseq`: the row with `-` for its inner gaps and a space (NCBI's end character, which
-/// the tabular writer does not set) for its end gaps (`end_gap_span`), where it has some
-/// (`end_gaps`, `TabularHsp::end_gaps`).
-fn push_alignment_row(out: &mut Vec<u8>, row: &[u8], end_gaps: bool) {
-    let span = if end_gaps {
-        end_gap_span(row, |_| false)
-    } else {
-        (0, row.len())
-    };
+/// `qseq` or `sseq`: the row `row` (`which`) of the edit script `ops` with `-` for its inner gaps
+/// and a space (NCBI's end character, which the tabular writer does not set) for its end gaps
+/// (`serial::seqalign::row_end_gaps`, `TabularHsp::ops`), where it has some.
+fn push_alignment_row(out: &mut Vec<u8>, row: &[u8], ops: &[GapEditOp], which: AlignRow) {
+    if !has_any_end_gaps(ops) {
+        out.extend_from_slice(row);
+        return;
+    }
+    let span = row_end_gaps(ops, which).span(ops_span_len(ops, row.len()));
     if span == (0, row.len()) {
         out.extend_from_slice(row);
         return;
@@ -2891,17 +3343,7 @@ fn push_alignment_row(out: &mut Vec<u8>, row: &[u8], end_gaps: bool) {
 /// (inclusive, 0-based, any order): the length of their union in percent of `query_length`,
 /// 0.5 added below 99, cut to an integer; -1 (`N/A`) when nothing is covered.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-640
-/// ```c++
-///        	if((check_type & eQueryCovPerSubj)) {
-///        		int master_coverage = align_format::CAlignFormatUtil::GetMasterCoverage(tmp_align_set);
-///        		if (master_coverage)
-///         	{
-///            		double subj_coverage = 100.0 * (double) master_coverage/ (double) query_len;
-///            		if(subj_coverage < 99)
-///            			subj_coverage +=0.5;
-///            		(*left_it)->SetNamedScore ("seq_percent_coverage", (int) subj_coverage);
-/// ```
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2940-2985
 /// (`s_MergeRangeList`: sorted by start, a range that intersects the last is merged).
 pub fn coverage_percent(covered: usize, query_length: usize) -> i32 {
@@ -2937,1124 +3379,119 @@ pub fn union_length(ranges: &mut [(u64, u64)]) -> usize {
     total as usize
 }
 
-/// The HSP's query coverage in percent cut to an integer (`qcovhsp`): `x_SetQueryCovSeqalign`
-/// reads the Seq-align's `hsp_percent_coverage` (`Blast_HSPGetQueryCoverage` of the HSP's query
-/// context: `query_span` letters of a context of `query_length`).
-pub fn hsp_coverage(query_span: i32, query_length: i32) -> i32 {
-    crate::report::serial::seqalign::query_coverage(0, query_span, query_length) as i32
+/// What the rows of one hit list of a query's tabular report show for `qcovs` and `qcovus`
+/// (`subject_coverage`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SubjectCoverage {
+    /// The coverage of the HSPs of the lists of this range, the first of which is this one.
+    Group(std::ops::Range<usize>),
+    /// The coverage of the group's first list.
+    Kept,
+    /// `N/A`.
+    Unset,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:612-660
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:707-735
+/// What the rows of each hit list `lists[i]` of a query's tabular report show for `qcovs` and
+/// `qcovus` (`InsertSubjectScores`, then `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of
+/// each row), `subject_of` giving the subject of a list (`None` for a list without HSPs): the
+/// lists that follow each other and whose subjects `joins` (`blast_xml::hit_ranges`: their
+/// Seq-align ids match) are one group, whose coverage, of the HSPs of all its lists, its first
+/// list's rows show; a later list's rows show that coverage where its subject is a copy of the
+/// one before it (`copies`: the same FASTA id, which the rows compare), else `N/A`, as do those of
+/// the group's lists after it (the rows forget the coverage). A list without HSPs is `Unset`.
+pub fn subject_coverage<T>(
+    lists: &[T],
+    subject_of: impl Fn(&T) -> Option<usize>,
+    joins: impl Fn(usize, usize) -> bool,
+    copies: impl Fn(usize, usize) -> bool,
+) -> Vec<SubjectCoverage> {
+    let mut coverage = vec![SubjectCoverage::Unset; lists.len()];
+    for range in super::blast_xml::hit_ranges(lists, &subject_of, joins) {
+        let mut previous = subject_of(&lists[range.start]);
+        let mut kept = true;
+        for (index, list) in lists
+            .iter()
+            .enumerate()
+            .take(range.end)
+            .skip(range.start + 1)
+        {
+            let Some(s_idx) = subject_of(list) else {
+                continue;
+            };
+            kept &= previous.is_some_and(|previous| previous == s_idx || copies(previous, s_idx));
+            if kept {
+                coverage[index] = SubjectCoverage::Kept;
+            }
+            previous = Some(s_idx);
+        }
+        let start = range.start;
+        coverage[start] = SubjectCoverage::Group(range);
+    }
+    coverage
+}
+
+/// The query coverage of the HSPs of one subject in percent cut to an integer (`qcovhsp`), the
+/// one rule of every program: `x_SetQueryCovSeqalign` reads the `hsp_percent_coverage` of the
+/// Seq-align that the formatter gets, which `Blast_HSPGetQueryCoverage` makes of the HSP's span,
+/// its letters in its query context, and the context's length, the length that the program's
+/// Seq-align builder gives it (the searched letters; a translated query's span is residues of its
+/// frame). Where that Seq-align has no such score, it counts the Seq-align's own span of the
+/// query (letters of the record: a translated query's nucleotides) against the tabular query
+/// length (`m_QueryLength`: the `-query_loc` range as given, tabular.cpp:786-790).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1397-1447
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1308-1309,1382-1383
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3162-3205
+/// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:518-533
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:737-747
+/// A gapped search makes one Seq-align per HSP, with its scores. An ungapped search makes one
+/// Seq-align of a subject's HSPs, each a Dense-diag (BLASTN, BLASTP) or a Std-seg (the
+/// translated programs) with its scores. The formatter splits a Seq-align of several into one per
+/// HSP that takes those scores, and keeps one of a single HSP as it is: its scores are on the
+/// Dense-diag or Std-seg, and `x_GetNamedScore` reads only the Seq-align's own, so the span
+/// counts against the tabular query length. In BLASTN, BLASTP and TBLASTN both spans are the
+/// HSP's query letters, so the counts differ only where the range as given passes the record's
+/// end.
+///
+/// Everything the choice reads belongs to the subject (`of_subject`), so a report makes it once
+/// per subject and its rows only divide (`of_hsp`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryCoveragePerHsp {
+    /// The Seq-align's own span counts (a subject's single HSP of an ungapped search), not the
+    /// HSP's span in its context.
+    seqalign: bool,
+    /// The length that the counted span divides.
+    length: i32,
+}
+
+impl QueryCoveragePerHsp {
+    /// The rule of a subject's `hsps` HSPs of a search that is `ungapped` or not: their spans
+    /// in a query context of `context_length`, or the Seq-align's span against `query_length`.
+    pub fn of_subject(ungapped: bool, hsps: usize, context_length: i32, query_length: i32) -> Self {
+        if ungapped && hsps == 1 {
+            Self {
+                seqalign: true,
+                length: query_length,
+            }
+        } else {
+            Self {
+                seqalign: false,
+                length: context_length,
+            }
+        }
+    }
+
+    /// The `qcovhsp` of one of the subject's HSPs: `span` letters in its query context,
+    /// `seqalign_span` in its Seq-align.
+    #[inline]
+    pub fn of_hsp(self, span: i32, seqalign_span: i32) -> i32 {
+        let covered = if self.seqalign { seqalign_span } else { span };
+        crate::report::serial::seqalign::query_coverage(0, covered, self.length) as i32
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fields_follow_ncbis_rules() {
-        assert_eq!(parse_fields(""), STD_FIELDS.to_vec());
-        assert_eq!(parse_fields("bogus"), STD_FIELDS.to_vec());
-        assert_eq!(
-            parse_fields("qseqid  sseqid qseqid -qseqid evalue"),
-            vec![SubjectSeqId, Evalue]
-        );
-        let mut std_less = STD_FIELDS.to_vec();
-        std_less.retain(|field| *field != Evalue);
-        std_less.push(QueryCovHsp);
-        assert_eq!(parse_fields("std -evalue qcovhsp"), std_less);
-        for (index, (name, field, _)) in FIELDS.iter().enumerate() {
-            assert_eq!(*field as usize, index);
-            assert_eq!(TabularField::from_name(name), Some(*field));
-        }
-    }
-
-    // Line DBID P1: with NCBI's prefetch off, the rows read the subject's Bioseq (and look its
-    // taxids up) only for these fields (review 1 of P1, field by field against NCBI 2.17.0); P2
-    // (review 1): in the translated programs also for the subject's frame with a coordinate; L1
-    // (review 2 of P2): `nident` without another field of the block only on rows with identities.
-    #[test]
-    fn rows_read_the_subject_for_its_ids_taxonomy_titles_strand_and_letters() {
-        use crate::blastinput::app::Program;
-        let spec = |fields: &str| TabularSpec {
-            kind: TabularKind::Tabular,
-            fields: parse_fields(fields),
-            delimiter: "\t".into(),
-        };
-        let fetch = |fields: &str, no_fetch: bool| {
-            spec(fields).subject_fetch(if no_fetch {
-                Program::Blastn
-            } else {
-                Program::Blastp
-            })
-        };
-        for (fields, translated) in [
-            ("qseqid sframe", SubjectFetch::Never),
-            ("qseqid frames qcovs", SubjectFetch::Never),
-            ("qseqid sstart sframe", SubjectFetch::Every),
-            ("qseqid qframe frames", SubjectFetch::Every),
-            ("qseqid length sframe", SubjectFetch::Every),
-            ("qseqid qstart qframe slen", SubjectFetch::Never),
-            ("qseqid nident sframe", SubjectFetch::WithIdentities),
-            ("qseqid nident frames sstart", SubjectFetch::Every),
-        ] {
-            for program in [Program::Blastx, Program::Tblastn, Program::Tblastx] {
-                assert_eq!(spec(fields).subject_fetch(program), translated, "{fields}");
-            }
-            let protein = match translated {
-                SubjectFetch::Every if !fields.contains("nident") => SubjectFetch::Never,
-                fetch => fetch,
-            };
-            assert_eq!(
-                spec(fields).subject_fetch(Program::Blastp),
-                protein,
-                "{fields}"
-            );
-            assert_eq!(
-                spec(fields).subject_fetch(Program::Blastn),
-                SubjectFetch::Never,
-                "{fields}"
-            );
-        }
-        for fields in [
-            "qseqid evalue",
-            "qseqid qacc qlen slen qstart qend sstart send evalue bitscore score length gaps gapopen",
-            "qseqid qframe sframe frames qcovs qcovhsp qcovus",
-        ] {
-            assert_eq!(fetch(fields, false), SubjectFetch::Never, "{fields}");
-        }
-        for fields in [
-            "std",
-            "qseqid sseqid",
-            "qseqid sallacc",
-            "qseqid staxid",
-            "qseqid sskingdoms",
-            "qseqid salltitles",
-            "qseqid sstrand",
-            "qseqid sseq",
-            "qseqid btop",
-            "qseqid ppos",
-            "qseqid nident sseqid",
-        ] {
-            assert_eq!(fetch(fields, false), SubjectFetch::Every, "{fields}");
-            assert_eq!(fetch(fields, true), SubjectFetch::Every, "{fields}");
-        }
-        for fields in ["qseqid mismatch", "qseqid pident", "qseqid nident length"] {
-            assert_eq!(fetch(fields, false), SubjectFetch::Every, "{fields}");
-            assert_eq!(fetch(fields, true), SubjectFetch::Never, "{fields}");
-        }
-        for fields in ["qseqid nident", "nident evalue qcovs slen"] {
-            assert_eq!(
-                fetch(fields, false),
-                SubjectFetch::WithIdentities,
-                "{fields}"
-            );
-            assert_eq!(fetch(fields, true), SubjectFetch::Never, "{fields}");
-        }
-        assert!(!SubjectFetch::WithIdentities.reads(0) && SubjectFetch::WithIdentities.reads(1));
-        assert!(SubjectFetch::Every.reads(0) && !SubjectFetch::Never.reads(1));
-    }
-
-    // Line DBID tabfields: a table reads the sequence that NCBI finds by the subject's Seq-align
-    // id where its rows read the Bioseq or letters, or its length (`slen`); NCBI 2.17.0 writes
-    // every other list the same for a subject it finds as another sequence or not at all (probe
-    // `blastdb-ids-20261021/R/tabfields`).
-    #[test]
-    fn tables_read_the_found_sequence_for_the_bioseq_its_letters_and_slen() {
-        use crate::blastinput::app::Program;
-        let spec = |fields: &str| TabularSpec {
-            kind: TabularKind::Tabular,
-            fields: parse_fields(fields),
-            delimiter: "\t".into(),
-        };
-        let all = [
-            Program::Blastp,
-            Program::Blastn,
-            Program::Blastx,
-            Program::Tblastn,
-            Program::Tblastx,
-        ];
-        assert!(all.iter().all(|&program| reads_subject(None, program)));
-        for fields in [
-            "qseqid evalue",
-            "qseqid qlen qstart qend sstart send evalue bitscore score length gaps gapopen qcovhsp",
-            "qseqid qcovs qcovus",
-        ] {
-            for program in all {
-                assert!(!spec(fields).reads_subject(program), "{fields} {program:?}");
-                assert!(!reads_subject(Some(&spec(fields)), program), "{fields}");
-            }
-        }
-        for fields in [
-            "std",
-            "qseqid sseqid",
-            "qseqid slen",
-            "evalue stitle",
-            "qseqid sseq",
-        ] {
-            for program in all {
-                assert!(spec(fields).reads_subject(program), "{fields} {program:?}");
-            }
-        }
-        // BLASTN's formatter counts the identities without the letters; the translated
-        // programs read the subject for its frame.
-        for fields in ["qseqid pident", "qseqid nident", "qseqid mismatch length"] {
-            assert!(!spec(fields).reads_subject(Program::Blastn), "{fields}");
-            assert!(spec(fields).reads_subject(Program::Blastp), "{fields}");
-        }
-        assert!(spec("qseqid sstart sframe").reads_subject(Program::Tblastn));
-        assert!(!spec("qseqid sstart sframe").reads_subject(Program::Blastp));
-    }
-
-    #[test]
-    fn delimiter_conflicts_are_ncbis() {
-        assert!(custom_delimiter_conflict("qseqid staxids", ";")
-            .unwrap()
-            .contains("(staxids)"));
-        assert!(custom_delimiter_conflict("std -frames", "/").is_some());
-        assert!(custom_delimiter_conflict("salltitles", "<>").is_some());
-        assert!(custom_delimiter_conflict("qseqid", ";").is_none());
-        assert!(custom_delimiter_conflict("  ", ";").is_none());
-    }
-
-    #[test]
-    fn default_reports_have_no_spec() {
-        let choice = |spec: &str, delimiter: &str| FormatChoice {
-            number: 6,
-            spec: spec.to_string(),
-            delimiter: delimiter.to_string(),
-        };
-        assert!(TabularSpec::of(ReportFormat::Tabular, &choice("", "")).is_none());
-        assert!(TabularSpec::of(ReportFormat::Tabular, &choice("std", "\t")).is_none());
-        assert!(TabularSpec::of(ReportFormat::TabularWithComments, &choice("", "")).is_none());
-        let csv = TabularSpec::of(ReportFormat::CommaSeparatedValues, &choice("", "")).unwrap();
-        assert_eq!((csv.delimiter.as_str(), csv.fields.len()), (",", 12));
-        let piped = TabularSpec::of(ReportFormat::Tabular, &choice("std", "|")).unwrap();
-        assert_eq!(piped.delimiter, "|");
-    }
-
-    #[test]
-    fn coverage_merges_touching_ranges() {
-        assert_eq!(union_length(&mut [(10, 19), (0, 9), (30, 39)]), 30);
-        assert_eq!(union_length(&mut [(0, 9), (5, 14)]), 15);
-        assert_eq!(coverage_percent(0, 100), -1);
-        assert_eq!(coverage_percent(50, 100), 50);
-        assert_eq!(coverage_percent(995, 1000), 99);
-        assert_eq!(coverage_percent(1000, 1000), 100);
-    }
-
-    // NCBI tabular.cpp:626-633 and 693-700: without the taxonomy database's names, `staxids`
-    // brings `N/A` fillers, quoted in a CSV (the singular names only for a non-zero taxid, the
-    // plural ones once per taxid).
-    #[test]
-    fn taxonomy_names_get_ncbis_fillers() {
-        let row = |format: ReportFormat,
-                   fields: &str,
-                   taxonomy: &TabularTaxonomy,
-                   names: Option<&TabularNames>| {
-            let choice = FormatChoice {
-                number: 10,
-                spec: fields.to_string(),
-                delimiter: String::new(),
-            };
-            let spec = TabularSpec::of(format, &choice).unwrap();
-            let writer = TabularWriter::new(&spec, "BLASTN 2.17.0+", None);
-            let subject = TabularSubject {
-                id: b"s",
-                accession: b"s",
-                accession_version: b"s",
-                gi: 0,
-                all_ids: &[],
-                length: 10,
-                titles: None,
-                taxonomy,
-                names,
-                nucleotide: true,
-                qcovs: -1,
-                qcovus: -1,
-                lookup: SubjectLookup::Found,
-                index: 0,
-            };
-            let hsp = TabularHsp {
-                q_start: 1,
-                q_end: 10,
-                s_start: 1,
-                s_end: 10,
-                evalue: 1e-5,
-                bit_score: 20.0,
-                score: 10,
-                length: 10,
-                gap_opens: 0,
-                gaps: 0,
-                num_ident: 10,
-                q_frame: 1,
-                s_frame: 1,
-                rows: None,
-                end_gaps: true,
-                qcovhsp: 100,
-            };
-            let mut out = Vec::new();
-            writer.row(
-                &mut out,
-                &mut TabularRows::default(),
-                &TabularQuery::local(b"q", 10),
-                &subject,
-                None,
-                &hsp,
-            );
-            String::from_utf8(out).unwrap()
-        };
-        let two = TabularTaxonomy {
-            taxid: 9606,
-            taxids: vec![9606, 10090],
-        };
-        let fields =
-            "ssciname scomname sblastname sskingdom sscinames scomnames sblastnames sskingdoms";
-        assert_eq!(
-            row(
-                ReportFormat::CommaSeparatedValues,
-                &format!("{fields} staxids"),
-                &two,
-                None
-            ),
-            "\"N/A\",\"N/A\",N/A,N/A,\"N/A;N/A\",\"N/A;N/A\",\"N/A\",N/A,9606;10090\n"
-        );
-        assert_eq!(
-            row(
-                ReportFormat::Tabular,
-                &format!("{fields} staxids"),
-                &two,
-                None
-            ),
-            "N/A\tN/A\tN/A\tN/A\tN/A;N/A\tN/A;N/A\tN/A\tN/A\t9606;10090\n"
-        );
-        assert_eq!(
-            row(ReportFormat::CommaSeparatedValues, fields, &two, None),
-            "N/A,N/A,N/A,N/A,\"N/A\",\"N/A\",\"N/A\",N/A\n"
-        );
-        let none = TabularTaxonomy {
-            taxid: 0,
-            taxids: vec![0],
-        };
-        assert_eq!(
-            row(
-                ReportFormat::CommaSeparatedValues,
-                "ssciname sscinames staxid staxids",
-                &none,
-                None
-            ),
-            "N/A,\"N/A\",N/A,0\n"
-        );
-        // NCBI tabular.cpp:612-624 and 669-680 with the names found (RESULTS.md §3 of line OF
-        // taxdb): the plural blast names and super kingdoms are sorted sets, `-` and
-        // `unclassified` are dropped, an empty common name stays empty in the plural list and is
-        // `N/A` alone; a taxid not found gets the fillers.
-        let entry = |taxid, sci: &str, common: &str, blast: &str, kingdom: &str| {
-            let names = crate::seqdb::taxdb::TaxNames {
-                taxid,
-                scientific_name: sci.into(),
-                common_name: common.into(),
-                blast_name: blast.into(),
-                super_kingdom: Ok(kingdom.into()),
-            };
-            (taxid, (Some(names), Vec::new()))
-        };
-        let found = TabularNames {
-            program: "blastp".into(),
-            open: Vec::new(),
-            opened: std::cell::Cell::new(false),
-            answers: [
-                entry(9606, "Homo sapiens", "human", "primates", "Eukaryota"),
-                entry(7777, "Quote \"x\", y; z", "", "-", "Eukaryota"),
-                entry(32630, "synthetic construct", "", "unclassified", "-"),
-            ]
-            .into_iter()
-            .collect(),
-            report: None,
-        };
-        let three = TabularTaxonomy {
-            taxid: 9606,
-            taxids: vec![7777, 9606, 10090, 32630],
-        };
-        assert_eq!(
-            row(
-                ReportFormat::CommaSeparatedValues,
-                &format!("{fields} staxids"),
-                &three,
-                Some(&found)
-            ),
-            "\"Homo sapiens\",\"human\",\"primates\",Eukaryota,\"Quote \\\"x\\\", y; z;Homo sapiens;N/A;synthetic construct\",\";human;N/A;\",\"primates\",Eukaryota,7777;9606;10090;32630\n"
-        );
-        let quote = TabularTaxonomy {
-            taxid: 7777,
-            taxids: vec![7777],
-        };
-        assert_eq!(
-            row(ReportFormat::Tabular, fields, &quote, Some(&found)),
-            "Quote \"x\", y; z\tN/A\tN/A\tEukaryota\tQuote \"x\", y; z\t\tN/A\tEukaryota\n"
-        );
-    }
-
-    // NCBI writes the texts of opening at the first lookup of the report, and a lookup's own
-    // texts at each lookup: the plural names' lookups before the singular one's.
-    #[test]
-    fn row_messages_follow_the_lookups() {
-        let spec = TabularSpec::of(
-            ReportFormat::Tabular,
-            &FormatChoice {
-                number: 6,
-                spec: "ssciname sscinames".to_string(),
-                delimiter: String::new(),
-            },
-        )
-        .unwrap();
-        let names = TabularNames {
-            program: "blastn".into(),
-            open: vec!["open".into()],
-            opened: std::cell::Cell::new(false),
-            answers: [
-                (99990, (None, vec!["offset".into()])),
-                (9606, (None, Vec::new())),
-            ]
-            .into_iter()
-            .collect(),
-            report: None,
-        };
-        let none = TabularTaxonomy::default();
-        assert!(names.row_messages(&spec, &none).is_empty());
-        let last = TabularTaxonomy {
-            taxid: 99990,
-            taxids: vec![9606, 99990],
-        };
-        assert_eq!(
-            String::from_utf8(names.row_messages(&spec, &last)).unwrap(),
-            "Error: [blastn] open\nError: [blastn] offset\nError: [blastn] offset\n"
-        );
-        assert_eq!(
-            String::from_utf8(names.row_messages(&spec, &last)).unwrap(),
-            "Error: [blastn] offset\nError: [blastn] offset\n"
-        );
-    }
-
-    // NCBI tabular.cpp:900-908 (the frames only with a field of `SetCounts`' block, `num_ident >
-    // 0` for `nident`), tabular.cpp:1003-1021 (the positives of the rows by the formatter's
-    // matrix, `GetAsciiProteinMatrix`: U and C count as C-C, a J pair not, `*` with `*` is 1)
-    // and tabular.cpp:1293-1298 (psiblast's round).
-    #[test]
-    fn protein_rows_frames_and_rounds_are_ncbis() {
-        let spec = |format: ReportFormat, fields: &str| {
-            TabularSpec::of(
-                format,
-                &FormatChoice {
-                    number: 6,
-                    spec: fields.to_string(),
-                    delimiter: String::new(),
-                },
-            )
-            .unwrap()
-        };
-        let taxonomy = TabularTaxonomy::default();
-        let subject = TabularSubject {
-            id: b"s",
-            accession: b"s",
-            accession_version: b"s",
-            gi: 0,
-            all_ids: &[],
-            length: 10,
-            titles: None,
-            taxonomy: &taxonomy,
-            names: None,
-            nucleotide: false,
-            qcovs: -1,
-            qcovus: -1,
-            lookup: SubjectLookup::Found,
-            index: 0,
-        };
-        let row = |spec: &TabularSpec, num_ident: usize, rows: Option<(&[u8], &[u8])>| {
-            let writer = TabularWriter::new(spec, "BLASTP 2.17.0+", Some(ScoringMatrix::Blosum62));
-            let hsp = TabularHsp {
-                q_start: 1,
-                q_end: 6,
-                s_start: 1,
-                s_end: 6,
-                evalue: 1e-5,
-                bit_score: 20.0,
-                score: 10,
-                length: 6,
-                gap_opens: 0,
-                gaps: 0,
-                num_ident,
-                q_frame: 1,
-                s_frame: 1,
-                rows,
-                end_gaps: true,
-                qcovhsp: 100,
-            };
-            let mut out = Vec::new();
-            writer.row(
-                &mut out,
-                &mut TabularRows::default(),
-                &TabularQuery::local(b"q", 6),
-                &subject,
-                None,
-                &hsp,
-            );
-            String::from_utf8(out).unwrap()
-        };
-        let frames = spec(ReportFormat::Tabular, "qseqid frames sframe");
-        assert_eq!(row(&frames, 3, None), "q\t0/0\t0\n");
-        let counted = spec(ReportFormat::Tabular, "nident frames sframe");
-        assert_eq!(row(&counted, 0, None), "0\t0/0\t0\n");
-        assert_eq!(row(&counted, 3, None), "3\t1/1\t1\n");
-        let positives = spec(ReportFormat::Tabular, "nident positive mismatch sstrand");
-        assert_eq!(
-            row(&positives, 1, Some((b"UCJ*KA", b"CUJ*IA"))),
-            "3\t5\t3\tN/A\n"
-        );
-        assert_eq!(row(&positives, 1, Some((b"UJ", b"UI"))), "1\t1\t5\tN/A\n");
-        // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:444-449 and
-        // :482-485 (`ppos` and `positive` print the count of the positives, quoted at
-        // `TabularWriter::new`): either field alone keeps the matrix (U-C, C-U, J-J, *-*, A-A
-        // of 6; K-I is -3), so a writer that kept it for one of them only would print 50.00 / 3.
-        let percent = spec(ReportFormat::Tabular, "ppos");
-        assert_eq!(row(&percent, 1, Some((b"UCJ*KA", b"CUJ*IA"))), "83.33\n");
-        let count = spec(ReportFormat::Tabular, "positive");
-        assert_eq!(row(&count, 1, Some((b"UCJ*KA", b"CUJ*IA"))), "5\n");
-        let commented = spec(ReportFormat::TabularWithComments, "qseqid");
-        let writer = TabularWriter::new(
-            &commented,
-            "PSIBLAST 2.17.0+",
-            Some(ScoringMatrix::Blosum62),
-        );
-        let mut out = Vec::new();
-        writer
-            .round_query_header(&mut out, Some(1), b"q1 title", b"db", Some(0))
-            .unwrap();
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "# PSIBLAST 2.17.0+\n# Iteration: 1\n# Query: q1 title\n# Database: db\n# 0 hits found\n"
-        );
-    }
-
-    // NCBI tabular.cpp:219-255 (`sseqid`, `sacc`, `saccver`, `sgi`: the subject's own ids) and
-    // :387-439 (`salltitles` joined by `<>`, `stitle` the first title, an empty one `N/A`); a local
-    // query's id is its `qseqid`, `qacc` and `qaccver` alike.
-    #[test]
-    fn id_columns_are_the_subject_s_own() {
-        let spec = TabularSpec::of(
-            ReportFormat::Tabular,
-            &FormatChoice {
-                number: 6,
-                spec: "qseqid qacc qaccver sseqid sacc saccver sgi stitle salltitles".to_string(),
-                delimiter: String::new(),
-            },
-        )
-        .unwrap();
-        let taxonomy = TabularTaxonomy::default();
-        let titles: [&[u8]; 2] = [b"first title", b""];
-        let subject = TabularSubject {
-            id: b"gb|AE000111.1|",
-            accession: b"AE000111",
-            accession_version: b"AE000111.1",
-            gi: 42,
-            all_ids: &[],
-            length: 10,
-            titles: Some(&titles),
-            taxonomy: &taxonomy,
-            names: None,
-            nucleotide: false,
-            qcovs: -1,
-            qcovus: -1,
-            lookup: SubjectLookup::Found,
-            index: 0,
-        };
-        let hsp = TabularHsp {
-            q_start: 1,
-            q_end: 6,
-            s_start: 1,
-            s_end: 6,
-            evalue: 1e-5,
-            bit_score: 20.0,
-            score: 10,
-            length: 6,
-            gap_opens: 0,
-            gaps: 0,
-            num_ident: 6,
-            q_frame: 1,
-            s_frame: 1,
-            rows: None,
-            end_gaps: true,
-            qcovhsp: 100,
-        };
-        let mut out = Vec::new();
-        TabularWriter::new(&spec, "BLASTP 2.17.0+", None).row(
-            &mut out,
-            &mut TabularRows::default(),
-            &TabularQuery::local(b"q1", 6),
-            &subject,
-            None,
-            &hsp,
-        );
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "q1\tq1\tq1\tgb|AE000111.1|\tAE000111\tAE000111.1\t42\tfirst title\tfirst title<>N/A\n"
-        );
-    }
-
-    /// The rows of `subjects` (failed or found, in order) of one query under `fields`, with a
-    /// nucleotide HSP of 450 letters (qcovs 99, qcovhsp 50) and query length 900.
-    fn failed_rows(fields: &str, subjects: &[TabularSubject<'_>]) -> String {
-        let spec = TabularSpec::of(
-            ReportFormat::Tabular,
-            &FormatChoice {
-                number: 6,
-                spec: fields.to_string(),
-                delimiter: String::new(),
-            },
-        )
-        .unwrap();
-        let hsp = TabularHsp {
-            q_start: 1,
-            q_end: 450,
-            s_start: 1,
-            s_end: 450,
-            evalue: 0.0,
-            bit_score: 812.0,
-            score: 900,
-            length: 450,
-            gap_opens: 0,
-            gaps: 0,
-            num_ident: 450,
-            q_frame: 1,
-            s_frame: 1,
-            rows: None,
-            end_gaps: true,
-            qcovhsp: 50,
-        };
-        let writer = TabularWriter::new(&spec, "BLASTN 2.17.0+", None);
-        let mut rows = TabularRows::default();
-        let mut out = Vec::new();
-        for subject in subjects {
-            // The kept subject of a failed row: the last found one, by its index.
-            let kept = rows
-                .last_found()
-                .and_then(|index| subjects.iter().find(|subject| subject.index == index));
-            writer.row(
-                &mut out,
-                &mut rows,
-                &TabularQuery::local(b"nq1", 900),
-                subject,
-                kept.filter(|_| writer.fails(subject)),
-                &hsp,
-            );
-        }
-        String::from_utf8(out).unwrap()
-    }
-
-    // NCBI tabular.cpp:828-875 and 1374-1378 (the catch of `SetFields` and `SetSubjectId(list)`):
-    // NCBI BLAST+ 2.17.0 `blastn -subject` with two titles `Subject_9 bad x\x81y title`,
-    // `Subject_7 other \x8dz` (probe `remaining-gaps-20261112/T/t7`, `s.bb.blastn.f6wide`), and a
-    // found subject before a failed one (`s.gb`): `sseqid` Unknown, `sgi` 0, the Seq-align ids added
-    // to `sall*` row by row, the counts of `x_ResetFields`, `slen` 0, the scores, the query's ids
-    // and coverages real, the titles and taxonomy of the last found row.
-    #[test]
-    fn failed_lookups_write_ncbis_catch_row() {
-        let taxonomy = TabularTaxonomy::default();
-        let subject = |id: &'static [u8], failed: Option<&'static [u8]>, index| TabularSubject {
-            id,
-            accession: id,
-            accession_version: id,
-            gi: 0,
-            all_ids: &[],
-            length: 1350,
-            titles: None,
-            taxonomy: &taxonomy,
-            names: None,
-            nucleotide: true,
-            qcovs: 99,
-            qcovus: -1,
-            lookup: match failed {
-                Some(align_id) => SubjectLookup::Failed(FailedLookup {
-                    full: align_id,
-                    accession: align_id,
-                    subject_id: true,
-                    all_ids: None,
-                }),
-                None => SubjectLookup::Found,
-            },
-            index,
-        };
-        let wide = "qseqid sseqid evalue bitscore pident length mismatch qstart sstart slen qlen \
-                    nident sgi sallseqid sallgi sallacc stitle salltitles staxids sscinames \
-                    sstrand qcovs qcovhsp";
-        let bad = |n: &'static [u8]| subject(b"", Some(n), 9);
-        let fallback = "\t0.0\t812\t0.000\t0\t0\t0\t0\t0\t900\t0\t0\t";
-        let tail = "\tN/A\tN/A\tN/A\tN/A\tN/A\t99\t50\n";
-        assert_eq!(
-            failed_rows(
-                wide,
-                &[bad(b"Subject_1"), bad(b"Subject_1"), bad(b"Subject_2")]
-            ),
-            format!(
-                "nq1\tUnknown{fallback}Subject_1\t0\tSubject_1{tail}\
-                 nq1\tUnknown{fallback}Subject_1;Subject_1\t0;0\tSubject_1;Subject_1{tail}\
-                 nq1\tUnknown{fallback}Subject_1;Subject_1;Subject_2\t0;0;0\t\
-                 Subject_1;Subject_1;Subject_2{tail}"
-            )
-        );
-        let rows = failed_rows(wide, &[subject(b"s2", None, 1), bad(b"Subject_2")]);
-        assert_eq!(
-            rows.lines().nth(1).unwrap(),
-            format!(
-                "nq1\tUnknown{fallback}s2;Subject_2\t0;0\ts2;Subject_2{}",
-                tail.trim_end()
-            )
-        );
-        // Without `sseqid`, `sgi`, `sacc` and `saccver` a `-subject` record's lookup does not run
-        // (`x_SetSubjectIds` of a record has no `GetSeqIdList`): the row is the found one's.
-        assert_eq!(
-            failed_rows(
-                "qseqid sallseqid evalue",
-                &[subject(b"Subject_9", Some(b"Subject_1"), 0)]
-            ),
-            "nq1\tSubject_9\t0.0\n"
-        );
-    }
-
-    // NCBI tabular.cpp:828-875 (the catch of the subject block, `SetSubjectId(list)`, `return -1`)
-    // where the load of the subject throws (`DB contains no accession info.`, a batch whose
-    // prefetch is off; probe of line DBID pfoff-2, `R/pfoff/p2`, `bp.U2.*`, DECISIONS 62 (12)):
-    // the row keeps the last loaded row's ids, titles and taxonomy, `sall*` add the Seq-align id
-    // (its GI in `sallgi`), `slen` and the counts are `x_ResetFields`' 0, `qlen` comes only with
-    // a field of the query block; before any loaded row `sseqid` is `Unknown`, the titles and
-    // names `N/A` (quoted in CSV).
-    #[test]
-    fn a_load_that_throws_writes_the_kept_row() {
-        let exception = crate::report::db_subject::LookupFailure::ncbi(
-            crate::seqdb::tax_files::NO_ACCESSION_INFO,
-        )
-        .exception()
-        .unwrap();
-        let taxonomy = TabularTaxonomy {
-            taxid: 9606,
-            taxids: vec![9606],
-        };
-        let none = TabularTaxonomy::default();
-        let titles: [&[u8]; 1] = [b"found title"];
-        let all_ids = [DeflineIds {
-            id: b"gb|AAA00001.1|".to_vec(),
-            gi: 7,
-            accession: b"AAA00001".to_vec(),
-        }];
-        let found = TabularSubject {
-            id: b"gb|AAA00001.1|",
-            accession: b"AAA00001",
-            accession_version: b"AAA00001.1",
-            gi: 7,
-            all_ids: &all_ids,
-            length: 1350,
-            titles: Some(&titles),
-            taxonomy: &taxonomy,
-            names: None,
-            nucleotide: true,
-            qcovs: 99,
-            qcovus: -1,
-            lookup: SubjectLookup::Found,
-            index: 0,
-        };
-        let thrown = TabularSubject {
-            id: b"",
-            accession: b"",
-            accession_version: b"",
-            gi: 0,
-            all_ids: &[],
-            length: 0,
-            titles: None,
-            taxonomy: &none,
-            names: None,
-            nucleotide: true,
-            qcovs: 98,
-            qcovus: -1,
-            lookup: SubjectLookup::Throws(ThrownLookup {
-                full: b"gi|5|gb|BBB00002.1|",
-                gi: 5,
-                accession: b"BBB00002",
-                exception: &exception,
-            }),
-            index: 1,
-        };
-        assert!(thrown.throws() && !found.throws());
-        assert_eq!(
-            failed_rows(
-                "qseqid sseqid sacc saccver sgi slen qlen length pident evalue stitle staxids \
-                 sstrand qcovs",
-                &[found, thrown]
-            )
-            .lines()
-            .nth(1)
-            .unwrap(),
-            "nq1\tgb|AAA00001.1|\tAAA00001\tAAA00001.1\t7\t0\t900\t0\t0.000\t0.0\tfound title\t9606\tN/A\t98"
-        );
-        // `qlen` without a field of the query block keeps `x_ResetFields`' 0.
-        assert_eq!(
-            failed_rows("sseqid qlen slen evalue", &[found, thrown])
-                .lines()
-                .nth(1)
-                .unwrap(),
-            "gb|AAA00001.1|\t0\t0\t0.0"
-        );
-        // `sall*`: the kept lists and the Seq-align id, row by row.
-        assert_eq!(
-            failed_rows("qseqid sallseqid sallgi sallacc", &[found, thrown, thrown]),
-            "nq1\tgb|AAA00001.1|\t7\tAAA00001\n\
-             nq1\tgb|AAA00001.1|;gi|5|gb|BBB00002.1|\t7;5\tAAA00001;BBB00002\n\
-             nq1\tgb|AAA00001.1|;gi|5|gb|BBB00002.1|;gi|5|gb|BBB00002.1|\t7;5;5\t\
-             AAA00001;BBB00002;BBB00002\n"
-        );
-        // Before any loaded row: `Unknown`, `sgi` 0, the titles `N/A`.
-        assert_eq!(
-            failed_rows("qseqid sseqid sgi stitle sallseqid evalue", &[thrown]),
-            "nq1\tUnknown\t0\tN/A\tgi|5|gb|BBB00002.1|\t0.0\n"
-        );
-        // The refusals before the report: a first row with `sacc`, `saccver` (the default fields)
-        // or `staxid`; a later one has a result.
-        let spec = |fields: &str| {
-            TabularSpec::of(
-                ReportFormat::Tabular,
-                &FormatChoice {
-                    number: 6,
-                    spec: fields.to_string(),
-                    delimiter: String::new(),
-                },
-            )
-            .unwrap()
-        };
-        let thrown = LookupFailure::thrown();
-        assert!(failed_lookup_stop(None, thrown, true).is_some());
-        assert!(failed_lookup_stop(None, thrown, false).is_none());
-        assert!(failed_lookup_stop(Some(&spec("qseqid saccver")), thrown, true).is_some());
-        assert!(failed_lookup_stop(Some(&spec("qseqid saccver")), thrown, false).is_none());
-        assert!(failed_lookup_stop(Some(&spec("staxid")), thrown, true).is_some());
-        assert!(failed_lookup_stop(Some(&spec("qseqid sseqid")), thrown, true).is_none());
-        assert!(may_stop_at_failed_lookup(Some(&spec("staxid ssciname"))));
-    }
-
-    // NCBI tabular.cpp:828-875 (the catch of the subject block) for the default fields (probe of
-    // line DBID pfoff-2, `R/pfoff/p2`, `*.U2.dflt.6`; review 2, M3): the one writer of the
-    // default tables' rows of a subject whose load throws (BLASTP's, BLASTN's, TBLASTN's and
-    // TBLASTX's, `TabularRows::write_thrown_default`; BLASTX's are the `std` fields of
-    // `TabularWriter::row`) prints `saccver` of the query's last loaded row
-    // (`TabularRows::found`), the counts and coordinates 0 and the scores; a new
-    // query's formatter keeps none. The end of the run (`run_end`) writes the rows before it,
-    // ends the reads and gives NCBI's exception (exit status 2).
-    #[test]
-    fn the_default_row_of_a_throw_keeps_the_last_loaded_subject() {
-        let config = crate::report::outfmt6::OutputConfig::ncbi_compat();
-        let saccver = |index: usize| ["AAA00001.1", "BBB00002.1"][index];
-        let mut rows = TabularRows::default();
-        assert!(rows.kept_id().is_none());
-        rows.found(1);
-        assert_eq!(rows.kept_id(), Some(1));
-        let mut out = Vec::new();
-        rows.write_thrown_default(&mut out, b"q1", saccver, 1e-30, 55.4, &config)
-            .unwrap();
-        rows.found(0);
-        rows.write_thrown_default(&mut out, b"q1", saccver, 0.5, 120.7, &config)
-            .unwrap();
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "q1\tBBB00002.1\t0.000\t0\t0\t0\t0\t0\t0\t0\t1.00e-30\t55.4\n\
-             q1\tAAA00001.1\t0.000\t0\t0\t0\t0\t0\t0\t0\t0.50\t120\n"
-        );
-        let exception = crate::report::db_subject::LookupFailure::ncbi(
-            crate::seqdb::tax_files::NO_ACCESSION_INFO,
-        )
-        .exception()
-        .unwrap();
-        let (mut written, mut ended) = (Vec::new(), false);
-        let error = run_end(&mut written, b"rows before\n", &exception, || ended = true);
-        assert_eq!(written, b"rows before\n");
-        assert!(ended);
-        let native = error.downcast::<crate::cli::NativeError>().unwrap();
-        assert_eq!(native.exit, 2);
-        assert!(
-            native.message.contains("DB contains no accession info."),
-            "{}",
-            native.message
-        );
-    }
-
-    // NCBI tabular.cpp:833-898: which rows end the run where the load throws (`slen`, the
-    // letters after the subject block), which are written (a field of that block), and which
-    // read nothing; `nident` alone reads only on rows with identities.
-    #[test]
-    fn a_rows_fields_say_what_its_throw_does() {
-        use crate::blastinput::app::Program;
-        use crate::report::db_subject::{AfterThrow, FormatThrow, RunThrow};
-        let spec = |fields: &str| {
-            TabularSpec::of(
-                ReportFormat::CommaSeparatedValues,
-                &FormatChoice {
-                    number: 10,
-                    spec: fields.to_string(),
-                    delimiter: String::new(),
-                },
-            )
-            .unwrap()
-        };
-        let row = |fields: &str, program, ident| spec(fields).row_throw(program, ident);
-        assert_eq!(
-            row("qseqid stitle slen", Program::Blastp, 1),
-            Some(AfterThrow::WritesRow)
-        );
-        assert_eq!(
-            row("qseqid slen", Program::Blastn, 1),
-            Some(AfterThrow::EndsRun)
-        );
-        assert_eq!(
-            row("qseqid sseq", Program::Tblastx, 1),
-            Some(AfterThrow::EndsRun)
-        );
-        assert_eq!(
-            row("qseqid nident", Program::Blastx, 1),
-            Some(AfterThrow::EndsRun)
-        );
-        assert_eq!(row("qseqid nident", Program::Blastx, 0), None);
-        assert_eq!(row("qseqid nident", Program::Blastn, 1), None);
-        assert_eq!(row("qseqid evalue qcovs", Program::Tblastn, 1), None);
-        assert_eq!(
-            spec("qseqid nident").format_throw(Program::Blastx),
-            FormatThrow::Writes(RunThrow {
-                after: AfterThrow::EndsRun,
-                rows: SubjectFetch::WithIdentities,
-            })
-        );
-        // `slen` and a field of the alignment block read the subject at every row.
-        for every in ["qseqid nident slen", "qseqid nident qstart"] {
-            assert_eq!(spec(every).throw_rows(Program::Blastx), SubjectFetch::Every);
-            assert_eq!(
-                spec(every).format_throw(Program::Blastx),
-                FormatThrow::Writes(RunThrow::every_row(AfterThrow::EndsRun)),
-                "{every}"
-            );
-            assert_eq!(
-                spec(every).row_throw(Program::Blastx, 0),
-                Some(AfterThrow::EndsRun)
-            );
-        }
-        // The organism report (outfmt 18) leaves out the HSPs of a throwing subject and goes on.
-        let report = TabularSpec::of(
-            ReportFormat::TaxFormat,
-            &FormatChoice {
-                number: 18,
-                spec: String::new(),
-                delimiter: String::new(),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            report.format_throw(Program::Blastp),
-            FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow))
-        );
-        assert_eq!(
-            spec("qseqid evalue").format_throw(Program::Blastx),
-            FormatThrow::Unread
-        );
-    }
-
-    // NCBI BLAST+ 2.17.0 `blastn -db` of a sequence with an empty title and a taxid whose
-    // name has 0x81 after one of Homo sapiens (probe `t.tx_bh.blastn.f6all|f6wide`): without
-    // `sseqid` the lookup fails in `x_SetSubjectIds`, which clears `m_SubjectIds` first, so the
-    // Seq-align id is the list alone and `slen` is set; the taxonomy is the last found row's.
-    #[test]
-    fn a_database_lookup_failing_in_x_set_subject_ids_keeps_the_length() {
-        let homo = TabularTaxonomy {
-            taxid: 9606,
-            taxids: vec![9606],
-        };
-        let none = TabularTaxonomy::default();
-        let titles: [&[u8]; 1] = [b""];
-        let subject = |id: &'static [u8], taxonomy, failed: bool, index| TabularSubject {
-            id,
-            accession: id,
-            accession_version: id,
-            gi: 0,
-            all_ids: &[],
-            length: 660,
-            titles: Some(&titles),
-            taxonomy,
-            names: None,
-            nucleotide: true,
-            qcovs: 100,
-            qcovus: -1,
-            lookup: if failed {
-                SubjectLookup::Failed(FailedLookup {
-                    full: b"gnl|BL_ORD_ID|0",
-                    accession: b"BL_ORD_ID:0",
-                    subject_id: true,
-                    all_ids: Some(&[]),
-                })
-            } else {
-                SubjectLookup::Found
-            },
-            index,
-        };
-        let found = subject(b"Homo", &homo, false, 1);
-        let failed = subject(b"", &none, true, 0);
-        assert_eq!(
-            failed_rows("qseqid sallseqid sallacc slen staxids", &[found, failed]),
-            "nq1\tHomo\tHomo\t660\t9606\nnq1\tgnl|BL_ORD_ID|0\tBL_ORD_ID:0\t660\t9606\n"
-        );
-        assert_eq!(
-            failed_rows("qseqid sseqid slen staxids", &[found, failed]),
-            "nq1\tHomo\t660\t9606\nnq1\tUnknown\t0\t9606\n"
-        );
-    }
-
-    // NCBI BLAST+ 2.17.0 `blastn -db` of a `-parse_seqids` sequence with the definition lines
-    // `gb|AB000001.1|` and `lcl|Subject_9`, an empty title and a taxid whose name has 0x81 (probe
-    // `T/t7/review` `B.gbs9.blastn.f6wide`): `SetSubjectId` finds the Bioseq's `gb` id, and
-    // `x_SetSubjectIds` throws at the second line after it pushed the first one's ids, so `sall*`
-    // are the first line's and the Seq-align id; `slen` is set, the counts are `x_ResetFields`'.
-    #[test]
-    fn a_lookup_failing_after_the_first_definition_line_keeps_its_ids() {
-        let none = TabularTaxonomy::default();
-        let titles: [&[u8]; 2] = [b"", b""];
-        let before = [DeflineIds {
-            id: b"gb|AB000001.1|".to_vec(),
-            gi: 0,
-            accession: b"AB000001".to_vec(),
-        }];
-        let subject = TabularSubject {
-            id: b"gb|AB000001.1|",
-            accession: b"AB000001",
-            accession_version: b"AB000001.1",
-            gi: 0,
-            all_ids: &before,
-            length: 1350,
-            titles: Some(&titles),
-            taxonomy: &none,
-            names: None,
-            nucleotide: true,
-            qcovs: 99,
-            qcovus: -1,
-            lookup: SubjectLookup::Failed(FailedLookup {
-                full: b"gb|AB000001.1|",
-                accession: b"AB000001",
-                subject_id: false,
-                all_ids: Some(&before),
-            }),
-            index: 0,
-        };
-        assert_eq!(
-            failed_rows("qseqid sseqid slen sallseqid sallgi sallacc evalue", &[subject; 2]),
-            "nq1\tgb|AB000001.1|\t1350\tgb|AB000001.1|;gb|AB000001.1|\t0;0\tAB000001;AB000001\t0.0\n"
-                .repeat(2)
-        );
-        // `saccver` is the Bioseq's: no stop where only `x_SetSubjectIds` throws.
-        assert_eq!(
-            failed_rows("qseqid saccver sallseqid", &[subject]),
-            "nq1\tAB000001.1\tgb|AB000001.1|;gb|AB000001.1|\n"
-        );
-    }
-
-    // NCBI tabular.cpp:174-185 (`FindBestChoice` of the empty `m_SubjectId`, a null pointer:
-    // NCBI BLAST+ 2.17.0 exits 255) and :262-268 (`staxid` of an `m_SubjectTaxId` that no row set:
-    // a different number in each run, probe of line RG T7 `6 qseqid sseqid staxid`).
-    #[test]
-    fn failed_lookups_stop_where_ncbi_has_no_result() {
-        let spec = |fields: &str| {
-            TabularSpec::of(
-                ReportFormat::CommaSeparatedValues,
-                &FormatChoice {
-                    number: 10,
-                    spec: fields.to_string(),
-                    delimiter: String::new(),
-                },
-            )
-            .unwrap()
-        };
-        let stop = |fields: Option<&str>, all_ids: bool, first: bool| {
-            let spec = fields.map(spec);
-            let failure = LookupFailure {
-                subject_id: true,
-                all_ids,
-                bioseq: false,
-            };
-            failed_lookup_stop(spec.as_ref(), failure, first).is_some()
-        };
-        assert!(stop(None, false, false));
-        assert!(stop(Some(""), false, false));
-        assert!(stop(Some("qseqid sacc"), false, false));
-        assert!(stop(Some("qseqid saccver"), true, false));
-        assert!(!stop(Some("qseqid sseqid evalue"), false, true));
-        assert!(stop(Some("qseqid sseqid staxid"), false, true));
-        assert!(!stop(Some("qseqid sseqid staxid"), false, false));
-        assert!(!stop(Some("qseqid sallseqid staxid"), false, true));
-        assert!(stop(Some("qseqid sallseqid staxid"), true, true));
-        // `SetSubjectId` finds the ids where only `x_SetSubjectIds` throws: no null pointer.
-        let only_all = LookupFailure {
-            subject_id: false,
-            all_ids: true,
-            bioseq: false,
-        };
-        assert!(
-            failed_lookup_stop(Some(&spec("qseqid saccver sallseqid")), only_all, false).is_none()
-        );
-        assert!(failed_lookup_stop(None, only_all, true).is_none());
-        assert!(!may_stop_at_failed_lookup(Some(&spec(
-            "qseqid sseqid sallseqid evalue"
-        ))));
-        assert!(may_stop_at_failed_lookup(None));
-        let record = |s_idx| (s_idx == 1).then(|| LookupFailure::of_plain(false));
-        let result = check_failed_lookups(
-            Some(&spec("qseqid sseqid staxid")),
-            [vec![0, 1], vec![1, 0]],
-            record,
-            |s_idx| failed_record_title(s_idx, b"Subject_9"),
-            "BLASTN",
-        );
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .starts_with("subject record 2 (Subject_9) has a title"));
-        assert!(check_failed_lookups(
-            Some(&spec("qseqid sseqid staxid")),
-            [vec![0, 1], vec![0, 1]],
-            record,
-            |s_idx| failed_record_title(s_idx, b"x"),
-            "BLASTN",
-        )
-        .is_ok());
-    }
-
-    #[test]
-    fn btop_counts_runs() {
-        let mut out = Vec::new();
-        write_btop(&mut out, b"ACGT-A", b"ACCTTA", true);
-        assert_eq!(out, b"2GC1-T1");
-    }
-
-    // tabular.cpp:982-1027 (quoted at `push_alignment_row` and `write_btop`): a row's end gaps
-    // are spaces, its inner gaps `-`; an end-gap column of `btop` is a letter and a space.
-    #[test]
-    fn end_gaps_are_spaces_in_the_rows_and_btop() {
-        let mut out = Vec::new();
-        push_alignment_row(&mut out, b"---AC-DE--", true);
-        assert_eq!(out, b"   AC-DE  ");
-        out.clear();
-        push_alignment_row(&mut out, b"MKV-L", true);
-        assert_eq!(out, b"MKV-L");
-        out.clear();
-        write_btop(&mut out, b"MQLAC-D", b"---ACKD", true);
-        assert_eq!(out, b"M Q L 2-K1");
-        out.clear();
-        write_btop(&mut out, b"AC-DKK", b"ACGD--", true);
-        assert_eq!(out, b"2-G1K K ");
-        // Rows whose `-` fill a segment (BLASTX's mapped row past a query's end, db.x2g.bx.s1o.subj.6w
-        // and .10: NCBI's `TCGGCATGGCTG-` and BTOP `...-X`).
-        out.clear();
-        push_alignment_row(&mut out, b"TCG-", false);
-        assert_eq!(out, b"TCG-");
-        out.clear();
-        write_btop(&mut out, b"TCG-", b"TANX", false);
-        assert_eq!(out, b"1CAGN-X");
-    }
-}
+#[path = "tabular_tests.rs"]
+mod tests;

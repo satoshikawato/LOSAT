@@ -626,9 +626,10 @@ fn handle_order_packed() {
 }
 #[test]
 fn unpacked_handles_come_last() {
-    // `m_Packed - 1` as an unsigned number: ref|NC_000001.1| (1) before gi|123, both before the
-    // unpacked ones (0); a negative packed value (a general tag at or below 0 packs to id - 1, a
-    // zero digit value to -1) wraps to the top of the range, just below the unpacked ones.
+    // One less than `m_Packed`, as an unsigned number: ref|NC_000001.1| (1) before gi|123, both
+    // before the unpacked ones (0); a negative packed value (a general tag at or below 0 packs to
+    // id - 1, a zero digit value to -1) wraps to the top of the range, just below the unpacked
+    // ones.
     assert!(mask_handle_order(1) < mask_handle_order(123));
     assert!(mask_handle_order(123) < mask_handle_order(-1));
     assert!(mask_handle_order(-1) < mask_handle_order(0));
@@ -737,6 +738,39 @@ fn the_handles_seq_id_is_its_infos_with_the_case_of_its_own() {
     );
 }
 
+// The packed tree's info (seq_id_tree.hpp:359-388): one for every accession of a prefix (without
+// case), digit count and version, across GenBank, EMBL and DDBJ; any other Seq-id's info is its
+// handle's.
+#[test]
+fn a_packed_accession_shares_the_info_of_its_prefix_digits_and_version() {
+    let info = |id: &ParsedSeqId| mask_info_key(id).unwrap().unwrap();
+    let gb1 = P::Genbank(tx("AB000001", Some(1), "", ""));
+    assert_eq!(info(&gb1), info(&P::Ddbj(tx("ab000002", Some(1), "", ""))));
+    assert_eq!(info(&gb1), info(&P::Embl(tx("AB999999", Some(1), "", ""))));
+    assert_ne!(
+        info(&gb1),
+        info(&P::Genbank(tx("AB000001", Some(2), "", "")))
+    );
+    assert_ne!(info(&gb1), info(&P::Genbank(tx("AB000001", None, "", ""))));
+    assert_ne!(
+        info(&gb1),
+        info(&P::Genbank(tx("AB1000001", Some(1), "", "")))
+    );
+    assert_ne!(
+        info(&gb1),
+        info(&P::Genbank(tx("AC000001", Some(1), "", "")))
+    );
+    assert_ne!(info(&gb1), info(&P::Tpg(tx("AB000001", Some(1), "", ""))));
+    for id in [
+        P::Swissprot(tx("P12345", None, "ABC_HUMAN", "")),
+        lstr("rec1"),
+        P::Gi(5),
+        gnl("db", ObjectId::Id(7)),
+    ] {
+        assert_eq!(mask_info_key(&id), mask_handle_key(&id), "{id:?}");
+    }
+}
+
 #[test]
 fn which_handles_write_their_own_seq_id() {
     let acc = |a: &str| tx(a, Some(1), "", "");
@@ -790,4 +824,198 @@ fn the_giim_tree_finds_the_first_handle_not_equal() {
     assert_eq!(tree.made_from(5, c), &id("x"));
     tree.drop_handle(5, a);
     assert_eq!(tree.find(&id("y")), Some(b2));
+}
+
+#[test]
+fn the_pdb_handle_seq_id_keeps_the_id_but_for_a_normalized_chain() {
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3293-3346
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3464
+    // The handle's Seq-id is the id with the chain that `Normalize` gives where it builds the id
+    // anew. The cases are those of probe 2 of line RG-KB item 12: NCBI BLAST+ 2.17.0 loads the
+    // record whose stored id is its handle's Seq-id, and writes `Unknown` for the others.
+    let chain_of = |id: &ParsedSeqId| match id {
+        P::Pdb(pdb) => pdb_handle_seq_id(pdb).chain,
+        _ => unreachable!(),
+    };
+    let loads = [
+        pdb("1AB1", Some(127), None, None),
+        pdb("1AB1", Some(-128), None, None),
+        pdb("1AB1", Some(-5), None, None),
+        pdb("1AB1", Some(65), None, None),
+        pdb("1AB1", None, None, None),
+        // A chain-id with an upper-case molecule and no date is not built anew.
+        pdb("1AB1", Some(66), None, Some("A")),
+        pdb("1AB1", Some(65), None, Some("a")),
+        // A date that does not normalize keeps the id as it is.
+        pdb("1ab1", Some(66), Some(Date::Str(b("2000"))), Some("A")),
+        pdb("1ab1", Some(66), year(2000, Some(16), None), Some("A")),
+    ];
+    for id in &loads {
+        let P::Pdb(own) = id else { unreachable!() };
+        assert_eq!(chain_of(id), own.chain, "{id:?}");
+        assert_eq!(&P::Pdb(pdb_handle_seq_id(own)), id, "{id:?}");
+    }
+    let unknown = [
+        (pdb("1AB1", Some(321), None, None), 65),
+        (pdb("1AB1", Some(-191), None, None), 65),
+        (pdb("1AB1", Some(383), None, None), 127),
+        (pdb("1AB1", Some(200), None, None), -56),
+        (pdb("1AB1", Some(128), None, None), -128),
+        (pdb("1AB1", Some(255), None, None), -1),
+        (pdb("1AB1", Some(-129), None, None), 127),
+        // A lower-case molecule letter, or a date that normalizes, builds the id anew: the chain
+        // becomes `chain-id[0]`.
+        (pdb("1ab1", Some(66), None, Some("A")), 65),
+        (pdb("1AB1", Some(66), year(2000, None, None), Some("A")), 65),
+        (pdb("1Ab1", Some(5), None, Some("B")), 66),
+    ];
+    for (id, chain) in &unknown {
+        let P::Pdb(own) = id else { unreachable!() };
+        let handle = pdb_handle_seq_id(own);
+        assert_eq!(handle.chain, Some(*chain), "{id:?}");
+        // The rest is the id's own: molecule case, chain-id and date as stored.
+        assert_eq!(
+            P::Pdb(PdbSeqId {
+                chain: own.chain,
+                ..handle
+            }),
+            *id
+        );
+    }
+    // The handle's Seq-id of a handle that another id of the same key made is still the id's own
+    // but for the chain (`handle_seq_id`).
+    assert_eq!(
+        handle_seq_id(
+            &pdb("1AB1", Some(65), None, Some("A")),
+            &pdb("1AB1", Some(321), None, None)
+        ),
+        pdb("1AB1", Some(65), None, None)
+    );
+}
+
+/// The entries of `held`: tree, upper-case accession and the moment of its first note.
+fn unpacked_entries(held: &UnpackedAccessions) -> Vec<(u8, Vec<u8>, u32)> {
+    held.held
+        .iter()
+        .flat_map(|(tree, accessions)| {
+            accessions
+                .iter()
+                .map(|(accession, &noted)| (*tree, accession.to_vec(), noted))
+        })
+        .collect()
+}
+
+/// `UnpackedAccessions::add_ids` adds only the tree and accession pairs it does not hold: a
+/// repeated note (in any letter case) keeps the moment of the first note, which the lookups of
+/// every moment since see (`blocks_until`), and a new pair after a repeat takes its own moment.
+#[test]
+fn unpacked_accessions_keep_the_first_note_of_each_tree_and_accession() {
+    let gb = |acc: &str, name: &str| P::Genbank(tx(acc, None, name, ""));
+    let sp = |acc: &str, name: &str| P::Swissprot(tx(acc, Some(1), name, ""));
+    let (gb_tree, sp_tree) = (handle_tree(&gb("X", "")), handle_tree(&sp("X", "")));
+    // A packed accession (`gb|AB000011|`) is no entry; the start set is at moment 0.
+    let mut held = UnpackedAccessions::of_ids(&[gb("ABXY", ""), gb("AB000011", "")]);
+    assert_eq!(unpacked_entries(&held), [(gb_tree, b("ABXY"), 0)]);
+    held.add_ids(&[sp("P01234", "NAME_HUMAN"), gb("abxy", "")]);
+    let first = held.now();
+    let after_first = unpacked_entries(&held);
+    assert_eq!(
+        after_first,
+        [(gb_tree, b("ABXY"), 0), (sp_tree, b("P01234"), first)]
+    );
+    // Repeated notes, also in another letter case and within one note: no entry changes.
+    held.add_ids(&[sp("P01234", "NAME_HUMAN"), sp("p01234", "OTHER")]);
+    held.add_ids(&[gb("ABXY", ""), sp("P01234", "NAME_HUMAN")]);
+    let repeated = held.now();
+    assert!(first < repeated);
+    assert_eq!(unpacked_entries(&held), after_first);
+    assert!(!held.blocks_until(sp_tree, b"P", first - 1));
+    assert!(held.blocks_until(sp_tree, b"p", first));
+    // A new pair after the repeats, first noted in lower case: its own moment, upper case; the
+    // same accession in another tree is another pair.
+    held.add_ids(&[sp("q99999", "NAME_MOUSE"), gb("P01234", "NAME")]);
+    let new = held.now();
+    held.add_ids(&[sp("Q99999", "NAME_MOUSE")]);
+    assert_eq!(
+        unpacked_entries(&held),
+        [
+            (gb_tree, b("ABXY"), 0),
+            (gb_tree, b("P01234"), new),
+            (sp_tree, b("P01234"), first),
+            (sp_tree, b("Q99999"), new),
+        ]
+    );
+    assert!(!held.blocks_until(sp_tree, b"Q", repeated));
+    assert!(held.blocks_until(sp_tree, b"Q", new));
+    assert!(!held.blocks_until(gb_tree, b"P", repeated));
+    // The start set does not depend on the order of its pairs.
+    assert_eq!(
+        UnpackedAccessions::of_ids(&[gb("ABXY", ""), sp("p01234", "N"), gb("abxy", "")]),
+        UnpackedAccessions::of_ids(&[sp("P01234", "N"), gb("ABXY", "")])
+    );
+}
+
+/// `UnpackedAccessions::in_trees` keeps the accessions of its trees alone, from the start set and
+/// from every later note, so a lookup in another tree sees none; a note of only other trees'
+/// ids is still a moment (`now`).
+#[test]
+fn unpacked_accessions_in_trees_keep_their_trees_alone() {
+    let gb = |acc: &str, name: &str| P::Genbank(tx(acc, None, name, ""));
+    let sp = |acc: &str, name: &str| P::Swissprot(tx(acc, Some(1), name, ""));
+    let (gb_tree, sp_tree) = (handle_tree(&gb("X", "")), handle_tree(&sp("X", "")));
+    let start = [gb("ABXY", ""), sp("P01234", "NAME_HUMAN")]
+        .iter()
+        .filter_map(unpacked_accession)
+        .collect::<Vec<_>>();
+    let mut held = UnpackedAccessions::in_trees(1 << gb_tree, start.clone());
+    assert!(held.keeps(gb_tree) && !held.keeps(sp_tree));
+    assert_eq!(unpacked_entries(&held), [(gb_tree, b("ABXY"), 0)]);
+    held.add_ids(&[sp("Q99999", "NAME_MOUSE")]);
+    assert_eq!(held.now(), 1);
+    held.add_ids(&[sp("Q88888", "NAME_RAT"), gb("CDXY", "")]);
+    assert_eq!(
+        unpacked_entries(&held),
+        [(gb_tree, b("ABXY"), 0), (gb_tree, b("CDXY"), 2)]
+    );
+    assert!(!held.blocks(sp_tree, b"P") && !held.blocks(sp_tree, b"Q"));
+    assert!(held.blocks(gb_tree, b"CD"));
+    // Every tree: `of`, the same entries as `in_trees` of all.
+    assert_eq!(
+        UnpackedAccessions::of(start.clone()),
+        UnpackedAccessions::in_trees(u32::MAX, start)
+    );
+    assert!(UnpackedAccessions::of([]).keeps(sp_tree));
+}
+
+/// `unpacked_accession_of_key` reads from a handle key (`mask_handle_key_into`) the tree and
+/// accession that `unpacked_accession` gives for its id (in the key's lower case), and nothing for
+/// a packed accession, a name alone or an id of another tree.
+#[test]
+fn unpacked_accession_of_key_reads_the_key_of_each_unpacked_id() {
+    let ids = [
+        P::Genbank(tx("ABXY", None, "NAMEY", "")),
+        P::Genbank(tx("ABXY", Some(2), "", "")),
+        P::Swissprot(tx("P01234", Some(1), "NAME_HUMAN", "")),
+        P::Pir(tx("CD99", None, "", "rel")),
+        P::Prf(tx("", None, "AB12", "")),
+        P::Genbank(tx("AB000011", Some(1), "", "")),
+        lstr("ABXY"),
+        P::Gi(6),
+    ];
+    for id in &ids {
+        let mut key = Vec::new();
+        assert_eq!(mask_handle_key_into(id, &mut key), Ok(true), "{id:?}");
+        let read = unpacked_accession_of_key(&key)
+            .map(|(tree, accession)| (tree, accession.to_ascii_uppercase().into_boxed_slice()));
+        assert_eq!(read, unpacked_accession(id), "{id:?}");
+    }
+    let mut key = Vec::new();
+    assert_eq!(mask_handle_key_into(&ids[0], &mut key), Ok(true));
+    assert_eq!(
+        unpacked_accession_of_key(&key),
+        Some((handle_tree(&ids[0]), &b"abxy"[..]))
+    );
+    // A key cut inside its accession (tree, `L`, alternative, presence, length, two letters).
+    assert_eq!(unpacked_accession_of_key(&key[..10]), None);
+    assert_eq!(unpacked_accession_of_key(&[]), None);
 }

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::seqdb::volume::Volume;
 use crate::seqdb::SeqType;
+use crate::utils::test_dir::TempDir;
 
 fn ids_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids")
@@ -28,27 +29,6 @@ impl Rng {
 
     fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
-    }
-}
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let dir = crate::utils::test_dir::temp_dir().join(format!(
-            "losat-isam-{tag}-{}-{}",
-            crate::utils::test_dir::process_id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -75,7 +55,7 @@ struct Fixture {
 
 fn fixture(name: &str, protein: bool) -> Fixture {
     let base = ids_dir().join(name);
-    let isam = StringIsam::open_volume(base.to_str().unwrap(), protein).unwrap();
+    let isam = StringIsam::open_volume(&base, protein).unwrap();
     let ext = if protein { "psd" } else { "nsd" };
     let data = std::fs::read(base.with_extension(ext)).unwrap();
     Fixture {
@@ -364,7 +344,7 @@ fn headers_and_bounds_of_the_fixtures() {
         );
         assert!(!isam.out_of_bounds(&low), "{name}");
         assert!(!isam.out_of_bounds(&high), "{name}");
-        assert!(StringIsam::index_exists(f.base.to_str().unwrap(), protein));
+        assert!(StringIsam::index_exists(&f.base, protein));
     }
     // prot_v4 is the fixture of several pages.
     assert!(fixture("prot_v4", true).isam.num_samples() >= 3);
@@ -372,32 +352,35 @@ fn headers_and_bounds_of_the_fixtures() {
 
 #[test]
 fn file_names_and_missing_files() {
-    let (index, data) = StringIsam::file_names("/x/db", true).unwrap();
+    let (index, data) = StringIsam::file_names(Path::new("/x/db"), true).unwrap();
     assert_eq!((index, data), ("/x/db.psi".into(), "/x/db.psd".into()));
-    let (index, data) = StringIsam::file_names("db", false).unwrap();
+    let (index, data) = StringIsam::file_names(Path::new("db"), false).unwrap();
     assert_eq!((index, data), ("db.nsi".into(), "db.nsd".into()));
-    assert!(StringIsam::file_names("", true).is_err());
-    assert!(!StringIsam::index_exists("/nonexistent/none", true));
-    let error = StringIsam::open_volume("/nonexistent/none", true).unwrap_err();
+    assert!(StringIsam::file_names(Path::new(""), true).is_err());
+    assert!(!StringIsam::index_exists(
+        Path::new("/nonexistent/none"),
+        true
+    ));
+    let error = StringIsam::open_volume(Path::new("/nonexistent/none"), true).unwrap_err();
     assert_eq!(
         error.ncbi_message().unwrap(),
-        "Error: Could not open input file (/nonexistent/none.psi//nonexistent/none.psd)"
+        b"Error: Could not open input file (/nonexistent/none.psi//nonexistent/none.psd)"
     );
 }
 
 #[test]
 fn rejected_headers_leave_the_index_uninitialised() {
-    let dir = TempDir::new("badhdr");
+    let dir = TempDir::unique("isam-badhdr");
     let mut rng = Rng(0x1234_5678_9abc_def1);
     let records = synthetic_records(&mut rng, 300);
-    let good = build_isam(&dir.0, "good", &records, 64);
+    let good = build_isam(&dir, "good", &records, 64);
     assert!(good.is_initialized());
-    let index = std::fs::read(dir.0.join("good.nsi")).unwrap();
-    let data = std::fs::read(dir.0.join("good.nsd")).unwrap();
+    let index = std::fs::read(dir.join("good.nsi")).unwrap();
+    let data = std::fs::read(dir.join("good.nsd")).unwrap();
     let open = |name: &str, index: &[u8], data: &[u8]| {
-        std::fs::write(dir.0.join(format!("{name}.nsi")), index).unwrap();
-        std::fs::write(dir.0.join(format!("{name}.nsd")), data).unwrap();
-        StringIsam::open_volume(dir.0.join(name).to_str().unwrap(), false).unwrap()
+        std::fs::write(dir.join(format!("{name}.nsi")), index).unwrap();
+        std::fs::write(dir.join(format!("{name}.nsd")), data).unwrap();
+        StringIsam::open_volume(&dir.join(name), false).unwrap()
     };
     let mut version = index.clone();
     version[3] = 2;
@@ -429,10 +412,10 @@ fn rejected_headers_leave_the_index_uninitialised() {
             "{name}"
         );
         let mut ids = [SiOid::new(records[0].0.clone())];
-        let error = isam.ids_to_oids(0, &mut ids).unwrap_err();
+        let error = isam.ids_to_oids(0, &mut ids, &mut false).unwrap_err();
         assert_eq!(
             error.ncbi_message().unwrap(),
-            "Error: Unable to use ISAM index in batch mode.",
+            b"Error: Unable to use ISAM index in batch mode.",
             "{name}"
         );
         assert_eq!(ids[0].oid, None);
@@ -442,13 +425,13 @@ fn rejected_headers_leave_the_index_uninitialised() {
             .unwrap_err();
         assert_eq!(
             error.ncbi_message().unwrap(),
-            "Error: Unable to use ISAM index in batch mode.",
+            b"Error: Unable to use ISAM index in batch mode.",
             "{name}"
         );
         // An empty list needs no index.
         isam.negative_scan(0, 100, &mut [], &mut NegativeOids::new())
             .unwrap();
-        isam.ids_to_oids(0, &mut []).unwrap();
+        isam.ids_to_oids(0, &mut [], &mut false).unwrap();
     }
     // A memory-only index (page size 1) does not check the data file's length.
     let mut memory_only = index.clone();
@@ -459,12 +442,12 @@ fn rejected_headers_leave_the_index_uninitialised() {
 
 #[test]
 fn damaged_headers_are_format_errors() {
-    let dir = TempDir::new("damaged");
+    let dir = TempDir::unique("isam-damaged");
     let mut rng = Rng(77);
     let records = synthetic_records(&mut rng, 200);
-    build_isam(&dir.0, "good", &records, 64);
-    let index = std::fs::read(dir.0.join("good.nsi")).unwrap();
-    let data = std::fs::read(dir.0.join("good.nsd")).unwrap();
+    build_isam(&dir, "good", &records, 64);
+    let index = std::fs::read(dir.join("good.nsi")).unwrap();
+    let data = std::fs::read(dir.join("good.nsd")).unwrap();
     for (field, value, what) in [
         (4, 0, "no samples"),
         (4, 1, "too few samples"),
@@ -476,9 +459,9 @@ fn damaged_headers_are_format_errors() {
         let mut bad = index.clone();
         bad[4 * field..4 * field + 4].copy_from_slice(&i32::to_be_bytes(value));
         let name = format!("bad{field}_{value}");
-        std::fs::write(dir.0.join(format!("{name}.nsi")), &bad).unwrap();
-        std::fs::write(dir.0.join(format!("{name}.nsd")), &data).unwrap();
-        let result = StringIsam::open_volume(dir.0.join(&name).to_str().unwrap(), false);
+        std::fs::write(dir.join(format!("{name}.nsi")), &bad).unwrap();
+        std::fs::write(dir.join(format!("{name}.nsd")), &data).unwrap();
+        let result = StringIsam::open_volume(&dir.join(&name), false);
         assert!(
             matches!(result, Err(SeqDbError::Format { .. })),
             "{what}: {result:?}"
@@ -486,9 +469,9 @@ fn damaged_headers_are_format_errors() {
     }
     // An index shorter than its tables.
     let short = &index[..40 + 4 * 3];
-    std::fs::write(dir.0.join("short.nsi"), short).unwrap();
-    std::fs::write(dir.0.join("short.nsd"), &data).unwrap();
-    let result = StringIsam::open_volume(dir.0.join("short").to_str().unwrap(), false);
+    std::fs::write(dir.join("short.nsi"), short).unwrap();
+    std::fs::write(dir.join("short.nsd"), &data).unwrap();
+    let result = StringIsam::open_volume(&dir.join("short"), false);
     assert!(
         matches!(result, Err(SeqDbError::Format { .. })),
         "{result:?}"
@@ -564,10 +547,10 @@ fn blanks_after_a_key_match_the_shorter_term() {
 
 #[test]
 fn synthetic_index_searches_every_key() {
-    let dir = TempDir::new("synsearch");
+    let dir = TempDir::unique("isam-synsearch");
     let mut rng = Rng(0xdead_beef_cafe_f00d);
     let records = synthetic_records(&mut rng, 4000);
-    let isam = build_isam(&dir.0, "syn", &records, 64);
+    let isam = build_isam(&dir, "syn", &records, 64);
     assert!(isam.num_samples() > 60);
     // A key with 150 lines spans three pages and is found whole.
     let dup = isam.string_search(b"dup_key").unwrap();
@@ -583,14 +566,170 @@ fn synthetic_index_searches_every_key() {
 
 #[test]
 fn synthetic_index_with_other_page_sizes() {
-    let dir = TempDir::new("synpages");
+    let dir = TempDir::unique("isam-synpages");
     let mut rng = Rng(5150);
     let records = synthetic_records(&mut rng, 600);
     for page_size in [2usize, 3, 7, 64, 1000] {
-        let isam = build_isam(&dir.0, &format!("p{page_size}"), &records, page_size);
+        let isam = build_isam(&dir, &format!("p{page_size}"), &records, page_size);
         for key in distinct_keys(&records).iter().step_by(3) {
             for term in variants(key, &mut rng) {
                 check_term(&isam, &records, &term);
+            }
+        }
+    }
+}
+
+/// The prefixes asked of `may_find_term_starting_with`: every prefix of every seventh key of
+/// `keys`, the key in upper case and with its last byte changed, short strings of the keys'
+/// letters and of others, and a few fixed ones.
+fn prefixes_of(keys: &[Vec<u8>], rng: &mut Rng) -> Vec<Vec<u8>> {
+    let mut prefixes: Vec<Vec<u8>> = Vec::new();
+    for key in keys.iter().step_by(7) {
+        prefixes.extend((1..=key.len()).map(|len| key[..len].to_vec()));
+        prefixes.push(key.to_ascii_uppercase());
+        let mut changed = key.clone();
+        let last = changed.len() - 1;
+        changed[last] = changed[last].wrapping_add(1);
+        prefixes.push(changed);
+    }
+    for _ in 0..300 {
+        let len = 1 + rng.below(4);
+        prefixes.push(
+            (0..len)
+                .map(|_| b"abcdef012_|gxzAB"[rng.below(16)])
+                .collect(),
+        );
+    }
+    for fixed in [
+        &b"query_"[..],
+        b"lcl|query_",
+        b"dup_",
+        b"DUP_K",
+        b"dup_acc.",
+        b"long_common_prefix_long",
+        b"zz",
+        b"0",
+        b"_",
+    ] {
+        prefixes.push(fixed.to_vec());
+    }
+    prefixes
+}
+
+/// Whether a key of `keys` starts with `prefix`, ignoring ASCII case.
+fn starts_in_any_case(keys: &[Vec<u8>], prefix: &[u8]) -> bool {
+    keys.iter()
+        .any(|key| key.len() >= prefix.len() && key[..prefix.len()].eq_ignore_ascii_case(prefix))
+}
+
+/// `may_find_term_starting_with` (line RG item X7-2c, round P4b): on sorted keys of every page
+/// size, whether a key starts with the prefix in any ASCII case; on keys in any order (shuffled
+/// here), where it says no, `x_StringSearch` of every term that starts with the prefix (every
+/// such key, the prefix and the prefix with a number after it) finds no line.
+#[test]
+fn may_find_term_starting_with_mirrors_the_search() {
+    let dir = TempDir::unique("isam-prefix");
+    let mut rng = Rng(0x0005_eed0_f4b0_0001);
+    let records = synthetic_records(&mut rng, 600);
+    let keys = distinct_keys(&records);
+    let prefixes = prefixes_of(&keys, &mut rng);
+    let (mut found, mut none) = (0, 0);
+    for page_size in [2usize, 3, 7, 64, 1000] {
+        let isam = build_isam(&dir, &format!("s{page_size}"), &records, page_size);
+        for prefix in &prefixes {
+            let want = starts_in_any_case(&keys, prefix);
+            let got = isam.may_find_term_starting_with(prefix).unwrap();
+            assert_eq!(
+                got,
+                want,
+                "{page_size} {:?}",
+                String::from_utf8_lossy(prefix)
+            );
+            if want {
+                found += 1;
+            } else {
+                none += 1;
+            }
+        }
+    }
+    assert!(found > 1000 && none > 500, "{found} {none}");
+
+    let mut shuffled = records.clone();
+    for at in (1..shuffled.len()).rev() {
+        shuffled.swap(at, rng.below(at + 1));
+    }
+    // `string_search` first applies `x_OutOfBounds`, which reads the bounds from the first line of
+    // the first page and the last line of the last page: put the least and the greatest
+    // lower-cased key there, or every term of a shuffled file is out of bounds and no search runs.
+    let lowest = (0..shuffled.len())
+        .min_by_key(|&i| shuffled[i].0.to_ascii_lowercase())
+        .unwrap();
+    shuffled.swap(0, lowest);
+    let highest = (0..shuffled.len())
+        .max_by_key(|&i| shuffled[i].0.to_ascii_lowercase())
+        .unwrap();
+    let last = shuffled.len() - 1;
+    shuffled.swap(last, highest);
+    let (mut refused, mut searched) = (0, 0);
+    for page_size in [2usize, 7, 64] {
+        let isam = build_isam(&dir, &format!("u{page_size}"), &shuffled, page_size);
+        for prefix in &prefixes {
+            if isam.may_find_term_starting_with(prefix).unwrap() {
+                continue;
+            }
+            refused += 1;
+            let mut terms: Vec<Vec<u8>> = keys
+                .iter()
+                .filter(|key| starts_in_any_case(std::slice::from_ref(key), prefix))
+                .cloned()
+                .collect();
+            terms.push(prefix.clone());
+            terms.push([prefix.as_slice(), b"17"].concat());
+            for term in terms {
+                searched += usize::from(!isam.out_of_bounds(&term));
+                assert!(
+                    isam.string_search(&term).unwrap().is_empty(),
+                    "{page_size} {:?} {:?}",
+                    String::from_utf8_lossy(prefix),
+                    String::from_utf8_lossy(&term)
+                );
+            }
+        }
+    }
+    assert!(refused > 300, "{refused}");
+    // The searches that run (terms in bounds), not only the refusals, carry the claim that no
+    // order of the keys is assumed.
+    assert!(searched > 10_000, "{searched}");
+}
+
+/// The terms of a version 4 lookup of a generated id `Query_N` in any case after its letters in
+/// lower case (`string_to_oids`: it searches `query_n`, then the raw-text label `lcl|query_n`;
+/// `SeqidLookup::case_folded_oids` is empty for version 4): the FASTA label of the raw-text parse of `query_n`, and of `lcl|query_n`, is `lcl|query_n`, a local id, for
+/// every number of 1 to 20 digits, so each term starts with `query_` or `lcl|query_`, the prefixes
+/// that `SeqidLookup::may_find_generated_ids` asks of a volume's ISAM.
+#[test]
+fn raw_text_parse_of_a_generated_id_is_its_local_id() {
+    for digits in 1..=20usize {
+        for (first, rest) in [(b'1', b'0'), (b'9', b'9'), (b'4', b'7')] {
+            let mut lower = b"query_".to_vec();
+            lower.push(first);
+            lower.extend(std::iter::repeat_n(rest, digits - 1));
+            for raw in [lower.clone(), [b"lcl|".as_slice(), &lower].concat()] {
+                let id = seq_id_from_text(
+                    &raw,
+                    parse_flags::RAW_TEXT | parse_flags::ANY_LOCAL,
+                    &mut |_: SeqIdWarning| {},
+                )
+                .unwrap();
+                assert_eq!(
+                    id,
+                    ParsedSeqId::Local(ObjectId::Str(lower.clone())),
+                    "{}",
+                    String::from_utf8_lossy(&raw)
+                );
+                let mut fasta = Vec::new();
+                label::fasta(&id, &mut fasta);
+                assert_eq!(fasta, [b"lcl|".as_slice(), &lower].concat());
             }
         }
     }
@@ -912,8 +1051,8 @@ fn user_ids_that_are_numbers() {
         ti_error(b"gnl|ti|12x"),
         "Cannot convert string '12x' to Int8"
     );
-    // The digits end at a NUL (`while (char ch = str[pos])`, ncbistr.cpp:841) and the end check
-    // reads the NUL: the tag `5\0x` is the trace id 5.
+    // The digits end at a NUL (its loop runs while the character at `str[pos]` is not zero,
+    // ncbistr.cpp:841) and the end check reads the NUL: the tag `5\0x` is the trace id 5.
     let simplified = seqdb_simplify_accession(b"gnl|ti|5\0x").unwrap();
     assert_eq!(
         (simplified.id_type, simplified.num_id),
@@ -1045,7 +1184,8 @@ fn simplified_flags() {
 
 #[test]
 fn simplify_exceptions_come_out() {
-    // CSeq_id(element) throws a CSeqIdException that `catch (invalid_argument &)` does not catch.
+    // `CSeq_id` of `element` throws a CSeqIdException that the handler of `invalid_argument` does
+    // not catch.
     let error = simplify_accession_for_isam(b"sp||").unwrap_err();
     assert!(
         error.to_string().contains(
@@ -1102,7 +1242,8 @@ fn check_batch(isam: &StringIsam, lines: &[(Vec<u8>, u32)], rng: &mut Rng, vol_s
     for i in (1..ids.len()).rev() {
         ids.swap(i, rng.below(i + 1));
     }
-    isam.ids_to_oids(vol_start, &mut ids).unwrap();
+    isam.ids_to_oids(i32::try_from(vol_start).unwrap(), &mut ids, &mut false)
+        .unwrap();
     assert!(ids.windows(2).all(|w| w[0].si <= w[1].si));
     for entry in &ids {
         let possible = expected_batch(lines, &entry.si, vol_start);
@@ -1135,11 +1276,11 @@ fn positive_batch_translates_every_key_of_the_fixtures() {
 
 #[test]
 fn positive_batch_on_synthetic_indices() {
-    let dir = TempDir::new("synbatch");
+    let dir = TempDir::unique("isam-synbatch");
     let mut rng = Rng(0xabcdef);
     let records = synthetic_records(&mut rng, 4000);
     for page_size in [64usize, 5] {
-        let isam = build_isam(&dir.0, &format!("b{page_size}"), &records, page_size);
+        let isam = build_isam(&dir, &format!("b{page_size}"), &records, page_size);
         check_batch(&isam, &records, &mut rng, 0);
         check_batch(&isam, &records, &mut rng, 123_456);
     }
@@ -1147,7 +1288,7 @@ fn positive_batch_on_synthetic_indices() {
 
 #[test]
 fn positive_batch_picks_the_first_or_the_last_line_of_a_key_and_skips_translated_entries() {
-    let dir = TempDir::new("synlast");
+    let dir = TempDir::unique("isam-synlast");
     let records = vec![
         (b"a".to_vec(), 1),
         (b"b".to_vec(), 5),
@@ -1156,17 +1297,17 @@ fn positive_batch_picks_the_first_or_the_last_line_of_a_key_and_skips_translated
         (b"c".to_vec(), 7),
     ];
     for page_size in [1usize, 2, 3, 64] {
-        let isam = build_isam(&dir.0, &format!("l{page_size}"), &records, page_size);
+        let isam = build_isam(&dir, &format!("l{page_size}"), &records, page_size);
         let mut ids = vec![SiOid::new("b"), SiOid::new("b"), SiOid::new("d")];
-        isam.ids_to_oids(100, &mut ids).unwrap();
+        isam.ids_to_oids(100, &mut ids, &mut false).unwrap();
         assert_eq!(ids[0].oid, Some(120), "page size {page_size}");
         assert_eq!(ids[1].oid, Some(120), "page size {page_size}");
         assert_eq!(ids[2].oid, None);
         // Reached from the entry before it (`a`), the key is translated by the first of its
-        // lines: after `++index` the line at `index` is used as it is.
+        // lines: after `index` is stepped the line at `index` is used as it is.
         if page_size >= 4 {
             let mut ids = vec![SiOid::new("a"), SiOid::new("b")];
-            isam.ids_to_oids(100, &mut ids).unwrap();
+            isam.ids_to_oids(100, &mut ids, &mut false).unwrap();
             assert_eq!(ids[1].oid, Some(105), "page size {page_size}");
         }
         // An entry that has an OID is left alone.
@@ -1177,7 +1318,7 @@ fn positive_batch_picks_the_first_or_the_last_line_of_a_key_and_skips_translated
                 oid: Some(3),
             },
         ];
-        isam.ids_to_oids(100, &mut ids).unwrap();
+        isam.ids_to_oids(100, &mut ids, &mut false).unwrap();
         assert_eq!(ids[0].oid, Some(101));
         assert_eq!(ids[1].oid, Some(3));
     }
@@ -1193,7 +1334,9 @@ fn insure_order_sorts_like_std_string() {
         SiOid::new(""),
         SiOid::new("ab"),
     ];
-    insure_order(&mut ids);
+    let mut sorted = false;
+    insure_order(&mut ids, &mut sorted);
+    assert!(sorted);
     let order: Vec<&[u8]> = ids.iter().map(|e| e.si.as_slice()).collect();
     assert_eq!(
         order,
@@ -1208,6 +1351,20 @@ fn insure_order_sorts_like_std_string() {
     );
 }
 
+/// `InsureOrder` sorts a list only while its order flag is unset (`m_CurrentOrder`): a list
+/// that was put in order and then changed (NCBI's second simplification of an alias file's
+/// list) stays as it is.
+#[test]
+fn insure_order_keeps_a_list_whose_flag_is_set() {
+    let mut ids = vec![SiOid::new("b"), SiOid::new("a")];
+    let mut sorted = true;
+    insure_order(&mut ids, &mut sorted);
+    assert_eq!(ids[0].si, b"b");
+    let mut sorted = false;
+    insure_order(&mut ids, &mut sorted);
+    assert_eq!(ids[0].si, b"a");
+}
+
 // ---------------------------------------------------------------------------------------------
 // The negative scan.
 
@@ -1220,8 +1377,13 @@ fn check_negative(
 ) {
     let mut sorted = list.to_vec();
     let mut got = NegativeOids::new();
-    isam.negative_scan(vol_start, vol_end, &mut sorted, &mut got)
-        .unwrap();
+    isam.negative_scan(
+        i32::try_from(vol_start).unwrap(),
+        i32::try_from(vol_end).unwrap(),
+        &mut sorted,
+        &mut got,
+    )
+    .unwrap();
     assert!(sorted.windows(2).all(|w| w[0] <= w[1]));
     let want = expected_negative(lines, isam.page_size() as usize, list, vol_start, vol_end);
     let top = lines.iter().map(|l| l.1).max().unwrap() + vol_start;
@@ -1293,12 +1455,12 @@ fn negative_scan_marks_included_and_visible() {
 
 #[test]
 fn negative_scan_on_synthetic_indices() {
-    let dir = TempDir::new("synneg");
+    let dir = TempDir::unique("isam-synneg");
     let mut rng = Rng(0x5eed);
     let records = synthetic_records(&mut rng, 3000);
     let keys = distinct_keys(&records);
     for page_size in [64usize, 4] {
-        let isam = build_isam(&dir.0, &format!("n{page_size}"), &records, page_size);
+        let isam = build_isam(&dir, &format!("n{page_size}"), &records, page_size);
         for round in 0..6 {
             let share = [1, 2, 3, 10, 50, 1][round];
             let mut list: Vec<Vec<u8>> = keys
@@ -1317,7 +1479,7 @@ fn negative_scan_on_synthetic_indices() {
 #[test]
 fn negative_scan_pair_rule() {
     // `acc` followed by `acc.1` in a page: the line of `acc` is not included, the next line decides.
-    let dir = TempDir::new("pair");
+    let dir = TempDir::unique("isam-pair");
     let records = vec![
         (b"abc".to_vec(), 0),
         (b"abc.1".to_vec(), 1),
@@ -1325,7 +1487,7 @@ fn negative_scan_pair_rule() {
         (b"abd.2".to_vec(), 2),
         (b"abe".to_vec(), 3),
     ];
-    let isam = build_isam(&dir.0, "pair", &records, 64);
+    let isam = build_isam(&dir, "pair", &records, 64);
     let run = |list: &[&str]| {
         let mut list: Vec<Vec<u8>> = list.iter().map(|s| s.as_bytes().to_vec()).collect();
         let mut out = NegativeOids::new();
@@ -1371,4 +1533,37 @@ fn bit_vectors_follow_csqdbbitvector() {
     assert!(v.is_visible(2));
     // a bit past Size reads false, as do all the bits of a vector never set
     assert!(!v.is_visible(100_000));
+}
+
+#[test]
+fn negative_oid_in_string_list_translation_or_negative_scan_is_refused() {
+    let dir = TempDir::unique("isam_neg_oid");
+    let records = [
+        (b"acc0".to_vec(), 0),
+        (b"acc1".to_vec(), 1),
+        (b"acc2".to_vec(), 2),
+    ];
+    let isam = build_isam(&dir, "neg", &records, 64);
+    // Negative scan over a volume starting at -1 (vol_end = 1): local 0 -> OID -1 -> refused.
+    let mut list = vec![b"zzz".to_vec()];
+    let mut out = NegativeOids::new();
+    let scan_err = isam.negative_scan(-1, 1, &mut list, &mut out).unwrap_err();
+    assert!(
+        matches!(scan_err, SeqDbError::Unsupported { .. }),
+        "negative scan: {scan_err:?}"
+    );
+    // Positive list translating to OID -1 (local 1 + start -2) is left None (not found).
+    let mut ids = vec![SiOid::new(b"acc1".to_vec()), SiOid::new(b"acc2".to_vec())];
+    let mut sorted = false;
+    isam.ids_to_oids(-2, &mut ids, &mut sorted).unwrap();
+    assert_eq!(ids[0].oid, None);
+    assert_eq!(ids[1].oid, Some(0));
+    // Positive list translating to OID -2 (local 0 + start -2) is refused.
+    let mut ids = vec![SiOid::new(b"acc0".to_vec())];
+    let mut sorted = false;
+    let pos_err = isam.ids_to_oids(-2, &mut ids, &mut sorted).unwrap_err();
+    assert!(
+        matches!(pos_err, SeqDbError::Unsupported { .. }),
+        "OID -2 translation: {pos_err:?}"
+    );
 }

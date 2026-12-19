@@ -94,16 +94,16 @@ const MAP: &str = "BLASTDB_LMDB_MAP_SIZE";
 const TXN: &str = "MAX_LMDB_TXN_ENTRY";
 
 const CASES: [Case; 15] = [
-    creation("mapsz_abc_1seq", MAP, "abc", "BLAST Database creation error: Cannot convert string 'abc' to Uint8\n"),
+    creation("mapsz_abc_1seq", MAP, "abc", "LOSAT database creation error: Cannot convert string 'abc' to Uint8\n"),
     case("mapsz_abc_2seq", MAP, "abc", "Error: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 908: Error: (CStringException::eConvert) ncbi::NStr::StringToUInt8() - Cannot convert string 'abc' to Uint8 (m_Pos = 0)\n\n"),
-    creation("mapsz_plus_1seq", MAP, "+", "BLAST Database creation error: Cannot convert string '+' to Uint8\n"),
+    creation("mapsz_plus_1seq", MAP, "+", "LOSAT database creation error: Cannot convert string '+' to Uint8\n"),
     case("mapsz_plus_2seq", MAP, "+", "Error: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 895: Error: (CStringException::eConvert) ncbi::NStr::StringToUInt8() - Cannot convert string '+' to Uint8 (m_Pos = 1)\n\n"),
-    creation("mapsz_1x_1seq", MAP, "1x", "BLAST Database creation error: Cannot convert string '1x' to Uint8\n"),
+    creation("mapsz_1x_1seq", MAP, "1x", "LOSAT database creation error: Cannot convert string '1x' to Uint8\n"),
     case("mapsz_1x_2seq", MAP, "1x", "Error: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 908: Error: (CStringException::eConvert) ncbi::NStr::StringToUInt8() - Cannot convert string '1x' to Uint8 (m_Pos = 1)\n\n"),
     // The fast conversion's overflow names no ", overflow".
-    creation("mapsz_ovf_1seq", MAP, "99999999999999999999", "BLAST Database creation error: Cannot convert string '99999999999999999999' to Uint8\n"),
+    creation("mapsz_ovf_1seq", MAP, "99999999999999999999", "LOSAT database creation error: Cannot convert string '99999999999999999999' to Uint8\n"),
     case("mapsz_ovf_2seq", MAP, "99999999999999999999", "Error: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 912: Error: (CStringException::eConvert) ncbi::NStr::StringToUInt8() - Cannot convert string '99999999999999999999' to Uint8 (m_Pos = 19)\n\n"),
-    creation("txn_abc_1seq", TXN, "abc", "BLAST Database creation error: Cannot convert string 'abc' to Int8\n"),
+    creation("txn_abc_1seq", TXN, "abc", "LOSAT database creation error: Cannot convert string 'abc' to Int8\n"),
     case("txn_abc_2seq", TXN, "abc", "Error: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 861: Error: (CStringException::eConvert) ncbi::NStr::StringToInt8() - Cannot convert string 'abc' to Int8 (m_Pos = 0)\n\n"),
     case("txn_endptr_2seq", TXN, "-1x", "Error: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 870: Error: (CStringException::eConvert) ncbi::NStr::StringToInt8() - Cannot convert string '-1x' to Int8 (m_Pos = 2)\n\n"),
     case("txn_intovf_2seq", TXN, "99999999999", "Error: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 640: Error: (CStringException::eConvert) ncbi::NStr::StringToInt() - Cannot convert string '99999999999' to int, overflow (m_Pos = 0)\n\n"),
@@ -113,13 +113,13 @@ const CASES: [Case; 15] = [
     Case {
         parse_seqids: true,
         stdout: "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 1 sequences in <S> seconds.\n\n\n",
-        ..creation("split_chunk_abc_1seq", "LMDB_SPLIT_CHUNK_SIZE", "abc", "BLAST Database creation error: Cannot convert string 'abc' to Uint8\n")
+        ..creation("split_chunk_abc_1seq", "LMDB_SPLIT_CHUNK_SIZE", "abc", "LOSAT database creation error: Cannot convert string 'abc' to Uint8\n")
     },
     Case {
         input: TWO,
         parse_seqids: true,
         stdout: "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 2 sequences in <S> seconds.\n\n\n",
-        ..creation("split_min_abc_2seq", "LMDB_MIN_SPLIT_SIZE", "abc", "BLAST Database creation error: Cannot convert string 'abc' to Uint8\n")
+        ..creation("split_min_abc_2seq", "LMDB_MIN_SPLIT_SIZE", "abc", "LOSAT database creation error: Cannot convert string 'abc' to Uint8\n")
     },
 ];
 
@@ -181,6 +181,15 @@ fn makeblastdb(
     variable: &str,
     value: &std::ffi::OsStr,
 ) -> std::process::Output {
+    makeblastdb_with(dir, parse_seqids, &[(variable, value)])
+}
+
+/// `makeblastdb` with each of `variables` set.
+fn makeblastdb_with(
+    dir: &std::path::Path,
+    parse_seqids: bool,
+    variables: &[(&str, &std::ffi::OsStr)],
+) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     command.current_dir(dir).args([
         "makeblastdb",
@@ -202,10 +211,10 @@ fn makeblastdb(
     for name in VARIABLES {
         command.env_remove(name);
     }
-    command
-        .env(variable, value)
-        .output()
-        .expect("run losat makeblastdb")
+    for (variable, value) in variables {
+        command.env(variable, value);
+    }
+    command.output().expect("run losat makeblastdb")
 }
 
 #[test]
@@ -222,7 +231,8 @@ fn unconvertible_lmdb_variables_end_as_makeblastdb_ends() {
         assert_eq!(output.status.code(), Some(case.status), "{}", case.name);
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            case.stderr.replace("{ROOT}", ROOT),
+            // NCBI's text in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            losat::wording::losat_text(&case.stderr.replace("{ROOT}", ROOT)),
             "{}",
             case.name
         );
@@ -259,9 +269,54 @@ fn a_variable_s_bytes_are_quoted_as_makeblastdb_quotes_them() {
         assert_eq!(output.status.code(), Some(255), "{variable}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            stderr.replace("{ROOT}", ROOT),
+            // NCBI's text in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            losat::wording::losat_text(&stderr.replace("{ROOT}", ROOT)),
             "{variable}"
         );
+    }
+}
+
+// makeblastdb 2.17.0 does not survive these settings in the destructor of its LMDB writer (an
+// unconvertible split variable: SIGABRT) or never leaves it (`MAX_LMDB_TXN_ENTRY=0`, a split
+// chunk of 1; review 3 S1 `txn0_fa`, which NCBI did not end in 120 s): LOSAT refuses the database
+// there with the creation error, and, as every build that LOSAT refuses, leaves no file of it
+// (the LMDB lock files included).
+#[test]
+fn lmdb_settings_makeblastdb_does_not_survive_leave_no_file() {
+    let os = std::ffi::OsStr::new;
+    for (name, variables, stderr) in [
+        (
+            "txn0",
+            &[(TXN, os("0"))][..],
+            "LOSAT database creation error: MAX_LMDB_TXN_ENTRY=0: makeblastdb never finishes its \
+             LMDB transactions\n",
+        ),
+        (
+            "split1",
+            &[
+                ("LMDB_SPLIT_CHUNK_SIZE", os("1")),
+                ("LMDB_MIN_SPLIT_SIZE", os("1")),
+            ][..],
+            "LOSAT database creation error: LMDB_SPLIT_CHUNK_SIZE=1: makeblastdb's split sort \
+             does not end\n",
+        ),
+        (
+            "split_abc",
+            &[("LMDB_SPLIT_CHUNK_SIZE", os("abc"))][..],
+            "LOSAT database creation error: Cannot convert string 'abc' to Uint8\n",
+        ),
+    ] {
+        let dir = TempDir::new(name);
+        std::fs::write(dir.0.join("in.fa"), TWO).unwrap();
+        let output = makeblastdb_with(&dir.0, true, variables);
+        assert_eq!(output.status.code(), Some(1), "{name}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), stderr, "{name}");
+        let mut left: Vec<String> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["in.fa"], "{name}");
     }
 }
 

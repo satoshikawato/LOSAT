@@ -3,9 +3,14 @@
 
 A maintainer tool: LOSAT's build does not run it, and users need nothing of it. It reads NCBI's
 ASN.1 modules (`c++/src/objects/**/*.asn`) and the storage overrides of their `.def` files, takes
-the closure of the types that a root type reaches (by default NCBI-ScoreMat's
-`PssmWithParameters`, the PSSM file of psiblast and tblastn `-in_pssm`), and writes the table that
-LOSAT's generic ASN.1 text reader runs on (`report::serial::asn_types`). Its companion check,
+the closure of the types that the root types reach (by default NCBI-ScoreMat's
+`PssmWithParameters`, the PSSM file of psiblast, tblastn `-in_pssm` and makeprofiledb,
+NCBI-BlastDL's `Blast-db-mask-info`, the mask file of makeblastdb `-mask_data`,
+NCBI-BlastDL's `Blast-def-line-set`, the binary definition lines of makeprofiledb, and
+NCBI-Blast4's `Blast4-archive`, `Blast4-request` and `Blast4-get-search-strategy-reply`, the
+BLAST archive of `-outfmt 11`, the input of `losat rpsbproc` and the search strategy files), and
+writes the table that LOSAT's ASN.1 reader runs on (`report::serial::asn_types`). Its companion
+check,
 `asn_spec_check.py`, compares the table with the type information that NCBI's datatool generated
 (`*_.cpp`, `*_.hpp`) and must pass whenever the table is regenerated.
 
@@ -21,12 +26,20 @@ What the table holds, per type (named, or anonymous at its place of use):
     VisibleString, UTF8String, StringStore, OCTET STRING;
   - its ASN.1 name ("" for an anonymous type, as NCBI's internal type information reports it) and
     module;
-  - per member or variant: its name, its tag (position from 0, NCBI's automatic tags), OPTIONAL,
-    DEFAULT (with the default value as written in the module) and the delayed flag (`_delay`).
+  - per member or variant: its name (its tag is its position from 0, NCBI's automatic tags: a
+    member with a tag of its own in the module stops the generator), OPTIONAL,
+    DEFAULT (with the default value as written in the module) and the delayed flag (`_delay`);
+    REF for a SEQUENCE member that NCBI's generated class holds by `CRef<>` (`ADD_NAMED_REF_MEMBER`:
+    a member whose type is a SEQUENCE, a CHOICE or a named SEQUENCE OF / SET OF, NCBI's implicit
+    class, directly or through a named alias; such a member has no set flag), and for a SEQUENCE OF
+    / SET OF whether its elements are `CRef<>`s (`STL_CRef`, elements of those kinds).
 
 The storage of an INTEGER is NCBI's C++ type, from the `.def` files: `TSeqPos` and `unsigned` are
 Uint4, `TSignedSeqPos` and `int` Int4, `TGi`, `TEntrezId`, `TIntId` and `Int8` Int8 (NCBI_INT8_GI,
-corelib/ncbimisc.hpp:981-982), `Int2` Int2.
+corelib/ncbimisc.hpp:981-982), `Int2` Int2; datatool's `BigInt` is an INTEGER of Int8 storage;
+LOSAT's own widenings (`WIDENED`: Dense-seg starts `Position`, a non-negative Int8 in a subject
+row of a Seq-align of a BLAST archive's results, and Seq-interval from and to and Dense-diag starts
+`UnsignedPosition`, an unsigned Int8 there, for subjects of 2^31 letters or more).
 """
 from __future__ import annotations
 
@@ -415,6 +428,26 @@ STORAGE = {
 }
 
 
+# LOSAT's widenings of NCBI's C++ storage: (type, `.def` path) -> (NCBI's storage, LOSAT's). A
+# Dense-seg start is a subject position, which LOSAT writes as its true INTEGER for a database
+# sequence of 2^31 letters or more (Owner 2026-11-30 Q-LS-OUT=A: ASN.1 outfmt 8/9/11 and the
+# archive carry the true integers; NCBI's blast_formatter cannot read such an archive) and its
+# blast_formatter reads back; NCBI's `TSignedSeqPos` reader throws its overflow exception there
+# (PD exception 40). `Position` reads a non-negative Int8 in a subject row of a Seq-align of a
+# BLAST archive's results (`Blast4-archive`'s, `read::PositionRows`) and an Int4 everywhere else
+# (a query row, a query location or mask, a PSSM's or makeblastdb's Seq-entry, as NCBI); every
+# Int4 value reads and writes as before (an INTEGER's bytes do not depend on its storage).
+# `UnsignedPosition` is its `TSeqPos` counterpart (a Std-seg's Seq-interval, a Dense-diag's
+# start: one rule, a subject position never wraps): an unsigned Int8 (no `-`, to 2^63 - 1) in
+# such a subject row and a Uint4 everywhere else.
+WIDENED = {
+    ("Dense-seg", "starts.E"): ("Int4", "Position"),
+    ("Dense-diag", "starts.E"): ("Uint4", "UnsignedPosition"),
+    ("Seq-interval", "from"): ("Uint4", "UnsignedPosition"),
+    ("Seq-interval", "to"): ("Uint4", "UnsignedPosition"),
+}
+
+
 def storage_of(attrs: dict[str, str]) -> Optional[str]:
     """The integer storage that `_type` (or `_storage_type`) gives, `None` for no override."""
     for key in ("_storage_type", "_type"):
@@ -445,6 +478,7 @@ class Entry:
     values: list[tuple[str, int]] = field(default_factory=list)
     integer: bool = False
     alias: bool = False  # a named type that is another named type (`A ::= B`)
+    by_value: set[str] = field(default_factory=set)  # members whose `.def` turns `_pointer` off
 
 
 class Table:
@@ -489,16 +523,27 @@ class Table:
                 raise KeyError(typ.name)
             return self.named_type(target, typ.name)
         if isinstance(typ, Prim):
+            if typ.name == "BigInt":
+                # NCBI reference (598d8ae6): c++/include/serial/serialimpl.hpp:114-116
+                # NCBI reference (598d8ae6): c++/src/serial/stdtypes.cpp:1281-1289
+                # NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:73-77
+                # datatool's 64-bit INTEGER (an `Int8`): its type information reads it as the
+                # INTEGER of an Int8; only the binary writer may tag it otherwise, and not by
+                # default (the C-style big-integer flag starts false).
+                return Entry(-1, "Integer", storage=storage or "Int8")
             kinds = {
                 "INTEGER": ("Integer", ""), "BOOLEAN": ("Boolean", ""), "NULL": ("Null", ""),
                 "REAL": ("Real", ""), "VisibleString": ("String", "Visible"),
                 "UTF8String": ("String", "Utf8"), "StringStore": ("String", "Store"),
-                "OCTET STRING": ("Octets", ""),
+                "OCTET STRING": ("Octets", ""), "BigInt": ("Integer", ""),
             }
             if typ.name not in kinds:
                 raise ValueError(f"{path}: the primitive {typ.name} is not supported")
             kind, string = kinds[typ.name]
-            entry = Entry(-1, kind, string=string or "Visible", storage=storage or "Int4")
+            # `BigInt` is datatool's `CBigIntDataType`, an `Int8` (`CStdTypeInfo<Int8>`, read with
+            # `ReadInt8`: serial/datatool/statictype.cpp:995-1005).
+            default = "Int8" if typ.name == "BigInt" else "Int4"
+            entry = Entry(-1, kind, string=string or "Visible", storage=storage or default)
             return entry
         if isinstance(typ, Named):
             return Entry(-1, "Enumerated", values=typ.values, integer=typ.integer)
@@ -515,6 +560,8 @@ class Table:
             element = self.place(module, spec.type, owner, owner + "." + sub,
                                  storage_of(attrs))
             delayed = attrs.get("_delay") == "1"
+            if attrs.get("_pointer") == "false":
+                entry.by_value.add(spec.name)
             entry.members.append((spec, element, delayed))
         return entry
 
@@ -522,9 +569,15 @@ class Table:
               storage: Optional[str] = None) -> int:
         """The index of `typ` used at `path`: a named type's, a shared primitive's, or a new
         anonymous entry."""
-        if storage is None and not isinstance(typ, (Ref, Constructed, ListOf)):
+        if not isinstance(typ, (Ref, Constructed, ListOf)):
             sub = path.split(".", 1)[1] if "." in path else ""
-            storage = storage_of(self.defs[module].sections.get(owner, {}).get(sub, {}))
+            if storage is None:
+                storage = storage_of(self.defs[module].sections.get(owner, {}).get(sub, {}))
+            if (owner, sub) in WIDENED:
+                ncbi, losat = WIDENED[(owner, sub)]
+                if storage != ncbi:
+                    raise ValueError(f"{path}: storage {storage}, widened from {ncbi}")
+                storage = losat
         built = self.build(module, typ, owner, path, storage)
         if isinstance(built, int):
             return built
@@ -543,6 +596,27 @@ class Table:
                 self.shared[key] = self.add(built)
             return self.shared[key]
         return self.add(built)
+
+
+def is_class(table: Table, ty: int) -> bool:
+    """Whether NCBI's generated code holds a value of the type `ty` by `CRef<>`: a SEQUENCE, a
+    CHOICE or a named SEQUENCE OF / SET OF (NCBI's implicit class), directly or through a named
+    alias (`Ref-ext ::= Seq-loc`). An alias of another kind (`PubMedId ::= INTEGER`) and an
+    anonymous list are held by value (the generated code registers such a member as a plain
+    class member or an STL list, without a reference; asn_spec_check.py checks it against the
+    generated code)."""
+    e = table.entries[ty]
+    while e.kind == "Alias":
+        e = table.entries[e.element]
+    return e.kind in ("Sequence", "Choice") or (e.kind == "List" and bool(e.name))
+
+
+def is_ref_member(table: Table, entry: Entry, name: str, ty: int) -> bool:
+    """Whether the member `name` (of the type `ty`) of the SEQUENCE `entry` is held by `CRef<>`
+    (`ADD_NAMED_REF_MEMBER`): a member of a class type (`is_class`) unless its `.def` entry
+    turns the `_pointer` attribute off (`Score.value`, seqalign.def: registered as a plain class
+    member with a set flag)."""
+    return is_class(table, ty) and name not in entry.by_value
 
 
 def const_name(name: str) -> str:
@@ -587,15 +661,32 @@ def emit(table: Table, roots: list[tuple[str, str]], source: str) -> str:
                     flags.append("DEFAULT")
                 if delayed:
                     flags.append("DELAYED")
+                if e.kind == "Sequence" and is_ref_member(table, e, spec.name, element):
+                    flags.append("REF")
                 flag_text = " | ".join(flags) if flags else "0"
                 default = "None" if spec.default is None else f"Some({names(spec.default)})"
-                tag = spec.tag if spec.tag is not None else position
-                members.append(f"    Member {{ name: {names(spec.name)}, tag: {tag}, ty: {element}, "
+                # NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:1138-1145 (and the
+                # variants', 1386-1392)
+                # The readers take a member's or variant's tag for its position (`[n]` in text,
+                # `a0 | n` in binary): NCBI's automatic tags, which hold when the module gives
+                # the item no tag of its own (the binary stream's branch for another tag type is
+                # then never taken). An explicit tag stops the generator.
+                if spec.tag is not None:
+                    raise SystemExit(f"{e.name or e.path}.{spec.name}: the explicit tag "
+                                     f"[{spec.tag}] is not an automatic tag; the readers "
+                                     f"(asn_input::Items) and the writer take the tag for the "
+                                     f"position")
+                if position > 255:
+                    raise SystemExit(f"{e.name or e.path}.{spec.name}: the position {position} "
+                                     f"is no tag of one byte, which the writer's encoders take")
+                members.append(f"    Member {{ name: {names(spec.name)}, ty: {element}, "
                                f"flags: {flag_text}, default: {default} }}, // {len(members)}: "
                                f"{e.name or e.path}.{spec.name}")
             kind = f"Kind::{e.kind}(Span({first}, {len(e.members)}))"
         elif e.kind == "List":
-            kind = f"Kind::List {{ element: {e.element}, set: {'true' if e.set_ else 'false'} }}"
+            refs = "true" if is_class(table, e.element) else "false"
+            kind = (f"Kind::List {{ element: {e.element}, set: {'true' if e.set_ else 'false'}, "
+                    f"refs: {refs} }}")
         elif e.kind == "Alias":
             kind = f"Kind::Alias({e.element})"
         elif e.kind == "Integer":
@@ -615,7 +706,7 @@ def emit(table: Table, roots: list[tuple[str, str]], source: str) -> str:
     w = out.append
     w("// GENERATED by scripts/asn_spec_gen.py: do not edit by hand.")
     w("//")
-    w("// The ASN.1 types that NCBI's text reader reads under the root types")
+    w("// The ASN.1 types that NCBI's readers read under the root types")
     for module, name in roots:
         w(f"// {module}::{name},")
     w("// from the ASN.1 modules and `.def` files of NCBI BLAST+ 2.17.0 (`c++/src/objects`, the pinned")
@@ -623,11 +714,13 @@ def emit(table: Table, roots: list[tuple[str, str]], source: str) -> str:
     w("//   python3 scripts/asn_spec_gen.py <ncbi-blast-2.17.0+-src/c++> \\")
     w("//       --out LOSAT/src/report/serial/asn_types/table.rs")
     w("//   python3 scripts/asn_spec_check.py <ncbi-blast-2.17.0+-src/c++>")
+    for (owner, sub), (ncbi, losat) in WIDENED.items():
+        w(f"// LOSAT widens the storage of {owner}.{sub} from {ncbi} to {losat} (WIDENED).")
     w(f"// ({len(table.entries)} types: {len(table.named)} named, the others anonymous at their place of use;")
     w(f"// {len(members)} members and variants, {len(values)} named values.) The names are offsets into")
     w("// `NAMES` and the members and values spans of `MEMBERS` and `VALUES`: the table holds no pointer.")
     w("")
-    w("use super::{EnumValue, Kind, Member, Name, Span, Storage, StringKind, TypeInfo, DEFAULT, DELAYED, OPTIONAL};")
+    w("use super::{EnumValue, Kind, Member, Name, Span, Storage, StringKind, TypeInfo, DEFAULT, DELAYED, OPTIONAL, REF};")
     w("")
     w("/// The index in `TYPES` of each named type (the reader's hooks and the PSSM's typed boundary")
     w("/// name some of them).")
@@ -641,6 +734,8 @@ def emit(table: Table, roots: list[tuple[str, str]], source: str) -> str:
         seen.add(const)
         w(f"    pub(crate) const {const}: u16 = {index};")
     w("}")
+    w("")
+    emit_members(table, w)
     w("")
     w("/// Every name of the table, once.")
     w(f"pub(crate) const NAMES: &str = {rust_str(names.text)};")
@@ -660,7 +755,91 @@ def emit(table: Table, roots: list[tuple[str, str]], source: str) -> str:
     return "\n".join(out)
 
 
-DEFAULT_ROOTS = [("NCBI-ScoreMat", "PssmWithParameters")]
+RUST_KEYWORDS = {
+    "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if",
+    "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static",
+    "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await",
+    "dyn", "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof", "unsized",
+    "virtual", "yield", "try", "gen",
+}
+
+
+def module_name(part: str) -> str:
+    """A part of a type's place (`Seq-annot`, `data`, `E`) as a Rust module name."""
+    name = const_name(part).lower()
+    return "r#" + name if name in RUST_KEYWORDS else name
+
+
+def emit_members(table: Table, w) -> None:
+    """`member`: each member of a SEQUENCE and each variant of a CHOICE as a constant (`M`: the
+    type that has it, its position, its type), so that a reader names it once, at compile time,
+    instead of looking its name up while it reads. A named type's constants are in the module of
+    its name; an anonymous type's in the module of its place of use, nested in its owner's
+    (`seq_annot::data` for `Seq-annot.data`)."""
+    tops: dict[str, tuple[str, str]] = {}
+    for module, name in table.named:
+        top = module_name(name)
+        if top in tops and tops[top] != (module, name):
+            raise SystemExit(f"{module} {name}: the member module {top} is taken by {tops[top]}")
+        tops[top] = (module, name)
+    # The module tree: each node is [entry or None, {part: node}], in the table's order.
+    root: list = [None, {}]
+    for e in table.entries:
+        if e.kind not in ("Sequence", "Choice"):
+            continue
+        parts = [e.name] if e.name else e.path.split(".")
+        node = root
+        for part in parts:
+            node = node[1].setdefault(module_name(part), [None, {}])
+        if node[0] is not None:
+            raise SystemExit(f"{e.name or e.path}: the member module is taken")
+        node[0] = e
+
+    def emit_node(name: str, node: list, depth: int) -> None:
+        pad = "    " * depth
+        e = node[0]
+        w("")
+        if e is not None:
+            label = f"{e.module} {e.name}" if e.name else e.path
+            kind = "CHOICE" if e.kind == "Choice" else "SEQUENCE"
+            w(f"{pad}/// {label} ({kind}, type {e.index}).")
+        else:
+            w(f"{pad}/// The anonymous types used in `{name.removeprefix('r#')}`.")
+        w(f"{pad}pub(crate) mod {name} {{")
+        if e is not None:
+            w(f"{pad}    use crate::report::serial::asn_types::M;")
+            consts: set[str] = set()
+            for position, (spec, element, _delayed) in enumerate(e.members):
+                const = const_name(spec.name)
+                if const in consts:
+                    raise SystemExit(f"{e.name or e.path}.{spec.name}: the constant {const} is taken")
+                consts.add(const)
+                w(f"{pad}    pub(crate) const {const}: M = M {{ of: {e.index}, at: {position}, ty: {element} }};")
+        for child, sub in node[1].items():
+            emit_node(child, sub, depth + 1)
+        w(f"{pad}}}")
+
+    w("/// Each member of a SEQUENCE and each variant of a CHOICE (`asn_types::M`: the type that has it,")
+    w("/// its position there, its type): a named type's in the module of its name in lower case, an")
+    w("/// anonymous type's in the module of its place of use within its owner's (`seq_annot::data`);")
+    w("/// the member's name in upper case with `_` for `-`.")
+    w("#[allow(dead_code)]")
+    w("pub(crate) mod member {")
+    for child, sub in root[1].items():
+        emit_node(child, sub, 1)
+    w("}")
+
+
+# The PSSM's root first, then the mask file's: the types they reach keep their indices when roots
+# are added after them.
+DEFAULT_ROOTS = [
+    ("NCBI-ScoreMat", "PssmWithParameters"),
+    ("NCBI-BlastDL", "Blast-db-mask-info"),
+    ("NCBI-BlastDL", "Blast-def-line-set"),
+    ("NCBI-Blast4", "Blast4-archive"),
+    ("NCBI-Blast4", "Blast4-request"),
+    ("NCBI-Blast4", "Blast4-get-search-strategy-reply"),
+]
 
 
 def build_table(source: Path, roots: list[tuple[str, str]]) -> Table:

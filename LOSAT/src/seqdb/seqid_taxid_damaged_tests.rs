@@ -28,16 +28,18 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use super::alias::SearchPath;
-use super::damaged_files_tests::{cases, Rng, TempDir};
+use super::damaged_files_tests::{cases, copy_fixtures, name, Rng};
 use super::filter::{DbList, SeqidList, TaxidList};
 use super::isam::{seqdb_simplify_accession, NegativeOids, SiOid, StringIsam};
 use super::isam_num::NumericIsam;
 use super::lmdb_read::Env;
+use super::lmdb_read::ReadError;
 use super::seqidlist::{parse_list_id, read_si_list};
 use super::tax_files::{self, OidSeqIds, OidTaxIds, TaxError};
 use super::tax_sqlite::TaxonomySqlite;
 use super::taxdb::TaxDb;
 use super::{SeqDb, SeqDbError, SeqType};
+use crate::utils::test_dir::TempDir;
 
 fn lmdb_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/lmdb")
@@ -85,7 +87,7 @@ fn volume_tables_with_more_entries_than_the_file_holds_are_errors() {
             assert!(set_entries(&mut file, b"volname", entries) > 0, "{name}");
             assert!(set_entries(&mut file, b"volinfo", entries) > 0, "{name}");
             let env = Env::open(&file).unwrap();
-            let error = tax_files::volumes(&env).unwrap_err();
+            let error = tax_files::volumes(&env).unwrap_err().to_string();
             assert_eq!(
                 error,
                 format!("Volinfo error : {entries} volumes"),
@@ -102,7 +104,7 @@ fn volume_tables_with_more_entries_than_the_file_holds_are_errors() {
 /// address-space limit).
 #[test]
 fn string_isam_pages_larger_than_the_data_file_are_errors() {
-    let dir = TempDir::new("ids-isam");
+    let dir = TempDir::unique("damaged-ids-isam");
     let index = std::fs::read(ids_dir().join("prot_v4.psi")).unwrap();
     let samples = u32::from_be_bytes(index[16..20].try_into().unwrap());
     assert_eq!(samples, 3, "the fixture's sample count");
@@ -111,7 +113,7 @@ fn string_isam_pages_larger_than_the_data_file_are_errors() {
     let mut damaged = index.clone();
     damaged[12..16].copy_from_slice(&terms.to_be_bytes());
     damaged[20..24].copy_from_slice(&page.to_be_bytes());
-    let (idx, dat) = (dir.0.join("d.psi"), dir.0.join("d.psd"));
+    let (idx, dat) = (dir.join("d.psi"), dir.join("d.psd"));
     std::fs::write(&idx, &damaged).unwrap();
     std::fs::copy(ids_dir().join("prot_v4.psd"), &dat).unwrap();
     let isam = StringIsam::open(&idx, &dat).unwrap();
@@ -120,7 +122,10 @@ fn string_isam_pages_larger_than_the_data_file_are_errors() {
         SiOid::new(b"xp_000011.2".to_vec()),
         SiOid::new(b"0008123a".to_vec()),
     ];
-    let error = isam.ids_to_oids(0, &mut ids).unwrap_err().to_string();
+    let error = isam
+        .ids_to_oids(0, &mut ids, &mut false)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("string ISAM data page"), "{error}");
     let mut negative = NegativeOids::new();
     let mut list = vec![b"xp_000011.2".to_vec()];
@@ -136,7 +141,7 @@ fn string_isam_pages_larger_than_the_data_file_are_errors() {
     )
     .unwrap();
     let mut ids = [SiOid::new(b"xp_000011.2".to_vec())];
-    intact.ids_to_oids(0, &mut ids).unwrap();
+    intact.ids_to_oids(0, &mut ids, &mut false).unwrap();
     assert_eq!(ids[0].oid, Some(11));
 }
 
@@ -183,7 +188,10 @@ fn branching_sqlite() -> Vec<u8> {
 #[test]
 fn sqlite_header_page_count_past_the_file_is_an_error() {
     let file = branching_sqlite();
-    let error = TaxonomySqlite::open(&file).err().expect("must not open");
+    let error = TaxonomySqlite::open(&file)
+        .err()
+        .expect("must not open")
+        .to_string();
     assert!(error.contains("malformed"), "{error}");
     // The header's count alone, as SQLite 3.51.1 reads it: 248 pages on a file of 247 pages is
     // malformed; on 247 pages and 100 bytes (248 pages rounded up) the file opens.
@@ -194,7 +202,10 @@ fn sqlite_header_page_count_past_the_file_is_an_error() {
     file[28..32].copy_from_slice(&247u32.to_be_bytes());
     assert!(TaxonomySqlite::open(&file).is_ok());
     file[28..32].copy_from_slice(&248u32.to_be_bytes());
-    let error = TaxonomySqlite::open(&file).err().expect("248 pages on 247");
+    let error = TaxonomySqlite::open(&file)
+        .err()
+        .expect("248 pages on 247")
+        .to_string();
     assert!(error.contains("malformed"), "{error}");
     file.extend_from_slice(&[0; 100]);
     assert!(TaxonomySqlite::open(&file).is_ok());
@@ -226,9 +237,19 @@ impl ErrorText for String {
     }
 }
 
+impl ErrorText for ReadError {
+    fn text(&self) -> String {
+        self.to_string()
+    }
+}
+
 impl ErrorText for TaxError {
     fn text(&self) -> String {
-        format!("{self} {} {}", self.message("db"), self.detail())
+        format!(
+            "{self} {} {}",
+            String::from_utf8_lossy(&self.message(b"db")),
+            self.detail()
+        )
     }
 }
 
@@ -296,7 +317,7 @@ fn sweep(
 ) {
     let read_all = || {
         let mut trace = Trace::default();
-        read(&dir.0, &mut trace);
+        read(dir, &mut trace);
         trace.finish()
     };
     let intact = read_all();
@@ -306,7 +327,7 @@ fn sweep(
     );
     let mut problems = Vec::new();
     for target in targets {
-        let path = dir.0.join(target);
+        let path = dir.join(target);
         let orig = std::fs::read(&path).unwrap();
         let mut rng = Rng::seeded(&format!("{tag}/{target}"));
         let (mut seeded_opened, mut seeded_reached) = (0, 0);
@@ -432,11 +453,16 @@ fn read_isams(dir: &Path, stem: &str, seqtype: SeqType, queries: &IsamQueries, t
             trace.read(isam.string_to_oids(key, true, false));
         }
         let mut ids: Vec<SiOid> = keys.iter().map(|key| SiOid::new(key.clone())).collect();
-        trace.read(isam.ids_to_oids(0, &mut ids));
+        trace.read(isam.ids_to_oids(0, &mut ids, &mut false));
         trace.note(&ids);
         let mut negative_ids = keys.to_vec();
         let mut negative = NegativeOids::new();
-        trace.read(isam.negative_scan(0, *vol_end, &mut negative_ids, &mut negative));
+        trace.read(isam.negative_scan(
+            0,
+            i32::try_from(*vol_end).unwrap(),
+            &mut negative_ids,
+            &mut negative,
+        ));
         trace.note(&negative);
         // The search programs look ids up in the index kept in memory (`lookup.rs`).
         if let Some(kept) = trace.open(isam.keep_index()) {
@@ -506,17 +532,17 @@ fn read_seqid_lists(name: &str, seqtype: SeqType, ids: &[Vec<u8>], trace: &mut T
 }
 
 fn sweep_isams(stem: &str, seqtype: SeqType) {
-    let dir = TempDir::new(&format!("ids-{stem}"));
-    dir.copy_fixtures(&ids_dir(), &[stem]);
+    let dir = TempDir::unique(&format!("damaged-ids-{stem}"));
+    copy_fixtures(&dir, &ids_dir(), &[stem]);
     let letter = match seqtype {
         SeqType::Protein => 'p',
         SeqType::Nucleotide => 'n',
     };
     let ext = |ext: &str| format!("{stem}.{letter}{ext}");
     let queries = IsamQueries::new(
-        string_keys(&std::fs::read(dir.0.join(ext("sd"))).unwrap()),
-        &file_gis(&std::fs::read(dir.0.join(ext("nd"))).unwrap()),
-        SeqDb::open(&dir.name(stem), seqtype).unwrap().num_seqs(),
+        string_keys(&std::fs::read(dir.join(ext("sd"))).unwrap()),
+        &file_gis(&std::fs::read(dir.join(ext("nd"))).unwrap()),
+        SeqDb::open(&name(&dir, stem), seqtype).unwrap().num_seqs(),
     );
     assert!(
         queries.list.len() >= 6,
@@ -622,9 +648,9 @@ fn read_lmdb_files(dir: &Path, num_oids: u32, trace: &mut Trace) {
 
 #[test]
 fn damaged_lmdb_lookup_files_never_panic() {
-    let dir = TempDir::new("lmdb-p5");
-    dir.copy_fixtures(&lmdb_dir(), &["p5"]);
-    let pdb = std::fs::read(dir.0.join("p5.pdb")).unwrap();
+    let dir = TempDir::unique("damaged-lmdb-p5");
+    copy_fixtures(&dir, &lmdb_dir(), &["p5"]);
+    let pdb = std::fs::read(dir.join("p5.pdb")).unwrap();
     let volumes = tax_files::volumes(&Env::open(&pdb).unwrap()).unwrap();
     let num_oids = u32::try_from(tax_files::total_oids(&volumes)).unwrap();
     assert_eq!(num_oids, 7, "the OIDs of p5");
@@ -696,8 +722,8 @@ fn read_tx(dir: &Path, trace: &mut Trace) {
 
 #[test]
 fn damaged_lookup_files_of_a_database_never_panic() {
-    let dir = TempDir::new("lmdb-tx");
-    dir.copy_fixtures(&lmdb_dir(), &["tx"]);
+    let dir = TempDir::unique("damaged-lmdb-tx");
+    copy_fixtures(&dir, &lmdb_dir(), &["tx"]);
     let targets = ["tx.pdb", "tx.ptf", "tx.pto", "tx.pot", "tx.pos"];
     // The database and its three lookups.
     sweep("tx", &dir, &targets, 4, read_tx);
@@ -719,9 +745,9 @@ const TAXDB_TAXIDS: [i32; 11] = [
 ];
 
 /// The taxonomy name files on the search path, read by the lookups of the taxonomy columns
-/// (`names`) and of the checks before a search (`offset_error_taxid`, `any_lookup_faults`, `any_lookup_may_fail`).
+/// (`names`) and of the checks before a search (`offset_error_taxid`, `any_lookup_may_fail`).
 fn read_taxdb(dir: &Path, trace: &mut Trace) {
-    let search = SearchPath::new(dir, Some(dir.as_os_str()), None).unwrap();
+    let search = SearchPath::new(dir, Some(dir.as_os_str()), None);
     match TaxDb::open(&search) {
         // A database that NCBI treats as missing.
         Ok(db) if db.is_missing() => trace.note(db.open_messages()),
@@ -732,7 +758,6 @@ fn read_taxdb(dir: &Path, trace: &mut Trace) {
             trace.note(db.open_messages());
             trace.note(&db.entry_count());
             trace.read(db.offset_error_taxid());
-            trace.read(db.any_lookup_faults());
             trace.read(db.any_lookup_may_fail());
             for tax_id in TAXDB_TAXIDS {
                 let mut messages = Vec::new();
@@ -745,8 +770,9 @@ fn read_taxdb(dir: &Path, trace: &mut Trace) {
 
 #[test]
 fn damaged_taxdb_files_never_panic() {
-    let dir = TempDir::new("taxdb");
-    dir.copy_fixtures(
+    let dir = TempDir::unique("damaged-taxdb");
+    copy_fixtures(
+        &dir,
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good"),
         &["taxdb"],
     );

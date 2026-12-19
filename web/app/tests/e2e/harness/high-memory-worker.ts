@@ -42,25 +42,21 @@ function fillLow(exports: AbiExports): number {
 }
 
 async function runMode(
+  mode: 'normal' | 'high',
   module: WebAssembly.Module,
   limits: MemoryLimits,
   request: HighMemoryRequest,
 ): Promise<HighMemoryMode> {
+  const step = (id: string, search = false) => scope.postMessage({ type: 'step', id, search });
+  step(`${mode}: the threaded reactor to start on its shared memory, with ${request.threads - 1} thread workers`);
   const { memory, maximumPages } = createSharedMemory(limits);
+  const use = InstanceUse.create();
+  scope.postMessage({ type: 'signals', buffer: use.buffer });
   const host = new ThreadHost({
     module,
     memory,
     maximumPages,
-    // As the Engine worker links its thread workers and the keeper to the page (engine-worker.ts).
-    main: {
-      link: () => {
-        const channel = new MessageChannel();
-        scope.postMessage({ type: 'link', port: channel.port2 }, [channel.port2]);
-        return channel.port1;
-      },
-      fault: (fault) => scope.postMessage({ type: 'fault', message: fault.message }),
-    },
-    use: InstanceUse.create(),
+    use,
   });
   try {
     // As instantiateThreadedMain, keeping the exports for fillLow.
@@ -80,12 +76,13 @@ async function runMode(
     const initialBytes = abi.memoryBytes();
     const firstHighPointer = initialBytes > TWO_GIB ? fillLow(exports) : 0;
     const outputs: HighMemoryCase[] = [];
-    for (const search of request.cases) {
+    for (const [index, search] of request.cases.entries()) {
+      step(`${mode} ${search.program} (case ${index + 1} of ${request.cases.length})`, true);
       // As runtime.run: every thread worker ready before a run, also those whose thread of the
       // previous run is still returning (the ThreadHost has one set; a spawn does not wait for those).
       await host.prepare(request.threads - 1);
-      const query = abi.register(search.program, ROLE_QUERY, search.query);
-      const subject = abi.register(search.program, ROLE_SUBJECT, search.subject);
+      const query = abi.register(search.program, ROLE_QUERY, true, false, search.query);
+      const subject = abi.register(search.program, ROLE_SUBJECT, true, false, search.subject);
       const streams = new Map<number, Uint8Array[]>();
       abi.run([...search.argv, '-num_threads', String(request.threads)], query.handle, subject.handle, (stream, bytes) =>
         streams.set(stream, [...(streams.get(stream) ?? []), bytes.slice()]),
@@ -114,10 +111,11 @@ async function runMode(
 
 async function run(request: HighMemoryRequest): Promise<HighMemoryResult> {
   if (ENGINE_ASSETS === null) throw new Error('the harness was built without the engine (LOSAT_WEB_REACTORS)');
+  scope.postMessage({ type: 'step', id: 'the threaded reactor to load', search: false });
   const { module, artifact } = await loadReactor(ENGINE_ASSETS.threads);
   const declaredPages = artifact.memory.maximum!;
-  const normal = await runMode(module, artifact.memory, request);
-  const high = await runMode(module, { ...artifact.memory, initial: HIGH_INITIAL_PAGES }, request);
+  const normal = await runMode('normal', module, artifact.memory, request);
+  const high = await runMode('high', module, { ...artifact.memory, initial: HIGH_INITIAL_PAGES }, request);
   return { declaredPages, normal, high };
 }
 

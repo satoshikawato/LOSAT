@@ -1,4 +1,5 @@
-import { PROGRAM_INPUTS, WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG, type FastaParserKind, type InputRole, type ProgramId, type SequenceKind } from 'losat/domain';
+import { PROGRAM_INPUTS, WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG, type FastaParserKind, type InputRole, type PrintedKind, type ProgramId, type SequenceKind } from 'losat/domain';
+import { FILTERING_DB_FLAG } from './blast-db';
 // Program descriptors: the only place that lists what differs between programs in the UI
 // (plan §2.1 "O"). A descriptor says which engine options the search form shows, in which
 // section, where on the screen and under which label; the sections and labels are those of
@@ -29,13 +30,21 @@ import { PROGRAM_INPUTS, WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG, type Fast
  *   the row of its `file` field and not as a field of its own. The value is `true` while the
  *   box is checked and the ID is not typed (the argv writes nothing, and the search cannot start),
  *   and the ID as typed once it is.
+ * - `database`: an option whose value is a local BLAST database chosen from a folder or files
+ *   (BLASTN's `-filtering_db` repeats database). The value is `true` while enabled with no
+ *   matching database chosen (nothing written to argv, and the search cannot start), and the
+ *   database path once chosen.
+ * - `file-text`: a tool option whose value is a file name typed in a text box or picked with
+ *   "Choose file…" (`-ids`, `-exclude_ids`).
  */
-export type FieldKind = 'text' | 'choice' | 'radio' | 'boolean' | 'flag' | 'gencode' | 'filter' | 'file' | 'taxid';
+export type FieldKind = 'text' | 'choice' | 'radio' | 'boolean' | 'flag' | 'gencode' | 'filter' | 'file' | 'taxid' | 'database' | 'file-text';
 
 export interface ParameterField {
   readonly flag: string;
   readonly label: string;
   readonly kind: FieldKind;
+  /** For `boolean` fields: show as a select with NCBI's default spelling (`F`, `T`, `false`), writing `true`/`false`, instead of a checkbox. */
+  readonly select?: true;
   /** For `choice` and `radio` fields whose choices `describe` gives only in its help text. */
   readonly choices?: readonly string[];
   /** Names shown for choices (NCBI's words); the value written is the choice itself. */
@@ -55,6 +64,8 @@ export interface ParameterField {
    * ID instead (its flag, and the sentence that asks for the ID).
    */
   readonly file?: { readonly label: string; readonly missing: string; readonly taxid?: { readonly flag: string; readonly missing: string } };
+  /** For `database` fields (BLASTN `-filtering_db`): required molecule type and prompt when none is chosen. */
+  readonly database?: { readonly kind: SequenceKind; readonly missing: string };
   /**
    * The name of a row that shows this field with its neighbours of the same row (NCBI's
    * "Match/Mismatch Scores", "Gap Costs", "Filter" and "Mask").
@@ -167,7 +178,13 @@ const gapCostsLabel = (value: string): string => {
 };
 // NCBI's lists of BLASTN's two-sequence page (gapcosts_1-2 ...): each pair of scores has its own,
 // and megablast's "Linear" (0 0) is the default where it is listed.
-const MATCH_SCORES: PairSelect = { id: 'matchscores', separator: ',', lists: { '': ['1,-2', '1,-3', '1,-4', '2,-3', '4,-5', '1,-1'] } };
+// 0,0 is rmblastn's matrix-only scoring, which NCBI's page does not offer: LOSAT offers it with that task only.
+const MATCH_SCORES: PairSelect = {
+  id: 'matchscores',
+  separator: ',',
+  lists: { '': ['1,-2', '1,-3', '1,-4', '2,-3', '4,-5', '1,-1', '0,0'] },
+  only: { tasks: ['rmblastn'], values: ['0,0'] },
+};
 const NUCLEOTIDE_GAP_COSTS: PairSelect = {
   id: 'gapcosts',
   separator: ' ',
@@ -179,8 +196,11 @@ const NUCLEOTIDE_GAP_COSTS: PairSelect = {
     '2,-3': ['0 0', '4 4', '2 4', '0 4', '3 3', '6 2', '5 2', '4 2', '2 2'],
     '4,-5': ['0 0', '12 8', '6 5', '5 5', '4 5', '3 5'],
     '1,-1': ['5 2', '3 2', '2 2', '1 2', '0 2', '4 1', '3 1', '2 1'],
+    // Matrix-only scoring checks the gap costs against the matrix of reward 1 and penalty -3
+    // (NCBI's blast_setup.c:352-367), so it takes the list of 1,-3.
+    '0,0': ['0 0', '5 2', '2 2', '1 2', '0 2', '2 1', '1 1'],
   },
-  defaults: { '1,-2': '5 2', '1,-3': '5 2', '1,-4': '5 2', '2,-3': '5 2', '4,-5': '12 8', '1,-1': '5 2' },
+  defaults: { '1,-2': '5 2', '1,-3': '5 2', '1,-4': '5 2', '2,-3': '5 2', '4,-5': '12 8', '1,-1': '5 2', '0,0': '5 2' },
   only: { tasks: ['megablast'], values: ['0 0'] },
   labels: gapCostsLabel,
 };
@@ -260,14 +280,27 @@ const windowMaskerTaxid: ParameterField = {
   row: 'Filter',
   inputMode: 'numeric',
 };
+const filteringDb: ParameterField = {
+  flag: FILTERING_DB_FLAG,
+  label: 'Repeats database',
+  kind: 'database',
+  database: { kind: 'nucleotide', missing: 'Choose a repeats database folder or files.' },
+  hint: 'Local nucleotide BLAST database of repeats for query masking',
+};
 const lcaseMasking: ParameterField = { flag: '-lcase_masking', label: 'Mask lower case letters', kind: 'flag', row: 'Mask' };
 // Other Parameters: LOSAT's options that NCBI's page does not show.
 const maxHsps: ParameterField = { flag: '-max_hsps', label: 'Max HSPs per subject', ...integer };
+const subjectBestHit: ParameterField = { flag: '-subject_besthit', label: 'Subject best hit', kind: 'flag' };
+// BLAST+'s Best Hit algorithm (-best_hit_overhang, -best_hit_score_edge): either turns it on, the other is then 0.1.
+const bestHitOverhang: ParameterField = { flag: '-best_hit_overhang', label: 'Best hit overhang', ...decimal };
+const bestHitScoreEdge: ParameterField = { flag: '-best_hit_score_edge', label: 'Best hit score edge', ...decimal };
 const threshold: ParameterField = { flag: '-threshold', label: 'Neighboring words threshold', ...decimal };
 const windowSize: ParameterField = { flag: '-window_size', label: 'Two-hit window size', ...integer };
 const xdropUngap: ParameterField = { flag: '-xdrop_ungap', label: 'X-dropoff, ungapped (bits)', ...decimal };
 const xdropGap: ParameterField = { flag: '-xdrop_gap', label: 'X-dropoff, preliminary gapped (bits)', ...decimal };
 const xdropGapFinal: ParameterField = { flag: '-xdrop_gap_final', label: 'X-dropoff, final gapped (bits)', ...decimal };
+// BLASTX, TBLASTN and TBLASTX: -sum_stats (NCBI's page does not show it).
+const sumStats: ParameterField = { flag: '-sum_stats', label: 'Sum statistics', kind: 'boolean' };
 
 // BLAST+'s -num_descriptions / -num_alignments (NCBI's page has them as "Descriptions" / "Alignments" of its
 // display settings; they also set the hit list sizes, so a run may search twice, abi_v2.md §7).
@@ -317,6 +350,7 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
       'dc-megablast': 'optimized for more dissimilar sequences',
       blastn: 'optimized for somewhat similar sequences',
       'blastn-short': 'optimized for short sequences',
+      rmblastn: 'scores from the matrix alone',
     },
     ...PROGRAM_INPUTS.blastn,
     sections: [
@@ -325,7 +359,8 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
         placement: 'program',
         fields: [
           // `describe` lists the tasks in the order of NCBI's page. LOSAT adds blastn-short,
-          // which NCBI's page replaces with its "Short queries" adjustment.
+          // which NCBI's page replaces with its "Short queries" adjustment, and rmblastn, a task
+          // of NCBI's command line that its page does not offer.
           {
             flag: '-task',
             label: 'Optimize for',
@@ -335,6 +370,7 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
               'dc-megablast': 'More dissimilar sequences (discontiguous megablast)',
               blastn: 'Somewhat similar sequences (blastn)',
               'blastn-short': 'Short sequences (blastn-short)',
+              rmblastn: 'Scores from the matrix alone (rmblastn)',
             },
           },
         ],
@@ -352,6 +388,7 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
               'dc-megablast': ['11', '12'],
               blastn: ['7', '11', '15'],
               'blastn-short': ['7', '11', '15'],
+              rmblastn: ['7', '11', '15'],
             },
           },
           cullingLimit,
@@ -375,6 +412,7 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
           { flag: '-dust', label: 'Low complexity regions', kind: 'filter', row: 'Filter' },
           windowMasker,
           windowMaskerTaxid,
+          filteringDb,
           softMasking,
           lcaseMasking,
         ],
@@ -385,10 +423,10 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
         shownFor: { flag: '-task', values: ['dc-megablast'] },
         // BLAST+ requires the two together; dc-megablast's template is 18, coding.
         together: { '-template_length': '18', '-template_type': 'coding' },
-        // `describe` lists the template values only in its help text.
+        // `describe` lists the template values (NCBI's reader's sets).
         fields: [
-          { flag: '-template_length', label: 'Template length', kind: 'choice', choices: ['16', '18', '21'] },
-          { flag: '-template_type', label: 'Template type', kind: 'choice', choices: ['coding', 'optimal', 'coding_and_optimal'] },
+          { flag: '-template_length', label: 'Template length', kind: 'choice' },
+          { flag: '-template_type', label: 'Template type', kind: 'choice' },
         ],
       },
       {
@@ -402,7 +440,9 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
           sortHsps,
           maxHsps,
           { flag: '-perc_identity', label: 'Percent identity', ...decimal },
-          { flag: '-subject_besthit', label: 'Subject best hit', kind: 'flag' },
+          subjectBestHit,
+          bestHitOverhang,
+          bestHitScoreEdge,
         ],
       },
     ],
@@ -455,6 +495,9 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
           xdropGap,
           xdropGapFinal,
           maxHsps,
+          subjectBestHit,
+          bestHitOverhang,
+          bestHitScoreEdge,
         ],
       },
     ],
@@ -497,7 +540,9 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
           xdropGapFinal,
           maxHsps,
           { flag: '-strand', label: 'Query strand', kind: 'choice' },
-          { flag: '-sum_stats', label: 'Sum statistics', kind: 'boolean' },
+          sumStats,
+          bestHitOverhang,
+          bestHitScoreEdge,
         ],
       },
     ],
@@ -538,7 +583,10 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
           xdropUngap,
           xdropGap,
           xdropGapFinal,
-          { flag: '-sum_stats', label: 'Sum statistics', kind: 'boolean' },
+          sumStats,
+          subjectBestHit,
+          bestHitOverhang,
+          bestHitScoreEdge,
         ],
       },
     ],
@@ -570,16 +618,131 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
       {
         title: OTHER,
         placement: 'algorithm',
-        fields: [numDescriptions, numAlignments, lineLength, sortHits, sortHsps, threshold, windowSize, xdropUngap],
+        fields: [
+          numDescriptions,
+          numAlignments,
+          lineLength,
+          sortHits,
+          sortHsps,
+          threshold,
+          windowSize,
+          xdropUngap,
+          { flag: '-strand', label: 'Query strand', kind: 'choice' },
+          sumStats,
+          subjectBestHit,
+          bestHitOverhang,
+          bestHitScoreEdge,
+        ],
+      },
+    ],
+  },
+  {
+    id: 'psiblast',
+    label: 'PSIBLAST',
+    summary: 'PSI-BLAST iteratively searches protein subjects using a protein query, MSA, or PSSM.',
+    searches: 'protein subjects',
+    ...PROGRAM_INPUTS.psiblast,
+    sections: [
+      { title: 'General Parameters', placement: 'algorithm', fields: [maxTargetSeqs, evalue, wordSize, cullingLimit] },
+      {
+        title: 'Scoring Parameters',
+        placement: 'algorithm',
+        fields: [matrix, gapOpen, gapExtend, compBasedStats],
+        ...PROTEIN_SCORING,
+      },
+      { title: 'Filters and Masking', placement: 'algorithm', fields: [seg, softMasking, lcaseMasking] },
+      // The number of iterations decides what PSI-BLAST does, so it sits in Task Selection under the
+      // Algorithm radios, not in the closed "Algorithm parameters" (one round is an ordinary BLASTP search).
+      // The placement decides where it is drawn; this order is the command line's, -num_iterations
+      // after the scoring and masking options and before the other PSI-BLAST options.
+      { title: 'Task Selection', placement: 'program', fields: [{ flag: '-num_iterations', label: 'Iterations', ...integer }] },
+      {
+        title: 'PSI-BLAST Parameters',
+        placement: 'algorithm',
+        fields: [
+          { flag: '-inclusion_ethresh', label: 'PSI-BLAST threshold', ...decimal },
+          { flag: '-pseudocount', label: 'Pseudocount constant', ...integer },
+          { flag: '-gap_trigger', label: 'Gap trigger', ...decimal },
+          {
+            flag: '-out_pssm',
+            label: 'Save PSSM checkpoint file',
+            kind: 'text',
+            hint: 'File name for ASN.1 PSSM output (downloadable after the run)',
+          },
+          {
+            flag: '-out_ascii_pssm',
+            label: 'Save ASCII PSSM file',
+            kind: 'text',
+            hint: 'File name for ASCII PSSM output (downloadable after the run)',
+          },
+          { flag: '-save_pssm_after_last_round', label: 'Save PSSM after last round', kind: 'flag' },
+          { flag: '-save_each_pssm', label: 'Save each iteration PSSM', kind: 'flag' },
+        ],
+      },
+      {
+        title: OTHER,
+        placement: 'algorithm',
+        fields: [
+          numDescriptions,
+          numAlignments,
+          lineLength,
+          sortHits,
+          sortHsps,
+          threshold,
+          windowSize,
+          xdropUngap,
+          xdropGap,
+          xdropGapFinal,
+          maxHsps,
+          sumStats,
+          subjectBestHit,
+          bestHitOverhang,
+          bestHitScoreEdge,
+        ],
       },
     ],
   },
 ] satisfies ProgramDescriptor[]);
 
+/** Top-level mode tabs matching NCBI's five program tabs; PSI-BLAST lives under BLASTP's Algorithm radios. */
+export const MODE_TABS: readonly ProgramDescriptor[] = Object.freeze(PROGRAMS.filter((p) => p.id !== 'psiblast'));
+
+/** The top-level mode tab that owns `program` (`psiblast` lives under `blastp`, as on NCBI BLAST). */
+export function modeTabOf(program: ProgramId): ProgramId {
+  return program === 'psiblast' ? 'blastp' : program;
+}
+
+/** Label of the PSI-BLAST choice inside BLASTP's Algorithm radiogroup (NCBI's wording). */
+export const PSIBLAST_ALGORITHM_LABEL = 'PSI-BLAST (Position-Specific Iterated BLAST)';
+
+/** BLASTP's task choices shown alongside PSI-BLAST when PSI-BLAST is active. */
+export const BLASTP_TASK_CHOICES: readonly string[] = Object.freeze(['blastp', 'blastp-fast', 'blastp-short']);
+
+export type QuerySource = 'fasta' | 'pssm' | 'msa';
+
+/** Query input sources supported by a program (`-query`, `-in_msa`, `-in_pssm`). */
+export function querySourcesOf(program: ProgramId): readonly QuerySource[] {
+  if (program === 'psiblast') return ['fasta', 'msa', 'pssm'];
+  if (program === 'tblastn') return ['fasta', 'pssm'];
+  return ['fasta'];
+}
+
 export function programById(id: ProgramId): ProgramDescriptor {
   const program = PROGRAMS.find((p) => p.id === id);
   if (program === undefined) throw new Error(`unknown program: ${id}`);
   return program;
+}
+
+/** The program that a database of each kind is searched with when the program chosen searches the other kind. */
+const DATABASE_PROGRAMS: Readonly<Record<SequenceKind, ProgramId>> = Object.freeze({ nucleotide: 'blastn', protein: 'blastp' });
+
+/**
+ * The program that searches a database of `kind` handed to Search ("Use as Database (-db)" on a makeblastdb run): the
+ * program chosen (`current`) when its subjects are of that kind (PROGRAM_INPUTS), else BLASTN for a nucleotide database
+ * and BLASTP for a protein one.
+ */
+export function programForDatabase(current: ProgramId, kind: SequenceKind): ProgramId {
+  return PROGRAM_INPUTS[current].subject === kind ? current : DATABASE_PROGRAMS[kind];
 }
 
 /** The program's sequence kind for an input role. */
@@ -613,6 +776,23 @@ export function searchSummary(program: ProgramDescriptor, task: string | undefin
 }
 
 /**
+ * The line beside "Run LOSAT" for a draft whose argv prints the command line's help or version in place of a search (line
+ * WQA's D20, 2026-11-23): what is printed and for which program, and that no search runs.
+ */
+export function printSummaryParts(
+  program: ProgramDescriptor,
+  kind: PrintedKind,
+): ReadonlyArray<{ readonly text: string; readonly strong?: true }> {
+  return [
+    { text: "Print the command line's " },
+    { text: kind, strong: true },
+    { text: ' for ' },
+    { text: program.label, strong: true },
+    { text: '. No search runs.' },
+  ];
+}
+
+/**
  * The line beside the "Run LOSAT" button in parts: what is searched and the program with its
  * task are set off (`strong`), as NCBI sets off "database core_nt" and "Megablast (Optimize for
  * highly similar sequences)".
@@ -620,13 +800,25 @@ export function searchSummary(program: ProgramDescriptor, task: string | undefin
 export function searchSummaryParts(
   program: ProgramDescriptor,
   task: string | undefined,
+  database?: { readonly name?: string },
+  queryFile?: { readonly flag: '-in_pssm' | '-in_msa'; readonly name?: string },
 ): ReadonlyArray<{ readonly text: string; readonly strong?: true }> {
-  const query = program.queryNote === undefined ? '' : ` (${program.queryNote})`;
+  const queryLabel =
+    queryFile === undefined
+      ? program.queryNote
+      : `${queryFile.flag === '-in_pssm' ? 'PSSM' : 'MSA'}${queryFile.name ? ` ${queryFile.name}` : ''}`;
+  const query = queryLabel === undefined ? '' : ` (${queryLabel})`;
   const note = task === undefined ? undefined : program.taskNotes?.[task];
   const taskText = task === undefined ? '' : `, task ${task}${note === undefined ? '' : ` (${note})`}`;
+  const target =
+    database === undefined
+      ? program.searches
+      : database.name !== undefined && database.name !== ''
+        ? `database ${database.name}`
+        : `${program.subject} database`;
   return [
     { text: 'Search ' },
-    { text: program.searches, strong: true },
+    { text: target, strong: true },
     { text: ' with ' },
     { text: `${program.label}${query}${taskText}`, strong: true },
     { text: '.' },

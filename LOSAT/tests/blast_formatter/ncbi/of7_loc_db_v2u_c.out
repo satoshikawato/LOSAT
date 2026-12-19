@@ -1,0 +1,12 @@
+# BLASTN 2.17.0+
+# Query: AB000011.2 s1 version 2
+# Database: in/db/s3gv
+# 0 hits found
+# BLASTN 2.17.0+
+# Query: AB000011.2 s1 version 2
+# Database: in/db/s3gv
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+AB000011.1	AB000011.1	100.000	400	0	0	1	400	1	400	0.0	739
+AB000011.2	AB000012.1	97.500	400	10	0	1	400	1	400	0.0	684
+# BLAST processed 2 queries

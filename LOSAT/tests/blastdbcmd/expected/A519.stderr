@@ -1,0 +1,3 @@
+WARNING:   is not a valid seqid string.
+Error: [blastdbcmd] Entry not found: XP_999999.1
+Error: [blastdbcmd] Entry or entries not found in BLAST database

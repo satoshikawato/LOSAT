@@ -2,10 +2,9 @@
 """PR01 explicit-artifact baseline; frozen hashes are never learned from LOSAT.
 
 NCBI 2.17.0 c++/src/algo/blast/format/blast_format.cpp:794-808,828-832:
-  tabinfo.PrintHeader(strProgVersion, ..., dbname, ...);
-  ITERATE(CSeq_align_set::Tdata, itr, copy_aln_set.Get()) { ... tabinfo.Print(); }
+Iterates over alignments in `copy_aln_set` and prints each tabular row via `tabinfo`'s `Print` method.
 c++/src/objtools/align_format/tabular.cpp:1098-1108:
-  x_PrintField(*iter); ... m_Ostream << "\n";
+Emits each selected tabular field in order via `x_PrintField` and terminates each row on `m_Ostream` with a newline.
 This test-only orchestration preserves ordered bytes and lexical input paths.
 It supplies process/runtime measurement, never search behavior or a fallback.
 """
@@ -32,6 +31,7 @@ import certify_platform_native_v010 as authority
 import certify_integrated_runtime_v010 as integrated
 import certify_blastn_v010 as blastn_cert
 import audit_tblastx_v010 as tblastx_audit
+import losat_wording  # LOSAT's words in NCBI's output, AGENTS.md rule 8
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / "LOSAT/tests"
@@ -88,8 +88,7 @@ def validate_kind(kind, inspection):
         raise GateFailure("serial label on threaded artifact")
 
 
-# NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:145-188
-# TBlastThreads the_threads(GetNumberOfThreads()); (*thread)->Run(); (*thread)->Join(&result);
+# NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
 # A stage with one job does not shrink the already constructed search pool.
 # Missing or contradictory records fail; old guessed evidence is not upgraded.
 def validate_thread_evidence(logtext, requested, kind):
@@ -181,17 +180,18 @@ def freeze(args):
         build_argv = ["cargo", "build", "--locked", "--release", "--bin", "losat"]
         if kind != "native":
             build_argv += ["--target", target]
+            # As the release builds the command (feature `no-web-abi-v1`: no LOSAT Web ABI v1).
             build_argv += (
-                ["--no-default-features"]
+                ["--no-default-features", "--features", "no-web-abi-v1"]
                 if kind == "serial"
-                else ["--features", "wasm-threads"]
+                else ["--features", "wasm-threads,no-web-abi-v1"]
             )
         build_argv += ["--target-dir", str(target_dir)]
         artifact["build"] = {
             "target": target,
-            "features": []
+            "features": ["no-web-abi-v1"]
             if kind == "serial"
-            else ["parallel"] + (["wasm-threads"] if kind == "threaded" else []),
+            else ["parallel"] + (["wasm-threads", "no-web-abi-v1"] if kind == "threaded" else []),
             "profile": "release",
             "ordered_argv": build_argv,
             "cwd": str(ROOT / "LOSAT"),
@@ -335,8 +335,8 @@ def freeze(args):
             "version": capture([args.node, "--version"]),
             "flags": [],
             "runners": runners,
-            # NCBI reference: c++/src/objtools/align_format/tabular.cpp:1098-1108
-            # x_PrintField(*iter); ... m_Ostream << "\n";
+            # NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1098-1108
+            # Emit each tabular field in order via `x_PrintField` and terminate each row on `m_Ostream` with a newline.
             # Freeze the memory adapter and the table of files too: they affect the executed module.
             "runner_hashes": {
                 p: digest(p)
@@ -433,8 +433,7 @@ def execute(argv, cwd, directory, env, timeout):
     )
     usage = directory / "usage.txt"
     measured = ["/usr/bin/time", "-f", "%U\t%S\t%M\t%e", "-o", str(usage), *argv]
-    # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:178-188
-    # (*thread)->Join(&result);
+    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:178-188
     # Independent clock evidence covers the same process-completion boundary.
     realtime_start = time.time()
     boottime_start = time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else None
@@ -458,8 +457,7 @@ def execute(argv, cwd, directory, env, timeout):
             expired = threading.Event()
 
             def expire():
-                # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:178-188
-                # (*thread)->Join(&result);
+                # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:178-188
                 # Test-only deadline: CPython 3.13 parking_lot.c uses realtime
                 # sem_timedwait when HAVE_SEM_CLOCKWAIT is absent. A forward
                 # clock step may wake Timer early; verify the monotonic deadline.
@@ -493,8 +491,7 @@ def execute(argv, cwd, directory, env, timeout):
                 status, reason = "BAD_EXIT", f"subprocess exit {exit_code}"
         except OSError as error:
             status, reason = "BAD_EXIT", str(error)
-    # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:178-188
-    # (*thread)->Join(&result);
+    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:178-188
     # Record the exact existing elapsed-time endpoints for process overlap audits.
     monotonic_end = time.monotonic()
     elapsed = monotonic_end - start
@@ -540,8 +537,8 @@ def execute(argv, cwd, directory, env, timeout):
         "raw_output_sha256": digest(output) if output.is_file() else None,
         "raw_output_bytes": output.stat().st_size if output.is_file() else None,
     }
-    # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:178-188
-    # (*thread)->Join(&result); ... BlastSeqSrcSetNumberOfThreads(..., 0);
+    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:178-188
+    # Join every preliminary-search worker thread and reset the sequence-source thread count to zero via `BlastSeqSrcSetNumberOfThreads`.
     # End-to-end evidence ends after process/worker completion, including failures.
     result["started_utc"] = started_utc
     result["ended_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -555,12 +552,25 @@ def execute(argv, cwd, directory, env, timeout):
     return result
 
 
-# NCBI tabular.cpp:1098-1108: m_Ostream << m_FieldDelimiter; ... << "\n";
+# NCBI tabular.cpp:1098-1108: tabular rows emit fields separated by `m_FieldDelimiter` and terminated by a newline.
 # No whitespace/header/order normalization is permissible in this acceptance gate.
 def raw_gate(result, expected):
     if result["status"] != "PASS":
         return result["status"]
     return "PASS" if result["raw_output_sha256"] == expected else "BASELINE_PARITY_FAIL"
+
+
+def losat_gate(result, expected):
+    """`raw_gate` for a LOSAT result. `losat_sha256` is the hash of a LOSAT v0.1.x output, which wrote NCBI's
+    version line; LOSAT writes its own name and version since 2026-11-21 (AGENTS.md rule 8), so its output is
+    read back in NCBI's words first, and one that still writes NCBI's words fails
+    (`losat_wording.ncbi_words_sha256`). The NCBI oracle stays on `raw_gate`."""
+    if result["status"] != "PASS":
+        return result["status"]
+    if result.get("raw_output_sha256") is None:
+        return "BASELINE_PARITY_FAIL"
+    observed = losat_wording.ncbi_words_sha256(Path(result["output"]).read_bytes())
+    return "PASS" if observed == expected else "BASELINE_PARITY_FAIL"
 
 
 def oracle_contract(case, oracle, result):
@@ -570,7 +580,9 @@ def oracle_contract(case, oracle, result):
         return "NOT_RUN"
     ncbi, losat = Path(oracle["output"]), Path(result["output"])
     if case["classification"] == "EXACT_TEXT":
-        return "PASS" if ncbi.read_bytes() == losat.read_bytes() else "ORACLE_FAIL"
+        # LOSAT's output against LOSAT's text of NCBI's (AGENTS.md rule 8, `losat_wording`).
+        exact = losat_wording.losat_output_bytes(ncbi.read_bytes()) == losat.read_bytes()
+        return "PASS" if exact else "ORACLE_FAIL"
     if case["classification"] == "SOURCE_UNDETERMINED_ACCEPTED":
         try:
             exceptions = blastn_cert.read_source_exceptions(
@@ -886,7 +898,8 @@ def run(args):
                         environment(manifest, diagnostic),
                         timeout,
                     )
-                    status = raw_gate(result, case["losat_sha256"])
+                    canonical_gate = losat_gate(result, case["losat_sha256"])
+                    status = canonical_gate
                     behavioral_status = oracle_contract(case, oracle, result)
                     if status == "PASS" and (
                         oracle_status != "PASS" or behavioral_status != "PASS"
@@ -898,8 +911,7 @@ def run(args):
                         > manifest["measurement"]["memory_budget_bytes"]
                     ):
                         status = "MEMORY_BUDGET_FAIL"
-                    # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:178-188
-                    # (*thread)->Join(&result);
+                    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:178-188
                     # Clock validity gates timing, independently of canonical bytes.
                     if status == "PASS" and args.phase != "audit" and not result["monotonic_clock_agreement"]:
                         status = "CLOCK_INCONSISTENT"
@@ -909,7 +921,7 @@ def run(args):
                         **result,
                         "status": status,
                         "oracle_contract_status": behavioral_status,
-                        "canonical_gate": raw_gate(result, case["losat_sha256"]),
+                        "canonical_gate": canonical_gate,
                         "repeat": i,
                         "timed": args.phase == "benchmark"
                         and warmups <= i < warmups + timed,
@@ -1038,6 +1050,12 @@ def run_warm(args, manifest, dest):
             with (dest / "samples.jsonl").open("a") as handle:
                 handle.write(json.dumps(sample) + "\n")
             continue
+        # The host refuses later repeats when a repeat's raw output differs from `expected_sha256`.
+        # The oracle passed `raw_gate` above, so its bytes are NCBI's output with `losat_sha256`, and
+        # LOSAT's text of them (AGENTS.md rule 8, `losat_wording`) is what each repeat must write.
+        losat_expected_sha256 = hashlib.sha256(
+            losat_wording.losat_output_bytes(Path(oracle["output"]).read_bytes())
+        ).hexdigest()
         jobs = []
         for i in range(warmups + repeats):
             output = directory / f"repeat-{i}.txt"
@@ -1051,7 +1069,7 @@ def run_warm(args, manifest, dest):
                     "repeat": i,
                     "argv": argv,
                     "output": str(output),
-                    "expected_sha256": case["losat_sha256"],
+                    "expected_sha256": losat_expected_sha256,
                 }
             )
         dump(directory / "jobs.json", jobs)
@@ -1092,14 +1110,13 @@ def run_warm(args, manifest, dest):
                     "compile_seconds": measured["compile_seconds"],
                 }
             )
-            sample["status"] = raw_gate(sample, case["losat_sha256"])
+            sample["status"] = losat_gate(sample, case["losat_sha256"])
             if (
                 sample["process_lifetime_peak_rss_bytes"]
                 > manifest["measurement"]["memory_budget_bytes"]
             ):
                 sample["status"] = "MEMORY_BUDGET_FAIL"
-            # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:178-188
-            # (*thread)->Join(&result);
+            # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:178-188
             # Retain failed host clock evidence and suppress every affected median.
             sample["monotonic_clock_agreement"] = execution["monotonic_clock_agreement"]
             if sample["status"] == "PASS" and not sample["monotonic_clock_agreement"]:

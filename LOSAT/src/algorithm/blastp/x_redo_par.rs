@@ -21,7 +21,8 @@
 //! 2. windows of consecutive jobs, each computed on the pool (one `pool.install`) and then
 //!    replayed. A window holds at most 64 jobs per thread (`LOSAT_X_BPREDOPARWINDOW` sets another
 //!    number, for tests) and at most a cap of jobs at risk per query (below), and it may end inside
-//!    a query, so it holds at most 4 x 64 x threads results before their replay. A window boundary
+//!    a query, so it holds at most 4 x 64 x threads results before their replay (two budgets with a
+//!    `-use_sw_tback` carry, below). A window boundary
 //!    changes nothing: the replay is in stream order and the heaps carry over;
 //! 3. a job builds its query's workspace (`build_query_workspace`) if no other job of the window has
 //!    (one `OnceLock` per query and window, read only afterwards; a query that spans two windows
@@ -45,24 +46,24 @@
 //!    preliminary list is released as the one-thread loop releases it (`x_prelim_free.rs`), after the replay of the window that holds its last match.
 //!
 //! The matches the test ends. A heap's `ecutoff` is fixed when it is made; `n` only grows (the redo
-//! only inserts; `pop` comes after it); and a heap filled to its cutoff (`n >= heapThreshold` and
-//! `worstEvalue <= ecutoff`) stays so: an insert with an E-value within the cutoff keeps the worst
-//! one kept within it, and an insert with a larger E-value does not replace the root, whose E-value
-//! is within it (`BlastCompoHeap::insert`). So for a match's fixed `best_evalue` the test is
-//! monotone over the replay: once true, true at every later point. Hence:
+//! only inserts; `pop` comes after it); and a heap filled to its cutoff (`n` at least
+//! `heapThreshold` and `worstEvalue` at most `ecutoff`) stays so: an insert with an E-value within
+//! the cutoff keeps the worst one kept within it, and an insert with a larger E-value does not
+//! replace the root, whose E-value is within it (`BlastCompoHeap::insert`). So for a match's fixed
+//! `best_evalue` the test is monotone over the replay: once true, true at every later point. Hence:
 //! - a match whose test is already true on the heaps at a window's start is not computed (nor
 //!   prefetched): its replay finds the test true and drops it (asserted);
-//! - the test can be true for a match of query q only for `best_evalue > EVALUE_STRETCH x ecutoff`,
-//!   and only if every heap of q's batch can be filled by then: the heaps of the queries before q
-//!   and q's own hold at most their matches (`n` <= inserts <= matches), and those of the queries
-//!   after q are untouched when q's matches are tested (stream order). With the heaps as the search
-//!   makes them (`heapThreshold` = `max_target_seqs` >= 1) that is the last query of a batch whose
-//!   queries all have at least `max_target_seqs` matches. At a window's start, also: a query of
-//!   the batch whose matches are all replayed keeps its heap as it is, so if that heap is not
-//!   filled no match of the batch can be ended any more; and q's heap gains at most one list per
-//!   match of q, so q's next `heapThreshold - n` matches cannot be ended. A job with a match that
-//!   these conditions leave open, not ended at its window's start, is at risk; the other jobs are
-//!   never ended and are computed ahead freely;
+//! - the test can be true for a match of query q only for a `best_evalue` above `EVALUE_STRETCH`
+//!   times `ecutoff`, and only if every heap of q's batch can be filled by then: the heaps of the
+//!   queries before q and q's own hold at most their matches (`n` <= inserts <= matches), and those
+//!   of the queries after q are untouched when q's matches are tested (stream order). With the
+//!   heaps as the search makes them (`heapThreshold` = `max_target_seqs` >= 1) that is the last
+//!   query of a batch whose queries all have at least `max_target_seqs` matches. At a window's
+//!   start, also: a query of the batch whose matches are all replayed keeps its heap as it is, so
+//!   if that heap is not filled no match of the batch can be ended any more; and q's heap gains at
+//!   most one list per match of q, so q's next `heapThreshold` minus `n` matches cannot be ended. A
+//!   job with a match that these conditions leave open, not ended at its window's start, is at
+//!   risk; the other jobs are never ended and are computed ahead freely;
 //! - a computed result is dropped only in a job at risk, in the window during which its batch's
 //!   heaps become filled; at the start of any later window the test is already true for the
 //!   query's matches that it can end, so at most one window drops results of a query. A window
@@ -72,7 +73,18 @@
 //!   the window), up to the job budget. So that window drops at most 4 x cap(q) results of q,
 //!   with cap(q) <= threads + q's jobs at risk computed, and all used, before it; and where q's
 //!   batch's heaps never fill, q's windows are back to their job budget after a number of windows
-//!   logarithmic in q's work at risk.
+//!   logarithmic in q's work at risk. With `-use_sw_tback` a replay may stop inside its window
+//!   and carry the rest, with their results, to the next one (below). q's results are still
+//!   dropped in one window, the one whose replay reaches them after the heaps fill: a replay never
+//!   stops within q after dropping a result of q (a stop is at a match the test did not end, and
+//!   once the test ends a match of q it ends every later one: their E-values are not smaller); a
+//!   carried match was at risk or not by the heaps at its own window's start, which stays valid.
+//!   That window's results of q at risk are those of its new jobs (at most cap(q)) and those
+//!   carried from the windows before it whose replay stopped before passing all of q's matches,
+//!   each of which took at most cap(q) new jobs at risk of q with the same cap(q): cap(q) grows
+//!   only by q's jobs at risk of a window whose replay passed all of q's matches in it. So it
+//!   drops at most 4 x cap(q) x (1 + those stopped windows) results of q, and at most the results
+//!   it holds with the carried ones (2 x 4 x 64 x threads, below).
 //!
 //! Why the output is the one-thread loop's: a match's result is a function of that match's inputs
 //! (the same query workspace values, parameter values, subject and matrix), computed by the same
@@ -87,6 +99,51 @@
 //! step that depends on order (the test, the heaps' admission and their internal layout, and which
 //! error is reported) is replayed on the same heaps in the same sequence; a match is left out
 //! before its replay only where that replay's test is true.
+//!
+//! With `-use_sw_tback` (item X4-mt) the Smith-Waterman redo runs on this path as well, with one
+//! more step that depends on order. A BLASTP match has one window, and its redo reads the heaps
+//! once: its query's `BlastCompo_HeapWouldInsert` at the window's first round, before any
+//! alignment, with that round's E-value and score, which no other match changes. Every later step
+//! of the match (its alignments, a failed or an endless redo) follows from its own inputs and that
+//! answer; on FALSE the match ends there with no alignment and status 0. A job answers the test
+//! from the heap as the window's start left it where the answer is certain (`x_sw_heap_test`):
+//! TRUE when the E-value is within the heap's cutoff, or the heap holds fewer lists than its
+//! threshold minus the query's matches before this one in the window (each inserts at most one);
+//! FALSE when the test without its side effect says so (`BlastCompoHeap::would_insert_view`), as it
+//! stays at every later point of the replay (the proof is at `x_sw_heap_test`). Otherwise the job
+//! answers FALSE, so the match's redo stops at the test as NCBI's does on FALSE, and keeps the
+//! E-value and score; the replay asks the query's heap with them at the point where the one-thread
+//! loop asks it (before the match's insert, after every match before it). On FALSE the job's result
+//! is NCBI's (no alignment, status 0) and nothing was computed in vain. On TRUE the replay stops at
+//! the match: the match and the window's matches after it, with their results, go to the next
+//! window, which finishes the match (a continuation: the redo resumed at the test answered TRUE,
+//! as the replay answered it, from the state that the job kept there, `SwMatchResume`, so it
+//! repeats neither the composition adjustment nor the first round's score-only scan) and, in the
+//! same way, each carried match whose deferred test is TRUE for certain on the
+//! heaps where the replay stopped (`x_sw_continued`: the carried matches before it that keep no
+//! list do not count), while its other jobs compute the matches after the carried ones. The carried
+//! results stay valid: a certain answer stays certain, and a deferred one is asked at its replay.
+//! A window with a carry takes at most a budget of new jobs, as one without, and the carried
+//! matches, in jobs of four, and the new jobs together are at most two budgets, so a window holds
+//! at most 2 x 4 x 64 x threads results before their replay with the carried ones, and a carry
+//! fewer than that; the serial work of a stop (`x_sw_continued`, the carry's copy) is linear in
+//! the carry (it reads no heap's root), at most that of a window's replay. The replay also keeps
+//! the batch's status of NCBI's one-thread redo (`XSwBatch`, with core's `SwBatchStatus`, the
+//! one-thread loop's too): a match that the redo reaches sets it, failed or not; a match the
+//! early termination test ends leaves it; a list whose subject the redo's fetch excludes (line RG
+//! X4-excl) sets it to 0 unless the early termination test ends that list, read when the replay
+//! passes the list's query, with the one-thread loop's reader; a batch whose status says failed at
+//! its end fails the search there, and an endless redo fails it at that match. A continuation is
+//! replayed before every match after it, so a batch ends after its continuations. A Smith-Waterman
+//! job is at risk only as an X-drop job is (the early termination test may end its match). With
+//! `LOSAT_TIMING=1` the `[TIMING] x_bpredopar:` line of such a search ends with `turned=<t>
+//! continued=<c> cont_stop=<a> cont_ahead=<b> cont_bound=<d> carried_max=<m>`: the deferred
+//! answers that the replay answered FALSE, and the carried matches continued, by the reason why
+//! their test is TRUE (the stopped match itself, the exact look-ahead in a later query, the bound
+//! on the lists the heap holds); the most matches a replay carried. A job keeps the state of each
+//! test it defers (about 3.2 KB, its matrix) with the match's result until the replay answers the
+//! test: one state per match that a window holds with its carry at most (2 x 4 x 64 x threads),
+//! freed by a FALSE at the replay or by the continuation's job.
 //!
 //! `LOSAT_X_BPREDOPAR` is a switch of the strict set (on by default since 2026-10-17): on unless it
 //! is `0`. With `LOSAT_TIMING=1` each search the path runs
@@ -116,19 +173,13 @@
 //! budget and then reads the next job (one query's), so the window and the first match after it
 //! lie within expanded lists (asserted after each window). The windows, the replay and the lists released are
 //! therefore those of the full expansion, and the expanded lists held at a time are those of the
-//! queries of about one window instead of all queries.
+//! queries of about one window instead of all queries. With `-use_sw_tback` they are also those of
+//! the queries of the matches carried behind the window's start, fewer than two budgets' results;
+//! the lists read ahead stay one budget's (a window whose carry fills its second budget takes no
+//! new job), so the lists held span about three budgets: two with the carry and one read ahead,
+//! with the lists of the first carried query and of the last query read ahead whole.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3398-3399,3421,3447-3449
-//! ```c
-//!         while (BlastHSPStreamRead(hsp_stream, &localMatch)
-//!                 != kBlastHSPStream_Eof) {
-//! ...
-//!             theseMatches[i] = head->match;
-//! ...
-//!         int b;
-//! #pragma omp for schedule(static)
-//!         for (b = 0; b < numMatches; ++b) {
-//! ```
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -141,11 +192,15 @@ use rayon::prelude::*;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
+use crate::core::composition_adjustment::smith_waterman_match::{SwBatchStatus, SwRedoFailed};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
 use crate::utils::threading::SearchPool;
 
-use super::blast_engine::preliminary_hit_from_local_match_hsp;
+use super::blast_engine::{
+    preliminary_hit_from_local_match_hsp, query_fetch_excluded_reached, sw_batch_failed_after,
+    sw_endless_after, FetchExcludedMatch, FetchNotes,
+};
 use super::gapalign::{BlastpPreliminaryHsp, GapAlignScratch};
 use super::hsp::{
     blast_compo_early_termination, BlastCompoHeap, BlastpHitList, BlastpHspList,
@@ -153,8 +208,10 @@ use super::hsp::{
 };
 #[cfg(test)]
 use super::hsp::{fill_results_from_compo_heaps, BlastpHsp};
+use super::kappa::smith_waterman::{SwHeapAnswer, SwMatchResume, SwMatchScratch};
 use super::kappa::{
-    build_query_workspace, postprocess_preliminary_hits, x_newton_lanes_prefetch_matches,
+    build_query_workspace, postprocess_preliminary_hits,
+    postprocess_preliminary_hits_smith_waterman, x_newton_lanes_prefetch_matches,
     BlastRedoAlignParams, BlastpKappaQueryWorkspace, BlastpKappaSubjectRangeCache,
     BlastpPostprocessResult, XSharedSubjectRanges,
 };
@@ -188,7 +245,7 @@ const X_WINDOW_JOBS_PER_THREAD: usize = 64;
 /// positive integer (tests make small windows with it), `X_WINDOW_JOBS_PER_THREAD` when it is
 /// not set or holds anything else (0, a negative number, not a number), as a value switch of
 /// `utils/xswitch.rs` gives its built-in value.
-fn x_window_jobs_per_thread() -> usize {
+pub(super) fn x_window_jobs_per_thread() -> usize {
     static JOBS: OnceLock<usize> = OnceLock::new();
     *JOBS.get_or_init(|| {
         std::env::var("LOSAT_X_BPREDOPARWINDOW")
@@ -202,7 +259,7 @@ fn x_window_jobs_per_thread() -> usize {
 // No NCBI counterpart: matches per job, one vector of the Newton lanes (four problems); it
 // changes no value NCBI computes.
 /// Matches of one query per job at most.
-const X_JOB_MATCHES: usize = 4;
+pub(super) const X_JOB_MATCHES: usize = 4;
 
 /// What the redo of a search reads besides the preliminary hit lists and the heaps: the values
 /// that `redo_run::one_thread_redo` reads (made of `redo_run::RedoInputs` in `x_windows_redo`).
@@ -217,6 +274,9 @@ pub(crate) struct XRedoParSearch<'a, P> {
     pub subjects: super::x_redo_subjects::XRedoSubjects<'a>,
     /// Each query's batch (`kappa_query_batches`): the heaps its early termination test reads.
     pub query_batches: &'a [Range<usize>],
+    /// Each query's context of the E-value adjustment with a composition P-value
+    /// (`kappa::evalue_adjust_contexts`).
+    pub evalue_adjust_contexts: &'a [super::kappa::EvalueAdjustContext],
     pub matrix: ScoringMatrix,
     pub gapped_params: &'a KarlinParams,
     pub gapped_gumbel: Option<&'a BlastGumbelBlk>,
@@ -226,6 +286,12 @@ pub(crate) struct XRedoParSearch<'a, P> {
     pub timing: bool,
     /// `postprocess_preliminary_hits`' `engine_positives` (the Seq-aligns are requested).
     pub engine_positives: bool,
+    /// The lists of the Smith-Waterman redo's stream whose subjects the redo's fetch excludes (line
+    /// RG X4-excl), by query and place: they left the preliminary hit lists before the redo, each
+    /// leaving a mark of its place (`blast_engine::database::exclude_fetched`), and change the
+    /// status of their query batch (`XSwBatch`); empty without a database or a negative seqid list
+    /// with ids.
+    pub sw_excluded: &'a [FetchExcludedMatch],
 }
 
 /// One match: its query and the position of its list in the query's preliminary hit list.
@@ -241,24 +307,19 @@ struct XScratch {
     gap_scratch: GapAlignScratch,
     hits: Vec<BlastpPreliminaryHsp>,
     range_cache: BlastpKappaSubjectRangeCache,
+    /// The Smith-Waterman redo's memory, made for the worker's first such match.
+    sw: Option<SwMatchScratch>,
 }
 
 impl XScratch {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3329-3334
-    // ```c
-    //         if ((int) compo_adjust_mode > 1 && !positionBased) {
-    //             NRrecord_tld[i] = Blast_CompositionWorkspaceNew();
-    //             status_code = Blast_CompositionWorkspaceInit(
-    //                     NRrecord_tld[i],
-    //                     scoringParams->options->matrix
-    //             );
-    // ```
     fn new(range_cache: BlastpKappaSubjectRangeCache, matrix: ScoringMatrix) -> Self {
         let mut scratch = Self {
             composition_workspace: BlastCompositionWorkspace::new_blosum62(),
             gap_scratch: GapAlignScratch::new(),
             hits: Vec::new(),
             range_cache,
+            sw: None,
         };
         // Another matrix than BLOSUM62: its workspace (item SC2b).
         if matrix != ScoringMatrix::Blosum62 {
@@ -288,6 +349,34 @@ struct XCounts {
     replay_s: f64,
     /// With `LOSAT_X_BPREDOLPT`: the windows computed in one scope with jobs largest first.
     lpt_windows: Option<usize>,
+    /// The Smith-Waterman redo: the heap tests that a job deferred and its replay answered FALSE
+    /// (`XReplayed::turned`).
+    turned: Option<usize>,
+    /// The Smith-Waterman redo: the carried matches finished by a continuation (`XCarry`): the
+    /// heap tests that a job deferred and that are TRUE at their replay.
+    continued: usize,
+    /// `continued` by the reason why the test is TRUE (`x_sw_continued`).
+    continued_by: XContinuedBy,
+    /// The most matches that a replay carried to the next window.
+    carried_max: usize,
+}
+
+/// The carried matches that a window continues (`x_sw_continued`), by the reason why their heap
+/// test is TRUE: the stopped match, whose test the replay answered; the exact look-ahead in a
+/// query after the stopped match's; the bound on the lists that the heap holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct XContinuedBy {
+    stop: usize,
+    ahead: usize,
+    bound: usize,
+}
+
+impl XContinuedBy {
+    fn add(&mut self, other: Self) {
+        self.stop += other.stop;
+        self.ahead += other.ahead;
+        self.bound += other.bound;
+    }
 }
 
 /// The matches of one query's preliminary hit list: its lists with HSPs. A compact list
@@ -316,12 +405,6 @@ fn x_query_matches(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3398-3399,3511
-// ```c
-//         while (BlastHSPStreamRead(hsp_stream, &localMatch)
-//                 != kBlastHSPStream_Eof) {
-// ...
-//                 BlastHSPList* localMatch = theseMatches[b];
-// ```
 /// The matches that are redone: those whose list has HSPs, counted from a query's compact list
 /// while it is not expanded (`x_query_matches`).
 pub(crate) fn x_matches(
@@ -331,16 +414,7 @@ pub(crate) fn x_matches(
     x_query_matches(lists, compact).into_iter().sum()
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1561-1576
-// ```c
-// int
-// BlastCompo_EarlyTermination(double evalue,
-//                             BlastCompo_Heap significantMatches[],
-//                             int numQueries)
-// {
-//     ...
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1560-1576
 // No NCBI counterpart for the bound: it decides only which results are computed ahead; the
 // replay runs the test for every match.
 /// For each query, the E-value above which the early termination test may end one of its matches
@@ -362,9 +436,7 @@ fn x_end_above(
             // The heaps after the query first: they are not filled unless the query is the
             // last one of its batch, so this ends the test at once for the other queries.
             let may_end = (q_idx + 1..batch.end).all(|other| heaps[other].filled_to_cutoff())
-                && (batch.start..=q_idx).all(|other| {
-                    heaps[other].n.saturating_add(matches[other]) >= heaps[other].heap_threshold
-                });
+                && (batch.start..=q_idx).all(|other| heaps[other].may_fill(matches[other]));
             may_end.then(|| {
                 batch
                     .map(|other| COMPO_HEAP_EVALUE_STRETCH * heaps[other].ecutoff)
@@ -397,29 +469,194 @@ struct XWindow {
     next: Option<XMatch>,
     /// Its jobs at risk: (query, jobs) for each query that has any, in stream order.
     at_risk: Vec<(usize, usize)>,
+    /// With `SW`, after a replay that stopped at a deferred heap test answered TRUE (`XCarry`): the
+    /// carried matches whose test is TRUE (`x_sw_continued`), each the match of a job of its own (a
+    /// continuation), with the test's E-value and score; by match index.
+    continued: Vec<(usize, (f64, i32))>,
+    /// `continued` by the reason why the test is TRUE.
+    continued_by: XContinuedBy,
+    /// The matches the replay before left, `matches[..carried]`: those not continued are in no job,
+    /// their results come with the carry.
+    carried: usize,
+}
+
+impl XWindow {
+    /// The jobs of the stream that the window holds (not its continuation).
+    fn stream_jobs(&self) -> usize {
+        self.jobs.len() - self.continued.len()
+    }
+}
+
+/// What a Smith-Waterman window's replay leaves to the next window when it stops at a match whose
+/// deferred heap test it answered TRUE: that match and the window's matches after it, with their
+/// results (`None`: ended before their window); the first one's result is its job's, which stopped
+/// at the test (the replay of a match depends on the inserts of the matches before it).
+#[derive(Debug)]
+struct XCarry {
+    matches: Vec<XMatch>,
+    results: XWindowResults,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:251-276,329-400
+/// The carried matches whose heap test, deferred by their job, is TRUE at its replay, with the
+/// test's E-value and score. The first one's test the replay answered TRUE. A query's heap changes
+/// only by the inserts of its own matches, so the tests after it are known query by query:
+/// - in a query after the stopped match's, the query's carried matches are replayed ahead as
+///   `x_replay` will replay them, on a copy of its heap without the alignments
+///   (`BlastCompoHeap::keys`): a result with alignments is inserted where the heap's test says so,
+///   and a deferred test is asked of the copy (FALSE: the match inserts nothing). This holds up to
+///   the query's first TRUE, its first match that the early termination test may end at its
+///   replay (`end_above`), or a redo that would end the search there;
+/// - after that, and in the stopped match's query, a test is TRUE for certain where the heap (the
+///   copy, or the heap as the replay left it) holds fewer lists than its threshold minus the
+///   matches since that may insert one: those with alignments, those continued, and those with a
+///   deferred test. A match ended before its window inserts none.
+///
+/// A deferred test that the rule does not continue counts as one that may insert a list, without
+/// asking the heap: below the threshold the test without its side effect is TRUE whatever the key,
+/// and at or past it the rule continues no later match of the query, whatever the count. So the
+/// rule reads only the heap's count and threshold, never its root (in the array form a scan of its
+/// lists, which a stop would otherwise make once per carried match; review 2 of X4-mt, N-5), and
+/// the serial work is linear in the carry.
+///
+/// A match that the early termination test may end is not continued (its continuation could be
+/// computed in vain); nor is any match after a redo that would end the search.
+fn x_sw_continued(
+    carry: &XCarry,
+    lists: &[Option<BlastpHitList>],
+    heaps: &[BlastCompoHeap],
+    end_above: &[Option<f64>],
+) -> (Vec<(usize, (f64, i32))>, XContinuedBy) {
+    let mut continued = Vec::new();
+    let mut by = XContinuedBy::default();
+    let mut query = None;
+    // The query's heap replayed ahead (copied at its first match replayed so), exact while
+    // `exact`; after that the count of the matches that may insert a list.
+    let mut ahead: Option<BlastCompoHeap> = None;
+    let mut exact = false;
+    let mut may_insert = 0usize;
+    for (index, (&matched, computed)) in carry.matches.iter().zip(&carry.results).enumerate() {
+        let q_idx = matched.q_idx;
+        if query != Some(q_idx) {
+            query = Some(q_idx);
+            ahead = None;
+            exact = index > 0;
+            may_insert = 0;
+        }
+        let Some(computed) = computed else {
+            continue;
+        };
+        if index == 0 {
+            let test = computed
+                .deferred
+                .expect("the stopped match's test was deferred");
+            continued.push((index, test));
+            by.stop += 1;
+            may_insert = 1;
+            continue;
+        }
+        let local_match = x_local_match(lists, matched);
+        let inserts = match &computed.result {
+            Ok(postprocessed) => postprocessed.hsp_list.is_some(),
+            Err(error) if error.is::<SwRedoFailed>() => false,
+            // The replay ends the search here (or the early termination test ends the match).
+            Err(_) => break,
+        };
+        let may_end = end_above[q_idx]
+            .is_some_and(|above| crate::common::evalue_not_at_most(local_match.best_evalue, above));
+        if exact && !may_end {
+            let heap = ahead.get_or_insert_with(|| heaps[q_idx].keys());
+            match (computed.deferred, &computed.result) {
+                (Some((evalue, score)), _) => {
+                    if heap.would_insert(evalue, score, local_match.oid) {
+                        continued.push((index, (evalue, score)));
+                        by.ahead += 1;
+                        exact = false;
+                        may_insert = 1;
+                    }
+                }
+                (None, Ok(postprocessed)) if inserts => {
+                    let (evalue, score) = (postprocessed.best_evalue, postprocessed.best_score);
+                    if heap.would_insert(evalue, score, local_match.oid) {
+                        let keys = BlastpHspList {
+                            oid: local_match.oid,
+                            query_index: local_match.query_index,
+                            hsps: Vec::new(),
+                            best_evalue: evalue,
+                        };
+                        heap.insert(keys, evalue, score, local_match.oid);
+                    }
+                }
+                (None, _) => {}
+            }
+            continue;
+        }
+        exact = false;
+        let heap = ahead.as_ref().unwrap_or(&heaps[q_idx]);
+        match computed.deferred {
+            Some(test) if !may_end && heap.n.saturating_add(may_insert) < heap.heap_threshold => {
+                continued.push((index, test));
+                by.bound += 1;
+                may_insert += 1;
+            }
+            // It may insert a list (the doc above: no heap test needed).
+            Some(_) => may_insert += 1,
+            None => may_insert += usize::from(inserts),
+        }
+    }
+    (continued, by)
+}
+
+/// A match computed by its job: the result of its redo and, for a Smith-Waterman match whose heap
+/// test the job deferred (`x_sw_heap_test`: the redo stopped at the test as on FALSE), that test's
+/// E-value and score, which the replay asks the query's heap with, and the state of the redo at
+/// the test (`resume`), from which a continuation finishes the match where the replay answers
+/// TRUE. A FALSE at the replay frees the state with the result; a TRUE carries it to the
+/// continuation's job.
+#[derive(Debug)]
+struct XComputed {
+    result: Result<BlastpPostprocessResult>,
+    deferred: Option<(f64, i32)>,
+    resume: Option<Box<SwMatchResume>>,
+}
+
+impl From<Result<BlastpPostprocessResult>> for XComputed {
+    fn from(result: Result<BlastpPostprocessResult>) -> Self {
+        Self {
+            result,
+            deferred: None,
+            resume: None,
+        }
+    }
 }
 
 /// The results of a window's matches in order; `None` for a match not computed.
-type XWindowResults = Vec<Option<Result<BlastpPostprocessResult>>>;
+type XWindowResults = Vec<Option<XComputed>>;
 
-/// What the early termination test ended in a window's replay.
+/// What the early termination test ended in a window's replay, and the Smith-Waterman heap tests
+/// that turned.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct XReplayed {
     /// Matches without a result (not computed).
     skipped: usize,
     /// Matches with a result (computed and dropped).
     wasted: usize,
+    /// Smith-Waterman matches whose heap test the job deferred and the replay answered FALSE:
+    /// replayed without alignment, with the job's result.
+    turned: usize,
     /// The queries of the dropped results, each once.
     dropped: Vec<usize>,
 }
 
+impl XReplayed {
+    fn drop_result_of(&mut self, q_idx: usize) {
+        if self.dropped.last() != Some(&q_idx) {
+            self.dropped.push(q_idx);
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3398-3399,3421
-// ```c
-//         while (BlastHSPStreamRead(hsp_stream, &localMatch)
-//                 != kBlastHSPStream_Eof) {
-// ...
-//             theseMatches[i] = head->match;
-// ```
 /// The next job from `cursor` (the next list position to read) into `job`: up to
 /// `X_JOB_MATCHES` consecutive matches of one query in stream order, none when no match is
 /// left. `cursor` moves past them.
@@ -448,15 +685,9 @@ fn x_next_job(lists: &[Option<BlastpHitList>], cursor: &mut XMatch, job: &mut Ve
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3529
-// ```c
-//                 if (BlastCompo_EarlyTermination(
-//                         localMatch->best_evalue,
-//                         redoneMatches,
-//                         numQueries
-//                 )) {
-// ```
 /// The window that starts at `start`, on the heaps as the replay of the windows before left them:
-/// the jobs from there while it holds fewer than `jobs` jobs and, for a job at risk of query q,
+/// the jobs from there while it holds fewer than `jobs` jobs (new jobs, with the carried matches
+/// within two budgets, where a `SW` window has a carry: below) and, for a job at risk of query q,
 /// fewer than `caps[q]` jobs at risk of q. A match whose test is already true is marked ended;
 /// the test stays true until its replay. A match may be ended later only if all of these hold
 /// (each is necessary for the test to be true at its replay; a job with such a match, not ended,
@@ -467,13 +698,28 @@ fn x_next_job(lists: &[Option<BlastpHitList>], cursor: &mut XMatch, job: &mut Ve
 ///   has a heap that is not filled to its cutoff: such a heap receives no insert any more;
 /// - its query's heap can be filled by then: it holds `n` now and gains at most one list per match
 ///   of the query that the replay redoes before this one, so the query's next
-///   `heapThreshold - n` matches of the window cannot be ended.
-fn x_window(
+///   `heapThreshold` minus `n` matches of the window cannot be ended.
+///
+/// With `SW` (the Smith-Waterman redo) and `carry` (the replay before stopped at a deferred heap
+/// test answered TRUE), the window starts with the carried matches: those whose test is TRUE for
+/// certain (`x_sw_continued`) are each a job of its own (a continuation), the others are in no job
+/// (their results come with the carry); its other jobs start at `start`. As without a carry, the
+/// window takes at most `jobs` new jobs; the carried matches, in jobs of `X_JOB_MATCHES`, and the
+/// new jobs together are at most `2 x jobs` (so a window holds at most `2 x X_JOB_MATCHES x jobs`
+/// matches with the carried ones, and a carry fewer: one budget of new jobs, and the carried
+/// matches in place of new jobs past one budget). The carried matches count as the window's
+/// matches of their query (each inserts at most one list); the last carried query's new jobs at
+/// risk start from none, so a query's results at risk held before their replay grow by at most
+/// `caps[q]` jobs per stopped window (`x_redo_windows` does not grow `caps[q]` there). A deferred
+/// heap test that turns FALSE wastes nothing (`x_sw_heap_test`), so a Smith-Waterman job is at
+/// risk only as an X-drop job is.
+fn x_window<const SW: bool>(
     lists: &[Option<BlastpHitList>],
     heaps: &[BlastCompoHeap],
     query_batches: &[Range<usize>],
     end_above: &[Option<f64>],
     caps: &[usize],
+    carry: Option<&XCarry>,
     start: XMatch,
     jobs: usize,
 ) -> XWindow {
@@ -483,12 +729,56 @@ fn x_window(
         jobs: Vec::new(),
         next: None,
         at_risk: Vec::new(),
+        continued: Vec::new(),
+        continued_by: XContinuedBy::default(),
+        carried: 0,
     };
-    let mut cursor = start;
-    let mut job = Vec::with_capacity(X_JOB_MATCHES);
+    // The queries before the window's first match are replayed.
+    let mut first_query = start.q_idx;
     // The query of the last job: whether its batch can still end matches, how many of its
     // matches the window holds, and how many of its jobs at risk.
     let mut query: Option<(usize, bool, usize, usize)> = None;
+    let batch_open = |q_idx: usize, first_query: usize| {
+        let batch = query_batches[q_idx].clone();
+        end_above[q_idx].is_some()
+            && (batch.start..batch.end.min(first_query)).all(|done| heaps[done].filled_to_cutoff())
+    };
+    // Whether the early termination test may end a match of query `q_idx` with `best_evalue`
+    // at its replay, the window holding `before` of the query's matches before it.
+    let may_be_ended = |q_idx: usize, batch_open: bool, best_evalue: f64, before: usize| {
+        batch_open
+            && end_above[q_idx]
+                .is_some_and(|above| crate::common::evalue_not_at_most(best_evalue, above))
+            && heaps[q_idx].may_fill(before)
+    };
+    // With `SW`: the carried matches, in jobs of `X_JOB_MATCHES`, which count toward the second
+    // budget.
+    let mut carried_jobs = 0;
+    if let (true, Some(carry)) = (SW, carry) {
+        first_query = carry.matches[0].q_idx;
+        window.matches.extend_from_slice(&carry.matches);
+        window
+            .ended
+            .extend(carry.results.iter().map(|computed| computed.is_none()));
+        window.carried = carry.matches.len();
+        carried_jobs = window.carried.div_ceil(X_JOB_MATCHES);
+        (window.continued, window.continued_by) = x_sw_continued(carry, lists, heaps, end_above);
+        window
+            .jobs
+            .extend(window.continued.iter().map(|&(index, _)| index..index + 1));
+        let last = window.matches[window.matches.len() - 1].q_idx;
+        let last_from = window
+            .matches
+            .partition_point(|matched| matched.q_idx < last);
+        query = Some((
+            last,
+            batch_open(last, first_query),
+            window.matches.len() - last_from,
+            0,
+        ));
+    }
+    let mut cursor = start;
+    let mut job = Vec::with_capacity(X_JOB_MATCHES);
     loop {
         x_next_job(lists, &mut cursor, &mut job);
         let Some(&first) = job.first() else {
@@ -499,31 +789,28 @@ fn x_window(
             Some((current, batch_open, in_window, at_risk_jobs)) if current == q_idx => {
                 (batch_open, in_window, at_risk_jobs)
             }
-            _ => {
-                let batch = query_batches[q_idx].clone();
-                let open = end_above[q_idx].is_some()
-                    && (batch.start..batch.end.min(start.q_idx))
-                        .all(|done| heaps[done].filled_to_cutoff());
-                (open, 0, 0)
-            }
+            _ => (batch_open(q_idx, first_query), 0, 0),
         };
-        let heap = &heaps[q_idx];
         let mark = window.matches.len();
         let mut at_risk = false;
         for (index, &matched) in job.iter().enumerate() {
             let best_evalue = x_local_match(lists, matched).best_evalue;
-            let may_end = batch_open
-                && end_above[q_idx].is_some_and(|above| best_evalue > above)
-                && heap.n.saturating_add(in_window + index) >= heap.heap_threshold;
+            let may_end = may_be_ended(q_idx, batch_open, best_evalue, in_window + index);
             let ended = may_end
                 && blast_compo_early_termination(best_evalue, &heaps[query_batches[q_idx].clone()]);
             at_risk |= may_end && !ended;
             window.ended.push(ended);
         }
+        // The budget: `jobs` new jobs; with `SW` also at most `2 x jobs` with the carried matches'
+        // (the continuations are carried matches, not new jobs).
+        let full = if SW {
+            let stream = window.stream_jobs();
+            stream >= jobs || carried_jobs + stream >= 2 * jobs
+        } else {
+            window.jobs.len() >= jobs
+        };
         // A window holds at least one job.
-        if !window.jobs.is_empty()
-            && (window.jobs.len() >= jobs || (at_risk && at_risk_jobs >= caps[q_idx]))
-        {
+        if !window.jobs.is_empty() && (full || (at_risk && at_risk_jobs >= caps[q_idx])) {
             window.ended.truncate(mark);
             window.next = Some(first);
             return window;
@@ -618,21 +905,11 @@ impl<'a> XExpandAhead<'a> {
             self.expanded_to,
             lists.len()
         );
-        self.ahead -= window.jobs.len();
+        self.ahead -= window.stream_jobs();
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2336
-// ```c
-// static BlastCompo_QueryInfo *
-// s_GetQueryInfo(Uint1 * query_data, const BlastQueryInfo * blast_query_info, Boolean skip)
-// {
-//     ...
-//     query_info->eff_search_space = (double) query_context->eff_searchsp;
-//     query_info->origin = query_context->query_offset;
-//     query_info->seq.data = &query_data[query_info->origin];
-//     query_info->seq.length = query_context->query_length;
-// ```
 /// The query workspace of the one-thread loop for query `q_idx`.
 fn x_query_workspace<P>(search: &XRedoParSearch<'_, P>, q_idx: usize) -> BlastpKappaQueryWorkspace {
     let ctx = &search.contexts[q_idx];
@@ -642,19 +919,11 @@ fn x_query_workspace<P>(search: &XRedoParSearch<'_, P>, q_idx: usize) -> BlastpK
         ctx.aa_len as i32,
         search.search_spaces[q_idx].length_adjustment as i32,
         search.search_spaces[q_idx].effective_space,
+        search.evalue_adjust_contexts[q_idx],
     )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3542,3624-3628
-// ```c
-//                 query_index = localMatch->query_index;
-// ...
-//                         *pStatusCode =
-//                                 Blast_RedoOneMatch(
-//                                         alignments,             // thread-local
-//                                         redo_align_params,      // thread-local
-//                                         incoming_aligns,        // thread-local
-// ```
 /// The redo of one match: the call of the one-thread loop, with the same arguments.
 fn x_redo_match<P>(
     search: &XRedoParSearch<'_, P>,
@@ -690,34 +959,170 @@ fn x_redo_match<P>(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1463-1473
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:251-276
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:329-400
+/// The answer that a job gives to the Smith-Waterman heap test of a match (NCBI asks
+/// `BlastCompo_HeapWouldInsert` of the query's heap at the first round of the match's window, with
+/// that round's E-value and score, while the query has no alignment): `heap` is the query's heap as
+/// the window's start left it, `before` the query's matches in the window before this one. TRUE
+/// when the answer at the replay is TRUE for certain, FALSE when it is FALSE for certain, else
+/// FALSE with `deferred` set to the E-value and score that the replay asks the heap with: the redo
+/// stops at the test as NCBI's does on FALSE, which is the match's result if the replay answers
+/// FALSE; on TRUE a continuation in the next window finishes it (`XCarry`), resumed from the
+/// state that the job keeps at the test (`x_redo_match_sw`).
+///
+/// Certain TRUE: the E-value is within the heap's cutoff (the test's second condition), or `n +
+/// before` is below the threshold (the first condition at the replay: only this query's matches
+/// insert into its heap, each at most one list, and an insert at or past the threshold leaves `n`).
+///
+/// Certain FALSE: the test without its side effect says FALSE on the window's start, so `n` is at
+/// least `heapThreshold`, `e` is above `ecutoff` and at least `worstEvalue`, and the candidate is
+/// not better than the root (`compo_heap_record_compare`, E-value, then score, then subject index).
+/// A later insert keeps `n` at or past the threshold. It either adds a list while every kept
+/// E-value and the new one are within the cutoff (so the root's E-value, the new worst, is within
+/// it and below `e`), or replaces the root by a better record and restores the heap (the new root
+/// is not worse than the old one, so the worst E-value does not grow and the candidate is not
+/// better than the new root), or changes nothing. Each case keeps all four conditions, so the test
+/// stays FALSE up to the replay (`hsp_tests.rs`,
+/// `test_compo_heap_would_insert_view_equals_would_insert_and_a_false_stays_false`).
+pub(super) fn x_sw_heap_test(
+    heap: &BlastCompoHeap,
+    before: usize,
+    (evalue, score, subject_index): (f64, i32, u32),
+    deferred: &mut Option<(f64, i32)>,
+) -> bool {
+    if evalue <= heap.ecutoff || heap.n.saturating_add(before) < heap.heap_threshold {
+        return true;
+    }
+    if !heap.would_insert_view(evalue, score, subject_index) {
+        return false;
+    }
+    // BLASTP's match has one window, whose test comes before its first alignment: one test.
+    debug_assert!(deferred.is_none(), "a second heap test of one match");
+    *deferred = Some((evalue, score));
+    false
+}
+
+/// How a Smith-Waterman job answers its match's heap test.
+#[derive(Clone, Copy)]
+enum XSwTest<'h> {
+    /// From the query's heap as the window's start left it, with the query's matches in the window
+    /// before this one (`x_sw_heap_test`).
+    Heap(&'h BlastCompoHeap, usize),
+    /// A continuation (`XCarry`): TRUE, as the replay answered the test that the match's job left
+    /// open; the redo resumes past the test (`x_redo_match_sw`), so it is not asked again.
+    Continued,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3621
+/// The Smith-Waterman redo of one match (`-use_sw_tback`): the call of the one-thread loop, with its
+/// heap test answered as `test` says. A test that the job defers keeps the redo's state there
+/// (`XComputed::resume`); a continuation resumes from that state (`resume`, the state that the
+/// match's job kept), past its test, without the composition adjustment and the first round's
+/// score-only scan that the job made.
+#[allow(clippy::too_many_arguments)]
+fn x_redo_match_sw<P>(
+    search: &XRedoParSearch<'_, P>,
+    q_idx: usize,
+    local_match: &BlastpHspList,
+    query_workspace: &BlastpKappaQueryWorkspace,
+    redo_align_params: &BlastRedoAlignParams,
+    scratch: &mut XScratch,
+    test: XSwTest<'_>,
+    resume: Option<&SwMatchResume>,
+) -> XComputed {
+    scratch.hits.clear();
+    scratch.hits.extend(
+        local_match
+            .hsps
+            .iter()
+            .map(preliminary_hit_from_local_match_hsp),
+    );
+    let subject = match search.subjects.read(local_match.oid) {
+        Ok(subject) => subject,
+        Err(error) => {
+            return XComputed {
+                result: Err(error),
+                deferred: None,
+                resume: None,
+            }
+        }
+    };
+    let subject_raw = subject.residues();
+    let mut deferred = None;
+    let mut kept = None;
+    let resume = match test {
+        XSwTest::Heap(..) => None,
+        XSwTest::Continued => {
+            Some(resume.expect("a continuation resumes from the state that its job kept"))
+        }
+    };
+    let result = postprocess_preliminary_hits_smith_waterman(
+        &scratch.hits,
+        query_workspace,
+        &mut scratch.composition_workspace,
+        (search.query_nomask)(&search.contexts[q_idx]),
+        subject_raw,
+        search.matrix,
+        None,
+        search.gapped_params,
+        search.gapped_gumbel,
+        redo_align_params,
+        search.evalue,
+        &mut scratch.gap_scratch,
+        &mut scratch.range_cache,
+        search.engine_positives,
+        scratch.sw.get_or_insert_with(SwMatchScratch::new),
+        resume,
+        &mut |evalue, score| match test {
+            XSwTest::Heap(heap, before) => {
+                let inserts = x_sw_heap_test(
+                    heap,
+                    before,
+                    (evalue, score, local_match.oid),
+                    &mut deferred,
+                );
+                if deferred.is_some() {
+                    SwHeapAnswer::Deferred
+                } else {
+                    SwHeapAnswer::Known(inserts)
+                }
+            }
+            // BLASTP's match has one window, whose one test the continuation resumes past.
+            XSwTest::Continued => unreachable!("a continuation's heap test is asked again"),
+        },
+        &mut kept,
+    );
+    debug_assert_eq!(
+        deferred.is_some(),
+        kept.is_some(),
+        "a deferred test keeps the redo's state"
+    );
+    XComputed {
+        result,
+        deferred,
+        resume: kept,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3447-3449,3493-3511
-// ```c
-//         int b;
-// #pragma omp for schedule(static)
-//         for (b = 0; b < numMatches; ++b) {
-// ...
-//                 seqSrc               = seqsrc_tld[tid];
-//                 scoringParams        = score_params_tld[tid];
-//                 hitParams            = hit_params_tld[tid];
-//                 redoneMatches        = redoneMatches_tld[tid];
-//                 alignments           = alignments_tld[tid];
-//                 incoming_align_set   = incoming_align_set_tld[tid];
-//                 NRrecord             = NRrecord_tld[tid];
-// ...
-//                 BlastHSPList* localMatch = theseMatches[b];
-// ```
 /// The redo of a window's matches on the pool, in jobs of up to `X_JOB_MATCHES` consecutive
-/// matches of one query; the results in match order, `None` for a match ended before the window
-/// (not computed). `heaps` are the heaps as the window's start left them; nothing changes them
+/// matches of one query; the results of the jobs' matches in order (all of the window's but the
+/// carried ones), `None` for a match ended before the window (not computed). `heaps` are the heaps as the window's start left them; nothing changes them
 /// while the jobs run. NCBI's loop also runs the early termination test and the heap insertion of
 /// each match on its thread; here they are replayed afterwards (`x_replay`). With `lpt`
 /// (`LOSAT_X_BPREDOLPT`), more than one thread on the search's pool and two or more jobs, the
-/// jobs run as `x_compute_window_lpt` runs them; the second value says whether they did.
-fn x_compute_window<P>(
+/// jobs run as `x_compute_window_lpt` runs them; the second value says whether they did. With `SW`
+/// each match runs the Smith-Waterman redo (`x_redo_match_sw`), its heap test answered from
+/// `heaps`, or TRUE for a continuation (a match in `window.continued`), which resumes from the
+/// state that its job kept (in `carried`, the carry's results: the window's carried matches').
+fn x_compute_window<P, const SW: bool>(
     search: &XRedoParSearch<'_, P>,
     lists: &[Option<BlastpHitList>],
     heaps: &[BlastCompoHeap],
     window: &XWindow,
+    carried: &[Option<XComputed>],
     shared: &Arc<XSharedSubjectRanges>,
     lpt: bool,
 ) -> (XWindowResults, bool)
@@ -732,13 +1137,6 @@ where
     }
     let queries = first.q_idx..last.q_idx + 1;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
-    // ```c
-    //         query_info_tld[i] = s_GetQueryInfo(
-    //                 queryBlk->sequence,
-    //                 queryInfo,
-    //                 (program_number == eBlastTypeBlastx)
-    //         );
-    // ```
     // Built by the first job of the query that needs it; the others wait for the same value.
     let workspaces: Vec<OnceLock<BlastpKappaQueryWorkspace>> =
         queries.clone().map(|_| OnceLock::new()).collect();
@@ -760,25 +1158,25 @@ where
             Err(error) => {
                 return job_ended
                     .iter()
-                    .map(|&ended| (!ended).then(|| Err(anyhow::anyhow!("{error:#}"))))
+                    .map(|&ended| {
+                        (!ended).then(|| XComputed {
+                            result: Err(anyhow::anyhow!("{error:#}")),
+                            deferred: None,
+                            resume: None,
+                        })
+                    })
                     .collect();
             }
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3529
-        // ```c
-        //                 if (BlastCompo_EarlyTermination(
-        //                         localMatch->best_evalue,
-        //                         redoneMatches,
-        //                         numQueries
-        //                 )) {
-        // ```
         // No NCBI counterpart: the Newton lanes solve the first Newton problems of the job's
         // matches, four per vector (kappa::x_newton_lanes_prefetch_matches); a result is used
         // only by a call on this thread with the same input bits. It does not change any value
         // NCBI computes. Given the heaps of the batch as the window's start left them, as the
         // one-thread loop gives its heaps, it leaves out the matches the test ends on them: those
-        // not computed here.
-        {
+        // not computed here. A continuation's job (a carried match) resumes past the composition
+        // adjustment, which reads none.
+        if !SW || job.start >= window.carried {
             let list = lists[q_idx]
                 .as_ref()
                 .expect("a match's query has its preliminary hit list");
@@ -793,19 +1191,61 @@ where
                 &mut scratch.range_cache,
             );
         }
+        // With `SW`: the query's matches in the window before the job's first (they are
+        // consecutive in stream order).
+        let before_job = if SW {
+            job.start
+                - window
+                    .matches
+                    .partition_point(|matched| matched.q_idx < q_idx)
+        } else {
+            0
+        };
         job_matches
             .iter()
             .zip(job_ended)
-            .map(|(&matched, &ended)| {
+            .enumerate()
+            .map(|(index, (&matched, &ended))| {
                 (!ended).then(|| {
-                    x_redo_match(
-                        search,
-                        q_idx,
-                        x_local_match(lists, matched),
-                        query_workspace,
-                        &redo_align_params,
-                        scratch,
-                    )
+                    if SW {
+                        let at = job.start + index;
+                        let (test, resume) =
+                            match window.continued.binary_search_by_key(&at, |&(at, _)| at) {
+                                Ok(found) => {
+                                    let stopped = carried[at].as_ref();
+                                    debug_assert_eq!(
+                                        stopped.and_then(|stopped| stopped.deferred),
+                                        Some(window.continued[found].1),
+                                        "a continuation resumes from the test that was continued"
+                                    );
+                                    (
+                                        XSwTest::Continued,
+                                        stopped.and_then(|stopped| stopped.resume.as_deref()),
+                                    )
+                                }
+                                Err(_) => (XSwTest::Heap(&heaps[q_idx], before_job + index), None),
+                            };
+                        x_redo_match_sw(
+                            search,
+                            q_idx,
+                            x_local_match(lists, matched),
+                            query_workspace,
+                            &redo_align_params,
+                            scratch,
+                            test,
+                            resume,
+                        )
+                    } else {
+                        x_redo_match(
+                            search,
+                            q_idx,
+                            x_local_match(lists, matched),
+                            query_workspace,
+                            &redo_align_params,
+                            scratch,
+                        )
+                        .into()
+                    }
                 })
             })
             .collect()
@@ -878,29 +1318,23 @@ fn x_job_costs<P>(
 // No NCBI counterpart: the order in which the threads take a window's jobs; it changes no value
 // NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPREDOLPT): the job indices by `costs`, largest first; jobs of equal cost
-/// in index order.
-fn x_lpt_order(costs: &[u64]) -> Vec<usize> {
+/// in index order. psiblast's PSSM redo orders its windows' jobs with it at every thread count
+/// with a pool (`pssm_search::redo1::windows`).
+pub(crate) fn x_lpt_order(costs: &[u64]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..costs.len()).collect();
     order.sort_by_key(|&job| (std::cmp::Reverse(costs[job]), job));
     order
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3447-3449,3493-3497
-// ```c
-//         int b;
-// #pragma omp for schedule(static)
-//         for (b = 0; b < numMatches; ++b) {
-// ...
-//                 seqSrc               = seqsrc_tld[tid];
-//                 scoringParams        = score_params_tld[tid];
-//                 hitParams            = hit_params_tld[tid];
-// ```
 // No NCBI counterpart for the order: NCBI's threads take fixed shares of its loop; here the
 // threads take the jobs one at a time, largest first. Scheduling only.
 /// EXPERIMENT (LOSAT_X_BPREDOLPT): `run_job(scratch, job)` for every job index of `order`, run
 /// in one `rayon::scope` on `pool` by `tasks` tasks. Each task takes the next index of `order`
 /// from one counter until none is left, with one scratch (`new_scratch`, made for its first job);
-/// each job's result goes to the job's own slot. Returns the results by job index.
+/// each job's result goes to the job's own slot. Returns the results by job index. psiblast's
+/// PSSM redo runs its windows' jobs with it at every thread count with a pool
+/// (`pssm_search::redo1::windows`, whose header says why its output is the one-thread loop's).
 ///
 /// Why the window's results are the `par_iter` path's: a job's results are a function of its
 /// matches (`run_job` is the same function with the same arguments); the query workspaces it
@@ -915,7 +1349,7 @@ fn x_lpt_order(costs: &[u64]) -> Vec<usize> {
 /// operation changes order: jobs share no reduction. A task waits for nothing but a workspace
 /// another job is building, and that building runs no rayon work, so no task depends on a task
 /// that could be stolen below it.
-fn x_compute_window_lpt<S, R>(
+pub(crate) fn x_compute_window_lpt<S, R>(
     pool: &SearchPool<'_>,
     tasks: usize,
     order: &[usize],
@@ -953,52 +1387,160 @@ where
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3529,3705-3719
-// ```c
-//                 if (BlastCompo_EarlyTermination(
-//                         localMatch->best_evalue,
-//                         redoneMatches,
-//                         numQueries
-//                 )) {
-// ...
-//                     if (BlastCompo_HeapWouldInsert(
-//                             &redoneMatches[query_index],
-//                             best_evalue,
-//                             best_score,
-//                             localMatch->oid
-//                     )) {
-//                         *pStatusCode =
-//                                 BlastCompo_HeapInsert(
-//                                         &redoneMatches[query_index],
-//                                         hsp_list,
-//                                         best_evalue,
-//                                         best_score,
-//                                         localMatch->oid,
-//                                         &discarded_aligns
-//                                 );
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3644-3646,3735-3737,3774-3778
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3540
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3560-3575
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:250-252
+/// The status of a query batch in NCBI's one-thread Smith-Waterman redo (`status_code_tld[0]`),
+/// replayed in stream order with the status of every program's redo loop, the one-thread loop's
+/// too (core's `smith_waterman_match::SwBatchStatus`, the one owner of its rule): a match that the redo reaches sets it (`redone`: failed, or 0 for a redo
+/// that ends without failing, with alignments or without, as when its heap test is FALSE); a match
+/// the early termination test ends leaves it; a list whose subject the redo's fetch excludes sets it
+/// to 0 unless the early termination test ends that list (line RG X4-excl,
+/// `XRedoParSearch::sw_excluded`); at the batch's end a failed status fails the search there
+/// (`redo_run::sw_batch_failed`), and the next batch starts at 0. It is kept across windows: a
+/// window may end inside a batch. Both errors carry the warning of a header that the batch's
+/// fetches read before them, or give way to LOSAT's refusal where such a fetch read a header that
+/// cannot be read, with the one-thread loop's own functions (`redo_run::sw_batch_failed_after`,
+/// `redo_run::sw_endless_after`, on the heaps as the replay left them, which are the loop's
+/// there).
+struct XSwBatch<'a> {
+    /// The marks of the excluded lists of the queries that the replay has not passed yet.
+    excluded: &'a [FetchExcludedMatch],
+    /// The notes of the subjects that the search's fetches read.
+    notes: &'a FetchNotes<'a>,
+    /// The query of the last match replayed, if any.
+    query: Option<usize>,
+    /// The place of that query's last match whose redo set the status, if any.
+    status_position: Option<usize>,
+    /// The status of that query's batch.
+    status: SwBatchStatus,
+}
+
+impl<'a> XSwBatch<'a> {
+    fn new(excluded: &'a [FetchExcludedMatch], notes: &'a FetchNotes<'a>) -> Self {
+        Self {
+            excluded,
+            notes,
+            query: None,
+            status_position: None,
+            status: SwBatchStatus::default(),
+        }
+    }
+
+    /// Before the replay of a match of query `next`, or after the stream's last match (`None`),
+    /// where `next` is in a later query than the last match replayed: the steps of the one-thread
+    /// loop between them. First the excluded lists of the queries passed, from the last match's
+    /// query up to `next` or the end of that query's batch, each query's read with the one-thread
+    /// loop's reader after its loop (`redo_run::query_fetch_excluded_reached`) on the heaps as they
+    /// are now, which are those after the query's loop (the queries after the last match's have no
+    /// match). Then, if `next` is in a later batch or there is none, the end of the last match's
+    /// batch: a failed status fails the search there, and otherwise the next batch starts at 0 (the
+    /// batches between them have no match the redo reaches, so their status stays 0). The excluded
+    /// lists of a batch's queries before its first match replayed change nothing (the status is 0
+    /// there, and such a list only sets it to 0), nor do those of a batch with no match replayed.
+    fn pass(
+        &mut self,
+        next: Option<usize>,
+        query_batches: &[Range<usize>],
+        heaps: &[BlastCompoHeap],
+    ) -> Result<()> {
+        if next.is_some() && next == self.query {
+            return Ok(());
+        }
+        let to = next.unwrap_or(query_batches.len());
+        let passed = self.excluded.partition_point(|mark| mark.query < to);
+        let (passed, later) = self.excluded.split_at(passed);
+        self.excluded = later;
+        if let Some(query) = self.query {
+            let batch = query_batches[query].clone();
+            for marks in passed.chunk_by(|a, b| a.query == b.query) {
+                let q_idx = marks[0].query;
+                if (query..batch.end).contains(&q_idx) {
+                    let status_position = if q_idx == query {
+                        self.status_position
+                    } else {
+                        None
+                    };
+                    query_fetch_excluded_reached(
+                        marks,
+                        status_position,
+                        &heaps[batch.clone()],
+                        &mut self.status,
+                    );
+                }
+            }
+            if next.is_none_or(|next| !batch.contains(&next)) {
+                if self.status.failed() {
+                    return Err(sw_batch_failed_after(
+                        self.notes,
+                        batch.clone(),
+                        heaps,
+                        batch.end - 1,
+                    ));
+                }
+                self.status = SwBatchStatus::default();
+            }
+        }
+        self.query = next;
+        self.status_position = None;
+        Ok(())
+    }
+
+    /// A match `matched` of the query of the last `pass` that the redo reaches, with its redo's
+    /// `result`: it sets the batch's status (`SwBatchStatus::redone`). The match's result where
+    /// its redo ended, none where it failed, the error of a redo that does not end in the
+    /// match's batch (`redo_run::sw_endless`, on `heaps` as the replay left them before the
+    /// match), any other error as it is.
+    fn redone(
+        &mut self,
+        matched: XMatch,
+        query_batches: &[Range<usize>],
+        heaps: &[BlastCompoHeap],
+        result: Result<BlastpPostprocessResult>,
+    ) -> Result<Option<BlastpPostprocessResult>> {
+        self.status_position = Some(matched.position);
+        let notes = self.notes;
+        let batch = query_batches[matched.q_idx].clone();
+        self.status.redone(result, || {
+            sw_endless_after(notes, batch.clone(), heaps, matched.q_idx, matched.position)
+        })
+    }
+}
+
 /// The steps of the one-thread loop that depend on order, for a window's matches in stream order,
 /// with the results computed for them: the early termination test on the heaps of the query's
-/// batch, the match's error, and the heap insertion.
-fn x_replay(
+/// batch, the match's error, and the heap insertion. With `SW` (the Smith-Waterman redo) also each
+/// deferred heap test on the query's heap (a FALSE replays the match with the job's result, a redo
+/// that stopped at the test; a TRUE stops the replay there and leaves the match and the matches
+/// after it to the next window in `carry`), and the batch's status (`batch`): a failed redo sets
+/// it, an endless one fails the search at that match, and the excluded lists of the queries that
+/// the replay passes are read (`XSwBatch::pass`).
+fn x_replay<const SW: bool>(
     matches: &[XMatch],
     results: XWindowResults,
     lists: &[Option<BlastpHitList>],
     heaps: &mut [BlastCompoHeap],
     query_batches: &[Range<usize>],
+    batch: &mut XSwBatch,
+    carry: &mut Option<XCarry>,
 ) -> Result<XReplayed> {
     assert_eq!(matches.len(), results.len(), "one result per match");
     let mut replayed = XReplayed::default();
-    for (&matched, postprocessed) in matches.iter().zip(results) {
+    let mut results = results.into_iter();
+    for (index, &matched) in matches.iter().enumerate() {
+        let computed = results.next().expect("one result per match");
         let local_match = x_local_match(lists, matched);
+        if SW {
+            batch.pass(Some(matched.q_idx), query_batches, heaps)?;
+        }
         if blast_compo_early_termination(
             local_match.best_evalue,
             &heaps[query_batches[matched.q_idx].clone()],
         ) {
-            if postprocessed.is_some() {
+            if computed.is_some() {
                 replayed.wasted += 1;
-                if replayed.dropped.last() != Some(&matched.q_idx) {
-                    replayed.dropped.push(matched.q_idx);
-                }
+                replayed.drop_result_of(matched.q_idx);
             } else {
                 replayed.skipped += 1;
             }
@@ -1006,13 +1548,49 @@ fn x_replay(
         }
         // A match without a result had the test true at its window's start; the test is
         // monotone over the replay (`x_end_above`, header), so it is true here.
-        let Some(postprocessed) = postprocessed else {
+        let Some(XComputed {
+            result,
+            deferred,
+            resume,
+        }) = computed
+        else {
             unreachable!(
                 "query {} match {}: ended before its window, not ended at its replay",
                 matched.q_idx, matched.position
             );
         };
-        let postprocessed = postprocessed?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1463-1476
+        // The heap test that the job left to the replay, on the heap as the matches before this
+        // one left it. On FALSE NCBI's redo of the match ends at its first round with no
+        // alignment and status 0: the job's result, a redo that stopped there. On TRUE the
+        // match's redo goes on past the test: a continuation in the next window, resumed from the
+        // job's state at the test, and the replay of the matches after it waits for it. A FALSE
+        // frees that state.
+        if let (true, Some(test)) = (SW, deferred) {
+            if heaps[matched.q_idx].would_insert(test.0, test.1, local_match.oid) {
+                let stopped = XComputed {
+                    result,
+                    deferred,
+                    resume,
+                };
+                *carry = Some(XCarry {
+                    matches: matches[index..].to_vec(),
+                    results: std::iter::once(Some(stopped)).chain(results).collect(),
+                });
+                return Ok(replayed);
+            }
+            replayed.turned += 1;
+        }
+        let postprocessed = if SW {
+            // A match the redo reaches sets the batch's status; a failed redo leaves it without
+            // alignments.
+            match batch.redone(matched, query_batches, heaps, result)? {
+                Some(postprocessed) => postprocessed,
+                None => continue,
+            }
+        } else {
+            result?
+        };
         let best_score = postprocessed.best_score;
         let best_evalue = postprocessed.best_evalue;
         let Some(hsp_list) = postprocessed.hsp_list else {
@@ -1027,34 +1605,28 @@ fn x_replay(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3398-3399,3447-3449,3735-3738
-// ```c
-//         while (BlastHSPStreamRead(hsp_stream, &localMatch)
-//                 != kBlastHSPStream_Eof) {
-// ...
-// #pragma omp for schedule(static)
-//         for (b = 0; b < numMatches; ++b) {
-// ...
-// match_loop_cleanup:
-//                 if (seqSrc) {
-//                     localMatch = Blast_HSPListFree(localMatch);
-//                 } else {
-// ```
 /// The windows of a search, each computed (`compute`, with the lists and the heaps as the replay
 /// of the windows before left them) and then replayed in stream order into `heaps`. A query's
 /// preliminary list is released after the replay of the window that holds its last match. With
-/// `expand`, the compact lists are expanded ahead of each window.
+/// `expand`, the compact lists are expanded ahead of each window. With `SW` (the Smith-Waterman
+/// redo) the replay keeps the query batches' status across the windows (`XSwBatch`, with the
+/// excluded lists `sw_excluded` and the notes `notes` of the search's fetches), and the batch of
+/// the last match ends after the last window.
 #[allow(clippy::too_many_arguments)]
-fn x_redo_windows(
+fn x_redo_windows<const SW: bool>(
     lists: &mut [Option<BlastpHitList>],
     heaps: &mut [BlastCompoHeap],
     query_batches: &[Range<usize>],
     limits: XWindowLimits,
     timing: bool,
     mut expand: Option<&mut XExpandAhead<'_>>,
+    sw_excluded: &[FetchExcludedMatch],
+    notes: &FetchNotes<'_>,
     compute: &mut dyn FnMut(
         &[Option<BlastpHitList>],
         &[BlastCompoHeap],
         &XWindow,
+        &[Option<XComputed>],
     ) -> XWindowResults,
 ) -> Result<XCounts> {
     let matches = x_query_matches(
@@ -1066,6 +1638,9 @@ fn x_redo_windows(
         expand.start(&matches);
     }
     let mut counts = XCounts::default();
+    if SW {
+        counts.turned = Some(0);
+    }
     let mut start = Some(XMatch {
         q_idx: 0,
         position: 0,
@@ -1073,31 +1648,57 @@ fn x_redo_windows(
     let mut released_to = 0;
     // The cap on the jobs at risk of query q in a window, `caps[q]`: `limits.at_risk_jobs` at
     // first and after a window that dropped a computed result of q; otherwise grown by q's jobs
-    // at risk that the window computed (all used; it doubles when it closed the window), up to
-    // the job budget. So it is at most `limits.at_risk_jobs` plus q's jobs at risk computed and
-    // used before.
+    // at risk of a window whose replay passed all of q's matches in it (all used; it doubles when
+    // it closed the window), up to the job budget. So it is at most `limits.at_risk_jobs` plus q's
+    // jobs at risk computed and used before; and with `SW` a window whose replay stopped before
+    // passing q's matches leaves it as it is, so each window that carries q's results at risk on
+    // to the one that drops them took at most `caps[q]` new jobs at risk of q.
     let budget = limits.jobs.max(limits.at_risk_jobs);
     let mut caps = vec![limits.at_risk_jobs; lists.len()];
-    while let Some(cursor) = start {
+    let mut sw_batch = XSwBatch::new(sw_excluded, notes);
+    // With `SW`: what the last replay left to the next window.
+    let mut carry: Option<XCarry> = None;
+    // With a carry and no match of the stream left, the window holds the carry only.
+    let stream_end = XMatch {
+        q_idx: lists.len(),
+        position: 0,
+    };
+    while start.is_some() || carry.is_some() {
+        let cursor = start.unwrap_or(stream_end);
         if let Some(expand) = expand.as_deref_mut() {
             expand.expand(lists, limits.jobs);
         }
-        let window = x_window(
+        let window = x_window::<SW>(
             lists,
             heaps,
             query_batches,
             &end_above,
             &caps,
+            carry.as_ref(),
             cursor,
             limits.jobs,
         );
         if let Some(expand) = expand.as_deref_mut() {
             expand.check(lists, cursor, &window);
         }
+        // No NCBI counterpart: a check of the window's bounds (module header, `x_window`); it
+        // changes no value NCBI computes. At most `jobs` new jobs; at most one budget of matches,
+        // and with `SW` two with the carried ones; a carry fewer than two.
+        debug_assert!(
+            window.stream_jobs() <= limits.jobs
+                && window.matches.len()
+                    <= (X_JOB_MATCHES << usize::from(SW)).saturating_mul(limits.jobs)
+                && window.carried < (2 * X_JOB_MATCHES).saturating_mul(limits.jobs),
+            "a window over its bounds: {} new jobs, {} matches, {} carried (budget {} jobs)",
+            window.stream_jobs(),
+            window.matches.len(),
+            window.carried,
+            limits.jobs
+        );
         if !window.jobs.is_empty() {
             counts.windows += 1;
-            counts.matches += window.matches.len();
-            counts.jobs += window.jobs.len();
+            counts.matches += window.matches.len() - window.carried;
+            counts.jobs += window.stream_jobs();
             if window
                 .next
                 .zip(window.matches.last())
@@ -1106,19 +1707,60 @@ fn x_redo_windows(
                 counts.split += 1;
             }
             let par_start = timing.then(Instant::now);
-            let results = compute(lists, heaps, &window);
+            // The carried results hold the states that the continuations resume from.
+            let carried = carry.as_ref().map_or(&[][..], |carry| &carry.results[..]);
+            let mut results = compute(lists, heaps, &window, carried);
             if let Some(par_start) = par_start {
                 counts.par_s += par_start.elapsed().as_secs_f64();
             }
+            // The carried results, the continued ones replaced by their continuations' (which frees
+            // the states they resumed from), then the results of the jobs after them.
+            if let Some(carry) = carry.take() {
+                counts.carried_max = counts.carried_max.max(window.carried);
+                counts.continued_by.add(window.continued_by);
+                let mut computed = results.into_iter();
+                results = carry.results;
+                for index in window.jobs.iter().flat_map(|job| job.clone()) {
+                    let result = computed.next().expect("one result per match of a job");
+                    if index < window.carried {
+                        results[index] = result;
+                        counts.continued += 1;
+                    } else {
+                        results.push(result);
+                    }
+                }
+            }
             let replay_start = timing.then(Instant::now);
-            let replayed = x_replay(&window.matches, results, lists, heaps, query_batches)?;
+            let replayed = match x_replay::<SW>(
+                &window.matches,
+                results,
+                lists,
+                heaps,
+                query_batches,
+                &mut sw_batch,
+                &mut carry,
+            ) {
+                Ok(replayed) => replayed,
+                Err(error) => return Err(x_timing_at_error(timing, &counts, error)),
+            };
             counts.skipped += replayed.skipped;
             counts.wasted += replayed.wasted;
+            if SW {
+                *counts.turned.get_or_insert(0) += replayed.turned;
+            }
             if let Some(replay_start) = replay_start {
                 counts.replay_s += replay_start.elapsed().as_secs_f64();
             }
+            // With `SW`, a replay that stopped passed none of the matches from the stopped one's
+            // query on (they go to the next window): the caps of those queries do not grow.
+            let passed_to = match (SW, &carry) {
+                (true, Some(carry)) => carry.matches[0].q_idx,
+                _ => usize::MAX,
+            };
             for &(q_idx, at_risk_jobs) in &window.at_risk {
-                caps[q_idx] = caps[q_idx].saturating_add(at_risk_jobs).min(budget);
+                if q_idx < passed_to {
+                    caps[q_idx] = caps[q_idx].saturating_add(at_risk_jobs).min(budget);
+                }
             }
             // A dropped result is of a job at risk; after its window the pre-check leaves out
             // every match of the query that the test ends.
@@ -1129,7 +1771,11 @@ fn x_redo_windows(
         // Nothing reads a query's preliminary
         // list after its redo; the one-thread loop releases each one after its query
         // (`x_prelim_free.rs`). The queries before the next window's first match are done.
-        let done = window.next.map_or(lists.len(), |next| next.q_idx);
+        // A carried match keeps its query's list until its replay.
+        let done = match &carry {
+            Some(carry) => carry.matches[0].q_idx,
+            None => window.next.map_or(lists.len(), |next| next.q_idx),
+        };
         for list in &mut lists[released_to..done] {
             if list.take().is_some() {
                 counts.released += 1;
@@ -1138,7 +1784,24 @@ fn x_redo_windows(
         released_to = done;
         start = window.next;
     }
+    // The end of the last batch that the replay reached (the one-thread loop checks its status
+    // at the batch's last query; nothing after its last match changes it).
+    if SW {
+        if let Err(error) = sw_batch.pass(None, query_batches, heaps) {
+            return Err(x_timing_at_error(timing, &counts, error));
+        }
+    }
     Ok(counts)
+}
+
+// No NCBI counterpart: prints counters and changes no value NCBI computes.
+/// A redo that ends in `error` prints its counters up to there (with `timing`): the search
+/// prints them only after a redo that ends.
+fn x_timing_at_error(timing: bool, counts: &XCounts, error: anyhow::Error) -> anyhow::Error {
+    if timing {
+        x_print_timing(counts);
+    }
+    error
 }
 
 /// The redo of a search: windows of jobs computed on the pool and replayed in stream order into
@@ -1149,14 +1812,34 @@ fn x_redo<P>(
     lists: &mut [Option<BlastpHitList>],
     heaps: &mut [BlastCompoHeap],
     expand: Option<&mut XExpandAhead<'_>>,
+    notes: &FetchNotes<'_>,
 ) -> Result<XCounts>
 where
     P: Fn(usize) -> Result<BlastRedoAlignParams> + Sync,
 {
     // The one-thread loop builds the parameters of query 0 before any match. Their only error
     // (the initial matrix, kept once for the search) is the same for every query, so it is
-    // reported here, before any match, as there.
-    (search.build_redo_align_params)(0)?;
+    // reported here, before any match, as there. They say which redo the search runs, the same for
+    // every query (`-use_sw_tback`): chosen once here, so the X-drop redo's windows are compiled
+    // without the Smith-Waterman steps.
+    if (search.build_redo_align_params)(0)?.smith_waterman {
+        x_redo_with::<P, true>(search, lists, heaps, expand, notes)
+    } else {
+        x_redo_with::<P, false>(search, lists, heaps, expand, notes)
+    }
+}
+
+/// `x_redo` for the redo `SW` (the Smith-Waterman redo or the X-drop redo).
+fn x_redo_with<P, const SW: bool>(
+    search: &XRedoParSearch<'_, P>,
+    lists: &mut [Option<BlastpHitList>],
+    heaps: &mut [BlastCompoHeap],
+    expand: Option<&mut XExpandAhead<'_>>,
+    notes: &FetchNotes<'_>,
+) -> Result<XCounts>
+where
+    P: Fn(usize) -> Result<BlastRedoAlignParams> + Sync,
+{
     // One store of masked subject ranges for the search, as in the query-parallel redo
     // (`XSharedSubjectRanges`); in a block search of the subjects encoded for all blocks the store
     // of all blocks (`x_query_blocks::x_block_seg_store`): an entry depends on its key only (the
@@ -1177,15 +1860,18 @@ where
     let seg_win = super::kappa::x_bp_seg_win();
     let mut seg_emptied = false;
     let mut lpt_windows = 0;
-    let counts = x_redo_windows(
+    let counts = x_redo_windows::<SW>(
         lists,
         heaps,
         search.query_batches,
         limits,
         search.timing,
         expand,
-        &mut |lists, heaps, window| {
-            let (results, lpt_ran) = x_compute_window(search, lists, heaps, window, &shared, lpt);
+        search.sw_excluded,
+        notes,
+        &mut |lists, heaps, window, carried| {
+            let (results, lpt_ran) =
+                x_compute_window::<P, SW>(search, lists, heaps, window, carried, &shared, lpt);
             if seg_win.is_some_and(|min| shared.x_len() >= min) {
                 shared.x_clear();
                 seg_emptied = true;
@@ -1210,8 +1896,8 @@ where
 
 // No NCBI counterpart: prints counters and changes no value NCBI computes.
 fn x_print_timing(counts: &XCounts) {
-    eprintln!(
-        "[TIMING] x_bpredopar: matches={} jobs={} windows={} split={} ended={} skipped={} wasted={} par_s={:.6} replay_s={:.6}{}",
+    crate::report::ostream::diag_line!(
+        "[TIMING] x_bpredopar: matches={} jobs={} windows={} split={} ended={} skipped={} wasted={} par_s={:.6} replay_s={:.6}{}{}",
         counts.matches,
         counts.jobs,
         counts.windows,
@@ -1223,7 +1909,15 @@ fn x_print_timing(counts: &XCounts) {
         counts.replay_s,
         counts
             .lpt_windows
-            .map_or(String::new(), |windows| format!(" lpt_windows={windows}"))
+            .map_or(String::new(), |windows| format!(" lpt_windows={windows}")),
+        counts.turned.map_or(String::new(), |turned| format!(
+            " turned={turned} continued={} cont_stop={} cont_ahead={} cont_bound={} carried_max={}",
+            counts.continued,
+            counts.continued_by.stop,
+            counts.continued_by.ahead,
+            counts.continued_by.bound,
+            counts.carried_max
+        ))
     );
 }
 
@@ -1231,18 +1925,20 @@ fn x_print_timing(counts: &XCounts) {
 /// (the redone heaps of the search). The preliminary lists are released after their redo, as the
 /// one-thread loop releases them. With `compact` (one
 /// entry per query), a query's compact list stands for its list until the windows expand it; none
-/// is left afterwards. Returns the number of lists released.
+/// is left afterwards. The Smith-Waterman redo's errors read the notes `notes` of the search's
+/// fetches (`XSwBatch`). Returns the number of lists released.
 pub(crate) fn x_redo_par_run<P>(
     search: &XRedoParSearch<'_, P>,
     lists: &mut [Option<BlastpHitList>],
     compact: Option<&mut [Option<BlastpHitList<XPrelimHsp>>]>,
     heaps: &mut [BlastCompoHeap],
+    notes: &FetchNotes<'_>,
 ) -> Result<usize>
 where
     P: Fn(usize) -> Result<BlastRedoAlignParams> + Sync,
 {
     let mut expand = compact.map(|compact| XExpandAhead::new(lists, compact));
-    let counts = x_redo(search, lists, heaps, expand.as_mut())?;
+    let counts = x_redo(search, lists, heaps, expand.as_mut(), notes)?;
     if search.timing {
         x_print_timing(&counts);
     }
@@ -1345,1450 +2041,5 @@ fn x_result_difference(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::algorithm::blastp::encoding::EncodedProtein;
-    use crate::utils::glibc_fma_libm::GlibcLibm;
-
-    const ECUTOFF: f64 = 0.002;
-
-    fn hsp(oid: u32, e_value: f64) -> BlastpHsp {
-        BlastpHsp {
-            num: 1,
-            identity: 50.0,
-            length: 10,
-            mismatch: 5,
-            gapopen: 0,
-            q_start: 1,
-            q_end: 10,
-            s_start: 1,
-            s_end: 10,
-            gapped_q_start: 0,
-            gapped_s_start: 0,
-            e_value,
-            bit_score: 20.0,
-            num_ident: 5,
-            query_context: 0,
-            query_frame: 0,
-            subject_frame: 0,
-            query_length: 10,
-            q_idx: 0,
-            s_idx: oid,
-            raw_score: 40,
-            gap_info: None,
-            num_positives: 6,
-            comp_adjustment_method: 2,
-        }
-    }
-
-    /// A list of subject `oid` with best E-value `best_evalue`; without HSPs when `empty`.
-    fn list(oid: u32, best_evalue: f64, empty: bool) -> BlastpHspList {
-        BlastpHspList {
-            oid,
-            query_index: 0,
-            hsps: if empty {
-                Vec::new()
-            } else {
-                vec![hsp(oid, best_evalue)]
-            },
-            best_evalue,
-        }
-    }
-
-    fn hit_list(lists: Vec<BlastpHspList>) -> Option<BlastpHitList> {
-        Some(BlastpHitList {
-            hsplist_count: lists.len(),
-            hsplist_max: 1050,
-            worst_evalue: 0.0,
-            low_score: 0,
-            heapified: false,
-            hsplist_array: lists,
-            hsplist_current: 0,
-            num_hits: 0,
-        })
-    }
-
-    fn redone(oid: u32, best_evalue: f64) -> Result<BlastpPostprocessResult> {
-        Ok(BlastpPostprocessResult {
-            hsp_list: Some(list(oid, best_evalue, false)),
-            best_score: 40,
-            best_evalue,
-        })
-    }
-
-    fn heaps_of(count: usize, heap_threshold: usize) -> Vec<BlastCompoHeap> {
-        (0..count)
-            .map(|_| BlastCompoHeap::new(heap_threshold, ECUTOFF))
-            .collect()
-    }
-
-    /// Each query alone in its batch.
-    fn alone(count: usize) -> Vec<Range<usize>> {
-        (0..count).map(|q_idx| q_idx..q_idx + 1).collect()
-    }
-
-    fn at(q_idx: usize, position: usize) -> XMatch {
-        XMatch { q_idx, position }
-    }
-
-    /// The window from `start` of at most `jobs` jobs, without a cap on jobs at risk.
-    fn window_from(
-        lists: &[Option<BlastpHitList>],
-        heaps: &[BlastCompoHeap],
-        batches: &[Range<usize>],
-        end_above: &[Option<f64>],
-        start: XMatch,
-        jobs: usize,
-    ) -> XWindow {
-        let caps = vec![usize::MAX; lists.len()];
-        x_window(lists, heaps, batches, end_above, &caps, start, jobs)
-    }
-
-    impl XWindow {
-        fn at_risk_jobs(&self) -> usize {
-            self.at_risk.iter().map(|&(_, jobs)| jobs).sum()
-        }
-    }
-
-    fn replayed(skipped: usize, wasted: usize, dropped: &[usize]) -> XReplayed {
-        XReplayed {
-            skipped,
-            wasted,
-            dropped: dropped.to_vec(),
-        }
-    }
-
-    /// All matches of `lists` in stream order.
-    fn stream(lists: &[Option<BlastpHitList>]) -> Vec<XMatch> {
-        let window = window_from(
-            lists,
-            &heaps_of(lists.len(), 1),
-            &alone(lists.len()),
-            &vec![None; lists.len()],
-            at(0, 0),
-            usize::MAX,
-        );
-        assert_eq!(window.next, None);
-        window.matches
-    }
-
-    #[test]
-    fn jobs_hold_up_to_four_matches_of_one_query_and_windows_end_at_their_job_budget() {
-        let lists = vec![
-            hit_list(vec![
-                list(1, 1e-9, false),
-                list(2, 1e-8, true),
-                list(3, 1e-7, false),
-                list(7, 1e-7, false),
-                list(8, 1e-7, false),
-                list(9, 1e-6, false),
-                list(10, 1e-6, false),
-            ]),
-            None,
-            hit_list(vec![list(4, 1e-9, false)]),
-            hit_list(vec![list(5, 1e-9, false), list(6, 1e-8, false)]),
-            None,
-        ];
-        assert_eq!(x_matches(&lists, &[]), 9);
-        let (heaps, batches, none) = (heaps_of(5, 1), alone(5), vec![None; 5]);
-        let window = |start, jobs| window_from(&lists, &heaps, &batches, &none, start, jobs);
-        // The list without HSPs (query 0, position 1) is no match.
-        let all = window(at(0, 0), usize::MAX);
-        assert_eq!(
-            all.matches,
-            [
-                at(0, 0),
-                at(0, 2),
-                at(0, 3),
-                at(0, 4),
-                at(0, 5),
-                at(0, 6),
-                at(2, 0),
-                at(3, 0),
-                at(3, 1)
-            ]
-        );
-        assert_eq!(all.jobs, [0..4, 4..6, 6..7, 7..9]);
-        assert_eq!((all.next, all.ended), (None, vec![false; 9]));
-        // One job: the window ends inside query 0, and the next one starts at its fifth match
-        // with the same job as above.
-        let first = window(at(0, 0), 1);
-        assert_eq!((first.jobs, first.next), (vec![0..4], Some(at(0, 5))));
-        let second = window(at(0, 5), 1);
-        assert_eq!(second.matches, [at(0, 5), at(0, 6)]);
-        assert_eq!(second.next, Some(at(2, 0)));
-        // The queries without matches after the last match end the stream.
-        let last = window(at(2, 0), 2);
-        assert_eq!((last.jobs, last.next), (vec![0..1, 1..3], None));
-        assert!(window(at(4, 0), 1).jobs.is_empty());
-    }
-
-    /// Two queries of one batch, one subject each to keep (`-max_target_seqs 1`).
-    fn two_query_batch() -> (
-        Vec<Option<BlastpHitList>>,
-        Vec<BlastCompoHeap>,
-        Vec<Range<usize>>,
-    ) {
-        let lists = vec![
-            hit_list(vec![list(10, 1e-20, false)]),
-            hit_list(vec![
-                list(20, 1e-20, false),
-                list(21, 1.0, false),
-                list(22, 0.005, false),
-            ]),
-        ];
-        (lists, heaps_of(2, 1), vec![0..2, 0..2])
-    }
-
-    #[test]
-    fn the_replay_drops_what_the_early_termination_test_ends_and_reports_the_next_error() {
-        let (lists, mut heaps, batches) = two_query_batch();
-        let matches = stream(&lists);
-        assert_eq!(matches.len(), 4);
-        // The match of best E 1.0 comes after both heaps are filled to the cutoff: the test
-        // ends it, so its error is dropped. The next one (0.005 <= 5 * 0.002) is redone, and its
-        // error is the one reported.
-        let results = vec![
-            Some(redone(10, 1e-20)),
-            Some(redone(20, 1e-20)),
-            Some(Err(anyhow::anyhow!("ended"))),
-            Some(Err(anyhow::anyhow!("reported"))),
-        ];
-        let error = x_replay(&matches, results, &lists, &mut heaps, &batches)
-            .expect_err("the redone match's error");
-        assert_eq!(error.to_string(), "reported");
-        assert_eq!((heaps[0].n, heaps[1].n), (1, 1));
-    }
-
-    #[test]
-    fn the_replay_inserts_in_stream_order_and_counts_ended_results() {
-        let (lists, heaps, batches) = two_query_batch();
-        let matches = stream(&lists);
-        // The third match is ended with a result (computed) or without one (not computed).
-        for third in [Some(Err(anyhow::anyhow!("ended"))), None] {
-            let computed = third.is_some();
-            let mut heaps = heaps.clone();
-            let results = vec![
-                Some(redone(10, 1e-20)),
-                Some(redone(20, 1e-20)),
-                third,
-                Some(redone(22, 0.005)),
-            ];
-            let ended = x_replay(&matches, results, &lists, &mut heaps, &batches)
-                .expect("no error is redone");
-            assert_eq!(
-                ended,
-                if computed {
-                    replayed(0, 1, &[1])
-                } else {
-                    replayed(1, 0, &[])
-                }
-            );
-            // Query 1 keeps its best subject: 22 (E 0.005, above the cutoff) does not replace 20.
-            let hit_lists = fill_results_from_compo_heaps(1, &mut heaps);
-            let oids: Vec<Vec<u32>> = hit_lists
-                .iter()
-                .map(|hit_list| {
-                    let hit_list = hit_list.as_ref().expect("a hit list per query");
-                    hit_list.hsplist_array[..hit_list.hsplist_count]
-                        .iter()
-                        .map(|list| list.oid)
-                        .collect()
-                })
-                .collect();
-            assert_eq!(oids, [vec![10], vec![20]]);
-        }
-    }
-
-    #[test]
-    #[should_panic(expected = "ended before its window, not ended at its replay")]
-    fn a_match_without_a_result_is_ended_at_its_replay() {
-        let (lists, mut heaps, batches) = two_query_batch();
-        let matches = stream(&lists);
-        // The first match cannot be ended (no heap is filled): it needs its result.
-        let results = vec![None, None, None, None];
-        let _ = x_replay(&matches, results, &lists, &mut heaps, &batches);
-    }
-
-    #[test]
-    fn a_query_alone_in_its_batch_reads_only_its_own_heap() {
-        // Query 0 has no match, so in a batch with query 1 the test is never true for query 1;
-        // alone in its batch, query 1's second match is ended once its own heap is filled.
-        let lists = vec![
-            None,
-            hit_list(vec![list(20, 1e-20, false), list(21, 1.0, false)]),
-        ];
-        for (batches, ended) in [
-            (vec![0..2, 0..2], replayed(0, 0, &[])),
-            (vec![0..1, 1..2], replayed(0, 1, &[1])),
-        ] {
-            let mut heaps = heaps_of(2, 1);
-            let matches = stream(&lists);
-            let results = vec![Some(redone(20, 1e-20)), Some(redone(21, 1.0))];
-            assert_eq!(
-                x_replay(&matches, results, &lists, &mut heaps, &batches).expect("no error"),
-                ended,
-                "{batches:?}"
-            );
-        }
-    }
-
-    /// The pre-check of a window rests on this: for a fixed E-value, once the early termination
-    /// test is true on a batch's heaps it stays true after any later `would_insert` / `insert`
-    /// (the replay's steps) on them.
-    #[test]
-    fn the_early_termination_test_stays_true_after_later_inserts() {
-        // A fixed xorshift sequence.
-        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut next = move |bound: usize| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state % bound as u64) as usize
-        };
-        // E-values around the cutoff (0.002), its stretch (0.01) and the epsilon of the heap's
-        // comparison (1e-180).
-        let evalues = [
-            0.0,
-            1e-200,
-            1e-181,
-            1e-5,
-            ECUTOFF,
-            0.004,
-            0.01,
-            0.010_000_1,
-            0.05,
-            1.0,
-            10.0,
-        ];
-        let mut true_then_tested = 0;
-        for heap_threshold in [1, 2, 3, 5] {
-            for _ in 0..200 {
-                let mut heaps = heaps_of(3, heap_threshold);
-                let mut ended = [false; 11];
-                for _ in 0..40 {
-                    let q_idx = next(3);
-                    // Inserts within the cutoff twice as often, so that heaps fill.
-                    let evalue = evalues[if next(3) == 0 {
-                        next(evalues.len())
-                    } else {
-                        next(5)
-                    }];
-                    let (score, oid) = (next(4) as i32, next(6) as u32);
-                    if heaps[q_idx].would_insert(evalue, score, oid) {
-                        heaps[q_idx].insert(list(oid, evalue, false), evalue, score, oid);
-                    }
-                    for (index, &tested) in evalues.iter().enumerate() {
-                        let now = blast_compo_early_termination(tested, &heaps);
-                        assert!(
-                            now || !ended[index],
-                            "E {tested}: true before an insert of E {evalue}, false after"
-                        );
-                        true_then_tested += usize::from(ended[index]);
-                        ended[index] = now;
-                    }
-                }
-            }
-        }
-        assert!(true_then_tested > 1000, "{true_then_tested}");
-    }
-
-    #[test]
-    fn matches_may_be_ended_for_a_query_whose_batch_heaps_can_all_be_filled() {
-        // Batch 0..3: queries 0 and 2 have two matches, query 1 one; query 3 has a list
-        // without HSPs only, query 4 none.
-        let lists = vec![
-            hit_list(vec![list(1, 1e-9, false), list(2, 1.0, false)]),
-            hit_list(vec![list(1, 1e-9, false)]),
-            hit_list(vec![
-                list(1, 1e-9, false),
-                list(2, 1.0, false),
-                list(3, 1.0, true),
-            ]),
-            hit_list(vec![list(1, 1.0, true)]),
-            None,
-        ];
-        let batches = vec![0..3, 0..3, 0..3, 3..4, 4..5];
-        let stretch = Some(COMPO_HEAP_EVALUE_STRETCH * ECUTOFF);
-        // One subject to keep: only the last query of the batch.
-        assert_eq!(
-            x_end_above(&x_query_matches(&lists, &[]), &heaps_of(5, 1), &batches),
-            [None, None, stretch, None, None]
-        );
-        // Two: query 1 cannot fill its heap.
-        assert_eq!(
-            x_end_above(&x_query_matches(&lists, &[]), &heaps_of(5, 2), &batches),
-            [None; 5]
-        );
-        // A heap after a query that is filled already counts as such.
-        let mut heaps = heaps_of(5, 1);
-        heaps[2].insert(list(1, 1e-9, false), 1e-9, 40, 1);
-        assert_eq!(
-            x_end_above(&x_query_matches(&lists, &[]), &heaps, &batches),
-            [None, stretch, stretch, None, None]
-        );
-    }
-
-    /// The driver with results made from the preliminary lists (`redone` of each list's best E)
-    /// instead of the redo; returns the counts and how many matches were computed.
-    fn drive(
-        lists: &mut [Option<BlastpHitList>],
-        heaps: &mut [BlastCompoHeap],
-        batches: &[Range<usize>],
-        limits: XWindowLimits,
-        window_seen: impl FnMut(&[Option<BlastpHitList>], &XWindow),
-    ) -> (XCounts, usize) {
-        drive_expanding(lists, heaps, batches, limits, None, window_seen)
-    }
-
-    /// `drive` with the compact lists of `expand` expanded ahead of the windows.
-    fn drive_expanding(
-        lists: &mut [Option<BlastpHitList>],
-        heaps: &mut [BlastCompoHeap],
-        batches: &[Range<usize>],
-        limits: XWindowLimits,
-        expand: Option<&mut XExpandAhead<'_>>,
-        mut window_seen: impl FnMut(&[Option<BlastpHitList>], &XWindow),
-    ) -> (XCounts, usize) {
-        let mut computed = 0;
-        let counts = x_redo_windows(
-            lists,
-            heaps,
-            batches,
-            limits,
-            false,
-            expand,
-            &mut |lists, _, window| {
-                window_seen(lists, window);
-                window
-                    .matches
-                    .iter()
-                    .zip(&window.ended)
-                    .map(|(&matched, &ended)| {
-                        (!ended).then(|| {
-                            computed += 1;
-                            let local_match = x_local_match(lists, matched);
-                            redone(local_match.oid, local_match.best_evalue)
-                        })
-                    })
-                    .collect()
-            },
-        )
-        .expect("no error");
-        (counts, computed)
-    }
-
-    #[test]
-    fn a_query_alone_in_its_batch_computes_one_window_of_jobs_at_risk_once_its_heap_fills() {
-        // `-max_target_seqs 1`: the first match fills the heap, and the test ends every later
-        // one (E 1.0 > 5 x 0.002). The one-thread loop redoes only the first.
-        const MATCHES: u32 = 2000;
-        const THREADS: usize = 4;
-        let mut lists = vec![hit_list(
-            (0..MATCHES)
-                .map(|oid| list(oid, if oid == 0 { 1e-20 } else { 1.0 }, false))
-                .collect(),
-        )];
-        let mut heaps = heaps_of(1, 1);
-        let limits = XWindowLimits {
-            jobs: X_WINDOW_JOBS_PER_THREAD * THREADS,
-            at_risk_jobs: THREADS,
-        };
-        let (counts, computed) = drive(&mut lists, &mut heaps, &alone(1), limits, |_, _| {});
-        // The first window holds the jobs at risk that the cap allows (4 x 4 matches; only the
-        // first match fits in the empty heap, and it shares its job with three at risk); the test
-        // ends 15 of them at the replay, which returns the cap to four, and every later match
-        // before its window, which leaves no job at risk.
-        assert_eq!(computed, X_JOB_MATCHES * THREADS);
-        assert_eq!(counts.wasted, X_JOB_MATCHES * THREADS - 1);
-        assert_eq!(counts.skipped, MATCHES as usize - X_JOB_MATCHES * THREADS);
-        assert_eq!(counts.skipped + counts.wasted, MATCHES as usize - 1);
-        // The later windows hold their whole job budget (1,024 matches).
-        assert_eq!((counts.windows, counts.split), (3, 2));
-        assert_eq!((counts.matches, counts.released), (MATCHES as usize, 1));
-        assert_eq!(heaps[0].n, 1);
-    }
-
-    /// The windows of a search where the heaps can be filled but are not: the cap on jobs at risk
-    /// grows while the test ends nothing.
-    #[test]
-    fn the_cap_on_jobs_at_risk_grows_while_the_test_ends_nothing() {
-        // `-max_target_seqs 5`, a query alone in its batch with 4,000 matches whose results stay
-        // above the cutoff (E 1.0): the heap keeps five lists but is never filled to its cutoff,
-        // so the test ends nothing, though every match after the fifth may be ended.
-        const MATCHES: u32 = 4000;
-        const THREADS: usize = 4;
-        let mut lists = vec![hit_list(
-            (0..MATCHES).map(|oid| list(oid, 1.0, false)).collect(),
-        )];
-        let mut heaps = heaps_of(1, 5);
-        let limits = XWindowLimits {
-            jobs: X_WINDOW_JOBS_PER_THREAD * THREADS,
-            at_risk_jobs: THREADS,
-        };
-        let mut at_risk = Vec::new();
-        let (counts, computed) = drive(&mut lists, &mut heaps, &alone(1), limits, |_, window| {
-            at_risk.push(window.at_risk_jobs())
-        });
-        // The first window: the first job (its matches fit in the empty heap) and four at risk;
-        // then the cap doubles with each window up to the job budget (256): 1,000 jobs in nine
-        // windows, where a cap fixed at four takes 250.
-        assert_eq!(at_risk, [4, 8, 16, 32, 64, 128, 256, 256, 235]);
-        assert_eq!((counts.windows, counts.split), (9, 8));
-        assert_eq!(
-            (counts.skipped, counts.wasted, computed),
-            (0, 0, MATCHES as usize)
-        );
-        assert_eq!(heaps[0].n, 5);
-    }
-
-    /// Batches whose heaps never fill before one that fills: each query's cap on jobs at risk
-    /// grows with its own work only, so the batch that fills drops at most its own cap's results.
-    #[test]
-    fn a_batch_that_fills_drops_at_most_its_own_cap_after_batches_that_never_fill() {
-        const THREADS: usize = 4;
-        // `-max_target_seqs 1`, each query alone in its batch: queries 0 and 1 keep a list above
-        // the cutoff (E 1.0), so their heaps are never filled; query 2's first match fills its
-        // heap, and the test ends the others.
-        let weak = |count: u32| hit_list((0..count).map(|oid| list(oid, 1.0, false)).collect());
-        let mut lists = vec![
-            weak(200),
-            weak(200),
-            hit_list(
-                (0..400)
-                    .map(|oid| list(oid, if oid == 0 { 1e-20 } else { 1.0 }, false))
-                    .collect(),
-            ),
-        ];
-        let mut heaps = heaps_of(3, 1);
-        let limits = XWindowLimits {
-            jobs: X_WINDOW_JOBS_PER_THREAD * THREADS,
-            at_risk_jobs: THREADS,
-        };
-        let mut at_risk = Vec::new();
-        let (counts, computed) = drive(&mut lists, &mut heaps, &alone(3), limits, |_, window| {
-            at_risk.push(window.at_risk.clone())
-        });
-        // The caps of queries 0 and 1 double over their own windows (50 jobs each; the first
-        // match of each fits in the empty heap), and a window holds jobs at risk of two queries
-        // where the first one's end within its cap. Query 2 starts at four: its first window
-        // computes 16 matches, the test drops 15 of them, and the later 384 are ended before
-        // their window.
-        assert_eq!(
-            at_risk,
-            [
-                vec![(0, 4)],
-                vec![(0, 8)],
-                vec![(0, 16)],
-                vec![(0, 22), (1, 4)],
-                vec![(1, 8)],
-                vec![(1, 16)],
-                vec![(1, 22), (2, 4)],
-                vec![],
-            ]
-        );
-        assert_eq!((counts.wasted, counts.skipped, computed), (15, 384, 416));
-        assert_eq!((counts.windows, counts.split), (8, 7));
-    }
-
-    #[test]
-    fn a_replayed_query_with_an_unfilled_heap_and_room_in_the_query_heap_leave_jobs_not_at_risk() {
-        // A replayed query of the batch: query 0's one match is replayed when the window starts at
-        // query 1 (eight matches, `-max_target_seqs 1`).
-        let lists = vec![
-            hit_list(vec![list(1, 1.0, false)]),
-            hit_list((0..8).map(|oid| list(oid, 1.0, false)).collect()),
-        ];
-        let batches = vec![0..2, 0..2];
-        let end_above = x_end_above(&x_query_matches(&lists, &[]), &heaps_of(2, 1), &batches);
-        assert_eq!(end_above, [None, Some(COMPO_HEAP_EVALUE_STRETCH * ECUTOFF)]);
-        let at_risk = |heaps: &[BlastCompoHeap], start| {
-            window_from(&lists, heaps, &batches, &end_above, start, usize::MAX).at_risk_jobs()
-        };
-        // Query 0 kept a list above the cutoff: its heap is not filled and stays so, so no
-        // match of query 1 can be ended.
-        let mut heaps = heaps_of(2, 1);
-        heaps[0].insert(list(1, 1.0, false), 1.0, 40, 1);
-        assert_eq!(at_risk(&heaps, at(1, 0)), 0);
-        // Within the cutoff: both jobs of query 1 are at risk (all its matches but the first).
-        let mut heaps = heaps_of(2, 1);
-        heaps[0].insert(list(1, 1e-9, false), 1e-9, 40, 1);
-        assert_eq!(at_risk(&heaps, at(1, 0)), 2);
-        // A window that starts at query 0 cannot count on its heap yet.
-        assert_eq!(at_risk(&heaps_of(2, 1), at(0, 0)), 2);
-
-        // Room in the query's heap: a query alone with 12 matches, `-max_target_seqs 8`, and a
-        // window from its fifth match. The heap gains at most one list per match, so with `kept`
-        // lists the window's first 8 - `kept` matches cannot be ended.
-        let lists = vec![hit_list((0..12).map(|oid| list(oid, 1.0, false)).collect())];
-        let end_above = x_end_above(&x_query_matches(&lists, &[]), &heaps_of(1, 8), &alone(1));
-        for (kept, jobs_at_risk) in [(0, 0), (4, 1)] {
-            let mut heaps = heaps_of(1, 8);
-            for oid in 0..kept {
-                heaps[0].insert(list(oid, 1.0, false), 1.0, 40, oid);
-            }
-            let window = window_from(&lists, &heaps, &alone(1), &end_above, at(0, 4), usize::MAX);
-            assert_eq!(window.at_risk_jobs(), jobs_at_risk, "{kept} kept");
-        }
-    }
-
-    #[test]
-    fn a_query_that_spans_windows_keeps_its_list_until_its_last_match_is_replayed() {
-        let matches = |count: u32| hit_list((0..count).map(|oid| list(oid, 1e-9, false)).collect());
-        let mut lists = vec![
-            matches(2),
-            None,
-            matches(9),
-            hit_list(vec![list(0, 1e-9, true)]),
-            matches(1),
-        ];
-        let mut heaps = heaps_of(5, 1);
-        let mut present = Vec::new();
-        let (counts, computed) = drive(
-            &mut lists,
-            &mut heaps,
-            &alone(5),
-            XWindowLimits {
-                jobs: 1,
-                at_risk_jobs: 1,
-            },
-            |lists, window| {
-                present.push((
-                    window.matches[0],
-                    lists.iter().map(Option::is_some).collect::<Vec<_>>(),
-                ))
-            },
-        );
-        // One job per window: query 2 spans three. A query's list is there until the window
-        // that holds its last match is replayed.
-        let (yes, no) = (true, false);
-        assert_eq!(
-            present,
-            [
-                (at(0, 0), vec![yes, no, yes, yes, yes]),
-                (at(2, 0), vec![no, no, yes, yes, yes]),
-                (at(2, 4), vec![no, no, yes, yes, yes]),
-                (at(2, 8), vec![no, no, yes, yes, yes]),
-                (at(4, 0), vec![no, no, no, no, yes]),
-            ]
-        );
-        assert_eq!((counts.windows, counts.split, computed), (5, 2, 12));
-        assert_eq!(counts.released, 4);
-        assert!(lists.iter().all(Option::is_none));
-        // Every match is within the cutoff: each heap keeps all of its query's.
-        assert_eq!(
-            heaps.iter().map(|heap| heap.n).collect::<Vec<_>>(),
-            [2, 0, 9, 0, 1]
-        );
-    }
-
-    /// The compact list of a preliminary hit list: the same fields,
-    /// subjects, best E-values and HSPs per list.
-    fn compact_of(list: &Option<BlastpHitList>) -> Option<BlastpHitList<XPrelimHsp>> {
-        list.as_ref().map(|list| BlastpHitList {
-            hsplist_count: list.hsplist_count,
-            hsplist_max: list.hsplist_max,
-            worst_evalue: list.worst_evalue,
-            low_score: list.low_score,
-            heapified: list.heapified,
-            hsplist_array: list
-                .hsplist_array
-                .iter()
-                .map(|hsp_list| BlastpHspList {
-                    oid: hsp_list.oid,
-                    query_index: hsp_list.query_index,
-                    hsps: hsp_list
-                        .hsps
-                        .iter()
-                        .map(|hsp| XPrelimHsp {
-                            hsp: BlastpPreliminaryHsp {
-                                query_start: hsp.q_start as i32 - 1,
-                                query_end: hsp.q_end as i32,
-                                subject_start: hsp.s_start as i32 - 1,
-                                subject_end: hsp.s_end as i32,
-                                gapped_query_start: 0,
-                                gapped_subject_start: 0,
-                                raw_score: hsp.raw_score,
-                                query_context: 0,
-                                query_frame: 0,
-                                subject_frame: 0,
-                                query_length: hsp.query_length,
-                                q_idx: 0,
-                                s_idx: hsp_list.oid,
-                            },
-                            e_value: hsp.e_value,
-                        })
-                        .collect(),
-                    best_evalue: hsp_list.best_evalue,
-                })
-                .collect(),
-            hsplist_current: list.hsplist_current,
-            num_hits: list.num_hits,
-        })
-    }
-
-    /// A window as the tests record it.
-    type Seen = (
-        Vec<XMatch>,
-        Vec<bool>,
-        Vec<Range<usize>>,
-        Option<XMatch>,
-        Vec<(usize, usize)>,
-    );
-
-    fn seen(window: &XWindow) -> Seen {
-        (
-            window.matches.clone(),
-            window.ended.clone(),
-            window.jobs.clone(),
-            window.next,
-            window.at_risk.clone(),
-        )
-    }
-
-    /// The driver on `lists` expanded before the windows and on their compact lists expanded ahead
-    /// of the windows: the same windows, counts, matches computed and heaps. Returns, per window of
-    /// the second run, which lists were there, and its counts.
-    fn same_windows_expanding_ahead(
-        lists: &[Option<BlastpHitList>],
-        heap_threshold: usize,
-        batches: &[Range<usize>],
-        limits: XWindowLimits,
-    ) -> (Vec<Vec<bool>>, XCounts) {
-        let count = lists.len();
-        let mut full_lists = lists.to_vec();
-        let mut full_heaps = heaps_of(count, heap_threshold);
-        let mut full_windows = Vec::new();
-        let (full_counts, full_computed) = drive(
-            &mut full_lists,
-            &mut full_heaps,
-            batches,
-            limits,
-            |_, window| full_windows.push(seen(window)),
-        );
-        let mut compact: Vec<_> = lists.iter().map(compact_of).collect();
-        let mut ahead_lists: Vec<Option<BlastpHitList>> = vec![None; count];
-        let mut expand = XExpandAhead::new(&ahead_lists, &mut compact);
-        let mut heaps = heaps_of(count, heap_threshold);
-        let mut windows = Vec::new();
-        let mut present = Vec::new();
-        let (counts, computed) = drive_expanding(
-            &mut ahead_lists,
-            &mut heaps,
-            batches,
-            limits,
-            Some(&mut expand),
-            |lists, window| {
-                windows.push(seen(window));
-                present.push(lists.iter().map(Option::is_some).collect());
-            },
-        );
-        assert_eq!(windows, full_windows);
-        assert_eq!(
-            (
-                counts.windows,
-                counts.split,
-                counts.matches,
-                counts.skipped,
-                counts.wasted,
-                counts.released,
-                computed
-            ),
-            (
-                full_counts.windows,
-                full_counts.split,
-                full_counts.matches,
-                full_counts.skipped,
-                full_counts.wasted,
-                full_counts.released,
-                full_computed
-            )
-        );
-        let ns = |heaps: &[BlastCompoHeap]| heaps.iter().map(|heap| heap.n).collect::<Vec<_>>();
-        assert_eq!(ns(&heaps), ns(&full_heaps));
-        drop(expand);
-        assert!(compact.iter().all(Option::is_none), "every list expanded");
-        assert!(
-            ahead_lists.iter().all(Option::is_none),
-            "every list released"
-        );
-        (present, counts)
-    }
-
-    /// Before each window the compact lists are expanded in query order until the queries from
-    /// the window's start hold more jobs than a window, and a query's list is released after the
-    /// window that holds its last match, so the lists there are those of about one window.
-    #[test]
-    fn windows_expand_the_compact_lists_as_they_reach_them_and_choose_the_same_windows() {
-        let matches = |count: u32| hit_list((0..count).map(|oid| list(oid, 1e-9, false)).collect());
-        // Jobs per query: 1, 0, 3, 0 (a list without HSPs), 1, 2, 2.
-        let lists = vec![
-            matches(2),
-            None,
-            matches(9),
-            hit_list(vec![list(0, 1e-9, true)]),
-            matches(1),
-            matches(6),
-            matches(5),
-        ];
-        // Heaps that keep every list: no job is at risk, and each window holds two jobs.
-        let limits = XWindowLimits {
-            jobs: 2,
-            at_risk_jobs: 1,
-        };
-        let (present, _) = same_windows_expanding_ahead(&lists, 100, &alone(7), limits);
-        let (yes, no) = (true, false);
-        assert_eq!(
-            present,
-            [
-                // Queries 0-2 (four jobs) for the window of query 0 and query 2's first job.
-                vec![yes, no, yes, no, no, no, no],
-                // Query 2's last two jobs, with queries 3 and 4 (one job) ahead.
-                vec![no, no, yes, yes, yes, no, no],
-                vec![no, no, no, no, yes, yes, no],
-                vec![no, no, no, no, no, yes, yes],
-                vec![no, no, no, no, no, no, yes],
-            ]
-        );
-    }
-
-    /// The same windows where the early termination test ends matches and the caps on jobs at
-    /// risk end windows: queries 0 and 1 never fill their heaps, query 2's first match fills its
-    /// heap (`-max_target_seqs 1`), and with one batch of three the test also reads the heaps of
-    /// the queries before.
-    #[test]
-    fn windows_expanding_ahead_end_and_drop_the_matches_of_the_full_expansion() {
-        const THREADS: usize = 4;
-        let weak = |count: u32| hit_list((0..count).map(|oid| list(oid, 1.0, false)).collect());
-        let strong = hit_list(
-            (0..400)
-                .map(|oid| list(oid, if oid == 0 { 1e-20 } else { 1.0 }, false))
-                .collect(),
-        );
-        let lists = vec![weak(200), weak(200), strong];
-        // Windows of 256 jobs (all 200 expanded before the first) and of 8 jobs, where each query's
-        // list is expanded when the windows reach it and the caps on jobs at risk end windows.
-        for (batches, limits) in [
-            (
-                alone(3),
-                XWindowLimits {
-                    jobs: X_WINDOW_JOBS_PER_THREAD * THREADS,
-                    at_risk_jobs: THREADS,
-                },
-            ),
-            (
-                alone(3),
-                XWindowLimits {
-                    jobs: 8,
-                    at_risk_jobs: 1,
-                },
-            ),
-            (
-                vec![0..3; 3],
-                XWindowLimits {
-                    jobs: 8,
-                    at_risk_jobs: 1,
-                },
-            ),
-        ] {
-            let (present, counts) = same_windows_expanding_ahead(&lists, 1, &batches, limits);
-            if limits.jobs == 8 && batches[2] == (2..3) {
-                // Query 0's list alone at the first window; query 2's matches ended before
-                // their window and at their replay.
-                assert_eq!(present[0], [true, false, false]);
-                assert!(counts.skipped > 0 && counts.wasted > 0, "{counts:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn results_differ_by_any_field_or_by_error() {
-        let a = redone(1, 1e-10);
-        assert_eq!(
-            x_result_difference(&a, &redone(1, 1e-10).map_err(|e| e.to_string())),
-            None
-        );
-        let mut b = redone(1, 1e-10).expect("a result");
-        b.hsp_list.as_mut().expect("a list").hsps[0].gapped_s_start = 1;
-        assert!(x_result_difference(&a, &Ok(b)).is_some());
-        assert!(x_result_difference(&a, &Err("failed".to_string())).is_some());
-        assert_eq!(
-            x_result_difference(&Err(anyhow::anyhow!("failed")), &Err("failed".to_string())),
-            None
-        );
-    }
-
-    /// A fixed xorshift sequence.
-    struct XorShift(u64);
-
-    impl XorShift {
-        fn below(&mut self, bound: usize) -> usize {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            (self.0 % bound as u64) as usize
-        }
-    }
-
-    #[test]
-    fn the_lpt_order_is_a_permutation_largest_first_with_ties_in_index_order() {
-        assert!(x_lpt_order(&[]).is_empty());
-        assert_eq!(x_lpt_order(&[3, 9, 3, 0, 9, 4]), [1, 4, 5, 0, 2, 3]);
-        let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
-        for len in [1, 2, 7, 64, 300] {
-            // Few distinct costs (many ties), and many.
-            for distinct in [1, 3, 1000] {
-                let costs: Vec<u64> = (0..len).map(|_| rng.below(distinct) as u64).collect();
-                let order = x_lpt_order(&costs);
-                let mut jobs = order.clone();
-                jobs.sort_unstable();
-                assert_eq!(jobs, (0..len).collect::<Vec<_>>(), "a permutation");
-                for pair in order.windows(2) {
-                    let (a, b) = (pair[0], pair[1]);
-                    assert!(
-                        costs[a] > costs[b] || (costs[a] == costs[b] && a < b),
-                        "job {a} (cost {}) before job {b} (cost {})",
-                        costs[a],
-                        costs[b]
-                    );
-                }
-            }
-        }
-    }
-
-    /// The scope runs every job once, with at most one scratch per task, and returns the results
-    /// by job index; also when the jobs run nested parallel work, where a thread that waits in it
-    /// may run another task's loop (no task waits for another one).
-    #[test]
-    fn the_lpt_scope_runs_every_job_once_and_returns_the_results_by_job_index() {
-        for threads in [2, 3, 7] {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                for jobs in [1_usize, 2, 5, 40] {
-                    let costs: Vec<u64> = (0..jobs as u64).map(|job| (job * 7919) % 13).collect();
-                    let order = x_lpt_order(&costs);
-                    let tasks = threads.min(jobs);
-                    let (scratches, runs) = (AtomicUsize::new(0), AtomicUsize::new(0));
-                    let results = x_compute_window_lpt(
-                        pool,
-                        tasks,
-                        &order,
-                        || {
-                            scratches.fetch_add(1, Ordering::Relaxed);
-                            Vec::new()
-                        },
-                        |scratch: &mut Vec<usize>, job| {
-                            runs.fetch_add(1, Ordering::Relaxed);
-                            scratch.push(job);
-                            let nested: u64 =
-                                (0..64_u64).into_par_iter().map(|x| x * job as u64).sum();
-                            (job, nested, rayon::current_thread_index().is_some())
-                        },
-                    );
-                    let expected: Vec<(usize, u64, bool)> = (0..jobs)
-                        .map(|job| (job, 2016 * job as u64, true))
-                        .collect();
-                    assert_eq!(results, expected, "threads {threads} jobs {jobs}");
-                    assert_eq!(runs.load(Ordering::Relaxed), jobs);
-                    let made = scratches.load(Ordering::Relaxed);
-                    assert!(
-                        (1..=tasks).contains(&made),
-                        "{made} scratches for {tasks} tasks"
-                    );
-                }
-                Ok(())
-            })
-            .expect("a pool");
-        }
-    }
-
-    /// A job that panics: the panic comes out of the scope (the other tasks finish first, so
-    /// nothing hangs) and the same pool computes the next call correctly.
-    #[test]
-    fn a_panicking_job_propagates_and_the_pool_stays_usable() {
-        for threads in [2, 3, 7] {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                let jobs = 40_usize;
-                let order: Vec<usize> = (0..jobs).collect();
-                let run = |panicking: bool| {
-                    x_compute_window_lpt(
-                        pool,
-                        threads.min(jobs),
-                        &order,
-                        || (),
-                        |_: &mut (), job| {
-                            assert!(!(panicking && (job == 5 || job == 30)), "job {job} panics");
-                            job * 3
-                        },
-                    )
-                };
-                let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(true)));
-                assert!(caught.is_err(), "threads {threads}: the panic was lost");
-                let expected: Vec<usize> = (0..jobs).map(|job| job * 3).collect();
-                assert_eq!(run(false), expected, "threads {threads}");
-                Ok(())
-            })
-            .expect("a pool");
-        }
-    }
-
-    const AMINO_ACIDS: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-
-    /// A redo's inputs made up from related proteins: random queries; subjects that hold a
-    /// mutated piece of one query between random flanks; per query a preliminary hit list with a
-    /// list for each related subject (one HSP over the piece, its gapped start in the middle), a
-    /// few lists of unrelated subjects, and one list without HSPs; one query without a list.
-    struct XRedoFixture {
-        contexts: Vec<QueryContext>,
-        search_spaces: Vec<SearchSpace>,
-        subjects: Vec<EncodedProtein>,
-        lists: Vec<Option<BlastpHitList>>,
-        batches: Vec<Range<usize>>,
-        gapped_params: KarlinParams,
-        gapped_gumbel: BlastGumbelBlk,
-        matrix_info: crate::core::composition_adjustment::adjust_scores::BlastMatrixInfo,
-    }
-
-    /// A list of subject `oid` for query `q_idx` (of `query_length` letters) with one HSP of
-    /// `length` letters from query offset `q0` and subject offset `s0` (0-based).
-    fn aligned_list(
-        q_idx: usize,
-        oid: usize,
-        (q0, s0, length): (usize, usize, usize),
-        query_length: usize,
-        e_value: f64,
-    ) -> BlastpHspList {
-        let mut hsp = hsp(oid as u32, e_value);
-        hsp.q_start = q0 + 1;
-        hsp.q_end = q0 + length;
-        hsp.s_start = s0 + 1;
-        hsp.s_end = s0 + length;
-        hsp.gapped_q_start = (q0 + length / 2) as i32;
-        hsp.gapped_s_start = (s0 + length / 2) as i32;
-        hsp.length = length;
-        hsp.raw_score = 2 * length as i32;
-        hsp.query_length = query_length;
-        hsp.q_idx = q_idx as u32;
-        BlastpHspList {
-            oid: oid as u32,
-            query_index: q_idx as u32,
-            hsps: vec![hsp],
-            best_evalue: e_value,
-        }
-    }
-
-    fn redo_fixture() -> XRedoFixture {
-        let spec = crate::config::ProteinScoringSpec::default();
-        let gapped_params = crate::stats::tables::lookup_protein_params(&spec);
-        let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
-        let random = |rng: &mut XorShift, len: usize| -> Vec<u8> {
-            (0..len).map(|_| AMINO_ACIDS[rng.below(20)]).collect()
-        };
-        let queries: Vec<Vec<u8>> = (0..6)
-            .map(|_| {
-                let len = 120 + rng.below(240);
-                random(&mut rng, len)
-            })
-            .collect();
-        let mut texts = Vec::new();
-        let mut related = Vec::new();
-        for oid in 0..48 {
-            let q_idx = rng.below(queries.len());
-            let query = &queries[q_idx];
-            let length = 50 + rng.below(query.len() - 60);
-            let q0 = rng.below(query.len() - length + 1);
-            let left = rng.below(80);
-            let mut subject = random(&mut rng, left);
-            for &residue in &query[q0..q0 + length] {
-                // About a quarter of the letters changed.
-                subject.push(if rng.below(4) == 0 {
-                    AMINO_ACIDS[rng.below(20)]
-                } else {
-                    residue
-                });
-            }
-            let right = rng.below(80);
-            subject.extend(random(&mut rng, right));
-            related.push((q_idx, oid, (q0, left, length)));
-            texts.push(subject);
-        }
-        let mut per_query: Vec<Vec<BlastpHspList>> = vec![Vec::new(); queries.len()];
-        for &(q_idx, oid, piece) in &related {
-            let e_value = 10_f64.powi(-(3 + rng.below(40) as i32));
-            per_query[q_idx].push(aligned_list(
-                q_idx,
-                oid,
-                piece,
-                queries[q_idx].len(),
-                e_value,
-            ));
-        }
-        for (q_idx, lists) in per_query.iter_mut().enumerate() {
-            let unrelated: Vec<usize> = related
-                .iter()
-                .filter(|&&(other, ..)| other != q_idx)
-                .map(|&(_, oid, _)| oid)
-                .collect();
-            for &oid in unrelated.iter().take(3) {
-                let length = 30;
-                let q0 = rng.below(queries[q_idx].len() - length);
-                let s0 = rng.below(texts[oid].len() - length);
-                lists.push(aligned_list(
-                    q_idx,
-                    oid,
-                    (q0, s0, length),
-                    queries[q_idx].len(),
-                    0.5,
-                ));
-            }
-            lists.push(BlastpHspList {
-                oid: unrelated[3] as u32,
-                query_index: q_idx as u32,
-                hsps: Vec::new(),
-                best_evalue: 1.0,
-            });
-            lists.sort_by(|a, b| a.best_evalue.total_cmp(&b.best_evalue));
-        }
-        let mut lists: Vec<Option<BlastpHitList>> = per_query.into_iter().map(hit_list).collect();
-        lists[4] = None;
-        let contexts: Vec<QueryContext> = queries
-            .iter()
-            .enumerate()
-            .map(|(q_idx, query)| {
-                let encoded = super::super::encoding::encode_protein_sequence(query);
-                QueryContext {
-                    q_idx: q_idx as u32,
-                    frame: 0,
-                    aa_seq: encoded.aa_seq,
-                    aa_seq_nomask: None,
-                    aa_len: encoded.aa_len,
-                    orig_len: encoded.aa_len,
-                    frame_base: 0,
-                    is_valid: true,
-                    karlin_params: gapped_params,
-                }
-            })
-            .collect();
-        let subjects: Vec<EncodedProtein> = texts
-            .iter()
-            .map(|text| super::super::encoding::encode_protein_sequence(text))
-            .collect();
-        let db_letters: usize = subjects.iter().map(|subject| subject.aa_len).sum();
-        let search_spaces = contexts
-            .iter()
-            .map(|ctx| {
-                let length_adjustment = 20_i64;
-                let effective_query_len = (ctx.aa_len as i64 - length_adjustment) as f64;
-                let effective_db_len =
-                    (db_letters as i64 - subjects.len() as i64 * length_adjustment) as f64;
-                SearchSpace {
-                    effective_space: effective_query_len * effective_db_len,
-                    length_adjustment,
-                }
-            })
-            .collect();
-        let ideal = crate::stats::compute_blosum62_ideal_karlin_params()
-            .expect("BLOSUM62 ideal parameters");
-        XRedoFixture {
-            contexts,
-            search_spaces,
-            subjects,
-            lists,
-            batches: vec![0..3, 0..3, 0..3, 3..6, 3..6, 3..6],
-            gapped_params,
-            gapped_gumbel: crate::stats::spouge::lookup_protein_gumbel_params(
-                &spec,
-                db_letters as i64,
-            )
-            .expect("BLOSUM62 11/1 Gumbel parameters"),
-            matrix_info: crate::core::composition_adjustment::adjust_scores::build_matrix_info(
-                ScoringMatrix::Blosum62,
-                ideal.lambda / 32.0,
-            )
-            .expect("BLOSUM62 matrix information"),
-        }
-    }
-
-    /// The redo parameters of blastp's defaults (composition matrix adjustment, scaled by 32), as
-    /// `run_resolved_in_pool` builds them.
-    fn redo_params(fixture: &XRedoFixture, q_idx: usize) -> BlastRedoAlignParams {
-        use crate::core::composition_adjustment::redo_alignment::{
-            BlastCompoAdjustMode, BlastCompoGappingParams,
-        };
-        const SCALE: f64 = 32.0;
-        let scaled_lambda = fixture.gapped_params.lambda / SCALE;
-        BlastRedoAlignParams {
-            matrix_info: fixture.matrix_info.clone(),
-            gapping_params: BlastCompoGappingParams {
-                gap_open: 11 * SCALE as i32,
-                gap_extend: SCALE as i32,
-                x_dropoff: (25.0 * std::f64::consts::LN_2 / scaled_lambda) as i32,
-                context: std::cell::Cell::new(None),
-            },
-            compo_adjust_mode: BlastCompoAdjustMode::CompositionMatrixAdjust,
-            alphsize: crate::utils::matrix::BLASTAA_SIZE as i32,
-            composition_test_index: 0,
-            log_k: fixture.gapped_params.k.glibc_ln(),
-            score_divisor: SCALE,
-            smith_waterman: false,
-            near_identical_cutoff: 1.74 * std::f64::consts::LN_2 / scaled_lambda,
-            position_based: false,
-            ccat_query_length: fixture.contexts[q_idx].aa_len as i32,
-            query_is_translated: false,
-            subject_is_translated: false,
-            cutoff_score: 1,
-            do_link_hsps: false,
-        }
-    }
-
-    fn query_raw(ctx: &QueryContext) -> &[u8] {
-        &ctx.aa_seq[1..ctx.aa_seq.len() - 1]
-    }
-
-    /// `x_compute_window` with the switch gives the results of the `par_iter` path, match for
-    /// match (error or not, scores, E-value bits, every HSP field), on windows from random starts
-    /// with random job budgets and matches ended at random, at 1, 2, 3 and 7 threads, with the
-    /// search's SEG store, and when the parameters of one query fail.
-    #[test]
-    fn windows_computed_with_jobs_largest_first_equal_the_par_iter_windows() {
-        let fixture = redo_fixture();
-        let count = fixture.lists.len();
-        let heaps = heaps_of(count, 500);
-        let all = stream(&fixture.lists);
-        let mut rng = XorShift(0x5851_f42d_4c95_7f2d);
-        let windows: Vec<XWindow> = (0..10)
-            .map(|index| {
-                let start = all[rng.below(all.len())];
-                let mut window = window_from(
-                    &fixture.lists,
-                    &heaps,
-                    &fixture.batches,
-                    &vec![None; count],
-                    start,
-                    2 + rng.below(10),
-                );
-                // None ended, about one in four, about one in two.
-                let share = index % 3;
-                for ended in &mut window.ended {
-                    *ended = share > 0 && rng.below(4) < share;
-                }
-                window
-            })
-            .collect();
-        let failing = all[all.len() / 2].q_idx;
-        let (mut compared, mut with_list, mut errors, mut lpt_windows) = (0, 0, 0, 0);
-        for threads in [1, 2, 3, 7] {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                for fail in [None, Some(failing)] {
-                    let build = |q_idx: usize| -> Result<BlastRedoAlignParams> {
-                        if Some(q_idx) == fail {
-                            anyhow::bail!("no parameters for query {q_idx}");
-                        }
-                        Ok(redo_params(&fixture, q_idx))
-                    };
-                    let search = XRedoParSearch {
-                        pool,
-                        threads,
-                        contexts: &fixture.contexts,
-                        query_nomask: query_raw,
-                        search_spaces: &fixture.search_spaces,
-                        subjects: crate::algorithm::blastp::x_redo_subjects::XRedoSubjects::Encoded(
-                            &fixture.subjects,
-                        ),
-                        query_batches: &fixture.batches,
-                        matrix: ScoringMatrix::Blosum62,
-                        gapped_params: &fixture.gapped_params,
-                        gapped_gumbel: Some(&fixture.gapped_gumbel),
-                        evalue: 10.0,
-                        build_redo_align_params: &build,
-                        timing: false,
-                        engine_positives: false,
-                    };
-                    let shared = || Arc::new(XSharedSubjectRanges::new());
-                    for window in &windows {
-                        let (reference, ran) = x_compute_window(
-                            &search,
-                            &fixture.lists,
-                            &heaps,
-                            window,
-                            &shared(),
-                            false,
-                        );
-                        assert!(!ran, "the par_iter path");
-                        let (lpt, ran) = x_compute_window(
-                            &search,
-                            &fixture.lists,
-                            &heaps,
-                            window,
-                            &shared(),
-                            true,
-                        );
-                        let acts = threads > 1
-                            && window.jobs.len() > 1
-                            && !window.ended.iter().all(|&ended| ended);
-                        assert_eq!(ran, acts, "threads {threads}: {window:?}");
-                        lpt_windows += usize::from(ran);
-                        assert_eq!(lpt.len(), reference.len());
-                        for (position, (computed, reference)) in
-                            lpt.iter().zip(reference).enumerate()
-                        {
-                            let at = (threads, fail, window.matches[position]);
-                            match (computed, reference) {
-                                (None, None) => {}
-                                (Some(computed), Some(reference)) => {
-                                    with_list += usize::from(
-                                        reference
-                                            .as_ref()
-                                            .is_ok_and(|result| result.hsp_list.is_some()),
-                                    );
-                                    errors += usize::from(reference.is_err());
-                                    let reference = reference.map_err(|error| format!("{error:#}"));
-                                    assert_eq!(
-                                        x_result_difference(computed, &reference),
-                                        None,
-                                        "{at:?}"
-                                    );
-                                    compared += 1;
-                                }
-                                (computed, reference) => panic!(
-                                    "{at:?}: computed {} / {}",
-                                    computed.is_some(),
-                                    reference.is_some()
-                                ),
-                            }
-                        }
-                    }
-                }
-                Ok(())
-            })
-            .expect("a pool");
-        }
-        // Real work on every side: matches computed, alignments kept, the failing query's errors,
-        // and windows the switch computed.
-        assert!(
-            compared > 200 && with_list > 50 && errors > 0 && lpt_windows > 30,
-            "compared {compared} with a list {with_list} errors {errors} lpt windows {lpt_windows}"
-        );
-    }
-
-    /// EXPERIMENT (LOSAT_X_BPSEGWIN): windows computed with the search's SEG store emptied after
-    /// each one (`XSharedSubjectRanges::x_clear`) give the results of the same windows computed
-    /// with one store kept for the whole search, match for match (error or not, scores, E-value
-    /// bits, every HSP field), on windows from random starts with random job budgets and matches
-    /// ended at random, at 1, 2 and 7 threads, and when the parameters of one query fail; the
-    /// later windows mask ranges again that an earlier window had masked.
-    #[test]
-    fn windows_with_the_seg_store_emptied_after_each_equal_windows_with_one_store() {
-        let fixture = redo_fixture();
-        let count = fixture.lists.len();
-        let heaps = heaps_of(count, 500);
-        let all = stream(&fixture.lists);
-        let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
-        let windows: Vec<XWindow> = (0..10)
-            .map(|index| {
-                let start = all[rng.below(all.len())];
-                let mut window = window_from(
-                    &fixture.lists,
-                    &heaps,
-                    &fixture.batches,
-                    &vec![None; count],
-                    start,
-                    2 + rng.below(10),
-                );
-                // None ended, about one in four, about one in two.
-                let share = index % 3;
-                for ended in &mut window.ended {
-                    *ended = share > 0 && rng.below(4) < share;
-                }
-                window
-            })
-            .collect();
-        let failing = all[all.len() / 2].q_idx;
-        let (mut compared, mut with_list, mut errors, mut masked_again) = (0, 0, 0, 0);
-        for threads in [1, 2, 7] {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                for fail in [None, Some(failing)] {
-                    let build = |q_idx: usize| -> Result<BlastRedoAlignParams> {
-                        if Some(q_idx) == fail {
-                            anyhow::bail!("no parameters for query {q_idx}");
-                        }
-                        Ok(redo_params(&fixture, q_idx))
-                    };
-                    let search = XRedoParSearch {
-                        pool,
-                        threads,
-                        contexts: &fixture.contexts,
-                        query_nomask: query_raw,
-                        search_spaces: &fixture.search_spaces,
-                        subjects: crate::algorithm::blastp::x_redo_subjects::XRedoSubjects::Encoded(
-                            &fixture.subjects,
-                        ),
-                        query_batches: &fixture.batches,
-                        matrix: ScoringMatrix::Blosum62,
-                        gapped_params: &fixture.gapped_params,
-                        gapped_gumbel: Some(&fixture.gapped_gumbel),
-                        evalue: 10.0,
-                        build_redo_align_params: &build,
-                        timing: false,
-                        engine_positives: false,
-                    };
-                    let kept = Arc::new(XSharedSubjectRanges::new());
-                    let emptied = Arc::new(XSharedSubjectRanges::new());
-                    let mut window_entries = 0;
-                    for window in &windows {
-                        let (reference, _) =
-                            x_compute_window(&search, &fixture.lists, &heaps, window, &kept, false);
-                        let (computed, _) = x_compute_window(
-                            &search,
-                            &fixture.lists,
-                            &heaps,
-                            window,
-                            &emptied,
-                            false,
-                        );
-                        window_entries += emptied.x_len();
-                        emptied.x_clear();
-                        assert_eq!(emptied.x_len(), 0);
-                        assert_eq!(computed.len(), reference.len());
-                        for (position, (computed, reference)) in
-                            computed.iter().zip(reference).enumerate()
-                        {
-                            let at = (threads, fail, window.matches[position]);
-                            match (computed, reference) {
-                                (None, None) => {}
-                                (Some(computed), Some(reference)) => {
-                                    with_list += usize::from(
-                                        reference
-                                            .as_ref()
-                                            .is_ok_and(|result| result.hsp_list.is_some()),
-                                    );
-                                    errors += usize::from(reference.is_err());
-                                    let reference = reference.map_err(|error| format!("{error:#}"));
-                                    assert_eq!(
-                                        x_result_difference(computed, &reference),
-                                        None,
-                                        "{at:?}"
-                                    );
-                                    compared += 1;
-                                }
-                                (computed, reference) => panic!(
-                                    "{at:?}: computed {} / {}",
-                                    computed.is_some(),
-                                    reference.is_some()
-                                ),
-                            }
-                        }
-                    }
-                    // The entries the emptied store made beyond the kept store's: ranges masked
-                    // again by a later window.
-                    masked_again += window_entries - kept.x_len();
-                }
-                Ok(())
-            })
-            .expect("a pool");
-        }
-        assert!(
-            compared > 150 && with_list > 40 && errors > 0 && masked_again > 0,
-            "compared {compared} with a list {with_list} errors {errors} masked again {masked_again}"
-        );
-    }
-}
+#[path = "x_redo_par_tests.rs"]
+mod tests;

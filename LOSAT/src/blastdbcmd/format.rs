@@ -3,13 +3,19 @@
 //! the fields `CBlastDeflineUtil::ExtractDataFromBlastDefline` extracts.
 
 use std::collections::BTreeSet;
-use std::io::Write;
 
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::label::{bare, fasta};
 use crate::seqid::rank::{find_best, text_score};
 use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
 
+use crate::report::serial::blastdb::{write_defline_document, write_defline_set_document};
+use crate::report::serial::encoder::Encoder;
+
+use crate::report::ostream::CutBuffer;
+use crate::utils::decimal::push_decimal;
+
+use super::bioseq::AsnTextDocument;
 use super::letters::{hash_text, sequence_hash};
 use super::retrieve::{numeric_target, parse_target, Config, Output, Source, Stop};
 
@@ -30,46 +36,25 @@ pub(super) struct FormatSpec {
     separators: Vec<Vec<u8>>,
     /// `m_GetDefline`: a specifier reads the definition lines.
     get_defline: bool,
-    /// `m_OtherFields & (1 << e_seq)`, `(1 << e_hash)`.
+    /// `m_DeflineFields.asn_defline`: `%d`, the ASN.1 text of the definition lines (which the
+    /// request makes the whole format, `retrieve::init_search_request`).
+    asn_defline: bool,
+    /// Whether `m_OtherFields` has the bit of `e_seq` (`need_seq`) and the bit of `e_hash`
+    /// (`need_hash`).
     need_seq: bool,
     need_hash: bool,
+    /// The bytes of the line being written, kept from one line to the next.
+    line: std::cell::RefCell<CutBuffer>,
 }
 
 impl FormatSpec {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:59-91
-    // ```c++
-    //     // Record where the offsets where the replacements must occur
-    // 	string sp = kEmptyStr;
-    //     for (SIZE_TYPE i = 0; i < m_FmtSpec.size(); i++) {
-    //         if (m_FmtSpec[i] == '%') {
-    //         	if ( m_FmtSpec[i+1] == '%') {
-    //         	    // remove the escape character for '%'
-    //         		i++;
-    //         		sp += m_FmtSpec[i];
-    //         	    continue;
-    //         	}
-    //         	i++;
-    //             m_ReplTypes.push_back(m_FmtSpec[i]);
-    //             m_Seperators.push_back(sp);
-    //             sp = kEmptyStr;
-    //         }
-    //         else {
-    //         	sp += m_FmtSpec[i];
-    //         }
-    //     }
-    //     m_Seperators.push_back(sp);
-    //
-    //     if (m_ReplTypes.empty() || (m_ReplTypes.size() + 1 != m_Seperators.size())) {
-    //         NCBI_THROW(CInvalidDataException, eInvalidInput,
-    //                    "Invalid format specification");
-    //     }
-    // ```
     /// Reads the format `spec` (the `-outfmt` value after blastdbcmd's handling of `%f`,
     /// `%b`, `%d` and `%m`, whose algorithms are `mask_algos`); `Err` is the message of NCBI's
     /// exception. A `%` that ends the text reads the string's terminating NUL as its
     /// specifier, as NCBI's loop does.
-    pub fn parse(spec: &str, mask_algos: Vec<i32>) -> Result<Self, String> {
-        let bytes = spec.as_bytes();
+    pub fn parse(spec: &[u8], mask_algos: Vec<i32>) -> Result<Self, String> {
+        let bytes = spec;
         let mut types = Vec::new();
         let mut separators = Vec::new();
         let mut sp = Vec::new();
@@ -97,10 +82,12 @@ impl FormatSpec {
         Ok(FormatSpec {
             need_seq: types.contains(&b's'),
             need_hash: types.contains(&b'h'),
+            asn_defline: types.contains(&b'd'),
             types,
             mask_algos,
             separators,
             get_defline,
+            line: std::cell::RefCell::default(),
         })
     }
 
@@ -115,64 +102,29 @@ impl FormatSpec {
         self.need_seq
     }
 
-    /// Whether a specifier asks for the ASN.1 text of a definition line (`%d`), which LOSAT
-    /// does not write (line BDC DECISIONS 9).
-    pub fn asks_asn_text(&self) -> bool {
-        self.types.contains(&b'd')
+    /// Whether a specifier writes the hash of the letters (`%h`), which reads them.
+    pub fn hashes_letters(&self) -> bool {
+        self.need_hash
+    }
+
+    /// Whether a specifier writes the length of the sequence (`%l`).
+    pub fn writes_lengths(&self) -> bool {
+        self.types.contains(&b'l')
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:315-358
-    // ```c++
-    // int CBlastDB_SeqFormatter::Write(CSeqDB::TOID oid, const CBlastDB_FormatterConfig & config, string target_id)
-    // {
-    // 	int status = -1;
-    //     vector<string> other_fields(e_max_other_fields, kEmptyStr);
-    //     string mask = kEmptyStr;
-    //     if (m_OtherFields) {
-    //     	if (m_OtherFields & (1 << e_seq)) {
-    //     		x_GetSeq(oid, config, other_fields[e_seq]);
-    //     	}
-    //     	if (m_OtherFields & (1 << e_hash)) {
-    //     		other_fields[e_hash] = x_GetSeqHash(oid);
-    //     	}
-    //     	...
-    //     }
-    //     if (m_GetDefline) {
-    //     	CRef<CBlast_def_line_set> df_set = m_BlastDb.GetHdr(oid);
-    //     	if(df_set.Empty()) {
-    //     		return status;
-    //     	}
-    //     	if (target_id == kEmptyStr) {
-    //     		...
-    //     		ITERATE(CBlast_def_line_set::Tdata, itr, df_set->Get()) {
-    //     			vector<string> defline_data(CBlastDeflineUtil::max_index, kEmptyStr);
-    //     			CBlastDeflineUtil::ExtractDataFromBlastDefline(**itr, defline_data, m_DeflineFields, false);
-    //     			x_Print(oid, defline_data, other_fields);
-    //     		}
-    //     	}
-    //     	else {
-    //    			vector<string> defline_data(CBlastDeflineUtil::max_index, kEmptyStr);
-    //     		CBlastDeflineUtil::ExtractDataFromBlastDeflineSet(*df_set, defline_data, m_DeflineFields, target_id, false);
-    //    			x_Print(oid, defline_data, other_fields);
-    //     	}
-    //     }
-    //     else {
-    // 		vector<string> defline_data(CBlastDeflineUtil::max_index, kEmptyStr);
-    // 		x_Print(oid, defline_data, other_fields);
-    //     }
-    //     return 0;
-    // }
-    // ```
     /// Writes the lines of sequence `oid` to `out`: one per definition line (the one of
     /// `target` alone with `-target_only`), or one line when no specifier reads them. The
-    /// line NCBI has written up to an unknown specifier is written before its error. The texts
-    /// of a line's taxonomy lookups (`GetTaxInfo` of `%L %B %K %S %C %N`) are posted before it.
+    /// line NCBI has written up to an unknown specifier, or up to a `%l` whose length read throws,
+    /// is written before its error; a refusal of the length read writes no part of its line. The
+    /// texts of a line's taxonomy lookups (`GetTaxInfo` of `%L %B %K %S %C %N`) are posted
+    /// before it.
     pub fn write(
         &self,
         source: &Source,
         oid: u32,
         config: &Config,
-        target: Option<&str>,
+        target: Option<&[u8]>,
         out: &mut Output<'_, '_>,
     ) -> Result<(), Stop> {
         let mut seq = Vec::new();
@@ -188,28 +140,49 @@ impl FormatSpec {
             .iter()
             .map(|&algo| Ok(masks_string(&source.masks(oid, algo)?)))
             .collect::<Result<Vec<String>, Stop>>()?;
-        let length = source.length(oid)?;
-        let mut line = Vec::new();
-        let mut print = |defline: Option<&BlastDefline>, line: &mut Vec<u8>| -> Result<(), Stop> {
-            line.clear();
-            let mut texts = Vec::new();
-            let printed = self.x_print(
-                source, oid, length, defline, &seq, &hash, &masks, line, &mut texts,
-            );
-            for text in &texts {
-                out.post(text)?;
-            }
-            // `out` writes to an `ncbi_app::files::Ostream` (`retrieve::process`): a failed write
-            // does nothing, as in NCBI's `ostream`; a closed pipe ends the retrieval.
-            out.write_all(line).map_err(Stop::write)?;
-            printed
-        };
+        // The length of `%l`, read by the first printed line that reaches the specifier
+        // (`x_print`).
+        let mut length = None;
+        let mut line = self.line.borrow_mut();
+        let mut print =
+            |defline: Option<&BlastDefline>, line: &mut CutBuffer| -> Result<(), Stop> {
+                let mut texts = Vec::new();
+                let printed = self.x_print(
+                    source,
+                    oid,
+                    &mut length,
+                    defline,
+                    &seq,
+                    &hash,
+                    &masks,
+                    line,
+                    &mut texts,
+                );
+                for text in &texts {
+                    out.post(text)?;
+                }
+                // A refusal stands for NCBI's crash (a `%l` length read), which loses the line
+                // it was writing.
+                if let Err(Stop::Refused(_)) = printed {
+                    *line = CutBuffer::default();
+                    return printed;
+                }
+                // `out` writes to a `files::OutputFile` (`retrieve::process`): a failed write does
+                // nothing, as in NCBI's `ostream`; a closed pipe ends the retrieval.
+                out.insertions(line)?;
+                printed
+            };
         if !self.get_defline {
             return print(None, &mut line);
         }
-        let set = source.deflines(oid)?;
-        if set.deflines.is_empty() {
+        // A null set writes nothing; a set of no lines (stored so, or emptied by the alias files'
+        // `OID_MASK_TYPE`, line RG D1b-2) writes `%d`'s empty document, no line of the others,
+        // and throws for a target (probes e1-e8, z1-z9 of line RG-Dbc).
+        let Some(set) = source.deflines(oid)? else {
             return Ok(());
+        };
+        if self.asn_defline {
+            return write_asn_deflines(&set, target, out);
         }
         match target {
             None => {
@@ -226,43 +199,28 @@ impl FormatSpec {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:187-201
-    // ```c++
-    //         case 'o':
-    //             m_Out << NStr::NumericToString(oid);
-    //             break;
-    //         ...
-    //         case 'l':
-    //             m_Out << NStr::NumericToString(m_BlastDb.GetSeqLength(oid));
-    //             break;
-    // ```
-    // `Write(-1, config)` (`-ipg` of a PIG no volume holds): the sequence, its hash and the
+    // `Write` on OID -1 (`-ipg` of a PIG no volume holds): the sequence, its hash and the
     // definition lines are read before the line (`x_GetSeq`, `x_GetSeqHash`, `GetHdr`), and
     // each read throws `OID not found`; without them the line is written up to `%l`, whose
     // length throws, and `%o` is `-1`.
     /// NCBI's `Write` of the OID -1: the part of the line it writes, then `OID not found`
     /// where it reads the database.
-    pub fn write_missing_oid(&self, out: &mut dyn Write) -> Result<(), Stop> {
+    pub fn write_missing_oid(&self, out: &mut Output<'_, '_>) -> Result<(), Stop> {
         let missing = || Stop::Ncbi(super::retrieve::OID_NOT_FOUND.to_string());
         if self.need_seq || self.need_hash || self.get_defline || !self.mask_algos.is_empty() {
             return Err(missing());
         }
-        let mut line = Vec::new();
+        let mut line = CutBuffer::default();
         for (i, &kind) in self.types.iter().enumerate() {
-            line.extend_from_slice(&self.separators[i]);
+            line.insertion(&self.separators[i]);
             match kind {
-                b'o' => line.extend_from_slice(b"-1"),
+                b'o' => line.insertion(b"-1"),
                 b'l' => {
-                    out.write_all(&line).map_err(Stop::write)?;
+                    out.insertions(&mut line)?;
                     return Err(missing());
                 }
-                b'd' => {
-                    return Err(Stop::Refused(format!(
-                        "the -outfmt specifier %d is not supported by LOSAT's {}",
-                        super::PROGRAM
-                    )));
-                }
                 other => {
-                    out.write_all(&line).map_err(Stop::write)?;
+                    out.insertions(&mut line)?;
                     let mut message = b"Unrecognized format specification: '%".to_vec();
                     message.push(other);
                     message.push(b'\'');
@@ -270,88 +228,67 @@ impl FormatSpec {
                 }
             }
         }
-        line.extend_from_slice(&self.separators[self.types.len()]);
-        line.push(b'\n');
-        out.write_all(&line).map_err(Stop::write)
+        line.insertion(&self.separators[self.types.len()]);
+        line.endl();
+        out.insertions(&mut line)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:165-262
-    // ```c++
-    // void CBlastDB_SeqFormatter::x_Print(CSeqDB::TOID oid, vector<string> & defline_data, vector<string> & other_fields)
-    // {
-    //     for(unsigned int i =0; i < m_ReplTypes.size(); i++) {
-    //     	m_Out << m_Seperators[i];
-    //         switch (m_ReplTypes[i]) {
-    //
-    //         case 's':
-    //             m_Out << other_fields[e_seq];
-    //             break;
-    //         ...
-    //         default:
-    //             CNcbiOstrstream os;
-    //             os << "Unrecognized format specification: '%" << m_ReplTypes[i] << "'";
-    //             NCBI_THROW(CInvalidDataException, eInvalidInput,
-    //                        CNcbiOstrstreamToString(os));
-    //         }
-    //     }
-    //     m_Out << m_Seperators.back();
-    //     m_Out << endl;
-    // }
-    // ```
     /// One line into `line`, the texts of its taxonomy lookups into `texts`; `Err` after the
-    /// part NCBI writes before an unknown specifier.
+    /// part NCBI writes before an unknown specifier or a length read that fails. Each separator
+    /// and each field is one of NCBI's insertions; the line ends with the last separator and
+    /// `endl`. `length` keeps the length of `oid` once a line has read it.
     fn x_print(
         &self,
         source: &Source,
         oid: u32,
-        length: u32,
+        length: &mut Option<i64>,
         defline: Option<&BlastDefline>,
         seq: &[u8],
         hash: &str,
         masks: &[String],
-        line: &mut Vec<u8>,
+        text: &mut CutBuffer,
         texts: &mut Vec<String>,
     ) -> Result<(), Stop> {
         let fields = match defline {
-            Some(defline) => Some(DeflineFields::extract(source, defline, &self.types, texts)?),
-            None => None,
+            Some(defline) => DeflineFields::extract(source, defline, &self.types, texts)?,
+            None => DeflineFields::default(),
         };
-        let empty = DeflineFields::default();
-        let fields = fields.as_ref().unwrap_or(&empty);
         let mut masks = masks.iter();
         for (i, &kind) in self.types.iter().enumerate() {
-            line.extend_from_slice(&self.separators[i]);
+            text.insertion(&self.separators[i]);
+            let line = &mut text.bytes;
             match kind {
                 b's' => line.extend_from_slice(seq),
-                b'a' => line.extend_from_slice(&fields.accession),
-                b'i' => line.extend_from_slice(&fields.seq_id),
-                b'g' => line.extend_from_slice(fields.gi.as_bytes()),
-                b'o' => line.extend_from_slice(oid.to_string().as_bytes()),
-                b't' => line.extend_from_slice(&fields.title),
+                b'o' => push_decimal(line, i64::from(oid)),
                 b'h' => line.extend_from_slice(hash.as_bytes()),
-                b'l' => line.extend_from_slice(length.to_string().as_bytes()),
-                b'T' => line.extend_from_slice(fields.tax_id.as_bytes()),
-                b'X' => line.extend_from_slice(fields.leaf_node_tax_ids.as_bytes()),
-                b'P' => line.extend_from_slice(fields.pig.as_bytes()),
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:199-201
+                // `GetSeqLength` at the specifier, so only a printed line reads it, after `GetHdr`
+                // and the fields before it (each of NCBI's lines reads it again, with the same
+                // result).
+                b'l' => {
+                    let length = match *length {
+                        Some(length) => length,
+                        None => *length.insert(source.length(oid)?),
+                    };
+                    push_decimal(line, length);
+                }
+                b'a' | b'i' | b'g' | b't' | b'T' | b'P' | b'e' | b'n' => {
+                    if let Some(defline) = defline {
+                        fields.write_defline_field(kind, defline, line);
+                    }
+                }
+                b'X' => line.extend_from_slice(&fields.leaf_node_tax_ids),
                 b'L' => line.extend_from_slice(&fields.common_name),
                 b'C' => line.extend_from_slice(&fields.leaf_node_common_names),
                 b'B' => line.extend_from_slice(&fields.blast_name),
                 b'K' => line.extend_from_slice(&fields.super_kingdom),
                 b'S' => line.extend_from_slice(&fields.scientific_name),
                 b'N' => line.extend_from_slice(&fields.leaf_node_scientific_names),
-                b'e' => line.extend_from_slice(fields.membership.as_bytes()),
-                b'n' => line.extend_from_slice(fields.links.as_bytes()),
                 b'm' => {
                     if let Some(mask) = masks.next() {
                         line.extend_from_slice(mask.as_bytes());
                     }
-                }
-                // `%d` is refused before the first line.
-                b'd' => {
-                    return Err(Stop::Refused(format!(
-                        "the -outfmt specifier %d is not supported by LOSAT's {}",
-                        super::PROGRAM
-                    )));
                 }
                 other => {
                     let mut message = b"Unrecognized format specification: '%".to_vec();
@@ -360,49 +297,16 @@ impl FormatSpec {
                     return Err(Stop::NcbiBytes(message));
                 }
             }
+            text.end_insertion();
         }
-        line.extend_from_slice(&self.separators[self.types.len()]);
-        line.push(b'\n');
+        text.insertion(&self.separators[self.types.len()]);
+        text.endl();
         Ok(())
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:282-313
-// ```c++
-// void CBlastDB_SeqFormatter::x_GetSeq(CSeqDB::TOID oid, const CBlastDB_FormatterConfig & config, string & seq)
-// {
-// 	TSeqRange r;
-// 	if(config.m_SeqRange.NotEmpty()) {
-// 		TSeqPos length = m_BlastDb.GetSeqLength(oid);
-// 	    r = config.m_SeqRange;
-// 	    if((TSeqPos)length <= config.m_SeqRange.GetTo()) {
-// 	    	r.SetTo(length-1);
-// 	    }
-// 	}
-// 	if(r.Empty()) {
-// 	   	m_BlastDb.GetSequenceAsString(oid, seq);
-// 	}
-// 	else {
-// 	   	m_BlastDb.GetSequenceAsString(oid, seq, r);
-// 	}
-// 	...
-// 	if(config.m_Strand == eNa_strand_minus) {
-// 		CBlastSeqUtil::GetReverseStrandSeq(seq);
-// 	}
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:1077-1088
-// ```c++
-// string CBlastSeqUtil::GetMasksString(const CSeqDB::TSequenceRanges & masks)
-// {
-// 	if (masks.empty()) {
-// 		return kNoMasksFound;
-// 	}
-// 	CNcbiOstrstream out;
-// 	ITERATE(CSeqDB::TSequenceRanges, range, masks) {
-// 		out << range->first << "-" << range->second << SEPARATOR;
-// 	}
-// ```
 /// The text of `%m`: the stored ranges of the sequence, or `none`.
 fn masks_string(masks: &[(u32, u32)]) -> String {
     if masks.is_empty() {
@@ -415,53 +319,7 @@ fn masks_string(masks: &[(u32, u32)]) -> String {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:282-313
-// ```c++
-// void CBlastDB_SeqFormatter::x_GetSeq(CSeqDB::TOID oid, const CBlastDB_FormatterConfig & config, string & seq)
-// {
-// 	...
-// 	if(config.m_FiltAlgoId >= 0) {
-// 	    CSeqDB::TSequenceRanges masks;
-// 	    s_GetSeqMask(m_BlastDb, oid, config.m_FiltAlgoId, masks);
-// 	    if(!masks.empty()) {
-// 	    	if(r.Empty()) {
-// 	    		CBlastSeqUtil::ApplySeqMask(seq, masks);
-// 	    	}
-// 	    	else {
-// 	    		CBlastSeqUtil::ApplySeqMask(seq, masks, r);
-// 	    	}
-// 	    }
-// 	}
-// 	if(config.m_Strand == eNa_strand_minus) {
-// 		CBlastSeqUtil::GetReverseStrandSeq(seq);
-// 	}
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:1048-1070
-// ```c++
-// void CBlastSeqUtil::ApplySeqMask(string & seq, const CSeqDB::TSequenceRanges & masks, const TSeqRange r)
-// {
-// 	if(r.Empty()) {
-// 		ITERATE(CSeqDB::TSequenceRanges, itr, masks) {
-// 			transform(&seq[itr->first], &seq[itr->second],
-// 			                      &seq[itr->first], (int (*)(int))::tolower);
-// 		}
-// 	}
-// 	else {
-// 		const TSeqPos r_from = r.GetFrom();
-// 		ITERATE(CSeqDB::TSequenceRanges, itr, masks) {
-// 			TSeqRange mask (*itr);
-// 			if(mask.GetFrom() > r.GetTo()) {
-// 				break;
-// 			}
-// 			TSeqRange  tmp = r.IntersectionWith(mask);
-// 			if(!tmp.Empty()) {
-// 				transform(&seq[tmp.GetFrom() -r_from], &seq[tmp.GetToOpen() - r_from],
-// 		                  &seq[tmp.GetFrom() -r_from], (int (*)(int))::tolower);
-// 			}
-// 		}
-// 	}
-// }
-// ```
 // Without a range the stored offsets index the string as they are: a range past the end, or
 // one that ends before it starts, runs off the string (NCBI crashed, probes M786, M886, M896
 // of line BDC). LOSAT refuses those.
@@ -469,8 +327,15 @@ fn masks_string(masks: &[(u32, u32)]) -> String {
 /// clipped), with the masks of `-mask_sequence_with` in lower case, reverse-complemented for
 /// `-strand minus` (nucleotide databases: `Config` never holds the minus strand for a protein
 /// one).
+// NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:286-290
 fn x_get_seq(source: &Source, oid: u32, config: &Config) -> Result<Vec<u8>, Stop> {
-    let range = config.range.clipped(source.length(oid)?);
+    // NCBI converts the signed `GetSeqLength` result to `TSeqPos` before clipping the range, and
+    // reads it only for a range (`-range`, a batch line's).
+    let range = if config.range.is_empty() {
+        None
+    } else {
+        config.range.clipped(source.length(oid)? as u32)
+    };
     let mut seq = source.string_letters(oid, range)?;
     if config.filt_algo >= 0 {
         let masks = source.masks(oid, config.filt_algo)?;
@@ -499,32 +364,50 @@ fn x_get_seq(source: &Source, oid: u32, config: &Config) -> Result<Vec<u8>, Stop
     Ok(seq)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:331-356
+// NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:952-956
+/// `%d`: the definition lines of `GetHdr` as an ASN.1 text document, or with `-target_only` the
+/// target's line (`ExtractDataFromBlastDeflineSet`) as the one field of a line, the document then
+/// the line's end.
+fn write_asn_deflines(
+    set: &DeflineSet,
+    target: Option<&[u8]>,
+    out: &mut Output<'_, '_>,
+) -> Result<(), Stop> {
+    match target {
+        None => out.asn_text(&DeflineSetDocument(set)),
+        Some(target) => {
+            let defline = extract_target_defline(set, target)?;
+            out.asn_text_line(&DeflineDocument(defline))
+        }
+    }
+}
+
+/// The document that `MSerial_AsnText` writes for the set `df_set`.
+struct DeflineSetDocument<'a>(&'a DeflineSet);
+
+impl AsnTextDocument for DeflineSetDocument<'_> {
+    fn write<E: Encoder>(&self, enc: &mut E) {
+        write_defline_set_document(enc, self.0);
+    }
+}
+
+/// The document that `MSerial_AsnText` writes for the line `dl`.
+struct DeflineDocument<'a>(&'a BlastDefline);
+
+impl AsnTextDocument for DeflineDocument<'_> {
+    fn write<E: Encoder>(&self, enc: &mut E) {
+        write_defline_document(enc, self.0);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:800-819
-// ```c++
-// void CBlastDeflineUtil::ExtractDataFromBlastDeflineSet(const CBlast_def_line_set & dl_set,
-//         											   vector<string> & results,
-//         											   BlastDeflineFields fields,
-//         											   string target_id,
-//         											   bool use_long_id)
-// {
-// 	CSeq_id target_seq_id (target_id, CSeq_id::fParse_PartialOK | CSeq_id::fParse_Default);
-// 	Int8 num_id = NStr::StringToNumeric<Int8>(target_id, NStr::fConvErr_NoThrow);
-// 	bool can_be_gi = errno ? false: true;
-// 	ITERATE(CBlast_def_line_set::Tdata, itr, dl_set.Get()) {
-// 		 ITERATE(CBlast_def_line::TSeqid, id, (*itr)->GetSeqid()) {
-// 			 if ((*id)->Match(target_seq_id) || (can_be_gi && (*id)->IsGi() && ((*id)->GetGi() == GI_FROM(TIntId, num_id)))) {
-// 				 CBlastDeflineUtil::ExtractDataFromBlastDefline( **itr, results, fields, use_long_id);
-// 				 return;
-// 			 }
-// 		 }
-// 	}
-//
-// 	NCBI_THROW(CException, eInvalid, "Failed to find target id " + target_id);
-// }
-// ```
 /// The definition line of `-target_only` for the `%` formats: the first whose Seq-id
 /// matches the target (`CSeq_id::Match`) or whose GI is the target's number.
-fn extract_target_defline<'a>(set: &'a DeflineSet, target: &str) -> Result<&'a BlastDefline, Stop> {
+fn extract_target_defline<'a>(
+    set: &'a DeflineSet,
+    target: &[u8],
+) -> Result<&'a BlastDefline, Stop> {
     let target_id = parse_target(target)?;
     let number = numeric_target(target);
     for defline in &set.deflines {
@@ -536,40 +419,30 @@ fn extract_target_defline<'a>(set: &'a DeflineSet, target: &str) -> Result<&'a B
             }
         }
     }
-    Err(Stop::Ncbi(format!("Failed to find target id {target}")))
+    Err(Stop::NcbiBytes(
+        [b"Failed to find target id ".as_slice(), target].concat(),
+    ))
 }
 
-/// The strings of `CBlastDeflineUtil::ExtractDataFromBlastDefline` (`results`), those the
-/// format asks for; the others empty.
+/// What `CBlastDeflineUtil::ExtractDataFromBlastDefline` reads of a definition line
+/// (`results`) for the specifiers of the format: the id of `%a` and `%i`, and the taxonomy's
+/// names (whose lookups post their texts before the line and fail before it is written); the
+/// others empty. The fields read from the line itself are written where their specifiers stand
+/// (`write_defline_field`), with no string of their own.
 #[derive(Default)]
-struct DeflineFields {
-    gi: String,
-    seq_id: Vec<u8>,
-    accession: Vec<u8>,
-    title: Vec<u8>,
-    tax_id: String,
+struct DeflineFields<'d> {
+    /// The id that `%a` and `%i` write (`find_best` of `text_score`).
+    best: Option<&'d ParsedSeqId>,
     scientific_name: Vec<u8>,
     common_name: Vec<u8>,
     blast_name: Vec<u8>,
     super_kingdom: Vec<u8>,
-    leaf_node_tax_ids: String,
+    leaf_node_tax_ids: Vec<u8>,
     leaf_node_scientific_names: Vec<u8>,
     leaf_node_common_names: Vec<u8>,
-    membership: String,
-    pig: String,
-    links: String,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:821-827
-// ```c++
-// static string s_CheckName(const string & name)
-// {
-//         if(name == "-") return NOT_AVAILABLE;
-//         if(name == "unclassified") return NOT_AVAILABLE;
-//
-//         return name;
-// }
-// ```
 fn check_name(name: &[u8]) -> Vec<u8> {
     if name == b"-" || name == b"unclassified" {
         NOT_AVAILABLE.as_bytes().to_vec()
@@ -578,202 +451,53 @@ fn check_name(name: &[u8]) -> Vec<u8> {
     }
 }
 
-impl DeflineFields {
+impl<'d> DeflineFields<'d> {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:829-957
-    // ```c++
-    // 	if (fields.gi == 1) {
-    //          results[CBlastDeflineUtil::gi] = NOT_AVAILABLE;
-    // 		 ITERATE(CBlast_def_line::TSeqid, id, dl.GetSeqid()) {
-    // 			 if ((*id)->IsGi()) {
-    // 				 TGi gi = (*id)->GetGi();
-    // 				 results[CBlastDeflineUtil::gi] = NStr::NumericToString(gi);
-    // 				 break;
-    // 			 }
-    // 	     }
-    // 	}
-    // 	if ((fields.accession == 1) || (fields.seq_id == 1)) {
-    // 		 CRef<CSeq_id> theId = FindBestChoice(dl.GetSeqid(), CSeq_id::WorstRank);
-    // 		 if(fields.seq_id == 1) {
-    //         	 results[CBlastDeflineUtil::seq_id] = theId->AsFastaString();
-    // 		 }
-    // 		 if(fields.accession == 1) {
-    // 			 results[CBlastDeflineUtil::accession] = GetBareId(*theId);
-    // 		 }
-    // 	}
-    // 	if(fields.title == 1) {
-    // 		if(dl.IsSetTitle()) {
-    //         	 results[CBlastDeflineUtil::title] = dl.GetTitle();
-    // 		}
-    // 		else {
-    //         	 results[CBlastDeflineUtil::title] = NOT_AVAILABLE;
-    // 		}
-    // 	}
-    // 	if ((fields.tax_id == 1) || (fields.tax_names == 1)) {
-    //         TTaxId tax_id = ZERO_TAX_ID;
-    // 		if (dl.IsSetTaxid()) {
-    // 			tax_id = dl.GetTaxid();
-    // 		}
-    //
-    // 		if (fields.tax_id == 1) {
-    // 			results[CBlastDeflineUtil::tax_id] = NStr::NumericToString(tax_id);
-    // 		}
-    //
-    // 		if (fields.tax_names == 1) {
-    // 			try {
-    // 				SSeqDBTaxInfo taxinfo;
-    // 			    CSeqDB::GetTaxInfo(tax_id, taxinfo);
-    // 			    results[CBlastDeflineUtil::scientific_name] = taxinfo.scientific_name;
-    // 			    results[CBlastDeflineUtil::common_name] = taxinfo.common_name;
-    // 			    results[CBlastDeflineUtil::blast_name] = s_CheckName(taxinfo.blast_name);
-    // 			    results[CBlastDeflineUtil::super_kingdom] = s_CheckName(taxinfo.s_kingdom);
-    // 	        } catch (const CException&) {
-    // 			    results[CBlastDeflineUtil::scientific_name] = NOT_AVAILABLE;
-    // 			    results[CBlastDeflineUtil::common_name] = NOT_AVAILABLE;
-    // 			    results[CBlastDeflineUtil::blast_name] = NOT_AVAILABLE;
-    // 			    results[CBlastDeflineUtil::super_kingdom] = NOT_AVAILABLE;
-    // 			}
-    // 		}
-    // 	}
-    //
-    // 	if ((fields.leaf_node_tax_ids == 1) || (fields.leaf_node_tax_names == 1)) {
-    // 		set<TTaxId>  tax_id_set = dl.GetLeafTaxIds();
-    // 		if (tax_id_set.empty()) {
-    // 			if (dl.IsSetTaxid()) {
-    // 				tax_id_set.insert(dl.GetTaxid());
-    // 			}
-    // 			else {
-    // 				tax_id_set.insert(ZERO_TAX_ID);
-    // 			}
-    // 		}
-    //
-    // 		string separator = kEmptyStr;
-    // 		ITERATE(set<TTaxId>, itr, tax_id_set) {
-    // 			if (fields.leaf_node_tax_names == 1) {
-    // 				try {
-    // 					SSeqDBTaxInfo taxinfo;
-    // 					CSeqDB::GetTaxInfo(*itr, taxinfo);
-    // 					results[CBlastDeflineUtil::leaf_node_scientific_names] += separator + taxinfo.scientific_name;
-    // 					results[CBlastDeflineUtil::leaf_node_common_names] += separator + taxinfo.common_name;
-    // 				} catch (const CException&) {
-    // 				    results[CBlastDeflineUtil::leaf_node_scientific_names] += separator + NOT_AVAILABLE;
-    // 				    results[CBlastDeflineUtil::leaf_node_common_names] += separator + NOT_AVAILABLE;
-    // 				}
-    // 			}
-    // 		    results[CBlastDeflineUtil::leaf_node_tax_ids] += separator + NStr::NumericToString(*itr);
-    // 			separator = SEPARATOR;
-    // 		}
-    // 	}
-    //
-    // 	if (fields.membership == 1) {
-    // 		int membership = 0;
-    // 		if(dl.IsSetMemberships()) {
-    // 			 ITERATE(CBlast_def_line::TMemberships, memb_int, dl.GetMemberships()) {
-    // 				 membership += *memb_int;
-    // 			 }
-    // 		}
-    // 		results[CBlastDeflineUtil::membership] = NStr::NumericToString(membership);
-    // 	}
-    //
-    // 	if (fields.pig == 1) {
-    // 		int pig = -1;
-    //         if (dl.IsSetOther_info()) {
-    //         	ITERATE(CBlast_def_line::TOther_info, itr, dl.GetOther_info()) {
-    //         		if (*itr != -1) {
-    //         			pig = *itr;
-    //         			break;
-    // 		        }
-    // 		    }
-    // 		}
-    //         results[CBlastDeflineUtil::pig] = NStr::NumericToString(pig);
-    // 	}
-    // 	if(fields.links == 1) {
-    // 		if (dl.IsSetLinks()) {
-    // 			ITERATE(CBlast_def_line::TLinks, links_int, dl.GetLinks()) {
-    // 				results[CBlastDeflineUtil::links] += NStr::NumericToString(*links_int) + SEPARATOR;
-    // 			}
-    // 		}
-    // 		else {
-    // 			results[CBlastDeflineUtil::links] = NOT_AVAILABLE;
-    // 		}
-    // 	}
-    // ```
-    // NCBI reference (598d8ae6): c++/src/objects/blastdb/Blast_def_line.cpp:143-153
-    // ```c++
-    // CBlast_def_line::TTaxIds CBlast_def_line::GetLeafTaxIds() const
-    // {
-    //     TTaxIds retval;
-    //     if (IsSetLinks()) {
-    //         ...
-    //         retval.insert(taxids.begin(), taxids.end());
-    //     }
-    //     return retval;
-    // }
-    // ```
-    /// The fields of `defline` that the specifiers `types` read, the texts of their taxonomy
-    /// lookups appended to `texts`. The sum of the memberships is taken in 64 bits (NCBI's
-    /// `int` would overflow: LOSAT does not reproduce that).
+    /// The fields of `defline` that the specifiers `types` read and that need more than the line:
+    /// its best id (a line without Seq-ids is refused here, before the line), the taxonomy's
+    /// names, the texts of their lookups appended to `texts`.
     fn extract(
         source: &Source,
-        defline: &BlastDefline,
+        defline: &'d BlastDefline,
         types: &[u8],
         texts: &mut Vec<String>,
     ) -> Result<Self, Stop> {
         let wants = |kinds: &[u8]| types.iter().any(|t| kinds.contains(t));
         let mut fields = DeflineFields::default();
-        if wants(b"g") {
-            fields.gi = match defline.ids.iter().find_map(ParsedSeqId::gi) {
-                Some(gi) => gi.to_string(),
-                None => NOT_AVAILABLE.to_string(),
-            };
-        }
         if wants(b"ai") {
             let Some(best) = find_best(&defline.ids, text_score) else {
-                // NCBI dereferences the null choice (it crashes on a definition line
-                // without Seq-ids).
-                return Err(Stop::Refused(format!(
-                    "a definition line without Seq-ids is not supported by LOSAT's {}",
-                    super::PROGRAM
-                )));
+                // NCBI dereferences the null choice of a definition line without Seq-ids: its
+                // request posts the exception's message, after the records before it (line RG
+                // D1c-1c-b).
+                return Err(super::retrieve::null_pointer());
             };
-            fasta(best, &mut fields.seq_id);
-            bare(best, &mut fields.accession);
+            fields.best = Some(best);
         }
-        if wants(b"t") {
-            fields.title = match &defline.title {
-                Some(title) => title.clone(),
-                None => NOT_AVAILABLE.as_bytes().to_vec(),
-            };
-        }
-        if wants(b"TLBKS") {
+        if wants(b"LBKS") {
             let tax_id = defline.taxid.unwrap_or(0);
-            fields.tax_id = tax_id.to_string();
-            if wants(b"LBKS") {
-                let (found, lookup_texts) = source.tax_info(tax_id)?;
-                texts.extend(lookup_texts);
-                match found.names() {
-                    Some(names) => {
-                        // A kingdom that NCBI reads past its mapping of taxdb.btd: refused
-                        // where `%K` writes it.
-                        fields.super_kingdom = match &names.super_kingdom {
-                            Ok(kingdom) => check_name(kingdom),
-                            Err(past) if wants(b"K") => {
-                                return Err(past.error("super kingdom").into())
-                            }
-                            Err(_) => Vec::new(),
-                        };
-                        fields.scientific_name = names.scientific_name.clone();
-                        fields.common_name = names.common_name.clone();
-                        fields.blast_name = check_name(&names.blast_name);
-                    }
-                    None => {
-                        for field in [
-                            &mut fields.scientific_name,
-                            &mut fields.common_name,
-                            &mut fields.blast_name,
-                            &mut fields.super_kingdom,
-                        ] {
-                            *field = NOT_AVAILABLE.as_bytes().to_vec();
-                        }
+            let (found, lookup_texts) = source.tax_info(tax_id)?;
+            texts.extend(lookup_texts);
+            match found.names() {
+                Some(names) => {
+                    // A kingdom that NCBI reads past its mapping of taxdb.btd: refused
+                    // where `%K` writes it.
+                    fields.super_kingdom = match &names.super_kingdom {
+                        Ok(kingdom) => check_name(kingdom),
+                        Err(past) if wants(b"K") => return Err(past.error("super kingdom").into()),
+                        Err(_) => Vec::new(),
+                    };
+                    fields.scientific_name = names.scientific_name.clone();
+                    fields.common_name = names.common_name.clone();
+                    fields.blast_name = check_name(&names.blast_name);
+                }
+                None => {
+                    for field in [
+                        &mut fields.scientific_name,
+                        &mut fields.common_name,
+                        &mut fields.blast_name,
+                        &mut fields.super_kingdom,
+                    ] {
+                        *field = NOT_AVAILABLE.as_bytes().to_vec();
                     }
                 }
             }
@@ -813,75 +537,74 @@ impl DeflineFields {
                         }
                     }
                 }
-                fields.leaf_node_tax_ids.push_str(separator);
-                fields.leaf_node_tax_ids.push_str(&tax_id.to_string());
+                fields
+                    .leaf_node_tax_ids
+                    .extend_from_slice(separator.as_bytes());
+                push_decimal(&mut fields.leaf_node_tax_ids, i64::from(tax_id));
                 separator = SEPARATOR;
             }
         }
-        if wants(b"e") {
-            let membership: i64 = defline
-                .memberships
-                .iter()
-                .flatten()
-                .map(|&m| i64::from(m))
-                .sum();
-            fields.membership = membership.to_string();
-        }
-        if wants(b"P") {
-            let pig = defline
-                .other_info
-                .iter()
-                .flatten()
-                .copied()
-                .find(|&value| value != -1)
-                .unwrap_or(-1);
-            fields.pig = pig.to_string();
-        }
-        if wants(b"n") {
-            fields.links = match &defline.links {
-                Some(links) => links
-                    .iter()
-                    .map(|link| format!("{link}{SEPARATOR}"))
-                    .collect(),
-                None => NOT_AVAILABLE.to_string(),
-            };
-        }
         Ok(fields)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:829-957
+    // NCBI reference (598d8ae6): c++/src/objects/blastdb/Blast_def_line.cpp:143-163
+    /// Appends to `line` the field of the specifier `kind` (`%a %i %g %t %T %P %e %n`) read from
+    /// `defline` itself. The sum of the memberships is taken in 64 bits (NCBI's `int` would
+    /// overflow: LOSAT does not reproduce that).
+    fn write_defline_field(&self, kind: u8, defline: &BlastDefline, line: &mut Vec<u8>) {
+        match kind {
+            b'a' => {
+                if let Some(best) = self.best {
+                    bare(best, line);
+                }
+            }
+            b'i' => {
+                if let Some(best) = self.best {
+                    fasta(best, line);
+                }
+            }
+            b'g' => match defline.ids.iter().find_map(ParsedSeqId::gi) {
+                Some(gi) => push_decimal(line, gi),
+                None => line.extend_from_slice(NOT_AVAILABLE.as_bytes()),
+            },
+            b't' => match &defline.title {
+                Some(title) => line.extend_from_slice(title),
+                None => line.extend_from_slice(NOT_AVAILABLE.as_bytes()),
+            },
+            b'T' => push_decimal(line, i64::from(defline.taxid.unwrap_or(0))),
+            b'P' => {
+                let pig = defline
+                    .other_info
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .find(|&value| value != -1)
+                    .unwrap_or(-1);
+                push_decimal(line, i64::from(pig));
+            }
+            b'e' => {
+                let membership: i64 = defline
+                    .memberships
+                    .iter()
+                    .flatten()
+                    .map(|&m| i64::from(m))
+                    .sum();
+                push_decimal(line, membership);
+            }
+            _ => match &defline.links {
+                Some(links) => {
+                    for &link in links {
+                        push_decimal(line, i64::from(link));
+                        line.extend_from_slice(SEPARATOR.as_bytes());
+                    }
+                }
+                None => line.extend_from_slice(NOT_AVAILABLE.as_bytes()),
+            },
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_spec_is_split_as_ncbi_s_loop_does() {
-        let spec = FormatSpec::parse("%a%%%l|%%", Vec::new()).unwrap();
-        assert_eq!(spec.types, b"al");
-        assert_eq!(
-            spec.separators,
-            [b"".to_vec(), b"%".to_vec(), b"|%".to_vec()]
-        );
-        assert!(spec.get_defline);
-        let spec = FormatSpec::parse("%o %l %h", Vec::new()).unwrap();
-        assert!(!spec.get_defline && spec.need_hash && !spec.need_seq);
-        // A `%` at the end reads the terminating NUL.
-        assert_eq!(FormatSpec::parse("a%", Vec::new()).unwrap().types, [0]);
-        assert_eq!(
-            FormatSpec::parse("%", Vec::new()).unwrap().separators.len(),
-            2
-        );
-        assert_eq!(
-            FormatSpec::parse("no spec", Vec::new()).unwrap_err(),
-            "Invalid format specification"
-        );
-        assert_eq!(
-            FormatSpec::parse("%%", Vec::new()).unwrap_err(),
-            "Invalid format specification"
-        );
-        assert_eq!(
-            FormatSpec::parse("", Vec::new()).unwrap_err(),
-            "Invalid format specification"
-        );
-    }
-}
+#[path = "format_tests.rs"]
+mod tests;

@@ -27,7 +27,7 @@ pub fn align_region(
     gap_extend: i32,
 ) -> (usize, usize, usize, usize, i32, usize, usize, usize, usize) {
     // NCBI BLAST: gap penalties are specified as positive values (cost), but used as negative in calculations
-    // Reference: ncbi-blast/c++/src/algo/blast/api/blast_nucl_options.cpp:198-229
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_nucl_options.cpp:198-229
     // Convert positive gap penalties to negative for internal use
     let gap_open = -gap_open;
     let gap_extend = -gap_extend;
@@ -75,7 +75,7 @@ pub fn align_region(
     // For true local alignment, we don't initialize leading gaps - they would be negative
     // and we'd rather start fresh (score 0) than pay gap penalties
     prev_m[BAND_WIDTH] = 0;
-    // tb_state[BAND_WIDTH] = TB_STOP; // Already initialized to STOP
+    // `tb_state` at `BAND_WIDTH` is already initialized to `TB_STOP`.
 
     // Process each row
     for i in 1..=m {

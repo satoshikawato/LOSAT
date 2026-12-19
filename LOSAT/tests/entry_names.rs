@@ -22,19 +22,21 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// One run with no `LOSAT_*` variable that chooses a code path, in LOSAT/.
-fn run(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Output {
+/// One run's command with no `LOSAT_*` variable that chooses a code path, in LOSAT/.
+fn command(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Command {
     let mut command = Command::new(program);
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
             command.env_remove(name);
         }
     }
+    command.current_dir(env!("CARGO_MANIFEST_DIR")).args(words);
     command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(words)
-        .output()
-        .unwrap()
+}
+
+/// The run of `command`.
+fn run(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Output {
+    command(program, words).output().unwrap()
 }
 
 fn shim(dir: &Path, name: &str) -> PathBuf {
@@ -46,22 +48,48 @@ fn install(dir: &Path) -> Output {
 }
 
 /// The programs that the binary links, in the order it lists them.
-const PROGRAMS: [&str; 14] = [
+const PROGRAMS: [&str; 22] = [
     "blastn",
     "blastp",
     "blastx",
     "tblastn",
     "tblastx",
     "psiblast",
+    "deltablast",
     "rpsblast",
     "rpstblastn",
     "makeblastdb",
     "blastdbcmd",
     "dustmasker",
     "segmasker",
+    "windowmasker",
     "convert2blastmask",
+    "makembindex",
+    "makeprofiledb",
     "rpsbproc",
+    "blastdb_aliastool",
+    "blastdbcheck",
+    "cleanup-blastdb-volumes.py",
+    "blast_formatter",
 ];
+
+/// The first line of NCBI's `<name> -version` (NCBI BLAST+ 2.17.0's programs, RpsbProc 0.5.1):
+/// the BLAST+ release `2.17.0+` for most programs, the program's own version for the maskers
+/// (`1.0.0`), rpsbproc (`0.5.1`) and makembindex (`2.17.0`), and the Python script's argparse
+/// form `%(prog)s 1.0` (no colon). LOSAT's first line is this, then LOSAT's name and version
+/// (`losat::wording::VERSION_LINE_SUFFIX`).
+pub(crate) fn ncbi_first_line(name: &str) -> String {
+    let version = match name {
+        "dustmasker" | "segmasker" | "windowmasker" => "1.0.0",
+        // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:388
+        "rpsbproc" => "0.5.1",
+        "makembindex" => "2.17.0",
+        // NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:40,152-153
+        "cleanup-blastdb-volumes.py" => return format!("{name} 1.0"),
+        _ => "2.17.0+",
+    };
+    format!("{name}: {version}")
+}
 
 /// The program names that `losat --install-shims` listed on standard output (one path per
 /// line): the file names without the executable suffix. The list must hold `PROGRAMS`.
@@ -92,17 +120,24 @@ fn a_shim_prints_what_the_subcommand_prints() {
     let installed = install(&dir);
     assert!(installed.status.success(), "{installed:?}");
     for name in installed_names(&installed).iter().map(String::as_str) {
-        // `blastn -version` is what tools read the version from (`blastn: 2.17.0+`; rpsbproc,
-        // which is not part of BLAST+, dustmasker and segmasker have their own: `rpsbproc: 0.5.1`,
-        // `dustmasker: 1.0.0`, `segmasker: 1.0.0`).
+        // `blastn -version` is what tools read BLAST's version from (ABRicate, Prokka): its first
+        // line is NCBI's, then LOSAT's name and version (`blastn: 2.17.0+ compatible (LOSAT
+        // 0.2.0)`; the Owner 2026-12-10 「Q-VERLINE=A」).
         let version = run(shim(&dir, name), &["-version"]);
         assert!(version.status.success(), "{name}: {version:?}");
-        let first_line = match name {
-            "rpsbproc" => "rpsbproc: 0.5.1\n".to_string(),
-            "dustmasker" => "dustmasker: 1.0.0\n".to_string(),
-            "segmasker" => "segmasker: 1.0.0\n".to_string(),
-            _ => format!("{name}: 2.17.0+\n"),
-        };
+        let first_line = format!(
+            "{} compatible (LOSAT {})\n",
+            ncbi_first_line(name),
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(
+            first_line,
+            format!(
+                "{}{}\n",
+                ncbi_first_line(name),
+                losat::wording::VERSION_LINE_SUFFIX
+            )
+        );
         assert!(
             version.stdout.starts_with(first_line.as_bytes()),
             "{name}: {version:?}"
@@ -220,7 +255,14 @@ fn installing_twice_is_fine_and_another_file_is_left_alone() {
     assert!(replaced.status.success(), "{replaced:?}");
     let version = run(shim(&moved, "blastx"), &["-version"]);
     assert!(
-        version.stdout.starts_with(b"blastx: 2.17.0+\n"),
+        version.stdout.starts_with(
+            concat!(
+                "blastx: 2.17.0+ compatible (LOSAT ",
+                env!("CARGO_PKG_VERSION"),
+                ")\n"
+            )
+            .as_bytes()
+        ),
         "{version:?}"
     );
     let help = run(losat(), &["-h"]);
@@ -243,7 +285,14 @@ fn the_default_directory_is_the_executables_and_the_links_are_relative() {
     assert!(installed.status.success(), "{installed:?}");
     let version = run(shim(&dir, "blastn"), &["-version"]);
     assert!(
-        version.stdout.starts_with(b"blastn: 2.17.0+\n"),
+        version.stdout.starts_with(
+            concat!(
+                "blastn: 2.17.0+ compatible (LOSAT ",
+                env!("CARGO_PKG_VERSION"),
+                ")\n"
+            )
+            .as_bytes()
+        ),
         "{version:?}"
     );
     #[cfg(unix)]
@@ -281,7 +330,19 @@ fn top_level_help_names_every_program() {
         assert!(text.contains("\nDESCRIPTION\n"), "{text}");
         assert!(text.contains("losat -install-shims [DIR]"), "{text}");
         // An "Other programs" line has a description.
-        for program in ["blastdbcmd", "dustmasker", "segmasker", "convert2blastmask"] {
+        for program in [
+            "blastdbcmd",
+            "dustmasker",
+            "segmasker",
+            "windowmasker",
+            "convert2blastmask",
+            "makembindex",
+            "makeprofiledb",
+            "blastdb_aliastool",
+            "blastdbcheck",
+            "cleanup-blastdb-volumes.py",
+            "blast_formatter",
+        ] {
             let line = text
                 .lines()
                 .find(|line| line.split_whitespace().next() == Some(program))
@@ -291,110 +352,79 @@ fn top_level_help_names_every_program() {
     }
 }
 
-/// Every search program's `-help` says which `-outfmt` numbers it writes and which take a field
-/// list (README's "Output formats" tables; `cli::outfmt_help`), and none of the old notes.
+/// The programs' argument errors are NCBI's reader's (its usage, the line of `=` and its two
+/// posts, exit status 1; line RG item K4i-2b) and LOSAT's refusals by name are one line after
+/// `Error: ` (status 1); both end with one line end, so that the shell prompt starts a line of its
+/// own. The top level's error (an unknown program) stays LOSAT's own, status 2.
 #[test]
-fn search_program_help_says_what_outfmt_writes() {
-    for (program, written, fields) in [
+fn argument_errors_and_refusals_end_with_a_line_end() {
+    for (words, ncbi) in [
         (
-            "blastn",
-            "Written: 0 to 18 and 20.",
-            "Formats 6, 7, 10 and 20 take",
+            &["blastn", "-query", "q.fa", "-subject", "q.fa", "-remote"][..],
+            false,
         ),
-        (
-            "blastp",
-            "Written: 0 to 16, 18 and 20.",
-            "Formats 6, 7, 10 and 20 take",
-        ),
-        (
-            "blastx",
-            "Written: 0 to 16, 18 and 20.",
-            "Formats 6, 7, 10 and 20 take",
-        ),
-        (
-            "tblastn",
-            "Written: 0 to 16, 18 and 20; with -in_pssm: 0 to 4, 6, 7 and 10.",
-            "Formats 6, 7, 10 and 20 take",
-        ),
-        (
-            "tblastx",
-            "Written: 0 to 16, 18 and 20.",
-            "Formats 6, 7, 10 and 20 take",
-        ),
-        (
-            "psiblast",
-            "Written: 0, 6, 7, 10 and 20; with -in_pssm: 0, 6 and 7.",
-            "Formats 6, 7, 10 and 20 take",
-        ),
-        (
-            "rpsblast",
-            "Written: 0, 6, 7 and 10.",
-            "Formats 6, 7 and 10 take",
-        ),
-    ] {
-        for flag in ["-help", "-h"] {
-            let help = run(losat(), &[program, flag]);
-            let text = String::from_utf8_lossy(&help.stdout).into_owned();
-            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            // blastx keeps the value name `<OUTFMT>` of its frozen Web ABI v1 error text.
-            let after = text
-                .split_once("-outfmt <SPEC> ")
-                .or_else(|| text.split_once("-outfmt <OUTFMT> "))
-                .unwrap_or_else(|| panic!("{program} {flag}: no -outfmt line\n{text}"))
-                .1;
-            assert!(
-                after.starts_with("Output format. "),
-                "{program} {flag}: {after}"
-            );
-            assert!(after.contains(written), "{program} {flag}: {after}");
-            assert!(after.contains(fields), "{program} {flag}: {after}");
-            assert!(
-                after.contains("a field list, for example -outfmt \"6 qseqid sseqid evalue\"")
-                    && after.contains("qaccver saccver pident length mismatch"),
-                "{program} {flag}: {after}"
-            );
-            for stale in [
-                "not yet ported",
-                "without custom fields",
-                "Supported formats",
-            ] {
-                assert!(!text.contains(stale), "{program} {flag}: {stale:?}");
-            }
-        }
-    }
-}
-
-/// LOSAT's own refusals and syntax errors (not NCBI's text) end with a line end, as clap's own
-/// errors do, so that the shell prompt starts a line of its own (`cli::command_line_message`).
-#[test]
-fn argument_refusals_end_with_a_line_end() {
-    for words in [
-        &["blastn", "-query", "q.fa", "-subject", "q.fa", "-html"][..],
-        &["blastn", "-query", "q.fa", "-subject", "q.fa", "-remote"],
-        &["blastn", "-no_such_option"],
-        &["blastn", "-query"],
-        &["makeblastdb", "-no_such_option"],
-        &["rpsbproc", "-no_such_option"],
-        &["no_such_program"],
+        (&["blastn", "-no_such_option"], true),
+        (&["blastn", "-query"], true),
+        (&["makeblastdb", "-no_such_option"], true),
+        (&["rpsbproc", "-no_such_option"], true),
     ] {
         let output = run(losat(), words);
-        assert_eq!(output.status.code(), Some(2), "{words:?} {output:?}");
+        assert_eq!(output.status.code(), Some(1), "{words:?} {output:?}");
         let text = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(text.starts_with("error: "), "{words:?}: {text:?}");
+        if ncbi {
+            assert!(text.starts_with("USAGE\n"), "{words:?}: {text:?}");
+            assert!(
+                text.contains(&format!("\n{}\n\nError: ", "=".repeat(72))),
+                "{words:?}: {text:?}"
+            );
+        } else {
+            assert!(
+                text.starts_with("Error: the NCBI BLAST+ option -"),
+                "{words:?}: {text:?}"
+            );
+            assert_eq!(text.lines().count(), 1, "{words:?}: {text:?}");
+        }
         assert!(
             text.ends_with('\n') && !text.ends_with("\n\n"),
             "{words:?}: {text:?}"
         );
+        for clap in ["error: ", "For more information"] {
+            assert!(!text.contains(clap), "{words:?}: {clap:?} in {text:?}");
+        }
     }
+    let output = run(losat(), &["no_such_program"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(text.starts_with("error: "), "{text:?}");
+    assert!(text.ends_with('\n') && !text.ends_with("\n\n"), "{text:?}");
 }
 
-/// No program's `-help` or `-h` text shows a source reference (they belong in `//` comments),
-/// and the hint at the foot of the help is true: `-h` prints the summary and `-help` the full
-/// text, so a hint names the other one in NCBI's single-dash form.
+/// No `-help` or `-h` text shows a source reference (they belong in `//` comments). The top
+/// level's help is LOSAT's, whose hint names the other form in NCBI's single-dash form. The
+/// programs' help is NCBI BLAST+ 2.17.0's text in LOSAT's words (line RG item K4i-2b): `-h` the
+/// short usage with NCBI's hint at its foot, `-help` the full text, `-help-full` the same but
+/// makeblastdb's (which also lists the hidden `-randomize`); `--help` is no word of theirs
+/// (NCBI's `Unknown argument`, status 1).
 #[test]
 fn help_has_no_source_references_and_a_true_footer() {
-    let mut programs = vec![""];
-    programs.extend([
+    let leaks = ["ncbi-blast/", "```", "Reference:", "NCBI reference"];
+    let mut texts = Vec::new();
+    for flag in ["-h", "-help", "--help"] {
+        let output = run(losat(), &[flag]);
+        assert!(output.status.success(), "{flag}: {output:?}");
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        for leak in leaks {
+            assert!(!text.contains(leak), "{flag}: {leak:?}\n{text}");
+        }
+        assert!(!text.contains("'--help'"), "{flag}\n{text}");
+        texts.push(text);
+    }
+    assert_eq!(texts[1], texts[2], "--help is -help");
+    assert_eq!(
+        texts[0].contains("(see more with '-help')"),
+        texts[1].contains("(see a summary with '-h')")
+    );
+    for program in [
         "blastn",
         "blastp",
         "blastx",
@@ -405,62 +435,49 @@ fn help_has_no_source_references_and_a_true_footer() {
         "rpstblastn",
         "makeblastdb",
         "rpsbproc",
-    ]);
-    for program in programs {
-        let words = |flag: &'static str| -> Vec<&'static str> {
-            if program.is_empty() {
-                vec![flag]
-            } else {
-                vec![program, flag]
-            }
-        };
+    ] {
         let mut texts = Vec::new();
-        for flag in ["-h", "-help", "--help"] {
-            let output = run(losat(), &words(flag));
+        for flag in ["-h", "-help", "-help-full"] {
+            let output = run(losat(), &[program, flag]);
             assert!(output.status.success(), "{program} {flag}: {output:?}");
+            assert!(output.stderr.is_empty(), "{program} {flag}: {output:?}");
             let text = String::from_utf8_lossy(&output.stdout).into_owned();
-            for leak in ["ncbi-blast/", "```", "Reference:", "NCBI reference"] {
+            for leak in leaks {
                 assert!(!text.contains(leak), "{program} {flag}: {leak:?}\n{text}");
             }
-            // No hint names `--help`, which the programs do not show.
-            assert!(!text.contains("'--help'"), "{program} {flag}\n{text}");
+            assert!(text.starts_with("USAGE\n"), "{program} {flag}\n{text}");
             texts.push(text);
         }
-        let (short, full) = (&texts[0], &texts[1]);
-        assert_eq!(full, &texts[2], "{program}: --help is -help");
-        // A hint at the foot of the short text promises a longer `-help`; one at the foot of
-        // the full text promises a shorter `-h`; no hint, no difference.
-        let short_hint = short.contains("(see more with '-help')");
-        let full_hint = full.contains("(see a summary with '-h')");
-        assert_eq!(short_hint, full_hint, "{program}");
-        if short_hint {
-            assert!(full.len() > short.len(), "{program}");
-        } else if program != "rpstblastn" {
-            assert_eq!(short, full, "{program}: -h and -help differ without a hint");
+        let (short, full, help_full) = (&texts[0], &texts[1], &texts[2]);
+        assert!(
+            short.ends_with(
+                "\nUse '-help' to print detailed descriptions of command line arguments\n"
+            ),
+            "{program}: {short}"
+        );
+        assert!(full.len() > short.len(), "{program}");
+        if program == "makeblastdb" {
+            assert!(!full.contains(" -randomize\n"), "{full}");
+            assert!(help_full.contains(" -randomize\n"), "{help_full}");
+        } else {
+            assert_eq!(full, help_full, "{program}: -help-full is -help");
         }
+        let output = run(losat(), &[program, "--help"]);
+        assert_eq!(output.status.code(), Some(1), "{program}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .ends_with("\nError:  Unknown argument: \"-help\"\n"),
+            "{program}: {output:?}"
+        );
     }
-    // The one search program whose long help differs from its summary.
-    let short = String::from_utf8_lossy(&run(losat(), &["blastn", "-h"]).stdout).into_owned();
-    let full = String::from_utf8_lossy(&run(losat(), &["blastn", "-help"]).stdout).into_owned();
-    assert!(
-        short
-            .trim_end()
-            .ends_with("Print help (see more with '-help')"),
-        "{short}"
-    );
-    assert!(
-        full.trim_end()
-            .ends_with("Print help (see a summary with '-h')"),
-        "{full}"
-    );
 }
 
 /// One form for LOSAT's refusal of an NCBI option by name, whatever the program and the other
 /// arguments are (blastn, blastp and blastx, with and without `-subject`: the same bytes but the
-/// program's name, exit status 2), and the hint of an argument error names `-help`, NCBI's form.
+/// program's name, exit status 1), after NCBI's reader took the command line (line RG item K4i-2b).
 #[test]
-fn refusals_by_name_have_one_form_and_the_hint_says_help() {
-    for option in ["-html", "-remote"] {
+fn refusals_by_name_have_one_form() {
+    for option in ["-remote"] {
         let mut forms = Vec::new();
         for program in ["blastn", "blastp", "blastx"] {
             for with_subject in [false, true] {
@@ -472,23 +489,35 @@ fn refusals_by_name_have_one_form_and_the_hint_says_help() {
                 }
                 words.push(option);
                 let output = run(losat(), &words);
-                assert_eq!(output.status.code(), Some(2), "{words:?} {output:?}");
+                assert_eq!(output.status.code(), Some(1), "{words:?} {output:?}");
                 assert!(output.stdout.is_empty(), "{words:?}");
                 let text = String::from_utf8(output.stderr).unwrap();
                 forms.push(text.replace(&program.to_uppercase(), "PROGRAM"));
             }
         }
         let expected =
-            format!("error: the NCBI BLAST+ option {option} is not supported by LOSAT's PROGRAM\n");
+            format!("Error: the NCBI BLAST+ option {option} is not supported by LOSAT's PROGRAM\n");
         assert!(forms.iter().all(|form| *form == expected), "{forms:?}");
     }
-    // blastx's other refusals by name (`-gilist`, `-use_sw_tback`) have the same form.
-    for option in ["-gilist", "-use_sw_tback"] {
-        let output = run(losat(), &["blastx", "-query", "q.fa", option]);
-        assert_eq!(output.status.code(), Some(2), "{option} {output:?}");
+    // blastx's remaining refusal by name (`-entrez_query` with `-remote`) has the same form
+    // (`-gilist`, `-ipglist`, and `-import_search_strategy` run now).
+    {
+        let option = "-entrez_query";
+        let argv = [
+            "blastx",
+            "-query",
+            "q.fa",
+            "-db",
+            "d",
+            "-entrez_query",
+            "x",
+            "-remote",
+        ];
+        let output = run(losat(), &argv);
+        assert_eq!(output.status.code(), Some(1), "{option} {output:?}");
         assert_eq!(
             String::from_utf8(output.stderr).unwrap(),
-            format!("error: the NCBI BLAST+ option {option} is not supported by LOSAT's BLASTX\n")
+            format!("Error: the NCBI BLAST+ option {option} is not supported by LOSAT's BLASTX\n")
         );
     }
 }
@@ -562,4 +591,168 @@ fn blastx_refuses_a_subject_over_5_000_000_residues_in_one_form() {
     );
     assert!(fs::read(&out).map_or(true, |bytes| bytes.is_empty()));
     fs::remove_dir_all(&dir).unwrap();
+}
+
+// The bioconda recipe's tests run `<program> -version` for every program the package links, and
+// its description names them: a program added to `PROGRAMS` goes into the recipe too (makembindex
+// had been left out of it). Not in a crate built from its package, which has no recipe.
+#[test]
+fn the_bioconda_recipe_tests_every_program() {
+    let recipe =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/bioconda/meta.yaml.template");
+    let Ok(recipe) = fs::read_to_string(&recipe) else {
+        assert!(
+            !Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../.git")
+                .exists(),
+            "{} is missing",
+            recipe.display()
+        );
+        return;
+    };
+    let description = recipe.split("description:").nth(1).unwrap_or_default();
+    for name in PROGRAMS {
+        assert!(
+            recipe.contains(&format!("    - {name} -version\n")),
+            "the recipe's tests have no `{name} -version`"
+        );
+        assert!(
+            description.contains(name),
+            "the recipe's description does not name {name}"
+        );
+    }
+}
+
+// A line of LOSAT's own on a standard error that cannot take it, a full device or a pipe whose
+// reader has gone, is dropped (`eprintln!` panicked there; `report::ostream::diag_line!`): the
+// run ends as it would have, with the report of the same run whose standard error takes the line.
+// `--install-shims` with a wrong command line or a directory it refuses ends with exit status 1;
+// the notice of a diagnostic variable that the build ignores leaves the run as it is, and so do
+// LOSAT's diagnostic lines, `LOSAT_STARTUP_TRACE`'s in a diagnostic build, `LOSAT_TIMING`'s and
+// `LOSAT_DIAGNOSTICS`'s. Each row's run with a working standard error writes its line first, in
+// either build, so no row passes where the line is not written. Line RG-T item W2h; RGCUT-1,
+// Owner 2026-12-04 Q-RGCUT=A.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
+    use std::process::Stdio;
+    fn sinks() -> [(&'static str, Stdio); 2] {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        [
+            ("full", full.into()),
+            ("closed", crate::closed_pipe::closed_pipe()),
+        ]
+    }
+    // `run` with `variable` set and standard output and error on `stdout` and `stderr`.
+    fn run_to(words: &[&str], variable: Option<&str>, stdout: Stdio, stderr: Stdio) -> Output {
+        let mut command = command(losat(), words);
+        if let Some(name) = variable {
+            command.env(name, "1");
+        }
+        command.stdout(stdout).stderr(stderr).output().unwrap()
+    }
+    let taken = temp_dir("w2h-taken");
+    fs::write(shim(&taken, "blastp"), "NCBI\n").unwrap();
+    // A query of 600 bases and a subject that holds 400 of them: a few hits.
+    let mut state = 1u32;
+    let bases: String = (0..600)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            char::from(b"ACGT"[(state >> 16) as usize % 4])
+        })
+        .collect();
+    let query = taken.join("q.fa");
+    let subject = taken.join("s.fa");
+    fs::write(&query, format!(">q1\n{bases}\n")).unwrap();
+    fs::write(
+        &subject,
+        format!(">s1\n{}{}\n", &bases[100..500], "ACGT".repeat(50)),
+    )
+    .unwrap();
+    let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
+    let taken = taken.to_str().unwrap();
+    let search = |program| {
+        [
+            program, "-query", query, "-subject", subject, "-outfmt", "6",
+        ]
+    };
+    // A default build writes the notice that it ignores the variable, a diagnostic build (CI's
+    // `--all-features`) the trace's lines.
+    let startup = if cfg!(feature = "diagnostics") {
+        "[startup] enter main"
+    } else {
+        "LOSAT_STARTUP_TRACE is ignored"
+    };
+    for (words, variable, status, line) in [
+        (
+            &["--install-shims", "a", "b"][..],
+            None,
+            1,
+            "usage: losat --install-shims",
+        ),
+        (
+            &["--install-shims", taken],
+            None,
+            1,
+            "losat --install-shims: ",
+        ),
+        (
+            &["blastn", "-version"],
+            Some("LOSAT_STARTUP_TRACE"),
+            0,
+            startup,
+        ),
+        (&search("blastn"), Some("LOSAT_TIMING"), 0, "[TIMING] "),
+        (
+            &search("tblastx"),
+            Some("LOSAT_DIAGNOSTICS"),
+            0,
+            "=== Phase 1a: ",
+        ),
+    ] {
+        let written = run_to(words, variable, Stdio::piped(), Stdio::piped());
+        assert_eq!(
+            written.status.code(),
+            Some(status),
+            "{words:?} {variable:?}: {written:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&written.stderr).contains(line),
+            "{words:?} {variable:?}: {written:?}"
+        );
+        for (sink, stderr) in sinks() {
+            let ran = run_to(words, variable, Stdio::piped(), stderr);
+            assert_eq!(
+                ran.status.code(),
+                Some(status),
+                "{words:?} {variable:?}, standard error {sink}: {ran:?}"
+            );
+            assert_eq!(ran.stdout, written.stdout, "{words:?} {variable:?} {sink}");
+        }
+    }
+    // The lines leave NCBI's `cerr` as it was: where the report cannot be written either, the
+    // run ends as the run without the variable ends (a failed notice marked `cerr` bad, and the
+    // run ended at another place).
+    let pairwise = [
+        "blastn", "-query", query, "-subject", subject, "-outfmt", "0",
+    ];
+    let sink = |index: usize| sinks().into_iter().nth(index).unwrap();
+    for (out, err) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let ((out_sink, stdout), (err_sink, stderr)) = (sink(out), sink(err));
+        let plain = run_to(&pairwise, None, stdout, stderr);
+        let (stdout, stderr) = (sink(out).1, sink(err).1);
+        let traced = run_to(&pairwise, Some("LOSAT_STARTUP_TRACE"), stdout, stderr);
+        assert_eq!(
+            traced.status, plain.status,
+            "standard output {out_sink}, standard error {err_sink}"
+        );
+    }
+    assert_eq!(
+        fs::read(shim(Path::new(taken), "blastp")).unwrap(),
+        b"NCBI\n"
+    );
+    fs::remove_dir_all(taken).unwrap();
 }

@@ -13,41 +13,10 @@ pub enum Xml2Target {
     Subjects(usize),
 }
 
-impl Xml2Target {
-    /// Whether the documents of the search hold each query's report back until the next query's
-    /// arrives (`reports_held`; `Xml2Document`): a `-subject` search. The writer is made for the
-    /// programs that do not iterate: psiblast's and tblastn `-in_pssm`'s XML formats are not
-    /// written yet (line PS, items PS15 and PS15b).
-    pub fn holds_back(self) -> bool {
-        reports_held(matches!(self, Self::Subjects(_)), false)
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:121, :196
-// ```c++
-//     m_IsBl2Seq = (m_DbName == kEmptyStr ? true : false);
-//     ...
-//     m_IsIterative = options.IsIterativeSearch();
-// ```
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:862-866
-// ```c++
-// CBlastOptions::IsIterativeSearch() const{
-//     switch ( GetProgram()) {
-//     	case ePSIBlast :
-//     	case ePSITblastn :
-//     	case eDeltaBlast :
-//     		return true;
-// ```
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2364, :2376-2377
-// ```c++
-// 	if((m_IsIterative) || (m_IsBl2Seq)) {
-// 		if(m_AccumulatedResults.empty()) {
-// 			_ASSERT(m_AccumulatedQueries->size() == 0);
-// 			...
-// 			CConstRef<CSeq_id> query_id = results.GetSeqId();
-// 			if(m_AccumulatedResults[0].GetSeqId()->Match(*query_id)) {
-// ```
-/// NCBI's `m_IsBl2Seq || m_IsIterative`: whether the XML2 and JSON documents of a search hold each
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:862-867
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2377, :2376-2377
+/// NCBI's `m_IsBl2Seq` or `m_IsIterative`: whether the XML2 and JSON documents of a search hold each
 /// query's report back until a result of a query whose Seq-id does not match arrives (or the
 /// epilog): a search of subject records (`subject_search`: `-subject`, no database name) or of an
 /// iterative program (`iterative`: psiblast, tblastn `-in_pssm`). The one rule behind the writer's
@@ -58,15 +27,9 @@ pub fn reports_held(subject_search: bool, iterative: bool) -> bool {
     subject_search || iterative
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:174-185
-// ```c++
-//         for (unsigned int i = 0; i < subjectsInfo->Size(); i++) {
-//             CConstRef<CSeq_id> subject_id = subjectsInfo->GetSeqId(i);
-//             ...
-//             m_SubjectIds.push_back(CAlignFormatUtil::GetBareId(*subject_id));
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:180-183
 // The Seq-id of a subject's Seq-loc is the `BestRank` best of its ids
-// (blast_fasta_input.cpp:458-466).
+// (blast_fasta_input.cpp:462-463).
 /// The `subjects` strings of the records `records` (their ids under `-parse_deflines`): the bare id
 /// of each record's best id; `None` for records read without the option.
 pub fn subject_names<'a>(
@@ -105,4 +68,66 @@ pub struct Xml2Run {
     /// (TBLASTN, TBLASTX); none otherwise.
     pub query_gencode: Option<i32>,
     pub db_gencode: Option<i32>,
+    /// The program type of the search where its program does not name it
+    /// (`report::record::RunRecord::program_type`; `None`: the program's own): an iterative
+    /// one's reports are held (`holds_back`, `iterative`), and the frames written are the
+    /// sequences' that the type translates.
+    pub program_type: Option<crate::report::record::ProgramType>,
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153, 585-595
+    /// Whether NCBI's formatter has dropped the queries from its scope before it makes the held
+    /// reports (`query_dropped`): psiblast's FASTA queries against a database, whose loop resets
+    /// the scope after each query's rounds (`ResetScopeHistory`), before the next query's first
+    /// result or the epilog makes the held report (deltablast's: the queries of each batch's trailing
+    /// run of results that join one held report, `QueryBatches::dropped_run`, `queries_dropped`). Its `Search` then names the query by its
+    /// Seq-loc's id (`AsFastaString`) without a title, and each `Hsp` is the catch's: its Seq-align
+    /// scores without coordinates or rows (`blast_xml::writer::write_caught_hsp`), unless the
+    /// database holds that id (`XmlQuery::found`). A `-subject`
+    /// search never resets its scope, and psiblast's PSSM query (`-in_pssm`, `-in_msa`) is not
+    /// reset either (`query_dropped`).
+    pub query_dropped: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-562
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// Whether the XML2 and JSON reports of a search are made after NCBI's formatter dropped its
+/// queries from the scope (`Xml2Run::query_dropped`): an iterative search (`iterative`) of FASTA
+/// queries (`fasta_queries`; not psiblast's PSSM query of `-in_pssm` or `-in_msa`, which is added
+/// to the scope once, outside the loop of queries that resets it) against a database
+/// (`subject_search` false: `ResetScopeHistory` does nothing for a search of subject records),
+/// for a query of its batch's trailing joined run (`last_of_batch`, `QueryBatches::dropped_run`:
+/// the run of the batch's last queries whose results join one held report, a run of one query
+/// where the last query's result joins none): the loop resets the scope after each batch, and a
+/// held report is made at the next result that does not join it, which for the queries before
+/// the batch's trailing run of a deltablast batch of one round comes inside the batch (psiblast's
+/// batches are of one query, psiblast_app.cpp:468; deltablast_app.cpp:236-242). The one rule of
+/// the programs' `Xml2Run`s.
+pub fn queries_dropped(
+    subject_search: bool,
+    iterative: bool,
+    fasta_queries: bool,
+    last_of_batch: bool,
+) -> bool {
+    iterative && fasta_queries && !subject_search && last_of_batch
+}
+
+impl Xml2Run {
+    /// Whether the search is an iterative program's (NCBI's `m_IsIterative`,
+    /// `ProgramType::is_iterative`: psiblast, tblastn `-in_pssm`): its reports are held
+    /// (`holds_back`), and the results of a database search are its rounds, `iterations`
+    /// (`s_FillBlastOutput`; a `-subject` search's are `bl2seq` all the same).
+    pub fn iterative(&self) -> bool {
+        self.program_type
+            .is_some_and(crate::report::record::ProgramType::is_iterative)
+    }
+
+    /// Whether the documents of the search hold each query's report back until the next query's
+    /// arrives (`reports_held`; `Xml2Document`): a `-subject` search, or an iterative one.
+    pub fn holds_back(&self) -> bool {
+        reports_held(
+            matches!(self.target, Xml2Target::Subjects(_)),
+            self.iterative(),
+        )
+    }
 }

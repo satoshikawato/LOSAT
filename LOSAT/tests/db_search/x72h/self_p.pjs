@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "self_p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "self_p",
+  "number-of-letters": 460,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-18T08:30:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50048,
+  "bytes-to-cache": 576,
+  "files": [
+    "self_p.pdb",
+    "self_p.phr",
+    "self_p.pin",
+    "self_p.pog",
+    "self_p.pos",
+    "self_p.pot",
+    "self_p.psq",
+    "self_p.ptf",
+    "self_p.pto"
+  ]
+}

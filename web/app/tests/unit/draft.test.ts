@@ -3,15 +3,19 @@ import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { InputRole, RegistryFile } from 'losat/domain';
 import type { EnginePrepareHint, StartResult, ValidationResult } from 'losat/ports';
-import { Coordinator, type EnqueueAllResult, type SearchRequest } from '../../src/application/coordinator';
+import { Coordinator, type EnqueueAllResult, type RunView, type SearchRequest } from '../../src/application/coordinator';
+import { isToolRun } from '../../src/application/run-kept';
 import { registryName } from '../../src/application/conffile';
-import { noSequenceOf, SearchDraft, type DraftSource } from '../../src/application/draft';
+import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, type DraftSource } from '../../src/application/draft';
+import { fastaParser, programById } from '../../src/domain/programs';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
+import { runEnd } from './support/run-end';
+import { until } from './support/wait';
 
 function setup(
   options: {
@@ -25,19 +29,18 @@ function setup(
 ) {
   let token = 0;
   const data = new DataService({
-    store: new MemoryBlockStore(),
+    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
   });
   const checks: string[] = [];
   const checkInput = data.checkInput.bind(data);
-  data.checkInput = async (program, role, revisionIds) => {
-    checks.push(`${program}|${role}|${revisionIds.join(',')}`);
-    return (options.checkInput ?? checkInput)(program, role, revisionIds);
+  data.checkInput = async (reader, revisionIds) => {
+    checks.push(`${reader.program}|${reader.role}|${revisionIds.join(',')}`);
+    return (options.checkInput ?? checkInput)(reader, revisionIds);
   };
   const fake = new FakeEngine();
   const validated: Array<readonly string[]> = [];
@@ -47,11 +50,11 @@ function setup(
   const engine = {
     describe: fake.describe.bind(fake),
     start: async (argv: readonly string[]): Promise<StartResult> =>
-      options.start?.(argv) ?? { ok: true, start: { conffile: null, logFile: null, dryRun: false } },
+      options.start?.(argv) ?? { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } },
     validate: async (argv: readonly string[], registry?: RegistryFile): Promise<ValidationResult> => {
       validated.push(argv);
       registries.push(registry);
-      return (await options.validate?.(argv, registry)) ?? { ok: true };
+      return (await options.validate?.(argv, registry)) ?? { ok: true, dataLoaders: true, parseDeflines: false };
     },
     prepare: (hint: EnginePrepareHint) => void prepared.push(hint),
   };
@@ -97,22 +100,9 @@ const file = (name: string, text: string) => new File([text], name, { type: 'tex
 const sourceOf = (draft: SearchDraft, role: InputRole, index = 0): DraftSource => draft.state.get()[role].sources[index]!;
 const datasetOf = (request: SearchRequest, role: InputRole) => {
   const input = request[role];
-  if (!('dataset' in input)) throw new Error('expected a dataset input');
+  if (input === undefined || !('dataset' in input)) throw new Error('expected a dataset input');
   return input.dataset;
 };
-
-/** Resolves when the run has completed. */
-function completed(coordinator: Coordinator, runId: string): Promise<void> {
-  return new Promise((resolve) => {
-    const check = () => {
-      if (coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)?.status !== 'completed') return;
-      unsubscribe();
-      resolve();
-    };
-    const unsubscribe = coordinator.state.subscribe(check);
-    check();
-  });
-}
 
 describe('SearchDraft inputs', () => {
   it('indexes pasted text and checks it with the engine', async () => {
@@ -124,6 +114,106 @@ describe('SearchDraft inputs', () => {
     expect(source.base?.records.map((r) => r.id)).toEqual(['q1', 'q2']);
     expect(source.check).toEqual({ state: 'ok', records: 2 });
     expect(source.head).toBe('>q1\nACGT\n>q2\nGGCC\n');
+  });
+
+  // Line WUX (2026-12-01): the card of a large input (NCBI pdbaa, 100.9 MB) said "Reading the records…" with no change for
+  // the whole read. It now shows how much of the source the scan has taken, and nothing once the read has ended: read,
+  // failed, or superseded by a newer read of the source (another reader kind, a reader changed while it was read, or a
+  // new pasted text).
+  it('shows the share of a source that the scan has taken while it is read, and none once the read has ended', async () => {
+    const { draft, data } = setup();
+    const indexSource = data.indexSource.bind(data);
+    const reads: Array<{
+      readonly program: string;
+      readonly role: InputRole;
+      readonly onRead: (read: number, size: number) => void;
+      end(error?: Error): void;
+    }> = [];
+    data.indexSource = (sourceId, reader, onRead) =>
+      new Promise((resolve, reject) => {
+        reads.push({
+          program: reader.program,
+          role: reader.role,
+          onRead: onRead!,
+          end: (error) => (error === undefined ? resolve(indexSource(sourceId, reader)) : reject(error)),
+        });
+      });
+    const percent = (role: InputRole, index = 0) => sourceOf(draft, role, index).readPercent;
+
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n')]);
+    await until(() => reads.length === 1);
+    expect(sourceOf(draft, 'query').status).toBe('indexing');
+    expect(percent('query')).toBeUndefined();
+    reads[0]!.onRead(1, 3);
+    expect(percent('query')).toBe(33);
+    reads[0]!.onRead(3, 3);
+    // The last range is scanned, but the records are not on the page yet.
+    expect(percent('query')).toBe(99);
+    reads[0]!.end();
+    await draft.idle();
+    expect(sourceOf(draft, 'query').status).toBe('ready');
+    expect(percent('query')).toBeUndefined();
+    reads[0]!.onRead(2, 3);
+    expect(percent('query')).toBeUndefined();
+
+    // A read that fails.
+    draft.addFiles('query', [file('b.fa', '>b\nACGT\n')]);
+    await until(() => reads.length === 2);
+    reads[1]!.onRead(1, 2);
+    expect(percent('query', 1)).toBe(50);
+    reads[1]!.end(new Error('the reader stopped'));
+    await draft.idle();
+    expect(sourceOf(draft, 'query', 1)).toMatchObject({ status: 'failed', error: 'the reader stopped' });
+    expect(percent('query', 1)).toBeUndefined();
+    draft.removeSource('query', sourceOf(draft, 'query', 1).key);
+
+    // Another program reads the subject with the other reader kind: the new read starts from nothing, and the first
+    // read's share no longer shows.
+    draft.addFiles('subject', [file('s.fa', '>s\nACGT\n')]);
+    await until(() => reads.length === 3);
+    reads[2]!.onRead(1, 4);
+    expect(percent('subject')).toBe(25);
+    draft.setProgram('blastx');
+    await until(() => reads.length === 4);
+    expect(reads[3]).toMatchObject({ program: 'blastx', role: 'subject' });
+    expect(percent('subject')).toBeUndefined();
+    reads[2]!.onRead(3, 4);
+    expect(percent('subject')).toBeUndefined();
+    reads[3]!.onRead(2, 4);
+    expect(percent('subject')).toBe(50);
+    reads[2]!.end();
+    reads[3]!.end();
+    await draft.idle();
+    expect(sourceOf(draft, 'subject').status).toBe('ready');
+    expect(percent('subject')).toBeUndefined();
+
+    // The program changes while a pasted text is read, to one that reads the query with the same reader kind: the text
+    // is read again once the first read ends, and the second read starts from nothing.
+    draft.setPaste('query', '>p\nACGT\n');
+    await until(() => reads.length === 5);
+    reads[4]!.onRead(2, 2);
+    expect(percent('query')).toBe(99);
+    draft.setProgram('tblastx');
+    await until(() => reads.length === 6);
+    expect(reads[5]).toMatchObject({ program: 'tblastx', role: 'subject' });
+    expect(percent('query')).toBe(99);
+    reads[4]!.end();
+    await until(() => reads.length === 7);
+    expect(reads[6]).toMatchObject({ program: 'tblastx', role: 'query' });
+    expect(percent('query')).toBeUndefined();
+    reads[6]!.onRead(1, 2);
+    expect(percent('query')).toBe(50);
+
+    // A newer pasted text supersedes the read of the older one.
+    draft.setPaste('query', '>p\nACGTA\n');
+    expect(percent('query')).toBeUndefined();
+    await until(() => reads.length === 8);
+    reads[6]!.onRead(2, 2);
+    expect(percent('query')).toBeUndefined();
+    for (const read of reads.slice(5)) read.end();
+    await draft.idle();
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', origin: 'paste' });
+    expect(percent('query')).toBeUndefined();
   });
 
   // Line WQA's sweep, D4 (2026-11-19): an input without residues is read and run as the command line
@@ -200,8 +290,13 @@ describe('SearchDraft inputs', () => {
     const { draft } = setup();
     draft.setPaste('query', '\uFEFF>q1\nACGT\n');
     await draft.idle();
-    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', lead: { mark: 'UTF-8' } });
-    expect(sourceOf(draft, 'query').error).toContain("doesn't look like plausible data");
+    // The reader's error ends the records before the first: a run ends with it, as the command line
+    // does, so the check warns (line WQA's D10, 2026-11-19).
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', lead: { mark: 'UTF-8' } });
+    expect(sourceOf(draft, 'query').base?.records).toEqual([]);
+    expect(sourceOf(draft, 'query').base?.readerError?.message).toContain("doesn't look like plausible data");
+    expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok', records: 0, readerError: expect.stringContaining('LOSAT query error: FASTA input: Near line 1') });
+    expect(draft.readiness()).toMatch(/^Add the subject/);
     draft.removeByteOrderMark('query');
     await draft.idle();
     expect(draft.state.get().query.paste).toBe('>q1\nACGT\n');
@@ -255,7 +350,9 @@ describe('SearchDraft inputs', () => {
   it('checks the inputs again for another program, and reads them again when it reads the role with another kind', async () => {
     const { draft, checks } = setup();
     draft.setPaste('query', '>a\nMKLV\n');
-    draft.setPaste('subject', '>s\n$$$$\n');
+    // A record over 2147483647 letters, which LOSAT refuses: the subject cannot be read (gap lines and data
+    // lines that are not plausible are read since line WQA's D13 and D10).
+    draft.setPaste('subject', '>s\nAC\n>?2147483647\nAC\n');
     await draft.idle();
     const revision = sourceOf(draft, 'query').base!.revisionId;
     expect(sourceOf(draft, 'query').base!.records[0]!.length).toBe(3);
@@ -276,7 +373,9 @@ describe('SearchDraft inputs', () => {
     expect(sourceOf(draft, 'query').base!.records[0]!.length).toBe(4);
   });
 
-  it('keeps the records left out and the region of a source through a mode that reads it with the other kind (WA-IN-01)', async () => {
+  // Line WQA's D16 (Owner Q2=B): exclusions survive mode changes across reader kinds, while each
+  // reader keeps its own subrange (nucleotide vs protein coordinates).
+  it('keeps the records left out across a mode change, and keeps the region for each kind (D16, WA-IN-01)', async () => {
     const { draft, data } = setup();
     const added: string[] = [];
     const indexed: string[] = [];
@@ -305,8 +404,8 @@ describe('SearchDraft inputs', () => {
 
     draft.setProgram('blastp');
     await draft.idle();
-    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', parser: 2, excluded: [] });
-    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'ready', parser: 2, excluded: [] });
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', parser: 2, excluded: [1, 2] });
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'ready', parser: 2, excluded: [1] });
     // The other kind's table is not the region's record.
     expect(draft.region('query')).toBeUndefined();
 
@@ -329,28 +428,89 @@ describe('SearchDraft inputs', () => {
     expect(sourceOf(draft, 'query').excluded).toEqual([1, 2]);
   });
 
-  it('keeps the exclusions of each kind apart, and takes them back when the exclusions of the other kind change', async () => {
+  // Line WQA's D16 (Owner Q2=B): exclusions edited after a mode switch persist when switching back,
+  // duplicate/untitled records stay distinct, newly parsed records enter as included, and
+  // clearing/replacing/removing sources leaves no stale exclusions.
+  it('persists exclusion changes across mode switches, admits only newly parsed records, and leaks nothing on replace (D16)', async () => {
     const { draft } = setup();
+    const excludedOf = (role: 'query' | 'subject', index = 0) => sourceOf(draft, role, index).excluded;
     draft.setPaste('query', '>a\nMKLV\n>b\nMKLV\n>c\nMKLV\n');
     await draft.idle();
     draft.setIncluded('query', 'paste', [0], false);
     draft.setProgram('blastp');
     await draft.idle();
+    expect(excludedOf('query')).toEqual([0]);
+    // Exclude c and re-include a under BLASTP: switching across all other modes keeps that selection.
+    draft.setIncluded('query', 'paste', [2], false);
+    draft.setIncluded('query', 'paste', [0], true);
+    await draft.idle();
+    for (const mode of ['blastn', 'tblastx', 'blastx', 'tblastn'] as const) {
+      draft.setProgram(mode);
+      await draft.idle();
+      expect(excludedOf('query')).toEqual([2]);
+    }
+
+    // Newly parsed records under another reader: under kind 1 (nucleotide), r1 has only protein-only
+    // letters before an invalid line, so kind 1 stops at r1 with readerError (only r0 parsed).
+    // Under kind 2 (protein), r1 stores 6 residues before that line, so r0, r1 and r2 are parsed.
+    draft.setProgram('blastn');
+    draft.setPaste('query', '>r0\nACGT\n>r1\nEFFILP\n@@@@@@\n>r2\nACGT\n');
+    await draft.idle();
+    expect(sourceOf(draft, 'query').base!.records.map((r) => r.id)).toEqual(['r0']);
+    draft.setIncluded('query', 'paste', [0], false);
+    await draft.idle();
+    expect(excludedOf('query')).toEqual([0]);
+
+    draft.setProgram('blastp');
+    await draft.idle();
+    expect(sourceOf(draft, 'query').base!.records.map((r) => r.id)).toEqual(['r0', 'r1', 'r2']);
+    // r0 stays excluded; r1 and r2 are new to the protein reader and enter as included.
+    expect(excludedOf('query')).toEqual([0]);
+    // Exclude r2 in BLASTP, switch to BLASTN (r2 not in kind-1 table), then back to BLASTP: r2 stays excluded.
     draft.setIncluded('query', 'paste', [2], false);
     await draft.idle();
     draft.setProgram('blastn');
     await draft.idle();
-    expect(sourceOf(draft, 'query').excluded).toEqual([0]);
+    expect(excludedOf('query')).toEqual([0]);
     draft.setProgram('blastp');
     await draft.idle();
-    expect(sourceOf(draft, 'query').excluded).toEqual([2]);
-    draft.setIncluded('query', 'paste', [1], false);
+    expect(excludedOf('query')).toEqual([0, 2]);
+
+    // Duplicate IDs and untitled records: excluding only the first does not exclude the second.
+    const dupFasta = '>dup\nACGT\n>dup\nGGCC\n';
     draft.setProgram('blastn');
+    draft.setPaste('query', `${dupFasta}>\nACGT\n>\nTTAA\n`);
     await draft.idle();
-    expect(sourceOf(draft, 'query').excluded).toEqual([0]);
+    draft.setIncluded('query', 'paste', [0, 3], false);
     draft.setProgram('blastp');
     await draft.idle();
-    expect(sourceOf(draft, 'query').excluded).toEqual([1, 2]);
+    expect(excludedOf('query')).toEqual([0, 3]);
+
+    // Replacing paste, clearing paste, and removing/re-adding a file leak no stale exclusions.
+    draft.setPaste('query', dupFasta);
+    await draft.idle();
+    expect(excludedOf('query')).toEqual([]);
+    draft.setIncluded('query', 'paste', [0], false);
+    draft.setPaste('query', '');
+    await draft.idle();
+    draft.setPaste('query', dupFasta);
+    await draft.idle();
+    expect(excludedOf('query')).toHaveLength(0);
+
+    const sample = file('sample.fa', '>x\nACGT\n>y\nGGCC\n');
+    draft.addFiles('subject', [sample]);
+    await draft.idle();
+    const firstKey = sourceOf(draft, 'subject').key;
+    draft.setIncluded('subject', firstKey, [0], false);
+    // Adding a second file with identical content gets no exclusions from the first.
+    draft.addFiles('subject', [file('other.fa', '>x\nACGT\n>y\nGGCC\n')]);
+    await draft.idle();
+    expect([excludedOf('subject', 0), excludedOf('subject', 1)]).toEqual([[0], []]);
+    // Removing and re-adding the first file clears its exclusions.
+    draft.removeSource('subject', firstKey);
+    draft.addFiles('subject', [sample]);
+    await draft.idle();
+    expect(excludedOf('subject', 1)).toEqual([]);
   });
 
   it('does not let the read of a kind that was left replace the table that the way back restored', async () => {
@@ -368,7 +528,7 @@ describe('SearchDraft inputs', () => {
     expect(sourceOf(draft, 'query').base!.parser).toBe(1);
   });
 
-  it('keeps each source of a role through the round trip, and a source removed on the way stays removed', async () => {
+  it('keeps each source of a role and its exclusions through the round trip, and a source removed on the way stays removed', async () => {
     const { draft, requests } = setup();
     draft.setPaste('query', '>q\nACGT\n>r\nACGT\n');
     draft.addFiles('query', [file('a.fa', '>a1\nACGT\n>a2\nACGT\n'), file('b.fa', '>b1\nACGT\n>b2\nACGT\n>b3\nACGT\n')]);
@@ -383,7 +543,7 @@ describe('SearchDraft inputs', () => {
 
     draft.setProgram('blastp');
     await draft.idle();
-    expect(draft.state.get().query.sources.map((source) => source.excluded)).toEqual([[], [], []]);
+    expect(draft.state.get().query.sources.map((source) => source.excluded)).toEqual([[0], [1], [0, 2]]);
     draft.removeSource('query', a!.key);
     await draft.idle();
 
@@ -431,13 +591,336 @@ describe('SearchDraft inputs', () => {
     expect(draft.region('query')).toEqual({ start: '2', stop: '12' });
   });
 
+  // Line WQA's D13 (c) and D16, 2026-11-20: the engine's reader refuses a first line that may be a Seq-id in the CLI's
+  // words with the data loaders on, and reads it as data with `[BLAST] DATA_LOADERS=none` of -conffile, as the CLI does.
+  // The validation says which; the draft reads a refused source again, and checks the others again, with that reader.
+  it("reads and checks the sources with the data loaders of the argv's registry, as the CLI reads them", async () => {
+    const { draft, data } = setup({
+      start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'nol.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
+      validate: (argv, registry) => ({ ok: true, dataLoaders: !(argv.includes('-conffile') && registry !== undefined), parseDeflines: false }),
+    });
+    const readers: string[] = [];
+    const indexSource = data.indexSource.bind(data);
+    const seqId = (program: string) =>
+      `the first line of the query ("2HHB") is not a defline and may be a sequence identifier that NCBI BLAST+ fetches through a data loader (from GenBank or a BLAST database), which is not supported by LOSAT's ${program.toUpperCase()} (start the query with a '>' defline, or set DATA_LOADERS=none in the [BLAST] section of .ncbirc)`;
+    const checks: string[] = [];
+    const checkInput = data.checkInput.bind(data);
+    data.checkInput = async (reader, revisionIds) => {
+      checks.push(`${reader.program}|${reader.role}|${reader.dataLoaders}`);
+      return checkInput(reader, revisionIds);
+    };
+    data.indexSource = async (sourceId, reader) => {
+      readers.push(`${reader.program}|${reader.role}|${reader.dataLoaders}`);
+      // The engine's reader with the loaders on refuses the first line (the FakeScanner does not take Seq-ids).
+      if (reader.dataLoaders) throw new Error(seqId(reader.program));
+      return indexSource(sourceId, reader);
+    };
+    draft.setPaste('query', '2HHB\nMKLV\n');
+    await draft.idle();
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', error: seqId('blastn') });
+    // Another program: the refusal names it, so the source is read again with its reader.
+    draft.setProgram('tblastx');
+    await draft.idle();
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', error: seqId('tblastx') });
+    expect(readers).toEqual(['blastn|query|true', 'tblastx|query|true']);
+    draft.setExtra('-conffile nol.ini');
+    draft.setConffile(file('nol.ini', '[BLAST]\nDATA_LOADERS=none\n'));
+    await draft.idle();
+    expect(draft.state.get().dataLoaders).toBe(false);
+    expect(sourceOf(draft, 'query').status).toBe('ready');
+    expect(readers.at(-1)).toBe('tblastx|query|false');
+    expect(checks.at(-1)).toBe('tblastx|query|false');
+    // Without the file, the loaders are on again: the table read with them off is checked again with them on.
+    draft.setExtra('');
+    await draft.idle();
+    expect(draft.state.get().dataLoaders).toBe(true);
+    expect(checks.at(-1)).toBe('tblastx|query|true');
+  });
+
+  // line WQA's D13 round 3, L1, 2026-11-20: the engine gives the data loaders of the registry of -conffile also when it
+  // refuses another option of the argv, and the draft reads the inputs with them: the card does not ask for
+  // DATA_LOADERS=none that the chosen file already sets while the argv is invalid.
+  it('reads the sources with the data loaders of the registry while another option is refused', async () => {
+    const { draft, data } = setup({
+      start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'nol.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
+      validate: (argv, registry) => {
+        const dataLoaders = !(argv.includes('-conffile') && registry !== undefined);
+        return argv.includes('-unknown_option') ? { ok: false, message: 'Unexpected extra argument: -unknown_option', dataLoaders, parseDeflines: false } : { ok: true, dataLoaders, parseDeflines: false };
+      },
+    });
+    const readers: string[] = [];
+    const indexSource = data.indexSource.bind(data);
+    data.indexSource = async (sourceId, reader) => {
+      readers.push(`${reader.program}|${reader.dataLoaders}`);
+      if (reader.dataLoaders) throw new Error('the first line of the query ("2HHB") is not a defline and may be a sequence identifier');
+      return indexSource(sourceId, reader);
+    };
+    draft.setPaste('query', '2HHB\nMKLV\n');
+    draft.setExtra('-conffile nol.ini -unknown_option');
+    draft.setConffile(file('nol.ini', '[BLAST]\nDATA_LOADERS=none\n'));
+    await draft.idle();
+    expect(draft.state.get().validation.state).toBe('invalid');
+    expect(draft.state.get().dataLoaders).toBe(false);
+    expect(sourceOf(draft, 'query').status).toBe('ready');
+    expect(readers.at(-1)).toBe('blastn|false');
+  });
+
+  // An index that is running when the reader changes ends with the old reader's records or refusal; the input is read
+  // again with the reader in force, whatever the order (line WQA's D13 round 2, M1, 2026-11-20; the review's probe).
+  describe('an index that is running when its reader changes reads the input again with the reader in force', () => {
+    const seqId = (program: string) =>
+      `the first line of the query ("2HHB") is not a defline and may be a sequence identifier that NCBI BLAST+ fetches through a data loader (from GenBank or a BLAST database), which is not supported by LOSAT's ${program.toUpperCase()} (start the query with a '>' defline, or set DATA_LOADERS=none in the [BLAST] section of .ncbirc)`;
+    const until = async (condition: () => boolean): Promise<void> => {
+      for (let i = 0; i < 400 && !condition(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(condition()).toBe(true);
+    };
+
+    it('-conffile turns the data loaders off while a refused first line is read with them on', async () => {
+      const { draft, data } = setup({
+        start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'nol.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
+        validate: (argv, registry) => ({ ok: true, dataLoaders: !(argv.includes('-conffile') && registry !== undefined), parseDeflines: false }),
+      });
+      const readers: string[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const indexSource = data.indexSource.bind(data);
+      data.indexSource = async (sourceId, reader) => {
+        readers.push(`${reader.program}|${reader.dataLoaders}`);
+        // A large input: the reader with the loaders on takes a while, then refuses the first line.
+        if (reader.dataLoaders) {
+          await gate;
+          throw new Error(seqId(reader.program));
+        }
+        return indexSource(sourceId, reader);
+      };
+      draft.setPaste('query', '2HHB\nMKLV\n');
+      await until(() => readers.length === 1);
+      draft.setExtra('-conffile nol.ini');
+      draft.setConffile(file('nol.ini', '[BLAST]\nDATA_LOADERS=none\n'));
+      await until(() => draft.state.get().dataLoaders === false);
+      release();
+      await draft.idle();
+      expect(readers).toEqual(['blastn|true', 'blastn|false']);
+      expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', name: 'query.fa' });
+      expect(sourceOf(draft, 'query').error).toBeUndefined();
+    });
+
+    it('the program changes while the input is read', async () => {
+      const { draft, data } = setup();
+      const readers: string[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      data.indexSource = async (_sourceId, reader) => {
+        readers.push(`${reader.program}|${reader.dataLoaders}`);
+        if (reader.program === 'blastn') await gate;
+        throw new Error(seqId(reader.program));
+      };
+      draft.setPaste('query', '2HHB\nACGT\n');
+      await until(() => readers.length === 1);
+      draft.setProgram('tblastx');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      release();
+      await draft.idle();
+      expect(readers).toEqual(['blastn|true', 'tblastx|true']);
+      expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', error: seqId('tblastx') });
+    });
+
+    it('records read with the loaders off, ending after they turned on again, are read again (and refused)', async () => {
+      const { draft, data } = setup({
+        start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'nol.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
+        validate: (argv, registry) => ({ ok: true, dataLoaders: !(argv.includes('-conffile') && registry !== undefined), parseDeflines: false }),
+      });
+      draft.setExtra('-conffile nol.ini');
+      draft.setConffile(file('nol.ini', '[BLAST]\nDATA_LOADERS=none\n'));
+      await draft.idle();
+      expect(draft.state.get().dataLoaders).toBe(false);
+      const readers: string[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const indexSource = data.indexSource.bind(data);
+      data.indexSource = async (sourceId, reader) => {
+        readers.push(`${reader.program}|${reader.dataLoaders}`);
+        if (reader.dataLoaders) throw new Error(seqId(reader.program));
+        await gate;
+        return indexSource(sourceId, reader);
+      };
+      draft.setPaste('query', '2HHB\nMKLV\n');
+      await until(() => readers.length === 1);
+      draft.setExtra('');
+      await until(() => draft.state.get().dataLoaders);
+      release();
+      await draft.idle();
+      expect(readers).toEqual(['blastn|false', 'blastn|true']);
+      expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', error: seqId('blastn') });
+    });
+
+    it('-parse_deflines clears cached tables and rescans every ready source, and restarts an in-flight scan', async () => {
+      const { draft, data } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+      });
+      const scans: string[] = [];
+      const indexSource = data.indexSource.bind(data);
+      data.indexSource = async (sourceId, reader) => {
+        scans.push(`${reader.program}|${reader.role}|${reader.parseDeflines}`);
+        return indexSource(sourceId, reader);
+      };
+      draft.setPaste('query', '>q1\nACGT\n');
+      draft.setPaste('subject', '>sp|P99995.1|NAME_W\nACGT\n');
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(false);
+      expect(scans).toEqual(['blastn|query|false', 'blastn|subject|false']);
+      // Turning -parse_deflines on must bypass cached tables even though the parser kind stays the same.
+      draft.setExtra('-parse_deflines');
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(true);
+      expect(scans).toEqual(['blastn|query|false', 'blastn|subject|false', 'blastn|query|true', 'blastn|subject|true']);
+      // Turning it off rescans back to parseDeflines=false rather than reusing stale cached tables.
+      draft.setExtra('');
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(false);
+      expect(scans).toEqual([
+        'blastn|query|false',
+        'blastn|subject|false',
+        'blastn|query|true',
+        'blastn|subject|true',
+        'blastn|query|false',
+        'blastn|subject|false',
+      ]);
+      // In-flight scan started with parseDeflines=false must re-run when -parse_deflines turns on mid-scan.
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const inflight: string[] = [];
+      data.indexSource = async (sourceId, reader) => {
+        inflight.push(`${reader.role}|${reader.parseDeflines}`);
+        if (reader.role === 'subject' && !reader.parseDeflines) await gate;
+        return indexSource(sourceId, reader);
+      };
+      draft.setPaste('subject', '>sp|P99995.1|NAME_W\nACGTACGT\n');
+      await until(() => inflight.length === 1);
+      draft.setExtra('-parse_deflines');
+      await until(() => draft.state.get().parseDeflines === true);
+      release();
+      await draft.idle();
+      expect(inflight).toEqual(['subject|false', 'query|true', 'subject|true']);
+    });
+
+    it('keeps parseDeflines and triggers no rescan when a mid-edit argv fails to parse (Finding 3)', async () => {
+      const { draft, data } = setup({
+        validate: (argv) => {
+          if (argv.includes('-evalue') && argv[argv.indexOf('-evalue') + 1] === undefined) {
+            return { ok: false, message: 'Argument "-evalue". Value is missing', dataLoaders: true };
+          }
+          return { ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') };
+        },
+      });
+      const scans: string[] = [];
+      const origIndex = data.indexSource.bind(data);
+      data.indexSource = async (id, reader) => {
+        scans.push(`${reader.role}|${reader.parseDeflines}`);
+        return origIndex(id, reader);
+      };
+      draft.setPaste('query', '>q1\nACGT\n>q2\nACGT\n>q3\nACGT\n');
+      draft.setExtra('-parse_deflines');
+      await draft.idle();
+      draft.setIncluded('query', sourceOf(draft, 'query').key, [0, 2], false);
+      expect([draft.state.get().parseDeflines, sourceOf(draft, 'query').excluded]).toEqual([true, [0, 2]]);
+      const scansBefore = scans.length;
+      // Typing an incomplete option makes validation omit parseDeflines: no rescan, exclusions stay.
+      draft.setExtra('-parse_deflines -evalue');
+      await draft.idle();
+      expect([draft.state.get().validation.state, draft.state.get().parseDeflines, scans.length, sourceOf(draft, 'query').excluded]).toEqual([
+        'invalid',
+        true,
+        scansBefore,
+        [0, 2],
+      ]);
+    });
+
+    it('keeps exclusions in excludedKeys across -parse_deflines changes (Finding 4)', async () => {
+      const { draft, data } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+      });
+      const baseIndex = data.indexSource.bind(data);
+      data.indexSource = async (sourceId, reader) => {
+        const rev = await baseIndex(sourceId, reader);
+        if (reader.role === 'subject' && reader.parseDeflines) {
+          // Simulate a subject where record 0 (`>sp|P99995.1|X`) changes length under -parse_deflines
+          // and record 3 disappears past a reader stop, while records 1 and 2 keep their offsets/lengths.
+          return {
+            ...rev,
+            records: rev.records.slice(0, 3).map((rec, i) => (i === 0 ? { ...rec, length: rec.length + 10 } : rec)),
+          };
+        }
+        return rev;
+      };
+      // Source without other-molecule records: 2 exclusions survive adding and removing -parse_deflines.
+      draft.setPaste('query', '>q1\nACGT\n>q2\nCCCC\n>q3\nGGGG\n');
+      // Source with an other-molecule record whose length changes and a trailing record that disappears
+      // under -parse_deflines (s3 leaves the table and comes back excluded, per line WQA D16).
+      draft.setPaste('subject', '>sp|P99995.1|X\nACGT\n>s1\nCCCC\n>s2\nGGGG\n>s3\nTTTT\n');
+      await draft.idle();
+      draft.setIncluded('query', sourceOf(draft, 'query').key, [0, 1], false);
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [1, 3], false);
+      expect([sourceOf(draft, 'query').excluded, sourceOf(draft, 'subject').excluded]).toEqual([
+        [0, 1],
+        [1, 3],
+      ]);
+
+      for (const [extra, wantPd, wantSubj] of [
+        ['-parse_deflines', true, [1]],
+        ['', false, [1, 3]],
+      ] as const) {
+        draft.setExtra(extra);
+        await draft.idle();
+        expect([draft.state.get().parseDeflines, sourceOf(draft, 'query').excluded, sourceOf(draft, 'subject').excluded]).toEqual([
+          wantPd,
+          [0, 1],
+          wantSubj,
+        ]);
+      }
+    });
+
+    it('keeps the key of a record absent from the current table across a -parse_deflines change (D16 + X7-5)', async () => {
+      const { draft } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+      });
+      const ids = () => sourceOf(draft, 'query').base!.records.map((r) => r.id);
+      const excluded = () => sourceOf(draft, 'query').excluded;
+      draft.setPaste('query', '>r0\nACGT\n>r1\nEFFILP\n@@@@@@\n>r2\nACGT\n');
+      await draft.idle();
+      draft.setProgram('blastp');
+      await draft.idle();
+      expect(ids()).toEqual(['r0', 'r1', 'r2']);
+      draft.setIncluded('query', 'paste', [2], false);
+      await draft.idle();
+      draft.setProgram('blastn');
+      await draft.idle();
+      expect(ids()).toEqual(['r0']);
+      draft.setIncluded('query', 'paste', [0], false);
+      await draft.idle();
+      expect(excluded()).toEqual([0]);
+      // Control without the toggle: back to blastp keeps r0 and r2.
+      draft.setProgram('blastp');
+      await draft.idle();
+      const control = [...excluded()];
+      draft.setProgram('blastn');
+      await draft.idle();
+      draft.setExtra('-parse_deflines');
+      await draft.idle();
+      expect([draft.state.get().parseDeflines, excluded()]).toEqual([true, [0]]);
+      draft.setProgram('blastp');
+      await draft.idle();
+      expect({ control, afterToggle: excluded() }).toEqual({ control: [0, 2], afterToggle: [0, 2] });
+    });
+  });
+
   it('reads a text pasted just before a program change once, with the new kind', async () => {
     const { draft, data } = setup();
     const kinds: number[] = [];
     const indexSource = data.indexSource.bind(data);
-    data.indexSource = async (sourceId, parser) => {
-      kinds.push(parser);
-      return indexSource(sourceId, parser);
+    data.indexSource = async (sourceId, reader) => {
+      kinds.push(fastaParser(programById(reader.program), reader.role));
+      return indexSource(sourceId, reader);
     };
     draft.setPaste('query', '>a\nMKLV\n>b\nMKLV\n');
     draft.setProgram('blastp');
@@ -487,7 +970,7 @@ describe('SearchDraft gives the data layer back the sources it no longer shows (
     await draft.idle();
     for (const text of ['>q\nAC\n', '>q\nACG\n', '>q\nACGT\n']) draft.setPaste('query', text);
     await draft.idle();
-    draft.addFiles('subject', [file('bad.fa', '\uFEFF>s\nACGT\n')]);
+    draft.addFiles('subject', [file('bad.fa', '>s\nACGT\n>?2147483647\nAC\n')]);
     await draft.idle();
     expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed' });
     expect(held()).toEqual({ sources: shown(draft), revisionSources: shown(draft) });
@@ -531,9 +1014,10 @@ describe('SearchDraft gives the data layer back the sources it no longer shows (
     expect(dropped).toEqual([subject, query]);
     expect(held()).toEqual({ sources: [], revisionSources: [] });
     const run = coordinator.state.get().runs[0]!;
+    if (run.snapshot.kind === 'tool') throw new Error('expected search run');
     expect(new TextDecoder().decode(run.snapshot.subject.bytes)).toBe('>s\nACGTACGT\n');
     expect(run.snapshot.subject.records).toEqual([{ id: 's', length: 8 }]);
-    await completed(coordinator, run.snapshot.runId);
+    await runEnd(coordinator, run.snapshot.runId);
     expect(await coordinator.readOutput(run.snapshot.runId, 6)).toContain('q\ts\t');
   });
 
@@ -870,6 +1354,7 @@ describe('SearchDraft accessions from the fastest source (line WF-3)', () => {
 
 describe('SearchDraft accessions by groups, one site a press (line WF-5)', () => {
   const C1 = '>C_AA004835.1 SARS-CoV-2\nMESLVPGFNE\n';
+  // Test protein: the first residues of E. coli AsnA (RefSeq NP_418200.1).
   const C2 = '>C_AA000002.1 other\nMKTAYIAKQR\n';
   const P = '>sp|P12345|AATM_RABIT\nMALLHS\n';
   const records = { 'C_AA004835.1': C1, 'C_AA000002.1': C2, P12345: P };
@@ -1047,12 +1532,341 @@ describe('SearchDraft submit', () => {
     expect(requests.at(-1)![0]!).toMatchObject({ program: 'blastx', parameters: [['-query_loc', '2-10']] });
   });
 
-  it('opens a file named .gz under its plain name and inflated size', async () => {
-    const { draft } = setup();
+  // Line WQA's D21, 2026-11-23 (S3-3, and F1/F2 of the review of D20): the card shows the plain name and the inflated size, but the
+  // run's argv names the file as the user gave it, where the command line writes the name (outfmt 0 and 7's `Input:` line, SAM's
+  // command line) and the command shown can be typed.
+  it("opens a file named .gz under its plain name and inflated size, and names it in the argv as the user gave it", async () => {
+    const { draft, requests } = setup();
     draft.addFiles('subject', [new File([gzipSync('>a\nACGT\n')], 'x.fa.gz')]);
+    draft.addFiles('query', [new File([zstdCompressSync('>q\nACGT\n')], 'Q.FA.ZST')]);
     await draft.idle();
     expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'ready', name: 'x.fa', size: 8 });
-    expect(draft.inputName('subject')).toBe('x.fa');
+    expect(draft.inputName('subject')).toBe('x.fa.gz');
+    expect(draft.inputName('query')).toBe('Q.FA.ZST');
+    expect(await draft.submit()).toMatchObject({ ok: true });
+    const [request] = requests[0]!;
+    expect(datasetOf(request!, 'subject').name).toBe('x.fa.gz');
+    expect(datasetOf(request!, 'query').name).toBe('Q.FA.ZST');
+  });
+
+  it('gives no name to several files searched together or to pasted text: the run names them (DECISIONS 44)', async () => {
+    const { draft, requests } = setup();
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.addFiles('subject', [file('a.fa', '>a\nACGT\n'), new File([gzipSync('>b\nACGT\n')], 'b.fa.gz')]);
+    await draft.idle();
+    expect(await draft.submit()).toMatchObject({ ok: true });
+    const [request] = requests[0]!;
+    expect(datasetOf(request!, 'query').name).toBeUndefined();
+    expect(datasetOf(request!, 'subject').name).toBeUndefined();
+    expect(datasetOf(request!, 'query').from).toEqual([{ name: 'pasted text', records: 1, leftOut: [], leftOutCount: 0 }]);
+    expect(datasetOf(request!, 'subject').from).toHaveLength(2);
+  });
+
+  // Line WQA's D20, S3-2, 2026-11-23: the button's count is the number of runs that Run LOSAT starts (one `inputGroups`).
+  it("counts one run for every help or version word whatever the inputs, as Run LOSAT starts one", async () => {
+    const kinds = {
+      '-h': 'help',
+      '-help': 'help',
+      '-help-full': 'help',
+      '-xmlhelp': 'help',
+      '-version': 'version',
+      '-version-full': 'version',
+      '-version-full-xml': 'version',
+      '-version-full-json': 'version',
+    } as const;
+    const { draft, requests, coordinator } = setup({
+      useCoordinator: true,
+      start: (argv) => {
+        const word = argv.find((w) => w in kinds) as keyof typeof kinds | undefined;
+        return { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: word === undefined ? null : kinds[word], database: false } };
+      },
+    });
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    await draft.idle();
+    draft.setMode('query', 'separate');
+    expect(draft.runCount()).toBe(2);
+    expect(draft.printsKind()).toBeNull();
+    for (const [word, kind] of Object.entries(kinds)) {
+      draft.setExtra(word);
+      await draft.idle();
+      expect(draft.runCount(), word).toBe(1);
+      expect(draft.printsKind(), word).toBe(kind);
+      const before = requests.length;
+      const result = await draft.submit();
+      expect(result, word).toMatchObject({ ok: true });
+      expect(requests.length, word).toBe(before + 1);
+      expect(requests.at(-1), word).toHaveLength(1);
+      const runId = (result as { runIds: readonly string[] }).runIds[0]!;
+      expect(coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)!.snapshot.prints, word).toBe(kind);
+    }
+    draft.setExtra('');
+    await draft.idle();
+    expect(draft.runCount()).toBe(2);
+    expect(draft.printsKind()).toBeNull();
+  });
+
+  // Line WQA's D20 round 4: the page reads the engine's latest answer; an edit that leaves the print word (a file added, another
+  // option edited) does not set it aside, so the line and the run count do not flip to a search and back.
+  it('keeps the print of the last answer across an edit that leaves the print word', async () => {
+    const { draft } = setup({
+      start: (argv) => ({
+        ok: true,
+        start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: argv.includes('-version') ? 'version' : null, database: false },
+      }),
+    });
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    await draft.idle();
+    draft.setMode('query', 'separate');
+    draft.setExtra('-version');
+    await draft.idle();
+    expect(draft.printsKind()).toBe('version');
+    expect(draft.runCount()).toBe(1);
+    // An edit that leaves the word: nothing flips before the engine answers.
+    draft.setExtra('-version -outfmt 17');
+    draft.addFiles('query', [file('c.fa', '>c\nACGT\n')]);
+    expect(draft.printsKind()).toBe('version');
+    expect(draft.runCount()).toBe(1);
+    await draft.idle();
+    expect(draft.printsKind()).toBe('version');
+    expect(draft.runCount()).toBe(1);
+    // The word goes: the answer changes with the engine's.
+    draft.setExtra('');
+    await draft.idle();
+    expect(draft.printsKind()).toBeNull();
+    expect(draft.runCount()).toBe(3);
+  });
+
+  // Line WQA's D33 (S4-8): between an edit of the Additional options and the engine's answer for its words, the count is not that
+  // of the older argv: it names no number (one run), then the answer's.
+  it('does not show the run count of an older argv between a print word and its answer', async () => {
+    const { draft } = setup({
+      start: (argv) => ({
+        ok: true,
+        start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: argv.includes('-version') ? 'version' : null, database: false },
+      }),
+    });
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    await draft.idle();
+    draft.setMode('query', 'separate');
+    await draft.idle();
+    expect(draft.runCount()).toBe(2);
+    // A word that prints: no window with the old count 2.
+    draft.setExtra('-version');
+    expect(draft.runCount()).toBe(1);
+    await draft.idle();
+    expect(draft.runCount()).toBe(1);
+    expect(draft.printsKind()).toBe('version');
+    // The word taken out: the older answer's 1 does not stand either; the count of the search comes with the answer.
+    draft.setExtra('');
+    expect(draft.runCount()).toBe(1);
+    await draft.idle();
+    expect(draft.runCount()).toBe(2);
+    // A word that does not print: the same, then 2.
+    draft.setExtra('-outfmt 17');
+    expect(draft.runCount()).toBe(1);
+    await draft.idle();
+    expect(draft.runCount()).toBe(2);
+    // An edit that leaves the extra words (another input) keeps the count of the answer.
+    draft.addFiles('query', [file('c.fa', '>c\nACGT\n')]);
+    await draft.idle();
+    expect(draft.runCount()).toBe(3);
+  });
+
+  // Line WQA's D33 R1 (M1): the engine's start is asked at once on an edit of the words, not after the form's pause and the
+  // validation, so the blank of the count lasts a round trip; typing a word that does not print never blanks a longer time.
+  it('asks the engine start for the typed words at once, and one at a time', async () => {
+    const asked: string[][] = [];
+    const { draft } = setup({
+      start: (argv) => {
+        asked.push([...argv]);
+        return { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: argv.includes('-version') ? 'version' : null, database: false } };
+      },
+    });
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setMode('query', 'separate');
+    await draft.idle();
+    const before = asked.length;
+    draft.setExtra('-outfmt 17');
+    expect(draft.runCount()).toBe(1);
+    // A round trip (a microtask turn of the fake engine), not the form's pause.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(asked.length).toBeGreaterThan(before);
+    expect(asked.at(-1)).toContain('-outfmt');
+    expect(draft.runCount()).toBe(2);
+    await draft.idle();
+    expect(draft.runCount()).toBe(2);
+  });
+
+  // Line WQA's D33 R1 (M2): while the validation of unchanged words runs ("checking"), the count of an argv that prints stays 1.
+  it('keeps the count of a print argv while the validation checks, with the words unchanged', async () => {
+    let release: (() => void) | undefined;
+    let hold = false;
+    const { draft } = setup({
+      start: (argv) => ({
+        ok: true,
+        start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: argv.includes('-version') ? 'version' : null, database: false },
+      }),
+      validate: async () => {
+        if (hold) await new Promise<void>((resolve) => void (release = resolve));
+        return { ok: true, dataLoaders: true, parseDeflines: false };
+      },
+    });
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setMode('query', 'separate');
+    draft.setExtra('-version');
+    await draft.idle();
+    expect(draft.runCount()).toBe(1);
+    hold = true;
+    draft.addFiles('query', [file('c.fa', '>c\nACGT\n')]);
+    for (let i = 0; i < 50 && draft.state.get().validation.state !== 'checking'; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(draft.state.get().validation.state).toBe('checking');
+    expect(draft.runCount()).toBe(1);
+    release?.();
+    hold = false;
+    await draft.idle();
+    expect(draft.runCount()).toBe(1);
+  });
+
+  // Line WQA's D33 R2 (L-c): the line under Run LOSAT and the button's count read one answer of the engine's start, so they change
+  // in one render: the line says the run prints as soon as the count drops to one run for the word, not after the validation.
+  it("shows the line's print and the button's count from one answer, before the validation has run", async () => {
+    let release: (() => void) | undefined;
+    let hold = false;
+    const { draft } = setup({
+      start: (argv) => ({
+        ok: true,
+        start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: argv.includes('-version') ? 'version' : null, database: false },
+      }),
+      validate: async () => {
+        if (hold) await new Promise<void>((resolve) => void (release = resolve));
+        return { ok: true, dataLoaders: true, parseDeflines: false };
+      },
+    });
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setMode('query', 'separate');
+    await draft.idle();
+    expect([draft.runCount(), draft.shownPrintsKind()]).toEqual([2, null]);
+    hold = true;
+    // A round trip of the engine's start (a few microtask turns of the fake engine), not the validation's.
+    const roundTrip = async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    draft.setExtra('-version');
+    await roundTrip();
+    // The start has answered for the word; the validation has not (printsKind waits for it): the line reads the count's answer.
+    expect(draft.printsKind()).toBeNull();
+    expect([draft.runCount(), draft.shownPrintsKind()]).toEqual([1, 'version']);
+    release?.();
+    hold = false;
+    await draft.idle();
+    expect([draft.runCount(), draft.shownPrintsKind(), draft.printsKind()]).toEqual([1, 'version', 'version']);
+    // Taken out: until the start answers, the button names no count and the line keeps the older answer; then both change.
+    hold = true;
+    draft.setExtra('');
+    expect([draft.runCount(), draft.shownPrintsKind()]).toEqual([1, 'version']);
+    await roundTrip();
+    expect([draft.runCount(), draft.shownPrintsKind()]).toEqual([2, null]);
+    release?.();
+    hold = false;
+    await draft.idle();
+    // Words that cannot be read print nothing, and the count is the inputs'.
+    draft.setExtra("-version '");
+    expect([draft.runCount(), draft.shownPrintsKind()]).toEqual([2, null]);
+  });
+
+  // Line WQA's D33 R3 (M1): words that the argv cannot be built with (a word that the form sets, `--`) start no run and print
+  // nothing: the line under Run LOSAT no longer says the version of the words before them, at once and after the check.
+  it('shows no print for words that the argv cannot be built with, after -version', async () => {
+    const { draft } = setup({
+      start: (argv) => ({
+        ok: true,
+        start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: argv.includes('-version') ? 'version' : null, database: false },
+      }),
+    });
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setMode('query', 'separate');
+    for (const words of ['-out r.txt', '-mt_mode 1', '-version -out r.txt', '--']) {
+      draft.setExtra('-version');
+      await draft.idle();
+      expect([draft.runCount(), draft.shownPrintsKind(), draft.printsKind()], words).toEqual([1, 'version', 'version']);
+      draft.setExtra(words);
+      expect([draft.runCount(), draft.shownPrintsKind()], words).toEqual([2, null]);
+      await draft.idle();
+      expect([draft.runCount(), draft.shownPrintsKind(), draft.printsKind()], words).toEqual([2, null, null]);
+      expect(draft.state.get().validation.state, words).toBe('invalid');
+    }
+  });
+
+  // Line WQA's D33 R1: a press in the gap between the word and the engine's answer starts the one run that prints (the
+  // validation settles first), whatever the button said.
+  it('starts one run for a print word pressed before the engine has answered', async () => {
+    const { draft, requests } = setup({
+      start: (argv) => ({
+        ok: true,
+        start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: argv.includes('-version') ? 'version' : null, database: false },
+      }),
+    });
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setMode('query', 'separate');
+    await draft.idle();
+    draft.setExtra('-version');
+    expect(draft.runCount()).toBe(1);
+    const result = await draft.submit();
+    expect(result).toMatchObject({ ok: true });
+    expect(requests.at(-1)).toHaveLength(1);
+  });
+
+  // Line WQA's D20 round 4: Run LOSAT reads whether the argv prints after the validation is idle, so a word typed just before
+  // the press (a pasted accession is not refused with the accession message) or taken out (the accession check is not
+  // skipped) decides as the engine's answer for the argv says.
+  it('reads whether the argv prints after the validation has answered, for the accession check', async () => {
+    const { draft, requests } = setup({
+      start: (argv) => ({
+        ok: true,
+        start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: argv.includes('-version') ? 'version' : null, database: false },
+      }),
+    });
+    draft.setPaste('query', 'NC_000913.3');
+    draft.setPaste('subject', '>s\nACGT\n');
+    await draft.idle();
+    // Not answered yet for the word just typed: the accession box would be refused if the older answer were read.
+    draft.setExtra('-version');
+    const typed = await draft.submit();
+    expect(typed).toMatchObject({ ok: true });
+    expect(requests.at(-1)).toHaveLength(1);
+    // And the word taken out just before the press: the accession box is refused again.
+    draft.setExtra('');
+    const removed = await draft.submit();
+    expect(removed.ok).toBe(false);
+    expect((removed as { message: string }).message).toMatch(/accession/i);
+  });
+
+  // A pin of the current behaviour, not a regression test: runCount() and submit() both read `inputGroups()`, which leaves out a
+  // query file whose records are all excluded, so the label and the runs agreed before line WQA's D20 too (the Open case of
+  // sweep 3, Firefox seed 31 walk 1).
+  it('pins that the count and the runs agree when a query file has no record left in separate mode', async () => {
+    const { draft, requests } = setup();
+    draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    await draft.idle();
+    draft.setMode('query', 'separate');
+    expect(draft.runCount()).toBe(2);
+    const second = sourceOf(draft, 'query', 1);
+    draft.setIncluded('query', second.key, [0], false);
+    expect(draft.runCount()).toBe(1);
+    expect(await draft.submit()).toMatchObject({ ok: true });
+    expect(requests.at(-1)).toHaveLength(1);
+    expect(datasetOf(requests.at(-1)![0]!, 'query').name).toBe('a.fa');
   });
 
   it('runs an empty query, also from an empty .gz or .zst file, as the command line does', async () => {
@@ -1072,10 +1886,10 @@ describe('SearchDraft submit', () => {
     draft.addFiles('subject', [new File([zstdCompressSync('>a\nACGT\n')], 'x.fa.zst')]);
     await draft.idle();
     expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'ready', name: 'x.fa', size: 8 });
-    expect(draft.inputName('subject')).toBe('x.fa');
+    expect(draft.inputName('subject')).toBe('x.fa.zst');
   });
 
-  it('queues one combined search of all files, named as plan §5.3 says', async () => {
+  it('queues one combined search of all files, made of its parts (the run names it)', async () => {
     const { draft, requests } = setup();
     draft.setPaste('query', '>q\nACGT\n');
     draft.addFiles('subject', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT')]);
@@ -1084,12 +1898,54 @@ describe('SearchDraft submit', () => {
     expect(await draft.submit()).toMatchObject({ ok: true });
     expect(requests).toHaveLength(1);
     const [request] = requests[0]!;
-    expect(datasetOf(request!, 'query').name).toBe('query.fa');
+    expect(datasetOf(request!, 'query').name).toBeUndefined();
     expect(datasetOf(request!, 'subject')).toEqual({
-      name: 'combined_subject.fa',
       revisionIds: [sourceOf(draft, 'subject', 0).base!.revisionId, sourceOf(draft, 'subject', 1).base!.revisionId],
+      from: [
+        { name: 'a.fa', records: 1, leftOut: [], leftOutCount: 0 },
+        { name: 'b.fa', records: 1, leftOut: [], leftOutCount: 0 },
+      ],
     });
+    expect(datasetOf(request!, 'query').from).toEqual([{ name: 'pasted text', records: 1, leftOut: [], leftOutCount: 0 }]);
     expect(draft.state.get().message).toBeUndefined();
+  });
+
+  // Line WQA's D22 (2026-11-23): the argv named the user's file whose bytes the run did not search.
+  it('makes a file with records left out a made input: no name of the user\'s, and says which records it leaves out', async () => {
+    const { draft, requests } = setup();
+    draft.addFiles('query', [file('q.fa', '>r1\nACGTACGT\n>r2\nACGTACGT\n>r3\nACGTACGT\n')]);
+    draft.addFiles('subject', [new File([zstdCompressSync('>s1\nACGT\n>s2\nACGT\n')], 's.fa.zst')]);
+    await draft.idle();
+    // Nothing left out: the user's file as given, with nothing made of it.
+    expect(draft.inputName('query')).toBe('q.fa');
+    expect(draft.inputName('subject')).toBe('s.fa.zst');
+    draft.setIncluded('query', sourceOf(draft, 'query').key, [1], false);
+    draft.setIncluded('subject', sourceOf(draft, 'subject').key, [0], false);
+    await draft.idle();
+    expect(await draft.submit()).toMatchObject({ ok: true });
+    const [request] = requests[0]!;
+    // The run names them (Coordinator): the request holds what each is made of, and no name.
+    expect(datasetOf(request!, 'query')).toEqual({ revisionIds: expect.any(Array), from: [{ name: 'q.fa', records: 2, leftOut: ['r2'], leftOutCount: 1 }] });
+    expect(datasetOf(request!, 'subject')).toEqual({ revisionIds: expect.any(Array), from: [{ name: 's.fa.zst', records: 1, leftOut: ['s1'], leftOutCount: 1 }] });
+    // Included again: the user's file as given, under its own name.
+    draft.setIncluded('query', sourceOf(draft, 'query').key, [1], true);
+    await draft.idle();
+    expect(draft.inputName('query')).toBe('q.fa');
+    await draft.submit();
+    expect(datasetOf(requests[1]![0]!, 'query')).toEqual({ name: 'q.fa', revisionIds: expect.any(Array) });
+  });
+
+  it('names the input of a separate search by its own file where it is as given, and leaves it to the run where records are left out', async () => {
+    const { draft, requests } = setup();
+    draft.addFiles('subject', [file('a.fa', '>a1\nACGT\n>a2\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
+    draft.setPaste('query', '>q\nACGT\n');
+    await draft.idle();
+    draft.setIncluded('subject', sourceOf(draft, 'subject', 0).key, [0], false);
+    draft.setMode('subject', 'separate');
+    await draft.submit();
+    const subjects = requests[0]!.map((r) => datasetOf(r, 'subject'));
+    expect(subjects.map((subject) => subject.name)).toEqual([undefined, 'b.fa']);
+    expect(subjects.map((subject) => subject.from)).toEqual([[{ name: 'a.fa', records: 1, leftOut: ['a1'], leftOutCount: 1 }], undefined]);
   });
 
   it('queues separate searches as every query input against every subject input', async () => {
@@ -1281,11 +2137,14 @@ describe('SearchDraft submit', () => {
     expect(await refusal('-db_gencode 4')).toBe('-db_gencode is set in the form: Genetic code');
     draft.setProgram('blastp');
     expect(await refusal('-qcov_hsp_perc 50 -use_sw_tback')).toBe('ok');
+    draft.setProgram('tblastn');
+    expect(await refusal('-qcov_hsp_perc 50 -use_sw_tback')).toBe('ok');
+    draft.setProgram('blastx');
+    expect(await refusal('-qcov_hsp_perc 50 -use_sw_tback')).toBe('ok');
   });
 
-  // WA-FM-04, WA-FM-05: the CLI prints its help for -h, and its messages for these name
-  // -subject and -num_threads, which the browser sets itself.
-  it("refuses in Additional options the CLI's help and the options that a search in the browser cannot have, in the browser's words", async () => {
+  // WA-FM-04 & WQA D12b: -db is set in Subject, -filtering_db in Repeats database, and -mt_mode is managed by LOSAT.
+  it("refuses in Additional options the options that LOSAT or the form manages, in the browser's words", async () => {
     const { draft } = setup({ useCoordinator: true });
     draft.setPaste('query', '>q\nACGT\n');
     draft.setPaste('subject', '>s\nACGT\n');
@@ -1296,10 +2155,8 @@ describe('SearchDraft submit', () => {
       const validation = draft.state.get().validation;
       return validation.state === 'invalid' ? validation.message : validation.state;
     };
-    expect(await refusal('-help')).toBe('-help is not available in the browser');
-    expect(await refusal('-ungapped -h')).toBe('-h is not available in the browser');
-    expect(await refusal('-db nt')).toBe('-db (a database search) is not supported in the browser yet');
-    expect(await refusal('-taxids 9606')).toBe('-taxids (a database search filter) is not supported in the browser yet');
+    expect(await refusal('-db nt')).toBe('-db is set in the form: Subject');
+    expect(await refusal('-filtering_db repeats')).toBe('-filtering_db is set in the form: Repeats database');
     expect(await refusal('-mt_mode 1')).toBe('-mt_mode is managed by LOSAT');
     expect(await draft.submit()).toEqual({ ok: false, message: '-mt_mode is managed by LOSAT' });
   });
@@ -1315,7 +2172,7 @@ describe('SearchDraft submit', () => {
     expect(draft.state.get().title).toBe(' Two plasmids ');
     await draft.submit();
     expect(requests[0]!.map((r) => r.title)).toEqual([' Two plasmids ', ' Two plasmids ']);
-    expect(coordinator.state.get().runs.map((run) => run.snapshot.title)).toEqual(['Two plasmids', 'Two plasmids']);
+    expect(coordinator.state.get().runs.map((run) => (run.snapshot.kind === 'tool' ? undefined : run.snapshot.title))).toEqual(['Two plasmids', 'Two plasmids']);
     expect(coordinator.state.get().runs[0]!.snapshot.argv).not.toContain('Two plasmids');
     // An empty title is no title.
     draft.setTitle('   ');
@@ -1352,13 +2209,13 @@ describe('SearchDraft submit', () => {
 
   it("validates the draft's argv with the engine and shows its message", async () => {
     const { draft, validated } = setup({
-      validate: (argv) => (argv.includes('-word_size') ? { ok: false, message: 'BLAST query/options error: bad' } : { ok: true }),
+      validate: (argv) => (argv.includes('-word_size') ? { ok: false, message: 'LOSAT query/options error: bad' } : { ok: true, dataLoaders: true, parseDeflines: false }),
     });
     await draft.idle();
     expect(draft.state.get().validation).toEqual({ state: 'ok' });
     draft.setField('-word_size', '3');
     await draft.idle();
-    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: 'BLAST query/options error: bad' });
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: 'LOSAT query/options error: bad' });
     expect(validated.at(-1)).toEqual(['blastn', '-query', 'query.fa', '-subject', 'subject.fa', '-word_size', '3']);
   });
 
@@ -1368,13 +2225,13 @@ describe('SearchDraft submit', () => {
   it("asks for the file of the argv's -conffile, validates with its bytes under the argv's name, and runs with it", async () => {
     const missing = 'Critical: (106.23) Registry file "settings.ini" not found, aborting.';
     const { draft, registries, requests } = setup({
-      start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'settings.ini' : null, logFile: null, dryRun: false } }),
-      validate: (argv, registry) => (argv.includes('-conffile') && registry === undefined ? { ok: false, message: missing } : { ok: true }),
+      start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'settings.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
+      validate: (argv, registry) => (argv.includes('-conffile') && registry === undefined ? { ok: false, message: missing } : { ok: true, dataLoaders: true, parseDeflines: false }),
     });
     draft.setPaste('query', '>q\nACGT\n');
     draft.setPaste('subject', '>s\nACGT\n');
     await draft.idle();
-    expect(draft.state.get().start).toEqual({ conffile: null, logFile: null, dryRun: false });
+    expect(draft.state.get().start).toEqual({ conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false });
     draft.setExtra('-conffile settings.ini');
     await draft.idle();
     expect(draft.state.get().start?.conffile).toBe('settings.ini');
@@ -1427,7 +2284,7 @@ describe('SearchDraft submit', () => {
       start: (argv) => {
         const at = argv.findIndex((word) => word === '-conffile' || word.startsWith('-conffile='));
         const name = at < 0 ? null : argv[at] === '-conffile' ? argv[at + 1]! : argv[at]!.slice('-conffile='.length);
-        return { ok: true, start: { conffile: name, logFile: null, dryRun: false } };
+        return { ok: true, start: { conffile: name, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } };
       },
     });
     draft.setConffile(file('my.ini', '[BLAST]\n'));
@@ -1470,7 +2327,7 @@ describe('SearchDraft submit', () => {
         most = Math.max(most, running);
         await new Promise<void>((resolve) => gates.push(resolve));
         running--;
-        return { ok: true };
+        return { ok: true, dataLoaders: true, parseDeflines: false };
       },
     });
     draft.setConffile(file('my.ini', '[BLAST]\n'));
@@ -1498,9 +2355,9 @@ describe('SearchDraft submit', () => {
   // -conffile, the argv's name and the file, and says what to do.
   it('says that the file chosen for -conffile could not be read, and asks to choose it again', async () => {
     const { draft } = setup({
-      start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'settings.ini' : null, logFile: null, dryRun: false } }),
+      start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'settings.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
       validate: (_argv, registry) => {
-        if (registry === undefined) return { ok: true };
+        if (registry === undefined) return { ok: true, dataLoaders: true, parseDeflines: false };
         // As the Data worker's error arrives: its name and message (rpc.ts).
         const error = new Error('The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.');
         error.name = 'FileReadError';
@@ -1517,15 +2374,43 @@ describe('SearchDraft submit', () => {
     });
   });
 
+  // Line WQA's D14, 2026-11-20: an argv with a help or version word prints the command line's text, which reads no input:
+  // Run LOSAT goes without inputs and queues one run whose inputs are empty, as the command line needs none.
+  it("runs an argv that prints the command line's help or version without inputs", async () => {
+    const { draft, requests, coordinator } = setup({
+      useCoordinator: true,
+      start: (argv) => ({
+        ok: true,
+        start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: argv.includes('-h') ? 'help' : argv.includes('-version') ? 'version' : null, database: false },
+      }),
+    });
+    await draft.idle();
+    expect(draft.readiness()).toBeDefined();
+    draft.setExtra('-h');
+    await draft.idle();
+    expect(draft.state.get().validation.state).toBe('ok');
+    expect(draft.readiness()).toBeUndefined();
+    const result = await draft.submit();
+    expect(result).toMatchObject({ ok: true });
+    expect(requests).toEqual([[expect.objectContaining({ query: { text: '' }, subject: { text: '' }, extra: ['-h'] })]]);
+    const runId = (result as { runIds: readonly string[] }).runIds[0]!;
+    expect(coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)!.snapshot.prints).toBe('help');
+    // A search needs its inputs again.
+    draft.setExtra('-evalue 1');
+    await draft.idle();
+    expect(draft.readiness()).toBeDefined();
+    expect(await draft.submit()).toMatchObject({ ok: false });
+  });
+
   it('shows the message of an argv that the engine cannot start, and validates nothing of it', async () => {
     const { draft, validated } = setup({
-      start: (argv) => (argv.includes('-version') ? { ok: false, message: "error: unexpected argument '-version' found" } : { ok: true, start: { conffile: null, logFile: null, dryRun: false } }),
+      start: (argv) => (argv.includes('-unstartable') ? { ok: false, message: 'the engine cannot start this argv' } : { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
     });
     await draft.idle();
     const before = validated.length;
-    draft.setExtra('-version');
+    draft.setExtra('-unstartable');
     await draft.idle();
-    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: "error: unexpected argument '-version' found" });
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: 'the engine cannot start this argv' });
     expect(draft.state.get().start).toBeUndefined();
     expect(validated).toHaveLength(before);
   });
@@ -1538,7 +2423,7 @@ describe('SearchDraft submit', () => {
     draft.setMode('query', 'separate');
     const result = await draft.submit();
     expect(result.ok).toBe(true);
-    const runs = coordinator.state.get().runs;
+    const runs = coordinator.state.get().runs.filter((run): run is RunView => !isToolRun(run));
     expect(runs.map((run) => run.snapshot.group?.position)).toEqual([1, 2]);
     expect(runs[0]!.snapshot.group?.groupId).toBe(runs[1]!.snapshot.group?.groupId);
     expect(runs[0]!.snapshot.subject.bytes).toBe(runs[1]!.snapshot.subject.bytes);
@@ -1570,6 +2455,162 @@ describe('SearchDraft submit', () => {
     );
     draft.setMode('subject', 'separate');
     expect(draft.readiness()).toBeUndefined();
+  });
+
+  // A source whose reader's error comes before its first record, on a first line read without a
+  // defline (a byte order mark, a line of other text), cannot follow another input: the record
+  // before it would read that line (review M2, 2026-11-20). One whose first record has a defline can.
+  it("refuses to combine a source whose reader's error is on a first line without a defline after another source", async () => {
+    const { draft } = setup();
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.addFiles('query', [new File(['\uFEFF>q2\nACGT\n'], 'mark.fa')]);
+    await draft.idle();
+    expect(sourceOf(draft, 'query', 1).base?.readerError).toMatchObject({ offset: 0, defline: false });
+    expect(draft.readiness()).toBe(
+      'Query (file mark.fa) starts with a line that is not a defline (">"), which cannot follow another input. Correct that line or remove this input.',
+    );
+    draft.setMode('query', 'separate');
+    expect(draft.readiness()).toBeUndefined();
+    draft.setMode('query', 'combined');
+    draft.removeSource('query', sourceOf(draft, 'query', 1).key);
+    draft.addFiles('query', [new File(['=== list ===\n>q2\nACGT\n'], 'text.fa')]);
+    await draft.idle();
+    expect(draft.readiness()).toMatch(/^Query \(file text\.fa\) starts with a line that is not a defline/);
+    draft.removeSource('query', sourceOf(draft, 'query', 1).key);
+    draft.addFiles('query', [new File(['>q2\n$$$$\n'], 'data.fa')]);
+    await draft.idle();
+    expect(sourceOf(draft, 'query', 1).base?.readerError).toMatchObject({ offset: 0, defline: true });
+    expect(draft.readiness()).toBeUndefined();
+  });
+
+  // In a Combined query input the run's error names the run's line, after the inputs before the
+  // source, and the run reads no input after it (review L2, 2026-11-20).
+  it("checks a Combined query's reader's error after the inputs before it, and the inputs after it are not read", async () => {
+    const { draft } = setup();
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.addFiles('query', [new File(['>a\nACGT\n>b\n$$$$\n'], 'bad.fa'), new File(['>c\nACGT\n'], 'after.fa')]);
+    await draft.idle();
+    const bad = () => draft.state.get().query.sources.find((source) => source.name === 'bad.fa')!;
+    expect(bad().check).toMatchObject({ state: 'ok', records: 1, readerError: expect.stringContaining('Near line 6,') });
+    const sources = draft.state.get().query.sources;
+    expect(queryEndBefore(sources, sources[2]!)?.key).toBe(bad().key);
+    expect(queryEndBefore(sources, sources[1]!)).toBeUndefined();
+    draft.setMode('query', 'separate');
+    await draft.idle();
+    expect(bad().check).toMatchObject({ readerError: expect.stringContaining('Near line 4,') });
+    draft.setMode('query', 'combined');
+    await draft.idle();
+    expect(bad().check).toMatchObject({ readerError: expect.stringContaining('Near line 6,') });
+    // The run reads what is included: the line follows the records left out.
+    draft.setIncluded('query', 'paste', [0], false);
+    await draft.idle();
+    expect(bad().check).toMatchObject({ readerError: expect.stringContaining('Near line 4,') });
+    draft.removeSource('query', 'paste');
+    await draft.idle();
+    expect(bad().check).toMatchObject({ readerError: expect.stringContaining('Near line 4,') });
+  });
+
+  // Line WQA's D22, review round 2 (M1): the words say what the bytes hold, which ends with the reader's error (D10).
+  it('names in what a Combined input is made of only the sources that the run reads', async () => {
+    const { draft, requests } = setup();
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.addFiles('query', [new File(['>a\nACGT\n>b\n$$$$\n'], 'bad.fa'), new File(['>c\nACGT\n'], 'after.fa')]);
+    await draft.idle();
+    expect(await draft.submit()).toMatchObject({ ok: true });
+    expect(datasetOf(requests[0]![0]!, 'query')).toMatchObject({
+      from: [
+        { name: 'pasted text', records: 1, leftOut: [], leftOutCount: 0 },
+        { name: 'bad.fa', records: 1, leftOut: [], leftOutCount: 0 },
+      ],
+    });
+    // A source before the error with all its records left out is a part still: the user left them out.
+    draft.setIncluded('query', 'paste', [0], false);
+    await draft.idle();
+    await draft.submit();
+    expect(datasetOf(requests[1]![0]!, 'query').from).toEqual([
+      { name: 'pasted text', records: 0, leftOut: ['q'], leftOutCount: 1 },
+      { name: 'bad.fa', records: 1, leftOut: [], leftOutCount: 0 },
+    ]);
+  });
+
+  // Review round 3, L2: the name follows the sources that the run reads, as the words do.
+  it('treats a Combined input as the sources that the run reads: a first file that ends with the reader\'s error is that file as given', async () => {
+    const { draft, requests } = setup();
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.addFiles('query', [new File(['>a\nACGT\n>b\n$$$$\n'], 'bad.fa'), new File(['>c\nACGT\n'], 'after.fa')]);
+    await draft.idle();
+    expect(draft.inputName('query')).toBe('bad.fa');
+    expect(await draft.submit()).toMatchObject({ ok: true });
+    const query = datasetOf(requests[0]![0]!, 'query');
+    expect(query.name).toBe('bad.fa');
+    expect(query.from).toBeUndefined();
+    // With a record of it left out, it is the file of the records that the run reads.
+    draft.setIncluded('query', sourceOf(draft, 'query', 0).key, [0], false);
+    await draft.idle();
+    expect(draft.inputName('query')).toBe('query.fa');
+    await draft.submit();
+    expect(datasetOf(requests[1]![0]!, 'query')).toMatchObject({ from: [{ name: 'bad.fa', leftOut: ['a'], leftOutCount: 1 }] });
+    expect(datasetOf(requests[1]![0]!, 'query').name).toBeUndefined();
+  });
+
+  it('keeps the first IDs of the records left out, and their number', async () => {
+    const { draft, requests } = setup();
+    const records = Array.from({ length: 8 }, (_, i) => `>r${i + 1}\nACGT\n`).join('');
+    draft.addFiles('query', [file('q.fa', records)]);
+    draft.setPaste('subject', '>s\nACGT\n');
+    await draft.idle();
+    draft.setIncluded('query', sourceOf(draft, 'query').key, [1, 2, 3, 4, 5, 6], false);
+    await draft.idle();
+    await draft.submit();
+    expect(datasetOf(requests[0]![0]!, 'query').from).toEqual([{ name: 'q.fa', records: 2, leftOut: ['r2', 'r3', 'r4'], leftOutCount: 6 }]);
+  });
+
+  // The run passes the inputs of a Combined query as they are, one of comment and blank lines only
+  // too: the line of the run's error counts its lines (review L-a, 2026-11-20).
+  it("checks a Combined query's reader's error after every input before it, one without records too", async () => {
+    const { draft } = setup();
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.addFiles('query', [new File(['; notes\n\n# more\n'], 'notes.fa'), new File(['>a\nACGT\n>b\n$$$$\n'], 'bad.fa')]);
+    await draft.idle();
+    const named = (name: string) => draft.state.get().query.sources.find((source) => source.name === name)!;
+    expect(named('bad.fa').check).toMatchObject({ state: 'ok', records: 1, readerError: expect.stringContaining('Near line 9,') });
+    draft.removeSource('query', named('notes.fa').key);
+    await draft.idle();
+    expect(named('bad.fa').check).toMatchObject({ readerError: expect.stringContaining('Near line 6,') });
+  });
+
+  // A source that cannot follow another input (a first line without a defline after another source)
+  // starts no run, so it ends none: the sources after it are not "not searched" (review L-c, 2026-11-20).
+  it('takes a source that cannot follow another input for no end of a run', async () => {
+    const { draft } = setup();
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.addFiles('query', [new File(['\uFEFF>q2\nACGT\n'], 'mark.fa'), new File(['>c\nACGT\n'], 'after.fa')]);
+    await draft.idle();
+    const named = (name: string) => draft.state.get().query.sources.find((source) => source.name === name)!;
+    const sources = () => draft.state.get().query.sources;
+    expect(cannotFollow(sources(), named('mark.fa'))).toBe(true);
+    expect(cannotFollow(sources(), named('after.fa'))).toBe(false);
+    expect(queryEndBefore(sources(), named('after.fa'))).toBeUndefined();
+    expect(draft.readiness()).toMatch(/^Query \(file mark\.fa\) starts with a line that is not a defline/);
+    // A sequence without a defline whose reader fails later is the same.
+    draft.removeSource('query', named('mark.fa').key);
+    draft.removeSource('query', named('after.fa').key);
+    draft.addFiles('query', [new File(['GGCC\n>b\n$$$$\n'], 'bare.fa'), new File(['>c\nACGT\n'], 'after.fa')]);
+    await draft.idle();
+    expect(named('bare.fa').base?.readerError).toBeDefined();
+    expect(cannotFollow(sources(), named('bare.fa'))).toBe(true);
+    expect(queryEndBefore(sources(), named('after.fa'))).toBeUndefined();
+    expect(draft.readiness()).toMatch(/^Query \(file bare\.fa\) starts with a sequence without a defline/);
+    // First in the input, it can start so, and its error ends the run.
+    draft.removeSource('query', 'paste');
+    await draft.idle();
+    expect(cannotFollow(sources(), named('bare.fa'))).toBe(false);
+    expect(queryEndBefore(sources(), named('after.fa'))?.key).toBe(named('bare.fa').key);
   });
 
   it("maps a subject record that the engine refuses, and reports it in short above the button", async () => {

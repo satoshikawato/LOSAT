@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 mod temp_support;
-use temp_support::{home_and_worker_log, Finished, RunFiles};
+use temp_support::{
+    expected_losat_bytes, expected_losat_text, home_and_worker_log, Finished, RunFiles,
+};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outfmt16")
@@ -105,7 +107,7 @@ fn args<'a>(query: &'a str, mode: &str, threads: &'a str, format: &'a str) -> Ve
 }
 
 fn frozen(name: &str) -> String {
-    String::from_utf8(fs::read(fixtures().join(name)).unwrap()).unwrap()
+    expected_losat_text(String::from_utf8(fs::read(fixtures().join(name)).unwrap()).unwrap())
 }
 
 /// What NCBI BLAST+ 2.17.0 wrote for `tblastx -query QUERY (-subject snucl.fna | -db db/snucl)
@@ -117,8 +119,12 @@ fn equals_frozen(stem: &str, query: &str, extra: &[&str], env: &[(&str, &str)], 
     for format in ["15", "16"] {
         for mode in ["sub", "db"] {
             let name = format!("{stem}_{mode}_{format}");
-            let out = fs::read(dir.join(format!("{name}.out"))).unwrap();
-            let err = fs::read(dir.join(format!("{name}.err"))).unwrap_or_default();
+            let out = expected_losat_bytes(fs::read(dir.join(format!("{name}.out"))).unwrap());
+            // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            let err = losat::wording::losat_output_bytes(
+                &fs::read(dir.join(format!("{name}.err"))).unwrap_or_default(),
+            )
+            .into_owned();
             for threads in ["1", "4", "8", "16"] {
                 let mut args = args(query, mode, threads, format);
                 args.extend(extra);
@@ -158,8 +164,11 @@ fn a_failed_batch_keeps_the_db_report_and_loses_the_held_subject_report() {
                 );
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(output.status.code(), Some(1), "{mode} {format}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    stderr.starts_with("BLAST query error: CFastaReader: Near line 13"),
+                    stderr.starts_with(&*losat::wording::losat_text(
+                        "LOSAT query error: CFastaReader: Near line 13"
+                    )),
                     "{mode} {format}: {stderr}"
                 );
                 assert_eq!(
@@ -228,7 +237,9 @@ fn a_query_of_an_unsearched_batch_has_no_hits_member_masks_and_the_no_hits_suffi
         &[("BATCH_SIZE", "100")],
         0,
     );
-    let out = fs::read_to_string(fixtures().join("unsearched_tblastx_db_16.out")).unwrap();
+    let out = expected_losat_text(
+        fs::read_to_string(fixtures().join("unsearched_tblastx_db_16.out")).unwrap(),
+    );
     assert_eq!(
         out.matches("No hits found &#xa;No hits found").count(),
         2,
@@ -416,12 +427,14 @@ fn a_file_sink_holds_the_document_of_standard_output() {
     let query = tests.join("fasta/outfmt0/e2d_x_q.fa");
     let subject = tests.join("fasta/outfmt0/e2d_t_ts.fa");
     for format in ["15", "16"] {
-        let expected = fs::read(
-            tests
-                .join("fixtures/outfmt0")
-                .join(format!("sa.x16.tblastx.both.{format}.out")),
-        )
-        .unwrap();
+        let expected = expected_losat_bytes(
+            fs::read(
+                tests
+                    .join("fixtures/outfmt0")
+                    .join(format!("sa.x16.tblastx.both.{format}.out")),
+            )
+            .unwrap(),
+        );
         for threads in ["1", "4", "8", "16"] {
             let scratch = temp_dir("file_sink");
             let out = scratch.join("report.out");
@@ -513,8 +526,12 @@ fn the_taxdb_rows_match_the_frozen_ncbi_bytes_at_1_4_8_and_16_threads() {
                 continue;
             }
             let frozen = engine.join("tests/fixtures/db_search");
-            let out = fs::read(frozen.join(format!("{id}.out"))).unwrap();
-            let err = fs::read(frozen.join(format!("{id}.err"))).unwrap_or_default();
+            let out = expected_losat_bytes(fs::read(frozen.join(format!("{id}.out"))).unwrap());
+            // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            let err = losat::wording::losat_output_bytes(
+                &fs::read(frozen.join(format!("{id}.err"))).unwrap_or_default(),
+            )
+            .into_owned();
             assert!(
                 output.stdout == out,
                 "{id} threads {threads}: stdout differs"
@@ -539,7 +556,13 @@ fn the_taxdb_rows_match_the_frozen_ncbi_bytes_at_1_4_8_and_16_threads() {
 /// 12 and adds no line to standard error, while the other formats refuse it (rc 1, DBID DECISIONS
 /// 13 (3)) at 1, 4, 8 and 16 threads. TBLASTX has written the outfmt 0 prolog by then, so outfmt 0
 /// keeps those first lines (the start of the bytes without the taxonomy database, no `Query=`);
-/// the other formats write nothing.
+/// outfmt 5, 6 and 7 write nothing.
+/// Outfmt 15 and 16 keep their prologs (the first 20 or 275 bytes without the taxonomy database, up
+/// to the first report), which NCBI's `PrintProlog` writes before its first batch: the refusal
+/// comes at the batch whose loads make the lookup, after the prologs (line DBID item rf-1,
+/// PD-LOSAT-NCBI-DEFECTS 1.131). NCBI BLAST+ 2.17.0 on these arguments dies at that load (SIGSEGV)
+/// with the prolog still in its buffer; with `BLASTDB=tests/seqdb/taxdb/good` its output begins
+/// with the same 20 (outfmt 15) or 275 (outfmt 16) bytes.
 #[test]
 fn the_taxdb_is_read_by_the_prefetching_formats_only() {
     let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -594,15 +617,24 @@ fn the_taxdb_is_read_by_the_prefetching_formats_only() {
             }
         }
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:361-368
     for format in ["15", "16"] {
-        let output = run_in(
-            engine,
-            &[
-                "tblastx", "-db", db, "-query", query, "-evalue", "1e-20", "-outfmt", format,
-            ],
-            &[("BLASTDB", damaged)],
-        );
+        let args = &[
+            "tblastx", "-db", db, "-query", query, "-evalue", "1e-20", "-outfmt", format,
+        ];
+        let without = run_in(engine, args, &[]);
+        let output = run_in(engine, args, &[("BLASTDB", damaged)]);
+        assert_eq!(without.status.code(), Some(0), "outfmt {format}");
         assert_eq!(output.status.code(), Some(1), "outfmt {format}");
-        assert!(output.stdout.is_empty(), "outfmt {format}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(refusal),
+            "outfmt {format}"
+        );
+        let prolog = if format == "15" { 20 } else { 275 };
+        assert_eq!(
+            output.stdout,
+            without.stdout[..prolog],
+            "outfmt {format}: the prolog"
+        );
     }
 }

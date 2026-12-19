@@ -1,0 +1,244 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "subjects": [
+          "s1",
+          "s2"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "qserp",
+            "query_title": "mutated serpin consensus",
+            "query_len": 364,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s1",
+                    "title": "serpin variant a"
+                  }
+                ],
+                "len": 369,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 393.071,
+                    "score": 1010,
+                    "evalue": 1.00797e-140,
+                    "identity": 157,
+                    "positive": 204,
+                    "query_from": 2,
+                    "query_to": 364,
+                    "hit_from": 3,
+                    "hit_to": 366,
+                    "align_len": 365,
+                    "gaps": 3,
+                    "qseq": "NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                    "hseq": "NNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAEAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNR-SMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGYV",
+                    "midline": "NN F   LY  L+K  PD+ +  S L+I+  LA+ YLG +GE   Q     G P LDD+ +H+  ++LL +L   +KG  LK A R FV +GL  K D   L K Y+ A  ESV F++   A   I +W ++KT GKI+ LL  G+ DP  RLV VNA  FK K K PF  ELT + P  V  G + +V  M Q G F  AE E L  +  ELP KG+  SML +LP E   L   E+  +AE+ ++ L + K  +V  ++YL KF  ESS DLK+ L+ L I D  +  A  S   S +P Y SK  HKA+IEV  EG E A AT   IV R P  P +F A RP  FLI D++  +I F G V"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 34,
+              "eff_space": 217800,
+              "kappa": 0.0614651420748347,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          },
+          {
+            "query_id": "qserp",
+            "query_title": "mutated serpin consensus",
+            "query_len": 364,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s2",
+                    "title": "serpin variant b"
+                  }
+                ],
+                "len": 359,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 237.065,
+                    "score": 605,
+                    "evalue": 1.07831e-79,
+                    "identity": 120,
+                    "positive": 158,
+                    "query_from": 8,
+                    "query_to": 364,
+                    "hit_from": 2,
+                    "hit_to": 356,
+                    "align_len": 361,
+                    "gaps": 10,
+                    "qseq": "DLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL--PWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFA-NPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                    "hseq": "DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK-PNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSV",
+                    "midline": "DL+ + AK  P +   F  + I+ AL +  LG KG+T  Q+ +  G           HQ  + LL  L        L  A  L V   L+ K  F +  K  Y   V SV F+     A+   N+  E KT GK K  LS   LD  T LV VN I  KG  K PF PE T      V E  +V V +M   G  F   +DE L+ Q  EL  K  +  ML +L  +  GL  L +  +       + +  +  V +Y PK  I  + DL +  +   I DL S SA  S     +   V K  HK ++ VN EG E  AA  V  V    S+P  F  +R  L LI D++T  IL  G V"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 34,
+              "eff_space": 217800,
+              "kappa": 0.0614651420748347,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "subjects": [
+          "s1",
+          "s2"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "qtail",
+            "query_title": "serpin then kinase",
+            "query_len": 1094,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s1",
+                    "title": "serpin variant a"
+                  }
+                ],
+                "len": 369,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 403.839,
+                    "score": 1037,
+                    "evalue": 8.75941e-136,
+                    "identity": 157,
+                    "positive": 205,
+                    "query_from": 2,
+                    "query_to": 366,
+                    "hit_from": 3,
+                    "hit_to": 368,
+                    "align_len": 367,
+                    "gaps": 3,
+                    "qseq": "NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRVME",
+                    "hseq": "NNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAEAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNR-SMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGYVVN",
+                    "midline": "NN F   LY  L+K  PD+ +  S L+I+  LA+ YLG +GE   Q     G P LDD+ +H+  ++LL +L   +KG  LK A R FV +GL  K D   L K Y+ A  ESV F++   A   I +W ++KT GKI+ LL  G+ DP  RLV VNA  FK K K PF  ELT + P  V  G + +V  M Q G F  AE E L  +  ELP KG+  SML +LP E   L   E+  +AE+ ++ L + K  +V  ++YL KF  ESS DLK+ L+ L I D  +  A  S   S +P Y SK  HKA+IEV  EG E A AT   IV R P  P +F A RP  FLI D++  +I F G V+ "
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 17.869,
+                    "score": 35,
+                    "evalue": 3.14735,
+                    "identity": 12,
+                    "positive": 16,
+                    "query_from": 856,
+                    "query_to": 888,
+                    "hit_from": 298,
+                    "hit_to": 328,
+                    "align_len": 33,
+                    "gaps": 2,
+                    "qseq": "TSSKPAAELMQDHGSLCRMRDTLYGVRMLQATG",
+                    "hseq": "SSSKPLYDSKVDHKALIEV--TEEGCEAAGATG",
+                    "midline": "+SSKP  +   DH +L  +  T  G     ATG"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 42,
+              "eff_space": 677488,
+              "kappa": 0.0480849766441288,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          },
+          {
+            "query_id": "qtail",
+            "query_title": "serpin then kinase",
+            "query_len": 1094,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s2",
+                    "title": "serpin variant b"
+                  }
+                ],
+                "len": 359,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 247.833,
+                    "score": 632,
+                    "evalue": 9.55739e-78,
+                    "identity": 120,
+                    "positive": 159,
+                    "query_from": 8,
+                    "query_to": 365,
+                    "hit_from": 2,
+                    "hit_to": 357,
+                    "align_len": 362,
+                    "gaps": 10,
+                    "qseq": "DLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL--PWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFA-NPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRVM",
+                    "hseq": "DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK-PNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSVV",
+                    "midline": "DL+ + AK  P +   F  + I+ AL +  LG KG+T  Q+ +  G           HQ  + LL  L        L  A  L V   L+ K  F +  K  Y   V SV F+     A+   N+  E KT GK K  LS   LD  T LV VN I  KG  K PF PE T      V E  +V V +M   G  F   +DE L+ Q  EL  K  +  ML +L  +  GL  L +  +       + +  +  V +Y PK  I  + DL +  +   I DL S SA  S     +   V K  HK ++ VN EG E  AA  V  V    S+P  F  +R  L LI D++T  IL  G V+"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 42,
+              "eff_space": 677488,
+              "kappa": 0.0480849766441288,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

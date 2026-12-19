@@ -3,19 +3,24 @@
 // - the sources: File references, read with `File.slice`, never copied into storage;
 // - the record tables (dataset revisions), built with the index scan port;
 //   both until `dropSource` (the application's SourceRefs says when no one uses a source);
-// - the run registry: staged runs, whose outputs arrive over a MessagePort from the
-//   engine, and committed runs. Staged and committed runs use the same blocks; the
+// - the run registry: staged runs, whose outputs arrive from the engine (openRun's sink, or
+//   postRunOutput in the Data worker), and committed runs. Staged and committed runs use the same blocks; the
 //   registry, not a move of files, says which runs are committed (plan §2.3).
+// The sources and the record tables need no storage, and are used while the session's storage is still opening; the
+// runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
 import { RunOutputReceiver } from 'losat';
 import {
+  ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
+  failureText,
   OUTPUT_FORMATS,
-  type FastaParserKind,
+  toError,
+  type FastaReader,
   type IndexedRecord,
-  type InputRole,
-  type ProgramId,
+  type OutputPlace,
   type RecordKey,
   type RunOutput,
+  type StoredOutput,
 } from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
@@ -26,24 +31,52 @@ import {
   type InputChecker,
   type OutputStream,
   type RecordScanner,
+  type RunOutputSink,
 } from 'losat/ports';
-import { includedRecords, normalizeExclusion, recordKey, type DatasetRevision } from '../../domain/dataset';
+import { includedRecords, normalizeExclusion, recordKey, type DatasetRecord, type DatasetRevision } from '../../domain/dataset';
+import { fastaParser, programById } from '../../domain/programs';
+import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
 import type {
+  ArchiveLoss,
   CleanupState,
   DataGateway,
+  KeptRun,
   ResultSetRef,
   RunInput,
+  SessionFileRef,
   SourceRef,
   StorageInfo,
   StoredResultsCheck,
+  StoredToolFile,
+  ToolOutputCommand,
+  ToolOutputReply,
+  ToolOutputsSummary,
 } from '../../ports/data';
 import { concatBytes } from '../bytes';
 import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
-import { inflateFile } from './inflate';
+import { inflateFile, inflateToWriter } from './inflate';
+import { hasEntryBytes } from './zip-entries';
+
+/** The storage of the working session (session.ts, startDataSession). */
+export interface SessionStorage {
+  readonly store: BlockStore;
+  /** Why the session keeps its data in memory instead of OPFS, in LOSAT's words (session.ts). */
+  readonly fallbackReason?: string;
+  /** The error behind fallbackReason, "<name>: <message>", for developers (session.ts). */
+  readonly fallbackError?: string;
+  /** Settles when the removal of abandoned sessions has finished (session.ts). */
+  readonly cleanup: Promise<CleanupState>;
+}
 
 export interface DataServiceDeps {
-  readonly store: BlockStore;
+  /**
+   * The session's storage, or its start while the browser opens it (the Data worker's). The sources and their record
+   * tables need none of it and are served before it has opened (the Data worker waits only for the session's lock); the
+   * runs, the tool runs, the session files and the storage status use it, and are called only once it has opened
+   * (`opened`; DATA_WORKER_NEEDS in the Data worker's methods.ts).
+   */
+  readonly session: SessionStorage | Promise<SessionStorage>;
   readonly scanner: RecordScanner;
   /** The engine's inflation of a file named `.gz`, `.bz2` or `.zst`, for addSource. */
   readonly inflater: FileInflater;
@@ -53,11 +86,6 @@ export interface DataServiceDeps {
   readonly digest: (bytes: Uint8Array) => Promise<string>;
   /** A new random token; tokens name blocks, so they never contain input names. */
   readonly newToken: () => string;
-  readonly fallbackReason?: string;
-  /** The error behind fallbackReason, "<name>: <message>", for developers (session.ts). */
-  readonly fallbackError?: string;
-  /** Settles when the removal of abandoned sessions has finished (session.ts). */
-  readonly cleanup: Promise<CleanupState>;
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
   /** Largest range read from a source at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
@@ -69,11 +97,14 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
   6: 'out6',
   7: 'out7',
   [CUSTOM_OUTPUT]: 'outcustom',
+  [ARCHIVE_STREAM]: 'arch',
   [HITS_STREAM]: 'hits',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
 const LF = 0x0a;
+const CR = 0x0d;
 const NEWLINE = new Uint8Array([LF]);
+const CR_NEWLINE = new Uint8Array([CR]);
 
 /** The bytes of each stream of a run: those of its outputs (`openRun`), the HSP records and the diagnostics. */
 type Lengths = Partial<Record<OutputStream, number>>;
@@ -87,9 +118,14 @@ export const STORED_CHECK_READS = 16;
 interface StagedRun {
   readonly state: 'staged';
   readonly token: string;
-  readonly writers: ReadonlyMap<OutputStream, BlockWriter>;
+  /** The open blocks of the run; `dropArchive` takes the archive's out, so that `commit` and `keepFailedRun` never seal it. */
+  readonly writers: Map<OutputStream, BlockWriter>;
   readonly receiver: RunOutputReceiver;
   readonly lengths: Lengths;
+  /** The outputs that the engine said failed, with where their errors are (its discards, `clear`): `ResultSetRef.failed`. */
+  readonly failed: Map<RunOutput, OutputPlace>;
+  /** Why the run's archive is no longer stored (`dropArchive`): `ResultSetRef.archiveLost`. */
+  archiveLost: ArchiveLoss | undefined;
   /** HSP records so far: the lines of stream 1 that are not blank, as `readHits` reads them. */
   hitLines: number;
   /** The current line of stream 1 has a character other than white space. */
@@ -105,18 +141,90 @@ interface CommittedRun {
   readonly lengths: Readonly<Lengths>;
 }
 
+interface StagedToolFile {
+  readonly key: string;
+  readonly name: string;
+  readonly blockName: string;
+  readonly writer: BlockWriter;
+  length: number;
+  closed: boolean;
+}
+
+interface StagedToolRun {
+  readonly state: 'staged';
+  /** The directory of the run's blocks: `tools/<token>`, or `made-<token>` in a search run's (`openToolRun`'s `madeFrom`). */
+  readonly prefix: string;
+  /** The search run whose archive the run formats (`openToolRun`'s `madeFrom`), whose deletion deletes it; absent for a run of Tools. */
+  readonly madeFrom: string | undefined;
+  /** The commands of the run, one after another (toolOutput). */
+  chain: Promise<unknown>;
+  readonly stdout: BlockWriter;
+  readonly stderr: BlockWriter;
+  stdoutSize: number;
+  stderrSize: number;
+  readonly files: Map<string, StagedToolFile>;
+  readonly fileOrder: string[];
+  failure: ToolFailure | undefined;
+}
+
+interface CommittedToolFile extends StoredToolFile {
+  readonly blockName: string;
+}
+
+interface CommittedToolRun {
+  readonly state: 'committed';
+  readonly prefix: string;
+  readonly madeFrom: string | undefined;
+  readonly stdoutSize: number;
+  readonly stderrSize: number;
+  readonly files: ReadonlyMap<string, CommittedToolFile>;
+}
+
+const TOOL_FILE_KEY = /^file:(\d+)$/;
+
 export class DataService implements DataGateway {
   private readonly sources = new Map<string, File>();
   private readonly revisions = new Map<string, DatasetRevision>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
+  private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
+  private readonly sessionFiles = new Map<string, { readonly prefix: string; readonly path: string }>();
   private readonly chunkBytes: number;
   private cleanup: CleanupState = { state: 'pending' };
+  /** The session's storage, once it has opened (`opened`). */
+  private session: SessionStorage | undefined;
+  /**
+   * Settles once the session's storage has opened: at once when it was given open; rejects with the error of a start that
+   * failed. Until then only the sources and their record tables can be used (DataServiceDeps.session).
+   */
+  readonly opened: Promise<void>;
 
   constructor(private readonly deps: DataServiceDeps) {
     this.chunkBytes = deps.readChunkBytes ?? 8 * 1024 * 1024;
-    void deps.cleanup.then((state) => {
+    const { session } = deps;
+    if ('then' in session) {
+      this.opened = session.then((storage) => this.open(storage));
+      // A start that failed is told to the calls that wait for it (`opened`), not as an unhandled rejection.
+      this.opened.catch(() => undefined);
+    } else {
+      this.open(session);
+      this.opened = Promise.resolve();
+    }
+  }
+
+  private open(storage: SessionStorage): void {
+    this.session = storage;
+    void storage.cleanup.then((state) => {
       this.cleanup = state;
     });
+  }
+
+  /**
+   * The session's storage. Only the calls that wait for `opened` use it (DATA_WORKER_NEEDS in the Data worker); any other
+   * use before it has opened fails here instead of reaching a storage that is still opening.
+   */
+  private get storage(): SessionStorage {
+    if (this.session === undefined) throw new Error('the storage of this session has not opened yet');
+    return this.session;
   }
 
   // --- sources and record tables -------------------------------------------------------
@@ -129,70 +237,105 @@ export class DataService implements DataGateway {
     return { sourceId, name: file.name, size: file.size };
   }
 
-  async indexSource(sourceId: string, parser: FastaParserKind): Promise<DatasetRevision> {
+  async indexSource(sourceId: string, reader: FastaReader, onRead?: (read: number, size: number) => void): Promise<DatasetRevision> {
     const file = this.source(sourceId);
-    const { records } = await this.deps.scanner.scan(parser, readChunks(file, this.chunkBytes));
-    checkRecordTable(records, file.size);
-    const hashes = await this.hashRecords(file, records);
-    return this.keep({
+    const parser = fastaParser(programById(reader.program), reader.role);
+    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead));
+    const revision = this.keep({
       revisionId: this.deps.newToken(),
       sourceId,
       parser,
-      records: Object.freeze(records.map((record, i) => Object.freeze({ ...record, sha256: hashes[i]! }))),
+      records: recordTable(records, file.size, stop?.offset),
       excluded: Object.freeze([]),
+      ...(stop === undefined ? {} : { readerError: Object.freeze({ offset: stop.offset, defline: stop.defline, message: stop.message }) }),
     });
+    return revision;
   }
 
   async reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision> {
     const base = this.revision(revisionId);
-    return this.keep({
+    const revision = this.keep({
       ...base,
       revisionId: this.deps.newToken(),
       excluded: normalizeExclusion(excluded, base.records.length),
     });
+    return revision;
   }
 
   async buildRunInput(revisionIds: readonly string[]): Promise<RunInput> {
-    const { bytes, records } = await this.runInputBytes(revisionIds);
-    return { bytes, sha256: await this.deps.digest(bytes), records };
+    const { bytes, records, assembled } = await this.assembleRunInput(revisionIds);
+    return {
+      bytes,
+      sha256: await this.deps.digest(bytes),
+      records,
+      ...(assembled ? { assembled: true } : {}),
+    };
   }
 
-  /** The bytes and record keys of a run input, without its SHA-256. */
-  private async runInputBytes(revisionIds: readonly string[]): Promise<Omit<RunInput, 'sha256'>> {
+  /**
+   * Assembles the bytes of a run input from its dataset revisions. A source whose reading ends with
+   * the reader's error (`DatasetRevision.readerError`) keeps the bytes from the error on after its
+   * included records, so that the run meets the error as the command line meets it in the file, and
+   * ends the input: the engine reads no record after it (line WQA's D10, 2026-11-19). Between parts,
+   * a pure-CR stream stays in CR mode so joining CR files without a trailing CR does not switch
+   * NCBI's line reader to mixed mode (line WQA's D17).
+   */
+  private async assembleRunInput(
+    revisionIds: readonly string[],
+  ): Promise<{ readonly bytes: Uint8Array; readonly records: readonly RecordKey[]; readonly assembled: boolean }> {
     if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
     const parts: Uint8Array[] = [];
     const records: RecordKey[] = [];
+    let assembled = revisionIds.length > 1;
+    let hasLf = false;
+    let hasCr = false;
     for (const revisionId of revisionIds) {
       const revision = this.revision(revisionId);
       const file = this.source(revision.sourceId);
       const included = includedRecords(revision);
+      const stop = revision.readerError?.offset;
+      if (revision.excluded.length > 0) assembled = true;
       const bytes =
         revision.excluded.length === 0
           ? await readRange(file, 0, file.size)
-          : await readRanges(
-              file,
-              included.map((record) => [record.header_offset, record.end_offset] as const),
-            );
+          : await readRanges(file, [
+              ...included.map((record) => [record.header_offset, record.end_offset] as const),
+              ...(stop === undefined ? [] : [[stop, file.size] as const]),
+            ]);
       const previous = parts[parts.length - 1];
-      if (bytes.length > 0 && previous !== undefined && previous[previous.length - 1] !== LF) {
-        parts.push(NEWLINE);
+      if (bytes.length > 0 && previous !== undefined) {
+        const last = previous[previous.length - 1];
+        if (last !== LF) {
+          if (!hasLf && hasCr) {
+            if (last !== CR) parts.push(CR_NEWLINE);
+          } else {
+            parts.push(NEWLINE);
+            hasLf = true;
+          }
+        }
       }
-      if (bytes.length > 0) parts.push(bytes);
-      // One by one: spreading a large table into push() overflows the call stack.
+      if (bytes.length > 0) {
+        parts.push(bytes);
+        if (!hasLf && bytes.includes(LF)) hasLf = true;
+        if (!hasCr && bytes.includes(CR)) hasCr = true;
+      }
       for (const record of included) records.push(recordKey(record));
+      if (stop !== undefined) break;
     }
-    return { bytes: concatBytes(parts), records: Object.freeze(records) };
+    return { bytes: concatBytes(parts), records: Object.freeze(records), assembled };
   }
 
-  async checkInput(program: ProgramId, role: InputRole, revisionIds: readonly string[]): Promise<InputCheck> {
-    const { bytes } = await this.runInputBytes(revisionIds);
-    return this.deps.checker.check(program, role, bytes);
+  async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
+    const { bytes } = await this.assembleRunInput(revisionIds);
+    return this.deps.checker.check(reader, bytes);
   }
 
   async dropSource(sourceId: string): Promise<void> {
     this.sources.delete(sourceId);
     for (const [revisionId, revision] of this.revisions) {
-      if (revision.sourceId === sourceId) this.revisions.delete(revisionId);
+      if (revision.sourceId === sourceId) {
+        this.revisions.delete(revisionId);
+      }
     }
   }
 
@@ -203,36 +346,45 @@ export class DataService implements DataGateway {
 
   // --- runs -----------------------------------------------------------------------------
 
-  async openRun(runId: string, outputs: readonly RunOutput[] = OUTPUT_FORMATS): Promise<MessagePort> {
+  async openRun(runId: string, outputs: readonly StoredOutput[]): Promise<RunOutputSink> {
     if (this.runs.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     const writers = new Map<OutputStream, BlockWriter>();
     const streams: readonly OutputStream[] = [...new Set([...OUTPUT_FORMATS, ...outputs]), HITS_STREAM, DIAGNOSTICS_STREAM];
     try {
-      for (const stream of streams) writers.set(stream, await this.deps.store.create(blockPath(token, stream)));
+      for (const stream of streams) writers.set(stream, await this.storage.store.create(blockPath(token, stream)));
     } catch (error) {
-      await this.deps.store.removeAll(runPrefix(token)).catch(() => undefined);
+      await this.storage.store.removeAll(runPrefix(token)).catch(() => undefined);
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
-    const channel = new MessageChannel();
     const lengths: Lengths = Object.fromEntries(streams.map((stream) => [stream, 0]));
     const run: StagedRun = {
       state: 'staged',
       token,
       writers,
       receiver: new RunOutputReceiver(
-        channel.port2,
         (stream, bytes) => this.append(run, stream, bytes),
-        (stream) => this.clear(run, stream),
+        (stream, error) => this.clear(run, stream, error),
       ),
       lengths,
+      failed: new Map(),
+      archiveLost: undefined,
       hitLines: 0,
       hitLineOpen: false,
       failure: undefined,
       commit: undefined,
     };
     this.runs.set(runId, run);
-    return channel.port1;
+    return run.receiver;
+  }
+
+  /**
+   * A message of the output of staged run `runId`, which the page posted to the Data worker (serve.ts): as if posted to
+   * the sink of `openRun`. A run that is not staged (discarded, committed) drops it.
+   */
+  postRunOutput(runId: string, message: unknown): void {
+    const run = this.runs.get(runId);
+    if (run?.state === 'staged') run.receiver.postMessage(message);
   }
 
   commitRun(runId: string): Promise<ResultSetRef> {
@@ -247,7 +399,11 @@ export class DataService implements DataGateway {
     if (this.runs.get(runId) !== run) throw new Error(`run ${runId} was discarded`);
     const failure =
       run.failure ??
-      (result.state === 'broken' ? new Error(`The output of the run arrived incomplete: ${result.detail}`) : undefined);
+      (result.state === 'broken'
+        ? new Error(`The output of the run arrived incomplete: ${result.detail}`)
+        : result.state === 'failed'
+          ? new Error('The engine failed the run')
+          : undefined);
     // A failure to clean up must not hide why the run failed.
     if (failure !== undefined) {
       await this.discardRun(runId).catch(() => undefined);
@@ -260,10 +416,24 @@ export class DataService implements DataGateway {
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
     this.runs.set(runId, { state: 'committed', token: run.token, lengths: Object.freeze({ ...run.lengths }) });
+    return this.resultOf(runId, run);
+  }
+
+  /** The result of a run that was committed: the sizes of its outputs, its HSP records and the outputs that it could not write. */
+  private resultOf(runId: string, run: StagedRun): ResultSetRef {
     const hitCount = run.hitLines + (run.hitLineOpen ? 1 : 0);
     const custom = run.lengths[CUSTOM_OUTPUT];
     const byteLengths = { 0: run.lengths[0]!, 6: run.lengths[6]!, 7: run.lengths[7]!, ...(custom === undefined ? {} : { [CUSTOM_OUTPUT]: custom }) };
-    return { runId, byteLengths, hitCount };
+    const failed = [...run.failed].sort(([a], [b]) => a - b).map(([output, error]) => ({ output, error }));
+    const archive = run.lengths[ARCHIVE_STREAM];
+    return {
+      runId,
+      byteLengths,
+      hitCount,
+      failed,
+      ...(run.archiveLost === undefined ? {} : { archiveLost: run.archiveLost }),
+      ...(archive === undefined ? {} : { archiveByteLength: archive }),
+    };
   }
 
   async discardRun(runId: string): Promise<void> {
@@ -272,8 +442,60 @@ export class DataService implements DataGateway {
     await this.drop(runId, run);
   }
 
-  async readOutput(runId: string, output: RunOutput): Promise<Uint8Array> {
+  async keepFailedRun(runId: string): Promise<KeptRun | undefined> {
+    const run = this.runs.get(runId);
+    if (run?.state !== 'staged') return undefined;
+    // The chunks of a failed run, then its `fail`: the outputs and stream 3 are whole once `fail` arrived.
+    const result = await run.receiver.finished;
+    if (result.state === 'failed' && run.failure === undefined && this.runs.get(runId) === run) {
+      try {
+        for (const writer of run.writers.values()) await writer.seal();
+        const length = run.lengths[DIAGNOSTICS_STREAM]!;
+        const diagnostics =
+          length === 0 ? '' : new TextDecoder().decode(await this.storage.store.read(blockPath(run.token, DIAGNOSTICS_STREAM), 0, length));
+        if (this.runs.get(runId) === run) {
+          if (!(await this.keptBytes(run))) {
+            // Nothing was written to a kept output (an empty file, an archive of empty entries): the run keeps only
+            // its warnings, as a failed run did before version 7.
+            await this.drop(runId, run).catch(() => undefined);
+            return { diagnostics };
+          }
+          // The commit of a completed run: its outputs are read, and exported, as a completed run's are.
+          this.runs.set(runId, { state: 'committed', token: run.token, lengths: Object.freeze({ ...run.lengths }) });
+          return { diagnostics, result: this.resultOf(runId, run) };
+        }
+      } catch {
+        // The outputs could not be kept: the run is dropped, as a failed run was.
+      }
+    }
+    // As the callers of `discardRun` do, a failure to remove the blocks does not hide why the run failed.
+    const current = this.runs.get(runId);
+    if (current !== undefined) await this.drop(runId, current).catch(() => undefined);
+    return undefined;
+  }
+
+  /**
+   * Whether a failed run wrote something to an output that it keeps: bytes of its own, or, for an archive (outfmt 13
+   * and 14), bytes in its entries, not in the archive's own records (the empty master file of a run that failed
+   * before writing it is an archive of 22 + 46 + 30 bytes of records and no data).
+   */
+  private async keptBytes(run: StagedRun): Promise<boolean> {
+    for (const output of [0, 6, 7, CUSTOM_OUTPUT] as const) {
+      const length = run.lengths[output] ?? 0;
+      if (length === 0 || run.failed.has(output)) continue;
+      const read = (start: number, end: number) => this.storage.store.read(blockPath(run.token, output), start, end - start);
+      if (await hasEntryBytes(read, length)) return true;
+    }
+    return false;
+  }
+
+  async readOutput(runId: string, output: StoredOutput): Promise<Uint8Array> {
     return this.readStream(runId, output);
+  }
+
+  async getOutputFile(runId: string, output: StoredOutput, fileName: string, type: string): Promise<File> {
+    this.committed(runId, output);
+    return this.storage.store.readFile(blockPath(this.runs.get(runId)!.token, output), fileName, type);
   }
 
   async readOutputRange(runId: string, format: RunOutput, start: number, end: number): Promise<Uint8Array> {
@@ -282,7 +504,7 @@ export class DataService implements DataGateway {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > length) {
       throw new RangeError(`bytes [${start}, ${end}) are not in outfmt ${format} of run ${runId} (${length} bytes)`);
     }
-    return this.deps.store.read(blockPath(run.token, format), start, end - start);
+    return this.storage.store.read(blockPath(run.token, format), start, end - start);
   }
 
   async readHits(runId: string): Promise<readonly HspRecord[]> {
@@ -300,18 +522,116 @@ export class DataService implements DataGateway {
   async deleteRun(runId: string): Promise<void> {
     const run = this.runs.get(runId);
     if (run !== undefined) await this.drop(runId, run);
+    const tool = this.toolRuns.get(runId);
+    if (tool !== undefined) await this.dropTool(runId, tool);
+  }
+
+  // --- tool runs and OPFS-backed session files (WW3b) -----------------------------------
+
+  async openToolRun(runId: string, madeFrom?: string): Promise<void> {
+    if (this.runs.has(runId) || this.toolRuns.has(runId)) throw new Error(`run ${runId} already exists`);
+    // An output made from a search run's archive is kept among that run's blocks, in a directory of its own (WUX-3 design
+    // §5.2's `out-<hash>` and `diag-<hash>` are its `stdout` and `stderr`), so that it goes with the run. Each making has
+    // its own: the removal of one that was cancelled never reaches the next making of the same format.
+    let prefix: string;
+    if (madeFrom === undefined) prefix = toolRunPrefix(this.deps.newToken());
+    else {
+      const search = this.runs.get(madeFrom);
+      if (search?.state !== 'committed') throw new Error(`run ${madeFrom} has no stored results`);
+      prefix = `${runPrefix(search.token)}/made-${this.deps.newToken()}`;
+    }
+    let stdout: BlockWriter;
+    let stderr: BlockWriter;
+    try {
+      stdout = await this.storage.store.create(`${prefix}/stdout`);
+      stderr = await this.storage.store.create(`${prefix}/stderr`);
+    } catch (error) {
+      await this.storage.store.removeAll(prefix).catch(() => undefined);
+      throw isStorageFull(error) ? asStorageFull(error) : error;
+    }
+    const run: StagedToolRun = {
+      state: 'staged',
+      prefix,
+      madeFrom,
+      chain: Promise.resolve(),
+      stdout,
+      stderr,
+      stdoutSize: 0,
+      stderrSize: 0,
+      files: new Map(),
+      fileOrder: [],
+      failure: undefined,
+    };
+    this.toolRuns.set(runId, run);
+  }
+
+  toolOutput(runId: string, cmd: ToolOutputCommand): Promise<ToolOutputReply> {
+    const run = this.toolRuns.get(runId);
+    if (run?.state !== 'staged') {
+      return Promise.resolve({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
+    }
+    const answer = run.chain.then(() => this.handleToolCommand(runId, run, cmd));
+    run.chain = answer;
+    return answer;
+  }
+
+  async readToolOutputRange(runId: string, key: string, start: number, end: number): Promise<Uint8Array> {
+    const { path, size } = this.committedToolOutput(runId, key);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > size) {
+      throw new RangeError(`bytes [${start}, ${end}) are not in output ${key} of run ${runId} (${size} bytes)`);
+    }
+    return this.storage.store.read(path, start, end - start);
+  }
+
+  async getToolOutputFile(runId: string, key: string, fileName: string): Promise<File> {
+    const { path } = this.committedToolOutput(runId, key);
+    return this.storage.store.readFile(path, fileName, 'application/octet-stream');
+  }
+
+  async inflateToSessionFile(file: File): Promise<SessionFileRef> {
+    if (!(file instanceof Blob)) throw new TypeError('an input must be a File');
+    const token = this.deps.newToken();
+    const prefix = sessionFilePrefix(token);
+    const path = `${prefix}/data`;
+    const inflated = await inflateToWriter(file, this.deps.inflater, () => this.storage.store.create(path));
+    if (inflated === undefined) {
+      return { file, name: file.name, size: file.size };
+    }
+    this.sessionFiles.set(token, { prefix, path });
+    const stored = await this.storage.store.readFile(path, inflated.plainName, 'text/plain');
+    return { token, file: stored, name: inflated.plainName, size: inflated.size, inflatedFrom: file.name };
+  }
+
+  async dropSessionFile(token: string): Promise<void> {
+    const entry = this.sessionFiles.get(token);
+    if (entry === undefined) return;
+    this.sessionFiles.delete(token);
+    await this.storage.store.removeAll(entry.prefix).catch(() => undefined);
   }
 
   async checkStoredResults(): Promise<StoredResultsCheck> {
-    const runs = [...this.runs];
-    const outcomes: StoredOutcome[] = runs.map(() => 'kept');
+    type Entry =
+      | { readonly kind: 'search'; readonly runId: string; readonly run: StagedRun | CommittedRun }
+      | { readonly kind: 'tool'; readonly runId: string; readonly run: StagedToolRun | CommittedToolRun };
+    const entries: Entry[] = [
+      ...[...this.runs].map(([runId, run]): Entry => ({ kind: 'search', runId, run })),
+      // An output made from a search run's archive is in that run's directory, which the run's check reads.
+      ...[...this.toolRuns].filter(([, run]) => run.madeFrom === undefined).map(([runId, run]): Entry => ({ kind: 'tool', runId, run })),
+    ];
+    const outcomes: StoredOutcome[] = entries.map(() => 'kept');
     let next = 0;
     // At most STORED_CHECK_READS reads at a time, so that hundreds of runs do not flood the browser with requests.
     const reader = async () => {
-      for (let i = next++; i < runs.length; i = next++) outcomes[i] = await this.checkStored(...runs[i]!);
+      for (let i = next++; i < entries.length; i = next++) {
+        const entry = entries[i]!;
+        outcomes[i] =
+          entry.kind === 'search'
+            ? await this.checkStored(entry.runId, entry.run)
+            : await this.checkStoredTool(entry.runId, entry.run);
+      }
     };
-    await Promise.all(Array.from({ length: Math.min(STORED_CHECK_READS, runs.length) }, reader));
-    const of = (outcome: StoredOutcome) => runs.filter((_, i) => outcomes[i] === outcome).map(([runId]) => runId);
+    await Promise.all(Array.from({ length: Math.min(STORED_CHECK_READS, entries.length) }, reader));
+    const of = (outcome: StoredOutcome) => entries.filter((_, i) => outcomes[i] === outcome).map((entry) => entry.runId);
     return { removed: of('removed'), unreadable: of('unreadable') };
   }
 
@@ -324,7 +644,7 @@ export class DataService implements DataGateway {
     if (run.state !== 'committed') return 'kept';
     let failure: { readonly error: unknown } | undefined;
     try {
-      await this.deps.store.read(blockPath(run.token, HITS_STREAM), 0, Math.min(1, run.lengths[HITS_STREAM]!));
+      await this.storage.store.read(blockPath(run.token, HITS_STREAM), 0, Math.min(1, run.lengths[HITS_STREAM]!));
     } catch (error) {
       failure = { error };
     }
@@ -333,13 +653,171 @@ export class DataService implements DataGateway {
     return isStorageRemoved(failure.error) ? 'removed' : 'unreadable';
   }
 
+  private async checkStoredTool(runId: string, run: StagedToolRun | CommittedToolRun): Promise<StoredOutcome> {
+    if (run.state !== 'committed') return 'kept';
+    let failure: { readonly error: unknown } | undefined;
+    try {
+      await this.storage.store.read(`${run.prefix}/stdout`, 0, Math.min(1, run.stdoutSize));
+    } catch (error) {
+      failure = { error };
+    }
+    if (failure === undefined || this.toolRuns.get(runId) !== run) return 'kept';
+    return isStorageRemoved(failure.error) ? 'removed' : 'unreadable';
+  }
+
+  /** Runs `cmd` of staged tool run `runId` and returns its answer (toolOutput). */
+  private async handleToolCommand(runId: string, run: StagedToolRun, cmd: ToolOutputCommand): Promise<ToolOutputReply> {
+    let answer: ToolOutputReply | undefined;
+    await this.runToolCommand(runId, run, cmd, (msg) => (answer ??= msg));
+    return answer ?? { id: cmd.id, ok: false, error: { name: 'Error', message: `tool output command ${cmd.op} got no answer` } };
+  }
+
+  private async runToolCommand(
+    runId: string,
+    run: StagedToolRun,
+    cmd: ToolOutputCommand,
+    reply: (msg: ToolOutputReply) => void,
+  ): Promise<void> {
+    // Best effort, and never throws: a store that throws at once is caught like one that rejects.
+    const removeToolBlocks = async () => {
+      try {
+        await this.storage.store.removeAll(run.prefix);
+      } catch {
+        // Ignored, as a removal that failed always was.
+      }
+    };
+    const requireOpenFile = (key: string) => {
+      const file = run.files.get(key);
+      if (file === undefined || file.closed) throw new Error(`tool output ${key} is not open`);
+      return file;
+    };
+    // Never throws (`toolFailure`, `removeToolBlocks`).
+    const fail = (error: unknown) => {
+      const failure = (run.failure ??= toolFailure(error));
+      void removeToolBlocks();
+      reply({ id: cmd.id, ok: false, error: failure });
+    };
+    // Every command runs inside the try: whatever throws or rejects is the run's failure, answered and kept (line WQA,
+    // D49b), so the run's command chain (toolOutput) never rejects and its later commands are still answered.
+    try {
+      if (cmd.op === 'discard') {
+        if (this.toolRuns.get(runId) === run) {
+          this.toolRuns.delete(runId);
+          await removeToolBlocks();
+        }
+        reply({ id: cmd.id, ok: true });
+        return;
+      }
+      if (this.toolRuns.get(runId) !== run) {
+        reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
+        return;
+      }
+      if (run.failure !== undefined) {
+        if (cmd.op === 'commit') {
+          this.toolRuns.delete(runId);
+          await removeToolBlocks();
+        }
+        reply({ id: cmd.id, ok: false, error: run.failure });
+        return;
+      }
+      if (cmd.op === 'stdout') {
+        run.stdout.append(cmd.bytes);
+        run.stdoutSize += cmd.bytes.length;
+        reply({ id: cmd.id, ok: true });
+      } else if (cmd.op === 'stderr') {
+        run.stderr.append(cmd.bytes);
+        run.stderrSize += cmd.bytes.length;
+        reply({ id: cmd.id, ok: true });
+      } else if (cmd.op === 'open') {
+        const match = TOOL_FILE_KEY.exec(cmd.key);
+        if (match === null) throw new Error(`invalid tool output key ${cmd.key}`);
+        if (run.files.has(cmd.key)) throw new Error(`tool output ${cmd.key} is already open`);
+        const blockName = `f${match[1]}`;
+        const writer = await this.storage.store.create(`${run.prefix}/${blockName}`);
+        if (this.toolRuns.get(runId) !== run) {
+          await removeToolBlocks();
+          reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
+          return;
+        }
+        run.files.set(cmd.key, { key: cmd.key, name: cmd.name, blockName, writer, length: 0, closed: false });
+        run.fileOrder.push(cmd.key);
+        reply({ id: cmd.id, ok: true });
+      } else if (cmd.op === 'write') {
+        const file = requireOpenFile(cmd.key);
+        file.writer.writeAt(cmd.offset, cmd.bytes);
+        if (cmd.bytes.length > 0) file.length = Math.max(file.length, cmd.offset + cmd.bytes.length);
+        reply({ id: cmd.id, ok: true });
+      } else if (cmd.op === 'truncate') {
+        const file = requireOpenFile(cmd.key);
+        file.writer.truncate(cmd.length);
+        file.length = cmd.length;
+        reply({ id: cmd.id, ok: true });
+      } else if (cmd.op === 'close') {
+        const file = run.files.get(cmd.key);
+        if (file !== undefined && !file.closed) {
+          file.length = await file.writer.seal();
+          file.closed = true;
+        }
+        reply({ id: cmd.id, ok: true });
+      } else if (cmd.op === 'commit') {
+        const stdoutSize = await run.stdout.seal();
+        const stderrSize = await run.stderr.seal();
+        const committedFiles = new Map<string, CommittedToolFile>();
+        const summaryFiles: StoredToolFile[] = [];
+        for (const key of run.fileOrder) {
+          const file = run.files.get(key)!;
+          if (!file.closed) {
+            file.length = await file.writer.seal();
+            file.closed = true;
+          }
+          committedFiles.set(key, { key: file.key, name: file.name, size: file.length, blockName: file.blockName });
+          summaryFiles.push({ key: file.key, name: file.name, size: file.length });
+        }
+        if (this.toolRuns.get(runId) !== run) {
+          await removeToolBlocks();
+          reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
+          return;
+        }
+        this.toolRuns.set(runId, {
+          state: 'committed',
+          prefix: run.prefix,
+          madeFrom: run.madeFrom,
+          stdoutSize,
+          stderrSize,
+          files: committedFiles,
+        });
+        const summary: ToolOutputsSummary = { stdoutSize, stderrSize, files: summaryFiles };
+        reply({ id: cmd.id, ok: true, summary });
+      }
+    } catch (error) {
+      if (cmd.op === 'commit') this.toolRuns.delete(runId);
+      fail(error);
+    }
+  }
+
+  private committedToolOutput(runId: string, key: string): { readonly path: string; readonly size: number } {
+    const run = this.toolRuns.get(runId);
+    if (run?.state !== 'committed') throw new Error(`tool run ${runId} has no committed output`);
+    if (key === 'stdout') return { path: `${run.prefix}/stdout`, size: run.stdoutSize };
+    if (key === 'stderr') return { path: `${run.prefix}/stderr`, size: run.stderrSize };
+    const file = run.files.get(key);
+    if (file === undefined) throw new Error(`tool run ${runId} has no output ${key}`);
+    return { path: `${run.prefix}/${file.blockName}`, size: file.size };
+  }
+
+  private async dropTool(runId: string, run: StagedToolRun | CommittedToolRun): Promise<void> {
+    this.toolRuns.delete(runId);
+    await this.storage.store.removeAll(run.prefix);
+  }
+
   async storageInfo(): Promise<StorageInfo> {
+    const { store, fallbackReason, fallbackError } = this.storage;
     const estimate = await this.deps.estimate?.().catch(() => undefined);
     return {
-      backend: this.deps.store.backend,
-      ...(this.deps.fallbackReason === undefined ? {} : { fallbackReason: this.deps.fallbackReason }),
-      ...(this.deps.fallbackError === undefined ? {} : { fallbackError: this.deps.fallbackError }),
-      sessionBytes: this.deps.store.usage(),
+      backend: store.backend,
+      ...(fallbackReason === undefined ? {} : { fallbackReason }),
+      ...(fallbackError === undefined ? {} : { fallbackError }),
+      sessionBytes: store.usage(),
       ...(estimate === undefined ? {} : { estimate }),
       cleanup: this.cleanup,
     };
@@ -347,18 +825,43 @@ export class DataService implements DataGateway {
 
   // --- helpers --------------------------------------------------------------------------
 
-  /** Stores one chunk of a staged run. After a failure, the run keeps nothing. */
+  /**
+   * Stores one chunk of a staged run. After a failure, the run keeps nothing. Where the storage is full, the run's
+   * archive goes first (`dropArchive`): a chunk of the archive is then not stored and the run goes on without it; a
+   * chunk of another stream is stored again, once, in the space that the archive held; with no archive bytes to give
+   * back, the run fails as before the archive was stored (WUX-3 design §5.2).
+   */
   private append(run: StagedRun, stream: OutputStream, bytes: Uint8Array): void {
     if (run.failure !== undefined || bytes.length === 0) return;
+    // The archive is lost (`dropArchive`): its later chunks are stored nowhere and fail nothing.
+    if (stream === ARCHIVE_STREAM && run.archiveLost !== undefined) return;
     try {
       const writer = run.writers.get(stream);
       // The engine writes the outputs of the run's argv (`openRun`); another output is not this run's.
       if (writer === undefined) throw new Error(`The engine wrote output stream ${stream}, which this run does not write`);
-      writer.append(bytes);
+      try {
+        writer.append(bytes);
+      } catch (error) {
+        // A failed append leaves its block as it was, and open (BlockWriter): the chunk can be stored again.
+        if (!isStorageFull(error) || !run.writers.has(ARCHIVE_STREAM)) throw error;
+        if (stream === ARCHIVE_STREAM) {
+          this.dropArchive(run, { reason: 'storage-full' });
+          return;
+        }
+        if (run.lengths[ARCHIVE_STREAM] === 0) throw error;
+        this.dropArchive(run, { reason: 'storage-full' });
+        try {
+          writer.append(bytes);
+        } catch (retry) {
+          // A block that its store could not truncate back after the first failure takes no more bytes (OPFS 'full':
+          // "block ... is not open"): the run fails for the storage, as before the archive was stored.
+          throw isStorageFull(retry) ? retry : error;
+        }
+      }
     } catch (error) {
-      run.failure = isStorageFull(error) ? asStorageFull(error) : toError(error);
+      run.failure = toRunFailure(error);
       // Give the space back at once; the commit reports the failure.
-      void this.deps.store.removeAll(runPrefix(run.token)).catch(() => undefined);
+      void this.storage.store.removeAll(runPrefix(run.token)).catch(() => undefined);
       return;
     }
     run.lengths[stream] = run.lengths[stream]! + bytes.length;
@@ -375,27 +878,59 @@ export class DataService implements DataGateway {
   }
 
   /**
-   * Drops what a staged run received of one of its outputs, which the engine discarded (it failed
-   * alone after some of its chunks were sent, docs/web/abi_v2.md §5): the output stays empty. After a
-   * failure, the run keeps nothing.
+   * Records that one output of a staged run failed, and where its error is, as the engine said (docs/web/abi_v2.md
+   * §5: it failed alone, or its search failed in a run of two searches), and drops what the run received of it: the
+   * output stays empty. After a failure, the run keeps nothing.
    */
-  private clear(run: StagedRun, stream: RunOutput): void {
+  private clear(run: StagedRun, stream: StoredOutput, error: OutputPlace): void {
     if (run.failure !== undefined) return;
+    // The engine discarded the run's archive (stream 13): the run goes on without it, and says where its error is
+    // (`ResultSetRef.archiveLost`, not `failed`, which names the outputs of `runOutputs`).
+    if (stream === ARCHIVE_STREAM && (run.writers.has(ARCHIVE_STREAM) || run.archiveLost !== undefined)) {
+      this.dropArchive(run, { reason: 'failed', error });
+      return;
+    }
     try {
       const writer = run.writers.get(stream);
-      if (writer === undefined) throw new Error(`The engine discarded output stream ${stream}, which this run does not write`);
+      // An archive that the run did not open is not this run's.
+      if (writer === undefined || stream === ARCHIVE_STREAM) {
+        throw new Error(`The engine discarded output stream ${stream}, which this run does not write`);
+      }
       writer.clear();
     } catch (error) {
       run.failure = toError(error);
-      void this.deps.store.removeAll(runPrefix(run.token)).catch(() => undefined);
+      void this.storage.store.removeAll(runPrefix(run.token)).catch(() => undefined);
       return;
     }
     run.lengths[stream] = 0;
+    run.failed.set(stream, error);
+  }
+
+  /**
+   * Takes the run's archive out of the run, the one place that does (WUX-3 design §5.2): records why (a later `failed`
+   * replaces `storage-full`), and, while the archive is one of the run's blocks, empties it, takes it out of the blocks
+   * that `commit` and `keepFailedRun` seal and of the run's lengths, and discards it, which gives its space back before
+   * this returns (BlockWriter `discard`; line WUX's W3-C1, 2026-12-09). A second call only records why.
+   */
+  private dropArchive(run: StagedRun, loss: ArchiveLoss): void {
+    run.archiveLost = loss;
+    const archive = run.writers.get(ARCHIVE_STREAM);
+    if (archive === undefined) return;
+    try {
+      // The closed file is then empty, whenever the browser removes it.
+      archive.clear();
+    } catch {
+      // The store could not truncate the archive back after its own failed append (OPFS): the discard below still
+      // gives its space back.
+    }
+    run.writers.delete(ARCHIVE_STREAM);
+    delete run.lengths[ARCHIVE_STREAM];
+    void archive.discard().catch(() => undefined);
   }
 
   private async readStream(runId: string, stream: OutputStream): Promise<Uint8Array> {
     const length = this.committed(runId, stream);
-    return this.deps.store.read(blockPath(this.runs.get(runId)!.token, stream), 0, length);
+    return this.storage.store.read(blockPath(this.runs.get(runId)!.token, stream), 0, length);
   }
 
   /** The bytes of a stream of a committed run; throws for a run that is not committed, and for an output that it does not write. */
@@ -410,25 +945,9 @@ export class DataService implements DataGateway {
   private async drop(runId: string, run: StagedRun | CommittedRun): Promise<void> {
     this.runs.delete(runId);
     if (run.state === 'staged') run.receiver.close();
-    await this.deps.store.removeAll(runPrefix(run.token));
-  }
-
-  private async hashRecords(file: File, records: readonly IndexedRecord[]): Promise<string[]> {
-    const hashes: string[] = [];
-    let first = 0;
-    while (first < records.length) {
-      // Read the following records together while their span fits in one read.
-      const start = records[first]!.header_offset;
-      let last = first;
-      while (last + 1 < records.length && records[last + 1]!.end_offset - start <= this.chunkBytes) last++;
-      const span = await readRange(file, start, records[last]!.end_offset);
-      for (let i = first; i <= last; i++) {
-        const record = records[i]!;
-        hashes.push(await this.deps.digest(span.subarray(record.header_offset - start, record.end_offset - start)));
-      }
-      first = last + 1;
-    }
-    return hashes;
+    // The outputs made from its archive are blocks of its directory.
+    for (const [id, made] of [...this.toolRuns]) if (made.madeFrom === runId) this.toolRuns.delete(id);
+    await this.storage.store.removeAll(runPrefix(run.token));
   }
 
   private keep(revision: DatasetRevision): DatasetRevision {
@@ -467,13 +986,26 @@ function blockPath(token: string, stream: OutputStream): string {
   return `${runPrefix(token)}/${BLOCK_NAMES[stream]}`;
 }
 
+function toolRunPrefix(token: string): string {
+  return `tools/${token}`;
+}
+
+function sessionFilePrefix(token: string): string {
+  return `tool-inputs/${token}`;
+}
+
 /**
- * Rejects a record table whose offsets do not describe ordered records inside the source.
- * Only a first record without a defline starts its sequence at its header offset (both 0).
+ * The record table of a revision, made in one pass over the index scan's records: each record's fields
+ * without its residue counts, and the kind that they suggest (`estimateKind`). Rejects a record table
+ * whose offsets do not describe ordered records inside the source, and the offset of a reader's error
+ * (`stop`) that is not after them inside the source. Only a first record without a defline starts its
+ * sequence at its header offset (both 0).
  */
-function checkRecordTable(records: readonly IndexedRecord[], size: number): void {
+function recordTable(records: readonly IndexedRecord[], size: number, stop: number | undefined): readonly DatasetRecord[] {
+  const table: DatasetRecord[] = [];
   let previousEnd = 0;
-  records.forEach((record, i) => {
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]!;
     const ordered =
       record.index === i &&
       previousEnd <= record.header_offset &&
@@ -482,12 +1014,33 @@ function checkRecordTable(records: readonly IndexedRecord[], size: number): void
       record.end_offset <= size;
     if (!ordered) throw new Error(`the index scan returned an invalid record table (record ${i + 1})`);
     previousEnd = record.end_offset;
-  });
+    const entry: { -readonly [K in keyof DatasetRecord]: DatasetRecord[K] } = {
+      index: record.index,
+      id: record.id,
+      header_offset: record.header_offset,
+      sequence_offset: record.sequence_offset,
+      end_offset: record.end_offset,
+      length: record.length,
+    };
+    const kind = estimateKind(record.residue_counts);
+    if (kind !== undefined) entry.kind = kind;
+    table.push(Object.freeze(entry));
+  }
+  if (stop !== undefined && !(Number.isSafeInteger(stop) && previousEnd <= stop && stop <= size)) {
+    throw new Error('the index scan returned an invalid offset of the reader\'s error');
+  }
+  return Object.freeze(table);
 }
 
-async function* readChunks(file: Blob, chunkBytes: number): AsyncGenerator<Uint8Array> {
+/**
+ * The bytes of a source in ranges of `chunkBytes`, in order. `onRead` is told, once the reader has taken
+ * a range and asks for the next one (or ends), how many bytes it has taken and the source's size.
+ */
+async function* readChunks(file: Blob, chunkBytes: number, onRead?: (read: number, size: number) => void): AsyncGenerator<Uint8Array> {
   for (let offset = 0; offset < file.size; offset += chunkBytes) {
-    yield readRange(file, offset, Math.min(file.size, offset + chunkBytes));
+    const end = Math.min(file.size, offset + chunkBytes);
+    yield readRange(file, offset, end);
+    onRead?.(end, file.size);
   }
 }
 
@@ -508,6 +1061,24 @@ async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, nu
   return concatBytes(parts);
 }
 
-function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
+/**
+ * `error` as the failure a run keeps: its StorageFullError for a full store (a StorageFullError, the browser's
+ * QuotaExceededError), else `toError`'s Error. Never throws, as none of its parts does: `isStorageFull` and `toError`
+ * read a reason only through failure.ts, and StorageFullError's constructor reads nothing of it. A reason that
+ * `failureText` cannot read as a whole (a revoked Proxy) is kept as an Error with UNREADABLE_FAILURE.
+ */
+function toRunFailure(error: unknown): Error {
+  return isStorageFull(error) ? asStorageFull(error) : toError(error);
+}
+
+/** What a tool run answers for its failure: plain strings, read once, so answering with it again cannot throw. */
+type ToolFailure = Extract<ToolOutputReply, { ok: false }>['error'];
+
+/**
+ * The name and message of `toRunFailure(error)`, read once (`failureText`). Never throws: each field of the Error that
+ * cannot be read gives its fallback ("Error" for a `name` getter that throws, UNREADABLE_FAILURE for a `message` one),
+ * so an Error whose `name` getter throws keeps its message.
+ */
+function toolFailure(error: unknown): ToolFailure {
+  return failureText(toRunFailure(error));
 }

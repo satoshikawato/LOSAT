@@ -9,3 +9,13 @@ export const CUSTOM_OUTPUT = 4;
 
 /** One output of a run: a format that every run writes, or CUSTOM_OUTPUT. */
 export type RunOutput = OutputFormat | typeof CUSTOM_OUTPUT;
+
+/**
+ * The run's BLAST archive (`-outfmt 11`) that a search writes beside its outputs when its own -outfmt is another
+ * format (ABI v2 stream 13, docs/web/abi_v2.md §5): the host stores it as a file of the run, and makes other formats
+ * from it, but it is not one of the run's outputs (`RunOutput`).
+ */
+export const ARCHIVE_STREAM = 13;
+
+/** An output that the host stores as a file of the run: one of its outputs, or its archive (ARCHIVE_STREAM). */
+export type StoredOutput = RunOutput | typeof ARCHIVE_STREAM;

@@ -3,18 +3,20 @@
 
 #[cfg(test)]
 use super::search_seed::encode_tblastn_lookup_query;
-use crate::algorithm::blastp::extension::extend_two_hit;
+use crate::algorithm::blastp::extension::{
+    extend_two_hit, extend_two_hit_outside, BlastpOneHitUngappedResult, BlastpTwoHitUngappedResult,
+    ChunkLetters,
+};
 use crate::algorithm::blastp::x_ungapped_fast;
 use crate::config::ScoringMatrix;
 
-// NCBI reference: c++/include/algo/blast/core/blast_extend.h:142-163
-// typedef struct BlastUngappedData { Int4 q_start, s_start, length, score; } ...;
-// typedef struct BlastInitHSP { BlastOffsetPair offsets;
-//                              BlastUngappedData* ungapped_data; } ...;
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:142-163
+// Mirrors `BlastUngappedData` (query start, subject start, length, and score) and
+// `BlastInitHSP` (seed offset pair plus ungapped extension data).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct InitHsp {
     pub frame: i8,
-    // NCBI c++/src/algo/blast/core/blast_engine.c:241-250,572-586:
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:241-250,572-586:
     // backup.offset is retained until HSP offsets are adjusted before merge.
     pub chunk_offset: u32,
     pub q_seed: u32,
@@ -25,11 +27,7 @@ pub(super) struct InitHsp {
     pub score: i32,
 }
 
-// NCBI reference: c++/src/algo/blast/core/blast_extend.c:46-65,162-175
-// while (diag_array_length < (qlen+window_size)) diag_array_length <<= 1;
-// diag_table->offset = window_size;
-// if (ewp->diag_table->offset >= INT4_MAX / 4) { ... clear ... }
-// else ewp->diag_table->offset += subject_length + ewp->diag_table->window;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65,162-175
 pub(super) struct Diagonals {
     entries: XDiagCells,
     mask: i32,
@@ -37,13 +35,7 @@ pub(super) struct Diagonals {
     window: i32,
 }
 
-// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:51-55
-// ```c
-// typedef struct DiagStruct {
-//    Int4 last_hit : 31; /**< Offset of the last hit */
-//    Uint4 flag : 1; /**< Reset this hit? */
-// } DiagStruct;
-// ```
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
 /// The cells of a diagonal table: NCBI's `DiagStruct` in four bytes (`LOSAT_X_TBNDIAGPACK`: last_hit
 /// in bits 0-30, flag in bit 31, `x_tbn_hitbf::XDiagCell`), or the eight of `(last_hit, flag)`.
 #[derive(Debug, PartialEq)]
@@ -64,10 +56,15 @@ impl XDiagCells {
         matches!(self, Self::Packed(_))
     }
 
-    fn clear(&mut self) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107
+    // `s_BlastDiagClear` sets every cell's `last_hit` to `-window` and clears `flag`. A packed
+    // table never runs a lead subject (its offsets and hits are non-negative), and for hits at
+    // subject offset 0 or more a cleared cell of 0 and one of `-window` give the same outcome:
+    // both lie at least a full window behind every hit when `offset == window`.
+    fn clear(&mut self, window: i32) {
         match self {
             Self::Packed(cells) => cells.fill(0),
-            Self::Pair(cells) => cells.fill((0, false)),
+            Self::Pair(cells) => cells.fill((-window, false)),
         }
     }
 }
@@ -100,9 +97,21 @@ fn x_packs(window: i32, word_size: usize) -> bool {
     x_tbn_diag_pack() && super::x_tbn_hitbf::fits(window, word_size) && window <= X_PACK_MAX_WINDOW
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65
+/// The cells of an `XTwoHit`'s own table for a query of `query_length` letters and `window`: the
+/// smallest power of two not below their sum. A negative window (`-window_size` below 0, only a
+/// hand-edited search strategy gives it) runs on the batch's `NegDiagonals`, which `XTwoHit` is
+/// handed at each call; the table of the finder is then one cell that nothing reads.
+fn cell_count(query_length: usize, window: i32) -> usize {
+    match usize::try_from(window) {
+        Ok(window) => (query_length + window).next_power_of_two(),
+        Err(_) => 1,
+    }
+}
+
 impl Diagonals {
     fn new(query_length: usize, window: i32, packed: bool) -> Self {
-        let size = (query_length + window as usize).next_power_of_two();
+        let size = cell_count(query_length, window);
         Self {
             entries: if packed {
                 XDiagCells::Packed(vec![0; size])
@@ -115,48 +124,164 @@ impl Diagonals {
         }
     }
 
-    fn finish_frame(&mut self, subject_length: usize) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
+    // `subject_length` is NCBI's Int4 chunk length (negative between overlapping hard masks).
+    fn finish_frame(&mut self, subject_length: i32) {
         if self.offset >= i32::MAX / 4 {
             self.offset = self.window;
-            self.entries.clear();
+            self.entries.clear(self.window);
         } else {
-            self.offset += subject_length as i32 + self.window;
+            self.offset = self
+                .offset
+                .wrapping_add(subject_length)
+                .wrapping_add(self.window);
         }
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:40-66,87-107,131-144
+// Sets a lead subject's diagonal table (`Pair` cells) to NCBI's one-thread start offset and
+// unwritten-cell value (`TableStart::New`, series NP, M4b-T3).
+impl crate::algorithm::common::hard_chunk_walk::HardTable for Diagonals {
+    type Error = anyhow::Error;
+
+    fn ncbi_table(
+        &mut self,
+        start: crate::algorithm::common::hard_chunk_walk::NcbiStart,
+        window: i32,
+    ) {
+        debug_assert_eq!(window, self.window);
+        self.offset = start.offset;
+        match &mut self.entries {
+            XDiagCells::Pair(cells) => cells.fill((start.unwritten(self.window), false)),
+            XDiagCells::Packed(_) => {
+                debug_assert!(
+                    false,
+                    "packed diagonal table never runs a soft-mask lead or overlapping hard-mask subject"
+                );
+            }
+        }
+    }
+
+    fn clear_table(&mut self, window: i32) {
+        debug_assert_eq!(window, self.window);
+        self.offset = self.window;
+        self.entries.clear(self.window);
+    }
+
+    fn move_offset(&mut self, by: i32) -> anyhow::Result<()> {
+        self.offset = self
+            .offset
+            .checked_add(by)
+            .ok_or_else(|| anyhow::anyhow!("TBLASTN diagonal offset exceeds Int4"))?;
+        Ok(())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:51-55
+/// The `last_hit` of NCBI's `DiagStruct`, a signed bit field of 31 bits: the low 31 bits of `value`
+/// as a signed number. NCBI computes the value in `Int4`; where that overflows (undefined in C) the
+/// value is taken in `i64`, whose low 31 bits are the same as those of the wrapped `Int4`.
+fn last_hit_31(value: i64) -> i32 {
+    ((value as i32) << 1) >> 1
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65,90-106,109-157,162-175
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:715-810
+// NCBI's diagonal table (one `BlastExtendWordNew` per preliminary search, one search thread) for a
+// negative window: the one-hit word finder (`multiple_hits` is `window_size > 0`), a table that
+// starts with `offset` = the window and cells of `last_hit` 0 (`calloc`), and a table that can be
+// shorter than the query (the smallest power of two not below `query length + window`, from 1), so
+// that diagonals share cells. Its state carries from one WordFinder call to the next, as the
+// offset update at the end of a call (`exit`) only adds to `offset`: with a window below 0 a cell
+// that an earlier call left, or one never written, holds a `last_hit` that is ahead of the
+// subject offsets of a later call, which the diagonal then does not extend. A window of 0 or above
+// keeps the units apart (`XTwoHit`).
+/// The diagonal table of a negative window, held by the batch (`XQuerySide`) and handed to the word
+/// finder at each of the batch's (frame, chunk) units in NCBI's order of one search thread. No NCBI
+/// counterpart for the type; the values are `BLAST_DiagTable`'s: `offset` in `i64` (NCBI's `Int4`,
+/// whose overflow is undefined) and the cells as the 31-bit values of `DiagStruct.last_hit`. The
+/// cell has no flag: only the two-hit finder sets one.
+pub(super) struct NegDiagonals {
+    cells: Vec<i32>,
+    mask: u32,
+    offset: i64,
+    window: i32,
+}
+
+impl NegDiagonals {
+    /// The table of a query of `query_length` letters (the concatenated queries' length) and the
+    /// window `window`, below 0.
+    pub(super) fn new(query_length: usize, window: i32) -> Self {
+        debug_assert!(window < 0);
+        let wanted = i64::try_from(query_length)
+            .unwrap_or(i64::MAX)
+            .saturating_add(i64::from(window));
+        let length = if wanted <= 1 {
+            1
+        } else {
+            usize::try_from(wanted.unsigned_abs().next_power_of_two()).unwrap_or(usize::MAX)
+        };
+        Self {
+            cells: vec![0; length],
+            mask: u32::try_from(length - 1).unwrap_or(u32::MAX),
+            offset: i64::from(window),
+            window,
+        }
+    }
+
+    /// The end of a WordFinder call over `subject_length` residues (`Blast_ExtendWordExit`,
+    /// signed `Int4` as in NCBI, negative between overlapping hard masks): the offset moves on by
+    /// the length and the window, or, from a quarter of `INT4_MAX` on, back to the window with
+    /// every cell cleared to `-window` (`s_BlastDiagClear`).
+    pub(super) fn exit(&mut self, subject_length: i32) {
+        if self.offset >= i64::from(i32::MAX / 4) {
+            self.offset = i64::from(self.window);
+            self.cells.fill(last_hit_31(-i64::from(self.window)));
+        } else {
+            self.offset = self
+                .offset
+                .saturating_add(i64::from(subject_length).saturating_add(i64::from(self.window)));
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-518, 776-779
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
+/// TBLASTN's `(last_hit, flag)` diagonal ring as a
+/// [`DiagTable`](crate::algorithm::common::diag_entry::DiagTable) for
+/// `common::hard_chunk_scan::OneWord`.
+pub(super) struct TbnPairRing<'a> {
+    entries: &'a mut [(i32, bool)],
+    mask: i32,
+}
+
+impl crate::algorithm::common::diag_entry::DiagTable for TbnPairRing<'_> {
+    type Cell = (i32, bool);
+
+    #[inline(always)]
+    fn two_hit_entry(&mut self, q: i32, s: i32) -> (&mut (i32, bool), i32) {
+        (
+            &mut self.entries[(q.wrapping_sub(s) & self.mask) as usize],
+            0,
+        )
+    }
+
+    #[inline(always)]
+    fn one_hit_entry(&mut self, q: i32, s: i32) -> &mut (i32, bool) {
+        &mut self.entries[(s.wrapping_sub(q) & self.mask) as usize]
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-547
-// ```c
-//             diag_coord = (query_offset - subject_offset) & diag_mask;
-// ...
-//             if (diag_array[diag_coord].flag) {
-//                 /* If we've already extended past this hit, skip it. */
-//                 if ((Int4) (subject_offset + diag_offset) <
-//                     diag_array[diag_coord].last_hit) {
-//                     continue;
-//                 }
-// ...
-//                 if (diff >= window) {
-//                     /* We are beyond the window for this diagonal; start a
-//                        new hit */
-//                     diag_array[diag_coord].last_hit =
-//                         subject_offset + diag_offset;
-//                     continue;
-//                 }
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
-// ```c
-//     if (ewp->diag_table) {
-// ...
-//             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-// ```
 // XTwoHit is the two-hit pass of NCBI's word finder with its own diagonal array per (frame, chunk)
 // unit. Each unit starts from the state of a fresh table, which is what the offset update at the
 // end of the previous WordFinder call gives (see the comment above), so units can run in any order
 // or at the same time.
 // The two-hit pass of one (frame, chunk) unit on its
 // own diagonal array.  NCBI c++/src/algo/blast/core/blast_extend.c:162-175 ends a
-// WordFinder call with `diag_table->offset += subject_length + window`, which
+// WordFinder call by adding `subject_length` and `window` to `diag_table->offset`, which
 // makes every entry of the previous call older than a full window: the first hit
 // of the next call on that diagonal only records `last_hit` (aa_ungapped.c:
 // 516-547), exactly as on a cleared array.  A unit therefore depends on nothing
@@ -176,20 +301,33 @@ pub(super) struct XTwoHit<'a> {
     /// The table of those walks for a matrix other than BLOSUM62 (`x_tbn_ungap`); `None` for
     /// BLOSUM62 and for the reference.
     x_ungap_matrix: Option<&'static x_ungapped_fast::MatrixTable>,
+    /// The letters around the unit's chunk for the extensions of its hits outside the chunk
+    /// (`x_set_around`); `None` for a unit whose scan gives no such hit.
+    x_around: Option<XAround>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:300-306 (cited at
+// `ChunkLetters`)
+/// A copy of the letters around a unit's chunk (`ChunkLetters`): made only for a unit whose scan
+/// reads letters before its chunk (masks stored out of order), so that the finder, which lives
+/// longer than a unit's letters, holds them for that unit.
+struct XAround {
+    letters: Vec<u8>,
+    lead: usize,
+    length: usize,
+}
+
+impl XAround {
+    fn letters(&self) -> ChunkLetters<'_> {
+        ChunkLetters {
+            letters: &self.letters,
+            lead: self.lead,
+            length: self.length,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1088-1096
-// ```c
-// static Int4
-// s_BlastAaExtendTwoHit(Int4 ** matrix,
-//                       const BLAST_SequenceBlk * subject,
-//                       const BLAST_SequenceBlk * query,
-//                       Int4 s_left_off, Int4 s_right_off,
-//                       Int4 q_right_off, Int4 dropoff,
-//                       Int4 * hsp_q, Int4 * hsp_s, Int4 * hsp_len,
-//                       Boolean use_pssm, Int4 word_size,
-//                       Boolean * right_extend, Int4 * s_last_off)
-// ```
 // EXPERIMENT (LOSAT_X_TBNUNGAP): the two-hit extension of tblastn's word finder (`XTwoHit::pairs`)
 // with BLASTP's byte-table walks (`blastp/x_ungapped_fast.rs`, whose module doc
 // gives why the result is the reference's): the same statements in the same order, a residue pair
@@ -231,12 +369,28 @@ pub(super) trait XUngapWalks: Copy {
         self,
         query: &[u8],
         subject: &[u8],
-        s_left_off: usize,
+        s_left_off: i32,
         s_right_off: usize,
         q_right_off: usize,
         dropoff: i32,
         word_size: usize,
     ) -> Option<Option<crate::algorithm::blastp::extension::BlastpTwoHitUngappedResult>>;
+
+    /// The extension of a hit outside its chunk (`XTwoHit::x_two_hit_around`) with these walks:
+    /// a PSSM's own (`score::XPssmWalks`); `None` for a matrix's walks, whose extension there is
+    /// the matrix's (`blastp::extension::extend_two_hit_outside`, the reference of the walks).
+    #[allow(clippy::too_many_arguments)]
+    fn two_hit_around(
+        self,
+        _chunk: ChunkLetters<'_>,
+        _s_left_off: i32,
+        _s_right_off: i32,
+        _q_right_off: i32,
+        _dropoff: i32,
+        _word_size: i32,
+    ) -> Option<BlastpTwoHitUngappedResult> {
+        None
+    }
 }
 
 /// BLOSUM62's walks (`x_ungapped_fast::two_hit`).
@@ -249,7 +403,7 @@ impl XUngapWalks for XBlosum62Walks {
         self,
         query: &[u8],
         subject: &[u8],
-        s_left_off: usize,
+        s_left_off: i32,
         s_right_off: usize,
         q_right_off: usize,
         dropoff: i32,
@@ -273,7 +427,7 @@ impl XUngapWalks for &'static x_ungapped_fast::MatrixTable {
         self,
         query: &[u8],
         subject: &[u8],
-        s_left_off: usize,
+        s_left_off: i32,
         s_right_off: usize,
         q_right_off: usize,
         dropoff: i32,
@@ -294,16 +448,6 @@ impl XUngapWalks for &'static x_ungapped_fast::MatrixTable {
 
 impl<'a> XTwoHit<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1002-1003,1377-1379,1412-1413
-    // ```c
-    //     if ((status = BlastExtendWordNew(query->length, word_params,
-    //                                     &aux_struct->ewp)) != 0)
-    // ...
-    //        s_BlastSetUpAuxStructures(seq_src, lookup_wrap, word_params,
-    //           ext_options, hit_options, query, query_info, &aux_struct)) != 0)
-    // ...
-    //     while ( (seq_arg.oid = BlastSeqSrcIteratorNext(seq_src, itr))
-    //            != BLAST_SEQSRC_EOF) {
-    // ```
     // NCBI's search thread makes its diagonal table once, before its loop over the subjects, and
     // keeps it for every subject. A table of the same length, window and layout is taken over as
     // it is: `exit` after each unit leaves every entry older than a full window (see `exit`).
@@ -347,7 +491,7 @@ impl<'a> XTwoHit<'a> {
         word_size: usize,
     ) -> Self {
         let query_length = query_sequence.len().saturating_sub(1);
-        let size = (query_length + window as usize).next_power_of_two();
+        let size = cell_count(query_length, window);
         let diagonals = match table {
             Some(table)
                 if table.entries.len() == size
@@ -370,31 +514,125 @@ impl<'a> XTwoHit<'a> {
             word_size,
             x_ungap_fast,
             x_ungap_matrix,
+            x_around: None,
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:608-609
-    // ```c
-    //     /* increment the offset in the diagonal array */
-    //     Blast_ExtendWordExit(ewp, subject->length);
-    // ```
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:166-171
-    // ```c
-    //         if (ewp->diag_table->offset >= INT4_MAX / 4) {
-    //             ewp->diag_table->offset = ewp->diag_table->window;
-    //             s_BlastDiagClear(ewp->diag_table);
-    //         } else {
-    //             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-    //         }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:300-306
+    /// The letters around the next unit's chunk (`ChunkLetters`) for the extensions of its hits
+    /// outside the chunk (`x_two_hit_around`, `x_one_hit_around`), or `None` for a unit whose
+    /// scan gives no such hit (a copy; `None` frees it).
+    pub(super) fn x_set_around(&mut self, around: Option<ChunkLetters<'_>>) {
+        self.x_around = around.map(|around| XAround {
+            letters: around.letters.to_vec(),
+            lead: around.lead,
+            length: around.length,
+        });
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-583,1089-1158 (cited
+    // at `blastp::extension::extend_two_hit_outside`)
+    /// The extension of `pairs_on` for a hit whose first hit (`s_left_off`) lies before its
+    /// unit's chunk, on the letters around the chunk (`x_set_around`): the walks' own (a PSSM's)
+    /// or the matrix's. `None` for a unit without those letters (none has such a hit).
+    #[cold]
+    #[inline(never)]
+    fn x_two_hit_around<W: XUngapWalks>(
+        &self,
+        walks: W,
+        s_left_off: i32,
+        s_right_off: i32,
+        q_right_off: i32,
+        dropoff: i32,
+    ) -> Option<BlastpTwoHitUngappedResult> {
+        let around = self.x_around.as_ref()?.letters();
+        let word_size = self.word_size as i32;
+        let walked = if self.x_ungap_fast {
+            walks.two_hit_around(
+                around,
+                s_left_off,
+                s_right_off,
+                q_right_off,
+                dropoff,
+                word_size,
+            )
+        } else {
+            None
+        };
+        Some(walked.unwrap_or_else(|| {
+            extend_two_hit_outside(
+                self.matrix,
+                self.query_sequence,
+                around,
+                s_left_off,
+                s_right_off,
+                q_right_off,
+                dropoff,
+                word_size,
+            )
+        }))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:785-791,1020-1083 (cited
+    // at `blastp::extension::extend_one_hit_outside`)
+    /// The extension of `one_hit_on` for a word (at `s_off`) before its unit's chunk, on the
+    /// letters around the chunk (`x_set_around`); `None` for a unit without them.
+    #[cold]
+    #[inline(never)]
+    fn x_one_hit_around<S: super::score::TbnScore>(
+        &self,
+        score: S,
+        q_off: i32,
+        s_off: i32,
+        dropoff: i32,
+    ) -> Option<BlastpOneHitUngappedResult> {
+        let around = self.x_around.as_ref()?.letters();
+        score.one_hit_around(
+            self.query_sequence,
+            around,
+            q_off,
+            s_off,
+            dropoff,
+            self.word_size as i32,
+            self.matrix,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:614,807
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:166-172
     // The end of NCBI's WordFinder call for one (frame, chunk). Every entry the unit wrote holds
     // at most `offset + subject_length - 1`, so after the step each one lies more than a window
     // behind any hit of the next unit: its first hit on a diagonal only records `last_hit` and
     // clears `flag` (the tests of `pairs`), as on a table made afresh by `Diagonals::new`. The
     // next unit sees this instead of a new table.
-    /// End a unit of `subject_length` residues as NCBI does (the table is kept).
-    pub(super) fn exit(&mut self, subject_length: usize) {
+    /// End a unit of `subject_length` residues (NCBI's Int4, negative between overlapping hard
+    /// masks) as NCBI does (the table is kept).
+    pub(super) fn exit(&mut self, subject_length: i32) {
         self.diagonals.finish_frame(subject_length);
+    }
+
+    /// Current diagonal offset of the table (NCBI `diag_table->offset`).
+    pub(super) fn offset(&self) -> i32 {
+        self.diagonals.offset
+    }
+
+    /// Borrows the `(last_hit, flag)` diagonal ring with its current offset for `OneWord` (`None`
+    /// on a packed table).
+    pub(super) fn pair_ring(&mut self) -> Option<(TbnPairRing<'_>, i32)> {
+        let mask = self.diagonals.mask;
+        let offset = self.diagonals.offset;
+        match &mut self.diagonals.entries {
+            XDiagCells::Pair(entries) => Some((TbnPairRing { entries, mask }, offset)),
+            XDiagCells::Packed(_) => None,
+        }
+    }
+
+    /// Applies `start` to this word finder's diagonal table (`HardTable`, series NP, M4b-T3).
+    pub(super) fn apply_table_start(
+        &mut self,
+        start: crate::algorithm::common::hard_chunk_walk::TableStart,
+    ) -> anyhow::Result<()> {
+        start.apply(&mut self.diagonals, self.window)
     }
 
     /// No NCBI counterpart: hands the diagonal table back for `with_table`; it does not change
@@ -439,19 +677,6 @@ impl<'a> XTwoHit<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606
-    // ```c
-    //             diag_coord = (query_offset - subject_offset) & diag_mask;
-    // ...
-    //                 score = s_BlastAaExtendTwoHit(matrix, subject, query,
-    // ...
-    //                 if (score >= cutoffs->cutoff_score)
-    //                     BlastSaveInitHsp(ungapped_hsps, hsp_q, hsp_s,
-    // ...
-    //                 if (right_extend) {
-    //                     diag_array[diag_coord].flag = 1;
-    //                     diag_array[diag_coord].last_hit =
-    //                         s_last_off - (wordsize - 1) + diag_offset;
-    // ```
     // The body is the per-hit loop of the two-hit word finder (the same tests, extension and HSP
     // saving of aa_ungapped.c:516-606), run on one filled offset array.
     /// The loop body of the two-hit word finder for one filled offset array.
@@ -517,9 +742,11 @@ impl<'a> XTwoHit<'a> {
     }
 
     /// `pairs` on the table's `cells` (either layout, `x_tbn_hitbf::XDiagCell`) with the walks
-    /// `walks`.
+    /// `walks`. Always inlined: `x_pairs_bf_on` calls it for one pair at a time, and a call of its
+    /// own set up the finder's fields for every such pair (78 instructions in a `tblastn` run of
+    /// 2.26 million such calls).
     #[allow(clippy::too_many_arguments)]
-    #[inline]
+    #[inline(always)]
     fn pairs_on<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks>(
         &self,
         walks: W,
@@ -537,57 +764,63 @@ impl<'a> XTwoHit<'a> {
         for pair in pairs {
             let q = pair.q_off as i32;
             let s = pair.s_off as i32;
-            // NCBI reference: c++/src/algo/blast/core/aa_ungapped.c:516-547
-            let index = ((q - s) & diagonals.mask) as usize;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-547
+            let index = (q.wrapping_sub(s) & diagonals.mask) as usize;
             let cell = &mut cells[index];
             let (last_hit, flag) = cell.get();
             if flag {
-                if s + diagonals.offset < last_hit {
+                let s_diag = s.wrapping_add(diagonals.offset);
+                if s_diag < last_hit {
                     continue;
                 }
-                cell.set(s + diagonals.offset, false);
+                cell.set(s_diag, false);
                 continue;
             }
-            let previous = last_hit - diagonals.offset;
-            let diff = s - previous;
+            let previous = last_hit.wrapping_sub(diagonals.offset);
+            let diff = s.wrapping_sub(previous);
             if diff >= window {
-                cell.set_last_hit(s + diagonals.offset);
+                cell.set_last_hit(s.wrapping_add(diagonals.offset));
                 continue;
             }
             if diff < word_size_i32 {
                 continue;
             }
-            // NCBI c++/src/algo/blast/core/aa_ungapped.c:562-579:
-            // curr_context = BSearchContextInfo(query_offset, query_info);
-            // if (query_offset - diff <
-            //     query_info->contexts[curr_context].query_offset) continue;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-579:
+            // Unsigned comparison matches NCBI's Uint4 query offset check when diff exceeds q.
             let context = self.context_offsets.partition_point(|&offset| offset <= q) - 1;
-            if q - diff < self.context_offsets[context] {
-                cell.set_last_hit(s + diagonals.offset);
+            if (q.wrapping_sub(diff) as u32) < self.context_offsets[context] as u32 {
+                cell.set_last_hit(s.wrapping_add(diagonals.offset));
                 continue;
             }
-            // NCBI c++/src/algo/blast/core/aa_ungapped.c:570-583,1089-1155:
-            // s_BlastAaExtendTwoHit(matrix, ..., wordsize, ...);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-583,1089-1155:
+            let s_left_off = previous.wrapping_add(word_size_i32);
             let reference = || {
                 extend_two_hit(
                     self.matrix,
                     self.query_sequence,
                     subject_sequence,
-                    (previous + word_size_i32) as usize,
+                    s_left_off,
                     s as usize,
                     q as usize,
                     self.x_dropoffs[context],
                     word_size,
                 )
             };
+            // Only a second hit before the chunk (`s` negative, masks stored out of order with
+            // `-db_soft_mask`) needs the letters around the chunk (`x_two_hit_around`). When `s`
+            // is inside the chunk and `s_left_off` is negative (also reached after overlapping
+            // hard masks where `x_around` is none), `extend_two_hit` and the fast walks handle
+            // negative `s_left_off` directly on `subject_sequence`.
             // EXPERIMENT (LOSAT_X_TBNUNGAP): the byte-table walks (`x_tbn_ungap`); `None` = an
             // extension outside the table's range, which runs the reference.
-            let result = if self.x_ungap_fast {
+            let result = if s < 0 {
+                self.x_two_hit_around(walks, s_left_off, s, q, self.x_dropoffs[context])
+            } else if self.x_ungap_fast {
                 walks
                     .two_hit(
                         self.query_sequence,
                         subject_sequence,
-                        (previous + word_size_i32) as usize,
+                        s_left_off,
                         s as usize,
                         q as usize,
                         self.x_dropoffs[context],
@@ -600,8 +833,7 @@ impl<'a> XTwoHit<'a> {
             let Some(result) = result else {
                 continue;
             };
-            // NCBI c++/src/algo/blast/core/aa_ungapped.c:570-590:
-            // if (score >= cutoffs->cutoff_score) BlastSaveInitHsp(...);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590:
             if result.ungapped_data.score >= self.cutoff_scores[context] {
                 hits.push(InitHsp {
                     frame,
@@ -614,14 +846,17 @@ impl<'a> XTwoHit<'a> {
                     score: result.ungapped_data.score,
                 });
             }
-            // NCBI reference: c++/src/algo/blast/core/aa_ungapped.c:588-607
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-607
             if result.right_extend {
                 cell.set(
-                    result.s_last_off - (word_size_i32 - 1) + diagonals.offset,
+                    result
+                        .s_last_off
+                        .wrapping_sub(word_size_i32 - 1)
+                        .wrapping_add(diagonals.offset),
                     true,
                 );
             } else {
-                cell.set_last_hit(s + diagonals.offset);
+                cell.set_last_hit(s.wrapping_add(diagonals.offset));
             }
         }
     }
@@ -788,7 +1023,8 @@ impl<'a> XTwoHit<'a> {
     }
 
     /// `x_pairs_bf` on the table's `cells` (either layout, `x_tbn_hitbf::XDiagCell`) with the
-    /// walks `walks`.
+    /// walks `walks`; the loop `x_tbn_hitbf::x_hits_steps` unless `LOSAT_X_TBNHITSTEP=0` (read once
+    /// per call), else `x_tbn_hitbf::x_hits_bf`.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn x_pairs_bf_on<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks>(
@@ -801,10 +1037,46 @@ impl<'a> XTwoHit<'a> {
         pairs: &[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair],
         hits: &mut Vec<InitHsp>,
     ) {
+        if super::x_tbn_hitbf::x_hit_steps() {
+            self.x_pairs_bf_with::<C, W, true>(
+                walks,
+                cells,
+                frame,
+                chunk_offset,
+                subject_sequence,
+                pairs,
+                hits,
+            )
+        } else {
+            self.x_pairs_bf_with::<C, W, false>(
+                walks,
+                cells,
+                frame,
+                chunk_offset,
+                subject_sequence,
+                pairs,
+                hits,
+            )
+        }
+    }
+
+    /// `x_pairs_bf_on` with the loop `x_tbn_hitbf::x_hits::<C, STEPS>`.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn x_pairs_bf_with<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks, const STEPS: bool>(
+        &self,
+        walks: W,
+        cells: &mut [C],
+        frame: i8,
+        chunk_offset: u32,
+        subject_sequence: &[u8],
+        pairs: &[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair],
+        hits: &mut Vec<InitHsp>,
+    ) {
         let word_size = self.word_size as i32;
         let mut done = 0;
         while done < pairs.len() {
-            done += super::x_tbn_hitbf::x_hits_bf(
+            done += super::x_tbn_hitbf::x_hits::<C, STEPS>(
                 cells,
                 self.diagonals.offset,
                 self.window,
@@ -827,53 +1099,9 @@ impl<'a> XTwoHit<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:274-309
-    // ```c
-    //     if (0 == (result = BLAST_CMP(h2->ungapped_data->score,
-    //                                  h1->ungapped_data->score)) &&
-    //         0 == (result = BLAST_CMP(h1->ungapped_data->s_start,
-    //                                  h2->ungapped_data->s_start)) &&
-    //         0 == (result = BLAST_CMP(h2->ungapped_data->length,
-    //                                  h1->ungapped_data->length)) &&
-    //         0 == (result = BLAST_CMP(h1->ungapped_data->q_start,
-    //                                  h2->ungapped_data->q_start))) {
-    // ...
-    //     qsort(init_hitlist->init_hsp_array, init_hitlist->total,
-    //           sizeof(BlastInitHSP), score_compare_match);
-    // ```
     // Same order as Blast_InitHitListSortByScore: score descending, then s_start, length
     // descending, q_start. The sort is stable, as glibc's qsort is under the pinned NCBI build.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:773-803
-    // ```c
-    //             Uint4 query_offset = offset_pairs[i].qs_offsets.q_off;
-    //             Uint4 subject_offset = offset_pairs[i].qs_offsets.s_off;
-    //             diag_coord = (subject_offset - query_offset) & diag_mask;
-    //             diff = subject_offset -
-    //                 (diag_array[diag_coord].last_hit - diag_offset);
-    //
-    //             /* do an extension, but only if we have not already extended this
-    //                far */
-    //             if (diff >= 0) {
-    //                 Int4 curr_context = BSearchContextInfo(query_offset,
-    //                                                        query_info);
-    //                 BlastUngappedCutoffs *cutoffs = word_params->cutoffs +
-    //                                                         curr_context;
-    //                 score = s_BlastAaExtendOneHit(matrix, subject, query,
-    //                                               subject_offset, query_offset,
-    //                                               cutoffs->x_dropoff,
-    //                                               &hsp_q, &hsp_s, &hsp_len,
-    //                                               wordsize, use_pssm, &s_last_off);
-    //
-    //                 /* if the hsp meets the score threshold, report it */
-    //                 if (score >= cutoffs->cutoff_score) {
-    //                     BlastSaveInitHsp(ungapped_hsps, hsp_q, hsp_s,
-    //                                      query_offset, subject_offset, hsp_len,
-    //                                      score);
-    //                 }
-    //                 diag_array[diag_coord].last_hit =
-    //                     s_last_off - (wordsize - 1) + diag_offset;
-    //                 ++hits_extended;
-    //             }
-    // ```
     // The per-hit loop of `s_BlastAaWordFinder_OneHit` (`-window_size 0`; `BlastAaWordFinder`
     // takes it when the table has no `multiple_hits`, aa_ungapped.c:214-224) on one filled offset
     // array: the diagonal is `s - q` (the two-hit loop's is `q - s`), no flag is read or set, and
@@ -896,8 +1124,9 @@ impl<'a> XTwoHit<'a> {
         // The cells are taken out for the loop over them and put back (a move of the vector).
         let mut entries =
             std::mem::replace(&mut self.diagonals.entries, XDiagCells::Pair(Vec::new()));
+        let around = self.x_around.is_some();
         let done = match &mut entries {
-            XDiagCells::Packed(cells) => self.one_hit_on(
+            XDiagCells::Packed(cells) if around => self.one_hit_on::<_, _, true>(
                 score,
                 cells,
                 frame,
@@ -906,7 +1135,25 @@ impl<'a> XTwoHit<'a> {
                 pairs,
                 hits,
             ),
-            XDiagCells::Pair(cells) => self.one_hit_on(
+            XDiagCells::Packed(cells) => self.one_hit_on::<_, _, false>(
+                score,
+                cells,
+                frame,
+                chunk_offset,
+                subject_sequence,
+                pairs,
+                hits,
+            ),
+            XDiagCells::Pair(cells) if around => self.one_hit_on::<_, _, true>(
+                score,
+                cells,
+                frame,
+                chunk_offset,
+                subject_sequence,
+                pairs,
+                hits,
+            ),
+            XDiagCells::Pair(cells) => self.one_hit_on::<_, _, false>(
                 score,
                 cells,
                 frame,
@@ -921,8 +1168,14 @@ impl<'a> XTwoHit<'a> {
     }
 
     /// `x_pairs_one_hit` on the table's `cells` (either layout, `x_tbn_hitbf::XDiagCell`).
+    /// `AROUND`: the unit has the letters around its chunk (`x_set_around`), the only unit whose
+    /// words can lie before its chunk; the other units' loop has no test for them.
     #[allow(clippy::too_many_arguments)]
-    fn one_hit_on<S: super::score::TbnScore, C: super::x_tbn_hitbf::XDiagCell>(
+    fn one_hit_on<
+        S: super::score::TbnScore,
+        C: super::x_tbn_hitbf::XDiagCell,
+        const AROUND: bool,
+    >(
         &self,
         score: S,
         cells: &mut [C],
@@ -948,22 +1201,32 @@ impl<'a> XTwoHit<'a> {
                 continue;
             }
             let context = self.context_offsets.partition_point(|&offset| offset <= q) - 1;
-            // The scanner gives words inside the unit, so the extension always runs (`None` is
-            // a word past the slices, which NCBI's scan does not give).
-            let Some(result) = score.one_hit(
-                self.query_sequence,
-                subject_sequence,
-                q as usize,
-                s as usize,
-                self.x_dropoffs[context],
-                word_size,
-                self.matrix,
-            ) else {
-                anyhow::bail!(
-                    "TBLASTN -window_size 0: the word at query offset {} and subject offset {} is past the letters (internal error)",
+            // The scanner gives words inside the unit or, for masks stored out of order, before
+            // its chunk (the extension on the letters around it), so the extension always runs
+            // (`None` is a word past the slices, which NCBI's scan does not give).
+            debug_assert!(
+                AROUND || s >= 0,
+                "a word before a unit without letters before it"
+            );
+            let result = if AROUND && s < 0 {
+                self.x_one_hit_around(score, q, s, self.x_dropoffs[context])
+            } else {
+                score.one_hit(
+                    self.query_sequence,
+                    subject_sequence,
+                    q as usize,
+                    s as usize,
+                    self.x_dropoffs[context],
+                    word_size,
+                    self.matrix,
+                )
+            };
+            let Some(result) = result else {
+                return Err(Self::x_word_past_letters(
+                    self.window,
                     pair.q_off,
-                    pair.s_off
-                );
+                    pair.s_off,
+                ));
             };
             if result.ungapped_data.score >= self.cutoff_scores[context] {
                 hits.push(InitHsp {
@@ -977,12 +1240,103 @@ impl<'a> XTwoHit<'a> {
                     score: result.ungapped_data.score,
                 });
             }
-            cell.set_last_hit(result.s_last_off - (word_size_i32 - 1) + diagonals.offset);
+            cell.set_last_hit(
+                result
+                    .s_last_off
+                    .wrapping_sub(word_size_i32 - 1)
+                    .wrapping_add(diagonals.offset),
+            );
         }
         Ok(())
     }
 
-    /// NCBI c++/src/algo/blast/core/blast_extend.c:273-313 (stable, as glibc's
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:773-803
+    // The loop of `x_pairs_one_hit` for a window below 0, on the batch's table (`NegDiagonals`,
+    // carried from call to call). The arithmetic is NCBI's `Int4` one (the offsets are `Uint4`, so
+    // `diff` is the 32-bit difference read as `Int4`), and where `last_hit - offset` leaves `Int4`
+    // (undefined in C) the difference is taken in `i64`. The table's `exit` is the caller's, after
+    // the scan. A word before the chunk (masks stored out of order) extends on the letters around
+    // the chunk, as in `one_hit_on`.
+    /// The loop body of the one-hit word finder for one filled offset array, on the table
+    /// `table` of a window below 0.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn x_pairs_one_hit_negative<S: super::score::TbnScore>(
+        &self,
+        table: &mut NegDiagonals,
+        score: S,
+        frame: i8,
+        chunk_offset: u32,
+        subject_sequence: &[u8],
+        pairs: &[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair],
+        hits: &mut Vec<InitHsp>,
+    ) -> anyhow::Result<()> {
+        debug_assert!(self.window < 0 && table.window == self.window);
+        let word_size = self.word_size;
+        let word_size_i32 = word_size as i32;
+        for pair in pairs {
+            let q = pair.q_off as i32;
+            let s = pair.s_off as i32;
+            let index = (pair.s_off.wrapping_sub(pair.q_off) & table.mask) as usize;
+            let relative = i64::from(table.cells[index]) - table.offset;
+            let diff = match i32::try_from(relative) {
+                Ok(relative) => i64::from(s.wrapping_sub(relative)),
+                Err(_) => i64::from(s) - relative,
+            };
+            if diff < 0 {
+                continue;
+            }
+            let context = self.context_offsets.partition_point(|&offset| offset <= q) - 1;
+            let result = if s < 0 {
+                self.x_one_hit_around(score, q, s, self.x_dropoffs[context])
+            } else {
+                score.one_hit(
+                    self.query_sequence,
+                    subject_sequence,
+                    q as usize,
+                    s as usize,
+                    self.x_dropoffs[context],
+                    word_size,
+                    self.matrix,
+                )
+            };
+            let Some(result) = result else {
+                return Err(Self::x_word_past_letters(
+                    self.window,
+                    pair.q_off,
+                    pair.s_off,
+                ));
+            };
+            if result.ungapped_data.score >= self.cutoff_scores[context] {
+                hits.push(InitHsp {
+                    frame,
+                    chunk_offset,
+                    q_seed: pair.q_off,
+                    s_seed: pair.s_off,
+                    q_start: result.ungapped_data.q_start,
+                    s_start: result.ungapped_data.s_start,
+                    length: result.ungapped_data.length,
+                    score: result.ungapped_data.score,
+                });
+            }
+            table.cells[index] = last_hit_31(
+                i64::from(result.s_last_off) - i64::from(word_size_i32 - 1) + table.offset,
+            );
+        }
+        Ok(())
+    }
+
+    // No NCBI counterpart: LOSAT's internal error for a word past the letters, which NCBI's scan
+    // does not give (the one-hit loops of window 0 and below 0). Out of line and by value, so that
+    // the loops keep no copy of a pair for it.
+    #[cold]
+    #[inline(never)]
+    fn x_word_past_letters(window: i32, q_off: u32, s_off: u32) -> anyhow::Error {
+        anyhow::anyhow!(
+            "TBLASTN -window_size {window}: the word at query offset {q_off} and subject offset {s_off} is past the letters (internal error)"
+        )
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:273-313 (stable, as glibc's
     /// qsort under the pinned NCBI BLAST+).
     pub(super) fn sort(hits: &mut [InitHsp]) {
         hits.sort_by(|a, b| {
@@ -996,1400 +1350,5 @@ impl<'a> XTwoHit<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::algorithm::tblastn::search_gapped::{
-        preliminary_stages, preliminary_stages_of, word_finder_profile,
-    };
-    use crate::sequence::packed_subject::SubjectNt;
-    use std::fs;
-
-    // NCBI c++/src/algo/blast/core/blast_engine.c:259-310,478-487:
-    // subject->seq_ranges and subject->length are filled before WordFinder.
-    // The comparison-only probe records those exact input rows at the call.
-    fn ncbi_chunk_range_rows(path: &str) -> Vec<(i8, usize, Vec<(i32, i32)>)> {
-        let trace = fs::read_to_string(path).unwrap();
-        let mut calls: Vec<(i8, usize, Vec<(i32, i32)>)> = Vec::new();
-        for line in trace.lines() {
-            let fields: Vec<_> = line.split('\t').collect();
-            match fields[0] {
-                "RANGE_CALL" => {
-                    assert_eq!(fields[1].parse::<usize>().unwrap(), calls.len());
-                    calls.push((
-                        fields[2].parse().unwrap(),
-                        fields[3].parse().unwrap(),
-                        Vec::new(),
-                    ));
-                }
-                "RANGE" => {
-                    let call = fields[1].parse::<usize>().unwrap();
-                    assert_eq!(call, calls.len() - 1);
-                    assert_eq!(fields[2].parse::<usize>().unwrap(), calls[call].2.len());
-                    calls[call]
-                        .2
-                        .push((fields[3].parse().unwrap(), fields[4].parse().unwrap()));
-                }
-                "SET_RANGES" | "SET_RANGE" => {}
-                _ => panic!("unexpected NCBI range trace row"),
-            }
-        }
-        calls
-    }
-
-    fn read_fasta(path: &str) -> Vec<(String, Vec<u8>)> {
-        let text = fs::read_to_string(path).unwrap();
-        let mut records: Vec<(String, Vec<u8>)> = Vec::new();
-        for line in text.lines() {
-            if let Some(id) = line.strip_prefix('>') {
-                records.push((id.to_string(), Vec::new()));
-            } else {
-                records.last_mut().unwrap().1.extend(line.as_bytes());
-            }
-        }
-        records
-    }
-
-    // NCBI c++/src/algo/blast/core/aa_ungapped.c:516-614:
-    // the selected matrix, wordsize, x-dropoff, and per-context cutoff
-    // determine two-hit extension before frame-local score sorting.
-    #[test]
-    fn alternate_matrix_word2_wordfinder_hsps_match_ncbi() {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/alternate_matrix_word2_20260924/"
-        );
-        let queries = read_fasta(&format!("{root}query.faa"));
-        let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
-        let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-        let trace = fs::read_to_string(format!("{root}candidate.stderr")).unwrap();
-        let observed_cutoffs: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("PARAM\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                (
-                    f[2].parse::<i32>().unwrap(),
-                    f[3].parse::<i32>().unwrap(),
-                    f[4].parse::<i32>().unwrap(),
-                )
-            })
-            .collect();
-        assert_eq!(observed_cutoffs, [(21, 21, 0); 6]);
-        let trace = fs::read_to_string(format!("{root}wordfinder.stderr")).unwrap();
-        let frame_order = [1, 2, 3, -1, -2, -3];
-        let expected: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("INIT\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                InitHsp {
-                    frame: frame_order[f[1].parse::<usize>().unwrap()],
-                    chunk_offset: 0,
-                    q_seed: f[3].parse().unwrap(),
-                    s_seed: f[4].parse().unwrap(),
-                    q_start: f[5].parse().unwrap(),
-                    s_start: f[6].parse().unwrap(),
-                    length: f[7].parse().unwrap(),
-                    score: f[8].parse().unwrap(),
-                }
-            })
-            .collect();
-        let actual = preliminary_stages(
-            &refs,
-            subject,
-            1,
-            word_finder_profile(
-                None,
-                16,
-                60,
-                &[21, 21, 0],
-                &[0, 0, i32::MAX],
-                false,
-                ScoringMatrix::Blosum45,
-                2,
-            ),
-        )
-        .unwrap()
-        .initial;
-        if actual != expected {
-            let first = actual
-                .iter()
-                .zip(&expected)
-                .position(|(left, right)| left != right)
-                .unwrap_or(actual.len().min(expected.len()));
-            panic!("first BLOSUM45/word-2 WordFinder difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-            actual.get(first), expected.get(first), actual.len(), expected.len());
-        }
-    }
-
-    // NCBI c++/src/algo/blast/core/aa_ungapped.c:562-583:
-    // BSearchContextInfo finds the query context before two-hit extension;
-    // the left word must remain within that context's query_offset.
-    // NCBI c++/src/algo/blast/core/aa_ungapped.c:200-234:
-    // Blast_InitHitListSortByScore(init_hitlist) fixes frame-local HSP order.
-    #[test]
-    fn multi_query_wordfinder_hsps_match_ncbi_in_order() {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/multi_query_20260924/"
-        );
-        let queries = read_fasta(&format!("{root}query.faa"));
-        let refs: Vec<&[u8]> = queries
-            .iter()
-            .map(|(_, sequence)| sequence.as_slice())
-            .collect();
-        let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-        let trace = fs::read_to_string(format!("{root}wordfinder.stderr")).unwrap();
-        let frame_order = [1, 2, 3, -1, -2, -3];
-        let expected: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("INIT\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                InitHsp {
-                    frame: frame_order[f[1].parse::<usize>().unwrap()],
-                    chunk_offset: 0,
-                    q_seed: f[3].parse().unwrap(),
-                    s_seed: f[4].parse().unwrap(),
-                    q_start: f[5].parse().unwrap(),
-                    s_start: f[6].parse().unwrap(),
-                    length: f[7].parse().unwrap(),
-                    score: f[8].parse().unwrap(),
-                }
-            })
-            .collect();
-        let actual = preliminary_stages(
-            &refs,
-            subject,
-            1,
-            word_finder_profile(
-                None,
-                13,
-                40,
-                &[16, 16, 0],
-                &[0, 0, i32::MAX],
-                false,
-                ScoringMatrix::Blosum62,
-                3,
-            ),
-        )
-        .unwrap()
-        .initial;
-        if actual != expected {
-            let first = actual
-                .iter()
-                .zip(&expected)
-                .position(|(left, right)| left != right)
-                .unwrap_or(actual.len().min(expected.len()));
-            panic!(
-                "first multi-query WordFinder difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-                actual.get(first),
-                expected.get(first),
-                actual.len(),
-                expected.len()
-            );
-        }
-    }
-
-    // NCBI c++/src/algo/blast/core/aa_ungapped.c:570-590:
-    // cutoffs = word_params->cutoffs + curr_context;
-    // if (score >= cutoffs->cutoff_score) BlastSaveInitHsp(...);
-    // The saved natural multi-query fixture has score 20 in context 0 and
-    // score 393 in context 1, so equality and just-above cutoffs are distinct.
-    #[test]
-    fn wordfinder_cutoff_is_selected_per_query_context_at_score_boundary() {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/multi_query_20260924/"
-        );
-        let queries = read_fasta(&format!("{root}query.faa"));
-        let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
-        let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-        let equal = preliminary_stages(
-            &refs,
-            subject,
-            1,
-            word_finder_profile(
-                None,
-                13,
-                40,
-                &[16, 16, 0],
-                &[20, 393, i32::MAX],
-                false,
-                ScoringMatrix::Blosum62,
-                3,
-            ),
-        )
-        .unwrap()
-        .initial;
-        assert!(equal.iter().any(|h| h.score == 20 && h.q_seed < 121));
-        assert!(equal
-            .iter()
-            .any(|h| h.score == 393 && (121..192).contains(&h.q_seed)));
-        let above = preliminary_stages(
-            &refs,
-            subject,
-            1,
-            word_finder_profile(
-                None,
-                13,
-                40,
-                &[16, 16, 0],
-                &[21, 394, i32::MAX],
-                false,
-                ScoringMatrix::Blosum62,
-                3,
-            ),
-        )
-        .unwrap()
-        .initial;
-        assert!(!above.iter().any(|h| h.score == 20 && h.q_seed < 121));
-        assert!(!above
-            .iter()
-            .any(|h| h.score == 393 && (121..192).contains(&h.q_seed)));
-    }
-
-    // NCBI c++/src/algo/blast/core/aa_ungapped.c:562-590:
-    // cutoffs = word_params->cutoffs + curr_context;
-    // s_BlastAaExtendTwoHit(..., cutoffs->x_dropoff, ...);
-    // The comparison-only real call changes context 1 x-drop from 16 to 1.
-    #[test]
-    fn real_wordfinder_distinct_context_xdrop_matches_ncbi() {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/"
-        );
-        let queries = read_fasta(&format!("{root}multi_query_20260924/query.faa"));
-        let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
-        let subject = &read_fasta(&format!("{root}multi_query_20260924/subjects.fna"))[0].1;
-        let trace =
-            fs::read_to_string(format!("{root}word_xdrop_real_path_20260924/trace.tsv")).unwrap();
-        let injections: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("WORD_XDROP_INJECT\t"))
-            .collect();
-        assert_eq!(injections.len(), 6);
-        for (call, line) in injections.iter().enumerate() {
-            assert_eq!(*line, format!("WORD_XDROP_INJECT\t{call}\t16\t1"));
-        }
-        let expected: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("INIT\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                let call: usize = f[1].parse().unwrap();
-                InitHsp {
-                    frame: [1, 2, 3, -1, -2, -3][call],
-                    chunk_offset: 0,
-                    q_seed: f[3].parse().unwrap(),
-                    s_seed: f[4].parse().unwrap(),
-                    q_start: f[5].parse().unwrap(),
-                    s_start: f[6].parse().unwrap(),
-                    length: f[7].parse().unwrap(),
-                    score: f[8].parse().unwrap(),
-                }
-            })
-            .collect();
-        assert_eq!(expected.len(), 32);
-        let actual = preliminary_stages(
-            &refs,
-            subject,
-            1,
-            word_finder_profile(
-                None,
-                13,
-                40,
-                &[16, 1, 0],
-                &[0, 0, i32::MAX],
-                false,
-                ScoringMatrix::Blosum62,
-                3,
-            ),
-        )
-        .unwrap()
-        .initial;
-        if actual != expected {
-            let first = actual
-                .iter()
-                .zip(&expected)
-                .position(|(left, right)| left != right)
-                .unwrap_or(actual.len().min(expected.len()));
-            panic!("first distinct-context x-drop HSP difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-                   actual.get(first), expected.get(first), actual.len(), expected.len());
-        }
-    }
-
-    // NCBI reference: c++/src/algo/blast/core/blast_engine.c:816-831
-    // subject->seq_ranges[i].left = CONV_NUCL2PROT_COORDINATES(...);
-    // NCBI reference: c++/src/algo/blast/core/aa_ungapped.c:575-614
-    // if (score >= cutoffs->cutoff_score) BlastSaveInitHsp(...);
-    #[test]
-    fn lowercase_mask_init_hsps_match_ncbi_scores_and_internal_offsets() {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/lowercase_20260923/"
-        );
-        let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-        let subjects = read_fasta(&format!("{root}subjects.fna"));
-        let trace = fs::read_to_string(format!("{root}ncbi_init_trace.tsv")).unwrap();
-        let expected: Vec<_> = trace
-            .lines()
-            .skip(1)
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                (
-                    f[1].to_string(),
-                    InitHsp {
-                        frame: f[2].parse().unwrap(),
-                        chunk_offset: 0,
-                        q_seed: f[4].parse().unwrap(),
-                        s_seed: f[5].parse().unwrap(),
-                        q_start: f[6].parse().unwrap(),
-                        s_start: f[7].parse().unwrap(),
-                        length: f[8].parse().unwrap(),
-                        score: f[9].parse().unwrap(),
-                    },
-                )
-            })
-            .collect();
-        let mut actual = Vec::new();
-        for (id, subject) in &subjects {
-            for hit in preliminary_stages(
-                &[query],
-                subject,
-                1,
-                word_finder_profile(None, 13, 40, &[16], &[0], true, ScoringMatrix::Blosum62, 3),
-            )
-            .unwrap()
-            .initial
-            {
-                actual.push((id.clone(), hit));
-            }
-        }
-        assert_eq!(actual, expected);
-    }
-
-    // NCBI reference: c++/src/algo/blast/core/aa_ungapped.c:575-614
-    // score = s_BlastAaExtendTwoHit(...);
-    // if (score >= cutoffs->cutoff_score) BlastSaveInitHsp(...);
-    #[test]
-    fn ambiguity_spectrum_init_hsp_matches_ncbi() {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/ambiguity_20260923/"
-        );
-        let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-        let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-        let trace = fs::read_to_string(format!("{root}ncbi_init_trace.tsv")).unwrap();
-        let expected: Vec<_> = trace
-            .lines()
-            .skip(1)
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                InitHsp {
-                    frame: f[2].parse().unwrap(),
-                    chunk_offset: 0,
-                    q_seed: f[4].parse().unwrap(),
-                    s_seed: f[5].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    s_start: f[7].parse().unwrap(),
-                    length: f[8].parse().unwrap(),
-                    score: f[9].parse().unwrap(),
-                }
-            })
-            .collect();
-        let actual = preliminary_stages(
-            &[query],
-            subject,
-            1,
-            word_finder_profile(None, 13, 40, &[16], &[0], false, ScoringMatrix::Blosum62, 3),
-        )
-        .unwrap()
-        .initial;
-        assert_eq!(actual, expected);
-    }
-
-    // NCBI reference: c++/src/algo/blast/core/aa_ungapped.c:200-234,575-614
-    // status = s_BlastAaWordFinder_TwoHit(..., init_hitlist, ...);
-    // if (score >= cutoffs->cutoff_score) BlastSaveInitHsp(...);
-    // Blast_InitHitListSortByScore(init_hitlist);
-    // NCBI reference: c++/src/algo/blast/core/blast_engine.c:747-775
-    // BLAST_GetAllTranslations(..., subject->gen_code_string, ...);
-    #[test]
-    fn code32_api_oracle_init_hsps_match_scores_internal_offsets_and_order() {
-        let fixture = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_a/fixtures/"
-        );
-        let trace_root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/code32_20260923/"
-        );
-        let query = &read_fasta(&format!("{fixture}query.faa"))[0].1;
-        let subject = &read_fasta(&format!("{fixture}subject_code32.fna"))[0].1;
-        let trace = fs::read_to_string(format!("{trace_root}ncbi_init_trace.tsv")).unwrap();
-        let expected: Vec<_> = trace
-            .lines()
-            .skip(1)
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                InitHsp {
-                    frame: f[0].parse().unwrap(),
-                    chunk_offset: 0,
-                    q_seed: f[2].parse().unwrap(),
-                    s_seed: f[3].parse().unwrap(),
-                    q_start: f[4].parse().unwrap(),
-                    s_start: f[5].parse().unwrap(),
-                    length: f[6].parse().unwrap(),
-                    score: f[7].parse().unwrap(),
-                }
-            })
-            .collect();
-        let actual = preliminary_stages(
-            &[query],
-            subject,
-            32,
-            word_finder_profile(
-                None,
-                13,
-                40,
-                &[16],
-                &[13],
-                false,
-                ScoringMatrix::Blosum62,
-                3,
-            ),
-        )
-        .unwrap()
-        .initial;
-        assert_eq!(actual, expected);
-    }
-
-    // NCBI reference: c++/src/algo/blast/core/aa_ungapped.c:200-234,575-614
-    // score = s_BlastAaExtendTwoHit(..., cutoffs->x_dropoff, ...);
-    // if (score >= cutoffs->cutoff_score) BlastSaveInitHsp(...);
-    // Blast_InitHitListSortByScore(init_hitlist);
-    #[test]
-    fn saved_init_hsps_match_ncbi_fixture_scores_and_internal_offsets() {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/run_20260923/"
-        );
-        let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-        let subjects = read_fasta(&format!("{root}subjects.fna"));
-        let trace = fs::read_to_string(format!("{root}ncbi_init_trace.tsv")).unwrap();
-        let expected: Vec<_> = trace
-            .lines()
-            .skip(1)
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                (
-                    f[1].to_string(),
-                    InitHsp {
-                        frame: f[2].parse().unwrap(),
-                        chunk_offset: 0,
-                        q_seed: f[4].parse().unwrap(),
-                        s_seed: f[5].parse().unwrap(),
-                        q_start: f[6].parse().unwrap(),
-                        s_start: f[7].parse().unwrap(),
-                        length: f[8].parse().unwrap(),
-                        score: f[9].parse().unwrap(),
-                    },
-                )
-            })
-            .collect();
-        let params = fs::read_to_string(format!("{root}ncbi_word_params.tsv")).unwrap();
-        let observed: Vec<_> = params
-            .lines()
-            .skip(1)
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                (f[2].parse::<i32>().unwrap(), f[3].parse::<i32>().unwrap())
-            })
-            .collect();
-        assert!(observed.iter().all(|pair| *pair == (16, 0)));
-        let mut actual = Vec::new();
-        for (id, subject) in &subjects {
-            for hit in preliminary_stages(
-                &[query],
-                subject,
-                1,
-                word_finder_profile(None, 13, 40, &[16], &[0], false, ScoringMatrix::Blosum62, 3),
-            )
-            .unwrap()
-            .initial
-            {
-                actual.push((id.clone(), hit));
-            }
-        }
-        assert_eq!(actual, expected);
-    }
-    // No NCBI counterpart: the inputs and NCBI's initial HSPs of the long-subject tests below
-    // (docs/evidence/tlosan_stage_c/long_chunk_20260924): a 15,000,962-base subject whose frames
-    // have two chunks each.
-    fn long_chunk_case() -> (Vec<u8>, Vec<u8>, Vec<InitHsp>) {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/"
-        );
-        let query = read_fasta(&format!("{root}long_chunk_20260924/query.faa"))[0]
-            .1
-            .clone();
-        let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-        let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-        assert_eq!(plus1.len(), 362);
-        let mut subject = Vec::with_capacity(15_000_962);
-        for _ in 0..4_999_950 {
-            subject.extend_from_slice(b"ATG");
-        }
-        subject.extend_from_slice(plus1);
-        for _ in 0..250 {
-            subject.extend_from_slice(b"ATG");
-        }
-        assert_eq!(subject.len(), 15_000_962);
-        let trace =
-            fs::read_to_string(format!("{root}long_chunk_20260924/frame_chunks.tsv")).unwrap();
-        let expected: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("INIT\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                let call: usize = f[1].parse().unwrap();
-                InitHsp {
-                    frame: [1, 2, 3, -1, -2, -3][call / 2],
-                    chunk_offset: if call.is_multiple_of(2) { 0 } else { 4_999_900 },
-                    q_seed: f[3].parse().unwrap(),
-                    s_seed: f[4].parse().unwrap(),
-                    q_start: f[5].parse().unwrap(),
-                    s_start: f[6].parse().unwrap(),
-                    length: f[7].parse().unwrap(),
-                    score: f[8].parse().unwrap(),
-                }
-            })
-            .collect();
-        (query, subject, expected)
-    }
-
-    // NCBI c++/src/algo/blast/core/blast_engine.c:478-552:
-    // s_GetNextSubjectChunk precedes each WordFinder call and the hit list
-    // is reset before the next chunk. Subject offsets stay chunk-local.
-    #[test]
-    fn long_subject_chunk_wordfinder_hsps_match_ncbi() {
-        let (query, subject, expected) = long_chunk_case();
-        let query = &query;
-        // NCBI c++/src/algo/blast/core/aa_ungapped.c:570-590:
-        // cutoffs = word_params->cutoffs + curr_context;
-        // if (score >= cutoffs->cutoff_score) BlastSaveInitHsp(...);
-        // Retained long-fixture PARAM rows give cutoff 28.
-        let actual = preliminary_stages(
-            &[query],
-            &subject,
-            1,
-            word_finder_profile(
-                None,
-                13,
-                40,
-                &[16],
-                &[28],
-                false,
-                ScoringMatrix::Blosum62,
-                3,
-            ),
-        )
-        .unwrap()
-        .initial;
-        assert_eq!(actual, expected);
-    }
-
-    // NCBI c++/src/algo/blast/core/blast_engine.c:478-552,805-812 (above)
-    // The same subject packed, as every `-db` sequence is: with LOSAT_X_TBNUNITXLATE its plan has
-    // no residues (its first frame has more than 1 MiB), and each unit translates its chunk and
-    // 4,096 residues past it (the first chunk of a frame) or to the end sentinel (the second) when
-    // it runs; the initial HSPs are NCBI's either way.
-    #[test]
-    fn long_packed_subject_chunk_wordfinder_hsps_match_ncbi() {
-        let (query, subject, expected) = long_chunk_case();
-        let store =
-            crate::sequence::packed_subject::PackedNucleotide::from_subject_letters(&subject)
-                .expect("letters");
-        let plan = super::super::search_seed::x_scan_plan(
-            &[&query],
-            SubjectNt::Packed(&store).into(),
-            1,
-            None,
-            13,
-            false,
-            ScoringMatrix::Blosum62,
-            3,
-            &std::sync::OnceLock::new(),
-            &Default::default(),
-            None,
-            None,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(plan.subject.units.len(), 12);
-        let lean = super::super::x_subject_translate::x_units_translate(subject.len());
-        assert!(plan
-            .subject
-            .frames
-            .iter()
-            .all(|frame| frame.aa_seq.is_empty() == lean));
-        drop(plan);
-        // NCBI c++/src/algo/blast/core/aa_ungapped.c:570-590 (above): cutoff 28.
-        let actual = preliminary_stages_of(
-            &[&query],
-            SubjectNt::Packed(&store),
-            1,
-            word_finder_profile(
-                None,
-                13,
-                40,
-                &[16],
-                &[28],
-                false,
-                ScoringMatrix::Blosum62,
-                3,
-            ),
-        )
-        .unwrap()
-        .initial;
-        assert_eq!(actual, expected);
-    }
-    // NCBI c++/src/algo/blast/core/blast_engine.c:283-310:
-    // a soft range ending at the second chunk's start is included, then
-    // clipped to zero width before aa_ungapped.c:495-500 scans range zero.
-    #[test]
-    fn masked_chunk_boundary_wordfinder_hsp_matches_ncbi() {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/"
-        );
-        let query = &read_fasta(&format!("{root}masked_chunk_boundary_20260924/query.faa"))[0].1;
-        let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-        let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-        let mut subject = Vec::with_capacity(15_000_962);
-        for _ in 0..4_999_950 {
-            subject.extend_from_slice(b"ATG");
-        }
-        subject.extend_from_slice(plus1);
-        for _ in 0..250 {
-            subject.extend_from_slice(b"ATG");
-        }
-        subject[14_999_700..15_000_000].make_ascii_lowercase();
-        // The (frame, chunk, scan ranges) units the search runs: the unit path's plan.
-        let plan = super::super::search_seed::x_scan_plan(
-            &[query],
-            SubjectNt::Letters(&subject).into(),
-            1,
-            None,
-            13,
-            true,
-            ScoringMatrix::Blosum62,
-            3,
-            &std::sync::OnceLock::new(),
-            &Default::default(),
-            None,
-            None,
-        )
-        .unwrap()
-        .unwrap();
-        let actual_ranges: Vec<_> = plan
-            .subject
-            .units
-            .iter()
-            .map(|(frame_index, chunk, ranges)| {
-                (
-                    plan.subject.frames[*frame_index].frame,
-                    chunk.length,
-                    ranges.clone(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            actual_ranges,
-            ncbi_chunk_range_rows(&format!(
-                "{root}masked_chunk_boundary_20260924/chunk_ranges.tsv"
-            ))
-        );
-        drop(plan);
-        let trace = fs::read_to_string(format!(
-            "{root}masked_chunk_boundary_20260924/frame_chunks.tsv"
-        ))
-        .unwrap();
-        let expected: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("INIT\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                let call: usize = f[1].parse().unwrap();
-                InitHsp {
-                    frame: [1, 2, 3, -1, -2, -3][call / 2],
-                    chunk_offset: if call.is_multiple_of(2) { 0 } else { 4_999_900 },
-                    q_seed: f[3].parse().unwrap(),
-                    s_seed: f[4].parse().unwrap(),
-                    q_start: f[5].parse().unwrap(),
-                    s_start: f[6].parse().unwrap(),
-                    length: f[7].parse().unwrap(),
-                    score: f[8].parse().unwrap(),
-                }
-            })
-            .collect();
-        // NCBI c++/src/algo/blast/core/aa_ungapped.c:570-590:
-        // cutoffs = word_params->cutoffs + curr_context;
-        // if (score >= cutoffs->cutoff_score) BlastSaveInitHsp(...);
-        // Retained long-fixture PARAM rows give cutoff 28.
-        let actual = preliminary_stages(
-            &[query],
-            &subject,
-            1,
-            word_finder_profile(None, 13, 40, &[16], &[28], true, ScoringMatrix::Blosum62, 3),
-        )
-        .unwrap()
-        .initial;
-        assert_eq!(actual, expected);
-    }
-    // NCBI c++/src/algo/blast/core/blast_engine.c:283-310,478-500:
-    // SUBJECT_SPLIT_NO_RANGE skips the middle positive-frame chunk; the
-    // later chunk still runs WordFinder with its chunk-local offsets.
-    #[test]
-    fn masked_no_range_middle_chunk_skips_and_later_hsp_matches_ncbi() {
-        let root = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/evidence/tlosan_stage_c/"
-        );
-        let query = &read_fasta(&format!("{root}no_range_middle_20260924/query.faa"))[0].1;
-        let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-        let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-        let mut subject = Vec::with_capacity(30_001_262);
-        for _ in 0..10_000_050 {
-            subject.extend_from_slice(b"ATG");
-        }
-        subject.extend_from_slice(plus1);
-        for _ in 0..250 {
-            subject.extend_from_slice(b"ATG");
-        }
-        assert_eq!(subject.len(), 30_001_262);
-        subject[14_997_000..30_000_000].make_ascii_lowercase();
-        let trace =
-            fs::read_to_string(format!("{root}no_range_middle_20260924/frame_chunks.tsv")).unwrap();
-        let observed_calls: Vec<(i8, usize)> = trace
-            .lines()
-            .filter(|line| line.starts_with("FRAME_CHUNK\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                (f[2].parse().unwrap(), f[3].parse().unwrap())
-            })
-            .collect();
-        // The (frame, chunk, scan ranges) units the search runs: the unit path's plan.
-        let plan = super::super::search_seed::x_scan_plan(
-            &[query],
-            SubjectNt::Letters(&subject).into(),
-            1,
-            None,
-            13,
-            true,
-            ScoringMatrix::Blosum62,
-            3,
-            &std::sync::OnceLock::new(),
-            &Default::default(),
-            None,
-            None,
-        )
-        .unwrap()
-        .unwrap();
-        let actual_ranges: Vec<_> = plan
-            .subject
-            .units
-            .iter()
-            .map(|(frame_index, chunk, ranges)| {
-                (
-                    plan.subject.frames[*frame_index].frame,
-                    chunk.length,
-                    ranges.clone(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            actual_ranges
-                .iter()
-                .map(|(frame, length, _)| (*frame, *length))
-                .collect::<Vec<_>>(),
-            observed_calls
-        );
-        assert_eq!(
-            actual_ranges,
-            ncbi_chunk_range_rows(&format!("{root}no_range_middle_20260924/chunk_ranges.tsv"))
-        );
-        drop(plan);
-        let expected: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("INIT\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                assert_eq!(f[1], "1");
-                InitHsp {
-                    frame: 1,
-                    chunk_offset: 9_999_800,
-                    q_seed: f[3].parse().unwrap(),
-                    s_seed: f[4].parse().unwrap(),
-                    q_start: f[5].parse().unwrap(),
-                    s_start: f[6].parse().unwrap(),
-                    length: f[7].parse().unwrap(),
-                    score: f[8].parse().unwrap(),
-                }
-            })
-            .collect();
-        // NCBI c++/src/algo/blast/core/aa_ungapped.c:570-590:
-        // cutoffs = word_params->cutoffs + curr_context;
-        // if (score >= cutoffs->cutoff_score) BlastSaveInitHsp(...);
-        // Retained long-fixture PARAM rows give cutoff 30.
-        let actual = preliminary_stages(
-            &[query],
-            &subject,
-            1,
-            word_finder_profile(None, 13, 40, &[16], &[30], true, ScoringMatrix::Blosum62, 3),
-        )
-        .unwrap()
-        .initial;
-        assert_eq!(actual, expected);
-    }
-
-    /// The concatenated queries and their context offsets, as the unit path builds them.
-    fn x_concatenated(queries: &[&[u8]]) -> (Vec<u8>, Vec<i32>) {
-        let mut sequence = Vec::new();
-        let mut offsets = Vec::new();
-        for query in queries {
-            offsets.push(sequence.len() as i32);
-            sequence
-                .extend_from_slice(&encode_tblastn_lookup_query(query, None, false).aa_seq[1..]);
-        }
-        (sequence, offsets)
-    }
-
-    /// Every exact word of three residues the subject shares with the queries, in subject order
-    /// (the order of the subject scan).
-    fn x_word_pairs(
-        query: &[u8],
-        subject: &[u8],
-    ) -> Vec<crate::algorithm::tblastx::blast_aascan::BlastOffsetPair> {
-        let mut pairs = Vec::new();
-        for s in 0..subject.len().saturating_sub(2) {
-            for q in 0..query.len().saturating_sub(2) {
-                if query[q..q + 3] == subject[s..s + 3] && query[q..q + 3].iter().all(|&r| r != 0) {
-                    pairs.push(crate::algorithm::tblastx::blast_aascan::BlastOffsetPair {
-                        q_off: q as u32,
-                        s_off: s as u32,
-                    });
-                }
-            }
-        }
-        pairs
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:166-171
-    // ```c
-    //         if (ewp->diag_table->offset >= INT4_MAX / 4) {
-    //             ewp->diag_table->offset = ewp->diag_table->window;
-    //             s_BlastDiagClear(ewp->diag_table);
-    //         } else {
-    //             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-    //         }
-    // ```
-    // The unit path's kept state: one table carried through many units with `exit` after each, as
-    // NCBI's thread carries it through its subjects, gives every unit the hits of a cleared table
-    // (a table made afresh): from a new table, across the clear near INT4_MAX / 4, and when
-    // `with_table` takes it over for another query set of the same table length. The units are
-    // fragments of the queries with substitutions, so that two-hit extensions (and the `flag` path
-    // after a right extension) happen on many diagonals.
-    #[test]
-    fn x_two_hit_table_kept_across_units_gives_the_hits_of_a_cleared_table() {
-        let mut seed = 0x2545_f491_u64;
-        let mut next = move |bound: usize| {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((seed >> 33) as usize) % bound
-        };
-        const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-        fn random(length: usize, next: &mut dyn FnMut(usize) -> usize) -> Vec<u8> {
-            (0..length).map(|_| RESIDUES[next(20)]).collect()
-        }
-        let queries: Vec<Vec<u8>> = [150, 90, 210]
-            .into_iter()
-            .map(|length| random(length, &mut next))
-            .collect();
-        let mut units = Vec::new();
-        for _ in 0..60 {
-            let mut unit = random(next(40), &mut next);
-            for _ in 0..1 + next(3) {
-                let query = &queries[next(queries.len())];
-                let start = next(query.len() - 30);
-                let end = (start + 30 + next(80)).min(query.len());
-                for &residue in &query[start..end] {
-                    unit.push(if next(100) < 15 {
-                        RESIDUES[next(20)]
-                    } else {
-                        residue
-                    });
-                }
-                unit.extend(random(next(30), &mut next));
-            }
-            units.push(
-                encode_tblastn_lookup_query(&unit, None, false).aa_seq[1..=unit.len()].to_vec(),
-            );
-        }
-        let x_dropoffs = [16, 16, 16];
-        let cutoffs = [24, 24, 24];
-        let window = 40;
-        /// The hits of every unit in turn, each on a table made afresh by `fresh` (a cleared table).
-        fn cleared_hits<'q>(
-            fresh: impl Fn() -> XTwoHit<'q>,
-            query: &[u8],
-            units: &[Vec<u8>],
-        ) -> Vec<Vec<InitHsp>> {
-            units
-                .iter()
-                .map(|unit| {
-                    let mut hits = Vec::new();
-                    fresh().pairs(1, 0, unit, &x_word_pairs(query, unit), &mut hits);
-                    hits
-                })
-                .collect()
-        }
-        /// The hits of every unit in turn on one kept table (`exit` after each unit).
-        fn kept_hits(
-            two_hit: &mut XTwoHit<'_>,
-            query: &[u8],
-            units: &[Vec<u8>],
-        ) -> Vec<Vec<InitHsp>> {
-            units
-                .iter()
-                .map(|unit| {
-                    let mut hits = Vec::new();
-                    two_hit.pairs(1, 0, unit, &x_word_pairs(query, unit), &mut hits);
-                    two_hit.exit(unit.len());
-                    hits
-                })
-                .collect()
-        }
-        let set_a: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
-        let (query_a, offsets_a) = x_concatenated(&set_a);
-        let new_a = |table| {
-            XTwoHit::with_table(
-                table,
-                &query_a,
-                &offsets_a,
-                &x_dropoffs,
-                &cutoffs,
-                ScoringMatrix::Blosum62,
-                window,
-                3,
-            )
-        };
-        let cleared = cleared_hits(|| new_a(None), &query_a, &units);
-        let found: usize = cleared.iter().map(Vec::len).sum();
-        assert!(found >= 60, "the units must give hits ({found})");
-
-        let mut kept = new_a(None);
-        assert_eq!(
-            kept_hits(&mut kept, &query_a, &units),
-            cleared,
-            "kept table"
-        );
-
-        let mut near_limit = new_a(Some(kept.into_table()));
-        let start = i32::MAX / 4 - 5_000;
-        near_limit.diagonals.offset = start;
-        assert_eq!(
-            kept_hits(&mut near_limit, &query_a, &units),
-            cleared,
-            "across the clear"
-        );
-        assert!(
-            near_limit.diagonals.offset < start,
-            "the offset must have passed INT4_MAX / 4 and been cleared"
-        );
-
-        // Another query set of the same table length (the same queries in another order) takes
-        // the table over.
-        let set_b: Vec<&[u8]> = queries.iter().rev().map(Vec::as_slice).collect();
-        let (query_b, offsets_b) = x_concatenated(&set_b);
-        let new_b = |table| {
-            XTwoHit::with_table(
-                table,
-                &query_b,
-                &offsets_b,
-                &x_dropoffs,
-                &cutoffs,
-                ScoringMatrix::Blosum62,
-                window,
-                3,
-            )
-        };
-        let cleared_b = cleared_hits(|| new_b(None), &query_b, &units);
-        let entries = near_limit.x_table_at();
-        let table = near_limit.into_table();
-        let mut taken_over = new_b(Some(table));
-        assert_eq!(
-            taken_over.x_table_at(),
-            entries,
-            "the table must be taken over"
-        );
-        assert_eq!(
-            kept_hits(&mut taken_over, &query_b, &units),
-            cleared_b,
-            "taken over"
-        );
-
-        // A table of another length is not taken over.
-        let (short_query, short_offsets) = x_concatenated(&set_a[..1]);
-        let other = XTwoHit::with_table(
-            Some(taken_over.into_table()),
-            &short_query,
-            &short_offsets,
-            &x_dropoffs[..1],
-            &cutoffs[..1],
-            ScoringMatrix::Blosum62,
-            window,
-            3,
-        );
-        assert_eq!(other.diagonals.offset, window);
-        assert_eq!(
-            other.diagonals.entries.len(),
-            (short_query.len() - 1 + window as usize).next_power_of_two()
-        );
-
-        // LOSAT_X_TBNDIAGPACK: a table of the other layout is not taken over either.
-        for packed in [false, true] {
-            let mut kept = XTwoHit::x_with_layout(
-                packed,
-                None,
-                &query_b,
-                &offsets_b,
-                &x_dropoffs,
-                &cutoffs,
-                ScoringMatrix::Blosum62,
-                window,
-                3,
-            );
-            let _ = kept_hits(&mut kept, &query_b, &units);
-            let at = kept.x_table_at();
-            let other = XTwoHit::x_with_layout(
-                !packed,
-                Some(kept.into_table()),
-                &query_b,
-                &offsets_b,
-                &x_dropoffs,
-                &cutoffs,
-                ScoringMatrix::Blosum62,
-                window,
-                3,
-            );
-            assert_ne!(other.x_table_at(), at, "packed {packed}: another layout");
-            assert_eq!(
-                other.diagonals.offset, window,
-                "packed {packed}: a new table"
-            );
-            assert_eq!(other.diagonals.entries.packed(), !packed);
-        }
-    }
-
-    // LOSAT_X_TBNDIAGPACK: the tables of TBLASTN's windows (40 with word size 3, 60 with 2) are
-    // packed when the switch is on, up to a window of 2^28 above the word size; others keep pairs.
-    #[test]
-    fn x_packs_takes_the_windows_whose_values_fit() {
-        let on = x_tbn_diag_pack();
-        for (window, word_size, fit) in [
-            (40, 3, true),
-            (60, 2, true),
-            (4, 3, true),
-            (1 << 28, 3, true),
-            ((1 << 28) + 1, 3, false),
-            (3, 3, false),
-            (0, 0, false),
-            (i32::MAX, 3, false),
-        ] {
-            assert_eq!(
-                x_packs(window, word_size),
-                on && fit,
-                "window {window} word size {word_size}"
-            );
-        }
-    }
-
-    // `x_pairs_bf` against `pairs` on units made as in the test above (fragments
-    // of the queries with substitutions, so that extensions and flag-1 cells occur), on cleared
-    // tables, on a kept table and across the clear near INT4_MAX / 4, for windows 40 and
-    // wordsize + 1, with the branch-free loop on either layout of the table (LOSAT_X_TBNDIAGPACK)
-    // and `pairs` on `(last_hit, flag)` cells; each unit's offset pairs come in arrays of random
-    // lengths, as the scan fills them. The init HSPs and every cell must be equal after every unit.
-    // With another matrix, `x_pairs_bf_of` with the matrix's byte-table walks against `pairs` with
-    // the reference extension.
-    #[test]
-    fn x_pairs_bf_gives_the_hits_and_table_of_pairs() {
-        let mut seed = 0x9e37_79b9_u64;
-        let mut next = move |bound: usize| {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((seed >> 33) as usize) % bound
-        };
-        const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-        fn random(length: usize, next: &mut dyn FnMut(usize) -> usize) -> Vec<u8> {
-            (0..length).map(|_| RESIDUES[next(20)]).collect()
-        }
-        let queries: Vec<Vec<u8>> = [150, 90, 210]
-            .into_iter()
-            .map(|length| random(length, &mut next))
-            .collect();
-        let mut units = Vec::new();
-        for _ in 0..60 {
-            let mut unit = random(next(40), &mut next);
-            for _ in 0..1 + next(3) {
-                let query = &queries[next(queries.len())];
-                let start = next(query.len() - 30);
-                let end = (start + 30 + next(80)).min(query.len());
-                for &residue in &query[start..end] {
-                    unit.push(if next(100) < 15 {
-                        RESIDUES[next(20)]
-                    } else {
-                        residue
-                    });
-                }
-                unit.extend(random(next(30), &mut next));
-            }
-            units.push(
-                encode_tblastn_lookup_query(&unit, None, false).aa_seq[1..=unit.len()].to_vec(),
-            );
-        }
-        let x_dropoffs = [16, 16, 16];
-        let cutoffs = [24, 24, 24];
-        let set: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
-        let (query, offsets) = x_concatenated(&set);
-        let mut found = 0;
-        // too far, overlap, flag 1, candidate (the last two go to `pairs` in `x_pairs_bf`).
-        let mut outcomes = [0u64; 4];
-        for (matrix, window, packed) in [
-            ScoringMatrix::Blosum62,
-            ScoringMatrix::Blosum45,
-            ScoringMatrix::Pam250,
-            ScoringMatrix::Identity,
-        ]
-        .into_iter()
-        .flat_map(|m| [(m, 40, false), (m, 4, false), (m, 40, true), (m, 4, true)])
-        {
-            for (mode, start) in [
-                ("cleared", None),
-                ("kept", None),
-                ("near the clear", Some(i32::MAX / 4 - 5_000)),
-            ] {
-                // The reference on `(last_hit, flag)` cells; the branch-free loop on either layout
-                // (LOSAT_X_TBNDIAGPACK).
-                let new_in = |packed| {
-                    XTwoHit::x_with_layout(
-                        packed,
-                        None,
-                        &query,
-                        &offsets,
-                        &x_dropoffs,
-                        &cutoffs,
-                        matrix,
-                        window,
-                        3,
-                    )
-                };
-                let new = || {
-                    let mut reference = new_in(false);
-                    if matrix != ScoringMatrix::Blosum62 {
-                        (reference.x_ungap_fast, reference.x_ungap_matrix) = (false, None);
-                    }
-                    reference
-                };
-                let new_bf = || {
-                    let branch_free = new_in(packed);
-                    // with the switch on (`x_tbn_ungap`), another matrix takes `x_pairs_bf_of`
-                    if crate::utils::xswitch::on("LOSAT_X_TBNUNGAP") {
-                        assert_eq!(
-                            branch_free.x_ungap_matrix().is_some(),
-                            matrix != ScoringMatrix::Blosum62
-                        );
-                    }
-                    branch_free
-                };
-                let mut reference = new();
-                let mut branch_free = new_bf();
-                if let Some(start) = start {
-                    reference.diagonals.offset = start;
-                    branch_free.diagonals.offset = start;
-                }
-                for (u, unit) in units.iter().enumerate() {
-                    if mode == "cleared" {
-                        reference = new();
-                        branch_free = new_bf();
-                    }
-                    let pairs = x_word_pairs(&query, unit);
-                    // The reference one hit at a time, its outcomes counted from the cell before.
-                    let mut expected = Vec::new();
-                    for pair in &pairs {
-                        let mask = reference.x_table_len() - 1;
-                        let (last_hit, flag) =
-                            reference.x_cell((pair.q_off.wrapping_sub(pair.s_off) as usize) & mask);
-                        let diff = pair.s_off as i32 - (last_hit - reference.diagonals.offset);
-                        let outcome = if flag {
-                            2
-                        } else if diff >= window {
-                            0
-                        } else if diff < 3 {
-                            1
-                        } else {
-                            3
-                        };
-                        outcomes[outcome] += 1;
-                        reference.pairs(1, 0, unit, std::slice::from_ref(pair), &mut expected);
-                    }
-                    let mut got = Vec::new();
-                    let mut rest = &pairs[..];
-                    while !rest.is_empty() {
-                        let (array, tail) = rest.split_at(1 + next(rest.len().min(50)));
-                        match branch_free.x_ungap_matrix() {
-                            None => branch_free.x_pairs_bf(1, 0, unit, array, &mut got),
-                            Some(table) => {
-                                branch_free.x_pairs_bf_of(table, 1, 0, unit, array, &mut got)
-                            }
-                        }
-                        rest = tail;
-                    }
-                    assert_eq!(
-                        got, expected,
-                        "{matrix:?} window {window} packed {packed} {mode} unit {u}: init HSPs"
-                    );
-                    assert_eq!(
-                        branch_free.x_table(),
-                        reference.x_table(),
-                        "{matrix:?} window {window} packed {packed} {mode} unit {u}: table"
-                    );
-                    found += expected.len();
-                    if mode != "cleared" {
-                        reference.exit(unit.len());
-                        branch_free.exit(unit.len());
-                    }
-                }
-            }
-        }
-        assert!(found >= 800, "the units must give hits ({found})");
-        assert!(
-            outcomes.iter().all(|&count| count > 0),
-            "outcomes {outcomes:?}"
-        );
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1088-1091
-    // ```c
-    // static Int4
-    // s_BlastAaExtendTwoHit(Int4 ** matrix,
-    //                       const BLAST_SequenceBlk * subject,
-    //                       const BLAST_SequenceBlk * query,
-    // ```
-    // EXPERIMENT (LOSAT_X_TBNUNGAP): the word finder with the byte-table walks gives, unit after
-    // unit on one kept table (`exit` after each), the init HSPs and the diagonal table of the word
-    // finder with the reference extension: on whole units and on units cut short (a chunk that ends
-    // inside a frame), with stop codons and X among the subject letters, and with a context whose
-    // X-drop the byte table does not cover (the reference runs for its candidates); with every matrix
-    // (BLOSUM62's walks or the matrix's table).
-    #[test]
-    fn x_byte_table_walks_give_the_reference_hits_and_table() {
-        let mut seed = 0x9e37_79b9_u64;
-        let mut next = move |bound: usize| {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((seed >> 33) as usize) % bound
-        };
-        const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-        const SUBJECT_LETTERS: &[u8] = b"ACDEFGHIKLMNPQRSTVWYX*";
-        fn random(letters: &[u8], length: usize, next: &mut dyn FnMut(usize) -> usize) -> Vec<u8> {
-            (0..length).map(|_| letters[next(letters.len())]).collect()
-        }
-        let queries: Vec<Vec<u8>> = [170, 80, 230]
-            .into_iter()
-            .map(|length| random(RESIDUES, length, &mut next))
-            .collect();
-        let mut units = Vec::new();
-        for _ in 0..60 {
-            let mut unit = random(SUBJECT_LETTERS, next(40), &mut next);
-            for _ in 0..1 + next(3) {
-                let query = &queries[next(queries.len())];
-                let start = next(query.len() - 30);
-                let end = (start + 30 + next(80)).min(query.len());
-                for &residue in &query[start..end] {
-                    unit.push(if next(100) < 15 {
-                        SUBJECT_LETTERS[next(SUBJECT_LETTERS.len())]
-                    } else {
-                        residue
-                    });
-                }
-                unit.extend(random(SUBJECT_LETTERS, next(30), &mut next));
-            }
-            units.push(
-                encode_tblastn_lookup_query(&unit, None, false).aa_seq[1..=unit.len()].to_vec(),
-            );
-        }
-        let set: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
-        let (query, offsets) = x_concatenated(&set);
-        let cutoffs = [24, 24, 24];
-        for (matrix, x_dropoffs) in ScoringMatrix::ALL
-            .into_iter()
-            .flat_map(|matrix| [(matrix, [16, 16, 16]), (matrix, [16, 300, 7])])
-        {
-            let new = |fast: bool| {
-                let mut two_hit = XTwoHit::with_table(
-                    None,
-                    &query,
-                    &offsets,
-                    &x_dropoffs,
-                    &cutoffs,
-                    matrix,
-                    40,
-                    3,
-                );
-                two_hit.x_ungap_fast = fast;
-                two_hit.x_ungap_matrix = (fast && matrix != ScoringMatrix::Blosum62)
-                    .then(|| x_ungapped_fast::matrix_table(matrix).unwrap());
-                two_hit
-            };
-            let (mut fast, mut reference) = (new(true), new(false));
-            let mut found = 0;
-            for unit in &units {
-                for end in [unit.len(), unit.len() * 2 / 3] {
-                    let unit = &unit[..end];
-                    let pairs = x_word_pairs(&query, unit);
-                    let (mut got, mut want) = (Vec::new(), Vec::new());
-                    fast.pairs(1, 0, unit, &pairs, &mut got);
-                    reference.pairs(1, 0, unit, &pairs, &mut want);
-                    assert_eq!(got, want, "{matrix:?} X-drops {x_dropoffs:?}: init HSPs");
-                    assert_eq!(
-                        fast.diagonals.entries, reference.diagonals.entries,
-                        "{matrix:?} X-drops {x_dropoffs:?}: diagonal table"
-                    );
-                    found += got.len();
-                    fast.exit(unit.len());
-                    reference.exit(unit.len());
-                }
-            }
-            assert!(
-                found >= 60,
-                "{matrix:?} X-drops {x_dropoffs:?}: the units must give hits ({found})"
-            );
-        }
-        // The rule: BLOSUM62 takes its own walks, another matrix the walks with its table; with
-        // the switch off (`LOSAT_X_TBNUNGAP=0`) every matrix takes the reference.
-        let on = crate::utils::xswitch::on("LOSAT_X_TBNUNGAP");
-        let (b62, b45) = (
-            x_tbn_ungap(ScoringMatrix::Blosum62),
-            x_tbn_ungap(ScoringMatrix::Blosum45),
-        );
-        assert_eq!((b62.0, b62.1.is_some()), (on, false));
-        assert_eq!((b45.0, b45.1.is_some()), (on, on));
-    }
-}
+#[path = "search_init_tests.rs"]
+mod tests;

@@ -7,28 +7,99 @@ import { expect, type Page } from '@playwright/test';
 import { describeBrowserThreads } from './browser-threads';
 import { REPOSITORY } from './harness-server';
 import { navigate } from './navigate';
+import { parseShellWords } from '../walk/model';
 
 export type Role = 'query' | 'subject';
 
 /** A FASTA file of LOSAT/tests/fasta. */
 export const fasta = (path: string): Buffer => readFileSync(join(REPOSITORY, 'LOSAT/tests/fasta', path));
 
+/** The panels whose `data-describe` tells whether the engine answered their describe: the search form and the tool tabs. */
+export type DescribedPanel = 'search-panel' | 'wm-panel' | 'ms-panel' | 'mk-panel' | 'bf-panel';
+
 /**
- * Waits until the engine's describe of the chosen program has come (or failed). It comes after
- * the page opens (the Data worker starts its session and loads the serial reactor first: up to
- * a second in Firefox) or the mode changes, and its help and task move every control below
- * "Task Selection" down. A click on such a control while it moves is lost: Firefox and
- * WebKit press and release some 20-300 ms apart, Playwright checks the target at the press
- * only, and the release lands on the panel (WF1, losat-baselines/web-flaky-20261016).
+ * How long a test waits for the engine to answer a panel's describe (`described`). In a build with the engine, the first
+ * describe of a page starts it: the Data worker fetches and compiles its serial reactor (without waiting for the session's
+ * storage since line WUX's fix of 2026-12-06). A build without it (the e2e tests' default; CI runs them with the engine
+ * too) answers from the FakeEngine on the page's thread, and starts nothing in the Data worker: there `described` says
+ * nothing of the Data worker. Its time follows the machine's load: 30 s ran out for the search form under a local load
+ * average of 36-97 (masking-tool.spec.ts, WW4c R1 Firefox and WW4c final WebKit) where the same test passed alone, and the
+ * tool tabs had waited 60 s.
  */
-export async function described(page: Page): Promise<void> {
-  await expect(page.getByTestId('search-panel')).toHaveAttribute('data-describe', /^(ready|failed)$/, { timeout: 30_000 });
+export const ENGINE_DESCRIBE_TIMEOUT = 60_000;
+
+/**
+ * Waits until the engine has answered the describe of `panel` (the search form's program, or a tool tab's `-xmlhelp`):
+ * `answered` accepts either answer, `ready` or `failed` waits for that one. The one wait for the engine's describe in the
+ * e2e tests (`ENGINE_DESCRIBE_TIMEOUT`). The search form's describe comes after the page opens (with the engine, once the
+ * Data worker has loaded its serial reactor) or the mode changes, and its help and task
+ * move every control below "Task Selection" down. A click on such a control while it moves is lost: Firefox and WebKit
+ * press and release some 20-300 ms apart, Playwright checks the target at the press only, and the release lands on the
+ * panel (WF1, losat-baselines/web-flaky-20261016).
+ */
+export async function described(
+  page: Page,
+  panel: DescribedPanel = 'search-panel',
+  answer: 'answered' | 'ready' | 'failed' = 'answered',
+): Promise<void> {
+  await expect(page.getByTestId(panel)).toHaveAttribute('data-describe', answer === 'answered' ? /^(ready|failed)$/ : answer, {
+    timeout: ENGINE_DESCRIBE_TIMEOUT,
+  });
+}
+
+/** The tool tabs, whose words the engine checks (`ToolEngine.validateTool`) and shows in `<prefix>-argv-validation`. */
+export type CheckedPanel = Exclude<DescribedPanel, 'search-panel'>;
+
+/** The states of a tool tab's check (`data-state` of `<prefix>-argv-validation`) that end it. */
+export type CheckAnswer = 'idle' | 'ok' | 'invalid' | 'unavailable';
+
+/**
+ * How long a test waits for the answer to a tool tab's check (`checked`). The check runs on the Engine worker, not on
+ * the Data worker that answers the describe: the first check of a page starts that worker (the engine's two files
+ * fetched, their SHA-256 checked and both compiled, then the worker and its serial instance started), and every check
+ * takes its turn there after the run in progress. Playwright's 5 s ran out before the first check reached the worker
+ * under a local load average of 60-97: in WebKit the two files took 3.0 s to arrive and the worker was created 5.0 s
+ * after the check was asked (line WW, WW4j: seqdb-names.spec.ts in WebKit, window-masker-tool.spec.ts in Chromium).
+ */
+export const ENGINE_CHECK_TIMEOUT = 60_000;
+
+/**
+ * Waits until the engine has answered the check of the words of a tool tab (`wm-panel`: WindowMasker, `ms-panel`:
+ * Masking, `mk-panel`: makeblastdb, `bf-panel`: Format Archive): `answered` accepts any answer (no longer `checking`),
+ * the others wait for that one. The one wait for a tool tab's check in the e2e tests (`ENGINE_CHECK_TIMEOUT`;
+ * tests/unit/e2e-waits.test.ts holds the specs to it). A check asked within the last 150 ms (the draft's debounce) has
+ * not started yet: until it does, the state is the answer to the words before (`idle` before the tab's first check),
+ * which `answered` accepts.
+ */
+export async function checked(page: Page, panel: CheckedPanel, answer: CheckAnswer | 'answered' = 'answered'): Promise<void> {
+  const check = page.getByTestId(`${panel.slice(0, -'-panel'.length)}-argv-validation`);
+  const state = answer === 'answered' ? /^(idle|ok|invalid|unavailable)$/ : answer;
+  await expect(check).toHaveAttribute('data-state', state, { timeout: ENGINE_CHECK_TIMEOUT });
 }
 
 /** Opens the application at its search form, once the form no longer moves (`described`). */
-export async function openSearch(page: Page): Promise<void> {
-  await navigate(page, '/');
+export async function openSearch(page: Page, waitUntil?: 'load' | 'domcontentloaded'): Promise<void> {
+  await navigate(page, '/', waitUntil);
   await described(page);
+}
+
+export type ToolTabName = 'windowmasker' | 'masking' | 'makeblastdb' | 'blast-formatter';
+export type ToolTabId = `tab-${ToolTabName}`;
+
+/** Opens the top-level Tools tab and chooses one of its tool sub-tabs. */
+export async function openToolTab(page: Page, tab: ToolTabName | ToolTabId): Promise<void> {
+  const testid = tab.startsWith('tab-') ? tab : `tab-${tab}`;
+  await page.getByTestId('tab-tools').click();
+  await page.getByTestId(testid).click();
+  await expect(page.getByTestId(testid)).toHaveAttribute('aria-selected', 'true');
+}
+
+/** Shows Hits and brings the Dot Plot section into view so its canvas mounts. */
+export async function showDotPlot(page: Page): Promise<void> {
+  await page.getByTestId('results-view-hits').click();
+  const section = page.getByTestId('results-dotplot');
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.getByTestId('dotplot-canvas')).toBeVisible();
 }
 
 /** Waits until input source `index` of a role is read, and its engine check (if any) has answered. */
@@ -69,6 +140,13 @@ export async function showRecords(page: Page, role: Role, index = 0): Promise<vo
 
 /** Chooses a program, and waits for its describe (`described`). */
 export async function program(page: Page, id: string): Promise<void> {
+  if (id === 'psiblast') {
+    await page.getByTestId('program-blastp').check();
+    await described(page);
+    await page.getByTestId('param-task-psiblast').check();
+    await described(page);
+    return;
+  }
   await page.getByTestId(`program-${id}`).check();
   await described(page);
 }
@@ -146,7 +224,7 @@ export async function chooseRun(page: Page, run: number): Promise<void> {
 export async function showOutput(page: Page, run: number, format: 0 | 6 | 7, choose = true): Promise<void> {
   if (choose) await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId(`format-${format}`).click();
+  await page.getByTestId('output-format').selectOption(String(format));
   await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:${format}`);
 }
 
@@ -172,7 +250,38 @@ export async function storedOutputs(page: Page, run: number): Promise<{ outputs:
     outputs[format] = readFileSync((await download.path())!);
   }
   await page.getByTestId('results-view-details').click();
-  const none = await page.getByTestId('run-diagnostics-none').count();
-  const warnings = none > 0 ? '' : ((await page.getByTestId('run-diagnostics').textContent()) ?? '');
+  await expect(page.getByTestId('run-details')).toBeVisible();
+  const shown = await page.getByTestId('run-diagnostics').count();
+  const warnings = shown === 0 ? '' : ((await page.getByTestId('run-diagnostics').textContent()) ?? '');
   return { outputs: outputs as Record<0 | 6 | 7, Buffer>, warnings };
+}
+
+/** The part of a file's name that is the UTC time of a run's "Run LOSAT" (`20261123T101530Z`). */
+export const RUN_TIME = String.raw`\d{8}T\d{6}Z`;
+
+/**
+ * The source of a regular expression for the name that run `run` of `program` gives a file that the page makes for it (pasted text,
+ * several files, a file with records left out; line WQA's D22, DECISIONS 44): the run's prefix of the names of its outputs, with the task
+ * where the program has one, and the role (`losat-run3-blastn-megablast-20261123T101530Z.query.fa`).
+ */
+export function madeName(run: number, program: string, role: Role): string {
+  return String.raw`losat-run${run}-${program}(?:-[a-z0-9-]+)?-${RUN_TIME}\.${role}\.fa`;
+}
+
+/** The names that a shown command (`losat PROGRAM -query A -subject B ...`, or the argv without `losat`) gives its inputs. */
+export function inputNames(command: string): Record<Role, string> {
+  const words = parseShellWords(command);
+  return { query: words[words.indexOf('-query') + 1]!, subject: words[words.indexOf('-subject') + 1]! };
+}
+
+/** A regular expression that a whole command matches: `parts` are literal text, or `{ source }` for a part that is a regular expression. */
+export function commandPattern(...parts: Array<string | { readonly source: string }>): RegExp {
+  return new RegExp(`^${parts.map((part) => (typeof part === 'string' ? part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : part.source)).join('')}$`);
+}
+
+/** The names that run `run`'s command (Run details) gives its query and subject: the user's file names, or the run's own for files that the page makes. */
+export async function runInputNames(page: Page, run: number): Promise<Record<Role, string>> {
+  await chooseRun(page, run);
+  await page.getByTestId('results-view-details').click();
+  return inputNames((await page.getByTestId('run-argv').textContent()) ?? '');
 }

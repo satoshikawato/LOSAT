@@ -2,7 +2,8 @@
 //! the letters, labels and masks of a query's section, read where outfmt 0's rows read them
 //! (`stage_e_report::pairwise_hits`).
 //!
-//! - Letters: the searched protein letters of the queries, upper case, and the nucleotides of the
+//! - Letters: the searched protein letters of the queries, upper case (a PSSM query's Bioseq
+//!   letters as they are, `row_letters::QueryLetters`), and the nucleotides of the
 //!   subjects (the records' letters, or a packed subject's), in their records' positions (the
 //!   searched letters start at the `-query_loc` or `-subject_loc` interval); the section translates
 //!   a subject's rows with the database's genetic code (`subject_genetic_code`, NCBI's
@@ -22,10 +23,15 @@ use crate::blastinput::seq_range::Placements;
 use crate::report::query_anchored::{
     database_label, query_record_letters, record_label, Mask, ReportSequences,
 };
+use crate::report::row_letters::QueryLetters;
 
 /// What the sections of a TBLASTN report read (module doc).
 pub(super) struct AnchoredSequences<'a> {
     pub(super) queries: &'a [FastaRecord],
+    /// The PSSM query's Bioseq letters where they are not its record's
+    /// (`PsiSearch::bioseq_letters`), which the sections show as they are (`QueryLetters`); a run
+    /// of such a query has no other.
+    pub(super) query_bioseq: Option<&'a [u8]>,
     pub(super) query_placements: &'a Placements,
     pub(super) subject_records: &'a [FastaRecord],
     pub(super) subject_letters: SubjectLetters<'a>,
@@ -44,9 +50,9 @@ impl ReportSequences for AnchoredSequences<'_> {
         false
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         query_record_letters(
-            &self.queries[q_idx],
+            QueryLetters::new(self.queries[q_idx].seq(), self.query_bioseq),
             self.query_placements.offset(q_idx),
             from,
             to,
@@ -54,10 +60,12 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    /// The letters of the row's Bioseq: a `-db` row reads the rank that holds the most of them
+    /// (`ShownSubjects::bioseq_rank`), as the row may hold the HSPs of its copies.
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
-        let subject = self.subject_letters.nt(s_idx);
+        let subject = self.subject_letters.nt(self.shown.bioseq_rank(s_idx));
         let end = (to as usize + 1 - shift).min(subject.len());
         let start = (from as usize - shift).min(end);
         let mut buffer = Vec::new();
@@ -73,12 +81,20 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
         match self.shown.oid(rank) {
             Some(oid) => database_label(self.shown.parsed_subject(rank), oid, out),
             None => record_label(&self.subject_records[rank], self.show_gis, out),
         }
+    }
+
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+        self.queries[q_idx].seq_id()
+    }
+
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+        self.shown.seq_id(s_idx as usize, self.subject_records)
     }
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {

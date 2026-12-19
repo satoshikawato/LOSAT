@@ -209,11 +209,13 @@ use std::ops::RangeInclusive;
 /// in the pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCLUTCAP` (BLASTX's units with a compressed lookup table searched at most K at a time,
 /// `blastx/x_bx_mem.rs`) joined the set in the pull request that added it, after it was verified
-/// and timed with it on and off.
-/// `LOSAT_X_BXW4CAP` (BLASTX's units with the 4-letter lookup table of `-word_size 4` searched at
-/// most K at a time, built-in K = 1, each built on the threads K leaves it, `blastx/x_bx_mem.rs`)
-/// joined the set in the pull request that added it, after it was verified and timed with it on and
-/// off; a rule the Owner approved as a deadline fallback (`docs/decisions/SWITCH_APPROVALS.md`).
+/// and timed with it on and off; it left the set on 2026-11-30, folded into `LOSAT_X_BXW4CAP`
+/// (Owner: the compressed table keeps to K = 1 as the 4-letter table; line RG item X-bxmem-r).
+/// `LOSAT_X_BXW4CAP` (BLASTX's units with the 4-letter lookup table of `-word_size 4`, and since
+/// 2026-11-30 with the compressed lookup table, searched at most K at a time, built-in K = 1, each
+/// built on the threads K leaves it, `blastx/x_bx_mem.rs`) joined the set in the pull request that
+/// added it, after it was verified and timed with it on and off; a rule the Owner approved as a
+/// deadline fallback (`docs/decisions/SWITCH_APPROVALS.md`).
 /// `LOSAT_X_BXCLUTPOOL` (BLASTX's flat compressed lookup tables built on vectors kept between
 /// builds, `tblastx/lookup/x_clut_direct.rs`) joined the set in the pull request that added it,
 /// after it was verified and timed with it on and off.
@@ -241,6 +243,10 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BXKAPPAFIT` (BLASTX's batch end making no more composition-redo workers than it has
 /// matches instead of one per thread, `blastx/runtime.rs`) joined the set in the pull request that
 /// added it, after it was verified, timed and its memory measured with it on and off.
+/// `LOSAT_X_BXREDOFLOW` (BLASTX's composition redo making its matches ahead as a flow instead of
+/// in fork-join batches, `blastx/runtime/kappa_batch.rs`) joined the set in the pull request that
+/// added it, after it was verified and timed with it on and off (workstation, 2026-11-24; the
+/// numbers in `docs/agents/diagnostics.md`).
 /// `LOSAT_X_PAIRPARGATE` (TBLASTX's unit path only for the query batches where it is expected to
 /// be faster than the reference frame loop, `tblastx/x_pair_par.rs`) and `LOSAT_X_TBXLUT` (the
 /// reference loop's full lookup table filled in place from per-cell counts,
@@ -284,6 +290,8 @@ use std::ops::RangeInclusive;
 /// the time and raised the max RSS by 9.1 %. It left `STRICT_SET` and its code was deleted; a run
 /// ignores the variable and searches the blocks one at a time, as it did with `=0`.
 pub(crate) const STRICT_SET: &[&str] = &[
+    "LOSAT_X_ARCHDUST",
+    "LOSAT_X_ARCHPACK",
     "LOSAT_X_BNCSR",
     "LOSAT_X_BNCSRPACK",
     "LOSAT_X_BNDBCUT",
@@ -303,6 +311,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNQPARTS",
     "LOSAT_X_BNRANKONCE",
     "LOSAT_X_BNSEEDLISTS",
+    "LOSAT_X_BNSORTINPLACE",
     "LOSAT_X_BNSTORE",
     "LOSAT_X_BNSTREAM",
     "LOSAT_X_BNTABPAR",
@@ -344,7 +353,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXCHUNKCROSS",
     "LOSAT_X_BXCHUNKFLOW",
     "LOSAT_X_BXCHUNKSLICE",
-    "LOSAT_X_BXCLUTCAP",
     "LOSAT_X_BXCLUTPOOL",
     "LOSAT_X_BXCROSS",
     "LOSAT_X_BXCROSS128",
@@ -358,6 +366,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXKAONCE",
     "LOSAT_X_BXKAPPAFIT",
     "LOSAT_X_BXPOOLN1",
+    "LOSAT_X_BXREDOFLOW",
     "LOSAT_X_BXSCANBYTE",
     "LOSAT_X_BXSUBJFLOW",
     "LOSAT_X_BXTASKRES",
@@ -366,18 +375,26 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXW4CAP",
     "LOSAT_X_CHAINRUN",
     "LOSAT_X_CLUTPAIRS",
+    "LOSAT_X_CSRQSKEEP",
     "LOSAT_X_DBIDXREAD",
     "LOSAT_X_DCCSR",
+    "LOSAT_X_DCEMITHOIST",
+    "LOSAT_X_DCFOLDREG",
+    "LOSAT_X_DCLATEST",
+    "LOSAT_X_DCQSAHEAD",
     "LOSAT_X_DCSEEDLEAN",
     "LOSAT_X_DIAGLV",
     "LOSAT_X_DIAGLV2",
     "LOSAT_X_DISCLUTPAR",
     "LOSAT_X_DP32",
+    "LOSAT_X_DPEDGE",
     "LOSAT_X_DPEMASK",
     "LOSAT_X_DPNEON2",
     "LOSAT_X_DPNIBBLE",
+    "LOSAT_X_DUSTREG",
     "LOSAT_X_FOLDLEAN",
     "LOSAT_X_GREEDYROWFUSE",
+    "LOSAT_X_LISTSTEP",
     "LOSAT_X_MB24",
     "LOSAT_X_MBCSR",
     "LOSAT_X_MBFILL",
@@ -396,6 +413,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_PAIRPARN1",
     "LOSAT_X_PAIRPARNA",
     "LOSAT_X_PAIRWISEPAR",
+    "LOSAT_X_PSIARCH",
     "LOSAT_X_QGROUPPAR",
     "LOSAT_X_QPREPPAR",
     "LOSAT_X_QSTREAM",
@@ -404,9 +422,11 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_SEEDCOMPACT",
     "LOSAT_X_SEEDPIECE",
     "LOSAT_X_SEEDUNMAP",
+    "LOSAT_X_SWINC",
     "LOSAT_X_TBNBATCHRULE",
     "LOSAT_X_TBNDIAGPACK",
     "LOSAT_X_TBNFLOWHELP",
+    "LOSAT_X_TBNHITSTEP",
     "LOSAT_X_TBNKEEPFEW",
     "LOSAT_X_TBNLINKCTX",
     "LOSAT_X_TBNLINKSETS",
@@ -431,6 +451,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBXEXTBATCH",
     "LOSAT_X_TBXFEWGROUPS",
     "LOSAT_X_TBXHITBF",
+    "LOSAT_X_TBXHITSTEP",
     "LOSAT_X_TBXKMERGE",
     "LOSAT_X_TBXLUT",
     "LOSAT_X_TBXNEXT",
@@ -522,74 +543,5 @@ fn given(value: Option<&OsStr>, range: &RangeInclusive<usize>) -> Option<usize> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn os(text: &str) -> Option<&OsStr> {
-        Some(OsStr::new(text))
-    }
-
-    #[test]
-    fn a_switch_follows_its_variable() {
-        for off in ["0", "0 ", " 0\t"] {
-            assert!(!state(os(off)), "{off:?}");
-        }
-        for on in ["1", "16", "on", "00", "false", "", "  "] {
-            assert!(state(os(on)), "{on:?}");
-        }
-        assert!(state(None));
-    }
-
-    #[test]
-    fn a_value_switch_takes_a_number_in_range_only() {
-        let range = 2..=65_536;
-        assert_eq!(given(os("32"), &range), Some(32));
-        assert_eq!(given(os("1"), &range), None);
-        assert_eq!(given(os("65537"), &range), None);
-        assert_eq!(given(os(" 32 "), &range), Some(32));
-        assert_eq!(given(os("3 2"), &range), None);
-        assert_eq!(given(os("x"), &range), None);
-        assert_eq!(given(os(""), &range), None);
-        assert_eq!(given(None, &range), None);
-    }
-
-    #[test]
-    fn the_strict_set_names_are_distinct_and_sorted() {
-        assert!(STRICT_SET.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(STRICT_SET.iter().all(|name| name.starts_with("LOSAT_X_")));
-    }
-
-    #[test]
-    fn the_graduated_names_are_distinct_sorted_and_outside_the_set() {
-        assert!(GRADUATED.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(GRADUATED.iter().all(|name| name.starts_with("LOSAT_X_")));
-        assert!(GRADUATED.iter().all(|name| !STRICT_SET.contains(name)));
-    }
-
-    /// The block of `docs/agents/diagnostics.md` that writes the set as `export` lines names the
-    /// switches of `STRICT_SET`, one per line, in the same order.
-    #[test]
-    fn the_documented_block_lists_the_strict_set() {
-        let doc = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../docs/agents/diagnostics.md"
-        ));
-        let anchor = doc
-            .find("The strict set (the variables that are on;")
-            .expect("the block's heading in diagnostics.md");
-        let block = &doc[anchor..];
-        let start = block.find("```bash\n").expect("the block") + "```bash\n".len();
-        let end = start + block[start..].find("```").expect("the end of the block");
-        let documented: Vec<&str> = block[start..end]
-            .lines()
-            .map(|line| {
-                let name = line
-                    .strip_prefix("export ")
-                    .and_then(|rest| rest.split_once('='))
-                    .map(|(name, _)| name);
-                name.unwrap_or_else(|| panic!("not one `export NAME=value` line: {line:?}"))
-            })
-            .collect();
-        assert_eq!(documented, STRICT_SET);
-    }
-}
+#[path = "xswitch_tests.rs"]
+mod tests;

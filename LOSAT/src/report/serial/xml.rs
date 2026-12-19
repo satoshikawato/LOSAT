@@ -32,51 +32,28 @@
 //! unwrapped upper-case hex.
 //!
 //! NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:1009-1042
-//! ```c++
-//! void CObjectOStreamXml::OpenTagStart(void)
-//! {
-//!     ...
-//!         if (m_SkipIndent) {
-//!             m_SkipIndent = false;
-//!         } else {
-//!             m_Output.PutEol(false);
-//!             m_Output.PutIndent();
-//!         }
-//!         m_Output.PutChar('<');
-//!     ...
-//!     m_EndTag = false;
-//! }
-//! ```
 //! NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:1069-1079
-//! ```c++
-//! void CObjectOStreamXml::CloseTagStart(void)
-//! {
-//!     _ASSERT(m_LastTagAction != eTagSelfClosed);
-//!     m_Output.DecIndentLevel();
-//!     if (m_EndTag && !m_SkipIndent) {
-//!         m_Output.PutEol(false);
-//!         m_Output.PutIndent();
-//!     }
-//!     m_Output.PutString("</");
-//! ```
 //! (The indentation step is 2: `COStreamBuffer::IncIndentLevel`, util/strbuffer.inl:252-264.)
 //! So an opening tag is an end of line, the indentation and `<tag>`; a closing tag has its
 //! own line only when the last thing written was a closing tag (`m_EndTag`): a primitive
 //! member is one line, `<T_m>value</T_m>`.
 
-use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, StreamPosition};
+use super::asn_text::itoa_i64;
+use super::encoder::{drop_front, Encoder, Replaced, ReplacedChar, SerialError, StreamPosition};
 use super::real::write_xml_double;
 use crate::ncbi_exception::NcbiException;
 use crate::ncbi_str::utf8::{decode_to_ascii, Utf8Error};
+use crate::utils::byte_search::count_byte;
 
 /// Whether `type_name`, the name that a writer gives `begin_sequence` or `variant`, stands for an
-/// anonymous ASN.1 type (NCBI's `GetName()` is empty for it): the writers pass the open member's
-/// tag (`Score_value`), which has an underscore, where a named type's name (`Seq-align`) has
-/// none. The object mode writes no tag of its own for it (`begin_object_sequence`, `variant`),
-/// and `encoder::Traced` keeps its `.E` frame (`WillHaveName`).
+/// anonymous ASN.1 type (NCBI's `GetName()` is empty for it): the typed writers pass the open
+/// member's tag (`Score_value`), which has an underscore, and the writer of the type table's
+/// values (`asn_types::write`) the type's empty name, where a named type's name (`Seq-align`)
+/// has neither. The object mode writes no tag of its own for it (`begin_object_sequence`,
+/// `variant`), and `encoder::Traced` keeps its `.E` frame (`WillHaveName`).
 #[inline(always)]
 pub(crate) fn anonymous_type(type_name: &str) -> bool {
-    type_name.contains('_')
+    type_name.is_empty() || type_name.contains('_')
 }
 
 /// What the stream writes at the start and end of a document.
@@ -129,8 +106,15 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     std_xml: bool,
     /// The root tag still to write has the namespace attributes (a 14 side file).
     root_attributes: bool,
-    /// Where this document starts in `out` (what `flush_to` hands over starts here).
+    /// Where this document starts in `out`.
+    origin: usize,
+    /// Where the bytes held start in `out` (what `flush_to` hands over starts here): `origin`, or
+    /// after the bytes handed on that `drop_held` keeps until it removes them (`drop_front`).
     start: usize,
+    /// Outside the object mode: the bytes of the document that `drain_front` dropped from the
+    /// front of `out`. Every offset that the encoder gives (`XmlPost::at`, `XmlThrow::at`) and
+    /// the line of a post count from the document's start.
+    drained: usize,
     /// The object mode: for each open `begin_sequence` / `variant`, how many tags it opened
     /// (an anonymous type opens none or only the variant's).
     opened: Vec<u8>,
@@ -149,9 +133,17 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     /// The control characters that `visible_str_replacing` replaced (`replace`), in the object
     /// mode (`encoder::Traced` adds their stack trace).
     replaced: Vec<Replaced>,
-    /// `replace`'s count of the ends of line: those before `lines_to` in `out`.
+    /// `replace`'s count of the ends of line outside the object mode: those of the document
+    /// before `lines_to` in `out` (the drained ones too: `drain_front` takes the count of its
+    /// caller's model).
     lines_to: usize,
     lines: u64,
+    /// The ends of line written in the object mode that NCBI's line count counts
+    /// (`Encoder::eols`, `wrote_eols`): those of the tags and the header.
+    eols: u64,
+    /// The ends of line of the delay buffers' bytes written in the object mode, which NCBI's
+    /// line count does not count (`Encoder::raw_eols`).
+    raw_eols: u64,
     /// The standard-XML mode: a bit for each depth of `marks` whose tag is a CHOICE's type tag
     /// (`variant`), for the frames of a post or an exception (`frames`).
     choices: u64,
@@ -193,57 +185,9 @@ impl ThrowFrame {
     /// The place of the frame's rethrow and its message (`GetFrameInfo`).
     ///
     /// NCBI reference (598d8ae6): c++/include/serial/impl/objstack.hpp:209-213
-    /// ```c++
-    ///     } catch (CException& expt) { \
-    ///         std::string msg((Stream).TopFrame().GetFrameInfo()); \
-    ///         (Stream).PopFrame(); \
-    ///         NCBI_RETHROW_SAME(expt,msg); \
-    ///     } \
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/serial/objstack.cpp:399-410
-    /// ```c++
-    /// string CObjectStackFrame::GetFrameInfo(void) const
-    /// {
-    ///     string info(" Frame type= ");
-    ///     info += GetFrameTypeName();
-    ///     if (m_TypeInfo) {
-    ///         info += ", Object type= " + m_TypeInfo->GetName();
-    ///     }
-    ///     if (m_MemberId) {
-    ///         info += ", Member name= " + m_MemberId->GetName();
-    ///     }
-    ///     return info;
-    /// }
-    /// ```
-    /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:1530-1540
-    /// ```c++
-    /// void CObjectOStreamXml::WriteClassMember(const CMemberId& memberId,
-    ///                                          TTypeInfo memberType,
-    ///                                          TConstObjectPtr memberPtr)
-    /// {
-    ///     BEGIN_OBJECT_FRAME2(eFrameClassMember,memberId);
-    ///
-    ///     BeginClassMember(memberType,memberId);
-    ///     WriteObject(memberPtr, memberType);
-    ///     EndClassMember();
-    ///
-    ///     END_OBJECT_FRAME();
-    /// }
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:1528-1540
     /// NCBI reference (598d8ae6): c++/src/serial/choice.cpp:452-463
-    /// ```c++
-    ///         BEGIN_OBJECT_FRAME_OF2(out, eFrameChoiceVariant, variantInfo->GetId());
-    ///         out.BeginChoiceVariant(choiceType, variantInfo->GetId());
-    ///
-    ///         variantInfo->WriteVariant(out, objectPtr);
-    ///
-    ///         out.EndChoiceVariant();
-    ///         END_OBJECT_FRAME_OF(out);
-    ///     }
-    ///
-    ///     out.EndChoice();
-    ///     END_OBJECT_FRAME_OF(out);
-    /// ```
     /// (`WriteClass`'s frame ends at objostrxml.cpp:1519, `Write`'s at objostr.cpp:621.)
     fn rethrow(&self, exception: NcbiException) -> NcbiException {
         let (file, line, function, info) = match self {
@@ -352,9 +296,32 @@ impl<'b> XmlEncoder<'b, false> {
         self.out.extend_from_slice(bytes);
     }
 
-    /// The length of the output written so far, where the next `raw` bytes start.
+    /// The length of the output written so far, where the next `raw` bytes start (less the
+    /// bytes that `drop_held` dropped).
     pub fn written(&self) -> usize {
-        self.out.len()
+        self.out.len() - (self.start - self.origin)
+    }
+
+    /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`): a
+    /// report of outfmt 16 written in parts while it is made
+    /// (`blast_xml2::framing::Xml2Document::report_part`) hands each part on and keeps the rest.
+    /// The caller's model of NCBI's buffer (`out_buffer::PieceModel`, which reads every byte
+    /// it is fed: the stream writes a string's end of line as `&#xa;`, so each one is markup)
+    /// was fed the first `fed` bytes held (`count` or more), and counts `fed_lines` ends of line
+    /// in the document up to there: the line count goes on from it, so that no byte is read
+    /// again here. The offsets and the lines that the encoder gives later count the dropped
+    /// bytes (`drained`).
+    pub fn drain_front(&mut self, count: usize, fed: usize, fed_lines: u64) {
+        debug_assert!(count <= fed && fed <= self.out.len() - self.start);
+        let fed_end = self.start + fed;
+        self.out.drain(self.start..self.start + count);
+        self.drained += count;
+        if self.lines_to >= fed_end {
+            // `lines` counted the document up to `lines_to`, which moves with the bytes held.
+            self.lines_to -= count;
+        } else {
+            (self.lines_to, self.lines) = (fed_end - count, fed_lines);
+        }
     }
 }
 
@@ -366,7 +333,7 @@ impl<'b> XmlEncoder<'b, true> {
     }
 
     /// One document of a root type of the ASN.1 module `module` written as the archive is
-    /// (`os << MSerial_Xml << object`): dustmasker's `Seq-loc` (`NCBI-Seqloc`) and
+    /// (`os` takes `MSerial_Xml` and then `object`): dustmasker's `Seq-loc` (`NCBI-Seqloc`) and
     /// `Blast-db-mask-info` (`NCBI-BlastDL`).
     pub fn ncbi_object(out: &'b mut Vec<u8>, module: &'static str) -> Self {
         Self::new(out, Piece::NcbiObject, module)
@@ -378,7 +345,9 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         debug_assert_eq!(OBJECT, piece == Piece::NcbiObject);
         let start = out.len();
         Self {
+            origin: start,
             start,
+            drained: 0,
             out,
             piece,
             module,
@@ -397,6 +366,8 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
             replaced: Vec::new(),
             lines_to: start,
             lines: 0,
+            eols: 0,
+            raw_eols: 0,
             choices: 0,
             posts: Vec::new(),
             thrown: None,
@@ -499,7 +470,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         if self.thrown.is_none() {
             self.thrown = Some(Box::new(XmlThrow {
                 error,
-                at: self.out.len() - self.start,
+                at: self.drained + self.out.len() - self.start,
                 frames: self.frames(),
             }));
         }
@@ -512,27 +483,8 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
     /// stream's exception (`throw`).
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:556-572
-    /// ```c++
-    /// void CObjectOStreamXml::WriteEncodedChar(const char*& src, EStringType type)
-    /// {
-    ///     EEncoding enc_in( type == eStringTypeUTF8 ? eEncoding_UTF8 : m_StringEncoding);
-    ///     EEncoding enc_out(m_Encoding == eEncoding_Unknown ? eEncoding_UTF8 : m_Encoding);
-    ///
-    ///     if (enc_in == enc_out || enc_in == eEncoding_Unknown || (*src & 0x80) == 0) {
-    ///         char s = x_VerifyChar(*src);
-    ///         if (s != '\0') {
-    ///             WriteEscapedChar(s);
-    ///         }
-    ///     } else if (enc_out != eEncoding_UTF8) {
-    ///         TUnicodeSymbol chU = (enc_in == eEncoding_UTF8) ?
-    ///             CUtf8::Decode(src) : CUtf8::CharToSymbol( *src, enc_in);
-    ///         char s = x_VerifyChar( CUtf8::SymbolToChar( chU, enc_out));
-    ///         if (s != '\0') {
-    ///             WriteEscapedChar(s);
-    ///         }
-    /// ```
     /// (The strings are UTF-8, `m_StringEncoding`'s default, objostrxml.cpp:81, and the stream
-    /// US-ASCII, `SetEncoding(eEncoding_Ascii)`, blastxml_format.cpp:502, :786,
+    /// US-ASCII, `SetEncoding` with `eEncoding_Ascii`, blastxml_format.cpp:502, :786,
     /// blastxml2_format.cpp:721, :733.) A decoded NUL (`C0 80`) writes nothing and the string
     /// goes on.
     ///
@@ -567,20 +519,12 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
 
     /// `x_VerifyChar` of the control character `byte`: `ReplaceVisibleChar` without the
     /// string, reported at the line (`Replaced`, `encoder::Traced`); `write_string` then writes
-    /// `#`. The line is 1 + the ends of line that the encoder holds (`Traced` adds those that
-    /// `flush_to` handed on, which starts the count again), counted on from the last call: the XML
-    /// stream only appends (the `>` that `value_attribute` takes back is no end of line).
+    /// `#`. The line is 1 + the ends of line that NCBI's line count has counted (`eols`): those of
+    /// the tags and the header, not those of a delay buffer's bytes (`raw_eols`). Outside the
+    /// object mode it is 1 + the ends of line of the document, counted on from the last call:
+    /// the XML stream only appends (the `>` that `value_attribute` takes back is no end of line).
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:548-554
-    /// ```c++
-    /// inline bool BAD_CHAR(char x) {
-    ///     return (x < 0x20 && x > 0x0 && x != 0x9 && x != 0xA && x != 0xD);
-    /// }
-    /// inline char CObjectOStreamXml::x_VerifyChar(char x) {
-    ///     return BAD_CHAR(x) ?
-    ///         ReplaceVisibleChar(x, x_FixCharsMethod(), this, kEmptyStr, x_FixCharsSubst()) : x;
-    /// }
-    /// ```
     ///
     /// Outside the object mode the encoder posts by itself (`XmlPost`, with the stack trace of its
     /// open tags, `asn_path`); a `fragment`'s stream wrote the declaration's line that BLAST then
@@ -591,18 +535,9 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         if !OBJECT && self.thrown.is_some() {
             return;
         }
-        if self.lines_to < self.start {
-            self.lines_to = self.start;
-            self.lines = 0;
-        }
-        self.lines_to = self.lines_to.min(self.out.len());
-        self.lines += self.out[self.lines_to..]
-            .iter()
-            .filter(|&&byte| byte == b'\n')
-            .count() as u64;
-        self.lines_to = self.out.len();
-        let at = self.out.len() - self.start;
+        let at = self.drained + self.out.len() - self.start;
         if !OBJECT {
+            self.count_lines();
             let erased = u64::from(self.piece == Piece::Fragment);
             self.posts.push(XmlPost {
                 at,
@@ -611,31 +546,100 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
                     byte,
                     position: StreamPosition::Line(1 + erased + self.lines),
                     string: std::sync::Arc::from(&[][..]),
+                    fixed: 0,
                 },
             });
             return;
         }
         self.replaced.push(Replaced {
             byte,
-            position: StreamPosition::Line(1 + self.lines),
+            position: StreamPosition::Line(1 + self.eols),
             with_string: false,
             at,
         });
     }
 
-    /// The loop of `WriteString` (quoted at `visible_str`): the string ends at its first NUL. In
+    /// Whether all 8 bytes of `w` are plain: `write_string` writes each of them as it is and
+    /// nothing else happens (`plain_xml_prefix`). A byte is plain if it is 0x20..=0x7f and not
+    /// one of `&`, `<`, `>`, `'`, `"`. Two tests of the whole word, each exact for "any byte
+    /// of the word": the bytes below 0x20 and from 0x80 (the borrow of the subtraction only
+    /// passes on from a byte that the test has flagged already), and the five escaped
+    /// characters (the zero-byte test of `w` xor the character).
+    #[inline(always)]
+    fn all_plain_xml(w: u64) -> bool {
+        const LO: u64 = 0x0101_0101_0101_0101;
+        const HI: u64 = 0x8080_8080_8080_8080;
+        #[inline(always)]
+        fn has_byte(w: u64, b: u8) -> u64 {
+            let x = w ^ (LO * u64::from(b));
+            x.wrapping_sub(LO) & !x & HI
+        }
+        let non_ascii_or_ctrl = (w | (w & !HI).wrapping_sub(0x20 * LO)) & HI;
+        let special = has_byte(w, b'&')
+            | has_byte(w, b'<')
+            | has_byte(w, b'>')
+            | has_byte(w, b'\'')
+            | has_byte(w, b'"');
+        (non_ascii_or_ctrl | special) == 0
+    }
+
+    /// The length of the run of plain bytes (`all_plain_xml`) that starts `value`, 8 bytes at a
+    /// time and then one by one.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:502-549
+    /// (`WriteEscapedChar` writes every byte from 0x20 on that is not one of the five as it is,
+    /// 0x7f too: its only test of a byte is whether it is below 0x20; `x_VerifyChar` flags only the
+    /// control characters below 0x20 other than NUL, TAB, LF and CR, and `WriteEncodedChar`
+    /// takes its first branch for a byte without the 0x80 bit, objostrxml.cpp:559-565.)
+    #[inline(always)]
+    fn plain_xml_prefix(value: &[u8]) -> usize {
+        const PLAIN: [bool; 256] = {
+            let mut table = [false; 256];
+            let mut b = 0x20usize;
+            while b < 0x80 {
+                table[b] = !matches!(b as u8, b'&' | b'<' | b'>' | b'\'' | b'"');
+                b += 1;
+            }
+            table
+        };
+        let mut i = 0;
+        let len = value.len();
+        while i + 8 <= len {
+            let w = u64::from_ne_bytes(value[i..i + 8].try_into().expect("8 bytes"));
+            if !Self::all_plain_xml(w) {
+                break;
+            }
+            i += 8;
+        }
+        while i < len && PLAIN[usize::from(value[i])] {
+            i += 1;
+        }
+        i
+    }
+
+    /// The loop of `WriteString` (cited at `visible_str`): the string ends at its first NUL. In
     /// the object mode a control character is the error `NonVisibleChar` without `REPLACE`, and
     /// with it the character is recorded (`replace`) and `#` written in its place; a byte >= 0x80
     /// is written as it is (the stream has no encoding). Outside it (outfmt 5 / 14 / 16) a
     /// control character is always replaced and posted, and a byte >= 0x80 starts a UTF-8
-    /// sequence (`encoded_tail`), whose failure ends the string.
+    /// sequence (`encoded_tail`), whose failure ends the string. The plain bytes in between
+    /// are copied as a run (`plain_xml_prefix`): the loop writes them as they are and keeps no
+    /// state of them.
     #[inline(always)]
-    fn write_string<const REPLACE: bool>(&mut self, value: &[u8]) {
+    fn write_string<const REPLACE: bool>(&mut self, mut value: &[u8]) {
         if OBJECT && self.pending_elem {
             self.open_element();
         }
-        let mut bytes = value.iter();
-        while let Some(&byte) = bytes.next() {
+        while !value.is_empty() {
+            let plain = Self::plain_xml_prefix(value);
+            if plain > 0 {
+                self.out.extend_from_slice(&value[..plain]);
+                value = &value[plain..];
+                if value.is_empty() {
+                    return;
+                }
+            }
+            let byte = value[0];
             match byte {
                 b'&' => self.out.extend_from_slice(b"&amp;"),
                 b'<' => self.out.extend_from_slice(b"&lt;"),
@@ -657,12 +661,12 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
                 0x80..=0xff => {
                     // The rest of the string goes through the cold path, which leaves the loop of
                     // an ASCII string as it was.
-                    let rest = bytes.as_slice();
-                    self.encoded_tail(&value[value.len() - rest.len() - 1..]);
+                    self.encoded_tail(value);
                     return;
                 }
-                _ => self.out.push(byte),
+                _ => unreachable!("plain_xml_prefix stopped at a plain byte"),
             }
+            value = &value[1..];
         }
     }
 
@@ -677,12 +681,22 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         self.marks.pop().expect("a close call matches an open call")
     }
 
+    /// Counts `count` ends of line written that NCBI's line count counts (`Encoder::eols`), in
+    /// the object mode only: the other pieces are not written through `encoder::Traced`.
+    #[inline(always)]
+    fn wrote_eols(&mut self, count: u64) {
+        if OBJECT {
+            self.eols += count;
+        }
+    }
+
     /// `OpenTagStart`, the name, `OpenTagEnd`.
     fn open_tag(&mut self, name_start: usize) {
         if self.skip_indent {
             self.skip_indent = false;
         } else {
             self.out.push(b'\n');
+            self.wrote_eols(1);
             self.out.resize(self.out.len() + self.indent, b' ');
         }
         self.out.push(b'<');
@@ -709,6 +723,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         }
         if self.end_tag && !self.skip_indent {
             self.out.push(b'\n');
+            self.wrote_eols(1);
             self.out.resize(self.out.len() + self.indent, b' ');
         }
         self.out.extend_from_slice(b"</");
@@ -755,27 +770,32 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
     }
 
     /// `WriteEnum` and `WriteBool` of the object mode: ` value="x"/>` in place of the `>`
-    /// that closes the innermost open tag (NCBI backs over it, `OpenTagEndBack`).
-    fn value_attribute(&mut self, value: &str) {
+    /// that closes the innermost open tag (NCBI backs over it, `OpenTagEndBack`); `WriteNull`:
+    /// `/>` there (`None`).
+    fn value_attribute(&mut self, value: Option<&str>) {
         if OBJECT && self.pending_elem {
             self.open_element();
         }
         debug_assert_eq!(self.out.last(), Some(&b'>'));
         self.out.pop();
-        self.out.extend_from_slice(b" value=\"");
-        self.out.extend_from_slice(value.as_bytes());
-        self.out.extend_from_slice(b"\"/>");
+        if let Some(value) = value {
+            self.out.extend_from_slice(b" value=\"");
+            self.out.extend_from_slice(value.as_bytes());
+            self.out.push(b'"');
+        }
+        self.out.extend_from_slice(b"/>");
         self.self_closed = true;
     }
 
-    /// `begin_sequence` of the object mode: `<Type>`, unless the type is anonymous (its name,
-    /// the open member's tag, has an underscore), which writes nothing.
+    /// `begin_sequence` of the object mode: `<Type>`, unless the type is anonymous (its name is
+    /// the open member's tag, which has an underscore, or empty), which writes nothing.
     fn begin_object_sequence(&mut self, type_name: &str) {
         if anonymous_type(type_name) {
             debug_assert!(!self.pending_elem);
-            debug_assert_eq!(
-                &self.names[self.marks.last().copied().unwrap_or(0)..],
-                type_name.as_bytes()
+            debug_assert!(
+                type_name.is_empty()
+                    || &self.names[self.marks.last().copied().unwrap_or(0)..]
+                        == type_name.as_bytes()
             );
             self.opened.push(0);
             return;
@@ -785,6 +805,18 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         self.push_name(&[type_name.as_bytes()]);
         let start = *self.marks.last().expect("just pushed");
         self.open_tag(start);
+    }
+
+    /// Counts the ends of line held after those counted (`lines`), for `replace` outside the
+    /// object mode.
+    fn count_lines(&mut self) {
+        debug_assert!(
+            self.lines_to >= self.start,
+            "the lines are counted from the bytes held"
+        );
+        self.lines_to = self.lines_to.min(self.out.len());
+        self.lines += count_byte(&self.out[self.lines_to..], b'\n') as u64;
+        self.lines_to = self.out.len();
     }
 
     fn fail(&mut self, error: SerialError) {
@@ -800,17 +832,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// `WriteFileHeader`: the declaration and the DOCTYPE of a document.
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:232-276
-    /// ```c++
-    /// void CObjectOStreamXml::WriteFileHeader(TTypeInfo type)
-    /// {
-    ///     m_Output.PutString("<?xml version=\"1.0\"");
-    ///     if (m_Encoding != eEncoding_Unknown) { ... m_Output.PutString(" encoding=\"") ... }
-    ///     m_Output.PutString("?>");
-    ///     ...
-    ///             m_Output.PutString("\n<!DOCTYPE ");
-    ///             ... " PUBLIC \"" ... "-//NCBI//" ... module name with '-' as ' ' ... "/EN\"" ...
-    /// ```
-    /// (`SetEncoding(eEncoding_Ascii)`, blastxml_format.cpp:786: `US-ASCII`; the DTD prefix
+    /// (`SetEncoding` with `eEncoding_Ascii`, blastxml_format.cpp:786: `US-ASCII`; the DTD prefix
     /// `SetDefaultDTDFilePrefix`, :789.)
     fn begin_document(&mut self, type_name: &str) {
         if self.piece == Piece::Xml2Document {
@@ -825,6 +847,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
             // whose DTD is the bare file name (the stream has no default DTD prefix).
             self.out
                 .extend_from_slice(b"<?xml version=\"1.0\"?>\n<!DOCTYPE ");
+            self.wrote_eols(1);
             self.out.extend_from_slice(type_name.as_bytes());
             self.out.extend_from_slice(b" PUBLIC \"-//NCBI//");
             self.out
@@ -856,11 +879,12 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     fn end_document(&mut self) {
         if self.piece != Piece::Object {
             self.out.push(b'\n');
+            self.wrote_eols(1);
         }
     }
 
     /// `BeginClass`: `<Type>`.
-    fn begin_sequence(&mut self, type_name: &str) {
+    fn begin_sequence(&mut self, type_name: &'static str) {
         if OBJECT {
             self.begin_object_sequence(type_name);
             return;
@@ -881,7 +905,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// `BeginClassMember`: `<Type_member>` (`PrintTagName`, objostrxml.cpp:1089-1138: the
     /// class's name, an underscore and the member's name, outside the standard-XML mode; in it
     /// the member's name alone).
-    fn member(&mut self, name: &str, _tag: u8) {
+    fn member(&mut self, name: &'static str, _tag: u8) {
         if self.std_xml {
             self.push_name(&[name.as_bytes()]);
             let start = *self.marks.last().expect("just pushed");
@@ -897,7 +921,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     }
 
     /// `BeginNamedType`: `<Type>` (the object mode).
-    fn begin_named(&mut self, type_name: &str) {
+    fn begin_named(&mut self, type_name: &'static str) {
         if OBJECT {
             self.pending_elem = false;
             self.push_name(&[type_name.as_bytes()]);
@@ -938,14 +962,15 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// `BeginChoice` and `BeginChoiceVariant`: in the standard-XML mode the CHOICE's type tag
     /// and the variant's name as a member tag (`<Target><db>`); outside it NCBI's stream
     /// writes an element LOSAT's outfmt 5 never needs.
-    fn variant(&mut self, type_name: &str, name: &str, tag: u8) {
+    fn variant(&mut self, type_name: &'static str, name: &'static str, tag: u8) {
         if OBJECT {
             if anonymous_type(type_name) {
                 // An anonymous CHOICE: the member's tag is already open.
                 debug_assert!(!self.pending_elem);
-                debug_assert_eq!(
-                    &self.names[self.marks.last().copied().unwrap_or(0)..],
-                    type_name.as_bytes()
+                debug_assert!(
+                    type_name.is_empty()
+                        || &self.names[self.marks.last().copied().unwrap_or(0)..]
+                            == type_name.as_bytes()
                 );
                 self.opened.push(1);
             } else {
@@ -984,8 +1009,13 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// A SEQUENCE OF VisibleString variant in the standard-XML mode: the member's tag is
     /// repeated for each string, with no wrapper around them
     /// (`<Target><subjects>Subject_1</subjects><subjects>Subject_2</subjects></Target>`).
-    fn variant_string_list<I>(&mut self, type_name: &str, name: &str, tag: u8, items: I)
-    where
+    fn variant_string_list<I>(
+        &mut self,
+        type_name: &'static str,
+        name: &'static str,
+        tag: u8,
+        items: I,
+    ) where
         I: IntoIterator,
         I::Item: AsRef<[u8]>,
     {
@@ -1038,22 +1068,9 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// `WriteEnum` of the object mode: ` value="name"/>` in place of the `>` of the open tag.
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:473-484
-    /// ```c++
-    ///                 OpenTagEndBack();
-    ///                 m_Output.PutString(" value=\"");
-    ///                 m_Output.PutString(valueName);
-    ///                 m_Output.PutChar('"');
-    ///                 if ( values.IsInteger() ) {
-    ///                     OpenTagEnd();
-    ///                     m_Output.PutInt4(value);
-    ///                 }
-    ///                 else {
-    ///                     SelfCloseTagEnd();
-    ///                 }
-    /// ```
     fn enumerated(&mut self, name: &str, _value: i32) {
         if OBJECT {
-            self.value_attribute(name);
+            self.value_attribute(Some(name));
         } else {
             self.fail(SerialError::XmlUnsupported("ENUMERATED value"));
         }
@@ -1063,23 +1080,6 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// number, and the closing tag that `end_named` writes.
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:442-456
-    /// ```c++
-    ///     if ( !m_SkipNextTag && !values.GetName().empty() ) {
-    ///         OpenTagStart();
-    ///         m_Output.PutString(values.GetName());
-    ///         if ( !skipname ) {
-    ///             m_Output.PutString(" value=\"");
-    ///             m_Output.PutString(valueName);
-    ///             m_Output.PutChar('\"');
-    ///         }
-    ///         if ( values.IsInteger() ) {
-    ///             OpenTagEnd();
-    ///             m_Output.PutInt4(value);
-    ///             CloseTagStart();
-    ///             m_Output.PutString(values.GetName());
-    ///             CloseTagEnd();
-    ///         }
-    /// ```
     fn named_int(&mut self, name: &str, value: i32) {
         if OBJECT {
             if self.pending_elem {
@@ -1100,7 +1100,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// `WriteBool` of the object mode: ` value="true"/>` or ` value="false"/>`.
     fn boolean(&mut self, value: bool) {
         if OBJECT {
-            self.value_attribute(if value { "true" } else { "false" });
+            self.value_attribute(Some(if value { "true" } else { "false" }));
         } else {
             self.fail(SerialError::XmlUnsupported("BOOLEAN"));
         }
@@ -1109,20 +1109,6 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// `WriteString`: the escaped text.
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:502-549
-    /// ```c++
-    /// void CObjectOStreamXml::WriteEscapedChar(char c)
-    /// {
-    ///     switch ( c ) {
-    ///     case '&':  m_Output.PutString("&amp;");  break;
-    ///     case '<':  m_Output.PutString("&lt;");   break;
-    ///     case '>':  m_Output.PutString("&gt;");   break;
-    ///     case '\'': m_Output.PutString("&apos;"); break;
-    ///     case '"':  m_Output.PutString("&quot;"); break;
-    ///     default:
-    ///         if ((unsigned int)c < 0x20) {
-    ///             m_Output.PutString("&#x");
-    ///             ... hi (if not 0) and lo in lower-case hex ... ';'
-    /// ```
     /// A byte of 0x01-0x1F other than TAB, LF and CR is replaced by `#` with an error
     /// message (`x_VerifyChar`, `BAD_CHAR`; `replace`): in the object mode an error here, `#`
     /// and a record in `visible_str_replacing`; in outfmt 5 / 14 / 16 always `#` and a post
@@ -1133,17 +1119,6 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// object mode). A NUL byte ends the string.
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:927-935
-    /// ```c++
-    /// void CObjectOStreamXml::WriteString(const string& str, EStringType type)
-    /// {
-    ///     if (m_SpecialCaseWrite && x_SpecialCaseWrite()) {
-    ///         return;
-    ///     }
-    ///     for ( const char* src = str.c_str(); *src; ++src ) {
-    ///         WriteEncodedChar(src,type);
-    ///     }
-    /// }
-    /// ```
     fn visible_str(&mut self, value: &[u8]) {
         self.write_string::<false>(value);
     }
@@ -1154,17 +1129,78 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         self.write_string::<true>(value);
     }
 
-    /// The XML documents (outfmt 5, 14, 16 and the archive's object mode) have no NULL,
-    /// UTF8String or delayed member (the values of a PSSM file's members, `asn_types::write`:
-    /// psiblast and tblastn `-in_pssm` refuse `-outfmt 11`).
+    /// `WriteNull` of the object mode (a NULL of a PSSM query's parts, `asn_types::write`):
+    /// `/>` in place of the `>` that closes the innermost open tag (`<Seq-loc_null/>`). The
+    /// reports' XML (outfmt 5, 14, 16) has none.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:720-724
     fn null(&mut self) {
-        self.fail(SerialError::Unwritten("a NULL value"));
+        if OBJECT {
+            self.value_attribute(None);
+        } else {
+            self.fail(SerialError::Unwritten("a NULL value"));
+        }
     }
-    fn utf8_str(&mut self, _value: &[u8]) {
-        self.fail(SerialError::Unwritten("a UTF8String"));
+
+    fn null_element(&mut self, _element_type: &str) {
+        self.fail(SerialError::NullElement);
     }
-    fn delayed(&mut self, _text: &[u8]) {
-        self.fail(SerialError::Unwritten("a member read into a delay buffer"));
+
+    /// `WriteString` of a UTF8String (a PSSM query's `User-field` `str`, `asn_types::write`) in
+    /// the object mode: the archive's stream has no encoding, so the string's encoding is the
+    /// stream's (UTF-8) and NCBI checks and writes each byte as a VisibleString's
+    /// (`visible_str`; NCBI 2.17.0 probe X of line RG-F3 PR 2, `é` and the byte 0x01: `é#` and
+    /// the post 803.7). The reports' XML (outfmt 5, 14, 16) has none.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:556-565
+    fn utf8_str(&mut self, value: &[u8]) {
+        if OBJECT {
+            self.write_string::<false>(value);
+        } else {
+            self.fail(SerialError::Unwritten("a UTF8String"));
+        }
+    }
+
+    /// `utf8_str` that writes NCBI's `#` for a control character and records it, as
+    /// `visible_str_replacing`.
+    fn utf8_str_replacing(&mut self, value: &[u8]) {
+        if OBJECT {
+            self.write_string::<true>(value);
+        } else {
+            self.fail(SerialError::Unwritten("a UTF8String"));
+        }
+    }
+
+    /// The member's tag was opened (`member`); the bytes read from XML follow as they were read,
+    /// and the member's closing tag follows them (`CObjectOStream::WriteClassMember` of a buffer of
+    /// its format: `Write` of the buffer's source writes no tag of its own).
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:919-933
+    // `COStreamBuffer::Write` of the buffer's reader counts none of its ends of line (`raw_eols`).
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1164-1182
+    fn delayed(&mut self, bytes: &[u8]) {
+        self.out.extend_from_slice(bytes);
+        if OBJECT {
+            self.raw_eols += count_byte(bytes, b'\n') as u64;
+        }
+    }
+
+    fn unread_delayed(&mut self) {
+        self.fail(SerialError::Unwritten(
+            "a member read into a delay buffer of another format whose read LOSAT does not report \
+                 as NCBI's or that posts a message other than a replaced character",
+        ));
+    }
+
+    /// NCBI's exception leaves the stream at the member (`encoder::Traced`).
+    fn delayed_read_failed(&mut self, _error: &crate::report::serial::encoder::DelayedReadError) {
+        self.fail(SerialError::DelayedRead);
+    }
+
+    fn delayed_posts(&mut self, posts: &[ReplacedChar]) {
+        if let Some(first) = posts.first() {
+            self.fail(SerialError::NonVisibleChar(first.byte));
+        }
     }
 
     /// `WriteBytes` of the object mode: the bytes as upper-case hex digits, unwrapped
@@ -1184,8 +1220,8 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         }
     }
 
-    /// `WriteDouble`: `WriteDouble2(data, DBL_DIG)`, `NStr::DoubleToStringPosix(data, 15)`
-    /// (`real::write_xml_double`).
+    /// `WriteDouble`: `WriteDouble2` of `data` with `DBL_DIG`, `NStr::DoubleToStringPosix` of
+    /// `data` with 15 (`real::write_xml_double`).
     fn real(&mut self, value: f64) {
         if OBJECT && self.pending_elem {
             self.open_element();
@@ -1214,9 +1250,13 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         };
         if end > self.start {
             sink.write_all(&self.out[self.start..end])?;
-            self.out.drain(self.start..end);
-            // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
-            (self.lines_to, self.lines) = (self.start, 0);
+            self.drop_held(end - self.start);
+        }
+        if all && self.start > self.origin {
+            // The bytes handed on that `drop_held` kept (`drop_front`) go with the last (where
+            // bytes were held, their drop above removed those already: none is held after).
+            self.out.truncate(self.origin);
+            self.start = self.origin;
         }
         Ok(())
     }
@@ -1225,13 +1265,29 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         &self.out[self.start..]
     }
 
-    fn hand_on(&mut self, sink: &mut dyn std::io::Write, count: usize) -> std::io::Result<()> {
-        let end = self.start + count;
-        sink.write_all(&self.out[self.start..end])?;
-        self.out.drain(self.start..end);
-        // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
-        (self.lines_to, self.lines) = (self.start, 0);
-        Ok(())
+    fn held_count(&self) -> usize {
+        self.out.len() - self.start
+    }
+
+    fn drop_held(&mut self, count: usize) {
+        drop_front(self.out, self.origin, &mut self.start, count);
+    }
+
+    /// The object mode's count (`wrote_eols`); the other pieces' positions are not given by
+    /// `encoder::Traced`.
+    fn eols(&self) -> Option<u64> {
+        OBJECT.then_some(self.eols)
+    }
+
+    fn raw_eols(&self) -> u64 {
+        self.raw_eols
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:193-196
+    /// The position of NCBI's XML stream in the object mode, the line count of its output buffer:
+    /// 1 + the ends of line that it counted (`eols`).
+    fn position(&mut self) -> Option<StreamPosition> {
+        OBJECT.then_some(StreamPosition::Line(1 + self.eols))
     }
 
     fn error(&self) -> Option<SerialError> {
@@ -1243,33 +1299,6 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     }
 }
 
-/// The decimal digits of an `Int8`.
-struct DecimalI64 {
-    buffer: [u8; 20],
-    start: usize,
-}
-
-impl DecimalI64 {
-    fn text(&mut self) -> &[u8] {
-        &self.buffer[self.start..]
-    }
-}
-
-fn itoa_i64(value: i64) -> DecimalI64 {
-    let mut buffer = [0u8; 20];
-    let mut pos = buffer.len();
-    let mut n = value.unsigned_abs();
-    loop {
-        pos -= 1;
-        buffer[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    if value < 0 {
-        pos -= 1;
-        buffer[pos] = b'-';
-    }
-    DecimalI64 { buffer, start: pos }
-}
+#[cfg(test)]
+#[path = "xml_write_string_tests.rs"]
+mod write_string_tests;

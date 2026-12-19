@@ -7,9 +7,9 @@
 const { isMainThread, parentPort, workerData } = require("worker_threads");
 const { WASI } = require("wasi");
 const fs = require("fs");
-const { unsignedWasiImports, blockingStdioWrite } = require("./wasi_artifact");
+const { unsignedWasiImports, environImports, blockingStdioWrite, endOnAbortTrap } = require("./wasi_artifact");
 // The table of the files the command opens (wasi_files.js).
-const { sharedFileImports } = require("./wasi_files");
+const { sharedFileImports, directoryReads } = require("./wasi_files");
 
 const DEBUG = process.env.LOSAT_WASI_THREADS_DEBUG === "1";
 
@@ -25,16 +25,15 @@ function writeError(err) {
   fs.writeSync(2, `${message}\n`);
 }
 
-// NCBI reference: c++/src/app/blast/blast_app_util.hpp:260-266
-// catch (const std::exception& e) {
-//     LOG_POST(Error << "Error: " << e.what());
-//     exit_code = BLAST_UNKNOWN_ERROR;
-// }
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-266
 // A Wasm trap cannot unwind Rust/Rayon's shared state. The main thread may be
 // blocked inside Wasm, unable to receive a Worker error/exit event. Terminate
 // this command process from the failing worker after flushing its diagnostic;
-// process.exit() in a Node Worker would terminate only that worker.
+// process.exit() in a Node Worker would terminate only that worker. The module's abort on a
+// guest thread ends the command by SIGABRT with no text, as the native abort on any thread
+// (wasi_artifact.js).
 function failWorker(err) {
+  endOnAbortTrap(err);
   try { writeError(err); } finally { process.kill(process.pid, "SIGTERM"); }
 }
 
@@ -54,11 +53,6 @@ function markWorkerStart(control, state) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:171-174
-// ```c++
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         (*thread)->Run();
-//     }
-// ```
 // A standby or recycled worker blocks here, after instantiation, until spawnThread assigns
 // it a thread. The order is consumed, so a recycled worker waits again after this thread.
 function waitForStartOrder(control) {
@@ -69,38 +63,35 @@ function waitForStartOrder(control) {
   return order;
 }
 
-// NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:177-188
-// (*thread)->Run(); (*thread)->Join(&result);
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:177-188
 // Node 18/24 lib/wasi.js initialize binds memory and optionally calls _initialize.
 // Child entry has its own thread-pointer initialization; do not rerun main CRT.
 function initializeWasiThreadInstance(wasi, instance) {
   wasi.initialize({ exports: { memory: instance.exports.memory } });
 }
 
-function createWasi(args) {
+// `directory`: a LOSAT Web reactor's run directory, preopened as "/work" instead of "/" (docs/web/abi_v2.md
+// §3, web/adapter/src/run.rs RUN_DIRECTORY, which the reactor makes its current directory; a search of -db
+// opens its database there by the argv's names, line WQA D12a, 2026-11-20). `outside`: the folder preopened as
+// "/outside" after it, where a tool run makes the files that the engine puts outside its run directory (abi_v2.md §3,
+// web/adapter/src/tool.rs OUTSIDE_DIRECTORY; line NP WW4i, 2026-11-28).
+function createWasi(args, directory, outside) {
   return new WASI({
     version: "preview1",
-    // NCBI reference: c++/src/app/blast/blastn_app.cpp:172-176
-    // CATCH_ALL(status)
-    // return status;
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
     // Handle the command's exit explicitly on every supported Node version.
     returnOnExit: true,
     args,
     env: { ...process.env, PWD: process.cwd() },
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:727-729
-// ```c++
-//             fstrm->open(AsString().c_str(),IOS_BASE::in | mode);
-//             if ( !fstrm->is_open() ) {
-//                 delete fstrm;
-// ```
 // Preserve lexical filenames at the recorded host cwd.
 // Root preopen permits absolute paths; PWD initializes the guest cwd for
 // relative filenames through std::env::set_current_dir, without rewriting argv.
-    preopens: { "/": "/" },
+    preopens: directory === undefined ? { "/": "/" } : { "/work": directory, ...(outside === undefined ? {} : { "/outside": outside }) },
   });
 }
 
-// NCBI reference: c++/src/algo/blast/format/blast_format.cpp:68-93
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
 // CBlastFormat::CBlastFormat(..., CNcbiOstream& outfile, ...) : ..., m_Outfile(outfile),
 // A module may import host functions besides WASI, such as the output stream of the
 // LOSAT Web adapter (docs/web/abi_v2.md). The main instance receives the functions the
@@ -118,22 +109,28 @@ function hostImports(module, provided = {}) {
   return imports;
 }
 
-function createImports(wasi, memory, spawnThread, extra, files) {
+function createImports(wasi, memory, spawnThread, extra, files, directory) {
   const wasiImport = unsignedWasiImports(wasi.wasiImport);
-  const local = { ...wasiImport, fd_write: blockingStdioWrite(wasiImport.fd_write) };
+  // A folder opened for reading fails its reads with EISDIR, as on Linux (directoryReads, wasi_files.js).
+  const local = directoryReads({ ...wasiImport, fd_write: blockingStdioWrite(wasiImport.fd_write) }, memory, directory ?? "/");
   return {
     ...extra,
     env: { memory },
     wasi: { "thread-spawn": spawnThread },
-    wasi_snapshot_preview1: files ? { ...local, ...sharedFileImports(files, memory, local) } : local,
+    wasi_snapshot_preview1: files ? { ...local, ...sharedFileImports(files, memory, local, directory) } : local,
   };
 }
 
-async function instantiateWithMemory(module, memory, args, spawnThread, provided, wasi = createWasi(args), files = null) {
-  const instance = await WebAssembly.instantiate(
-    module,
-    createImports(wasi, memory, spawnThread, hostImports(module, provided), files),
-  );
+// `environment`: the main instance's environment as a function (`environImports`) in place of this process's at its
+// start; a worker's instance takes this process's.
+async function instantiateWithMemory(module, memory, args, spawnThread, provided, wasi, files = null, directory = undefined,
+  environment = undefined, outside = undefined) {
+  wasi ??= createWasi(args, directory, outside);
+  const imports = createImports(wasi, memory, spawnThread, hostImports(module, provided), files, directory);
+  if (environment !== undefined) {
+    Object.assign(imports.wasi_snapshot_preview1, environImports(environment, () => memory));
+  }
+  const instance = await WebAssembly.instantiate(module, imports);
   return { instance, wasi };
 }
 
@@ -147,17 +144,14 @@ if (!isMainThread && require.main === module) {
   const { control, fault, standby, recycle, early } = workerData;
   // An early worker (createThreadHost) boots before the module and the memory exist and gets
   // them in one message (`init`) from prespawnWorkers.
-  let { module: workerModule, wasmPath, args, memory, files } = workerData;
+  let { module: workerModule, wasmPath, args, memory, files, directory, outside } = workerData;
   // A standby worker (LOSAT_WASI_PRESPAWN) learns its tid and startArg from its start order,
   // and so does a recycled worker (LOSAT_WASI_RECYCLE) for every thread after its first.
   let { startArg, tid } = workerData;
   const name = standby === undefined ? `tid=${tid}` : `standby=${standby}`;
-  // NCBI reference: c++/src/app/blast/blast_app_util.hpp:260-266
-  // LOG_POST(Error << "Error: " << e.what());
-  // exit_code = BLAST_UNKNOWN_ERROR;
+  // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-266
   process.on("uncaughtException", failWorker);
-  // NCBI reference: c++/src/app/blast/blast_app_util.hpp:260-266
-  // LOG_POST(Error << "Error: " << e.what()); exit_code = BLAST_UNKNOWN_ERROR;
+  // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-266
   // This handler runs in the worker even while the caller is blocked in Wasm.
   let completed = false;
   process.on("exit", code => {
@@ -170,7 +164,7 @@ if (!isMainThread && require.main === module) {
       if (fault === "startup-timeout") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
       if (fault === "startup-error") throw new Error("injected worker startup error");
       if (early) {
-        ({ module: workerModule, wasmPath, args, memory, files } =
+        ({ module: workerModule, wasmPath, args, memory, files, directory, outside } =
           await new Promise(resolve => parentPort.once("message", resolve)));
       }
       const module = workerModule || await require("./wasi_thread_host").compileThreadedModule(wasmPath);
@@ -183,7 +177,8 @@ if (!isMainThread && require.main === module) {
         // recycled worker keeps its one WASI context (bound once to the same shared memory): a
         // new context per thread would hold one more open preopen descriptor for each thread.
         const created = wasi === null;
-        const instantiated = await instantiateWithMemory(module, memory, args, spawnThread, undefined, wasi ?? undefined, files);
+        const instantiated = await instantiateWithMemory(module, memory, args, spawnThread, undefined, wasi ?? undefined, files, directory,
+          undefined, outside);
         const { instance } = instantiated;
         wasi = instantiated.wasi;
         if (created) initializeWasiThreadInstance(wasi, instance);
@@ -203,11 +198,6 @@ if (!isMainThread && require.main === module) {
         if (fault === "trap") throw new WebAssembly.RuntimeError("injected worker trap");
         if (fault === "abnormal-exit") process.exit(23);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:171-174
-        // ```c++
-        //     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-        //         (*thread)->Run();
-        //     }
-        // ```
         // Host memory only. This instance may be older than the guest's last growth of the
         // shared memory: a standby worker (or a recycled one, not measured) instantiated
         // before pthread_create allocated this thread's stack and TLS and grew the memory for

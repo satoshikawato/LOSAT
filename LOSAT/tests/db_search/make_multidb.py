@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds tests/db_search/multidb/: the databases of the rows db.mdb.* (DI-8f: -db with several names).
 
-Usage: make_multidb.py [--ordsl-only | --mixdb2-only | --mixtax-only | --mixsfx-only | --loadord-only | --loadord2-only | --loadord3-only | --loadord4-only | --loadord5-only | --loadord6-only | --loadord7-only | --v4late-only | --pfoff-only | --pfoff2-only] MAKEBLASTDB   (writes multidb/*.fa, multidb/*.map and the databases below)
+Usage: make_multidb.py [--ordsl-only | --mixdb2-only | --mixtax-only | --mixsfx-only | --loadord-only | --loadord2-only | --loadord3-only | --loadord4-only | --loadord5-only | --loadord6-only | --loadord7-only | --v4late-only | --pfoff-only | --pfoff2-only | --pfoff3-only | --rf1-only | --rf2-only] MAKEBLASTDB   (writes multidb/*.fa, multidb/*.map and the databases below)
 
 The records are those of taxfilter/tfp.faa (23 protein globins) and taxfilter/tfn.fna (16 globin cDNAs); the definition
 lines (some records carry a second one) stay as they are, the taxids come from taxfilter/tfp.map and tfn.map.
@@ -82,9 +82,16 @@ lines (some records carry a second one) stay as they are, the taxids come from t
   `lcl|myprot` with the letters of `ldp`'s first record. `ldo_short.faa`: the first 40 letters of `qp1`, then the
   letters of ../taxfilter/q.faa, so that `-query_loc 50-140` drops the first record (which keeps `Query_1`);
   `ldo_short.fna` and `ldo_shortx.fna`: the first 120 letters of glob1 (of qp1 back-translated), then
-  ../taxfilter/q.fna, for `-query_loc 150-420`. `ldo_my.asn`: ../../fixtures/pssm/q1_tfp.asn.gz with the query's
-  local id `Query_1` changed to `myprot` (the PSSM of the globin of ../taxfilter/q.faa). `make_multidb.py
-  --loadord3-only MAKEBLASTDB` builds only these (the databases before keep their dates).
+  ../taxfilter/q.fna, for `-query_loc 150-420`; `ldo_later.faa` and `ldo_later.fna` (line RG item X7-2a-2): the
+  records of `ldo_short.faa` and `ldo_short.fna` in the other order, so that with BATCH_SIZE=1 and outfmt 5 the scope
+  of the first batch finds `lcl|Query_2` of `ldq2` (`ldq2n`) as a later batch's query; `ldo_found.fna` (review 1 of
+  X7-2a-2, B1): the letters of `ldgn` as `gi|1|ref|NP_000002.1|`, which the scope of its batch finds for `ldgn`'s
+  `gi|1|ref|NM_000002.1|` with `-parse_deflines`, then as `ref|XM_999999.1|`, which it does not, and `ldo_found1.fna`
+  its first record alone, `ldo_found2.fna` (review 1 of X7-2a-2, the open probe) its two records in the other order, so
+  that with BATCH_SIZE=1 the holder is a later batch's query. `ldo_my.asn`:
+  ../../fixtures/pssm/q1_tfp.asn.gz with the query's local id `Query_1` changed to `myprot` (the PSSM of the globin of
+  ../taxfilter/q.faa). `make_multidb.py --loadord3-only MAKEBLASTDB` builds only these (the databases before keep
+  their dates).
 - Review 3 of line DBID loadord (DECISIONS 60 (10)): version 5, `-parse_seqids`, taxid 9606, the letters of `ldp`'s
   first record, the stopping accessions beside it in one batch: `ldr` (`ldrn`) `ref|NP_000001.1|` (`NM_`, packed 1,
   before `ldp`'s 2), `lds` (`ldsn`) `ref|NP_000003.1|` (packed 3, after it), and `ldi` (`ldin`)
@@ -147,6 +154,37 @@ lines (some records carry a second one) stay as they are, the taxids come from t
   throw in a list with `nut`, then twice the letters of the query of mix2_q.fna that hits `nnp`/`nut` alone, whose two
   HSPs turn its batch's prefetch off at `PRE_FETCH_SEQS_LIMIT=1`, so that its rows load the subject and look its name
   up. `make_multidb.py --pfoff2-only MAKEBLASTDB` builds only these.
+- `pf3p`, `pf3u`, `pfo_qr.faa` (line DBID pfoff-3, review 1 of the item, H1): `pf3p` (version 5, `-parse_seqids`)
+  holds `ref|XP_810001.1|`, two separated copies of segments of `pfo_qr.faa`, so its alignment has two HSPs; `pf3u`
+  (version 5, no accession table, taxid 9606) holds `bsub`, a mutated copy of one segment, weak enough that psiblast's
+  first round does not report it and its second round does. In the list `pf3p pf3u` with the prefetch off, psiblast's
+  second round shows the two-part description table of the first `-num_descriptions` HSPs: with 2, the two HSPs of
+  `XP_810001.1` (whose lookup throws) fill it, and `bsub` is neither shown nor loaded (no text of a damaged taxonomy
+  database); with 3 it is. `pfo_qm.faa` (review 2 of the item, L7) holds `mix2_qc.faa`'s `mix2_c` and then
+  `pfo_q.faa`'s `P69905.2`, whose reports on `pa noacc_v5` have 13 and 12 Seq-aligns: with `BATCH_SIZE=1
+  PRE_FETCH_SEQS_LIMIT=12` the first batch's prefetch is off and the second's on, and that prefetch throws.
+  `pfo_qe.faa` (review 3 of the item, N1) holds `pfo_qr.faa`'s query, whose report on `pf3p pf3u` ends the run at
+  `XP_810001.1` where its batch's prefetch is off (`BATCH_SIZE=1 PRE_FETCH_SEQS_LIMIT=1`), then `bsub`'s letters, whose
+  batch has one Seq-align, so its prefetch is on and loads `bsub` (with `BLASTDB=btd_empty` NCBI crashes there): NCBI
+  never gets there. `make_multidb.py --pfoff3-only MAKEBLASTDB` builds only these.
+- `n3p`, `n3u` and the queries `rf1_*.faa`, `rf1_*.fna` (line DBID rf-1, 2026-11-27; the rows db.rf1.*): `n3p` and `n3u`
+  are `pf3p` and `pf3u` back-translated (one codon for each residue, `RF1_CODONS`), nucleotide, with the same options;
+  `rf1_q0.faa` / `rf1_q0.fna` hold `q0_nohit`, which hits nothing; `rf1_q0e` adds `bsub`'s letters (back-translated in
+  the `.fna`), whose batch's prefetch loads `bsub` (taxid 9606), and `rf1_e.faa` holds those letters alone (psiblast
+  searches each query alone: its first query); `rf1_r` holds `pfo_qe.faa`'s `pfo_r` (back-translated
+  in the `.fna`), whose report shows `pf3p`'s hit, and `rf1_re` adds `bsub`'s letters. With `BLASTDB=btd_empty` (an
+  empty taxdb.btd) NCBI crashes at the load of `bsub`, after the reports of the batches before (with `BATCH_SIZE=1`,
+  those of `q0_nohit` or `pfo_r`). `rf1_q0t.faa` holds `q0_nohit`, then `taxfilter/q.faa`'s P69905, whose report shows
+  taxfilter's `tfe_nr` OID 3 (an empty stored title, taxid 9606: NCBI makes the title from the name of the taxid, and
+  crashes at the sequence's load). `make_multidb.py --rf1-only MAKEBLASTDB` builds only these.
+- `rf2p`, `rf2n` and the query `rf2_q0t.fna` (line DBID rf-2, 2026-11-28; the rows db.rf2.*): one sequence each with parsed
+  Seq-ids and an empty title (`ref|XP_820003.1|`, `ref|XM_820003.1|`; the letters of taxfilter's `tfe.faa` and `tfe.fna`
+  record 3), `-parse_seqids -taxid 9606`, so that NCBI makes the title from the name of the taxid (with
+  `BLASTDB=btd_empty` it crashes at the sequence's load); `rf2_q0t.fna` holds `rf1_q0.fna`'s `q0_nohit`, then
+  `taxfilter/q.fna`'s HBA1 cDNA, which hits both (as `rf1_q0t.faa`'s P69905 does). `make_multidb.py --rf2-only
+  MAKEBLASTDB` builds only these, and the queries `rf1_rps.faa` and `rf1_rps.fna` (line DBID rf-1 review 1 L3; rpsblast's
+  and rpstblastn's rows db.rf1.rps.*, db.rf1.rpst.*): `q0_nohit`, then `../../fasta/rps/q649.faa`'s YP_009220649.1
+  (back-translated in the `.fna`), which hits a profile of each volume of the taxid copy of `rps_mini3v`.
 
 `.pjs` and `.njs` (the metadata with the build's paths and dates; no search reads them) are dropped.
 """
@@ -414,7 +452,8 @@ def make_loadord2(binary):
 
 def make_loadord3(binary):
     """Builds ldq2, ldx, ldd, ldmy and the nucleotide ldq2n, ldxn, lddn, the queries ldo_short.faa, ldo_short.fna and
-    ldo_shortx.fna, and the PSSM ldo_my.asn (review 2 of line DBID loadord)."""
+    ldo_shortx.fna, and the PSSM ldo_my.asn (review 2 of line DBID loadord), and the queries ldo_later.faa,
+    ldo_later.fna, ldo_found.fna, ldo_found1.fna and ldo_found2.fna (line RG item X7-2a-2)."""
     import gzip
     rng = random.Random(20261116 + 3)
 
@@ -453,6 +492,14 @@ def make_loadord3(binary):
                             (">ldo_g the letters of taxfilter/q.fna", globin_x)])
     write("ldo_shortx.fna", [(">ldo_s the first 120 letters of qp1 back-translated", qp1_x[:120]),
                              (">ldo_g the letters of taxfilter/q.fna", globin_x)])
+    write("ldo_later.faa", [(">ldo_g the letters of taxfilter/q.faa", globin),
+                            (">ldo_s the first 40 letters of qp1", qp1[:40])])
+    write("ldo_later.fna", [(">ldo_g the letters of taxfilter/q.fna", globin_x),
+                            (">ldo_s the first 120 letters of glob1", glob1[:120])])
+    found = (">gi|1|ref|NP_000002.1| query as the holder", globin_x)
+    write("ldo_found.fna", [found, (">ref|XM_999999.1| the other query", globin_x)])
+    write("ldo_found1.fna", [found])
+    write("ldo_found2.fna", [(">ref|XM_999999.1| the other query", globin_x), found])
     with gzip.open(os.path.join(os.path.dirname(os.path.dirname(HERE)), "fixtures", "pssm", "q1_tfp.asn.gz"), "rt") as f:
         pssm = f.read()
     assert pssm.count('local str "Query_1"') == 1
@@ -686,6 +733,139 @@ def make_pfoff2(binary):
                 f.write(query[at:at + 60] + "\n")
 
 
+def make_pfoff3(binary):
+    """Builds pf3p and pf3u and writes pfo_qr.faa, pfo_qe.faa and pfo_qm.faa (line DBID pfoff-3, reviews 1 to 3 of the
+    item)."""
+    query = ("IWVCGTEYVGHAEKMQHNPTFNQPWRLSAHCDYAQSMWQKPMTSECEELMWDMVKHMFIVHQEPSSGAHKPKKKQQLQGPWWWINPNWRWMRIPNIQTLTVIHD"
+             "WWLNCHASYYTWFRYNVTKVDQQACCEEEYPPIRRFPWWHEELGPY")
+    copies = ("MRIPWIQTLTVIHDWWLNCHASYYTWFRYNVTKVDQQACCEEENPPIRRFPWWHEELGPYHGAMVYYLNPTPLFSCGQYPERIDYRRPDTIWVCGTEYVVHAEKMQ"
+              "HNPTFNQPWRLSAHCDYAQSMWQRPMTSECEELMWDTVKHMFIV")
+    weak = "EECSRDAVFYDGYKRSAFHRVWLECKSNDYVGCHMWEFSFTCFFPQSFGIAPHPATFVEGMFCSEVNCQWLDWCGREEGCAQLKRIHVHKWAKTM"
+    for name, header, letters, options in (
+            ("pf3p", ">ref|XP_810001.1| pfoff-3 two copies of segments of pfo_qr", copies, ["-parse_seqids"]),
+            ("pf3u", ">bsub pfoff-3 a subject with a taxid", weak, ["-taxid", "9606"])):
+        with open(os.path.join(HERE, name + ".fa"), "w") as f:
+            f.write(header + "\n")
+            for at in range(0, len(letters), 60):
+                f.write(letters[at:at + 60] + "\n")
+        makeblastdb(binary, "-in", name + ".fa", "-dbtype", "prot", "-out", name, *options, "-blastdb_version", "5",
+                    "-title", "multidb " + name)
+        os.remove(os.path.join(HERE, name + ".pjs"))
+    with open(os.path.join(HERE, "pfo_qr.faa"), "w") as f:
+        f.write(">pfo_r a query whose second psiblast round shows two HSPs of pf3p before pf3u's bsub\n")
+        for at in range(0, len(query), 60):
+            f.write(query[at:at + 60] + "\n")
+    # Review 3 of the item, N1: pfo_r, whose report ends the run where a batch's prefetch is off, then bsub's letters,
+    # whose batch's prefetch is on and loads bsub (its taxid's lookup), which NCBI never makes.
+    with open(os.path.join(HERE, "pfo_qe.faa"), "w") as f:
+        for header, letters in ((">pfo_r a query whose report ends the run", query),
+                                (">pfo_e bsub's letters, a later batch whose prefetch is on", weak)):
+            f.write(header + "\n")
+            for at in range(0, len(letters), 60):
+                f.write(letters[at:at + 60] + "\n")
+    records = []
+    for name, which in (("mix2_qc.faa", 1), ("pfo_q.faa", 0)):
+        with open(os.path.join(HERE, name)) as f:
+            parts = [[]]
+            for line in f:
+                if line.startswith(">"):
+                    parts.append([])
+                parts[-1].append(line)
+        records.append("".join(parts[which + 1]))
+    with open(os.path.join(HERE, "pfo_qm.faa"), "w") as f:
+        f.write("".join(records))
+
+
+# One codon for each residue, of the back-translations of `make_rf1`.
+RF1_CODONS = {"A": "GCT", "C": "TGT", "D": "GAT", "E": "GAA", "F": "TTT", "G": "GGT", "H": "CAT", "I": "ATT", "K": "AAA",
+              "L": "CTG", "M": "ATG", "N": "AAT", "P": "CCG", "Q": "CAA", "R": "CGT", "S": "TCT", "T": "ACC", "V": "GTT",
+              "W": "TGG", "Y": "TAT"}
+
+
+def make_rf1(binary):
+    """Builds n3p and n3u from pf3p.fa and pf3u.fa (`make_pfoff3`) and writes the rf1 queries (line DBID rf-1)."""
+    def letters(path, index=0):
+        return "".join(line.strip() for line in read_fasta_path(os.path.join(HERE, path))[index][1])
+
+    def back(protein):
+        return "".join(RF1_CODONS[residue] for residue in protein)
+
+    def write(name, records):
+        with open(os.path.join(HERE, name), "w") as f:
+            for header, sequence in records:
+                f.write(header + "\n")
+                for at in range(0, len(sequence), 60):
+                    f.write(sequence[at:at + 60] + "\n")
+
+    copies, weak, query = letters("pf3p.fa"), letters("pf3u.fa"), letters("pfo_qe.faa")
+    for name, header, protein, options in (
+            ("n3p", ">ref|XM_810001.1| rf-1 pf3p's letters back-translated", copies, ["-parse_seqids"]),
+            ("n3u", ">bsubn rf-1 pf3u's bsub back-translated, a subject with a taxid", weak, ["-taxid", "9606"])):
+        write(name + ".fa", [(header, back(protein))])
+        makeblastdb(binary, "-in", name + ".fa", "-dbtype", "nucl", "-out", name, *options, "-blastdb_version", "5",
+                    "-title", "multidb " + name)
+        os.remove(os.path.join(HERE, name + ".njs"))
+    q0_protein = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQQIAAALE"
+    q0_nucleotide = ("ATGCGTACGTAGCTAGCTAGCTAGCTGATCGATCGATCGATCGATCGATCGATCGATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAG"
+                     "CTAGCTAGCTAGCTAGCTAGCTAG")
+    q0 = ">q0_nohit a query without hits"
+    e = ">pfo_e bsub's letters, a later batch whose prefetch loads bsub"
+    r = ">pfo_r a query whose report shows pf3p's hit"
+    write("rf1_q0.faa", [(q0, q0_protein)])
+    write("rf1_q0e.faa", [(q0, q0_protein), (e, weak)])
+    write("rf1_e.faa", [(e, weak)])
+    write("rf1_r.faa", [(r, query)])
+    write("rf1_re.faa", [(r, query), (e, weak)])
+    write("rf1_q0.fna", [(q0, q0_nucleotide)])
+    write("rf1_q0e.fna", [(q0, q0_nucleotide), (e, back(weak))])
+    write("rf1_r.fna", [(r, back(query))])
+    write("rf1_re.fna", [(r, back(query)), (e, back(weak))])
+    write_rf1_title(write, (q0, q0_protein))
+
+
+def write_rf1_title(write, q0):
+    """Writes rf1_q0t.faa (rf-1 R1): `q0_nohit`, then taxfilter/q.faa's P69905, whose report shows taxfilter's `tfe_nr`
+    OID 3, a sequence with an empty stored title and taxid 9606, whose title NCBI makes from the name of the taxid."""
+    header, lines = read_fasta_path(os.path.join(HERE, "..", "taxfilter", "q.faa"))[0]
+    write("rf1_q0t.faa", [q0, (header.rstrip("\n"), "".join(line.strip() for line in lines))])
+
+
+def make_rf2(binary):
+    """Builds rf2p and rf2n and writes rf2_q0t.fna (line DBID rf-2)."""
+    for name, dbtype, path, header in (("rf2p", "prot", "tfe.faa", ">ref|XP_820003.1|"),
+                                       ("rf2n", "nucl", "tfe.fna", ">ref|XM_820003.1|")):
+        letters = "".join(line.strip() for line in read_fasta(path)[3][1])
+        with open(os.path.join(HERE, name + ".fa"), "w") as f:
+            f.write(header + "\n")
+            for at in range(0, len(letters), 60):
+                f.write(letters[at:at + 60] + "\n")
+        makeblastdb(binary, "-in", name + ".fa", "-dbtype", dbtype, "-out", name, "-parse_seqids", "-taxid", "9606",
+                    "-blastdb_version", "5", "-title", "multidb " + name)
+        os.remove(os.path.join(HERE, name + (".pjs" if dbtype == "prot" else ".njs")))
+    with open(os.path.join(HERE, "rf2_q0t.fna"), "w") as f:
+        for path in (os.path.join(HERE, "rf1_q0.fna"), os.path.join(SRC, "q.fna")):
+            with open(path) as part:
+                f.write(part.read())
+    write_rf1_rps()
+
+
+def write_rf1_rps():
+    """Writes rf1_rps.faa and rf1_rps.fna (line DBID rf-1, review 1 L3): `q0_nohit` (rf1_q0.faa, rf1_q0.fna), then
+    ../../fasta/rps/q649.faa's YP_009220649.1 (in rf1_rps.fna back-translated with RF1_CODONS), which hits a profile of
+    each volume of rpsblast's rps_mini3v, whose taxids (tx3v00 to tx3v02: 9606, 10090, 562) the loads look up."""
+    q0 = read_fasta_path(os.path.join(HERE, "rf1_q0.faa"))[0]
+    q0n = read_fasta_path(os.path.join(HERE, "rf1_q0.fna"))[0]
+    header, lines = read_fasta_path(os.path.join(HERE, "..", "..", "fasta", "rps", "q649.faa"))[0]
+    protein = "".join(line.strip() for line in lines)
+    for name, first, letters in (("rf1_rps.faa", q0, protein),
+                                 ("rf1_rps.fna", q0n, "".join(RF1_CODONS[residue] for residue in protein))):
+        with open(os.path.join(HERE, name), "w") as f:
+            f.write(first[0] + "".join(first[1]))
+            f.write(header)
+            for at in range(0, len(letters), 60):
+                f.write(letters[at:at + 60] + "\n")
+
+
 def main(binary):
     os.makedirs(os.path.join(HERE, "d1"), exist_ok=True)
     os.makedirs(os.path.join(HERE, "d2"), exist_ok=True)
@@ -761,6 +941,12 @@ if __name__ == "__main__":
         make_pfoff(sys.argv[2])
     elif sys.argv[1] == "--pfoff2-only":
         make_pfoff2(sys.argv[2])
+    elif sys.argv[1] == "--pfoff3-only":
+        make_pfoff3(sys.argv[2])
+    elif sys.argv[1] == "--rf1-only":
+        make_rf1(sys.argv[2])
+    elif sys.argv[1] == "--rf2-only":
+        make_rf2(sys.argv[2])
     else:
         main(sys.argv[1])
         make_ordsl(sys.argv[1])
@@ -777,3 +963,6 @@ if __name__ == "__main__":
         make_v4late(sys.argv[1])
         make_pfoff(sys.argv[1])
         make_pfoff2(sys.argv[1])
+        make_pfoff3(sys.argv[1])
+        make_rf1(sys.argv[1])
+        make_rf2(sys.argv[1])

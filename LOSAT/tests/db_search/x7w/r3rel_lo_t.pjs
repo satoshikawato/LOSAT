@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "r3rel_lo_t",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "d_r3rel_lo.fa",
+  "number-of-letters": 728,
+  "number-of-sequences": 2,
+  "last-updated": "2026-11-30T06:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1163,
+  "bytes-to-cache": 827,
+  "files": [
+    "r3rel_lo_t.phr",
+    "r3rel_lo_t.pin",
+    "r3rel_lo_t.pog",
+    "r3rel_lo_t.psd",
+    "r3rel_lo_t.psi",
+    "r3rel_lo_t.psq"
+  ]
+}

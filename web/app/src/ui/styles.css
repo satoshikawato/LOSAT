@@ -74,6 +74,7 @@
 }
 
 :root {
+  color-scheme: light;
   /* Look B of the redesign (Owner, 2026-11-02, DW-33): a grey-blue ground (--page), white groups
      with a visible edge (--group, --border-strong), white controls, tables and outputs (--bg).
      Bands inside a group (toolbars, table heads) are --band. Text that can be used is at least
@@ -101,8 +102,10 @@
   --panel: #f3f8fa;
   /* The accent and the status colours are Okabe–Ito's colour-universal palette (Owner,
      2026-11-02, 案 4): blue, bluish green, vermillion and yellow, told apart in every common
-     colour vision; the Graphic Summary's score bins (plot-scale.ts) use the same palette. */
-  --accent: #0072b2;
+     colour vision; the Graphic Summary's score bins (plot-scale.ts) use the same palette.
+     Okabe–Ito blue (#0072b2) darkened slightly to #006fae so it reaches 4.63:1 on --page
+     (#e9eef3) and 5.4:1 on white (tests/unit/colour-contrast.test.ts). */
+  --accent: #006fae;
   --accent-hover: #005b8e;
   --accent-bg: #e6f1f9;
   --accent-line: #9ccbe6;
@@ -121,12 +124,24 @@
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
   --radius: 12px;
   --radius-sm: 8px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: 'Inter', 'Noto Sans JP', system-ui, sans-serif;
   font-size: 15px;
   color: var(--fg-2);
   /* A neutral light grey page behind the white cards, so that the status colours read against it. */
   background: var(--page);
   line-height: 1.45;
+}
+
+/* The page always has its vertical scroll bar, so that its width never depends on whether it scrolls. Where scroll bars
+   take space (Windows, Linux), the Dot Plot's square plot follows the page's width and makes the page taller as it
+   grows: in a window a few pixels taller than the page, the bar went away, the wider plot brought it back, and the plot
+   changed its size, with "ResizeObserver loop completed with undelivered notifications.", every frame (line WQA's
+   sweep 2, S2-2, review M1, 2026-11-20). Overlay scroll bars (phones, macOS) take no space. `scrollbar-gutter: stable`
+   keeps the same place, but Chromium keeps it also where it hides scroll bars, as in the tests, which would then see
+   every window 15 px narrower than it is. */
+html {
+  overflow-y: scroll;
 }
 
 body {
@@ -196,18 +211,27 @@ summary:focus-visible {
 }
 
 button.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  min-width: 24px;
   border: none;
   background: none;
   box-shadow: none;
   color: var(--accent);
   font-weight: 600;
   padding: 0;
+  text-align: left;
   text-decoration: underline;
 }
 
 button.link:hover:not(:disabled, [aria-disabled='true']) {
   background: none;
   color: var(--accent-hover);
+}
+
+code {
+  font-family: var(--mono);
 }
 
 a {
@@ -236,7 +260,7 @@ select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(0, 114, 178, 0.25);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
   background: var(--bg);
 }
 
@@ -439,6 +463,8 @@ input[type='radio'] {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
+  max-width: 100%;
+  box-sizing: border-box;
   margin: 8px 0;
   padding: 4px;
   border-radius: var(--radius-sm);
@@ -461,11 +487,19 @@ input[type='radio'] {
 }
 
 /* The output of the run's -outfmt is named by its fields, which can be longer than a phone's
-   width (one token too, a delim= value): its tab, its command, Export and its "Download All" item. */
+   width (one token too, a delim= value): its command, Download and its "Download All" item; the run's files' tab
+   (`custom-output`) is named by the files, as long as the user made them. */
 .tabs button.custom-output,
 .outputs-view .command,
 .outputs-panel > button,
 .download-list button {
+  overflow-wrap: anywhere;
+}
+
+/* The file of -logfile has the name the user gave it, as long as they made it: its line and its button (line WQA's
+   sweep 2, S2-1, 2026-11-20: a name of 46 characters made the Outputs 414 px wide in a 320 px window). */
+.run-file-name,
+.run-file > button {
   overflow-wrap: anywhere;
 }
 
@@ -493,8 +527,16 @@ input[type='radio'] {
   gap: 0 24px;
 }
 
-/* An option name is not broken after its leading hyphen (S13 screen review L2). */
+/* An option's name (OptionName.vue): a line takes it whole or leaves it whole to the next line, and only a name
+   longer than its line breaks, at the line's end; its lead (the hyphen and the letter after it) never does (S13
+   screen review L2). With the whole name unbreakable, -min_raw_gapped_score made Run details and the results' Options
+   line wider than a 320 or 360 px window (line WQA's sweep 2, S2-1, 2026-11-20). An inline-block name would have let
+   a line break between the name and the ':' or ')' after it in the notices' sentences. */
 .option-name {
+  overflow-wrap: anywhere;
+}
+
+.option-lead {
   white-space: nowrap;
 }
 
@@ -516,7 +558,12 @@ input[type='radio'] {
   min-inline-size: 0;
 }
 
+/* The tabs hold the page's own names only (the modes; WindowMasker's stages), which never break inside a word:
+   with the page's rule for long words (body's overflow-wrap) "TBLASTN" broke over two lines at 280 to 370 px
+   when Inter was not loaded (blocked web fonts, or a first load before the font came), as a fallback font is
+   wider (D32's review r3, L1, 2026-11-28). A stage's name of two words still wraps at its space. */
 .program-tab {
+  overflow-wrap: normal;
   position: relative;
   padding: 9px 22px 8px;
   border: 1px solid var(--border-strong);
@@ -572,6 +619,7 @@ input[type='radio'] {
   align-items: baseline;
   gap: 4px 10px;
   margin: 0 0 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .example-title {
@@ -590,6 +638,8 @@ input[type='radio'] {
 .example-sets li {
   display: flex;
   flex-wrap: wrap;
+  /* The height a row keeps while its Delete runs (ExampleLine.vue, keptHeight) stays below its rows, as in .counts-line. */
+  align-content: flex-start;
   align-items: baseline;
   gap: 4px 10px;
 }
@@ -645,6 +695,8 @@ input[type='radio'] {
 }
 
 .entry-label {
+  /* The "?" help floats under the row (.help-tip .help). */
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -746,10 +798,14 @@ input[type='radio'] {
   white-space: nowrap;
 }
 
+/* One column: a control and its "?" are one item (`.control-tip`), a sentence and its "?" another
+   (`.hint-line`). A second column for the "?" would stay empty and its 8 px gap would narrow the
+   control, so a phone wrapped one more radio name of the task and cut 8 px more off the genetic
+   code selects. */
 .param-control {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, max-content) max-content;
+  grid-template-columns: minmax(0, max-content);
   align-content: start;
   align-items: center;
   justify-items: start;
@@ -766,7 +822,8 @@ input[type='radio'] {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.param-control > input[type='text'] {
+.param-control > input[type='text'],
+.param-control > .control-tip > input[type='text'] {
   width: 16em;
   max-width: 100%;
 }
@@ -776,6 +833,7 @@ input[type='radio'] {
    the focus ring. */
 .select-clip {
   display: block;
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   padding: 3px;
@@ -807,7 +865,8 @@ input[type='radio'] {
   padding: 2px 6px;
 }
 
-.parameter-form .param-inline .param-control > input[type='text'] {
+.parameter-form .param-inline .param-control > input[type='text'],
+.parameter-form .param-inline .param-control > .control-tip > input[type='text'] {
   width: 5em;
 }
 
@@ -817,7 +876,21 @@ input[type='radio'] {
   gap: 4px 6px;
 }
 
+.parameter-form .param-check-head {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.parameter-form .param-check-head > input[type='checkbox'] {
+  flex: none;
+}
+
 .parameter-form .param-check .param-label {
+  flex: 0 2 auto;
   min-width: 0;
 }
 
@@ -902,7 +975,7 @@ input[type='radio'] {
 
 textarea,
 pre.output {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
   width: 100%;
   box-sizing: border-box;
 }
@@ -919,6 +992,14 @@ textarea {
   gap: 8px;
 }
 
+/* Disclosure summaries keep the 24 px minimum target height at every viewport width (WCAG 2.5.8). */
+details > summary {
+  box-sizing: border-box;
+  min-height: 24px;
+  padding-block: 2px;
+  cursor: pointer;
+}
+
 .source {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -927,7 +1008,26 @@ textarea {
   min-width: 0;
 }
 
+.source[data-status='indexing'] {
+  font-variant-numeric: tabular-nums;
+}
+
+.source details + details {
+  margin-top: 2px;
+}
+
 .source p {
+  margin: 4px 0;
+}
+
+/* `Make database` (line WUX, WUX-1b): the button and its "?", or the run's status and Cancel, on one line. */
+.make-db-line {
+  /* The "?" help floats under the row (.help-tip .help). */
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   margin: 4px 0;
 }
 
@@ -947,7 +1047,7 @@ textarea {
 }
 
 .head pre {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
   font-size: 0.85em;
   background: var(--panel);
   padding: 6px;
@@ -1013,6 +1113,7 @@ textarea {
   color: var(--muted);
   flex: 0 0 auto;
   min-width: 3.5em;
+  font-variant-numeric: tabular-nums;
 }
 
 .record-id {
@@ -1020,7 +1121,7 @@ textarea {
   min-width: 4em;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
 }
 
 .record-length {
@@ -1084,14 +1185,20 @@ textarea {
   background: var(--panel);
 }
 
+/* A choice is at least 24 px high (WCAG 2.5.8): a shorter one grows to 24 px with its line in the middle;
+   its radio, words and wrapping stay those of a block of text. */
 .mode label {
   display: block;
+  min-height: 24px;
+  align-content: center;
 }
 
 .region-bar {
   position: relative;
+  box-sizing: border-box;
   height: 22px;
   margin: 6px 0 2px;
+  border: 1px solid var(--control-line);
   border-radius: 3px;
   background: repeating-linear-gradient(90deg, #dfe5ee 0 9px, #e9edf3 9px 10px);
   cursor: crosshair;
@@ -1102,7 +1209,7 @@ textarea {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: rgba(37, 99, 235, 0.4);
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
   border: 1px solid var(--accent);
   box-sizing: border-box;
 }
@@ -1257,18 +1364,21 @@ textarea {
   background: var(--bg);
 }
 
-.parameter-form .param-control > input[type='text'] {
+.parameter-form .param-control > input[type='text'],
+.parameter-form .param-control > .control-tip > input[type='text'] {
   width: 8em;
 }
 
-.parameter-form .param-control > input[inputmode='text'] {
+.parameter-form .param-control > input[inputmode='text'],
+.parameter-form .param-control > .control-tip > input[inputmode='text'] {
   width: 12em;
 }
 
 /* "Additional options" holds a command line's options (DW-42), with its "?" beside it on a phone too. */
-.parameter-form .param-control > input.extra-options[type='text'] {
+.parameter-form .param-control > input.extra-options[type='text'],
+.parameter-form .param-control > .control-tip > input.extra-options[type='text'] {
   width: 36em;
-  max-width: calc(100% - 2.5em);
+  max-width: 100%;
   box-sizing: border-box;
 }
 
@@ -1281,18 +1391,86 @@ textarea {
   color: var(--muted);
 }
 
+/* A sentence and its trailing "?" (and any inline link between them) flow inline together;
+   reserving the "?" width (24 px + 8 px gap = 32 px) in padding-right with a matching negative
+   margin-right gives the "?" zero extra advance width so it never wraps alone onto the next line
+   at any width. Every `.hint-line` holds a `.help-tip`, so the padding applies unconditionally. */
+.hint-line {
+  box-sizing: border-box;
+  min-width: 0;
+  --hint-tip-space: 32px;
+  padding-right: var(--hint-tip-space);
+}
+
+/* Keep each parent's column gap between a sentence and its inline link: 10 px in `.counts-line`,
+   8 px in `.file-pick` (`-conffile`). */
+.hint-line > .hint:has(+ wbr + .link) {
+  margin-right: 10px;
+}
+
+.hint-line > .file-name:has(+ wbr + .link) {
+  margin-right: 8px;
+}
+
+/* A link in a sentence (running text with other words on its line) is as high as its words, as before the 24 px of
+   button.link: its line keeps the text's height (20.3 px in a 14 px line of 1.45; 18.3 px in the 12.6 px of a
+   .db-conflict-note), a sentence does not move when its link comes or goes (Swap to, a counts line's Delete), the lines
+   of a wrapped paragraph stay even, and two links on consecutive lines do not overlap (a 24 px box on an 18.3 px line
+   reaches into the next line's link, which then takes some of its clicks). WCAG 2.5.8 exempts such a link: its size is
+   set by the line height of the text around it. A link that stands alone (the only thing on its line, or an item of a
+   flex or grid row: the Clear under a pasted text, .range-buttons, .source-head, .wm-counts-pick .file-name) keeps its
+   24 px. The list names the boxes whose lines are lines of text: paragraphs (not the two that are flex rows), a sentence
+   with its "?" (.hint-line) or without one (.text-line). A new link in a sentence goes in a box of this list; a flex or
+   grid container never goes in it. Guards: viewport.spec.ts (Swap to and the -no_taxid_expansion note),
+   window-masker-taxid.spec.ts (the counts line). */
+:is(p:not(.run-status-line, .alignments-summary), .hint-line, .text-line) > button.link {
+  min-height: 0;
+}
+
+.hint-line > .help-tip {
+  margin-top: 0;
+  margin-left: 8px;
+  margin-right: calc(-1 * var(--hint-tip-space));
+  vertical-align: middle;
+}
+
+/* A control and its trailing "?" wrap together so a "?" never starts a line alone. */
+.control-tip {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: inherit;
+  gap: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.control-tip > :not(.help-tip) {
+  min-width: 0;
+}
+
+.control-tip > input[type='checkbox'] {
+  flex: none;
+}
+
+/* A tool option's checkbox row (Format Archive's -parse_deflines): the sentence takes the rest of the
+   line and wraps there, so the box is never alone on its line on a phone. */
+.parameter-form .param-row .param-control:has(> .control-tip > input[type='checkbox']) > .hint-line {
+  flex: 1 1 0;
+}
+
 /* A checkbox of a row with a file chosen beside it (BLASTN's WindowMasker counts): the box and its
-   name, the button with the file's name or the sentence that asks for it, and the hint, which
-   wraps under them where the row is narrow. */
+   name stay together on the first line; when checked, the controls wrap after it and the counts
+   file hint takes its own line. */
 .parameter-form .param-inline[data-kind='file'] .param-control {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 4px 8px;
 }
 
-.parameter-form .param-inline[data-kind='file'] .param-hint {
-  flex: 1 1 24em;
+.parameter-form .param-inline[data-kind='file'] .param-control:has(.select-clip, .file-pick, input[type='text']) {
+  flex-wrap: wrap;
+}
+
+.parameter-form .param-inline[data-kind='file'] .param-control > span:has(> .param-hint) {
+  flex: 1 0 100%;
 }
 
 .file-pick {
@@ -1315,14 +1493,25 @@ textarea {
   display: flex;
   flex: 1 0 100%;
   flex-wrap: wrap;
+  /* The height kept while a typed ID is looked up (CountsLine.vue, keptHeight) stays below the rows: stretched rows moved
+     the sentence down 10 px at 390 px. A line with no kept height has no room to give. */
+  align-content: flex-start;
   align-items: baseline;
   gap: 4px 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .counts-line > .error,
 .counts-line > .muted {
   flex-basis: 100%;
   margin: 0;
+}
+
+/* While the storage looks a typed ID up, the button of the line's last answer (Download or Continue) is not offered but
+   keeps its place, so that the sentence after it does not move as each digit is typed (CountsLine.vue, kept; the line
+   keeps its height too, keptHeight). Hidden, it can be neither pressed nor focused. */
+.counts-line > .counts-place {
+  visibility: hidden;
 }
 
 .file-missing {
@@ -1403,7 +1592,7 @@ textarea {
   color: #fff;
   font-weight: 700;
   padding: 8px 18px;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 .primary-action:hover:not(:disabled, [aria-disabled='true']),
@@ -1415,6 +1604,9 @@ textarea {
 .blast-row .primary-action {
   padding: 10px 22px;
   font-size: 1.05em;
+  /* The label's width does not change with the count ("Run LOSAT", "Run LOSAT (2 runs)", up to 99 runs), so the line beside the
+     button does not move under a press while the engine answers for the words just typed (line WQA's D33, R1 M1). */
+  min-width: 14.5em;
 }
 
 /* W4b search: the Job Title on a run's card. */
@@ -1518,7 +1710,8 @@ textarea {
   z-index: 20;
   box-sizing: border-box;
   width: max-content;
-  max-width: min(44em, calc(100vw - 32px));
+  /* The page's width less 16 px at each side, measured by HelpTip.vue (100vw counts a scroll bar). */
+  max-width: min(44em, var(--help-room, calc(100vw - 32px)));
   margin: 0;
   padding: 8px 10px;
   background: var(--group);
@@ -1529,10 +1722,13 @@ textarea {
   white-space: pre-line; /* a pair row's help: a line per flag */
 }
 
+/* The "?" stays a 24 px circle at every viewport width (WCAG 2.5.8). */
 .help-toggle {
+  box-sizing: border-box;
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -1716,9 +1912,15 @@ label.inline {
   text-align: left;
 }
 
-.download-list button:hover {
+.download-list button:hover:not(:disabled) {
   background: var(--band);
   color: var(--accent-hover);
+}
+
+/* An output being made from the run's archive for "Download All" (FormatProgress): in the same place as the list. */
+.results-run > .format-progress {
+  flex-basis: 100%;
+  margin: 2px 0 0;
 }
 
 .results-summary .run-inputs {
@@ -1793,6 +1995,12 @@ label.inline {
   width: max-content;
   margin: -14px 0 8px -4px;
   line-height: 1.45;
+}
+
+/* The Dot Plot's section before its plot is shown (ResultsPanel): about as tall as its plot with the tools and the legend
+   on a phone, so that the page does not end at its heading, and what a taller plot adds comes below it. */
+.dotplot-placeholder {
+  min-height: 45rem;
 }
 
 .hits-view h4,
@@ -1947,6 +2155,7 @@ label.inline {
   color: var(--muted);
   font-size: 0.85em;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .pick-row.empty .record-id {
@@ -2081,8 +2290,9 @@ label.inline {
 }
 
 /* W4b: the Alignments, after NCBI's block of a subject and its Ranges. The view keeps the Range in
-   view in place itself as sections are read and Ranges added (AlignmentsView keepInPlace), the same
-   in every browser: the browsers' own scroll anchoring (not in WebKit) is left out for the blocks. */
+   view in place itself as sections are read and Ranges added (keep-in-place.ts, keepRangesInPlace),
+   the same in every browser: the browsers' own scroll anchoring (not in WebKit) is left out for the
+   blocks. */
 .alignments {
   overflow-anchor: none;
 }
@@ -2163,6 +2373,13 @@ pre.range-text {
   margin: 6px 0;
 }
 
+/* A Range's section is laid out in blocks only near the view (OutputText). A block out of view has
+   the width of its longest line (a section's lines are one-column letters), so that a section that
+   scrolls sideways does so, and is a Tab stop, before its blocks are laid out. */
+pre.range-text > .output-chunk {
+  contain-intrinsic-inline-size: auto calc(var(--output-chunk-columns) * 1ch);
+}
+
 /* A Range whose section waits to be read keeps some height, so that a screenful holds a few of them. */
 .range-pending {
   min-height: 6em;
@@ -2190,6 +2407,10 @@ pre.range-text {
    screen review L13), about as far as the Outputs tab's first line. */
 .run-details {
   padding-top: 12px;
+}
+
+.run-details > .notice:first-child {
+  margin-top: 0;
 }
 
 .details-list {
@@ -2223,12 +2444,43 @@ pre.range-text {
   overflow-wrap: anywhere;
 }
 
-.commands {
-  padding-left: 18px;
+.command-line {
+  margin: 4px 0 8px;
 }
 
-.commands code {
+.command-line code {
   overflow-wrap: anywhere;
+}
+
+/* Below 480 px each label of the results' lists of labels and values (the header block, Run details) is above its
+   value, which then has the whole width: beside a column of labels such as "Threads requested", the values of a
+   320 px window had 114 to 134 px, and option names such as -min_raw_gapped_score broke inside (line WQA's sweep 2,
+   S2-1 round 2, 2026-11-20). OptionName's break at the line's end stays for a name longer than the whole line. */
+@media (max-width: 479px) {
+  .results-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .results-summary dt {
+    padding: 5px 0 0;
+    border-bottom: none;
+  }
+
+  .results-summary dd {
+    padding-top: 1px;
+  }
+
+  .details-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .details-list {
+    row-gap: 0;
+  }
+
+  .details-list dd {
+    margin-bottom: 6px;
+  }
 }
 
 /* Narrow screens: the notes one under the other (design §3.4). */
@@ -2249,21 +2501,27 @@ pre.range-text {
     container-type: inline-size;
   }
 
+  /* A tab's name is centred on the whole tab, between its 1 px borders, with no padding at the sides: the
+     name's line is as wide as the space the name has. With 2 px of padding at each side the line was 4 px
+     narrower than that space, and "TBLASTN" was wider than its line at 280 to 360 px (by 0.1 to 0.8 px in
+     Firefox and WebKit, up to 3 px in Chromium), so the page's rule for long words (body's overflow-wrap)
+     broke it in two lines (D32's review r2, M1, 2026-11-28). */
   .program-tab {
     flex: 1 1 0;
     min-width: 0;
     text-align: center;
-    padding: 10px 2px 9px;
+    padding: 10px 0 9px;
     border-radius: 6px 6px 0 0;
     font-size: 0.9em;
   }
 
   /* Below 360 px the names would pass their tabs' borders: the type shrinks with the row so that
-     each name fits its tab. A tab is (100cqi - 8px) / 5 wide (five tabs, four 2 px gaps); a name
-     wider than its tab's content starts 3 px in (1 px border, 2 px padding); the widest,
-     "TBLASTN" in Inter 600, is up to 4.76 em wide (Chromium at 12 px; Firefox and WebKit 4.67).
-     With 1 px to spare and 4.8 em: 3px + 4.8em <= (100cqi - 8px) / 5 - 1px, so the size is at
-     most (100cqi - 28px) / 24 (10.8 px in a 320 px window, 12.5 px at 359 px). */
+     each name fits its tab. A tab is (100cqi - 8px) / 5 wide (five tabs, four 2 px gaps), and its
+     name's line is the tab less its two 1 px borders; the widest name, "TBLASTN" in Inter 600, is
+     up to 4.76 em wide (Chromium at 12 px; Firefox and WebKit 4.67). With 4.8 em and 1 px to spare
+     at each side: 4.8em <= (100cqi - 8px) / 5 - 4px, so the size is at most (100cqi - 28px) / 24
+     (10.8 px in a 320 px window, 12.5 px at 359 px). Chromium, which rounds the name to 4.9 em at
+     10 px (a 300 px window), still has 0.5 px at each side. */
   @media (max-width: 359px) {
     .program-tab {
       font-size: min(0.9em, calc((100cqi - 28px) / 24));
@@ -2284,22 +2542,8 @@ pre.range-text {
     min-height: 40px;
   }
 
-  button.link {
-    min-height: 0;
-  }
-
-  /* An input's "First lines" and "Records" are touch targets of 24 px (WCAG 2.5.8; WA2-AX-11). */
-  .source summary {
-    box-sizing: border-box;
-    min-height: 24px;
-    padding-block: 2px;
-  }
-
-  /* The "?" stays a circle, at the 24 px of WCAG 2.5.8. */
-  .help-toggle {
-    width: 24px;
-    height: 24px;
-    min-height: 0;
+  .parameter-form .param-check-head {
+    align-items: flex-start;
   }
 
   .region-bar {
@@ -2433,6 +2677,14 @@ pre.range-text {
   white-space: pre-line;
 }
 
+/* Words that the user chose (a file's name, a sequence ID) or that the engine wrote (the usage text's line of 72
+   `=`) can be as long as the line, and one such word made the page scroll sideways: any text breaks at its box's
+   edge when no other place in the line can break it. The rule is on the page, so a new box cannot forget it (line
+   WQA's sweep 4, S4-4 and S4-7 and the review of D32, 2026-11-28). The boxes that have their own wrap rule keep it. */
+body {
+  overflow-wrap: anywhere;
+}
+
 /* Forced colours (Windows' high contrast) replace the page's colours and drop its shadows: the
    selected mode, tab, row and Range looked like the others (WA2-AX-14). There they take the
    system's Highlight, the colour of a selection: as a fill (the mode and the tabs, which look B
@@ -2463,5 +2715,506 @@ pre.range-text {
   .range-block.selected {
     border-left: 3px solid Highlight;
     padding-left: 5px;
+  }
+
+  .region-bar,
+  .help-toggle {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* WindowMasker tab and tool run results (WW3b). */
+.wm-panel .search-block .param-control:not(.fill) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.wm-panel .param-label > .flag {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+/* The Masking tab's tool tabs (WW4c) in one row: "convert2blastmask" is wider than a third of the
+   row at 390 px and passed its tab's border, so each tab starts from its name's width and the
+   tabs share the room left. */
+@media (max-width: 800px) {
+  .ms-panel .program-tab {
+    flex-basis: auto;
+  }
+}
+
+.wm-counts-pick .file-name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.wm-command-line {
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.wm-counts-pick,
+.wm-in-row,
+.wm-run-files-controls,
+.tool-output-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.tool-output-actions {
+  margin-top: 10px;
+}
+
+.wm-paste-tools {
+  margin-top: 4px;
+}
+
+.wm-in-count,
+.wm-run-files-error {
+  margin: 4px 6px 0;
+}
+
+.wm-file-list,
+.wm-details-files {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.wm-file-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.wm-file-item .link {
+  margin-left: auto;
+}
+
+/* The files that a makeblastdb run made (line WW, WW4b2): a list above the run's report. A file's name is the user's
+   database name, as long as they made it. */
+.tool-made-files {
+  margin: 10px 0 16px;
+}
+
+.tool-made-files h3 {
+  margin: 0 0 6px;
+}
+
+.tool-made-files .source-name {
+  overflow-wrap: anywhere;
+}
+
+.tool-save-taxid {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tool-save-taxid input[type='text'] {
+  width: 8em;
+}
+
+/* The dialog's border box stays at least 12 px from each viewport edge on narrow screens while
+   keeping its 32 rem content width (plus 40 px horizontal padding and 2 px border) on wide ones. */
+.replace-dialog {
+  box-sizing: border-box;
+  max-width: min(calc(32rem + 42px), calc(100% - 24px));
+  padding: 16px 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--group);
+  color: var(--fg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
+}
+
+.replace-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.replace-dialog::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+.replace-dialog h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.replace-dialog p {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+
+.replace-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.replace-dialog-actions .primary-action {
+  width: auto;
+}
+
+/* Local BLAST database picker (-db and BLASTN -filtering_db, WQA D12b + RG-D4 W2). */
+.subject-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.subject-source-option {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  gap: 6px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.subject-db-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.db-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.db-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.db-picker-found {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.db-select-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.db-select-row label {
+  font-weight: 600;
+}
+
+.db-single,
+.db-meta,
+.db-status,
+.db-reload,
+.db-mismatch,
+.db-refused {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.db-filters {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.db-filters > summary {
+  padding: 8px 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.db-filter-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.db-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.db-filter-group + .db-filter-group {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.db-filter-group-title {
+  margin: 0;
+  font-size: 0.85em;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.db-filter-rows .param-row {
+  margin: 0;
+}
+
+.db-filter-rows .param-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.db-mask-control input[type='text'] {
+  width: 11em;
+  max-width: 100%;
+}
+
+.db-mask-missing,
+.db-conflict-note {
+  flex: 1 0 100%;
+  margin: 2px 0 0;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.db-conflict-note .link {
+  margin-left: 8px;
+}
+
+.parameter-form .param-row[data-kind='database'] {
+  align-items: start;
+}
+
+.parameter-form .param-row[data-kind='database'] .param-control {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.parameter-form .param-row[data-kind='database'] .db-picker {
+  margin-top: 6px;
+}
+
+/* The Outputs' choice of a format (WUX-3 design §5.4): "Output format", "Columns", "Delimiter" and "Tags", each a label
+   and its control on one row, the label on the first line of a control that wraps (Columns), and below 801 px the control
+   under its label, as the search form's rows. */
+.outputs-format {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+}
+
+.outputs-format-label {
+  flex: 0 0 7em;
+  font-weight: 600;
+}
+
+@media (max-width: 800px) {
+  .outputs-format-label {
+    flex-basis: 100%;
+  }
+}
+
+.outputs-format > .select-clip {
+  flex: 0 1 auto;
+}
+
+.outputs-delimiter {
+  width: 4em;
+}
+
+.outputs-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ColumnPicker: the columns chosen, in order, as chips that wrap; under them "Add…" and "std". */
+.column-picker {
+  display: flex;
+  flex: 1 1 18em;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.column-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.column-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--band);
+}
+
+.column-item button.link {
+  padding: 0 3px;
+  text-decoration: none;
+}
+
+.column-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.outputs-panel > .format-progress {
+  margin: 6px 0;
+}
+
+/* Format Archive (blast_formatter) tab and OutputsView "Format archive…" action, beside Download; on narrow
+   screens a primary action fills the row (above), so it goes under Download, at its left edge. */
+.outputs-panel > button + button {
+  margin-left: 8px;
+}
+
+@media (max-width: 800px) {
+  .outputs-panel > button + button {
+    margin-left: 0;
+    margin-top: 8px;
+  }
+}
+
+.bf-archive-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.bf-radio-option {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.bf-dropzone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.bf-dropzone.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.bf-chosen-file {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.bf-paste-area {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 0.88em;
+  resize: vertical;
+}
+
+.bf-outfmt-row {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.bf-outfmt-row.custom {
+  flex-wrap: wrap;
+}
+
+.bf-outfmt-row > .select-clip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 30px);
+}
+
+.bf-outfmt-row.custom > .select-clip {
+  max-width: 100%;
+}
+
+.bf-outfmt-row > .select-clip > select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bf-outfmt-tail {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.bf-outfmt-tail > input {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 30px);
+}
+
+/* Reduced motion: no transitions and no press scale. Last in the file, so that it outranks every rule
+   above of the same specificity (`.dropzone`, `.pick-row` and `.table-row` set their own transition). */
+@media (prefers-reduced-motion: reduce) {
+  button,
+  input[type='text'],
+  input[type='search'],
+  select,
+  textarea,
+  .dropzone,
+  .pick-row,
+  .table-row {
+    transition: none;
+  }
+
+  button:active:not(:disabled, [aria-disabled='true']) {
+    transform: none;
   }
 }

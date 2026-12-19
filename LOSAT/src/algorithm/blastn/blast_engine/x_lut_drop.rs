@@ -2,17 +2,7 @@
 //! query batch's lookup tables dropped when its preliminary stage ends, before its traceback,
 //! instead of at the end of the batch.
 //!
-//! NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:201-211
-//! ```c++
-//!     if (is_phi) {
-//!         _ASSERT(m_InternalData->m_LookupTable);
-//!     ...
-//!     }
-//!     else
-//!     {
-//!         m_InternalData->m_LookupTable.Reset(NULL);
-//!     }
-//! ```
+//! NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:200-211
 //!
 //! What it changes. `search_query_batch` builds the batch's tables (`build_lookup_tables`: the
 //! megablast table, the direct or the small table of the blastn tasks, the discontiguous tables),
@@ -60,7 +50,9 @@ static DROPPED: AtomicU64 = AtomicU64::new(0);
 
 /// The end of a batch's preliminary stage: the batch's tables are dropped here, where NCBI's
 /// traceback stage drops its table, and the keep of the loop's last batch (`last_keep`: no build
-/// follows) frees its table.
+/// follows, `BatchStage::x_last_tables`) frees its table. That keep was closed to `qs` when these
+/// tables were built (EXPERIMENT LOSAT_X_CSRQSKEEP, `Keep::close_qs` in `search_query_batch`), so a
+/// last CSR frees its own `qs` when its table drops here, as before the switch.
 pub(super) fn after_prelim(tables: LookupTables, last_keep: Option<&Keep>) {
     if tables.two_stage_lookup.is_some()
         || tables.pv_direct_lookup.is_some()
@@ -80,6 +72,6 @@ pub(super) fn after_prelim(tables: LookupTables, last_keep: Option<&Keep>) {
 pub(super) fn print_summary() {
     let dropped = DROPPED.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && dropped > 0 {
-        eprintln!("[TIMING] x_bn_lut_drop: batches={dropped}");
+        crate::report::ostream::diag_line!("[TIMING] x_bn_lut_drop: batches={dropped}");
     }
 }

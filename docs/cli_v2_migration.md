@@ -1,5 +1,7 @@
 # CLI v2 migration and local qualification
 
+> **Historical status (`v0.1.0` migration record):** This document records the September 2026 CLI v2 migration and local qualification for `v0.1.0`. The `v0.1.0` surface restrictions described below — such as limiting commands to the initial three search programs (`blastn`, `blastp`, `tblastx`), restricting `-task` choices, requiring file paths without `-db` or `-query -`, and refusing `-outfmt 0` in `blastn` and `tblastx` — were lifted during `v0.2.0` development. For current `v0.2.0` programs, options, and output formats, see the user manual under [`docs/manual/src/`](manual/src/introduction.md) (including [`from-losat-v0-1.md`](manual/src/from-losat-v0-1.md)) and [`docs/release/v0.2.0.md`](release/v0.2.0.md).
+
 CLI v2 uses NCBI single-dash, snake_case options under `losat blastn`,
 `losat blastp`, and `losat tblastx`. Legacy search aliases are rejected.
 The active, unreleased v0.1.0 RC contract and invocation-producing certification
@@ -106,8 +108,9 @@ Machine-readable final fields: [`acceptance.json`](../artifacts/cli-v2-20260911/
 At v0.1.0, `-query` and `-subject` required file paths, and stdin (`-`) and `-db` were not
 implemented. Since v0.2.0 every search program reads its query from the standard input (`-query -`)
 and searches BLAST databases (`-db`); README.md lists what each program takes. Values are consumed as values, including negative numbers and
-paths beginning with a dash. `-help`/`--help` display canonical names; top-level
-`--version` remains available.
+paths beginning with a dash. `-help` displays NCBI's help text with the canonical names
+(since 2026-11-23 `--help` after a program name is not an option, as in NCBI); top-level
+`losat --help` and `--version` remain available.
 
 | Setting | CLI v2 behavior |
 | --- | --- |
@@ -186,8 +189,8 @@ From `LOSAT/`:
 cargo test --locked --offline
 cargo clippy --locked --offline --all-targets
 cargo build --release --locked --offline --bin losat
-cargo build --release --locked --offline --bin losat --target wasm32-wasip1 --no-default-features
-cargo build --release --locked --offline --bin losat --target wasm32-wasip1-threads --features wasm-threads
+cargo build --release --locked --offline --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1
+cargo build --release --locked --offline --bin losat --target wasm32-wasip1-threads --features wasm-threads,no-web-abi-v1
 ```
 
 From the repository root, after building:

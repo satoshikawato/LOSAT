@@ -1,0 +1,7 @@
+qseqid,sseqid,evalue,bitscore,stitle
+qserp,s1,4.72e-138,393,s1 serpin variant a
+qserp,s2,5.05e-77,237,s2 serpin variant b
+qserp,BDT61653.1,0.060,30.2,BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous nimavirus]
+qserp,BDT63124.1,0.72,27.1,BDT63124.1 wsv343-like protein [Sicyonia whispovirus]
+qserp,BDV50239.1,3.5,24.4,BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]
+qserp,BDT63101.1,7.3,23.3,BDT63101.1 wsv295-like protein [Sicyonia whispovirus]

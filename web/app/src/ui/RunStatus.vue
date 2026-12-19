@@ -6,27 +6,25 @@
 // time, nor the phase of a run that the page just shows, unless it waits for another run: that
 // says why it has not started); a run that ends is told by run-announcements.ts.
 import { computed, onBeforeUnmount, onBeforeUpdate, onUnmounted, onUpdated, ref, watch, watchEffect } from 'vue';
-import type { Coordinator, RunView } from '../application/coordinator';
+import type { AnyRunView, Coordinator } from '../application/coordinator';
+import { isToolRun } from '../application/run-kept';
 import { isTerminal, type RunStatus } from '../domain/run';
 import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatDuration } from './format';
 import LosatLoader from './LosatLoader.vue';
+import { phaseLabel, tabWarning, waitingFor } from './run-phase';
+import { useStore } from './useStore';
 
-const props = defineProps<{ coordinator: Coordinator; run: RunView; runs: readonly RunView[] }>();
+const props = defineProps<{ coordinator: Coordinator; run: AnyRunView; runs: readonly AnyRunView[] }>();
 /** The focus was on a button that left (Cancel, or the whole block as the run ended): the panel moves it (WA2-AX-04). */
 const emit = defineEmits<{ 'focus-lost': [] }>();
 const root = ref<HTMLElement>();
 
-const PHASE_LABELS: Readonly<Record<RunStatus, string>> = {
-  queued: 'Waiting',
-  preparing: 'Preparing',
-  running: 'Searching',
-  finalizing: 'Organizing results',
-  completed: 'Completed',
-  cancelled: 'Cancelled',
-  failed: 'Failed',
-};
+/** A run that prints the command line's help or version runs no search (line WQA's D20 round 3). */
+const printed = computed(() => props.run.snapshot.prints !== undefined);
+const tool = computed(() => isToolRun(props.run));
+const label = (status: RunStatus) => phaseLabel(status, printed.value, tool.value);
 
 const now = ref(Date.now());
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -47,13 +45,14 @@ const elapsed = computed(() => {
 });
 
 /** Until it ends: a run whose results the Data worker does not commit can be ended too (line WQA's sweep, D2). */
-const cancellable = (run: RunView) => !isTerminal(run.status);
+const cancellable = (run: AnyRunView) => !isTerminal(run.status);
 
-/** The run that searches while this one waits (runs search one at a time). */
-const ahead = computed(() => {
-  if (props.run.status !== 'queued') return undefined;
-  return props.runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');
-});
+const app = useStore(props.coordinator.state);
+/**
+ * What has the engine while this run waits (runs, and the outputs made from runs' archives, take it one at a time;
+ * `waitingFor`): `Waiting for run 3`, or `Waiting for outfmt 5 of run 3`.
+ */
+const waiting = computed(() => (props.run.status === 'queued' ? waitingFor(props.runs, app.value.formats) : undefined));
 /** A run of a group shows the group's cancel while another of its runs can still be cancelled. */
 const groupCancellable = computed(() => {
   const group = props.run.snapshot.group;
@@ -61,11 +60,11 @@ const groupCancellable = computed(() => {
   return props.runs.some((other) => other.snapshot.group?.groupId === group.groupId && other !== props.run && cancellable(other));
 });
 
-const phase = computed(() => (ahead.value ? `Waiting for run ${ahead.value.snapshot.number}` : PHASE_LABELS[props.run.status]));
+const phase = computed(() => waiting.value ?? label(props.run.status));
 watch(
   [() => props.run.snapshot.runId, phase],
   ([runId, text], [before]) => {
-    const shown = before === undefined ? ahead.value !== undefined : runId === before;
+    const shown = before === undefined ? waiting.value !== undefined : runId === before;
     if (shown && !isTerminal(props.run.status)) announce(`Status: ${text}`);
   },
   { immediate: true },
@@ -86,7 +85,7 @@ const phaseTimes = computed(() => {
   if (startedAt === undefined || times === undefined) return '';
   return (['preparing', 'running', 'finalizing'] as const)
     .filter((phase) => times[phase] !== undefined)
-    .map((phase) => `${PHASE_LABELS[phase]} at ${withUnit(((times[phase]! - startedAt) / 1000).toFixed(1), 's')}`)
+    .map((phase) => `${label(phase)} at ${withUnit(((times[phase]! - startedAt) / 1000).toFixed(1), 's')}`)
     .join(', ');
 });
 </script>
@@ -107,8 +106,10 @@ const phaseTimes = computed(() => {
     <p v-if="phaseTimes" class="muted small" data-testid="run-status-phases">{{ phaseTimes }}</p>
     <!-- The one consequence that matters while a search runs (stop-describing-ui rule 3). -->
     <p class="muted small run-status-warning" data-testid="run-status-tab-warning">
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg>
-      Closing or reloading this tab ends the search
+      <!-- feather-icons 4.29.2: dist/icons/alert-triangle.svg, coordinates rounded (MIT License: THIRD_PARTY_NOTICES, section 9 (Feather)).
+           Its round caps draw the dot of the "!" (the subpath "h.01"). -->
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg>
+      {{ tabWarning(printed, tool) }}
     </p>
   </div>
 </template>

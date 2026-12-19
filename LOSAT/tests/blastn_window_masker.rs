@@ -28,7 +28,7 @@ use std::process::Command;
 use std::sync::Once;
 
 mod temp_support;
-use temp_support::TempFile;
+use temp_support::{TempFile, HOME_VARIABLE, SYSTEM_WIDE_REGISTRY};
 
 fn engine() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -173,14 +173,8 @@ fn make_counts() {
         // `-window_masker_taxid`: <dir>/<taxid>/wmasker.obinary, the directory named by the
         // registry files relative to LOSAT/.
         let rc = b"[WINDOW_MASKER]\nWINDOW_MASKER_PATH = target/winmask_blastn/taxid\n".to_vec();
-        // NCBI's system-wide file: `ncbi.ini` on Windows (`ncbi_environment`'s
-        // SYSTEM_WIDE_REGISTRY), whose NCBI reads it as the Linux build reads `.ncbirc`.
-        let system_wide = |dir: &str| {
-            format!(
-                "{dir}/{}",
-                if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" }
-            )
-        };
+        // NCBI's system-wide file (`ncbi.ini` on Windows).
+        let system_wide = |dir: &str| format!("{dir}/{SYSTEM_WIDE_REGISTRY}");
         let ini_dont = b"[NCBI]\nDONT_USE_NCBIRC = 1\n".to_vec();
         // Malformed system-wide files (line NP M3c): the entry above the line NCBI reports, the
         // line before the entry, a file of one byte whose stream fails.
@@ -202,7 +196,7 @@ fn make_counts() {
                 "taxid/10/wmasker.obinary".into(),
                 std::fs::read(work.join("ascii.counts")).unwrap(),
             ),
-            ("home_rc/.ncbirc".into(), rc.clone()),
+            (system_wide("home_rc"), rc.clone()),
             ("cfg_inidont/blastn.ini".into(), ini_dont.clone()),
             (system_wide("cfg_inidont"), rc),
             ("cfg_rcbad/blastn.ini".into(), ini_dont.clone()),
@@ -258,10 +252,13 @@ fn cases() -> Vec<Case> {
             let cols: Vec<&str> = line.split('\t').collect();
             Case {
                 name: cols[0].to_string(),
+                // The cases' `HOME` (NCBI's Linux runs) is the home directory of the registry
+                // search, which NCBI's Windows build takes from `APPDATA` (`HOME_VARIABLE`).
                 env: cols[1]
                     .split_whitespace()
                     .map(|item| {
                         let (key, value) = item.split_once('=').unwrap();
+                        let key = if key == "HOME" { HOME_VARIABLE } else { key };
                         (key.to_string(), value.to_string())
                     })
                     .collect(),
@@ -289,9 +286,6 @@ fn runs_here(case: &Case) -> bool {
                 && std::fs::File::open(engine().join("target/winmask_blastn/unreadable.obinary"))
                     .is_err()
         }
-        // Windows has no `HOME` in NCBI's search path (`CDir::GetHome` reads `APPDATA` and
-        // `USERPROFILE`, ncbi_environment.rs `ncbi_home`).
-        "taxid_ncbirc" => cfg!(unix),
         "taxid_unreadable" => {
             cfg!(unix)
                 && std::fs::File::open(
@@ -306,9 +300,7 @@ fn runs_here(case: &Case) -> bool {
 
 /// `losat blastn` from LOSAT/ without the variables that change NCBI's batches, reports, registry
 /// or WindowMasker directory (a case sets its own), and the worker log of the run (removed when the
-/// caller drops it, kept when the test panics). `BLAST_USAGE_REPORT` is one of them: with a false
-/// value NCBI's usage report reads no `.ncbirc`, so the registry's first messages (the cases
-/// `taxid_rc_*`) go missing; a shell that exports it for NCBI probes made the test fail.
+/// caller drops it, kept when the test panics).
 fn blastn() -> (Command, TempFile) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     command.current_dir(engine()).arg("blastn");
@@ -352,8 +344,14 @@ fn check(threads: &str) {
         command.args(&case.args).args(["-num_threads", threads]);
         command.envs(case.env.iter().map(|(key, value)| (key, value)));
         let output = command.output().expect("run losat");
-        let read =
-            |ext: &str| std::fs::read(fixtures().join(format!("{}.{ext}", case.name))).unwrap();
+        let read = |ext: &str| {
+            let bytes = std::fs::read(fixtures().join(format!("{}.{ext}", case.name))).unwrap();
+            if ext == "err" || ext == "out" {
+                temp_support::expected_losat_bytes(bytes)
+            } else {
+                bytes
+            }
+        };
         let rc: i32 = String::from_utf8(read("rc"))
             .unwrap()
             .trim()
@@ -395,7 +393,25 @@ fn the_cases_give_ncbis_bytes_at_one_and_four_threads() {
 #[test]
 fn counts_that_ncbi_reads_undefined_are_refused_before_any_output() {
     make_counts();
-    for (taxid, text) in [("48", "units of 17 letters"), ("60", "does not set bc")] {
+    // The counts of taxids 104-144 are line 507 of tests/winmask/text_counts.tsv with a sign or an
+    // overflow that `>>` fails on before it reaches k or bc (taxid_oascii_uint_*; NCBI's result is
+    // the checks of whatever the variable held).
+    let uninitialized = [
+        ("104", "does not set k"),
+        ("106", "does not set k"),
+        ("107", "does not set k"),
+        ("109", "does not set k"),
+        ("110", "does not set k"),
+        ("113", "does not set k"),
+        ("114", "does not set k"),
+        ("130", "does not set bc"),
+        ("143", "does not set bc"),
+        ("144", "does not set bc"),
+    ];
+    for (taxid, text) in [("48", "units of 17 letters"), ("60", "does not set bc")]
+        .into_iter()
+        .chain(uninitialized)
+    {
         let (mut command, _log) = blastn();
         let output = command
             .env("WINDOW_MASKER_PATH", "target/winmask_blastn/taxid")

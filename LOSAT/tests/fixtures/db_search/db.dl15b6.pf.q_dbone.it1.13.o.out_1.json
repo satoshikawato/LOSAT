@@ -1,0 +1,419 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/delta/dbs"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "dbj|BDT63498.1|",
+              "query_len": 87,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|2",
+                      "accession": "2",
+                      "title": "BDT63498.1 wsv343-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 87,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 163.237,
+                      "score": 412,
+                      "evalue": 6.64006e-56,
+                      "identity": 87,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|83",
+                      "accession": "83",
+                      "title": "BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 4023,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 127.028,
+                      "score": 318,
+                      "evalue": 2.78733e-37,
+                      "identity": 59,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|307",
+                      "accession": "307",
+                      "title": "BDV50171.1 wsv343-like protein [Chiromantes dehaani nimavirus]"
+                    }
+                  ],
+                  "len": 3876,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 70.0188,
+                      "score": 170,
+                      "evalue": 2.74168e-17,
+                      "identity": 35,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 20.7132,
+                      "score": 42,
+                      "evalue": 7.30511,
+                      "identity": 8,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 4,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|138",
+                      "accession": "138",
+                      "title": "BDT63124.1 wsv343-like protein [Sicyonia whispovirus]"
+                    }
+                  ],
+                  "len": 4245,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 65.0112,
+                      "score": 157,
+                      "evalue": 1.56778e-15,
+                      "identity": 33,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 23.7948,
+                      "score": 50,
+                      "evalue": 0.563639,
+                      "identity": 9,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 5,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|450",
+                      "accession": "450",
+                      "title": "BDU62183.1 wsv343-like protein [Chionoecetes opilio bacilliform virus]"
+                    }
+                  ],
+                  "len": 3980,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 49.9884,
+                      "score": 118,
+                      "evalue": 3.53439e-10,
+                      "identity": 29,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 6,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|289",
+                      "accession": "289",
+                      "title": "BDV50153.1 wsv440-like protein [Chiromantes dehaani nimavirus]"
+                    }
+                  ],
+                  "len": 567,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 23.7948,
+                      "score": 50,
+                      "evalue": 0.499297,
+                      "identity": 9,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 7,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|195",
+                      "accession": "195",
+                      "title": "BDT61666.1 hypothetical protein [Marsupenaeus japonicus endogenous nimavirus]"
+                    }
+                  ],
+                  "len": 3818,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 23.0244,
+                      "score": 48,
+                      "evalue": 1.10224,
+                      "identity": 19,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 22.6392,
+                      "score": 47,
+                      "evalue": 1.43312,
+                      "identity": 19,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 8,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|4",
+                      "accession": "4",
+                      "title": "BDT63500.1 wsv172-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 813,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 22.6392,
+                      "score": 47,
+                      "evalue": 1.29594,
+                      "identity": 8,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 9,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|428",
+                      "accession": "428",
+                      "title": "BDU62161.1 wsv026-like protein [Chionoecetes opilio bacilliform virus]"
+                    }
+                  ],
+                  "len": 1590,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 21.8688,
+                      "score": 45,
+                      "evalue": 2.46306,
+                      "identity": 11,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 10,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|9",
+                      "accession": "9",
+                      "title": "BDT63505.1 wsv199-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 981,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 21.4836,
+                      "score": 44,
+                      "evalue": 4.26828,
+                      "identity": 10,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 11,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|8",
+                      "accession": "8",
+                      "title": "BDT63504.1 wsv199-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 986,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 21.4836,
+                      "score": 44,
+                      "evalue": 4.269,
+                      "identity": 10,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 12,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|10",
+                      "accession": "10",
+                      "title": "BDT63506.1 wsv199-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 992,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 21.4836,
+                      "score": 44,
+                      "evalue": 4.26986,
+                      "identity": 10,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 13,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|79",
+                      "accession": "79",
+                      "title": "BDT63575.1 wsv222-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 922,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 21.0984,
+                      "score": 43,
+                      "evalue": 4.78448,
+                      "identity": 7,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 492,
+                "db_len": 341132,
+                "hsp_len": 60,
+                "eff_space": 8413524,
+                "kappa": 0.0452874205452747,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

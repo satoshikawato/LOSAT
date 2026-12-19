@@ -1,6 +1,6 @@
 # rpsbproc
 
-`losat rpsbproc` turns the output of an RPS-BLAST search into a list of conserved domains. For each query it reports the domain hits, and optionally the functional sites and structural motifs of those domains, using NCBI's Conserved Domain Database (CDD) data files. It writes the same report as NCBI's `rpsbproc` 0.5.1.
+`losat rpsbproc` turns the output of an RPS-BLAST search into a list of conserved domains. For each query it reports the domain hits, and optionally the functional sites and structural motifs of those domains, using NCBI's Conserved Domain Database (CDD) data files. It writes the same report as NCBI's `rpsbproc` 0.5.1 (the status banner on standard error reads `Post-RPSBLAST Processing Utility (LOSAT 0.2.0)` where NCBI writes `v0.5.1`).
 
 ## Synopsis
 
@@ -16,10 +16,10 @@ You need two things.
 
 **1. A BLAST archive.** `rpsbproc` reads the ASN.1 text archive that `rpsblast -outfmt 11` or `rpstblastn -outfmt 11` writes, with one archive per batch of queries. Give it with `-i FILE`, or pipe it to the standard input. It also reads the BLAST XML of `-outfmt 5`, as NCBI's `rpsbproc` does, but prints NCBI's warning that XML support is deprecated.
 
-LOSAT's own `rpsblast` and `rpstblastn` do not write `-outfmt 11` in v0.2.0. Make the archive with NCBI BLAST+ 2.17.0's `rpsblast` or `rpstblastn`, for example:
+LOSAT's own `rpsblast` and `rpstblastn` write the archive with NCBI BLAST+ 2.17.0's bytes (apart from the `ident`, which holds LOSAT's version), so the two can be piped (one archive per batch of queries reaches the standard input as NCBI's do), and NCBI's `rpsblast` and `rpstblastn` work as well. For example:
 
 ```bash
-rpsblast -query proteins.faa -db Cdd -evalue 0.01 -outfmt 11 -out hits.asn
+losat rpsblast -query proteins.faa -db Cdd -evalue 0.01 -outfmt 11 | losat rpsbproc -d cdd_data -t doms -m rep -f
 ```
 
 **2. The CDD data files.** `rpsbproc` needs six files from the CDD directory of NCBI's FTP site, ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/:
@@ -39,7 +39,7 @@ Use the data files of the same CDD release as the database you searched.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `-i FILE` | standard input | The archive written by `rpsblast` or `rpstblastn` with `-outfmt 11` |
+| `-i FILE` | standard input | The archive written by `rpsblast` or `rpstblastn` with `-outfmt 11` (LOSAT's or NCBI's) |
 | `-o FILE` | standard output | Output file |
 | `-d DIR` | see Input | Folder with the six data files |
 | `-t doms\|feats\|both` | both | What to report: domain hits, features (sites and motifs), or both |
@@ -63,15 +63,16 @@ For every option: `losat rpsbproc -help`.
 
 For nucleotide queries (from `rpstblastn`), each reading frame is classified separately. Its hits are shown with the frame after the query name, such as `Query_1[-2]`, at positions on the plus strand. The `DOMAINS` section is printed even when there are no hits.
 
-Messages and exit codes are NCBI's: 2 for a problem in the data files, 3 for the input file, 4 for the output file and 5 for the input data.
+Messages and exit codes are NCBI's: 2 for a problem in the data files, 3 for the input file, 4 for the output file and 5 for the input data. When the report cannot be written (a full disk), the rest of it is dropped and the run goes on to its end, as NCBI's does; LOSAT then ends with `BLAST failed to write output` (exit status 6), where NCBI ends with 0. When the reader of a pipe closes it, of the report or of the standard error, LOSAT stops at once and ends with exit status 6, with `BLAST failed to write output` where the standard error is still open ([Differences from NCBI BLAST+](../differences.md#a-write-that-fails-a-closed-pipe-memory)).
 
 ## Differences from NCBI BLAST+
 
 - Where NCBI's `rpsbproc` reads memory it should not, or its result depends on the machine, LOSAT refuses the input or computes the value without the undefined step ([the decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
+- Hits of one query with equal E-value and bit score keep their input order, where NCBI's order can differ, and so can which of them is `Specific` ([Differences from NCBI BLAST+](../differences.md#rpsbproc-hits-that-tie)).
 
 ## What LOSAT refuses
 
-`rpsbproc` refuses inputs on which NCBI's program reads outside its buffers or crashes. Examples are motif checks that depend on bytes past a site, sites outside the query, and archives with parts LOSAT does not read, such as Seq-align segments other than `Dense-seg`, `Std-seg` and `Packed-seg`. It also refuses file names that are not UTF-8 and a `[datafiles]` entry in a registry file. For the full list, see [What LOSAT refuses](../refusals.md).
+`rpsbproc` refuses inputs on which NCBI's program reads outside its buffers or crashes. Examples are motif checks that depend on bytes past a site, sites outside the query, and archives with parts LOSAT does not read, such as Seq-align segments other than `Dense-seg`, `Std-seg` and `Packed-seg`. It also refuses a `[datafiles]` entry in a registry file. For the full list, see [What LOSAT refuses](../refusals.md).
 
 ## Examples
 

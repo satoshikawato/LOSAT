@@ -1,0 +1,2 @@
+ID  KLGK
+PA  K-L-[GK]

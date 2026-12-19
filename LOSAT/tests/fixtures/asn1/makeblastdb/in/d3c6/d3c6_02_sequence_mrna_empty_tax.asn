@@ -1,0 +1,30 @@
+Seq-entry ::= seq {
+  id { local str "m1" },
+  descr { source { org { taxname "" } }, user { type str "AutodefOptions", data { { label str "FeatureListType", data str "Sequence" } } }, molinfo { biomol mRNA } },
+  inst {
+    repr raw,
+    mol rna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "m2" },
+  descr { user { type str "AutodefOptions", data {} } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "m3" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "autodefoptions", data {} }, molinfo { biomol genomic, tech wgs } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}

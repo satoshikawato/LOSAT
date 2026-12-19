@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "r4ngb_lo_t",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "d_r4ngb_lo.fa",
+  "number-of-letters": 728,
+  "number-of-sequences": 2,
+  "last-updated": "2026-11-30T06:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1124,
+  "bytes-to-cache": 827,
+  "files": [
+    "r4ngb_lo_t.phr",
+    "r4ngb_lo_t.pin",
+    "r4ngb_lo_t.pog",
+    "r4ngb_lo_t.psd",
+    "r4ngb_lo_t.psi",
+    "r4ngb_lo_t.psq"
+  ]
+}

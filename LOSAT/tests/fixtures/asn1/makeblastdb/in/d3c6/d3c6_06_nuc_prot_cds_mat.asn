@@ -1,0 +1,34 @@
+Seq-entry ::= set {
+  class nuc-prot,
+  descr {
+    source { org { taxname "Homo sapiens" } },
+    user { type str "AutodefOptions", data { { label str "SpecifyNuclearProduct", data bool TRUE } } }
+  },
+  seq-set {
+    seq {
+      id { local str "n1" },
+      inst { repr raw, mol dna, length 120, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT" },
+      annot { { data ftable {
+        { data gene { locus "INS" }, location int { from 0, to 59, id local str "n1", fuzz-from lim lt, fuzz-to lim gt } },
+        { data cdregion {}, partial TRUE, product whole local str "p1", location int { from 0, to 59, id local str "n1", fuzz-from lim lt, fuzz-to lim gt } },
+        { data gene { locus "MRPL1" }, location int { from 60, to 119, id local str "n1" } },
+        { data cdregion {}, product whole local str "p2", location int { from 60, to 119, id local str "n1" } }
+      } } }
+    },
+    seq {
+      id { local str "p1" },
+      inst { repr raw, mol aa, length 40, seq-data iupacaa "MAIVMGRWKGARACDEFGHIKLMNPQRSTVWYACDEFGHI" },
+      annot { { data ftable {
+        { data prot { name { "insulin precursor" } }, location int { from 0, to 39, id local str "p1" } },
+        { data prot { name { "insulin B chain" }, processed mature }, location int { from 5, to 34, id local str "p1" } }
+      } } }
+    },
+    seq {
+      id { local str "p2" },
+      inst { repr raw, mol aa, length 40, seq-data iupacaa "MAIVMGRWKGARACDEFGHIKLMNPQRSTVWYACDEFGHI" },
+      annot { { data ftable {
+        { data prot { name { "mitochondrial ribosomal protein L1" } }, location int { from 0, to 39, id local str "p2" } }
+      } } }
+    }
+  }
+}

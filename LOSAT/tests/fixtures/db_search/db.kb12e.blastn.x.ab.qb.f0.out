@@ -1,0 +1,112 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: x_a.fa; x_b.fa
+Masked using: 'dust', options: 'window=64; level=20; linker=1'
+           2 sequences; 1,660 total letters
+
+
+
+Query= q1 query
+
+Length=390
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB111111.1 a                                                          665     0.0  
+
+
+>AB111111.1 a
+Length=830
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  31   TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  90
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  60
+
+Query  91   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGaaaaaaaaaaaaaaaaaaaa  150
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGaaaaaaaaaaaaaaaaaaaa  120
+
+Query  151  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGATCCTCGCCGAAGTTAGGA  210
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGATCCTCGCCGAAGTTAGGA  180
+
+Query  211  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  270
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  240
+
+Query  271  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  330
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  300
+
+Query  331  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  390
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  360
+
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  31   TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  90
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  60
+
+Query  91   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGaaaaaaaaaaaaaaaaaaaa  150
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGaaaaaaaaaaaaaaaaaaaa  120
+
+Query  151  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGATCCTCGCCGAAGTTAGGA  210
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGATCCTCGCCGAAGTTAGGA  180
+
+Query  211  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  270
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  240
+
+Query  271  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  330
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  300
+
+Query  331  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  390
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 618408
+
+
+  Database: x_a.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Dec 1, 2026  3:13 PM
+  Number of letters in database: 830
+  Number of sequences in database:  1
+
+  Database: x_b.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Dec 1, 2026  3:13 PM
+  Number of letters in database: 830
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

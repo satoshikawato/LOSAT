@@ -1,0 +1,32 @@
+Seq-entry ::= seq {
+  id { local str "p1" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "KeepPromoters", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data imp { key "regulatory" }, location int { from 0, to 29, id local str "p1" }, qual { { qual "regulatory_class", val "promoter" } } },
+            { data imp { key "operon" }, location int { from 30, to 119, id local str "p1" }, qual { { qual "operon", val "lac" } } },
+            { data gene { locus "lacZ" }, location int { from 35, to 75, id local str "p1" } },
+            { data gene { locus "lacY" }, location int { from 80, to 115, id local str "p1" } }
+             } } }
+}
+Seq-entry ::= seq {
+  id { local str "p2" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "KeepLTRs", data bool TRUE }, { label str "KeepRepeatRegion", data bool TRUE }, { label str "KeepMobileElements", data bool TRUE }, { label str "SuppressMobileElementSubfeatures", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data imp { key "LTR" }, location int { from 0, to 29, id local str "p2" } },
+            { data imp { key "repeat_region" }, location int { from 35, to 64, id local str "p2" }, qual { { qual "satellite", val "microsatellite:MS1" } } },
+            { data imp { key "mobile_element" }, location int { from 70, to 119, id local str "p2" }, qual { { qual "mobile_element_type", val "transposon:Tn5" } } },
+            { data gene { locus "tnpA" }, location int { from 75, to 110, id local str "p2" } }
+             } } }
+}

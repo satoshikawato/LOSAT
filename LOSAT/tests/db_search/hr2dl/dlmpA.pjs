@@ -1,0 +1,29 @@
+{
+  "version": "1.2",
+  "dbname": "dlmpA",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "fa/dlmpA.fa",
+  "number-of-letters": 96,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T20:31:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49836,
+  "bytes-to-cache": 202,
+  "files": [
+    "dlmpA.paa",
+    "dlmpA.pab",
+    "dlmpA.pac",
+    "dlmpA.pdb",
+    "dlmpA.phr",
+    "dlmpA.pin",
+    "dlmpA.pnd",
+    "dlmpA.pni",
+    "dlmpA.pog",
+    "dlmpA.pos",
+    "dlmpA.pot",
+    "dlmpA.psq",
+    "dlmpA.ptf",
+    "dlmpA.pto"
+  ]
+}

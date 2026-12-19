@@ -6,12 +6,13 @@
 //! A mask is the list of masked intervals of one sequence, 0-based and inclusive, in order
 //! (`CSymDustMasker::TMaskList`).
 
-use std::io::{self, Write};
+use std::io;
 
 use crate::ncbi_app::Diag;
 use crate::report::archive::masks::write_ranges_seq_loc;
-use crate::report::db_subject::bioseq_facts;
+use crate::report::defline::bioseq_facts;
 use crate::report::defline::generate_bioseq_defline;
+use crate::report::ostream::{with_stream_inserter, CutBuffer, ReportWrite};
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_text::AsnTextEncoder;
@@ -20,11 +21,16 @@ use crate::report::serial::xml::XmlEncoder;
 use crate::seqdb::mask::FilterProgram;
 use crate::seqid::label::bioseq_fasta;
 use crate::seqid::ParsedSeqId;
+use crate::utils::decimal::push_decimal;
 
-/// One sequence as the writers see it (`CBioseq_Handle`): its Seq-ids in order (the first is
-/// `GetSeqId()`), its title descriptor and its letters in `eCoding_Iupac`.
+/// One sequence as the writers see it (`CBioseq_Handle`): its Seq-ids in order, its title
+/// descriptor and its letters in `eCoding_Iupac`.
 pub(crate) struct MaskedBioseq<'a> {
     pub ids: &'a [ParsedSeqId],
+    /// `GetSeqId()` where a handle that outlives the sequence made the info of the sequence's
+    /// access handle ([`access_seq_id`]): windowmasker's id lists matched as Seq-ids
+    /// (`windowmasker::ids::IdLists::handle_seq_id`). `None`: the access Seq-id as it is.
+    pub handle_seq_id: Option<ParsedSeqId>,
     pub title: Option<&'a [u8]>,
     /// The name of the organism of the Bioseq's first source (a database sequence's), from which
     /// `GenerateDefline` makes an empty title (`report::defline::BioseqFacts::taxname`).
@@ -91,33 +97,21 @@ pub(crate) struct MaskInfoWriter {
     algo_id: i32,
     program: FilterProgram,
     options: Vec<u8>,
-    /// `m_ListOfMasks`: the first Seq-id and the mask of each sequence with a mask.
+    /// `m_ListOfMasks`: the Seq-id that names each sequence with a mask (`seq_id`) and its mask.
     masks: Vec<(ParsedSeqId, Vec<(u32, u32)>)>,
 }
 
 impl MaskWriter {
-    /// `CMaskWriterBlastDbMaskInfo(os, format, algo_id, filt_program, algo_options)`;
+    /// `CMaskWriterFasta` (`-hard_masking`: `N` instead of lower case).
+    pub(crate) fn fasta(hard_masking: bool) -> Self {
+        MaskWriter::Fasta { hard_masking }
+    }
+
+    /// The `CMaskWriterBlastDbMaskInfo` constructor (stream, format, algorithm id, filtering
+    /// program and algorithm options);
     /// `serial` is `None` for the format `interval`.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_blastdb_maskinfo.cpp:45-54
-    /// ```c++
-    ///     m_BlastDbMaskInfo.Reset(new CBlast_db_mask_info());
-    ///     m_BlastDbMaskInfo->SetAlgo_id(algo_id);
-    ///     m_BlastDbMaskInfo->SetAlgo_program((int)filt_program);
-    ///     m_BlastDbMaskInfo->SetAlgo_options(algo_options);
-    ///
-    ///     if (format == "maskinfo_asn1_bin") {
-    ///         m_OutputFormat = eSerial_AsnBinary;
-    ///     } else if (format == "maskinfo_asn1_text") {
-    ///         m_OutputFormat = eSerial_AsnText;
-    ///     } else if (format == "maskinfo_xml") {
-    ///         m_OutputFormat = eSerial_Xml;
-    ///     } else if (format == "interval") {
-    ///         m_OutputFormat = eSerial_None;  // N.B.: used to signal interval format
-    ///     } else {
-    ///         throw runtime_error("Invalid output format: " + format);
-    ///     }
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_blastdb_maskinfo.cpp:45-67
     pub(crate) fn mask_info(
         serial: Option<Serial>,
         algo_id: i32,
@@ -127,97 +121,70 @@ impl MaskWriter {
         MaskWriter::MaskInfo(MaskInfoWriter::new(serial, algo_id, program, options))
     }
 
-    /// `Print(bsh, mask, parsed_id)` of the writer; `diag` takes the posts of the serial
-    /// stream (`write_document`).
+    /// `Print` of the writer, given `bsh`, the mask and `parsed_id`, into `out` in NCBI's
+    /// insertions and flushes (`CutBuffer`: a text on standard error between two records comes
+    /// after NCBI's last write, `ncbi_app::Diag`); `diag` takes the posts of the serial stream
+    /// (`write_document`).
+    ///
+    /// The definition line of the `interval` and `fasta` writers is one insertion followed by
+    /// `endl` (a `put` of the line feed and a flush). Each interval line is four insertions (the
+    /// two numbers, ` - ` and the line feed); each `acclist` line six (the id, a tab, a number, a
+    /// tab, a number, the line feed); each FASTA line of letters two (the letters, the line feed).
     pub(crate) fn print(
         &mut self,
         seq: &MaskedBioseq<'_>,
         mask: &[(u32, u32)],
         parsed_id: bool,
-        out: &mut dyn Write,
+        out: &mut dyn ReportWrite,
         diag: &mut Diag,
     ) -> Result<(), WriteError> {
         match self {
             MaskWriter::Interval => {
                 // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_int.cpp:41-56
-                // ```c++
-                //     PrintId( bsh, parsed_id );
-                //     os << endl;
-                //     PrintMasks(os, mask);
-                // ...
-                //     ITERATE(TMaskList, i, mask) {
-                //         os << i->first << " - " << i->second << "\n";
-                //     }
-                // ```
-                let mut text = id_to_string(seq, parsed_id)?;
-                text.push(b'\n');
+                let mut text = CutBuffer::default();
+                text.insertion(&id_to_string(seq, parsed_id)?);
+                text.endl();
                 interval_lines(mask, &mut text);
-                out.write_all(&text)?;
+                text.write_to(out)?;
             }
             MaskWriter::Tabular => {
                 // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_tab.cpp:40-49
-                // ```c++
-                //     const string id = IdToString(bsh, parsed_id);
-                //     ITERATE(TMaskList, i, mask) {
-                //         os << id << "\t" << i->first << "\t" << i->second << "\n";
-                //     }
-                // ```
                 let id = id_to_string(seq, parsed_id)?;
-                let mut text = Vec::new();
+                let mut text = CutBuffer::default();
+                let mut number = Vec::with_capacity(10);
                 for &(from, to) in mask {
-                    text.extend_from_slice(&id);
-                    text.extend_from_slice(format!("\t{from}\t{to}\n").as_bytes());
+                    text.insertion(&id);
+                    text.insertion(b"\t");
+                    number.clear();
+                    push_decimal(&mut number, i64::from(from));
+                    text.insertion(&number);
+                    text.insertion(b"\t");
+                    number.clear();
+                    push_decimal(&mut number, i64::from(to));
+                    text.insertion(&number);
+                    text.insertion(b"\n");
                 }
-                out.write_all(&text)?;
+                text.write_to(out)?;
             }
             MaskWriter::Fasta { hard_masking } => {
-                let mut text = id_to_string(seq, parsed_id)?;
-                text.push(b'\n');
-                fasta_letters(seq.iupac, mask, *hard_masking, &mut text);
-                out.write_all(&text)?;
+                let id = id_to_string(seq, parsed_id)?;
+                fasta_letters(&id, seq.iupac, mask, *hard_masking, out)?;
             }
             MaskWriter::SeqLoc(serial) => {
-                // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_seqloc.cpp:63-90
-                // ```c++
-                //     if (mask.empty()) {
-                //         return;
-                //     }
-                //     ...
-                //     CConstRef<CSeq_id> id = bsh.GetSeqId();
-                //     CSeq_loc seqloc(const_cast<CSeq_id&>(*id), masked_ranges);
-                //     switch (m_OutputFormat) {
-                //     case eSerial_AsnBinary:
-                //         os << MSerial_AsnBinary << seqloc;
-                //     ...
-                // ```
+                // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_seqloc.cpp:61-90
                 if mask.is_empty() {
                     return Ok(());
                 }
                 let mut bytes = Vec::new();
-                let document = Document::SeqLoc(first_id(seq), mask);
+                let document = Document::SeqLoc(seq_id(seq), mask);
                 write_document(*serial, &document, &mut bytes, out, diag)?;
+                // The object stream's buffer, then its `Close`'s flush of the stream.
                 out.write_all(&bytes)?;
+                out.ncbi_flush()?;
             }
             MaskWriter::MaskInfo(writer) => {
-                // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_blastdb_maskinfo.cpp:138-176
-                // ```c++
-                // void CMaskWriterBlastDbMaskInfo::Print( const objects::CSeq_id& id,
-                //                                         const TMaskList & mask )
-                // {
-                //     if (mask.empty()) {
-                //         return;
-                //     }
-                //     ...
-                //     CRef<CSeq_loc> seqloc(new CSeq_loc(const_cast<CSeq_id&>(id),
-                //                                        masked_ranges));
-                //     CRef<CBlast_mask_list> mask_list(new CBlast_mask_list);
-                //     mask_list->SetMasks().push_back(seqloc);
-                //     mask_list->SetMore(true);
-                //     m_ListOfMasks.push_back(mask_list);
-                // ...
-                //     Print(*bsh.GetSeqId(), mask);
-                // ```
-                writer.print_id(first_id(seq), mask, out)?;
+                // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_blastdb_maskinfo.cpp:137-176
+                writer.print_id(seq_id(seq), mask, out)?;
             }
         }
         Ok(())
@@ -228,37 +195,72 @@ impl MaskWriter {
     /// write nothing.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_blastdb_maskinfo.cpp:89-106
-    /// ```c++
-    ///     if (m_ListOfMasks.empty()) {
-    ///         CRef<CBlast_mask_list> empty_list(new CBlast_mask_list);
-    ///         empty_list->SetMasks();
-    ///         empty_list->SetMore(false);
-    ///         m_ListOfMasks.push_back(empty_list);
-    ///     }
-    ///
-    ///     x_ConsolidateListOfMasks();
-    ///     m_BlastDbMaskInfo->SetMasks(*m_ListOfMasks.front());
-    ///     s_WriteObject(m_BlastDbMaskInfo, os, m_OutputFormat);
-    /// ```
     /// (`x_ConsolidateListOfMasks`, :108-136, moves the Seq-loc of each list into one list and
     /// sets its `more` to false.)
     /// (`m_OutputFormat` `eSerial_None`, the format `interval`, writes nothing either.)
-    pub(crate) fn finish(self, out: &mut dyn Write, diag: &mut Diag) -> Result<(), WriteError> {
+    /// The object written, `None` for a writer that writes none.
+    pub(crate) fn finish(
+        self,
+        out: &mut dyn ReportWrite,
+        diag: &mut Diag,
+    ) -> Result<Option<WrittenObject>, WriteError> {
         let MaskWriter::MaskInfo(writer) = self else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(serial) = writer.serial else {
-            return Ok(());
+            return Ok(None);
         };
         let mut bytes = Vec::new();
         write_document(serial, &Document::MaskInfo(&writer), &mut bytes, out, diag)?;
+        // The object stream's buffer, then its `Close`'s flush of the stream.
         out.write_all(&bytes)?;
-        Ok(())
+        out.ncbi_flush()?;
+        Ok(Some(WrittenObject {
+            length: bytes.len(),
+            serial,
+            writer,
+        }))
     }
 }
 
+/// The object that a `maskinfo_*` writer wrote (`MaskWriter::finish`): its length and what
+/// writes it again in NCBI's pieces where its output failed (`pieces`).
+pub(crate) struct WrittenObject {
+    pub(crate) length: usize,
+    serial: Serial,
+    writer: MaskInfoWriter,
+}
+
+impl WrittenObject {
+    /// NCBI's insertions of the object into its output stream (the writes of NCBI's serial
+    /// buffer, `COStreamBuffer`: the sizes of `Traced::pieces`), from the object written again.
+    pub(crate) fn pieces(&self) -> Vec<usize> {
+        let document = Document::MaskInfo(&self.writer);
+        let mut out = Vec::new();
+        match self.serial {
+            Serial::AsnText => {
+                traced_pieces(Traced::new(AsnTextEncoder::new(&mut out), 0), &document)
+            }
+            Serial::AsnBinary => {
+                traced_pieces(Traced::new(AsnBinaryEncoder::new(&mut out), 0), &document)
+            }
+            Serial::Xml => traced_pieces(
+                Traced::xml(XmlEncoder::ncbi_object(&mut out, module(&document)), 0),
+                &document,
+            ),
+        }
+    }
+}
+
+/// `encode` through `enc` and the pieces of NCBI's serial buffer.
+fn traced_pieces<E: Encoder>(mut enc: Traced<E>, document: &Document<'_>) -> Vec<usize> {
+    encode(&mut enc, document);
+    enc.pieces().iter().map(|piece| piece.size).collect()
+}
+
 impl MaskInfoWriter {
-    /// `CMaskWriterBlastDbMaskInfo(os, format, algo_id, filt_program, algo_options)`, quoted at
+    /// The `CMaskWriterBlastDbMaskInfo` constructor (stream, format, algorithm id, filtering
+    /// program and algorithm options), cited at
     /// `MaskWriter::mask_info`.
     pub(crate) fn new(
         serial: Option<Serial>,
@@ -275,38 +277,24 @@ impl MaskInfoWriter {
         }
     }
 
-    /// `CMaskWriterBlastDbMaskInfo::Print(id, mask)`: nothing for an empty mask; with the
+    /// `CMaskWriterBlastDbMaskInfo::Print` of an id and a mask: nothing for an empty mask; with the
     /// format `interval`, the intervals at once (`CMaskWriterInt::PrintMasks`, no id); else
     /// the mask is kept for the object that `finish` writes.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_blastdb_maskinfo.cpp:138-150
-    /// ```c++
-    /// void CMaskWriterBlastDbMaskInfo::Print( const objects::CSeq_id& id,
-    ///                                         const TMaskList & mask )
-    /// {
-    ///     if (mask.empty()) {
-    ///         return;
-    ///     }
-    ///
-    ///     if (m_OutputFormat == eSerial_None) {
-    ///         // assume interval output format and return
-    ///         CMaskWriterInt::PrintMasks(os, mask);
-    ///         return;
-    ///     }
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_blastdb_maskinfo.cpp:137-150
     pub(crate) fn print_id(
         &mut self,
         id: &ParsedSeqId,
         mask: &[(u32, u32)],
-        out: &mut dyn Write,
+        out: &mut dyn ReportWrite,
     ) -> Result<(), WriteError> {
         if mask.is_empty() {
             return Ok(());
         }
         if self.serial.is_none() {
-            let mut text = Vec::new();
+            let mut text = CutBuffer::default();
             interval_lines(mask, &mut text);
-            out.write_all(&text)?;
+            text.write_to(out)?;
             return Ok(());
         }
         self.masks.push((id.clone(), mask.to_vec()));
@@ -314,28 +302,51 @@ impl MaskInfoWriter {
     }
 }
 
-/// `CMaskWriterInt::PrintMasks`: one line `from - to` for each interval.
+/// `CMaskWriterInt::PrintMasks`: one line `from - to` for each interval, four insertions (the
+/// numbers, ` - `, the line feed).
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_int.cpp:50-56
-/// ```c++
-/// void CMaskWriterInt::PrintMasks(CNcbiOstream& os, const TMaskList& mask)
-/// {
-///     ITERATE(TMaskList, i, mask) {
-///         os << i->first << " - " << i->second << "\n";
-///     }
-/// }
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_int.cpp:49-56
 /// The lines are added to `text`.
-fn interval_lines(mask: &[(u32, u32)], text: &mut Vec<u8>) {
+fn interval_lines(mask: &[(u32, u32)], text: &mut CutBuffer) {
+    let mut number = Vec::with_capacity(10);
     for &(from, to) in mask {
-        // Writing to a `Vec<u8>` does not fail.
-        let _ = writeln!(text, "{from} - {to}");
+        number.clear();
+        push_decimal(&mut number, i64::from(from));
+        text.insertion(&number);
+        text.insertion(b" - ");
+        number.clear();
+        push_decimal(&mut number, i64::from(to));
+        text.insertion(&number);
+        text.insertion(b"\n");
     }
 }
 
-/// `bsh.GetSeqId()`: the first Seq-id of the sequence.
-fn first_id<'a>(seq: &MaskedBioseq<'a>) -> &'a ParsedSeqId {
-    seq.ids.first().expect("a sequence has a Seq-id")
+/// `bsh.GetSeqId()`: the Seq-id of the sequence's access handle, as the handles that outlive the
+/// sequence give it back (`MaskedBioseq::handle_seq_id`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_handle.cpp:128-131
+fn seq_id<'s>(seq: &'s MaskedBioseq<'_>) -> &'s ParsedSeqId {
+    seq.handle_seq_id
+        .as_ref()
+        .unwrap_or_else(|| access_seq_id(seq.ids))
+}
+
+/// The Seq-id of `CBioseq_Handle::GetAccessSeq_id_Handle()` of a sequence whose Seq-ids are `ids`
+/// (a handle of `CBioseq_CI` has no Seq-id of its own): its first gi, else its first Textseq-id,
+/// else its first Seq-id. A gi of 0 is not a gi there (`IsGi()` asks for a non-zero packed
+/// value, and gi 0's handle packs 0): `>gi|0|gb|AB000001.1|` is named `genbank`, `>lcl|x|gi|0`
+/// `local`, and only a sequence whose first id is gi 0 and that has no Textseq-id `gi 0`.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_handle.cpp:939-985
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2102-2106
+/// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:279-282
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:609-627
+pub(crate) fn access_seq_id(ids: &[ParsedSeqId]) -> &ParsedSeqId {
+    ids.iter()
+        .find(|id| matches!(id, ParsedSeqId::Gi(gi) if *gi != 0))
+        .or_else(|| ids.iter().find(|id| id.textseq().is_some()))
+        .or_else(|| ids.first())
+        .expect("a sequence has a Seq-id")
 }
 
 /// The object of one document.
@@ -346,16 +357,16 @@ enum Document<'a> {
     MaskInfo(&'a MaskInfoWriter),
 }
 
-/// `os << MSerial_<format> << object`: one document in `serial` appended to `out`. A byte that
-/// NCBI's stream writes as `#` with an error message (`ReplacedChar`) makes the encoder report
-/// `NonVisibleChar`; such a document is written again through `Traced` and its messages are
-/// posted (`rewrite_and_post`, which writes the start of the document to `stream` before them),
-/// before the caller writes the rest of `out` to `stream`.
+/// The stream `os` given `MSerial_<format>` and then the object: one document in `serial` appended
+/// to `out`. A byte that NCBI's stream writes as `#` with an error message (`ReplacedChar`) makes
+/// the encoder report `NonVisibleChar`; such a document is written again through `Traced` and its
+/// messages are posted (`rewrite_and_post`, which writes the start of the document to `stream`
+/// before them), before the caller writes the rest of `out` to `stream`.
 fn write_document(
     serial: Serial,
     document: &Document<'_>,
     out: &mut Vec<u8>,
-    stream: &mut dyn Write,
+    stream: &mut dyn ReportWrite,
     diag: &mut Diag,
 ) -> Result<(), WriteError> {
     let start = out.len();
@@ -388,10 +399,10 @@ fn module(document: &Document<'_>) -> &'static str {
 
 /// `document` written again from `start` of `out` through `Traced`, and NCBI's posts of the
 /// bytes that its stream replaced (`Diag::post_replaced`), which come while the document is
-/// written, NCBI's `cerr` tied to `cout`: each after the output written before and the bytes of
-/// the document that NCBI's serial buffer (`COStreamBuffer`, `Traced`) had written to the output
-/// by then (`Posted::written`), which go to `stream` first and leave `out`. The error of the
-/// second writing, if any.
+/// written: each after the bytes of the document that NCBI's serial buffer (`COStreamBuffer`,
+/// `Traced`) had written to the output by then (`Posted::written`, one insertion), which go to
+/// `stream` first and leave `out`; the post makes NCBI's writes of the output first (`cerr`'s tie,
+/// `Diag`). The error of the second writing, if any.
 #[cold]
 #[inline(never)]
 fn rewrite_and_post(
@@ -399,7 +410,7 @@ fn rewrite_and_post(
     document: &Document<'_>,
     out: &mut Vec<u8>,
     start: usize,
-    stream: &mut dyn Write,
+    stream: &mut dyn ReportWrite,
     diag: &mut Diag,
 ) -> io::Result<Option<SerialError>> {
     out.truncate(start);
@@ -421,8 +432,10 @@ fn rewrite_and_post(
                 stream.write_all(&out[handed..written])?;
                 handed = written;
             }
-            let _ = stream.flush();
             diag.post_replaced(std::slice::from_ref(&posted.replaced));
+            if diag.closed() {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
         }
         out.drain(start..handed);
     }
@@ -482,26 +495,16 @@ fn encode<E: Encoder>(enc: &mut E, document: &Document<'_>) -> Option<SerialErro
 }
 
 /// `CMaskWriter::IdToString`: `>`, with `-parse_seqids` the Seq-ids in FASTA form
-/// (`GetStringDescr(eFormat_FastA)`) and a space, then `CDeflineGenerator::GenerateDefline`.
+/// (`GetStringDescr` with `eFormat_FastA`, which ranks the ids for a protein when the Bioseq is one:
+/// segmasker's `lcl|a|sp|P12345|` is `sp|P12345|`) and a space, then
+/// `CDeflineGenerator::GenerateDefline`.
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer.cpp:46-55
-/// ```c++
-/// string CMaskWriter::IdToString( objects::CBioseq_Handle& bsh, bool parsed_id )
-/// {
-///     CNcbiOstrstream oss;
-///     oss << ">";
-///     if( parsed_id ) {
-///         oss << CSeq_id::GetStringDescr(*bsh.GetCompleteBioseq(),
-///                                        CSeq_id::eFormat_FastA) + " ";
-///     }
-///     oss << sequence::CDeflineGenerator().GenerateDefline(bsh);
-///     return CNcbiOstrstreamToString(oss);
-/// }
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer.cpp:46-65
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2347-2375
 fn id_to_string(seq: &MaskedBioseq<'_>, parsed_id: bool) -> Result<Vec<u8>, WriteError> {
     let mut text = vec![b'>'];
     if parsed_id {
-        bioseq_fasta(seq.ids, false, &mut text);
+        bioseq_fasta(seq.ids, seq.protein, &mut text);
         text.push(b' ');
     }
     let mut facts = bioseq_facts(seq.ids);
@@ -521,50 +524,124 @@ fn id_to_string(seq: &MaskedBioseq<'_>, parsed_id: bool) -> Result<Vec<u8>, Writ
     Ok(text)
 }
 
-/// The letters of `CMaskWriterFasta::Print`: lines of 60, the masked letters in lower case
-/// (`N` with `-hard_masking`).
+/// `CMaskWriterFasta::Print` of the definition line `id` and the letters `iupac`: the line and
+/// `endl`, then lines of 60 letters, the masked letters in lower case (`N` with `-hard_masking`),
+/// each line two insertions (the letters, then a line feed of one byte).
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_fasta.cpp:57-100
-/// ```c++
-///         string accumulator;
-///         TMaskList::const_iterator imask = mask.begin();
-///
-///         for( TSeqPos i = 0; i < data.size(); ++i )
-///         {
-///             char letter = data[i];
-///
-///             if( imask != mask.end() && i >= imask->first ) {
-///                 if( i <= imask->second ) {
-///                 	if(m_HardMasking) {
-///                 		letter = 'N';
-///                 	}
-///                 	else {
-///                 		letter = tolower((unsigned char) letter);
-///                 	}
-/// 				}
-///                 else
-///                 {
-///                     ++imask;
-///
-///                     if(imask != mask.end()
-///                         && i >= imask->first && i <= imask->second ) {
-///                     	... (the same)
-/// 					}
-///                 }
-///             }
-///
-///             accumulator.append( 1, letter );
-///
-///             if( !((i + 1)%60) )
-///             {
-///                 os << accumulator << "\n";
-///                 accumulator = "";
-///             }
-///         }
-///
-///         if( accumulator.length() ) os << accumulator << "\n";
-/// ```
-fn fasta_letters(iupac: &[u8], mask: &[(u32, u32)], hard_masking: bool, out: &mut Vec<u8>) {
+/// NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_fasta.cpp:46-101
+/// Lines are written straight into NCBI's stream buffer (`with_stream_inserter`) with one lock
+/// per record and zero intermediate `CutBuffer` allocation, masking each 60-letter line in place.
+fn fasta_letters(
+    id: &[u8],
+    iupac: &[u8],
+    mask: &[(u32, u32)],
+    hard_masking: bool,
+    out: &mut dyn ReportWrite,
+) -> io::Result<()> {
+    const LINE: usize = 60;
+    with_stream_inserter(out, &mut |ins| {
+        ins.insert(id)?;
+        ins.put(b'\n')?;
+        ins.ncbi_flush()?;
+        if iupac.is_empty() {
+            return Ok(());
+        }
+        let mut imask = 0;
+        let mut pos = 0usize;
+        let len = iupac.len();
+        if ins.room() == usize::MAX {
+            let mut chunk = [0u8; 64 * (LINE + 1)];
+            let mut used = 0;
+            for letters in iupac.chunks(LINE) {
+                let start = used;
+                chunk[used..used + letters.len()].copy_from_slice(letters);
+                mask_line(
+                    &mut chunk[start..start + letters.len()],
+                    pos as u64,
+                    mask,
+                    &mut imask,
+                    hard_masking,
+                );
+                chunk[start + letters.len()] = b'\n';
+                used += letters.len() + 1;
+                pos += letters.len();
+                if used == chunk.len() {
+                    ins.insert(&chunk[..used])?;
+                    used = 0;
+                }
+            }
+            if used > 0 {
+                ins.insert(&chunk[..used])?;
+            }
+            return Ok(());
+        }
+        while pos < len {
+            let room = ins.room();
+            if room > 1 {
+                let avail = room - 1;
+                let rem_letters = len - pos;
+                let full_lines = rem_letters / LINE;
+                let take_lines = (avail / (LINE + 1)).min(full_lines);
+                let tail_letters = rem_letters - take_lines * LINE;
+                let tail_bytes = if tail_letters > 0 {
+                    tail_letters + 1
+                } else {
+                    0
+                };
+                let take_tail = take_lines == full_lines
+                    && tail_bytes > 0
+                    && take_lines * (LINE + 1) + tail_bytes <= avail;
+                let batch_bytes = take_lines * (LINE + 1) + if take_tail { tail_bytes } else { 0 };
+                if batch_bytes > 0 {
+                    let batch_letters =
+                        take_lines * LINE + if take_tail { tail_letters } else { 0 };
+                    let slice = &iupac[pos..pos + batch_letters];
+                    let mut p = pos as u64;
+                    if ins.push_within_room(batch_bytes, |dst| {
+                        for letters in slice.chunks(LINE) {
+                            let at = dst.len();
+                            dst.extend_from_slice(letters);
+                            mask_line(&mut dst[at..], p, mask, &mut imask, hard_masking);
+                            dst.push(b'\n');
+                            p += letters.len() as u64;
+                        }
+                    })? {
+                        pos += batch_letters;
+                        continue;
+                    }
+                }
+            }
+            let end = (pos + LINE).min(len);
+            let n = end - pos;
+            let mut line = [0u8; LINE];
+            line[..n].copy_from_slice(&iupac[pos..end]);
+            mask_line(&mut line[..n], pos as u64, mask, &mut imask, hard_masking);
+            ins.insert(&line[..n])?;
+            ins.insert(b"\n")?;
+            pos = end;
+        }
+        Ok(())
+    })
+}
+
+/// NCBI's walk over the mask for the letters of one line, the first at `pos`: a letter at or
+/// past the start of interval `imask` is masked while within it; past its end, the walk takes
+/// the next interval (one step per letter) and masks the letter if it is within that one
+/// (NCBI's loop cited at [`fasta_letters`]).
+fn mask_line(
+    line: &mut [u8],
+    pos: u64,
+    mask: &[(u32, u32)],
+    imask: &mut usize,
+    hard_masking: bool,
+) {
+    // A letter before the start of interval `imask` changes neither itself nor `imask`, so a
+    // line that ends before that start is left as it is.
+    match mask.get(*imask) {
+        None => return,
+        Some(&(first, _)) if pos + line.len() as u64 <= u64::from(first) => return,
+        Some(_) => {}
+    }
     let masked = |letter: u8| {
         if hard_masking {
             b'N'
@@ -572,52 +649,26 @@ fn fasta_letters(iupac: &[u8], mask: &[(u32, u32)], hard_masking: bool, out: &mu
             letter.to_ascii_lowercase()
         }
     };
-    let mut imask = 0;
-    let mut line = 0;
-    for (i, &letter) in iupac.iter().enumerate() {
-        let i_pos = i as u64;
-        let mut letter = letter;
-        if let Some(&(first, second)) = mask.get(imask) {
+    let mut i_pos = pos;
+    for letter in line {
+        if let Some(&(first, second)) = mask.get(*imask) {
             if i_pos >= u64::from(first) {
                 if i_pos <= u64::from(second) {
-                    letter = masked(letter);
+                    *letter = masked(*letter);
                 } else {
-                    imask += 1;
-                    if let Some(&(first, second)) = mask.get(imask) {
+                    *imask += 1;
+                    if let Some(&(first, second)) = mask.get(*imask) {
                         if i_pos >= u64::from(first) && i_pos <= u64::from(second) {
-                            letter = masked(letter);
+                            *letter = masked(*letter);
                         }
                     }
                 }
             }
         }
-        out.push(letter);
-        line += 1;
-        if line == 60 {
-            out.push(b'\n');
-            line = 0;
-        }
-    }
-    if line > 0 {
-        out.push(b'\n');
+        i_pos += 1;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fasta_letters_follow_ncbis_one_step_mask_iterator() {
-        // A mask list where one position passes two intervals: NCBI advances the iterator
-        // once per position, so the second interval [3, 3] after [0, 1] is reached at 2 and
-        // its letter 3 is masked; a third interval right after is reached only at its own
-        // positions.
-        let mut out = Vec::new();
-        fasta_letters(b"ACGTACGT", &[(0, 1), (3, 3), (4, 5)], false, &mut out);
-        assert_eq!(out, b"acGtacGT\n");
-        let mut out = Vec::new();
-        fasta_letters(&[b'A'; 61], &[(59, 60)], true, &mut out);
-        assert_eq!(&out[..], [&[b'A'; 59][..], b"N\nN\n"].concat());
-    }
-}
+#[path = "writer_tests.rs"]
+mod tests;

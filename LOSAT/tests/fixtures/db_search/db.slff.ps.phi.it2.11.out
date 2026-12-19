@@ -1,0 +1,42 @@
+
+Query_1 tk30 first 30 res.. : Filtering resulted in an empty database. 
+Results from round 1
+
+
+Query= tk30 first 30 residues of YP_009220601.1
+
+Length=30
+1 occurrence(s) of pattern: 
+[AG]-X(4)-G-K-[ST] at position(s) 20 of query sequence
+pattern probability=8.338e-05
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 173
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [psiblast] To obtain better run time performance,
+ please run blastdb_aliastool -seqid_file_in <INPUT_FILE_NAME> -seqid_file_out
+ <OUT_FILE_NAME> and use <OUT_FILE_NAME> as the argument to -seqidlist"
+    }
+  }
+}

@@ -1,27 +1,28 @@
-//! Three parts of a BLASTX run (`native::run_inner`), each called once at its place: the set-up of
+//! Four parts of a BLASTX run (`native::run_inner`), each called once at its place: the set-up of
 //! the run's options, with the search strategy file and the requests of the BLAST archive and of
-//! the search strategy (`RunSetup::open`), the read of the `-subject` file (`read_subjects`), and
-//! the BLAST archive of one query batch (`ArchiveBatch::write`, outfmt 11).
+//! the search strategy (`RunSetup::open`), the read of the `-subject` file (`read_subjects`), the
+//! open of the database of `-db` (`open_database`), and the BLAST archive of one query batch
+//! (`ArchiveBatch::write`, outfmt 11).
 //!
 //! The NCBI reference for the set-up of the options (`CBlastAppArgs::SetOptions`, whose argument
 //! handlers process the options and read the `-subject` file) is at `RunSetup::open`.
 //!
 //! This module is a child of `native` for the functions of that file it calls (`reported_error`,
-//! `archive_error`, `subject_input_error`, `reader_warning`, `batch_titles`, `ReportedAsks`). Each
+//! `archive_error`, `batch_titles`, `ReportedAsks`, `check_subject_finds`). Each
 //! function is the statements of `run_inner` at its place, in their order.
 
-use super::{
-    archive_error, batch_titles, reader_warning, reported_error, subject_input_error, ReportedAsks,
-};
+use super::{archive_error, batch_titles, reported_error, ReportedAsks};
 use crate::algorithm::blastx::args::{
     BlastxArgs, ProgramName, ResolvedOptions, SemanticOptionsError,
 };
 use crate::algorithm::blastx::database::{BlastxDatabase, ReportedSubjects};
-use crate::algorithm::blastx::input::{parse_fasta_stream_keeping, FastaRecord, FastaStream};
+use crate::algorithm::blastx::input::FastaRecord;
+use crate::algorithm::blastx::input_source::from_upper;
 use crate::algorithm::blastx::runtime::BatchResults;
 use crate::algorithm::blastx::subjects::Subjects;
 use crate::algorithm::blastx::{archive, seqalign};
-use crate::blastinput::app::{self, FormatChoice, Program};
+use crate::blastinput::app::{self, EarlyFormat, Program};
+use crate::blastinput::fasta_reader;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::blastinput::query_batch::QueryScopes;
 use crate::blastinput::seq_range::SequenceRange;
@@ -39,12 +40,8 @@ use std::{cell::RefCell, io::Write, sync::Arc};
 /// (`BlastxArgs::resolve`; a semantic error is raised later, where NCBI's handlers raise it).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3629-3630
-/// ```c++
-///     CRef<CBlastOptionsHandle> retval(x_CreateOptionsHandle(locality, args));
-///     CBlastOptions& opts = retval->SetOptions();
-/// ```
 pub(super) struct RunSetup {
-    pub(super) choice: FormatChoice,
+    pub(super) choice: EarlyFormat,
     pub(super) archive: Option<ArchiveHandle>,
     pub(super) strategy: Option<StrategyExport>,
     pub(super) resolution: Result<ResolvedOptions>,
@@ -57,10 +54,6 @@ impl RunSetup {
     /// `resolve` that is not a semantic one is returned here.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3584-3585
-    /// ```c++
-    /// CRef<CBlastOptionsHandle>
-    /// CBlastAppArgs::SetOptions(const CArgs& args)
-    /// ```
     pub(super) fn open(
         args: &BlastxArgs,
         settings: &ApplicationSettings,
@@ -69,37 +62,21 @@ impl RunSetup {
         strategy_slot: &mut Option<StrategyExport>,
     ) -> Result<Self> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3631-3639
-        // ```c++
-        //     NON_CONST_ITERATE(TBlastCmdLineArgs, arg, m_Args) {
-        //         (*arg)->ExtractAlgorithmOptions(args, opts);
-        //     }
-        //
-        //     m_IsUngapped = !opts.GetGappedMode();
-        //     try { retval->Validate(); }
-        //     catch (const CBlastException& e) {
-        //         NCBI_THROW(CInputException, eInvalidInput, e.GetMsg());
-        //     }
-        // ```
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
-        // ```c++
-        //     if (GetExportSearchStrategyStream(args) ||
-        //            m_FormattingArgs->ArchiveFormatRequested(args)) {
-        //         locality = CBlastOptions::eBoth;
-        //     }
-        // ```
         // `ArchiveFormatRequested` parses `-outfmt` (blast_args.cpp:2745-2748) before the
         // option handlers run, with NCBI's errors; a format that NCBI runs and LOSAT does not
         // write is rejected there too. The custom tabular fields are read as NCBI reads them
         // (`ResolvedOptions::tabular`).
         // `GetExportSearchStrategyStream` comes first: it creates the search strategy file
-        // (`strategy::open_strategy_file`), which an error after it leaves empty.
+        // (`strategy::open_strategy_file`), which an error after it leaves empty; with it a value
+        // that does not parse is left to the formatting handler (`app::early_format_choice`).
         let strategy_file = crate::report::archive::strategy::open_strategy_file(
             args.export_search_strategy.as_deref(),
-            args.out.as_deref(),
-            program.upper,
+            program.refusal,
         )?;
-        let choice = app::parse_formatting_string(&args.outfmt)?;
-        let format = app::report_format(&choice, Program::Blastx, args.out.as_deref())?;
+        let outfmt_bytes = crate::utils::os_bytes::os_str_bytes(&args.outfmt);
+        let choice = app::early_format_choice(&outfmt_bytes, strategy_file.is_some())?;
+        let format = choice.report_format(Program::Blastx, args.out.as_deref())?;
         // The BLAST archive (outfmt 11): its request, before anything is read or written.
         // The error archives follow the `-outfmt` text (`writes_error_archive`).
         // The run's options handle, which its archive and its search strategy share.
@@ -109,31 +86,30 @@ impl RunSetup {
             format == Some(app::ReportFormat::ArchiveFormat),
             &options_handle,
         )
-        .map(|handle| handle.with_outfmt_text(&args.outfmt));
+        .map(|handle| handle.with_outfmt_text(&outfmt_bytes));
         archive_slot.clone_from(&archive);
         // The search strategy's request, with the archive's options handle.
         let strategy = strategy_file.map(|file| {
-            crate::report::archive::strategy::StrategyExport::for_run(
+            crate::report::archive::strategy::StrategyExport::for_args(
+                args,
                 file,
-                archive::option_inputs(args),
-                choice.number,
-                crate::report::archive::strategy::HitlistArgs {
-                    max_target_seqs: args.max_target_seqs.map(|count| count as usize),
-                    num_descriptions: args.num_descriptions,
-                    num_alignments: args.num_alignments,
-                },
-                args.db.as_deref().map(crate::seqdb::db_argument_name),
+                choice.number(),
                 &options_handle,
             )
         });
         strategy_slot.clone_from(&strategy);
         // Preserve explicit product refusals; defer supported semantic failures
         // until subject and standard query/output streams have been extracted.
-        let mut resolution = match args.resolve() {
-            Err(error) if error.downcast_ref::<SemanticOptionsError>().is_none() => {
-                return Err(error)
-            }
-            resolution => resolution,
+        // A deferred `-outfmt` value is read again by the formatting handler (`at_formatting_handler`),
+        // which fails with NCBI's error after the errors of the arguments that come before it.
+        let mut resolution = match &choice {
+            EarlyFormat::Deferred => Err(SemanticOptionsError::from(String::new()).into()),
+            EarlyFormat::Parsed(_) => match args.resolve() {
+                Err(error) if error.downcast_ref::<SemanticOptionsError>().is_none() => {
+                    return Err(error)
+                }
+                resolution => resolution,
+            },
         };
         // An ungapped search's `-matrix` that NCBI's tables do not have is looked for as a file when
         // NCBI sets up a query batch (`ApplicationSettings::matrix_file`): the first batch is refused
@@ -142,17 +118,6 @@ impl RunSetup {
             options.find_matrix_file(&settings.matrix_search)?;
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3157-3165
-        // ```c++
-        //
-        //     arg_desc.AddDefaultKey(kArgNumThreads, "int_value",
-        //                            "Number of threads (CPUs) to use in the BLAST search",
-        //                            CArgDescriptions::eInteger,
-        //                            NStr::IntToString(kDfltValue));
-        //     arg_desc.SetConstraint(kArgNumThreads,
-        //                            new CArgAllowValuesGreaterThanOrEqual(kMinValue));
-        //     arg_desc.SetDependency(kArgNumThreads,
-        //                            CArgDescriptions::eExcludes,
-        // ```
         // Existing LOSAT search-scoped pool validates the explicit thread contract
         // before input/output side effects; serial WASI remains explicitly serial.
         crate::utils::threading::validate_threads(args.num_threads as usize)?;
@@ -172,11 +137,6 @@ impl RunSetup {
 /// archive (`early_archive_error`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2525-2527
-/// ```c++
-///     } else if (args.Exist(kArgSubject) && args[kArgSubject]) {
-///
-///         CNcbiIstream* subj_input_stream = NULL;
-/// ```
 pub(super) struct SubjectRead<'a> {
     pub(super) args: &'a BlastxArgs,
     pub(super) settings: &'a ApplicationSettings,
@@ -192,11 +152,6 @@ pub(super) struct SubjectRead<'a> {
 /// interval and the records, not yet cut to it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2463-2465
-/// ```c++
-/// void
-/// CBlastDatabaseArgs::ExtractAlgorithmOptions(const CArgs& args,
-///                                             CBlastOptions& opts)
-/// ```
 pub(super) fn read_subjects(
     input: SubjectRead<'_>,
 ) -> Result<(Option<SequenceRange>, Vec<FastaRecord>)> {
@@ -211,18 +166,6 @@ pub(super) fn read_subjects(
         early_archive_error,
     } = input;
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2540-2556
-    // ```c++
-    //         TSeqRange subj_range;
-    //         if (args.Exist(kArgSubjectLocation) && args[kArgSubjectLocation]) {
-    //             subj_range =
-    //                 ParseSequenceRange(args[kArgSubjectLocation].AsString(),
-    //                             "Invalid specification of subject location");
-    //         }
-    // ...
-    //         m_Scope = ReadSequencesToBlast(*subj_input_stream, IsProtein(),
-    //                                        subj_range, parse_deflines,
-    //                                        use_lcase_masks, subjects, m_IsMapper);
-    // ```
     // The handler of the database arguments reads `-subject_loc` after it opened the subject
     // file, and then the subjects, one record at a time: a record whose interval starts more
     // than one letter past its end stops the reading there (`seq_range::record_cut`), so the
@@ -233,39 +176,117 @@ pub(super) fn read_subjects(
         crate::blastinput::seq_range::RangeRole::Subject,
     )
     .map_err(early_archive_error)?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:221-247
+    // The subjects are read as the other programs' are (`fasta_reader::read_subjects_upper`), each
+    // record's messages as it is read, and each is given its BLASTX form as it is read.
     let subjects = match subject_file {
-        Some(subject_file) => parse_fasta_stream_keeping(
-            &mut {
-                let mut stream = FastaStream::from_file(subject_file);
-                stream.parse_deflines = args.parse_deflines;
-                stream.id_scope = id_scope.clone();
-                stream.seq_id_role = settings.data_loaders.then_some("subject");
-                stream
-            },
-            true,
-            args.lcase_masking,
-            if subject_range.is_some() {
-                0
-            } else {
-                usize::MAX
-            },
-            archive.is_some() || strategy.is_some(),
-            None,
-            &mut |records| {
-                if let Some(range) = &subject_range {
-                    for record in records {
-                        crate::blastinput::seq_range::record_cut(range, record.sequence.len())?;
-                    }
-                }
-                Ok(())
-            },
-            &mut |warning| reader_warning(warning, stderr),
-        )
-        .map_err(subject_input_error)
-        .map_err(early_archive_error)?,
+        Some(subject_file) => {
+            let mut source = fasta_reader::FastaInputSource::from_file(
+                subject_file,
+                fasta_reader::ReaderConfig::subject(
+                    args.program().refusal,
+                    true,
+                    settings.data_loaders,
+                )
+                .with_record_files(crate::api::input::RecordFiles::new(
+                    archive.is_some(),
+                    strategy.is_some(),
+                ))
+                .with_parse_deflines(args.parse_deflines),
+            );
+            source.set_id_scope(id_scope.clone());
+            fasta_reader::read_subjects_upper(
+                &mut source,
+                subject_range.as_ref(),
+                args.lcase_masking,
+                &mut |message| stderr.write_all(message),
+                |record, masks| Ok(from_upper(record, masks)),
+            )
+            .map_err(early_archive_error)?
+        }
         None => Vec::new(),
     };
     Ok((subject_range, subjects))
+}
+
+/// Open the database of `-db` (`None` without one) once the options are processed: restricted to
+/// the taxid or seqid list `list`, its posts written to `stderr` (and the message log of the BLAST
+/// archive `archive`), its list and statistics noted in the requests of the archive and of the
+/// search strategy `strategy`, and the command line's format `outfmt_bytes` checked against its
+/// report sums.
+pub(super) fn open_database(
+    args: &BlastxArgs,
+    settings: &ApplicationSettings,
+    list: Option<&crate::seqdb::DbList>,
+    (stderr, archive, strategy): (
+        &mut dyn Write,
+        Option<&ArchiveHandle>,
+        Option<&StrategyExport>,
+    ),
+    program: ProgramName,
+    options: &ResolvedOptions,
+    outfmt_bytes: &[u8],
+) -> Result<Option<BlastxDatabase>> {
+    let Some(name) = args.database_name() else {
+        return Ok(None);
+    };
+    let (keeps_scope, separate_xml2) =
+        crate::report::db_subject::FormatThrow::scope_flags(Some(outfmt_bytes));
+    let database = BlastxDatabase::open_restricted(
+        &name,
+        settings,
+        list,
+        args.db_mask.option().as_ref(),
+        &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive),
+        program,
+    )?
+    .showing_gis(args.show_gis)
+    .after_calls(args.first_query_ordinal > 0)
+    .keeping_scope(
+        keeps_scope,
+        separate_xml2,
+        crate::report::db_subject::FormatThrow::record_keeps_scope(std::iter::once(
+            crate::utils::os_bytes::os_str_bytes(&args.outfmt),
+        )),
+    );
+    // RPSTBLASTN: each batch's `EffectiveSearchSpace` option is its last search unit's own
+    // (`BatchResults::request_space`), and its units read `-dbsize` themselves
+    // (`rps_search::volumes::RpsUnits`): no program of RPS-BLAST takes a list.
+    let rps = options.rpstblastn.is_some();
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    let mt_stop = !rps
+        && crate::algorithm::common::database::ncbi_mt_splits_db(
+            options.num_threads.max(1) as usize,
+            args.mt_mode,
+            database.x_seqdb().total_length(),
+            Some(args.query.as_path()),
+            900_000_000,
+            1_250_000,
+        );
+    let database = database.with_mt_stop_at_negative(mt_stop);
+    crate::algorithm::common::database::note_archive_database_filter(
+        archive,
+        strategy,
+        &args.db_filter,
+        database.list_gis(),
+        database.list_taxids(),
+        &database.statistics(),
+        false,
+        rps || args.searchsp.is_some_and(|space| space != 0),
+        !rps && args.dbsize.is_some_and(|size| size > 0),
+        program.refusal,
+    )?;
+    crate::algorithm::common::database::check_formats_report_sums(
+        || database.pairwise_database(),
+        // The command line's one format fails the call.
+        [(
+            outfmt_bytes,
+            &mut crate::api::local_blast::FormatRefusal::FailsCall,
+        )],
+        program.refusal,
+    )?;
+    Ok(Some(database))
 }
 
 /// What the BLAST archive of a query batch (outfmt 11) reads of the run: the archive's handle and
@@ -273,11 +294,6 @@ pub(super) fn read_subjects(
 /// the options, the `-subject` records and the scopes of the queries (`-parse_deflines`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1067-1069
-/// ```c++
-/// CBlastFormat::WriteArchive(blast::IQueryFactory& queries,
-///                            blast::CBlastOptionsHandle& options_handle,
-///                            const CSearchResultSet& results,
-/// ```
 pub(super) struct ArchiveBatch<'a> {
     pub(super) handle: &'a ArchiveHandle,
     pub(super) archive_requests: &'a RunRequests<'a>,
@@ -290,16 +306,48 @@ pub(super) struct ArchiveBatch<'a> {
 }
 
 impl ArchiveBatch<'_> {
+    /// Under `-query_loc`, checks the finds `finds` of the `-subject` records `found_subjects` in
+    /// the query batch `queries` (after `queries_before` queries of the run) before its archive,
+    /// as TBLASTN's. The archive writes the finds that `SubjectRecords::resolve` decided, which it
+    /// does not check again, but under `-query_loc` a reported pair of a found record keeps LOSAT's
+    /// refusal (item qloc-ownid; a ranged format shows no find, `report::shows_query_bioseqs_in`).
+    /// The command line's one format fails the run (`FormatRefusal::FailsCall`).
+    pub(super) fn check_ranged_finds(
+        &self,
+        finds: &crate::blastinput::query_batch::SubjectFinds,
+        found_subjects: (
+            &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+            Option<&super::SubjectRecords<'_>>,
+        ),
+        results: &[BatchResults],
+        queries: &[FastaRecord],
+        queries_before: usize,
+    ) -> Result<()> {
+        if self.options.query_range.is_none() {
+            return Ok(());
+        }
+        super::check_subject_finds(
+            finds,
+            found_subjects,
+            results,
+            queries,
+            self.query_scopes
+                .borrow()
+                .as_ref()
+                .map(|scopes| scopes.numbered_from(queries_before)),
+            (
+                self.options,
+                &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
+            ),
+        )
+        .map(|_| ())
+    }
+
     /// Write the BLAST archive of the query batch `queries` (after `queries_before` queries of the
     /// run) with its results `results` to `writer`: the hit lists sorted by e-value, with `-db`
     /// the titles of the reported sequences read first.
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:283-285
-    /// ```c++
-    ///             if (fmt_args->ArchiveFormatRequested(args)) {
-    ///                 formatter.WriteArchive(*queries, *m_OptsHndl, *results, 0, m_Bah.GetMessages());
-    ///                 m_Bah.ResetMessages();
-    /// ```
     pub(super) fn write(
         self,
         writer: &mut crate::cli::NcbiOstream<'static>,
@@ -319,15 +367,12 @@ impl ArchiveBatch<'_> {
             query_scopes,
         } = self;
         // The BLAST archive (outfmt 11): one document per query batch, written from the
-        // data of outfmt 8's Seq-aligns.
-        for batch in results.iter_mut() {
-            for lists in &mut batch.queries {
-                for list in lists {
-                    list.sort_evalue();
-                }
-            }
-        }
-        let reported;
+        // data of outfmt 8's Seq-aligns, in the reports' order (`report::sort_lists`).
+        crate::algorithm::blastx::report::sort_lists(
+            results,
+            crate::algorithm::blastx::empty_rows::SubjectLoc::of_run(database.is_some()),
+        );
+        let mut reported;
         let (subject_names, call_subjects): (_, &[FastaRecord]) =
             match (&database, &pairwise_database) {
                 (Some(database), Some(pairwise)) => {
@@ -336,7 +381,10 @@ impl ArchiveBatch<'_> {
                         search_subjects,
                         results,
                         options.gapped,
-                        ReportedAsks::default(),
+                        // The archive reads no title besides the Seq-aligns' (no prefetch;
+                        // RPSTBLASTN still stays `Reports`).
+                        ReportedAsks::of_archive(options),
+                        (&mut *diagnostics, Some(handle)),
                     )? {
                         None => ReportedSubjects::default(),
                         Some(titles) => ReportedSubjects::for_batch(
@@ -354,9 +402,16 @@ impl ArchiveBatch<'_> {
                             false,
                             crate::report::tabular::PrintedIds::default(),
                             false,
-                            false,
-                            false,
-                            None,
+                            crate::report::db_subject::ReportRead {
+                                one_by_one: false,
+                                batch: Some(queries_before),
+                                prefetch_fails: false,
+                            },
+                            usize::MAX,
+                            (crate::report::db_subject::FormatThrow::Unread, None),
+                            // The archive writes no table.
+                            crate::algorithm::common::database::HolderTables::default(),
+                            &crate::seqid::relation::QueryIndex::default,
                         )
                         .map_err(reported_error)?,
                     };
@@ -364,14 +419,16 @@ impl ArchiveBatch<'_> {
                         reported.refuse_ids_of_queries(
                             results,
                             options.gapped,
-                            scopes.numbered_from(queries_before),
+                            (
+                                queries_before,
+                                &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
+                            ),
+                            &crate::report::query_bioseq::SeenRun::REFUSED,
+                            options.app.name(),
                         )?;
                     }
                     (
-                        seqalign::SeqalignSubjects::Database {
-                            reported: &reported,
-                            title: &pairwise.definition,
-                        },
+                        seqalign::SeqalignSubjects::database(&reported, &pairwise.definition),
                         reported.records(),
                     )
                 }

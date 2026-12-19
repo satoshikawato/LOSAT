@@ -1,0 +1,229 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: PajaWSV proteins, taxid 10090 (BDT63547.1: 9606)
+           86 sequences; 66,738 total letters
+
+
+Query_1 empty first: Sequence contains no data 
+
+Query_2 q_o2 ras2 with O .. : One or more O characters replaced by X for alignment score calculations at positions 200 
+Results from round 1
+
+
+Query= empty first
+
+Length=0
+2 occurrence(s) of pattern: 
+[AG]-X(4)-G-K-[ST] at position(s) 17, 282 of query sequence
+pattern probability=8.338e-05
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Error: [psiblast] Error: Offset error at end of taxdb file.
+BDT63550.1 thymidine kinase [Pasiphaea japonica whispovirus]           5.1    0.40 
+BDT63566.1 hypothetical protein [Pasiphaea japonica whispovirus]       2.5    2.6  
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]        2.5    2.6  
+BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]        1.5    4.9  
+BDT63554.1 wsv440-like protein [Pasiphaea japonica whispovirus]        1.3    5.6  
+BDT63510.1 wsv045-like protein [Pasiphaea japonica whispovirus]        1.2    6.3  
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63554.1 wsv440-like protein [Pasiphaea japonica whispovirus]        8.8    0.031
+BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]        3.9    0.94 
+BDT63510.1 wsv045-like protein [Pasiphaea japonica whispovirus]        3.6    1.2  
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]        2.2    3.1  
+BDT63566.1 hypothetical protein [Pasiphaea japonica whispovirus]       1.0    6.8  
+
+
+
+Significant alignments for pattern occurrence 1 at position 17
+
+>BDT63550.1 thymidine kinase [Pasiphaea japonica whispovirus]
+Length=197
+
+ Score =  5.1 bits (17),  Expect = 0.40
+ Identities = 0/19 (0%), Positives = 0/19 (0%), Gaps = 0/19 (0%)
+
+pattern         ********        
+Query    14  -------------------  32
+                                
+Sbjct    11  LVIGPMFAGKSSTIIKIYQ  29
+
+
+>BDT63566.1 hypothetical protein [Pasiphaea japonica whispovirus]
+Length=1045
+
+ Score =  2.5 bits (8),  Expect = 2.6
+ Identities = 0/12 (0%), Positives = 0/12 (0%), Gaps = 0/12 (0%)
+
+pattern         ********  
+Query    15   ------------  26
+                          
+Sbjct    101  IVAPNLKGKSLI  112
+
+
+>BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]
+Length=1890
+
+ Score =  2.5 bits (8),  Expect = 2.6
+ Identities = 32/237 (14%), Positives = 32/237 (14%), Gaps = 47/237 (20%)
+
+pattern       ********                                                    
+Query    17   ------------------------------------------------------------  76
+                            --------------------           ----------     
+Sbjct    113  GLAGAGKTTMVKEL--------------------IAELDEAKIID----------SSTDE  142
+
+Query    77   ------------------------------------------------------------  136
+                                                                     -    
+Sbjct    143  DMLLCCKSNSAIASLMSACKFDEKSLMYNSGVFLTLNKGFAIPVIHNKSEITPVK-INYV  201
+
+Query    137  ------------------------------------------------------------  184
+                -                                                         
+Sbjct    202  VN-NLCKRVSGGLGNLKFLVVDEYTMAGCREMVFIDAILRIVKLRPDIPFGGVCVIFLGD  260
+
+Query    185  ---------------------------------------------------------  238
+                                                                       
+Sbjct    261  NRQNSAVVEDNNSGVQFKKQNNIKQNTQDQKSVSEKANNAIEDSDKNVATADDQELE  317
+
+
+>BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]
+Length=1243
+
+ Score =  1.5 bits (4),  Expect = 4.9
+ Identities = 1/39 (3%), Positives = 1/39 (3%), Gaps = 1/39 (3%)
+
+pattern                   ********                   
+Query    5    ---------------------------------------  43
+                                  -                  
+Sbjct    648  KKAVYDGLLTSEGMIHPGKS-FTNNIRNFEFKLQIDDTV  685
+
+
+>BDT63554.1 wsv440-like protein [Pasiphaea japonica whispovirus]
+Length=595
+
+ Score =  1.3 bits (3),  Expect = 5.6
+ Identities = 2/20 (10%), Positives = 2/20 (10%), Gaps = 2/20 (10%)
+
+pattern       ********            
+Query    17   --------------------  36
+                      --          
+Sbjct    413  AWVSTGKT--TVDNCQKNYI  430
+
+
+>BDT63510.1 wsv045-like protein [Pasiphaea japonica whispovirus]
+Length=826
+
+ Score =  1.2 bits (2),  Expect = 6.3
+ Identities = 0/10 (0%), Positives = 0/10 (0%), Gaps = 0/10 (0%)
+
+pattern       ********  
+Query    17   ----------  26
+                        
+Sbjct    98   ASALSGKSGI  107
+
+
+
+
+Significant alignments for pattern occurrence 2 at position 282
+
+>BDT63554.1 wsv440-like protein [Pasiphaea japonica whispovirus]
+Length=595
+
+ Score =  8.8 bits (28),  Expect = 0.031
+ Identities = 1/82 (1%), Positives = 1/82 (1%), Gaps = 4/82 (5%)
+
+Query    221  ------------------------------------------------------------  277
+                                                                          
+Sbjct    350  KEVNKSLTNTDNNQVDMQSLMMTVLSNKNKKRNNTFSKRGNSDQQPSSKKKKINSGTQVT  409
+
+pattern           ********          
+Query    278  ----------------------  299
+                 -                  
+Sbjct    410  IKN-AWVSTGKTTVDNCQKNYI  430
+
+
+>BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]
+Length=1243
+
+ Score =  3.9 bits (13),  Expect = 0.94
+ Identities = 0/16 (0%), Positives = 0/16 (0%), Gaps = 0/16 (0%)
+
+pattern           ********    
+Query    278  ----------------  293
+                              
+Sbjct    656  LTSEGMIHPGKSFTNN  671
+
+
+>BDT63510.1 wsv045-like protein [Pasiphaea japonica whispovirus]
+Length=826
+
+ Score =  3.6 bits (12),  Expect = 1.2
+ Identities = 0/32 (0%), Positives = 0/32 (0%), Gaps = 1/32 (3%)
+
+pattern                               ********
+Query    259  --------------------------------  289
+                                              
+Sbjct    74   NLFNNIGFPAGLCGPFKRWSINFKASALSGKS  105
+
+
+>BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]
+Length=1890
+
+ Score =  2.2 bits (7),  Expect = 3.1
+ Identities = 0/24 (0%), Positives = 0/24 (0%), Gaps = 0/24 (0%)
+
+pattern                     ********  
+Query    268  ------------------------  291
+                                      
+Sbjct    816  GRLFFKSSEWPNLSGEDNEGKTLH  839
+
+
+ Score =  1.5 bits (4),  Expect = 4.9
+ Identities = 0/22 (0%), Positives = 0/22 (0%), Gaps = 0/22 (0%)
+
+pattern       ********              
+Query    282  ----------------------  303
+                                    
+Sbjct    113  GLAGAGKTTMVKELIAELDEAK  134
+
+
+>BDT63566.1 hypothetical protein [Pasiphaea japonica whispovirus]
+Length=1045
+
+ Score =  1.0 bits (1),  Expect = 6.8
+ Identities = 0/9 (0%), Positives = 0/9 (0%), Gaps = 0/9 (0%)
+
+pattern       ******** 
+Query    282  ---------  290
+                       
+Sbjct    103  APNLKGKSL  111
+
+
+
+
+
+
+Effective search space used: 0
+
+
+  Database: PajaWSV proteins, taxid 10090 (BDT63547.1: 9606)
+    Posted date:  Oct 22, 2026  1:38 PM
+  Number of letters in database: 66,738
+  Number of sequences in database:  86
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

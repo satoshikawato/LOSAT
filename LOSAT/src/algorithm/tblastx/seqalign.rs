@@ -22,52 +22,31 @@
 //!   (with `-query_loc` / `-subject_loc`, of the intervals), whose starts the remaps add.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
-//! ```c++
-//!         GetFilteredRedundantSeqids(*seqinfo_src, hsp_list->oid, seqid_list, subject_id->IsGi());
-//!         // stores a CSeq_align for each matching sequence
-//!         vector<CRef<CSeq_align > > hit_align;
-//!         if (is_gapped) {
-//!                 BLASTHspListToSeqAlign(prog,
-//!                                        hsp_list,
-//!                                        query_id,
-//!                                        subject_id,
-//!                                        query_length,
-//!                                        subj_length,
-//!                                        is_ooframe,
-//!                                        seqid_list,
-//!                                        hit_align);
-//!         } else {
-//!                 BLASTUngappedHspListToSeqAlign(prog,
-//!                                                hsp_list,
-//!                                                query_id,
-//!                                                subject_id,
-//!                                                query_length,
-//!                                                subj_length,
-//!                                                seqid_list,
-//! ```
 
-use std::io::Write;
-
+use crate::core::subject_pos::SubjectPos;
 use anyhow::Result;
 
 use super::blast_engine::TblastxHsp;
 use super::report::SubjectLetters;
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::report::query_warnings::QueryWarnings;
-use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
+use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::seqid::SeqId;
 use crate::report::serial::{write_query_to, SerialFormat};
 
 /// The subjects of a TBLASTX search as the Seq-aligns name them: the records of `-subject`
-/// (`Subject_N`) with their `-subject_loc` placements, or a database's reported sequences by
+/// (`Subject_N`) with their `-subject_loc` placements and the pairs whose Seq-aligns that remap
+/// keeps at the searched coordinates (`kept`, line WUX item D-59-3), or a database's reported
+/// sequences by
 /// rank (`ordinals`) with the database's title, named by their Seq-align ids where they have
 /// parsed Seq-ids (`parsed`, by rank; empty without them).
 pub(crate) enum SeqalignSubjects<'a> {
     Records {
         records: &'a [FastaRecord],
         placements: &'a Placements,
+        kept: &'a KeptSearched,
     },
     Database {
         ordinals: &'a [u32],
@@ -76,6 +55,38 @@ pub(crate) enum SeqalignSubjects<'a> {
         title: &'a [u8],
         parsed: &'a [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     },
+}
+
+impl<'a> SeqalignSubjects<'a> {
+    /// The Seq-align id of subject `s_idx`: a record's (`FastaRecord::seq_id`), a database
+    /// sequence's (`query_anchored::database_seq_id`).
+    pub(crate) fn seq_id(&self, s_idx: usize) -> SeqId<'a> {
+        match self {
+            Self::Records { records, .. } => records[s_idx].seq_id(),
+            Self::Database {
+                ordinals,
+                oids,
+                parsed,
+                ..
+            } => crate::report::query_anchored::database_seq_id(
+                parsed.get(s_idx).and_then(Option::as_deref),
+                oids.oid(ordinals[s_idx]),
+            ),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
+    /// The start of subject `s_idx`'s interval in its record by which the Seq-align of its pair
+    /// with the call's query `q_idx` shows it (`Placements::remap_offset`): 0 for a database
+    /// sequence and for a pair that `-subject_loc`'s remap keeps at the searched coordinates.
+    pub(crate) fn record_offset(&self, q_idx: usize, s_idx: usize) -> usize {
+        match self {
+            Self::Records {
+                placements, kept, ..
+            } => placements.remap_offset(kept, q_idx, s_idx),
+            Self::Database { .. } => 0,
+        }
+    }
 }
 
 /// The report records of one query's HSPs (`hits`, in report order, with their engine counts):
@@ -99,40 +110,31 @@ pub(crate) fn query_records_of<'a>(
             last_subject = Some(hit.s_idx);
             let s_idx = hit.s_idx as usize;
             subject_records.push(match subjects {
-                SeqalignSubjects::Records {
-                    records,
-                    placements,
-                } => SubjectRecord {
-                    id: records[s_idx].seq_id(),
-                    searched_length: i32::try_from(subject_letters.length(s_idx))?,
-                    offset: i32::try_from(placements.offset(s_idx))?,
-                    use_this_seqid: &[],
+                SeqalignSubjects::Records { .. } => SubjectRecord {
+                    id: subjects.seq_id(s_idx),
+                    searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
+                    offset: SubjectPos::try_from(
+                        subjects.record_offset(hit.q_idx as usize, s_idx),
+                    )?,
+                    use_this_seqid: &NO_USE_THIS_SEQID,
                 },
-                SeqalignSubjects::Database {
-                    ordinals,
-                    oids,
-                    parsed,
-                    ..
-                } => {
-                    let subject = parsed.get(s_idx).and_then(Option::as_deref);
-                    SubjectRecord {
-                        id: match subject {
-                            Some(subject) => SeqId::Db(subject.alignment_id()),
-                            None => SeqId::BlOrdId(oids.oid(ordinals[s_idx])),
-                        },
-                        searched_length: i32::try_from(subject_letters.length(s_idx))?,
-                        offset: 0,
-                        use_this_seqid: crate::report::db_subject::use_this_seqid(subject),
-                    }
-                }
+                SeqalignSubjects::Database { parsed, .. } => SubjectRecord {
+                    id: subjects.seq_id(s_idx),
+                    searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
+                    offset: 0,
+                    use_this_seqid: crate::report::db_subject::use_this_seqid(
+                        parsed.get(s_idx).and_then(Option::as_deref),
+                    ),
+                },
             });
         }
         hsp_records.push(HspRecord {
             subject: subject_records.len() as u32 - 1,
             q_offset: i32::try_from(hit.sort_query_offset)?,
             q_end: i32::try_from(hit.sort_query_end)?,
-            s_offset: i32::try_from(hit.sort_subject_offset)?,
-            s_end: i32::try_from(hit.sort_subject_end)?,
+            q_left_out: 0,
+            s_offset: SubjectPos::try_from(hit.sort_subject_offset)?,
+            s_end: SubjectPos::try_from(hit.sort_subject_end)?,
             q_frame: i8::try_from(hit.query_frame)?,
             s_frame: hsp.subject_frame,
             score: hit.raw_score,
@@ -143,6 +145,7 @@ pub(crate) fn query_records_of<'a>(
             num_positives: i32::try_from(num_positives)?,
             comp_adjust: 0,
             ops: &[],
+            std_seg_nullb: None,
         });
     }
     Ok(())
@@ -155,7 +158,7 @@ pub(crate) fn query_records_of<'a>(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_tblastx_seqalign(
     format: SerialFormat,
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     hits: &[TblastxHsp],
     engine: &[(u32, u32)],
     queries: &[FastaRecord],
@@ -163,6 +166,7 @@ pub(crate) fn write_tblastx_seqalign(
     subjects: &SeqalignSubjects<'_>,
     subject_letters: SubjectLetters<'_>,
     warnings: &mut QueryWarnings<'_>,
+    app: &str,
 ) -> Result<()> {
     let run = RunRecord {
         program: Program::Tblastx,
@@ -171,6 +175,7 @@ pub(crate) fn write_tblastx_seqalign(
             SeqalignSubjects::Database { title, .. } => Some(title),
         },
         gapped: false,
+        program_type: None,
     };
     let mut subject_records: Vec<SubjectRecord<'_>> = Vec::new();
     let mut hsp_records: Vec<HspRecord<'_>> = Vec::new();
@@ -199,6 +204,7 @@ pub(crate) fn write_tblastx_seqalign(
         write_query_to(
             format,
             &run,
+            app,
             &query_record,
             &subject_records,
             &hsp_records,

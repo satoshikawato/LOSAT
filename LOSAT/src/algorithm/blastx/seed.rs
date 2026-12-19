@@ -95,7 +95,7 @@ pub(super) fn bx_two_hit<S: BxScoring>(
     scoring: S,
     query: &[u8],
     subject: &[u8],
-    s_left_off: usize,
+    s_left_off: i32,
     s_right_off: usize,
     q_right_off: usize,
     dropoff: i32,
@@ -153,26 +153,12 @@ pub(super) fn bx_one_hit<S: BxScoring>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1041
-// ```c
-//     aux_struct->offset_pairs =
-//       (BlastOffsetPair*) malloc(offset_array_size * sizeof(BlastOffsetPair));
-// ```
 // The seed loop on a per-thread offset-pair buffer, read in place (a child module, so that it uses
 // the diagonal table's fields).
 #[path = "x_seed_scan.rs"]
 pub mod x_seed_scan;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-511
-// ```c
-//     while (scan_range[1] <= scan_range[2]) {
-//         /* scan the subject sequence for hits */
-//         hits = scansub(lookup_wrap, subject,
-//                                   offset_pairs, array_size, scan_range);
-//
-//         totalhits += hits;
-//         /* for each hit, */
-//         for (i = 0; i < hits; ++i) {
-// ```
 // EXPERIMENT (LOSAT_X_BXDIAG): the two-hit seed loop with the scan and the diagonal test fused
 // (a child module, so that it uses the diagonal table's fields).
 #[path = "x_seed_diag.rs"]
@@ -186,35 +172,7 @@ pub mod x_seed_diag;
 pub(crate) mod x_ungap_sent;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
-// ```c++
-//         Int4 diag_array_length;
-//
-//         diag_table= (BLAST_DiagTable*) calloc(1, sizeof(BLAST_DiagTable));
-//
-//         if (diag_table)
-//         {
-//                 diag_array_length = 1;
-//                 /* What power of 2 is just longer than the query? */
-//                 while (diag_array_length < (qlen+window_size))
-//                 {
-//                         diag_array_length = diag_array_length << 1;
-//                 }
-//                 /* These are used in the word finders to shift and mask
-//                 rather than dividing and taking the remainder. */
-//                 diag_table->diag_array_length = diag_array_length;
-//                 diag_table->diag_mask = diag_array_length-1;
-//                 diag_table->multiple_hits = multiple_hits;
-//                 diag_table->offset = window_size;
-//                 diag_table->window = window_size;
-//         }
-// ```
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
-// ```c
-// typedef struct DiagStruct {
-//    signed int last_hit   : 31; /**< Offset of the last hit */
-//    unsigned int flag      : 1 ; /**< Reset the next extension? */
-// } DiagStruct;
-// ```
 // The entries are NCBI's bit-field (`DiagStruct`: `last_hit` truncated to 31 bits on write and
 // sign-extended on read), so a `s + diag_offset` past 2^30 wraps as in NCBI. That happens at a
 // `-window_size` near 2^29 from the second subject on (the offset grows by length + window per
@@ -224,42 +182,36 @@ pub struct Diagonals {
     entries: Vec<DiagStruct>,
     offset: i32,
     window: i32,
+    /// The offset of a table with a negative `window` (a search strategy's: the command line takes
+    /// `-window_size` from 0), NCBI's `Int4` widened to 64 bits where its sum would overflow
+    /// (`finish_chunk_wide`); it is `window` as a new table's. The loops of `window >= 0` never
+    /// read it.
+    wide_offset: i64,
+    /// `-db_soft_mask` and `-db_hard_mask`: the worker's reader of the stored masks
+    /// (`search_db_masked.rs`), made at its first masked sequence; a search without them keeps
+    /// `None` (one word in the table).
+    pub(crate) x_db_masks: Option<Box<crate::algorithm::common::db_mask_search::SubjectMasks>>,
 }
 impl Diagonals {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
-    // ```c++
-    //         Int4 diag_array_length;
-    //
-    //         diag_table= (BLAST_DiagTable*) calloc(1, sizeof(BLAST_DiagTable));
-    //
-    //         if (diag_table)
-    //         {
-    //                 diag_array_length = 1;
-    //                 /* What power of 2 is just longer than the query? */
-    //                 while (diag_array_length < (qlen+window_size))
-    //                 {
-    //                         diag_array_length = diag_array_length << 1;
-    //                 }
-    //                 /* These are used in the word finders to shift and mask
-    //                 rather than dividing and taking the remainder. */
-    //                 diag_table->diag_array_length = diag_array_length;
-    //                 diag_table->diag_mask = diag_array_length-1;
-    //                 diag_table->multiple_hits = multiple_hits;
-    //                 diag_table->offset = window_size;
-    //                 diag_table->window = window_size;
-    //         }
-    // ```
     pub fn new(query_length: usize, window: i32) -> Result<Self> {
         Ok(Self {
             entries: vec![DiagStruct::default(); Self::array_length(query_length, window)?],
             offset: window,
             window,
+            wide_offset: i64::from(window),
+            x_db_masks: None,
         })
     }
-    /// `diag_array_length` above: the power of two just at least `qlen + window_size`.
+    /// `diag_array_length` above: the power of two just at least `qlen + window_size`. A negative
+    /// window (a search strategy's) makes it shorter than the query, down to one entry: NCBI's
+    /// loop starts at 1 and never doubles for a sum of 1 or less.
     fn array_length(query_length: usize, window: i32) -> Result<usize> {
-        let n = query_length
-            .checked_add(usize::try_from(window)?)
+        let wanted = match usize::try_from(window) {
+            Ok(window) => query_length.checked_add(window),
+            Err(_) => Some(query_length.saturating_sub(window.unsigned_abs() as usize)),
+        };
+        let n = wanted
             .and_then(|n| n.max(1).checked_next_power_of_two())
             .ok_or_else(|| anyhow::anyhow!("BLASTX diagonal length exceeds Int4"))?;
         ensure!(
@@ -283,6 +235,8 @@ impl Diagonals {
         self.entries.resize(n, DiagStruct::default());
         self.offset = window;
         self.window = window;
+        self.wide_offset = i64::from(window);
+        self.x_db_masks = None;
         Ok(())
     }
     // No NCBI counterpart: buffer reuse only (LOSAT_X_BXDIAGKEEP, blastx/x_bx_mem.rs). The same
@@ -295,105 +249,111 @@ impl Diagonals {
             && Self::array_length(query_length, window).ok() == Some(self.entries.len())
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-175
-    // ```c++
-    // Blast_ExtendWordExit(Blast_ExtendWord * ewp, Int4 subject_length)
-    // {
-    //     if (!ewp)
-    //         return -1;
-    //
-    //     if (ewp->diag_table) {
-    //         if (ewp->diag_table->offset >= INT4_MAX / 4) {
-    //             ewp->diag_table->offset = ewp->diag_table->window;
-    //             s_BlastDiagClear(ewp->diag_table);
-    //         } else {
-    //             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-    //         }
-    //     } else if (ewp->hash_table) {
-    //         if (ewp->hash_table->offset >= INT4_MAX / 4) {
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107
-    // ```c++
-    // static Int4 s_BlastDiagClear(BLAST_DiagTable * diag)
-    // {
-    //     Int4 i, n;
-    //     DiagStruct *diag_struct_array;
-    //
-    //     if (diag == NULL)
-    //         return 0;
-    //
-    //     n = diag->diag_array_length;
-    //
-    //     diag->offset = diag->window;
-    //
-    //     diag_struct_array = diag->hit_level_array;
-    //
-    //     for (i = 0; i < n; i++) {
-    //         diag_struct_array[i].flag = 0;
-    //         diag_struct_array[i].last_hit = -diag->window;
-    //         if (diag->hit_len_array) diag->hit_len_array[i] = 0;
-    //     }
-    //     return 0;
-    // }
-    // ```
+    /// [`Diagonals::finish_chunk`] after a subject of `length` letters.
     pub fn finish_subject(&mut self, length: usize) -> Result<()> {
+        self.finish_chunk(i32::try_from(length)?)
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
+    /// `Blast_ExtendWordExit` after a subject, or a hard chunk of a `-db_hard_mask` sequence
+    /// (`search_db_masked.rs`), whose length is NCBI's `Int4` (`core::subject_split::HardChunk::
+    /// length`: negative between overlapping masks): the table cleared where the offset reached
+    /// INT4_MAX / 4, else the offset moved by the length and the window. The one owner of that
+    /// update.
+    pub(crate) fn finish_chunk(&mut self, length: i32) -> Result<()> {
         if self.offset >= i32::MAX / 4 {
-            self.offset = self.window;
-            self.entries.fill(DiagStruct::clear(self.window));
+            self.clear();
         } else {
             self.offset = self
                 .offset
-                .checked_add(i32::try_from(length)?)
+                .checked_add(length)
                 .and_then(|v| v.checked_add(self.window))
                 .ok_or_else(|| anyhow::anyhow!("BLASTX diagonal offset exceeds Int4"))?;
         }
         Ok(())
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-175
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107
+    /// [`Self::finish_chunk`] of a table with a negative window (`word_finder_over`, the one
+    /// route of those searches, and a `-db_hard_mask` chunk that holds no word,
+    /// `search_db_masked.rs`), after a subject or chunk of `length` letters (NCBI's `Int4`,
+    /// negative for a chunk between overlapping masks). The offset starts at the window and moves
+    /// by the length plus the window, which is less than the length: it falls over a run of short
+    /// subjects, and NCBI's `Int4` sum overflows (undefined) for a window near `INT_MIN` or after
+    /// enough of them; here it is a 64-bit one, and the entries are cleared at NCBI's threshold
+    /// (`DiagStruct::clear`: `-window` truncated to 31 bits, 0 for `INT_MIN`). `offset` follows as
+    /// the `Int4` that NCBI's sum gives where it is defined.
+    pub(crate) fn finish_chunk_wide(&mut self, length: i64) {
+        if self.wide_offset >= i64::from(i32::MAX / 4) {
+            self.wide_offset = i64::from(self.window);
+            self.entries.fill(DiagStruct::clear(self.window));
+        } else {
+            self.wide_offset = self
+                .wide_offset
+                .saturating_add(length)
+                .saturating_add(i64::from(self.window));
+        }
+        self.offset = self.wide_offset as i32;
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107
+    /// Clears the table and sets the offset to the window (`s_BlastDiagClear`): where the offset
+    /// reached INT4_MAX / 4 (`finish_chunk`), and in a `-db_hard_mask` search between two
+    /// sequences where moving the offset to keep them apart would take it there
+    /// (`search_db_masked.rs`, `common::hard_chunk_walk::DiagonalWalk::start`,
+    /// `DiagonalWalk::after`).
+    pub(crate) fn clear(&mut self) {
+        self.offset = self.window;
+        self.entries.fill(DiagStruct::clear(self.window));
+    }
+    /// The diagonal offset of the next subject.
+    pub(crate) fn offset(&self) -> i32 {
+        self.offset
+    }
+    /// The entries, the mask of a diagonal's index and the diagonal offset, which the two-hit test
+    /// of a hard chunk's one word reads (`common::hard_chunk_scan::OneWord::test`).
+    pub(crate) fn table(&mut self) -> (&mut [DiagStruct], i32, i32) {
+        let (mask, offset) = (self.entries.len() as i32 - 1, self.offset);
+        (self.entries.as_mut_slice(), mask, offset)
+    }
+}
+
+// The search with `-db_hard_mask` moves the table between its sequences
+// (`common::hard_chunk_walk::TableStart::apply`, `TableEnd::apply`; `search_db_masked.rs`).
+impl crate::algorithm::common::hard_chunk_walk::HardTable for Diagonals {
+    type Error = anyhow::Error;
+
+    fn ncbi_table(
+        &mut self,
+        start: crate::algorithm::common::hard_chunk_walk::NcbiStart,
+        window: i32,
+    ) {
+        debug_assert_eq!(window, self.window);
+        self.offset = start.offset;
+        let entry = if start.cleared {
+            DiagStruct::clear(self.window)
+        } else {
+            DiagStruct::default()
+        };
+        self.entries.fill(entry);
+    }
+
+    fn clear_table(&mut self, window: i32) {
+        debug_assert_eq!(window, self.window);
+        self.clear();
+    }
+
+    fn move_offset(&mut self, by: i32) -> Result<()> {
+        self.offset = self
+            .offset
+            .checked_add(by)
+            .ok_or_else(|| anyhow::anyhow!("BLASTX diagonal offset exceeds Int4"))?;
+        Ok(())
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:273-313
-// ```c++
-//  */
-// static int score_compare_match(const void *v1, const void *v2)
-// {
-//     BlastInitHSP *h1, *h2;
-//     int result = 0;
-//
-//     h1 = (BlastInitHSP *) v1;
-//     h2 = (BlastInitHSP *) v2;
-//
-//     /* Check if ungapped_data substructures are initialized. If not, move
-//        those array elements to the end. In reality this should never happen. */
-//     if (h1->ungapped_data == NULL && h2->ungapped_data == NULL)
-//         return 0;
-//     else if (h1->ungapped_data == NULL)
-//         return 1;
-//     else if (h2->ungapped_data == NULL)
-//         return -1;
-//
-//     if (0 == (result = BLAST_CMP(h2->ungapped_data->score,
-//                                  h1->ungapped_data->score)) &&
-//         0 == (result = BLAST_CMP(h1->ungapped_data->s_start,
-//                                  h2->ungapped_data->s_start)) &&
-//         0 == (result = BLAST_CMP(h2->ungapped_data->length,
-//                                  h1->ungapped_data->length)) &&
-//         0 == (result = BLAST_CMP(h1->ungapped_data->q_start,
-//                                  h2->ungapped_data->q_start))) {
-//         result = BLAST_CMP(h2->ungapped_data->length,
-//                            h1->ungapped_data->length);
-//     }
-//
-//     return result;
-// }
-//
-// void Blast_InitHitListSortByScore(BlastInitHitList * init_hitlist)
-// {
-//     qsort(init_hitlist->init_hsp_array, init_hitlist->total,
-//           sizeof(BlastInitHSP), score_compare_match);
-// }
-//
-// Boolean Blast_InitHitListIsSortedByScore(BlastInitHitList * init_hitlist)
-// {
-// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InitHsp {
     pub q_seed: i32,
@@ -405,21 +365,6 @@ pub struct InitHsp {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:484-496
-// ```c++
-//         scansub = (TAaScanSubjectFunction)(lookup->scansub_callback);
-//         wordsize = lookup->word_length;
-//         use_pssm = lookup->use_pssm;
-//     }
-//     else {
-//         BlastCompressedAaLookupTable *lookup =
-//                         (BlastCompressedAaLookupTable *)(lookup_wrap->lut);
-//         scansub = (TAaScanSubjectFunction)(lookup->scansub_callback);
-//         wordsize = lookup->word_length;
-//     }
-//
-//     scan_range[0] = 0;
-//     scan_range[1] = subject->seq_ranges[0].left;
-// ```
 // EXPERIMENT (LOSAT_X_BXSCANBYTE): the standard table carries the presence bytes of the direct
 // loop's scan, built the first time that loop scans with it (x_seed_scan.rs).
 #[expect(
@@ -560,18 +505,12 @@ fn x_give_back_compressed(table: &mut XBxCompressedLookup) {
     }
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354
-// ```c
-//     s_CompressedAddNeighboringWords(lookup, new_alphabet->matrix->data,
-//                                     query, locations);
-//     s_CompressedLookupFinalize(lookup);
-// ```
 /// EXPERIMENT (LOSAT_X_BPCLUT): the compressed table of a query batch (`-word_size` 5 to 7), flat as
 /// TBLASTN's with `u16` query offsets (`i32` past `X_U16_LETTERS` letters;
 /// `x_bx_build_compressed_lookup`, on vectors kept between builds with `LOSAT_X_BXCLUTPOOL`), on one
-/// thread, or in `parts` above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One
-/// table for the batch, so its one
-/// range is all the segments. Words that fill NCBI's overflow banks are refused, as BLASTP's
-/// (NCBI writes past its banks). Cold and not inlined, so that the standard table's build keeps
+/// thread, or in `parts` above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One table for the batch,
+/// with as many overflow banks as its words need (approved exception Q-BANK,
+/// `compressed_list_get_new_cell`). Cold and not inlined, so that the standard table's build keeps
 /// its code.
 #[cold]
 #[inline(never)]
@@ -584,20 +523,15 @@ fn x_compressed_lookup(
 ) -> Result<Lookup> {
     // The build of the word length, as a constant of its instance (`x_bx_build_compressed_lookup`).
     let scaled = x_compressed_scaled_threshold(threshold);
-    let tables = [0..segments.len()];
     match word {
-        5 => x_bx_build_compressed_lookup::<5>(scaled, query, segments, &tables, parts),
-        6 => x_bx_build_compressed_lookup::<6>(scaled, query, segments, &tables, parts),
-        7 => x_bx_build_compressed_lookup::<7>(scaled, query, segments, &tables, parts),
+        5 => x_bx_build_compressed_lookup::<5>(scaled, query, segments, parts),
+        6 => x_bx_build_compressed_lookup::<6>(scaled, query, segments, parts),
+        7 => x_bx_build_compressed_lookup::<7>(scaled, query, segments, parts),
         _ => None,
     }
     .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"))?
     .map(Lookup::Compressed)
-    .map_err(|()| {
-        anyhow::anyhow!(
-            "-threshold {threshold} with the compressed lookup table of -word_size {word} is not supported by LOSAT's BLASTX: the neighboring words of a query batch fill NCBI BLAST+'s 1024 overflow banks, past which NCBI BLAST+ 2.17.0 writes and corrupts its heap"
-        )
-    })
+    .map_err(Into::into)
 }
 
 /// No NCBI counterpart: the word length of either form of the compressed table. Not inlined, so
@@ -668,38 +602,7 @@ fn lookup_contexts(
 
 impl Lookup {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:446-469
-    // ```c++
-    //     /* create an empty backbone */
-    //
-    //     exact_backbone = (Int4 **) calloc(lookup->backbone_size, sizeof(Int4 *));
-    //
-    //     /* find all the exact matches, grouping together all offsets of identical
-    //        query words. The query bias is not used here, since the next stage
-    //        will need real offsets into the query sequence */
-    //
-    //     BlastLookupIndexQueryExactMatches(exact_backbone, lookup->word_length,
-    //                                       lookup->charsize, lookup->word_length,
-    //                                       query, location);
-    //
-    //     /* walk though the list of exact matches previously computed. Find
-    //        neighboring words for entire lists at a time */
-    //
-    //     for (i = 0; i < lookup->backbone_size; i++) {
-    //         if (exact_backbone[i] != NULL) {
-    //             s_AddWordHits(lookup, matrix, query->sequence,
-    //                           exact_backbone[i], query_bias, row_max);
-    //             sfree(exact_backbone[i]);
-    //         }
-    //     }
-    //
-    //     sfree(exact_backbone);
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1349-1351
-    // ```c++
-    //
-    //     /* index the query and finish up */
-    //
-    // ```
     // Only the tests build a table this way; the searches use `x_new_for` (`BxLookup::x_new_in_parts`).
     #[cfg(test)]
     pub(crate) fn new(
@@ -806,7 +709,7 @@ impl Lookup {
                 query,
                 batch.lookup_segments.clone(),
                 contexts,
-                // `lookup->threshold = (Int4)opt->threshold` (blast_aalookup.c:241), converted as
+                // `lookup->threshold` is `opt->threshold` cast to `Int4` (blast_aalookup.c:241), converted as
                 // the x86-64 build does (`INT_MIN` past `Int4`).
                 crate::core::blast_util::ncbi_int4_from_double(options.threshold),
                 pooled,
@@ -819,7 +722,8 @@ impl Lookup {
     /// [`Lookup::x_new_as`] with another matrix than BLOSUM62 (items SC6 and SC6b of line NP) or the
     /// standard table of another word size than 3 (`-word_size` 2 and 4, item SC9): the compressed
     /// table of `-word_size` 5 to 7 with the matrix's scores (`x_bx_build_compressed_lookup_of`:
-    /// BLOSUM62's builders with the matrix's words, `Int4` hits, in `parts`), the
+    /// BLOSUM62's builders with the matrix's words, `u16` hits at word size 5 and `Int4` hits at 6
+    /// and 7 and past 65,536 letters, in `parts`), the
     /// standard one as BLOSUM62's
     /// (`build_ncbi_lookup_from_prepared_of`: the pool, `parts`, 16-bit hits from `narrow_cutoff`)
     /// with its scores and word length. Not inlined, so that BLOSUM62's builds keep their code.
@@ -832,9 +736,7 @@ impl Lookup {
         parts: usize,
         narrow_cutoff: Option<u64>,
     ) -> Result<BxLookup> {
-        use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
-            x_bx_build_compressed_lookup_of, XCompressedLookup,
-        };
+        use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_bx_build_compressed_lookup_of;
         let matrix = options.scoring;
         let query = batch.sequence_start[1..].to_vec();
         let word = usize::try_from(options.word_size)?;
@@ -846,22 +748,11 @@ impl Lookup {
                 x_compressed_scaled_threshold(options.threshold),
                 &query,
                 segments,
-                &[0..segments.len()],
                 parts,
             )
             .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"))?
-            .map(|table| {
-                BxLookup::Wide(Lookup::Compressed(match table {
-                    XCompressedLookup::Reference(table) => XBxCompressedLookup::Reference(table),
-                    XCompressedLookup::Flat(table) => XBxCompressedLookup::Wide(table),
-                }))
-            })
-            .map_err(|()| {
-                anyhow::anyhow!(
-                    "-threshold {} with the compressed lookup table of -word_size {word} is not supported by LOSAT's BLASTX: the neighboring words of a query batch fill NCBI BLAST+'s 1024 overflow banks, past which NCBI BLAST+ 2.17.0 writes and corrupts its heap",
-                    options.threshold
-                )
-            });
+            .map(|table| BxLookup::Wide(Lookup::Compressed(table)))
+            .map_err(Into::into);
         }
         ensure!(
             (2..=4).contains(&word),
@@ -889,42 +780,6 @@ impl Lookup {
         )
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:255-288
-    // ```c++
-    // Int4 GetOffsetArraySize(LookupTableWrap* lookup)
-    // {
-    //    Int4 offset_array_size;
-    //
-    //    switch (lookup->lut_type) {
-    //    case eMBLookupTable:
-    //       offset_array_size = OFFSET_ARRAY_SIZE +
-    //          ((BlastMBLookupTable*)lookup->lut)->longest_chain;
-    //       break;
-    //    case eAaLookupTable:
-    //       offset_array_size = OFFSET_ARRAY_SIZE +
-    //          ((BlastAaLookupTable*)lookup->lut)->longest_chain;
-    //       break;
-    //    case eCompressedAaLookupTable:
-    //       offset_array_size = OFFSET_ARRAY_SIZE +
-    //          ((BlastCompressedAaLookupTable*)lookup->lut)->longest_chain;
-    //       break;
-    //    case eSmallNaLookupTable:
-    //       offset_array_size = OFFSET_ARRAY_SIZE +
-    //          ((BlastSmallNaLookupTable*)lookup->lut)->longest_chain;
-    //       break;
-    //    case eNaLookupTable:
-    //       offset_array_size = OFFSET_ARRAY_SIZE +
-    //          ((BlastNaLookupTable*)lookup->lut)->longest_chain;
-    //       break;
-    //    case eNaHashLookupTable:
-    //       offset_array_size = OFFSET_ARRAY_SIZE +
-    //          ((BlastNaHashLookupTable*)lookup->lut)->longest_chain;
-    //       break;
-    //    default:
-    //       offset_array_size = OFFSET_ARRAY_SIZE;
-    //       break;
-    //    }
-    //    return offset_array_size;
-    // ```
     pub fn capacity(&self) -> usize {
         4096 + match self {
             Self::Standard(l, _) => l.longest_chain as usize,
@@ -934,33 +789,7 @@ impl Lookup {
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:492-505
-    // ```c++
-    //         wordsize = lookup->word_length;
-    //     }
-    //
-    //     scan_range[0] = 0;
-    //     scan_range[1] = subject->seq_ranges[0].left;
-    //     scan_range[2] = subject->seq_ranges[0].right - wordsize;
-    //
-    //     if (scan_range[2] < scan_range[1])
-    //         scan_range[2] = scan_range[1];
-    //
-    //     while (scan_range[1] <= scan_range[2]) {
-    //         /* scan the subject sequence for hits */
-    //         hits = scansub(lookup_wrap, subject,
-    //                                   offset_pairs, array_size, scan_range);
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:762-769
-    // ```c++
-    //     scan_range[0] = 0;
-    //     scan_range[1] = subject->seq_ranges[0].left;
-    //     scan_range[2] = subject->seq_ranges[0].right - wordsize;
-    //
-    //     while (scan_range[1] <= scan_range[2]) {
-    //         /* scan the subject sequence for hits */
-    //         hits = scansub(lookup_wrap, subject,
-    //                        offset_pairs, array_size, scan_range);
-    // ```
     pub(crate) fn scan(
         &self,
         subject: &[u8],
@@ -1000,11 +829,7 @@ impl Lookup {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:505-506
-// ```c
-//     if (scan_range[2] < scan_range[1])
-//         scan_range[2] = scan_range[1];
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:499-500
 // With a two-hit window the last scan position is at least 0, so the one position of a subject
 // shorter than a word less one letter has a word that runs past the sentinel, and NCBI reads the
 // bytes after it in its buffer (the next sequence of a database volume). No NCBI counterpart for
@@ -1033,163 +858,9 @@ pub(crate) fn x_scan_bytes<'a>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-607
-// ```c++
-//             diag_coord = (query_offset - subject_offset) & diag_mask;
-//
-//             /* If the reset bit is set, an extension just happened. */
-//             if (diag_array[diag_coord].flag) {
-//                 /* If we've already extended past this hit, skip it. */
-//                 if ((Int4) (subject_offset + diag_offset) <
-//                     diag_array[diag_coord].last_hit) {
-//                     continue;
-//                 }
-//                 /* Otherwise, start a new hit. */
-//                 else {
-//                     diag_array[diag_coord].last_hit =
-//                         subject_offset + diag_offset;
-//                     diag_array[diag_coord].flag = 0;
-//                 }
-//             }
-//             /* If the reset bit is cleared, try to start an extension. */
-//             else {
-//                 /* find the distance to the last hit on this diagonal */
-//                 last_hit = diag_array[diag_coord].last_hit - diag_offset;
-//                 diff = subject_offset - last_hit;
-//
-//                 if (diff >= window) {
-//                     /* We are beyond the window for this diagonal; start a
-//                        new hit */
-//                     diag_array[diag_coord].last_hit =
-//                         subject_offset + diag_offset;
-//                     continue;
-//                 }
-//
-//                 /* If the difference is less than the wordsize (i.e. last
-//                    hit and this hit overlap), give up */
-//
-//                 if (diff < wordsize) {
-//                     continue;
-//                 }
-//
-//                 /* Extend this pair of hits. The extension to the left must
-//                    reach the end of the first word in order for extension to
-//                    the right to proceed.
-//
-//                    To use the cutoff and X-drop values appropriate for this
-//                    extension, the query context must first be found */
-//
-//                 curr_context = BSearchContextInfo(query_offset, query_info);
-//
-//                 /* Check if the last hit hits current query. Because last_hit
-//                    is never reset, it may contain a hit to the previous
-//                    concatenated query */
-//
-//                 if (query_offset - diff <
-//                     query_info->contexts[curr_context].query_offset) {
-//
-//                     /* there was no last hit for this diagnol; start a new hit */
-//                     diag_array[diag_coord].last_hit =
-//                         subject_offset + diag_offset;
-//                     continue;
-//                 }
-//
-//                 cutoffs = word_params->cutoffs + curr_context;
-//                 score = s_BlastAaExtendTwoHit(matrix, subject, query,
-//                                               last_hit + wordsize,
-//                                               subject_offset, query_offset,
-//                                               cutoffs->x_dropoff,
-//                                               &hsp_q, &hsp_s,
-//                                               &hsp_len, use_pssm,
-//                                               wordsize, &right_extend,
-//                                               &s_last_off);
-//
-//                 ++hits_extended;
-//
-//                 /* if the hsp meets the score threshold, report it */
-//                 if (score >= cutoffs->cutoff_score)
-//                     BlastSaveInitHsp(ungapped_hsps, hsp_q, hsp_s,
-//                                      query_offset, subject_offset, hsp_len,
-//                                      score);
-//
-//                 /* If an extension to the right happened, reset the last hit
-//                    so that future hits to this diagonal must start over. */
-//
-//                 if (right_extend) {
-//                     diag_array[diag_coord].flag = 1;
-//                     diag_array[diag_coord].last_hit =
-//                         s_last_off - (wordsize - 1) + diag_offset;
-//                 }
-//                 /* Otherwise, make the present hit into the previous hit for
-//                    this diagonal */
-//                 else {
-//                     diag_array[diag_coord].last_hit =
-//                         subject_offset + diag_offset;
-//                 }
-//             }                   /* end else */
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:774-800
-// ```c++
-//             Uint4 query_offset = offset_pairs[i].qs_offsets.q_off;
-//             Uint4 subject_offset = offset_pairs[i].qs_offsets.s_off;
-//             diag_coord = (subject_offset - query_offset) & diag_mask;
-//             diff = subject_offset -
-//                 (diag_array[diag_coord].last_hit - diag_offset);
-//
-//             /* do an extension, but only if we have not already extended this
-//                far */
-//             if (diff >= 0) {
-//                 Int4 curr_context = BSearchContextInfo(query_offset,
-//                                                        query_info);
-//                 BlastUngappedCutoffs *cutoffs = word_params->cutoffs +
-//                                                         curr_context;
-//                 score = s_BlastAaExtendOneHit(matrix, subject, query,
-//                                               subject_offset, query_offset,
-//                                               cutoffs->x_dropoff,
-//                                               &hsp_q, &hsp_s, &hsp_len,
-//                                               wordsize, use_pssm, &s_last_off);
-//
-//                 /* if the hsp meets the score threshold, report it */
-//                 if (score >= cutoffs->cutoff_score) {
-//                     BlastSaveInitHsp(ungapped_hsps, hsp_q, hsp_s,
-//                                      query_offset, subject_offset, hsp_len,
-//                                      score);
-//                 }
-//                 diag_array[diag_coord].last_hit =
-//                     s_last_off - (wordsize - 1) + diag_offset;
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-515
-// ```c++
-//         scan_range[2] = scan_range[1];
-//
-//     while (scan_range[1] <= scan_range[2]) {
-//         /* scan the subject sequence for hits */
-//         hits = scansub(lookup_wrap, subject,
-//                                   offset_pairs, array_size, scan_range);
-//
-//         totalhits += hits;
-//         /* for each hit, */
-//         for (i = 0; i < hits; ++i) {
-//             Uint4 query_offset = offset_pairs[i].qs_offsets.q_off;
-//             Uint4 subject_offset = offset_pairs[i].qs_offsets.s_off;
-//
-//             /* calculate the diagonal associated with this query-subject pair
-//              */
-//
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606
-// ```c
-//             diag_coord = (query_offset - subject_offset) & diag_mask;
-// ...
-//                 score = s_BlastAaExtendTwoHit(matrix, subject, query,
-// ...
-//                 if (score >= cutoffs->cutoff_score)
-//                     BlastSaveInitHsp(ungapped_hsps, hsp_q, hsp_s,
-// ...
-//                 if (right_extend) {
-//                     diag_array[diag_coord].flag = 1;
-//                     diag_array[diag_coord].last_hit =
-//                         s_last_off - (wordsize - 1) + diag_offset;
-// ```
 // word_finder is the original port of this loop for one subject; LOSAT_X_BXDIAGSHADOW and the
 // unit tests of the faster loops compare them with it.
 /// The reference word finder (the loop of NCBI's BlastAaWordFinder_TwoHit /
@@ -1222,10 +893,11 @@ pub(crate) fn word_finder(
     )
 }
 
-/// [`word_finder_bx`] with another matrix than BLOSUM62 (`MatrixBx`).
-// Only the tests call it: the reference that the tests of `x_seed_diag` compare the searches'
-// word finders with.
-#[cfg(test)]
+/// The word finder of a lookup table of either width (`word_finder_bx`, which only the tests
+/// call) with another matrix than BLOSUM62 (`MatrixBx`).
+// The reference that the tests of `x_seed_diag` compare the searches' word finders with, and the
+// word finder of a search with a negative window (`search::subject_hits_with`), which none of
+// the faster loops runs.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn word_finder_bx_of<S: BxScoring>(
     scoring: S,
@@ -1354,6 +1026,20 @@ pub(super) fn word_finder_over<S: BxScoring>(
     let query = &batch.sequence_start[1..];
     let word = options.word_size;
     let mask = diagonals.entries.len() as i32 - 1;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:137
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:214-235
+    // The one-hit word finder runs for every window up to 0: a negative one comes only from a
+    // search strategy (the command line takes `-window_size` from 0), and its table is read and
+    // moved on in 64 bits (`Diagonals::finish_chunk_wide`).
+    let one_hit = options.window_size <= 0;
+    let wide = options.window_size < 0;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:742
+    // The table's offset at the start of the call (NCBI's `diag_offset`).
+    let diag_offset = if wide {
+        diagonals.wide_offset
+    } else {
+        i64::from(diagonals.offset)
+    };
     let mut hits = Vec::new();
     let mut each = |seeds: &[(i32, i32)]| {
         trace(seeds);
@@ -1361,12 +1047,6 @@ pub(super) fn word_finder_over<S: BxScoring>(
             // The context of a seed is only needed once the diagonal tests let it through (the
             // lookup has no side effect).
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,783-784
-            // ```c
-            //                 curr_context = BSearchContextInfo(query_offset, query_info);
-            // ...
-            //                 Int4 curr_context = BSearchContextInfo(query_offset,
-            //                                                        query_info);
-            // ```
             // The two-hit path looks up the context (BSearchContextInfo) only after the
             // diagonal tests have let the pair through, and the one-hit path only when diff >=
             // 0. The same here.
@@ -1377,14 +1057,16 @@ pub(super) fn word_finder_over<S: BxScoring>(
                     .saturating_sub(1)
             };
             let context;
-            let index = if options.window_size == 0 {
+            let index = if one_hit {
                 (s - q) & mask
             } else {
                 (q - s) & mask
             } as usize;
             let entry = &mut diagonals.entries[index];
-            let (u, end, extended) = if options.window_size == 0 {
-                if s.wrapping_sub(entry.last_hit().wrapping_sub(diagonals.offset)) < 0 {
+            let (u, end, extended) = if one_hit {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:777-781
+                // `Int4` where NCBI's is defined; the sum of an offset near `INT_MIN` is not.
+                if i64::from(s) - (i64::from(entry.last_hit()) - diag_offset) < 0 {
                     continue;
                 }
                 context = context_of(q);
@@ -1421,15 +1103,21 @@ pub(super) fn word_finder_over<S: BxScoring>(
                 }
                 context = context_of(q);
                 let p = &parameters[context];
-                if q - diff < batch.contexts[context].offset as i32 {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-510, 566-573
+                // The scan's query offset is unsigned: the context test subtracts the distance in
+                // unsigned arithmetic, and a distance past the query's start (an entry of an
+                // earlier hard chunk of the sequence, series NP, M4b-3b) passes it.
+                if (q.wrapping_sub(diff) as u32) < batch.contexts[context].offset as u32 {
                     entry.set_last_hit(s.wrapping_add(diagonals.offset));
                     continue;
                 }
+                // The first hit's end is signed: negative where it lies before a hard chunk's
+                // start.
                 let Some(result) = bx_two_hit(
                     scoring,
                     query,
                     subject,
-                    (previous + word) as usize,
+                    previous + word,
                     s as usize,
                     q as usize,
                     p.word_xdrop,
@@ -1450,8 +1138,9 @@ pub(super) fn word_finder_over<S: BxScoring>(
                     score: u.score,
                 });
             }
-            if options.window_size == 0 {
-                entry.set_last_hit((end - (word - 1)).wrapping_add(diagonals.offset));
+            if one_hit {
+                // The 31-bit field keeps the low bits of the sum.
+                entry.set_last_hit((i64::from(end - (word - 1)) + diag_offset) as i32);
             } else if extended {
                 entry.set_flag(1);
                 entry.set_last_hit((end - (word - 1)).wrapping_add(diagonals.offset));
@@ -1461,7 +1150,21 @@ pub(super) fn word_finder_over<S: BxScoring>(
         }
     };
     scan(&mut each);
-    diagonals.finish_subject(subject.len().saturating_sub(1))?;
+    if wide {
+        diagonals
+            .finish_chunk_wide(i64::try_from(subject.len().saturating_sub(1)).unwrap_or(i64::MAX));
+    } else {
+        diagonals.finish_subject(subject.len().saturating_sub(1))?;
+    }
+    sort_initial_hits(&mut hits);
+    Ok(hits)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:234-235
+/// The order of a subject's initial hits for its gapped stage (by score, then the subject's start,
+/// the length and the query's start): the reference word finder's (`word_finder`) and a hard
+/// chunk's one word's (`search_db_masked.rs`).
+pub(crate) fn sort_initial_hits(hits: &mut [InitHsp]) {
     hits.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
@@ -1469,351 +1172,18 @@ pub(super) fn word_finder_over<S: BxScoring>(
             .then(b.length.cmp(&a.length))
             .then(a.q_start.cmp(&b.q_start))
     });
-    Ok(hits)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107
-// ```c++
-// static Int4 s_BlastDiagClear(BLAST_DiagTable * diag)
-// {
-//     Int4 i, n;
-//     DiagStruct *diag_struct_array;
-//
-//     if (diag == NULL)
-//         return 0;
-//
-//     n = diag->diag_array_length;
-//
-//     diag->offset = diag->window;
-//
-//     diag_struct_array = diag->hit_level_array;
-//
-//     for (i = 0; i < n; i++) {
-//         diag_struct_array[i].flag = 0;
-//         diag_struct_array[i].last_hit = -diag->window;
-//         if (diag->hit_len_array) diag->hit_len_array[i] = 0;
-//     }
-//     return 0;
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-174
-// ```c++
-//     if (ewp->diag_table) {
-//         if (ewp->diag_table->offset >= INT4_MAX / 4) {
-//             ewp->diag_table->offset = ewp->diag_table->window;
-//             s_BlastDiagClear(ewp->diag_table);
-//         } else {
-//             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-//         }
-//     } else if (ewp->hash_table) {
-// ```
 #[cfg(test)]
-mod tests {
-    use super::*;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-174
-    // ```c++
-    //     if (ewp->diag_table) {
-    //         if (ewp->diag_table->offset >= INT4_MAX / 4) {
-    //             ewp->diag_table->offset = ewp->diag_table->window;
-    //             s_BlastDiagClear(ewp->diag_table);
-    //         } else {
-    //             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-    //         }
-    //     } else if (ewp->hash_table) {
-    // ```
-    #[test]
-    fn diagonal_overflow_threshold_clears_flags_and_negative_window() {
-        let mut d = Diagonals::new(500, 40).unwrap();
-        d.offset = i32::MAX / 4 - 1;
-        let mut entry = DiagStruct::default();
-        entry.set_last_hit(123);
-        entry.set_flag(1);
-        d.entries[0] = entry;
-        d.finish_subject(83).unwrap();
-        assert_eq!(d.offset, i32::MAX / 4 - 1 + 83 + 40);
-        assert_eq!(d.entries[0], entry);
-        d.finish_subject(83).unwrap();
-        assert_eq!(d.offset, 40);
-        assert!(d
-            .entries
-            .iter()
-            .all(|x| x.last_hit() == -40 && x.flag() == 0));
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:49-59
-    // ```c++
-    //
-    //         if (diag_table)
-    //         {
-    //                 diag_array_length = 1;
-    //                 /* What power of 2 is just longer than the query? */
-    //                 while (diag_array_length < (qlen+window_size))
-    //                 {
-    //                         diag_array_length = diag_array_length << 1;
-    //                 }
-    //                 /* These are used in the word finders to shift and mask
-    //                 rather than dividing and taking the remainder. */
-    // ```
-    #[test]
-    fn diagonal_size_power_and_int4_overflow_boundary() {
-        assert_eq!(Diagonals::new(512, 0).unwrap().entries.len(), 512);
-        assert_eq!(Diagonals::new(512, 1).unwrap().entries.len(), 1024);
-        assert!(Diagonals::new(i32::MAX as usize, 1).is_err());
-        assert!(Diagonals::new(usize::MAX, 0).is_err());
-    }
-}
+#[path = "seed_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod session_f_diagonal_boundary_tests {
-    use super::{DiagStruct, Diagonals};
-
-    /// An entry with `last_hit` and the flag set.
-    pub(super) fn flagged(last_hit: i32) -> DiagStruct {
-        let mut entry = DiagStruct::default();
-        entry.set_last_hit(last_hit);
-        entry.set_flag(1);
-        entry
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
-    // ```c++
-    //         Int4 diag_array_length;
-    //
-    //         diag_table= (BLAST_DiagTable*) calloc(1, sizeof(BLAST_DiagTable));
-    //
-    //         if (diag_table)
-    //         {
-    //                 diag_array_length = 1;
-    //                 /* What power of 2 is just longer than the query? */
-    //                 while (diag_array_length < (qlen+window_size))
-    //                 {
-    //                         diag_array_length = diag_array_length << 1;
-    //                 }
-    //                 /* These are used in the word finders to shift and mask
-    //                 rather than dividing and taking the remainder. */
-    //                 diag_table->diag_array_length = diag_array_length;
-    //                 diag_table->diag_mask = diag_array_length-1;
-    //                 diag_table->multiple_hits = multiple_hits;
-    //                 diag_table->offset = window_size;
-    //                 diag_table->window = window_size;
-    //         }
-    // ```
-    #[test]
-    fn allocation_power_of_two_and_window_boundaries() {
-        for (query, window, length) in [
-            (63, 0, 64),
-            (64, 0, 64),
-            (65, 0, 128),
-            (24, 40, 64),
-            (25, 40, 128),
-        ] {
-            let d = Diagonals::new(query, window).unwrap();
-            assert_eq!(d.entries.len(), length);
-            assert_eq!(d.offset, window);
-        }
-        assert!(Diagonals::new(1, -1).is_err());
-    }
-
-    // No NCBI counterpart (buffer reuse, LOSAT_X_BXDIAGKEEP): a used table of another length or
-    // window, made again by `x_remake`, is the table `new` makes.
-    #[cfg(feature = "parallel")]
-    #[test]
-    fn a_remade_table_is_the_new_one() {
-        for (from, to) in [
-            ((100, 40), (30, 40)),
-            ((30, 40), (100, 40)),
-            ((70, 40), (70, 8)),
-        ] {
-            let mut table = Diagonals::new(from.0, from.1).unwrap();
-            table.entries.fill(flagged(12_345));
-            table.offset = 99;
-            assert!(!table.x_fits(to.0, to.1));
-            table.x_remake(to.0, to.1).unwrap();
-            let new = Diagonals::new(to.0, to.1).unwrap();
-            assert!(table.x_fits(to.0, to.1));
-            assert_eq!(table.entries, new.entries);
-            assert_eq!((table.offset, table.window), (new.offset, new.window));
-        }
-        assert!(Diagonals::new(8, 8).unwrap().x_remake(1, -1).is_err());
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-174
-    // ```c++
-    //     if (ewp->diag_table) {
-    //         if (ewp->diag_table->offset >= INT4_MAX / 4) {
-    //             ewp->diag_table->offset = ewp->diag_table->window;
-    //             s_BlastDiagClear(ewp->diag_table);
-    //         } else {
-    //             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-    //         }
-    //     } else if (ewp->hash_table) {
-    // ```
-    #[test]
-    fn reset_occurs_at_entry_threshold_and_clears_stale_flags() {
-        for window in [0, 1, 39, 40, 41] {
-            let mut d = Diagonals::new(65, window).unwrap();
-            d.entries.fill(flagged(123));
-            d.offset = 536_870_910; // INT4_MAX / 4 - 1, independent literal boundary.
-            d.finish_subject(1).unwrap();
-            assert_eq!(d.offset, 536_870_911 + window);
-            assert!(d.entries.iter().all(|x| *x == flagged(123)));
-            d.finish_subject(5_000_000).unwrap();
-            assert_eq!(d.offset, window);
-            assert!(d.entries.iter().all(|x| *x == DiagStruct::clear(window)));
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-174
-    // ```c++
-    //     if (ewp->diag_table) {
-    //         if (ewp->diag_table->offset >= INT4_MAX / 4) {
-    //             ewp->diag_table->offset = ewp->diag_table->window;
-    //             s_BlastDiagClear(ewp->diag_table);
-    //         } else {
-    //             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-    //         }
-    //     } else if (ewp->hash_table) {
-    // ```
-    // Independent worker slots advance only for their assigned subjects, including
-    // a partial final wave; no query state is shared between slots or batches.
-    #[test]
-    fn uneven_wave_slots_and_new_batch_keep_separate_offsets() {
-        let mut slots = (0..4)
-            .map(|_| Diagonals::new(128, 40).unwrap())
-            .collect::<Vec<_>>();
-        for (oid, length) in [10, 20, 30, 40, 50, 60, 70, 80, 90].into_iter().enumerate() {
-            slots[oid % 4].finish_subject(length).unwrap();
-        }
-        assert_eq!(
-            slots.iter().map(|x| x.offset).collect::<Vec<_>>(),
-            [310, 200, 220, 240]
-        );
-        assert_eq!(Diagonals::new(128, 40).unwrap().offset, 40);
-    }
-}
+#[path = "seed_session_f_diagonal_boundary_tests.rs"]
+mod session_f_diagonal_boundary_tests;
 
 #[cfg(test)]
-mod session_f_word_finder_reset_tests {
-    use super::session_f_diagonal_boundary_tests::flagged;
-    use super::*;
-    use crate::algorithm::blastx::{input::parse_fasta, parameters, query_setup::prepare_queries};
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-174
-    // ```c++
-    //     if (ewp->diag_table) {
-    //         if (ewp->diag_table->offset >= INT4_MAX / 4) {
-    //             ewp->diag_table->offset = ewp->diag_table->window;
-    //             s_BlastDiagClear(ewp->diag_table);
-    //         } else {
-    //             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-    //         }
-    //     } else if (ewp->hash_table) {
-    // ```
-    // Expected SEED/INIT rows are frozen fresh pinned-NCBI trace bytes, not Rust output.
-    #[test]
-    fn fresh_retained_and_threshold_reset_word_finder_match_ncbi() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blastx_f_diagonal");
-        let q = parse_fasta(&std::fs::read(dir.join("query.fna")).unwrap(), false, false).unwrap();
-        let s = parse_fasta(
-            &std::fs::read(dir.join("subject.faa")).unwrap(),
-            true,
-            false,
-        )
-        .unwrap();
-        let mut subject = s[0]
-            .sequence
-            .iter()
-            .copied()
-            .map(crate::utils::matrix::aa_char_to_ncbistdaa)
-            .collect::<Vec<_>>();
-        subject.push(0);
-        for window in [0, 1, 39, 40, 41] {
-            let args = [
-                "losat",
-                "blastx",
-                "-query",
-                "query",
-                "-subject",
-                "subject",
-                "-seg",
-                "no",
-                "-comp_based_stats",
-                "0",
-                "-window_size",
-                &window.to_string(),
-            ];
-            let crate::cli::Commands::Blastx(args) =
-                crate::cli::try_parse_from::<crate::cli::Cli, _, _>(args)
-                    .unwrap()
-                    .command
-            else {
-                unreachable!()
-            };
-            let options = args.resolve().unwrap();
-            let batch = prepare_queries(&q, &options).unwrap();
-            let mut params = parameters::score_block(&batch);
-            parameters::effective_lengths(
-                &batch,
-                &mut params,
-                &options,
-                s[0].sequence.len() as i64,
-                1,
-                None,
-            )
-            .unwrap();
-            let lookup = Lookup::new(&batch, &params, &options).unwrap();
-            parameters::subject_parameters(
-                &batch,
-                &mut params,
-                &options,
-                parameters::SubjectNumbers::one(s[0].sequence.len()),
-                None,
-            )
-            .unwrap();
-            let length = batch.contexts.last().map(|c| c.offset + c.length).unwrap();
-            let expected =
-                std::fs::read_to_string(dir.join(format!("window{window}.stage"))).unwrap();
-            let seeds = expected
-                .lines()
-                .filter(|x| x.starts_with("SEED\t"))
-                .map(|x| {
-                    let f = x.split('\t').collect::<Vec<_>>();
-                    (f[2].parse::<i32>().unwrap(), f[3].parse::<i32>().unwrap())
-                })
-                .collect::<Vec<_>>();
-            let initial = expected
-                .lines()
-                .filter(|x| x.starts_with("INIT\t"))
-                .map(|x| {
-                    let f = x.split('\t').collect::<Vec<_>>();
-                    InitHsp {
-                        q_seed: f[3].parse().unwrap(),
-                        s_seed: f[4].parse().unwrap(),
-                        q_start: f[5].parse().unwrap(),
-                        s_start: f[6].parse().unwrap(),
-                        length: f[7].parse().unwrap(),
-                        score: f[8].parse().unwrap(),
-                    }
-                })
-                .collect::<Vec<_>>();
-            let mut d = Diagonals::new(length, window).unwrap();
-            for state in 0..4 {
-                if state == 2 {
-                    d.offset = 536_870_910;
-                    d.entries.fill(flagged(123));
-                }
-                if state == 3 {
-                    d.offset = 536_870_911;
-                    d.entries.fill(flagged(536_870_900));
-                    d.finish_subject(83).unwrap();
-                }
-                let mut actual = Vec::new();
-                let hits = word_finder(&batch, &params, &options, &subject, &lookup, &mut d, |x| {
-                    actual.extend_from_slice(x)
-                })
-                .unwrap();
-                assert_eq!(actual, seeds, "window={window} state={state}");
-                assert_eq!(hits, initial, "window={window} state={state}");
-            }
-        }
-    }
-}
+#[path = "seed_session_f_word_finder_reset_tests.rs"]
+mod session_f_word_finder_reset_tests;

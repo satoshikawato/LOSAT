@@ -1,7 +1,7 @@
-//! Output streams to the host (docs/web/abi_v2.md §3, §5): `losat_host.emit(stream,
-//! ptr, len)`. The engine formats on the thread that called the export (the caller
-//! runs the search pool's slot zero, `LOSAT/src/utils/threading.rs`), so every call
-//! reaches the host's own thread.
+//! Output streams to the host (docs/web/abi_v2.md §3, §5): the `losat_host.emit` import takes a
+//! stream, a pointer and a length. The engine formats on the thread that called the export (the
+//! caller runs the search pool's slot zero, `LOSAT/src/utils/threading.rs`), so every call reaches
+//! the host's own thread.
 
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,9 +22,51 @@ pub const STREAM_INFLATED: u32 = 5;
 /// The files of a run besides its outputs (the file of `-logfile`): a ZIP archive, emitted after
 /// the run, also when it failed (docs/web/abi_v2.md §5).
 pub const STREAM_RUN_FILES: u32 = 8;
-/// The signal that the host discards what it received of an output stream, which failed alone
-/// after it sent a chunk (`discard`; docs/web/abi_v2.md §5).
+/// The signal that an output stream of a run failed (it failed alone, or its search failed in a
+/// run of two searches), with where its error is: the host discards what it received of it
+/// (`discard`; docs/web/abi_v2.md §5).
 pub const STREAM_DISCARD: u32 = 9;
+/// The signal of where the messages of a run go (`messages`; docs/web/abi_v2.md §5): the warnings
+/// that the command line writes to its standard error without `-logfile`. Line WQA's sweep, D7,
+/// 2026-11-20.
+pub const STREAM_MESSAGES: u32 = 10;
+/// The text that the command line prints to its standard output in place of a run, exit status 0
+/// (docs/web/abi_v2.md §5): its help (`-h`, `-help`, `-help-full`), the XML of
+/// `-xmlhelp`, or a version (`-version`, `-version-full`, `-version-full-xml`,
+/// `-version-full-json`). Line WQA's D14, 2026-11-20.
+pub const STREAM_PRINTED: u32 = 11;
+/// The files that a tool run writes (`-out FILE`, `-logfile FILE`), each as it is written, in
+/// frames of up to `CHUNK` (writes that follow each other are joined: a file of small writes may
+/// come only when the run ends; docs/web/abi_v2.md §5, version 13; line NP WW3a, D-WW3-6 and
+/// D-WW3-9): every `emit` is one frame of 8 bytes, the file's number in the run (from 0, in the
+/// order the run opens its files) and the frame's kind (`FRAME_BEGIN`, `FRAME_BYTES`, `FRAME_END`,
+/// `FRAME_TRUNCATE`), each an unsigned 32-bit little-endian number, then its payload: the file's
+/// name (UTF-8) for a beginning; for bytes the offset in the file where they go (unsigned 64-bit
+/// little-endian), then the bytes (at most `CHUNK` - 16 a frame); for a truncation the file's new
+/// length (unsigned 64-bit little-endian); none for an end. A file begins empty; its bytes and
+/// truncations come in the order the run makes them, as the system applies them to the file (a run
+/// that opens one file twice writes it through each opening at its own offset); its end comes when
+/// the run ends, the files' in the order of their numbers; the frames of two files may alternate.
+pub const STREAM_TOOL_FILES: u32 = 12;
+/// The BLAST archive of a search (`-outfmt 11`) that the run writes besides its outputs: the bytes of
+/// the command line's `losat <argv> -outfmt 11`, plain bytes like those of `STREAM_CUSTOM`, from
+/// every run that searches, unless the argv's own `-outfmt` is 11 (its output on `STREAM_CUSTOM` is
+/// the archive then). A run that searches nothing (help, version, a dry run) writes none; a run
+/// that fails, or whose archive's search or report failed, discards it (`STREAM_DISCARD`;
+/// docs/web/abi_v2.md §5, version 19; line WUX's WUX-3 W1).
+pub const STREAM_ARCHIVE: u32 = 13;
+/// The frame kinds of `STREAM_TOOL_FILES`.
+pub const FRAME_BEGIN: u32 = 0;
+pub const FRAME_BYTES: u32 = 1;
+pub const FRAME_END: u32 = 2;
+pub const FRAME_TRUNCATE: u32 = 3;
+/// The place "nowhere" in the signals of `STREAM_DISCARD` and `STREAM_MESSAGES` (`place`): the
+/// messages of TBLASTX's `-logfile ""` or `-logfile /dev/null`, which the run writes nowhere.
+pub const PLACE_NOWHERE: u32 = u32::MAX;
+/// The place "the error that ended the run" in the signals of `STREAM_DISCARD`: an output that a run
+/// which failed does not keep, because the command line's run of the argv does not write it (`discard`;
+/// docs/web/abi_v2.md §5, version 7; line WQA's sweep, D15, 2026-11-20).
+pub const PLACE_RUN: u32 = u32::MAX - 1;
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "losat_host")]
@@ -52,11 +94,35 @@ pub fn emit(stream: u32, bytes: &[u8]) {
     }
 }
 
-/// Tells the host to discard what it received of `stream` in this run: one `emit` on
-/// `STREAM_DISCARD` whose 4 bytes are the stream's number, little-endian. The run sends nothing
+/// Tells the host that `stream` failed in this run, that it discards what it received of it, and
+/// where the error of the stream is (`error`, `place`): one `emit` on `STREAM_DISCARD` of 8
+/// bytes, the stream's number and then the place, each an unsigned 32-bit little-endian number,
+/// for each output stream that failed, also where no chunk of it was sent. The run sends nothing
 /// more of that stream (docs/web/abi_v2.md §5).
-pub fn discard(stream: u32) {
-    emit(STREAM_DISCARD, &stream.to_le_bytes());
+pub fn discard(stream: u32, error: u32) {
+    let mut signal = [0; 8];
+    signal[..4].copy_from_slice(&stream.to_le_bytes());
+    signal[4..].copy_from_slice(&error.to_le_bytes());
+    emit(STREAM_DISCARD, &signal);
+}
+
+/// Tells the host where the messages of this run go (`place`, from LOSAT's start of the run,
+/// `CallerStart::messages_place`): one `emit` on `STREAM_MESSAGES` of 4 bytes, the place as an
+/// unsigned 32-bit little-endian number, once per run whose start did not end it, before its
+/// outputs (docs/web/abi_v2.md §5; line WQA's sweep, D7, 2026-11-20).
+pub fn messages(place: u32) {
+    emit(STREAM_MESSAGES, &place.to_le_bytes());
+}
+
+/// A place of text that a run writes (`losat::web_adapter::TextPlace`), as the signals of
+/// `STREAM_DISCARD` and `STREAM_MESSAGES` give it: the stream that holds it (stream 3, or stream 8
+/// for the file of `-logfile`), or `PLACE_NOWHERE`.
+pub fn place(place: losat::web_adapter::TextPlace) -> u32 {
+    match place {
+        losat::web_adapter::TextPlace::StandardError => STREAM_DIAGNOSTICS,
+        losat::web_adapter::TextPlace::LogFile => STREAM_RUN_FILES,
+        losat::web_adapter::TextPlace::Nowhere => PLACE_NOWHERE,
+    }
 }
 
 /// A stream that the engine writes one output to. It sends whole chunks as they fill
@@ -80,12 +146,6 @@ impl StreamWriter {
     /// The number of bytes written so far, readable while the engine writes.
     pub fn position(&self) -> Arc<AtomicU64> {
         self.position.clone()
-    }
-
-    /// Whether a chunk of the stream was sent to the host: bytes were written beyond what the
-    /// buffer holds. A writer dropped before `finish` sends nothing else.
-    pub fn sent(&self) -> bool {
-        self.position.load(Ordering::SeqCst) > self.buffer.len() as u64
     }
 
     /// Sends what is left.

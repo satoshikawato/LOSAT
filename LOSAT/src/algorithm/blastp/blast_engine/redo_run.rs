@@ -9,13 +9,6 @@
 //! and its `?` passes the path's errors on.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2977-2981
-//! ```c
-//!  *  Recompute alignments for each match found by the gapped BLAST
-//!  *  algorithm.
-//!  */
-//! Int2
-//! Blast_RedoAlignmentCore_MT(EBlastProgramType program_number,
-//! ```
 //!
 //! This module is a child of `blast_engine` for the private items of that file it reads: the six
 //! `blastp_*` functions that `build` calls (`blastp_local_scaling_factor`,
@@ -55,6 +48,7 @@ use crate::core::composition_adjustment::adjust_scores::{
     build_matrix_info, BlastCompositionWorkspace, BlastMatrixInfo,
 };
 use crate::core::composition_adjustment::redo_alignment::BlastCompoGappingParams;
+use crate::core::composition_adjustment::smith_waterman_match::{SwBatchStatus, SwSearchUnit};
 use crate::report::record::ReportNeeds;
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
@@ -79,15 +73,6 @@ use {
 /// parameters of every query share, made at the first `build`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2401-2407
-/// ```c
-/// /**
-///  * Read the parameters required for the Blast_RedoOneMatch* functions from
-///  * the corresponding parameters in standard BLAST datatypes.  Return a new
-///  * object representing these parameters.
-///  */
-/// static Blast_RedoAlignParams *
-/// s_GetAlignParams(BlastKappa_GappingParamsContext * context,
-/// ```
 pub(super) struct RedoParamsBuilder<'a> {
     pub(super) args: &'a ResolvedBlastpArgs,
     pub(super) contexts: &'a [QueryContext],
@@ -95,13 +80,8 @@ pub(super) struct RedoParamsBuilder<'a> {
     pub(super) hit_cutoff_score_min: i32,
     pub(super) ideal_ungapped_lambda: f64,
     pub(super) x_drop_gapped_final: i32,
-    // NCBI reference: c++/src/algo/blast/core/blast_kappa.c:2228-2236
-    // self->ungappedLambda = sbp->kbp_ideal->Lambda / scale_factor;
-    // status = s_GetStartFreqRatios(self->startFreqRatios, matrixName);
-    // if (status == 0) {
-    //     Blast_Int4MatrixFromFreq(self->startMatrix, self->cols,
-    //                              self->startFreqRatios, self->ungappedLambda);
-    // }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2228-2236
+    // Initializes `Blast_MatrixInfo` from `startFreqRatios` and `ungappedLambda`.
     // This non-position-based initial matrix is invariant within this search.
     // Initialize at the existing first params request, preserving no-hit/error
     // boundaries, and clone completed values into independently mutable params.
@@ -114,17 +94,6 @@ impl RedoParamsBuilder<'_> {
     /// made at the first call, and each call clones it (or returns its error).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2471-2479
-    /// ```c
-    ///     } else {
-    ///         return
-    ///             Blast_RedoAlignParamsNew(&scaledMatrixInfo, &gapping_params,
-    ///                                      compo_adjust_mode, positionBased,
-    ///                                      query_is_translated,
-    ///                                      subject_is_translated,
-    ///                                      queryInfo->max_length, cutoff_s, cutoff_e,
-    ///                                      do_link_hsps, &redo_align_callbacks,
-    ///                                      near_identical_cutoff);
-    /// ```
     pub(super) fn build(&self, q_idx: usize) -> Result<BlastRedoAlignParams> {
         let RedoParamsBuilder {
             args,
@@ -143,13 +112,7 @@ impl RedoParamsBuilder<'_> {
             .get_or_init(|| {
                 build_matrix_info(
                     blastp_redo_matrix(args.scoring.matrix),
-                    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:2216-2231
-                    // ```c
-                    // self->ungappedLambda = sbp->kbp_ideal->Lambda / scale_factor;
-                    // status = s_GetStartFreqRatios(self->startFreqRatios, matrixName);
-                    // Blast_Int4MatrixFromFreq(self->startMatrix, self->cols,
-                    //                          self->startFreqRatios, self->ungappedLambda);
-                    // ```
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2216-2232
                     ideal_ungapped_lambda / local_scaling_factor,
                 )
             })
@@ -157,31 +120,11 @@ impl RedoParamsBuilder<'_> {
             .map_err(|error| anyhow::anyhow!("{error}"))?
             .clone();
         Ok(BlastRedoAlignParams {
-            // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:2216-2231
-            // ```c
-            // self->ungappedLambda = sbp->kbp_ideal->Lambda / scale_factor;
-            // status = s_GetStartFreqRatios(self->startFreqRatios, matrixName);
-            // Blast_Int4MatrixFromFreq(self->startMatrix, self->cols,
-            //                          self->startFreqRatios, self->ungappedLambda);
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2216-2232
             matrix_info,
-            // NCBI reference: ncbi-blast/c++/include/algo/blast/composition_adjustment/redo_alignment.h:97-106
-            // ```c
-            // typedef struct BlastCompo_GappingParams {
-            //     int gap_open;
-            //     int gap_extend;
-            //     int decline_align;
-            //     int x_dropoff;
-            //     void * context;
-            // } BlastCompo_GappingParams;
-            // ```
+            // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:97-112
             //
-            // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:2117-2133
-            // ```c
-            // kbp->Lambda /= scale_factor;
-            // sp->gap_open = (Int4)BLAST_Nint(sp->gap_open  * scale_factor);
-            // sp->gap_extend = (Int4)BLAST_Nint(sp->gap_extend * scale_factor);
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2117-2133
             gapping_params: BlastCompoGappingParams {
                 gap_open: ((args.scoring.gap_open as f64) * local_scaling_factor).round() as i32,
                 gap_extend: ((args.scoring.gap_extend as f64) * local_scaling_factor).round()
@@ -194,23 +137,17 @@ impl RedoParamsBuilder<'_> {
                 context: std::cell::Cell::new(None),
             },
             compo_adjust_mode: blastp_compo_adjust_mode(args.comp_based_stats.mode),
-            // NCBI reference: ncbi-blast/c++/src/algo/blast/composition_adjustment/redo_alignment.c:1107-1118
-            // ```c
-            // Blast_RedoOneMatch(..., int ** matrix, int alphsize,
-            //                    ..., int compositionTestIndex, ...)
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1107-1118
             alphsize: BLASTAA_SIZE as i32,
             composition_test_index: i32::from(args.comp_based_stats.unified_p),
             log_k: gapped_params.k.glibc_ln(),
-            // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3584-3690
-            // ```c
-            // localScalingFactor      /* i */
-            // ...
-            // s_HSPListNormalizeScores(hsp_list, kbp->Lambda, kbp->logK,
-            //                          localScalingFactor);
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3584-3690
             score_divisor: local_scaling_factor,
-            smith_waterman: false,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3038-3039
+            // `-use_sw_tback` (item X4): each match is redone with NCBI's Smith-Waterman redo, by
+            // the one-thread loop (`one_thread_redo`) or, at more than one thread, by the windows
+            // of `x_redo_par` (item X4-mt).
+            smith_waterman: args.use_sw_tback,
             near_identical_cutoff: blastp_redo_near_identical_cutoff(scaled_gapped_lambda),
             position_based: false,
             ccat_query_length: contexts[q_idx].aa_len as i32,
@@ -222,14 +159,36 @@ impl RedoParamsBuilder<'_> {
                 local_scaling_factor,
             ),
             do_link_hsps,
-            // NCBI reference: ncbi-blast/c++/src/algo/blast/composition_adjustment/redo_alignment.c:382-406
-            // ```c
-            // Nearly identical alignments are computed with exact subjects,
-            // and others with segged subjects; this makes comparing end
-            // points more difficult.
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:379-383
         })
     }
+}
+
+/// Each query's context of the E-value adjustment with a composition P-value, in query order
+/// (`kappa::evalue_adjust_contexts`): the next query's of its batch (`kappa_query_batches`), or
+/// its own. With unified P-values a batch whose adjustment NCBI makes with a search space of 0
+/// is refused here, by the ids the reports show (`query_ids`).
+pub(super) fn evalue_adjust_contexts(
+    args: &ResolvedBlastpArgs,
+    contexts: &[QueryContext],
+    search_spaces: &[SearchSpace],
+    kappa_query_batches: &[Range<usize>],
+    query_ids: &[std::sync::Arc<[u8]>],
+) -> Result<Vec<kappa::EvalueAdjustContext>> {
+    let refuse = args
+        .comp_based_stats
+        .unified_p
+        .then(|| kappa::UnifiedPRefusal {
+            program: args.app.name(),
+            query_ids,
+        });
+    kappa::evalue_adjust_contexts(
+        contexts,
+        search_spaces,
+        kappa_query_batches,
+        args.searchsp.unwrap_or(0),
+        refuse,
+    )
 }
 
 /// Each query's batch as a range of the queries, one range per query in query order
@@ -239,31 +198,7 @@ pub(super) fn kappa_query_batches(
     query_batches: &[RangedBatch],
 ) -> Vec<Range<usize>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-260,274-276
-    // ```c++
-    //         for (; !input.End(); formatter.ResetScopeHistory(), QueryBatchCleanup()) {
-    // 	    BLAST_PROF_START( APP.LOOP.PRE );
-    //             CRef<CBlastQueryVector> query_batch(input.GetNextSeqBatch(*scope));
-    //             CRef<IQueryFactory> queries(new CObjMgr_QueryFactory(*query_batch));
-    // ...
-    //                 CLocalBlast lcl_blast(queries, m_OptsHndl, db_adapter);
-    //                 lcl_blast.SetNumberOfThreads(m_CmdLineArgs->GetNumThreads());
-    //                 results = lcl_blast.Run();
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3013,3119-3128
-    // ```c
-    //     int numQueries = queryInfo->num_queries;
-    // ...
-    //     redoneMatches = calloc(numQueries, sizeof(BlastCompo_Heap));
-    //     if (redoneMatches == NULL) {
-    //         status_code = -1;
-    //         goto function_cleanup;
-    //     }
-    //     for (query_index = 0;  query_index < numQueries;  query_index++) {
-    //         status_code =
-    //             BlastCompo_HeapInitialize(&redoneMatches[query_index],
-    //                                       hitParams->options->hitlist_size,
-    //                                       inclusion_ethresh);
-    // ```
     // NCBI searches one query batch at a time, so the heaps that the redo of a query reads
     // (BlastCompo_EarlyTermination) are those of the queries of its batch. `redone_matches`
     // holds the heaps of all batches; this is each query's batch as a range of it. A query
@@ -289,22 +224,6 @@ pub(super) fn kappa_query_batches(
 /// NCBI's threads share those of its parallel region.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3432-3445
-/// ```c
-///     shared(interrupt, seqsrc_tld, score_params_tld, hit_params_tld, \
-///     gap_align_tld, results_tld, \
-///     redoneMatches_tld, \
-///     STDERR_COMMA \
-///     numMatches, theseMatches, \
-///     numFrames, program_number, subjectBlk_tld, positionBased, \
-///     default_db_genetic_code, localScalingFactor, queryInfo, \
-///     sbp, smithWaterman, numQueries_tld, compositionTestIndex_tld, forbidden_tld, \
-///     NRrecord_tld, actual_num_threads, sbp_tld, \
-///     matrix_tld, query_info_tld, numContexts_tld, \
-///     genetic_code_string, queryBlk, compo_adjust_mode, \
-///     alignments_tld, incoming_align_set_tld, savedParams_tld, \
-///     scoringParams, redo_align_params_tld, \
-///     status_code_tld)
-/// ```
 pub(super) struct RedoInputs<'a, P> {
     pub(super) args: &'a ResolvedBlastpArgs,
     pub(super) blastp_parallel_pool: &'a SearchPool<'a>,
@@ -315,9 +234,29 @@ pub(super) struct RedoInputs<'a, P> {
     pub(super) gapped_params: &'a KarlinParams,
     pub(super) gapped_gumbel: &'a Option<BlastGumbelBlk>,
     pub(super) kappa_query_batches: &'a [Range<usize>],
+    /// Each query's context of the E-value adjustment with a composition P-value
+    /// (`kappa::evalue_adjust_contexts`).
+    pub(super) evalue_adjust_contexts: &'a [kappa::EvalueAdjustContext],
     pub(super) build_redo_align_params: &'a P,
+    /// The marks of the lists that the redo reaches and its fetch excludes, by query and place
+    /// (`database::exclude_fetched`; empty without a database or a negative seqid list): only the
+    /// status of the Smith-Waterman redo reads them (`one_thread_redo`, and the windows of
+    /// `x_windows_redo`); the X-drop redo has no status, so its paths read the lists without
+    /// them.
+    pub(super) fetch_excluded: &'a [super::database::FetchExcludedMatch],
+    /// The notes of the call's fetches that read a header with a UTF8String: the error of a
+    /// batch whose Smith-Waterman redo fails or does not end comes after NCBI's warning of the
+    /// first of them that the batch made before (`FetchNotes::fetched_before_failure`).
+    pub(super) fetch_notes: &'a super::database::FetchNotes<'a>,
+    /// Database ordinal ids by listed rank (`ListedSubjects::ordinals`), `None` for `-subject`:
+    /// maps rank back to database ordinal for the OID-ordered stream of `-comp_based_stats 0
+    /// -use_sw_tback` (item X4-c0).
+    pub(super) listed_ordinals: Option<&'a [u32]>,
     pub(super) x_win_expand: bool,
     pub(super) ordinary_traceback: bool,
+    /// Whether this call runs `-comp_based_stats 0 -use_sw_tback` (item X4-c0: OID-ordered
+    /// Smith-Waterman redo without composition adjustment).
+    pub(super) sw_c0_redo: bool,
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -353,6 +292,12 @@ pub(super) enum RedoPath {
     ))]
     QueryParallel(Vec<usize>),
     OneThread,
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    SwC0Windows,
+    SwC0OneThread,
 }
 
 /// The plan of the redo: the path that runs (`RedoPath`), chosen in the order in which the
@@ -365,13 +310,13 @@ pub(super) enum RedoPath {
 /// NCBI chooses only the number of threads of its one loop (`actual_num_threads`); it has no
 /// counterpart of the choice among LOSAT's paths, each of which gives the output of the one loop.
 ///
+/// With `-use_sw_tback` (item X4) the Smith-Waterman redo of a match asks the query's heap before
+/// its first alignment (`BlastCompo_HeapWouldInsert`), so a match's redo reads the heap that the
+/// matches before it in the loop's order leave: the windows replay that test in order where a job
+/// could not answer it (item X4-mt, `x_redo_par.rs`); the query- and match-parallel paths of
+/// `LOSAT_X_BPREDOPAR=0` do not, and leave such a search to the one-thread loop.
+///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3079-3082
-/// ```c
-///     int actual_num_threads = 1;
-/// #ifdef _OPENMP
-///     actual_num_threads = num_threads;
-/// #endif
-/// ```
 pub(super) fn plan_redo_and_expand_lists<P>(
     redo: &RedoInputs<'_, P>,
     preliminary_hit_lists: &mut [Option<BlastpHitList>],
@@ -380,8 +325,33 @@ pub(super) fn plan_redo_and_expand_lists<P>(
     let RedoInputs {
         x_win_expand,
         ordinary_traceback,
+        sw_c0_redo,
         ..
     } = *redo;
+    if sw_c0_redo {
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        {
+            let x_redo_par_switch = x_redo_par::x_bp_redo_par();
+            let x_redo_par_on = x_redo_par_switch
+                && blastp_should_parallelize_stage(
+                    "kappa-redo-par",
+                    redo.args.num_threads,
+                    redo.blastp_num_threads,
+                    redo.subjects.len(),
+                    x_redo_par::x_matches(preliminary_hit_lists, x_compact_hit_lists),
+                );
+            if x_redo_par_switch {
+                crate::utils::xreach::x_reach!("LOSAT_X_BPREDOPAR", x_redo_par_on);
+            }
+            if x_redo_par_on {
+                return RedoPath::SwC0Windows;
+            }
+        }
+        return RedoPath::SwC0OneThread;
+    }
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -406,28 +376,13 @@ pub(super) fn plan_redo_and_expand_lists<P>(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     let use_parallel_kappa_redo = {
-        // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3429-3449
-        // ```c
-        // #pragma omp parallel ... num_threads(actual_num_threads)
-        // #pragma omp for schedule(static)
-        // for (b = 0; b < numMatches; ++b) {
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3449
         // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:405-409,417-418
-        // ```c
-        // BlastCompo_HeapFilledToCutoff(const BlastCompo_Heap * self)
-        // {
-        //     return self->n >= self->heapThreshold &&
-        //         self->worstEvalue <= self->ecutoff;
-        // }
-        // ...
-        //     self->n             = 0;
-        //     self->heapThreshold = heapThreshold;
-        // ```
         // The query-parallel redo below relies on a heap that no match has reached not being
         // filled to its cutoff (hitlist_size >= 1); otherwise the one-thread loop is used.
         kappa_parallel_query_indices.len() > 1
-            && !BlastCompoHeap::new(args.traceback_hitlist_size(), args.inclusion_ethresh)
-                .filled_to_cutoff()
+            && !args.use_sw_tback
+            && !args.redone_match_heap().filled_to_cutoff()
             && blastp_should_parallelize_stage(
                 "kappa-query-redo",
                 args.num_threads,
@@ -446,13 +401,8 @@ pub(super) fn plan_redo_and_expand_lists<P>(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     let kappa_match_parallel_query_index = {
-        // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3429-3449
-        // ```c
-        // #pragma omp parallel ... num_threads(actual_num_threads)
-        // #pragma omp for schedule(static)
-        // for (b = 0; b < numMatches; ++b) {
-        // ```
-        if use_parallel_kappa_redo || kappa_parallel_query_indices.len() != 1 {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3449
+        if use_parallel_kappa_redo || kappa_parallel_query_indices.len() != 1 || args.use_sw_tback {
             None
         } else {
             let q_idx = kappa_parallel_query_indices[0];
@@ -483,19 +433,12 @@ pub(super) fn plan_redo_and_expand_lists<P>(
     let use_parallel_kappa_match_redo = false;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3398-3399,3447-3449
-    // ```c
-    //         while (BlastHSPStreamRead(hsp_stream, &localMatch)
-    //                 != kBlastHSPStream_Eof) {
-    // ...
-    //         int b;
-    // #pragma omp for schedule(static)
-    //         for (b = 0; b < numMatches; ++b) {
-    // ```
     // EXPERIMENT (LOSAT_X_BPREDOPAR, a strict-set switch): NCBI splits one loop over the matches
     // of all queries between its threads. With the switch, more than one thread and at least two
     // matches, the matches run on the pool in jobs of up to four matches of one query, and the
     // early termination test, the heap insertions and the error that ends the redo are replayed
-    // in the order of the one-thread loop below; it replaces both parallel paths
+    // in the order of the one-thread loop below (with `-use_sw_tback` also the heap tests that a
+    // job could not answer and the batches' status); it replaces both parallel paths
     // (`x_redo_par.rs`).
     #[cfg(all(
         feature = "parallel",
@@ -556,9 +499,11 @@ pub(super) fn plan_redo_and_expand_lists<P>(
             "LOSAT_X_SEGSHARE",
             x_redo_par_run || (!use_parallel_kappa_match_redo && use_parallel_kappa_redo)
         );
+        // `-use_sw_tback` solves no Newton problem ahead (`x_newton_lanes_prefetch_matches`
+        // returns at once for the Smith-Waterman redo).
         crate::utils::xreach::x_reach!(
             "LOSAT_X_NEWTONLANES",
-            x_redo_par_run || !use_parallel_kappa_match_redo
+            (x_redo_par_run || !use_parallel_kappa_match_redo) && !redo.args.use_sw_tback
         );
     }
     // EXPERIMENT (LOSAT_X_BPSEGWIN): a redo not in windows empties no store; the windows record
@@ -585,19 +530,82 @@ pub(super) fn plan_redo_and_expand_lists<P>(
     RedoPath::OneThread
 }
 
+/// Plans the redo path (`plan_redo_and_expand_lists`) and runs it.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1487
+pub(super) fn run_redo<P>(
+    redo: &RedoInputs<'_, P>,
+    preliminary_hit_lists: &mut [Option<BlastpHitList>],
+    x_compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+    redone_matches: &mut [BlastCompoHeap],
+    x_prelim_freed: &mut usize,
+) -> Result<()>
+where
+    P: Fn(usize) -> Result<BlastRedoAlignParams> + Sync,
+{
+    match plan_redo_and_expand_lists(redo, preliminary_hit_lists, x_compact_hit_lists) {
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        RedoPath::Windows => x_windows_redo(
+            redo,
+            preliminary_hit_lists,
+            x_compact_hit_lists,
+            redone_matches,
+            x_prelim_freed,
+        ),
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        RedoPath::MatchParallel(q_idx) => {
+            match_parallel_redo(redo, q_idx, preliminary_hit_lists, redone_matches)
+        }
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        RedoPath::QueryParallel(kappa_parallel_query_indices) => query_parallel_redo(
+            redo,
+            &kappa_parallel_query_indices,
+            preliminary_hit_lists,
+            redone_matches,
+        ),
+        RedoPath::OneThread => one_thread_redo(
+            redo,
+            preliminary_hit_lists,
+            x_compact_hit_lists,
+            redone_matches,
+            x_prelim_freed,
+        ),
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        RedoPath::SwC0Windows => super::sw_c0::sw_c0_windows(
+            redo,
+            preliminary_hit_lists,
+            x_compact_hit_lists,
+            redone_matches,
+            x_prelim_freed,
+        ),
+        RedoPath::SwC0OneThread => super::sw_c0::sw_c0_one_thread(
+            redo,
+            preliminary_hit_lists,
+            x_compact_hit_lists,
+            redone_matches,
+            x_prelim_freed,
+        ),
+    }
+}
+
 /// The redo in windows of `LOSAT_X_BPREDOPAR` (`x_redo_par::x_redo_par_run`, which reads
 /// `XRedoParSearch`, made here of `RedoInputs`): the matches of all queries on the pool in jobs,
 /// replayed in stream order, the compact lists expanded as the windows reach them (`x_win_expand`);
 /// the lists it has redone are released, and counted in `x_prelim_freed`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3414-3418
-/// ```c
-///         /*
-///          * Convert linked list of matches into array.
-///          */
-///         theseMatches =
-///                 (BlastHSPList**) calloc(numMatches, sizeof(BlastHSPList*));
-/// ```
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -622,7 +630,10 @@ where
         gapped_params,
         gapped_gumbel,
         kappa_query_batches,
+        evalue_adjust_contexts,
         build_redo_align_params,
+        fetch_excluded,
+        fetch_notes,
         x_win_expand,
         blastp_num_threads,
         timing_enabled,
@@ -637,6 +648,7 @@ where
         search_spaces,
         subjects,
         query_batches: kappa_query_batches,
+        evalue_adjust_contexts,
         matrix: args.scoring.matrix,
         gapped_params,
         gapped_gumbel: gapped_gumbel.as_ref(),
@@ -644,6 +656,9 @@ where
         build_redo_align_params,
         timing: timing_enabled,
         engine_positives: needs.seqalign,
+        // The excluded lists of `one_thread_redo`'s Smith-Waterman batches, read with its own
+        // reader (`query_fetch_excluded_reached`) when the replay passes each query.
+        sw_excluded: fetch_excluded,
     };
     // The parallel paths read the expanded lists of all queries (`plan_redo_and_expand_lists`
     // expands them before the paths), or the windows expand the compact lists as they reach them.
@@ -653,6 +668,8 @@ where
         preliminary_hit_lists,
         x_win_expand.then_some(&mut x_compact_hit_lists[..]),
         redone_matches,
+        // The warning that the one-thread loop gives a Smith-Waterman batch's error.
+        fetch_notes,
     )?;
     *x_prelim_freed += released;
     Ok(())
@@ -663,9 +680,6 @@ where
 /// the heap insertions are replayed after them in stream order.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3511-3511
-/// ```c
-///                 BlastHSPList* localMatch = theseMatches[b];
-/// ```
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -689,6 +703,7 @@ where
         gapped_params,
         gapped_gumbel,
         kappa_query_batches,
+        evalue_adjust_contexts,
         build_redo_align_params,
         ..
     } = *redo;
@@ -700,38 +715,18 @@ where
     let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
     let query_nomask = query_nomask_sequence(ctx);
 
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3429-3449
-    // ```c
-    // #pragma omp parallel ... num_threads(actual_num_threads)
-    // #pragma omp for schedule(static)
-    // for (b = 0; b < numMatches; ++b) {
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3449
     //
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3493-3503
-    // ```c
-    // scoringParams = score_params_tld[tid];
-    // redoneMatches = redoneMatches_tld[tid];
-    // NRrecord = NRrecord_tld[tid];
-    // redo_align_params = redo_align_params_tld[tid];
-    // ```
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3429-3459
-    // ```c
-    // #pragma omp parallel default(none) num_threads(actual_num_threads)
-    // #pragma omp for schedule(static)
-    // for (b = 0; b < numMatches; ++b) {
-    // ```
-    // NCBI reference: c++/src/algo/blast/core/blast_kappa.c:2309-2336,3493-3504
-    // query_info->seq.data = &query_data[query_info->origin];
-    // query_info = query_info_tld[tid];
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3493-3503
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3459
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2309-2336,3493-3504
     // Only immutable query preparation is shared within this search.
     let query_workspace = std::sync::OnceLock::new();
     let pool = blastp_parallel_pool;
     let precomputed: Vec<Result<Option<BlastpPostprocessResult>>> = pool.install(|| {
         local_matches
             .par_iter()
-            // NCBI reference: c++/src/algo/blast/core/blast_kappa.c:3329-3334,3493-3503
-            // NRrecord_tld[i] = Blast_CompositionWorkspaceNew();
-            // NRrecord = NRrecord_tld[tid];
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3329-3334,3493-3503
             // Each Rayon work unit owns its mutable scratch. Initialization
             // count is scheduler-dependent, never assumed to equal threads.
             .map_init(
@@ -770,14 +765,12 @@ where
                             ctx.aa_len as i32,
                             search_spaces[q_idx].length_adjustment as i32,
                             search_spaces[q_idx].effective_space,
+                            evalue_adjust_contexts[q_idx],
                         )
                     });
                     let mut kappa_subject_range_cache = BlastpKappaSubjectRangeCache::new(None);
 
-                    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3577-3585
-                    // ```c
-                    // *pStatusCode = s_ResultHspToDistinctAlign(...);
-                    // ```
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3577-3585
                     postprocess_preliminary_hits(
                         kappa_preliminary_hits,
                         query_workspace,
@@ -799,18 +792,9 @@ where
             .collect()
     });
 
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3525-3529
-    // ```c
-    // if (BlastCompo_EarlyTermination(localMatch->best_evalue,
-    //                                 redoneMatches,
-    //                                 numQueries)) {
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3529
     //
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3817-3849
-    // ```c
-    // /* Reduce results from all threads and continue with business as usual */
-    // local_results = SThreadLocalDataArrayConsolidateResults(thread_data);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3817-3849
     //
     // The expensive redo calculation above runs in NCBI's static-loop
     // spirit, but heap admission is replayed in the original HSP stream
@@ -845,15 +829,6 @@ where
 /// with the heaps of its batch.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3282-3283,3288-3291
-/// ```c
-///         redoneMatches_tld[i] =
-///                 (BlastCompo_Heap*) calloc(numQueries, sizeof(BlastCompo_Heap));
-/// ...
-///         for (query_index = 0; query_index < numQueries; query_index++) {
-///             status_code =
-///                 BlastCompo_HeapInitialize(&redoneMatches_tld[i][query_index],
-///                                           hitParams->options->hitlist_size,
-/// ```
 /// NCBI's threads split the matches, each thread with its own heaps; LOSAT runs the queries on the
 /// pool, each query with its own heap.
 #[cfg(all(
@@ -879,44 +854,18 @@ where
         gapped_params,
         gapped_gumbel,
         kappa_query_batches,
+        evalue_adjust_contexts,
         build_redo_align_params,
         ..
     } = *redo;
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3119-3128
-    // ```c
-    // redoneMatches = calloc(numQueries, sizeof(BlastCompo_Heap));
-    // for (query_index = 0;  query_index < numQueries;  query_index++) {
-    //     BlastCompo_HeapInitialize(&redoneMatches[query_index], ...);
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3119-3128
     //
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3329-3334
-    // ```c
-    // NRrecord_tld[i] = Blast_CompositionWorkspaceNew();
-    // status_code = Blast_CompositionWorkspaceInit(...);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3329-3334
     //
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3436-3459
-    // ```c
-    // #pragma omp for schedule(static)
-    // for (b = 0; b < numMatches; ++b) {
-    //     ... redoneMatches = redoneMatches_tld[tid];
-    // ```
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3429-3459
-    // ```c
-    // #pragma omp parallel default(none) num_threads(actual_num_threads)
-    // #pragma omp for schedule(static)
-    // for (b = 0; b < numMatches; ++b) {
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3436-3459
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3459
     let pool = blastp_parallel_pool;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1635-1636,3448-3449
-    // ```c
-    //                 status = s_DoSegSequenceData(seqData, eBlastTypeBlastp,
-    //                                              subject_maybe_biased);
-    // ...
-    // #pragma omp for schedule(static)
-    //         for (b = 0; b < numMatches; ++b) {
-    // ```
     // Dispatch point: NCBI SEGs the subject range inside the per-match loop (omp for over
     // matches). Here the masked ranges are kept in one store for all queries, as the serial
     // redo already does. Reuse of an identical result only.
@@ -925,35 +874,7 @@ where
         crate::algorithm::blastp::kappa::XSharedSubjectRanges::new(),
     ));
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3529
-    // ```c
-    //                 if (BlastCompo_EarlyTermination(
-    //                         localMatch->best_evalue,
-    //                         redoneMatches,
-    //                         numQueries
-    //                 )) {
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1560-1580
-    // ```c
-    // BlastCompo_EarlyTermination(double evalue,
-    //                             BlastCompo_Heap significantMatches[],
-    //                             int numQueries)
-    // {
-    //     int i;
-    //     for (i = 0;  i < numQueries;  i++) {
-    //         if (BlastCompo_HeapFilledToCutoff(&significantMatches[i])) {
-    //             double ecutoff = significantMatches[i].ecutoff;
-    //             /* Only matches with evalue <= ethresh will be saved. */
-    //             if (evalue <= EVALUE_STRETCH * ecutoff) {
-    //                 ...
-    //                 return FALSE;
-    //             }
-    //         } else {
-    //             return FALSE;
-    //         }
-    //     }
-    //     return TRUE;
-    // }
-    // ```
     // The test reads the heaps of the queries of the batch (`kappa_query_batches`).
     // `one_thread_redo` redoes the queries in order, so when it tests a match of one
     // query, the heaps of the queries of its batch before it are complete and those of
@@ -969,8 +890,7 @@ where
     // A heap that no match has reached, for the Newton lanes prefetch: the
     // prefetch leaves out the matches that the test ends for the heaps it is given, and
     // a query that does not test its own heap redoes every match.
-    let x_untouched_heap =
-        BlastCompoHeap::new(args.traceback_hitlist_size(), args.inclusion_ethresh);
+    let x_untouched_heap = args.redone_match_heap();
     // (query, its heap, the kept results of a batch's last query by match position)
     type KappaQueryRedo = (
         usize,
@@ -990,8 +910,7 @@ where
                 // See XSharedSubjectRanges.
                 let mut kappa_subject_range_cache =
                     BlastpKappaSubjectRangeCache::new(x_shared_ranges.clone());
-                let mut redone_match =
-                    BlastCompoHeap::new(args.traceback_hitlist_size(), args.inclusion_ethresh);
+                let mut redone_match = args.redone_match_heap();
                 let mut kept_for_replay = Vec::new();
                 let batch = &kappa_query_batches[q_idx];
                 let alone_in_batch = batch.len() == 1;
@@ -1006,17 +925,13 @@ where
                     ctx.aa_len as i32,
                     search_spaces[q_idx].length_adjustment as i32,
                     search_spaces[q_idx].effective_space,
+                    evalue_adjust_contexts[q_idx],
                 );
                 let Some(preliminary_hit_list) = preliminary_hit_lists[q_idx].as_ref() else {
                     return Ok((q_idx, redone_match, kept_for_replay));
                 };
 
-                // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hspstream.c:289-318
-                // ```c
-                // hit_list = results->hitlist_array[index];
-                // last_hsplist_index = hit_list->hsplist_count - 1;
-                // *hsp_list_out = hit_list->hsplist_array[last_hsplist_index];
-                // ```
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:289-318
                 // No NCBI counterpart: position of the next Newton lanes prefetch.
                 let mut x_next_prefetch = 0usize;
                 for (match_position, local_match) in preliminary_hit_list
@@ -1038,13 +953,6 @@ where
                     }
 
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3529
-                    // ```c
-                    //                 if (BlastCompo_EarlyTermination(
-                    //                         localMatch->best_evalue,
-                    //                         redoneMatches,
-                    //                         numQueries
-                    //                 )) {
-                    // ```
                     // Tested here only for a query that is alone in its batch: FALSE for
                     // a query that is not the last one of its batch, and replayed after
                     // the parallel loop for the last one of several (see above).
@@ -1127,11 +1035,7 @@ where
             })
             .collect()
     });
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3817-3850
-    // ```c
-    // /* Reduce results from all threads and continue with business as usual */
-    // local_results = SThreadLocalDataArrayConsolidateResults(thread_data);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3817-3850
     let mut kept_queries = Vec::new();
     for (q_idx, heap, kept_for_replay) in query_heaps? {
         redone_matches[q_idx] = heap;
@@ -1140,29 +1044,6 @@ where
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3529,3705-3719
-    // ```c
-    //                 if (BlastCompo_EarlyTermination(
-    //                         localMatch->best_evalue,
-    //                         redoneMatches,
-    //                         numQueries
-    //                 )) {
-    // ...
-    //                     if (BlastCompo_HeapWouldInsert(
-    //                             &redoneMatches[query_index],
-    //                             best_evalue,
-    //                             best_score,
-    //                             localMatch->oid
-    //                     )) {
-    //                         *pStatusCode =
-    //                                 BlastCompo_HeapInsert(
-    //                                         &redoneMatches[query_index],
-    //                                         hsp_list,
-    //                                         best_evalue,
-    //                                         best_score,
-    //                                         localMatch->oid,
-    //                                         &discarded_aligns
-    //                                 );
-    // ```
     // The last query of each batch of several: the steps of `one_thread_redo`
     // in stream order, with the heaps of the batch and the results redone above.
     for (q_idx, kept_for_replay) in kept_queries {
@@ -1193,6 +1074,454 @@ where
     Ok(())
 }
 
+/// What the errors of a BLASTP search's Smith-Waterman redo (`-use_sw_tback`) name: NCBI's
+/// application (`program`, `BlastpApp::ncbi_name`: `blastp`, `psiblast` or `deltablast`), what
+/// one search holds (`unit`, `SwSearchUnit`: a query batch in BLASTP, one query in PSIBLAST and
+/// DELTABLAST, `BlastpApp::is_psi`), which the crash refusal names (`sw_batch_failed`), and what
+/// makes the score of 0 of a redo that does not end significant (`sw_endless`): the cutoff score
+/// with sum statistics (`do_link_hsps`, `-sum_stats true`), its e-value without them. The search's
+/// `FetchNotes` carry it to every error of the redo (`FetchNotes::sw_text`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::algorithm::blastp) struct SwErrorText {
+    program: &'static str,
+    unit: SwSearchUnit,
+    do_link_hsps: bool,
+}
+
+impl SwErrorText {
+    /// The text of the search `args`.
+    pub(super) fn of(args: &ResolvedBlastpArgs) -> Self {
+        Self {
+            program: args.app.ncbi_name(),
+            unit: if args.app.is_psi() {
+                SwSearchUnit::Query
+            } else {
+                SwSearchUnit::Batch
+            },
+            do_link_hsps: args.sum_stats,
+        }
+    }
+
+    /// BLASTP's without sum statistics (the parallel redo's tests: `x_redo_par_tests.rs`,
+    /// `FetchNotes::none`).
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(in crate::algorithm::blastp) const BLASTP: Self = Self {
+        program: "blastp",
+        unit: SwSearchUnit::Batch,
+        do_link_hsps: false,
+    };
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3795-3805
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:678-686
+/// `sw_batch_failed_after` for `-comp_based_stats 0 -use_sw_tback` (item X4-c0), where a batch's
+/// stream runs in `(ordinal ASC, query DESC)` order.
+#[cold]
+#[inline(never)]
+pub(super) fn sw_batch_failed_after_oid(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+) -> anyhow::Error {
+    sw_batch_end_after_oid(fetch_notes, batch.clone(), heaps, |utf8| {
+        sw_batch_failed(
+            fetch_notes.sw_text(),
+            batch.start,
+            &heaps[batch.start],
+            utf8,
+        )
+    })
+}
+
+/// The error `error` at the end of the batch `batch` whose Smith-Waterman redo took every list
+/// (`sw_batch_failed_after_oid`'s order), given the fetches before it: LOSAT's refusal instead
+/// where one of them read a header that cannot be read (`FetchNotes::refused_before_failure_oid`).
+/// The one owner of that order for the errors at a batch's end: its failed status
+/// (`sw_batch_failed`) and a list without HSPs left in a heap (`sw_list_without_hsps`).
+#[cold]
+#[inline(never)]
+pub(super) fn sw_batch_end_after_oid(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+    error: impl FnOnce(Option<super::database::Utf8Read>) -> anyhow::Error,
+) -> anyhow::Error {
+    if let Some(refusal) = fetch_notes.refused_before_failure_oid(heaps, batch.clone(), None) {
+        return refusal;
+    }
+    error(fetch_notes.fetched_before_failure_oid(heaps, batch, None))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3795-3805
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:678-686
+/// `sw_endless_after` for `-comp_based_stats 0 -use_sw_tback` (item X4-c0), where a batch's
+/// stream runs in `(ordinal ASC, query DESC)` order.
+#[cold]
+#[inline(never)]
+pub(super) fn sw_endless_after_oid(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+    ordinal: u32,
+    q_idx: usize,
+) -> anyhow::Error {
+    if let Some(refusal) =
+        fetch_notes.refused_before_failure_oid(heaps, batch.clone(), Some((ordinal, q_idx)))
+    {
+        return refusal;
+    }
+    sw_endless(
+        fetch_notes.sw_text(),
+        batch.start,
+        fetch_notes.fetched_before_failure_oid(heaps, batch.clone(), Some((ordinal, q_idx))),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3346-3357
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:657-660
+/// Checks that the scoring matrix has NCBI's composition frequency ratios for `-use_sw_tback`
+/// without composition-based statistics (item X4-c0): NCBI's `s_GetAlignParams` calls
+/// `_PSIMatrixFrequencyRatiosNew` unconditionally before reading any match, so `-matrix IDENTITY`
+/// fails the first searched batch with `Traceback failed` (exit 3, even with 0 hits), while a run
+/// whose batches are all skipped (every query invalid) completes with exit 0. `program` names the
+/// application in the error; BLASTP alone reaches it: PSIBLAST's argument check refuses
+/// `-matrix IDENTITY` before the search (row `db.sw.ident.it1.6`), and its other matrices have
+/// frequency ratios.
+pub(super) fn sw_matrix_check(
+    program: &str,
+    matrix: ScoringMatrix,
+    query_batches: &[crate::blastinput::seq_range::RangedBatch],
+    query_batch_skipped: &[bool],
+) -> Result<()> {
+    if crate::core::composition_adjustment::adjust_scores::compo_matrix_data(matrix).is_some() {
+        return Ok(());
+    }
+    match query_batches
+        .iter()
+        .find(|batch| !batch.searched.is_empty() && !query_batch_skipped[batch.searched.start])
+    {
+        Some(batch) => Err(sw_matrix_failed(program, batch.searched.start)),
+        None => Ok(()),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn sw_matrix_failed(program: &str, batch_start: usize) -> anyhow::Error {
+    crate::blastinput::app::ErrorAfterBatchReports::of_batch(
+        batch_start,
+        crate::core::composition_adjustment::smith_waterman_match::sw_batch_failed_error(
+            program,
+            SwSearchUnit::Batch,
+            false,
+        ),
+    )
+    .into()
+}
+
+/// The error of the batch `batch` whose Smith-Waterman redo failed at its last redone match
+/// (`sw_batch_failed`), the redo having taken the lists up to query `q_idx`'s with the heaps
+/// `heaps`: LOSAT's refusal instead where a fetch before it read a header that cannot be read,
+/// which ended NCBI's search there (`FetchNotes::refused_before_failure`). The one owner of that
+/// order, for the one-thread loop and the windows' replay (`x_redo_par.rs`, `XSwBatch::pass`).
+#[cold]
+#[inline(never)]
+pub(in crate::algorithm::blastp) fn sw_batch_failed_after(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+    q_idx: usize,
+) -> anyhow::Error {
+    sw_batch_end_after(fetch_notes, batch.clone(), heaps, q_idx, |utf8| {
+        sw_batch_failed(
+            fetch_notes.sw_text(),
+            batch.start,
+            &heaps[batch.start],
+            utf8,
+        )
+    })
+}
+
+/// The error `error` at the end of the batch `batch` whose Smith-Waterman redo took the lists up
+/// to query `q_idx`'s (`sw_batch_failed_after`'s order), given the fetches before it: LOSAT's
+/// refusal instead where one of them read a header that cannot be read
+/// (`FetchNotes::refused_before_failure`). The one owner of that order for the errors at a batch's
+/// end, as `sw_batch_end_after_oid`.
+#[cold]
+#[inline(never)]
+pub(super) fn sw_batch_end_after(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+    q_idx: usize,
+    error: impl FnOnce(Option<super::database::Utf8Read>) -> anyhow::Error,
+) -> anyhow::Error {
+    if let Some(refusal) =
+        fetch_notes.refused_before_failure(heaps, batch.clone(), q_idx, usize::MAX)
+    {
+        return refusal;
+    }
+    error(fetch_notes.fetched_before_failure(heaps, batch, q_idx, usize::MAX))
+}
+
+/// The error of the batch `batch` whose Smith-Waterman redo does not end at the match after the
+/// kept list `position` of query `q_idx` (`sw_endless`), with the heaps `heaps` as the redo left
+/// them before that match: LOSAT's refusal instead where a fetch before it read a header that
+/// cannot be read, which ended NCBI's search there (`FetchNotes::refused_before_failure`). The one
+/// owner of that order, for the one-thread loop and the windows' replay (`x_redo_par.rs`,
+/// `XSwBatch::redone`).
+#[cold]
+#[inline(never)]
+pub(in crate::algorithm::blastp) fn sw_endless_after(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+    q_idx: usize,
+    position: usize,
+) -> anyhow::Error {
+    if let Some(refusal) = fetch_notes.refused_before_failure(heaps, batch.clone(), q_idx, position)
+    {
+        return refusal;
+    }
+    sw_endless(
+        fetch_notes.sw_text(),
+        batch.start,
+        fetch_notes.fetched_before_failure(heaps, batch.clone(), q_idx, position),
+    )
+}
+
+/// NCBI's error of a query batch whose Smith-Waterman redo (`smith_waterman_match::SwRedoFailed`)
+/// fails at the batch's last redone match: NCBI's one-thread redo keeps the status of its last
+/// match (`status_code_tld[0]`; a failed earlier match is dropped and the next redone match sets
+/// the status again), a status other than 0 at the end fails the batch's traceback, and the
+/// application writes `BLAST engine error: Traceback failed` (exit status 3) after the reports of
+/// the batches before (without the epilog) and the failing batch's reader messages and search
+/// strategy request. LOSAT gives NCBI's one-thread output at every `-num_threads`. The error names
+/// the batch's first query (`batch_start`), as the error of a header file that a batch reaches does
+/// (`ErrorAfterBatchReports`). In BLASTP that is a query of the search of all queries (the only
+/// call that runs `-use_sw_tback`, `x_query_block_plan`), whose batches before `search` searches
+/// again and reports alone. In PSIBLAST and DELTABLAST each round of a query is one search of that
+/// query alone (`pssm_hooks::pssm_traceback`, `batch_start` 0; DELTABLAST's round 1 of a batch
+/// searches each query's PSSM in turn, as `CDeltaBlast::Run` does; PSIBLAST's round 1 of a FASTA
+/// query is the BLASTP redo of its batch of one query, psiblast_app.cpp:468), and
+/// `psi_round` writes the error after the reports of the queries and rounds before (DELTABLAST:
+/// of the query batches and rounds before, `search_delta_batch`): NCBI's application saves the
+/// round's PSSM (`-save_each_pssm`) before the round's search, and the exception of that search
+/// leaves the rounds' loop before the round's formatting and `PrintEpilog`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:251-253
+/// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:274-276 (the exception leaves the
+/// batch loop before the batch's formatting and `PrintEpilog`)
+/// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-262 (the round's PSSM is
+/// saved before its search)
+/// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562-572 (`PrintEpilog` is
+/// skipped)
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:114-170 (one PSSM search per
+/// query of the batch)
+///
+/// NCBI ends such a batch by `Traceback failed` only when the batch's first query holds no redone
+/// match (`first_query`, the heap of `batch_start`). With a status other than 0 the clean-up frees
+/// the arrays of every query's heap, leaving each heap's count, and then empties the heap of the
+/// first query alone (`s_ClearHeap` of `redoneMatches_tld[i]`, the address of its element 0):
+/// `BlastCompo_HeapPop` converts nothing (`array` is NULL) and, when the count is above 0, reads
+/// `heapArray[1]` through the NULL `heapArray` (SIGSEGV, at address 0x28 on ws, 2026-11-18). A
+/// heap's count is above 0 once `BlastCompo_HeapInsert` (blast_kappa.c:3705-3719) has put a match
+/// in it, and nothing pops it before the clean-up, so NCBI crashes exactly when a match of the
+/// batch's first query was redone and kept. The heaps of the other queries are freed without a
+/// pop; the heaps of the function's own `redoneMatches` (blast_kappa.c:3006, 3119-3130), which its
+/// clean-up empties at 3807-3813, receive no match (the loop inserts into its block's
+/// `redoneMatches`, :3472 and :3496, that thread's heaps), so they pop nothing. LOSAT refuses that
+/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, 1.152 for PSIBLAST and 1.155 for
+/// DELTABLAST, whose refusal names the query, `SwErrorText::unit`), in the place of NCBI's error
+/// and after the same reports (the S1 form of 2026-11-18: what NCBI formats before
+/// its failing step, not the part of its stdio buffer that its crash loses). Exit status 1, its
+/// message.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3795-3805
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2518-2524
+/// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:444-457
+#[cold]
+#[inline(never)]
+pub(in crate::algorithm::blastp) fn sw_batch_failed(
+    text: SwErrorText,
+    batch_start: usize,
+    first_query: &BlastCompoHeap,
+    utf8: Option<super::database::Utf8Read>,
+) -> anyhow::Error {
+    let error = crate::core::composition_adjustment::smith_waterman_match::sw_batch_failed_error(
+        text.program,
+        text.unit,
+        first_query.n > 0,
+    );
+    crate::blastinput::app::ErrorAfterBatchReports {
+        query: Some(batch_start),
+        error,
+        utf8,
+        title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
+    }
+    .into()
+}
+
+/// LOSAT's refusal of psiblast's batch (a round of one query) whose Smith-Waterman redo leaves a
+/// list without HSPs in a heap at status 0 under an `-evalue` of DBL_MAX or an infinite one
+/// (`evalue`; `pssm_search::redo1::RedoMatch::list_without_hsps`,
+/// `smith_waterman_match::sw_list_without_hsps_error`): NCBI's clean-up after the redo of every
+/// match crashes on it (decision D12's crash; PD-LOSAT-NCBI-DEFECTS 1.152, rule 3). As
+/// [`sw_batch_failed`]'s, the refusal follows the reports of the batches before (without the
+/// epilog). Exit status 1, its message.
+#[cold]
+#[inline(never)]
+pub(in crate::algorithm::blastp) fn sw_list_without_hsps(
+    text: SwErrorText,
+    batch_start: usize,
+    evalue: f64,
+    utf8: Option<super::database::Utf8Read>,
+) -> anyhow::Error {
+    crate::blastinput::app::ErrorAfterBatchReports {
+        query: Some(batch_start),
+        error:
+            crate::core::composition_adjustment::smith_waterman_match::sw_list_without_hsps_error(
+                text.program,
+                evalue,
+            ),
+        utf8,
+        title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
+    }
+    .into()
+}
+
+/// LOSAT's refusal of a match whose Smith-Waterman redo does not end in NCBI
+/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, 1.152 for PSIBLAST and
+/// 1.155 for DELTABLAST, rule 3, within the class of RPS-BLAST's refusal of 1.30). NCBI's search
+/// of the match's batch (in PSIBLAST, the round; in DELTABLAST, a round of the batch's queries)
+/// never ends after NCBI has printed the reports of the batches (queries and rounds) before
+/// (`blastp_app.cpp:257-276` and `psiblast_app.cpp:246-262`, cited at [`sw_batch_failed`]): the
+/// refusal fails that batch as NCBI's own error of a batch's search
+/// does, after those reports (without the epilog), as TBLASTX's and TBLASTN's refusals of a step
+/// where NCBI's search of a batch does not finish do (`blastinput::app::ErrorAfterBatchReports`;
+/// drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended
+/// to BLASTP, Owner-delegated, by line RG item X4; the form the Owner chose for TBLASTX's X2c
+/// refusal, Q-X2c, 2026-11-16: "the results of the query batches before are written"). Exit
+/// status 1, its message.
+#[cold]
+#[inline(never)]
+pub(in crate::algorithm::blastp) fn sw_endless(
+    text: SwErrorText,
+    batch_start: usize,
+    utf8: Option<super::database::Utf8Read>,
+) -> anyhow::Error {
+    let why = if text.do_link_hsps {
+        "a score of 0 reaches the cutoff score, the match has several preliminary HSPs and the first query letter scores the subject's first letter above 0"
+    } else {
+        "the e-value of a score of 0 passes the threshold, the match has several preliminary HSPs and the first query letter scores the subject's first letter above 0"
+    };
+    crate::blastinput::app::ErrorAfterBatchReports {
+        query: Some(batch_start),
+        utf8,
+        error: crate::core::composition_adjustment::smith_waterman_match::sw_endless_error(
+            text.program,
+            why,
+        ),
+        title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
+    }
+    .into()
+}
+
+/// LOSAT's refusal of `-use_sw_tback` with `-ungapped`, on which NCBI crashes at the traceback of
+/// every query batch it searches, with hits or without (`smith_waterman_match::sw_ungapped_error`,
+/// BLASTX's and TBLASTN's too; NCBI BLAST+ 2.17.0 from Bioconda, line NP item O4b2-2, 2026-11-23):
+/// at the ungapped finish of the search of all queries (an ungapped search plans no blocks and
+/// splits no query), the error of the call's first query batch with a valid context, and `Ok` for
+/// a call without one or without `use_sw_tback`. The batches before it have no valid context, and
+/// NCBI reports them with their warnings and does not search them. As [`sw_batch_failed`], the
+/// error follows their reports (`ErrorAfterBatchReports`), and a run without a searched batch
+/// ends as NCBI's does. Exit status 1, its message.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2073-2074
+pub(super) fn sw_ungapped_check(
+    use_sw_tback: bool,
+    query_batches: &[crate::blastinput::seq_range::RangedBatch],
+    query_batch_skipped: &[bool],
+) -> Result<()> {
+    if !use_sw_tback {
+        return Ok(());
+    }
+    match query_batches
+        .iter()
+        .find(|batch| !batch.searched.is_empty() && !query_batch_skipped[batch.searched.start])
+    {
+        Some(batch) => Err(sw_ungapped_refusal(batch.searched.start)),
+        None => Ok(()),
+    }
+}
+
+/// The refusal of [`sw_ungapped_check`] at the batch whose first query is `batch_start`.
+#[cold]
+#[inline(never)]
+fn sw_ungapped_refusal(batch_start: usize) -> anyhow::Error {
+    // NCBI crashes at the redo's set-up, before its fetches read a header of the batch.
+    crate::blastinput::app::ErrorAfterBatchReports::of_batch(
+        batch_start,
+        crate::core::composition_adjustment::smith_waterman_match::sw_ungapped_error("blastp"),
+    )
+    .into()
+}
+
+/// NCBI's Smith-Waterman redo at a list whose subject its fetch excludes (`mark`, a list that
+/// `database::exclude_fetched` removed; `batch_heaps`, the heaps of the list's query batch): the
+/// list is freed without a change of the status when the early termination test holds, and
+/// otherwise the excluded fetch sets the status back to 0, which clears an earlier failure of
+/// the batch: core's rule of every program's redo loop (`SwBatchStatus::reaches_redo`, NCBI's
+/// order of the two steps). Nothing is fetched, redone or inserted.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3540
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3560-3575
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:306-314
+#[inline]
+fn fetch_excluded_reached(
+    mark: &super::database::FetchExcludedMatch,
+    batch_heaps: &[BlastCompoHeap],
+    sw_status: &mut SwBatchStatus,
+) {
+    let terminates_early = blast_compo_early_termination(mark.best_evalue, batch_heaps);
+    // The fetch excludes the list's subject, so the list is never redone.
+    let redone = sw_status.reaches_redo(terminates_early, true);
+    debug_assert!(!redone);
+}
+
+/// NCBI's Smith-Waterman redo at the lists of one query whose subjects its fetch excludes
+/// (`marks`, in stream order), read after the query's loop. `status_position` is the place of
+/// the query's last kept list whose redo set the status (`None` where no redo of the query did).
+/// A list before that place changes nothing, since that redo sets the status again. After it no
+/// list of the query enters a heap (each one ends early), so each later excluded list meets the
+/// heaps as they are after the loop (`batch_heaps`) and goes through `fetch_excluded_reached`.
+/// With no such redo the query changed no heap, and every excluded list goes through it.
+///
+/// No NCBI counterpart: NCBI tests each list in stream order in its loop. The status this gives
+/// is NCBI's one-thread status of the batch. The replay of the windows reads each query's marks
+/// with it too, when it passes the query (`x_redo_par.rs`, `XSwBatch::pass`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
+pub(in crate::algorithm::blastp) fn query_fetch_excluded_reached(
+    marks: &[super::database::FetchExcludedMatch],
+    status_position: Option<usize>,
+    batch_heaps: &[BlastCompoHeap],
+    sw_status: &mut SwBatchStatus,
+) {
+    let after_status = status_position.map_or(0, |at| at + 1);
+    for mark in marks.iter().filter(|mark| mark.position >= after_status) {
+        fetch_excluded_reached(mark, batch_heaps, sw_status);
+    }
+}
+
 /// The one-thread loop: the queries redone in order on the calling thread, each query's matches
 /// in stream order, each query's compact list expanded when the loop reaches it and its preliminary
 /// list freed after its redo (counted in `x_prelim_freed`). It is the only path of a build without
@@ -1202,24 +1531,10 @@ where
 /// least 1):
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1488,1492-1494
-/// ```c
-///     } else if (ext_params->options->compositionBasedStats > 0 ||
-///                ext_params->options->eTbackExt == eSmithWatermanTbck) {
-///         Uint4 num_threads = MAX(1, thread_data->num_elems);
-/// ...
-///         retval =
-///                 Blast_RedoAlignmentCore_MT(program_number,
-///                         num_threads,
-/// ```
 ///
 /// With one thread its parallel region runs on the calling thread, as this loop does:
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3431
-/// ```c
-/// #pragma omp parallel \
-///     default(none) num_threads(actual_num_threads) \
-///     if(actual_num_threads>1) \
-/// ```
 pub(super) fn one_thread_redo<P>(
     redo: &RedoInputs<'_, P>,
     preliminary_hit_lists: &mut [Option<BlastpHitList>],
@@ -1240,45 +1555,22 @@ where
         gapped_params,
         gapped_gumbel,
         kappa_query_batches,
+        evalue_adjust_contexts,
         build_redo_align_params,
+        fetch_excluded,
+        fetch_notes,
         ..
     } = *redo;
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3329-3334
-    // ```c
-    // if ((int) compo_adjust_mode > 1 && !positionBased) {
-    //     NRrecord_tld[i] = Blast_CompositionWorkspaceNew();
-    //     status_code = Blast_CompositionWorkspaceInit(...);
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3329-3334
     let mut composition_workspace = BlastCompositionWorkspace::new_blosum62();
     if args.scoring.matrix != ScoringMatrix::Blosum62 {
         blastp_use_matrix_workspace(&mut composition_workspace, args.scoring.matrix);
     }
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3656-3667
-    // ```c
-    // s_HSPListFromDistinctAlignments(hsp_list,
-    //         &alignments[context_index],
-    //         matchingSeq.index,
-    //         queryInfo, qframe);
-    // BlastCompo_AlignmentsFree(&incoming_aligns, NULL);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3656-3667
     let mut kappa_preliminary_hits = Vec::new();
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3017-3019
-    // ```c
-    // /* keeps track of gapped alignment params */
-    // BlastGapAlignStruct* gapAlign = NULL;
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3017-3019
     //
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:1934-1942
-    // ```c
-    // status =
-    //     BLAST_GappedAlignmentWithTraceback(..., gapAlign,
-    //                                        context->scoringParams,
-    //                                        q_start, s_start,
-    //                                        query_data->length,
-    //                                        subject_data->length,
-    //                                        &fence_hit);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1934-1942
     let mut kappa_gap_scratch = GapAlignScratch::new();
     // In a block search of the subjects encoded for all blocks, the store of SEG-masked subject
     // ranges of all blocks (`x_query_blocks::x_block_seg_store`): an entry depends on its key
@@ -1286,9 +1578,34 @@ where
     let x_block_seg_store = x_query_blocks::x_block_seg_store(blastp_parallel_pool, subjects);
     let mut kappa_subject_range_cache =
         BlastpKappaSubjectRangeCache::new(x_block_seg_store.clone());
+    // `-use_sw_tback` (item X4): the Smith-Waterman redo's memory, and the status of the query
+    // batch (NCBI's `status_code_tld`: whether the last match that the redo reached failed).
+    let mut sw_scratch = args
+        .use_sw_tback
+        .then(kappa::smith_waterman::SwMatchScratch::new);
+    let mut sw_status = SwBatchStatus::default();
+    // The marks of the lists that the Smith-Waterman redo reaches and whose fetch excludes the
+    // subject (`fetch_excluded_reached`), by query; the X-drop redo reads none.
+    let mut fetch_excluded = if sw_scratch.is_some() {
+        fetch_excluded
+    } else {
+        &[][..]
+    };
 
     for q_idx in 0..kappa_query_batches.len() {
         let batch = kappa_query_batches[q_idx].clone();
+        // A batch's status starts at 0.
+        if batch.start == q_idx {
+            sw_status = SwBatchStatus::default();
+        }
+        let excluded_here = fetch_excluded
+            .iter()
+            .take_while(|mark| mark.query == q_idx)
+            .count();
+        let (excluded_here, excluded_after) = fetch_excluded.split_at(excluded_here);
+        fetch_excluded = excluded_after;
+        // The place of the query's last list whose Smith-Waterman redo set the status.
+        let mut x_status_position = None;
         let redo_align_params = build_redo_align_params(q_idx)?;
 
         let ctx = &contexts[q_idx];
@@ -1299,41 +1616,30 @@ where
             preliminary_hit_lists[q_idx] = Some(x_expand_hit_list(compact));
         }
         let Some(preliminary_hit_list) = preliminary_hit_lists[q_idx].as_ref() else {
+            if sw_status.failed() && q_idx + 1 == batch.end {
+                return Err(sw_batch_failed_after(
+                    fetch_notes,
+                    batch.clone(),
+                    redone_matches,
+                    q_idx,
+                ));
+            }
             continue;
         };
-        // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_setup.c:821-847
-        // ```c
-        // BLAST_ComputeLengthAdjustment(..., query_length, db_length,
-        //                               db_num_seqs, &length_adjustment);
-        // query_info->contexts[index].eff_searchsp = effective_search_space;
-        // query_info->contexts[index].length_adjustment = length_adjustment;
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:821-847
         //
-        // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3244-3248
-        // ```c
-        // query_info_tld[i] = s_GetQueryInfo(queryBlk->sequence, queryInfo, ...);
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
         let query_workspace = build_query_workspace(
             query_raw,
             ctx.aa_len as i32,
             search_spaces[q_idx].length_adjustment as i32,
             search_spaces[q_idx].effective_space,
+            evalue_adjust_contexts[q_idx],
         );
 
-        // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hspstream.c:133-151
-        // ```c
-        // if (hsp_stream->sort_by_score->sort_on_read) {
-        //     Blast_HSPResultsReverseSort(hsp_stream->results);
-        // }
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:133-151
         //
-        // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hspstream.c:289-318
-        // ```c
-        // hit_list = results->hitlist_array[index];
-        // last_hsplist_index = hit_list->hsplist_count - 1;
-        // *hsp_list_out = hit_list->hsplist_array[last_hsplist_index];
-        // --hit_list->hsplist_count;
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:289-318
         //
         // For composition-based searches the preliminary stream is read in
         // query order, and within each query from best to worst preliminary
@@ -1349,13 +1655,7 @@ where
             .enumerate()
         {
             let s_idx = local_match.oid;
-            // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3612-3619
-            // ```c
-            // localMatch->hsp_array,  /* i */
-            // localMatch->hspcnt,     /* i */
-            // ...
-            // *pStatusCode = s_ResultHspToDistinctAlign(...);
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3580-3581
             kappa_preliminary_hits.clear();
             kappa_preliminary_hits.extend(
                 local_match
@@ -1363,18 +1663,14 @@ where
                     .iter()
                     .map(preliminary_hit_from_local_match_hsp),
             );
+            // An empty match (NCBI's `hsp_array` not NULL with `hspcnt` 0) would reach NCBI's redo
+            // and set `status_code_tld` to 0 (`-use_sw_tback`: the batch's failure status); LOSAT's
+            // preliminary lists hold no match without HSPs, so this skip is never taken there.
             if kappa_preliminary_hits.is_empty() {
                 continue;
             }
 
-            // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_kappa.c:3525-3528
-            // ```c
-            // if (BlastCompo_EarlyTermination(localMatch->best_evalue,
-            //                                 redoneMatches,
-            //                                 numQueries)) {
-            //     ...
-            // }
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3528
             // `redoneMatches` and `numQueries` are those of the query's batch
             // (`kappa_query_batches`).
             if blast_compo_early_termination(
@@ -1384,13 +1680,6 @@ where
                 continue;
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3529
-            // ```c
-            //                 if (BlastCompo_EarlyTermination(
-            //                         localMatch->best_evalue,
-            //                         redoneMatches,
-            //                         numQueries
-            //                 )) {
-            // ```
             // No NCBI counterpart: the Newton lanes solve the first Newton problems of this
             // and the next matches ahead, four per vector (kappa::x_newton_lanes_prefetch_matches);
             // a result is used only by a call with the same input bits. It does not change any value
@@ -1412,21 +1701,68 @@ where
             // NCBI reads it, and after the first Newton problems, which read it ahead and drop it.
             let subject = subjects.read(s_idx)?;
             let subject_raw = subject.residues();
-            let postprocessed = postprocess_preliminary_hits(
-                &kappa_preliminary_hits,
-                &query_workspace,
-                &mut composition_workspace,
-                query_nomask,
-                subject_raw,
-                args.scoring.matrix,
-                gapped_params,
-                gapped_gumbel.as_ref(),
-                &redo_align_params,
-                args.evalue,
-                &mut kappa_gap_scratch,
-                &mut kappa_subject_range_cache,
-                needs.seqalign,
-            )?;
+            let postprocessed = if let Some(sw_scratch) = sw_scratch.as_mut() {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3644-3646,3735-3737
+                // The Smith-Waterman redo (item X4). A failed redo leaves the match without HSPs
+                // and its status until the next match that the redo reaches; a redo that does not
+                // end in NCBI is refused.
+                let redone_match = &mut redone_matches[q_idx];
+                let redone = kappa::postprocess_preliminary_hits_smith_waterman(
+                    &kappa_preliminary_hits,
+                    &query_workspace,
+                    &mut composition_workspace,
+                    query_nomask,
+                    subject_raw,
+                    args.scoring.matrix,
+                    None,
+                    gapped_params,
+                    gapped_gumbel.as_ref(),
+                    &redo_align_params,
+                    args.evalue,
+                    &mut kappa_gap_scratch,
+                    &mut kappa_subject_range_cache,
+                    needs.seqalign,
+                    sw_scratch,
+                    None,
+                    &mut |evalue, score| {
+                        kappa::smith_waterman::SwHeapAnswer::Known(
+                            redone_match.would_insert(evalue, score, s_idx),
+                        )
+                    },
+                    &mut None,
+                );
+                let Some(postprocessed) = sw_status.redone(redone, || {
+                    sw_endless_after(
+                        fetch_notes,
+                        batch.clone(),
+                        redone_matches,
+                        q_idx,
+                        x_match_position,
+                    )
+                })?
+                else {
+                    x_status_position = Some(x_match_position);
+                    continue;
+                };
+                x_status_position = Some(x_match_position);
+                postprocessed
+            } else {
+                postprocess_preliminary_hits(
+                    &kappa_preliminary_hits,
+                    &query_workspace,
+                    &mut composition_workspace,
+                    query_nomask,
+                    subject_raw,
+                    args.scoring.matrix,
+                    gapped_params,
+                    gapped_gumbel.as_ref(),
+                    &redo_align_params,
+                    args.evalue,
+                    &mut kappa_gap_scratch,
+                    &mut kappa_subject_range_cache,
+                    needs.seqalign,
+                )?
+            };
             let best_score = postprocessed.best_score;
             let best_evalue = postprocessed.best_evalue;
             let Some(hsp_list) = postprocessed.hsp_list else {
@@ -1437,10 +1773,30 @@ where
                 redone_match.insert(hsp_list, best_evalue, best_score, s_idx);
             }
         }
+        // The excluded lists of the query, read after its loop (none without `-use_sw_tback`, so
+        // the loop above has no test of them).
+        query_fetch_excluded_reached(
+            excluded_here,
+            x_status_position,
+            &redone_matches[batch.clone()],
+            &mut sw_status,
+        );
         // Nothing reads this query's preliminary list after its redo; it is freed here as NCBI
         // frees each list it has redone (`x_prelim_free.rs`).
         preliminary_hit_lists[q_idx] = None;
         *x_prelim_freed += 1;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3781
+        // A failed Smith-Waterman redo of the batch's last redone match fails NCBI's traceback of
+        // the batch (`Traceback failed`, traceback_stage.cpp:251-253), or crashes NCBI's clean-up
+        // when the batch's first query holds a redone match (`sw_batch_failed`).
+        if sw_status.failed() && q_idx + 1 == batch.end {
+            return Err(sw_batch_failed_after(
+                fetch_notes,
+                batch.clone(),
+                redone_matches,
+                q_idx,
+            ));
+        }
     }
     // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search keeps the store for the next block only as
     // LOSAT_X_BPSEGWIN keeps it for the next window (`x_redo_par.rs` `x_redo`).
@@ -1458,3 +1814,7 @@ where
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "redo_run_tests.rs"]
+mod tests;

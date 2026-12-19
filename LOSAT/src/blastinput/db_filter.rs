@@ -1,180 +1,120 @@
-//! The list options of a database search (line DI-8): `-taxids`, `-taxidlist`,
-//! `-negative_taxids`, `-negative_taxidlist` and `-no_taxid_expansion` (DI-8a), `-seqidlist`
-//! and `-negative_seqidlist` (DI-8b) of BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX. The list
-//! is read as NCBI's handler of the database arguments reads it (`s_GetTaxIDList`,
-//! `CSeqDBFileGiList`), and the search's database is restricted to it
+//! The list options of a database search: `-taxids`, `-taxidlist`, `-negative_taxids`,
+//! `-negative_taxidlist` and `-no_taxid_expansion` (DI-8a), `-seqidlist` and `-negative_seqidlist`
+//! (DI-8b), `-gilist` and `-negative_gilist` across all six database search programs, and
+//! `-ipglist` and `-negative_ipglist` on protein-database search programs (`blastp`, `blastx`,
+//! `psiblast`). The list is read as NCBI's handler of the database arguments reads it
+//! (`s_GetTaxIDList`, `CSeqDBFileGiList`), and the search's database is restricted to it
 //! (`seqdb::SeqDb::restrict`).
-//!
-//! `-gilist` and `-negative_gilist` stay refused; NCBI's exclusions with them are therefore
-//! not declared here.
 
+use crate::report::archive::RunDiagnostics;
+use crate::report::diag_log::{ERROR, WARNING};
+use crate::wording::DATABASE_ERROR;
 use std::collections::BTreeSet;
-use std::io::Write;
+use std::ffi::{OsStr, OsString};
 
 use anyhow::Result;
-use clap::Args;
 
-use crate::blastinput::app::options_error;
+use crate::blastinput::app::{options_error, options_error_bytes};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::NativeError;
-use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::{string_to_int, ALLOW_LEADING_SPACES, ALLOW_TRAILING_SPACES};
 use crate::seqdb::file::DbFile;
-use crate::seqdb::tax_sqlite::TaxonomySqlite;
-use crate::seqdb::{seqidlist, DbList, SearchPath, SeqidList, TaxidList};
+use crate::seqdb::lmdb_read::ReadError;
+use crate::seqdb::tax_sqlite::{QueryReadFailure, TaxonomySqlite};
+use crate::seqdb::{id_list, seqidlist, DbList, GiList, PigList, SearchPath, SeqidList, TaxidList};
+use crate::utils::os_bytes::os_str_bytes;
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2263-2299
-// ```c++
-//         arg_desc.AddOptionalKey(kArgTaxIdList, "taxids",
-//                                 "Restrict search of database to include only "
-//                                 "the specified taxonomy IDs and their descendants "
-//                                 "(multiple IDs delimited by ',')",
-//                                 CArgDescriptions::eString);
-//         arg_desc.SetDependency(kArgTaxIdList, CArgDescriptions::eExcludes, kArgGiList);
-//         arg_desc.SetDependency(kArgTaxIdList, CArgDescriptions::eExcludes, kArgSeqIdList);
-//         arg_desc.SetDependency(kArgTaxIdList, CArgDescriptions::eExcludes, kArgNegativeGiList);
-//         arg_desc.SetDependency(kArgTaxIdList, CArgDescriptions::eExcludes, kArgNegativeSeqidList);
-//         arg_desc.SetDependency(kArgTaxIdList, CArgDescriptions::eExcludes, kArgRemote);
-//         arg_desc.SetDependency(kArgTaxIdList, CArgDescriptions::eExcludes, kArgNegativeTaxIdList);
-//         arg_desc.SetDependency(kArgTaxIdList, CArgDescriptions::eExcludes, kArgNegativeTaxIdListFile);
-//
-//         arg_desc.AddOptionalKey(kArgNegativeTaxIdList, "taxids",
-//                                 "Restrict search of database to everything"
-//                                 " except the specified taxonomy IDs and their descendants "
-//                                 "(multiple IDs delimited by ',')",
-//                                 CArgDescriptions::eString);
-//         arg_desc.SetDependency(kArgNegativeTaxIdList, CArgDescriptions::eExcludes, kArgGiList);
-//         arg_desc.SetDependency(kArgNegativeTaxIdList, CArgDescriptions::eExcludes, kArgSeqIdList);
-//         arg_desc.SetDependency(kArgNegativeTaxIdList, CArgDescriptions::eExcludes, kArgNegativeGiList);
-//         arg_desc.SetDependency(kArgNegativeTaxIdList, CArgDescriptions::eExcludes, kArgNegativeSeqidList);
-//         arg_desc.SetDependency(kArgNegativeTaxIdList, CArgDescriptions::eExcludes, kArgRemote);
-//
-//         arg_desc.AddOptionalKey(kArgTaxIdListFile, "filename",
-//                                 "Restrict search of database to include only "
-//                                 "the specified taxonomy IDs and their descendants ",
-//                                 CArgDescriptions::eString);
-//         arg_desc.SetDependency(kArgTaxIdListFile, CArgDescriptions::eExcludes, kArgGiList);
-//         arg_desc.SetDependency(kArgTaxIdListFile, CArgDescriptions::eExcludes, kArgSeqIdList);
-//         arg_desc.SetDependency(kArgTaxIdListFile, CArgDescriptions::eExcludes, kArgNegativeGiList);
-//         arg_desc.SetDependency(kArgTaxIdListFile, CArgDescriptions::eExcludes, kArgNegativeSeqidList);
-//         arg_desc.SetDependency(kArgTaxIdListFile, CArgDescriptions::eExcludes, kArgRemote);
-//         arg_desc.SetDependency(kArgTaxIdListFile, CArgDescriptions::eExcludes, kArgTaxIdList);
-//         arg_desc.SetDependency(kArgTaxIdListFile, CArgDescriptions::eExcludes, kArgNegativeTaxIdList);
-//         arg_desc.SetDependency(kArgTaxIdListFile, CArgDescriptions::eExcludes, kArgNegativeTaxIdListFile);
-// ```
-// The exclusions of the four lists with one another, with `-subject` and (on the
-// programs' `-subject_loc`) with `-subject_loc` are clap's: LOSAT's parser reports them with
-// its own text and exit status 2 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES, as `-db` with
-// `-subject`; NCBI: usage, `Incompatible with argument`, exit 1).
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2246-2259
-// ```c++
-//         // SeqId list
-//         arg_desc.AddOptionalKey(kArgSeqIdList, "filename",
-//                                 "Restrict search of database to list of SeqIDs",
-//                                 CArgDescriptions::eString);
-//         // Negative GI list
-//         arg_desc.AddOptionalKey(kArgNegativeGiList, "filename",
-//                                 "Restrict search of database to everything"
-//                                 " except the specified GIs",
-//                                 CArgDescriptions::eString);
-//
-//         // Negative SeqId list
-//         arg_desc.AddOptionalKey(kArgNegativeSeqidList, "filename",
-//                                 "Restrict search of database to everything"
-//                                 " except the specified SeqIDs",
-//                                 CArgDescriptions::eString);
-// ```
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2283-2289
-// ```c++
-//         arg_desc.AddFlag(kArgNoTaxIdExpansion, "Do not expand the taxonomy IDs provided to their descendant taxonomy IDs ", true);
-//         arg_desc.SetDependency(kArgNoTaxIdExpansion, CArgDescriptions::eExcludes, kArgSubject);
-//         arg_desc.SetDependency(kArgNoTaxIdExpansion, CArgDescriptions::eExcludes, kArgSubjectLocation);
-//         arg_desc.SetDependency(kArgNoTaxIdExpansion, CArgDescriptions::eExcludes, kArgGiList);
-//         arg_desc.SetDependency(kArgNoTaxIdExpansion, CArgDescriptions::eExcludes, kArgSeqIdList);
-//         arg_desc.SetDependency(kArgNoTaxIdExpansion, CArgDescriptions::eExcludes, kArgNegativeGiList);
-//         arg_desc.SetDependency(kArgNoTaxIdExpansion, CArgDescriptions::eExcludes, kArgNegativeSeqidList);
-// ```
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2302-2318
-// ```c++
-//         arg_desc.SetDependency(kArgGiList, CArgDescriptions::eExcludes, kArgSeqIdList);
-//         arg_desc.SetDependency(kArgGiList, CArgDescriptions::eExcludes, kArgTaxIdList);
-//         arg_desc.SetDependency(kArgGiList, CArgDescriptions::eExcludes, kArgTaxIdListFile);
-//         arg_desc.SetDependency(kArgGiList, CArgDescriptions::eExcludes, kArgNegativeGiList);
-//         arg_desc.SetDependency(kArgGiList, CArgDescriptions::eExcludes, kArgNegativeSeqidList);
-//         arg_desc.SetDependency(kArgGiList, CArgDescriptions::eExcludes, kArgNegativeTaxIdList);
-//         arg_desc.SetDependency(kArgGiList, CArgDescriptions::eExcludes, kArgNegativeTaxIdListFile);
-//
-//         arg_desc.SetDependency(kArgSeqIdList, CArgDescriptions::eExcludes, kArgTaxIdList);
-//         arg_desc.SetDependency(kArgSeqIdList, CArgDescriptions::eExcludes, kArgTaxIdListFile);
-//         arg_desc.SetDependency(kArgSeqIdList, CArgDescriptions::eExcludes, kArgNegativeGiList);
-//         arg_desc.SetDependency(kArgSeqIdList, CArgDescriptions::eExcludes, kArgNegativeSeqidList);
-//         arg_desc.SetDependency(kArgSeqIdList, CArgDescriptions::eExcludes, kArgNegativeTaxIdList);
-//         arg_desc.SetDependency(kArgSeqIdList, CArgDescriptions::eExcludes, kArgNegativeTaxIdListFile);
-//
-//         arg_desc.SetDependency(kArgNegativeGiList, CArgDescriptions::eExcludes, kArgNegativeSeqidList);
-//         arg_desc.SetDependency(kArgNegativeGiList, CArgDescriptions::eExcludes, kArgNegativeTaxIdList);
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2257-2326
+// The exclusions among the list options, with `-subject` and (on the programs' `-subject_loc`)
+// with `-subject_loc` are NCBI's argument reader's (`cli::reader`: its usage,
+// `Incompatible with argument`, exit status 1). Note that `-ipglist` and `-negative_ipglist` are
+// not in NCBI's `kBlastDBFilteringOptions`, so they can be passed alongside another list option
+// and `ExtractAlgorithmOptions`'s branch order decides which one takes effect.
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2211-2259
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2282-2289
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2302-2326
 /// The list options of a search program's command line.
-#[derive(Args, Debug, Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct DbFilterArgs {
+    /// `-gilist`: a file of GIs (text or binary).
+    pub gilist: Option<OsString>,
+    /// `-negative_gilist`: a file of GIs to leave out.
+    pub negative_gilist: Option<OsString>,
     /// `-seqidlist`: a file of Seq-ids (text, or binary from `blastdb_aliastool`).
-    #[arg(
-        long = "seqidlist",
-        value_name = "filename",
-        conflicts_with_all = ["negative_seqidlist", "taxids", "taxidlist", "negative_taxids", "negative_taxidlist", "no_taxid_expansion", "subject"],
-        help = "Restrict search of database to list of SeqIDs"
-    )]
-    pub seqidlist: Option<String>,
+    pub seqidlist: Option<OsString>,
     /// `-negative_seqidlist`: a file of Seq-ids to leave out.
-    #[arg(
-        long = "negative_seqidlist",
-        value_name = "filename",
-        conflicts_with_all = ["taxids", "taxidlist", "negative_taxids", "negative_taxidlist", "no_taxid_expansion", "subject"],
-        help = "Restrict search of database to everything except the specified SeqIDs"
-    )]
-    pub negative_seqidlist: Option<String>,
+    pub negative_seqidlist: Option<OsString>,
     /// `-taxids`: taxids separated by commas.
-    #[arg(
-        long = "taxids",
-        value_name = "taxids",
-        conflicts_with_all = ["taxidlist", "negative_taxids", "negative_taxidlist", "subject"],
-        help = "Restrict search of database to include only the specified taxonomy IDs and their descendants (multiple IDs delimited by ',')"
-    )]
-    pub taxids: Option<String>,
+    pub taxids: Option<OsString>,
     /// `-taxidlist`: a file of taxids, one per line.
-    #[arg(
-        long = "taxidlist",
-        value_name = "filename",
-        conflicts_with_all = ["negative_taxids", "negative_taxidlist", "subject"],
-        help = "Restrict search of database to include only the specified taxonomy IDs and their descendants"
-    )]
-    pub taxidlist: Option<String>,
+    pub taxidlist: Option<OsString>,
     /// `-negative_taxids`: taxids separated by commas.
-    #[arg(
-        long = "negative_taxids",
-        value_name = "taxids",
-        conflicts_with_all = ["negative_taxidlist", "subject"],
-        help = "Restrict search of database to everything except the specified taxonomy IDs and their descendants (multiple IDs delimited by ',')"
-    )]
-    pub negative_taxids: Option<String>,
+    pub negative_taxids: Option<OsString>,
     /// `-negative_taxidlist`: a file of taxids, one per line.
-    #[arg(
-        long = "negative_taxidlist",
-        value_name = "filename",
-        conflicts_with_all = ["subject"],
-        help = "Restrict search of database to everything except the specified taxonomy IDs and their descendants"
-    )]
-    pub negative_taxidlist: Option<String>,
+    pub negative_taxidlist: Option<OsString>,
+    /// `-ipglist`: a file of IPGs/PIGs (text or binary; protein databases only).
+    pub ipglist: Option<OsString>,
+    /// `-negative_ipglist`: a file of IPGs/PIGs to leave out (protein databases only).
+    pub negative_ipglist: Option<OsString>,
     /// `-no_taxid_expansion`: the taxids alone, without their descendants.
-    #[arg(
-        long = "no_taxid_expansion",
-        conflicts_with_all = ["subject"],
-        help = "Do not expand the taxonomy IDs provided to their descendant taxonomy IDs "
-    )]
     pub no_taxid_expansion: bool,
 }
 
-/// The names of the options of `DbFilterArgs`, for a program's `-subject_loc` exclusions.
+impl DbFilterArgs {
+    // No NCBI counterpart: NCBI's programs read `CArgs` where their option handles take each value
+    // (line RG DECISIONS K4i-3-1).
+    /// The options of `args` for a nucleotide-database search program (`blastn`, `tblastn`,
+    /// `tblastx`), which has no `-ipglist` or `-negative_ipglist`.
+    pub(crate) fn from_args(
+        args: &crate::ncbi_app::args::Args,
+    ) -> Result<Self, crate::ncbi_app::args::NotConverted> {
+        Self::from_args_inner(args, false)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastp_args.cpp:63
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:64
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:59
+    /// The options of `args` for a protein-database search program (`blastp`, `blastx`,
+    /// `psiblast`), which enables `-ipglist` and `-negative_ipglist` via
+    /// `SetIPGFilteringSupport`.
+    pub(crate) fn from_args_with_ipg(
+        args: &crate::ncbi_app::args::Args,
+    ) -> Result<Self, crate::ncbi_app::args::NotConverted> {
+        Self::from_args_inner(args, true)
+    }
+
+    fn from_args_inner(
+        args: &crate::ncbi_app::args::Args,
+        with_ipg: bool,
+    ) -> Result<Self, crate::ncbi_app::args::NotConverted> {
+        Ok(DbFilterArgs {
+            gilist: args.given_option("gilist")?,
+            negative_gilist: args.given_option("negative_gilist")?,
+            seqidlist: args.given_option("seqidlist")?,
+            negative_seqidlist: args.given_option("negative_seqidlist")?,
+            taxids: args.given_option("taxids")?,
+            taxidlist: args.given_option("taxidlist")?,
+            negative_taxids: args.given_option("negative_taxids")?,
+            negative_taxidlist: args.given_option("negative_taxidlist")?,
+            ipglist: if with_ipg {
+                args.given_option("ipglist")?
+            } else {
+                None
+            },
+            negative_ipglist: if with_ipg {
+                args.given_option("negative_ipglist")?
+            } else {
+                None
+            },
+            no_taxid_expansion: args.flag("no_taxid_expansion"),
+        })
+    }
+}
+
+/// The frozen set of `DbFilterArgs` options from LOSAT Web's ABI v1 (which keeps its own parser
+/// `web_v1_argv` and does not accept `-gilist`, `-negative_gilist`, `-ipglist`, or
+/// `-negative_ipglist`), used for v1 `-subject_loc` exclusions.
+#[cfg(any(losat_web_abi_v1, test))]
 pub const DB_FILTER_OPTIONS: [&str; 7] = [
     "seqidlist",
     "negative_seqidlist",
@@ -185,191 +125,206 @@ pub const DB_FILTER_OPTIONS: [&str; 7] = [
     "no_taxid_expansion",
 ];
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2428-2431
-// ```c++
-//         catch(CException &){
-//             LOG_POST(Warning << "The -taxids command line option requires additional data files. Please see the section 'Taxonomic filtering for BLAST databases' in https://www.ncbi.nlm.nih.gov/books/NBK569839/ for details.");
-//         }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2426-2431
 pub(crate) const NO_TAXONOMY_WARNING: &str =
     "The -taxids command line option requires additional data \
      files. Please see the section 'Taxonomic filtering for BLAST databases' in \
      https://www.ncbi.nlm.nih.gov/books/NBK569839/ for details.\n";
 
-/// NCBI's default name of the taxonomy file (`kDefaultName`, tax4blastsqlite.cpp).
+/// NCBI's default name of the taxonomy file (`kDefaultName`, c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp).
 pub(crate) const TAXONOMY_FILE: &str = "taxonomy4blast.sqlite3";
 
+/// Which list option of `DbFilterArgs` wins NCBI's `ExtractAlgorithmOptions` branch chain.
+#[derive(Clone, Copy)]
+enum SelectedList<'a> {
+    Gi {
+        value: &'a OsStr,
+        negative: bool,
+    },
+    Seqid {
+        value: &'a OsStr,
+        negative: bool,
+    },
+    Taxid {
+        value: &'a OsStr,
+        is_file: bool,
+        negative: bool,
+    },
+    Pig {
+        value: &'a OsStr,
+        negative: bool,
+    },
+}
+
 impl DbFilterArgs {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2486-2503
-    // ```c++
-    //         } else if (args.Exist(kArgSeqIdList) && args[kArgSeqIdList]) {
-    //             string fn(SeqDB_ResolveDbPath(args[kArgSeqIdList].AsString()));
-    //             m_SearchDb->SetGiList(CRef<CSeqDBGiList> (new CSeqDBFileGiList(fn,
-    //                              CSeqDBFileGiList::eSiList)));
-    //         } else if (args.Exist(kArgNegativeSeqidList) && args[kArgNegativeSeqidList]) {
-    //             string fn(SeqDB_ResolveDbPath(args[kArgNegativeSeqidList].AsString()));
-    //             m_SearchDb->SetNegativeGiList(CRef<CSeqDBGiList> (new CSeqDBFileGiList(fn,CSeqDBFileGiList::eSiList)));
-    //         } else if (args.Exist(kArgTaxIdList) && args[kArgTaxIdList]) {
-    //         	s_GetTaxIDList(args[kArgTaxIdList].AsString(), false, false, m_SearchDb,args[kArgNoTaxIdExpansion].AsBoolean());
-    //
-    //         } else if (args.Exist(kArgTaxIdListFile) && args[kArgTaxIdListFile]) {
-    //         	s_GetTaxIDList(args[kArgTaxIdListFile].AsString(), true, false, m_SearchDb, args[kArgNoTaxIdExpansion].AsBoolean());
-    //
-    //         } else if (args.Exist(kArgNegativeTaxIdList) && args[kArgNegativeTaxIdList]) {
-    //         	s_GetTaxIDList(args[kArgNegativeTaxIdList].AsString(), false, true, m_SearchDb, args[kArgNoTaxIdExpansion].AsBoolean());
-    //
-    //         } else if (args.Exist(kArgNegativeTaxIdListFile) && args[kArgNegativeTaxIdListFile]) {
-    //         	s_GetTaxIDList(args[kArgNegativeTaxIdListFile].AsString(), true, true, m_SearchDb,args[kArgNoTaxIdExpansion].AsBoolean());
-    // ```
-    /// Whether the command line gives one of the six lists.
-    pub fn given(&self) -> bool {
-        self.seqid_list().is_some() || self.list().is_some()
-    }
-
-    /// The seqid list option that NCBI reads (before the taxid lists): `(file, is negative)`.
-    fn seqid_list(&self) -> Option<(&str, bool)> {
-        if let Some(value) = &self.seqidlist {
-            Some((value, false))
-        } else {
-            self.negative_seqidlist
-                .as_deref()
-                .map(|value| (value, true))
-        }
-    }
-
-    /// The taxid list option that NCBI reads: `(value, is a file, is negative)`.
-    fn list(&self) -> Option<(&str, bool, bool)> {
-        if let Some(value) = &self.taxids {
-            Some((value, false, false))
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2478-2511
+    /// The first given list option in NCBI's `ExtractAlgorithmOptions` order.
+    fn selected(&self) -> Option<SelectedList<'_>> {
+        if let Some(value) = &self.gilist {
+            Some(SelectedList::Gi {
+                value,
+                negative: false,
+            })
+        } else if let Some(value) = &self.negative_gilist {
+            Some(SelectedList::Gi {
+                value,
+                negative: true,
+            })
+        } else if let Some(value) = &self.seqidlist {
+            Some(SelectedList::Seqid {
+                value,
+                negative: false,
+            })
+        } else if let Some(value) = &self.negative_seqidlist {
+            Some(SelectedList::Seqid {
+                value,
+                negative: true,
+            })
+        } else if let Some(value) = &self.taxids {
+            Some(SelectedList::Taxid {
+                value,
+                is_file: false,
+                negative: false,
+            })
         } else if let Some(value) = &self.taxidlist {
-            Some((value, true, false))
+            Some(SelectedList::Taxid {
+                value,
+                is_file: true,
+                negative: false,
+            })
         } else if let Some(value) = &self.negative_taxids {
-            Some((value, false, true))
+            Some(SelectedList::Taxid {
+                value,
+                is_file: false,
+                negative: true,
+            })
+        } else if let Some(value) = &self.negative_taxidlist {
+            Some(SelectedList::Taxid {
+                value,
+                is_file: true,
+                negative: true,
+            })
+        } else if let Some(value) = &self.ipglist {
+            Some(SelectedList::Pig {
+                value,
+                negative: false,
+            })
         } else {
-            self.negative_taxidlist
+            self.negative_ipglist
                 .as_deref()
-                .map(|value| (value, true, true))
+                .map(|value| SelectedList::Pig {
+                    value,
+                    negative: true,
+                })
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2478-2511
+    /// Whether the command line gives one of the database list options.
+    pub fn given(&self) -> bool {
+        self.selected().is_some()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2403-2459
-    // ```c++
-    // static void s_GetTaxIDList(const string & in, bool isFile, bool isNegativeList, CRef<CSearchDatabase> & sdb, bool isTargetOnly )
-    // {
-    //     vector<string> ids;
-    //     if (isFile) {
-    //         string filename(SeqDB_ResolveDbPath(in));
-    //         if(filename == kEmptyStr) {
-    //             NCBI_THROW(CInputException, eInvalidInput, "File is not acessible: "+ in );
-    //         }
-    //         CNcbiIfstream instream(filename.c_str());
-    //         CStreamLineReader reader(instream);
-    //
-    //         while (!reader.AtEOF()) {
-    //             reader.ReadLine();
-    //             ids.push_back(reader.GetCurrentLine());
-    //         }
-    //     } else {
-    //         NStr::Split(in, ",", ids, NStr::fSplit_Tokenize);
-    //     }
-    //     unique_ptr<ITaxonomy4Blast> tb;
-    //     if( !isTargetOnly ) {
-    //         try{
-    //             tb.reset(new CTaxonomy4BlastSQLite());
-    //         }
-    //         catch(CException &){
-    //             LOG_POST(Warning << "The -taxids command line option requires additional data files. Please see the section 'Taxonomic filtering for BLAST databases' in https://www.ncbi.nlm.nih.gov/books/NBK569839/ for details.");
-    //         }
-    //     }
-    //     set<TTaxId> tax_ids;
-    //     for (auto id : ids) {
-    //         try {
-    //             if (NStr::IsBlank(id)) {
-    //                 continue;
-    //             }
-    //             auto taxid = NStr::StringToNumeric<TTaxId>(id, NStr::fAllowLeadingSpaces | NStr::fAllowTrailingSpaces);
-    //             if( isTargetOnly ) {
-    //                 tax_ids.insert(taxid);
-    //             } else if (tb) {
-    //                 tax_ids.insert(taxid);
-    //                 vector<int> desc;
-    //                 tb->GetLeafNodeTaxids(taxid, desc);
-    //                 for (auto i: desc)
-    //                     tax_ids.insert( static_cast<TTaxId>(i) );
-    //             }
-    //         } catch(CException &){
-    //             NCBI_THROW(CInputException, eInvalidInput, "Invalid taxidlist file ");
-    //         }
-    //     }
-    // ```
     // Without the taxonomy file NCBI reads every id and keeps none: the set is empty and the
     // search runs on the whole database (DI-8 DECISIONS 2 and 11, the Owner's decision of
     // 2026-10-29). A taxid whose descendants loop back to it (taxid 1, whose parent is 1)
     // never ends NCBI's recursive query; LOSAT visits each taxid once and ends with every
     // taxid below it (DECISIONS 10, `TaxonomySqlite::descendants`).
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:458-469
-    // ```c++
-    //     CRef<CSeqDBGiList>& gilist = const_cast<CRef<CSeqDBGiList>& > (db->GetGiList());
-    //     if (gilist.NotEmpty()) {
-    //         vector<TTaxId> taxids((gilist->GetTaxIdsList().begin()), gilist->GetTaxIdsList().end());
-    //         ...
-    //         x_AddParameterToProgramOptions(CBlast4Field::Get(eBlastOpt_TaxidList), int_taxids);
-    // ```
-    /// The `program-options` parameter of the BLAST archive for the list option of the command
-    /// line: NCBI's list object is there for each option, so the parameter is written also when
-    /// no id came of it, or the list is a seqid list, without ids. `taxids` are the ids of NCBI's
-    /// `set` after the database opened (`SeqDb::list_taxids`), ascending.
-    pub fn archive_parameter(
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:444-498
+    /// The `program-options` parameters of the BLAST archive and search strategy for the list
+    /// option of the command line: for a GI list with at least one GI, `GiList` or
+    /// `NegativeGiList` (`BigIntegerList`) followed by an empty `TaxidList` or
+    /// `NegativeTaxidList`; for every other list (including a 0-GI file, seqid, taxid, or IPG
+    /// list), `TaxidList` or `NegativeTaxidList` alone. `gis` are the GIs of NCBI's list object
+    /// after the database opened (`SeqDb::list_gis`), `taxids` are its taxids
+    /// (`SeqDb::list_taxids`).
+    pub fn archive_parameters(
         &self,
+        gis: &[i64],
         taxids: &[i32],
-    ) -> Option<crate::report::archive::options::Param> {
+    ) -> Vec<crate::report::archive::options::Param> {
+        use crate::report::archive::fields;
         use crate::report::archive::options::{Param, ParamValue};
-        let negative = match (self.seqid_list(), self.list()) {
-            (Some((_, negative)), _) | (None, Some((_, _, negative))) => negative,
-            (None, None) => return None,
+        let Some(selected) = self.selected() else {
+            return Vec::new();
         };
-        Some(Param {
-            name: if negative {
-                "NegativeTaxidList"
+        let (is_gi, negative) = match selected {
+            SelectedList::Gi { negative, .. } => (true, negative),
+            SelectedList::Seqid { negative, .. }
+            | SelectedList::Taxid { negative, .. }
+            | SelectedList::Pig { negative, .. } => (false, negative),
+        };
+        let mut params = Vec::with_capacity(2);
+        if is_gi && !gis.is_empty() {
+            params.push(Param::new(
+                if negative {
+                    fields::NEGATIVE_GI_LIST_INT8
+                } else {
+                    fields::GI_LIST_INT8
+                },
+                ParamValue::BigIntegerList(gis.to_vec()),
+            ));
+        }
+        params.push(Param::new(
+            if negative {
+                fields::NEGATIVE_TAXID_LIST
             } else {
-                "TaxidList"
+                fields::TAXID_LIST
             },
-            value: ParamValue::IntegerList(taxids.to_vec()),
-        })
+            ParamValue::IntegerList(taxids.to_vec()),
+        ));
+        params
     }
 
     /// The list of the command line, read (and a taxid list expanded) as NCBI reads it, with
-    /// the warnings NCBI writes while reading (a missing taxonomy file, a dropped token of a
-    /// seqid list) written to `warnings`. `Ok(None)`: no list, or one without an id (NCBI
-    /// then searches the whole database).
+    /// the warnings NCBI writes while reading written to `warnings` as the application `program`
+    /// (its diagnostic prefix) writes them: the posts of a missing taxonomy file and of the
+    /// taxonomy file's read error (`RunDiagnostics::post`), and the line of a dropped token of a
+    /// seqid list, which NCBI writes to its standard error stream itself, outside its diagnostics
+    /// handler (seqdbcommon.cpp:1316-1317; `RunDiagnostics::cerr`: not in the BLAST archive).
+    /// `Ok(None)`: no list, or one without an id (NCBI then searches the whole database).
     pub fn resolve(
         &self,
         settings: &ApplicationSettings,
-        warnings: &mut dyn Write,
+        program: &str,
+        warnings: &mut RunDiagnostics<'_>,
     ) -> Result<Option<DbList>> {
-        if self.seqid_list().is_none() && self.list().is_none() {
-            return Ok(None);
-        }
-        // The registry's errors are the database's: `open_search_database` reports them.
-        let registry = settings.blastdb.clone().unwrap_or(None);
-        let path = SearchPath::from_environment(registry.as_deref())
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        if let Some((value, negative)) = self.seqid_list() {
-            return self.resolve_seqid_list(value, negative, &path, warnings);
-        }
-        let Some((value, is_file, negative)) = self.list() else {
+        let Some(selected) = self.selected() else {
             return Ok(None);
         };
+        let path = SearchPath::from_environment(settings.blastdb.as_deref());
+        let (value, is_file, negative) = match selected {
+            SelectedList::Gi { value, negative } => {
+                return self.resolve_gi_list(value, negative, &path);
+            }
+            SelectedList::Seqid { value, negative } => {
+                return self.resolve_seqid_list(value, negative, &path, warnings);
+            }
+            SelectedList::Pig { value, negative } => {
+                return self.resolve_pig_list(value, negative, &path);
+            }
+            SelectedList::Taxid {
+                value,
+                is_file,
+                negative,
+            } => (value, is_file, negative),
+        };
+        let value = os_str_bytes(value);
         let ids: Vec<Vec<u8>> = if is_file {
-            let Some(file) = path.resolve_file(value) else {
-                return Err(options_error(&format!("File is not acessible: {value}")));
+            let not_accessible = || {
+                options_error_bytes(
+                    &[b"File is not acessible: ".as_slice(), value.as_ref()].concat(),
+                )
             };
-            let bytes = std::fs::read(&file)
-                .map_err(|_| options_error(&format!("File is not acessible: {value}")))?;
+            let Some(file) = path.resolve_file(&value) else {
+                return Err(not_accessible());
+            };
+            let bytes = std::fs::read(crate::utils::os_bytes::path_of_bytes(&file))
+                .map_err(|_| not_accessible())?;
             stream_lines(&bytes)
         } else {
             value
-                .as_bytes()
                 .split(|&byte| byte == b',')
                 .filter(|token| !token.is_empty())
                 .map(<[u8]>::to_vec)
@@ -379,12 +334,12 @@ impl DbFilterArgs {
             None
         } else {
             match path
-                .resolve_file(TAXONOMY_FILE)
-                .map(|file| DbFile::open(file.as_ref()))
+                .resolve_file(TAXONOMY_FILE.as_bytes())
+                .map(|file| DbFile::open(&crate::utils::os_bytes::path_of_bytes(&file)))
             {
                 Some(Ok(file)) => Some(file),
                 _ => {
-                    warnings.write_all(NO_TAXONOMY_WARNING.as_bytes())?;
+                    warnings.post(WARNING, NO_TAXONOMY_WARNING.as_bytes())?;
                     None
                 }
             }
@@ -392,8 +347,10 @@ impl DbFilterArgs {
         let taxonomy = match &source {
             Some(file) => match TaxonomySqlite::open(file) {
                 Ok(taxonomy) => Some(taxonomy),
-                Err(_) => {
-                    warnings.write_all(NO_TAXONOMY_WARNING.as_bytes())?;
+                // Every exception of NCBI's constructor, a read that SQLite fails included
+                // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3).
+                Err(ReadError::Unreadable(_) | ReadError::Format(_)) => {
+                    warnings.post(WARNING, NO_TAXONOMY_WARNING.as_bytes())?;
                     None
                 }
             },
@@ -412,7 +369,17 @@ impl DbFilterArgs {
                 tax_ids.insert(taxid);
             } else if let Some(taxonomy) = &taxonomy {
                 tax_ids.insert(taxid);
-                tax_ids.extend(taxonomy.descendants(taxid).map_err(|_| invalid())?);
+                match taxonomy.descendants(taxid) {
+                    Ok(descendants) => tax_ids.extend(descendants),
+                    // A read that SQLite fails: the statement's destructor posts the error before
+                    // the per-id `catch` (`tax_sqlite::QueryReadFailure`; review 1 of line WQA
+                    // D18b, L3).
+                    Err(ReadError::Unreadable(_)) => {
+                        warnings.post(ERROR, &QueryReadFailure::finalize_post(program))?;
+                        return Err(invalid());
+                    }
+                    Err(ReadError::Format(_)) => return Err(invalid()),
+                }
             }
         }
         if tax_ids.is_empty() {
@@ -426,54 +393,77 @@ impl DbFilterArgs {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1667-1692
-    // ```c++
-    // CSeqDBFileGiList::CSeqDBFileGiList(const string & fname, EIdType idtype)
-    // {
-    //     bool in_order = false;
-    //     switch(idtype) {
-    //         case eGiList:
-    //             SeqDB_ReadGiList(fname, m_GisOids, & in_order);
-    //             break;
-    //         case eTiList:
-    //             SeqDB_ReadTiList(fname, m_TisOids, & in_order);
-    //             break;
-    //         case eSiList:
-    //             SeqDB_ReadSiList(fname, m_SisOids, & in_order, m_ListInfo);
-    //             break;
-    // ```
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:254-258
-    // ```c++
-    //     if (m_GiList.NotEmpty() && !m_GiList->Empty()) {
-    //         m_SeqDb.Reset(new CSeqDB(m_DbName, seqtype, m_GiList));
-    //     } else if (m_NegativeGiList.NotEmpty() && !m_NegativeGiList->Empty()) {
-    //         m_SeqDb.Reset(new CSeqDB(m_DbName, seqtype, m_NegativeGiList));
-    //     } else {
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:254-257,265-276,290-291
     // The file is looked for on the database search path (`SeqDB_ResolveDbPath`). A file
     // that is not there resolves to the empty name, whose memory map throws a
     // `CFileException` (not a database error): the search program reports it as
-    // `Error: <what>` with exit status 255 (`BLAST_UNKNOWN_ERROR`). The reader's own errors
-    // (an empty file, a damaged binary list) are `BLAST Database error: ...`, exit status 2.
+    // `Error: <what>` with exit status 255 (`BLAST_UNKNOWN_ERROR`), as is `CMemoryFile`'s exception
+    // of a file there that does not open. The reader's own errors (an empty file, a damaged binary
+    // list) are `BLAST Database error: ...`, exit status 2.
+    /// Reads a resolved list file (`SeqDB_ResolveDbPath`) with NCBI's `CFileException` mapping.
+    fn read_list_file(value: &OsStr, path: &SearchPath) -> Result<Vec<u8>> {
+        let value = os_str_bytes(value);
+        seqidlist::read_resolved(&value, path).map_err(|error| match error.ncbi_exception() {
+            Some(exception) => anyhow::Error::from(NativeError::exception(exception)),
+            None => anyhow::Error::msg(error.to_string()),
+        })
+    }
+
+    /// `CSeqDBFileGiList(fn, eGiList)` of the `-gilist` / `-negative_gilist` file.
+    fn resolve_gi_list(
+        &self,
+        value: &OsStr,
+        negative: bool,
+        path: &SearchPath,
+    ) -> Result<Option<DbList>> {
+        let bytes = Self::read_list_file(value, path)?;
+        let gis = id_list::read_gi_list(&bytes).map_err(|text| NativeError {
+            exit: 2,
+            message: format!("{DATABASE_ERROR} {text}\n").into(),
+        })?;
+        if gis.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(DbList::Gis(GiList { negative, gis })))
+    }
+
+    /// `CSeqDBFileGiList(fn, ePigList)` of the `-ipglist` / `-negative_ipglist` file.
+    fn resolve_pig_list(
+        &self,
+        value: &OsStr,
+        negative: bool,
+        path: &SearchPath,
+    ) -> Result<Option<DbList>> {
+        let bytes = Self::read_list_file(value, path)?;
+        let pigs = id_list::read_pig_list(&bytes).map_err(|text| NativeError {
+            exit: 2,
+            message: format!("{DATABASE_ERROR} {text}\n").into(),
+        })?;
+        if pigs.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(DbList::Pigs(PigList { negative, pigs })))
+    }
+
     /// `CSeqDBFileGiList(fn, eSiList)` of the `-seqidlist` / `-negative_seqidlist` file.
     fn resolve_seqid_list(
         &self,
-        value: &str,
+        value: &OsStr,
         negative: bool,
         path: &SearchPath,
-        warnings: &mut dyn Write,
+        warnings: &mut RunDiagnostics<'_>,
     ) -> Result<Option<DbList>> {
-        let bytes = path
-            .resolve_file(value)
-            .and_then(|file| std::fs::read(&file).ok())
-            .ok_or_else(|| NativeError::exception(&missing_seqidlist_exception()))?;
+        let bytes = Self::read_list_file(value, path)?;
         let mut cerr = Vec::new();
         let file = seqidlist::read_si_list(&bytes, &mut cerr).map_err(|text| NativeError {
             exit: 2,
-            message: format!("BLAST Database error: {text}\n"),
+            message: format!("{DATABASE_ERROR} {text}\n").into(),
         })?;
-        for line in cerr {
-            warnings.write_all(line.as_bytes())?;
-            warnings.write_all(b"\n")?;
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1316-1317
+        let mut lines = Vec::new();
+        seqidlist::cerr_lines(cerr, &mut lines);
+        for line in lines {
+            warnings.cerr(&line)?;
         }
         if file.ids.is_empty() {
             return Ok(None);
@@ -482,49 +472,7 @@ impl DbFilterArgs {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5749-5755
-// ```c++
-//     Int8 file_size = GetFileSize();
-//     if ( file_size < 0 ) {
-//         if ( m_Attrs ) {
-//             delete m_Attrs;
-//             m_Attrs = 0;
-//         }
-//         NCBI_THROW(CFileException, eMemoryMap,
-//                    "To be memory mapped the file must exist: '" + m_FileName +"'");
-// ```
-// NCBI 2.17.0 (the conda build) writes `Error: NCBI C++ Exception:\n    T0
-// "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/corelib/ncbifile.cpp", line 5754:
-// Error: (CFileException::eMemoryMap) ncbi::CMemoryFileMap::CMemoryFileMap() - To be memory
-// mapped the file must exist: ''\n\n` (dropin-survey-20261029/DI8 probe S22); LOSAT names the
-// build tree of the official Linux x64 release (`ncbi_exception::NCBI_BUILD_ROOT`), as the
-// Seq-id parser's exceptions do.
-const MEMORY_MAP_MISSING: ThrowSite = ThrowSite {
-    file: "src/corelib/ncbifile.cpp",
-    line: 5754,
-    kind: "CFileException::eMemoryMap",
-    function: Some("ncbi::CMemoryFileMap::CMemoryFileMap"),
-};
-
-/// The exception of a seqid list file that is not on the search path (the resolved name is
-/// empty): the `CFileException` of its memory map.
-fn missing_seqidlist_exception() -> NcbiException {
-    NcbiException::new(
-        MEMORY_MAP_MISSING,
-        "To be memory mapped the file must exist: ''",
-    )
-}
-
 // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:152-172
-// ```c++
-//     switch (m_EOLStyle) {
-//     case eEOL_unknown: x_AdvanceEOLUnknown();                   break;
-//     case eEOL_cr:      x_AdvanceEOLSimple('\r', '\n');          break;
-//     case eEOL_lf:      x_AdvanceEOLSimple('\n', '\r');          break;
-//     case eEOL_crlf:    x_AdvanceEOLCRLF();                      break;
-//     case eEOL_mixed:   NcbiGetline(*m_Stream, m_Line, "\r\n");  break;
-//     }
-// ```
 // NCBI's reader takes the end-of-line style of the file from its first line (LF, CRLF or a
 // lone CR, and both when they mix); LOSAT ends a line at each of them. A carriage return that
 // NCBI leaves at an end of a line is white space, which `StringToNumeric` allows around the
@@ -561,49 +509,5 @@ fn stream_lines(bytes: &[u8]) -> Vec<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Probes E01-E08, F01-F04 of line DI-8 (`search_strategy.cpp:458-469`).
-    #[test]
-    fn the_archive_parameter_follows_the_list_option() {
-        use crate::report::archive::options::ParamValue;
-        let filter = |taxids: bool, negative: bool| DbFilterArgs {
-            taxids: (taxids && !negative).then(|| "1".to_string()),
-            negative_taxids: (taxids && negative).then(|| "1".to_string()),
-            seqidlist: (!taxids && !negative).then(|| "f".to_string()),
-            negative_seqidlist: (!taxids && negative).then(|| "f".to_string()),
-            ..DbFilterArgs::default()
-        };
-        let param = filter(true, false)
-            .archive_parameter(&[9606, 10090])
-            .unwrap();
-        assert_eq!(param.name, "TaxidList");
-        assert_eq!(param.value, ParamValue::IntegerList(vec![9606, 10090]));
-        // A missing taxonomy file: the list object of NCBI has no id.
-        let param = filter(true, false).archive_parameter(&[]).unwrap();
-        assert_eq!(param.value, ParamValue::IntegerList(Vec::new()));
-        let param = filter(false, true).archive_parameter(&[]).unwrap();
-        assert_eq!(param.name, "NegativeTaxidList");
-        assert_eq!(param.value, ParamValue::IntegerList(Vec::new()));
-        assert!(DbFilterArgs::default().archive_parameter(&[]).is_none());
-    }
-
-    #[test]
-    fn lines_end_as_ncbis_stream_reader_ends_them() {
-        let lines = |text: &str| -> Vec<String> {
-            stream_lines(text.as_bytes())
-                .into_iter()
-                .map(|line| String::from_utf8(line).unwrap())
-                .collect()
-        };
-        assert_eq!(lines("9606\n10090\n"), ["9606", "10090"]);
-        assert_eq!(
-            lines("9606\r\n\r\n  10090  \r\n\n"),
-            ["9606", "", "  10090  ", ""]
-        );
-        assert_eq!(lines("9606"), ["9606"]);
-        assert_eq!(lines("1\r2"), ["1", "2"]);
-        assert!(lines("").is_empty());
-    }
-}
+#[path = "db_filter_tests.rs"]
+mod tests;

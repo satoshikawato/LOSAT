@@ -5,50 +5,21 @@
 //! `CBioseq`; the writer reads it as `CWriteDB_Impl` reads the `CBioseq`.
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1007-1036
-// ```c++
-//         switch(sd.Which()) {
-//         case CSeq_data::e_Ncbistdaa:
-//             WriteDB_StdaaToBinary(si, m_Sequence);
-//             break;
-//
-//         case CSeq_data::e_Ncbieaa:
-//             WriteDB_EaaToBinary(si, m_Sequence);
-//             break;
-//
-//         case CSeq_data::e_Iupacaa:
-//             WriteDB_IupacaaToBinary(si, m_Sequence);
-//             break;
-//
-//         case CSeq_data::e_Ncbi2na:
-//             WriteDB_Ncbi2naToBinary(si, m_Sequence);
-//             break;
-//
-//         case CSeq_data::e_Ncbi4na:
-//             WriteDB_Ncbi4naToBinary(si, m_Sequence, m_Ambig);
-//             break;
-//
-//         case CSeq_data::e_Iupacna:
-//              WriteDB_IupacnaToBinary(si, m_Sequence, m_Ambig);
-//              break;
-//
-//         default:
-//             msg = "Unable to process sequence for entry [";
-//             msg += (m_Bioseq->GetId().front())->GetSeqIdString(false);
-//             msg += "].";
-//         }
-// ```
 /// `CSeq_data` of a sequence: the choice and its bytes exactly as NCBI holds
 /// them (one letter per residue for the text codings, 4 bases per byte for
-/// ncbi2na, 2 bases per byte for ncbi4na; the last byte is padded with zero
-/// bits).
+/// ncbi2na, 2 bases per byte for ncbi4na; the FASTA source pads the last byte with zero
+/// bits, a PSSM's query has the bytes and the byte count of its file).
 ///
-/// CWriteDB also writes iupacna, iupacaa and ncbistdaa; LOSAT's FASTA reader never
-/// produces them, so they are not variants.
+/// iupacna, iupacaa and ncbistdaa are codings of a PSSM's query only (makeprofiledb), which
+/// also gives the other three.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SeqData {
     Ncbi2na(Vec<u8>),
     Ncbi4na(Vec<u8>),
+    Iupacna(Vec<u8>),
     Ncbieaa(Vec<u8>),
+    Iupacaa(Vec<u8>),
+    Ncbistdaa(Vec<u8>),
     /// Any other choice (ncbi8na, ncbipna, ncbi8aa, ncbipaa, gap): CWriteDB
     /// stops with "Unable to process sequence for entry \[id\].".
     Other,
@@ -62,7 +33,7 @@ use crate::seqid::ParsedSeqId;
 pub struct Bioseq {
     /// The content of the first Seq-id, a local id: `lcl|<local_id>` is
     /// `AsFastaString()` (the "Ignoring sequence 'lcl|2' ..." log line) and
-    /// `<local_id>` is `GetSeqIdString(false)` ("Unable to process sequence
+    /// `<local_id>` is `GetSeqIdString` without the version ("Unable to process sequence
     /// for entry \[6\]."). Without `-parse_seqids` CFastaReader numbers the
     /// records of the input from 1.
     pub local_id: String,
@@ -75,32 +46,32 @@ pub struct Bioseq {
     /// `CBioseq::GetLength()` (`Seq-inst.length`).
     pub length: u64,
     /// `Seq-inst.seq-data` after `s_FixBioseqDeltas`; `None` when the
-    /// Seq-inst has no `seq-data` (`!CanGetSeq_data()`).
+    /// Seq-inst has no `seq-data` (`CanGetSeq_data` is false).
     pub seq_data: Option<SeqData>,
     /// With `-parse_seqids`: the parsed ids and what `ExtractBioseqDeflines` reads; the
     /// definition lines are built from them (`deflines`), and `local_id` and `title` are
     /// not used.
     pub parsed: Option<ParsedIds>,
-    /// What `s_FixBioseqDeltas` meets in a record whose length NCBI counts past 32 bits
-    /// (`fasta_source::reader::SeqInst::PastSeqPos`), whose data LOSAT does not build; `None`
-    /// for every other record (and for one whose delta starts with a gap of unknown length,
-    /// which NCBI leaves without data: `seq_data` is `None`).
-    pub past_seq_pos: Option<PastSeqPos>,
+    /// What `s_FixBioseqDeltas` makes of a delta sequence that `length` (its `Seq-inst.length`,
+    /// which `AddSequences` tests) does not describe; `None` for every other record (and for a
+    /// delta that starts with a gap of unknown length, which NCBI leaves without data:
+    /// `seq_data` is `None`).
+    pub delta_fix: Option<DeltaFix>,
 }
 
-/// See `Bioseq::past_seq_pos`.
+/// See `Bioseq::delta_fix`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PastSeqPos {
-    /// A protein whose gaps stayed a delta: NCBI throws "Protein delta sequences are not
-    /// supported." (`CMultisourceException`).
+pub enum DeltaFix {
+    /// A protein whose gaps stayed a delta (their sum wrapped to 0 past 2^32): NCBI throws
+    /// "Protein delta sequences are not supported." (`CMultisourceException`).
     ProteinDelta,
-    /// A sequence whose data NCBI builds from more letters than its length says (the
-    /// residues, a gap or a run of `X` of 4,294,967,296 letters or more): LOSAT refuses it.
-    /// `length` is the record's, counted on.
-    Refused { length: u64 },
+    /// The length of the raw sequence made of the delta, the size of NCBI's `seq8na` (an `int`)
+    /// as a `TSeqPos`: the sum of its pieces (a gap of unknown length is one letter) modulo 2^32,
+    /// which the database takes; `seq_data` holds that many letters.
+    Length(u64),
 }
 
-/// The parts of a Bioseq of `CFastaReader` with `fRequireID | fParseRawID` that the
+/// The parts of a Bioseq of `CFastaReader` with the flags `fRequireID` and `fParseRawID` that the
 /// writer reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedIds {
@@ -117,7 +88,7 @@ pub struct ParsedIds {
 }
 
 impl Bioseq {
-    /// `GetId().front()->GetSeqIdString(false)`.
+    /// `GetSeqIdString` without the version, of the first of `GetId()`.
     pub fn first_id_string(&self) -> String {
         match self.parsed.as_ref().and_then(|parsed| parsed.ids.first()) {
             Some(id) => {

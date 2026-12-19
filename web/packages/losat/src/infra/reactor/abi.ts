@@ -6,13 +6,17 @@
 // Pointers and lengths are unsigned 32-bit values (ABI v2 §6). JavaScript receives a Wasm
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer
 // and length is converted with `>>> 0` before it is used as an offset into the memory.
-import type { RecordKey } from '../../domain/dataset.js';
-import { FileReadError, type StartResult } from '../../ports/engine.js';
+import type { FastaReader, FoundSubject, RecordKey, ShownIds } from '../../domain/dataset.js';
+import { failureText, isInstanceOf } from '../../domain/failure.js';
+import { isPrintedKind } from '../../domain/run-files.js';
+import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
+import { FileReadError, type StartResult, type ToolValidation, type ValidationResult } from '../../ports/engine.js';
 import type { Compression } from '../../ports/inflate.js';
+import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
-export const ABI_VERSION = 3;
-/** Stream 2: the JSON response of describe, register, scan_end, inflate_begin, start and file_end. */
+export const ABI_VERSION = 19;
+/** Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end. */
 export const RESPONSE_STREAM = 2;
 /** Stream 5: the inflated bytes of inflate_chunk and inflate_end. */
 export const INFLATED_STREAM = 5;
@@ -22,16 +26,71 @@ export const INFLATED_STREAM = 5;
  */
 export const RUN_FILES_STREAM = 8;
 /**
- * Stream 9: a run's signal that the host discards what it received of an output stream, which
- * failed alone after a chunk of it was sent (ABI v2 §5, §7; line RG T7-W). Each `emit` is one
- * signal; `discardedStream` reads the stream's number from its bytes.
+ * Stream 9: a run's signal that an output stream failed, whose received chunks the host discards,
+ * and where its error is (ABI v2 §5, §7; line RG T7-W): every output stream that failed alone, or
+ * whose search failed in a run of two searches, since ABI version 4 (line WQA's sweep, D7,
+ * 2026-11-19 and 2026-11-20). Each `emit` is one signal; `discardSignal` reads it.
  */
 export const DISCARD_STREAM = 9;
+/**
+ * Stream 10: a run's signal of where its messages go, the messages that the CLI writes to its standard error without
+ * -logfile (ABI v2 §5, version 4; line WQA's sweep, D7, 2026-11-20): one signal per run that its start did not end,
+ * before its outputs. `messagesSignal` reads it.
+ */
+export const MESSAGES_STREAM = 10;
+/**
+ * Stream 11: the text that the command line prints to its standard output in place of a run (its help, the XML of
+ * `-xmlhelp`, or a version), for an argv whose start `prints` (ABI v2 §5, version 10; line WQA's D14, 2026-11-20).
+ */
+export const PRINTED_STREAM = 11;
+/**
+ * Stream 12: the files that a tool run writes (`losat_web2_tool`, ABI v2 §5, version 13; line NP WW3a, D-WW3-6, 2026-11-22),
+ * each as it is written: every `emit` is one frame (domain/tool-frames.ts, `parseToolFrame`).
+ */
+export const TOOL_FILES_STREAM = 12;
+/** The place "nowhere" in the signals of streams 9 and 10 (ABI v2 §5): TBLASTX's `-logfile ""` or `-logfile /dev/null`. */
+export const PLACE_NOWHERE = 0xffff_ffff;
+/**
+ * The place "the error that ended the run" in the signals of stream 9 (ABI v2 §5, version 7; line WQA's sweep, D15,
+ * 2026-11-20): an output that a run which failed does not keep, because the CLI's run of the argv does not write it.
+ */
+export const PLACE_RUN = 0xffff_fffe;
 
-/** The output stream that a signal of stream 9 discards: its 4 bytes, an unsigned 32-bit little-endian number. */
+/**
+ * A signal of stream 9 (ABI v2 §5): the output stream that failed, and the stream that holds its
+ * error (3, the diagnostics; 8, the run's files: the file of -logfile), or `undefined` where the
+ * run wrote it nowhere (`PLACE_NOWHERE`); `ended` where it is the error that ended the run (`PLACE_RUN`), which no stream
+ * holds.
+ */
+export interface DiscardSignal {
+  readonly stream: number;
+  readonly errorStream: number | undefined;
+  readonly ended: boolean;
+}
+
+/** Reads a signal of stream 9: its 8 bytes, the stream and the place of its error, each an unsigned 32-bit little-endian number. */
+export function discardSignal(bytes: Uint8Array): DiscardSignal {
+  if (bytes.length !== 8) throw new Error(`a signal of stream ${DISCARD_STREAM} has ${bytes.length} bytes, not 8`);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, 8);
+  const place = view.getUint32(4, true);
+  const ended = place === PLACE_RUN;
+  return { stream: view.getUint32(0, true), errorStream: place === PLACE_NOWHERE || ended ? undefined : place, ended };
+}
+
+/** The output stream that a signal of stream 9 discards (`discardSignal`). */
 export function discardedStream(bytes: Uint8Array): number {
-  if (bytes.length !== 4) throw new Error(`a signal of stream ${DISCARD_STREAM} has ${bytes.length} bytes, not 4`);
-  return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true);
+  return discardSignal(bytes).stream;
+}
+
+/**
+ * Reads the signal of stream 10: its 4 bytes, the place of the run's messages as an unsigned 32-bit little-endian
+ * number: the stream that holds them (3, the diagnostics; 8, the run's files: the file of -logfile), or `undefined`
+ * where the run writes them nowhere (`PLACE_NOWHERE`).
+ */
+export function messagesSignal(bytes: Uint8Array): number | undefined {
+  if (bytes.length !== 4) throw new Error(`a signal of stream ${MESSAGES_STREAM} has ${bytes.length} bytes, not 4`);
+  const place = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true);
+  return place === PLACE_NOWHERE ? undefined : place;
 }
 export const ROLE_QUERY = 0;
 export const ROLE_SUBJECT = 1;
@@ -39,6 +98,8 @@ export const ROLE_SUBJECT = 1;
 export const FILE_WINDOW_MASKER_COUNTS = 1;
 /** The kind of a named input file (`file_begin`, ABI v2 §4): a registry file of NCBI's application start, the file of `-conffile`. */
 export const FILE_REGISTRY = 2;
+/** The kind of a named input file (`file_begin`, ABI v2 §4): a search strategy file, the file of `-import_search_strategy` (line RG item F2-4). */
+export const FILE_SEARCH_STRATEGY = 3;
 /** Bytes of a named input file given to the engine at a time, through one buffer of engine memory (`loadFile`). */
 export const FILE_CHUNK_BYTES = 8 * 1024 * 1024;
 
@@ -55,6 +116,7 @@ export interface AbiExports {
   readonly losat_web2_start: Export;
   readonly losat_web2_validate: Export;
   readonly losat_web2_register: Export;
+  readonly losat_web2_register_inputs: Export;
   readonly losat_web2_release: Export;
   readonly losat_web2_scan_begin: Export;
   readonly losat_web2_scan_chunk: Export;
@@ -63,6 +125,7 @@ export interface AbiExports {
   readonly losat_web2_inflate_chunk: Export;
   readonly losat_web2_inflate_end: Export;
   readonly losat_web2_run: Export;
+  readonly losat_web2_tool: Export;
   readonly losat_web2_file_begin: Export;
   readonly losat_web2_file_chunk: Export;
   readonly losat_web2_file_end: Export;
@@ -71,6 +134,17 @@ export interface AbiExports {
 
 /** Receives the output streams of a run; `bytes` is valid only during the call. */
 export type StreamSink = (stream: number, bytes: Uint8Array) => void;
+
+/**
+ * Receives the streams of a tool run as the engine writes them (ABI v2 §4 `losat_web2_tool`): the standard output
+ * (stream 11), the standard error (stream 3) and the frames of the files (stream 12). `bytes` of a chunk or of a frame of
+ * bytes is valid only during the call: the receiver copies it (`ownedFrame`) or posts it on.
+ */
+export interface ToolSink {
+  stdout(bytes: Uint8Array): void;
+  stderr(bytes: Uint8Array): void;
+  file(frame: ToolFrame): void;
+}
 
 /** An export returned -1; the message is the engine's error text (ABI v2 §4). */
 export class EngineCallError extends Error {
@@ -106,15 +180,54 @@ export class EngineStoppedError extends Error {
 export interface RegisteredInput {
   readonly handle: number;
   readonly records: readonly RecordKey[];
+  /**
+   * The reader's error that ends a query's records (*register* `reader_error`, the CLI's text): a run
+   * of the handle reads the records before it and ends with it in its query batch (line WQA's D10,
+   * 2026-11-19).
+   */
+  readonly readerError?: string;
+}
+
+/**
+ * The inputs of one run that `losat_web2_register_inputs` read together for its argv (a run with
+ * `-parse_deflines`; ABI v2 §4, §9 *inputs*), and the IDs that its outputs show for their records.
+ */
+export interface RegisteredInputs {
+  /** None for a run of `-in_pssm` or `-in_msa`, whose query is read from `/work` (*inputs* `query` null). */
+  readonly query: RegisteredInput | undefined;
+  /** None for a run of `-db`, whose subjects are the database's (*inputs* `subject` null). */
+  readonly subject: RegisteredInput | undefined;
+  readonly shownIds: ShownIds;
+}
+
+type RecordsResponse = {
+  handle: number;
+  records: Array<{ id: string; length: number; shown_id?: string | null }>;
+  reader_error?: string;
+};
+
+/** Whether a value of an engine's JSON is an index or a count: an integer of 0 or more. */
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/** A registered input of a *register* or *inputs* response. */
+function registeredInput(input: RecordsResponse): RegisteredInput {
+  return {
+    handle: input.handle,
+    records: Object.freeze(input.records.map(({ id, length }) => ({ id, length }))),
+    ...(typeof input.reader_error === 'string' ? { readerError: input.reader_error } : {}),
+  };
 }
 
 /**
  * The *file* JSON of `file_end` (ABI v2 §9). The contents of the file do not fail `file_end`: a
  * counts file that BLASTN cannot read has `stat_type` other than `obinary` and `binary`, or an
  * `error`, and the run that names it reports the CLI's own message; the start of `validate` and
- * `run` reads a registry file (kind 2) and reports it where the CLI does.
+ * `run` reads a registry file (kind 2) and reports it where the CLI does; the import of `validate`,
+ * `register_inputs` and `run` reads a search strategy file (kind 3) as the CLI's import reads it.
  */
-export type FileInfo = CountsFileInfo | RegistryFileInfo;
+export type FileInfo = CountsFileInfo | RegistryFileInfo | StrategyFileInfo;
 
 interface FileInfoOfAnyKind {
   readonly handle: number;
@@ -137,6 +250,11 @@ export interface RegistryFileInfo extends FileInfoOfAnyKind {
   readonly kind: 'registry';
 }
 
+/** The *file* JSON of a search strategy file (kind 3). */
+export interface StrategyFileInfo extends FileInfoOfAnyKind {
+  readonly kind: 'search_strategy';
+}
+
 /** Memory of the instance for the chunks of a file, taken once and used for every chunk (`chunkBuffer`). */
 export interface ChunkBuffer {
   readonly ptr: number;
@@ -151,6 +269,15 @@ export interface BegunInflation {
 }
 
 const encoder = new TextEncoder();
+
+/**
+ * The argv of a `losat_web2_*` call (abi_v2.md §7): each word ends with NUL. The adapter drops the
+ * empty word after the last NUL, so a last empty word (`blast_formatter -rid ''`) reaches the engine
+ * as the CLI gets it. Every call that takes an argv encodes it here.
+ */
+function encodeArgv(argv: readonly string[]): Uint8Array {
+  return encoder.encode(argv.map((word) => `${word}\0`).join(''));
+}
 
 /** Bytes copied into engine memory that the caller holds (`ChunkBuffer`). */
 interface Placed {
@@ -203,30 +330,135 @@ export class ReactorAbi {
 
   /**
    * The *start* JSON of an argv (ABI v2 §4 `losat_web2_start`, §9): the registry file of its
-   * `-conffile`, the file of its `-logfile` and whether it is a dry run; or the CLI's message for an
-   * argv that the engine cannot start (a version word, a program that ABI v2 does not run).
+   * `-conffile`, the file of its `-logfile`, the file of its `-export_search_strategy` (an engine
+   * before line RG item F1w gives none), whether it is a dry run, whether its inputs are read
+   * together (`registerInputs`), what it prints in place of a search (`prints`) and whether it searches the database of
+   * `-db` (`database`); or the CLI's message for an argv that the engine cannot start (a program that ABI v2 does not run).
    */
   start(argv: readonly string[]): StartResult {
-    const status = this.call(this.exports.losat_web2_start, [encoder.encode(argv.join('\0'))]);
+    const status = this.call(this.exports.losat_web2_start, [encodeArgv(argv)]);
     if (status < 0) return { ok: false, message: this.lastError() };
-    const json = this.response() as { conffile: string | null; log_file: string | null; dry_run: boolean };
-    return { ok: true, start: { conffile: json.conffile, logFile: json.log_file, dryRun: json.dry_run } };
+    const json = this.response() as {
+      conffile: string | null;
+      log_file: string | null;
+      log_file_name?: string | null;
+      strategy_file?: string | null;
+      dry_run: boolean;
+      register_inputs: boolean;
+      prints: string | null;
+      database: boolean;
+      query_file?: string | null;
+      out_pssm?: string | null;
+      out_ascii_pssm?: string | null;
+      save_each_pssm?: boolean;
+    };
+    if (json.prints !== null && !isPrintedKind(json.prints)) throw new EngineCallError(`the engine's start says that a run prints ${JSON.stringify(json.prints)}`);
+    return {
+      ok: true,
+      start: {
+        conffile: json.conffile,
+        logFile: json.log_file,
+        logFileName: json.log_file_name ?? null,
+        strategyFile: json.strategy_file ?? null,
+        dryRun: json.dry_run,
+        registerInputs: json.register_inputs,
+        prints: json.prints,
+        database: json.database,
+        queryFile: json.query_file ?? null,
+        outPssm: json.out_pssm ?? null,
+        outAsciiPssm: json.out_ascii_pssm ?? null,
+        saveEachPssm: json.save_each_pssm === true,
+      },
+    };
   }
 
-  /** Undefined if the argv is valid, else the CLI's error text. */
-  validate(argv: readonly string[]): string | undefined {
-    const status = this.call(this.exports.losat_web2_validate, [encoder.encode(argv.join('\0'))]);
-    return status < 0 ? this.lastError() : undefined;
+  /**
+   * The verdict on an argv: the CLI's error text, or whether its run reads the inputs with NCBI's
+   * data loaders on and, when the argv parses, with `-parse_deflines` on (the *validation* JSON,
+   * ABI v2 §9, version 15), which `register` and `scanBegin` then take. When the argv does not
+   * parse, `parse_deflines` is omitted so the host keeps its previous setting.
+   */
+  validate(argv: readonly string[]): ValidationResult {
+    const status = this.call(this.exports.losat_web2_validate, [encodeArgv(argv)]);
+    // The *validation* comes before the option checks, so a refused argv may have it too (line WQA's D13 round 3, L1):
+    // it is read before the error, whose call drops the responses.
+    const known =
+      status < 0 && this.responses.length === 0
+        ? undefined
+        : (this.response() as { data_loaders: boolean; parse_deflines?: boolean });
+    if (status < 0) {
+      return {
+        ok: false,
+        message: this.lastError(),
+        ...(known === undefined
+          ? {}
+          : {
+              dataLoaders: known.data_loaders,
+              ...(known.parse_deflines === undefined ? {} : { parseDeflines: known.parse_deflines }),
+            }),
+      };
+    }
+    return { ok: true, dataLoaders: known!.data_loaders, parseDeflines: known!.parse_deflines ?? false };
   }
 
-  register(program: string, role: number, bytes: Uint8Array): RegisteredInput {
-    const handle = this.check(this.call(this.exports.losat_web2_register, [encoder.encode(program), role, bytes]));
+  /**
+   * The verdict on the argv of a tool run (`losat_web2_validate` with a tool's name as `argv[0]`, ABI v2 §4, version 13): the
+   * command line's error text, or valid. The call emits no response for it, and none is read.
+   */
+  validateTool(argv: readonly string[]): ToolValidation {
+    const status = this.call(this.exports.losat_web2_validate, [encodeArgv(argv)]);
+    return status < 0 ? { ok: false, message: this.lastError() } : { ok: true };
+  }
+
+  /** Reads `bytes` with the engine's reader of `program`'s input of `role`, NCBI's data loaders and `-parse_deflines` on or off (ABI v2 §4, version 15). */
+  register(program: string, role: number, dataLoaders: boolean, parseDeflines: boolean, bytes: Uint8Array): RegisteredInput {
+    const handle = this.check(
+      this.call(this.exports.losat_web2_register, [encoder.encode(program), role, dataLoaders ? 1 : 0, parseDeflines ? 1 : 0, bytes]),
+    );
     try {
-      const response = this.response() as { handle: number; records: Array<{ id: string; length: number }> };
-      return { handle, records: Object.freeze(response.records.map(({ id, length }) => ({ id, length }))) };
+      return { ...registeredInput(this.response() as RecordsResponse), handle };
     } catch (error) {
       // A handle whose response cannot be read is not used: give its copy of the input back.
       if (this.stopped === undefined) this.release(handle);
+      throw error;
+    }
+  }
+
+  /**
+   * Reads the query and the subject of the run of `argv` together, as the CLI reads its `-query` and
+   * `-subject` for that argv (ABI v2 §4 `losat_web2_register_inputs`): the inputs of a run whose
+   * *start* JSON says `register_inputs` (`-parse_deflines`, line WQA's sweep, D7, 2026-11-19). Only
+   * the run of `argv` takes the two handles; the error is the CLI's message for these inputs. A run of
+   * `-db` takes no subject: its `subject` is empty, and the query is read alone (line WQA D12a).
+   */
+  registerInputs(argv: readonly string[], query: Uint8Array, subject: Uint8Array): RegisteredInputs {
+    this.check(this.call(this.exports.losat_web2_register_inputs, [encodeArgv(argv), query, subject]));
+    const response = this.response() as { query: RecordsResponse | null; subject: RecordsResponse | null };
+    const handles = [response?.query?.handle, response?.subject?.handle].filter((handle) => typeof handle === 'number');
+    try {
+      // A record past the reader's error that ends the query's records has no shown ID (`null`): no
+      // run reads it, and its name is its ID (line WQA's D10, 2026-11-19).
+      const shown = (input: RecordsResponse) =>
+        Object.freeze(
+          input.records.map(({ id, shown_id }) => {
+            if (shown_id === null && input.reader_error !== undefined) return id;
+            if (typeof shown_id !== 'string') throw new Error('a record of register_inputs has no shown_id');
+            return shown_id;
+          }),
+        );
+      const queries = response.query;
+      const subjects = response.subject;
+      return {
+        query: queries === null ? undefined : registeredInput(queries),
+        subject: subjects === null ? undefined : registeredInput(subjects),
+        shownIds: Object.freeze({
+          query: queries === null ? Object.freeze([]) : shown(queries),
+          subject: subjects === null ? Object.freeze([]) : shown(subjects),
+        }),
+      };
+    } catch (error) {
+      // Handles whose response cannot be read are not used: give their copies of the inputs back.
+      if (this.stopped === undefined) for (const handle of handles) this.release(handle);
       throw error;
     }
   }
@@ -235,8 +467,16 @@ export class ReactorAbi {
     this.check(this.call(this.exports.losat_web2_release, [handle]));
   }
 
-  scanBegin(parser: number): number {
-    return this.check(this.call(this.exports.losat_web2_scan_begin, [parser]));
+  /** Starts an index scan with the engine's reader `reader` (ABI v2 §4, version 15). */
+  scanBegin(reader: FastaReader): number {
+    return this.check(
+      this.call(this.exports.losat_web2_scan_begin, [
+        encoder.encode(reader.program),
+        reader.role === 'query' ? ROLE_QUERY : ROLE_SUBJECT,
+        reader.dataLoaders ? 1 : 0,
+        reader.parseDeflines ? 1 : 0,
+      ]),
+    );
   }
 
   scanChunk(scanner: number, bytes: Uint8Array): void {
@@ -333,14 +573,53 @@ export class ReactorAbi {
     this.inflating(sink, () => this.check(this.call(this.exports.losat_web2_inflate_end, [inflation])));
   }
 
-  /** Runs one search (ABI v2 §4); the output streams go to `sink` during the call. */
-  run(argv: readonly string[], query: number, subject: number, sink: StreamSink): void {
+  /**
+   * Runs one search (ABI v2 §4); the output streams go to `sink` during the call. A run whose start `prints` reads no
+   * input: its handles are 0. Returns the subject records that the run found as queries, with the ID and the letters
+   * that its outputs show for each (the *found* response, ABI v2 §9; decisions D-53-1 and D-53-2), none where the engine
+   * sent no response.
+   */
+  run(argv: readonly string[], query: number, subject: number, sink: StreamSink): readonly FoundSubject[] {
     this.sink = sink;
     try {
-      this.check(this.call(this.exports.losat_web2_run, [encoder.encode(argv.join('\0')), query, subject]));
+      this.check(this.call(this.exports.losat_web2_run, [encodeArgv(argv), query, subject]));
     } finally {
       this.sink = undefined;
     }
+    if (this.responses.length === 0) return [];
+    const { subjects } = (this.response() ?? {}) as { subjects?: unknown };
+    if (!Array.isArray(subjects)) throw new EngineCallError('the engine sent a found response without subjects');
+    return Object.freeze(
+      subjects.map((found: unknown) => {
+        const { index, shown_id, length } = (found ?? {}) as { index?: unknown; shown_id?: unknown; length?: unknown };
+        if (!isCount(index) || typeof shown_id !== 'string' || !isCount(length)) {
+          throw new EngineCallError('the engine sent a found subject without its index, ID or length');
+        }
+        return Object.freeze({ index, shownId: shown_id, length });
+      }),
+    );
+  }
+
+  /**
+   * Runs a tool (ABI v2 §4 `losat_web2_tool`): its standard output, standard error and the frames of its files go to `sink`
+   * during the call, as the tool writes them, and nothing of them is kept here; returns the exit status that the run's
+   * *status* response gives (the command line's, for any status). A name that is not a tool that the engine runs throws
+   * the engine's message.
+   */
+  tool(argv: readonly string[], sink: ToolSink): number {
+    this.sink = (stream, bytes) => {
+      if (stream === PRINTED_STREAM) sink.stdout(bytes);
+      else if (stream === DIAGNOSTICS_STREAM) sink.stderr(bytes);
+      else if (stream === TOOL_FILES_STREAM) sink.file(parseToolFrame(bytes));
+    };
+    try {
+      this.check(this.call(this.exports.losat_web2_tool, [encodeArgv(argv)]));
+    } finally {
+      this.sink = undefined;
+    }
+    const { status } = this.response() as { status?: unknown };
+    if (typeof status !== 'number' || !Number.isInteger(status)) throw new EngineCallError('the engine sent no exit status of the tool run');
+    return status;
   }
 
   private inflating(sink: (bytes: Uint8Array) => void, body: () => void): void {
@@ -416,7 +695,7 @@ export class ReactorAbi {
       for (const [ptr, len] of allocations.splice(0)) this.exports.losat_web2_dealloc(ptr, len);
       return result;
     } catch (error) {
-      if (error instanceof EngineCallError) {
+      if (isInstanceOf(error, EngineCallError)) {
         for (const [ptr, len] of allocations) this.exports.losat_web2_dealloc(ptr, len);
         throw error;
       }
@@ -430,8 +709,8 @@ export class ReactorAbi {
 export type FileLoader = Pick<ReactorAbi, 'stoppedBy' | 'fileBegin' | 'chunkBuffer' | 'fileChunk' | 'fileEnd' | 'fileRelease' | 'freeChunkBuffer'>;
 
 /**
- * Gives the engine a named input file (ABI v2 §4: a WindowMasker counts file, kind 1, or a registry
- * file, kind 2) and returns its *file* JSON: `file_begin` with the file's size, its bytes in chunks of
+ * Gives the engine a named input file (ABI v2 §4: a WindowMasker counts file, kind 1, a registry
+ * file, kind 2, or a search strategy file, kind 3) and returns its *file* JSON: `file_begin` with the file's size, its bytes in chunks of
  * at most `FILE_CHUNK_BYTES` read from the Blob one at a time and given through one buffer of engine
  * memory taken once, `file_end`. A file that the engine refuses (a chunk or its end), or that cannot
  * be read (`FileReadError`, with the browser's reason), is released, unless the instance stopped, so
@@ -457,7 +736,7 @@ export async function loadFile(
       try {
         bytes = new Uint8Array(await file.slice(offset, Math.min(size, offset + FILE_CHUNK_BYTES)).arrayBuffer());
       } catch (error) {
-        throw new FileReadError(error instanceof Error ? error.message : String(error), { cause: error });
+        throw new FileReadError(failureText(error).message, { cause: error });
       }
       call(() => abi.fileChunk(handle, bytes, buffer!));
     }
@@ -485,9 +764,12 @@ export async function loadFile(
   }
 }
 
-/** The message of an instance that stopped: the trap and the last line the engine wrote. */
+/**
+ * The message of an instance that stopped: the trap and the last line the engine wrote. Never throws: a trap whose
+ * message cannot be read gives failureText's fixed words, so a thread's fault is always reported (thread-worker.ts).
+ */
 export function stopMessage(error: unknown, output: string): string {
-  const trap = error instanceof Error ? error.message : String(error);
+  const trap = failureText(error).message;
   const lines = output.split('\n').map((line) => line.trim()).filter((line) => line !== '');
   const last = lines[lines.length - 1];
   const memory = /memory allocation of \d+ bytes failed/.test(output) ? ' (it ran out of memory)' : '';

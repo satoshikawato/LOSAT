@@ -2,26 +2,10 @@
 //! file, and the side files on the file system (DESIGN_OF5 1.7).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2316-2330
-//! ```c++
-//! static string s_GetBaseName(const string & baseFile, bool isXML, bool withPath)
-//! {
-//! 	string dir = kEmptyStr;
-//! 	string base = kEmptyStr;
-//! 	string ext = kEmptyStr;
-//! 	CDirEntry::SplitPath(baseFile, withPath ? &dir:NULL, &base, &ext );
-//! 	if(!((isXML && NStr::CompareNocase(ext, ".xml") == 0 ) ||
-//! 	     (!isXML && NStr::CompareNocase(ext, ".json") == 0))){
-//! 		 base += ext;
-//! 	}
-//! 	if(withPath)
-//! 		return dir + base;
-//!
-//! 	return base;
-//! }
-//! ```
-//! The side file of the n-th report is `s_GetBaseName(-out, is_xml, true) + "_" + n + ".xml" |
-//! ".json"`; the master file lists `s_GetBaseName(-out, true, false) + "_" + n + ext` for both
-//! formats (blast_format.cpp:2432, :2449: the XML rule, no directory). So the master of an
+//! The side file of the n-th report is named by `s_GetBaseName` of `-out` (for the report's
+//! format, with the directory), then `_`, n, and ".xml" or ".json"; the master file lists
+//! `s_GetBaseName` of `-out` (the XML rule, no directory), then `_`, n, and the extension, for both
+//! formats (blast_format.cpp:2432, :2449). So the master of an
 //! outfmt 13 run lists `Y.Json_1.json` for `-out d/Y.Json` (the side file is `d/Y_1.json`) and
 //! `k_1.json` for `-out d/k.xml` (the side file is `d/k.xml_1.json`): names of files that do not
 //! exist. DECISIONS 8 keeps this as NCBI's defined behaviour.
@@ -32,60 +16,14 @@ use std::sync::Arc;
 
 use super::framing::{SideFiles, Xml2Kind};
 use crate::report::run_files::FileReceiver;
+use crate::utils::os_bytes::{path_bytes, path_from_bytes};
 
 /// The characters `CDirEntry::SplitPath` takes as the end of the directory part: `/` on Unix;
 /// `:`, `/` and `\` on Windows.
 ///
-/// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:105-116, :358-377
-/// ```c++
-/// #  define ALL_SEPARATORS    ":/\\"          // NCBI_OS_MSWIN
-/// #  define ALL_SEPARATORS    "/"             // NCBI_OS_UNIX
-/// void CDirEntry::SplitPath(const string& path, string* dir,
-///                           string* base, string* ext)
-/// {
-///     // Get file name
-///     size_t pos = path.find_last_of(ALL_SEPARATORS);
-///     string filename = (pos == NPOS) ? path : path.substr(pos+1);
-///     // Get dir
-///     if ( dir ) {
-///         *dir = (pos == NPOS) ? kEmptyStr : path.substr(0, pos+1);
-///     }
-///     // Split file name to base and extension
-///     pos = filename.rfind('.');
-///     if ( base ) {
-///         *base = (pos == NPOS) ? filename : filename.substr(0, pos);
-///     }
-///     if ( ext ) {
-///         *ext = (pos == NPOS) ? kEmptyStr : filename.substr(pos);
-///     }
-/// }
-/// ```
+/// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:358-375, :358-377
 fn is_separator(byte: u8, windows: bool) -> bool {
     byte == b'/' || (windows && (byte == b'\\' || byte == b':'))
-}
-
-#[cfg(unix)]
-fn path_bytes(path: &Path) -> Vec<u8> {
-    use std::os::unix::ffi::OsStrExt;
-    path.as_os_str().as_bytes().to_vec()
-}
-
-/// Off Unix a path is Unicode text to the program: a `-out` name that is not valid Unicode is
-/// changed by `to_string_lossy` (and `path_from_bytes`), which no NCBI run on Windows tells apart.
-#[cfg(not(unix))]
-fn path_bytes(path: &Path) -> Vec<u8> {
-    path.to_string_lossy().into_owned().into_bytes()
-}
-
-#[cfg(unix)]
-fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
-    use std::os::unix::ffi::OsStringExt;
-    PathBuf::from(std::ffi::OsString::from_vec(bytes))
-}
-
-#[cfg(not(unix))]
-fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
-    PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// `s_GetBaseName`: the `-out` value without its extension when that is `.xml` (`xml`) or
@@ -126,19 +64,12 @@ fn base_name_of(path: &[u8], xml: bool, with_dir: bool, windows: bool) -> Vec<u8
 /// truncated if it exists (`IOS_BASE::out`; an older file of another name stays as it was).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-775
-/// ```c++
-/// BlastXML2_FormatReport(const IBlastXML2ReportData* data, string file_name)
-/// {
-/// 	blastxml2::CBlastOutput2 bxmlout;
-/// 		CNcbiOfstream out_stream;
-/// 		out_stream.open(file_name.c_str(), IOS_BASE::out);
-/// 		if(!out_stream.is_open())
-/// 			 NCBI_THROW(CArgException, eInvalidArg, "Cannot open output file");
-/// ```
 pub struct FsSideFiles {
-    /// `s_GetBaseName(out, xml, true)`: the side files' path up to the `_<n>`.
+    /// `s_GetBaseName` of `out` for the format, with the directory: the side files' path up to the
+    /// `_<n>`.
     path_base: Vec<u8>,
-    /// `s_GetBaseName(out, true, false)`: the name the master lists, up to the `_<n>`.
+    /// `s_GetBaseName` of `out` by the XML rule, without the directory: the name the master lists,
+    /// up to the `_<n>`.
     listed_base: Vec<u8>,
     extension: &'static str,
 }
@@ -171,6 +102,12 @@ impl FsSideFiles {
     fn path_bytes(&self, n: u32) -> Vec<u8> {
         self.name(&self.path_base, n)
     }
+
+    /// Opens the n-th side file for a report (`write_file`, `open_parts`): NCBI's
+    /// `CNcbiOfstream::open`, whose failure is "Cannot open output file" (`side_file_open_error`).
+    fn open_side_file(&self, n: u32) -> anyhow::Result<std::fs::File> {
+        std::fs::File::create(self.path(n)).map_err(|_| super::framing::side_file_open_error())
+    }
 }
 
 impl SideFiles for FsSideFiles {
@@ -182,6 +119,32 @@ impl SideFiles for FsSideFiles {
 
     fn listed(&self, n: u32) -> Vec<u8> {
         self.name(&self.listed_base, n)
+    }
+
+    /// Writes the n-th report to its file as NCBI's object stream and `CNcbiOfstream` write it
+    /// (`ostream::write_side_file`): where a write fails, NCBI's pieces of the document
+    /// (`out_buffer::xml_pieces`, `json_pieces`) through the file's buffer decide NCBI's end.
+    fn write_file(&mut self, n: u32, report: &[u8]) -> anyhow::Result<()> {
+        use crate::report::serial::out_buffer::{json_pieces, xml_pieces};
+        let file = self.open_side_file(n)?;
+        let xml = self.extension == ".xml";
+        crate::report::ostream::write_side_file(file, report, || {
+            if xml {
+                xml_pieces(report, super::writer::is_string_element)
+            } else {
+                json_pieces(report)
+            }
+        })
+    }
+
+    /// Opens the n-th side file for a report written in parts while it is made
+    /// (`SideFiles::open_parts`): the parts go to the file as NCBI's stream writes them
+    /// (`ostream::SideFileWriter`), as `write_file` writes a report made whole.
+    fn open_parts(&mut self, n: u32) -> anyhow::Result<super::framing::SideFileParts> {
+        let file = self.open_side_file(n)?;
+        Ok(super::framing::SideFileParts::File(
+            crate::report::ostream::SideFileWriter::open(file)?,
+        ))
     }
 
     /// Opens the side file of the n-th report as NCBI does when it writes the report, without
@@ -218,6 +181,11 @@ impl SideFiles for FsSideFiles {
 pub struct SideFileSink {
     out: PathBuf,
     receiver: Arc<dyn FileReceiver>,
+    /// Whether the side files are the command line's files of the run's own `-out` (a tool run's,
+    /// `RunFiles::side_file_sink`), which open as that command line opens them
+    /// (`run_files::receiver_opens`: `-out /dev/stdout` fails at its first side file, NCBI's
+    /// "Cannot open output file"); a search's are names of LOSAT Web's choosing.
+    named_by_out: bool,
 }
 
 impl SideFileSink {
@@ -225,6 +193,15 @@ impl SideFileSink {
         Self {
             out: out.into(),
             receiver,
+            named_by_out: false,
+        }
+    }
+
+    /// The side files of a tool run's own `-out` `out` (`named_by_out`).
+    pub(crate) fn of_out(out: impl Into<PathBuf>, receiver: Arc<dyn FileReceiver>) -> Self {
+        Self {
+            named_by_out: true,
+            ..Self::new(out, receiver)
         }
     }
 
@@ -238,6 +215,7 @@ impl SideFileSink {
         ReceivedSideFiles {
             names: FsSideFiles::new(&self.out, kind),
             receiver: self.receiver.clone(),
+            named_by_out: self.named_by_out,
         }
     }
 }
@@ -246,6 +224,19 @@ impl SideFileSink {
 pub struct ReceivedSideFiles {
     names: FsSideFiles,
     receiver: Arc<dyn FileReceiver>,
+    named_by_out: bool,
+}
+
+impl ReceivedSideFiles {
+    /// The name of the n-th side file, which opens (`SideFileSink::named_by_out`); `Err` where the
+    /// command line's open of it fails.
+    fn open(&self, n: u32) -> io::Result<Vec<u8>> {
+        let name = self.names.path_bytes(n);
+        if self.named_by_out && !crate::report::run_files::receiver_opens(&*self.receiver, &name) {
+            return Err(io::Error::other("the side file does not open"));
+        }
+        Ok(name)
+    }
 }
 
 impl SideFiles for ReceivedSideFiles {
@@ -254,7 +245,7 @@ impl SideFiles for ReceivedSideFiles {
     fn create(&mut self, n: u32) -> io::Result<Box<dyn Write + '_>> {
         Ok(Box::new(Received {
             receiver: &*self.receiver,
-            name: self.names.path_bytes(n),
+            name: self.open(n)?,
             bytes: Vec::new(),
             delivered: false,
         }))
@@ -267,9 +258,24 @@ impl SideFiles for ReceivedSideFiles {
     /// The report goes to the receiver as it is, without a copy; a receiver that fails is the
     /// side-file write error of every program (`side_file_write_error`).
     fn write_file(&mut self, n: u32, report: &[u8]) -> anyhow::Result<()> {
+        let name = self
+            .open(n)
+            .map_err(|_| super::framing::side_file_open_error())?;
         self.receiver
-            .receive(&self.names.path_bytes(n), report)
+            .receive(&name, report)
             .map_err(|_| super::framing::side_file_write_error())
+    }
+
+    fn check_openable(&self, n: u32) -> io::Result<()> {
+        self.open(n).map(drop)
+    }
+
+    /// The report taken whole at its last part (`write_file`), after the side file's open, where
+    /// NCBI opens it (`FsSideFiles::open_parts`).
+    fn open_parts(&mut self, n: u32) -> anyhow::Result<super::framing::SideFileParts> {
+        self.open(n)
+            .map_err(|_| super::framing::side_file_open_error())?;
+        Ok(super::framing::SideFileParts::Whole(Vec::new()))
     }
 }
 
@@ -329,49 +335,5 @@ pub fn run_side_files(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `CDirEntry::SplitPath` ends the directory part at `:`, `/` or `\` on Windows and at `/` alone
-    /// elsewhere (ncbifile.cpp:105-116): checked here for both on every platform, since the Windows
-    /// job of the CI would be the only one to see a wrong `cfg!(windows)`.
-    #[test]
-    fn the_separators_of_windows_end_the_directory_part_there_only() {
-        let base = |path: &str, xml: bool, with_dir: bool, windows: bool| {
-            String::from_utf8(base_name_of(path.as_bytes(), xml, with_dir, windows)).unwrap()
-        };
-        // (path, xml, with_dir, base on Windows, base elsewhere)
-        let cases = [
-            ("d\\X.XML", true, true, "d\\X", "d\\X"),
-            ("d\\X.XML", true, false, "X", "d\\X"),
-            ("C:o.xml", true, true, "C:o", "C:o"),
-            ("C:o.xml", true, false, "o", "C:o"),
-            ("a/b\\c.json", false, true, "a/b\\c", "a/b\\c"),
-            ("a/b\\c.json", false, false, "c", "b\\c"),
-            // the dot before a separator is not the file's: `d.xml\o` has no extension on Windows
-            ("d.xml\\o", true, true, "d.xml\\o", "d.xml\\o"),
-            ("d.xml\\o", true, false, "o", "d.xml\\o"),
-            ("C:\\d\\.json", false, true, "C:\\d\\", "C:\\d\\"),
-        ];
-        for (path, xml, with_dir, on_windows, elsewhere) in cases {
-            assert_eq!(
-                base(path, xml, with_dir, true),
-                on_windows,
-                "{path} windows"
-            );
-            assert_eq!(base(path, xml, with_dir, false), elsewhere, "{path} unix");
-        }
-    }
-
-    /// The names of the side files and the master's entries on the platform of the build.
-    #[cfg(windows)]
-    #[test]
-    fn windows_paths_name_the_side_files_and_the_master_entries() {
-        let files = FsSideFiles::new(Path::new("d\\X.XML"), Xml2Kind::Files14);
-        assert_eq!(files.path(1), PathBuf::from("d\\X_1.xml"));
-        assert_eq!(files.listed(1), b"X_1.xml");
-        let files = FsSideFiles::new(Path::new("C:o.json"), Xml2Kind::Files13);
-        assert_eq!(files.path(2), PathBuf::from("C:o_2.json"));
-        assert_eq!(files.listed(2), b"o.json_2.json");
-    }
-}
+#[path = "files_tests.rs"]
+mod tests;

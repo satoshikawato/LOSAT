@@ -18,23 +18,24 @@ fn unix(bytes: &[u8]) -> RegistryRead {
     read_registry_with(bytes, Layer::SystemWide, LineEnds::Unix).unwrap()
 }
 
-/// The message, the line of the throw, its kind and the position of the read's error.
+/// The message, the line of the throw, its kind and the position of the read's error (NCBI's
+/// `(m_Pos = <n>)`, which LOSAT writes as `(position <n>)`).
 fn failure(read: &RegistryRead) -> (String, u32, &'static str, String) {
     let error = read.error.as_ref().expect("an error");
-    let what = error.what();
+    let what = String::from_utf8(error.what()).unwrap();
     let pos = what
-        .rsplit_once("(m_Pos = ")
+        .rsplit_once(crate::wording::POSITION)
         .map(|(_, rest)| rest.trim_end_matches(")\n").to_string())
         .unwrap_or_default();
     (
-        error.get_msg().to_string(),
+        String::from_utf8(error.get_msg().to_vec()).unwrap(),
         error.site().line,
         error.site().kind,
         pos,
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:694-777 (quoted at `read_lines`). NCBI
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:694-777 (cited at `read_lines`). NCBI
 // BLAST+ 2.17.0 (the official Linux x64 release, `blastn -version` with each `.ncbirc`, g_reg
 // probes of 2026-11-11: cases noeq, nobracket, emptybr, spacesec, badsec, badentry, eqonly,
 // midquote, badesc, hexov, trail2, cont3, sect): every error, its line and its position.
@@ -160,11 +161,12 @@ fn every_error_is_ncbis() {
 fn the_report_is_ncbis() {
     let read = unix(b"garbage\n");
     assert_eq!(
-        read.error.unwrap().what(),
-        format!(
+        String::from_utf8(read.error.unwrap().what()).unwrap(),
+        // NCBI's report in LOSAT's words (`crate::wording::losat_text`).
+        crate::wording::losat_text(&format!(
             "NCBI C++ Exception:\n    T0 \"{}/src/corelib/ncbireg.cpp\", line 722: Error: (CRegistryException::eEntry) ncbi::IRWRegistry::x_Read() - Invalid registry entry format: 'garbage' (m_Pos = 1)\n",
             crate::ncbi_exception::NCBI_BUILD_ROOT
-        )
+        ))
     );
 }
 
@@ -180,7 +182,7 @@ fn entries_before_an_error_stay() {
     assert!(read.error.is_some());
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:652-680, 719-801 (quoted at
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:652-680, 719-801 (cited at
 // `read_lines`): comments, blank lines and spaces; sections and names without case are kept as
 // written; an entry before any section is dropped; a later entry comes after an earlier one (g_reg
 // probes `multi`, `nosection`, `quoted`).
@@ -209,7 +211,7 @@ fn entries_are_read_as_ncbi_reads_them() {
     );
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:753-781 (quoted at `read_lines`): an
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:753-781 (cited at `read_lines`): an
 // unescaped `"` at either end is removed, an escaped one stays (g_reg probe `quote3`: no error).
 #[test]
 fn quotes_at_the_ends_are_removed() {
@@ -269,7 +271,7 @@ fn escapes_are_read() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:740-751 (quoted at `read_lines`). NCBI
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:740-751 (cited at `read_lines`). NCBI
 // BLAST+ 2.17.0, g_reg probe `cont` (`BLASTDB=<dir>\` then an empty line: the search path holds
 // the directory and a line feed).
 #[test]
@@ -289,7 +291,7 @@ fn a_backslash_at_the_end_continues_the_value() {
     assert_eq!(failure(&unix(b"[S]\nA=1\\\n2\n\nbad\n")).3, "5");
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:196-208 (`NcbiGetlineEOL`, quoted at
+// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:196-208 (`NcbiGetlineEOL`, cited at
 // `Lines`). NCBI BLAST+ 2.17.0 for Linux, g_reg probe `cr`: a `\r` is part of the line there.
 #[test]
 fn line_ends_are_the_platforms() {
@@ -426,10 +428,12 @@ fn backslashed_counts_the_backslashes_before() {
 #[test]
 fn the_notice_and_the_last_value_are_ncbis() {
     let read = unix(b"garbage\n");
+    // NCBI's post in LOSAT's words (`crate::wording::losat_text`).
     let notice = |root: &str| {
-        format!(
+        crate::wording::losat_text(&format!(
             "Critical: (110.6) CNcbiRegistry: Syntax error in system-wide configuration file: NCBI C++ Exception:\n    T0 \"{root}/src/corelib/ncbireg.cpp\", line 722: Error: (CRegistryException::eEntry) ncbi::IRWRegistry::x_Read() - Invalid registry entry format: 'garbage' (m_Pos = 1)\n\n",
-        )
+        ))
+        .into_owned()
     };
     assert_eq!(
         syntax_error_notice(read.error.as_ref().unwrap(), "blastn"),
@@ -450,7 +454,7 @@ fn the_notice_and_the_last_value_are_ncbis() {
     assert_eq!(read.last_value("BLAST", "DATA_LOADERS"), None);
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:783-799 (quoted at `RepeatedEntry`).
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:783-799 (cited at `RepeatedEntry`).
 // NCBI BLAST+ 2.17.0 on 2026-11-12 (line NP M3c review `d1`): `[WINDOW_MASKER]
 // WINDOW_MASKER_PATH` at lines 2 and 3 gives `Found multiple [WINDOW_MASKER] WINDOW_MASKER_PATH
 // settings; using the one from line 3`. An entry repeats the section and the name without case,
@@ -472,7 +476,7 @@ fn entries_set_again_are_recorded_with_their_line() {
         [at("WINDOW_MASKER", "WINDOW_MASKER_PATH", 3)]
     );
     assert_eq!(
-        repeated_entry_post(&read.repeated[0], "blastn"),
+        repeated_entry_post(&read.repeated[0], Some("blastn")),
         "Warning: (110.8) [blastn] Found multiple [WINDOW_MASKER] WINDOW_MASKER_PATH settings; using the one from line 3\n"
     );
     let read =
@@ -484,9 +488,54 @@ fn entries_set_again_are_recorded_with_their_line() {
     // The value before is empty: no entry to `HasEntry`.
     let read = unix(b"[BLAST]\nBLASTDB =\nBLASTDB = /a\nBLASTDB = \"\"\nBLASTDB = /b\n");
     assert_eq!(repeated(&read), [at("BLAST", "BLASTDB", 4)]);
+    // Two entries set again: in the order of the file, not of their names.
+    let read = unix(b"[S]\nlong_name = 1\nab = 1\nlong_name = 2\nAB = 2\n");
+    assert_eq!(repeated(&read), [at("S", "long_name", 4), at("S", "AB", 5)]);
     let read = unix(b"BLASTDB = /a\nBLASTDB = /b\n[NCBI]\n.Inherits = a\n.Inherits = b\n");
     assert!(read.repeated.is_empty());
     let read = unix(b"[BLAST]\nBLASTDB = /a\nBLASTDB = /b\n[my blast]\n");
     assert!(read.error.is_some());
     assert_eq!(repeated(&read), [at("BLAST", "BLASTDB", 3)]);
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:983-990
+// RL4 s48 (2026-12-10): the check of an entry set again looked through every entry read before,
+// so a registry of many entries took the square of its lines (5e9 comparisons of a section and a
+// name for 100,000 entries); NCBI's `HasEntry` is a lookup in its maps of sections and entries
+// (`PNocase`). The test counts every comparison of an entry's section and name (`entry_order`,
+// `last_value`), not the time, which a loaded machine stretches (63 s for 0.2 s of work, RL4 s56),
+// and the read stops at the first comparison past those allowed: one sort and one pass take a few
+// times log2 of the entries per entry, a search per entry half the entries. A section opened
+// again later, in another case, still finds its entries.
+#[test]
+fn a_large_registry_is_read_without_a_search_per_entry() {
+    let section = "S".repeat(64);
+    let mut bytes = format!("[A]\nkey = 1\n[{section}]\n").into_bytes();
+    for i in 0..100_000u32 {
+        bytes.extend_from_slice(format!("k{i:09} = v\n").as_bytes());
+    }
+    let lower = section.to_ascii_lowercase();
+    bytes.extend_from_slice(format!("[a]\nKEY = 2\n[{lower}]\nK000000007 = w\n").as_bytes());
+    // An estimate with room, not a bound of std's sort: a sort of n entries takes about 2 * log2(n)
+    // comparisons per entry (log2(100,003) < 17) and the pass after it one. With the sort of Rust
+    // 1.92.0 the read takes 1,850,328 in all (the sort 1,750,326, the pass 100,002; 18.5 per
+    // entry; 35 per entry allow 1.89 times that), a search per entry about 5e9.
+    NAME_COMPARISONS.with(|count| count.set(0));
+    NAME_COMPARISONS_ALLOWED.with(|allowed| allowed.set(35 * 100_003));
+    let read = unix(&bytes);
+    NAME_COMPARISONS_ALLOWED.with(|allowed| allowed.set(u64::MAX));
+    assert!(read.error.is_none());
+    assert_eq!(read.entries.len(), 100_003);
+    let repeated: Vec<(&str, &str, usize)> = read
+        .repeated
+        .iter()
+        .map(|entry| (entry.section.as_str(), entry.name.as_str(), entry.line))
+        .collect();
+    assert_eq!(
+        repeated,
+        [
+            ("a", "KEY", 100_005),
+            (lower.as_str(), "K000000007", 100_007)
+        ]
+    );
 }

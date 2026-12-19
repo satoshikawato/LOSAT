@@ -12,8 +12,8 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 CRATE = ROOT / "LOSAT"
 SPECS = {
-    "serial-command": ("wasm32-wasip1", ["--bin", "losat", "--no-default-features"], []),
-    "threaded-command": ("wasm32-wasip1-threads", ["--bin", "losat", "--features", "wasm-threads"], ["parallel", "wasm-threads"]),
+    "serial-command": ("wasm32-wasip1", ["--bin", "losat", "--no-default-features", "--features", "no-web-abi-v1"], ["no-web-abi-v1"]),
+    "threaded-command": ("wasm32-wasip1-threads", ["--bin", "losat", "--features", "wasm-threads,no-web-abi-v1"], ["parallel", "wasm-threads", "no-web-abi-v1"]),
     "threaded-reactor": ("wasm32-wasip1-threads", ["--lib", "--features", "wasm-threads"], ["parallel", "wasm-threads"]),
     "serial-reactor": ("wasm32-wasip1", ["--lib", "--no-default-features"], []),
 }
@@ -23,8 +23,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-# NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:173-180
-# (*thread)->Run(); (*thread)->Join(&result);
+# NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:173-180
 # Build identity only: the shared memory's maximum is a link argument in the target
 # rustflags (.cargo/config.toml). A build that lost it would silently declare Rust's 1 GiB.
 def declared_maximum_pages(rustflags):
@@ -33,8 +32,7 @@ def declared_maximum_pages(rustflags):
     return int(sizes[-1]) // 65536 if sizes else None
 
 
-# NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:173-180
-# (*thread)->Run(); (*thread)->Join(&result);
+# NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:173-180
 # Host compatibility only: the threaded modules are written with the shared-memory guard
 # (wasi_shared_memory.js), so that every host, browsers included, runs guarded bytes (release
 # v0.2.0 DECISIONS 52). The guard exits 1, and the build fails, when it declines an encoding,
@@ -48,8 +46,7 @@ def write_artifact(node, kind, built, destination):
     return None
 
 
-# NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:145-188
-# TBlastThreads the_threads(GetNumberOfThreads()); (*thread)->Run(); (*thread)->Join(&result);
+# NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
 # Artifact identity belongs to the host ABI, not to any NCBI implementation.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -57,17 +54,14 @@ def main():
     parser.add_argument("--target-dir", type=Path, required=True)
     parser.add_argument("--node", default="node")
     parser.add_argument("--reverse-order", action="store_true")
-    # NCBI reference: c++/include/algo/blast/blastinput/blast_args.hpp:1290-1296
-    # #ifdef NCBI_NO_THREADS
-    # m_NumThreads = CThreadable::kMinNumThreads; m_MTMode = eNotSupported;
+    # NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1296
     # Serial artifacts are an explicit compatibility build, not the default.
     parser.add_argument("--include-serial", action="store_true",
                         help="also build serial command/reactor compatibility artifacts")
     args = parser.parse_args()
     out, target = args.output_dir.resolve(), args.target_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    # NCBI reference: c++/src/app/blast/blastn_app.cpp:172-176
-    # CATCH_ALL(status); return status;
+    # NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
     # Do not silently mix old compatibility outputs into a threaded bundle.
     if not args.include_serial and any((out / name).exists() for name in
                                       ["losat-serial-command.wasm", "losat-serial-reactor.wasm",
@@ -79,8 +73,7 @@ def main():
     sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
     node = subprocess.check_output([args.node, "-p", "JSON.stringify(process.versions)"], text=True)
     recorded, identities = {}, {}
-    # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:173-180
-    # (*thread)->Run(); (*thread)->Join(&result);
+    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:173-180
     kinds = [kind for kind in SPECS if args.include_serial or kind.startswith("threaded-")]
     for kind in reversed(kinds) if args.reverse_order else kinds:
         triple, options, features = SPECS[kind]
@@ -103,9 +96,15 @@ def main():
             raise RuntimeError(f"{kind}: the module declares a memory maximum of {identity['memory']['maximum']} pages, "
                                f"the rustflags ask for {expected_maximum}")
         if guard is not None:
+            if guard.get("cells_base", 0) < 1_048_576:
+                raise RuntimeError(
+                    f"{kind}: the threaded module lacks a __losat_wasm_guard_cells reservation "
+                    f"at or above 1048576 bytes (cells_base={guard.get('cells_base')})"
+                )
             identity["shared_memory_guard"] = {"unguarded_sha256": guard["input_sha256"], "version": guard["version"],
                                                "fill": guard["fill"], "copy": guard["copy"], "grow": guard["grow"], "atomic": guard["atomic"],
-                                               "atomic_helpers": guard["atomic_helpers"], "guard_sha256": guard["guard_sha256"]}
+                                               "atomic_helpers": guard["atomic_helpers"], "cells_base": guard["cells_base"],
+                                               "guard_sha256": guard["guard_sha256"]}
         recorded[built] = digest(built)
         identity.update(target=triple, features=features, rust=rust, node=json.loads(node),
                         argv=argv, cwd=str(CRATE), target_rustflags=config["target"][triple]["rustflags"],
@@ -117,8 +116,7 @@ def main():
         identities[kind] = identity
         print(f"{kind}: {identity['sha256']}", flush=True)
     runtime_files = {}
-    # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:173-180
-    # (*thread)->Run(); (*thread)->Join(&result);
+    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:173-180
     runtime_names = ["run_losat_wasi_threads.js", "wasi_thread_host.js", "wasi_thread_worker.js", "wasi_artifact.js", "wasi_shared_memory.js", "wasi_files.js"]
     if args.include_serial:
         runtime_names.append("run_losat_wasi.js")

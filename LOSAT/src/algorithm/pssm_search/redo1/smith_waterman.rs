@@ -1,558 +1,755 @@
-//! The Smith-Waterman redo of one position-based match (`-use_sw_tback` with composition-based
-//! statistics 1 to 3; RPS-BLAST's, series PR, item PS11c-3): NCBI's
+//! The Smith-Waterman redo of one position-based match (`-use_sw_tback`): NCBI's
 //! `Blast_RedoOneMatchSmithWaterman` for the one window of a protein query and subject, then the
-//! steps of the X-drop redo after it (`RedoMatch::redo_match`). The kernels are
-//! `core::composition_adjustment::smith_waterman`'s, on the rows of the adjusted PSSM.
+//! steps of the X-drop redo after it (`RedoMatch::redo_match`), for psiblast's PSSM (modes 0 to 3,
+//! line PS-SW: `PssmSwRedo`) and RPS-BLAST's profiles (modes 1
+//! to 3, series PR, item PS11c-3); for RPS-TBLASTN's translated subject (item PS12c) the same
+//! function over the windows of the frames, then the steps of the X-drop redo of frames
+//! (`RedoMatch::evaluate_windows`). The kernels are `core::composition_adjustment::smith_waterman`'s,
+//! on the rows of the adjusted PSSM, or, without composition-based statistics, of the PSSM as the
+//! search made it.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3038-3039
-//! ```c
-//!     Boolean smithWaterman =
-//!         (Boolean) (extendParams->options->eTbackExt == eSmithWatermanTbck);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3621
-//! ```c
-//!                     if (smithWaterman) {
-//!                         *pStatusCode =
-//!                                 Blast_RedoOneMatchSmithWaterman(
-//!                                         alignments,
-//!                                         redo_align_params,
-//!                                         incoming_aligns,
-//!                                         numAligns[frame_index],
-//!                                         kbp->Lambda,
-//!                                         kbp->logK,
-//!                                         &matchingSeq,
-//!                                         query_info,
-//!                                         numQueries,
-//!                                         matrix,
-//!                                         BLASTAA_SIZE,
-//!                                         NRrecord,
-//!                                         forbidden,
-//!                                         redoneMatches,
-//!                                         &pvalueForThisPair,
-//!                                         compositionTestIndex,
-//!                                         &LambdaRatio
-//!                                 );
-//! ```
-//! The steps after it are the X-drop redo's (blast_kappa.c:3654-3707, quoted at
+//! The steps after it are the X-drop redo's (blast_kappa.c:3654-3707, cited at
 //! `RedoMatch::redo_match`). The functions the two redos share run as this redo's instance
 //! (`compo_scale::SwRedo`), so that the X-drop redo's instance keeps one caller and psiblast's
-//! machine code (DECISIONS 11 and 63 of line PS); the evaluation is a copy (`evaluate`).
+//! machine code (DECISIONS 11 and 63 of line PS); the evaluation is a copy (`evaluate`), and
+//! psiblast's Smith-Waterman loop (`PssmSwRedo`), scale (`RedoScale`) and failure type
+//! (`SwMatchFailure`) live here so the default X-drop and RPS paths never see them.
 
 use super::{
-    blast_nint, preliminary_test_near_identical, reap_contained, score_compare, Align, RedoMatch,
-    RedoRun, Redone, SCALING_FACTOR,
+    early_termination, frame_range, frame_windows, link_redone, old_test_near_identical,
+    preliminary_test_near_identical, range_between_sentinels, reap_contained, score_compare,
+    take_preliminary_matches, window_composition, Align, FrameSubject, PssmRedo1, RedoMatch,
+    RedoRun, Redone, RedoneHeaps, SCALING_FACTOR,
 };
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
-use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHspList};
+use crate::algorithm::blastp::hsp::{
+    fill_results_from_compo_heaps, BlastCompoHeap, BlastpHitList, BlastpHspList,
+};
+use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::pssm_search::gapalign::pssm_sw_xdrop_traceback;
 use crate::algorithm::pssm_search::traceback0::final_hsp;
 use crate::core::composition_adjustment::adjust_scores::read_aa_composition;
-use crate::core::composition_adjustment::compo_scale::{pssm_composition_based_stats, SwRedo};
+use crate::core::composition_adjustment::compo_scale::{
+    pssm_composition_based_stats, SwFrameRedo, SwRedo,
+};
 use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
 use crate::core::composition_adjustment::smith_waterman::{
-    row_column, smith_waterman_find_start, smith_waterman_score_only, ForbiddenRanges, SwScratch,
+    smith_waterman_redo_window, SwRedoScratch, SwSignificance, SwWindow, SwWindowRedo,
 };
-use crate::utils::glibc_fma_libm::GlibcLibm;
+use crate::core::composition_adjustment::smith_waterman_match::{
+    SwBatchStatus, SwRedoEndless, SwRedoFailed,
+};
+use crate::utils::x_mapped::X_BYTES;
 
-/// What the Smith-Waterman redo keeps from one match to the next: the forbidden ranges (NCBI's
-/// thread-local `forbidden_tld`), the scans' memory and the subject's letters between NCBI's two
-/// sentinel bytes (`s_SequenceGetProteinRange`'s buffer).
-pub(crate) struct SwRedoScratch {
-    forbidden: ForbiddenRanges,
-    scan: SwScratch,
-    subject: Vec<u8>,
+/// What psiblast's Smith-Waterman redo of a PSSM (`-use_sw_tback`) asks of the search besides the
+/// redo: the batch's status after each query (the subjects that NCBI's fetch excludes) and its
+/// errors. NCBI keeps one status for the batch (`status_code_tld`, one query in a position-based
+/// search), set by the last match that the redo reaches (`SwBatchStatus`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3038-3039
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3622
+pub(crate) struct PssmSwOptions<'a> {
+    /// The status after the query's last match, given the position in the query's list of the last
+    /// match whose redo set it (`None`: none was redone): the lists that the fetch excludes
+    /// (`redo_run::query_fetch_excluded_reached`).
+    pub(crate) on_query_done: &'a dyn Fn(
+        Option<usize>,
+        &[BlastCompoHeap],
+        &mut crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus,
+    ),
+    /// The error of a batch whose last redone match failed (`Traceback failed`, or the refusal
+    /// where NCBI's clean-up crashes).
+    pub(crate) on_batch_failed: &'a dyn Fn(&[BlastCompoHeap]) -> anyhow::Error,
+    /// The refusal of a match whose redo NCBI never ends, at its position in the query's list,
+    /// of the subject `oid` (the list's).
+    pub(crate) on_endless: &'a dyn Fn(&[BlastCompoHeap], usize, u32) -> anyhow::Error,
+    /// The refusal of a batch whose status is 0 at its end while a heap still holds a list
+    /// without HSPs (`RedoMatch::list_without_hsps`), on which NCBI's clean-up crashes.
+    pub(crate) on_list_without_hsps: &'a dyn Fn(&[BlastCompoHeap]) -> anyhow::Error,
 }
 
-impl SwRedoScratch {
-    pub(crate) fn new() -> Self {
-        Self {
-            forbidden: ForbiddenRanges::new(),
-            scan: SwScratch::new(),
-            subject: Vec::new(),
+/// The scale of psiblast's Smith-Waterman redo and whether it adjusts the matrix to each subject's
+/// composition: NCBI's `localScalingFactor`, `SCALING_FACTOR` with composition-based statistics
+/// (`COMPO`), 1 without them (`UNADJUSTED`: psiblast's `-comp_based_stats 0 -use_sw_tback`, whose
+/// Smith-Waterman redo reads the PSSM as the search made it and runs no SEG).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3100-3109
+/// (`BLOSUM62_20`'s tenth of the factor is not reached: NCBI's options refuse that matrix,
+/// `core::composition_adjustment::adjust_scores`.)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RedoScale {
+    /// Whether the composition adjustment runs (`compo_adjust_mode` not 0).
+    pub(crate) compo_adjust: bool,
+    /// The scaling factor of the redo's scores, Lambda, gap costs and cutoff.
+    pub(crate) factor: f64,
+}
+
+impl RedoScale {
+    /// With composition-based statistics: the factor `SCALING_FACTOR`.
+    pub(crate) const COMPO: Self = Self {
+        compo_adjust: true,
+        factor: SCALING_FACTOR,
+    };
+    /// Without them: the factor 1.
+    pub(crate) const UNADJUSTED: Self = Self {
+        compo_adjust: false,
+        factor: 1.0,
+    };
+
+    /// The scale of a search whose composition-based statistics are on (`compo_adjust`) or off.
+    pub(crate) fn of(compo_adjust: bool) -> Self {
+        if compo_adjust {
+            Self::COMPO
+        } else {
+            Self::UNADJUSTED
         }
     }
 }
 
-impl Default for SwRedoScratch {
-    fn default() -> Self {
-        Self::new()
+/// psiblast's Smith-Waterman redo of a PSSM (`-use_sw_tback`, modes 0 to 3): the query's
+/// parameters (`PssmRedo1`), its scale (`RedoScale`), and its batch status/error callbacks
+/// (`PssmSwOptions`), and the callback on the heaps it leaves (`RedoneHeaps`). Separate from
+/// `PssmRedo1::run` so that the default X-drop redo keeps its exact types and machine code; see
+/// `PssmSwRedo::run` for NCBI references. Its matches are redone one after the other, on the
+/// calling thread, at every thread count.
+pub(crate) struct PssmSwRedo<'a> {
+    pub(crate) redo: PssmRedo1<'a>,
+    pub(crate) scale: RedoScale,
+    pub(crate) sw: PssmSwOptions<'a>,
+    pub(crate) redone: RedoneHeaps<'a>,
+}
+
+impl PssmSwRedo<'_> {
+    /// The final hit lists of the PSSM query's Smith-Waterman redo from its preliminary lists,
+    /// which it takes. A position-based search has one query (NCBI's assertion), so the batch is
+    /// the query.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3062-3065
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3093-3110
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3770-3789
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn run(
+        &self,
+        preliminary_hit_lists: &mut [Option<BlastpHitList>],
+        compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+    ) -> anyhow::Result<Vec<Option<BlastpHitList>>> {
+        debug_assert_eq!(preliminary_hit_lists.len(), 1, "one PSSM query");
+        let mut run = self.redo.redo_run_with_scale(self.scale);
+        let mut step = PssmSwStep::new(&self.sw, self.scale);
+        let mut heaps: Vec<BlastCompoHeap> = preliminary_hit_lists
+            .iter()
+            .map(|_| BlastCompoHeap::new(self.redo.hitlist_size, self.redo.inclusion_ethresh))
+            .collect();
+        for q_idx in 0..preliminary_hit_lists.len() {
+            let matches = take_preliminary_matches(
+                &mut preliminary_hit_lists[q_idx],
+                &mut compact_hit_lists[q_idx],
+            );
+            for (position, (oid, best_evalue, hsps)) in matches.into_iter().enumerate() {
+                if hsps.is_empty() {
+                    continue;
+                }
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3532
+                if early_termination(best_evalue, &heaps) {
+                    continue;
+                }
+                let Some((hsp_list, best_score, best_evalue)) = step.redo(
+                    &self.redo, &mut run, &mut heaps, q_idx, position, oid, &hsps,
+                )?
+                else {
+                    continue;
+                };
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3705-3720
+                let heap = &mut heaps[q_idx];
+                if heap.would_insert(best_evalue, best_score, oid) {
+                    heap.insert(hsp_list, best_evalue, best_score, oid);
+                }
+            }
+            step.query_done(&heaps);
+        }
+        step.batch_done(&heaps)?;
+        (self.redone)(&heaps)?;
+        Ok(fill_results_from_compo_heaps(
+            self.redo.hitlist_size,
+            &mut heaps,
+        ))
     }
 }
 
+/// The memory of the position-based Smith-Waterman redo from one match to the next (psiblast's
+/// subjects, RPS-BLAST's profiles): the round loop's (`SwRedoScratch::rounds`) and the subject's
+/// letters between NCBI's two sentinel bytes (`s_SequenceGetProteinRange`'s buffer;
+/// `SwRedoScratch::window`, `range_between_sentinels`: a long subject's buffer goes back to the
+/// pool at the end of each match, `RedoMatch::redo_match_smith_waterman_pssm`).
+pub(crate) type PssmSwScratch = SwRedoScratch<Vec<u8>>;
+
 /// NCBI's redo of a match whose Smith-Waterman loop does not end: the score of 0 is significant,
-/// the window has two or more HSPs and profile row 0 scores the subject's first letter positive.
+/// the window has two or more HSPs and profile row 0 scores the window's first letter positive.
 /// After every positive alignment NCBI makes the alignment of that one cell again and again; its
 /// range changes no score that the scan sees, and the loop stops only when an allocation fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SwEndless;
 
-/// `s_EvalueFromScore`.
+/// A position-based match whose Smith-Waterman redo gives no alignments
+/// ([`RedoMatch::redo_match_smith_waterman`]): NCBI's failed redo (`Failed`: a significant
+/// alignment of score 0 without an edit script, which frees the match's alignments and sets the
+/// status) or its endless one (`Endless`, as `SwEndless`). Each caller maps it: RPS-BLAST drops a
+/// failed profile and refuses an endless one (`for_rps`); psiblast keeps the batch's status
+/// (`PssmSwStep`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SwMatchFailure {
+    Failed,
+    Endless,
+}
+
+impl SwMatchFailure {
+    /// RPS-BLAST's reading of the failure: a failed profile has no list (NCBI drops its
+    /// alignments; RPS-BLAST's redo keeps no status), an endless one is `SwEndless`.
+    #[inline(always)]
+    pub(crate) fn for_rps<T>(self) -> Result<Option<T>, SwEndless> {
+        match self {
+            SwMatchFailure::Failed => Ok(None),
+            SwMatchFailure::Endless => Err(SwEndless),
+        }
+    }
+}
+
+/// psiblast's step of `PssmSwRedo::run` with `-use_sw_tback`: the subject read, the
+/// Smith-Waterman redo of the match (`RedoMatch::redo_match_smith_waterman_pssm`) and NCBI's
+/// status of the batch (`SwBatchStatus`: set by each redone match, cleared at a subject that the
+/// fetch excludes, `PssmSwOptions::on_query_done`; a failed status at the batch's end is its error,
+/// `PssmSwOptions::on_batch_failed`; with status 0, a heap that still holds a list without HSPs is
+/// its refusal, `PssmSwOptions::on_list_without_hsps`). A match whose redo NCBI never ends is
+/// refused where it comes (`PssmSwOptions::on_endless`).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:943-947
-/// ```c
-/// static double
-/// s_EvalueFromScore(int score, double Lambda, double logK, double searchsp)
-/// {
-///     return searchsp * exp(-(Lambda * score) + logK);
-/// }
-/// ```
-fn evalue_from_score(score: i32, lambda: f64, log_k: f64, searchsp: f64) -> f64 {
-    searchsp * (-(lambda * f64::from(score)) + log_k).glibc_exp()
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3646
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
+struct PssmSwStep<'a> {
+    options: &'a PssmSwOptions<'a>,
+    scale: RedoScale,
+    scratch: PssmSwScratch,
+    status: SwBatchStatus,
+    /// The position in the query's list of the last match whose redo set the status.
+    status_position: Option<usize>,
+}
+
+impl<'a> PssmSwStep<'a> {
+    fn new(options: &'a PssmSwOptions<'a>, scale: RedoScale) -> Self {
+        Self {
+            options,
+            scale,
+            scratch: PssmSwScratch::new(),
+            status: SwBatchStatus::default(),
+            status_position: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn redo(
+        &mut self,
+        redo: &PssmRedo1<'_>,
+        run: &mut RedoRun<'_>,
+        heaps: &mut [BlastCompoHeap],
+        q_idx: usize,
+        position: usize,
+        oid: u32,
+        hsps: &[BlastpPreliminaryHsp],
+    ) -> anyhow::Result<Option<(BlastpHspList, i32, f64)>> {
+        let subject_read = redo.subjects.read(oid)?;
+        let matching = RedoMatch {
+            info: redo.info,
+            stats: redo.stats,
+            expect_value: redo.expect_value,
+            query_length: redo.context.aa_len as i32,
+            rps_roles: false,
+            matrix: redo.matrix,
+            link: redo.link,
+        };
+        let redone = matching
+            .redo_match_smith_waterman_pssm(
+                run,
+                self.scale,
+                &mut self.scratch,
+                &mut heaps[q_idx],
+                oid,
+                hsps,
+                subject_read.residues(),
+            )
+            .map_err(|failure| match failure {
+                SwMatchFailure::Failed => anyhow::Error::from(SwRedoFailed),
+                SwMatchFailure::Endless => anyhow::Error::from(SwRedoEndless),
+            });
+        let on_endless = self.options.on_endless;
+        let matched = self
+            .status
+            .redone(redone, || on_endless(&*heaps, position, oid))?;
+        self.status_position = Some(position);
+        Ok(matched.flatten())
+    }
+
+    fn query_done(&mut self, heaps: &[BlastCompoHeap]) {
+        (self.options.on_query_done)(self.status_position.take(), heaps, &mut self.status);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3790
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3266
+    fn batch_done(&mut self, heaps: &[BlastCompoHeap]) -> anyhow::Result<()> {
+        if self.status.failed() {
+            return Err((self.options.on_batch_failed)(heaps));
+        }
+        // With status 0 NCBI's clean-up moves the heaps' lists to the hit lists, and the update
+        // of a hit list reads the first HSP of each list: a list without HSPs that a heap still
+        // holds crashes it (`RedoMatch::list_without_hsps`).
+        if heaps.iter().any(BlastCompoHeap::holds_list_without_hsps) {
+            return Err((self.options.on_list_without_hsps)(heaps));
+        }
+        Ok(())
+    }
 }
 
 impl RedoMatch<'_> {
-    /// The Smith-Waterman redo of one match (the HSPs of the query and one subject):
-    /// `Blast_RedoOneMatchSmithWaterman`, then the X-drop redo's steps (`redo_match`).
-    /// `heap` is the query's heap of redone matches, which the first alignment's significance
-    /// asks (`BlastCompo_HeapWouldInsert`); `Ok(None)` when no HSP is left, also where NCBI's
-    /// redo of the match fails (an alignment without an edit script).
+    /// The list of a match whose redo keeps no HSP (it made no alignment, or `-evalue` reaped
+    /// them all), as NCBI hands it to the heap: `s_HitlistEvaluateAndPurge` leaves its best
+    /// e-value DBL_MAX and its best score 0, which pass an `-evalue` of DBL_MAX or an infinite one,
+    /// and the empty list then goes to `BlastCompo_HeapWouldInsert` and `BlastCompo_HeapInsert`
+    /// as any list (`PssmSwRedo::run`). `None` under any other `-evalue`,
+    /// and for RPS-BLAST's traceback, which gives the redo no sequence source and leaves before the
+    /// heap. A heap that holds such a list at the end of the redo is refused
+    /// (`PssmSwOptions::on_list_without_hsps`): NCBI's clean-up crashes on it. Only psiblast's
+    /// Smith-Waterman redo (`-use_sw_tback`) at `-comp_based_stats 0` reaches it: with
+    /// composition-based statistics those `-evalue` values are refused before the search
+    /// (decision D12, `blastinput::protein_options_check::check_evalue_limit`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:409-410
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687-3717
+    fn list_without_hsps(&self, oid: u32, query_index: u32) -> Option<(BlastpHspList, i32, f64)> {
+        let passes = f64::MAX <= self.expect_value;
+        if self.rps_roles || !passes {
+            return None;
+        }
+        let list = BlastpHspList {
+            oid,
+            query_index,
+            hsps: Vec::new(),
+            best_evalue: f64::MAX,
+        };
+        Some((list, 0, f64::MAX))
+    }
+
+    /// RPS-BLAST's Smith-Waterman redo of one match (the HSPs of the profile and one protein
+    /// query, at `RedoScale::COMPO`): `Blast_RedoOneMatchSmithWaterman`, then the X-drop redo's
+    /// steps. Keeps its `SwEndless` return type so `RpsTraceback::trace_query` sees no change
+    /// from psiblast's `SwMatchFailure` handling.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1542-1548
-    /// ```c
-    /// function_level_cleanup:
-    ///     if (status != 0) {
-    ///         for (query_index = 0;  query_index < numQueries;  query_index++) {
-    ///             BlastCompo_AlignmentsFree(&alignments[query_index],
-    ///                                       callbacks->free_align_traceback);
-    ///         }
-    ///     }
-    /// ```
-    // One function for the window loop and the steps after it, called by RPS-BLAST's traceback
-    // per profile where `-use_sw_tback` asks for it (its X-drop redo keeps its own code).
     #[inline(never)]
     pub(crate) fn redo_match_smith_waterman(
         &self,
         run: &mut RedoRun<'_>,
-        sw: &mut SwRedoScratch,
+        sw: &mut PssmSwScratch,
         heap: &mut BlastCompoHeap,
         oid: u32,
         hsps: &[BlastpPreliminaryHsp],
         subject: &[u8],
     ) -> Result<Option<(BlastpHspList, i32, f64)>, SwEndless> {
-        let Some(alignments) =
-            self.redo_one_match_smith_waterman(run, sw, heap, oid, hsps, subject)?
-        else {
-            return Ok(None);
-        };
-        Ok(self.evaluate(run, oid, hsps, subject, alignments))
+        self.redo_match_smith_waterman_pssm(run, RedoScale::COMPO, sw, heap, oid, hsps, subject)
+            .or_else(SwMatchFailure::for_rps)
     }
 
-    /// `Blast_RedoOneMatchSmithWaterman` for the one window of a protein query and subject (the
-    /// whole query, the whole subject, `s_WindowsFromProteinAligns`): the window's alignments, the
-    /// list's head first (the last one made), or `None` for NCBI's failed redo.
+    /// The Smith-Waterman redo of one match (the HSPs of the query and one subject):
+    /// `Blast_RedoOneMatchSmithWaterman`, then the X-drop redo's steps (`redo_match`), at the
+    /// scale `scale` (`RedoScale`). `heap` is the query's heap of redone matches, which the
+    /// first alignment's significance asks (`BlastCompo_HeapWouldInsert`); `Ok(None)` when no HSP
+    /// is left (or the empty list that NCBI's heap takes, `RedoMatch::list_without_hsps`),
+    /// `SwMatchFailure` where NCBI's redo of the match fails or does not end.
     ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1366-1430
-    /// ```c
-    ///         window = windows[window_index];
-    ///         query_index = window->query_range.context;
-    ///         query_composition = &query_info[query_index].composition;
-    ///
-    ///         nearIdenticalStatus = s_preliminaryTestNearIdentical(query_info,
-    ///                                              window,
-    ///                                              window->align,
-    ///                                              params->near_identical_cutoff);
-    ///
-    ///         status =
-    ///             callbacks->get_range(matchingSeq, &window->subject_range,
-    ///                                  &subject,
-    ///                                  &query_info[query_index].seq,
-    ///                                  &window->query_range,
-    ///                                  &query,
-    ///                                  query_info[query_index].words,
-    ///                                  window->align, nearIdenticalStatus,
-    ///                                  compo_adjust_mode, TRUE,
-    ///                                  NULL);
-    ///         ...
-    ///         searchsp = query_info[query_index].eff_search_space;
-    ///
-    ///         /* For Smith-Waterman alignments, adjust the search using the
-    ///          * composition of the highest scoring alignment in window */
-    ///         if (compo_adjust_mode != eNoCompositionBasedStats) {
-    ///             Blast_AminoAcidComposition subject_composition;
-    ///             s_GetComposition(&subject_composition, alphsize,
-    ///                                     &subject, &window->subject_range,
-    ///                                     window->align, FALSE, subject_is_translated);
-    ///             adjust_search_failed =
-    ///                 Blast_AdjustScores(matrix,
-    ///                                    query_composition, query.length,
-    ///                                    &subject_composition, subject.length,
-    ///                                    scaledMatrixInfo, compo_adjust_mode,
-    ///                                    RE_pseudocounts, NRrecord,
-    ///                                    &matrix_adjust_rule, callbacks->calc_lambda,
-    ///                                    pvalueForThisPair,
-    ///                                    compositionTestIndex,
-    ///                                    LambdaRatio);
-    ///             ...
-    ///         }
-    ///         if ( !adjust_search_failed ) {
-    /// ```
-    /// The subject range's last argument is `NULL`: the subject is SEG-masked unless the window's
-    /// first alignment is near identical (`RedoMatch::subject_range`). The composition adjustment is the
-    /// X-drop redo's (`RedoMatch::redo_one_match`, `Blast_AdjustScores` of a position-based
-    /// search), with this redo's instance (`SwRedo`) of the shared steps.
-    fn redo_one_match_smith_waterman(
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1542-1548
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn redo_match_smith_waterman_pssm(
         &self,
         run: &mut RedoRun<'_>,
-        sw: &mut SwRedoScratch,
+        scale: RedoScale,
+        sw: &mut PssmSwScratch,
         heap: &mut BlastCompoHeap,
         oid: u32,
         hsps: &[BlastpPreliminaryHsp],
         subject: &[u8],
-    ) -> Result<Option<Vec<Align>>, SwEndless> {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3261-3264
-        // ```c
-        //         if(smithWaterman) {
-        // 	   forbidden_tld[i] = calloc(1,sizeof(Blast_ForbiddenRanges));
-        //            status_code =
-        //                Blast_ForbiddenRangesInitialize(forbidden_tld[i], queryInfo->max_length);
-        // ```
+    ) -> Result<Option<(BlastpHspList, i32, f64)>, SwMatchFailure> {
+        let alignments =
+            self.redo_one_match_smith_waterman(run, scale, sw, heap, oid, hsps, subject);
+        // NCBI frees the range when the match is done (`s_SequenceDataRelease`): a window of
+        // `X_MAPPED_FROM` bytes or more (a long subject's, `range_between_sentinels`) goes back to
+        // the pool however the match ended; a shorter one stays for the next match.
+        X_BYTES.give(&mut sw.window);
+        Ok(self.evaluate(run, scale, oid, hsps, subject, alignments?))
+    }
+
+    /// `Blast_RedoOneMatchSmithWaterman` for the one window of a protein query and subject (the
+    /// whole query, the whole subject, `s_WindowsFromProteinAligns`): the window's alignments, the
+    /// list's head first (the last one made). With composition-based statistics
+    /// (`RedoScale::compo_adjust`) the subject range is SEG-masked unless the window's first
+    /// alignment is near identical and the matrix is adjusted to the range's composition; without
+    /// them (psiblast's `-comp_based_stats 0`) neither runs and the rows are the PSSM's as the run
+    /// holds them (the search's, unscaled).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1366-1430
+    /// The subject range's last argument is `NULL`: SEG runs (with composition-based statistics)
+    /// unless the window's first alignment is near identical (`RedoMatch::subject_range`). The
+    /// composition adjustment is the X-drop redo's (`RedoMatch::redo_one_match`,
+    /// `Blast_AdjustScores` of a position-based search), with this redo's instance (`SwRedo`) of
+    /// the shared steps.
+    #[allow(clippy::too_many_arguments)]
+    fn redo_one_match_smith_waterman(
+        &self,
+        run: &mut RedoRun<'_>,
+        scale: RedoScale,
+        sw: &mut PssmSwScratch,
+        heap: &mut BlastCompoHeap,
+        oid: u32,
+        hsps: &[BlastpPreliminaryHsp],
+        subject: &[u8],
+    ) -> Result<Vec<Align>, SwMatchFailure> {
         let query_length = run.query.len();
-        sw.forbidden.initialize(query_length);
+        // Both callers skip a match without HSPs; one gives no alignment here and no list in
+        // `evaluate`.
         let Some(first) = hsps.first() else {
-            return Ok(Some(Vec::new()));
-        };
-        // The window's first alignment (`window->align`), scaled as the X-drop redo's incoming
-        // alignments (blast_kappa.c:788-797, quoted at `RedoMatch::redo_one_match`).
-        let window_align = Align {
-            score: (first.raw_score as f64 * SCALING_FACTOR) as i32,
-            rule: EMatrixAdjustRule::DontAdjustMatrix,
-            query_start: first.query_start,
-            query_end: first.query_end,
-            match_start: first.subject_start,
-            match_end: first.subject_end,
-            frame: first.subject_frame,
-            edit_script: Vec::new(),
+            return Ok(Vec::new());
         };
         let hspcnt = hsps.len();
-        let near_identical = preliminary_test_near_identical(
-            query_length as i32,
-            &window_align,
-            run.near_identical_cutoff,
-        );
-        // NCBI's `NULL` for `subject_maybe_biased`: SEG runs (`(!subject_maybe_biased ||
-        // *subject_maybe_biased)`) and its answer is not kept, as for the X-drop redo's first range.
-        let mut subject_maybe_biased = true;
-        let subject_data = self.subject_range::<SwRedo>(
-            run,
-            subject,
-            &window_align,
-            near_identical,
-            &mut subject_maybe_biased,
-        );
-        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1436-1442
-        // ```c
-        //     if (query_composition->numTrueAminoAcids == 0 ||
-        //         subject_composition->numTrueAminoAcids == 0) {
-        //         /* Either the query or subject contains only ambiguity
-        //            characters, most likely because the entire subject has been
-        //            SEGed.  Compositional adjustment is meaningless. */
-        //         return 1;
-        //     }
-        // ```
-        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1484-1529
-        // ```c
-        //     if (matrixInfo->positionBased ||
-        //         composition_adjust_mode == eCompositionBasedStats) {
-        //         /* Use old-style composition-based statistics unconditionally. */
-        //         *matrix_adjust_rule =  eCompoScaleOldMatrix;
-        //     ...
-        //     return Blast_CompositionBasedStats(matrix, ratioToPassBack, matrixInfo,
-        //                                        query_composition->prob,
-        //                                        subject_composition->prob,
-        //                                        calc_lambda,
-        //                                        (compositionTestIndex > 0));
-        // ```
-        let subject_composition = read_aa_composition(&subject_data);
-        if run.query_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0 {
-            return Ok(Some(Vec::new()));
-        }
-        let matrix_adjust_rule = EMatrixAdjustRule::CompoScaleOldMatrix;
-        pssm_composition_based_stats::<SwRedo>(
-            &mut run.matrix.rows,
-            self.info,
-            &subject_composition.prob,
-        );
-        // RPS-BLAST's bound of the adjusted matrix (`RedoRun::with_bound_check`): above `INT4_MAX`
-        // NCBI's scores overflow and the caller refuses the search, so the scans do not run.
-        if run.bound_check && run.bound_exceeded.is_none() {
-            let bound: i64 = run
-                .matrix
-                .rows
-                .iter()
-                .map(|row| i64::from(row.iter().copied().max().unwrap_or(0).max(0)))
-                .sum();
-            if bound > i64::from(i32::MAX) {
-                run.bound_exceeded = Some(bound);
-            }
-        }
-        if run.bound_exceeded.is_some() {
-            return Ok(Some(Vec::new()));
-        }
         // The subject's letters after one sentinel and before another (NCBI's
-        // `seqData->buffer`, `seqData->data = buffer + 1`, blast_kappa.c:1601-1606 and 1640-1643):
-        // `ALIGN_EX` reads `subject->data - 1`.
-        sw.subject.clear();
-        sw.subject.push(0);
-        sw.subject.extend_from_slice(&subject_data);
-        sw.subject.push(0);
-        let letters = &sw.subject[1..=subject_data.len()];
+        // `seqData->buffer`, with `seqData->data` set one past it, blast_kappa.c:1601-1606 and
+        // 1640-1643): `ALIGN_EX` reads from one byte before `subject->data`. The range is built
+        // in the window (`range_between_sentinels`), given back after the match
+        // (`redo_match_smith_waterman_pssm`).
+        let subject_buffer = &mut sw.window;
+        let matrix_adjust_rule = if scale.compo_adjust {
+            // The window's first alignment (`window->align`), scaled as the X-drop redo's incoming
+            // alignments (blast_kappa.c:788-797, cited at `RedoMatch::redo_one_match`).
+            let window_align = Align {
+                score: (first.raw_score as f64 * scale.factor) as i32,
+                rule: EMatrixAdjustRule::DontAdjustMatrix,
+                query_start: first.query_start,
+                query_end: first.query_end,
+                match_start: first.subject_start,
+                match_end: first.subject_end,
+                frame: first.subject_frame,
+                edit_script: Vec::new(),
+            };
+            let near_identical = preliminary_test_near_identical(
+                query_length as i32,
+                &window_align,
+                run.near_identical_cutoff,
+            );
+            // NCBI's `NULL` for `subject_maybe_biased`: SEG runs whenever the pointer is null or
+            // points to true, and its answer is not kept, as for the X-drop redo's first range.
+            let mut subject_maybe_biased = true;
+            self.subject_range(
+                run,
+                subject,
+                &window_align,
+                near_identical,
+                &mut subject_maybe_biased,
+                subject_buffer,
+            );
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1436-1444
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1484-1530
+            let subject_composition =
+                read_aa_composition(&subject_buffer[1..subject_buffer.len() - 1]);
+            if run.query_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0 {
+                return Ok(Vec::new());
+            }
+            pssm_composition_based_stats::<SwRedo>(
+                &mut run.matrix.rows,
+                self.info,
+                &subject_composition.prob,
+            );
+            // RPS-BLAST's bound of the adjusted matrix (`RedoRun::with_bound_check`): above `INT4_MAX`
+            // NCBI's scores overflow and the caller refuses the search, so the scans do not run.
+            if run.bound_check && run.bound_exceeded.is_none() {
+                let bound: i64 = run
+                    .matrix
+                    .rows
+                    .iter()
+                    .map(|row| i64::from(row.iter().copied().max().unwrap_or(0).max(0)))
+                    .sum();
+                if bound > i64::from(i32::MAX) {
+                    run.bound_exceeded = Some(bound);
+                }
+            }
+            if run.bound_exceeded.is_some() {
+                return Ok(Vec::new());
+            }
+            EMatrixAdjustRule::CompoScaleOldMatrix
+        } else {
+            // Without composition-based statistics the range is the subject's letters (no SEG:
+            // `compo_adjust_mode` is 0), no adjustment runs and the rule is `eDontAdjustMatrix`.
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1625-1639
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1410-1411
+            range_between_sentinels(subject, subject_buffer);
+            EMatrixAdjustRule::DontAdjustMatrix
+        };
         let rows = &run.matrix.rows;
-        let searchsp = self.stats.search_space as f64;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1431-1525
-        // ```c
-        //             Blast_ForbiddenRangesClear(forbidden);
-        //             do {
-        //                 int matchEnd, queryEnd;    /* end points of the alignments
-        //                                             * computed by the Smith-Waterman
-        //                                             * algorithm. */
-        //                 status =
-        //                     Blast_SmithWatermanScoreOnly(&aSwScore, &matchEnd,
-        //                                                  &queryEnd,
-        //                                                  subject.data,
-        //                                                  subject.length,
-        //                                                  query.data,
-        //                                                  query.length, matrix,
-        //                                                  gap_open, gap_extend,
-        //                                                  positionBased,
-        //                                                  forbidden);
-        //                 ...
-        //                 if (do_link_hsps) {
-        //                     alignment_is_significant = aSwScore >= params->cutoff_s;
-        //                 } else {
-        //                     double newSwEvalue;     /* evalue as computed by the
-        //                                              * Smith-Waterman algorithm */
-        //                     newSwEvalue =
-        //                         s_EvalueFromScore(aSwScore, Lambda, logK, searchsp);
-        //
-        //                     alignment_is_significant = newSwEvalue < params->cutoff_e;
-        //                     if (alignments[query_index] == NULL) {
-        //                         /* this is the most significant alignment; if
-        //                          * it will not be accepted, no alignments from
-        //                          * this match will */
-        //                         alignment_is_significant =
-        //                             alignment_is_significant &&
-        //                             BlastCompo_HeapWouldInsert(
-        //                                 &significantMatches[query_index],
-        //                                 newSwEvalue, aSwScore, matchingSeq->index);
-        //                     }
-        //                 }
-        //                 if (alignment_is_significant) {
-        //                     ...
-        //                     status =
-        //                         Blast_SmithWatermanFindStart(&updatedScore,
-        //                                                      &matchStart,
-        //                                                      &queryStart,
-        //                                                      subject.data,
-        //                                                      subject.length,
-        //                                                      query.data,
-        //                                                      matrix, gap_open,
-        //                                                      gap_extend,
-        //                                                      matchEnd,
-        //                                                      queryEnd,
-        //                                                      aSwScore,
-        //                                                      positionBased,
-        //                                                      forbidden);
-        //                     ...
-        //                     status =
-        //                         callbacks->
-        //                         new_xdrop_align(&newAlign, &queryEnd, &matchEnd,
-        //                                         queryStart, matchStart, aSwScore,
-        //                                         &query, &window->query_range,
-        //                                         ccat_query_length,
-        //                                         &subject, &window->subject_range,
-        //                                         matchingSeq->length,
-        //                                         gapping_params, matrix_adjust_rule);
-        //                     if (status != 0) {
-        //                         goto window_index_loop_cleanup;
-        //                     }
-        //                     newAlign->next = alignments[query_index];
-        //                     alignments[query_index] = newAlign;
-        //
-        //                     if (window->hspcnt > 1) {
-        //                         /* We may compute more alignments; make the range
-        //                            of the current alignment forbidden */
-        //                         status =
-        //                             Blast_ForbiddenRangesPush(forbidden,
-        //                                                       queryStart, queryEnd,
-        //                                                       matchStart, matchEnd);
-        //                     }
-        //                     ...
-        //                 }
-        //                 /* end if the next local alignment is significant */
-        //             } while (alignment_is_significant && window->hspcnt > 1);
-        // ```
-        // `searchsp` is the query's `eff_search_space`, `Lambda` and `logK` the redo's scaled
-        // block (`kbp_gap` of NCBI's copy), `cutoff_e` the `-evalue` (blast_kappa.c:2458). RPS-BLAST
-        // refuses `-sum_stats true` and psiblast does not run this redo, so `do_link_hsps` is
-        // false here.
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3261-3264
+        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1462-1474
+        let window = SwWindow {
+            subject_from_sentinel: subject_buffer.as_slice(),
+            subject_length: subject.len(),
+            query_length,
+            rows: |pos| &rows[pos],
+            gap_open: run.gap_open,
+            gap_extend: run.gap_extend,
+            hspcnt,
+        };
+        let significance = match self.link {
+            Some(link) => SwSignificance::CutoffScore(link.cutoff_s),
+            None => SwSignificance::Evalue {
+                lambda: run.karlin.lambda,
+                log_k: run.log_k,
+                searchsp: self.stats.search_space as f64,
+                cutoff_e: self.expect_value,
+            },
+        };
+        let (matrix, gap, x_dropoff) = (&run.matrix, &mut run.scratch, run.x_dropoff);
+        let (gap_open, gap_extend) = (run.gap_open, run.gap_extend);
+        // One window per profile/query: the query has no alignment at its start.
+        let redone = smith_waterman_redo_window(
+            &window,
+            significance,
+            true,
+            |evalue, score| heap.would_insert(evalue, score, oid),
+            |query, subject_span, score| {
+                pssm_sw_xdrop_traceback(
+                    matrix,
+                    window.subject_from_sentinel,
+                    query,
+                    subject_span,
+                    gap_open,
+                    gap_extend,
+                    x_dropoff,
+                    score,
+                    gap,
+                )
+            },
+            &mut sw.rounds,
+        );
+        // The protein window's ranges start at 0 (`query_range`, `subject_range`) and its frame
+        // is 0; NCBI's list starts with the last alignment made.
+        let mut alignments: Vec<Align> = match redone {
+            SwWindowRedo::Alignments(alignments) => alignments
+                .into_iter()
+                .map(|align| Align {
+                    score: align.score,
+                    rule: matrix_adjust_rule,
+                    query_start: align.query_start,
+                    query_end: align.query_end,
+                    match_start: align.match_start,
+                    match_end: align.match_end,
+                    frame: 0,
+                    edit_script: align.edit_script,
+                })
+                .collect(),
+            SwWindowRedo::Failed => return Err(SwMatchFailure::Failed),
+            SwWindowRedo::Endless => return Err(SwMatchFailure::Endless),
+        };
+        alignments.reverse();
+        Ok(alignments)
+    }
+
+    /// The Smith-Waterman redo of one match of a translated subject (rpstblastn's
+    /// `-use_sw_tback`, series PR, item PS12c): `Blast_RedoOneMatchSmithWaterman` over the windows
+    /// of the frames, then the steps of the X-drop redo of frames after it
+    /// (`evaluate_windows`). `sw` is the round loop's memory (its `window` is not used: each window
+    /// has its frame's buffer). `heap` is the query's heap of redone matches, which the match's first
+    /// alignment asks (`BlastCompo_HeapWouldInsert`); `Ok(None)` when no HSP is left, also where
+    /// NCBI's redo of the match fails (an alignment without an edit script, in any window).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1353-1548
+    /// The windows are those of the X-drop redo of frames (`s_WindowsFromAligns` of a translated
+    /// subject with a position-based matrix, `frame_windows`). Each window is redone alone: the
+    /// near-identical test of its first alignment `window->align` (`s_preliminaryTestNearIdentical`
+    /// with the window's HSP count; the old test where the cutoff is 0,
+    /// `RedoRun::without_valid_context`), its frame's range (`frame_range`, SEG unless near
+    /// identical, NCBI's `NULL` for `subject_maybe_biased`), the composition of the window around
+    /// that alignment (`s_GetComposition`, `window_composition`) and the adjustment
+    /// (`Blast_AdjustScores`; a window without a true amino acid makes no alignment), the forbidden
+    /// ranges cleared and the round loop on the window's letters (`subject.data` after the zero
+    /// byte that `frame_range` writes before the window, `subject.length` its `end - begin`).
+    /// The alignments are shifted by the window's start and take its frame
+    /// (`s_NewAlignmentUsingXdrop`). All windows prepend to the match's one
+    /// list (`alignments[query_index]`), and the heap is asked only while that list is empty.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn redo_windows_smith_waterman(
+        &self,
+        run: &mut RedoRun<'_>,
+        sw: &mut PssmSwScratch,
+        heap: &mut BlastCompoHeap,
+        oid: u32,
+        hsps: &[BlastpPreliminaryHsp],
+        subject: &[u8],
+        frames: FrameSubject<'_>,
+    ) -> Result<Option<(BlastpHspList, i32, f64)>, SwEndless> {
         debug_assert!(self.link.is_none());
-        sw.forbidden.clear();
-        let mut alignments: Vec<Align> = Vec::new();
-        loop {
-            let end = smith_waterman_score_only(
-                letters,
-                query_length,
-                |pos| &rows[pos],
-                run.gap_open,
-                run.gap_extend,
-                &sw.forbidden,
-                &mut sw.scan,
+        let query_length = run.query.len();
+        let matrix_adjust_rule = EMatrixAdjustRule::CompoScaleOldMatrix;
+        // The match's alignments in the order the windows' rounds made them.
+        let mut made: Vec<Align> = Vec::new();
+        for (window, order) in
+            frame_windows::<SwFrameRedo>(hsps, query_length as i32, subject.len() as i32)
+        {
+            let hspcnt = order.len();
+            let window_align = Align::incoming::<SwFrameRedo>(&hsps[order[0]]);
+            let near_identical = if run.near_identical_cutoff > 0.0 {
+                preliminary_test_near_identical(
+                    query_length as i32,
+                    &window_align,
+                    run.near_identical_cutoff,
+                )
+            } else {
+                old_test_near_identical(query_length as i32, hspcnt, &window_align)
+            };
+            let mut subject_maybe_biased = true;
+            let subject_data = frame_range::<SwFrameRedo>(
+                run,
+                subject,
+                window,
+                &window_align,
+                near_identical,
+                &mut subject_maybe_biased,
             );
-            let evalue = evalue_from_score(end.score, run.karlin.lambda, run.log_k, searchsp);
-            let mut alignment_is_significant = evalue < self.expect_value;
-            if alignments.is_empty() {
-                // RPS-BLAST's `matchingSeq->index` is -1 (its subject is the user's query,
-                // blast_kappa.c:3576-3579); the empty heap of each profile's redo does not read it.
-                alignment_is_significant =
-                    alignment_is_significant && heap.would_insert(evalue, end.score, oid);
+            let subject_composition =
+                window_composition::<SwFrameRedo>(&subject_data, window, &window_align);
+            if run.query_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0 {
+                continue;
             }
-            if !alignment_is_significant {
-                break;
-            }
-            // The regime of a significant score 0, decided at the first alignment. When the score
-            // of 0 passes the threshold (`s_EvalueFromScore(0, ..) = searchsp * K < cutoff_e`) and
-            // the window has two or more HSPs, every round is significant (a later score is at
-            // least 0, its e-value at most that of 0, and the heap is asked at the first round
-            // only), and every round of a positive score forbids its start cell, which was free
-            // and whose diagonal step is positive (the reverse scan's first best comes from the
-            // diagonal), so the loop makes every positive alignment and comes to a round of score
-            // 0. That round's score-only scan ends at (0, 0) (`bestQueryPos = bestMatchSeqPos = 0`,
-            // a best only for `>`), its find-start stops at (0, 0) (`bestScore >= score_in` with
-            // 0), and `s_SWFindFinalEndsUsingXdrop` aligns the 1 x 1 rectangle there: profile row 0
-            // against the subject's first letter after SEG. A positive score makes one
-            // substitution, prepends it and pushes `[0, 1]` onto row 0 again, which changes no
-            // score the scan sees (every cell scores 0 already): the next round is the same, and
-            // NCBI makes it until an allocation fails (`SwEndless`, the refusal). Otherwise
-            // `ALIGN_EX` makes no operation, `GapEditScriptNew(0)` is NULL, the X-drop callback
-            // returns -1 and NCBI frees the window's alignments: the match keeps no HSP. Both
-            // outcomes follow from the cell, so they are answered here, without the rounds.
-            //
-            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:437-446
-            // ```c
-            //             if (newScore > bestScore) {
-            //                 bestScore = newScore;
-            //                 bestQueryPos = queryPos;
-            //                 bestMatchSeqPos = matchSeqPos;
-            //             }
-            //             if (bestScore >= score_in)
-            //                 break;
-            //         }
-            //         if (bestScore >= score_in)
-            //             break;
-            // ```
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:428-432
-            // ```c
-            //     if (x_dropoff < gap_open_extend)
-            //         x_dropoff = gap_open_extend;
-            //
-            //     if(N <= 0 || M <= 0)
-            //         return 0;
-            // ```
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/gapinfo.c:61-62
-            // ```c
-            //     if (size <= 0)
-            //        return NULL;
-            // ```
-            if alignments.is_empty()
-                && hspcnt > 1
-                && evalue_from_score(0, run.karlin.lambda, run.log_k, searchsp) < self.expect_value
-            {
-                // `ALIGN_EX`'s cell (1, 1): `pssm[0]` (`query_offset = queryStart - 1`) against
-                // `B[1]`, the subject's first letter (`sw.subject[1]`; the sentinel when it has none).
-                let first_cell = rows.first().map_or(0, |row| row[row_column(sw.subject[1])]);
-                return if first_cell > 0 {
-                    Err(SwEndless)
-                } else {
-                    Ok(None)
-                };
-            }
-            let start = smith_waterman_find_start(
-                letters,
-                |pos| &rows[pos],
-                run.gap_open,
-                run.gap_extend,
-                end.match_end,
-                end.query_end,
-                end.score,
-                &sw.forbidden,
-                &mut sw.scan,
+            pssm_composition_based_stats::<SwFrameRedo>(
+                &mut run.matrix.rows,
+                self.info,
+                &subject_composition.prob,
             );
-            let traced = pssm_sw_xdrop_traceback(
-                &run.matrix,
-                &sw.subject,
-                (start.query_start, end.query_end),
-                (start.match_start, end.match_end),
-                run.gap_open,
-                run.gap_extend,
-                run.x_dropoff,
-                end.score,
-                &mut run.scratch,
-            );
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1856-1873
-            // ```c
-            //     if (editScript != NULL) {
-            //         ...
-            //         obj = BlastCompo_AlignmentNew(newScore, matrix_adjust_rule,
-            //                                       aqueryStart, aqueryEnd,
-            //                                       query_range->context,
-            //                                       amatchStart, amatchEnd,
-            //                                       subject_range->context, editScript);
-            //         ...
-            //     }
-            //     *pnewAlign = obj;
-            //
-            //     return obj != NULL ? 0 : -1;
-            // ```
-            // An X-drop alignment without operations has no edit script
-            // (`GapEditScriptNew(0)` is NULL): the redo of the match fails and frees the window's
-            // alignments. The ranges start at 0 (the protein window's `query_range` and
-            // `subject_range`) and its frame is 0.
-            if traced.edit_script.is_empty() {
+            // RPS-BLAST's bound of the adjusted matrix (`RedoRun::with_bound_check`), as in
+            // `redo_one_match_smith_waterman`: above `INT4_MAX` the caller refuses the search.
+            if run.bound_check && run.bound_exceeded.is_none() {
+                let bound: i64 = run
+                    .matrix
+                    .rows
+                    .iter()
+                    .map(|row| i64::from(row.iter().copied().max().unwrap_or(0).max(0)))
+                    .sum();
+                if bound > i64::from(i32::MAX) {
+                    run.bound_exceeded = Some(bound);
+                }
+            }
+            if run.bound_exceeded.is_some() {
                 return Ok(None);
             }
-            let query_start = start.query_start as i32;
-            let match_start = start.match_start as i32;
-            let query_end = query_start + traced.query_extent;
-            let match_end = match_start + traced.match_extent;
-            alignments.push(Align {
-                score: traced.score,
-                rule: matrix_adjust_rule,
-                query_start,
-                query_end,
-                match_start,
-                match_end,
-                frame: 0,
-                edit_script: traced.edit_script,
-            });
-            if hspcnt <= 1 {
-                break;
+            // A window that ends before it begins (`-strand plus|minus`, NCBI's six-frame
+            // arithmetic on the three-frame buffer; `frame_range`) does not get here: its end is
+            // the frame's translated length, it holds one HSP, and every letter its composition
+            // reads lies past the frame's copy (zero bytes, no true amino acid), so the test above
+            // skips it as NCBI's does. The check keeps `end - begin` from wrapping; were it
+            // reached, NCBI's scan could not allocate a row of a negative length and would fail
+            // the match (as `SwWindowRedo::Failed`).
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:681-682
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1430
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:74-77
+            if window.end < window.begin {
+                return Ok(None);
             }
-            // A score of 0 is not significant here (the regime of a significant 0 is decided
-            // above), so this round's score is positive and its range forbids its free start cell:
-            // the loop ends.
-            debug_assert!(end.score > 0);
-            sw.forbidden
-                .push(query_start, query_end, match_start, match_end);
+            // `frame_range`'s buffer holds the frame's letters from byte 1 and a zero byte before
+            // the window (`buffer[begin]`): NCBI's `seqData->data` after the fit, whose byte before
+            // `ALIGN_EX` reads.
+            let rows = &run.matrix.rows;
+            let window_letters = SwWindow {
+                subject_from_sentinel: &subject_data[window.begin as usize..],
+                subject_length: (window.end - window.begin) as usize,
+                query_length,
+                rows: |pos| &rows[pos],
+                gap_open: run.gap_open,
+                gap_extend: run.gap_extend,
+                hspcnt,
+            };
+            let significance = SwSignificance::Evalue {
+                lambda: run.karlin.lambda,
+                log_k: run.log_k,
+                searchsp: self.stats.search_space as f64,
+                cutoff_e: self.expect_value,
+            };
+            // NCBI asks the heap only for the match's first alignment, while
+            // `alignments[query_index]` is still `NULL`: a window after one that made alignments
+            // starts with the query's list not empty (`query_had_none` false), as TBLASTN's.
+            let query_had_none = made.is_empty();
+            let (matrix, gap, x_dropoff) = (&run.matrix, &mut run.scratch, run.x_dropoff);
+            let (gap_open, gap_extend) = (run.gap_open, run.gap_extend);
+            let redone = smith_waterman_redo_window(
+                &window_letters,
+                significance,
+                query_had_none,
+                |evalue, score| heap.would_insert(evalue, score, oid),
+                |query, subject_span, score| {
+                    pssm_sw_xdrop_traceback(
+                        matrix,
+                        window_letters.subject_from_sentinel,
+                        query,
+                        subject_span,
+                        gap_open,
+                        gap_extend,
+                        x_dropoff,
+                        score,
+                        gap,
+                    )
+                },
+                &mut sw.rounds,
+            );
+            match redone {
+                SwWindowRedo::Alignments(alignments) => {
+                    made.extend(alignments.into_iter().map(|align| Align {
+                        score: align.score,
+                        rule: matrix_adjust_rule,
+                        query_start: align.query_start,
+                        query_end: align.query_end,
+                        match_start: align.match_start + window.begin,
+                        match_end: align.match_end + window.begin,
+                        frame: window.frame,
+                        edit_script: align.edit_script,
+                    }))
+                }
+                SwWindowRedo::Failed => return Ok(None),
+                SwWindowRedo::Endless => return Err(SwEndless),
+            }
         }
-        alignments.reverse();
-        Ok(Some(alignments))
+        // NCBI's list starts with the last alignment made.
+        made.reverse();
+        Ok(self.evaluate_windows::<SwFrameRedo, FrameSubject<'_>>(
+            run, oid, hsps, subject, frames, made,
+        ))
     }
 
     /// The steps of the redo after the window's alignments: `s_HSPListFromDistinctAlignments`,
-    /// `s_HitlistReapContained`, `s_HitlistEvaluateAndPurge` and, for a list whose best e-value
-    /// passes `-evalue`, `s_HSPListNormalizeScores` and `s_ComputeNumIdentities`; `RedoMatch::
-    /// redo_match`'s without sum statistics (its quotes give NCBI's lines). These lines are a copy
-    /// of `redo_match`'s, which keeps them in its body (moved into a function shared by both redos
-    /// they changed psiblast's machine code; line PS `DECISIONS.md` 63); the test
-    /// `the_evaluation_is_the_x_drop_redos` holds the two together.
+    /// `s_HitlistReapContained`, `s_HitlistEvaluateAndPurge` (with psiblast's `-sum_stats true`,
+    /// the link of the redone alignments, `link_redone`) and, for a list whose best e-value passes
+    /// `-evalue`, `s_HSPListNormalizeScores` and `s_ComputeNumIdentities`, at the run's scale
+    /// (`scale: RedoScale`); `RedoMatch::redo_match`'s (its quotes give NCBI's lines). A list left
+    /// without HSPs is NCBI's empty list where its best e-value DBL_MAX passes `-evalue`
+    /// (`RedoMatch::list_without_hsps`), the one place where this redo meets it (psiblast's loop
+    /// and RPS-BLAST's traceback). These lines
+    /// are a copy of `redo_match`'s, which keeps them in its body (moved into a function shared by
+    /// both redos they changed psiblast's machine code; line PS `DECISIONS.md` 63); the test
+    /// `the_evaluation_is_the_x_drop_redos` holds the two together, with and without the link.
     fn evaluate(
         &self,
         run: &RedoRun<'_>,
+        scale: RedoScale,
         oid: u32,
         hsps: &[BlastpPreliminaryHsp],
         subject: &[u8],
         alignments: Vec<Align>,
     ) -> Option<(BlastpHspList, i32, f64)> {
+        let scaling_factor = scale.factor;
         let mut redone: Vec<Redone> = alignments
             .into_iter()
             .map(|align| Redone {
@@ -566,20 +763,36 @@ impl RedoMatch<'_> {
             reap_contained::<SwRedo>(&mut redone);
         }
         let subject_length = subject.len() as i32;
-        let (m, n) = if self.rps_roles {
-            (subject_length, self.query_length)
-        } else {
-            (self.query_length, subject_length)
+        // A match without HSPs keeps nothing (`redo_one_match_smith_waterman`).
+        let template = hsps.first()?;
+        let best_evalue = match &self.link {
+            Some(link) => match link_redone::<SwRedo>(&mut redone, link, run, subject_length) {
+                Some(best_evalue) => best_evalue,
+                None => return self.list_without_hsps(oid, template.q_idx),
+            },
+            None => {
+                let (m, n) = if self.rps_roles {
+                    (subject_length, self.query_length)
+                } else {
+                    (self.query_length, subject_length)
+                };
+                // `crate::common::best_evalue`'s fold, fused with the e-value loop (one pass).
+                let mut best_evalue = crate::common::BEST_EVALUE_START;
+                for hsp in &mut redone {
+                    hsp.e_value = self.stats.e_value(hsp.align.score, &run.karlin, m, n);
+                    best_evalue = crate::common::ncbi_min_evalue(best_evalue, hsp.e_value);
+                }
+                best_evalue
+            }
         };
-        let mut best_evalue = i32::MAX as f64;
-        for hsp in &mut redone {
-            hsp.e_value = self.stats.e_value(hsp.align.score, &run.karlin, m, n);
-            best_evalue = best_evalue.min(hsp.e_value);
-        }
-        redone.retain(|hsp| hsp.e_value <= self.expect_value);
-        let first = redone.first()?;
-        let best_score = first.align.score;
-        let template = &hsps[0];
+        let Some((best_score, kept)) = self.reap_by_expect(&mut redone, best_evalue) else {
+            // A list that `-evalue` emptied goes on as one that the redo left empty.
+            return if redone.is_empty() {
+                self.list_without_hsps(oid, template.q_idx)
+            } else {
+                None
+            };
+        };
         let mut hsp_list = BlastpHspList {
             oid,
             query_index: template.q_idx,
@@ -592,7 +805,7 @@ impl RedoMatch<'_> {
             num,
         } in redone
         {
-            let score = blast_nint(align.score as f64 / SCALING_FACTOR);
+            let score = kept.score_at(align.score, scaling_factor);
             let traced = BlastpPreliminaryHsp {
                 query_start: align.query_start,
                 query_end: align.query_end,
@@ -615,10 +828,10 @@ impl RedoMatch<'_> {
                 subject,
                 self.matrix,
             );
+            kept.hand_back_counts(&mut hsp, |hsp| (hsp.num_ident, hsp.num_positives));
             hsp.e_value = e_value;
             hsp.num = num;
-            hsp.bit_score = (score as f64 * run.karlin.lambda * SCALING_FACTOR - run.log_k)
-                / std::f64::consts::LN_2;
+            hsp.bit_score = kept.bit_score_at(score, run.karlin.lambda, run.log_k, scaling_factor);
             hsp.comp_adjustment_method = match align.rule {
                 EMatrixAdjustRule::DontAdjustMatrix => 0,
                 EMatrixAdjustRule::CompoScaleOldMatrix => 1,
@@ -632,4 +845,4 @@ impl RedoMatch<'_> {
 
 #[cfg(test)]
 #[path = "smith_waterman_tests.rs"]
-mod tests;
+pub(super) mod tests;

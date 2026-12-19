@@ -1,0 +1,783 @@
+//! A search strategy file in a run of LOSAT Web (line RG item F2-4): the file of
+//! `-import_search_strategy NAME` registered as a kind 3 named input file, and a run of the argv
+//! that has no `-query` and no `-subject` takes the strategy's own, against the bytes that NCBI
+//! BLAST+ 2.17.0 writes for the same strategy on the command line
+//! (`LOSAT/tests/fixtures/strategy/import/`: NCBI's own exports `ss/`, and `bytes/` through
+//! `import_cases.tsv`).
+
+use super::*;
+use crate::emit::STREAM_DIAGNOSTICS;
+use crate::files::{self, KIND_SEARCH_STRATEGY};
+use std::collections::BTreeMap;
+
+fn fixtures() -> String {
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/fixtures/strategy/import"
+    )
+    .to_string()
+}
+
+/// NCBI's bytes of the file `name` of `bytes/` (`-`: none) in LOSAT's words.
+fn frozen(name: &str) -> Vec<u8> {
+    if name == "-" {
+        return Vec::new();
+    }
+    let bytes = std::fs::read(format!("{}/bytes/{name}", fixtures())).unwrap();
+    losat::web_adapter::losat_bytes(&bytes).into_owned()
+}
+
+/// The rows of `import_cases.tsv` named `I.<program>.sub.alone`: the program, the strategy file,
+/// and the files of NCBI's standard output and standard error.
+fn rows() -> Vec<(String, String, String, String)> {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    table
+        .lines()
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let name = cells.first()?;
+            name.ends_with(".sub.alone").then_some(())?;
+            let file = cells[2].strip_prefix("-import_search_strategy {ss}/")?;
+            Some((
+                cells[1].to_string(),
+                file.to_string(),
+                cells[4].to_string(),
+                cells[5].to_string(),
+            ))
+        })
+        .collect()
+}
+
+/// Registers `bytes` as the strategy file `name` (chunks of 1,000 bytes) and returns its handle.
+fn register_strategy(name: &str, bytes: &[u8]) -> u32 {
+    let handle = files::begin(KIND_SEARCH_STRATEGY, name, bytes.len()).unwrap();
+    for part in bytes.chunks(1000) {
+        files::chunk(handle, part).unwrap();
+    }
+    let response = files::end(handle).unwrap();
+    assert!(
+        response.contains("\"kind\":\"search_strategy\""),
+        "{response}"
+    );
+    handle
+}
+
+/// The streams that `run` emitted for `words` with the inputs of `register_inputs` (empty bytes:
+/// the strategy's own).
+fn run_imported(
+    words: &[&str],
+    query: &[u8],
+    subject: &[u8],
+) -> Result<BTreeMap<u32, Vec<u8>>, String> {
+    let program = Program::parse(words[0]).unwrap();
+    let (query_handle, subject_handle, _) = crate::store::register_inputs(words, query, subject)?;
+    crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+    let result = crate::store::with_inputs(
+        program,
+        query_handle,
+        subject_handle,
+        words,
+        crate::run::data_loaders(words).ok(),
+        |queries, query_end, subjects, ids| run_with_ids(words, queries, query_end, subjects, ids),
+    );
+    crate::store::release(query_handle).unwrap();
+    // A run of `-db` has the subject handle 0, which names no input.
+    if subject_handle != 0 {
+        crate::store::release(subject_handle).unwrap();
+    }
+    result??;
+    let mut streams = BTreeMap::new();
+    crate::emit::EMITTED.with(|emitted| {
+        for (stream, bytes) in emitted.borrow().iter() {
+            streams
+                .entry(*stream)
+                .or_insert_with(Vec::new)
+                .extend_from_slice(bytes);
+        }
+    });
+    Ok(streams)
+}
+
+#[test]
+fn a_registered_strategy_is_the_command_lines_import() {
+    let rows = rows();
+    assert_eq!(
+        rows.len(),
+        5,
+        "one strategy of subject sequences per program"
+    );
+    for (program, file, out, err) in rows {
+        let name = format!("ss/{file}");
+        let bytes = std::fs::read(format!("{}/ss/{file}", fixtures())).unwrap();
+        let handle = register_strategy(&name, &bytes);
+        let words = [program.as_str(), "-import_search_strategy", name.as_str()];
+        assert!(crate::run::inputs_together(&words), "{program}");
+        let streams =
+            run_imported(&words, b"", b"").unwrap_or_else(|error| panic!("{program}: {error}"));
+        // Stream 0 is outfmt 0, the CLI's default format; stream 3 the CLI's standard error.
+        assert_eq!(
+            streams.get(&0).cloned().unwrap_or_default(),
+            frozen(&out),
+            "{program}: the report"
+        );
+        assert_eq!(
+            streams
+                .get(&STREAM_DIAGNOSTICS)
+                .cloned()
+                .unwrap_or_default(),
+            frozen(&err),
+            "{program}: the diagnostics"
+        );
+        files::release(handle).unwrap();
+    }
+}
+
+#[test]
+fn a_strategy_that_is_not_registered_is_a_file_that_is_not_accessible() {
+    let words = ["blastp", "-import_search_strategy", "missing.ss"];
+    let error = crate::run::parse_imported(&words).err().unwrap();
+    assert_eq!(
+        error,
+        "Command line argument error: Argument \"import_search_strategy\". File is not accessible:  `missing.ss'"
+    );
+    // The standard input is no registered file either.
+    let error = crate::run::parse_imported(&["blastp", "-import_search_strategy", "-"])
+        .err()
+        .unwrap();
+    assert!(error.contains("File is not accessible"), "{error}");
+}
+
+#[test]
+fn a_file_that_is_not_a_strategy_is_the_command_lines_error() {
+    let handle = register_strategy("junk.ss", b"not a strategy");
+    let error = crate::run::parse_imported(&["blastp", "-import_search_strategy", "junk.ss"])
+        .err()
+        .unwrap();
+    assert!(error.contains("Failed to read search strategy"), "{error}");
+    files::release(handle).unwrap();
+}
+
+/// blastn runs a TBLASTX strategy as the command line does (row `C.blastn.from.tblastx.sub`:
+/// NCBI's output is tblastx's import with blastn's warnings), on the subjects the strategy holds
+/// (the browser has no database files).
+#[test]
+fn a_strategy_of_another_program_runs_as_on_the_command_line() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let cells: Vec<&str> = table
+        .lines()
+        .find(|line| line.starts_with("C.blastn.from.tblastx.sub\t"))
+        .expect("the row")
+        .split('\t')
+        .collect();
+    let bytes = std::fs::read(format!("{}/ss/tblastx.sub.ss", fixtures())).unwrap();
+    let handle = register_strategy("tblastx.sub.ss", &bytes);
+    let words = ["blastn", "-import_search_strategy", "tblastx.sub.ss"];
+    let (program, _, _) = crate::run::parse_imported(&words).unwrap();
+    assert_eq!(program.name(), "tblastx", "the strategy's program runs");
+    let streams = run_imported(&words, b"", b"").unwrap();
+    assert_eq!(
+        streams.get(&0).cloned().unwrap_or_default(),
+        frozen(cells[4])
+    );
+    assert_eq!(
+        streams
+            .get(&STREAM_DIAGNOSTICS)
+            .cloned()
+            .unwrap_or_default(),
+        frozen(cells[5])
+    );
+    files::release(handle).unwrap();
+}
+
+#[test]
+fn the_files_name_is_a_path_of_the_working_directory() {
+    let bytes = std::fs::read(format!("{}/ss/blastp.sub.ss", fixtures())).unwrap();
+    let handle = register_strategy("dotted.ss", &bytes);
+    for name in ["dotted.ss", "./dotted.ss"] {
+        let words = ["blastp", "-import_search_strategy", name];
+        let (program, _, supplied) = crate::run::parse_imported(&words).unwrap();
+        assert_eq!(program.name(), "blastp");
+        let texts = supplied.expect("a strategy").take().unwrap();
+        assert!(!texts.queries.is_empty() && !texts.subjects.is_empty());
+    }
+    files::release(handle).unwrap();
+}
+
+#[test]
+fn the_argvs_own_inputs_override_the_strategys() {
+    let bytes = std::fs::read(format!("{}/ss/blastp.sub.ss", fixtures())).unwrap();
+    let handle = register_strategy("override.ss", &bytes);
+    let words = [
+        "blastp",
+        "-import_search_strategy",
+        "override.ss",
+        "-query",
+        "q.faa",
+    ];
+    let (_, _, supplied) = crate::run::parse_imported(&words).unwrap();
+    let texts = supplied.unwrap().take().unwrap();
+    assert!(texts.queries.is_empty(), "the argv's -query overrides");
+    assert!(!texts.subjects.is_empty());
+    files::release(handle).unwrap();
+}
+
+#[test]
+fn validate_reads_the_strategy_where_the_command_line_does() {
+    let bytes = std::fs::read(format!("{}/ss/blastp.sub.ss", fixtures())).unwrap();
+    let handle = register_strategy("validated.ss", &bytes);
+    crate::run::validate(&["blastp", "-import_search_strategy", "validated.ss"]).unwrap();
+    files::release(handle).unwrap();
+    // The file released, the name is a file that is not accessible, as for any later run.
+    let error =
+        crate::run::validate(&["blastp", "-import_search_strategy", "validated.ss"]).unwrap_err();
+    assert!(error.contains("File is not accessible"), "{error}");
+}
+
+/// `validate` counts the hit list from an imported strategy's `HitlistSize` as the run does
+/// (WUX-3 W1 review round 2, Low-B): a size below 1 is the command line's options error after its
+/// few-matches warning (LOSAT's CLI on these strategies: that error, exit status 1, no output),
+/// not an argv that `validate` accepts and whose run then fails. BLASTN's check took 500 for it.
+#[test]
+fn validate_takes_the_hit_list_size_of_an_imported_strategy() {
+    let given = "name \"HitlistSize\",\n        value integer 500";
+    let error =
+        "LOSAT query/options error: No hits are being saved\nPlease refer to the LOSAT user manual.\n";
+    let mut failed = Vec::new();
+    for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        let text = std::fs::read_to_string(format!("{}/ss/{program}.sub.ss", fixtures())).unwrap();
+        assert_eq!(text.matches(given).count(), 1, "{program}");
+        for size in ["0", "-1"] {
+            let strategy = text.replace(given, &given.replace("500", size));
+            let handle = register_strategy("hitlist.ss", strategy.as_bytes());
+            for own in [&[][..], &["-outfmt", "6"]] {
+                let words = [&[program, "-import_search_strategy", "hitlist.ss"][..], own].concat();
+                let validated = crate::run::validate(&words).err();
+                if validated.as_deref() != Some(error) {
+                    failed.push(format!("{words:?} (HitlistSize {size}): {validated:?}"));
+                }
+            }
+            files::release(handle).unwrap();
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// A strategy whose subject is a database is the browser's run of `-db` (line WQA D12a): the
+/// *start* field `database` is true, the host gives no subject bytes and the run no subject
+/// handle, and the engine opens the database by the strategy's name in the run's working
+/// directory, as the command line does (row `I.blastn.db.alone`; the name made absolute here, as
+/// the test's working directory is not `LOSAT/`: the report names the database by its title).
+#[test]
+fn a_strategy_of_a_database_is_a_run_of_db() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let cells: Vec<&str> = table
+        .lines()
+        .find(|line| line.starts_with("I.blastn.db.alone\t"))
+        .expect("the row")
+        .split('\t')
+        .collect();
+    let text = std::fs::read_to_string(format!("{}/ss/blastn.db.ss", fixtures())).unwrap();
+    let database = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/db_search/arch_snucl"
+    );
+    assert!(text.contains("\"tests/db_search/arch_snucl\""));
+    let text = text.replace("\"tests/db_search/arch_snucl\"", &format!("\"{database}\""));
+    let handle = register_strategy("blastn.db.ss", text.as_bytes());
+    let words = ["blastn", "-import_search_strategy", "blastn.db.ss"];
+    assert!(crate::run::searches_database(&words));
+    assert!(crate::run::start_json(&words)
+        .unwrap()
+        .contains(",\"database\":true,"));
+    let streams = run_imported(&words, b"", b"").unwrap();
+    assert_eq!(
+        streams.get(&0).cloned().unwrap_or_default(),
+        frozen(cells[4])
+    );
+    assert_eq!(
+        streams
+            .get(&STREAM_DIAGNOSTICS)
+            .cloned()
+            .unwrap_or_default(),
+        frozen(cells[5])
+    );
+    files::release(handle).unwrap();
+}
+
+/// The database that a strategy names is read by the run (line WQA D26 review r2, M4; line RG-F
+/// item F2f `StrategyReads`): with `-logfile` naming a file, its files (index, sequence) are the
+/// run's read files, which `-logfile` may not name, as the command line's check counts them, and
+/// not the GI index, whose two files the volume does not have (line WQA D41); the argv's `-db`
+/// overrides it.
+#[test]
+fn a_strategys_database_files_are_read_by_the_run() {
+    let text = std::fs::read_to_string(format!("{}/ss/blastn.db.ss", fixtures())).unwrap();
+    let database = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/db_search/arch_snucl"
+    );
+    let text = text.replace("\"tests/db_search/arch_snucl\"", &format!("\"{database}\""));
+    let handle = register_strategy("blastn.db.read.ss", text.as_bytes());
+    let registry = crate::files::registry_files();
+    let reads = |words: &[&str], name: &str| {
+        search_run_files(words, &registry)
+            .read
+            .iter()
+            .any(|file| file.ends_with(name.as_bytes()))
+    };
+    let words = [
+        "blastn",
+        "-import_search_strategy",
+        "blastn.db.read.ss",
+        "-logfile",
+        "run.log",
+    ];
+    for name in ["/arch_snucl.nin", "/arch_snucl.nsq"] {
+        assert!(reads(&words, name), "{name}");
+    }
+    assert!(!reads(&words, "/arch_snucl.nni"));
+    let overridden = [
+        "blastn",
+        "-import_search_strategy",
+        "blastn.db.read.ss",
+        "-db",
+        "other",
+        "-logfile",
+        "run.log",
+    ];
+    assert!(reads(&overridden, "other.nin"));
+    assert!(!reads(&overridden, "/arch_snucl.nsq"));
+    files::release(handle).unwrap();
+}
+
+/// A run imports its strategy once (R2-N3 of review 2): the host's calls for it (`start`,
+/// `validate`, `register_inputs`, `run`) and the readings of the argv in each of them (the
+/// start's `inputs_together`, `searches_database` and `prints`, the checks of the handles, the
+/// second search of a run) take copies of the arguments of the one import, and its warnings come
+/// once, as the command line writes them. The next run of the argv is another run: it imports
+/// again.
+#[test]
+fn a_run_imports_its_strategy_once() {
+    let (_, file, out, err) = rows()
+        .into_iter()
+        .find(|(program, ..)| program == "blastp")
+        .expect("the row of blastp");
+    let bytes = std::fs::read(format!("{}/ss/{file}", fixtures())).unwrap();
+    let handle = register_strategy("once.ss", &bytes);
+    let words = ["blastp", "-import_search_strategy", "once.ss"];
+    let imports = || crate::imported::IMPORTS.with(std::cell::Cell::get);
+    let before = imports();
+    assert!(crate::run::start_json(&words)
+        .unwrap()
+        .contains("\"register_inputs\":true"));
+    crate::run::validate(&words).unwrap();
+    assert_eq!(imports() - before, 1, "the start and the validation");
+    for run in 1..=2 {
+        let streams = run_imported(&words, b"", b"").unwrap();
+        assert_eq!(
+            imports() - before,
+            run,
+            "the inputs and the run of run {run}: one import per run"
+        );
+        assert_eq!(
+            streams.get(&0).cloned().unwrap_or_default(),
+            frozen(&out),
+            "run {run}: the report"
+        );
+        assert_eq!(
+            streams
+                .get(&STREAM_DIAGNOSTICS)
+                .cloned()
+                .unwrap_or_default(),
+            frozen(&err),
+            "run {run}: the warnings are the command line's, once"
+        );
+    }
+    files::release(handle).unwrap();
+}
+
+/// A `-logfile` that names a file which the imported strategy makes the run read is refused at
+/// both `validate` and `run`, as the command line refuses it before it opens the file (line RG-F
+/// item F2f: D23's inputs through the search's file receiver, D19b): the lookup files of the
+/// strategy's database, typed by the strategy's program (BLASTX running a TBLASTX strategy reads a
+/// nucleotide database, so its `.pin` is no file of the run), the taxonomy lookup of `-outfmt 15`
+/// against that database, and those of the repeat filter's database of a BLASTN strategy (as of
+/// BLASTN's `-filtering_db`). The argv's
+/// `-subject` replaces the strategy's database, and `-logfile run.log` runs.
+#[test]
+fn a_logfile_naming_what_the_strategy_reads_is_refused() {
+    let refusal = |program: &str, name: &str| {
+        format!(
+            "a -logfile file '{name}' that is a file of the run's directory (LOSAT Web reads the \
+             run's files and writes none of them) is not supported by LOSAT's {}",
+            program.to_ascii_uppercase()
+        )
+    };
+    // The databases of the strategies, relative to the test's working directory (`web/adapter`).
+    let root = "../../LOSAT/tests/db_search/";
+    let register = |name: &str, file: &str| {
+        let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
+        assert!(text.contains("\"tests/db_search/"), "{file}");
+        let text = text.replace("\"tests/db_search/", &format!("\"{root}"));
+        register_strategy(name, text.as_bytes())
+    };
+    let handles = [
+        register("f2f_tbx.ss", "tblastx.db.ss"),
+        register("f2f_bp.ss", "blastp.db.ss"),
+        register("f2f_rpt.ss", "bn_rpt.ss"),
+    ];
+    fn words<'a>(program: &'a str, strategy: &'a str, more: &[&'a str]) -> Vec<&'a str> {
+        let mut words = vec![program, "-import_search_strategy", strategy];
+        words.extend_from_slice(more);
+        words
+    }
+    let nin = format!("{root}arch_tbx_snucl.nin");
+    let pin = format!("{root}arch_sprot.pin");
+    let rpt = format!("{root}rpt_d4.nin");
+    for (program, strategy, more, named) in [
+        ("blastx", "f2f_tbx.ss", vec![], nin.as_str()),
+        ("blastp", "f2f_bp.ss", vec![], pin.as_str()),
+        ("blastp", "f2f_bp.ss", vec!["-outfmt", "15"], "taxdb.bti"),
+        ("blastn", "f2f_rpt.ss", vec![], rpt.as_str()),
+    ] {
+        let mut argv = words(program, strategy, &more);
+        argv.extend(["-logfile", named]);
+        let want = Some(refusal(program, named));
+        assert_eq!(
+            crate::run::validate(&argv).err(),
+            want,
+            "{strategy} {more:?}: validate"
+        );
+        assert_eq!(
+            run_imported(&argv, b"", b"").err(),
+            want,
+            "{strategy} {more:?}: run"
+        );
+    }
+    // Not files of the run: the protein files of BLASTX's nucleotide database, the strategy's
+    // database where `-subject` replaces it, and a log of its own.
+    let tbx_pin = format!("{root}arch_tbx_snucl.pin");
+    crate::run::validate(&words("blastx", "f2f_tbx.ss", &["-logfile", &tbx_pin])).unwrap();
+    crate::run::validate(&words(
+        "blastp",
+        "f2f_bp.ss",
+        &["-subject", "s.fa", "-logfile", &pin],
+    ))
+    .unwrap();
+    let control = words("blastp", "f2f_bp.ss", &["-logfile", "run.log"]);
+    crate::run::validate(&control).unwrap();
+    run_imported(&control, b"", b"").unwrap();
+    for handle in handles {
+        files::release(handle).unwrap();
+    }
+}
+
+/// A run that imports a strategy reads of its argv only what the import keeps (line RG-F item
+/// F2f, fix round 1: `losat::web_adapter::strategy_run_reads`, as on the command line): a
+/// `-logfile` naming a lookup file of BLASTN's `-filtering_db` is no file of the run there. psiblast, whose command line does not import strategies (its
+/// parser refuses the option), reads no strategy: a `-logfile` naming a file of the strategy's
+/// database gets psiblast's own refusal of the option, not the refusal of a file of the run.
+#[test]
+fn a_logfile_naming_what_a_strategy_run_ignores_is_not_refused() {
+    let root = "../../LOSAT/tests/db_search/";
+    let register = |name: &str, file: &str| {
+        let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
+        let text = text.replace("\"tests/db_search/", &format!("\"{root}"));
+        register_strategy(name, text.as_bytes())
+    };
+    let handles = [
+        register("f2f_ign_rpt.ss", "bn_rpt.ss"),
+        register("f2f_ign_bp.ss", "blastp.db.ss"),
+    ];
+    let filtering_db = format!("{root}arch_snucl");
+    let nin = format!("{root}arch_snucl.nin");
+    let argv = [
+        "blastn",
+        "-import_search_strategy",
+        "f2f_ign_rpt.ss",
+        "-filtering_db",
+        &filtering_db,
+        "-logfile",
+        &nin,
+    ];
+    crate::run::validate(&argv).unwrap();
+    // The same `-filtering_db` without a strategy is read: its lookup file is refused.
+    let error = crate::run::validate(&[
+        "blastn",
+        "-query",
+        "q.fa",
+        "-subject",
+        "s.fa",
+        "-filtering_db",
+        &filtering_db,
+        "-logfile",
+        &nin,
+    ])
+    .unwrap_err();
+    assert!(
+        error.contains("that is a file of the run's directory"),
+        "{error}"
+    );
+    let pin = format!("{root}arch_sprot.pin");
+    let psiblast = [
+        "psiblast",
+        "-import_search_strategy",
+        "f2f_ign_bp.ss",
+        "-logfile",
+        &pin,
+    ];
+    let error = crate::run::validate(&psiblast).unwrap_err();
+    assert!(
+        !error.contains("that is a file of the run's directory"),
+        "psiblast: {error}"
+    );
+    for handle in handles {
+        files::release(handle).unwrap();
+    }
+}
+
+/// Review 2 N2 (line RG-F item F2f): a strategy's window masker database (a `FilterString`'s
+/// `W -d`), which the run reads in the place of its taxid's counts, counts on LOSAT Web as on the
+/// command line (`report::log_inputs`): a counts file that the host registered under its name is a
+/// file of the run (`search_run_files`' `registered`), whose `-logfile` is refused at `validate`.
+/// LOSAT's import later refuses the `FilterString` itself; the names are read before.
+#[test]
+fn a_strategys_window_masker_database_is_a_file_of_the_run() {
+    let name = "f2f_wm/u9.obinary";
+    let counts = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/winmask/counts/mg1655_u9.obinary"
+    ))
+    .unwrap();
+    let counts_handle = files::begin(files::KIND_WINDOW_MASKER_COUNTS, name, counts.len()).unwrap();
+    files::chunk(counts_handle, &counts).unwrap();
+    files::end(counts_handle).unwrap();
+    let text = std::fs::read_to_string(format!("{}/ss/bn_rpt.ss", fixtures())).unwrap();
+    let at = "{\n        name \"UngappedMode\",";
+    assert!(text.contains(at));
+    let param = format!(
+        "{{\n        name \"FilterString\",\n        value string \"L;W -d {name};\"\n      }},\n      {at}"
+    );
+    let handle = register_strategy("f2f_wm.ss", text.replacen(at, &param, 1).as_bytes());
+    let registry = files::registry_files();
+    let words = |log: &'static str| {
+        [
+            "blastn",
+            "-import_search_strategy",
+            "f2f_wm.ss",
+            "-logfile",
+            log,
+        ]
+    };
+    assert!(
+        registered_run_files(&words("run.log"), &registry).contains(&name.as_bytes().to_vec()),
+        "registered"
+    );
+    let error = crate::run::validate(&words(name)).unwrap_err();
+    assert!(
+        error.contains(&format!(
+            "a -logfile file '{name}' that is a file of the run's directory"
+        )),
+        "{error}"
+    );
+    files::release(handle).unwrap();
+    files::release(counts_handle).unwrap();
+}
+
+/// The strategy file that the run of `words` (with `-export_search_strategy NAME`) writes, on the
+/// inputs `query` and `subject`.
+fn exported(words: &[&str], query: &[u8], subject: &[u8]) -> Vec<u8> {
+    let streams = run_imported(words, query, subject).unwrap();
+    let name = words[words.len() - 1];
+    crate::zip::read(&streams[&STREAM_RUN_FILES])
+        .into_iter()
+        .find(|(entry, _)| entry.as_slice() == name.as_bytes())
+        .map(|(_, bytes)| bytes)
+        .expect("the strategy file")
+}
+
+/// What the command line writes for `program` with the options `options`, importing `strategy`,
+/// for the one `-outfmt` value `outfmt`: the library's call of that format alone (no grouping),
+/// its report and its diagnostics.
+fn alone(program: &str, options: &[&str], strategy: &[u8], outfmt: &str) -> (Vec<u8>, Vec<u8>) {
+    let program = losat::api::Program::parse(program).unwrap();
+    let search = losat::api::validate(program, options).unwrap();
+    let strategy = search.read_strategy(strategy).unwrap();
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    losat::api::run(
+        &search,
+        losat::api::Inputs::strategy(&strategy),
+        &mut [(outfmt, &mut report)],
+        &mut diagnostics,
+    )
+    .unwrap();
+    (report, diagnostics)
+}
+
+/// Stream 3 of a run whose argv's own format writes the diagnostics `own` and another format
+/// `other`: `own`, then the lines that `other` adds.
+fn with_new_lines(own: &[u8], other: &[u8]) -> Vec<u8> {
+    let mut expected = own.to_vec();
+    for line in other.split_inclusive(|&byte| byte == b'\n') {
+        if !own.windows(line.len()).any(|held| held == line) {
+            expected.extend_from_slice(line);
+        }
+    }
+    expected
+}
+
+/// The searches of a run group its formats by the hit list size that each takes from the imported
+/// strategy, as the library counts each format (`report_counts_from` of the strategy's
+/// `HitlistSize`; WUX-3 W1 review A Low-3): a strategy of `-max_target_seqs 1000` with
+/// `-max_target_seqs 10` keeps 1000 for outfmt 0 (NCBI's handler keeps a size above 500 for the
+/// formats up to 4 without `-num_descriptions` and `-num_alignments`) and takes 10 for 6, 7 and
+/// the archive; one of `-max_target_seqs 100` with `-num_descriptions 500` gives outfmt 0 500 and
+/// the others 100. Each was one search, which the library refused ("the requested output formats
+/// need different hit list sizes"); each stream is now the command line's of its format alone
+/// (stream 13: `-outfmt 11`), and stream 3 that of the argv's own format, outfmt 0, then the lines
+/// that the other formats add.
+#[test]
+fn a_strategys_hit_list_size_groups_the_formats_as_the_library_counts_them() {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/fasta/outfmt11"
+    );
+    let query = std::fs::read(format!("{root}/arch_bp_q.faa")).unwrap();
+    let subject = std::fs::read(format!("{root}/arch_bp_s.faa")).unwrap();
+    for (size, name, options) in [
+        ("1000", "mts1000.asn", &["-max_target_seqs", "10"][..]),
+        ("100", "mts100.asn", &["-num_descriptions", "500"][..]),
+    ] {
+        let export = [
+            "blastp",
+            "-query",
+            "q.faa",
+            "-subject",
+            "s.faa",
+            "-max_target_seqs",
+            size,
+            "-export_search_strategy",
+            name,
+        ];
+        let strategy = exported(&export, &query, &subject);
+        let handle = register_strategy(name, &strategy);
+        let words = [&["blastp", "-import_search_strategy", name][..], options].concat();
+        let streams =
+            run_imported(&words, b"", b"").unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let (program, command, requested) = crate::run::parse_run(&words).unwrap();
+        let searches = search_groups(&outputs(program, &requested), &command);
+        let numbers: Vec<Vec<u32>> = searches
+            .iter()
+            .map(|group| group.iter().map(|format| format.number).collect())
+            .collect();
+        assert_eq!(numbers, [vec![6, 7, 11], vec![0]], "{words:?}");
+        for (stream, outfmt) in [(0, "0"), (6, "6"), (7, "7"), (STREAM_ARCHIVE, "11")] {
+            let (report, _) = alone("blastp", options, &strategy, outfmt);
+            assert!(!report.is_empty(), "{words:?} -outfmt {outfmt}");
+            assert!(
+                streams.get(&stream) == Some(&report),
+                "{words:?}: stream {stream} is the command line's -outfmt {outfmt}"
+            );
+        }
+        let (_, own) = alone("blastp", options, &strategy, "0");
+        let (_, tabular) = alone("blastp", options, &strategy, "6");
+        let expected = with_new_lines(&own, &tabular);
+        assert_eq!(
+            String::from_utf8_lossy(
+                streams
+                    .get(&STREAM_DIAGNOSTICS)
+                    .map_or(&[][..], Vec::as_slice)
+            ),
+            String::from_utf8_lossy(&expected),
+            "{words:?}: stream 3"
+        );
+        files::release(handle).unwrap();
+    }
+}
+
+/// The formatting handler's early return for a hit list size that it keeps (the strategies'
+/// `HitlistSize` 600, formats up to 4 without `-num_descriptions` and `-num_alignments`) is the
+/// rule of each output format, not of the argv's: whichever format the argv names, stream 0 is
+/// NCBI's `-outfmt 0` with the option (which the handler did not read), stream 6 its `-outfmt 6`,
+/// and stream 3 the argv's own format's diagnostics, then the lines that the others add, the
+/// warning of the option that the formats above 4 do not take among them; stream 13 is the command
+/// line's `-outfmt 11`, which saves that warning (rows `Y.<program>.imp.*`).
+#[test]
+fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let ncbi = |row: &str| -> (Vec<u8>, Vec<u8>) {
+        let line = table
+            .lines()
+            .find(|line| line.split('\t').next() == Some(row))
+            .unwrap_or_else(|| panic!("the row {row}"));
+        let cells: Vec<&str> = line.split('\t').collect();
+        (frozen(cells[4]), frozen(cells[5]))
+    };
+    let mut failed = Vec::new();
+    for (program, file, database) in [
+        ("blastp", "bp_hl600.ss", "arch_sprot"),
+        ("blastn", "blastn.mts600.ss", "arch_snucl"),
+    ] {
+        // The test's working directory is not `LOSAT/`: the database's name made absolute.
+        let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
+        let named = format!("\"tests/db_search/{database}\"");
+        assert!(text.contains(&named), "{file}");
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
+        let strategy = text.replace(&named, &format!("\"{root}/tests/db_search/{database}\""));
+        let handle = register_strategy(file, strategy.as_bytes());
+        for (option, value, row, warning) in [
+            (
+                "-line_length",
+                "30",
+                "ll",
+                "The parameter -line_length is not applicable for output formats > 4 .",
+            ),
+            (
+                "-sorthsps",
+                "1",
+                "sorthsps1",
+                "The parameter -sorthsps is ignored for output formats != 0.",
+            ),
+        ] {
+            let (pairwise, pairwise_err) = ncbi(&format!("Y.{program}.imp.f0.{row}"));
+            let (tabular, tabular_err) = ncbi(&format!("Y.{program}.imp.f6.{row}"));
+            let options = [option, value];
+            let (archive, _) = alone(program, &options, strategy.as_bytes(), "11");
+            for (own, diagnostics) in [
+                (&["-outfmt", "6"][..], tabular_err.clone()),
+                (&[][..], with_new_lines(&pairwise_err, &tabular_err)),
+            ] {
+                let words = [
+                    &[program, "-import_search_strategy", file][..],
+                    own,
+                    &options,
+                ]
+                .concat();
+                let streams = run_imported(&words, b"", b"")
+                    .unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
+                // The archive's text wraps its strings.
+                let saved = String::from_utf8_lossy(stream(STREAM_ARCHIVE)).replace('\n', "");
+                for (holds, what) in [
+                    (stream(0) == pairwise, "stream 0 is NCBI's -outfmt 0"),
+                    (stream(6) == tabular, "stream 6 is NCBI's -outfmt 6"),
+                    (
+                        stream(STREAM_DIAGNOSTICS) == diagnostics,
+                        "stream 3 is the formats' diagnostics",
+                    ),
+                    (
+                        stream(STREAM_ARCHIVE) == archive,
+                        "stream 13 is the command line's -outfmt 11",
+                    ),
+                    (saved.contains(warning), "stream 13 saves the warning"),
+                ] {
+                    if !holds {
+                        failed.push(format!("{words:?}: {what}"));
+                    }
+                }
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

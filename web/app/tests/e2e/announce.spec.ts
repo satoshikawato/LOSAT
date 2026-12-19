@@ -11,7 +11,7 @@ import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, forget, listen, told } from './support/live';
-import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, submit, waitStatus } from './support/search';
+import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, showDotPlot, submit, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
 
@@ -94,7 +94,11 @@ test('a failed run is told as an alert, with its reason', async ({ page }) => {
   await forget(page);
   await submit(page);
   await waitStatus(page, 1, 'failed');
-  await expect.poll(() => told(page, 'alert')).toContainEqual(expect.stringMatching(/^Run 1 failed: .+ A failed run keeps no results\.$/));
+  // Both runs write a warning before their error, which the run keeps (line WQA's sweep, D3, 2026-11-19), and the
+  // output of the command line (outfmt 0: its prolog, or the FakeEngine's marked line; D15, 2026-11-20).
+  await expect
+    .poll(() => told(page, 'alert'))
+    .toContainEqual(expect.stringMatching(/^Run 1 failed: .+ It keeps the outputs written before the error\. It keeps the warnings written before the error\.$/));
 });
 
 test('a cancelled run is told; Cancel leaves the focus on the Results heading, and Tab goes on from there', async ({ page }) => {
@@ -180,9 +184,21 @@ test("the engine's check of an input, its warnings and a refusal to read it are 
   await expect
     .poll(() => told(page, 'status'))
     .toContainEqual(expect.stringContaining('1 record looks like protein sequences, but BLASTN reads the query as nucleotide.'));
+  // The reader's error before the first record: a run fails with it, as the command line does, so the
+  // card warns (line WQA's D10, 2026-11-19; review M-a, 2026-11-20; D28, 2026-11-27).
   await page.getByTestId('query-input').fill(`\uFEFF>q1\n${dna(3, 60)}\n`);
-  await expect(page.getByTestId('query-source-0')).toHaveAttribute('data-status', 'failed');
-  await expect.poll(() => told(page, 'status')).toContainEqual(expect.stringContaining('This input cannot be read: '));
+  await expect(page.getByTestId('query-source-0-check')).toHaveAttribute('data-reader-error', '');
+  await expect
+    .poll(() => told(page, 'status'))
+    .toContainEqual(expect.stringContaining('A run that reaches this error fails there, as the command line does: '));
+  // A subject that the engine refuses for that error: its card's hint of the byte order mark is told too
+  // (review L1, 2026-11-20).
+  await paste(page, 'subject', `\uFEFF>s1\n${dna(5, 60)}\n`);
+  await expect(page.getByTestId('subject-source-0-check')).toHaveAttribute('data-check', 'refused');
+  await expect(page.getByTestId('subject-source-0-mark')).toBeVisible();
+  await expect
+    .poll(() => told(page, 'status'))
+    .toContainEqual(expect.stringMatching(/refuses this input: .*The text starts with a byte order mark \(U\+FEFF\)\./));
 });
 
 const SIXTEEN_S = exampleById('refseq-16s-bacteria');
@@ -342,7 +358,7 @@ test('n and p on the Dot Plot, with its popup closed, tell the HSP selected', as
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('query-row-1').click();
-  await page.getByTestId('pane-dotplot').click();
+  await showDotPlot(page);
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-segments', '2');
   await canvas.focus();
@@ -369,13 +385,17 @@ test('the output text of the Outputs view is a Tab stop and scrolls with the key
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId('format-0').click();
+  await page.getByTestId('output-format').selectOption('0');
   const output = page.getByTestId('result-output');
   await expect(output).toHaveAttribute('data-shown', '1:0');
   await expect(page.getByRole('region', { name: 'outfmt 0 output' })).toBeVisible();
   await expect(output).toHaveAttribute('tabindex', '0');
-  await page.getByTestId('format-7').focus();
-  expect(await tabTo(page, 'result-output', 1)).toBe(true);
+  // Between the format select and the text, the run's made inputs (here the pasted query and subject) each have their
+  // Download button (line WQA's D22): the text is the Tab stop after them.
+  await expect(page.getByTestId('outputs-query-download')).toBeVisible();
+  await expect(page.getByTestId('outputs-subject-download')).toBeVisible();
+  await page.getByTestId('output-format').focus();
+  expect(await tabTo(page, 'result-output', 3)).toBe(true);
   await pressUntilScrolled(page, 'PageDown', output, 'scrollTop');
   expect(await focused(page)).toBe('result-output');
 });
@@ -461,15 +481,16 @@ test('axe finds nothing on the pages that these changes touch', async ({ page })
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   expect(await violations(page)).toEqual([]);
+  await showDotPlot(page);
+  expect(await violations(page), 'results-dotplot').toEqual([]);
   for (const [tab, shown] of [
-    ['pane-dotplot', 'dotplot-canvas'],
     ['results-view-details', 'run-record'],
     ['results-view-outputs', 'result-output'],
   ] as const) {
     await page.getByTestId(tab).click();
     await expect(page.getByTestId(shown)).toBeVisible();
     if (tab === 'results-view-outputs') {
-      await page.getByTestId('format-0').click();
+      await page.getByTestId('output-format').selectOption('0');
       await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:0');
     }
     expect(await violations(page), tab).toEqual([]);

@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "d_gi_self",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "fa/d_gi_self.fa",
+  "number-of-letters": 105,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-06T22:19:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49639,
+  "bytes-to-cache": 219,
+  "files": [
+    "d_gi_self.pdb",
+    "d_gi_self.phr",
+    "d_gi_self.pin",
+    "d_gi_self.pnd",
+    "d_gi_self.pni",
+    "d_gi_self.pog",
+    "d_gi_self.pos",
+    "d_gi_self.pot",
+    "d_gi_self.psq",
+    "d_gi_self.ptf",
+    "d_gi_self.pto"
+  ]
+}

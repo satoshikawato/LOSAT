@@ -1,0 +1,83 @@
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qserp	w01	100.000	90	0	0	1	90	1	90	2.53e-33	108
+qserp	w01	60.000	10	4	0	209	218	30	39	2.3	16.7
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+qserp	w03	100.000	160	0	0	1	160	1	160	5.61e-67	198
+qserp	w03	60.000	10	4	0	209	218	30	39	3.0	16.7
+qserp	w03	80.000	5	1	0	321	325	122	126	5.3	16.0
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qserp	w04	100.000	70	0	0	1	70	1	70	6.15e-28	93.4
+qserp	w04	60.000	10	4	0	209	218	30	39	1.9	16.7
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qserp	w05	100.000	120	0	0	1	120	1	120	4.33e-44	137
+qserp	w05	60.000	10	4	0	209	218	30	39	2.7	16.7
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+qserp	w07	100.000	140	0	0	1	140	1	140	1.83e-56	170
+qserp	w07	60.000	10	4	0	209	218	30	39	2.9	16.7
+qserp	w07	80.000	5	1	0	321	325	122	126	5.1	16.0
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qserp	w08	100.000	100	0	0	1	100	1	100	1.07e-36	117
+qserp	w08	60.000	10	4	0	209	218	30	39	2.5	16.7
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qserp	w09	100.000	80	0	0	1	80	1	80	1.53e-29	98.0
+qserp	w09	60.000	10	4	0	209	218	30	39	2.2	16.7
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+qserp	w10	100.000	150	0	0	1	150	1	150	8.15e-61	181
+qserp	w10	60.000	10	4	0	209	218	30	39	2.9	16.7
+qserp	w10	80.000	5	1	0	321	325	122	126	5.2	16.0
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qserp	w11	100.000	110	0	0	1	110	1	110	5.66e-41	129
+qserp	w11	60.000	10	4	0	209	218	30	39	2.6	16.7
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+qserp	w12	100.000	130	0	0	1	130	1	130	6.87e-50	153
+qserp	w12	60.000	10	4	0	209	218	30	39	2.8	16.7
+qserp	w12	80.000	5	1	0	321	325	122	126	5.0	16.0
+# BLAST processed 12 queries

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { toProgramDescription } from 'losat';
-import { REGION_FLAG, type ProgramId } from 'losat/domain';
+import { REGION_FLAG, type ProgramId, type SequenceKind } from 'losat/domain';
 import { duplicateIds } from '../../src/domain/dataset';
 import { geneticCodeLabel } from '../../src/domain/genetic-codes';
 import {
@@ -23,6 +23,7 @@ import {
   sectionsAt,
   setField,
   setFields,
+  taskDefault,
   writtenValue,
   type EngineOption,
   type FormValues,
@@ -32,10 +33,12 @@ import {
   fastaParser,
   MATRICES,
   programById,
+  programForDatabase,
   PROGRAMS,
   PROTEIN_GAP_COSTS,
   PROTEIN_WORD_SIZES,
   residueUnit,
+  printSummaryParts,
   searchSummary,
   searchSummaryParts,
   sequenceKind,
@@ -240,6 +243,15 @@ describe('setField', () => {
     expect('-template_length' in next).toBe(false);
   });
 
+  it('removes the template fields when the task is rmblastn', () => {
+    // Without the engine's defaults the form cannot tell that rmblastn's scores 0,0 and their
+    // gap costs 5 2 are the task's own, so it writes them (the same search).
+    const next = setField3(templates, '-task', 'rmblastn');
+    expect(next).toEqual({ '-task': 'rmblastn', '-evalue': '1', '-reward': '0', '-penalty': '0', '-gapopen': '5', '-gapextend': '2' });
+    expect('-template_type' in next).toBe(false);
+    expect('-template_length' in next).toBe(false);
+  });
+
   it.each(['dc-megablast', 'megablast'])('keeps the template fields when the task is %s', (task) => {
     expect(setField3(templates, '-task', task)).toEqual({ ...templates, '-task': task });
   });
@@ -331,7 +343,8 @@ describe('writtenValue', () => {
 
 describe("knownDefault: the defaults that the engine resolves (describe's defaults)", () => {
   // describe.json is the reactor's describe; its `defaults` come from the engine's resolution
-  // (web/adapter/src/defaults.rs, whose tests check each value against the CLI's help).
+  // (web/adapter/src/defaults.rs, whose tests check each value against the default that NCBI's argument table or
+  // NCBI's comment of the option states).
   const described = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../src/infra/fake/describe.json'), 'utf8')) as Record<string, unknown>;
   const optionsOf = (id: ProgramId) => toProgramDescription(described[id]).parameters;
   const blastn = programById('blastn');
@@ -348,6 +361,16 @@ describe("knownDefault: the defaults that the engine resolves (describe's defaul
     expect(knownDefault(blastn, '-dust', { '-task': 'blastn-short' }, bn)).toEqual({ defaultValue: 'no' });
     // No default is known before `describe` comes.
     expect(knownDefault(blastn, '-word_size', {}, undefined)).toBeUndefined();
+  });
+
+  it("takes the engine's value for the task before NCBI's default, as the results do (taskDefault)", () => {
+    // NCBI's default is the same in every task; the engine resolves each task's own.
+    const option = { defaultValue: '10', resolvedDefault: { byTask: { megablast: '10', 'blastn-short': '1000' } } };
+    expect(taskDefault(option, 'blastn-short')).toBe('1000');
+    expect(taskDefault(option, 'megablast')).toBe('10');
+    expect(taskDefault(option, 'rmblastn')).toBe('10');
+    expect(taskDefault({ resolvedDefault: { byTask: { '': '500' } } }, '')).toBe('500');
+    expect(taskDefault({}, 'blastn')).toBeUndefined();
   });
 
   it("takes a set matrix's values from the engine's table", () => {
@@ -398,7 +421,7 @@ describe("knownDefault: the defaults that the engine resolves (describe's defaul
     expect(knownDefault(blastx, '-threshold', { '-task': 'blastx-fast', '-word_size': '5' }, bx)).toEqual({ defaultValue: '19.3' });
   });
 
-  it("is the clap default where the engine resolves none", () => {
+  it("is the described default where the engine resolves none", () => {
     expect(knownDefault(blastp, '-comp_based_stats', {}, bp)).toEqual({ defaultValue: '2' });
     expect(knownDefault(tblastx, '-evalue', {}, [valueOption('-evalue', '10')])).toEqual({ defaultValue: '10' });
     expect(knownDefault(tblastx, '-evalue', {}, undefined)).toBeUndefined();
@@ -607,6 +630,12 @@ describe("NCBI's pair selects: Match/Mismatch Scores and Gap Costs", () => {
     expect(pairList(blastn, gaps!, {}, bn)).toEqual(['0 0', '5 2', '2 2', '1 2', '0 2', '3 1', '2 1', '1 1']);
     expect(pairList(blastn, gaps!, { '-task': 'dc-megablast' }, bn)).toEqual(['4 4', '2 4', '0 4', '3 3', '6 2', '5 2', '4 2', '2 2']);
     expect(pairList(blastn, gaps!, { '-reward': '1', '-penalty': '-1' }, bn)).not.toContain('0 0');
+    // rmblastn: 0,0 (matrix-only scoring) is offered with that task only, and takes the gap costs of 1,-3.
+    expect(pairList(blastn, scores!, { '-task': 'rmblastn' }, bn)).toEqual(['1,-2', '1,-3', '1,-4', '2,-3', '4,-5', '1,-1', '0,0']);
+    expect(pairList(blastn, scores!, { '-task': 'blastn' }, bn)).not.toContain('0,0');
+    expect(pairValue(blastn, scores!, { '-task': 'rmblastn' }, bn)).toBe('0,0');
+    expect(pairList(blastn, gaps!, { '-task': 'rmblastn' }, bn)).toEqual(['5 2', '2 2', '1 2', '0 2', '2 1', '1 1']);
+    expect(pairValue(blastn, gaps!, { '-task': 'rmblastn' }, bn)).toBe('5 2');
     // Scores outside NCBI's list have no list of gap costs: the two fields show.
     expect(pairList(blastn, gaps!, { '-reward': '3', '-penalty': '-3' }, bn)).toEqual([]);
     expect(pairList(tblastn, tblastnGaps, { '-matrix': 'BLOSUM45' }, tn)).toContain('14 2');
@@ -708,6 +737,10 @@ describe("NCBI's pair selects: Match/Mismatch Scores and Gap Costs", () => {
       ['-gapopen', '12'],
       ['-gapextend', '8'],
     ]);
+    // rmblastn: its own scores 0,0 and their default gap costs, neither written; back to
+    // blastn, the scores stay unwritten (blastn's own) and so do the costs.
+    expect(setField(blastn, fourFive, '-task', 'rmblastn', bn)).toEqual({ '-task': 'rmblastn' });
+    expect(setField(blastn, { '-task': 'rmblastn' }, '-task', 'blastn', bn)).toEqual({ '-task': 'blastn' });
     // Back to megablast (the default task, not written): Linear again.
     expect(formParameters(blastn, setField(blastn, blastnTask, '-task', 'megablast', bn), bn)).toEqual([
       ['-reward', '4'],
@@ -750,6 +783,37 @@ describe('fieldRows', () => {
       ['Gap Costs', ['-gapopen', '-gapextend']],
       [undefined, ['-comp_based_stats']],
     ]);
+  });
+});
+
+// Line WQA's D20, 2026-11-23: the line under "Run LOSAT" for a draft whose argv prints the command line's help or version.
+describe('printSummaryParts', () => {
+  it('says what is printed, for which program, and that no search runs', () => {
+    const text = (parts: ReturnType<typeof printSummaryParts>) => parts.map((part) => part.text).join('');
+    expect(text(printSummaryParts(programById('blastn'), 'help'))).toBe("Print the command line's help for BLASTN. No search runs.");
+    expect(text(printSummaryParts(programById('tblastx'), 'version'))).toBe("Print the command line's version for TBLASTX. No search runs.");
+    expect(printSummaryParts(programById('blastp'), 'help').filter((part) => part.strong).map((part) => part.text)).toEqual(['help', 'BLASTP']);
+  });
+});
+
+describe('programForDatabase: the program of "Use as Database (-db)"', () => {
+  // What Search shows after "Use as Database (-db)" on a makeblastdb run's database, from each program of the form.
+  const shown: Readonly<Record<ProgramId, Readonly<Record<SequenceKind, ProgramId>>>> = {
+    blastn: { nucleotide: 'blastn', protein: 'blastp' },
+    blastp: { nucleotide: 'blastn', protein: 'blastp' },
+    blastx: { nucleotide: 'blastn', protein: 'blastx' },
+    psiblast: { nucleotide: 'blastn', protein: 'psiblast' },
+    tblastn: { nucleotide: 'tblastn', protein: 'blastp' },
+    tblastx: { nucleotide: 'tblastx', protein: 'blastp' },
+  };
+  const kinds: readonly SequenceKind[] = ['nucleotide', 'protein'];
+
+  it.each(PROGRAMS.flatMap((program) => kinds.map((kind) => [program.id, kind] as const)))('%s, a %s database', (current, kind) => {
+    const program = programForDatabase(current, kind);
+    expect(program).toBe(shown[current][kind]);
+    // The program searches subjects of the database's kind, and the one chosen stays when it does already.
+    expect(programById(program).subject).toBe(kind);
+    expect(program === current).toBe(programById(current).subject === kind);
   });
 });
 
@@ -939,16 +1003,23 @@ describe('estimateKind', () => {
     expect(estimateKind({ AC: 100, L: 10 })).toBe('protein');
   });
 
+  it('counts the letters of every case and the keys of the bytes outside 0x21-0x7E as the scan names them', () => {
+    expect(estimateKind({ a: 5, C: 4, '0x20': 50, '0xc3': 50, '0x41': 50, '`': 50, '@': 50, '[': 50, '{': 50, Á: 50 })).toBe('nucleotide');
+    expect(estimateKind({ n: 9, x: 1 })).toBe('nucleotide');
+    expect(estimateKind({ n: 8, x: 2 })).toBe('protein');
+  });
+
   it('looks for a kind other than the expected one', () => {
-    expect(looksLikeOtherKind({ A: 10, C: 10 }, 'protein')).toBe(true);
-    expect(looksLikeOtherKind({ A: 10, C: 10 }, 'nucleotide')).toBe(false);
-    expect(looksLikeOtherKind({ M: 10, L: 10 }, 'nucleotide')).toBe(true);
-    expect(looksLikeOtherKind({ M: 10, L: 10 }, 'protein')).toBe(false);
+    expect(looksLikeOtherKind(estimateKind({ A: 10, C: 10 }), 'protein')).toBe(true);
+    expect(looksLikeOtherKind(estimateKind({ A: 10, C: 10 }), 'nucleotide')).toBe(false);
+    expect(looksLikeOtherKind(estimateKind({ M: 10, L: 10 }), 'nucleotide')).toBe(true);
+    expect(looksLikeOtherKind(estimateKind({ M: 10, L: 10 }), 'protein')).toBe(false);
   });
 
   it('does not warn about a record without letters', () => {
-    expect(looksLikeOtherKind({}, 'protein')).toBe(false);
-    expect(looksLikeOtherKind({ '*': 4 }, 'nucleotide')).toBe(false);
+    expect(looksLikeOtherKind(estimateKind({}), 'protein')).toBe(false);
+    expect(looksLikeOtherKind(estimateKind({ '*': 4 }), 'nucleotide')).toBe(false);
+    expect(looksLikeOtherKind(undefined, 'protein')).toBe(false);
   });
 });
 
@@ -991,6 +1062,7 @@ describe('program descriptors', () => {
       tblastn: [2, 1],
       tblastx: [1, 1],
       blastx: [1, 2],
+      psiblast: [2, 2],
     });
   });
 
@@ -1008,7 +1080,14 @@ describe('program descriptors', () => {
   });
 
   it.each(PROGRAMS.map((p) => [p.id, p] as const))("%s has NCBI's sections in NCBI's order under Algorithm parameters", (_id, program) => {
-    const order = ['General Parameters', 'Scoring Parameters', 'Filters and Masking', 'Discontiguous Word Options', 'Other Parameters'];
+    const order = [
+      'General Parameters',
+      'Scoring Parameters',
+      'Filters and Masking',
+      'PSI-BLAST Parameters',
+      'Discontiguous Word Options',
+      'Other Parameters',
+    ];
     const titles = program.sections.filter((s) => s.placement === 'algorithm').map((s) => s.title);
     expect(titles.map((title) => order.indexOf(title))).toEqual([...titles.map((title) => order.indexOf(title))].sort((a, b) => a - b));
     expect(titles.every((title) => order.includes(title))).toBe(true);

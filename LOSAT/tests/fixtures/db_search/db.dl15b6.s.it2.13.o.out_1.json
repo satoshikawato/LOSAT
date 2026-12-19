@@ -1,0 +1,163 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "subjects": [
+          "Subject_1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "Query_1",
+            "query_title": "qserp mutated serpin consensus",
+            "query_len": 364,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "pk1",
+                    "title": "pk1 unrelated kinase"
+                  }
+                ],
+                "len": 730,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 17.8865,
+                    "score": 36,
+                    "evalue": 0.84936,
+                    "identity": 6,
+                    "positive": 12,
+                    "query_from": 186,
+                    "query_to": 213,
+                    "hit_from": 411,
+                    "hit_to": 439,
+                    "align_len": 29,
+                    "gaps": 1,
+                    "qseq": "HSVQV-SMMYQYGKFRDAEDEHLDAQALE",
+                    "hseq": "ETGKVIKFMTDKEMYCEFVFETVFSHALE",
+                    "midline": " + +V   M     + +   E + + ALE"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 17.5013,
+                    "score": 35,
+                    "evalue": 1.19842,
+                    "identity": 3,
+                    "positive": 10,
+                    "query_from": 82,
+                    "query_to": 110,
+                    "hit_from": 679,
+                    "hit_to": 719,
+                    "align_len": 41,
+                    "gaps": 12,
+                    "qseq": "LKLARRLFVTKG------LTAKE------DFPDLAKNYYDA",
+                    "hseq": "LSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQS",
+                    "midline": "L +  +++  +                   F D     + +"
+                  },
+                  {
+                    "num": 3,
+                    "bit_score": 17.1161,
+                    "score": 34,
+                    "evalue": 1.47336,
+                    "identity": 4,
+                    "positive": 7,
+                    "query_from": 84,
+                    "query_to": 109,
+                    "hit_from": 668,
+                    "hit_to": 687,
+                    "align_len": 26,
+                    "gaps": 6,
+                    "qseq": "LARRLFVTKGLTAKEDFPDLAKNYYD",
+                    "hseq": "SANSIYTNI------PFLSIVSKMYD",
+                    "midline": " A  ++          F  +    YD"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 35,
+              "eff_space": 228655,
+              "kappa": 0.0614651420748347,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          },
+          {
+            "query_id": "Query_1",
+            "query_title": "qserp mutated serpin consensus",
+            "query_len": 364,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "pk1",
+                    "title": "pk1 unrelated kinase"
+                  }
+                ],
+                "len": 730,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 17.3243,
+                    "score": 33,
+                    "evalue": 1.51448,
+                    "identity": 7,
+                    "positive": 13,
+                    "query_from": 335,
+                    "query_to": 361,
+                    "hit_from": 96,
+                    "hit_to": 122,
+                    "align_len": 27,
+                    "gaps": 0,
+                    "qseq": "SSPVEFNADRPILFLIVDDTTKTILFP",
+                    "hseq": "STPYNFNRNKKKRPITIDENQFATLNP",
+                    "midline": "S+P  FN ++    + +D+     L P"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 16.9391,
+                    "score": 32,
+                    "evalue": 2.04658,
+                    "identity": 14,
+                    "positive": 20,
+                    "query_from": 90,
+                    "query_to": 129,
+                    "hit_from": 589,
+                    "hit_to": 637,
+                    "align_len": 49,
+                    "gaps": 9,
+                    "qseq": "VTKGLTAKEDFPDLA-----KNYYDAH---VESVGFAN-PHAAAATINN",
+                    "hseq": "VIDGITGQPKMIDFGLIVPCKKYYNFKCWGTDERFFSNHPHTAPEFINS",
+                    "midline": "V  G+T +    D       K YY+      +   F+N PH A   IN+"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 35,
+              "eff_space": 228655,
+              "kappa": 0.0418285665686559,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+}

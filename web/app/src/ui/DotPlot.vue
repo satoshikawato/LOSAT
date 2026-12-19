@@ -17,7 +17,8 @@
 // gathered and drawn once per animation frame. A TBLASTN or BLASTX plot counts 3 nt per aa for its
 // proportions (S13b decision 26).
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch } from 'vue';
-import type { HspEntry, HspId, ResultsBrowser, ResultsState } from '../application/results';
+import { sameHsp, type HspEntry, type HspId, type ResultsBrowser, type ResultsState } from '../application/results';
+import { runInputRecords } from '../domain/run';
 import {
   clipToBox,
   codonWeights,
@@ -38,9 +39,12 @@ import {
 import { axisTicks, axisUnit, identityClass, IDENTITY_CLASSES, tickLabel, type AxisTicks } from '../domain/plot-scale';
 import { withUnit } from '../domain/units';
 import { formatCount, formatCounted, framesLabel, framesPhrase, framesText } from './format';
-import './plots.css';
+import { keepInPlace, NOWHERE, preferPlace } from './keep-in-place';
 
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
+const props = defineProps<{
+  results: ResultsBrowser;
+  state: ResultsState;
+}>();
 const emit = defineEmits<{ 'show-alignment': [id: HspId] }>();
 
 /** blast2dotplot.py's colours: the same direction, opposite directions; grey for a BLASTN HSP of one letter. */
@@ -79,7 +83,9 @@ const MINOR_PX = 4;
 const AXIS_PX = PAD + TITLE_PX + GAP + LABEL_PX + GAP + MAJOR_PX;
 const MARGIN = { left: AXIS_PX, top: AXIS_PX, right: 14, bottom: 10 } as const;
 
-const stage = ref<HTMLElement>();
+const figure = ref<HTMLElement>();
+/** An empty line as wide as the plot's stage (its width is the room the plot has). */
+const ruler = ref<HTMLElement>();
 const base = ref<HTMLCanvasElement>();
 const overlay = ref<HTMLCanvasElement>();
 const popup = ref<HTMLElement>();
@@ -90,7 +96,9 @@ const loaded = computed(() => props.state.loaded);
 const hsps = computed(() => props.state.hsps);
 const query = computed(() => props.state.queries.find((q) => q.qIdx === props.state.qIdx));
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
-const queryLength = computed(() => loaded.value?.run.snapshot.query.records[props.state.qIdx ?? -1]?.length ?? 1);
+const queryLength = computed(() =>
+  loaded.value === undefined ? 1 : (runInputRecords(loaded.value.run, 'query')[props.state.qIdx ?? -1]?.length ?? query.value?.length ?? 1),
+);
 const subjectLength = computed(() => subject.value?.length ?? 1);
 const queryId = computed(() => query.value?.id ?? '');
 const subjectId = computed(() => subject.value?.first.sseqid ?? '');
@@ -129,9 +137,18 @@ interface Segments {
   readonly batch: Uint8Array;
   readonly batches: readonly Int32Array[];
 }
+/** The HSPs drawn on the base canvas: decoupled from table sort order so sorting does not redraw all segments. */
+const baseHsps = shallowRef<readonly HspEntry[]>(props.state.hsps);
+watch(
+  () => props.state.ranges,
+  () => {
+    baseHsps.value = props.state.hsps;
+  },
+  { immediate: true, flush: 'sync' },
+);
 const segments = computed<Segments>(() => {
   const table = loaded.value?.index.table;
-  const list = table === undefined ? [] : hsps.value;
+  const list = table === undefined ? [] : baseHsps.value;
   const n = list.length;
   const [x0, y0, x1, y1] = [new Float64Array(n), new Float64Array(n), new Float64Array(n), new Float64Array(n)];
   const batch = new Uint8Array(n);
@@ -153,7 +170,7 @@ const segments = computed<Segments>(() => {
 });
 const selectedIndex = computed(() => {
   const id = props.state.hsp;
-  return id === undefined ? -1 : segments.value.list.findIndex((hsp) => hsp.id.qIdx === id.qIdx && hsp.id.rank === id.rank);
+  return id === undefined ? -1 : segments.value.list.findIndex((hsp) => sameHsp(hsp.id, id));
 });
 const selected = computed(() => (selectedIndex.value < 0 ? undefined : segments.value.list[selectedIndex.value]));
 /** The line under the plot that names the selected HSP. */
@@ -186,10 +203,16 @@ let frame = 0;
 let drawn = 0;
 let baseDirty = true;
 let hoverDirty = false;
+let inView = true;
+let pendingDraw = false;
 
 /** Asks for a frame: the overlay and the popup are always redrawn, the base when `withBase`. */
 function schedule(withBase: boolean): void {
   if (withBase) baseDirty = true;
+  if (!inView) {
+    pendingDraw = true;
+    return;
+  }
   if (frame === 0) frame = requestAnimationFrame(render);
 }
 
@@ -576,7 +599,8 @@ function onPointerUp(event: PointerEvent): void {
     popupOpen.value = false;
     return;
   }
-  props.results.selectHsp(segments.value.list[i]!.id);
+  const id = segments.value.list[i]!.id;
+  props.results.selectHsp(id);
   popupOpen.value = true;
   revealPopup = true;
 }
@@ -586,10 +610,19 @@ function onPointerLeave(): void {
   schedule(false);
 }
 
+// The canvas keeps its place while the reader is at the plot (keep-in-place.ts, the reader's place: the pointer over the
+// plot, or the focus in it, and the canvas on the screen), as the views above it follow what is chosen on it (a line, n
+// and p, a subject: the Alignments show the HSP's Range, the subject's heading, the alignment as it is read). The store
+// says that its state changed before Vue updates the page: a watcher of the props would run after the Alignments above
+// the plot were updated, and measure the canvas where they had moved it.
+const stopKeeping = props.results.state.subscribe(() => void keepInPlace(NOWHERE, () => undefined));
+
 function step(offset: number): void {
-  const list = segments.value.list;
+  const list = hsps.value;
   if (list.length === 0) return;
-  const next = list[(Math.max(0, selectedIndex.value) + offset + list.length) % list.length]!;
+  const id = props.state.hsp;
+  const at = id === undefined ? -1 : list.findIndex((hsp) => sameHsp(hsp.id, id));
+  const next = list[(Math.max(0, at) + offset + list.length) % list.length]!;
   props.results.selectHsp(next.id);
 }
 
@@ -709,21 +742,61 @@ function placePopup(): void {
 
 // --- life cycle ----------------------------------------------------------------------------------
 
+// The observer reads the stage's width from its ruler, an empty line as wide as the stage, whose height the plot never
+// changes. It observed the stage itself, which is as tall as the plot: the width it set changed the square plot's
+// height, and so the stage's, in the same frame, and every change of the window's width ended with "ResizeObserver loop
+// completed with undelivered notifications." (line WQA's sweep 2, S2-2, 2026-11-20). The ruler's width is the page's,
+// and the plot's height decides whether the page scrolls: where scroll bars take space, the page's width followed the
+// plot until the page always kept its scroll bar (styles.css, html; S2-2 review M1).
 let observer: ResizeObserver | undefined;
+let viewObserver: IntersectionObserver | undefined;
+let stopPreferring: (() => void) | undefined;
+let mounted = false;
 onMounted(() => {
+  mounted = true;
+  stopPreferring = preferPlace({ region: () => figure.value, anchor: () => base.value });
   observer = new ResizeObserver((entries) => {
     const next = Math.floor(entries[0]?.contentRect.width ?? stageWidth.value);
     if (next > 0 && next !== stageWidth.value) stageWidth.value = next;
   });
-  if (stage.value !== undefined) {
-    stageWidth.value = Math.max(200, Math.floor(stage.value.getBoundingClientRect().width));
-    observer.observe(stage.value);
+  if (ruler.value !== undefined) {
+    // A plot mounted in a hidden pane has no width (display: none): it is drawn once its observer finds it shown, at
+    // the width that its ruler then has, never at a width made up for it.
+    const width = Math.floor(ruler.value.getBoundingClientRect().width);
+    if (width > 0) stageWidth.value = Math.max(200, width);
+    else inView = false;
+    observer.observe(ruler.value);
   }
+  viewObserver = new IntersectionObserver(
+    (entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      inView = visible;
+      if (visible && pendingDraw) {
+        pendingDraw = false;
+        schedule(false);
+      }
+    },
+    { rootMargin: '50px 0px' },
+  );
+  if (figure.value !== undefined) viewObserver.observe(figure.value);
   base.value?.addEventListener('wheel', onWheel, { passive: false });
   schedule(true);
+  // The first frame is drawn once Vue has applied the measured canvas size, before the browser shows the canvas blank.
+  void nextTick(() => {
+    if (!mounted || !inView) return;
+    if (frame !== 0) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    render();
+  });
 });
 onUnmounted(() => {
+  mounted = false;
+  stopKeeping();
+  stopPreferring?.();
   observer?.disconnect();
+  viewObserver?.disconnect();
   base.value?.removeEventListener('wheel', onWheel);
   if (frame !== 0) cancelAnimationFrame(frame);
 });
@@ -768,12 +841,13 @@ const targets = computed(() => {
 const viewText = computed(() => [view.value.x0, view.value.x1, view.value.y0, view.value.y1].map((n) => Math.round(n)).join(','));
 
 function pickSubject(event: Event): void {
-  props.results.selectSubject(Number((event.target as HTMLSelectElement).value));
+  const sIdx = Number((event.target as HTMLSelectElement).value);
+  props.results.selectSubject(sIdx);
 }
 </script>
 
 <template>
-  <figure class="dot-plot" data-testid="dotplot">
+  <figure ref="figure" class="dot-plot" data-testid="dotplot">
     <div class="plot-tools tool-band">
       <label class="plot-subject">
         <span>Subject</span>
@@ -794,7 +868,8 @@ function pickSubject(event: Event): void {
         >Query {{ queryId }} ({{ withUnit(formatCount(queryLength), units.query) }}) against subject {{ subjectId }} ({{ withUnit(formatCount(subjectLength), units.subject) }}).</span
       >
     </figcaption>
-    <div ref="stage" class="plot-stage">
+    <div class="plot-stage">
+      <div ref="ruler" class="plot-ruler" />
       <!-- As tall as the canvas, and the popup when it is under the plot. -->
       <div class="plot-layers" :style="{ width: `${canvasWidth}px` }">
         <canvas
@@ -864,19 +939,19 @@ function pickSubject(event: Event): void {
       </div>
     </div>
     <p v-if="!size.toScale" class="muted small plot-note" data-testid="dotplot-scale-note">
-      Axes not to scale: the shorter sequence is drawn {{ Math.min(size.width, size.height) }} px long so that its HSPs can be seen.
+      Axes not to scale.
     </p>
     <ul class="plot-legend">
-      <li><span class="plot-swatch" :style="{ background: COLORS.forward }" />Forward: both sequences in the same direction</li>
-      <li><span class="plot-swatch" :style="{ background: COLORS.reverse }" />Reverse: one sequence on its minus strand (or reverse frame)</li>
-      <li v-if="hasUnknown"><span class="plot-swatch" :style="{ background: COLORS.unknown }" />One letter: the HSP record does not say its strand</li>
+      <li><span class="plot-swatch" :style="{ background: COLORS.forward }" />Forward</li>
+      <li><span class="plot-swatch" :style="{ background: COLORS.reverse }" />Reverse</li>
+      <li v-if="hasUnknown"><span class="plot-swatch" :style="{ background: COLORS.unknown }" />One letter: strand unknown</li>
       <li class="plot-legend-group">
         Identity (%, whole part):
         <span v-for="item in IDENTITY_CLASSES" :key="item.label" class="plot-legend-item"
           ><span class="plot-swatch" :style="{ background: COLORS.forward, opacity: item.opacity }" />{{ item.label }}</span
         >
       </li>
-      <li v-if="selected" data-testid="dotplot-legend-selected"><span class="plot-swatch plot-swatch-selected" />Yellow halo: the selected HSP</li>
+      <li v-if="selected" data-testid="dotplot-legend-selected"><span class="plot-swatch plot-swatch-selected" />Selected HSP</li>
     </ul>
     <p v-if="selected" class="muted small" data-testid="dotplot-selected">{{ selectedText }}</p>
     <p class="visually-hidden" aria-live="polite" data-testid="dotplot-spoken">{{ stepped && !popupOpen ? selectedText : '' }}</p>

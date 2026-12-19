@@ -1,0 +1,15 @@
+# TBLASTN 2.17.0+
+# Query: qp1 query protein one
+# Database: tests/db_search/ids/nfound_v5
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qp1	AF000050.1	90.909	66	6	0	1	66	46	243	6.03e-49	128
+qp1	AF000050.1	90.909	66	6	0	1	66	46	243	1.96e-47	126
+# TBLASTN 2.17.0+
+# Query: qp2 unrelated protein (no hits expected)
+# Database: tests/db_search/ids/nfound_v5
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qp2	AF000050.1	33.333	12	8	0	22	33	435	470	2.2	12.3
+qp2	AF000050.1	33.333	12	8	0	22	33	435	470	2.2	12.3
+# BLAST processed 2 queries

@@ -1,0 +1,150 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s.fna
+           1 sequences; 9,498 total letters
+
+
+
+Query= qf probe
+
+Length=1012
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              613     0.0  
+
+
+>s1 probe
+Length=9498
+
+ Score = 613 bits (1581),  Expect = 0.0, Method: Compositional matrix adjust.
+ Identities = 199/400 (50%), Positives = 387/400 (97%), Gaps = 0/400 (0%)
+ Frame = +1
+
+Query  1     VRAHEHGAMRSQQEAPVWEPESVMHVAGASDEQTSMCHPMTAMQMHVRMERCEAGGTPQC  60
+             VRAHEHGAMRSQQEAPVWEPESVMHVAGASDEQTSMCHPMTAMQMHVRMERCEAGGTPQC
+Sbjct  121   VRAHEHGAMRSQQEAPVWEPESVMHVAGASDEQTSMCHPMTAMQMHVRMERCEAGGTPQC  300
+
+Query  61    ACECSMGWGTQDTWGGGREMHADCHVHAESGRPEEPGHADPGDADSAEDPHMWTCGQPVR  120
+             ACECSM WGTQDTWGGGREMHADCHVHAESGRPEEPGHADPGDADSAEDPHMWTCGQPVR
+Sbjct  301   ACECSMXWGTQDTWGGGREMHADCHVHAESGRPEEPGHADPGDADSAEDPHMWTCGQPVR  480
+
+Query  121   HQSADVERWHAPVGQRMHVMTMCPCQSSCQDHPSWRPVRREGTVMWWVHPCSSECVVHTM  180
+             HQSADVERWHAPVGQRMHVMTMCPCQSSCQDHPSWRPVRREGTVMWWVHPCSSECVVHTM
+Sbjct  481   HQSADVERWHAPVGQRMHVMTMCPCQSSCQDHPSWRPVRREGTVMWWVHPCSSECVVHTM  660
+
+Query  181   HVCQVCQMTCSPGSVSMAGWWGWGWGWGWGWGEERQVDQQDMVEQRVVEWDWRWVRMRQR  240
+             HVCQVCQMTCSPGSVSMAGW            ++++++++++++++++++++++++++++
+Sbjct  661   HVCQVCQMTCSPGSVSMAGWPIPIPIPIPIPIQQKEIEEEELIQEKIIQYEYKYIKLKEK  840
+
+Query  241   WHEVDDVRHDEVEDVHVQQEDVQVDMVQHVWREMVMRQHRQDVRVWVVRMRHQMRVVHVH  300
+             ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Sbjct  841   YYQIEEIKYEQIQEIYIEEQEIEIELIEYIYKQLILKEYKEEIKIYIIKLKYELKIIYIY  1020
+
+Query  301   QEHVEQQRDERMHRWHEEHWWDHWHWQMMRWDWMERDEMQQDHWVDDWDREEWEVVDVQW  360
+             ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Sbjct  1021  EQYIQEEKEQKLYKYYQQYYYEYYYYELLKYEYLQKEQLEEEYYIEEYEKQQYQIIEIEY  1200
+
+Query  361   DWMEDWMMQHVQWEVEVDHMQVMMRDREVMEVRDDMMRMM  400
+             ++++++++++++++++++++++++++++++++++++++++
+Sbjct  1201  EYLQEYLLEYIEYQIQIEYLEILLKEKQILQIKEELLKLL  1320
+
+
+ Score = 18.5 bits (36),  Expect = 9.3, Method: Compositional matrix adjust.
+ Identities = 5/20 (25%), Positives = 8/20 (40%), Gaps = 0/20 (0%)
+ Frame = -1
+
+Query  404   WEEWHMEQMQVHHEQVQWMH  423
+             +   H     +HH    +MH
+Sbjct  5430  FGTMHTGMFPIHHATPFFMH  5371
+
+
+ Score = 18.5 bits (36),  Expect = 9.7, Method: Compositional matrix adjust.
+ Identities = 5/18 (28%), Positives = 10/18 (56%), Gaps = 0/18 (0%)
+ Frame = -3
+
+Query  518   RVVMHMHRVHMDRVVMHM  535
+               V+H+  +H D  V+ +
+Sbjct  2395  NTVLHIQFLHTDNTVLFL  2342
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.132    0.526    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 2985367
+
+
+Query= qb probe
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              122     4e-38
+
+
+>s1 probe
+Length=9498
+
+ Score = 122 bits (306),  Expect = 4e-38, Method: Compositional matrix adjust.
+ Identities = 59/60 (98%), Positives = 59/60 (98%), Gaps = 0/60 (0%)
+ Frame = +1
+
+Query  1     CVRACGETVQGVTGDTWQTDPPAVHEEWRGMVDWEHARVHRAEDTSGHEMSWHSSSVCVG  60
+             CVRACGETVQGVTGDTWQTDPPAVHEEWRG VDWEHARVHRAEDTSGHEMSWHSSSVCVG
+Sbjct  5302  CVRACGETVQGVTGDTWQTDPPAVHEEWRGXVDWEHARVHRAEDTSGHEMSWHSSSVCVG  5481
+
+
+ Score = 15.0 bits (27),  Expect = 3.5, Method: Compositional matrix adjust.
+ Identities = 4/8 (50%), Positives = 6/8 (75%), Gaps = 0/8 (0%)
+ Frame = -2
+
+Query  51   SWHSSSVC  58
+            +WH+  VC
+Sbjct  674  TWHTCMVC  651
+
+
+ Score = 14.6 bits (26),  Expect = 4.8, Method: Compositional matrix adjust.
+ Identities = 4/8 (50%), Positives = 6/8 (75%), Gaps = 0/8 (0%)
+ Frame = -2
+
+Query  1     CVRACGET  8
+             C RAC ++
+Sbjct  5420  CTRACSQS  5397
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.129    0.461    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 100416
+
+
+  Database: s.fna
+    Posted date:  Nov 30, 2026  6:05 AM
+  Number of letters in database: 9,498
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

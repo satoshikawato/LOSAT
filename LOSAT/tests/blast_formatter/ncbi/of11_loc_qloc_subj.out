@@ -1,0 +1,272 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 10,
+          to 199,
+          strand both,
+          id genbank {
+            accession "AB000011",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              accession "AB000011",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000011.1| the query is s1"
+                }
+              }
+            },
+            title "the query is s1"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D884214FBAC0
+2F64BEACFB5890D6735F0B211ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB6187BA
+F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "AB000012",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000012.1| s2 in gb"
+                }
+              }
+            },
+            title "s2 in gb"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F97359E9886EBA19F38BFEE32146AD4E2102D884214FBAC0
+2F24BEACFB5890D6735F0B611ADDB9514CC7BCE21328FE5243BC26594FDC883CAFA2BAEB6187BA
+F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "AB000013",
+              version 2
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000013.2| s3 in gb"
+                }
+              }
+            },
+            title "s3 in gb"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 200,
+            seq-data ncbi2na '26594FDC88FCAFA2BAEB6187BAF2DBA67A4543E9BEF47570
+19A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 173093
+        }
+      },
+      program-options {
+        {
+          name "RequiredStart",
+          value integer 10
+        },
+        {
+          name "RequiredEnd",
+          value integer 199
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 190
+          },
+          {
+            id str "blast_score",
+            value int 190
+          },
+          {
+            id str "e_value",
+            value real { 190817999235701, 10, -115 }
+          },
+          {
+            id str "bit_score",
+            value real { 351983728177914, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 190
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "AB000011",
+              version 1
+            },
+            genbank {
+              accession "AB000011",
+              version 1
+            }
+          },
+          starts {
+            10,
+            10
+          },
+          lens {
+            190
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 175
+          },
+          {
+            id str "blast_score",
+            value int 175
+          },
+          {
+            id str "e_value",
+            value real { 415980900201219, 10, -107 }
+          },
+          {
+            id str "bit_score",
+            value real { 324283983392846, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 185
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "AB000011",
+              version 1
+            },
+            genbank {
+              accession "AB000012",
+              version 1
+            }
+          },
+          starts {
+            10,
+            10
+          },
+          lens {
+            190
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 173093",
+      "Effective search space used: 173093",
+      "Length adjustment: 11"
+    }
+  }
+}

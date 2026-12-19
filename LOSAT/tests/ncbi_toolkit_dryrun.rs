@@ -10,8 +10,8 @@
 //! command line writes to its standard error (the example ends every failure with exit status
 //! 1). rpsblast and rpstblastn are not in the library (`api::Program`).
 //!
-//! NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296 (quoted at
-//! `cli::main_entry`) and 926-1001 (quoted at `ncbi_environment::preparse`).
+//! NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296 (cited at
+//! `cli::main_entry`) and 926-1001 (cited at `ncbi_environment::preparse`).
 
 #![cfg(unix)]
 
@@ -21,6 +21,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use crate::library_examples::example_binary;
+
+mod temp_support;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -65,10 +68,9 @@ fn in_library(program: &str) -> bool {
 /// `run_in` of `binary` (the command line, or the library's example).
 fn run_binary_in(binary: &Path, dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut command = Command::new(binary);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut command, "/nonexistent");
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
         .envs(envs.iter().copied())
         .current_dir(dir)
         .args(words)
@@ -164,8 +166,8 @@ fn words_of<'a>(
 /// read (a missing `-query`, `-in` or `-db`, or none), no file is made or truncated (`-out`), a
 /// setting that NCBI reads in `Run` (`BL2SEQ_LEGACY`) is not looked at: nothing written, exit
 /// status 0. The registry and environment settings that LOSAT refuses in a run are refused with
-/// `-dryrun` too (line RG DECISIONS E1b-6: some of them, `DIAG_POST_LEVEL` and the registry's
-/// `[DEBUG]`, make NCBI write `DryRun`'s `Info` post).
+/// `-dryrun` too (line RG DECISIONS E1b-6: some of them, such as the registry's `[DEBUG]`
+/// entries, make NCBI write `DryRun`'s `Info` post).
 #[test]
 fn a_dry_run_reads_the_arguments_and_runs_nothing() {
     let dir = scratch("nothing");
@@ -271,10 +273,11 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
         for (registry, envs) in [
             ("[BLAST]\nLONG_SEQID=1\n", &[][..]),
             ("[DEBUG]\nDIAG_POST_LEVEL=Info\n", &[]),
-            ("", &[("DIAG_POST_LEVEL", "Info")]),
+            ("", &[("NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL", "Info")]),
+            ("", &[("OBJECTS_PACK_TEXTID", "0")]),
         ] {
             if !registry.is_empty() {
-                fs::write(dir.join(".ncbirc"), registry).unwrap();
+                fs::write(dir.join(SYSTEM_WIDE_REGISTRY), registry).unwrap();
             }
             let plain = run_in(&dir, &words_of(program, words, &["-out", "o"], false), envs);
             let dry = run_in(&dir, &words_of(program, words, &["-dryrun"], false), envs);
@@ -314,7 +317,7 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
                     "{program} {registry:?} {envs:?}: the library"
                 );
             }
-            let _ = fs::remove_file(dir.join(".ncbirc"));
+            let _ = fs::remove_file(dir.join(SYSTEM_WIDE_REGISTRY));
             let _ = fs::remove_file(dir.join("o"));
         }
     }
@@ -368,10 +371,8 @@ fn a_dry_run_makes_the_logfile() {
 /// NCBI BLAST+ 2.17.0 (probes `dry_argerr`, `dry_unk`, `dry_badtask`, `dry_incompat`,
 /// `dry_outval`, `dry_after_dd`, `dry_eq`, `dry_pos`, `makeblastdb.dry_argerr`,
 /// `makeblastdb.dry_nodbtype`, `blastdbcmd.dry_argerr`, `blastdbcmd.dry_excl`): an error in the
-/// arguments' definitions is NCBI's USAGE and exit status 1 with `-dryrun` as without it. In
-/// LOSAT it is the same error as without `-dryrun`: the parser's message and exit status 2
-/// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 1), NCBI's bytes in blastdbcmd (whose reader is
-/// NCBI's).
+/// arguments' definitions is NCBI's USAGE and exit status 1 with `-dryrun` as without it, in
+/// LOSAT too: every program's reader is NCBI's (line RG item K4i).
 #[test]
 fn argument_errors_are_reported_as_without_dryrun() {
     let dir = scratch("argerr");
@@ -386,7 +387,7 @@ fn argument_errors_are_reported_as_without_dryrun() {
             "blastdbcmd" => errors.extend([&["-line_length", "0"][..], &["-info"]]),
             _ => errors.extend([&["-evalue", "abc"][..], &["-task", "bogus"]]),
         }
-        let status = if program == "blastdbcmd" { 1 } else { 2 };
+        let status = 1;
         for error in errors {
             let plain = run_in(&dir, &words_of(program, words, error, false), &[]);
             let mut dry_words = words_of(program, words, error, false);
@@ -432,8 +433,14 @@ fn argument_errors_are_reported_as_without_dryrun() {
     ];
     for words in [&words[..], &[&words[..], &["-dryrun"]].concat()] {
         let run = run_in(&dir, words, &[]);
-        assert_eq!(run.status.code(), Some(2), "{words:?}: {run:?}");
-        assert!(text(&run.stderr).contains("-no_taxid_expansion"), "{run:?}");
+        assert_eq!(run.status.code(), Some(1), "{words:?}: {run:?}");
+        let posts = text(&run.stderr);
+        assert!(
+            posts.contains("Incompatible with argument:  `")
+                && posts.contains("no_taxid_expansion")
+                && posts.contains("window_masker_taxid"),
+            "{run:?}"
+        );
     }
     // makeblastdb's `-dbtype` is mandatory.
     let dry = run_in(
@@ -448,11 +455,14 @@ fn argument_errors_are_reported_as_without_dryrun() {
         ],
         &[],
     );
-    assert_eq!(dry.status.code(), Some(2), "{dry:?}");
+    assert_eq!(dry.status.code(), Some(1), "{dry:?}");
     let _ = fs::remove_dir_all(&dir);
 }
 
-const SECTION_REPORT: &str = "Error: (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\n";
+/// NCBI's text in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+fn section_report() -> String {
+    losat::wording::losat_text("Error: (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\n").into_owned()
+}
 
 /// NCBI BLAST+ 2.17.0 (probes `dry_conf_missing`, `dry_conf_bad`, `dry_ini_bad`, `dry_h`,
 /// `dry_help`, `dry_ver`): the configuration is loaded before the arguments are read, `-dryrun`
@@ -501,7 +511,7 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
             let bad = run_in(&dir, &bad_words, &[]);
             assert_eq!(
                 (bad.status.code(), text(&bad.stderr)),
-                (Some(2), SECTION_REPORT.repeat(2)),
+                (Some(2), section_report().repeat(2)),
                 "{program} -conffile"
             );
             if in_library(program) {
@@ -514,7 +524,7 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
             let bad = run_in(&dir, &bad_words, &[]);
             assert_eq!(
                 (bad.status.code(), text(&bad.stderr)),
-                (Some(2), SECTION_REPORT.repeat(2)),
+                (Some(2), section_report().repeat(2)),
                 "{program} .ini"
             );
             if in_library(program) {
@@ -546,11 +556,9 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
         } else if in_library(program) {
             assert_eq!(library.status.code(), Some(1), "{program}");
             assert!(
-                text(&library.stderr).contains(
-                    "the NCBI C++ Toolkit option -version runs on the command line of LOSAT's"
-                ) && text(&library.stderr).contains(
-                    "the library API and the Web engine do not write NCBI's version text"
-                ),
+                text(&library.stderr).contains("the option -version runs on the command line")
+                    && text(&library.stderr).contains("only: the library API")
+                    && text(&library.stderr).contains("not write NCBI's version text"),
                 "{program}: {library:?}"
             );
         }

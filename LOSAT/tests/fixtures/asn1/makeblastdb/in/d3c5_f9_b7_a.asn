@@ -1,0 +1,8 @@
+Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } } }, { data cdregion { frame one }, except TRUE, product whole local str "P", location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, xref { { id local id 2 } }, except-text "trans-splicing" } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+    seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } }
+  }
+}

@@ -1,5 +1,7 @@
 # Product Decision: Bounded native-NCBI platform variance
 
+New entries go into `PD-NCBI-PLATFORM-VARIANCE.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-NCBI-PLATFORM-VARIANCE`
 - Version: 1.4
 - Date: 2026-09-02 (1.1: 2026-10-12, 1.2 and 1.3: 2026-10-14, 1.4: 2026-10-27, see Amendments)

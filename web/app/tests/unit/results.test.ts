@@ -1,12 +1,15 @@
 // The results screen's domain and application parts (S13): the HSP table and its index,
 // sorting and filtering with engine values, the limits and the orientation, the
 // verification badge, and the ResultsBrowser's selection by HSP identity.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
-import type { AppState, RunView } from '../../src/application/coordinator';
-import { noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
+import type { AppState, Coordinator, RunView, ToolRunView } from '../../src/application/coordinator';
+import { noHspReason, optionGrammar, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
+import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
+import { recordName, subjectLength } from '../../src/domain/dataset';
 import { headingTitle } from '../../src/domain/outfmt0';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
@@ -23,19 +26,27 @@ import {
 import {
   approvedExceptions,
   optionKey,
+  toolOptionGrammar,
+  toolOptionKey,
   verificationBadge,
   RANGE_VALUE,
   type BadgeInput,
   type VerificationTable,
 } from '../../src/domain/verification';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
+import { FakeEngine } from '../../src/infra/fake/fake-engine';
+import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
+import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import ResultsPanel from '../../src/ui/ResultsPanel.vue';
+import { optionText, renderHtml } from './support/ssr';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
 
 interface Spec {
   readonly q: number;
   readonly s: number;
+  readonly round?: number;
   readonly bits: number;
   readonly e: number;
   readonly coords: readonly [number, number, number, number];
@@ -43,6 +54,8 @@ interface Spec {
   readonly frames?: readonly [number | null, number | null];
   /** The outfmt 6 texts of the E value and the bit score, where they are not the numbers as JavaScript writes them. */
   readonly text?: { readonly e?: string; readonly bits?: string };
+  /** The outfmt 0 text of the subject's heading and of the HSP's section, where they are not the plain ones. */
+  readonly out0?: { readonly heading?: string; readonly section?: string };
 }
 
 const SPECS: readonly Spec[] = [
@@ -56,7 +69,7 @@ function makeRun(specs: readonly Spec[] = SPECS) {
   let out6 = '';
   let out0 = 'header\n';
   const records: HspRecord[] = [];
-  const ranks = new Map<number, number>();
+  const ranks = new Map<string, number>();
   const headings = new Map<string, [number, number]>();
   specs.forEach((spec, index) => {
     const [qs, qe, ss, se] = spec.coords;
@@ -64,16 +77,18 @@ function makeRun(specs: readonly Spec[] = SPECS) {
     const out6Start = out6.length;
     out6 += row;
     const shown = spec.shown ?? true;
-    const key = `${spec.q}:${spec.s}`;
+    const round = spec.round ?? 0;
+    const key = `${spec.q}:${round}:${spec.s}`;
     if (shown && !headings.has(key)) {
-      const heading = `> s${spec.s} subject number ${spec.s}\nLength=500\n\n`;
+      const heading = spec.out0?.heading ?? `> s${spec.s} subject number ${spec.s}\nLength=500\n\n`;
       headings.set(key, [out0.length, out0.length + heading.length]);
       out0 += heading;
     }
     const sectionStart = out0.length;
-    if (shown) out0 += ` Score = ${spec.bits} bits\n\nQuery  ${qs}  ACGT  ${qe}\n`;
-    const rank = ranks.get(spec.q) ?? 0;
-    ranks.set(spec.q, rank + 1);
+    if (shown) out0 += spec.out0?.section ?? ` Score = ${spec.bits} bits\n\nQuery  ${qs}  ACGT  ${qe}\n`;
+    const rankKey = `${spec.q}:${round}`;
+    const rank = ranks.get(rankKey) ?? 0;
+    ranks.set(rankKey, rank + 1);
     records.push({
       index,
       q_idx: spec.q,
@@ -94,6 +109,7 @@ function makeRun(specs: readonly Spec[] = SPECS) {
       out6: [out6Start, out6.length],
       out0: shown ? [sectionStart, out0.length] : null,
       out0_subject: shown ? headings.get(key)! : null,
+      ...(spec.round === undefined ? {} : { round: spec.round }),
     });
   });
   return { records, out6: new TextEncoder().encode(out6), out0: new TextEncoder().encode(out0) };
@@ -219,15 +235,33 @@ describe('the HSP table and its index', () => {
 });
 
 describe('hitLimits', () => {
+  // The hit list options have no default in NCBI's argument table (BLAST+ tells them given from not
+  // given): describe's `defaults` give the values that the engine resolves, by task.
+  const resolved = (value: string) => ({ resolvedDefault: { byTask: { blastp: value, 'blastp-short': value } } });
   const described = [
-    { flag: '-max_target_seqs', help: 'Maximum number of aligned sequences to keep [default: 500]' },
-    { flag: '-max_hsps', help: 'Maximum number of HSPs per subject' },
+    { flag: '-task', defaultValue: 'blastp' },
+    { flag: '-max_target_seqs', ...resolved('500') },
+    { flag: '-max_hsps' },
   ];
 
   it('reads the limits of the argv, or the default that the engine describes', () => {
-    expect(hitLimits(['blastp', '-query', 'q', '-subject', 's'], described)).toEqual({ maxTargetSeqs: 500 });
-    expect(hitLimits(['blastp', '-max_target_seqs', '5', '-max_hsps', '2'], described)).toEqual({ maxTargetSeqs: 5, maxHsps: 2 });
-    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', help: 'x', defaultValue: '100' }])).toEqual({ maxTargetSeqs: 100 });
+    expect(hitLimits(['blastp', '-query', 'q', '-subject', 's'], described, 'blastp')).toEqual({ maxTargetSeqs: 500 });
+    expect(hitLimits(['blastp', '-max_target_seqs', '5', '-max_hsps', '2'], described, 'blastp')).toEqual({ maxTargetSeqs: 5, maxHsps: 2 });
+    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', defaultValue: '100' }], undefined)).toEqual({ maxTargetSeqs: 100 });
+    // The run's task (RunSnapshot.task, resolved when the run was queued: WUX-3 W5) chooses the resolved value; '' for a
+    // program without -task.
+    const byTask = [{ flag: '-task', defaultValue: 'blastp' }, { flag: '-max_target_seqs', resolvedDefault: { byTask: { blastp: '500', 'blastp-short': '7' } } }];
+    expect(hitLimits(['blastp', '-task', 'blastp-short'], byTask, 'blastp-short')).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], byTask, 'blastp')).toEqual({ maxTargetSeqs: 500 });
+    expect(hitLimits(['tblastx'], [{ flag: '-max_target_seqs', resolvedDefault: { byTask: { '': '500' } } }], undefined)).toEqual({ maxTargetSeqs: 500 });
+    // The task is the snapshot's, not read again from the argv: a run whose task is not known (the engine could not
+    // describe the program when it was queued) claims no default by task.
+    expect(hitLimits(['blastp', '-task=blastp-short'], byTask, 'blastp-short')).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], byTask, undefined)).toEqual({});
+    // The engine's value for the task comes before NCBI's default, as in the search form (taskDefault).
+    const both = [{ flag: '-task', defaultValue: 'blastp' }, { flag: '-max_target_seqs', defaultValue: '500', resolvedDefault: { byTask: { 'blastp-short': '7' } } }];
+    expect(hitLimits(['blastp', '-task', 'blastp-short'], both, 'blastp-short')).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], both, 'blastp')).toEqual({ maxTargetSeqs: 500 });
   });
 
   // The tabular formats keep -max_target_seqs, else -num_alignments, else the default of -max_target_seqs;
@@ -236,10 +270,10 @@ describe('hitLimits', () => {
   it('reads the hit list sizes of -num_descriptions and -num_alignments', () => {
     const sized = [
       ...described,
-      { flag: '-num_descriptions', help: 'Number of descriptions [default: 500]' },
-      { flag: '-num_alignments', help: 'Number of alignments [default: 250]' },
+      { flag: '-num_descriptions', ...resolved('500') },
+      { flag: '-num_alignments', ...resolved('250') },
     ];
-    const limits = (...words: string[]) => hitLimits(['blastp', '-query', 'q', '-subject', 's', ...words], sized);
+    const limits = (...words: string[]) => hitLimits(['blastp', '-query', 'q', '-subject', 's', ...words], sized, 'blastp');
     // -num_alignments is the tabular formats' hit list; outfmt 0 keeps 500 (the larger of 500 and 3).
     expect(limits('-num_alignments', '3')).toEqual({
       maxTargetSeqs: 3,
@@ -271,12 +305,13 @@ describe('hitLimits', () => {
     // -max_target_seqs excludes both options: the same hit list in every format, no outfmt 0 entry.
     expect(limits('-max_target_seqs', '7')).toEqual({ maxTargetSeqs: 7 });
     // Without the described defaults, outfmt 0's size is not claimed (and a separate search is assumed).
-    expect(hitLimits(['blastp', '-num_descriptions', '3'], described).outfmt0).toEqual({ separate: true });
+    expect(hitLimits(['blastp', '-num_descriptions', '3'], described, 'blastp').outfmt0).toEqual({ separate: true });
   });
 
   it('claims no limit that it cannot read', () => {
-    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', help: 'Maximum number' }])).toEqual({});
-    expect(hitLimits(['blastp', '-max_target_seqs', '1e3'], [])).toEqual({});
+    // NCBI's help text states a default (Default = `500'), but the limits read no help text.
+    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs' }], 'blastp')).toEqual({});
+    expect(hitLimits(['blastp', '-max_target_seqs', '1e3'], [], undefined)).toEqual({});
   });
 });
 
@@ -411,9 +446,17 @@ describe('verificationBadge', () => {
 const DESCRIPTION: ProgramDescription = {
   program: 'blastn',
   formats: [0, 6, 7],
+  outfmts: [0, 6, 7],
+  fields: [['qseqid', 'query id']],
+  delimiter: true,
   parameters: [
     { flag: '-task', help: 'Task', takesValue: true, defaultValue: 'megablast' },
-    { flag: '-max_target_seqs', help: 'Maximum number of aligned sequences to keep (default: 500)', takesValue: true },
+    {
+      flag: '-max_target_seqs',
+      help: "Maximum number of aligned sequences to keep \n(value of 5 or more is recommended)\nDefault = `500'",
+      takesValue: true,
+      resolvedDefault: { byTask: { megablast: '500' } },
+    },
     { flag: '-max_hsps', help: 'Maximum number of HSPs per subject', takesValue: true },
   ],
 };
@@ -438,13 +481,15 @@ function setup(
     error?: string;
     snapshot?: Partial<RunSnapshot>;
     record?: Partial<RunRecord>;
+    result?: RunView['result'];
   } = {},
 ) {
   const run = makeRun(options.specs);
   const view: RunView = {
     snapshot: { ...snapshot('r1', options.argv), ...options.snapshot },
     status: options.status ?? 'completed',
-    record: { runtimePath: 'serial', threads: 1, ...(options.status === 'failed' ? { error: options.error ?? 'boom' } : {}), ...options.record },
+    record: { runtimePath: 'serial', threads: 1, messages: 'diagnostics', ...(options.status === 'failed' ? { error: options.error ?? 'boom' } : {}), ...options.record },
+    ...(options.result === undefined ? {} : { result: options.result }),
   };
   const runs = new Store<AppState>({ runs: [view] });
   const pending: Array<() => void> = [];
@@ -471,7 +516,7 @@ function setup(
     },
     describe: async () => DESCRIPTION,
     runs,
-    verification: { ncbi: '2.17.0', sources: [], programs: {} },
+    verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
   };
   const results = new ResultsBrowser(deps);
   return {
@@ -492,7 +537,161 @@ function setup(
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+// WUX-3 design §5.3 (review r6 L-r6-1): the one rule of whether a run's archive can be read, and from which output.
+describe('archiveOf', () => {
+  const own11 = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '11'];
+  const view = (
+    options: {
+      argv?: readonly string[];
+      status?: RunView['status'];
+      failed?: readonly FailedOutput[];
+      archiveLost?: ArchiveLoss;
+      result?: false;
+      /** The bytes of the run's archive (stream 13) or of its own -outfmt 11 (8; `null`: the run opened no stream 13). */
+      archiveBytes?: number | null;
+    } = {},
+  ): RunView => {
+    const own11Run = options.argv === own11;
+    const archiveBytes = options.archiveBytes === undefined ? 8 : options.archiveBytes;
+    return {
+      snapshot: snapshot('r1', options.argv),
+      status: options.status ?? 'completed',
+      record: { runtimePath: 'serial', threads: 1, messages: 'diagnostics' },
+      ...(options.result === false
+        ? {}
+        : {
+            result: {
+              runId: 'r1',
+              byteLengths: { 0: 1, 6: 1, 7: 1, ...(own11Run ? { [CUSTOM_OUTPUT]: archiveBytes ?? 0 } : {}) },
+              hitCount: 0,
+              failed: options.failed ?? [],
+              ...(options.archiveLost === undefined ? {} : { archiveLost: options.archiveLost }),
+              ...(own11Run || options.archiveLost !== undefined || archiveBytes === null ? {} : { archiveByteLength: archiveBytes }),
+            },
+          }),
+    };
+  };
+
+  it('gives stream 13 where the run stored its archive, and why not where the result reports it lost', () => {
+    expect(archiveOf(view())).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveOf(view({ archiveLost: { reason: 'storage-full' } }))).toEqual({ lost: { reason: 'storage-full' } });
+    expect(archiveOf(view({ archiveLost: { reason: 'failed', error: 'diagnostics' } }))).toEqual({ lost: { reason: 'failed', error: 'diagnostics' } });
+    // The failure of an output of the run is not the archive's.
+    expect(archiveOf(view({ failed: [{ output: 6, error: 'diagnostics' }] }))).toEqual({ output: ARCHIVE_STREAM });
+  });
+
+  it('gives the output of an own -outfmt 11, or where its error is when the run could not write it', () => {
+    expect(archiveOf(view({ argv: own11 }))).toEqual({ output: CUSTOM_OUTPUT });
+    expect(archiveOf(view({ argv: own11, failed: [{ output: CUSTOM_OUTPUT, error: 'diagnostics' }] }))).toEqual({
+      lost: { reason: 'failed', error: 'diagnostics' },
+    });
+    expect(archiveOf(view({ argv: own11, failed: [{ output: 0, error: 'diagnostics' }] }))).toEqual({ output: CUSTOM_OUTPUT });
+  });
+
+  it('gives none for an archive of no bytes: an engine that writes none, or a run that searched nothing (D-33-1)', () => {
+    expect(archiveOf(view({ archiveBytes: 0 }))).toBeUndefined();
+    expect(archiveOf(view({ archiveBytes: null }))).toBeUndefined();
+    expect(archiveOf(view({ argv: own11, archiveBytes: 0 }))).toBeUndefined();
+    // Bytes, however few, are an archive.
+    expect(archiveOf(view({ archiveBytes: 1 }))).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveOf(view({ argv: own11, archiveBytes: 1 }))).toEqual({ output: CUSTOM_OUTPUT });
+  });
+
+  it('gives none for a run that is not a completed search with a result', () => {
+    // A failed run keeps the outputs written before its error, and no archive (the engine discards it).
+    expect(archiveOf(view({ status: 'failed' }))).toBeUndefined();
+    expect(archiveOf(view({ argv: own11, status: 'failed' }))).toBeUndefined();
+    expect(archiveOf(view({ status: 'running', result: false }))).toBeUndefined();
+    expect(archiveOf(view({ result: false }))).toBeUndefined();
+    const tool: ToolRunView = {
+      snapshot: { kind: 'tool', runId: 't1', number: 2, tool: 'blast_formatter', stage: 'format', argv: ['blast_formatter'], directory: [], queuedAt: 0 },
+      status: 'completed',
+      record: { runtimePath: 'serial', exitStatus: 0 },
+    };
+    expect(archiveOf(tool)).toBeUndefined();
+  });
+
+  // WUX-3 design §5.4: the one rule of what is served as the run wrote it (`Coordinator.format`, the Outputs, Download All).
+  it('keptOutputOf: 0, 6 and 7 without words and the own value are served as stored; 11 and the rest are not', () => {
+    expect(['0', '6', '7', ' 6 '].map((value) => keptOutputOf(view(), value))).toEqual([0, 6, 7, 6]);
+    expect(['6 qseqid', '5', '11', '10', '0 qseqid'].map((value) => keptOutputOf(view(), value))).toEqual([undefined, undefined, undefined, undefined, 0]);
+    const own = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '6 qseqid sseqid'];
+    expect(keptOutputOf(view({ argv: own }), '6 qseqid sseqid')).toBe(CUSTOM_OUTPUT);
+    expect(keptOutputOf(view({ argv: own }), '6')).toBe(6);
+    // The own -outfmt 11 is the archive: it is served through `archiveOf`, not as a kept output.
+    expect(keptOutputOf(view({ argv: own11 }), '11')).toBe(CUSTOM_OUTPUT);
+    // An output that a failed run did not keep is not served.
+    const failed = view({ status: 'failed', failed: [{ output: 6, error: 'run' }] });
+    expect(keptOutputOf(failed, '6')).toBeUndefined();
+    expect(keptOutputOf(failed, '0')).toBe(0);
+    expect(keptOutputOf(view({ result: false }), '0')).toBeUndefined();
+  });
+
+  // WUX-3 design §5.2: why the formats made from a lost archive cannot be had, with where the engine's error is.
+  it('archiveLostParts: the storage was full, or the archive was not written and where its error is', () => {
+    const run = view();
+    const text = (loss: ArchiveLoss) => archiveLostParts(loss, run).map((part) => part.text).join('');
+    expect(text({ reason: 'storage-full' })).toBe(
+      'The archive of this run was not stored (storage full); run the search again to make other formats.',
+    );
+    expect(text({ reason: 'failed', error: 'diagnostics' })).toBe(
+      'The archive of this run was not written (its error is under Warnings in Run details), so other formats cannot be made.',
+    );
+  });
+});
+
+describe("the Run select's options (ResultsPanel)", () => {
+  it('name each run by its number, its Job Title when it has one, the program and the inputs (B-4)', async () => {
+    const { results } = setup();
+    const run = (number: number, title: string | undefined, status: RunView['status'] = 'completed'): RunView => ({
+      snapshot: { ...snapshot(`r${number}`), number, ...(title === undefined ? {} : { title }) },
+      status,
+      record: {},
+    });
+    const runs = [run(1, undefined), run(2, 'Strict E-value 1e-10'), run(3, '   '), run(4, '  Live compare ', 'running')];
+    // The panel reads `coordinator.state` (the formats being made) when it is set up: a state without any.
+    const coordinator = { state: new Store<AppState>({ runs }) } as unknown as Coordinator;
+    const html = await renderHtml(ResultsPanel, { coordinator, results, runs });
+    expect(optionText(html, 'run-1-option')).toBe('Run 1 · BLASTN · x.fa vs x.fa');
+    expect(optionText(html, 'run-2-option')).toBe('Run 2 · Strict E-value 1e-10 · BLASTN · x.fa vs x.fa');
+    expect(optionText(html, 'run-3-option')).toBe('Run 3 · BLASTN · x.fa vs x.fa');
+    expect(optionText(html, 'run-4-option')).toBe('Run 4 · Live compare · BLASTN · x.fa vs x.fa (running)');
+  });
+});
+
 describe('ResultsBrowser', () => {
+  it('uses RunRecord.readRecords for query and subject metadata when an assembled input read differently (D17)', async () => {
+    const { results } = setup({
+      record: {
+        readRecords: {
+          query: [
+            { id: 'q0', length: 120 },
+            { id: 'q1', length: 180 },
+            { id: 'q2', length: 90 },
+          ],
+          subject: [
+            { id: 's0', length: 300 },
+            { id: 's1', length: 310 },
+            { id: 's2', length: 320 },
+          ],
+        },
+      },
+    });
+    await results.open('r1');
+    await settle();
+    const state = results.state.get();
+    expect(state.queries.map((q) => [q.id, q.length])).toEqual([
+      ['q0', 120],
+      ['q1', 180],
+      ['q2', 90],
+    ]);
+    expect(state.subjects.map((s) => [s.recordId, s.length])).toEqual([
+      ['s1', 310],
+      ['s0', 300],
+      ['s2', 320],
+    ]);
+  });
+
   it('opens a run on its first query with hits, its first subject and HSP, and reads the HSP as written', async () => {
     const { results } = setup();
     await results.open('r1');
@@ -508,7 +707,7 @@ describe('ResultsBrowser', () => {
       [0, 's0', '70', 1, true],
       [2, 's2', '70', 1, false],
     ]);
-    expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 0 });
+    expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 0 });
     expect(state.hsps.map((h) => [h.id.rank, h.orientation])).toEqual([
       [0, 'forward'],
       [1, 'reverse'],
@@ -518,13 +717,13 @@ describe('ResultsBrowser', () => {
     expect(state.detail!.row).toBe('q0\ts1\t99.000\t50\t0\t0\t1\t50\t101\t150\t1e-20\t90\n');
     expect(state.outfmt0Subjects).toBe(2);
     expect(state.atSubjectLimit).toBe(false);
-    expect(state.loaded!.badge.level).toBe('outside');
+    expect(state.loaded!.badge!.level).toBe('outside');
   });
 
   it('follows an HSP of another subject, and shows a query without hits', async () => {
     const { results } = setup();
     await results.open('r1');
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 3 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 3 });
     await settle();
     let state = results.state.get();
     expect(state.sIdx).toBe(2);
@@ -543,14 +742,14 @@ describe('ResultsBrowser', () => {
     await results.open('r1');
     await settle();
     hold(true);
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 1 });
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 2 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 1 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 2 });
     // The reads for rank 2 answer first: rank 1's detail arrives last, and is dropped.
     release(true);
     await settle();
     hold(false);
     const { detail, hsp } = results.state.get();
-    expect(hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 2 });
+    expect(hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 2 });
     expect(detail!.id).toEqual(hsp);
     expect(detail!.section).toBe(' Score = 70 bits\n\nQuery  5  ACGT  45\n');
   });
@@ -585,11 +784,11 @@ describe('ResultsBrowser', () => {
   it('keeps the selected HSP through a filter that shows it, and moves off one that hides it', async () => {
     const { results } = setup();
     await results.open('r1');
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 1 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 1 });
     results.setFilters({ maxEValue: 1e-4 });
-    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 1 });
+    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 1 });
     results.setFilters({ maxEValue: 1e-10 });
-    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 0 });
+    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 0 });
     expect(results.state.get().hidden).toEqual({ subjects: 0, hsps: 1 });
     results.setFilters({ minBitScore: 1000 });
     const state = results.state.get();
@@ -608,7 +807,7 @@ describe('ResultsBrowser', () => {
     let state = results.state.get();
     expect(state.queries.map((q) => q.id)).toEqual(['q0']);
     expect(state.qIdx).toBe(0);
-    expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 0 });
+    expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 0 });
     expect(state.queryTotals).toEqual({ subjects: 3, hsps: 4 });
 
     results.setFilters({ queryText: 'none' });
@@ -623,6 +822,52 @@ describe('ResultsBrowser', () => {
     expect(state.queryTotals).toEqual({ subjects: 0, hsps: 0 });
     results.setFilters({ queryText: 'q' });
     expect(results.state.get().qIdx).toBe(1);
+  });
+
+  // line WQA's sweep, D7, 2026-11-19: a run of -parse_deflines names its records by the IDs that its
+  // outputs show (the run record's shownIds), in the query list and in the filters.
+  it('lists and filters the records of a -parse_deflines run by the IDs that the outputs show', async () => {
+    const { results } = setup({ record: { shownIds: { query: ['AB000001.1', 'AB000002.1'], subject: ['NP_1.1', 'NP_2.1', 'NP_3.1'] } } });
+    await results.open('r1');
+    expect(results.state.get().queries.map((q) => q.id)).toEqual(['AB000001.1', 'AB000002.1']);
+    results.setFilters({ queryText: 'ab000002' });
+    expect(results.state.get().queries.map((q) => q.id)).toEqual(['AB000002.1']);
+    results.setFilters({ queryText: 'AB000001', subjectText: 'np_1.1' });
+    expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([0]);
+  });
+
+  // Decision D-53-1 (WUX-3 W1 review round 2, Medium-B, 2026-12-16): a subject that the run found as a query is shown as
+  // that query in every row; the Engine worker puts the found query's ID into the run's shownIds (ABI v2 §9 *found*), and
+  // the app names the subject by it, as the rows do.
+  it('names a subject that the run found as a query by the found query\'s ID', async () => {
+    const shownIds = { query: ['KCW91004.1'], subject: ['kco1', 'KCW91004.1', 'kcb3'] };
+    const { results, view } = setup({ record: { shownIds } });
+    await results.open('r1');
+    expect(recordName('KCW91004', 'subject', 1, view.record.shownIds)).toBe('KCW91004.1');
+    results.setFilters({ subjectText: 'kcw91004.1' });
+    expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([1]);
+    results.setFilters({ subjectText: 'kcb3' });
+    expect(results.state.get().subjects.map((s) => s.sIdx)).toEqual([2]);
+  });
+
+  // Decision D-53-2 (WUX-3 W1 review round 3, Low-C, 2026-12-17): every output shows a subject that the run found as a
+  // query with the found query's letters (outfmt 6 slen, outfmt 0 Length=: 960 for the record gb|KCW91004| of 360); the
+  // run's shownIds keep them (ABI v2 §9 *found*), and the app shows and sorts the subject by them, as the outputs do.
+  it("shows a subject that the run found as a query with the found query's letters", async () => {
+    const shownIds = { query: ['KCW91004.1', 'q1'], subject: ['kco1', 'KCW91004.1', 'kcb3'], subjectLengths: { 1: 960 } };
+    const { results, view } = setup({ record: { shownIds } });
+    await results.open('r1');
+    const lengths = () => new Map(results.state.get().subjects.map((s) => [s.sIdx, s.length]));
+    expect(lengths()).toEqual(new Map([[0, 500], [1, 960], [2, 500]]));
+    results.setSubjectSort({ key: 'length', descending: true });
+    expect(results.state.get().subjects[0]!.sIdx).toBe(1);
+    results.setSubjectSort({ key: 'length', descending: false });
+    expect(results.state.get().subjects.at(-1)!.sIdx).toBe(1);
+    // The run's header (ResultsPanel's results-subject-length) reads it with the same function.
+    expect(subjectLength(500, 1, view.record.shownIds)).toBe(960);
+    expect(subjectLength(500, 0, view.record.shownIds)).toBe(500);
+    expect(subjectLength(500, 1, { query: [], subject: [] })).toBe(500);
+    expect(subjectLength(500, 1, undefined)).toBe(500);
   });
 
   it('opens another run without view filters, and keeps them for the same run', async () => {
@@ -651,27 +896,82 @@ describe('ResultsBrowser', () => {
   it('shows why a run has no results, and opens it when it completes', async () => {
     const failed = setup({ status: 'failed' });
     await failed.results.open('r1');
-    expect(failed.results.state.get()).toMatchObject({ phase: 'unavailable', message: 'Run 1 failed: boom. A failed run keeps no results.' });
+    expect(failed.results.state.get()).toMatchObject({ phase: 'unavailable', message: 'Run 1 failed: boom. It keeps no outputs.' });
 
     // One full stop at the end of the reason, whatever it ends with (WA-RN-02).
     for (const [error, said] of [
       ['Earlier results are kept.', 'Earlier results are kept.'],
-      ['BLAST engine error: Warning: Sequence contains no data \n', 'BLAST engine error: Warning: Sequence contains no data.'],
+      ['LOSAT engine error: Warning: Sequence contains no data \n', 'LOSAT engine error: Warning: Sequence contains no data.'],
       ['Is it full?', 'Is it full?'],
       ['The file (see the log.)', 'The file (see the log.)'],
       ['', 'no reason was recorded.'],
     ] as const) {
       const run = setup({ status: 'failed', error });
       await run.results.open('r1');
-      expect(run.results.state.get().message).toBe(`Run 1 failed: ${said} A failed run keeps no results.`);
+      expect(run.results.state.get().message).toBe(`Run 1 failed: ${said} It keeps no outputs.`);
     }
 
     // A failed run that made the file of its -logfile keeps it (line RG E1w-3b).
-    const logged = setup({ status: 'failed', error: 'BLAST engine error: The average subject length is too short', record: { runFiles: [{ name: 'run.log', bytes: new Uint8Array([65]) }] } });
+    const logged = setup({ status: 'failed', error: 'LOSAT engine error: The average subject length is too short', record: { runFiles: [{ name: 'run.log', bytes: new Uint8Array([65]) }] } });
     await logged.results.open('r1');
     expect(logged.results.state.get().message).toBe(
-      'Run 1 failed: BLAST engine error: The average subject length is too short. A failed run keeps no results. It keeps the file of its -logfile, run.log.',
+      'Run 1 failed: LOSAT engine error: The average subject length is too short. It keeps the file of its -logfile, run.log.',
     );
+    // ...and its search strategy file, each under its option (line RG item F1w).
+    const both = setup({
+      status: 'failed',
+      error: 'LOSAT engine error: x',
+      record: {
+        runFiles: [
+          { name: 'out/s.asn', bytes: new Uint8Array(), option: 'export_search_strategy' },
+          { name: 'run.log', bytes: new Uint8Array([65]) },
+        ],
+      },
+    });
+    await both.results.open('r1');
+    expect(both.results.state.get().message).toBe(
+      'Run 1 failed: LOSAT engine error: x. It keeps the file of its -export_search_strategy, out/s.asn. It keeps the file of its -logfile, run.log.',
+    );
+    // A failed run keeps the warnings written before its error (line WQA's sweep, D3, 2026-11-19); white space alone is none.
+    const warned = setup({
+      status: 'failed',
+      error: 'LOSAT engine error: The average subject length is too short',
+      record: { diagnostics: 'Warning: [blastn] Subject_1 empty record: Subject sequence contains no data\n' },
+    });
+    await warned.results.open('r1');
+    expect(warned.results.state.get().message).toBe(
+      'Run 1 failed: LOSAT engine error: The average subject length is too short. It keeps the warnings written before the error.',
+    );
+    const blank = setup({ status: 'failed', error: 'boom', record: { diagnostics: '\n' } });
+    await blank.results.open('r1');
+    expect(blank.results.state.get().message).toBe('Run 1 failed: boom. It keeps no outputs.');
+
+    // A failed run keeps the outputs written before its error (line WQA's sweep, D15, 2026-11-20): said when one holds bytes,
+    // with the others' words after it, and not said for an output of no bytes. The outputs that the engine dropped (place
+    // `run`) are not the run's.
+    const result = (lengths: { 0: number; 6: number; 7: number }, failed: readonly FailedOutput[]) => ({
+      runId: 'r1',
+      byteLengths: lengths,
+      hitCount: 0,
+      failed,
+    });
+    const dropped: readonly FailedOutput[] = [
+      { output: 6, error: 'run' },
+      { output: 7, error: 'run' },
+    ];
+    const wrote = setup({ status: 'failed', error: 'boom', result: result({ 0: 282, 6: 0, 7: 0 }, dropped), record: { diagnostics: 'Warning: x\n' } });
+    await wrote.results.open('r1');
+    expect(wrote.results.state.get().message).toBe('Run 1 failed: boom. It keeps the outputs written before the error. It keeps the warnings written before the error.');
+    expect(keptOutputs(wrote.view)).toEqual([0]);
+    const empty = setup({ status: 'failed', error: 'boom', result: result({ 0: 0, 6: 0, 7: 0 }, dropped) });
+    await empty.results.open('r1');
+    expect(empty.results.state.get().message).toBe('Run 1 failed: boom. It keeps no outputs.');
+    // The bytes of an output that the engine dropped do not count (they are none, but the rule is the engine's).
+    const lost = setup({ status: 'failed', error: 'boom', result: result({ 0: 0, 6: 9, 7: 0 }, dropped) });
+    await lost.results.open('r1');
+    expect(lost.results.state.get().message).toBe('Run 1 failed: boom. It keeps no outputs.');
+    // A completed run keeps every output of its argv.
+    expect(keptOutputs({ ...wrote.view, status: 'completed', result: result({ 0: 1, 6: 1, 7: 1 }, []) })).toEqual([0, 6, 7]);
 
     const running = setup({ status: 'running' });
     await running.results.open('r1');
@@ -680,6 +980,162 @@ describe('ResultsBrowser', () => {
     await settle();
     await settle();
     expect(running.results.state.get().phase).toBe('ready');
+  });
+
+  // The outputs that the run could not write, and where their errors are, are the engine's word (its signal of
+  // stream 9, `ResultSetRef.failed`), not a guess from their lengths or the program: outfmt 0 that failed alone in the
+  // search of the other formats, or whose search of its own (-num_alignments) failed; outfmt 6 and 7 that failed,
+  // which leave the run without HSP records; their errors on stream 3 or in the file of TBLASTX's -logfile, or nowhere
+  // (line WQA's sweep, D7, 2026-11-19 and 2026-11-20).
+  it('takes the outputs that could not be written, and where their errors are, from the engine', async () => {
+    const result = (failed: readonly FailedOutput[], out0 = 0) => ({ runId: 'r1', byteLengths: { 0: out0, 6: 10, 7: 10 }, hitCount: 4, failed });
+    const one = ['blastn', '-query', 'q.fa', '-subject', 's.fa'];
+    const separate = [...one, '-num_alignments', '3'];
+    const failedIn = (error: MessagePlace, ...outputs: readonly (0 | 6 | 7)[]): FailedOutput[] => outputs.map((output) => ({ output, error }));
+    const cases: ReadonlyArray<readonly [readonly string[], readonly FailedOutput[], number, MessagePlace | undefined, MessagePlace | undefined]> = [
+      [one, failedIn('diagnostics', 0), 0, 'diagnostics', undefined],
+      [separate, failedIn('diagnostics', 0), 0, 'diagnostics', undefined],
+      [separate, failedIn('logfile', 0), 0, 'logfile', undefined],
+      // An empty outfmt 0 that the engine did not name: written, as the engine said.
+      [one, [], 0, undefined, undefined],
+      [separate, [], 0, undefined, undefined],
+      [one, failedIn('diagnostics', 6, 7), 100, undefined, 'diagnostics'],
+      [one, failedIn('nowhere', 6, 7), 100, undefined, 'nowhere'],
+    ];
+    for (const [argv, failed, out0, outfmt0Error, tabularError] of cases) {
+      const { results } = setup({ argv, result: result(failed, out0) });
+      await results.open('r1');
+      const loaded = results.state.get().loaded!;
+      expect(loaded.outfmt0Error, JSON.stringify([argv, failed])).toBe(outfmt0Error);
+      expect(loaded.tabularError, JSON.stringify([argv, failed])).toBe(tabularError);
+    }
+    const tabular = setup({ specs: [], result: result(failedIn('logfile', 6, 7), 100) });
+    await tabular.results.open('r1');
+    expect(noHspReason(tabular.results.state.get())).toBe('no-tabular-output');
+    expect(NO_HSP_TEXT['no-tabular-output']).toBe('outfmt 6 and 7 could not be written, so this run has no HSP records.');
+    // The words of each place: the run's Warnings, the file of its -logfile under Outputs (by the name of the run's
+    // file), or nowhere.
+    const run = tabular.results.state.get().loaded!.run;
+    const logged = { ...run, record: { ...run.record, runFiles: [{ name: 'run.log', bytes: new Uint8Array(0) }] } };
+    expect(placeText('diagnostics', run)).toBe('under Warnings in Run details');
+    expect(placeText('logfile', logged)).toBe("in the file of the run's -logfile, run.log, under Outputs");
+    expect(placeText('nowhere', run)).toBe("not kept, as the run's -logfile writes its messages nowhere");
+    // -num_alignments 0 keeps its own notice: the tabular search fails because of that hit list.
+    const zero = setup({
+      specs: [],
+      argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-num_alignments', '0'],
+      result: result(failedIn('diagnostics', 6, 7), 100),
+    });
+    await zero.results.open('r1');
+    expect(noHspReason(zero.results.state.get())).toBe('no-tabular-hits');
+  });
+
+  // Where the run's messages went is the engine's word (RunRecord.messages, its signal of stream 10), not a guess from
+  // the program or the argv: empty diagnostics mean no warnings where the messages go to them; for TBLASTX with
+  // -logfile they are in that file (under Outputs) or nowhere, also when the diagnostics hold lines, and an empty file
+  // holds none (line WQA's sweep, D7, 2026-11-20).
+  it("takes where the run's messages went from the engine, and says where its warnings are", async () => {
+    for (const messages of ['diagnostics', 'logfile', 'nowhere'] as const) {
+      const { results } = setup({ record: { messages } });
+      await results.open('r1');
+      expect(results.state.get().loaded!.messages).toBe(messages);
+    }
+    const warning = new TextEncoder().encode('Warning: [tblastx] Examining 5 or more matches is recommended\n');
+    const { results } = setup({ record: { messages: 'logfile', runFiles: [{ name: 'run.log', bytes: warning }] } });
+    await results.open('r1');
+    const run = results.state.get().loaded!.run;
+    expect(NO_WARNINGS).toBe('The engine wrote no warnings.');
+    expect(warningsPlaceText('diagnostics', '', run)).toBe(NO_WARNINGS);
+    expect(warningsPlaceText('diagnostics', 'Warning: x\n', run)).toBeUndefined();
+    expect(warningsPlaceText('logfile', '', run)).toBe("The run's warnings are in the file of the run's -logfile, run.log, under Outputs.");
+    expect(warningsPlaceText('logfile', 'Warning: x\n', run)).toBe("The run's other warnings are in the file of the run's -logfile, run.log, under Outputs.");
+    expect(warningsPlaceText('nowhere', '', run)).toBe("The run's warnings are not kept, as the run's -logfile writes its messages nowhere.");
+    expect(warningsPlaceText('nowhere', 'Warning: x\n', run)).toBe("The run's other warnings are not kept, as the run's -logfile writes its messages nowhere.");
+    // TBLASTX with -logfile run.log on a search without warnings: the file is empty, as the CLI's, and Run details says
+    // that the engine wrote none (review 3 L1), or nothing besides the diagnostics where they hold lines.
+    const empty = setup({ record: { messages: 'logfile', runFiles: [{ name: 'run.log', bytes: new Uint8Array(0) }] } });
+    await empty.results.open('r1');
+    const emptyRun = empty.results.state.get().loaded!.run;
+    expect(warningsPlaceText('logfile', '', emptyRun)).toBe(NO_WARNINGS);
+    expect(warningsPlaceText('logfile', 'Error: x\n', emptyRun)).toBeUndefined();
+    // The search strategy file is not the file of -logfile: an empty one beside a log that holds warnings says nothing,
+    // and its name is not the log's (line RG item F1w).
+    const strategy = { name: 's.asn', bytes: new Uint8Array(0), option: 'export_search_strategy' } as const;
+    const withStrategy = setup({ record: { messages: 'logfile', runFiles: [strategy, { name: 'run.log', bytes: warning }] } });
+    await withStrategy.results.open('r1');
+    const strategyRun = withStrategy.results.state.get().loaded!.run;
+    expect(warningsPlaceText('logfile', '', strategyRun)).toBe("The run's warnings are in the file of the run's -logfile, run.log, under Outputs.");
+    const strategyOnly = setup({ record: { messages: 'logfile', runFiles: [strategy] } });
+    await strategyOnly.results.open('r1');
+    expect(warningsPlaceText('logfile', '', strategyOnly.results.state.get().loaded!.run)).toBe(
+      "The run's warnings are in the file of the run's -logfile under Outputs.",
+    );
+    // A -logfile on the file of another option (line WQA D37, DECISIONS 66): the run's one file `L` is shown under
+    // Outputs as the option whose bytes it holds, and the words say so, named as Outputs shows it, without saying which
+    // messages it still holds (TBLASTX -max_target_seqs 1: the strategy's first write is over the warning; -evalue 0:
+    // the error follows the strategy file's emptying). Any spelling of the name that opens `L` is that file.
+    const sharedStrategy = { name: 'L', bytes: new TextEncoder().encode('Blast4-request ::= {\n'), option: 'export_search_strategy' } as const;
+    const tblastx = ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-max_target_seqs', '1'];
+    for (const spelled of ['L', './L', 'sub/../L', ' L']) {
+      const shared = setup({ argv: [...tblastx, '-logfile', spelled, '-export_search_strategy', 'L'], record: { messages: 'logfile', runFiles: [sharedStrategy] } });
+      await shared.results.open('r1');
+      const sharedRun = shared.results.state.get().loaded!.run;
+      expect(warningsPlaceText('logfile', '', sharedRun), spelled).toBe(
+        "The run's warnings are sent to the file of the run's -logfile, the same file as its -export_search_strategy, shown under Outputs as -export_search_strategy L.",
+      );
+      expect(warningsPlaceText('logfile', 'Warning: x\n', sharedRun), spelled).toBe(
+        "The run's other warnings are sent to the file of the run's -logfile, the same file as its -export_search_strategy, shown under Outputs as -export_search_strategy L.",
+      );
+      expect(placeText('logfile', sharedRun), spelled).toBe(
+        "sent to the file of the run's -logfile, the same file as its -export_search_strategy, shown under Outputs as -export_search_strategy L",
+      );
+      expect(placeParts('logfile', sharedRun).filter((part) => part.option === true).map((part) => part.text)).toEqual([
+        '-logfile',
+        '-export_search_strategy',
+        '-export_search_strategy',
+      ]);
+    }
+    // An empty file of the other option is that option's bytes, not an empty log: it does not say that no warning was written.
+    const emptied = setup({
+      argv: [...tblastx, '-logfile=L', '-export_search_strategy', 'L'],
+      record: { messages: 'logfile', runFiles: [{ ...sharedStrategy, bytes: new Uint8Array(0) }] },
+    });
+    await emptied.results.open('r1');
+    expect(warningsPlaceText('logfile', '', emptied.results.state.get().loaded!.run)).toBe(
+      "The run's warnings are sent to the file of the run's -logfile, the same file as its -export_search_strategy, shown under Outputs as -export_search_strategy L.",
+    );
+    // The PSSM file of psiblast -logfile P -out_pssm P is shown as -out_pssm.
+    const pssm = setup({
+      argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-logfile', 'P', '-out_pssm', 'P'],
+      record: { messages: 'logfile', runFiles: [{ name: 'P', bytes: new Uint8Array(3), option: 'out_pssm' }] },
+    });
+    await pssm.results.open('r1');
+    expect(placeText('logfile', pssm.results.state.get().loaded!.run)).toBe(
+      "sent to the file of the run's -logfile, the same file as its -out_pssm, shown under Outputs as -out_pssm P",
+    );
+    // A -logfile whose name has its own file, or no file under Outputs, keeps its words.
+    const own = setup({ argv: [...tblastx, '-logfile', 'run.log', '-export_search_strategy', 's.asn'], record: { messages: 'logfile', runFiles: [strategy, { name: 'run.log', bytes: warning }] } });
+    await own.results.open('r1');
+    expect(warningsPlaceText('logfile', '', own.results.state.get().loaded!.run)).toBe("The run's warnings are in the file of the run's -logfile, run.log, under Outputs.");
+    const other = setup({ argv: [...tblastx, '-logfile', 'run.log', '-export_search_strategy', 's.asn'], record: { messages: 'logfile', runFiles: [strategy] } });
+    await other.results.open('r1');
+    expect(warningsPlaceText('logfile', '', other.results.state.get().loaded!.run)).toBe("The run's warnings are in the file of the run's -logfile under Outputs.");
+    // Files that are not kept say nothing of what they held.
+    const unkept = setup({ record: { messages: 'logfile' } });
+    await unkept.results.open('r1');
+    expect(warningsPlaceText('logfile', '', unkept.results.state.get().loaded!.run)).toBe("The run's warnings are in the file of the run's -logfile under Outputs.");
+    // The page shows the option name unbroken (`option-name`): a narrow screen broke "-logfile" after its hyphen.
+    for (const place of ['logfile', 'nowhere'] as const) {
+      expect(placeParts(place, run).filter((part) => part.option === true).map((part) => part.text)).toEqual(['-logfile']);
+      expect(warningsPlaceParts(place, '', run)!.filter((part) => part.option === true).map((part) => part.text)).toEqual(['-logfile']);
+    }
+    expect(placeParts('diagnostics', run).some((part) => part.option === true)).toBe(false);
+    // A completed run whose record does not say where its messages went is not read as one without warnings.
+    const unsaid = setup();
+    const record: RunRecord = Object.fromEntries(Object.entries(unsaid.view.record).filter(([key]) => key !== 'messages'));
+    unsaid.runs.set({ runs: [{ ...unsaid.view, record }] });
+    await unsaid.results.open('r1');
+    expect(unsaid.results.state.get().phase).toBe('failed');
   });
 
   // A dry run (-dryrun; line RG E1w-3b) completes without a search: its notice says so in place of "no hits".
@@ -692,6 +1148,32 @@ describe('ResultsBrowser', () => {
     const searched = setup({ specs: [] });
     await searched.results.open('r1');
     expect(noHspReason(searched.results.state.get())).toBe('no-hits');
+  });
+
+  // Line WQA's D14, 2026-11-20: a run of a help or version word completes without a search: its notice says so and where
+  // the text is, in place of "no hits", also when the argv has -dryrun (the command line prints the text first).
+  it("says that a completed run printed the command line's help or version and searched nothing", async () => {
+    for (const prints of ['help', 'version'] as const) {
+      const { results } = setup({ specs: [], snapshot: { prints, dryRun: true } });
+      await results.open('r1');
+      expect(results.state.get().phase).toBe('ready');
+      expect(noHspReason(results.state.get())).toBe(`printed-${prints}`);
+    }
+    expect(NO_HSP_TEXT['printed-help']).toBe("This run printed the command line's help and ran no search. The text is in Outputs.");
+    expect(NO_HSP_TEXT['printed-version']).toBe("This run printed the command line's version and ran no search. The text is in Outputs.");
+  });
+
+  // Line WQA's D20, S3-1, 2026-11-23: a run that printed the command line's help or version compared no options: no badge.
+  it('gives no support badge to a run that printed the command line\'s help or version', async () => {
+    for (const prints of ['help', 'version'] as const) {
+      const { results } = setup({ specs: [], snapshot: { prints } });
+      await results.open('r1');
+      expect(results.state.get().phase).toBe('ready');
+      expect(results.state.get().loaded!.badge).toBeUndefined();
+    }
+    const { results } = setup({ specs: [] });
+    await results.open('r1');
+    expect(results.state.get().loaded!.badge).toBeDefined();
   });
 
   // WA-FM-07: the command of a run without results is read with the grammar too.
@@ -774,12 +1256,20 @@ describe('ResultsBrowser', () => {
       [0, 1, 101, 150, true],
       [2, 2, 280, 300, true],
     ]);
-    // The HSP table's order does not change the Ranges'.
+    // The HSP table's order does not change the Ranges' or replace subjects/ranges references.
+    const subjectsBefore = results.state.get().subjects;
+    const rangesBefore = results.state.get().ranges;
     results.setHspSort({ key: 'bitScore', descending: false });
+    expect(results.state.get().subjects).toBe(subjectsBefore);
+    expect(results.state.get().ranges).toBe(rangesBefore);
+    expect(results.state.get().hsps.map((h) => h.id.rank)).toEqual([2, 0]);
     expect(ranges()).toEqual([
       [0, 1, 101, 150, true],
       [2, 2, 280, 300, true],
     ]);
+    // Sorting back to rank ascending restores the engine's order.
+    results.setHspSort({ key: 'rank', descending: false });
+    expect(results.state.get().hsps.map((h) => h.id.rank)).toEqual([0, 2]);
     // A filter that hides the first HSP keeps the second's number.
     results.setFilters({ maxEValue: 1e-15 });
     expect(ranges()).toEqual([[2, 2, 280, 300, true]]);
@@ -796,22 +1286,24 @@ describe('ResultsBrowser', () => {
     await settle();
     // The selected HSP's detail has read its section: the Range reads none.
     const reads = rangeReads();
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, rank: 0 })).toBe(' Score = 90 bits\n\nQuery  1  ACGT  50\n');
+    expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 0 })).toBe(' Score = 90 bits\n\nQuery  1  ACGT  50\n');
     expect(rangeReads()).toBe(reads);
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, rank: 1 })).toBe(' Score = 40 bits\n\nQuery  60  ACGT  80\n');
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, rank: 1 })).toBe(' Score = 40 bits\n\nQuery  60  ACGT  80\n');
+    const secondHsp = { runId: 'r1', qIdx: 0, round: 0, rank: 1 };
+    for (let i = 0; i < 2; i++) {
+      expect(await results.readSection(secondHsp)).toBe(' Score = 40 bits\n\nQuery  60  ACGT  80\n');
+    }
     expect(rangeReads()).toBe(reads + 1);
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, rank: 3 })).toBeUndefined();
-    expect(await results.readSection({ runId: 'r2', qIdx: 0, rank: 1 })).toBeUndefined();
+    expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 3 })).toBeUndefined();
+    expect(await results.readSection({ runId: 'r2', qIdx: 0, round: 0, rank: 1 })).toBeUndefined();
     expect(rangeReads()).toBe(reads + 1);
     // Another run reads its own sections.
     await results.open('r2');
     await settle();
     const before = rangeReads();
     failRanges(true);
-    await expect(results.readSection({ runId: 'r2', qIdx: 0, rank: 2 })).rejects.toThrow('the stored output is gone');
+    await expect(results.readSection({ runId: 'r2', qIdx: 0, round: 0, rank: 2 })).rejects.toThrow('the stored output is gone');
     failRanges(false);
-    expect(await results.readSection({ runId: 'r2', qIdx: 0, rank: 2 })).toBe(' Score = 70 bits\n\nQuery  5  ACGT  45\n');
+    expect(await results.readSection({ runId: 'r2', qIdx: 0, round: 0, rank: 2 })).toBe(' Score = 70 bits\n\nQuery  5  ACGT  45\n');
     expect(rangeReads()).toBe(before + 2);
   });
 
@@ -826,26 +1318,426 @@ describe('ResultsBrowser', () => {
     expect([...results.state.get().headings]).toEqual([[1, '> s1 subject number 1\nLength=500\n\n']]);
     expect(rangeReads()).toBe(2);
     // Another HSP of the subject reads only its section.
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 1 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 1 });
     await settle();
     expect(results.state.get().detail).toMatchObject({ state: 'ready', heading: '> s1 subject number 1\nLength=500\n\n' });
     expect(rangeReads()).toBe(3);
     // An HSP of another subject: its query's rank finds its row.
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 2 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 2 });
     await settle();
     expect(results.state.get()).toMatchObject({ sIdx: 0, detail: { state: 'ready', heading: '> s0 subject number 0\nLength=500\n\n' } });
     // A rank that the query does not have selects nothing.
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 9 });
-    results.selectHsp({ runId: 'r1', qIdx: 1, rank: 0 });
-    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 2 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 9 });
+    results.selectHsp({ runId: 'r1', qIdx: 1, round: 0, rank: 0 });
+    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 2 });
   });
 
-  it("names the task of a run: the argv's, else the engine's default", async () => {
-    const byDefault = setup();
+  it('separates multi-round PSI-BLAST HSPs by round, defaults to the last round, and switches rounds cleanly', async () => {
+    const multiRoundSpecs: readonly Spec[] = [
+      // Round 1: s0 is top hit (e=1.35e-19), s1 is second (e=2.76e-18)
+      { q: 0, s: 0, round: 1, bits: 63.9, e: 1.35e-19, coords: [1, 30, 1, 30], text: { e: '1.35e-19', bits: '63.9' }, out0: { section: ' Score = 63.9 bits (R1 s0)\n' } },
+      { q: 0, s: 1, round: 1, bits: 60.5, e: 2.76e-18, coords: [1, 30, 1, 30], text: { e: '2.76e-18', bits: '60.5' }, out0: { section: ' Score = 60.5 bits (R1 s1)\n' } },
+      // Round 2: s1 becomes top hit (e=5.59e-18), s0 is second (e=8.24e-18)
+      { q: 0, s: 1, round: 2, bits: 59.7, e: 5.59e-18, coords: [1, 30, 1, 30], text: { e: '5.59e-18', bits: '59.7' }, out0: { section: ' Score = 59.7 bits (R2 s1)\n' } },
+      { q: 0, s: 0, round: 2, bits: 59.3, e: 8.24e-18, coords: [1, 30, 1, 30], text: { e: '8.24e-18', bits: '59.3' }, out0: { section: ' Score = 59.3 bits (R2 s0)\n' } },
+    ];
+    const index = buildResultIndex(hspTable(makeRun(multiRoundSpecs).records));
+    const q0 = index.queries.get(0)!;
+    expect(q0.rounds.map((r) => [r.round, r.subjects.map((s) => s.sIdx), r.hspCount])).toEqual([
+      [1, [0, 1], 2],
+      [2, [1, 0], 2],
+    ]);
+    expect(q0.subjects.map((s) => s.sIdx)).toEqual([1, 0]);
+    expect(q0.hspCount).toBe(2);
+
+    const expectRound = (
+      round: number,
+      subjects: [number, number, string][],
+      section: string,
+    ) => {
+      const state = results.state.get();
+      expect(state.round).toBe(round);
+      expect(state.queryTotals).toEqual({ subjects: 2, hsps: 2 });
+      expect(state.subjects.map((s) => [s.sIdx, s.hspCount, s.first.evalue])).toEqual(subjects);
+      expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, round, rank: 0 });
+      expect(state.detail?.section).toBe(section);
+    };
+
+    const { results } = setup({ specs: multiRoundSpecs, argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-num_iterations', '2'] });
+    await results.open('r1');
+    await settle();
+    expect(results.state.get().rounds).toEqual([1, 2]);
+    expectRound(2, [[1, 1, '5.59e-18'], [0, 1, '8.24e-18']], ' Score = 59.7 bits (R2 s1)\n');
+
+    results.selectRound(1);
+    await settle();
+    expectRound(1, [[0, 1, '1.35e-19'], [1, 1, '2.76e-18']], ' Score = 63.9 bits (R1 s0)\n');
+    expect(await Promise.all([
+      results.readSection({ runId: 'r1', qIdx: 0, round: 2, rank: 0 }),
+      results.readSection({ runId: 'r1', qIdx: 0, round: 1, rank: 0 }),
+    ])).toEqual([' Score = 59.7 bits (R2 s1)\n', ' Score = 63.9 bits (R1 s0)\n']);
+  });
+
+  describe('outfmt 0 of a run made with -html', () => {
+    // NCBI's HTML: a report link and an anchor in the heading, a font tag on a masked row, and the title
+    // encoded with &quot; &amp; &lt; &gt; only.
+    const HEADING = '><a title="Show report for s1" href="https://www.ncbi.nlm.nih.gov/protein/s1?a=1&b=2" >s1</a><a name=s1></a> subject &lt;one&gt; &amp;lt; &quot;q&quot;\nLength=500\n\n';
+    const SECTION = ' Score = 90 bits\n\nQuery  1  <font color="#000000">acgt</font>  50\n';
+    const specs: readonly Spec[] = [{ q: 0, s: 1, bits: 90, e: 1e-20, coords: [1, 50, 101, 150], out0: { heading: HEADING, section: SECTION } }];
+    const PLAIN_HEADING = '>s1 subject <one> &lt; "q"\nLength=500\n\n';
+
+    it('shows the text that the HTML displays in the detail, the lists and the Range read, and keeps the stored bytes', async () => {
+      const { results } = setup({ specs, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-html'] });
+      await results.open('r1');
+      // The first range read of such a run also loads the module that reads its HTML (domain/outfmt0-html.ts).
+      await expect.poll(() => results.state.get().detail?.state, { timeout: 10_000 }).toBe('ready');
+      const state = results.state.get();
+      expect(state.detail).toMatchObject({ state: 'ready', heading: PLAIN_HEADING });
+      expect(state.detail!.section).toBe(' Score = 90 bits\n\nQuery  1  acgt  50\n');
+      // The subject list's title and the readers of the Alignments: one decoding for all of them.
+      expect(headingTitle(state.detail!.heading!)).toBe('s1 subject <one> &lt; "q"');
+      expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 0 })).toBe(' Score = 90 bits\n\nQuery  1  acgt  50\n');
+      results.requestHeadings([1]);
+      await expect.poll(() => results.state.get().headings.get(1)).toBe(PLAIN_HEADING);
+    });
+
+    it('shows a run without -html as written, a plain title with a literal &lt; included', async () => {
+      const plain: readonly Spec[] = [
+        { q: 0, s: 1, bits: 90, e: 1e-20, coords: [1, 50, 101, 150], out0: { heading: '> s1 a &lt;b&gt; <i>\nLength=500\n\n', section: ' Score = 90 bits\n\nQuery  1  <b>  50\n' } },
+      ];
+      const { results } = setup({ specs: plain });
+      await results.open('r1');
+      await settle();
+      const state = results.state.get();
+      expect(state.detail).toMatchObject({ heading: '> s1 a &lt;b&gt; <i>\nLength=500\n\n' });
+      expect(state.detail!.section).toBe(' Score = 90 bits\n\nQuery  1  <b>  50\n');
+    });
+  });
+
+  // WUX-3 design §5.3 (review r5 L-r5-2): the label's task is the run's, resolved once when it was queued
+  // (`RunSnapshot.task`), as in the names of its files; describe at load time gives none.
+  it("names the task of a run: the one its snapshot keeps (the argv's, else the engine's default when it was queued)", async () => {
+    const byDefault = setup({ snapshot: { task: 'megablast' } });
     await byDefault.results.open('r1');
     expect(byDefault.results.state.get().loaded!.task).toBe('megablast');
-    const given = setup({ argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-task', 'blastn'] });
+    const given = setup({ argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-task', 'blastn'], snapshot: { task: 'blastn' } });
     await given.results.open('r1');
     expect(given.results.state.get().loaded!.task).toBe('blastn');
+    // A run queued while the engine could not describe its program has no task, in its names and its label alike,
+    // whatever the engine's description says now.
+    const none = setup();
+    await none.results.open('r1');
+    expect(none.results.state.get().loaded!.task).toBeUndefined();
+  });
+
+  it('gives no tool badge when describeTool rejects or is absent, and shows Supported once describeTool succeeds', async () => {
+    // cases.tsv k_obinary_file argv: Supported with -xmlhelp grammar, no key with fallback grammar.
+    const argv = ['windowmasker', '-mk_counts', '-in', 'genome.fa', '-unit', '5', '-sformat', 'obinary', '-out', 'c.counts'];
+    const description = await new FakeEngine().describeTool('windowmasker');
+    const key = toolOptionKey(argv, toolOptionGrammar(description))!;
+    const toolRun: ToolRunView = {
+      snapshot: {
+        kind: 'tool',
+        runId: 't1',
+        number: 1,
+        tool: 'windowmasker',
+        stage: 'mk_counts',
+        argv,
+        directory: [{ name: 'genome.fa', size: 100, origin: { kind: 'pasted' } }],
+        queuedAt: 0,
+      },
+      status: 'completed',
+      record: { runtimePath: 'serial', exitStatus: 0 },
+    };
+    const runs = new Store<AppState>({ runs: [toolRun] });
+    const table: VerificationTable = {
+      ncbi: '2.17.0',
+      sources: [],
+      programs: {},
+      tools: { windowmasker: { optionSets: [key] } },
+    };
+    const verification = async () => table;
+    const data: ResultsDeps['data'] = {
+      readHitTable: async () => hspTable([]),
+      readOutput: async () => new Uint8Array(),
+      readOutputRange: async () => new Uint8Array(),
+      readDiagnostics: async () => '',
+    };
+
+    let describeCalls = 0;
+    const results = new ResultsBrowser({
+      data,
+      describe: async () => DESCRIPTION,
+      describeTool: async () => {
+        describeCalls++;
+        if (describeCalls === 1) throw new Error('engine busy');
+        return description;
+      },
+      runs,
+      verification,
+    });
+
+    // Rejected describeTool: fallback grammar formats CommandText, but no badge is shown and the rejection is not cached.
+    await results.open('t1');
+    await settle();
+    expect(results.state.get().phase).toBe('ready');
+    expect(results.state.get().grammar).toBeDefined();
+    expect(results.state.get().toolBadge).toBeUndefined();
+
+    // Opening again asks describeTool again; once it resolves with -xmlhelp, the badge is Supported.
+    await results.open('t1');
+    await settle();
+    expect(describeCalls).toBe(2);
+    expect(results.state.get().toolBadge).toMatchObject({ level: 'certified', label: 'Supported' });
+
+    // Without describeTool at all, no badge is shown either.
+    const noDescribe = new ResultsBrowser({
+      data,
+      describe: async () => DESCRIPTION,
+      runs,
+      verification,
+    });
+    await noDescribe.open('t1');
+    await settle();
+    expect(noDescribe.state.get().grammar).toBeDefined();
+    expect(noDescribe.state.get().toolBadge).toBeUndefined();
+  });
+});
+
+// The support table loads apart from the page's first code (composition.ts): a loader in place of the table.
+const MOCK_DESCRIPTION: ProgramDescription = {
+  program: 'blastn',
+  formats: [0, 6, 7],
+  outfmts: [0, 6, 7],
+  fields: [['qseqid', 'query id']],
+  delimiter: true,
+  parameters: [
+    { flag: '-task', help: 'Task', takesValue: true, defaultValue: 'megablast' },
+    { flag: '-evalue', help: 'E-value', takesValue: true, defaultValue: '10' },
+  ],
+};
+
+function makeTable(toolKey = ''): VerificationTable {
+  const defaultBlastnKey = optionKey(['blastn', '-query', 'q.fa', '-subject', 's.fa'], optionGrammar(MOCK_DESCRIPTION))!;
+  return {
+    ncbi: '2.17.0',
+    sources: [{ path: 'fixture.tsv', sha256: '0'.repeat(64), optionSets: 1 }],
+    programs: {
+      blastn: {
+        optionSets: {
+          [defaultBlastnKey]: [0, 6, 7],
+        },
+        browser: { formats: [0, 6, 7], paths: ['serial'], threads: [1], browsers: ['Chromium'] },
+      },
+    },
+    tools: {
+      windowmasker: {
+        optionSets: toolKey === '' ? [] : [toolKey],
+      },
+    },
+  };
+}
+
+function makeSnapshot(runId: string, number: number, argv: readonly string[] = ['blastn', '-query', 'q.fa', '-subject', 's.fa']): RunSnapshot {
+  const input = (id: string) => ({
+    name: `${id}.fa`,
+    bytes: new Uint8Array(),
+    sha256: '0',
+    revisionIds: [],
+    records: [{ id, length: 60 }],
+  });
+  return {
+    runId,
+    number,
+    program: 'blastn',
+    argv: [...argv],
+    query: input('q1'),
+    subject: input('s1'),
+    requestedThreads: 1,
+    queuedAt: 1000 + number,
+  };
+}
+
+function makeSearchRun(runId: string, number: number, argv?: readonly string[]): RunView {
+  return {
+    snapshot: makeSnapshot(runId, number, argv),
+    status: 'completed',
+    record: { runtimePath: 'serial', threads: 1, messages: 'diagnostics' },
+  };
+}
+
+function makeToolRun(runId: string, number: number, argv: readonly string[]): ToolRunView {
+  return {
+    snapshot: {
+      kind: 'tool',
+      runId,
+      number,
+      tool: 'windowmasker',
+      stage: 'mk_counts',
+      argv: [...argv],
+      directory: [{ name: 'genome.fa', size: 100, origin: { kind: 'pasted' } }],
+      queuedAt: 2000 + number,
+    },
+    status: 'completed',
+    record: { runtimePath: 'serial', exitStatus: 0 },
+  };
+}
+
+function makeResultsBrowser(
+  runs: Store<AppState>,
+  verification: ResultsDeps['verification'],
+  describeTool?: ResultsDeps['describeTool'],
+): ResultsBrowser {
+  const out6 = new TextEncoder().encode('q1\ts1\t100.000\t20\t0\t0\t1\t20\t1\t20\t1e-5\t40.0\n');
+  const table = hspTable([
+    {
+      index: 0,
+      q_idx: 0,
+      s_idx: 0,
+      rank: 0,
+      raw_score: 40,
+      bit_score: 40,
+      e_value: 1e-5,
+      q_start: 1,
+      q_end: 20,
+      s_start: 1,
+      s_end: 20,
+      query_frame: 1,
+      subject_frame: 1,
+      query_length: 60,
+      subject_length: 60,
+      out6: [0, out6.length - 1],
+      out0: null,
+      out0_subject: null,
+      round: 0,
+    },
+  ]);
+  return new ResultsBrowser({
+    data: {
+      readHitTable: async () => table,
+      readOutput: async () => out6,
+      readOutputRange: async () => new Uint8Array(),
+      readDiagnostics: async () => '',
+    },
+    describe: async () => MOCK_DESCRIPTION,
+    ...(describeTool === undefined ? {} : { describeTool }),
+    runs,
+    verification,
+  });
+}
+
+function deferredTable() {
+  let resolve!: (value: VerificationTable) => void;
+  const loader = vi.fn(
+    () =>
+      new Promise<VerificationTable>((done) => {
+        resolve = done;
+      }),
+  );
+  return { loader, resolve: (value: VerificationTable) => resolve(value) };
+}
+
+function runsStore(...items: AppState['runs'][number][]): Store<AppState> {
+  return new Store<AppState>({ runs: items });
+}
+
+describe('the support table, loaded apart from the page\'s first code (ResultsBrowser)', () => {
+  it('defers loading until open(), and loads the table once', async () => {
+    const table = makeTable();
+    const runs = runsStore(makeSearchRun('r1', 1), makeSearchRun('r2', 2));
+    const loader = vi.fn(async () => table);
+
+    const lazy = makeResultsBrowser(runs, loader);
+
+    // Construction never invokes the loader.
+    expect(loader).not.toHaveBeenCalled();
+
+    await lazy.open('r1');
+    expect(lazy.state.get().phase).toBe('ready');
+    expect(loader.mock.calls.length).toBe(1);
+    expect(lazy.state.get().loaded?.badge?.label).toBe('Supported');
+
+    // Subsequent opens reuse the cached table without calling the loader again.
+    await lazy.open('r2');
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(lazy.state.get()).toMatchObject({ phase: 'ready', runId: 'r2' });
+  });
+
+  it('ignores stale open() completions when another run opens while the lazy loader is in flight', async () => {
+    const table = makeTable();
+    const runs = runsStore(makeSearchRun('r1', 1), makeSearchRun('r2', 2, ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-evalue', '0.5']));
+    const deferred = deferredTable();
+
+    const browser = makeResultsBrowser(runs, deferred.loader);
+    const first = browser.open('r1');
+    const second = browser.open('r2');
+    expect(deferred.loader.mock.calls.length).toBe(1);
+    deferred.resolve(table);
+    await Promise.all([first, second]);
+
+    expect(browser.state.get()).toMatchObject({ phase: 'ready', runId: 'r2' });
+    expect(browser.state.get().loaded?.run.snapshot.runId).toBe('r2');
+    expect(browser.state.get().loaded?.badge?.label).toBe('Not yet supported');
+  });
+
+  it('shows the results without the badge when the table cannot be loaded, and asks again on the next open()', async () => {
+    const table = makeTable();
+    const runs = runsStore(makeSearchRun('r1', 1));
+    let attempts = 0;
+    const loader = vi.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('chunk fetch failed');
+      return table;
+    });
+
+    const browser = makeResultsBrowser(runs, loader);
+    await browser.open('r1');
+    // The results show without their badge; the table is asked for again with the next results.
+    expect(browser.state.get().phase).toBe('ready');
+    expect(browser.state.get().loaded?.badge).toBeUndefined();
+
+    await browser.open('r1');
+    expect(attempts).toBe(2);
+    expect(browser.state.get().phase).toBe('ready');
+    expect(browser.state.get().loaded?.badge?.label).toBe('Supported');
+  });
+
+  it('lazily loads the table for a completed tool run and guards against stale token updates', async () => {
+    const argv = ['windowmasker', '-mk_counts', '-in', 'genome.fa', '-unit', '5', '-sformat', 'obinary', '-out', 'c.counts'];
+    const description = await new FakeEngine().describeTool('windowmasker');
+    const key = toolOptionKey(argv, toolOptionGrammar(description))!;
+    const table = makeTable(key);
+    const runs = runsStore(makeToolRun('t1', 1, argv), makeToolRun('t2', 2, ['windowmasker', '-mk_counts', '-in', 'genome.fa']));
+    const deferred = deferredTable();
+
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const browser = makeResultsBrowser(runs, deferred.loader, async () => description);
+    await browser.open('t1');
+    await flush();
+    expect(deferred.loader).toHaveBeenCalledTimes(1);
+    expect(browser.state.get().toolBadge).toBeUndefined();
+    expect(browser.state.get().phase).not.toBe('failed');
+
+    deferred.resolve(table);
+    await flush();
+    expect(browser.state.get().toolBadge?.label).toBe('Supported');
+
+    // Switching to another tool run uses the cached table synchronously.
+    await browser.open('t2');
+    expect(deferred.loader.mock.calls).toHaveLength(1);
+    expect(browser.state.get().runId).toBe('t2');
+    expect(browser.state.get().toolBadge?.label).toBe('Not yet supported');
+  });
+  it('starts loading the table on preload(), once, so that the first results do not wait for it', async () => {
+    const table = makeTable();
+    const loader = vi.fn(async () => table);
+    const browser = makeResultsBrowser(runsStore(makeSearchRun('r1', 1)), loader);
+    browser.preload();
+    browser.preload();
+    expect(loader).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await browser.open('r1');
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(browser.state.get().loaded?.badge?.label).toBe('Supported');
   });
 });

@@ -1,0 +1,1 @@
+Error: a BLAST archive on which NCBI BLAST+ has no defined result (a mask of a query after the last query) is not supported by LOSAT's BLAST_FORMATTER

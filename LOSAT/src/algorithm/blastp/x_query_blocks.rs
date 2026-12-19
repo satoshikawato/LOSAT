@@ -51,30 +51,34 @@
 //!   sequences that the call's lists name; the rank only indexes the call's records and titles,
 //!   so a rank among one block's sequences writes the same bytes as one among all. A query's
 //!   warnings come before its part in both (`QueryWarnings`, the block's reader messages).
-//! - what is not per query: the outfmt 0 prolog (the program, the `Database:` header of the
-//!   subject set or the database: fixed inputs) is written by the first block only
-//!   (`BlastpReports::x_prolog`); the outfmt 0 epilog (the database lines, the gapped
-//!   Karlin-Altschul and Gumbel blocks of the scoring and the database length, the options: fixed
-//!   inputs) by the last block only, as before; outfmt 7's last line counts the queries formatted
-//!   (NCBI's `m_QueriesFormatted`), so the last block adds the queries of the blocks before
-//!   (`BlastpReports::x_queries_before`).
+//! - what is not per query: the outfmt 0 prolog (the program, the `Database:` header of the subject
+//!   set or the database: fixed inputs) is written before the search, as on the reference path
+//!   (`write_pairwise_prologs`, with outfmt 20's line of the field names), and the other formats'
+//!   prologs by the first block only (`BlastpReports::x_prolog`); the outfmt 0 epilog (the database
+//!   lines, the gapped Karlin-Altschul and Gumbel blocks of the scoring and the database length,
+//!   the options: fixed inputs) by the last block only, as before; outfmt 7's last line counts the
+//!   queries formatted (NCBI's `m_QueriesFormatted`), so the last block adds the queries of the
+//!   blocks before (`BlastpReports::x_queries_before`).
 //! - the refusals of the reference path that come before it writes anything and depend on the
 //!   hits are, for outfmt 0, those of a shown subject's title (a title of punctuation that NCBI's
 //!   `x_CleanAndCompress` reads past): the blocks are searched only when no
 //!   subject's title is refused (`blast_engine.rs` `x_block_shown_titles_allowed`, with `-db`
 //!   `database::x_titles_allow_blocks`), so that none comes after the reports of the blocks
-//!   before. The other refusals are those of outfmt 6 above. Two refusals of a query's record
-//!   are made per block instead, in the call of the block that holds the query, before that
-//!   block's first byte and after the reports of the blocks before (`run_call`): outfmt 0's
-//!   refusal of the masks of a record that is both a query and a subject under `-parse_deflines`
-//!   (`believed::refuse_shared_masks`), and outfmt 1 to 4's refusal of such a record's section
-//!   that NCBI BLAST+ aborts on (`pairwise::blastp_section_aborts`; what NCBI writes before its
+//!   before. The other refusals are those of outfmt 6 above. One refusal of a query's record is
+//!   made per block instead, in the call of the block that holds the query, before that block's
+//!   first byte and after the reports of the blocks before (`run_call`): outfmt 1 to 4's refusal
+//!   of the section of a record that is both a query and a subject under `-parse_deflines` that
+//!   NCBI BLAST+ aborts on (`pairwise::blastp_section_aborts`; what NCBI writes before its
 //!   abort depends on its buffers). The refusals of a database sequence that NCBI shows as a
-//!   query (`ListedTitles::refuse_generated_query_ids`, `refuse_display_ids_of_queries`) sit at
+//!   query (`ListedTitles::refuse_generated_ids`, `refuse_display_ids_of_queries`) sit at
 //!   the same place, but run only in the search of all queries: such a sequence has parsed
 //!   Seq-ids, whose definition lines `database::x_titles_allow_blocks` never takes.
 //! - nothing else is written to standard error while a block is searched (only the debug trace and
-//!   `LOSAT_TIMING`'s lines, which each block prints for itself).
+//!   `LOSAT_TIMING`'s lines, which each block prints for itself). NCBI's warning of a header record
+//!   with a UTF8String where a VisibleString is expected (once per run) comes from the block whose
+//!   call first reads such a record, in the first query of the batch that reads it, where the
+//!   search of all queries posts it (`common::database::Utf8Read`; RG-T5d fix 2: such a database
+//!   no longer keeps the block search off).
 //!
 //! With `-db` the kernel runs over the database's subjects one after the other on one diagonal
 //! table (`blast_engine/database.rs` `search_blocks`, whose blocks start at the one-thread
@@ -117,13 +121,11 @@
 //!   is the reference's (its query starts shifted by the block's start).
 //!
 //! The same argument covers the reference path's one table of all queries against NCBI's table
-//! per query batch. A block's table is tested for NCBI's overflow banks with the block's own
-//! batches (`blast_engine.rs` `ncbi_compressed_lookup_tables`), and the block search is taken only
-//! where the words of each batch's offsets show that no batch's table fills them
-//! (`x_word_blocks`, tested before the first block), so that the reference path's refusal,
-//! which comes before any row, is never made in a later block. The same counts also close a block
-//! before a batch whose words would take the block's table past the slots of NCBI's largest batch
-//! table (`x_word_blocks`): NCBI holds one batch's table at a time, so with a lowered threshold a
+//! per query batch. A block's table keeps the lookup segments of the block's own batches
+//! (`blast_engine.rs` `call_table_segments`) and takes as many overflow banks as their words need
+//! (approved exception Q-BANK), so its build refuses nothing. The words of each batch's offsets
+//! close a block before a batch whose words would take the block's table past the slots of NCBI's
+//! largest batch table (`x_word_blocks`): NCBI holds one batch's table at a time, so with a lowered threshold a
 //! block of 50,000 letters would hold several times NCBI's table. A block is still made of whole
 //! batches of the whole input, so the argument above holds for it.
 //!
@@ -164,7 +166,7 @@
 //!   the `searched` flag of the query's batch, a batch property, and blocks are whole batches).
 //!   The framing state that outlives a report (the count of documents written, whether the start
 //!   was written, the held document) moves from block to block (`Xml2Carry`, taken from a block's
-//!   document and put into the next block's, `BlastpReports::x_xml2_carry`); the epilog flag is
+//!   document and put into the next block's, `BlastpReports::xml2_carries`); the epilog flag is
 //!   the last block's, as for outfmt 5. The refusals before the first byte are those of outfmt 5
 //!   (the same `x_block_xml_run_allowed` and `x_block_xml_subjects_allowed`, and with `-db`
 //!   `x_titles_read_allow_blocks`) and the taxid and taxonomy database ones of the two formats
@@ -215,38 +217,17 @@
 //!   are updated by a document in the order the documents are written, which is the order of the
 //!   blocks, so a block sees what the search of all queries has at that batch. The refusals
 //!   before the first byte are those of outfmt 8 (with `-db` the definition lines,
-//!   `database::x_titles_read_allow_blocks`: the archive reads the same Seq-ids). A string that
-//!   the archive does not write as it is (`report::archive::ArchiveEncoding::writes_text`) is
-//!   written with NCBI's posts where its document is written (`write_archive`), in a block as in
-//!   the search of all queries. The errors that NCBI turns into an error archive (`run`) come
-//!   after the documents of the batches before, from the same handle. In a call of several outputs, hit records or an observer
-//!   the plan is refused for 11 as for 15 and 16: the handle's muting and
-//!   messages with several formats were argued for the CLI's shape.
+//!   `database::x_titles_read_allow_blocks`: the archive reads the same Seq-ids). A string with a
+//!   byte that the archive's stream replaces is written with NCBI's posts where its document is
+//!   written (`write_archive`), in a block as in the search of all queries. The errors that NCBI
+//!   turns into an error archive (`run`) come after the documents of the batches before, from the
+//!   same handle. In a call of several outputs, hit records or an observer the plan is refused for
+//!   11 as for 15 and 16: the handle's muting and messages with several formats were argued for
+//!   the CLI's shape.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-698
-//! ```c++
-//!         if (results.HasAlignments()) {
-//!     ...
-//!             if(m_FormatType == CFormattingArgs::eAsnText)
-//!             	m_Outfile << MSerial_AsnText << *x_WrapAlignmentInSeqAnnot(aln_set, db_title);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-368,2232-2246
-//! ```c++
-//!     // no header for some output types
-//!     if (m_FormatType >= CFormattingArgs::eXml) {
-//!     ...
-//!     } else if (m_FormatType >= CFormattingArgs::eTabular)
-//!         return;  // No footer for these.
-//!     ...
-//!         m_Outfile << m_BlastXMLIncremental->m_SerialXmlEnd << endl;
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:725-744
-//! ```c++
-//!     if( incremental_output && incremental_struct->m_IterationNum == 0) {
-//!     ...
-//!         if (incremental_struct)
-//!         	incremental_struct->m_IterationNum++;
-//! ```
 //!
 //! The block search also takes a
 //! `run_local` call with several outputs, the hit records or an observer (ABI v2 of the Web build
@@ -257,11 +238,10 @@
 //!   the epilog, the counts of outfmt 7 and 5) is set per block for every output alike
 //!   (`BlastpReports`), each output's writer writes only to its own sink, and with several outputs
 //!   the sinks are the caller's writers, unbuffered. Several outputs need writers: the search of
-//!   all queries writes each output's whole report in turn, so two outputs on standard output would
-//!   get each block's formats in turn, two outputs to one file would write over each other, and a
-//!   file that cannot be created would stop the run after the first block's part of the outputs
-//!   before it (`x_query_block_plan`); one output may also be standard output or a file, as
-//!   above. The checks of the refusals that depend on the hits are made for every kind of report
+//!   all queries writes each output's whole report in turn, so two outputs on standard output or to
+//!   one file (one handle, `KeptFile`) would get each block's formats in turn, and a file that
+//!   cannot be created would stop the run after the first block's part of the outputs before it
+//!   (`x_query_block_plan`); one output may also be standard output or a file, as above. The checks of the refusals that depend on the hits are made for every kind of report
 //!   among the outputs before the first block. The warnings go with the first
 //!   output, query by query, in every block.
 //! - the final list of all queries is the blocks' lists one after the other: it is ordered by query,
@@ -310,120 +290,19 @@
 //! block search and the preliminary stage in blocks).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-295
-//! ```c++
-//!         formatter.PrintProlog();
-//!     ...
-//!                     formatter.PrintOneResultSet(**result, query_batch);
-//!     ...
-//!         formatter.PrintEpilog(opt);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1430,2235
-//! ```c++
-//!     m_QueriesFormatted++;
-//!     ...
-//!         tabinfo.PrintNumProcessed(m_QueriesFormatted);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:562-572
-//! ```c
-//!                 /* Check if the last hit hits current query. Because last_hit
-//!                    is never reset, it may contain a hit to the previous
-//!                    concatenated query */
-//!
-//!                 if (query_offset - diff <
-//!                     query_info->contexts[curr_context].query_offset) {
-//!
-//!                     /* there was no last hit for this diagnol; start a new hit */
-//!                     diag_array[diag_coord].last_hit =
-//!                         subject_offset + diag_offset;
-//!                     continue;
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1559-1575
-//! ```c
-//!     /* Initialize with BLAST_SCORE_MIN */
-//!     for (i = 0; i < sbp->alphabet_size; i++) {
-//!         for (j = 0; j < sbp->alphabet_size; j++) {
-//!             matrix[i][j] = BLAST_SCORE_MIN;
-//!     ...
-//!                 i == AMINOACID_TO_NCBISTDAA['-'] ||
-//!     ...
-//!                 continue;
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:859-860
-//! ```c
-//!         if (score <= 0 || (maxscore - score) >= dropoff)
-//!             break;
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-173
-//! ```c
-//!     if (ewp->diag_table) {
-//!         if (ewp->diag_table->offset >= INT4_MAX / 4) {
-//!             ewp->diag_table->offset = ewp->diag_table->window;
-//!             s_BlastDiagClear(ewp->diag_table);
-//!         } else {
-//!             ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-//!         }
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:831-840
-//! ```c
-//!         Int4 cell_index = (num_entries -3) & COMPRESSED_HITS_CELL_MASK ;
-//!
-//!         if (cell_index == 0 ) { /* can't be empty => it's full  */
-//!
-//!             /* fetch next vacant cell */
-//!         	CompressedOverflowCell * new_cell = s_CompressedListGetNewCell(lookup);
-//!
-//!             /* shuffle the pointers */
-//!             new_cell->next = backbone_cell->payload.overflow_list.head;
-//!             backbone_cell->payload.overflow_list.head = new_cell;
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-284
-//! ```c
-//!     /* prime the index */
-//!     for(s = s_first; s <= s_last; s++){
-//!         index = s_ComputeCompressedIndex(word_length - 1, s,
-//!                                          compressed_alphabet_size,
-//!                                          &skip, lookup);
-//!         if(!skip)
-//!           break;
-//!     }
-//!
-//!     next_char = ((s <= s_last)? s[word_length-1] : 0);
-//!     preshift = (Int4)((((Int8)index) * recip) >> 32);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:384-405
-//! ```c
-//!                 /* handle the rest of the list */
-//!                 if (first_cell_entries) {
-//!                    curr_cell = curr_cell->next;
-//!                 }
-//!                    while (curr_cell != NULL) {
-//!     ...
-//!              totalhits += numhits;
-//!           }
-//!           else
-//!               /* not enough space in the destination array */
-//!           {
-//!               s_range[1] = (Int4)(s - subject->sequence);
-//!               return totalhits;
-//!           }
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-56
-//! ```c
-//!                 diag_array_length = 1;
-//!                 /* What power of 2 is just longer than the query? */
-//!                 while (diag_array_length < (qlen+window_size))
-//!                 {
-//!                         diag_array_length = diag_array_length << 1;
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:234
-//! ```c
-//!     Blast_InitHitListSortByScore(init_hitlist);
-//! ```
 
-use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::ops::Range;
-use std::path::Path;
 
 use super::encoding::EncodedProtein;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
@@ -494,11 +373,6 @@ pub(crate) fn x_reach_block_search(own: bool) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:725-733
-// ```c++
-//     if( incremental_output && incremental_struct->m_IterationNum == 0) {
-//     ...
-//         *out_stream << serial_xml_start << "\n<BlastOutput_iterations>" ;
-// ```
 // The refusals of the XML report (`write_blastp_xml`) come before its first byte; a block would
 // make them after the bytes of the blocks before. These are the writer's own checks, made for the
 // whole run before the first block (`names::xml_query_title`, `names::xml_subject_names`: a title
@@ -560,9 +434,6 @@ fn x_all_in_groups(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-// ```c
-// CBlastFormat::PrintOneResultSet(const blast::CSearchResults& results,
-// ```
 // Every format prints from the final result set of its call; a block's call numbers the HSPs of
 // its own list from 0. No NCBI counterpart for the offset: it maps a block's numbers to those of
 // the list of all queries, the blocks' lists one after the other.
@@ -607,19 +478,6 @@ impl FormatObserver for XOffsetObserver<'_> {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-287
-// ```c++
-//         for (; !input.End(); formatter.ResetScopeHistory(), QueryBatchCleanup()) {
-//             CRef<CBlastQueryVector> query_batch(input.GetNextSeqBatch(*scope));
-//             CRef<IQueryFactory> queries(new CObjMgr_QueryFactory(*query_batch));
-//             ...
-//                 CLocalBlast lcl_blast(queries, m_OptsHndl, db_adapter);
-//                 lcl_blast.SetNumberOfThreads(m_CmdLineArgs->GetNumThreads());
-//                 results = lcl_blast.Run();
-//             ...
-//                 ITERATE(CSearchResultSet, result, *results) {
-//                     formatter.PrintOneResultSet(**result, query_batch);
-//                 }
-// ```
 // NCBI searches and reports one batch at a time; a block is one or more whole batches.
 /// The blocks of searched queries: consecutive batches (`batches`, of the whole input), each
 /// block closed at the first batch end where its letters (`lengths` of the searched queries)
@@ -674,16 +532,17 @@ pub(crate) fn x_query_blocks(
     Some(blocks)
 }
 
-/// The output of the block search: the one sink of the format, opened once for all blocks.
-/// A file is created at its first write or flush, which the first block's report makes, as
-/// the reference path creates it when its report is written.
+/// The output of the block search: the one sink of the format, opened once for all blocks. A
+/// library `File` sink is its run's file (`OutputSink::Kept`, `api::local_blast::KeptFile`),
+/// created at its first write or flush: the prolog before the search or the first block's report.
 pub(crate) enum XBlockSink<'a> {
     Stdout(BufWriter<io::Stdout>),
-    File {
-        path: &'a Path,
-        file: Option<BufWriter<File>>,
-    },
     Writer(&'a mut (dyn Write + Send)),
+    /// The command line's report stream, which every block's output writes as NCBI's
+    /// (`OutputSink::Report`: its regions and flushes).
+    Report(&'a mut crate::report::ostream::ReportStream),
+    /// The `-out` file of `run_to_file`, written as the command line's (`OutputSink::Out`).
+    Out(&'a mut crate::api::local_blast::OutFile),
 }
 
 impl<'a> XBlockSink<'a> {
@@ -691,47 +550,53 @@ impl<'a> XBlockSink<'a> {
     pub(crate) fn new(sink: &'a mut OutputSink<'_>) -> Self {
         match sink {
             OutputSink::Stdout => Self::Stdout(BufWriter::new(io::stdout())),
-            OutputSink::File(path) => Self::File { path, file: None },
             OutputSink::Writer(writer) | OutputSink::Files(writer, _) => {
                 Self::Writer(&mut **writer)
             }
-            OutputSink::Out(out) => Self::Writer(&mut **out),
+            OutputSink::Out(out) => Self::Out(out),
+            OutputSink::Report(stream) => Self::Report(stream),
+            OutputSink::Kept(kept) => Self::Writer(&mut **kept),
+            // The block search runs inside its run (`ReportOutputs::run_records`), which gives it
+            // every `File` sink as `Kept`.
+            OutputSink::File(_) => unreachable!("a run sees a File sink as Kept (run_records)"),
         }
     }
 
-    fn writer(&mut self) -> io::Result<&mut dyn Write> {
-        Ok(match self {
+    /// The sink of one block's output of a format (`side`: the caller's receiver of the side
+    /// files of outfmt 13 and 14).
+    pub(crate) fn block_sink(
+        &mut self,
+        side: Option<&crate::report::blast_xml2::SideFileSink>,
+    ) -> OutputSink<'_> {
+        match (self, side) {
+            (Self::Report(stream), _) => OutputSink::Report(stream),
+            (Self::Out(out), _) => OutputSink::Out(out),
+            (output, Some(side)) => OutputSink::Files(output, side.clone()),
+            (output, None) => OutputSink::Writer(output),
+        }
+    }
+
+    fn writer(&mut self) -> &mut dyn Write {
+        match self {
             Self::Stdout(stdout) => stdout,
-            Self::File { path, file } => {
-                if file.is_none() {
-                    *file = Some(BufWriter::new(File::create(*path)?));
-                }
-                file.as_mut().expect("file created above")
-            }
             Self::Writer(writer) => &mut **writer,
-        })
+            Self::Report(stream) => &mut **stream,
+            Self::Out(out) => &mut **out,
+        }
     }
 }
 
 impl Write for XBlockSink<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.writer()?.write(buf)
+        self.writer().write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.writer()?.flush()
+        self.writer().flush()
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-// ```c
-//     /* iterate over all subject sequences */
-//     while ( (seq_arg.oid = BlastSeqSrcIteratorNext(seq_src, itr))
-//            != BLAST_SEQSRC_EOF) {
-//        if (BlastSeqSrcGetSequence(seq_src, &seq_arg) < 0) {
-//            continue;
-//        }
-// ```
 // NCBI reads each subject again for each query batch; the encoded subject is a function of the
 // subject's record only, so one encoding serves every block. Reuse only.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects encoded once for all blocks (attached to the search's
@@ -746,12 +611,9 @@ pub(crate) struct XBlockSubjects {
     x_meta: Option<super::blast_engine::x_subject_meta::XSubjectMeta>,
     encoded: Vec<EncodedProtein>,
     x_lookup_spare: XFlatSpare,
-    /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the second spare: the vectors of the next block's table,
-    /// allocated or moved here by the block search's thread for the build of that table ahead of its
-    /// block (`blast_engine/x_lookup_ahead.rs`, `x_bp_lookup_spares`).
-    x_lookup_ahead: XFlatSpare,
-    /// Item SC2d-2: the segments of packed appends kept from one flat build to the next
-    /// (`x_bp_segments`).
+    /// Item SC2d-2: the record buffers kept from one flat build to the next (`x_bp_segments`), and
+    /// the lender of `x_lookup_spare`'s hits (`XSegmentPool::dead`, `XDeadHits`): beside the spare,
+    /// dropped with it.
     x_segments: XSegmentPool,
     /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the vectors and neighbour lists of exact blastp's tables
     /// built ahead of their blocks (`x_bp_aa_spares`); EXPERIMENT (LOSAT_X_BPLKREUSE): or the
@@ -774,7 +636,6 @@ impl XBlockSubjects {
             x_meta: super::blast_engine::x_subject_meta::XSubjectMeta::x_for_block_search(records),
             encoded,
             x_lookup_spare: XFlatSpare::default(),
-            x_lookup_ahead: XFlatSpare::default(),
             x_segments: XSegmentPool::default(),
             x_aa_spares: XAaSpares::default(),
             x_block_words: Vec::new(),
@@ -797,10 +658,6 @@ impl XBlockSubjects {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1635-1636
-// ```c
-//                 status = s_DoSegSequenceData(seqData, eBlastTypeBlastp,
-//                                              subject_maybe_biased);
-// ```
 // NCBI masks a subject range in each batch that reaches it. Reuse of an identical result only: an
 // entry is a function of its key where the key names the same subject in every block.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the store of SEG-masked subject ranges that the blocks' redos
@@ -830,8 +687,10 @@ pub(crate) fn x_block_seg_store(
 // changes no value NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the words of the block whose queries are `query_records` (the
 /// same slice), the most appends of its compressed table's build (a table of a block holds at most
-/// the words its batches' offsets add, `CompressedWordCount`); 0 outside the block search or for a
-/// slice that is no block's.
+/// the words its batches' offsets add, `CompressedWordCount`), or the most overflow entries of its
+/// standard table (`XWideWordCount`; LOSAT_X_BPLKPAHEAD's room for either,
+/// `blast_engine/x_lookup_ahead.rs` `x_room_of`); 0 outside the block search or for a slice that is
+/// no block's.
 pub(crate) fn x_block_appends(pool: &SearchPool<'_>, query_records: &[FastaRecord]) -> usize {
     let key = (query_records.as_ptr() as usize, query_records.len());
     pool.x_ext::<XBlockSubjects>()
@@ -873,9 +732,6 @@ pub(crate) fn x_block_subject_meta<'p>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2803 (the contexts' Karlin
 // blocks, `x_prepare_blosum62_lookup_query_in_pool`)
-// ```c
-//       loop_status = Blast_KarlinBlkUngappedCalc(kbp, sbp->sfp[context]);
-// ```
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): `prepare_blosum62_lookup_query_for_word_size(query_frames,
 /// word_size, false)`, with the contexts' Karlin blocks computed on `pool`'s threads when the switch
 /// is set and the pool has more than one thread (the same values).
@@ -929,21 +785,10 @@ pub(crate) fn x_bp_lookup_spare<'p>(pool: &SearchPool<'p>) -> Option<&'p XFlatSp
         .map(|subjects| &subjects.x_lookup_spare)
 }
 
-// No NCBI counterpart: buffer reuse between the blocks' lookup tables (`XFlatSpare`).
-/// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the block search's two spares, where LOSAT_X_BPLKPFLAT acts: the
-/// block spare (`x_bp_lookup_spare`) and the second spare, which the build of the next block's table
-/// ahead of that block takes (`blast_engine/x_lookup_ahead.rs`).
-pub(crate) fn x_bp_lookup_spares<'p>(
-    pool: &SearchPool<'p>,
-) -> Option<(&'p XFlatSpare, &'p XFlatSpare)> {
-    x_bp_lookup_spare(pool)?;
-    pool.x_ext::<XBlockSubjects>()
-        .map(|subjects| (&subjects.x_lookup_spare, &subjects.x_lookup_ahead))
-}
-
 // No NCBI counterpart: buffer reuse between the blocks' flat builds (`XSegmentPool`).
-/// Item SC2d-2: the block search's kept segments of packed appends, where its flat tables take spare
-/// vectors (`x_bp_lookup_spare`): each build's appends pass takes them, its stripes pass keeps its own.
+/// Item SC2d-2: the block search's kept buffers, where its flat tables take spare
+/// vectors (`x_bp_lookup_spare`): each build takes them and keeps its own when within
+/// `X_MAPPED_BYTES`.
 pub(crate) fn x_bp_segments<'p>(pool: &SearchPool<'p>) -> Option<&'p XSegmentPool> {
     x_bp_lookup_spare(pool)?;
     pool.x_ext::<XBlockSubjects>()
@@ -988,30 +833,27 @@ pub(crate) fn x_bp_aa_block_spare<'p>(pool: &SearchPool<'p>) -> Option<&'p XAaSp
         .map(|subjects| &subjects.x_aa_spares)
 }
 
-/// EXPERIMENT (LOSAT_X_BPLKPFLAT, LOSAT_X_BPLKPAHEAD): which build of a block search the lookup query
+/// EXPERIMENT (LOSAT_X_BPLKPFLAT): which build of a block search the lookup query
 /// is for, which decides the spare vectors the pool's build of the flat table takes (`XLookupFlat`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum XLookupFor {
-    /// A block's (or a search's) own build: the block spare.
+    /// A block's (or a search's) own build or its post-prelim build ahead: the block spare.
     Search,
-    /// A query chunk of a split batch (`x_query_chunk`): none.
+    /// A query chunk of a split batch (`x_query_chunk`): no spare vectors (the kept segments, as
+    /// every build).
     QueryChunk,
-    /// The next block's build ahead of it, on a pool task (LOSAT_X_BPLKPAHEAD): the second spare,
-    /// and no vector of the table allocated by the build (`XFlatArgs::x_ahead`).
-    Ahead,
 }
 
 /// EXPERIMENT (LOSAT_X_BPLKPFLAT): the lookup query of blastp-fast's compressed table and what the
-/// pool's build of its flat table gets with the switch (`lookup/x_clut_par.rs`): the block search's
-/// spare vectors, and for BLOSUM62 with `LOSAT_X_BPQBLOCK` the contexts' Karlin blocks as extra tasks
-/// of the build's appends pass, in place of their own pass on the pool (`x_bp_lookup_query`).
+/// pool's build of its flat table gets with the switch (`lookup/x_clut_direct.rs`, `x_clut_par.rs`):
+/// the block search's spare vectors, and for BLOSUM62 with `LOSAT_X_BPQBLOCK` the contexts' Karlin
+/// blocks as extra tasks of the build's appends pass, in place of their own pass on the pool
+/// (`x_bp_lookup_query`).
 pub(crate) struct XLookupFlat<'a> {
     mode: XLkpFlat,
     spare: Option<&'a XFlatSpare>,
-    /// Item SC2d-2: the block search's kept segments of packed appends (`x_bp_segments`).
+    /// Item SC2d-2: the block search's kept record buffers (`x_bp_segments`).
     segments: Option<&'a XSegmentPool>,
-    /// LOSAT_X_BPLKPAHEAD: the build ahead of its block (`XLookupFor::Ahead`).
-    x_ahead: bool,
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1022,9 +864,6 @@ pub(crate) struct XLookupFlat<'a> {
 impl<'a> XLookupFlat<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2803 (the contexts'
     // Karlin blocks, `x_bp_lookup_query`)
-    // ```c
-    //       loop_status = Blast_KarlinBlkUngappedCalc(kbp, sbp->sfp[context]);
-    // ```
     /// The values of `x_bp_lookup_query(query_frames, word_size, pool)` for BLOSUM62, and of
     /// `prepare_matrix_lookup_query_for_word_size` (the contexts' Karlin blocks on `pool` where it
     /// has more than one thread) for another search matrix `matrix` (item SC2b). For BLOSUM62, where
@@ -1032,9 +871,9 @@ impl<'a> XLookupFlat<'a> {
     /// `finish` sets after the build (`XKarlinTasks`); another matrix's come with theirs, before the
     /// build (no extra tasks). The spare vectors are the same for every matrix (item SC2d-2): a query
     /// chunk of a split batch (`XLookupFor::QueryChunk`, a search that ends after its preliminary
-    /// stage, inside its block's search, and drops its table there) takes none: the block's table
-    /// keeps them. The build of the next block's table ahead of it (`XLookupFor::Ahead`,
-    /// LOSAT_X_BPLKPAHEAD) takes the second spare's.
+    /// stage, inside its block's search, and drops its table there, or gives its vectors to the next
+    /// block's build where it is the block's last table, `XAheadBlock::x_last_table`) takes none.
+    /// Every build takes the block search's kept segments (`x_bp_segments`).
     pub(crate) fn lookup_query<'p: 'a>(
         query_frames: &'a [Vec<QueryFrame>],
         word_size: usize,
@@ -1049,13 +888,12 @@ impl<'a> XLookupFlat<'a> {
         let spare = match x_for {
             XLookupFor::Search => x_bp_lookup_spare(pool),
             XLookupFor::QueryChunk => None,
-            XLookupFor::Ahead => x_bp_lookup_spares(pool).map(|(_, ahead)| ahead),
         };
-        let x_ahead = x_for == XLookupFor::Ahead;
-        let segments = match x_for {
-            XLookupFor::Search | XLookupFor::Ahead => x_bp_segments(pool),
-            XLookupFor::QueryChunk => None,
-        };
+        // Item SC2d-2: every flat build of the block search takes the kept segments, a query chunk's
+        // too (its build is the only one running: the next block's build starts after the block's
+        // last preliminary stage, `XAheadBlock::x_last_table`), so no chunk writes fresh pieces
+        // while the segments of the build before stay resident.
+        let segments = x_bp_segments(pool);
         if matrix != ScoringMatrix::Blosum62 {
             let (query, locations, contexts) =
                 crate::algorithm::tblastx::lookup::prepare_matrix_lookup_query_for_word_size(
@@ -1069,7 +907,6 @@ impl<'a> XLookupFlat<'a> {
                 mode,
                 spare,
                 segments,
-                x_ahead,
                 #[cfg(all(
                     feature = "parallel",
                     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1085,7 +922,6 @@ impl<'a> XLookupFlat<'a> {
         if mode != XLkpFlat::Off && x_bp_qblock().is_some() {
             let (mut flat, query, locations, contexts) =
                 Self::with_karlin_tasks(query_frames, word_size, mode, spare);
-            flat.x_ahead = x_ahead;
             flat.segments = segments;
             return (flat, query, locations, contexts);
         }
@@ -1094,7 +930,6 @@ impl<'a> XLookupFlat<'a> {
             mode,
             spare,
             segments,
-            x_ahead,
             #[cfg(all(
                 feature = "parallel",
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1105,19 +940,6 @@ impl<'a> XLookupFlat<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2781
-    // ```c
-    //       if ( !contexts[context].is_valid )
-    //           continue;
-    //
-    //       query_length = contexts[context].query_length;
-    //       context_offset = contexts[context].query_offset;
-    //       buffer = &query[context_offset];
-    //
-    //       Blast_ResFreqString(sbp, rfp, (char*)buffer, query_length);
-    //       sbp->sfp[context] = Blast_ScoreFreqNew(sbp->loscore, sbp->hiscore);
-    //       BlastScoreFreqCalc(sbp, sbp->sfp[context], rfp, stdrfp);
-    //       sbp->kbp_std[context] = kbp = Blast_KarlinBlkNew();
-    // ```
     // NCBI makes the lookup segments (c++/src/algo/blast/core/blast_setup.c:635) before these
     // blocks (BlastSetup_ScoreBlkInit, blast_setup.c:652); the blocks are left to the build's tasks.
     /// The lookup query without the contexts' Karlin blocks, which become the build's extra tasks.
@@ -1143,10 +965,25 @@ impl<'a> XLookupFlat<'a> {
             mode,
             spare,
             segments: None,
-            x_ahead: false,
             karlin: Some(karlin),
         };
         (flat, query, locations, contexts)
+    }
+
+    // No NCBI counterpart: flat-build arguments when continuing an already-prepared letter-window
+    // after an in-build block cut (`x_lookup_ahead.rs`), where Karlin blocks are already filled.
+    pub(crate) fn reuse_args<'p>(pool: &SearchPool<'p>) -> XFlatArgs<'p> {
+        let mode = x_lkpflat_mode_for_pool(pool);
+        if x_bplkpflat_mode() != XLkpFlat::Off {
+            crate::utils::xreach::x_reach!("LOSAT_X_BPLKPFLAT", mode != XLkpFlat::Off);
+        }
+        XFlatArgs {
+            mode,
+            spare: x_bp_lookup_spare(pool),
+            segments: x_bp_segments(pool),
+            extra: None,
+            appends: 0,
+        }
     }
 
     // No NCBI counterpart: the arguments of the build (`x_bp_build_compressed_lookup`).
@@ -1171,18 +1008,11 @@ impl<'a> XLookupFlat<'a> {
             spare: self.spare,
             segments: self.segments,
             extra,
-            x_ahead: self.x_ahead,
             appends,
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2803
-    // ```c
-    //       if ( !contexts[context].is_valid )
-    //           continue;
-    //       ...
-    //       loop_status = Blast_KarlinBlkUngappedCalc(kbp, sbp->sfp[context]);
-    // ```
     /// After the build: with Karlin tasks (`lookup_query`), sets the contexts' validity and Karlin
     /// blocks that the build's tasks computed and computes the others here; the tasks do not run
     /// where the pool's build falls back to the serial builder (a backbone too large for its
@@ -1202,17 +1032,11 @@ impl<'a> XLookupFlat<'a> {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2803
-// ```c
-//    for (context = query_info->first_context;
-//         context <= query_info->last_context; ++context) {
-//       ...
-//       loop_status = Blast_KarlinBlkUngappedCalc(kbp, sbp->sfp[context]);
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2762-2803
 // NCBI computes the contexts' Karlin blocks one after the other; each reads only its own context's
 // letters, so computing them as tasks of the lookup build (on any thread, in any order) gives each
 // context the same block (`XBlosum62LookupQuery`). The table's build reads only the query, the
-// segments and the contexts' `q_idx` and `frame_base` (`ncbi_compressed_lookup_tables`), never a
+// segments and the contexts' `q_idx` and `frame_base` (`call_table_segments`), never a
 // Karlin block, and the computation has no error path (an invalid context is a flag), so no error
 // moves. Scheduling only.
 /// EXPERIMENT (LOSAT_X_BPLKPFLAT): the contexts' Karlin blocks as extra tasks of the build
@@ -1239,13 +1063,6 @@ impl XExtraTasks for XKarlinTasks<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2778-2782
-    // ```c
-    //       Blast_ResFreqString(sbp, rfp, (char*)buffer, query_length);
-    //       sbp->sfp[context] = Blast_ScoreFreqNew(sbp->loscore, sbp->hiscore);
-    //       BlastScoreFreqCalc(sbp, sbp->sfp[context], rfp, stdrfp);
-    //       sbp->kbp_std[context] = kbp = Blast_KarlinBlkNew();
-    //       loop_status = Blast_KarlinBlkUngappedCalc(kbp, sbp->sfp[context]);
-    // ```
     fn run(&self, index: usize) {
         let karlin = self.lookup_query.context_karlin(self.frames[index]);
         let stored = self.done[index].set(karlin).is_ok();
@@ -1259,11 +1076,6 @@ impl XExtraTasks for XKarlinTasks<'_> {
 ))]
 impl XKarlinTasks<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2782-2784
-    // ```c
-    //       loop_status = Blast_KarlinBlkUngappedCalc(kbp, sbp->sfp[context]);
-    //       if (loop_status) {
-    //           contexts[context].is_valid = FALSE;
-    // ```
     /// Sets each context's validity and Karlin block from its task, or computes it here when its
     /// task has not run. Returns the number of contexts set from the tasks.
     fn fill(&self, contexts: &mut [QueryContext]) -> usize {
@@ -1285,374 +1097,5 @@ impl XKarlinTasks<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2803
-    // ```c
-    //       if ( !contexts[context].is_valid )
-    //           continue;
-    //       ...
-    //       loop_status = Blast_KarlinBlkUngappedCalc(kbp, sbp->sfp[context]);
-    // ```
-    // The lookup query with the contexts' Karlin blocks computed on a pool of 1, 3 and 7 threads is
-    // the reference's (`prepare_blosum62_lookup_query_for_word_size`): the query, the segments and
-    // every context (Karlin blocks bit for bit, validity). Random queries with low-complexity runs
-    // (SEG-masked, several segments), a query of X only (no Karlin block: invalid), a short one.
-    // The same with the blocks computed as extra tasks of the flat table's build
-    // (LOSAT_X_BPLKPFLAT, `XLookupFlat`).
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    #[test]
-    fn lookup_query_with_karlin_blocks_on_a_pool_is_the_references() {
-        use crate::algorithm::blastp::encoding::encode_protein_query_frame_with_seg;
-        use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
-            x_build_flat_in_pool, XFlatBuild,
-        };
-        use crate::algorithm::tblastx::lookup::x_pair_lut::x_assert_same_contexts;
-        use crate::algorithm::tblastx::lookup::{
-            prepare_blosum62_lookup_query_for_word_size, x_prepare_blosum62_lookup_query_in_pool,
-        };
-        let letters = b"ACDEFGHIKLMNPQRSTVWYBZXUO*";
-        let mut state = 0x2545_f491_4f6c_dd1du64;
-        let mut below = |n: usize| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state % n as u64) as usize
-        };
-        let mut sequences: Vec<Vec<u8>> = Vec::new();
-        for _ in 0..40 {
-            let length = 1 + below(400);
-            let mut sequence: Vec<u8> = (0..length).map(|_| letters[below(20)]).collect();
-            if length > 60 && below(2) == 0 {
-                let at = below(length - 40);
-                let run = letters[below(letters.len())];
-                sequence[at..at + 30].fill(run);
-            }
-            if below(10) == 0 {
-                sequence[below(length)] = letters[20 + below(6)];
-            }
-            sequences.push(sequence);
-        }
-        sequences.push(b"XXXXXXXXXXXX".to_vec());
-        sequences.push(b"MK".to_vec());
-        let seg = crate::utils::seg::SegParams::default();
-        for seg in [None, Some(&seg)] {
-            let frames: Vec<Vec<QueryFrame>> = sequences
-                .iter()
-                .map(|sequence| vec![encode_protein_query_frame_with_seg(sequence, seg)])
-                .collect();
-            let (query, locations, contexts) =
-                prepare_blosum62_lookup_query_for_word_size(&frames, 5, false);
-            assert!(contexts.iter().any(|context| !context.is_valid));
-            for threads in [1, 3, 7] {
-                let (pool_query, pool_locations, pool_contexts) =
-                    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                        Ok(x_prepare_blosum62_lookup_query_in_pool(
-                            &frames, 5, false, pool,
-                        ))
-                    })
-                    .expect("pool");
-                assert_eq!(pool_query, query);
-                assert_eq!(pool_locations, locations);
-                x_assert_same_contexts(&pool_contexts, &contexts);
-                // LOSAT_X_BPLKPFLAT: the Karlin blocks as extra tasks of the pool's build of the
-                // flat table (every one of them at 3 and 7 threads; at one thread the serial builder
-                // runs none and `finish` computes them all).
-                let from_tasks =
-                    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                        let (flat, flat_query, flat_locations, mut flat_contexts) =
-                            XLookupFlat::with_karlin_tasks(&frames, 5, XLkpFlat::On, None);
-                        assert_eq!(flat_query, query);
-                        assert_eq!(flat_locations, locations);
-                        let built = x_build_flat_in_pool(
-                            5,
-                            1100,
-                            &flat_query,
-                            &flat_locations,
-                            &[0..flat_locations.len()],
-                            pool,
-                            flat.build_args(0),
-                        );
-                        assert!(matches!(built, Some(XFlatBuild::Table(_))));
-                        let from_tasks = flat.finish(&mut flat_contexts);
-                        x_assert_same_contexts(&flat_contexts, &contexts);
-                        Ok(from_tasks)
-                    })
-                    .expect("pool");
-                let expected = if threads > 1 { contexts.len() } else { 0 };
-                assert_eq!(from_tasks, expected, "threads {threads}");
-            }
-        }
-    }
-
-    fn batch(input: Range<usize>, searched: Range<usize>) -> RangedBatch {
-        RangedBatch { input, searched }
-    }
-
-    #[test]
-    fn blocks_close_at_the_first_batch_end_past_the_size() {
-        let lengths = [6, 6, 3, 9, 2, 2, 7];
-        let batches = [
-            batch(0..2, 0..2),
-            batch(2..4, 2..4),
-            batch(4..6, 4..6),
-            batch(6..7, 6..7),
-        ];
-        // Letters per batch: 12, 12, 4, 7.
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 20, None),
-            Some(vec![0..4, 4..7])
-        );
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 12, None),
-            Some(vec![0..2, 2..4, 4..7])
-        );
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 1, None),
-            Some(vec![0..2, 2..4, 4..6, 6..7])
-        );
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 1000, None),
-            Some(vec![0..7])
-        );
-    }
-
-    #[test]
-    fn blocks_close_before_a_batch_that_takes_their_words_past_the_most() {
-        let lengths = [6, 6, 3, 9, 2, 2, 7];
-        let batches = [
-            batch(0..2, 0..2),
-            batch(2..4, 2..4),
-            batch(4..6, 4..6),
-            batch(6..7, 6..7),
-        ];
-        let words = [40u64, 30, 10, 50];
-        // The words close a block before the batch that takes it past the most (a block may
-        // reach the most).
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 1000, Some((&words, 80))),
-            Some(vec![0..6, 6..7])
-        );
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 1000, Some((&words, 70))),
-            Some(vec![0..4, 4..7])
-        );
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 1000, Some((&words, 69))),
-            Some(vec![0..2, 2..6, 6..7])
-        );
-        // A batch above the most is a block of its own; it is never split.
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 1000, Some((&words, 1))),
-            Some(vec![0..2, 2..4, 4..6, 6..7])
-        );
-        // Words that never reach the most leave the blocks of the letters.
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 20, Some((&words, 1000))),
-            Some(vec![0..4, 4..7])
-        );
-        // A block closed by its letters counts its words anew: the letters close 0..2 and 2..4
-        // (12 letters each), and 4..7 holds 10 + 50 words, within 75 (with the words of the
-        // blocks before kept, 40 + 30 + 10 would pass 75 and close 4..6).
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 12, Some((&words, 75))),
-            Some(vec![0..2, 2..4, 4..7])
-        );
-        // A block closed by its words counts its letters anew: 40 + 30 > 55 closes 0..2, and
-        // 2..6 has 16 letters, below 20, when 10 + 50 > 55 closes it.
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 20, Some((&words, 55))),
-            Some(vec![0..2, 2..6, 6..7])
-        );
-        // One count per batch, or no blocks.
-        assert_eq!(
-            x_query_blocks(&batches, &lengths, 20, Some((&words[..3], 1000))),
-            None
-        );
-    }
-
-    #[test]
-    fn batches_that_do_not_cover_the_queries_give_no_blocks() {
-        let lengths = [5, 5, 5];
-        assert_eq!(
-            x_query_blocks(&[batch(0..2, 0..2), batch(2..3, 2..2)], &lengths, 1, None),
-            None
-        );
-        assert_eq!(
-            x_query_blocks(&[batch(0..2, 0..2)], &lengths, 1, None),
-            None
-        );
-        assert_eq!(
-            x_query_blocks(&[batch(0..1, 0..1), batch(1..3, 2..3)], &lengths, 1, None),
-            None
-        );
-        assert_eq!(x_query_blocks(&[], &[], 1, None), Some(vec![]));
-    }
-
-    // The XML checks of the block search agree with the writer's own functions on the probe titles
-    // of `report/blast_xml/names.rs`: names that pass (periods, `TPA:`, doubled spaces, an empty
-    // title, a byte >= 0x80 in UTF-8 and Latin-1, a control byte: the stream writes them), and
-    // punctuation that `x_CleanAndCompress` reads past the end of (refused). A one-record check and the same record among
-    // others, on a pool of 1 and 3 threads.
-    #[test]
-    #[cfg_attr(
-        not(feature = "parallel"),
-        ignore = "needs threads: a build without the parallel feature has none"
-    )]
-    fn the_xml_checks_agree_with_the_writers_functions() {
-        use crate::report::blast_xml::{names, XmlSubjects};
-        let titles: [&[u8]; 12] = [
-            b"q1 title ending with periods...",
-            b"TPA: q3 prefixed",
-            b"q4  double  space ,  comma ;",
-            b"",
-            b"s2 &amp; <y> \"q\"",
-            b"tab\there",
-            "caf\u{e9}".as_bytes(),
-            b"caf\xe9",
-            b"a\x01b",
-            b", ,",
-            b",",
-            b"x \xc3\xa9 y",
-        ];
-        let record = |index: usize, title: &[u8]| {
-            FastaRecord::new(
-                format!("Query_{}", index + 1),
-                title,
-                b"MKVLAAGIVALLLAAGCSS",
-            )
-        };
-        let ok_query = |record: &FastaRecord| {
-            names::query_texts(
-                "BLASTP",
-                std::slice::from_ref(record),
-                true,
-                &[Vec::new()],
-                |_| false,
-            )
-            .is_ok()
-        };
-        let ok_subject = |record: &FastaRecord| {
-            XmlSubjects::Records {
-                records: std::slice::from_ref(record),
-                length: &|_| 0,
-                protein: true,
-            }
-            .names(0, "BLASTP")
-            .is_ok()
-        };
-        let records: Vec<FastaRecord> = titles
-            .iter()
-            .enumerate()
-            .map(|(index, title)| record(index, title))
-            .collect();
-        let passing = records.iter().filter(|record| ok_query(record)).count();
-        assert!(
-            passing >= 9 && passing < records.len(),
-            "the probe titles pass and fail: {passing}"
-        );
-        for threads in [1, 3] {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                for record in &records {
-                    let one = std::slice::from_ref(record);
-                    assert_eq!(
-                        x_block_xml_run_allowed(one, pool),
-                        ok_query(record),
-                        "query title {:?}, threads {threads}",
-                        String::from_utf8_lossy(&record.title)
-                    );
-                    assert_eq!(
-                        x_block_xml_subjects_allowed(one, pool),
-                        ok_subject(record),
-                        "subject title {:?}, threads {threads}",
-                        String::from_utf8_lossy(&record.title)
-                    );
-                }
-                // One refusable record among many fails the whole set, wherever it lies.
-                let many = |bad: Option<usize>| -> Vec<FastaRecord> {
-                    (0..50)
-                        .map(|index| {
-                            let title: &[u8] = if Some(index) == bad {
-                                b", ,"
-                            } else {
-                                b"ok title"
-                            };
-                            record(index, title)
-                        })
-                        .collect()
-                };
-                assert!(x_block_xml_run_allowed(&many(None), pool));
-                assert!(x_block_xml_subjects_allowed(&many(None), pool));
-                for bad in [0, 17, 49] {
-                    assert!(!x_block_xml_run_allowed(&many(Some(bad)), pool));
-                    assert!(!x_block_xml_subjects_allowed(&many(Some(bad)), pool));
-                }
-                Ok(())
-            })
-            .expect("pool");
-        }
-    }
-
-    #[test]
-    fn a_file_is_created_at_the_first_write_or_flush() {
-        let dir = crate::utils::test_dir::temp_dir().join(format!(
-            "losat-x-qblock-{}",
-            crate::utils::test_dir::process_id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("out.tsv");
-        let _ = std::fs::remove_file(&path);
-        let mut output = OutputSink::File(&path);
-        {
-            let mut sink = XBlockSink::new(&mut output);
-            assert!(!path.exists());
-            sink.flush().unwrap();
-            assert!(path.exists());
-            sink.write_all(b"a\t1\n").unwrap();
-            sink.write_all(b"b\t2\n").unwrap();
-            sink.flush().unwrap();
-        }
-        assert_eq!(std::fs::read(&path).unwrap(), b"a\t1\nb\t2\n");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    // The redo's store of SEG-masked subject ranges is the blocks' only for the subjects encoded
-    // for all blocks (`x_block_seg_store`): its key is a subject's index in the redo's subjects,
-    // which in another set (another encoding, a `-db` search's listed subjects, whose ranks differ
-    // between blocks) may name another subject. The `-db` blocks: `tests/psiblast_taxdb_blocks.rs`.
-    #[test]
-    fn the_seg_store_of_the_blocks_serves_only_their_subject_encoding() {
-        use super::super::encoding::encode_protein_sequence;
-        use super::super::x_redo_subjects::XRedoSubjects;
-        let records: Vec<FastaRecord> = [&b"MKVLAAGIVALLLAAGCSS"[..], b"MSTNPKPQRKTKRNTNRR"]
-            .iter()
-            .enumerate()
-            .map(|(index, seq)| FastaRecord::new(format!("Subject_{}", index + 1), b"", seq))
-            .collect();
-        let encode = || {
-            records
-                .iter()
-                .map(|record| encode_protein_sequence(record.seq()))
-                .collect::<Vec<_>>()
-        };
-        let other = encode();
-        let subjects = XBlockSubjects::new(&records, encode());
-        crate::utils::threading::with_search_pool(1, "blastp", |pool| {
-            assert!(x_block_seg_store(pool, XRedoSubjects::Encoded(&subjects.encoded)).is_none());
-            let pool = pool.x_with_ext(&subjects);
-            let store = x_block_seg_store(&pool, XRedoSubjects::Encoded(&subjects.encoded))
-                .expect("the blocks' store");
-            assert!(std::sync::Arc::ptr_eq(&store, &subjects.x_seg_store));
-            assert!(x_block_seg_store(&pool, XRedoSubjects::Encoded(&other)).is_none());
-            assert!(
-                x_block_seg_store(&pool, XRedoSubjects::Encoded(&subjects.encoded[..1])).is_none()
-            );
-            Ok(())
-        })
-        .unwrap();
-    }
-}
+#[path = "x_query_blocks_tests.rs"]
+mod tests;

@@ -19,8 +19,9 @@ The cell `check` says what is compared besides the exit status:
 - `contains:A|B`: stdout holds each text (a tool greps `-help` for it); NCBI's bytes are not frozen.
 
 A `makeblastdb` row compares its report and its `-logfile` without the lines that hold the time or the absolute path
-(`NO_REPORT_LINES`), and the sha256 of each database file in the `files` cell, without the date of a `.nin`/`.pin` or
-the time of a `.njs`/`.pjs`, whose two sizes are compared with the files they count (`database_bytes`). A date of
+(`NO_REPORT_LINES`), and the sha256 of each database file in the `files` cell, without the date of a `.nin`/`.pin`, the
+creation time of a column's index file (`.naa`, `.paa`, ...: the masks of `-mask_data`) or the time of a `.njs`/`.pjs`,
+whose two sizes are compared with the files they count (`database_bytes`). A date of
 another form leaves the file whole, so it differs from the frozen sha256. No bytes of a database are frozen.
 
 `freeze --ncbi-bin DIR [--only PREFIX]` runs NCBI, writes the frozen files and rewrites the rc, hash and size columns.
@@ -46,6 +47,7 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 from db_search_fixtures import clean_env, ncbi_env  # noqa: E402
+import losat_wording  # noqa: E402  (LOSAT's words in NCBI's frozen bytes, AGENTS.md rule 8)
 
 MANIFEST = TESTS / "dropin_corpus_manifest.tsv"
 INPUTS = TESTS / "dropin_corpus"
@@ -55,6 +57,9 @@ NOT_INPUTS = ("README.md", ".gitattributes")
 NO_REPORT_LINES = (b"Building a new DB", b"New DB name:", b"Adding sequences from")
 # NCBI's CTime "b D, Y  H:m P", then the padding that aligns what follows the date.
 INDEX_DATE = re.compile(rb"[A-Z][a-z]{2} \d{1,2}, \d{4}  \d{1,2}:\d{2} [AP]M\0*")
+# The creation time of a column's index file, `%m/%d/%Y %H:%M:%S` (NCBI's CWriteDB_ColumnIndex).
+COLUMN_TIME = re.compile(rb"\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}")
+COLUMN_INDEX = re.compile(r"\.[np][a-z0-9]a$")
 MANIFEST_TIME = re.compile(rb'("last-updated": ")\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(")')
 TIMEOUT = 300
 
@@ -96,6 +101,18 @@ def index_without_date(data: bytes) -> bytes:
     return data[:at] + data[date_end:]
 
 
+def column_index_without_time(data: bytes) -> bytes:
+    """A column's index file (`n` or `p`, the column's letter, `a`) without the creation time it stores: the second
+    string after its 32-byte head, each string after a one-byte length (as `mask_column_date` of
+    LOSAT/src/writedb/tests.rs reads it). A time of another form keeps the file whole."""
+    if len(data) < 34 or data[32] >= 0x80:
+        return data
+    at = 33 + data[32]
+    if at >= len(data) or data[at] >= 0x80 or COLUMN_TIME.fullmatch(data[at + 1:at + 1 + data[at]]) is None:
+        return data
+    return data[:at] + data[at + 1 + data[at]:]
+
+
 def manifest_without_time(data: bytes, files: dict[str, bytes]) -> bytes:
     """A `.njs`/`.pjs` without its time, and with each of its two sizes replaced by its distance from the files it
     counts: `bytes-total` all the files it lists, `bytes-to-cache` the index and sequence files. These sizes follow the
@@ -123,6 +140,8 @@ def database_bytes(name: str, files: dict[str, bytes]) -> bytes:
         return index_without_date(data)
     if name.endswith((".njs", ".pjs")):
         return manifest_without_time(data, files)
+    if COLUMN_INDEX.search(name):
+        return column_index_without_time(data)
     if name.endswith(".log"):
         return report_without_time(data)
     return data
@@ -202,6 +221,7 @@ def compare(row: dict[str, str], run: Run) -> str:
     want = (FROZEN / f"{row['row_id']}.out").read_bytes()
     if sha256(want) != row["stdout_sha256"]:
         return "the frozen stdout does not match the manifest"
+    want = losat_wording.losat_output_bytes(want)  # LOSAT's words (AGENTS.md rule 8)
     if check == "line1":
         lines = run.stdout.split(b"\n")
         if lines[0] != want.split(b"\n")[0] or len(lines) != 3 or b"LOSAT" not in lines[1] or lines[2]:
@@ -209,18 +229,29 @@ def compare(row: dict[str, str], run: Run) -> str:
         return ""
     if run.stdout != want:
         return "stdout " + first_difference(want, run.stdout)
-    got = files_cell(row, run)
-    if got == row["files"]:
-        return ""
+    # Each written file in LOSAT's words: the frozen copy of an output file (`ROW--NAME`) mapped, or the
+    # frozen sha256 of LOSAT's file read back to NCBI's words (`losat_wording.ncbi_hash_form`); a database
+    # file through `database_bytes`, whose bytes state no version.
+    database = is_database_row(shlex.split(row["command"]))
     want_cells, got_cells = dict(c.split(":") for c in row["files"].split(",") if c), \
-        dict(c.split(":") for c in got.split(",") if c)
+        dict(c.split(":") for c in files_cell(row, run).split(",") if c)
     if set(want_cells) != set(got_cells):
         return f"files {sorted(want_cells)} frozen, LOSAT wrote {sorted(got_cells)}"
-    name = next(n for n in want_cells if want_cells[n] != got_cells[n])
-    frozen = FROZEN / f"{row['row_id']}--{name}"
-    if frozen.exists():
-        return f"{name} " + first_difference(frozen.read_bytes(), run.files[name])
-    return f"{name}: sha256 {got_cells[name]}, frozen {want_cells[name]}"
+    for name, cell in want_cells.items():
+        data, frozen = run.files[name], FROZEN / f"{row['row_id']}--{name}"
+        if database:
+            if got_cells[name] != cell:
+                return f"{name}: sha256 {got_cells[name]}, frozen {cell}"
+        elif frozen.exists():
+            ncbi = frozen.read_bytes()
+            if sha256(ncbi) != cell:
+                return f"the frozen {name} does not match the manifest"
+            want = losat_wording.losat_output_bytes(ncbi)
+            if data != want:
+                return f"{name} " + first_difference(want, data)
+        elif sha256(losat_wording.ncbi_hash_form(data)) != cell:
+            return f"{name}: sha256 {got_cells[name]}, frozen {cell}"
+    return ""
 
 
 def freeze(args) -> int:

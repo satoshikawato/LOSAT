@@ -7,7 +7,7 @@
 // browser refuses that lock (a site whose data is blocked, in Chromium and Firefox), nothing shows
 // such an end, and its calls wait for good as before (worker-life.ts, holdLife).
 import { UnavailableError, watchLife, webLocks } from 'losat';
-import { DATA_WORKER_METHODS, type DataWorkerApi } from './methods';
+import { DATA_WORKER_METHODS, type DataWorkerApi, type RunOutputPost } from './methods';
 import { rpcClient } from './rpc';
 
 /** Why every call fails when the worker's script could not be loaded or did not start (line WQA's sweep, D1). */
@@ -28,6 +28,17 @@ export function startDataWorker(onEnd?: (error: Error) => void): DataWorkerApi {
     ended,
     ...(onEnd === undefined ? {} : { onEnd }),
   });
+  // A run's sink posts its output messages to the worker beside the calls (serve.ts), with a chunk's bytes moved.
+  const openRun = data.openRun.bind(data);
+  data.openRun = async (runId, outputs) => {
+    await openRun(runId, outputs);
+    return {
+      postMessage: (message, transfer) => {
+        const post: RunOutputPost = { type: 'run-output', runId, message };
+        worker.postMessage(post, transfer);
+      },
+    };
+  };
   const locks = webLocks();
   if (locks !== undefined) {
     data.lifeLock().then(

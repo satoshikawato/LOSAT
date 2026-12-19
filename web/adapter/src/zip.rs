@@ -4,7 +4,8 @@
 //! header, and the same modification time (1980-01-01 00:00, the first time that MS-DOS dates
 //! hold), so that the archive of a run is the same bytes every time. ZIP64 records come only where
 //! the classic fields cannot hold a value: 65,535 entries or more, or an offset or the central
-//! directory's size of 4 GiB - 1 or more.
+//! directory's size of 4 GiB - 1 or more. An entry may carry a comment in its central header
+//! (`add_with_comment`): stream 8's archive gives there the option that names each file.
 
 use std::io::{self, Write};
 
@@ -54,18 +55,19 @@ struct Entry {
     crc: u32,
     size: u32,
     offset: u64,
+    comment: Vec<u8>,
 }
 
 /// A ZIP archive that writes each entry to `out` as it is added and the central directory at
 /// `finish`.
-pub struct ZipStream<W: Write> {
+pub(crate) struct ZipStream<W: Write> {
     out: W,
     written: u64,
     entries: Vec<Entry>,
 }
 
 impl<W: Write> ZipStream<W> {
-    pub fn new(out: W) -> Self {
+    pub(crate) fn new(out: W) -> Self {
         Self {
             out,
             written: 0,
@@ -81,7 +83,20 @@ impl<W: Write> ZipStream<W> {
 
     /// Adds the file `name` with the contents `bytes` (stored). A file of 4 GiB - 1 bytes or more
     /// (a size that needs ZIP64's) is refused: a browser's memory cannot hold one.
-    pub fn add(&mut self, name: &[u8], bytes: &[u8]) -> io::Result<()> {
+    pub(crate) fn add(&mut self, name: &[u8], bytes: &[u8]) -> io::Result<()> {
+        self.add_with_comment(name, bytes, b"")
+    }
+
+    /// `add`, with the file comment `comment` in the entry's central header (APPNOTE 4.4.18),
+    /// which a ZIP reader that does not look for it passes over by its length.
+    pub(crate) fn add_with_comment(
+        &mut self,
+        name: &[u8],
+        bytes: &[u8],
+        comment: &[u8],
+    ) -> io::Result<()> {
+        u16::try_from(comment.len())
+            .map_err(|_| io::Error::other("a file comment of 64 KiB or more in a ZIP archive"))?;
         let size = u32::try_from(bytes.len())
             .ok()
             .filter(|&size| size != u32::MAX)
@@ -116,17 +131,18 @@ impl<W: Write> ZipStream<W> {
             crc,
             size,
             offset,
+            comment: comment.to_vec(),
         });
         Ok(())
     }
 
     /// Writes the central directory and the end records, and gives back the writer.
-    pub fn finish(mut self) -> io::Result<W> {
+    pub(crate) fn finish(mut self) -> io::Result<W> {
         let start = self.written;
         let entries = std::mem::take(&mut self.entries);
         for entry in &entries {
             let zip64 = entry.offset >= u64::from(u32::MAX);
-            let mut header = Vec::with_capacity(46 + entry.name.len() + 12);
+            let mut header = Vec::with_capacity(46 + entry.name.len() + 12 + entry.comment.len());
             header.extend_from_slice(&CENTRAL_HEADER.to_le_bytes());
             let version = if zip64 { VERSION_ZIP64 } else { VERSION };
             header.extend_from_slice(&version.to_le_bytes()); // made by (MS-DOS)
@@ -140,7 +156,7 @@ impl<W: Write> ZipStream<W> {
             header.extend_from_slice(&entry.size.to_le_bytes());
             header.extend_from_slice(&(entry.name.len() as u16).to_le_bytes());
             header.extend_from_slice(&(if zip64 { 12u16 } else { 0 }).to_le_bytes());
-            header.extend_from_slice(&0u16.to_le_bytes()); // comment
+            header.extend_from_slice(&(entry.comment.len() as u16).to_le_bytes());
             header.extend_from_slice(&0u16.to_le_bytes()); // disk
             header.extend_from_slice(&0u16.to_le_bytes()); // internal attributes
             header.extend_from_slice(&0u32.to_le_bytes()); // external attributes
@@ -153,6 +169,7 @@ impl<W: Write> ZipStream<W> {
                 header.extend_from_slice(&8u16.to_le_bytes());
                 header.extend_from_slice(&entry.offset.to_le_bytes());
             }
+            header.extend_from_slice(&entry.comment);
             self.put(&header)?;
         }
         let size = self.written - start;
@@ -193,52 +210,197 @@ impl<W: Write> ZipStream<W> {
         self.put(&end)?;
         Ok(self.out)
     }
+}
 
-    /// The writer, without the central directory (a run that failed).
-    pub fn into_inner(self) -> W {
-        self.out
+#[cfg(not(target_arch = "wasm32"))]
+const EOCD_LEN: usize = 22;
+#[cfg(not(target_arch = "wasm32"))]
+const ZIP64_LOCATOR_LEN: usize = 20;
+#[cfg(not(target_arch = "wasm32"))]
+const ZIP64_EOCD_LEN: usize = 56;
+#[cfg(not(target_arch = "wasm32"))]
+const CENTRAL_HEADER_LEN: usize = 46;
+#[cfg(not(target_arch = "wasm32"))]
+const LOCAL_HEADER_LEN: usize = 30;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn invalid_zip(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn slice_at(archive: &[u8], at: usize, len: usize) -> io::Result<&[u8]> {
+    let end = at
+        .checked_add(len)
+        .ok_or_else(|| invalid_zip("ZIP offset overflow"))?;
+    archive
+        .get(at..end)
+        .ok_or_else(|| invalid_zip("ZIP record extends past archive end"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_u16(archive: &[u8], at: usize) -> io::Result<u16> {
+    let bytes: [u8; 2] = slice_at(archive, at, 2)?.try_into().unwrap();
+    Ok(u16::from_le_bytes(bytes))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_u32(archive: &[u8], at: usize) -> io::Result<u32> {
+    let bytes: [u8; 4] = slice_at(archive, at, 4)?.try_into().unwrap();
+    Ok(u32::from_le_bytes(bytes))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_u64(archive: &[u8], at: usize) -> io::Result<u64> {
+    let bytes: [u8; 8] = slice_at(archive, at, 8)?.try_into().unwrap();
+    Ok(u64::from_le_bytes(bytes))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn find_eocd(archive: &[u8]) -> io::Result<usize> {
+    let last_possible = archive
+        .len()
+        .checked_sub(EOCD_LEN)
+        .ok_or_else(|| invalid_zip("ZIP archive is shorter than 22 bytes"))?;
+    let earliest = last_possible.saturating_sub(usize::from(u16::MAX));
+    for end in (earliest..=last_possible).rev() {
+        if read_u32(archive, end)? == END_OF_CENTRAL_DIRECTORY {
+            let comment_len = usize::from(read_u16(archive, end + 20)?);
+            if end + EOCD_LEN + comment_len == archive.len() {
+                return Ok(end);
+            }
+        }
     }
+    Err(invalid_zip("missing ZIP end of central directory record"))
+}
+
+/// One stored entry of an archive: `(name, bytes)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub type ZipEntry = (Vec<u8>, Vec<u8>);
+
+/// One stored entry of an archive with its central-header file comment: `(name, bytes, comment)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub type ZipCommentedEntry = (Vec<u8>, Vec<u8>, Vec<u8>);
+
+/// Checked reader of a stored ZIP archive as `(name, bytes)`, returning an `InvalidData` error on
+/// truncated (including `< 22`-byte) or damaged archives instead of underflowing or panicking.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn try_read(archive: &[u8]) -> io::Result<Vec<ZipEntry>> {
+    try_read_with_comments(archive).map(|entries| {
+        entries
+            .into_iter()
+            .map(|(name, bytes, _)| (name, bytes))
+            .collect()
+    })
+}
+
+/// `try_read`, with each entry's file comment.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn try_read_with_comments(archive: &[u8]) -> io::Result<Vec<ZipCommentedEntry>> {
+    let end = find_eocd(archive)?;
+    let (mut count, mut start) = (
+        u64::from(read_u16(archive, end + 10)?),
+        u64::from(read_u32(archive, end + 16)?),
+    );
+    if count == u64::from(u16::MAX) || start == u64::from(u32::MAX) {
+        let locator = end
+            .checked_sub(ZIP64_LOCATOR_LEN)
+            .ok_or_else(|| invalid_zip("ZIP64 end locator missing before end record"))?;
+        if read_u32(archive, locator)? != ZIP64_END_LOCATOR {
+            return Err(invalid_zip("invalid ZIP64 end locator signature"));
+        }
+        let record = usize::try_from(read_u64(archive, locator + 8)?)
+            .map_err(|_| invalid_zip("ZIP64 end record offset exceeds address space"))?;
+        slice_at(archive, record, ZIP64_EOCD_LEN)?;
+        if read_u32(archive, record)? != ZIP64_END_OF_CENTRAL_DIRECTORY {
+            return Err(invalid_zip("invalid ZIP64 end record signature"));
+        }
+        count = read_u64(archive, record + 32)?;
+        start = read_u64(archive, record + 48)?;
+    }
+    let mut at = usize::try_from(start)
+        .map_err(|_| invalid_zip("central directory start exceeds address space"))?;
+    let entry_count = usize::try_from(count)
+        .map_err(|_| invalid_zip("central directory entry count exceeds address space"))?;
+    let mut files = Vec::new();
+    for _ in 0..entry_count {
+        slice_at(archive, at, CENTRAL_HEADER_LEN)?;
+        if read_u32(archive, at)? != CENTRAL_HEADER {
+            return Err(invalid_zip("invalid central directory header signature"));
+        }
+        let method = read_u16(archive, at + 10)?;
+        if method != 0 {
+            return Err(invalid_zip("unsupported non-stored ZIP entry"));
+        }
+        let crc = read_u32(archive, at + 16)?;
+        let compressed_size = read_u32(archive, at + 20)? as usize;
+        let size = read_u32(archive, at + 24)? as usize;
+        if compressed_size != size {
+            return Err(invalid_zip("stored ZIP entry compressed size mismatch"));
+        }
+        let name_len = usize::from(read_u16(archive, at + 28)?);
+        let extra_len = usize::from(read_u16(archive, at + 30)?);
+        let comment_len = usize::from(read_u16(archive, at + 32)?);
+        let mut offset = u64::from(read_u32(archive, at + 42)?);
+        let name_at = at
+            .checked_add(CENTRAL_HEADER_LEN)
+            .ok_or_else(|| invalid_zip("ZIP central header offset overflow"))?;
+        let name = slice_at(archive, name_at, name_len)?.to_vec();
+        let extra_at = name_at
+            .checked_add(name_len)
+            .ok_or_else(|| invalid_zip("ZIP extra field offset overflow"))?;
+        let extra = slice_at(archive, extra_at, extra_len)?;
+        if offset == u64::from(u32::MAX) {
+            if extra.len() < 12 {
+                return Err(invalid_zip("truncated ZIP64 extra field"));
+            }
+            offset = read_u64(extra, 4)?;
+        }
+        let local = usize::try_from(offset)
+            .map_err(|_| invalid_zip("local header offset exceeds address space"))?;
+        slice_at(archive, local, LOCAL_HEADER_LEN)?;
+        if read_u32(archive, local)? != LOCAL_HEADER {
+            return Err(invalid_zip("invalid local file header signature"));
+        }
+        if read_u32(archive, local + 14)? != crc || read_u32(archive, local + 22)? as usize != size
+        {
+            return Err(invalid_zip("local header CRC or size mismatch"));
+        }
+        let local_name_len = usize::from(read_u16(archive, local + 26)?);
+        let local_extra_len = usize::from(read_u16(archive, local + 28)?);
+        let data = local
+            .checked_add(LOCAL_HEADER_LEN)
+            .and_then(|pos| pos.checked_add(local_name_len))
+            .and_then(|pos| pos.checked_add(local_extra_len))
+            .ok_or_else(|| invalid_zip("ZIP local data offset overflow"))?;
+        let bytes = slice_at(archive, data, size)?.to_vec();
+        if crc32(&bytes) != crc {
+            return Err(invalid_zip("ZIP entry CRC-32 mismatch"));
+        }
+        let comment_at = extra_at
+            .checked_add(extra_len)
+            .ok_or_else(|| invalid_zip("ZIP comment offset overflow"))?;
+        let comment = slice_at(archive, comment_at, comment_len)?.to_vec();
+        files.push((name, bytes, comment));
+        at = comment_at
+            .checked_add(comment_len)
+            .ok_or_else(|| invalid_zip("ZIP central directory cursor overflow"))?;
+    }
+    Ok(files)
 }
 
 /// The entries of a stored ZIP archive as (name, bytes), read through its central directory, with
-/// every CRC-32 and size checked (the adapter's tests).
-#[cfg(test)]
-pub fn read(archive: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let u16_at = |at: usize| u16::from_le_bytes(archive[at..at + 2].try_into().unwrap());
-    let u32_at = |at: usize| u32::from_le_bytes(archive[at..at + 4].try_into().unwrap());
-    let u64_at = |at: usize| u64::from_le_bytes(archive[at..at + 8].try_into().unwrap());
-    let end = archive.len() - 22;
-    assert_eq!(u32_at(end), END_OF_CENTRAL_DIRECTORY);
-    let (mut count, mut start) = (u64::from(u16_at(end + 10)), u64::from(u32_at(end + 16)));
-    if count == u64::from(u16::MAX) {
-        let locator = end - 20;
-        assert_eq!(u32_at(locator), ZIP64_END_LOCATOR);
-        let record = u64_at(locator + 8) as usize;
-        assert_eq!(u32_at(record), ZIP64_END_OF_CENTRAL_DIRECTORY);
-        (count, start) = (u64_at(record + 32), u64_at(record + 48));
-    }
-    let mut at = start as usize;
-    let mut files = Vec::new();
-    for _ in 0..count {
-        assert_eq!(u32_at(at), CENTRAL_HEADER);
-        let (crc, size) = (u32_at(at + 16), u32_at(at + 24) as usize);
-        let (name_len, extra_len) = (u16_at(at + 28) as usize, u16_at(at + 30) as usize);
-        let mut offset = u64::from(u32_at(at + 42));
-        let name = archive[at + 46..at + 46 + name_len].to_vec();
-        if offset == u64::from(u32::MAX) {
-            offset = u64_at(at + 46 + name_len + 4);
-        }
-        let local = offset as usize;
-        assert_eq!(u32_at(local), LOCAL_HEADER);
-        assert_eq!(u32_at(local + 14), crc);
-        assert_eq!(u32_at(local + 22) as usize, size);
-        let data = local + 30 + u16_at(local + 26) as usize + u16_at(local + 28) as usize;
-        let bytes = archive[data..data + size].to_vec();
-        assert_eq!(crc32(&bytes), crc);
-        files.push((name, bytes));
-        at += 46 + name_len + extra_len;
-    }
-    files
+/// every CRC-32 and size checked (the adapter's tests, those of `tests/` too: native builds only,
+/// as `emit::EMITTED`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read(archive: &[u8]) -> Vec<ZipEntry> {
+    try_read(archive).unwrap_or_else(|error| panic!("invalid ZIP archive: {error}"))
+}
+
+/// `read`, with each entry's file comment.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_with_comments(archive: &[u8]) -> Vec<ZipCommentedEntry> {
+    try_read_with_comments(archive).unwrap_or_else(|error| panic!("invalid ZIP archive: {error}"))
 }
 
 #[cfg(test)]
@@ -278,6 +440,42 @@ mod tests {
         let empty = ZipStream::new(Vec::new()).finish().unwrap();
         assert_eq!(empty.len(), 22);
         assert!(read(&empty).is_empty());
+    }
+
+    // A file comment goes in the entry's central header only, after its name, and reads back with
+    // it; the local header and the bytes are those of an entry without one.
+    #[test]
+    fn a_comment_is_in_the_central_header() {
+        let mut zip = ZipStream::new(Vec::new());
+        zip.add_with_comment(b"s.asn", b"strategy", b"export_search_strategy")
+            .unwrap();
+        zip.add(b"run.log", b"log").unwrap();
+        let archive = zip.finish().unwrap();
+        assert_eq!(
+            read_with_comments(&archive),
+            [
+                (
+                    b"s.asn".to_vec(),
+                    b"strategy".to_vec(),
+                    b"export_search_strategy".to_vec()
+                ),
+                (b"run.log".to_vec(), b"log".to_vec(), Vec::new()),
+            ]
+        );
+        let mut plain = ZipStream::new(Vec::new());
+        plain.add(b"s.asn", b"strategy").unwrap();
+        plain.add(b"run.log", b"log").unwrap();
+        let plain = plain.finish().unwrap();
+        let local = 2 * 30 + "s.asn".len() + "strategy".len() + "run.log".len() + "log".len();
+        assert_eq!(archive[..local], plain[..local]);
+        let central = archive.len() - plain.len();
+        assert_eq!(central, "export_search_strategy".len());
+        let u16_at = |at: usize| u16::from_le_bytes(archive[at..at + 2].try_into().unwrap());
+        assert_eq!(u16_at(local + 32), 22);
+        assert_eq!(
+            &archive[local + 46 + 5..local + 46 + 5 + 22],
+            b"export_search_strategy"
+        );
     }
 
     // An entry whose local header starts at 4 GiB - 1 or later has its offset in a ZIP64 extra field
@@ -348,5 +546,34 @@ mod tests {
                 .any(|window| window == ZIP64_END_LOCATOR.to_le_bytes());
             assert_eq!(zip64, count >= 65_535, "{count}");
         }
+    }
+
+    #[test]
+    fn short_and_truncated_archives_return_clean_errors_without_underflow() {
+        let empty = ZipStream::new(Vec::new()).finish().unwrap();
+        assert_eq!(empty.len(), 22);
+        for len in 0..22 {
+            let err = try_read(&empty[..len]).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "len {len}");
+            assert!(
+                err.to_string().contains("shorter than 22 bytes"),
+                "len {len}: {err}"
+            );
+            assert!(try_read_with_comments(&vec![0u8; len]).is_err());
+        }
+
+        // A 22-byte buffer without the EOCD magic is rejected cleanly.
+        assert_eq!(
+            try_read(&[0u8; 22]).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        // A 22-byte EOCD record claiming ZIP64 (`count == u16::MAX`) without the 20-byte locator
+        // before it returns a clean error instead of underflowing `end - 20`.
+        let mut fake_zip64 = empty;
+        fake_zip64[10..12].copy_from_slice(&u16::MAX.to_le_bytes());
+        let err = try_read_with_comments(&fake_zip64).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("ZIP64 end locator missing"));
     }
 }

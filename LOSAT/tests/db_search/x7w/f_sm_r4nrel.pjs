@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "f_sm_r4nrel",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "ss_R4nrel.fa",
+  "number-of-letters": 210,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T21:13:00",
+  "number-of-volumes": 1,
+  "bytes-total": 651,
+  "bytes-to-cache": 300,
+  "files": [
+    "f_sm_r4nrel.paa",
+    "f_sm_r4nrel.pab",
+    "f_sm_r4nrel.pac",
+    "f_sm_r4nrel.phr",
+    "f_sm_r4nrel.pin",
+    "f_sm_r4nrel.pog",
+    "f_sm_r4nrel.psd",
+    "f_sm_r4nrel.psi",
+    "f_sm_r4nrel.psq"
+  ]
+}

@@ -1,0 +1,9 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:120
+@SQ	SN:Query_2	LN:100
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/db.asn -outfmt 17 -parse_deflines 	PN:blastn
+BL_ORD_ID:0	0	Query_1	1	255	100H120M180H	*	0	0	*	*	AS:i:117	EV:f:4.47693e-61	NM:i:0	PI:f:99.17	BS:f:217.178
+BL_ORD_ID:1	0	Query_1	2	255	101H119M180H	*	0	0	*	*	AS:i:110	EV:f:3.48545e-57	NM:i:0	PI:f:97.48	BS:f:204.252
+BL_ORD_ID:2	0	Query_2	1	255	30H100M70H	*	0	0	*	*	AS:i:100	EV:f:1.03295e-51	NM:i:0	PI:f:100.00	BS:f:185.785
+BL_ORD_ID:0	0	Query_2	1	255	230H100M70H	*	0	0	*	*	AS:i:100	EV:f:1.03295e-51	NM:i:0	PI:f:100.00	BS:f:185.785
+BL_ORD_ID:1	0	Query_2	1	255	230H100M70H	*	0	0	*	*	AS:i:94	EV:f:2.23594e-48	NM:i:0	PI:f:98.00	BS:f:174.705

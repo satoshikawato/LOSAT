@@ -37,10 +37,10 @@ dctr_e10.full	compare	-	-	-i arch/dctr_e10.asn -d data -m full -t doms
 dctr_e10.full.f	compare	-	-	-i arch/dctr_e10.asn -d data -m full -t doms -f
 tie1.rep	compare	-	-	-i arch/tie1.asn -d data -m rep -t doms
 tie1.rep.f	compare	-	-	-i arch/tie1.asn -d data -m rep -t doms -f
-tie1.std	compare	-	-	-i arch/tie1.asn -d data -m std -t doms
-tie1.std.f	compare	-	-	-i arch/tie1.asn -d data -m std -t doms -f
-tie1.full	compare	-	-	-i arch/tie1.asn -d data -m full -t doms
-tie1.full.f	compare	-	-	-i arch/tie1.asn -d data -m full -t doms -f
+tie1.std	tied	-	-	-i arch/tie1.asn -d data -m std -t doms
+tie1.std.f	tied	-	-	-i arch/tie1.asn -d data -m std -t doms -f
+tie1.full	tied	-	-	-i arch/tie1.asn -d data -m full -t doms
+tie1.full.f	tied	-	-	-i arch/tie1.asn -d data -m full -t doms -f
 tie2.rep	compare	-	-	-i arch/tie2.asn -d data -m rep -t doms
 tie2.rep.f	compare	-	-	-i arch/tie2.asn -d data -m rep -t doms -f
 tie2.std	compare	-	-	-i arch/tie2.asn -d data -m std -t doms
@@ -91,6 +91,19 @@ bracket_member	compare	-	-	-i bracket_member.asn -d data -t doms
 neg0_length	compare	-	-	-i neg0_length.asn -d data -t doms
 org_descr	compare	-	-	-i org_descr.asn -d data -t doms
 nolength	compare	-	-	-i nolength.asn -d data -t doms
+vis_all.doms	compare	-	-	-i vis_all.asn -d data -t doms
+vis_all.full	compare	-	-	-i vis_all.asn -d data -m full
+cm_bad.doms	compare	-	-	-i cm_bad.asn -d data -t doms
+two_e9.doms	compare	-	-	-i two_e9.asn -d data -t doms
+t_nul.doms	compare	-	-	-i t_nul.asn -d data -t doms
+t_tab_title2.doms	compare	-	-	-i t_tab_title2.asn -d data -t doms
+t_tab_delayed.doms	compare	-	-	-i t_tab_delayed.asn -d data -t doms
+t_cr_typed.doms	compare	-	-	-i t_cr_typed.asn -d data -t doms
+annot_title_prot.doms	compare	-	-	-i annot_title_prot.asn -d data -t doms
+annot_title_prot.full	compare	-	-	-i annot_title_prot.asn -d data -m full
+annot_title_na.doms	compare	-	-	-i annot_title_na.asn -d data -t doms
+refuse_annot_null.doms	refuse	-	-	-i refuse_annot_null.asn -d data -t doms
+refuse_ftable_null.doms	refuse	-	-	-i refuse_ftable_null.asn -d data -t doms
 d_acc0	compare	-	data-with:d_acc0	-i arch/three.asn -d d_acc0 -m rep -t doms -f
 d_annot10	compare	-	data-with:d_annot10	-i arch/three.asn -d d_annot10 -m rep -t doms -f
 d_bs12	compare	-	data-with:d_bs12	-i arch/three.asn -d d_bs12 -m rep -t doms -f
@@ -126,6 +139,8 @@ badmotif.mfirst.doms	compare	-	data-with:badmotif	-i arch/mfirst.asn -d badmotif
 rd1.mfirst	compare	-	data-with:sites+rd1	-i arch/mfirst.asn -d rd1
 rd5.mfirst	compare	-	data-with:sites+rd5	-i arch/mfirst.asn -d rd5
 both.mfirst_delta	compare	-	data-with:sites	-i arch/mfirst_delta.asn -d sites
+both.mfirst_stdaa28	compare	-	data-with:sites	-i arch/mfirst_stdaa28.asn -d sites
+both.mfirst_ncbi8aa	compare	-	data-with:sites	-i arch/mfirst_ncbi8aa.asn -d sites
 rd4.mfirst	compare	-	data-with:sites+rd4	-i arch/mfirst.asn -d rd4
 rd13.mfirst	compare	-	data-with:sites+rd13	-i arch/mfirst.asn -d rd13
 rd14.mfirst	compare	-	data-with:sites+rd14	-i arch/mfirst.asn -d rd14
@@ -270,7 +285,7 @@ x.dctr_e10.e2e-6	compare	-	-	-i arch/x_dctr_e10.xml -d data -t doms -m full -e 2
 x.dctr_e10.e0.0100000001	compare	-	-	-i arch/x_dctr_e10.xml -d data -t doms -m full -e 0.0100000001
 x.dctr_e10.em1	compare	-	-	-i arch/x_dctr_e10.xml -d data -t doms -m full -e -1
 x.tie1.doms.rep	compare	-	-	-i arch/x_tie1.xml -d data -t doms -m rep
-x.tie1.doms.full	compare	-	-	-i arch/x_tie1.xml -d data -t doms -m full
+x.tie1.doms.full	tied	-	-	-i arch/x_tie1.xml -d data -t doms -m full
 x.tie2.doms.rep	compare	-	-	-i arch/x_tie2.xml -d data -t doms -m rep
 x.tie2.doms.full	compare	-	-	-i arch/x_tie2.xml -d data -t doms -m full
 x.notitle.both.rep	compare	-	-	-i arch/x_notitle.xml -d data -t both -m rep
@@ -378,10 +393,10 @@ refuse_xntqlen1	refuse	-	data-with:nt	-i arch/x_h_n_qlen1.xml -d nt -t doms -m s
 x.h_nanexpect.doms	compare	-	-	-i arch/x_h_p_nanexpect.xml -d data -t doms -m std
 x.h_bitnan.both	compare	-	-	-i arch/x_h_p_bitnan.xml -d data -t both
 x.h_evalnan.both	compare	-	-	-i arch/x_h_p_evalnan.xml -d data -t both
-x.h_tnan3.full	compare	-	-	-i arch/x_h_t_nan3.xml -d data -t doms -m full
-x.h_tnan3.both	compare	-	-	-i arch/x_h_t_nan3.xml -d data -t both
-x.h_ntnanthird.full	compare	-	data-with:nt	-i arch/x_h_n_nanthird.xml -d nt -t doms -m full -e 10
-x.h_ntnanthird.both	compare	-	data-with:nt	-i arch/x_h_n_nanthird.xml -d nt -t both -e 10
+x.h_tnan3.full	tied	-	-	-i arch/x_h_t_nan3.xml -d data -t doms -m full
+x.h_tnan3.both	tied	-	-	-i arch/x_h_t_nan3.xml -d data -t both
+x.h_ntnanthird.full	tied	-	data-with:nt	-i arch/x_h_n_nanthird.xml -d nt -t doms -m full -e 10
+x.h_ntnanthird.both	tied	-	data-with:nt	-i arch/x_h_n_nanthird.xml -d nt -t both -e 10
 x.h_ntnanall.full	compare	-	data-with:nt	-i arch/x_h_n_nanall.xml -d nt -t doms -m full -e 10
 x.h_ntbitnan.both	compare	-	data-with:nt	-i arch/x_h_n_bitnan.xml -d nt -t both -m full -e 10
 nan_threshold	compare	-	-	-i arch/bad/a_nan.asn -d data -t doms -m std
@@ -407,3 +422,109 @@ x.h_ntphfmin1.rep	compare	-	data-with:nt	-i arch/x_h_n_phfmin1.xml -d nt -t both
 i_ncbirc_garbage	compare	-	ncbirc:garbage.ini	-i arch/one.asn -d data
 i_ncbirc_sec_dry	compare	-	ncbirc:sec.ini	-i arch/one.asn -d data -dryrun
 i_ncbirc_quote_log	compare	-	ncbirc:quote.ini	-i arch/one.asn -d data -logfile log.txt
+full_o_three	linux	-	-	-i arch/three.asn -d data -t doms -o /dev/full
+full_o_three_q	linux	-	-	-i arch/three.asn -d data -t doms -o /dev/full -q
+full_o_three_full	linux	-	-	-i arch/three.asn -d data -m full -f -o /dev/full
+logstdout_mat	linux	-	-	-i arch/bad/matrix_integer.asn -d data -logfile /dev/stdout
+full.three	device	-	-	-i arch/three.asn -d data -t doms
+full.three.q	device	-	-	-i arch/three.asn -d data -t doms -q
+full.three.full	device	-	-	-i arch/three.asn -d data -m full -f
+full.help	device	-	-	-help
+full.xmlhelp	device	-	-	-xmlhelp
+full.version	device	-	-	-version
+closed.three	device	-	-	-i arch/three.asn -d data -t doms
+closed.three.o_stdout	device	-	-	-i arch/three.asn -d data -t doms -o /dev/stdout
+closed.three.logfile	device	-	-	-i arch/three.asn -d data -t doms -logfile log.txt
+closed.mat	device	-	-	-i arch/bad/matrix_integer.asn -d data
+closed.help	device	-	-	-help
+closed.version	device	-	-	-version
+closed.missing.logstdout	device	-	-	-i missing.asn -d data -logfile /dev/stdout
+closed.missing.logstdout.q	device	-	-	-i missing.asn -d data -logfile /dev/stdout -q
+closed.three.logstdout	device	-	-	-i arch/three.asn -d data -t doms -logfile /dev/stdout
+closed.mat.logstdout	device	-	-	-i arch/bad/matrix_integer.asn -d data -logfile /dev/stdout
+closed.nodata.logstdout	device	-	-	-i arch/three.asn -d nodata -logfile /dev/stdout
+errclosed.three	device	-	-	-i arch/three.asn -d data -t doms -o out.txt
+errclosed.three.q	device	-	-	-i arch/three.asn -d data -t doms -o out.txt -q
+errclosed.missing.logstderr	device	-	-	-i missing.asn -d data -logfile /dev/stderr
+errfull.three	device	-	-	-i arch/three.asn -d data -t doms -o out.txt
+errfull.mat	device	-	-	-i arch/bad/matrix_integer.asn -d data -o out.txt
+merged.three	device	-	-	-i arch/three.asn -d data -t doms
+merged.three.full	device	-	-	-i arch/three.asn -d data -m full -f
+merged.three.o_stdout	device	-	-	-i arch/three.asn -d data -t doms -o /dev/stdout
+merged.mat_longdb	device	-	-	-i arch/bad/matrix_integer_longdb.asn -d data
+first_level_type_prefixes.doms	compare	-	-	-i arch/first_level_type_prefixes.asn -d data -t doms
+first_level_optional_nulls.doms	compare	-	-	-i arch/first_level_optional_nulls.asn -d data -t doms
+first_level_ignored_list_nulls.doms	compare	-	-	-i arch/first_level_ignored_list_nulls.asn -d data -t doms
+first_level_bad_type_stop.doms	compare	-	-	-i arch/first_level_bad_type_stop.asn -d data -t doms
+first_level_type_bad_char.doms	compare	-	-	-i arch/first_level_type_bad_char.asn -d data -t doms
+first_level_other_type_seq_id.doms	compare	-	-	-i arch/first_level_other_type_seq_id.asn -d data -t doms
+first_level_other_type_seq_descr.doms	compare	-	-	-i arch/first_level_other_type_seq_descr.asn -d data -t doms
+first_level_descr_null_after_title_taxid.doms	compare	-	-	-i arch/first_level_descr_null_after_title_taxid.asn -d data -t doms
+first_level_other_type_absent_member.doms	compare	-	-	-i arch/first_level_other_type_absent_member.asn -d data -t doms
+first_level_other_type_read_before.doms	compare	-	-	-i arch/first_level_other_type_read_before.asn -d data -t doms
+first_level_other_type_not_built.doms	compare	-	-	-i arch/first_level_other_type_not_built.asn -d data -t doms
+first_level_other_type_present_member.doms	compare	-	-	-i arch/first_level_other_type_present_member.asn -d data -t doms
+first_level_other_type_absent_list.doms	compare	-	-	-i arch/first_level_other_type_absent_list.asn -d data -t doms
+first_level_other_type_skipped.doms	compare	-	-	-i arch/first_level_other_type_skipped.asn -d data -t doms
+first_level_other_type_skipped_unknown.doms	compare	-	-	-i arch/first_level_other_type_skipped_unknown.asn -d data -t doms
+first_level_other_type_named_list.doms	compare	-	-	-i arch/first_level_other_type_named_list.asn -d data -t doms
+first_level_other_type_passed_at_end.doms	compare	-	-	-i arch/first_level_other_type_passed_at_end.asn -d data -t doms
+first_level_other_type_annot_variant.doms	compare	-	-	-i arch/first_level_other_type_annot_variant.asn -d data -t doms
+first_level_other_type_annot_member.doms	compare	-	-	-i arch/first_level_other_type_annot_member.asn -d data -t doms
+first_level_other_type_annot_passed_before.doms	compare	-	-	-i arch/first_level_other_type_annot_passed_before.asn -d data -t doms
+first_level_other_type_annot_passed_at_end.doms	compare	-	-	-i arch/first_level_other_type_annot_passed_at_end.asn -d data -t doms
+first_level_other_type_annot_named_list.doms	compare	-	-	-i arch/first_level_other_type_annot_named_list.asn -d data -t doms
+first_level_other_type_titleless_variant.doms	compare	-	-	-i arch/first_level_other_type_titleless_variant.asn -d data -t doms
+first_level_other_type_titleless_passed_at_end.doms	compare	-	-	-i arch/first_level_other_type_titleless_passed_at_end.asn -d data -t doms
+first_level_other_type_variant.doms	compare	-	-	-i arch/first_level_other_type_variant.asn -d data -t doms
+first_level_other_type_root.doms	compare	-	-	-i arch/first_level_other_type_root.asn -d data -t doms
+refuse_entry_null.doms	refuse	-	-	-i arch/refuse_entry_null.asn -d data -t doms
+refuse_field_null.doms	refuse	-	-	-i arch/refuse_field_null.asn -d data -t doms
+refuse_descr_null_before_taxid.doms	refuse	-	-	-i arch/refuse_descr_null_before_taxid.asn -d data -t doms
+refuse_descr_null_before_title.doms	refuse	-	-	-i arch/refuse_descr_null_before_title.asn -d data -t doms
+refuse_descr_null_before_defline_int.doms	refuse	-	-	-i arch/refuse_descr_null_before_defline_int.asn -d data -t doms
+refuse_descr_null_before_taxid_local.doms	refuse	-	-	-i arch/refuse_descr_null_before_taxid_local.asn -d data -t doms
+defline_non_string_int.doms	compare	-	-	-i arch/defline_non_string_int.asn -d data -t doms
+defline_non_string_fields.doms	compare	-	-	-i arch/defline_non_string_fields.asn -d data -t doms
+defline_non_string_object.doms	compare	-	-	-i arch/defline_non_string_object.asn -d data -t doms
+defline_non_string_objects.doms	compare	-	-	-i arch/defline_non_string_objects.asn -d data -t doms
+defline_non_string_nonlocal.doms	compare	-	-	-i arch/defline_non_string_nonlocal.asn -d data -t doms
+defline_str_then_int.doms	compare	-	-	-i arch/defline_str_then_int.asn -d data -t doms
+defline_int_no_length.doms	compare	-	-	-i arch/defline_int_no_length.asn -d data -t doms
+defline_int_ncbipaa.doms	compare	-	-	-i arch/defline_int_ncbipaa.asn -d data -t doms
+defline_int_stdaa28.doms	compare	-	-	-i arch/defline_int_stdaa28.asn -d data -t doms
+defline_int_gap.doms	compare	-	-	-i arch/defline_int_gap.asn -d data -t doms
+defline_int_before_descr_null.doms	compare	-	-	-i arch/defline_int_before_descr_null.asn -d data -t doms
+denseg_no_ids.doms	compare	-	-	-i arch/denseg_no_ids.asn -d data -t doms
+denseg_no_ids_second_align.doms	compare	-	-	-i arch/denseg_no_ids_second_align.asn -d data -t doms
+denseg_no_ids_before_score_type.doms	compare	-	-	-i arch/denseg_no_ids_before_score_type.asn -d data -t doms
+denseg_no_ids_unreached.doms	compare	-	-	-i arch/denseg_no_ids_unreached.asn -d data -t doms
+denseg_no_ids_query_without_ids.doms	compare	-	-	-i arch/denseg_no_ids_query_without_ids.asn -d data -t doms
+score_real.doms	compare	-	-	-i arch/score_real.asn -d data -t doms
+e_value_int.doms	compare	-	-	-i arch/e_value_int.asn -d data -t doms
+bit_score_int.doms	compare	-	-	-i arch/bit_score_int.asn -d data -t doms
+num_ident_real.doms	compare	-	-	-i arch/num_ident_real.asn -d data -t doms
+score_type_pssm_id_0.doms	compare	-	-	-i arch/score_type_pssm_id_0.asn -d data -t doms
+score_types_num_ident_first.doms	compare	-	-	-i arch/score_types_num_ident_first.asn -d data -t doms
+score_type_before_null.doms	compare	-	-	-i arch/score_type_before_null.asn -d data -t doms
+score_real_then_int.doms	compare	-	-	-i arch/score_real_then_int.asn -d data -t doms
+score_int_then_real.doms	compare	-	-	-i arch/score_int_then_real.asn -d data -t doms
+score_type_unread_name.doms	compare	-	-	-i arch/score_type_unread_name.asn -d data -t doms
+score_type_hit_local.doms	compare	-	-	-i arch/score_type_hit_local.asn -d data -t doms
+nt_e_value_int.doms	compare	-	data-with:nt	-i arch/nt_e_value_int.asn -d nt -t doms
+refuse_denseg_one_id.doms	refuse	-	-	-i arch/refuse_denseg_one_id.asn -d data -t doms
+refuse_score_null_before_type.doms	refuse	-	-	-i arch/refuse_score_null_before_type.asn -d data -t doms
+gap_query.doms	compare	-	-	-i arch/gap_query.asn -d data -t doms
+gap_query.both	compare	-	-	-i arch/gap_query.asn -d data
+gap_query.feats.full.f	compare	-	-	-i arch/gap_query.asn -d data -t feats -m full -f
+gap_query_nohit.doms	compare	-	-	-i arch/gap_query_nohit.asn -d data -t doms
+gap_query_nohit.both	compare	-	-	-i arch/gap_query_nohit.asn -d data
+gap_query_no_length.doms	compare	-	-	-i arch/gap_query_no_length.asn -d data -t doms
+delta_gap_query.doms	compare	-	-	-i arch/delta_gap_query.asn -d data -t doms
+delta_gap_query.both	compare	-	-	-i arch/delta_gap_query.asn -d data
+gap_query_sites.doms	compare	-	data-with:sites	-i arch/gap_query_sites.asn -d sites -t doms
+nt_gap_query.both.rep	compare	-	data-with:nt	-i arch/nt_gap_query.asn -d nt -t both -m rep
+nt_gap_query_sites.doms.rep	compare	-	data-with:nt	-i arch/nt_gap_query_sites.asn -d nt -t doms -m rep
+nt_gap_query_motifs.feats.std	compare	-	data-with:nt+ntmot	-i arch/nt_gap_query_motifs.asn -d ntmot -t feats -m std
+refuse_gap_query_sites	refuse	-	data-with:sites	-i arch/gap_query_sites.asn -d sites
+refuse_nt_gap_query_sites	refuse	-	data-with:nt	-i arch/nt_gap_query_sites.asn -d nt -t both -m rep

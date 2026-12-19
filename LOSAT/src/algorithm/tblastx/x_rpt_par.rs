@@ -23,7 +23,9 @@
 //!    before the next window is formatted, so at most one window of rows is held unwritten. The
 //!    warnings before each query, the outfmt 7 headers and the last line stay on the loop's
 //!    thread, in the serial order. With the Web adapter's format observer (`FormatProbe`, which
-//!    flushes around every row) the rows are written by the serial function.
+//!    flushes around every row), or a subject whose load throws or whose id fails (rows that a
+//!    failed lookup leaves as the rows before, or that stop: `report::write_tabular`), the rows are
+//!    written by the serial function.
 //!
 //! With a Seq-align format requested (outfmt 8, 12), the engine counts of the Seq-aligns
 //! (`report::engine_counts`) run over chunks of the final list on the pool as item 1 does.
@@ -36,7 +38,10 @@
 //! writes; the order of the final list is not changed (chunks are disjoint slices; the map is
 //! collected by index); the rows of a query are the serial rows, concatenated in chunk order.
 //! No floating-point value is summed across HSPs. The same bytes go to the writer in the same
-//! order, in larger writes; a failed write stops the run as before.
+//! order and in the same insertions: each write of `report::write_tabular_row` into a chunk's
+//! buffer is one insertion into the stream, as where the serial stage writes into the stream
+//! (`CutBuffer::of_writes`, `query_warnings::write_marked`), so the stream's buffer writes where
+//! the serial stage's does; a failed write stops the run as before.
 //!
 //! Off (the serial stage): the switch off (`LOSAT_X_TBXRPTPAR=0`);
 //! a pool of one thread or none (`-num_threads 1`, builds without the `parallel`
@@ -44,12 +49,14 @@
 //!
 //! Memory: the outfmt 0 rows are one list of the final list's length in both forms; the tabular
 //! windows hold at most `CHUNK` x `WINDOW_CHUNKS` x threads rows formatted (~13 MB at 16
-//! threads for rows of ~100 bytes).
+//! threads for rows of ~100 bytes), and the ends of their writes, one byte for each of the ~25
+//! writes of a row (`CutBuffer::of_writes`), about a quarter more.
 
-use std::io::{self, Write};
+use std::io;
 use std::sync::{Arc, OnceLock};
 
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::report::ostream::CutBuffer;
 use crate::report::pairwise::PairwiseHit;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::threading::SearchPool;
@@ -94,16 +101,16 @@ pub(crate) fn pool<'p, 'q>(pool: &'p SearchPool<'q>) -> Option<&'p SearchPool<'q
     pooled.then_some(pool)
 }
 
-/// `report::write_tabular` without a format observer, with the rows of each query formatted on
-/// `pool` (item 3).
+/// `report::write_tabular` without a format observer or a subject whose load throws or whose id
+/// fails, with the rows of each query formatted on `pool` (item 3).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn write_tabular<W: Write>(
+pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     pool: &SearchPool<'_>,
     hits: &[TblastxHsp],
     writer: &mut W,
     comments: bool,
     query_titles: &[&[u8]],
-    database: &str,
+    database: &[u8],
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     unsearched: &[bool],
@@ -142,20 +149,31 @@ pub(crate) fn write_tabular<W: Write>(
                         warnings.subject_read(q_idx, hsp.hit.s_idx, &mut *writer)?;
                     }
                 }
-                report::write_tabular_row(writer, hsp, query_ids, subject_ids, &config)?;
+                report::write_tabular_row(
+                    writer,
+                    hsp,
+                    query_ids,
+                    crate::algorithm::common::tabular::printed_id(
+                        subject_ids,
+                        hsp.hit.s_idx as usize,
+                    ),
+                    &config,
+                )?;
             }
+            // `~CBlastTabularInfo` of the query's report flushes the stream.
+            writer.ncbi_flush()?;
             continue;
         }
         for window in query_hits.chunks(CHUNK * WINDOW_CHUNKS * pool.threads()) {
             let buffers = format_rows(pool, window, query_ids, subject_ids, &config)?;
             for (rows, buffer) in window.chunks(CHUNK).zip(buffers) {
                 let reads = if marks {
-                    first_rows(rows, &buffer, &mut previous)
+                    first_rows(rows, &buffer.bytes, &mut previous)
                 } else {
                     Vec::new()
                 };
                 crate::report::query_warnings::write_marked(
-                    &buffer,
+                    buffer,
                     &reads,
                     q_idx,
                     &mut *writer,
@@ -163,13 +181,9 @@ pub(crate) fn write_tabular<W: Write>(
                 )?;
             }
         }
+        writer.ncbi_flush()?;
     }
-    // NCBI reference: c++/src/algo/blast/format/blast_format.cpp:2233-2238
-    // ```c++
-    //     if (m_FormatType == CFormattingArgs::eTabularWithComments) {
-    //         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec);
-    //         tabinfo.PrintNumProcessed(m_QueriesFormatted);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238
     // The same last line as `report::write_tabular`.
     if let (true, Some(queries_before)) = (comments, epilog) {
         writeln!(
@@ -177,20 +191,28 @@ pub(crate) fn write_tabular<W: Write>(
             "# BLAST processed {} queries",
             queries_before + query_titles.len()
         )?;
+        writer.ncbi_flush()?;
     }
     Ok(())
 }
 
-/// The rows of `rows` into one buffer (`report::write_tabular_row`).
+/// The rows of `rows` into one buffer (`report::write_tabular_row`), each of its writes one
+/// insertion as the serial stage's writes into the stream (`CutBuffer::of_writes`).
 fn format_chunk(
     rows: &[&TblastxHsp],
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
-) -> io::Result<Vec<u8>> {
-    let mut buffer = Vec::with_capacity(rows.len() * 96);
+) -> io::Result<CutBuffer> {
+    let mut buffer = CutBuffer::of_writes(rows.len() * 96);
     for hsp in rows {
-        report::write_tabular_row(&mut buffer, hsp, query_ids, subject_ids, config)?;
+        report::write_tabular_row(
+            &mut buffer,
+            hsp,
+            query_ids,
+            crate::algorithm::common::tabular::printed_id(subject_ids, hsp.hit.s_idx as usize),
+            config,
+        )?;
     }
     Ok(buffer)
 }
@@ -274,7 +296,8 @@ pub(crate) fn engine_counts<S: TbxScore>(
 }
 
 /// The outfmt 0 rows of `hits` (`report::pairwise_hits`, the Seq-aligns' identities
-/// `seqalign_identities` by HSP) as an indexed map on `pool` (item 2).
+/// `seqalign_identities` by HSP) as an indexed map on `pool` (item 2), under `-html` with each
+/// row's masks added to `html_masks` in the same order.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -284,20 +307,42 @@ pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],
     seqalign_identities: Option<&[u32]>,
     rows: &PairwiseRows<'_>,
+    html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
     debug_assert!(seqalign_identities.is_none_or(|identities| identities.len() == hits.len()));
+    let init = || {
+        (
+            Vec::new(),
+            crate::report::query_anchored::HspMasks::default(),
+        )
+    };
+    let row = |(window, row_masks): &mut (Vec<u8>, crate::report::query_anchored::HspMasks),
+               (index, hsp): (usize, &TblastxHsp)| {
+        rows.hit(
+            hsp,
+            seqalign_identities.map(|identities| identities[index]),
+            window,
+            row_masks,
+        )
+    };
     pool.install(|| {
-        hits.par_iter()
-            .enumerate()
-            .with_min_len(CHUNK / 4)
-            .map_init(Vec::new, |window, (index, hsp)| {
-                rows.hit(
-                    hsp,
-                    seqalign_identities.map(|identities| identities[index]),
-                    window,
-                )
-            })
-            .collect()
+        let indexed = hits.par_iter().enumerate().with_min_len(CHUNK / 4);
+        match html_masks {
+            None => indexed.map_init(init, row).collect(),
+            Some(table) => {
+                let (rows, masks): (
+                    Vec<PairwiseHit>,
+                    Vec<crate::report::query_anchored::HspMasks>,
+                ) = indexed
+                    .map_init(init, |state, item| {
+                        let hit = row(state, item);
+                        (hit, state.1.copy_rows())
+                    })
+                    .unzip();
+                table.extend(masks);
+                rows
+            }
+        }
     })
 }
 
@@ -310,16 +355,23 @@ pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],
     seqalign_identities: Option<&[u32]>,
     rows: &PairwiseRows<'_>,
+    mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
     let mut window = Vec::new();
+    let mut row_masks = crate::report::query_anchored::HspMasks::default();
     hits.iter()
         .enumerate()
         .map(|(index, hsp)| {
-            rows.hit(
+            let hit = rows.hit(
                 hsp,
                 seqalign_identities.map(|identities| identities[index]),
                 &mut window,
-            )
+                &mut row_masks,
+            );
+            if let Some(table) = html_masks.as_deref_mut() {
+                table.push(row_masks.copy_rows());
+            }
+            hit
         })
         .collect()
 }
@@ -358,7 +410,7 @@ fn format_rows(
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
-) -> io::Result<Vec<Vec<u8>>> {
+) -> io::Result<Vec<CutBuffer>> {
     pool.install(|| {
         window
             .par_chunks(CHUNK)
@@ -378,9 +430,17 @@ fn format_rows(
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
-) -> io::Result<Vec<Vec<u8>>> {
+) -> io::Result<Vec<CutBuffer>> {
     window
         .chunks(CHUNK)
         .map(|rows| format_chunk(rows, query_ids, subject_ids, config))
         .collect()
 }
+
+#[cfg(all(
+    test,
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[path = "x_rpt_par_tests.rs"]
+mod tests;

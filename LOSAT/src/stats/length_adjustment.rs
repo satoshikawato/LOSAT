@@ -8,7 +8,7 @@
 //! The code has been directly translated from C to Rust, line by line, to ensure
 //! exact compatibility with NCBI BLAST's behavior.
 //!
-//! Reference: NCBI BLAST source code (blast_stat.c)
+//! Reference: NCBI BLAST source code (c++/src/algo/blast/core/blast_stat.c)
 //!   - Function: `BLAST_ComputeLengthAdjustment`
 //!   - Location: `c++/src/algo/blast/core/blast_stat.c`
 //!   - The implementation matches NCBI BLAST exactly, with only minor differences
@@ -19,7 +19,7 @@ use crate::utils::glibc_fma_libm::GlibcLibm;
 
 /// Result of length adjustment computation
 ///
-/// NCBI's `BLAST_ComputeLengthAdjustment` returns `converged ? 0 : 1`
+/// NCBI's `BLAST_ComputeLengthAdjustment` returns 0 when `converged`, else 1
 /// (blast_stat.c:5125) and its only caller, `BLAST_CalcEffLengths`
 /// (blast_setup.c:821), drops it; no LOSAT caller read it either.
 #[derive(Debug, Clone, Copy)]
@@ -75,10 +75,10 @@ pub fn compute_length_adjustment_ncbi(
     }
 
     // Choose ell_max to be the largest nonnegative value that satisfies:
-    //   K * (m - ell) * (n - N * ell) > MAX(m, n)
+    //   K * (m - ell) * (n - N * ell) > max(m, n)
     //
     // Use quadratic formula: 2c / (-b + sqrt(b*b - 4*a*c))
-    // where a = N, b = -(m*N + n), c = n*m - MAX(m,n)/K
+    // where a = N, b = -(m*N + n), c = n*m - max(m, n)/K
     let a = n_seqs;
     let mb = m * n_seqs + n; // This is -b (negated)
     let c = n * m - m.max(n) / k;
@@ -116,8 +116,7 @@ pub fn compute_length_adjustment_ncbi(
                 break;
             }
             if ell_min == ell_max {
-                // There are no more points to check
-                // NCBI: if(ell_min == ell_max) { /* There are no more points to check */ break; }
+                // Stop iterating when the lower and upper bounds meet (no more points to check).
                 break;
             }
         } else {
@@ -139,21 +138,21 @@ pub fn compute_length_adjustment_ncbi(
     }
 
     // Determine the final length adjustment
-    // Match NCBI BLAST's exact behavior: (Int4) ell_min (direct cast, not floor)
+    // Match NCBI BLAST's exact behavior: truncate `ell_min` directly to `Int4` (not floor).
     // Note: f64 as i64 truncates toward zero, which is equivalent to floor for positive values
     let mut length_adjustment = ell_min as i64;
 
     if converged {
-        // If ell_fixed is the (unknown) true fixed point, then we
-        // wish to set length_adjustment to floor(ell_fixed).
-        // We assume that floor(ell_min) = floor(ell_fixed)
-        // But verify that ceil(ell_min) != floor(ell_fixed)
-        // This matches NCBI BLAST's logic exactly
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:5106-5119
+        // The converged lower bound `ell_min` brackets the fixed point from below, so its
+        // truncated integer part is normally the floor of the fixed point. Check whether
+        // rounding `ell_min` up to `ell_ceil` still stays within `ell_max` and at or below
+        // the fixed-point curve; if so, the fixed point's floor is `ell_ceil`.
         let ell_ceil = ell_min.ceil();
         if ell_ceil <= ell_max {
             let ss = (m - ell_ceil) * (n - n_seqs * ell_ceil);
             if alpha_d_lambda * (log_k + ss.glibc_ln()) + beta >= ell_ceil {
-                // ceil(ell_min) == floor(ell_fixed)
+                // `ell_ceil` does not exceed the fixed point, so use it as the integer adjustment.
                 length_adjustment = ell_ceil as i64;
             }
         }
@@ -165,111 +164,5 @@ pub fn compute_length_adjustment_ncbi(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn default_blosum62_params() -> KarlinParams {
-        KarlinParams {
-            lambda: 0.267,
-            k: 0.041,
-            h: 0.14,
-            alpha: 1.9,
-            beta: -30.0,
-        }
-    }
-
-    fn default_blastn_params() -> KarlinParams {
-        KarlinParams {
-            lambda: 1.28,
-            k: 0.46,
-            h: 0.85,
-            alpha: 1.5,
-            beta: -2.0,
-        }
-    }
-
-    #[test]
-    fn test_length_adjustment_basic() {
-        let params = default_blosum62_params();
-        let result = compute_length_adjustment_ncbi(100, 10000, 10, &params);
-
-        // Length adjustment should be positive
-        assert!(result.length_adjustment >= 0);
-        // Length adjustment should be less than query length
-        assert!(result.length_adjustment < 100);
-    }
-
-    #[test]
-    fn test_length_adjustment_nucleotide() {
-        let params = default_blastn_params();
-        let result = compute_length_adjustment_ncbi(1000, 100000, 100, &params);
-
-        assert!(result.length_adjustment >= 0);
-    }
-
-    #[test]
-    fn test_length_adjustment_edge_cases() {
-        let params = default_blosum62_params();
-
-        // Very short query
-        let result = compute_length_adjustment_ncbi(10, 10000, 10, &params);
-        assert!(result.length_adjustment >= 0);
-        assert!(result.length_adjustment <= 10);
-
-        // Single sequence database
-        let result = compute_length_adjustment_ncbi(100, 100, 1, &params);
-        assert!(result.length_adjustment >= 0);
-    }
-
-    #[test]
-    fn test_length_adjustment_zero_inputs() {
-        let params = default_blosum62_params();
-
-        // Zero query length
-        let result = compute_length_adjustment_ncbi(0, 10000, 10, &params);
-        assert_eq!(result.length_adjustment, 0);
-
-        // Zero database length
-        let result = compute_length_adjustment_ncbi(100, 0, 10, &params);
-        assert_eq!(result.length_adjustment, 0);
-    }
-
-    #[test]
-    fn test_length_adjustment_includes_beta() {
-        // Test that beta is properly included in the calculation
-        let params_with_beta = KarlinParams {
-            lambda: 0.267,
-            k: 0.041,
-            h: 0.14,
-            alpha: 1.9,
-            beta: -30.0, // Negative beta
-        };
-
-        let params_zero_beta = KarlinParams {
-            lambda: 0.267,
-            k: 0.041,
-            h: 0.14,
-            alpha: 1.9,
-            beta: 0.0, // Zero beta
-        };
-
-        let result_with_beta = compute_length_adjustment_ncbi(100, 10000, 10, &params_with_beta);
-        let result_zero_beta = compute_length_adjustment_ncbi(100, 10000, 10, &params_zero_beta);
-
-        // With negative beta, the length adjustment should be smaller
-        assert!(result_with_beta.length_adjustment <= result_zero_beta.length_adjustment);
-    }
-
-    #[test]
-    fn test_length_adjustment_db_num_seqs_effect() {
-        let params = default_blosum62_params();
-
-        // Same total database length, different number of sequences
-        let result_few_seqs = compute_length_adjustment_ncbi(100, 10000, 10, &params);
-        let result_many_seqs = compute_length_adjustment_ncbi(100, 10000, 100, &params);
-
-        // More sequences should generally result in different (often smaller) adjustment
-        // because the constraint K*(m-A)*(n-N*A) > MAX(m,n) is tighter
-        assert!(result_many_seqs.length_adjustment <= result_few_seqs.length_adjustment);
-    }
-}
+#[path = "length_adjustment_tests.rs"]
+mod tests;

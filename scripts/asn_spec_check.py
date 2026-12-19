@@ -11,10 +11,11 @@ The companion of `asn_spec_gen.py` (a maintainer tool; LOSAT's build runs neithe
   3. every value list (ENUMERATED and INTEGER with named values) against its
      `BEGIN_NAMED_ENUM_*INFO` block: the names and numbers in order, and whether it is an INTEGER;
   4. the C++ storage of every INTEGER member and list element against the `typedef` of the
-     generated `*_.hpp` (`TSeqPos` Uint4, `int` Int4, `Int8`/`TGi`/`TEntrezId` Int8, ...), and of
-     every named INTEGER against its `BEGIN_ALIAS_INFO` (`PubMedId` Int8);
-  5. no class of the table is read in random order (`SetRandomOrder(true)`) and all are
-     `DataSpec(EDataSpec::eASN)` where the block names a data spec;
+     generated `*_.hpp` (`TSeqPos` Uint4, `int` Int4, `Int8`/`TGi`/`TEntrezId` Int8, ...; a
+     widening of the generator's `WIDENED` against the storage it widens), and of every named
+     INTEGER against its `BEGIN_ALIAS_INFO` (`PubMedId` Int8);
+  5. no class of the table is read in random order (`SetRandomOrder` with true) and all are
+     `DataSpec` of `EDataSpec::eASN` where the block names a data spec;
   6. the kind of every member's and variant's value (VisibleString, UTF8String, StringStore,
      REAL, BOOLEAN, NULL, OCTET STRING, INTEGER, ENUMERATED, or the class it names) against the
      `ADD_NAMED_*` macro of the block, the `BEGIN_ALIAS_INFO` of a named alias and the typedef
@@ -22,7 +23,13 @@ The companion of `asn_spec_gen.py` (a maintainer tool; LOSAT's build runs neithe
   7. no type that a delayed member reaches is a named alias or a named SEQUENCE OF / SET OF:
      NCBI's skip of a delayed value pushes an `eFrameNamed` frame for them (`SkipNamedType`,
      objistr.cpp:1302-1312), which the typed reader does not (it reads, and skips, the
-     member's value with the frames of its class, choice and list types only).
+     member's value with the frames of its class, choice and list types only);
+  8. the REF mark of every SEQUENCE member against its macro (`ADD_NAMED_REF_MEMBER`, a member
+     held by `CRef<>`, which has no `SetSetFlag`; every other member has one), and the `refs` mark
+     of every SEQUENCE OF / SET OF (a member's anonymous list, a named list's implicit class)
+     against `STL_CRef` in its macro: the readers read NCBI's pointer forms (`NULL`, `@n`,
+     `:Type`) where these `CRef<>`s are empty, and add `error while reading` for a member with a
+     set flag (`ReadWithSetFlagMember`).
 
 Usage:
   asn_spec_check.py <NCBI c++ source dir> [--table <table.rs>]
@@ -73,7 +80,8 @@ CXX_STORAGE = {
     "unsigned int": "Uint4", "Int2": "Int2", "Int8": "Int8", "TGi": "Int8", "TEntrezId": "Int8",
     "TIntId": "Int8", "ncbi::TGi": "Int8", "ncbi::TEntrezId": "Int8", "ncbi::TIntId": "Int8",
     "Int4": "Int4", "NCBI_NS_NCBI::TGi": "Int8", "NCBI_NS_NCBI::TEntrezId": "Int8",
-    "NCBI_NS_NCBI::TIntId": "Int8",
+    "NCBI_NS_NCBI::TIntId": "Int8", "TTaxId": "Int4", "ncbi::TTaxId": "Int4",
+    "NCBI_NS_NCBI::TTaxId": "Int4",
 }
 ENUM_CONST = re.compile(r"\b(e\w+)\s*=\s*(-?\d+)")
 
@@ -92,6 +100,9 @@ def kind_of_args(args: str, aliases: dict[str, tuple[str, str]]) -> Optional[str
         return "String:Store"
     if "STL_CHAR_vector" in args:
         return "Octets"
+    # `BigInt, ()`: `SERIAL_REF_BigInt`, an Int8 (serial/serialimpl.hpp:114-116).
+    if re.search(r"\bBigInt\b", args):
+        return "Integer"
     if "(ENUM," in args:
         return "Enumerated|Integer"
     if re.search(r"\bC_\w+", args):
@@ -149,10 +160,31 @@ def kind_agrees(mine: str, ncbi: str) -> bool:
     return ncbi.startswith("?") and mine.replace("String:", "") in ncbi
 
 
+BASE_CLASS = re.compile(r"^class (?:NCBI_\w+ )?C(\w+)_Base\b", re.M)
+HEADERS: dict[Path, dict[str, list[Path]]] = {}
+
+
+def generated_headers(include: Path, type_name: str) -> list[Path]:
+    """The generated header of `type_name`: `<Type>_.hpp`, or, where datatool shortened the file
+    name (`Blast4-queue-search-request` is `Blast4_queue_search_reques_.hpp`), the header that
+    declares its class `C<Type>_Base`."""
+    stem = type_name.replace("-", "_")
+    direct = sorted(include.glob(f"*/{stem}_.hpp"))
+    if direct:
+        return direct
+    if include not in HEADERS:
+        index: dict[str, list[Path]] = {}
+        for path in sorted(include.glob("*/*_.hpp")):
+            for m in BASE_CLASS.finditer(path.read_text(encoding="latin-1")):
+                index.setdefault(m.group(1), []).append(path)
+        HEADERS[include] = index
+    return HEADERS[include].get(stem, [])
+
+
 def header_constants(include: Path, type_name: str) -> dict[str, int]:
-    """The enum constants (`eRepr_raw = 2`) of the generated header of `type_name`."""
+    """The enum constants (`eRepr_raw` with the value 2) of the generated header of `type_name`."""
     out: dict[str, int] = {}
-    for path in include.glob(f"*/{type_name.replace('-', '_')}_.hpp"):
+    for path in generated_headers(include, type_name):
         for m in ENUM_CONST.finditer(path.read_text(encoding="latin-1")):
             out.setdefault(m.group(1), int(m.group(2)))
     return out
@@ -186,7 +218,7 @@ def blocks_by_key(objects: Path) -> tuple[
 def header_typedefs(include: Path, type_name: str) -> dict[str, set[str]]:
     """`T<Member>` -> the C++ types of its typedefs in the generated header of `type_name`."""
     out: dict[str, set[str]] = {}
-    for path in include.glob(f"*/{type_name.replace('-', '_')}_.hpp"):
+    for path in generated_headers(include, type_name):
         for m in TYPEDEF.finditer(path.read_text(encoding="latin-1")):
             out.setdefault(m.group(2), set()).add(m.group(1).strip())
     return out
@@ -218,7 +250,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     objects = args.source / "src" / "objects"
     include = args.source / "include" / "objects"
     classes, enums, aliases = blocks_by_key(objects)
-    checked = {"classes": 0, "lists": 0, "storage": 0, "kinds": 0}
+    checked = {"classes": 0, "lists": 0, "storage": 0, "kinds": 0, "refs": 0}
 
     def owner_of(entry_path: str) -> str:
         return entry_path.split(".", 1)[0]
@@ -271,6 +303,21 @@ def main(argv: Optional[list[str]] = None) -> int:
                     if not kind_agrees(mine, ncbi):
                         problems.append(f"{key}.{spec.name}: value kind {mine}, NCBI {ncbi}")
                     checked["kinds"] += 1
+                    # 8. CRef<> members (no set flag) and CRef<> list elements.
+                    if e.kind == "Sequence":
+                        ref = gen.is_ref_member(table, e, spec.name, ty)
+                        if ref != (macro == "ADD_NAMED_REF_MEMBER"):
+                            problems.append(f"{key}.{spec.name}: REF {ref}, NCBI {macro}")
+                        if ref == ("SetSetFlag(" in ln):
+                            problems.append(f"{key}.{spec.name}: REF {ref}, set flag "
+                                            f"{'SetSetFlag(' in ln}")
+                        checked["refs"] += 1
+                    target = table.entries[ty]
+                    if target.kind == "List" and not target.name:
+                        refs = gen.is_class(table, target.element)
+                        if refs != ("STL_CRef" in rest):
+                            problems.append(f"{key}.{spec.name}: list refs {refs}, NCBI {rest.strip()}")
+                        checked["refs"] += 1
                 found = True
                 break
             if not found:
@@ -284,16 +331,34 @@ def main(argv: Optional[list[str]] = None) -> int:
                 cxx = typedefs.get(typedef_name(spec.name), set())
                 if target.kind == "Integer" and not target.name:
                     got = {CXX_STORAGE.get(t, t) for t in cxx}
-                    if got and got != {target.storage}:
+                    # LOSAT's widenings: NCBI's storage is the one widened.
+                    ncbi, losat = gen.WIDENED.get((owner, spec.name),
+                                                  (target.storage, target.storage))
+                    if got and (got != {ncbi} or target.storage != losat):
                         problems.append(f"{key}.{spec.name}: storage {target.storage}, NCBI {sorted(cxx)}")
                     checked["storage"] += 1 if got else 0
                 elif target.kind == "List" and not target.name:
                     element = table.entries[target.element]
                     if element.kind == "Integer" and not element.name:
                         got = {CXX_STORAGE.get(x, x) for x in (element_cxx(t) for t in cxx) if x}
-                        if got and got != {element.storage}:
+                        # LOSAT's widenings: NCBI's storage is the one widened.
+                        ncbi, losat = gen.WIDENED.get((owner, f"{spec.name}.E"),
+                                                      (element.storage, element.storage))
+                        if got and (got != {ncbi} or element.storage != losat):
                             problems.append(f"{key}.{spec.name}.E: storage {element.storage}, NCBI {sorted(cxx)}")
                         checked["storage"] += 1 if got else 0
+        elif e.kind == "List" and e.name:
+            # 8. A named list (NCBI's implicit class): its one member's elements.
+            bodies = classes.get(e.name, [])
+            lines = [ln for body in bodies for ln in body.split("\n")
+                     if re.search(r'ADD_NAMED_[A-Z_]*MEMBER\("",', ln)]
+            if len(lines) != 1:
+                problems.append(f"{key}: no implicit class block with one member")
+            else:
+                refs = gen.is_class(table, e.element)
+                if refs != ("STL_CRef" in lines[0]):
+                    problems.append(f"{key}: list refs {refs}, NCBI {lines[0].strip()}")
+                checked["refs"] += 1
         elif e.kind == "Integer" and e.name:
             # 4. The storage of a named INTEGER (`PubMedId ::= INTEGER`), from its alias info.
             kind, arg = aliases.get("C" + e.name.replace("-", "_"), ("", ""))
@@ -347,7 +412,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(problem)
     print(f"{checked['classes']} SEQUENCE/CHOICE types, {checked['lists']} value lists, "
           f"{checked['storage']} INTEGER storages, {checked['kinds']} member value kinds, "
-          f"{checked['delayed']} types under delayed members checked: "
+          f"{checked['delayed']} types under delayed members, {checked['refs']} CRef marks checked: "
           f"{len(problems)} differences")
     return 1 if problems else 0
 

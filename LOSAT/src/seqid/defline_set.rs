@@ -44,6 +44,20 @@ pub struct BlastDefline {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeflineSet {
     pub deflines: Vec<BlastDefline>,
+    /// Whether the read of the stored record met a UTF8String where a VisibleString is
+    /// expected (`seqid::ber::Reader::visible_string`): NCBI reads it, with its warning once per
+    /// process at its first read of such a record (`seqid::ber::utf8_string_path`). A set that
+    /// was not read from a record has none.
+    pub utf8: bool,
+}
+
+impl From<Vec<BlastDefline>> for DeflineSet {
+    fn from(deflines: Vec<BlastDefline>) -> Self {
+        DeflineSet {
+            deflines,
+            utf8: false,
+        }
+    }
 }
 
 /// `CSeq_id::E_SIC`, the result of `CSeq_id::Compare`.
@@ -83,30 +97,6 @@ pub enum TabularId {
 
 impl BlastDefline {
     // NCBI reference (598d8ae6): c++/src/objects/blastdb/Blast_def_line.cpp:97-125
-    // ```c++
-    // CBlast_def_line::GetTaxIds() const
-    // {
-    //     TTaxIds retval;                 // set<TTaxId>, initially empty
-    //
-    //     // If there's a 'taxid' value, add it to the result set.
-    //     if (CanGetTaxid()) {
-    //         TTaxid taxid = GetTaxid();
-    //         retval.insert(taxid);
-    //     }
-    //     // If there are any 'links' values, add them to the result set.
-    //     if (IsSetLinks()) {
-    //         TLinks taxids = GetLinks();  // see ASN.1 spec comment
-    // #ifdef NCBI_STRICT_TAX_ID
-    //         ITERATE(TLinks, it, taxids) retval.insert(TAX_ID_FROM(int, *it));
-    // #else
-    //         retval.insert(taxids.begin(), taxids.end());
-    // #endif
-    //     }
-    //
-    //     if(retval.size() > 1) {
-    //     	retval.erase(ZERO_TAX_ID);
-    //     }
-    // ```
     /// `CBlast_def_line::GetTaxIds`: the taxid and the links, without 0 unless it is alone.
     pub fn tax_ids(&self) -> BTreeSet<i32> {
         let mut ids: BTreeSet<i32> = self.taxid.into_iter().collect();
@@ -131,117 +121,35 @@ impl BlastDefline {
 }
 
 impl DeflineSet {
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:957-1019
-    // ```c++
-    // static void
-    // s_GetBioseqTitle(CRef<CBlast_def_line_set> deflines, string & title)
-    // {
-    //     title.erase();
-    //     ...
-    //     bool first_defline(true);
-    //
-    //     for(TDefIt iter = dl.begin(); iter != dl.end(); iter++) {
-    //         ostringstream oss;
-    //
-    //         const CBlast_def_line & defline = **iter;
-    //
-    //         if (! title.empty()) {
-    //             //oss << "\1";
-    //             oss << " ";
-    //         }
-    //
-    //         bool wrote_seqids(false);
-    //
-    //         if ((!first_defline) && defline.CanGetSeqid()) {
-    //             const list< CRef<CSeq_id > > & sl = defline.GetSeqid();
-    //
-    //             bool first_seqid(true);
-    //
-    //             // First should look like: "<title>"
-    //             // Others should look like: " ><seqid>|<seqid>|<seqid><title>"
-    //
-    //             for (TSeqIt seqit = sl.begin(); seqit != sl.end(); seqit++) {
-    //                 if (first_seqid) {
-    //                     oss << ">";
-    //                 } else {
-    //                     oss << "|";
-    //                 }
-    //
-    //                 (*seqit)->WriteAsFasta(oss);
-    //
-    //                 first_seqid = false;
-    //                 wrote_seqids = true;
-    //             }
-    //         }
-    //
-    //         // Omit seqids from first defline
-    //         first_defline = false;
-    //
-    //         if (defline.CanGetTitle()) {
-    //             if (wrote_seqids) {
-    //                 oss << " ";
-    //             }
-    //             oss << defline.GetTitle();
-    //         }
-    //
-    //         title += oss.str();
-    //     }
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:956-1019
     /// The title of the Bioseq: the first definition line's title, then ` >` with the FASTA
     /// strings of the ids of each later one (joined by `|`) and its title.
+    /// Each line's part (NCBI's `oss`) is appended to the title as it is written.
     pub fn bioseq_title(&self) -> Vec<u8> {
         let mut title = Vec::new();
-        let mut first_defline = true;
-        for defline in &self.deflines {
-            let mut oss = Vec::new();
+        for (line, defline) in self.deflines.iter().enumerate() {
             if !title.is_empty() {
-                oss.push(b' ');
+                title.push(b' ');
             }
             let mut wrote_seqids = false;
-            if !first_defline {
+            if line > 0 {
                 for (at, id) in defline.ids.iter().enumerate() {
-                    oss.push(if at == 0 { b'>' } else { b'|' });
-                    fasta(id, &mut oss);
+                    title.push(if at == 0 { b'>' } else { b'|' });
+                    fasta(id, &mut title);
                     wrote_seqids = true;
                 }
             }
-            first_defline = false;
             if let Some(text) = &defline.title {
                 if wrote_seqids {
-                    oss.push(b' ');
+                    title.push(b' ');
                 }
-                oss.extend_from_slice(text);
+                title.extend_from_slice(text);
             }
-            title.extend_from_slice(&oss);
         }
         title
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1844-1864
-    // ```c++
-    // list< CRef<CSeq_id> > CSeqDBVol::GetSeqIDs(int  oid) const
-    // {
-    //     list< CRef< CSeq_id > > seqids;
-    //
-    //     CRef<CBlast_def_line_set> defline_set =
-    //         x_GetFilteredHeader(oid, NULL);
-    //
-    //     if ((! defline_set.Empty()) && defline_set->CanGet()) {
-    //         ITERATE(list< CRef<CBlast_def_line> >, defline, defline_set->Get()) {
-    //             if (! (*defline)->CanGetSeqid()) {
-    //                 continue;
-    //             }
-    //
-    //             ITERATE(list< CRef<CSeq_id> >, seqid, (*defline)->GetSeqid()) {
-    //                 seqids.push_back(*seqid);
-    //             }
-    //         }
-    //     }
-    //
-    //     return seqids;
-    // }
-    // ```
     // `x_GetFilteredHeader` drops definition lines only for a membership bit or a GI list,
     // which LOSAT's searches do not use.
     /// Every Seq-id of every definition line, in order (`CSeqDB::GetSeqIDs`).
@@ -250,24 +158,6 @@ impl DeflineSet {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
-    // ```c++
-    // void GetSequenceLengthAndId(const blast::IBlastSeqInfoSrc * seqinfo_src,
-    //                             int                      oid,
-    //                             CRef<CSeq_id>          & seqid,
-    //                             TSeqPos                * length)
-    // {
-    //     _ASSERT(length);
-    //     list<CRef<CSeq_id> > seqid_list = seqinfo_src->GetId(oid);
-    //
-    //     CRef<CSeq_id> id = FindBestChoice(seqid_list, CSeq_id::BestRank);
-    //     if (id.NotEmpty()) {
-    //         seqid.Reset(new CSeq_id);
-    // 	if (id->IsGi())
-    //         	SerialAssign(*seqid, *id);
-    // 	else
-    //         	SerialAssign(*seqid, *(seqid_list.front()));
-    //     }
-    // ```
     /// The subject Seq-id of the sequence's Seq-aligns (outfmt 8, 9, 11, 12 print it; NCBI's
     /// formatters find the subject by it): the first GI of any definition line, else the first
     /// id of the first definition line. `None` for a set without ids.
@@ -281,35 +171,6 @@ impl DeflineSet {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
-    // ```c++
-    //     if ((target_gi != ZERO_GI) || target_seq_id) {
-    //         defline_set.Reset(new CBlast_def_line_set);
-    //
-    //         CRef<const CSeq_id > seqid;
-    //         CRef<const CSeq_id > seqid_lcl;
-    //         if (target_gi != ZERO_GI) {
-    //             seqid.Reset(new CSeq_id(CSeq_id::e_Gi, target_gi));
-    //             seqid_lcl.Reset(new CSeq_id(CSeq_id::e_Local, NStr::NumericToString(target_gi)));
-    //         }
-    //         else {
-    //             seqid.Reset(target_seq_id);
-    //             seqid_lcl.Reset(new CSeq_id(CSeq_id::e_Local, seqid->GetSeqIdString(true)));
-    //         }
-    //
-    //         CRef<CBlast_def_line> filt_dl;
-    //
-    //         ITERATE(TDeflines, iter, orig_deflines->Get()) {
-    //             if ((seqid.NotEmpty() && s_SeqDB_SeqIdIn((**iter).GetSeqid(), *seqid)) ||
-    //                 (seqid_lcl.NotEmpty() && s_SeqDB_SeqIdIn((**iter).GetSeqid(), *seqid_lcl))) {
-    //                 filt_dl = *iter;
-    //                 break;
-    //             }
-    //         }
-    //
-    //         if (filt_dl.Empty()) {
-    //             NCBI_THROW(CSeqDBException, eArgErr,
-    //                        "Error: oid headers do not contain target gi/seq_id.");
-    // ```
     // The data loader asks for the Bioseq of the Seq-align id (cached_sequence.cpp:58):
     // `target` is the `alignment_id` of the same set.
     /// The definition line of the subject Bioseq that NCBI's formatters read for `target` (the
@@ -317,17 +178,6 @@ impl DeflineSet {
     /// label). Its ids and title are the Bioseq's (tabular `sseqid`, `sacc`, ...). `None` when
     /// no definition line holds it (NCBI throws).
     // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2898-2916
-    // ```c++
-    // CSeq_id& CSeq_id::Set(E_Choice           the_type,
-    //                       const CTempString& acc_in,
-    //                       ...
-    // {
-    //     CTempString  acc       = NStr::TruncateSpaces_Unsafe(acc_in,
-    //                                                          NStr::eTrunc_Both);
-    //     ...
-    //     case e_Local:
-    //         SetLocal().SetStrOrId(acc);
-    // ```
     // `TruncateSpaces_Unsafe` (`eTrunc_Both`) is `ncbi_str::truncate_spaces`; `SetStrOrId` gives
     // an integer tag for a label that reads as one, which `compare` treats as the same tag.
     pub fn bioseq_defline(&self, target: &ParsedSeqId) -> Option<usize> {
@@ -341,21 +191,6 @@ impl DeflineSet {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1069-1092
-    // ```c++
-    //     if (preferred_gi != ZERO_GI || preferred_seqid) {
-    //         CRef<CBlast_def_line_set> new_bdls(new CBlast_def_line_set);
-    //     ...
-    //             seqid.Reset(preferred_seqid);
-    //     ...
-    //         ITERATE(list< CRef<CBlast_def_line> >, iter, BDLS->Get()) {
-    //             if ((! found) && s_SeqDB_SeqIdIn((**iter).GetSeqid(), *seqid)) {
-    //                 found = true;
-    //                 new_bdls->Set().push_front(*iter);
-    //             } else {
-    //                 new_bdls->Set().push_back(*iter);
-    //             }
-    //         }
-    // ```
     // The data loader asks for the Bioseq of the id it was asked for (cached_sequence.cpp:58), so
     // `target` is the Seq-align id by which the sequence is read; `x_GetTaxonomy` walks the lines in
     // this order and asks its volume's cache for each positive taxid (seqdbvol.cpp:1129-1153).
@@ -364,22 +199,13 @@ impl DeflineSet {
     /// `x_GetTaxDefline`): the first line that holds `target` (`s_SeqDB_SeqIdIn`, without the
     /// local form that `bioseq_defline` also takes) first, then the others in their stored order;
     /// a taxid of several lines comes once for each (each is a lookup of the volume's cache).
-    /// Without a target (`GetBioseq(oid)`: blastdbcmd without `-target_only`, the maskers, a
+    /// Without a target (`GetBioseq` of the oid: blastdbcmd without `-target_only`, the maskers, a
     /// sequence read by its ordinal id) the stored order.
     pub fn taxonomy_lookups(&self, target: Option<&ParsedSeqId>) -> Vec<i32> {
         self.taxonomy_order(target).collect()
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1004-1011
-    // ```c++
-    //         case CSeqdesc::e_Source:
-    //             {
-    //             if ((needed_desc_choices & fSource) != 0) {
-    //                 m_Source.Reset(&desc_it->GetSource());
-    //                 // take first, then skip remainder
-    //                 needed_desc_choices &= ~fSource;
-    //             }
-    // ```
     /// The taxid of the Bioseq's first source, whose name `CDeflineGenerator` makes an empty title
     /// of (`report::defline::BioseqFacts::taxname`): the first of `taxonomy_lookups(target)`, the
     /// one owner of that order for every reader (the search's headers, blastdbcmd, the maskers).
@@ -405,40 +231,6 @@ impl DeflineSet {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4741-4785
-    // ```c++
-    //     if(gi) *gi = ZERO_GI;
-    //     if(taxid) *taxid = ZERO_TAX_ID;
-    //     ...
-    //         for(list< CRef< CBlast_def_line > >::const_iterator iter = bdl.begin();
-    //             iter != bdl.end(); iter++){
-    //             const CBioseq::TId* cur_id = &((*iter)->GetSeqid());
-    //             TGi cur_gi =  FindGi(*cur_id);
-    //             wid = FindBestChoice(*cur_id, CSeq_id::WorstRank);
-    //             string curSeqID = GetLabel(wid,true);//uses GetSeqIdString(true)
-    //             if (taxid && (*iter)->IsSetTaxid() && (*iter)->CanGetTaxid()){
-    //                 *taxid = (*iter)->GetTaxid();
-    //             }
-    //             ...
-    //             } else {
-    //                 ITERATE(CBioseq::TId, iter_id, *cur_id) {
-    //                     if ((*iter_id)->Match(aln_id)
-    //                       || (aln_id.IsGeneral() && aln_id.GetGeneral().CanGetDb() &&
-    //                          (*iter_id)->IsGeneral() && (*iter_id)->GetGeneral().CanGetDb() &&
-    //                          aln_id.GetGeneral().GetDb() == (*iter_id)->GetGeneral().GetDb())) {
-    //                         found = true;
-    //                     }
-    //                 }
-    //             }
-    //             if(found){
-    //                 if(gi) *gi = cur_gi;
-    //                 if(textSeqID) *textSeqID = curSeqID;
-    //                 break;
-    //             }
-    //         }
-    //     }
-    //
-    //     return wid;
-    // ```
     /// The definition line whose `WorstRank`-best id NCBI shows for the Seq-align id `aln_id`
     /// (`CAlignFormatUtil::GetDisplayIds`: outfmt 0 descriptions): the first that holds
     /// `aln_id` or a `general` id of the same database, else the last one. `None` for a set
@@ -466,42 +258,7 @@ impl DeflineSet {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:266-304
-    // ```c++
-    //         bdlRef->PutTargetGiFirst(this_gi_first);
-    //         const list< CRef< CBlast_def_line > >& bdl = bdlRef->Get();
-    //         bool is_first = true;
-    //         ITERATE(list<CRef<CBlast_def_line> >, iter, bdl) {
-    //             const CBioseq::TId& cur_id = (*iter)->GetSeqid();
-    //             TGi cur_gi =  FindGi(cur_id);
-    //             TGi gi_in_use_this_gi = ZERO_GI;
-    //             ...
-    //             if(use_this_gi.empty() || gi_in_use_this_gi > ZERO_GI) {
-    //                 if (is_first)
-    //                     seqid = GetSeqIdListString(cur_id, show_gi);
-    //
-    //                 if((*iter)->IsSetTitle()){
-    //                     if(is_first){
-    //                         defline = (*iter)->GetTitle();
-    //                     } else {
-    //                         string concat_acc;
-    //                         CConstRef<CSeq_id> wid =
-    //                             FindBestChoice(cur_id, CSeq_id::WorstRank);
-    //                         wid->GetLabel(&concat_acc, CSeq_id::eFasta, 0);
-    //                         if( show_gi && cur_gi > ZERO_GI){
-    //                             defline = defline + " >" + "gi|" +
-    //                                 NStr::NumericToString(cur_gi) + "|" +
-    //                                 concat_acc + " " + (*iter)->GetTitle();
-    //                         } else {
-    //                             defline = defline + " >" + concat_acc + " " +
-    //                                 (*iter)->GetTitle();
-    //                         }
-    //                     }
-    //                     is_first = false;
-    //                 }
-    //             }
-    //         }
-    // ```
-    // `PutTargetGiFirst(-1)` (the default `this_gi_first`) leaves the set as it is
+    // `PutTargetGiFirst` with -1 (the default `this_gi_first`) leaves the set as it is
     // (Blast_def_line_set.cpp:212-237).
     /// `CShowBlastDefline::GetBioseqHandleDeflineAndId` (outfmt 5 `Hit_id` and `Hit_def`):
     /// the id list (`seqid_list_string`) of the first definition line with a title (of the
@@ -539,46 +296,13 @@ impl DeflineSet {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:165-197
-// ```c++
-// static string
-// s_GetSeqIdListString(const list<CRef<CSeq_id> >& id,
-//                      CBlastTabularInfo::ESeqIdType id_type)
-// {
-//     string id_str = NcbiEmptyString;
-//
-//     switch (id_type) {
-//     case CBlastTabularInfo::eFullId:
-//         id_str = CShowBlastDefline::GetSeqIdListString(id, true);
-//         break;
-//     case CBlastTabularInfo::eAccession:
-//     {
-//         CConstRef<CSeq_id> accid = FindBestChoice(id, CSeq_id::Score);
-//         accid->GetLabel(&id_str, CSeq_id::eContent, 0);
-//         break;
-//     }
-//     case CBlastTabularInfo::eAccVersion:
-//     {
-//         CConstRef<CSeq_id> accid = FindBestChoice(id, CSeq_id::Score);
-//         accid->GetLabel(&id_str, CSeq_id::eContent, CSeq_id::fLabel_Version);
-//         break;
-//     }
-//     case CBlastTabularInfo::eGi:
-//         id_str = NStr::NumericToString(FindGi(id));
-//         break;
-//     default: break;
-//     }
-//
-//     if (id_str == NcbiEmptyString)
-//         id_str = "Unknown";
-//
-//     return id_str;
-// }
-// ```
-// NCBI dereferences the best id of an empty list (accession kinds); every definition line
-// that makeblastdb writes has an id, and LOSAT writes `Unknown` for none. `eGi` prints a
+// The full id of an empty list (a definition line without a Seq-id, which makeblastdb never
+// writes) is the empty string, which `Unknown` replaces; NCBI takes the label of the null best
+// id of an empty list for the accession kinds and stops, so a `sallacc` of such a line is
+// refused before the report (`report::tabular::LookupFailure::lineless`). `eGi` prints a
 // number: the tabular `sgi` and `sallgi` are `BlastDefline::gi` of the definition lines, as
 // `seq_id_list` replaces no GI (`report::db_subject::ParsedSubject::tabular_gi`,
-// `all_tabular_ids`).
+// `all_tabular_ids`; 0 for a line without a Seq-id).
 /// The tabular id of `kind` of the id list `ids` (`s_GetSeqIdListString`): `Unknown` for an
 /// empty result. The subject fields (`sseqid`, `sacc`, `saccver`) take the ids of the subject
 /// Bioseq's definition line (`bioseq_defline`) after `seq_id_list`.
@@ -598,54 +322,17 @@ pub fn tabular_id(ids: &[ParsedSeqId], kind: TabularId, out: &mut Vec<u8>) {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:212-243
-// ```c++
-// void
-// CShowBlastDefline::GetSeqIdList(const objects::CBioseq_Handle& bh,
-//                                 vector< CConstRef<CSeq_id> > &original_seqids,
-//                                 list<CRef<objects::CSeq_id> >& ids)
-// {
-//     ids.clear();
-//     ITERATE(vector< CConstRef<CSeq_id> >, itr, original_seqids) {
-//         CRef<CSeq_id> next_seqid(new CSeq_id());
-//         string id_token = NcbiEmptyString;
-//
-//         if (((*itr)->IsGeneral() &&
-//             (*itr)->AsFastaString().find("gnl|BL_ORD_ID")
-//             != string::npos) ||
-// 		(*itr)->AsFastaString().find("lcl|Subject_") != string::npos) {
-//             vector<string> title_tokens;
-//             string defline = sequence::CDeflineGenerator().GenerateDefline(bh);
-//             if (defline != NcbiEmptyString) {
-//                 id_token =
-//                     NStr::Split(defline, " ", title_tokens)[0];
-//             }
-//         }
-//         if (id_token != NcbiEmptyString) {
-//             // Create a new local id with a label containing the extracted
-//             // token and save it in the next_seqid instead of the original
-//             // id.
-//             CObject_id* obj_id = new CObject_id();
-//             obj_id->SetStr(id_token);
-//             next_seqid->SetLocal(*obj_id);
-//         } else {
-//             next_seqid->Assign(**itr);
-//         }
-//         ids.push_back(next_seqid);
-//     }
-// }
-// ```
 // The tabular formats call it for the subject Bioseq's ids (`SetSubjectId`, tabular.cpp:
 // 522-532; its `s_ReplaceLocalId` keeps a local id's own text for a `-db` search, where
 // `m_ParseSubjectDefline` is false) and for every definition line (`x_SetSubjectIds`).
 /// `CShowBlastDefline::GetSeqIdList`: `ids` with each `general` id whose FASTA form holds
-/// `gnl|BL_ORD_ID`, and each id whose FASTA form holds `lcl|Subject_`, replaced by
-/// `local str "<title_word>"`; with an empty `title_word` the ids stay. `title_word` is the
-/// first word (the bytes before the first space) of the subject Bioseq's generated title,
-/// `CDeflineGenerator().GenerateDefline(bh)`, which the caller makes: the Bioseq's title is
-/// its definition line's (seqdbvol.cpp:1445-1463; `unnamed protein product` for an empty
-/// protein title, empty for an empty nucleotide one), and its Seq-ids can add a prefix
-/// (`TPA: ` for a `tpg`, `tpe` or `tpd` id) or a generated title (a `patent` or `pdb` id
-/// with an empty title).
+/// `gnl|BL_ORD_ID`, and each id whose FASTA form holds `lcl|Subject_`, replaced by `local str
+/// "<title_word>"`; with an empty `title_word` the ids stay. `title_word` is the first word (the
+/// bytes before the first space) of the subject Bioseq's generated title, `GenerateDefline` of a
+/// `CDeflineGenerator` on the Bioseq handle, which the caller makes: the Bioseq's title is its
+/// definition line's (seqdbvol.cpp:1445-1463; `unnamed protein product` for an empty protein title,
+/// empty for an empty nucleotide one), and its Seq-ids can add a prefix (`TPA: ` for a `tpg`, `tpe`
+/// or `tpd` id) or a generated title (a `patent` or `pdb` id with an empty title).
 pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [ParsedSeqId]> {
     let replaced = |id: &ParsedSeqId| {
         let mut fasta_form = Vec::new();
@@ -670,37 +357,25 @@ pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [Pa
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2417-2437
-// ```c++
-//                     if(m_AlignOption&eShowGi && alnDispParams->gi > ZERO_GI &&
-//                        !alnDispParams->seqID->IsGi()){
-//                         out<<"gi|"<<alnDispParams->gi<<"|";
-//                     }
-//                     if(!(alnDispParams->seqID->AsFastaString().find("gnl|BL_ORD_ID") != string::npos) ||
-// 			alnDispParams->seqID->AsFastaString().find("lcl|Subject_") != string::npos){
-//                     	if (strncmp(alnDispParams->seqID->AsFastaString().c_str(), "lcl|", 4) == 0) {
-//                             out << alnDispParams->label;
-//                     	}
-//                     	else {
-//                             if (m_UseLongSeqIds ||
-//                                 ((m_AlignOption & eShowGi) &&
-//                                  alnDispParams->gi > ZERO_GI)) {
-//                                 alnDispParams->seqID->WriteAsFasta(out);
-//                             }
-//                             else {
-//                                 out << CAlignFormatUtil::GetBareId(
-//                                                        *alnDispParams->seqID);
-//                             }
-//                     	}
-//                     }
-// ```
 // `seqID` is the `WorstRank`-best id of the definition line, `gi` its first GI, `label`
-// `CAlignFormatUtil::GetLabel(seqID, CSeq_id::eContent)` (the enum is the `bool
-// with_version` parameter: true) (showalign.cpp:2205-2209). `m_UseLongSeqIds` is the
+// `CAlignFormatUtil::GetLabel` of `seqID` with `CSeq_id::eContent` (the enum is the `bool`
+// parameter `with_version`: true) (showalign.cpp:2205-2209). `m_UseLongSeqIds` is the
 // `[BLAST] LONG_SEQID` registry value, false by default.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2262-2267, 2308-2345
+// A Bioseq without Blast-def-lines (`bdl.empty()`: a `-subject` record, or a query that the
+// scope finds in a subject's place) is written by its own branch, from the `WorstRank`-best id
+// of its Seq-ids and their first GI (filled by `x_FillAlnDispParams` from the Bioseq handle,
+// showalign.cpp:2262-2267), whose test is
+// `!((A) || B)`: it leaves out an id whose FASTA form holds `gnl|BL_ORD_ID` or `lcl|Subject_`,
+// where the database branch's `!(A) || B` (showalign.cpp:2421-2422) writes a `lcl|Subject_`
+// label.
 /// The id that an outfmt 0 alignment block prints for `defline` (after `>` or ` `, before
 /// ` <title>`; `CDisplaySeqalign::x_PrintDefLine`): `gi|N|` and the FASTA form with
-/// `-show_gis` and a GI, else the bare id (a local id as its label).
-pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, out: &mut Vec<u8>) {
+/// `-show_gis` and a GI, else the bare id (a local id as its label). `record`: `defline` is the
+/// one line of a sequence without definition lines (`ParsedSubject::of_record`), whose id NCBI
+/// leaves out where it holds `gnl|BL_ORD_ID` or `lcl|Subject_` (a database sequence's only
+/// where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`); `gi|N|` stays.
+pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, record: bool, out: &mut Vec<u8>) {
     let Some(id) = defline.display_id() else {
         return;
     };
@@ -712,7 +387,16 @@ pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, out: &mut Vec<u
     }
     let mut fasta_form = Vec::new();
     fasta(id, &mut fasta_form);
-    if !contains(&fasta_form, b"gnl|BL_ORD_ID") || contains(&fasta_form, b"lcl|Subject_") {
+    let (ord_id, subject) = (
+        contains(&fasta_form, b"gnl|BL_ORD_ID"),
+        contains(&fasta_form, b"lcl|Subject_"),
+    );
+    let shown = if record {
+        !(ord_id || subject)
+    } else {
+        !ord_id || subject
+    };
+    if shown {
         if fasta_form.starts_with(b"lcl|") {
             format_label(id, true, out);
         } else if show_gis && gi > 0 {
@@ -723,35 +407,7 @@ pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, out: &mut Vec<u
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-906
-// ```c++
-//         if(m_Option & eShowGi){
-//             if(sdl->gi > ZERO_GI){
-//                 line_component = "gi|" + NStr::NumericToString(sdl->gi) + "|";
-//                 out << line_component;
-//                 line_length += line_component.size();
-//             }
-//         }
-//         if(!sdl->id.Empty()){
-//             if(!(sdl->id->AsFastaString().find("gnl|BL_ORD_ID") != string::npos ||
-// 		sdl->id->AsFastaString().find("lcl|Subject_") != string::npos)){
-//                 string idStr;
-//                 if (use_long_seqids || ((m_Option & eShowGi) && !sdl->id->IsGi())) {
-//                     idStr = sdl->id->AsFastaString();
-//                 }
-//                 else {
-//                     idStr = CAlignFormatUtil::GetBareId(*sdl->id) + " ";
-//                 }
-//             	if (strncmp(idStr.c_str(), "lcl|", 4) == 0) {
-//             		idStr = sdl->id->AsFastaString().substr(4);
-//             	}
-//                 out << idStr;
-//                 line_length += idStr.size();
-//             }
-//         }
-//         ...
-//         line_component = (line_component.empty() ? "" : "  ") + sdl->defline;
-// ```
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-913
 // `sdl->id` and `sdl->gi` are the id and GI of `GetDisplayIds` (`display_defline`; the GI
 // is 0 unless the definition line holds the Seq-align id).
 /// The start of an outfmt 0 description line (`CShowBlastDefline`, text mode): `gi|N|` with
@@ -791,29 +447,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1031-1052
-// ```c++
-// s_SeqDB_SeqIdIn(const list< CRef< CSeq_id > > & seqids, const CSeq_id & target)
-// {
-//     typedef list< CRef<CSeq_id> > TSeqidList;
-//
-//     ITERATE(TSeqidList, iter, seqids) {
-//         CSeq_id::E_SIC rv = (**iter).Compare(target);
-//
-//         switch(rv) {
-//         case CSeq_id::e_YES:
-//             return true;
-//
-//         case CSeq_id::e_NO:
-//             return false;
-//
-//         default:
-//             break;
-//         }
-//     }
-//
-//     return false;
-// }
-// ```
 /// `s_SeqDB_SeqIdIn`: whether the first id of `ids` that is comparable with `target` matches.
 fn seqid_in(ids: &[ParsedSeqId], target: &ParsedSeqId) -> bool {
     for id in ids {
@@ -827,68 +460,6 @@ fn seqid_in(ids: &[ParsedSeqId], target: &ParsedSeqId) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:392-482
-// ```c++
-// inline bool CanCmpAcc(CSeq_id::E_Choice choice)
-// {
-//     switch ( choice ) {
-//     case CSeq_id::e_Genbank:
-//     case CSeq_id::e_Embl:
-//     case CSeq_id::e_Ddbj:
-//     case CSeq_id::e_Tpg:
-//     case CSeq_id::e_Tpe:
-//     case CSeq_id::e_Tpd:
-//     case CSeq_id::e_Gpipe:
-//     case CSeq_id::e_Named_annot_track:
-//         return true;
-//     default:
-//         return false;
-//     }
-// }
-// ...
-// CSeq_id::E_SIC CSeq_id::Compare(const CSeq_id& sid2) const
-// {
-//     if ( Which() != sid2.Which() ) { // Only one case where this will work
-//         if (!CanCmpAcc(Which()) || !CanCmpAcc(sid2.Which())) {
-//             return e_DIFF;
-//         }
-//         const CTextseq_id *tsip1 = GetTextseq_Id();
-//         ...
-//         if ( tsip1->Match(*tsip2) ) // id Textseq_id match
-//             return e_YES;
-//         else
-//             return e_NO;
-//     }
-//
-//     switch ( Which() ) { // Now we only need to know one
-//     case e_Local:
-//         return GetLocal().Match(sid2.GetLocal()) ? e_YES : e_NO;
-//     case e_Gibbsq:
-//         return GetGibbsq() == sid2.GetGibbsq() ? e_YES : e_NO;
-//     case e_Gibbmt:
-//         return GetGibbmt() == sid2.GetGibbmt() ? e_YES : e_NO;
-//     case e_Giim:
-//         return GetGiim().GetId() == sid2.GetGiim().GetId() ? e_YES : e_NO;
-//     ...
-//     case e_Patent:
-//         return GetPatent().Match(sid2.GetPatent()) ? e_YES : e_NO;
-//         (CPatent_seq_id::Match, CId_pat::Match: quoted at `patent_match`)
-//     ...
-//     case e_General:
-//         if ( GetGeneral().Match(sid2.GetGeneral()) ) {
-//             return e_YES;
-//         }
-//         else if ( NStr::CompareNocase(GetGeneral().GetDb(),
-//             sid2.GetGeneral().GetDb()) ) {
-//                 return e_DIFF;
-//         }
-//         return e_NO;
-//     case e_Gi:
-//         return GetGi() == sid2.GetGi() ? e_YES : e_NO;
-//     ...
-//     case e_Pdb:
-//         return GetPdb().Match(sid2.GetPdb()) ? e_YES : e_NO;
-//     (every Textseq-id alternative: its Textseq-id's Match)
-// ```
 /// `CSeq_id::Compare`.
 pub fn compare(a: &ParsedSeqId, b: &ParsedSeqId) -> Sic {
     let yes_no = |matches: bool| if matches { Sic::Yes } else { Sic::No };
@@ -932,9 +503,8 @@ pub fn compare(a: &ParsedSeqId, b: &ParsedSeqId) -> Sic {
     }
 }
 
-// No NCBI counterpart: a necessary condition of `compare`'s `Yes`, for LOSAT's check that no two
-// sequences of a database can be taken for one where a report joins following hits
-// (`report::db_subject::join_keys`).
+// No NCBI counterpart: a necessary condition of `compare`'s `Yes`, to find the sequences of a
+// database that can be taken for one where a report joins following hits.
 /// Adds to `keys` the keys of `id`: two ids that `compare` finds the same (`Sic::Yes`) share at
 /// least one key, so ids that share none never do (ids that share one need not). A text Seq-id
 /// has its accession and its name in upper case, whatever its alternative (a superset of the
@@ -942,23 +512,31 @@ pub fn compare(a: &ParsedSeqId, b: &ParsedSeqId) -> Sic {
 /// alternative and their value, an object id as its number or its string in upper case
 /// (`object_id_match`). The keys are 64-bit hashes of those values.
 pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
-    use std::hash::{Hash, Hasher};
+    match_keys_with(id, |key| keys.push(key));
+}
+
+/// Calls `emit` for each key of [`match_keys`] without allocating a `Vec`.
+fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
+    match_keys_hashed::<std::hash::DefaultHasher>(id, emit);
+}
+
+/// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
+/// caller compares with keys of the same `H` alone (`blast_formatter::tabular::shown_of`'s index
+/// of one request's queries) can take a hasher faster than [`match_keys`]'s, which other key sets
+/// share (`scope_keys`).
+pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
+    id: &ParsedSeqId,
+    mut emit: impl FnMut(u64),
+) {
+    use std::hash::Hash;
     let mut key = |parts: &[&[u8]]| {
-        let mut hasher = std::hash::DefaultHasher::new();
+        let mut hasher = H::default();
         parts.hash(&mut hasher);
-        keys.push(hasher.finish());
+        emit(hasher.finish());
     };
-    let tag_key = |tag: &ObjectId| -> Vec<u8> {
-        match object_id_number(tag) {
-            Some(number) => format!("n{number}").into_bytes(),
-            None => match tag {
-                ObjectId::Str(text) => [b"s".as_slice(), &text.to_ascii_uppercase()].concat(),
-                ObjectId::Id(_) => unreachable!("an integer tag is a number"),
-            },
-        }
-    };
+    let (mut first, mut second) = ([0; KEY_PART], [0; KEY_PART]);
     match id {
-        ParsedSeqId::Local(tag) => key(&[b"local", &tag_key(tag)]),
+        ParsedSeqId::Local(tag) => key(&[b"local", &tag_part(tag, &mut first)]),
         ParsedSeqId::Gibbsq(number) => key(&[b"gibbsq", &number.to_le_bytes()]),
         ParsedSeqId::Gibbmt(number) => key(&[b"gibbmt", &number.to_le_bytes()]),
         ParsedSeqId::Giim(giim) => key(&[b"giim", &giim.id.to_le_bytes()]),
@@ -969,14 +547,14 @@ pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
             key(&[
                 b"patent",
                 &patent.seqid.to_le_bytes(),
-                &patent.cit.country.to_ascii_uppercase(),
-                &number.to_ascii_uppercase(),
+                &upper_part(&patent.cit.country, &mut first),
+                &upper_part(number, &mut second),
             ])
         }
         ParsedSeqId::General(dbtag) => key(&[
             b"general",
-            &dbtag.db.to_ascii_uppercase(),
-            &tag_key(&dbtag.tag),
+            &upper_part(&dbtag.db, &mut first),
+            &tag_part(&dbtag.tag, &mut second),
         ]),
         ParsedSeqId::Gi(gi) => key(&[b"gi", &gi.to_le_bytes()]),
         ParsedSeqId::Pdb(pdb) => key(&[b"pdb", &pdb.mol]),
@@ -985,146 +563,116 @@ pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
                 .textseq()
                 .expect("the other alternatives are text Seq-ids");
             if let Some(accession) = &text.accession {
-                key(&[b"accession", &accession.to_ascii_uppercase()]);
+                key(&[b"accession", &upper_part(accession, &mut first)]);
             }
             if let Some(name) = &text.name {
-                key(&[b"name", &name.to_ascii_uppercase()]);
+                key(&[b"name", &upper_part(name, &mut first)]);
             }
         }
+    }
+}
+
+/// The bytes of a key part that [`upper_part`] and [`tag_part`] make on the stack.
+pub(crate) const KEY_PART: usize = 128;
+
+/// `bytes` in upper case (`to_ascii_uppercase`) in `buf` where they fit, else on the heap: the
+/// same bytes for the hashes of the keys that read them (`match_keys`, `scope_keys`,
+/// `relation::version_keys`), without an allocation of their own for an id of common length.
+pub(crate) fn upper_part<'b>(bytes: &[u8], buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
+    match buf.get_mut(..bytes.len()) {
+        Some(upper) => {
+            upper.copy_from_slice(bytes);
+            upper.make_ascii_uppercase();
+            Cow::Borrowed(upper)
+        }
+        None => Cow::Owned(bytes.to_ascii_uppercase()),
+    }
+}
+
+/// The key part of an object id as `match_keys` takes it (`object_id_match`): `n` and its number,
+/// or `s` and its string in upper case, in `buf` where it fits ([`upper_part`]).
+fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
+    use std::io::Write as _;
+    if let Some(number) = object_id_number(tag) {
+        let mut rest: &mut [u8] = &mut buf[..];
+        write!(rest, "n{number}").expect("an i64 fits in a key part");
+        let len = KEY_PART - rest.len();
+        return Cow::Borrowed(&buf[..len]);
+    }
+    let ObjectId::Str(text) = tag else {
+        unreachable!("an integer tag is a number")
+    };
+    match buf.get_mut(..text.len() + 1) {
+        Some(part) => {
+            part[0] = b's';
+            part[1..].copy_from_slice(text);
+            part[1..].make_ascii_uppercase();
+            Cow::Borrowed(part)
+        }
+        None => Cow::Owned([b"s".as_slice(), &text.to_ascii_uppercase()].concat()),
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
-// ```c++
-//     TSeq_id2TSE_Set::const_iterator tse_set = m_TSE_seq.find(idh);
-// ```
-// The handle of a text Seq-id is its accession and version in any alternative, in any case (probe
-// of the DI-7 review: `NM_1.1` and `NM_1.2`, `NM_1` and `NM_1.1`, `pdb|1ABC|A` and `|B` are two
-// sequences to NCBI's scope; `gb|X.1|` and `emb|X.1|`, `abc` and `ABC` are one).
+// The handle of a text Seq-id with an accession is its accession and version in any alternative,
+// in any case (probe of the DI-7 review: `NM_1.1` and `NM_1.2`, `NM_1` and `NM_1.1`, `pdb|1ABC|A`
+// and `|B` are two sequences to NCBI's scope; `gb|X.1|` and `emb|X.1|`, `abc` and `ABC` are one). A
+// PDB id is its handle (`mask_handle_key`: the normalized id, in which `chain` 321 is `chain` 65
+// and `chain-id` "A"; RG-KB item 12).
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 (`x_Equals`) and
+// 1099-1130 (`x_FindStrInfo`)
+// A name alone is found by its exact handle (`mask_handle_key`): its alternative (the same choice
+// of the Seq-id), its name in any case and its version and release as set: `sp||NAMEA` (release
+// "reviewed"), `tr||NAMEA` ("unreviewed") and `gb||NAMEA` (no release) are three handles (probe of
+// line RG-X item X7-1w, relations R4nrel and R4ngb: NCBI BLAST+ 2.17.0 writes the database
+// sequence's own record for each).
 /// Adds to `keys` the keys of `id` as NCBI's scope finds a sequence by it: two ids that the scope
-/// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart.
+/// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart, and
+/// a name alone keeps its alternative, version and release.
 pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
+    scope_keys_with(id, |key| keys.push(key));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
+/// Calls `emit` for each key of [`scope_keys`] without allocating a `Vec` (at most one key).
+pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     use std::hash::{Hash, Hasher};
     let mut key = |parts: &[&[u8]]| {
         let mut hasher = std::hash::DefaultHasher::new();
         parts.hash(&mut hasher);
-        keys.push(hasher.finish());
+        emit(hasher.finish());
     };
-    if let ParsedSeqId::Pdb(pdb) = id {
-        key(&[
-            b"pdb",
-            &pdb.mol.to_ascii_uppercase(),
-            &pdb.chain.unwrap_or(32).to_le_bytes(),
-            pdb.chain_id.as_deref().unwrap_or_default(),
-        ]);
+    if let ParsedSeqId::Pdb(_) = id {
+        crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"pdb", handle]));
     } else if let Some(text) = id.textseq() {
-        let version = text
-            .version
-            .map_or(Vec::new(), |v| v.to_le_bytes().to_vec());
+        let version = text.version.map(i32::to_le_bytes);
+        let version: &[u8] = version.as_ref().map_or(&[], |bytes| bytes);
+        let mut buf = [0; KEY_PART];
         match (&text.accession, &text.name) {
             (Some(accession), _) => {
-                key(&[b"accession", &accession.to_ascii_uppercase(), &version]);
+                key(&[b"accession", &upper_part(accession, &mut buf), version]);
             }
-            (None, Some(name)) => key(&[b"name", &name.to_ascii_uppercase()]),
+            // The exact handle of `mask_handle_key` (`x_FindStrInfo`, the plain key).
+            (None, Some(_)) => {
+                crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"name", handle]));
+            }
             (None, None) => {}
         }
     } else {
-        match_keys(id, keys);
+        match_keys_with(id, emit);
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095
-// ```c++
-// bool CSeq_id_Textseq_Tree::x_Equals(const CTextseq_id& id1,
-//                                     const CTextseq_id& id2)
-// {
-//     if ( id1.IsSetAccession() != id2.IsSetAccession() ) {
-//         return false;
-//     }
-//     if ( id1.IsSetName() != id2.IsSetName() ) {
-//         return false;
-//     }
-//     if ( id1.IsSetVersion() != id2.IsSetVersion() ) {
-//         return false;
-//     }
-//     if ( id1.IsSetRelease() != id2.IsSetRelease() ) {
-//         return false;
-//     }
-//     if ( id1.IsSetAccession() &&
-//          !NStr::EqualNocase(id1.GetAccession(), id2.GetAccession()) ) {
-//         return false;
-//     }
-//     if ( id1.IsSetName() &&
-//          !NStr::EqualNocase(id1.GetName(), id2.GetName()) ) {
-//         return false;
-//     }
-//     if ( id1.IsSetVersion() &&
-//          id1.GetVersion() != id2.GetVersion() ) {
-//         return false;
-//     }
-//     if ( id1.IsSetRelease() &&
-//          id1.GetRelease() != id2.GetRelease() ) {
-//         return false;
-//     }
-//     return true;
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1713-1719
-// ```c++
-// bool CSeq_id_GB_Tree::x_Check(const CSeq_id::E_Choice& type) const
-// {
-//     return
-//         type == CSeq_id::e_Genbank  ||
-//         type == CSeq_id::e_Embl  ||
-//         type == CSeq_id::e_Ddbj;
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1141-1148 (`FindInfo`; the
 // packed key of an accession, `ParseAcc` at 825-880, holds its prefix without case, its digits
 // and its version, not the alternative)
-// ```c++
-//     if ( s_PackTextidEnabled() &&
-//          tid.IsSetAccession() && !tid.IsSetName() && !tid.IsSetRelease() ) {
-//         const string& acc = tid.GetAccession();
-//         TPackedKey key = CSeq_id_Textseq_Info::ParseAcc(acc, tid);
-//         if ( key ) {
-//             TPacked packed = CSeq_id_Textseq_Info::Pack(key, tid);
-//             TReadLockGuard guard(m_TreeLock);
-//             TPackedMap_CI it = m_PackedMap.find(key);
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767-768 (`CSeq_id_Local_Tree`),
-// 919-925 (`CSeq_id_General_Tree`) and 998-1008 (`CSeq_id_Patent_Tree`)
-// ```c++
-//     typedef unordered_map<string, CSeq_id_Local_Info*, PHashNocase, PEqualNocase> TByStr;
-//     typedef map<CObject_id::TId, CSeq_id_Local_Info*>         TById;
-//     ...
-//         typedef unordered_map<string, CSeq_id_General_PlainInfo*, PHashNocase, PEqualNocase> TByStr;
-//         typedef map<TPacked, CSeq_id_General_PlainInfo*>         TById;
-//         ...
-//     typedef map<string, STagMap, PNocase> TDbMap;
-//     ...
-//     // 3-level indexing: country, (number|app_number), seqid.
-//     // Ignoring patent doc-type in indexing.
-//     ...
-//         typedef map<string, TBySeqid, PNocase> TByNumber; // or by App_number
-//     ...
-//     typedef map<string, SPat_idMap, PNocase> TByCountry;
-// ```
+// 920-925 (`CSeq_id_General_Tree`) and 999-1008 (`CSeq_id_Patent_Tree`)
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3467-3481 (the PDB tree's key;
 // `CSeq_id_PDB_Info::Normalize` upper-cases the molecule after its first letter and sets
 // `chain_id` from `chain`, then the tree compares the normalized ids, `Equals`)
-// ```c++
-//     string skey = id.GetMol().Get();
-//     if (id.IsSetChain_id()) {
-//         skey += '_';
-//         skey += id.GetChain_id();
-//     }
-//     else if (id.IsSetChain()) {
-//         skey += '_';
-//         skey += char(id.GetChain());
-//     }
-//     return skey;
-// ```
 // No NCBI counterpart: LOSAT's sets of `CSeq_id_Handle` (psiblast's inclusion sets and the rows
 // of its PSSM, `algorithm::psiblast::rounds::SetKey`) take two ids for one where they are equal
 // (`ParsedSeqId`'s `Eq`, which the handle of each id follows, but for a `giim` id, which those
@@ -1231,40 +779,7 @@ pub fn handle_superset_key(id: &ParsedSeqId, out: &mut Vec<u8>) {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Patent_seq_id.cpp:53-56
-// ```c++
-// bool CPatent_seq_id::Match(const CPatent_seq_id& psip2) const
-// {
-//     return GetSeqid() == psip2.GetSeqid()  &&  GetCit().Match(psip2.GetCit());
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/biblio/Id_pat.cpp:55-79
-// ```c++
-// bool CId_pat::Id_Match(const C_Id& id1, const C_Id& id2)
-// {
-// 	C_Id::E_Choice type1 = id1.Which();
-// 	C_Id::E_Choice type2 = id2.Which();
-//
-// 	if (type1 != type2)
-// 		return false;
-//
-//     switch ( type1 ) {
-//     case C_Id::e_Number:
-//         return AStrEquiv(id1.GetNumber(), id2.GetNumber(), PNocase());
-//     case C_Id::e_App_number:
-//         return AStrEquiv(id1.GetApp_number(), id2.GetApp_number(), PNocase());
-//     default:
-//         return false;
-//     }
-// }
-//
-//
-// // comparison function
-// bool CId_pat::Match(const CId_pat& idp2) const
-// {
-//     return AStrEquiv(GetCountry(), idp2.GetCountry(), PNocase()) &&
-//         Id_Match(GetId(), idp2.GetId());
-// }
-// ```
 // `doc-type` takes no part.
 fn patent_match(a: &PatentSeqId, b: &PatentSeqId) -> bool {
     a.seqid == b.seqid
@@ -1277,40 +792,6 @@ fn patent_match(a: &PatentSeqId, b: &PatentSeqId) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:143-174
-// ```c++
-// bool CTextseq_id::Match(const CTextseq_id& tsip2) const
-// {
-//     // Check Accessions first
-//     if (IsSetAccession()  &&  tsip2.IsSetAccession()) {
-//         if ( PNocase().Equals(GetAccession(), tsip2.GetAccession()) ) {
-//             if (IsSetVersion()  &&  tsip2.IsSetVersion()) {
-//                 return GetVersion() == tsip2.GetVersion();
-//             } else {
-//                 return true;
-//             }
-//         } else {
-//             return false;
-//         }
-//     }
-//
-//     // then try name
-//     if (IsSetName()  &&  tsip2.IsSetName()) {
-//         if ( PNocase().Equals(GetName(), tsip2.GetName()) ) {
-//             if (IsSetVersion()  &&  tsip2.IsSetVersion()) {
-//                 return GetVersion() == tsip2.GetVersion();
-//             }
-//             else {
-//                 return true;
-//             }
-//         } else {
-//             return false;
-//         }
-//     }
-//
-//     //nothing to compare
-//     return false;
-// }
-// ```
 fn textseq_match(a: &TextseqId, b: &TextseqId) -> bool {
     let versions = || match (a.version, b.version) {
         (Some(x), Some(y)) => x == y,
@@ -1326,135 +807,442 @@ fn textseq_match(a: &TextseqId, b: &TextseqId) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:158-163
-// ```c++
-// bool CDbtag::Match(const CDbtag& dbt2) const
-// {
-//     if (! PNocase().Equals(GetDb(), dbt2.GetDb()))
-//         return false;
-//     return ((GetTag()).Match((dbt2.GetTag())));
-// }
-// ```
 fn dbtag_match(a: &Dbtag, b: &Dbtag) -> bool {
-    a.db.eq_ignore_ascii_case(&b.db) && object_id_match(&a.tag, &b.tag)
+    dbtag_parts_match(&a.db, || ObjectKey::of(&a.tag), b)
+}
+
+/// `CDbtag::Match` of the Dbtag of the database `db` and the tag `tag` (asked only where the
+/// databases match) with `b` (`dbtag_match`, `general_id_match`).
+fn dbtag_parts_match<'a>(db: &[u8], tag: impl FnOnce() -> ObjectKey<'a>, b: &Dbtag) -> bool {
+    db.eq_ignore_ascii_case(&b.db) && tag().matches(ObjectKey::of(&b.tag))
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:93-161
-// ```c++
-// CObject_id::E_Choice CObject_id::GetIdType(TId8& value) const
-// {
-//     switch ( Tparent::Which() ) {
-//     case e_Id:
-//         value = Tparent::GetId();
-//         return e_Id;
-//     case e_Str:
-//     {
-//         // try to treat the string as a valid integer the same way as SetStrOrId() does
-//         // but also allowing any Int8 values
-//         const string& str = GetStr();
-//         value = NStr::StringToInt8(str, NStr::fConvErr_NoThrow|NStr::fConvErr_NoErrMessage);
-//         if ( !value ) {
-//             if ( errno ) {
-//                 // not convertible to integer
-//                 return CObject_id::e_Str;
-//             }
-//             // converted to 0
-//             if ( str.size() != 1 ) {
-//                 // leading zeroes are not allowed
-//                 return CObject_id::e_Str;
-//             }
-//             // valid zero as a string
-//             return CObject_id::e_Id;
-//         }
-//         if ( value > 0 ) {
-//             // non-zero positive value
-//             if ( str[0] == '0' || str[0] == '+' ) {
-//                 // redundant '+' or leading zeroes are not allowed
-//                 value = 0;
-//                 return CObject_id::e_Str;
-//             }
-//         }
-//         else {
-//             // non-zero negative value
-//             if ( str[1] == '0' ) {
-//                 // leading zeroes are not allowed
-//                 value = 0;
-//                 return CObject_id::e_Str;
-//             }
-//         }
-//         // valid non-zero value as a string
-//         return CObject_id::e_Id;
-//     }
-//     ...
-// // match for identity
-// int CObject_id::Compare(const CObject_id& oid2) const
-// {
-//     TId8 value, value2;
-//     E_Choice type = GetIdType(value);
-//     E_Choice type2 = oid2.GetIdType(value2);
-//     if ( int diff = type - type2 ) {
-//         return diff;
-//     }
-//     switch ( type ) {
-//     case e_Id:
-//         return value < value2? -1: (value > value2);
-//     case e_Str:
-//         return PNocase().Compare(GetStr(), oid2.GetStr());
-// ```
 fn object_id_match(a: &ObjectId, b: &ObjectId) -> bool {
-    match (object_id_number(a), object_id_number(b)) {
-        (Some(x), Some(y)) => x == y,
-        (None, None) => match (a, b) {
-            (ObjectId::Str(x), ObjectId::Str(y)) => x.eq_ignore_ascii_case(y),
+    ObjectKey::of(a).matches(ObjectKey::of(b))
+}
+
+/// An Object-id as `CObject_id::Match` compares it (`object_id_match`): the integer that
+/// `GetIdType` reads (`object_id_number`), else its string. It borrows the string, so that the
+/// generated ids of reported sequences (`report::seqid::SeqId`) are compared without building
+/// their Seq-ids (`local_str_match`, `general_id_match`, `object_str_match`).
+#[derive(Clone, Copy)]
+enum ObjectKey<'a> {
+    Number(i64),
+    Str(&'a [u8]),
+}
+
+impl<'a> ObjectKey<'a> {
+    fn of(tag: &'a ObjectId) -> Self {
+        match tag {
+            ObjectId::Id(id) => Self::Number(i64::from(*id)),
+            ObjectId::Str(text) => Self::of_str(text),
+        }
+    }
+
+    /// The `str` Object-id `text`.
+    fn of_str(text: &'a [u8]) -> Self {
+        str_number(text).map_or(Self::Str(text), Self::Number)
+    }
+
+    /// `CObject_id::Match`: two integers by value, two strings in any letter case, an integer and
+    /// a string never.
+    fn matches(self, other: ObjectKey<'_>) -> bool {
+        match (self, other) {
+            (Self::Number(x), ObjectKey::Number(y)) => x == y,
+            (Self::Str(x), ObjectKey::Str(y)) => x.eq_ignore_ascii_case(y),
             _ => false,
-        },
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:392-482
+/// `compare(a, b) == Sic::Yes` for `a` the `local` id of the string `text`, without building that
+/// Seq-id (`seqid::relation::row_matches`): a `local` id is no text Seq-id, so `Compare` gives
+/// `e_DIFF` against every other alternative, and `CObject_id::Match` against a `local` id
+/// (`compare`'s arm, `object_id_match`).
+pub(crate) fn local_str_match(text: &[u8], b: &ParsedSeqId) -> bool {
+    match b {
+        ParsedSeqId::Local(tag) => ObjectKey::of_str(text).matches(ObjectKey::of(tag)),
         _ => false,
     }
 }
 
+/// `compare(a, b) == Sic::Yes` for `a` the `general` id of the database `db` and the integer tag
+/// `tag`, without building that Seq-id (`seqid::relation::row_matches`): `e_DIFF` against every
+/// other alternative, `CDbtag::Match` against a `general` id (`compare`'s arm, `dbtag_match`).
+pub(crate) fn general_id_match(db: &[u8], tag: i32, b: &ParsedSeqId) -> bool {
+    match b {
+        ParsedSeqId::General(dbtag) => {
+            dbtag_parts_match(db, || ObjectKey::Number(i64::from(tag)), dbtag)
+        }
+        _ => false,
+    }
+}
+
+/// `compare(a, b) == Sic::Yes` for the `local` ids of the strings `a` and `b`
+/// (`CObject_id::Match`, `object_id_match`), without building them.
+pub(crate) fn object_str_match(a: &[u8], b: &[u8]) -> bool {
+    ObjectKey::of_str(a).matches(ObjectKey::of_str(b))
+}
+
 /// The value of an Object-id that `GetIdType` reads as an integer: an `id`, or a `str` that
-/// `NStr::StringToInt8(str, fConvErr_NoThrow | fConvErr_NoErrMessage)` reads
+/// `NStr::StringToInt8` with `fConvErr_NoThrow` and `fConvErr_NoErrMessage` reads
 /// (`ncbi_str::string_to_int8` with no flags: no spaces, and the string ends at a 0 byte;
 /// `NoThrow` gives 0 with `errno` set for an error, which is `e_Str`), without a `+` or leading
 /// zeros; a 0 only as the whole string.
-fn object_id_number(tag: &ObjectId) -> Option<i64> {
+pub(crate) fn object_id_number(tag: &ObjectId) -> Option<i64> {
     match tag {
         ObjectId::Id(id) => Some(i64::from(*id)),
-        ObjectId::Str(text) => {
-            // `StringToInt8` with no flags fails at a first byte other than a digit or a sign
-            // (no spaces): such a text is `e_Str` without the conversion and its exception.
-            if !text
-                .first()
-                .is_some_and(|&c| c.is_ascii_digit() || c == b'+' || c == b'-')
-            {
-                return None;
+        ObjectId::Str(text) => str_number(text),
+    }
+}
+
+/// The integer that `GetIdType` reads of the `str` Object-id `text` (`object_id_number`).
+fn str_number(text: &[u8]) -> Option<i64> {
+    // `StringToInt8` with no flags fails at a first byte other than a digit or a sign (no
+    // spaces): such a text is `e_Str` without the conversion and its exception.
+    if !text
+        .first()
+        .is_some_and(|&c| c.is_ascii_digit() || c == b'+' || c == b'-')
+    {
+        return None;
+    }
+    match crate::ncbi_str::string_to_int8(text, 0).ok()? {
+        0 => (text.len() == 1).then_some(0),
+        value if value > 0 => (!matches!(text[0], b'0' | b'+')).then_some(value),
+        value => (text[1] != b'0').then_some(value),
+    }
+}
+
+trait OrderedKeySink {
+    fn push_byte(&mut self, byte: u8);
+    fn push_slice(&mut self, bytes: &[u8]);
+    fn push_lower(&mut self, bytes: &[u8]);
+}
+
+impl OrderedKeySink for usize {
+    #[inline]
+    fn push_byte(&mut self, _byte: u8) {
+        *self += 1;
+    }
+
+    #[inline]
+    fn push_slice(&mut self, bytes: &[u8]) {
+        *self += bytes.len();
+    }
+
+    #[inline]
+    fn push_lower(&mut self, bytes: &[u8]) {
+        *self += bytes.len();
+    }
+}
+
+impl OrderedKeySink for Vec<u8> {
+    #[inline]
+    fn push_byte(&mut self, byte: u8) {
+        self.push(byte);
+    }
+
+    #[inline]
+    fn push_slice(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+
+    #[inline]
+    fn push_lower(&mut self, bytes: &[u8]) {
+        self.extend(bytes.iter().map(u8::to_ascii_lowercase));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-224
+// NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:145-161
+// NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:176-183
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Patent_seq_id.cpp:60-67
+// NCBI reference (598d8ae6): c++/src/objects/biblio/Id_pat.cpp:55-79
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:70-91
+fn write_ordered_key<S: OrderedKeySink>(id: &ParsedSeqId, key: &mut S) {
+    fn text<S: OrderedKeySink>(key: &mut S, bytes: &[u8], nocase: bool) {
+        key.push_slice(&(bytes.len() as u64).to_le_bytes());
+        if nocase {
+            key.push_lower(bytes);
+        } else {
+            key.push_slice(bytes);
+        }
+    }
+    fn set_text<S: OrderedKeySink>(key: &mut S, bytes: Option<&Vec<u8>>) {
+        match bytes {
+            Some(bytes) => {
+                key.push_byte(1);
+                text(key, bytes, true);
             }
-            match crate::ncbi_str::string_to_int8(text, 0).ok()? {
-                0 => (text.len() == 1).then_some(0),
-                value if value > 0 => (!matches!(text[0], b'0' | b'+')).then_some(value),
-                value => (text[1] != b'0').then_some(value),
+            None => key.push_byte(0),
+        }
+    }
+    fn tag<S: OrderedKeySink>(key: &mut S, tag: &ObjectId) {
+        match (object_id_number(tag), tag) {
+            (Some(value), _) => {
+                key.push_byte(0);
+                key.push_slice(&value.to_le_bytes());
+            }
+            (None, ObjectId::Str(string)) => {
+                key.push_byte(1);
+                text(key, string, true);
+            }
+            // `object_id_number` reads every `id` as its integer.
+            (None, ObjectId::Id(value)) => {
+                key.push_byte(0);
+                key.push_slice(&i64::from(*value).to_le_bytes());
+            }
+        }
+    }
+    key.push_byte(id.alternative());
+    match id {
+        ParsedSeqId::Local(local) => tag(key, local),
+        ParsedSeqId::Gibbsq(value) | ParsedSeqId::Gibbmt(value) => {
+            key.push_slice(&value.to_le_bytes())
+        }
+        ParsedSeqId::Giim(giim) => key.push_slice(&giim.id.to_le_bytes()),
+        ParsedSeqId::Gi(gi) => key.push_slice(&gi.to_le_bytes()),
+        ParsedSeqId::General(dbtag) => {
+            text(key, &dbtag.db, true);
+            tag(key, &dbtag.tag);
+        }
+        ParsedSeqId::Patent(patent) => {
+            key.push_slice(&patent.seqid.to_le_bytes());
+            text(key, &patent.cit.country, true);
+            match &patent.cit.id {
+                PatentNumber::Number(number) => {
+                    key.push_byte(0);
+                    text(key, number, true);
+                }
+                PatentNumber::AppNumber(number) => {
+                    key.push_byte(1);
+                    text(key, number, true);
+                }
+            }
+        }
+        ParsedSeqId::Pdb(pdb) => {
+            text(key, &pdb.mol, true);
+            // `s_GetEffectiveChain_id`: the chain id, else the chain as one letter, else nothing.
+            let chain = pdb.chain.map(|chain| [chain as u8]);
+            let effective: &[u8] = match (&pdb.chain_id, &chain) {
+                (Some(chain_id), _) => chain_id,
+                (None, Some(chain)) => chain,
+                (None, None) => &[],
+            };
+            text(key, effective, false);
+        }
+        _ => {
+            if let Some(textseq) = id.textseq() {
+                set_text(key, textseq.accession.as_ref());
+                match textseq.version {
+                    Some(version) => {
+                        key.push_byte(1);
+                        key.push_slice(&version.to_le_bytes());
+                    }
+                    None => key.push_byte(0),
+                }
+                if textseq.accession.is_none() || textseq.version.is_none() {
+                    set_text(key, textseq.name.as_ref());
+                }
             }
         }
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-224
+// NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:145-161
+// NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:176-183
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Patent_seq_id.cpp:60-67
+// NCBI reference (598d8ae6): c++/src/objects/biblio/Id_pat.cpp:55-79
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:70-91
+/// A key of `id` that two Seq-ids share exactly when `CSeq_id::CompareOrdered` finds them equal,
+/// as a map keyed by Seq-ids does (`SSeqIdKey`): the alternative, then its members as the
+/// comparison reads them. Letters compared with `PNocase` go in lower case. A Textseq-id is its
+/// accession and version where it has both (its name is not read then), else its accession,
+/// version and name as far as each is set; an Object-id is its integer where `GetIdType` reads
+/// one (`object_id_number`), else its string; a `general` id its database and tag; a `patent` id
+/// its sequence number, country and number (`CId_pat::Match`; the document type is not read); a
+/// `pdb` id its molecule and its chain id, or the chain's letter (case kept); a `giim` id its id.
+pub(crate) fn ordered_key(id: &ParsedSeqId) -> Vec<u8> {
+    let mut len = 0usize;
+    write_ordered_key(id, &mut len);
+    let mut key = Vec::with_capacity(len);
+    write_ordered_key(id, &mut key);
+    debug_assert_eq!(key.len(), len);
+    key
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
+// NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:588-592
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/seqloc.asn:24-45
+// NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:176-183
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Patent_seq_id.cpp:60-67
+// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:160-216
+/// `CSeq_id::CompareOrdered` (`*a < *b`): the order of two Seq-ids in NCBI's
+/// `CConstRefCSeqId_LessThan` map (used by `s_ExtractSeqidsAndRanges` and preserved by
+/// `CScope_Impl::GetBioseqHandles` via `RestoreOrder`). Returns `None` only when NCBI falls back
+/// to object pointer addresses (two non-matching `patent` ids with the same `seqid`).
+pub(crate) fn compare_ordered(a: &ParsedSeqId, b: &ParsedSeqId) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering;
+    let choice = a.alternative().cmp(&b.alternative());
+    if choice != Ordering::Equal {
+        return Some(choice);
+    }
+    match (a, b) {
+        (ParsedSeqId::Local(x), ParsedSeqId::Local(y)) => Some(cmp_object_id_ordered(x, y)),
+        (ParsedSeqId::Gibbsq(x), ParsedSeqId::Gibbsq(y))
+        | (ParsedSeqId::Gibbmt(x), ParsedSeqId::Gibbmt(y)) => Some(x.cmp(y)),
+        (ParsedSeqId::Giim(x), ParsedSeqId::Giim(y)) => Some(x.id.cmp(&y.id)),
+        (ParsedSeqId::Gi(x), ParsedSeqId::Gi(y)) => Some(x.cmp(y)),
+        (ParsedSeqId::General(x), ParsedSeqId::General(y)) => {
+            Some(cmp_nocase(&x.db, &y.db).then_with(|| cmp_object_id_ordered(&x.tag, &y.tag)))
+        }
+        (ParsedSeqId::Pdb(x), ParsedSeqId::Pdb(y)) => Some(cmp_pdb_ordered(x, y)),
+        (ParsedSeqId::Patent(x), ParsedSeqId::Patent(y)) => match x.seqid.cmp(&y.seqid) {
+            Ordering::Equal => patent_match(x, y).then_some(Ordering::Equal),
+            ord => Some(ord),
+        },
+        _ => match (a.textseq(), b.textseq()) {
+            (Some(x), Some(y)) => Some(cmp_textseq_ordered(x, y)),
+            _ => Some(Ordering::Equal),
+        },
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_id_sort.cpp:46-140
+// NCBI reference (598d8ae6): c++/include/objmgr/impl/seq_id_sort.hpp:66-103
+/// `CSortableSeq_id`'s order (`operator<`), by which `CScope_Impl::GetBioseqHandles` sorts the
+/// ids of a prefetch of more than 200 before it loads them in pieces
+/// (`report::db_subject::ScopeWalk::bulk`): two `general` ids by the parts of their database and
+/// tag ([`sortable_parts`]); any other pair as [`compare_ordered`] (`None` where that falls to
+/// addresses).
+pub(crate) fn compare_sortable(a: &ParsedSeqId, b: &ParsedSeqId) -> Option<std::cmp::Ordering> {
+    match (a, b) {
+        (ParsedSeqId::General(x), ParsedSeqId::General(y)) => {
+            Some(sortable_parts(x).cmp(sortable_parts(y)))
+        }
+        _ => compare_ordered(a, b),
+    }
+}
+
+/// A part of a `general` id in `CSortableSeq_id` (`SIdPart`): a number (a text of digits only,
+/// also an empty one, as NCBI reads it into an unsigned 64-bit number) sorts before a text; numbers
+/// by value, texts by their bytes.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum SortablePart<'a> {
+    Number(u64),
+    Text(&'a [u8]),
+}
+
+impl<'a> SortablePart<'a> {
+    fn of(text: &'a [u8]) -> Self {
+        if text.iter().all(u8::is_ascii_digit) {
+            SortablePart::Number(text.iter().fold(0u64, |value, &digit| {
+                value.wrapping_mul(10).wrapping_add(u64::from(digit - b'0'))
+            }))
+        } else {
+            SortablePart::Text(text)
+        }
+    }
+}
+
+/// The parts of a `general` id in `CSortableSeq_id`: its database, then its tag, a number (an
+/// `int` tag as an unsigned 64-bit number) or the texts between its dots (empty ones dropped); a
+/// list that is a start of another sorts first.
+fn sortable_parts(tag: &Dbtag) -> impl Iterator<Item = SortablePart<'_>> {
+    let (number, text): (Option<SortablePart<'_>>, &[u8]) = match &tag.tag {
+        ObjectId::Id(id) => (Some(SortablePart::Number(i64::from(*id) as u64)), &[]),
+        ObjectId::Str(text) => (None, text),
+    };
+    std::iter::once(SortablePart::of(&tag.db))
+        .chain(number)
+        .chain(
+            text.split(|&byte| byte == b'.')
+                .filter(|part| !part.is_empty())
+                .map(SortablePart::of),
+        )
+}
+
+/// ASCII case-insensitive byte comparison (`NStr::CompareNocase`, ncbistr.cpp:198-216).
+pub(crate) fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    a.iter()
+        .map(u8::to_ascii_lowercase)
+        .cmp(b.iter().map(u8::to_ascii_lowercase))
+}
+
+/// Optional ASCII case-insensitive byte comparison (`None` before `Some`).
+fn cmp_opt_nocase(a: Option<&Vec<u8>>, b: Option<&Vec<u8>>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(x), Some(y)) => cmp_nocase(x, y),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:145-161
+// NCBI reference (598d8ae6): c++/src/objects/general/general.asn:78-80
+/// `CObject_id::Compare`: integer tags (`e_Id`) sort before string tags (`e_Str`).
+fn cmp_object_id_ordered(a: &ObjectId, b: &ObjectId) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (object_id_number(a), object_id_number(b)) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => match (a, b) {
+            (ObjectId::Str(x), ObjectId::Str(y)) => cmp_nocase(x, y),
+            _ => Ordering::Equal,
+        },
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-225
+/// `CTextseq_id::Compare`: accession, then version (stopping when both are set), then name.
+fn cmp_textseq_ordered(a: &TextseqId, b: &TextseqId) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let acc = cmp_opt_nocase(a.accession.as_ref(), b.accession.as_ref());
+    if acc != Ordering::Equal {
+        return acc;
+    }
+    let ver = a.version.cmp(&b.version);
+    if ver != Ordering::Equal {
+        return ver;
+    }
+    if a.accession.is_some() && a.version.is_some() {
+        return Ordering::Equal;
+    }
+    cmp_opt_nocase(a.name.as_ref(), b.name.as_ref())
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:70-91
+/// `CPDB_seq_id::Compare`: case-insensitive molecule, then case-sensitive effective chain id.
+fn cmp_pdb_ordered(a: &PdbSeqId, b: &PdbSeqId) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let mol = cmp_nocase(&a.mol, &b.mol);
+    if mol != Ordering::Equal {
+        return mol;
+    }
+    let a_byte = a.chain.map(|chain| [chain as u8]);
+    let b_byte = b.chain.map(|chain| [chain as u8]);
+    let a_chain: &[u8] = match (&a.chain_id, &a_byte) {
+        (Some(id), _) => id,
+        (None, Some(byte)) => byte,
+        (None, None) => &[],
+    };
+    let b_chain: &[u8] = match (&b.chain_id, &b_byte) {
+        (Some(id), _) => id,
+        (None, Some(byte)) => byte,
+        (None, None) => &[],
+    };
+    a_chain.cmp(b_chain)
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67
-// ```c++
-// bool CPDB_seq_id::Match(const CPDB_seq_id& psip2) const
-// {
-//     if (IsSetChain() && psip2.IsSetChain()) {
-//         if (GetChain() != psip2.GetChain()) {
-//             return false;
-//         }
-//     }
-//     if (IsSetChain_id() && psip2.IsSetChain_id()) {
-//         if ( PCase().Compare(GetChain_id(), psip2.GetChain_id())) {
-//             return false;
-//         }
-//     }
-//     return
-//         PCase().Equals(GetMol(), psip2.GetMol());
-// }
-// ```
 fn pdb_match(a: &PdbSeqId, b: &PdbSeqId) -> bool {
     if let (Some(x), Some(y)) = (a.chain, b.chain) {
         if x != y {
@@ -1510,46 +1298,5 @@ impl Iterator for TaxonomyOrder<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // `CObject_id::GetIdType` (Object_id.cpp:93-161): the strings that are integers, and those
-    // that stay strings (an error of `StringToInt8`, a `+`, leading zeros, `-0`). The conversion
-    // ends at a 0 byte, so `5\0x` is the integer 5 (the string's size is still 3).
-    #[test]
-    fn object_id_strings_are_typed_as_ncbis_get_id_type() {
-        let number = |text: &[u8]| object_id_number(&ObjectId::Str(text.to_vec()));
-        let integers: [(&[u8], i64); 7] = [
-            (b"5", 5),
-            (b"0", 0),
-            (b"-12", -12),
-            (b"9223372036854775807", i64::MAX),
-            (b"-9223372036854775808", i64::MIN),
-            (b"5\x00x", 5),
-            (b"-7\x00", -7),
-        ];
-        for (text, value) in integers {
-            assert_eq!(number(text), Some(value), "{text:?}");
-        }
-        let strings: [&[u8]; 14] = [
-            b"",
-            b"-",
-            b"+5",
-            b"05",
-            b"-05",
-            b"-0",
-            b"00",
-            b"0\x00",
-            b" 5",
-            b"5 ",
-            b"5x",
-            b"9223372036854775808",
-            b"abc",
-            b"\xff5",
-        ];
-        for text in strings {
-            assert_eq!(number(text), None, "{text:?}");
-        }
-        assert_eq!(object_id_number(&ObjectId::Id(-3)), Some(-3));
-    }
-}
+#[path = "defline_set_tests.rs"]
+mod tests;

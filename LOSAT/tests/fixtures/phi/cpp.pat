@@ -1,0 +1,2 @@
+ID  CPPG
+PA  C-P-P-G-G-G-E-P

@@ -1,247 +1,9 @@
-//! Tests of `hit_sort`: the port of libstdc++'s `std::list::sort` against a linked-list model of
-//! the same algorithm (nodes moved by `_M_transfer`, as libstdc++ moves them), and NCBI's
-//! comparators with their edges.
+//! Tests of `hit_sort`: the replay of the calls that the C++ library's list sort was seen to make
+//! (`LOSAT/tests/unit/list_sort_observed/README.md`), NCBI's comparators, the orders of
+//! `sort_query_hits` (ties, the comparisons' side effects on the hits' HSP orders, HSPs without
+//! identities) and the values that the description table's columns read.
 
 use super::*;
-
-/// A small deterministic generator (xorshift64*), so the tests need no crate.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, bound: u64) -> u64 {
-        self.next() % bound
-    }
-}
-
-/// libstdc++'s `std::list` as a circular doubly linked list of nodes: node 0 of each list is its
-/// head (`_M_impl._M_node`), the others hold the elements (`value`).
-struct Lists {
-    next: Vec<usize>,
-    prev: Vec<usize>,
-    value: Vec<usize>,
-}
-
-impl Lists {
-    fn new() -> Self {
-        Lists {
-            next: Vec::new(),
-            prev: Vec::new(),
-            value: Vec::new(),
-        }
-    }
-
-    /// A new empty list: its head node.
-    fn head(&mut self) -> usize {
-        let node = self.next.len();
-        self.next.push(node);
-        self.prev.push(node);
-        self.value.push(usize::MAX);
-        node
-    }
-
-    fn push_back(&mut self, head: usize, value: usize) {
-        let node = self.next.len();
-        self.next.push(head);
-        self.prev.push(self.prev[head]);
-        self.value.push(value);
-        let last = self.prev[head];
-        self.next[last] = node;
-        self.prev[head] = node;
-    }
-
-    fn empty(&self, head: usize) -> bool {
-        self.next[head] == head
-    }
-
-    /// `position->_M_transfer(first, last)`: moves the nodes `[first, last)` before `position`.
-    fn transfer(&mut self, position: usize, first: usize, last: usize) {
-        if position == last || first == last {
-            return;
-        }
-        let before_first = self.prev[first];
-        let before_last = self.prev[last];
-        // Unlink [first, last).
-        self.next[before_first] = last;
-        self.prev[last] = before_first;
-        // Link before `position`.
-        let before_position = self.prev[position];
-        self.next[before_position] = first;
-        self.prev[first] = before_position;
-        self.next[before_last] = position;
-        self.prev[position] = before_last;
-    }
-
-    /// `_List_node_base::swap(x, y)` of two heads: the lists trade their nodes.
-    fn swap(&mut self, x: usize, y: usize) {
-        let nodes = |lists: &Self, head: usize| {
-            (!lists.empty(head)).then(|| (lists.next[head], lists.prev[head]))
-        };
-        let (x_nodes, y_nodes) = (nodes(self, x), nodes(self, y));
-        for (head, held) in [(x, y_nodes), (y, x_nodes)] {
-            match held {
-                Some((first, last)) => {
-                    self.next[head] = first;
-                    self.prev[head] = last;
-                    self.prev[first] = head;
-                    self.next[last] = head;
-                }
-                None => {
-                    self.next[head] = head;
-                    self.prev[head] = head;
-                }
-            }
-        }
-    }
-
-    /// `_Scratch_list::merge(x, comp)` into `this`.
-    fn merge(&mut self, this: usize, x: usize, comp: &mut impl FnMut(usize, usize) -> bool) {
-        let mut first1 = self.next[this];
-        let last1 = this;
-        let mut first2 = self.next[x];
-        let last2 = x;
-        while first1 != last1 && first2 != last2 {
-            if comp(self.value[first2], self.value[first1]) {
-                let next = self.next[first2];
-                self.transfer(first1, first2, next);
-                first2 = next;
-            } else {
-                first1 = self.next[first1];
-            }
-        }
-        if first2 != last2 {
-            self.transfer(last1, first2, last2);
-        }
-    }
-
-    fn values(&self, head: usize) -> Vec<usize> {
-        let mut values = Vec::new();
-        let mut node = self.next[head];
-        while node != head {
-            values.push(self.value[node]);
-            node = self.next[node];
-        }
-        values
-    }
-}
-
-/// `std::list::sort(comp)` on the linked-list model (bits/list.tcc:614-662).
-fn model_sort(values: &[usize], mut comp: impl FnMut(usize, usize) -> bool) -> Vec<usize> {
-    let mut lists = Lists::new();
-    let list = lists.head();
-    for &value in values {
-        lists.push_back(list, value);
-    }
-    if lists.empty(list) || lists.next[lists.next[list]] == list {
-        return lists.values(list);
-    }
-    let carry = lists.head();
-    let tmp: Vec<usize> = (0..64).map(|_| lists.head()).collect();
-    let mut fill = 0;
-    loop {
-        // __carry._M_take_one(begin()._M_node);
-        let first = lists.next[list];
-        let after = lists.next[first];
-        lists.transfer(carry, first, after);
-        let mut counter = 0;
-        while counter != fill && !lists.empty(tmp[counter]) {
-            lists.merge(tmp[counter], carry, &mut comp);
-            lists.swap(carry, tmp[counter]);
-            counter += 1;
-        }
-        lists.swap(carry, tmp[counter]);
-        if counter == fill {
-            fill += 1;
-        }
-        if lists.empty(list) {
-            break;
-        }
-    }
-    for counter in 1..fill {
-        lists.merge(tmp[counter], tmp[counter - 1], &mut comp);
-    }
-    lists.values(tmp[fill - 1])
-}
-
-/// `list_sort` of the elements `0..keys.len()` by `less(keys[a], keys[b])`, with its calls.
-fn port_sort(keys: &[i64], less: fn(i64, i64) -> bool) -> (Vec<usize>, Vec<(usize, usize)>) {
-    let mut calls = Vec::new();
-    let mut list: Vec<usize> = (0..keys.len()).collect();
-    list_sort(&mut list, |&a, &b| {
-        calls.push((a, b));
-        less(keys[a], keys[b])
-    });
-    (list, calls)
-}
-
-fn model(keys: &[i64], less: fn(i64, i64) -> bool) -> (Vec<usize>, Vec<(usize, usize)>) {
-    let mut calls = Vec::new();
-    let values: Vec<usize> = (0..keys.len()).collect();
-    let sorted = model_sort(&values, |a, b| {
-        calls.push((a, b));
-        less(keys[a], keys[b])
-    });
-    (sorted, calls)
-}
-
-#[test]
-fn the_port_calls_the_comparator_as_the_linked_list_sort_does() {
-    let comparators: [(&str, fn(i64, i64) -> bool); 6] = [
-        ("<", |a, b| a < b),
-        (">", |a, b| a > b),
-        ("<=", |a, b| a <= b),
-        (">=", |a, b| a >= b),
-        ("always", |_, _| true),
-        ("never", |_, _| false),
-    ];
-    let mut random = Random(0x9e37_79b9_7f4a_7c15);
-    for case in 0..600 {
-        let n = match case % 6 {
-            0 => random.below(4) as usize,
-            1 => random.below(20) as usize,
-            _ => random.below(130) as usize,
-        };
-        // Few distinct keys: many ties.
-        let distinct = 1 + random.below(if case % 2 == 0 { 3 } else { 1000 });
-        let keys: Vec<i64> = (0..n).map(|_| random.below(distinct) as i64).collect();
-        for (name, less) in comparators {
-            let (port, port_calls) = port_sort(&keys, less);
-            let (expected, expected_calls) = model(&keys, less);
-            assert_eq!(port, expected, "{name} {keys:?}");
-            assert_eq!(port_calls, expected_calls, "{name} {keys:?}");
-        }
-    }
-}
-
-#[test]
-fn small_lists_sort_with_libstdcxx_s_calls() {
-    let always = |_: i64, _: i64| true;
-    // 0 or 1 element: no call.
-    assert_eq!(port_sort(&[], always), (vec![], vec![]));
-    assert_eq!(port_sort(&[7], always), (vec![0], vec![]));
-    // The newer element goes first only when comp(newer, older).
-    assert_eq!(port_sort(&[1, 1], always), (vec![1, 0], vec![(1, 0)]));
-    assert_eq!(port_sort(&[1, 1], |a, b| a < b), (vec![0, 1], vec![(1, 0)]));
-    // `>=` reverses equal elements (NCBI's total score with ties: dup9, dup1, msA give msA,
-    // dup1, dup9).
-    assert_eq!(
-        port_sort(&[5, 5, 5], |a, b| a >= b),
-        (vec![2, 1, 0], vec![(1, 0), (2, 1)])
-    );
-    assert_eq!(
-        port_sort(&[5, 5, 5, 5], always),
-        (vec![3, 2, 1, 0], vec![(1, 0), (3, 2), (3, 1), (2, 1)])
-    );
-    // A strict order keeps equal elements in their order (stable).
-    assert_eq!(port_sort(&[2, 1, 2, 1], |a, b| a > b).0, vec![0, 2, 1, 3]);
-    assert_eq!(port_sort(&[3, 1, 2], |a, b| a < b).0, vec![1, 2, 0]);
-}
 
 fn hsp(
     bits: f64,
@@ -258,7 +20,15 @@ fn hsp(
         length,
         query_from: query.0,
         query_to: query.1,
+        query_sort_start: query.0.min(query.1) as i64,
         subject_from: subject,
+        unconverted: false,
+        untranslated: false,
+        unread_rows: [false; 2],
+        unread_table: false,
+        unread_scores: false,
+        seq_evalue: -1.0,
+        seq_percent_identity: -1.0,
     }
 }
 
@@ -419,7 +189,8 @@ fn the_score_sort_orders_the_hsps_of_compared_hits_only() {
         order,
         SortedHits {
             hits: vec![0],
-            hsps: vec![vec![0, 1]]
+            hsps: vec![vec![0, 1]],
+            unconverted_read: None,
         }
     );
     // Two hits: the comparison sorts both hits' HSPs by score.
@@ -518,9 +289,6 @@ fn pairwise_hit(e_value: f64) -> PairwiseHit {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1186
-// ```c++
-//     double evalue = (hsp->evalue < SMALLEST_EVALUE) ? 0.0 : hsp->evalue;
-// ```
 // The sorts compare the Seq-align's E-values: below 1e-180 both are 0.0, so `0.0 < 0.0` is false
 // and the order stays (NCBI 2.17.0 `blastp -comp_based_stats 0 -sorthits 4` on a query and two
 // subjects, the query itself and the query between 800 letters on each side, keeps the second
@@ -577,4 +345,412 @@ fn hsp_sorts_apply_to_every_hit() {
     );
     // The hits keep their order.
     assert_eq!(sorted(by(None, Some(4)), false, &hits).hits, vec![0, 1]);
+}
+
+/// The fields of a line of `list_sort_calls.txt`: the list's length, the answers, the calls (the
+/// input positions of the comparator's first and second elements) and the order after the sort.
+type ObservedSort = (usize, Vec<bool>, Vec<(usize, usize)>, Vec<usize>);
+
+fn observed_sort(line: &str) -> ObservedSort {
+    let fields: Vec<&str> = line.split(' ').collect();
+    let (n, answers, calls, order) = match fields[0] {
+        "T" => (fields[1], fields[2], fields[3], fields[4]),
+        "R" => (fields[2], fields[4], fields[5], fields[6]),
+        kind => panic!("a line of kind {kind}: {line}"),
+    };
+    let split = |field: &str| -> Vec<String> {
+        if field == "-" {
+            Vec::new()
+        } else {
+            field.split(',').map(str::to_string).collect()
+        }
+    };
+    let answers = if answers == "-" {
+        Vec::new()
+    } else {
+        answers.bytes().map(|answer| answer == b'1').collect()
+    };
+    let calls = split(calls)
+        .iter()
+        .map(|call| {
+            let (first, second) = call.split_once(':').unwrap();
+            (first.parse().unwrap(), second.parse().unwrap())
+        })
+        .collect();
+    let order = split(order).iter().map(|k| k.parse().unwrap()).collect();
+    (n.parse().unwrap(), answers, calls, order)
+}
+
+// For each recorded sequence of answers (every one for lists of 0 to 5 elements, and random ones
+// for lists of 6 to 257 elements), `list_sort` hands the comparator the elements that g++ 13's
+// `std::list::sort` handed it, in the same argument order and sequence, and leaves the same order.
+#[test]
+fn list_sort_calls_as_observed() {
+    let records = include_str!("../../tests/unit/list_sort_observed/list_sort_calls.txt");
+    let (mut lists, mut all_calls) = (0, 0);
+    for line in records.lines() {
+        let (n, answers, calls, order) = observed_sort(line);
+        assert_eq!(answers.len(), calls.len(), "{line}");
+        let mut list: Vec<usize> = (0..n).collect();
+        let mut asked = Vec::new();
+        list_sort(&mut list, |&first, &second| {
+            asked.push((first, second));
+            answers[asked.len() - 1]
+        });
+        assert_eq!(asked, calls, "{line}");
+        assert_eq!(list, order, "{line}");
+        lists += 1;
+        all_calls += calls.len();
+    }
+    assert_eq!((lists, all_calls), (182, 7563));
+}
+
+// NCBI BLAST+ 2.17.0 (blastp -threshold 9 -comp_based_stats 0 -seg no, outfmt 0 -sorthsps 3)
+// printed one subject's HSPs of 100 % (E-value 2e-14), 51 % (2e-13), 0 % (2e-06) and 80 % (3e-04)
+// in that order, the order without -sorthsps. SortHspByPercentIdentityDescending compares the
+// HSP without identities with every HSP by E-value, so it orders these four in a cycle (80 %
+// before 51 % by ratio, 51 % before 0 % and 0 % before 80 % by E-value), and the order is the one
+// that the calls of the list sort give.
+#[test]
+fn hsps_in_a_cycle_take_the_order_of_ncbi_s_calls() {
+    let hsps = vec![
+        hsp(55.5, 2e-14, 26, 26, (0, 25), 0),
+        hsp(53.1, 2e-13, 20, 39, (30, 68), 30),
+        hsp(32.3, 2e-6, 0, 24, (70, 93), 70),
+        hsp(25.8, 3e-4, 8, 10, (100, 109), 100),
+    ];
+    let hits = vec![hsps];
+    assert_eq!(
+        sorted(by(None, Some(3)), false, &hits).hsps,
+        vec![vec![0, 1, 2, 3]]
+    );
+    assert_eq!(
+        sorted(by(Some(3), Some(3)), false, &hits).hsps,
+        vec![vec![0, 1, 2, 3]]
+    );
+}
+
+// NCBI BLAST+ 2.17.0 (the same options, -sorthits 3) printed the subjects of 100 % (E-value
+// 3e-16), 0 % (6e-08) and 80 % (1e-05) in that order: a hit of 0 % ties with every hit
+// (SortHitByPercentIdentityDescendingEx compares its E-values of -1), while 80 % goes after 100 %,
+// so the order is the one that the calls of the list sort give.
+#[test]
+fn a_hit_of_zero_percent_takes_the_order_of_ncbi_s_calls() {
+    let hits = vec![
+        vec![hsp(55.5, 3e-16, 26, 26, (0, 25), 0)],
+        vec![hsp(32.3, 6e-8, 0, 24, (70, 93), 0)],
+        vec![hsp(25.8, 1e-5, 8, 10, (100, 109), 0)],
+    ];
+    assert_eq!(sorted(by(Some(3), None), false, &hits).hits, vec![0, 1, 2]);
+}
+
+// NCBI BLAST+ 2.17.0 (the same options) printed one subject's HSPs of 51 % (E-value 5e-14), 0 %
+// (1e-06) and 80 % (2e-04), in that E-value order, as 80 %, 51 %, 0 % with -sorthsps 3, and three
+// subjects of one such HSP each (E-values 3e-15, 8e-08, 2e-05) as 80 %, 51 %, 0 % with -sorthits
+// 3. Both lists are cycles of the comparator that the list sort's calls move: a stable sort by the
+// comparator, or a merge in another order, leaves another order.
+#[test]
+fn cycles_move_as_ncbi_s_calls_move_them() {
+    let hsps = vec![
+        hsp(53.1, 5e-14, 20, 39, (30, 68), 0),
+        hsp(32.3, 1e-6, 0, 24, (70, 93), 77),
+        hsp(25.8, 2e-4, 8, 10, (100, 109), 132),
+    ];
+    assert_eq!(
+        sorted(by(None, Some(3)), false, &[hsps]).hsps,
+        vec![vec![2, 0, 1]]
+    );
+    let hits = vec![
+        vec![hsp(53.1, 3e-15, 20, 39, (30, 68), 0)],
+        vec![hsp(32.3, 8e-8, 0, 24, (70, 93), 0)],
+        vec![hsp(25.8, 2e-5, 8, 10, (100, 109), 0)],
+    ];
+    assert_eq!(sorted(by(Some(3), None), false, &hits).hits, vec![2, 0, 1]);
+}
+
+// Two more cycles of SortHspByPercentIdentityDescending (HSPs in E-value order, one without
+// identities), in the orders that g++ 13's std::list::sort leaves them.
+#[test]
+fn hsp_cycles_take_the_order_of_the_list_sort_s_calls() {
+    let first = vec![
+        hsp(100.0, 1e-20, 7, 30, (0, 29), 0),
+        hsp(90.0, 1e-14, 0, 30, (40, 69), 40),
+        hsp(80.0, 1e-10, 4, 10, (80, 89), 80),
+    ];
+    let second = vec![
+        hsp(80.0, 1e-5, 0, 20, (0, 19), 0),
+        hsp(90.0, 1e-20, 7, 10, (30, 39), 30),
+        hsp(70.0, 1e-3, 29, 30, (50, 79), 50),
+    ];
+    assert_eq!(
+        sorted(by(None, Some(3)), false, &[first, second]).hsps,
+        vec![vec![2, 0, 1], vec![2, 1, 0]]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+/// The first unconverted HSP whose alignment length a sort reads (`SortedHits::unconverted_read`),
+/// as NCBI BLAST+ 2.17.0 throws its conversion error (crafted TBLASTX archives, line RG-F3 4C12):
+/// the hit sort by percent identity first compares the second hit with the first one, sorting the
+/// second hit's HSPs first; the HSP sort by percent identity reads `info1` (the later HSP) first;
+/// the sorts by score, total score and query coverage read no length.
+#[test]
+fn sort_reads_unconverted_lengths_in_ncbis_call_order() {
+    let unconverted = |bits: f64, from: u64| HspScores {
+        unconverted: true,
+        ..hsp(bits, 1e-5, 10, 0, (from, from + 30), 0)
+    };
+    let three = vec![
+        vec![unconverted(96.8, 0)],
+        vec![unconverted(93.2, 40)],
+        vec![unconverted(18.0, 80)],
+    ];
+    for hits in [Some(1), Some(2), Some(4)] {
+        assert_eq!(sorted(by(hits, None), true, &three).unconverted_read, None);
+    }
+    assert_eq!(
+        sorted(by(Some(3), None), true, &three).unconverted_read,
+        Some((1, 0, FailedRead::Length))
+    );
+    assert_eq!(
+        sorted(by(Some(3), Some(3)), true, &three).unconverted_read,
+        Some((1, 0, FailedRead::Length))
+    );
+    // One HSP per hit: the HSP sort compares nothing.
+    assert_eq!(
+        sorted(by(None, Some(3)), true, &three).unconverted_read,
+        None
+    );
+    let two_hsps = vec![
+        vec![unconverted(96.8, 0), unconverted(93.2, 40)],
+        vec![unconverted(18.0, 80)],
+    ];
+    assert_eq!(
+        sorted(by(None, Some(3)), true, &two_hsps).unconverted_read,
+        Some((0, 1, FailedRead::Length))
+    );
+    // The hit sort by score puts the HSPs by score first; the HSP sort then reads the later one.
+    let swapped = vec![
+        vec![unconverted(93.2, 40), unconverted(96.8, 0)],
+        vec![unconverted(18.0, 80)],
+    ];
+    assert_eq!(
+        sorted(by(Some(1), Some(3)), true, &swapped).unconverted_read,
+        Some((0, 0, FailedRead::Length))
+    );
+    assert_eq!(
+        sorted(by(None, Some(1)), true, &swapped).unconverted_read,
+        None
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1563-1590
+/// The first HSP whose `seq_` scores do not read (`HspScores::unread_table`) that the hit sort by
+/// percent identity reads as its hit's first (`FailedRead::Scores`), as NCBI BLAST+ 2.17.0 throws
+/// there (line WQA item D43, review r6a's L1: `-sorthits 3` on in/d43_ev2nd_s2.asn ends with an
+/// invalid archive, on in/d43_ev2nd_s1.asn and in/d43_ev2nd_s3.asn it does not): the second hit,
+/// compared with the first, puts its HSP of the highest identity first; the third hit, compared
+/// with it next, reads that HSP. An HSP that is never a hit's first, and the other sorts, read none.
+#[test]
+fn percent_identity_hit_sort_reads_the_seq_scores_of_each_compared_first() {
+    let unread = |mut hsp: HspScores| {
+        hsp.unread_table = true;
+        hsp
+    };
+    let hits = |second: [HspScores; 3]| {
+        vec![
+            vec![hsp(50.0, 1e-5, 10, 20, (0, 19), 0)],
+            second.to_vec(),
+            vec![hsp(30.0, 1e-3, 18, 20, (60, 79), 0)],
+        ]
+    };
+    let low = hsp(40.0, 1e-4, 10, 20, (20, 39), 0);
+    let high = hsp(60.0, 1e-6, 19, 20, (40, 59), 0);
+    let lowest = hsp(20.0, 1e-2, 5, 20, (80, 99), 0);
+    assert_eq!(
+        sorted(by(Some(3), None), false, &hits([low, unread(high), lowest])).unconverted_read,
+        Some((1, 1, FailedRead::Scores))
+    );
+    assert_eq!(
+        sorted(by(Some(3), None), false, &hits([unread(low), high, lowest])).unconverted_read,
+        Some((1, 0, FailedRead::Scores))
+    );
+    assert_eq!(
+        sorted(by(Some(3), None), false, &hits([low, high, unread(lowest)])).unconverted_read,
+        None
+    );
+    for sort in [by(Some(1), None), by(Some(2), Some(3)), by(None, Some(1))] {
+        assert_eq!(
+            sorted(sort, false, &hits([unread(low), unread(high), lowest])).unconverted_read,
+            None
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1562-1594
+/// The hit sort by percent identity compares the `seq_percent_identity` of each hit's first HSP
+/// (`HspScores::seq_percent_identity`), and equal ones by their `seq_evalue`, as NCBI BLAST+ 2.17.0
+/// orders a BLAST archive's subjects by them (line WQA item D64: `-sorthits 3` on bx_subj.asn with
+/// them on each subject's first Seq-align, pi_up, pi_down, pi_tie_ev); it sorts no hit's HSPs
+/// then. Where either is below 0 (none read: -1), it sorts both hits' HSPs by identity and
+/// compares the identities it computes.
+#[test]
+fn percent_identity_hit_sort_compares_the_seq_scores_of_each_first() {
+    // Each hit's first HSP has the lower identity, its second the higher.
+    let hit = |bits: f64, seq: Option<[f64; 2]>| {
+        vec![
+            hsp(bits, 1e-5, 10, 20, (0, 19), 0).with_seq_scores(seq),
+            hsp(bits, 1e-5, 19, 20, (20, 39), 0),
+        ]
+    };
+    let order = |hits: &[Vec<HspScores>]| {
+        let sorted = sorted(by(Some(3), None), false, hits);
+        (sorted.hits, sorted.hsps)
+    };
+    let given = |percents: [f64; 3], evalues: [f64; 3]| {
+        (0..3)
+            .map(|i| hit(50.0, Some([evalues[i], percents[i]])))
+            .collect::<Vec<_>>()
+    };
+    let kept = vec![vec![0, 1]; 3];
+    // pi_up: 10, 20, 30; pi_down: 30, 20, 10; pi_tie_ev: 50 each, E-values 3, 2, 1.
+    assert_eq!(
+        order(&given([10.0, 20.0, 30.0], [-1.0; 3])),
+        (vec![2, 1, 0], kept.clone())
+    );
+    assert_eq!(
+        order(&given([30.0, 20.0, 10.0], [-1.0; 3])),
+        (vec![0, 1, 2], kept.clone())
+    );
+    assert_eq!(
+        order(&given([50.0; 3], [3.0, 2.0, 1.0])),
+        (vec![2, 1, 0], kept.clone())
+    );
+    // None read: the HSPs are sorted by identity and the hits compared by the computed ones.
+    let none = vec![hit(50.0, None), hit(40.0, None)];
+    assert_eq!(order(&none), (vec![0, 1], vec![vec![1, 0]; 2]));
+    // One hit's first has none: both hits' HSPs are sorted and both identities computed (the
+    // given 100 of the first hit is not compared with the second's computed 100).
+    let full = vec![
+        hsp(40.0, 1e-5, 20, 20, (40, 59), 0),
+        hsp(40.0, 1e-5, 20, 20, (60, 79), 0),
+    ];
+    let one = vec![hit(50.0, Some([-1.0, 100.0])), full];
+    assert_eq!(order(&one), (vec![1, 0], vec![vec![1, 0], vec![0, 1]]));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1403-1458
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+/// The first row whose range a sort reads where `GetSeqRange` throws (`HspScores::unread_rows`,
+/// `SortedHits::unconverted_read`), as NCBI BLAST+ 2.17.0 throws that range's error (crafted
+/// archives, line RG-F3 4C14): the hit sort by query coverage reads the query rows of every HSP of
+/// the later hit, then of the earlier one; the HSP sort by query start reads row 0 of the later
+/// HSP, then of the earlier one, and the HSP sort by subject start row 1; the other sorts read no
+/// range.
+#[test]
+fn sort_reads_unread_ranges_in_ncbis_call_order() {
+    let fine = |from: u64| hsp(50.0, 1e-5, 10, 31, (from, from + 30), from);
+    let unread = |row: usize, from: u64| {
+        let mut scores = fine(from);
+        scores.unread_rows[row] = true;
+        scores
+    };
+    let hits = vec![
+        vec![unread(0, 0)],
+        vec![fine(40), unread(0, 60)],
+        vec![fine(80)],
+    ];
+    assert_eq!(
+        sorted(by(Some(4), None), false, &hits).unconverted_read,
+        Some((1, 1, FailedRead::Range(0)))
+    );
+    let subject_rows = vec![vec![unread(1, 0)], vec![unread(1, 40)]];
+    assert_eq!(
+        sorted(by(Some(4), None), false, &subject_rows).unconverted_read,
+        None
+    );
+    let query_rows = vec![vec![unread(0, 0), unread(0, 40)]];
+    assert_eq!(
+        sorted(by(None, Some(2)), false, &query_rows).unconverted_read,
+        Some((0, 1, FailedRead::Range(0)))
+    );
+    assert_eq!(
+        sorted(by(None, Some(4)), false, &query_rows).unconverted_read,
+        None
+    );
+    let subject_first = vec![vec![unread(1, 0), fine(40)]];
+    assert_eq!(
+        sorted(by(None, Some(4)), false, &subject_first).unconverted_read,
+        Some((0, 0, FailedRead::Range(1)))
+    );
+    // One HSP per hit: the HSP sorts compare nothing.
+    assert_eq!(
+        sorted(by(None, Some(2)), false, &hits[..1]).unconverted_read,
+        None
+    );
+    for (hit_sort, hsp_sort) in [(Some(1), Some(1)), (Some(2), Some(3)), (Some(3), None)] {
+        assert_eq!(
+            sorted(by(hit_sort, hsp_sort), false, &hits).unconverted_read,
+            None
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1458
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1622
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4330-4340
+/// The first HSP whose scores do not read (`HspScores::unread_scores`) that a comparator reads by
+/// `GetAlnScores` (`FailedRead::AlnScores`), where NCBI BLAST+ 2.17.0 throws (line WQA item D63:
+/// `-sorthits 1` and `-sorthsps 1` on an archive whose Seq-align has an integer bit_score end
+/// with an invalid archive after the query's `Query=` block): the sorts by score and by percent
+/// identity read every HSP they compare, the hit sort by query coverage the first HSPs of hits
+/// of equal coverage, the HSP sorts by start the HSPs of equal starts; an HSP that no comparison
+/// reaches is not read.
+#[test]
+fn sorts_read_unread_scores_where_ncbi_reads_them() {
+    let unread = |mut hsp: HspScores| {
+        hsp.unread_scores = true;
+        hsp
+    };
+    let a = hsp(50.0, 1e-5, 10, 20, (0, 19), 0);
+    let b = hsp(40.0, 1e-4, 12, 20, (20, 39), 20);
+    let c = hsp(30.0, 1e-3, 15, 30, (40, 69), 40);
+    // One HSP per hit; the second hit's does not read. By query coverage the first two hits
+    // (20 letters each) tie and read their first HSPs' E-values.
+    let hits = vec![vec![a], vec![unread(b)], vec![c]];
+    for hit_sort in [1, 2, 3, 4] {
+        assert_eq!(
+            sorted(by(Some(hit_sort), None), false, &hits).unconverted_read,
+            Some((1, 0, FailedRead::AlnScores))
+        );
+    }
+    let covered = vec![vec![a], vec![unread(c)]];
+    assert_eq!(
+        sorted(by(Some(4), None), false, &covered).unconverted_read,
+        None
+    );
+    // Two HSPs of one hit; the second does not read. The sorts by start read the E-values of
+    // equal starts only.
+    let same_start = hsp(40.0, 1e-4, 12, 20, (0, 19), 0);
+    for hsp_sort in [1, 2, 3, 4] {
+        let reads = matches!(hsp_sort, 1 | 3);
+        assert_eq!(
+            sorted(by(None, Some(hsp_sort)), false, &[vec![a, unread(b)]]).unconverted_read,
+            reads.then_some((0, 1, FailedRead::AlnScores))
+        );
+        assert_eq!(
+            sorted(
+                by(None, Some(hsp_sort)),
+                false,
+                &[vec![a, unread(same_start)]]
+            )
+            .unconverted_read,
+            Some((0, 1, FailedRead::AlnScores))
+        );
+        // One HSP per hit: the HSP sorts compare nothing.
+        assert_eq!(
+            sorted(by(None, Some(hsp_sort)), false, &hits).unconverted_read,
+            None
+        );
+    }
 }

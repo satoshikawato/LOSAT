@@ -1,0 +1,34 @@
+Results from round 1
+
+
+Query= qx the letters of pdbdualx's X record
+
+Length=200
+1 occurrence(s) of pattern: 
+W-L-N-A-W-S-K at position(s) 84 of query sequence
+pattern probability=2.28499e-10
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1AB1_A Unknown                                                        432     8e-131
+
+
+
+Significant alignments for pattern occurrence 1 at position 84
+
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 2,
+      message "BLAST Database error: Error: oid headers do not contain target
+ gi/seq_id."
+    }
+  }
+}

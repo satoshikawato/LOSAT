@@ -3,6 +3,7 @@ import { MEMORY_FULL_MESSAGE, StorageFullError } from '../../src/infra/data/bloc
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { opfsAccess } from '../../src/infra/data/opfs-block-store';
 import {
+  beginDataSession,
   BROKEN_REASON,
   detail,
   LOCK_FAILED_CLEANUP,
@@ -223,6 +224,76 @@ describe('working session ownership', () => {
   });
 });
 
+// The stores of saved copies open once the session has reached the storage (saved-store.ts), not after the check of its
+// own directory: in Firefox on a busy machine that check took up to 2.8 s of a 5.4 s start (line WUX, 2026-12-09).
+describe('the step at which a session has reached the storage', () => {
+  it('is reached once the session holds its lock and has opened tmp/, before the check of its own directory', async () => {
+    const locks = new FakeLocks();
+    let checked!: () => void;
+    const check = new Promise<void>((resolve) => (checked = resolve));
+    const store = new MemoryBlockStore();
+    const start = beginDataSession({
+      token: 'own',
+      locks,
+      opfs: {
+        space: async () => {
+          expect(locks.held.has(SESSION_LOCK_PREFIX + 'own')).toBe(true);
+          return new FakeSpace([]);
+        },
+        open: async () => {
+          await check;
+          return store;
+        },
+      },
+    });
+    let started = false;
+    void start.session.then(() => (started = true));
+    expect(await start.reached).toBe(true);
+    expect(started).toBe(false);
+    checked();
+    expect((await start.session).store).toBe(store);
+  });
+
+  it('is reached by a session whose directory then fails its check: the session falls back, and the stores with it', async () => {
+    const start = beginDataSession({
+      token: 'own',
+      locks: new FakeLocks(),
+      opfs: {
+        space: async () => new FakeSpace([]),
+        open: async () => {
+          throw new Error('OPFS returned other bytes than were written');
+        },
+      },
+    });
+    expect(await start.reached).toBe(true);
+    expect((await start.session).fallbackReason).toBe(BROKEN_REASON);
+  });
+
+  it('is not reached without Web Locks, with a lock that cannot be taken, or where tmp/ cannot be opened', async () => {
+    const refusing: SessionLocks = {
+      request: async () => {
+        throw new DOMException('The request was denied.', 'SecurityError');
+      },
+    };
+    const unopened: OpfsAccess = {
+      space: async () => {
+        throw new DOMException('The operation failed for an unknown transient reason (e.g. out of memory).', 'UnknownError');
+      },
+      open: async () => new MemoryBlockStore(),
+    };
+    const fine: OpfsAccess = { space: async () => new FakeSpace([]), open: async () => new MemoryBlockStore() };
+    for (const [locks, opfs, reason] of [
+      [undefined, fine, UNSUPPORTED_REASON],
+      [refusing, fine, REFUSED_REASON],
+      [new FakeLocks(), unopened, UNOPENED_REASON],
+    ] as const) {
+      const start = beginDataSession({ token: 'own', locks, opfs });
+      expect(await start.reached).toBe(false);
+      expect((await start.session).fallbackReason).toBe(reason);
+    }
+  });
+});
+
 // Line WQA's sweep, D5 (2026-11-19): in a private window the note under the page quoted the
 // browser's exception ("(The operation failed for an unknown transient reason (e.g. out of
 // memory).)" in WebKit). Every reason is LOSAT's own words and true of the step that failed;
@@ -434,6 +505,50 @@ describe('why a session keeps its data in memory', () => {
     expect(detail(new StorageFullError(undefined, QUOTA))).toBe(at(QUOTA));
     expect(detail(new Error('OPFS returned other bytes than were written'))).toBe('Error: OPFS returned other bytes than were written');
     expect(detail('a string')).toBe('a string');
+  });
+
+  it('never throws, for a reason that cannot be read (a revoked Proxy, a getter that throws)', () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const nameThrows = Object.defineProperty(new Error('x'), 'name', {
+      get: () => {
+        throw new Error('getter');
+      },
+    });
+    expect(detail(proxy)).toBe('an error without a message');
+    // A name that cannot be read gives "Error", and the message is kept (as failureText does).
+    expect(detail(nameThrows)).toBe('Error: x');
+  });
+
+  it('falls back to memory, and says why, for a reason that cannot be read (a revoked Proxy) at every step', async () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    // The root cannot be opened: its reason is read without a throw (the class tests too), and is any other failure.
+    const unopened = await startDataSession({ token: 'own', locks: new FakeLocks(), opfs: opfs({ space: proxy }) });
+    expect(unopened.store.backend).toBe('memory');
+    expect(unopened.fallbackReason).toBe(UNOPENED_REASON);
+    expect(unopened.fallbackError).toBe('an error without a message');
+    // open() fails twice: the same.
+    const broken = await startDataSession({ token: 'own', locks: new FakeLocks(), opfs: opfs({ open: proxy }) });
+    expect(broken.fallbackReason).toBe(BROKEN_REASON);
+    expect(broken.fallbackError).toBe('an error without a message');
+    // Listing the sessions fails with it: the cleanup says so, and the session still opens.
+    const listed = await startDataSession({ token: 'own', locks: new FakeLocks(), opfs: opfs({ list: proxy }) });
+    expect(listed.store.backend).toBe('memory');
+    expect(await listed.cleanup).toEqual({ state: 'unavailable', reason: UNREADABLE_CLEANUP, error: 'an error without a message' });
+    // A lock request of the cleanup rejects with it: the cleanup is 'unavailable' (its promise does not reject).
+    class RefusingLocks extends FakeLocks {
+      override async request(name: string, options: { ifAvailable?: boolean }, callback: (lock: object | null) => Promise<void>) {
+        if (name === `${SESSION_LOCK_PREFIX}dead`) throw proxy;
+        return super.request(name, options, callback);
+      }
+    }
+    const locked = await startDataSession({
+      token: 'own',
+      locks: new RefusingLocks(),
+      opfs: { space: async () => new FakeSpace(['dead']), open: async () => new MemoryBlockStore() },
+    });
+    expect(await locked.cleanup).toEqual({ state: 'unavailable', reason: LOCK_FAILED_CLEANUP, error: 'an error without a message' });
   });
 
   it('no reason quotes the browser or names its mechanisms', () => {

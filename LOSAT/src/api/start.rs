@@ -2,13 +2,11 @@
 //!
 //! NCBI's application starts before it reads its arguments: it opens the file of `-logfile`,
 //! loads its configuration (`<program>.ini` or the file of `-conffile`, then `.ncbirc`) and,
-//! after the arguments, ends a `-dryrun` (`ncbi_environment::ApplicationStart`, quoted there).
+//! after the arguments, ends a `-dryrun` (`ncbi_environment::ApplicationStart`, cited there).
 //! The command line's entry runs one start per process (`cli::main_entry`); the library runs one
-//! per call that needs it: at the call's beginning when its argv has `-logfile`, `-conffile` or
-//! `-dryrun` (`Search::starts`), else when the call first reads NCBI's settings, where NCBI's
-//! library looks them up itself (a database search, blastn's `-window_masker_taxid`, the organism
-//! report of outfmt 18, the file of a `-matrix` that NCBI's tables do not have). A search of
-//! records without those reads no NCBI setting (the contract of `api`).
+//! per search call, at its beginning (`CallStart::new`), so that a call refuses what the command
+//! line refuses there (a registry entry or environment variable that LOSAT does not read),
+//! whatever its inputs and options.
 
 use std::ffi::OsStr;
 use std::io::Write;
@@ -17,51 +15,81 @@ use super::error::Error;
 use super::input::Inputs;
 use super::search::Search;
 use crate::blastinput::ncbi_environment::{
-    log_file, run_messages_follow_log, ApplicationSettings, ApplicationStart, DiagTarget,
+    log_file, run_messages_follow_log, ApplicationSettings, ApplicationStart, DiagTarget, TextPlace,
 };
+use crate::cli::Commands;
+use crate::ncbi_app::args::Reading;
+use crate::report::log_inputs::Supplied;
 use crate::report::run_files::RunFiles;
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
 pub(super) struct Opened {
     pub(super) start: ApplicationStart,
     pub(super) target: DiagTarget,
+    /// The reading of the arguments that the `-logfile` check made (`RunFiles::log_target_for`),
+    /// which the run's reader takes in place of a reading of its own (`ncbi_app::read`): the one
+    /// reading of a run, on every caller's path (the command line's entry, `ncbi_app`, makeblastdb,
+    /// the library, LOSAT Web). `None` where the check read none.
+    pub(super) reading: Option<Reading>,
 }
 
-/// The application start of `program` with the arguments `words` (after the program's name), of
-/// this process (its environment and its registry files), up to the configuration load: the
-/// usage report's messages go to `diagnostics` (NCBI writes them to `cerr` at once), the file of
-/// `-logfile` is opened (appended to) and gets them (`ApplicationStart::write_log_setup`). `Err`
-/// with LOSAT's refusal of the start.
+/// The application start of `program` with the arguments `words` (after the program's name: the
+/// words that the run's reader reads, a library search's with its inputs' words,
+/// `Search::words`), of this process (its environment and its registry files), up to the
+/// configuration load: the file of `-logfile` is opened (appended to). `Err` with LOSAT's refusal
+/// of the start, which refuses a `-logfile` naming a file that the run reads, of its words or of
+/// the call's inputs `supplied` (`report::log_inputs`).
 pub(super) fn open<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],
-    diagnostics: &mut dyn Write,
+    supplied: Supplied<'_>,
 ) -> Result<Opened, Error> {
     open_with(
         ApplicationStart::of_process(program, words),
         words,
+        supplied,
         &RunFiles::Disk,
-        diagnostics,
     )
 }
 
-/// `open` with the start `start` (made from the arguments `words`), whose file of `-logfile` goes
-/// to `files` (`RunFiles::log_target`: LOSAT Web's names that it refuses are refusals here).
+/// `open` with the start `start` (made from the arguments `words`, the words of the run's reader),
+/// whose file of `-logfile` goes to `files` (`RunFiles::log_target`).
 fn open_with<S: AsRef<OsStr> + Clone>(
     start: ApplicationStart,
     words: &[S],
+    supplied: Supplied<'_>,
     files: &RunFiles,
-    diagnostics: &mut dyn Write,
 ) -> Result<Opened, Error> {
-    match start.usage_report() {
-        Ok(text) => {
-            let _ = diagnostics.write_all(text.as_bytes());
+    open_logged(start, |start| {
+        files.log_target_for(words, supplied, start, log_file(words))
+    })
+}
+
+/// The start `start` up to its configuration load, whose file of `-logfile` is the target that
+/// `log` opens, with the reading of the arguments that its check made (`Opened::reading`; `Err`
+/// with LOSAT's refusal of the name): `open`, and makeblastdb's start of LOSAT Web's run and check
+/// of its words (`api::tools::makeblastdb_call`).
+pub(super) fn open_logged(
+    start: ApplicationStart,
+    log: impl FnOnce(&ApplicationStart) -> Result<(DiagTarget, Option<Reading>), String>,
+) -> Result<Opened, Error> {
+    let (target, reading) = match log(&start) {
+        Ok(opened) => opened,
+        Err(reason) => {
+            let program = crate::cli::reader::tool(start.program()).map_or_else(
+                || start.program().to_ascii_uppercase(),
+                |tool| tool.refusal_name.to_string(),
+            );
+            return Err(Error::Search(
+                crate::seqmasks_io::run::unsupported(&reason, &program).into(),
+            ));
         }
-        Err(reason) => return Err(Error::Search(reason.to_string())),
-    }
-    let mut target = files.log_target(log_file(words)).map_err(Error::Search)?;
-    start.write_log_setup(&mut target);
-    Ok(Opened { start, target })
+    };
+    Ok(Opened {
+        start,
+        target,
+        reading,
+    })
 }
 
 impl Opened {
@@ -75,6 +103,7 @@ impl Opened {
         Ok(Started {
             settings: self.start.settings(),
             target: self.target,
+            reading: self.reading,
         })
     }
 
@@ -91,13 +120,9 @@ impl Opened {
                 let _ = self
                     .start
                     .write_config_load(&mut DiagTarget::Stderr, &mut text);
-                Err(Error::Search(
-                    String::from_utf8_lossy(&text)
-                        .trim_end_matches('\n')
-                        .to_string(),
-                ))
+                Err(Error::written(text))
             }
-            Err(reason) => Err(Error::Search(reason)),
+            Err(reason) => Err(Error::Search(reason.into())),
         }
     }
 }
@@ -109,33 +134,48 @@ pub(super) struct Started {
     /// Where the diagnostics go: the file of `-logfile`, `cerr` (the call's diagnostics) or
     /// nowhere.
     pub(super) target: DiagTarget,
+    /// The reading of the arguments that the start's `-logfile` check made (`Opened::reading`),
+    /// which the call's reader takes (`Search::command`).
+    pub(super) reading: Option<Reading>,
 }
 
 /// The whole start (`open`, then `Opened::load`).
 pub(super) fn begin<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],
+    supplied: Supplied<'_>,
     diagnostics: &mut dyn Write,
 ) -> Result<Started, Error> {
-    open(program, words, diagnostics)?.load(diagnostics)
+    open(program, words, supplied)?.load(diagnostics)
 }
 
-/// The application start of one search call of the library: made at the call's beginning when its
-/// argv has a word that the start reads (`Search::starts`), else the first time the call reads
-/// NCBI's settings (`CallStart::settings`). The searches of a call share it (two of `run`'s
-/// groups, the batches of `run_batches`).
+/// The application start of one search call of the library, made at the call's beginning. The
+/// searches of a call share it (two of `run`'s groups, the batches of `run_batches`).
 pub(crate) struct CallStart {
-    program: &'static str,
-    /// The start's settings, once it has run.
-    settings: Option<Result<ApplicationSettings, String>>,
+    /// The start's settings (`ApplicationStart::settings`), which LOSAT does not refuse.
+    settings: ApplicationSettings,
     /// The `-logfile` target of a program whose run's messages go there
-    /// (`run_messages_follow_log`: tblastx).
+    /// (`run_messages_follow_log`: tblastx), where it is not `cerr`: the file of `-logfile`, or
+    /// nowhere. With `cerr` the call's diagnostics take the run's messages, as every other
+    /// program's.
     log: Option<DiagTarget>,
     /// Whether the argv has `-dryrun`.
     dry_run: bool,
+    /// The call's argv as the command line's parser read it with the call's kind of inputs
+    /// (`Search::command`), once per call as the command line parses once per run: the call's
+    /// steps take it from here (`CallStart::command`) instead of parsing the argv again.
+    /// `AssertUnwindSafe` keeps `Batches`, which holds the start, unwind safe as it was before
+    /// the start kept the parse: the only fields of `Commands` that are not are LOSAT Web's
+    /// hooks (`BlastnArgs::window_masker_counts`, `BlastxArgs::rpstblastn`), which the parser
+    /// skips, so a parse holds `None` there, and the start only reads its parse or clones it.
+    command: std::panic::AssertUnwindSafe<Commands>,
     /// The diagnostic stream of NCBI's main thread of the call's run (`ncbi_exception::MainDiag`),
     /// which the call's code reads where it runs (`CallStart::enter`).
     diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
+    /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
+    /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
+    /// not keep the target (`log`).
+    start_log_failed: bool,
 }
 
 impl CallStart {
@@ -145,16 +185,15 @@ impl CallStart {
         crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone()))
     }
 
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (quoted at
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at
     // `cli::main_entry`: the BLAST programs keep the default `DryRun`, which returns 0 after the
     // arguments have passed their definitions)
     /// The start of a call of `search` with `inputs`, in the command line's order
-    /// (`cli::main_entry`): the start, run now with its messages on `diagnostics` when the argv
-    /// has `-logfile`, `-conffile` or `-dryrun`; the parse of the argv with the kind of the call's
-    /// subject (`Search::command`: `-subject_loc` with a database fails here, dry run or not; it
-    /// reads no record); then the settings that LOSAT refuses (`ApplicationStart::settings`), the
-    /// call's error when the start has run, as the command line refuses them after its parse
-    /// (`start.settings()?`).
+    /// (`cli::main_entry`): the start, with its messages on `diagnostics`; the parse of the argv
+    /// with the kind of the call's subject (`Search::command`: `-subject_loc` with a database fails
+    /// here, dry run or not; it reads no record); then the settings that LOSAT refuses
+    /// (`ApplicationStart::settings`), the call's error, as the command line refuses them after its
+    /// parse (`start.settings()?`).
     pub(super) fn new(
         search: &Search,
         inputs: Inputs<'_>,
@@ -162,30 +201,43 @@ impl CallStart {
     ) -> Result<CallStart, Error> {
         // The call is a run of its own: NCBI's application of it starts with a diagnostic stream
         // that no other run in the process fails or reads.
+        let diag: std::sync::Arc<crate::ncbi_exception::MainDiag> = Default::default();
+        let _run = crate::ncbi_exception::MainDiag::enter(Some(diag.clone()));
         let program = search.program().name();
-        let mut call = CallStart {
-            program,
-            settings: None,
-            log: None,
+        // The start reads the words that the call's reader reads (`Search::words`: the argv with
+        // the inputs' words), so that the reader takes the reading of the start's `-logfile` check
+        // (`Started::reading`) and the call reads its arguments once, as the command line does.
+        let words = search.words(&inputs);
+        let started = begin(program, &words, inputs.supplied(), diagnostics)?;
+        let command = search.command(inputs, words, &started.target, started.reading)?;
+        let settings = started
+            .settings
+            .map_err(|reason| Error::Search(reason.into()))?;
+        Ok(CallStart {
+            start_log_failed: started.target.write_failed(),
+            settings,
+            log: run_messages_follow_log(program)
+                .then_some(started.target)
+                .filter(|target| !matches!(target, DiagTarget::Stderr)),
             dry_run: search.dry_run(),
-            diag: Default::default(),
-        };
-        let _run = call.enter();
-        let started = match search.starts() {
-            true => Some(begin(program, search.argv(), diagnostics)?),
-            false => None,
-        };
-        search.command(inputs)?;
-        if let Some(started) = started {
-            if let Err(reason) = &started.settings {
-                return Err(Error::Search(reason.clone()));
-            }
-            call.settings = Some(started.settings);
-            if run_messages_follow_log(program) {
-                call.log = Some(started.target);
-            }
-        }
-        Ok(call)
+            command: std::panic::AssertUnwindSafe(command),
+            diag,
+        })
+    }
+
+    // No NCBI counterpart: NCBI's application parses its arguments once per run (cited at
+    // `cli::main_entry`); a library call's steps share the one parse of its start instead of
+    // parsing the argv again (the parse is deterministic: the same argv and inputs give the
+    // same arguments).
+    /// The call's parsed argv (`Search::command` with the call's inputs, read at the call's
+    /// start), for a step that reads it.
+    pub(super) fn command_ref(&self) -> &Commands {
+        &self.command.0
+    }
+
+    /// The call's parsed argv, for a step that takes its own (each group of `run`, each batch).
+    pub(super) fn command(&self) -> Commands {
+        self.command.0.clone()
     }
 
     /// Whether the call is a dry run, which ends here: the start, the parse with the call's kind
@@ -196,43 +248,34 @@ impl CallStart {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:345-347
-    // ```c++
-    //     if (m_Config.GetDataLoaderConfig().UseDataLoaders()) {
-    //         m_InputReader.reset
-    //             (new CBlastInputReader(m_Config.GetDataLoaderConfig(),
-    // ```
-    /// The application settings of the call, after running the start now (its messages on
-    /// `diagnostics`) when it has not run. The records of a library call are read before its
-    /// start, with NCBI's data loaders (`read_fasta`, `read_inputs`); settings that turn them off
-    /// (`[BLAST] DATA_LOADERS`) read the same records: the loaders only make NCBI's reader take a
-    /// record's first line as a Seq-id, which LOSAT's reader refuses
-    /// (`fasta_reader::FastaReader::read_one_seq`), so a record that it read is read the same without
-    /// them.
-    pub(crate) fn settings(
-        &mut self,
-        diagnostics: &mut dyn Write,
-    ) -> anyhow::Result<ApplicationSettings> {
-        if self.settings.is_none() {
-            let started = begin(self.program, &[] as &[&str], diagnostics)
-                .map_err(|error| anyhow::Error::msg(error.message().to_string()))?;
-            self.settings = Some(started.settings);
-        }
-        self.settings
-            .clone()
-            .expect("the start has run")
-            .map_err(anyhow::Error::msg)
+    /// The application settings of the call's start. The records of a library call are read before
+    /// its start, with NCBI's data loaders (`read_fasta`, `read_inputs`); settings that turn them
+    /// off (`[BLAST] DATA_LOADERS`) read the same records: the loaders only make NCBI's reader take
+    /// a record's first line as a Seq-id, which LOSAT's reader refuses
+    /// (`fasta_reader::FastaReader::read_one_seq`), so a record that it read is read the same
+    /// without them.
+    pub(crate) fn settings(&self) -> ApplicationSettings {
+        self.settings.clone()
     }
 
     /// The `-logfile` target of the call's run messages (tblastx's), which the caller holds for
     /// the run (`RunLog`).
     pub(super) fn take_log(&mut self) -> RunLog {
-        RunLog(self.log.take())
+        RunLog {
+            target: self.log.take(),
+            start_failed: self.start_log_failed,
+        }
     }
 }
 
 /// The `-logfile` target of a run whose messages go there (`CallStart::take_log`: tblastx's), or
-/// none.
-pub(super) struct RunLog(Option<DiagTarget>);
+/// none, and how the run's posts to the file of `-logfile` ended (`RunLog::end`).
+pub(super) struct RunLog {
+    target: Option<DiagTarget>,
+    /// Whether a post of the start to the file of `-logfile` failed, where the run does not keep
+    /// the target (`CallStart::start_log_failed`).
+    start_failed: bool,
+}
 
 impl RunLog {
     /// The writer of one search's messages. With `to_log` they go where the run's messages go
@@ -253,14 +296,30 @@ impl RunLog {
         }
     }
 
+    /// Where the messages of a sink with `to_log` end up (`RunSink::write`): the target's place
+    /// (`DiagTarget::place`), or the caller's diagnostics without a target.
+    pub(super) fn place(&self) -> TextPlace {
+        self.target
+            .as_ref()
+            .map_or(TextPlace::StandardError, DiagTarget::place)
+    }
+
     /// Writes `messages`, gathered from a search, where the run's messages go, and gives back what
     /// goes to the call's diagnostics: all of it without a target or for `cerr`, nothing for the
-    /// file of `-logfile` or no output.
-    pub(super) fn route(&mut self, messages: Vec<u8>) -> Vec<u8> {
-        match &mut self.0 {
+    /// file of `-logfile` or no output, but the texts that NCBI inserts into `cerr` itself
+    /// (`cerr`, the ranges of `messages` that hold them, in order), which go to the call's
+    /// diagnostics whatever the target, as `RunSink` sends them.
+    pub(super) fn route(&mut self, messages: Vec<u8>, cerr: &[std::ops::Range<usize>]) -> Vec<u8> {
+        match &mut self.target {
             Some(target) => {
                 let mut rest = Vec::new();
-                target.write_text(&messages, &mut rest);
+                let mut at = 0;
+                for range in cerr {
+                    target.write_text(&messages[at..range.start], &mut rest);
+                    rest.extend_from_slice(&messages[range.clone()]);
+                    at = range.end;
+                }
+                target.write_text(&messages[at..], &mut rest);
                 rest
             }
             None => messages,
@@ -278,15 +337,45 @@ impl RunLog {
     /// it. LOSAT's own refusals stay off the file, as on the command line (`cli::main_entry`).
     pub(super) fn post(&mut self, error: &anyhow::Error) {
         if let Some(native) = error.downcast_ref::<crate::cli::NativeError>() {
-            self.post_text(native.message.as_bytes());
+            self.post_text(&native.text());
         }
     }
 
     /// Writes `text`, the message of a `NativeError` of the run, to the `-logfile` file (on disk or
     /// in memory), when the run's messages go there (`RunLog::post`).
     fn post_text(&mut self, text: &[u8]) {
-        if let Some(target) = &mut self.0 {
+        if let Some(target) = &mut self.target {
             target.write_to_file(text);
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6683-6697 (cited at
+    // `ncbi_app::Diag::write_log_file`: the file's handler ignores what a write returns)
+    /// The end of a run that ended without an error, after its posts to the file of `-logfile`:
+    /// where one failed (`DiagTarget::write_failed`, the start's too), LOSAT's error of a failed
+    /// write (`cli::NativeError::write_failure`: "BLAST failed to write output", exit status 6 on
+    /// the command line, `cli::main_entry`), where NCBI's run ends with exit status 0: a failed
+    /// run never ends without an error (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T
+    /// item W2i). A run that ends with an error keeps it.
+    pub(super) fn end(&self) -> Result<(), Error> {
+        if self.start_failed || self.target.as_ref().is_some_and(DiagTarget::write_failed) {
+            return Err(Error::search(
+                &crate::cli::NativeError::write_failure().into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl RunLog {
+    /// The log of a run whose start's post to the file of `-logfile` failed (`start_failed`; a
+    /// malformed `.ncbirc`'s post to `/dev/full`), for the tests of the batches' end (Linux only:
+    /// `/dev/full`).
+    pub(super) fn start_failed_for_tests() -> RunLog {
+        RunLog {
+            target: None,
+            start_failed: true,
         }
     }
 }
@@ -303,12 +392,25 @@ impl RunSink<'_> {
     pub(super) fn failed(&mut self, error: &anyhow::Error) -> Error {
         self.log.failed(error)
     }
+
+    /// Where the messages written to this sink end up (`RunSink::write`): where the run's messages
+    /// go (`RunLog::place`) with `to_log`, else the caller's diagnostics.
+    fn place(&self) -> TextPlace {
+        match self.to_log {
+            true => self.log.place(),
+            false => TextPlace::StandardError,
+        }
+    }
 }
 
 impl Write for RunSink<'_> {
+    /// A text that NCBI inserts into `cerr` itself (`ostream::writing_cerr`: the lines of an
+    /// alias file's id list) goes to the caller's diagnostics whatever the target, as the command
+    /// line writes it on the terminal's standard error, not in the file of `-logfile`
+    /// (`ostream::terminal_cerr`).
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match (&mut self.log.0, self.to_log) {
-            (Some(target), true) => {
+        match (&mut self.log.target, self.to_log) {
+            (Some(target), true) if !crate::report::ostream::writing_cerr() => {
                 target.write_text(buf, &mut *self.diagnostics);
                 Ok(buf.len())
             }
@@ -318,6 +420,72 @@ impl Write for RunSink<'_> {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.diagnostics.flush()
+    }
+}
+
+/// Whose error a caller's run writes (`CallerSink::error`), which decides where the command line
+/// writes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorSource {
+    /// NCBI's message (a `NativeError`'s), which NCBI writes where the run's messages go
+    /// (`CallerSink::add`).
+    Ncbi,
+    /// LOSAT's own refusal (`Error: ` and the error, as `main` writes it), which NCBI has no
+    /// message for.
+    Losat,
+}
+
+/// The writer of the messages that a caller's run writes for `cerr` (`CallerStart::sink`): they go
+/// where the run's messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX, else the caller's
+/// diagnostics), as they come. It also writes what the caller's run adds to the command line's
+/// messages for its arguments (`CallerSink::add`), among them the error of an output that the run
+/// could not write (`CallerSink::error`), and says where each went.
+pub struct CallerSink<'a>(RunSink<'a>);
+
+impl CallerSink<'_> {
+    /// Writes `text`, what the caller's run adds to the command line's messages for its arguments
+    /// (LOSAT Web writes outfmt 0, 6 and 7 besides the argv's `-outfmt`, and gives what the command
+    /// line writes for those formats), and gives back where that is: the caller's diagnostics, the
+    /// standard error, also where the run's messages go to the file of `-logfile`, which keeps what
+    /// the command line's file holds for the arguments (line WQA's sweep, D3 review r2,
+    /// 2026-11-19: the file had the other formats' lines); nowhere where the run's messages go
+    /// nowhere (`-logfile ""` and `-logfile /dev/null` in TBLASTX, `DiagTarget::Discard`), as the
+    /// command line's run of any format writes them nowhere there (D3 review r3, 2026-11-19).
+    pub fn add(&mut self, text: &[u8]) -> TextPlace {
+        match self.0.place() {
+            TextPlace::Nowhere => TextPlace::Nowhere,
+            TextPlace::StandardError | TextPlace::LogFile => {
+                let _ = self.0.diagnostics.write_all(text);
+                TextPlace::StandardError
+            }
+        }
+    }
+
+    /// Writes `text`, the error of an output that the run could not write (one that the command
+    /// line's run of the arguments does not write: that run's own error ends the caller's run), and
+    /// gives back where that is: NCBI's message (`ErrorSource::Ncbi`) where the run's other added
+    /// messages go (`CallerSink::add`), LOSAT's own refusal (`ErrorSource::Losat`) to the caller's
+    /// diagnostics, the standard error, which the command line writes it to whatever `-logfile` is
+    /// (`cli::main_entry`). The place is the writer's own, so it stays where the text is (line
+    /// WQA's sweep, D7, 2026-11-20).
+    pub fn error(&mut self, text: &[u8], source: ErrorSource) -> TextPlace {
+        match source {
+            ErrorSource::Ncbi => self.add(text),
+            ErrorSource::Losat => {
+                let _ = self.0.diagnostics.write_all(text);
+                TextPlace::StandardError
+            }
+        }
+    }
+}
+
+impl Write for CallerSink<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
     }
 }
 
@@ -333,21 +501,28 @@ pub struct CallerStart {
     settings: Result<ApplicationSettings, String>,
     /// Whether the arguments have `-dryrun` (`preparse`).
     dry_run: bool,
+    /// The version text that the run prints in place of the rest (`version`).
+    version: Option<String>,
     /// The `-logfile` target when the run's messages go there (`run_messages_follow_log`).
     log: RunLog,
     /// The `-logfile` target otherwise.
     target: Option<DiagTarget>,
-    /// The file of `-logfile` (`log_file`) and where it goes, for `finish`.
-    log_name: Option<std::ffi::OsString>,
-    files: RunFiles,
+    /// The reading of the arguments that the start's `-logfile` check made (`Opened::reading`),
+    /// which the run's reader takes (`take_reading`, `web_adapter::try_parse_cli`).
+    reading: Option<Reading>,
 }
 
 /// The start `start`, made from the arguments `words` (after the program's name) by the caller,
-/// up to its configuration load (`open`, `Opened::load`): the usage report's messages and the
-/// configuration's that go to `cerr` are written to `diagnostics`, the file of `-logfile` goes to
-/// `files`. `Err` when the start ends before its `-logfile` target is open (LOSAT's refusal of the
-/// usage report, a `-logfile` name that `files` refuses); a start that ends at the load is a
-/// `CallerStart` whose `ended` is the error, and whose file of `-logfile` has its messages.
+/// up to its configuration load (`open`, `Opened::load`): the configuration's messages that go to
+/// `cerr` are written to `diagnostics`, the file of `-logfile` goes to `files`. `Err` when the
+/// start ends before its `-logfile` target is open (a `-logfile` naming a file of the run's
+/// directory); a start that ends at the load is a `CallerStart` whose `ended` is the error, and
+/// whose file of `-logfile` has its messages. A version word (`-version` or a full version) is
+/// printed where the command line's entry prints it, after the `-logfile` target is open and
+/// before the load, which the start then does not make (`CallerStart::version`; line WQA's D14,
+/// 2026-11-20). `words` are those that the run's reader reads after `losat <program>`
+/// (`web_adapter::try_parse_cli`), which takes the reading that the start's `-logfile` check made
+/// of them (`CallerStart::take_reading`), so that the run reads its arguments once.
 pub fn begin_with<S: AsRef<OsStr> + Clone>(
     start: ApplicationStart,
     words: &[S],
@@ -358,24 +533,44 @@ pub fn begin_with<S: AsRef<OsStr> + Clone>(
     // A run of its own (LOSAT Web's), whose diagnostic stream never fails: LOSAT Web refuses
     // `-in_pssm` (`ncbi_exception::main_diag_failbit`), and no call it runs reads another's.
     let follows = run_messages_follow_log(start.program());
+    let program = start.program();
+    let version = crate::cli::ncbi_version_request(
+        [OsStr::new("losat"), OsStr::new(program)]
+            .into_iter()
+            .chain(words.iter().map(AsRef::as_ref)),
+    );
+    // LOSAT Web's errors are text (its JSON): the start's messages are made from text
+    // (`ApplicationStart`'s messages), so `Display` replaces no byte of them: the one message that
+    // can hold bytes that are not UTF-8, a `-conffile` name's, is made from a name that its host
+    // gives as text.
     let mut opened =
-        open_with(start, words, files, diagnostics).map_err(|error| error.message().to_string())?;
-    let ended = opened
-        .write_load(diagnostics)
-        .err()
-        .map(|error| error.message().to_string());
-    let (log, target) = match follows {
-        true => (RunLog(Some(opened.target)), None),
-        false => (RunLog(None), Some(opened.target)),
+        open_with(start, words, Supplied::default(), files).map_err(|error| error.to_string())?;
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1001
+    // NCBI's application reads and prints the versions before it loads the configuration.
+    let ended = match version {
+        Some(_) => None,
+        None => opened
+            .write_load(diagnostics)
+            .err()
+            .map(|error| error.to_string()),
+    };
+    let start_failed = opened.target.write_failed();
+    let (target, other) = match follows {
+        true => (Some(opened.target), None),
+        false => (None, Some(opened.target)),
+    };
+    let log = RunLog {
+        target,
+        start_failed,
     };
     Ok(CallerStart {
         ended,
         settings: opened.start.settings(),
         dry_run: matches!(preparse(words), Preparsed::Words { dryrun: true, .. }),
+        version,
         log,
-        target,
-        log_name: log_file(words).map(OsStr::to_os_string),
-        files: files.clone(),
+        target: other,
+        reading: opened.reading,
     })
 }
 
@@ -396,14 +591,28 @@ impl CallerStart {
         self.dry_run
     }
 
+    /// The text that the run prints to the command line's standard output in place of everything
+    /// after the start's opening, where the arguments have a version word (`-version`,
+    /// `-version-full`, `-version-full-xml`, `-version-full-json`): NCBI's application prints it
+    /// before the configuration load (which this start then did not make) and the arguments, exit
+    /// status 0 (`cli::ncbi_version_request`, which the command line's entry prints).
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
+
     /// The writer of the messages that the run writes for `cerr`: they go where the run's
     /// messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX, else `diagnostics`), as
-    /// they come.
-    pub fn sink<'a>(
-        &'a mut self,
-        diagnostics: &'a mut (dyn Write + Send),
-    ) -> impl Write + Send + 'a {
-        self.log.sink(diagnostics, true)
+    /// they come (`CallerSink`).
+    pub fn sink<'a>(&'a mut self, diagnostics: &'a mut (dyn Write + Send)) -> CallerSink<'a> {
+        CallerSink(self.log.sink(diagnostics, true))
+    }
+
+    /// Where the messages written to `sink` end up (`RunLog::place`): the file of `-logfile`, or
+    /// nowhere, where the run's messages go to its target (TBLASTX's, `run_messages_follow_log`),
+    /// else the caller's diagnostics. LOSAT Web tells its host where the run's messages go (line
+    /// WQA's sweep, D7, 2026-11-20).
+    pub fn messages_place(&self) -> TextPlace {
+        self.log.place()
     }
 
     /// Writes `text`, the message of a `NativeError` that ended the run, to the `-logfile` file
@@ -412,13 +621,34 @@ impl CallerStart {
         self.log.post_text(text);
     }
 
-    /// Hands the file of `-logfile` to the run's files (`RunFiles::deliver_log`) at the end of the
-    /// run.
-    pub fn finish(self) -> std::io::Result<()> {
-        match self.log.0.or(self.target) {
-            Some(target) => self.files.deliver_log(self.log_name.as_deref(), target),
-            None => Ok(()),
+    /// The reading of the arguments that the start's `-logfile` check made, which the run's reader
+    /// takes (`web_adapter::try_parse_cli`) in place of a reading of its own, once: `None` after
+    /// that, and where the check read none.
+    pub(crate) fn take_reading(&mut self) -> Option<Reading> {
+        self.reading.take()
+    }
+
+    /// The run's `-logfile` target, where the posts of an argument error go
+    /// (`web_adapter::try_parse_cli`), as the command line's go to its own: `cerr` without one.
+    pub(crate) fn target(&self) -> &DiagTarget {
+        match (&self.log.target, &self.target) {
+            (Some(target), _) | (None, Some(target)) => target,
+            (None, None) => &DiagTarget::Stderr,
         }
+    }
+
+    /// The end of a run that ended without an error, after its posts to the file of `-logfile`
+    /// (`RunLog::end`): where one failed, LOSAT's error of a failed write, as the command line's
+    /// (line RG-T item W2i).
+    pub fn log_end(&self) -> Result<(), String> {
+        self.log.end().map_err(|error| error.to_string())
+    }
+
+    /// Closes the file of `-logfile` at the end of the run, after its last message: an opening of
+    /// the run's file in a `Receiver`'s table (`RunFiles::log_target`), which the run's files give
+    /// their receiver when they end (`RunFiles::end`).
+    pub fn finish(self) {
+        drop((self.log, self.target));
     }
 }
 

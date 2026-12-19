@@ -1,0 +1,217 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: dlnAq.fa; dlnB.fa; dlnC.fa
+           3 sequences; 720 total letters
+
+
+
+Query= XX_000001.1 qZ
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+XX_000009.1 X copy in Y                                               218     5e-62  1
+YA_000001.1 Y protein                                                 20.8    0.014  1
+HB_000001.1 H protein                                                 13.9    1.6    1
+
+
+>YA_000001.1 Y protein
+ XX_000009.1 X copy in Y
+Length=240
+
+ Score = 218 bits (470),  Expect = 5e-62
+ Identities = 4/80 (5%), Positives = 12/80 (15%), Gaps = 0/80 (0%)
+ Frame = +1/+1
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  180
+                    +      +        + T         R   ++       D     +    
+Sbjct  1    SKTNFPANSKRYIVAYFRNGMHCWHDTMPDACTIDQREQFVMYVGCVGTDPYQYSSYPVA  180
+
+Query  181  ELPDAAHHCSPPQDWHKMDL  240
+            +  +          W     
+Sbjct  181  DHKNNPLEKIMNNTWTGAPQ  240
+
+
+ Score = 192 bits (413),  Expect = 4e-54
+ Identities = 6/80 (8%), Positives = 14/80 (18%), Gaps = 0/80 (0%)
+ Frame = -1/-1
+
+Query  240  QIHFMPILRRRTMMSSIRQFRFPISQGNHFINLFTISRQNGMPTHTSVNMTTIGSVTVTR  61
+                 P +        +      + +    I   T +  N + T  +      G +    
+Sbjct  240  LRSTGPGVVHNFFQRVVFMISNRVRRVLVRIGTNTTNVHNKLFTLINGTSIRHGIMPTMH  61
+
+Query  60   VTNIKQTFTVRGTMPGTTNT  1
+                                
+Sbjct  60   TVTKVSNNVTFRVSRKVGFR  1
+
+
+ Score = 183 bits (394),  Expect = 2e-51
+ Identities = 6/79 (8%), Positives = 15/79 (19%), Gaps = 0/79 (0%)
+ Frame = -3/-3
+
+Query  238  DPFYANPAAENNDEQHPAVPVPNQPG*SFYQPVYDQQTEWYANAYERKYDnnr*rnrNAG  59
+                +   +            P +      +  ++Q+T    +A +           NA 
+Sbjct  238  AEHRSRCCS*FFPAGCFYDQQPGKKSTGTDRYQHNQRT*QTVHADQWYKHPAWYHANNAY  59
+
+Query  58   NKHQTDVHRKRYHARYDEH  2
+                               
+Sbjct  58   RYESKQQCNV*S*PESWF*  2
+
+
+ Score = 163 bits (350),  Expect = 2e-45
+ Identities = 10/79 (13%), Positives = 21/79 (27%), Gaps = 0/79 (0%)
+ Frame = +2/+2
+
+Query  2    VFVVPGMVPLTVNVCLMFVTRVTVTLPIVVIFTLVCVGIPFCLLIVNRLIK*LPWLIGNR  181
+            +     +      +       +   +P  ++  L+ V    C L+V   I+    L    
+Sbjct  2    LKPTFRLTLNVTLLLTFVTVCIVGMIPCRMLVPLISVNSLLCTLVVLVPIRTSTLLTRLL  181
+
+Query  182  NCRMlliivlrrriGIKWI  238
+              +      L    G    
+Sbjct  182  IIKTTRWKKL*TTPGPVLR  238
+
+
+ Score = 116 bits (248),  Expect(2) = 2e-35
+ Identities = 4/54 (7%), Positives = 6/54 (11%), Gaps = 0/54 (0%)
+ Frame = -2/-2
+
+Query  164  RVIILSTCLRSADRMVCQRIRA*I*QQSVA*P*RG*QTSNRRSP*EVPCQVRRT  3
+                 S   +      C R         V+                        
+Sbjct  164  EYWYGSVPTQPTYITNCSR*SMVQASGMVSCQQCIPLRK*ATM*RLELAGKLVL  3
+
+
+ Score = 30.9 bits (61),  Expect(2) = 2e-35
+ Identities = 1/11 (9%), Positives = 1/11 (9%), Gaps = 0/11 (0%)
+ Frame = -2/-2
+
+Query  239  RSILCQSCGGE  207
+                 Q     
+Sbjct  239  CGAPVQVLFII  207
+
+
+ Score = 90.9 bits (192),  Expect(2) = 3e-31
+ Identities = 3/40 (8%), Positives = 6/40 (15%), Gaps = 0/40 (0%)
+ Frame = +3/+3
+
+Query  120  HSVC*S*TG**NDYPG*LGTGTAGCCSSLFSAAGLA*NGS  239
+              V               G  +    +       L    +
+Sbjct  120  CYVRWLCWYRSVPVLFLPGC*S*KQPAGKNYEQHLDRCSA  239
+
+
+ Score = 42.8 bits (87),  Expect(2) = 3e-31
+ Identities = 0/17 (0%), Positives = 2/17 (12%), Gaps = 0/17 (0%)
+ Frame = +3/+3
+
+Query  3   CSSYLAWYLLR*TSV*C  53
+            +            +  
+Sbjct  3   *NQLSG*L*TLHCCLLS  53
+
+
+ Score = 14.4 bits (25),  Expect = 1.2
+ Identities = 1/13 (8%), Positives = 3/13 (23%), Gaps = 0/13 (0%)
+ Frame = -2/+1
+
+Query  155  ILSTCLRSADRMV  117
+            ++       D   
+Sbjct  121  VMYVGCVGTDPYQ  159
+
+
+ Score = 14.4 bits (25),  Expect = 1.2
+ Identities = 1/13 (8%), Positives = 2/13 (15%), Gaps = 0/13 (0%)
+ Frame = +1/-2
+
+Query  121  ILSADRKQVDKMI  159
+              S   +      
+Sbjct  155  YGSVPTQPTYITN  117
+
+
+ Score = 11.6 bits (19),  Expect = 8.0
+ Identities = 1/5 (20%), Positives = 2/5 (40%), Gaps = 0/5 (0%)
+ Frame = -3/+1
+
+Query  34   RKRYH  20
+             +R  
+Sbjct  103  DQREQ  117
+
+
+ Score = 11.6 bits (19),  Expect = 8.1
+ Identities = 0/5 (0%), Positives = 1/5 (20%), Gaps = 0/5 (0%)
+ Frame = +1/-3
+
+Query  103  RMRWH  117
+             +   
+Sbjct  34   NV*S*  20
+
+
+>YA_000001.1 Y protein
+ XX_000009.1 X copy in Y
+Length=240
+
+ Score = 20.8 bits (39),  Expect = 0.014
+ Identities = 6/25 (24%), Positives = 16/25 (64%), Gaps = 0/25 (0%)
+ Frame = +2/+2
+
+Query  35   VNVCLMFVTRVTVTLPIVVIFTLVC  109
+            V VC++ +    + +P++ + +L+C
+Sbjct  53   VTVCIVGMIPCRMLVPLISVNSLLC  127
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=240
+
+ Score = 13.9 bits (24),  Expect = 1.6
+ Identities = 6/15 (40%), Positives = 8/15 (53%), Gaps = 0/15 (0%)
+ Frame = -3/-3
+
+Query  46  TDVHRKRYHARYDEH  2
+           TDV++       DEH
+Sbjct  70  TDVYQI*RKTEPDEH  26
+
+
+ Score = 12.1 bits (20),  Expect = 5.9
+ Identities = 3/3 (100%), Positives = 3/3 (100%), Gaps = 0/3 (0%)
+ Frame = +1/+3
+
+Query  52   VCY  60
+            VCY
+Sbjct  180  VCY  188
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 12675
+
+
+  Database: dlnAq.fa
+    Posted date:  Nov 30, 2026  5:28 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnB.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnC.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

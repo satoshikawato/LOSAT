@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>deltablast</program>
+      <version>DELTABLAST 2.17.0+</version>
+      <reference>Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) &quot;Domain enhanced lookup time accelerated BLAST&quot;, Biology Direct 7:12.</reference>
+      <search-target>
+        <Target>
+          <subjects>Subject_1</subjects>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <cbs>1</cbs>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <bl2seq>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>qserp mutated serpin consensus</query-title>
+              <query-len>364</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>pk1</id>
+                      <title>pk1 unrelated kinase</title>
+                    </HitDescr>
+                  </description>
+                  <len>730</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>17.8865</bit-score>
+                      <score>36</score>
+                      <evalue>0.84936</evalue>
+                      <identity>6</identity>
+                      <positive>12</positive>
+                      <query-from>186</query-from>
+                      <query-to>213</query-to>
+                      <hit-from>411</hit-from>
+                      <hit-to>439</hit-to>
+                      <align-len>29</align-len>
+                      <gaps>1</gaps>
+                      <qseq>HSVQV-SMMYQYGKFRDAEDEHLDAQALE</qseq>
+                      <hseq>ETGKVIKFMTDKEMYCEFVFETVFSHALE</hseq>
+                      <midline> + +V   M     + +   E + + ALE</midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>2</num>
+                      <bit-score>17.5013</bit-score>
+                      <score>35</score>
+                      <evalue>1.19842</evalue>
+                      <identity>3</identity>
+                      <positive>10</positive>
+                      <query-from>82</query-from>
+                      <query-to>110</query-to>
+                      <hit-from>679</hit-from>
+                      <hit-to>719</hit-to>
+                      <align-len>41</align-len>
+                      <gaps>12</gaps>
+                      <qseq>LKLARRLFVTKG------LTAKE------DFPDLAKNYYDA</qseq>
+                      <hseq>LSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQS</hseq>
+                      <midline>L +  +++  +                   F D     + +</midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>3</num>
+                      <bit-score>17.1161</bit-score>
+                      <score>34</score>
+                      <evalue>1.47336</evalue>
+                      <identity>4</identity>
+                      <positive>7</positive>
+                      <query-from>84</query-from>
+                      <query-to>109</query-to>
+                      <hit-from>668</hit-from>
+                      <hit-to>687</hit-to>
+                      <align-len>26</align-len>
+                      <gaps>6</gaps>
+                      <qseq>LARRLFVTKGLTAKEDFPDLAKNYYD</qseq>
+                      <hseq>SANSIYTNI------PFLSIVSKMYD</hseq>
+                      <midline> A  ++          F  +    YD</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>35</hsp-len>
+                  <eff-space>228655</eff-space>
+                  <kappa>0.0614651420748347</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>qserp mutated serpin consensus</query-title>
+              <query-len>364</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>pk1</id>
+                      <title>pk1 unrelated kinase</title>
+                    </HitDescr>
+                  </description>
+                  <len>730</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>17.3243</bit-score>
+                      <score>33</score>
+                      <evalue>1.51448</evalue>
+                      <identity>7</identity>
+                      <positive>13</positive>
+                      <query-from>335</query-from>
+                      <query-to>361</query-to>
+                      <hit-from>96</hit-from>
+                      <hit-to>122</hit-to>
+                      <align-len>27</align-len>
+                      <gaps>0</gaps>
+                      <qseq>SSPVEFNADRPILFLIVDDTTKTILFP</qseq>
+                      <hseq>STPYNFNRNKKKRPITIDENQFATLNP</hseq>
+                      <midline>S+P  FN ++    + +D+     L P</midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>2</num>
+                      <bit-score>16.9391</bit-score>
+                      <score>32</score>
+                      <evalue>2.04658</evalue>
+                      <identity>14</identity>
+                      <positive>20</positive>
+                      <query-from>90</query-from>
+                      <query-to>129</query-to>
+                      <hit-from>589</hit-from>
+                      <hit-to>637</hit-to>
+                      <align-len>49</align-len>
+                      <gaps>9</gaps>
+                      <qseq>VTKGLTAKEDFPDLA-----KNYYDAH---VESVGFAN-PHAAAATINN</qseq>
+                      <hseq>VIDGITGQPKMIDFGLIVPCKKYYNFKCWGTDERFFSNHPHTAPEFINS</hseq>
+                      <midline>V  G+T +    D       K YY+      +   F+N PH A   IN+</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>35</hsp-len>
+                  <eff-space>228655</eff-space>
+                  <kappa>0.0418285665686559</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </bl2seq>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

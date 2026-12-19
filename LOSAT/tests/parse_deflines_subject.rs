@@ -4,13 +4,15 @@
 //!
 //! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id: of
 //! two subjects with one id it shows the first for both, a subject with the id of a query is shown
-//! with the query's title, and an accession with a version and the same accession without one are
-//! one sequence (probe `DI7/ws/pd_sub.py`, 2026-11-01). A record given as both query and subject is
-//! searched, except where NCBI stops (BLASTX, TBLASTN) or draws its masks at the other record's
-//! places (outfmt 0; probe `DI7/ws/pd_self.py`, DECISIONS 15, 19). The reports that NCBI writes as
-//! LOSAT does are the `pd.*` rows of `tests/outfmt0_manifest.tsv`.
+//! with the query's title, and a subject's accession without a version is one sequence with the
+//! query's version of it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
+//! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is
+//! searched, except where NCBI stops (BLASTX, TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
+//! 19); outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and whose range
+//! meets it, as NCBI does (line RG-KB item 12d, 2026-11-29). The reports that NCBI writes as LOSAT
+//! does are the `pd.*` rows of `tests/outfmt0_manifest.tsv`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod temp_support;
@@ -83,30 +85,6 @@ fn run_with(
     extra: &[&str],
 ) -> (i32, Vec<u8>, String) {
     let dir = temp_dir(tag);
-    run_in(
-        &dir,
-        program,
-        query_letters,
-        subject_letters,
-        queries,
-        subjects,
-        outfmt,
-        extra,
-    )
-}
-
-/// `run_with` in the directory `dir` (the same files for every call).
-#[allow(clippy::too_many_arguments)]
-fn run_in(
-    dir: &std::path::Path,
-    program: &str,
-    query_letters: &str,
-    subject_letters: &str,
-    queries: &[&str],
-    subjects: &[&str],
-    outfmt: &str,
-    extra: &[&str],
-) -> (i32, Vec<u8>, String) {
     let write = |name: &str, deflines: &[&str], letters: &str| {
         let path = dir.join(format!("{program}.{name}"));
         let text: String = deflines
@@ -137,9 +115,21 @@ fn run_in(
 
 /// Asserts that every program refuses the deflines `queries` and `subjects` with `expected` in its
 /// message, before any byte of outfmt `outfmt`. A protein accession (`NP_`) on nucleotide letters
-/// reads the same as the program's molecule (DECISIONS 7), so one name serves every program.
+/// reads identically across programs, so one name serves every program.
 fn refused(tag: &str, queries: &[&str], subjects: &[&str], outfmt: &str, expected: &str) {
-    for (program, query_letters, subject_letters) in PROGRAMS {
+    refused_by(&PROGRAMS, tag, queries, subjects, outfmt, expected);
+}
+
+/// `refused` by the programs `programs` (of `PROGRAMS`) alone.
+fn refused_by(
+    programs: &[(&str, &str, &str)],
+    tag: &str,
+    queries: &[&str],
+    subjects: &[&str],
+    outfmt: &str,
+    expected: &str,
+) {
+    for &(program, query_letters, subject_letters) in programs {
         let (status, stdout, stderr) = run(
             tag,
             program,
@@ -180,17 +170,28 @@ fn two_subjects_with_one_accession_with_and_without_a_version_are_refused() {
     );
 }
 
+// BLASTN, BLASTP and TBLASTX write a `-subject` record that NCBI's scope finds as a query, as
+// NCBI's reports write it (line RG-XT item X7-6): the rows `db.x76.{blastn,blastp,tblastx}.own_lcl.*`
+// (a record found by its own id, the case `title` below), `db.x76.{blastn,blastp,tblastx}.qeqs.f6`
+// and `db.x76.{blastn,blastp,tblastx}.gen.f6` (the cases `qeqs` and `gen`, on these records) hold
+// NCBI's bytes, and the rows `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.weak_unver.p2.f1`,
+// `db.x76.blastp.own_pdb.p1.f2` and `db.x76.blastp.own_lcl.p2.f3` those of BLASTP's query-anchored
+// writer, which formats 1 to 4 share. BLASTX and TBLASTN, where NCBI stops with `eBadAlignment`
+// (the query and the record are of two molecule types), refuse it.
 #[test]
-fn a_query_and_a_subject_with_one_id_are_refused() {
+fn blastx_and_tblastn_refuse_a_query_and_a_subject_with_one_id() {
+    let mappers = &PROGRAMS[2..4];
     // Other titles, or other letters: another record.
-    refused(
+    refused_by(
+        mappers,
         "title",
         &["same1 a"],
         &["same1 b"],
         "6",
         "a query and a subject record have the Seq-id lcl|same1",
     );
-    refused(
+    refused_by(
+        mappers,
         "qeqs",
         &["q1 a", "same1 b"],
         &["s1 x", "lcl|same1 y"],
@@ -198,7 +199,8 @@ fn a_query_and_a_subject_with_one_id_are_refused() {
         "a query and a subject record have the Seq-id lcl|same1",
     );
     // A generated id is an id like the others (`Subject_1`, `Query_1`).
-    refused(
+    refused_by(
+        mappers,
         "gen",
         &["Subject_1 a"],
         &[""],
@@ -207,54 +209,119 @@ fn a_query_and_a_subject_with_one_id_are_refused() {
     );
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253
-// ```c++
-//         formatter.PrintProlog();
-// ```
-// BLASTP's query-anchored formats 1 to 4 read the queries as outfmt 0 does: the refusal of a query
-// with a subject's id comes with the query's batch, after the prolog that NCBI's application writes
-// before its first batch, the same bytes as outfmt 0's (line RG T3a review D3). The reference bytes
-// are LOSAT's own outfmt 0 run, which is LOSAT's refusal too, not bytes of NCBI's.
+// The pairwise report (outfmt 0) of BLASTN and BLASTP shows a `-subject` record that NCBI's scope
+// finds as a query with the query's title, in its heading and its description line, and not the
+// record's own title (line RG-XT item X7-6 fix round F3, review RR-a3 N1): a record without an id
+// (generated id `lcl|Subject_1`) found by the query `>Subject_1 a`, and the record
+// `lcl|Subject_1 subjtitle` found by the query `lcl|Subject_1 later`. The rows
+// `db.x76.{blastn,blastp}.gen.f0` and `db.x76.blastp.subj1_titled.f0` hold NCBI's bytes.
 #[test]
-fn blastp_formats_1_to_4_refuse_a_query_with_a_subject_s_id_after_outfmt_0_s_prolog() {
-    // One directory: the prolog names the subject file.
-    let dir = temp_dir("anchored");
-    let refuse = |outfmt: &str| {
-        run_in(
-            &dir,
-            "blastp",
-            PROTEIN,
-            PROTEIN,
-            &["same1 a"],
-            &["same1 b"],
-            outfmt,
-            &[],
-        )
-    };
-    let (status, prolog, stderr) = refuse("0");
-    assert_eq!(status, 1, "{stderr}");
-    assert!(prolog.starts_with(b"BLASTP 2.17.0+\n"));
-    assert!(!prolog.windows(6).any(|window| window == b"Query="));
-    for outfmt in ["1", "2", "3", "4"] {
-        let (status, stdout, stderr) = refuse(outfmt);
-        assert_eq!(status, 1, "outfmt {outfmt}: {stderr}");
-        assert_eq!(stdout, prolog, "outfmt {outfmt}");
-        assert!(
-            stderr.contains("a query and a subject record have the Seq-id lcl|same1"),
-            "outfmt {outfmt}: {stderr}"
-        );
+fn blastn_and_blastp_outfmt_0_show_a_subject_found_as_a_query_with_the_query_s_title() {
+    for &(program, query_letters, subject_letters) in &PROGRAMS[..2] {
+        for (tag, queries, subjects, title, own_title) in [
+            ("gen0", ["Subject_1 a"], [""], "a", None),
+            (
+                "titled0",
+                ["lcl|Subject_1 later"],
+                ["lcl|Subject_1 subjtitle"],
+                "later",
+                Some("subjtitle"),
+            ),
+        ] {
+            let (status, stdout, stderr) = run(
+                tag,
+                program,
+                query_letters,
+                subject_letters,
+                &queries,
+                &subjects,
+                "0",
+            );
+            assert_eq!(status, 0, "{program} {tag}: {stderr}");
+            let stdout = String::from_utf8_lossy(&stdout);
+            let lines: Vec<&str> = stdout.lines().collect();
+            let heading = format!("> {title}");
+            let headings: Vec<&str> = lines
+                .iter()
+                .copied()
+                .filter(|line| line.starts_with('>'))
+                .collect();
+            assert_eq!(headings, [heading.as_str()], "{program} {tag}: {stdout}");
+            let table = lines
+                .iter()
+                .position(|line| line.starts_with("Sequences producing significant alignments:"))
+                .unwrap_or_else(|| panic!("{program} {tag}: {stdout}"));
+            assert!(
+                lines[table + 2].starts_with(&format!("{title} ")),
+                "{program} {tag}: {stdout}"
+            );
+            if let Some(own_title) = own_title {
+                assert!(!stdout.contains(own_title), "{program} {tag}: {stdout}");
+            }
+        }
     }
 }
 
+// NCBI BLAST+ 2.17.0 on these records (probe of fix round 1 of line RG-X item X7-1w,
+// fix1/tests_probe): a subject `NP_000001` beside a query `NP_000001.1` is shown as the query
+// (BLASTN, BLASTP, TBLASTX: sseqid `ref|NP_000001.1|`), which LOSAT writes (line RG-XT item X7-6,
+// the rows `db.x76.{blastn,blastp,tblastx}.weak_unver.p2.f6`); BLASTX and TBLASTN stop with a C++
+// exception (rc 255) either way, and LOSAT refuses.
 #[test]
-fn a_query_and_a_subject_with_one_accession_with_and_without_a_version_are_refused() {
-    refused(
+fn blastx_and_tblastn_refuse_a_subject_without_a_version_beside_the_query_s_version() {
+    refused_by(
+        &PROGRAMS[2..4],
         "qver",
-        &["NP_000001 a"],
-        &["NP_000001.1 x"],
+        &["NP_000001.1 a"],
+        &["NP_000001 x"],
         "6",
         "a query and a subject record have the Seq-id",
     );
+}
+
+// The other way, a subject `NP_000001.1` beside a query `NP_000001` is shown as itself: NCBI's
+// bytes in BLASTN, BLASTP and TBLASTX; in BLASTX and TBLASTN NCBI's stop where it makes the
+// Seq-align of two ids that match (rc 255, nothing on stdout; fix round 2 of X7-1w, probe mq).
+#[test]
+fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "qunv",
+            program,
+            query_letters,
+            subject_letters,
+            &["NP_000001 a"],
+            &["NP_000001.1 x"],
+            "6",
+        );
+        let expected: &str = match program {
+            "blastn" => "NP_000001\tNP_000001.1\t100.000\t78\t0\t0\t1\t78\t1\t78\t1.01e-40\t145\n",
+            "blastp" => "NP_000001\tNP_000001.1\t100.000\t50\t0\t0\t1\t50\t1\t50\t1.86e-39\t108\n",
+            "tblastx" => concat!(
+                "NP_000001\tNP_000001.1\t100.000\t26\t0\t0\t1\t78\t1\t78\t2.02e-18\t68.4\n",
+                "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t2\t76\t2\t76\t9.89e-18\t66.1\n",
+                "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t76\t2\t76\t2\t2.56e-17\t64.8\n",
+                "NP_000001\tNP_000001.1\t100.000\t26\t0\t0\t78\t1\t78\t1\t3.52e-17\t64.3\n",
+                "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t77\t3\t77\t3\t4.13e-15\t57.4\n",
+                "NP_000001\tNP_000001.1\t100.000\t8\t0\t0\t3\t26\t3\t26\t9.14e-05\t23.1\n",
+            ),
+            _ => {
+                assert_eq!(status, 255, "{program}: {stderr}");
+                assert!(stdout.is_empty(), "{program}: stdout");
+                // NCBI's `CAnnotMapperException::eBadAlignment` report in LOSAT's words.
+                assert_eq!(
+                    stderr,
+                    "Error: Segment lengths in std-seg alignment are inconsistent with sequence \
+                     types\n\n",
+                    "{program}"
+                );
+                continue;
+            }
+        };
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&stdout), expected, "{program}");
+        assert!(stderr.is_empty(), "{program}: {stderr}");
+    }
 }
 
 #[test]
@@ -329,7 +396,10 @@ fn blastx_and_tblastn_refuse_one_id_after_the_records_messages() {
     let (nucleotides, protein) = (hyphen(NUCLEOTIDES), hyphen(PROTEIN));
     let nucleotide_title = "same1 x ACGTACGTACGTACGTACGTACGT";
     let protein_title = "same1 t ACDEFGHIKLMNPQRSTVWYACDEFGHIKLMNPQRSTVWYACDEFGHIKLMN";
-    let hyphens = "CFastaReader: Hyphens are invalid and will be ignored around line 2\n";
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let hyphens = losat::wording::losat_text(
+        "CFastaReader: Hyphens are invalid and will be ignored around line 2\n",
+    );
     let nucleotide_warning = "FASTA-Reader: Title ends with at least 20 valid nucleotide characters.  Was the sequence accidentally put in the title line?\n";
     let protein_warning = "FASTA-Reader: Title ends with at least 50 valid amino acid characters.  Was the sequence accidentally put in the title line?\n";
     for (program, query, subject) in [
@@ -365,12 +435,12 @@ fn blastx_and_tblastn_refuse_one_id_after_the_records_messages() {
     }
 }
 
-// DECISIONS 19 (b), (e): outfmt 0 is refused by the record's masks, not by the option: a run of one
-// letter for the default DUST and SEG, lower case in either copy for `-lcase_masking`. A record
-// without masks, and the other formats, are searched.
+// Line RG-KB item 12d (2026-11-29; it was refused, DECISIONS 19 (b), (e)): outfmt 0 of one record
+// as a query and a subject with masks is written, a run of one letter for the default DUST and SEG,
+// lower case in either copy for `-lcase_masking`, as the record without masks and the other
+// formats are (the bytes: the `pd.self.*` rows of `tests/outfmt0_manifest.tsv`).
 #[test]
-fn outfmt_0_refuses_one_record_with_masks_only() {
-    const MASKED: &str = "both a query and a subject";
+fn outfmt_0_of_one_record_with_masks_is_written() {
     let nucleotides = format!("{NUCLEOTIDES}{}{NUCLEOTIDES}", "A".repeat(64));
     let protein = format!("{PROTEIN}{}{PROTEIN}", "Q".repeat(40));
     let lower = NUCLEOTIDES.to_ascii_lowercase();
@@ -380,8 +450,16 @@ fn outfmt_0_refuses_one_record_with_masks_only() {
         ("tblastx", &nucleotides, "-seg", NUCLEOTIDES, &lower),
         ("blastp", &protein, "-seg", PROTEIN, &lower_protein),
     ] {
-        let run_it = |outfmt: &str, extra: &[&str]| {
-            run_with(
+        let written = |(status, stdout, stderr): (i32, Vec<u8>, String), what: &str| {
+            let stdout = String::from_utf8_lossy(&stdout);
+            assert_eq!(status, 0, "{program} {what}: {stderr}");
+            assert!(
+                stdout.contains("Query= same1"),
+                "{program} {what}: {stdout}"
+            );
+        };
+        for (outfmt, filter) in [("0", "yes"), ("0", "no"), ("6", "yes")] {
+            let run = run_with(
                 "selfmask",
                 program,
                 letters,
@@ -389,20 +467,20 @@ fn outfmt_0_refuses_one_record_with_masks_only() {
                 &["same1 a"],
                 &["same1 a"],
                 outfmt,
-                extra,
-            )
-        };
-        let (status, _, stderr) = run_it("0", &[off, "yes"]);
-        assert_eq!(status, 1, "{program}: {stderr}");
-        assert!(stderr.contains(MASKED), "{program}: {stderr}");
-        let (status, _, stderr) = run_it("0", &[off, "no"]);
-        assert_eq!(status, 0, "{program}: {stderr}");
-        let (status, _, stderr) = run_it("6", &[off, "yes"]);
-        assert_eq!(status, 0, "{program}: {stderr}");
-        // Lower case in one copy only: one record, whose masks are the lower case of either.
-        for (query, subject, masked) in
-            [(lcase, lower_letters.as_str(), true), (lcase, lcase, false)]
-        {
+                &[off, filter],
+            );
+            if outfmt == "0" {
+                written(run, &format!("{off} {filter}"));
+            } else {
+                assert_eq!(run.0, 0, "{program} outfmt 6: {}", run.2);
+            }
+        }
+        // Lower case in one copy, in both or in neither, with and without the option.
+        for (query, subject) in [
+            (lcase, lower_letters.as_str()),
+            (lower_letters.as_str(), lcase),
+            (lcase, lcase),
+        ] {
             for option in [true, false] {
                 let with_option = [off, "no", "-lcase_masking"];
                 let without_option = [off, "no"];
@@ -411,7 +489,7 @@ fn outfmt_0_refuses_one_record_with_masks_only() {
                 } else {
                     &without_option
                 };
-                let (status, _, stderr) = run_with(
+                let run = run_with(
                     "selflc",
                     program,
                     query,
@@ -421,9 +499,7 @@ fn outfmt_0_refuses_one_record_with_masks_only() {
                     "0",
                     extra,
                 );
-                let refused = masked && option;
-                assert_eq!(status, i32::from(refused), "{program}: {stderr}");
-                assert_eq!(stderr.contains(MASKED), refused, "{program}: {stderr}");
+                written(run, &format!("lcase {option}"));
             }
         }
     }
@@ -463,14 +539,14 @@ fn the_same_files_without_the_option_are_searched() {
 /// (probe `ncbi-parity-20261019/SM/subnodef`, the `*.s.*.pd.f11` runs of the five programs).
 fn no_defline_archive(line: u64) -> String {
     format!(
-        "Blast4-archive ::= {{\n  request {{\n    body get-request-info {{\n      request-id \"Error\"\n    }}\n  }},\n  results {{\n  }},\n  messages {{\n    {{\n      code 2,\n      message \"BLAST query/options error: Query input doesn't start with a\n defline or comment, line {line}\"\n    }},\n    {{\n      code 2,\n      message \"Please refer to the BLAST+ user manual.\"\n    }}\n  }}\n}}\n"
+        "Blast4-archive ::= {{\n  request {{\n    body get-request-info {{\n      request-id \"Error\"\n    }}\n  }},\n  results {{\n  }},\n  messages {{\n    {{\n      code 2,\n      message \"LOSAT query/options error: Query input doesn't start with a\n defline or comment, line {line}\"\n    }},\n    {{\n      code 2,\n      message \"Please refer to the LOSAT user manual.\"\n    }}\n  }}\n}}\n"
     )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:209-214 and
 // c++/src/app/blast/blast_app_util.hpp:172-176: the subjects' `GetAllSeqs` turns the reader's
 // `eNoDefline` into a `CInputException` (the NUL of `ends` stays in the text on standard error,
-// the archive drops it); the queries keep the reader's `BLAST query error` (blast_app_util.hpp:
+// the archive drops it); the queries keep the reader's `LOSAT query error` (NCBI's `BLAST query error`) (blast_app_util.hpp:
 // 181-184). The subjects are read first. Expected bytes: NCBI 2.17.0 n1 (probe `SM/subnodef`).
 #[test]
 fn a_subject_without_a_first_defline_ends_with_the_input_error_of_get_all_seqs() {
@@ -520,8 +596,8 @@ fn a_subject_without_a_first_defline_ends_with_the_input_error_of_get_all_seqs()
         };
         for (subject, line) in &subjects {
             let message = format!(
-                "BLAST query/options error: Query input doesn't start with a defline or comment, \
-                 line {line}\0\nPlease refer to the BLAST+ user manual.\n"
+                "LOSAT query/options error: Query input doesn't start with a defline or comment, \
+                 line {line}\0\nPlease refer to the LOSAT user manual.\n"
             );
             for threads in ["1", "4", "8", "16"] {
                 for query in [&clean_query, &bad_query] {
@@ -541,14 +617,17 @@ fn a_subject_without_a_first_defline_ends_with_the_input_error_of_get_all_seqs()
             }
         }
         let got = search(&bad_query, &clean_subject, "6", "1");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             got,
             (
                 1,
                 String::new(),
-                "BLAST query error: CFastaReader: Input doesn't start with a defline or comment \
-                 around line 1\n"
-                    .to_string()
+                losat::wording::losat_text(
+                    "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
+                     around line 1\n"
+                )
+                .into_owned()
             ),
             "{program} query"
         );
@@ -556,14 +635,6 @@ fn a_subject_without_a_first_defline_ends_with_the_input_error_of_get_all_seqs()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
-// ```c++
-//     } CATCH_ALL(status)
-//
-//     if(!m_Bah.GetMessages().empty()) {
-//     	const CArgs & a = GetArgs();
-//     	PrintErrorArchive(a, m_Bah.GetMessages());
-//     }
-// ```
 // The `Run` of each of the five programs ends so. `CATCH_ALL` posts the error, which the handler
 // writes to standard error at once (blast_aux.cpp:1155-1159), before `PrintErrorArchive` writes the
 // error archive: in one stream of both (`2>&1`) the error comes between the archives written
@@ -587,7 +658,7 @@ fn the_error_comes_before_its_error_archive_in_one_stream() {
         let cases: [(&PathBuf, &str, usize); 2] = [
             (
                 &bad_gi,
-                "BLAST query error: Could not construct seq-id from 'gi|abc'\n",
+                "LOSAT query error: Could not construct seq-id from 'gi|abc'\n",
                 1,
             ),
             (
@@ -713,10 +784,12 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
     };
     for threads in ["1", "4"] {
         for (query, line) in &no_defline {
-            let message = format!(
-                "BLAST query error: CFastaReader: Input doesn't start with a defline or comment \
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            let message = losat::wording::losat_text(&format!(
+                "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
                  around line {line}\n"
-            );
+            ))
+            .into_owned();
             for outfmt in ["5", "11", "15", "16"] {
                 let (status, stdout, stderr) = search(query, outfmt, threads, None);
                 assert_eq!(
@@ -735,7 +808,7 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
                 (status, stderr.as_str()),
                 (
                     1,
-                    "BLAST query error: Could not construct seq-id from 'gi|abc'\n"
+                    "LOSAT query error: Could not construct seq-id from 'gi|abc'\n"
                 ),
                 "gi|abc outfmt {outfmt} n{threads}"
             );
@@ -756,12 +829,14 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
         // same two files).
         let (status, stdout, stderr) = search(&bad_gi, "5", threads, Some("1"));
         let frozen = |extension: &str| {
-            std::fs::read(
+            // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            let bytes = std::fs::read(
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                     .join("tests/fixtures/outfmt16")
                     .join(format!("prescan_badgi_blastx_5.{extension}")),
             )
-            .unwrap()
+            .unwrap();
+            losat::wording::losat_output_bytes(&bytes).into_owned()
         };
         let code = String::from_utf8(frozen("rc")).unwrap();
         assert_eq!(
@@ -782,7 +857,8 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
 // rejection row `db.of1.bp.selfseg3.reject`) in the search that reports the query, before its
 // first byte (line RG T3a review 2 D3): a run of many queries takes the block search, which refuses
 // in the query's block, after the reports of the blocks before (NCBI's own bytes before its abort
-// depend on its buffers, so no prefix is NCBI's); the search of all queries refuses before any byte.
+// depend on its buffers, so no prefix is NCBI's); the search of all queries refuses before any byte
+// of a report, after the prolog that BLASTP writes before its first batch (line RG item T4b-f).
 // `BATCH_SIZE=1` and `LOSAT_X_BPQBLOCK=1` make each query a block of its own.
 #[test]
 fn blastp_query_anchored_abort_is_refused_in_the_block_that_reports_it() {
@@ -792,11 +868,11 @@ fn blastp_query_anchored_abort_is_refused_in_the_block_that_reports_it() {
     let mut queries = std::fs::read(of1.join("qa.fa")).unwrap();
     queries.extend(std::fs::read(of1.join("selfseg3.fa")).unwrap());
     std::fs::write(&query, queries).unwrap();
-    let run = |blocks: &str, threads: &str| {
+    let run_query = |query: &Path, blocks: &str, threads: &str| {
         let output = losat()
             .arg("blastp")
             .arg("-query")
-            .arg(&query)
+            .arg(query)
             .arg("-subject")
             .arg(of1.join("selfseg3.fa"))
             .args(["-parse_deflines", "-seg", "yes", "-outfmt", "1"])
@@ -811,20 +887,31 @@ fn blastp_query_anchored_abort_is_refused_in_the_block_that_reports_it() {
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
     };
+    let run = |blocks: &str, threads: &str| run_query(&query, blocks, threads);
+    // The prolog: the bytes before the first query's report of the run of the first query alone,
+    // which the search writes to its end.
+    let (status, alone, stderr) = run_query(&of1.join("qa.fa"), "0", "1");
+    assert_eq!(status, 0, "the first query alone: {stderr}");
+    let prolog = &alone[..alone.find("\n\nQuery=").expect("the first query's report")];
+    assert!(
+        prolog.starts_with(concat!("BLASTP (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n")),
+        "{alone}"
+    );
     let refusal =
         "the record lcl|selfseg3 is both a query and a subject under -parse_deflines and \
                    NCBI BLAST+ aborts on its query-anchored alignments";
     for threads in ["1", "4"] {
         let (status, stdout, stderr) = run("0", threads);
         assert_eq!(status, 1, "n{threads}: {stderr}");
-        assert!(stdout.is_empty(), "n{threads}: {stdout}");
+        assert_eq!(stdout, prolog, "n{threads}: exactly the prolog");
         assert!(stderr.contains(refusal), "n{threads}: {stderr}");
         let (status, stdout, stderr) = run("1", threads);
         assert_eq!(status, 1, "blocks n{threads}: {stderr}");
         assert!(stderr.contains(refusal), "blocks n{threads}: {stderr}");
         assert!(
-            stdout.starts_with("BLASTP 2.17.0+\n")
-                && stdout.contains("\nQuery= qa query protein alpha\n")
+            stdout
+                .strip_prefix(prolog)
+                .is_some_and(|reports| reports.starts_with("\n\nQuery= qa query protein alpha\n"))
                 && !stdout.contains("Query= selfseg3"),
             "blocks n{threads}: {stdout}"
         );
@@ -885,7 +972,8 @@ fn blastn_query_anchored_abort_is_refused_after_the_prolog() {
                 "outfmt {outfmt} n{threads}: {stderr}"
             );
             assert!(
-                stdout.starts_with("BLASTN 2.17.0+\n") && !stdout.contains("Query="),
+                stdout.starts_with(concat!("BLASTN (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
+                    && !stdout.contains("Query="),
                 "outfmt {outfmt} n{threads}: {stdout}"
             );
         }
@@ -896,7 +984,11 @@ fn blastn_query_anchored_abort_is_refused_after_the_prolog() {
 // `lcl|Query_1`) or display id (`bnqgi`: `gi|777|lcl|Query_1`) is the id NCBI BLAST+ gives the first
 // query read without `-parse_deflines`: NCBI's formats 1 to 4 show that query's title in its
 // description line (and its letters in the rows of the Seq-align id; probes `bn.t3b.d.qid.f1`,
-// `bn.t3b.d.qgi.f1`). BLASTN refuses them after its prolog; outfmt 0 is line RG item X7's.
+// `bn.t3b.d.qgi.f1`). Line RG item X7-1 (PD-LOSAT-NCBI-DEFECTS 1.128): so does its outfmt 0 (NCBI
+// BLAST+ 2.17.0, exit 0: `Query_1 bnq query` in the description line and the alignment's title,
+// identities of 299 of 299 where the sequence's own letters give 274 of 299; probe `bn.qid.f0` of
+// `x71/probe2` and `x71/fix2/of0`; rows `db.x7.bn.qid.f0.reject`, `db.x7.bn.qgi.f0.reject` hold
+// NCBI's bytes before the first query's report). BLASTN refuses them all after its prolog.
 #[test]
 fn blastn_query_anchored_refuses_a_database_sequence_named_as_a_query() {
     for (db, refusal) in [
@@ -914,14 +1006,11 @@ fn blastn_query_anchored_refuses_a_database_sequence_named_as_a_query() {
             let (status, stdout, stderr) = of1_run(&[
                 "blastn", "-task", "blastn", "-query", "bnq.fa", "-db", db, "-outfmt", outfmt,
             ]);
-            if outfmt == "0" {
-                assert_eq!(status, 0, "{db} outfmt 0: {stderr}");
-                continue;
-            }
             assert_eq!(status, 1, "{db} outfmt {outfmt}: {stderr}");
             assert!(stderr.contains(refusal), "{db} outfmt {outfmt}: {stderr}");
             assert!(
-                stdout.starts_with("BLASTN 2.17.0+\n") && !stdout.contains("Query="),
+                stdout.starts_with(concat!("BLASTN (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
+                    && !stdout.contains("Query="),
                 "{db} outfmt {outfmt}: {stdout}"
             );
         }
@@ -931,13 +1020,25 @@ fn blastn_query_anchored_refuses_a_database_sequence_named_as_a_query() {
 // Line RG T3c (PD-LOSAT-NCBI-DEFECTS 1.39): the same database sequences for BLASTX (`bxqid`, `bxqgi`:
 // proteins) and TBLASTX (`txqid`, `txqgi`). NCBI's merge of the Seq-align id throws (exit 255, probes
 // `bx.t3c.d.qid.f1`, `tx.t3c.d.qid.f1`), and for the display id its description line shows the query's
-// title (`tx.t3c.d.qgi.f1`). Both programs write their prolog before the search, as NCBI does, so the
-// refusal follows it.
+// title (`tx.t3c.d.qgi.f1`). Line RG item X7-1 (PD-LOSAT-NCBI-DEFECTS 1.128): their outfmt 0 shows
+// the query in the sequence's place (NCBI BLAST+ 2.17.0, exit 0: BLASTX `Query_1 bxq coding query
+// in six frames`, `Length=1229` for the protein of 125 letters; TBLASTX the query's title; probes
+// `bx.qid.f0`, `tx.qid.f0` of `x71/probe2` and `x71/fix2/of0`; rows `db.x7.bx.qid.f0.reject`,
+// `db.x7.tx.qid.f0.reject` and their `qgi` rows hold NCBI's bytes before the first query's report).
+// Both programs write their prolog before the search, as NCBI does, so the refusal follows it.
 #[test]
 fn blastx_and_tblastx_query_anchored_refuse_a_database_sequence_named_as_a_query() {
     for (program, prefix, version) in [
-        ("blastx", "bx", "BLASTX 2.17.0+\n"),
-        ("tblastx", "tx", "TBLASTX 2.17.0+\n"),
+        (
+            "blastx",
+            "bx",
+            concat!("BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"),
+        ),
+        (
+            "tblastx",
+            "tx",
+            concat!("TBLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"),
+        ),
     ] {
         let query = format!("{prefix}q.fa");
         for (db, refusal) in [
@@ -955,10 +1056,6 @@ fn blastx_and_tblastx_query_anchored_refuse_a_database_sequence_named_as_a_query
             for outfmt in ["0", "1", "3"] {
                 let (status, stdout, stderr) =
                     of1_run(&[program, "-query", &query, "-db", &db, "-outfmt", outfmt]);
-                if outfmt == "0" {
-                    assert_eq!(status, 0, "{program} {db} outfmt 0: {stderr}");
-                    continue;
-                }
                 assert_eq!(status, 1, "{program} {db} outfmt {outfmt}: {stderr}");
                 assert!(
                     stderr.contains(refusal),
@@ -1014,14 +1111,16 @@ fn tblastx_query_anchored_writes_one_record_as_a_query_and_a_subject() {
 }
 
 /// NCBI BLAST+ 2.17.0's standard error where its merge of a query-anchored section throws at
-/// `file`, `line`, in `function`, with `message` (`CATCH_ALL`'s report, exit 255).
+/// `file`, `line`, in `function`, with `message` (`CATCH_ALL`'s report, exit 255), in LOSAT's
+/// words (NCBI's text through `losat::wording`, AGENTS.md rule 8).
 fn merge_exception(file: &str, line: u32, function: &str, message: &str) -> String {
-    format!(
+    losat::wording::losat_text(&format!(
         "Error: NCBI C++ Exception:\n    T0 \"/home/coremake/release_build/build/\
          PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_\
          1751374548/c++/compilers/unix/../../src/objtools/alnmgr/{file}\", line {line}: Error: \
          (CAlnException::eMergeFailure) ncbi::objects::{function}() - {message}\n\n"
-    )
+    ))
+    .into_owned()
 }
 
 // Line RG T3c fix 2 (PD-LOSAT-NCBI-DEFECTS 1.39, rule 2): `txrep2.fa` is one record of two copies of a
@@ -1114,7 +1213,10 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
             };
             assert_eq!(status, 255, "{what}: {stderr}");
             assert_eq!(&stderr, exception, "{what}");
-            assert!(stdout.starts_with("TBLASTX 2.17.0+\n"), "{what}: {stdout}");
+            assert!(
+                stdout.starts_with(concat!("TBLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n")),
+                "{what}: {stdout}"
+            );
             // The report ends with the query's description table, before its alignments.
             let last = &stdout[stdout.rfind("\n\n\nQuery= ").expect("a query's report")..];
             assert!(
@@ -1137,6 +1239,185 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
                 outputs[0], outputs[1],
                 "{query} outfmt {outfmt}: n1 and n4 differ"
             );
+        }
+    }
+}
+
+/// DELTABLAST `-save_pssm_after_last_round` (one round) against a database sequence `lcl|Query_1`
+/// whose letters differ from the query's inside the HSP: NCBI writes the round-1 CDD PSSM and the
+/// batch's report before calling `ComputePssmForNextPsiBlastIteration`, which then reads the found
+/// query's letters from the scope (`deltablast_app.cpp:353-398`). LOSAT writes the round-1 report
+/// (matching NCBI) and refuses the last PSSM after the batch's reports.
+#[test]
+fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
+    let dir = temp_dir("deltablast_save_last_pssm_x7");
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let pssm_path = dir.path().join("out.pssm");
+    let output = losat()
+        .current_dir(&tests_dir)
+        .args([
+            "deltablast",
+            "-db",
+            "db_search/x7r/psub",
+            "-query",
+            "db_search/x7r/pq.fa",
+            "-rpsdb",
+            "db_search/delta/deltatest",
+            "-save_pssm_after_last_round",
+            "-out_ascii_pssm",
+            pssm_path.to_str().unwrap(),
+            "-outfmt",
+            "6 qseqid sseqid evalue",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
+    assert_eq!(stdout, "anything\tQuery_1\t8.31e-63\n");
+    assert!(
+        stderr.contains(
+            "has the Seq-id lcl|Query_1, the id of a query (generated, or the PSSM's) in the query batch that reports it: NCBI BLAST+ makes the next round's PSSM, or the PSSM it saves, from that query's letters in its place (deltablast)"
+        ),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        pssm_path.exists() && std::fs::metadata(&pssm_path).unwrap().len() > 0,
+        "round-1 CDD PSSM should have been written before the batch's reports"
+    );
+}
+
+/// The subject records of the kept-pair lower-case test: one record `gb|KCW91004|` with lower case
+/// at letters 1-12 and 40-50 (inside the searched interval's HSP rows), and one with lower case at
+/// letters 94-100 (a run that starts inside the HSP and ends past it), with NCBI BLAST+ 2.17.0's
+/// outfmt 0 `Sbjct` letters of the two rows of the HSP.
+const KEPT_LCASE_SUBJECTS: [(&str, [&str; 2]); 2] = [
+    (
+        "fnkhnlmkpaphDNKLGSCRKNSWNFHYREHPEQNSNVTcptrcypatnmTNDGADVDKRYIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA",
+        [
+            "wflqptynmsnpIDVQAKLYSRRITNQFTHAFWLHDMIIfgdnsisdcfpHLNEEPSPAS",
+            "QHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPKCT",
+        ],
+    ),
+    (
+        "FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKRYIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAkseyidmVWQVKMQLTENAEMQYGIRA",
+        [
+            "WFLQPTYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDCFPHLNEEPSPAS",
+            "QHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPkct",
+        ],
+    ),
+];
+
+/// NCBI BLAST+ 2.17.0's outfmt 0 block (from the hit's `>` line to the line before `Lambda`) of the
+/// kept pair, with the program's score line and the subject rows' letters.
+fn kept_lcase_ncbi_outfmt_0(score: &str, [first, second]: [&str; 2]) -> String {
+    let first = format!("Sbjct  1    {first}  60");
+    let second = format!("Sbjct  61   {second}  96");
+    [
+        ">KCW91004.1 q weak_unver pos2",
+        "Length=320",
+        "",
+        score,
+        " Identities = 3/96 (3%), Positives = 15/96 (16%), Gaps = 0/96 (0%)",
+        "",
+        "Query  205  NLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKRYIFQ  264",
+        "              ++P  + +     +   ++            +         +         ++     ",
+        first.as_str(),
+        "",
+        "Query  265  PHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDM  300",
+        "             H       +                  A       ",
+        second.as_str(),
+        "",
+        "",
+        "",
+    ]
+    .map(|line| format!("{line}\n"))
+    .concat()
+}
+
+/// NCBI BLAST+ 2.17.0's outfmt 1 block (from the first row to the line before `Lambda`) of the kept
+/// pair, for both subject records and the three programs.
+const KEPT_LCASE_NCBI_OUTFMT_1: &str = concat!(
+    "KCW91004.1  205  NLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKRYIFQ  264\n",
+    "KCW91004.1  1    WFLQ.TYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDCFPHLNEEPSPAS  60\n",
+    "\n",
+    "KCW91004.1  265  PHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDM  300\n",
+    "KCW91004.1  61   Q.MYLRRSNKFMAVEGVAPGWEKCQCVG.NPAPKCT  96\n",
+    "\n",
+    "\n",
+);
+
+/// The lines of `report` from the first line that starts with `first` to the line before `Lambda`.
+fn block_from(report: &str, first: &str) -> String {
+    report
+        .split_inclusive('\n')
+        .skip_while(|line| !line.starts_with(first))
+        .take_while(|line| !line.starts_with("Lambda"))
+        .collect()
+}
+
+/// Review 7 High-1 of #2072 (line WUX D-59-3, D-59-12): with `-lcase_masking`, the subject masks
+/// of a found pair that the remap keeps (query `gb|KCW91004.1|`, subject `gb|KCW91004|`, interval
+/// 5-100) are kept by the HSP's searched coordinates, which the remap does not move: before the
+/// fix they were moved back by the interval's start (a debug build panicked with an overflow, a
+/// release build dropped the run at the HSP's end). Outfmt 0 shows NCBI's bytes for BLASTP,
+/// PSI-BLAST and DELTA-BLAST (probe wux59/sloc/lc7c-probe.txt, 2026-12-18). Outfmt 1 is NCBI's but for
+/// letter case: NCBI shows no lower case on the found query's subject row of a weak find in its
+/// query-anchored reports (also without `-subject_loc`), which LOSAT does; that is the known
+/// v0.2.0 difference X7-LCWEAK of line RG-XT (remaining-gaps-20261112/X/xt/x7/INBOX.md, fixed in
+/// v0.2.1), so the case of that block is not compared here.
+#[test]
+fn lower_case_of_a_kept_found_subject_under_subject_loc_is_kept_at_the_searched_coordinates() {
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dir = temp_dir("kept_lcase");
+    let compositional =
+        " Score = 209 bits (531),  Expect = 9e-74, Method: Compositional matrix adjust.";
+    let delta = " Score = 213 bits (542),  Expect = 2e-75, Method: Composition-based stats.";
+    for (index, (letters, rows)) in KEPT_LCASE_SUBJECTS.into_iter().enumerate() {
+        let subject = dir.path().join(format!("s{index}.fa"));
+        std::fs::write(
+            &subject,
+            format!(">gb|KCW91004| kc12c weak_unver subject\n{letters}\n"),
+        )
+        .unwrap();
+        for (program, score) in [
+            ("blastp", compositional),
+            ("psiblast", compositional),
+            ("deltablast", delta),
+        ] {
+            for outfmt in ["0", "1"] {
+                let mut command = losat();
+                command
+                    .current_dir(&tests_dir)
+                    .args([
+                        program,
+                        "-query",
+                        "db_search/x76/qpp_weak_unver_2.faa",
+                        "-subject",
+                    ])
+                    .arg(&subject)
+                    .args(["-subject_loc", "5-100", "-parse_deflines", "-lcase_masking"])
+                    .args(["-evalue", "1e-10", "-outfmt", outfmt, "-num_threads", "1"]);
+                if program == "deltablast" {
+                    command.args(["-rpsdb", "db_search/delta/deltatest"]);
+                }
+                let output = command.output().unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let case = format!("{program} s{index} outfmt {outfmt}");
+                assert_eq!(output.status.code(), Some(0), "{case}: {stderr}");
+                if outfmt == "0" {
+                    let block = block_from(&stdout, ">KCW91004.1");
+                    assert_eq!(block, kept_lcase_ncbi_outfmt_0(score, rows), "{case}");
+                } else {
+                    let block = block_from(&stdout, "KCW91004.1  205");
+                    assert_eq!(
+                        block.to_ascii_uppercase(),
+                        KEPT_LCASE_NCBI_OUTFMT_1,
+                        "{case}"
+                    );
+                }
+            }
         }
     }
 }

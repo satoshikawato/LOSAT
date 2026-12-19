@@ -1,6 +1,7 @@
 /* The results' plots (S13b): the Dot Plot after blast2dotplot.py and the Graphic Summary after
    NCBI's. Their colours are the two conventions of docs/web/ncbi_ui_mapping.md (the script's line
-   colours, NCBI's "Alignment Scores" bins); everything else keeps LOSAT's palette. */
+   colours, NCBI's "Alignment Scores" bins); everything else keeps LOSAT's palette. main.ts loads this file before
+   styles.css, which wins a tie of equal specificity (.tool-band, .hits-view h4). */
 
 /* --- shared ------------------------------------------------------------------------------------ */
 
@@ -62,6 +63,13 @@
   min-width: 0;
 }
 
+/* The label's word keeps its width and the list takes what is left: with the page's rule for long words (body's
+   overflow-wrap) a narrow band shrank "Subject" too and broke it over two lines at 270 to 296 px (D32's review
+   r3, M1, 2026-11-28). */
+.plot-subject > span {
+  flex: none;
+}
+
 .plot-subject select {
   flex: 1 1 auto;
   width: 10em;
@@ -79,6 +87,11 @@
 
 .plot-stage {
   width: 100%;
+}
+
+/* What DotPlot's resize observer reads: the stage's width, at a height that the plot never changes (S2-2). */
+.plot-ruler {
+  height: 0;
 }
 
 .plot-layers {
@@ -165,6 +178,7 @@
 .plot-popup-fields dd {
   margin: 0;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .plot-popup-actions {
@@ -321,4 +335,12 @@
 
 .graphic-more button {
   min-height: 28px;
+}
+
+/* Keep score legend swatches matching the canvas colours in Windows High Contrast. */
+@media (forced-colors: active) {
+  .graphic-swatch,
+  .plot-swatch {
+    forced-color-adjust: none;
+  }
 }

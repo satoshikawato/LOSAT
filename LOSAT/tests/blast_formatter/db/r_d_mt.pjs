@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "r_d_mt",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "fa/r_d_mt.fa",
+  "number-of-letters": 261,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-07T22:29:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49916,
+  "bytes-to-cache": 385,
+  "files": [
+    "r_d_mt.pdb",
+    "r_d_mt.phr",
+    "r_d_mt.pin",
+    "r_d_mt.pog",
+    "r_d_mt.pos",
+    "r_d_mt.pot",
+    "r_d_mt.psq",
+    "r_d_mt.ptf",
+    "r_d_mt.pto"
+  ]
+}

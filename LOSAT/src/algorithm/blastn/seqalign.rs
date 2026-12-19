@@ -2,62 +2,6 @@
 //! (`report::record`), one query at a time, written by `report::serial::write_query`.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1649
-//! ```c++
-//! CRef<CSeq_align_set>
-//! BlastHitList2SeqAlign_OMF(const BlastHitList     * hit_list,
-//!                           EBlastProgramType        prog,
-//!                           const CSeq_loc         & query_loc,
-//!                           TSeqPos                  query_length,
-//!                           const IBlastSeqInfoSrc * seqinfo_src,
-//!                           bool                     is_gapped,
-//!                           bool                     is_ooframe,
-//!                           TSeqLocInfoVector      & subj_masks)
-//! {
-//!     ...
-//!     for (int index = 0; index < hit_list->hsplist_count; index++) {
-//!         BlastHSPList* hsp_list = hit_list->hsplist_array[index];
-//!         if (!hsp_list)
-//!             continue;
-//!
-//!         // Sort HSPs with e-values as first priority and scores as
-//!         // tie-breakers, since that is the order we want to see them in
-//!         // in Seq-aligns.
-//!         Blast_HSPListSortByEvalue(hsp_list);
-//!
-//!         const Uint4 kOid = hsp_list->oid;
-//!         TSeqPos subj_length = 0;
-//!         CRef<CSeq_id> subject_id;
-//!         GetSequenceLengthAndId(seqinfo_src, kOid, subject_id, &subj_length);
-//!         ...
-//!         if (is_gapped) {
-//!                 BLASTHspListToSeqAlign(prog,
-//!                                        hsp_list,
-//!                                        query_id,
-//!                                        subject_id,
-//!                                        query_length,
-//!                                        subj_length,
-//!                                        is_ooframe,
-//!                                        seqid_list,
-//!                                        hit_align);
-//!         ...
-//! 	if (seqinfo_src->CanReturnPartialSequence() == true)
-//! 	{
-//!         	CConstRef<CSeq_loc> subj_loc = seqinfo_src->GetSeqLoc(kOid);
-//!         	NON_CONST_ITERATE(vector<CRef<CSeq_align > >, iter, hit_align) {
-//!              	   RemapToQueryLoc(*iter, query_loc);
-//!              	   if ( !is_ooframe )
-//!                    	s_RemapToSubjectLoc(*iter, *subj_loc);
-//!              	   seq_aligns->Set().push_back(*iter);
-//! 		}
-//!         }
-//! 	else
-//! 	{
-//! 		NON_CONST_ITERATE(vector<CRef<CSeq_align > >, iter, hit_align) {
-//!            	    RemapToQueryLoc(*iter, query_loc);
-//!            	    seq_aligns->Set().push_back(*iter);
-//! 		}
-//! 	}
-//! ```
 //! The final hit lists are in that order already: the tabular formats walk the same
 //! Seq-aligns (blast_format.cpp:772-800), and BLASTN writes its rows from these lists in this
 //! order (`write_output_blastn_hitlists_to_writer`).
@@ -76,46 +20,51 @@
 //! - the query length of the construction: the searched length (`query_data.GetSeqLength`,
 //!   blast_seqalign.cpp:1972, with `-query_loc` the interval's).
 
-use std::io::Write;
-
+use crate::core::subject_pos::SubjectPos;
 use anyhow::Result;
 
 use super::hsp::BlastnHitList;
 use crate::blastinput::app::Program;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::serial::{write_hit_list_seqaligns, SerialFormat};
 
 /// Writes the documents of every query of `hit_lists` (indexed by query) to `writer`, each
-/// query's warnings before it (`write_hit_list_seqaligns`).
+/// query's warnings before it (`write_hit_list_seqaligns`). `gapped`: the search is not
+/// `-ungapped` (an ungapped search's Seq-aligns are Dense-diags, one Seq-align per subject).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_blastn_seqalign(
     format: SerialFormat,
+    gapped: bool,
     hit_lists: &[Option<BlastnHitList>],
     queries: &QueryNames<'_>,
     subjects: SubjectNames<'_>,
-    subject_placements: &Placements,
-    writer: &mut dyn Write,
+    (subject_placements, subject_kept): (&Placements, &KeptSearched),
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: &mut QueryWarnings<'_>,
+    app: &str,
 ) -> Result<()> {
     let run = RunRecord {
         program: Program::Blastn,
         db_title: subjects.db_title(),
-        gapped: true,
+        gapped,
+        program_type: None,
     };
     write_hit_list_seqaligns(
         format,
         &run,
+        app,
         hit_lists,
         queries,
         writer,
         warnings,
-        |_, hit_list, subject_records, hsp_records| {
+        |q_idx, hit_list, subject_records, hsp_records| {
             query_records(
                 hit_list,
+                q_idx,
                 &subjects,
-                subject_placements,
+                (subject_placements, subject_kept),
                 subject_records,
                 hsp_records,
             );
@@ -127,8 +76,9 @@ pub(crate) fn write_blastn_seqalign(
 /// write), replacing the contents of `subject_records` and `hsp_records`.
 pub(crate) fn query_records<'a>(
     hit_list: &'a BlastnHitList,
+    q_idx: usize,
     subjects: &SubjectNames<'a>,
-    subject_placements: &Placements,
+    (subject_placements, subject_kept): (&Placements, &KeptSearched),
     subject_records: &mut Vec<SubjectRecord<'a>>,
     hsp_records: &mut Vec<HspRecord<'a>>,
 ) {
@@ -142,15 +92,22 @@ pub(crate) fn query_records<'a>(
         let subject = subject_records.len() as u32;
         // A database sequence's length is not read: BLASTN's subject row is the plus
         // strand (`s_GetAlignmentStart`).
-        subject_records.push(subjects.record(s_idx, subject_placements.offset(s_idx), 0));
+        // The start of the subject's interval, by which the remap moves the Seq-align, unless it
+        // keeps the pair at the searched coordinates (line WUX item D-59-3).
+        subject_records.push(subjects.record(
+            s_idx,
+            subject_placements.remap_offset(subject_kept, q_idx, s_idx),
+            0,
+        ));
         for hsp in &hsp_list.hsps {
             debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");
             hsp_records.push(HspRecord {
                 subject,
                 q_offset: hsp.internal_q_offset_0,
                 q_end: hsp.internal_q_end_0,
-                s_offset: hsp.internal_s_offset_0 as i32,
-                s_end: hsp.internal_s_end_0 as i32,
+                q_left_out: 0,
+                s_offset: hsp.internal_s_offset_0 as SubjectPos,
+                s_end: hsp.internal_s_end_0 as SubjectPos,
                 q_frame: if hsp.query_frame < 0 { -1 } else { 1 },
                 s_frame: 1,
                 score: hsp.raw_score,
@@ -161,6 +118,7 @@ pub(crate) fn query_records<'a>(
                 num_positives: 0,
                 comp_adjust: 0,
                 ops: hsp.gap_info.as_deref().unwrap_or(&[]),
+                std_seg_nullb: None,
             });
         }
     }

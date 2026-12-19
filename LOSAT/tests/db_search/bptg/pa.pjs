@@ -1,0 +1,27 @@
+{
+  "version": "1.2",
+  "dbname": "pa",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pa.faa",
+  "number-of-letters": 400,
+  "number-of-sequences": 2,
+  "last-updated": "2026-11-29T21:37:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 1,
+  "bytes-total": 50005,
+  "bytes-to-cache": 507,
+  "files": [
+    "pa.pdb",
+    "pa.phr",
+    "pa.pin",
+    "pa.pnd",
+    "pa.pni",
+    "pa.pog",
+    "pa.pos",
+    "pa.pot",
+    "pa.psq",
+    "pa.ptf",
+    "pa.pto"
+  ]
+}

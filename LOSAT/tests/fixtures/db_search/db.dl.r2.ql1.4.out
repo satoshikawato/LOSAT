@@ -1,0 +1,112 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: dbs.faa
+           492 sequences; 341,132 total letters
+
+
+
+Query= qserp mutated serpin consensus
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 serpin variant a                                                   223     4e-74
+s2 serpin variant b                                                   133     4e-39
+BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogeno...  30.2    0.026
+BDT63124.1 wsv343-like protein [Sicyonia whispovirus]                 26.8    0.30 
+BDT61669.1 wsv220-like protein [Marsupenaeus japonicus endogenous...  24.5    1.7  
+BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]        23.7    2.7  
+BDT63149.1 hypothetical protein [Sicyonia whispovirus]                22.9    4.4  
+BDT63125.1 wsv360-like protein [Sicyonia whispovirus]                 23.3    4.4  
+BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]       22.9    5.6  
+BDV50167.1 wsv447-like protein [Chiromantes dehaani nimavirus]        22.9    5.8  
+BDT63554.1 wsv440-like protein [Pasiphaea japonica whispovirus]       22.5    6.7  
+BDT63553.1 wsv433-like protein [Pasiphaea japonica whispovirus]       22.5    7.1  
+BDT63528.1 wsv192-like protein [Pasiphaea japonica whispovirus]       22.2    9.1  
+
+
+
+Query_1  1     ENNDFELDLY--------NQLAKWEPDERVVFSSLSIAWALALPYLGAKGE---TRH--Q  47
+0        3      NNIFAFILY--------KWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGE---CAE--Q  48
+1        2            DLH--------KETAKMSPLKNRFFDPVDISDALIMLDLGIKGD---TAE--Q  41
+138      2730  ENFNLVTDLFVRNKLKAEKHVILSS-----LFSPHLVSAALSMA---VEGT---TLA--Q  2776
+198      143                                                          KK--Q  145
+375      173                                       IRTLLANLAKASREKALPTASTLE  196
+303      883                                      SVFLAMRMLTSIAQGN---MRS--Q  902
+58       479                            PHENVLFSP                            487
+
+Query_1  48    LRKALGL--PWLDDEGVHQAIKSL---------LWSLKDW-EKGVHLKLARRLFVTKGLT  95
+0        49    RLSVRGF--PKLDDKEIHKGFQAL---------LSALNKV-DKGFTLKPANRRFVDQGLK  96
+1        42    ITEVTGFWLTMTSMADRHQPFQQL---------LQLLWRP-LSQTELSTAWALNVDSSLS  91
+182      217                                                         LQEKLK  222
+198      146   LQEYGRV--EPMSINEIVKSLEGIIKEKKIEVDLQRFREI-INQLETELIN---YDRESR  199
+375      197   LRHG-GK--NNKKEKHHAPAFKNV---------GSDIVKVCLSQPVWALVHR----RDFK  240
+163      183       LQL--SDDDETSINQKYGSM---------NSYIRIK-VLEKFNKIAKHL-IAKKLK  225
+139      3836                                                        IDKESK  3841
+21       6                                                    SSAIKLYAKTGLN  18
+57       278                        SHV---------FSTLHRL-DPKRKLFFAGKTFYQKKTT  306
+
+Query_1  96    -------------AK-EDFPD---LAKNYYDAHVESVGFA-NPHAAAATINNWAEEKTRG  137
+0        97    -------------RK-PDLLQ---LRKKYFGAEDESVIFS-DVAEAYKQITSWVKKKTTG  138
+1        92    -------------LK-LSFTE---DRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAG  134
+182      223   -------------ID-RNDLR---LINNLYDDEKKAINFH-------RKINDWIDMK     255
+198      200   -------------LS-DYFLD---NIQKSY-----STNLS-YNSDTTKLI            226
+375      241   RG-----------FD-EWFENSDNLIRLLNNGNAENINAA-MKTAVTKQINDAIKER     284
+163      226   SCPGEGGYNEVERIKAEEYLH---TLDRYFGTEVSQ---D-KAEGSSAEAND          270
+139      3842  -------------LL-IPYVE---QLRKMYASEADHIN                        3862
+21       19    -------------L------Q---QVESYYDEVVIHLSPK-EKEITKKIFDKFVNK      51
+57       307   -------------FN-NKFR                                          312
+
+Query_1  138   KIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPF--DVSEGHSVQVSMMYQ  195
+0        139   KIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPL--HVDTGTTDKVPSMSQ  196
+1        135   KRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDN--HVLETETVSVPVMSA  190
+32       796                                AKPFSDSYNHIRPFLPRDDEEKFVPIPM     823
+
+Query_1  196   YGKFR  200
+0        197   KGTFY  201
+1        191   TG     192
+
+
+Lambda      K        H        a         alpha
+   0.318    0.196    0.674    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0599    0.140     1.90     42.6     43.6 
+
+Effective search space used: 39499800
+
+
+  Database: dbs.faa
+    Posted date:  Oct 25, 2026  12:08 AM
+  Number of letters in database: 341,132
+  Number of sequences in database:  492
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

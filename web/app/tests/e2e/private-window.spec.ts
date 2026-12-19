@@ -77,6 +77,8 @@ test("a private window keeps results in memory and says why in LOSAT words, not 
       await expect(status).toHaveAttribute('data-backend', 'opfs');
       await expect(status).not.toHaveAttribute('data-cleanup', 'pending');
       await expect(status.locator('p')).toHaveCount(0);
+      // Storage with nothing to say leaves no empty notes area under the page.
+      await expect(page.locator('aside')).toHaveCount(0);
     } else {
       const [note, errorName] = PRIVATE[browserName as keyof typeof PRIVATE];
       await expectMemoryNote(page, note, errorName);
@@ -107,7 +109,9 @@ test('a site whose data the browser blocks keeps results in memory, with no note
     });
   }
   try {
-    await expectMemoryNote(await openApp(window), REFUSED_NOTE, 'SecurityError');
+    const page = await openApp(window);
+    await expectMemoryNote(page, REFUSED_NOTE, 'SecurityError');
+    await expect(page.getByRole('complementary', { name: 'Storage notices' }).getByTestId('storage-memory-note')).toBeVisible();
   } finally {
     await blockingBrowser?.close();
   }
@@ -239,7 +243,9 @@ test('a site whose data the browser blocks runs a threaded search to its results
     await chooseRun(page, 1);
     await expect(page.getByTestId('results-hits')).toContainText('s1');
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('run-record').locator('[data-detail="path"]')).toHaveText(/^\s*threaded, 2 threads\s*$/);
+    await expect(page.getByTestId('run-record')).toHaveAttribute('data-path', 'threaded');
+    await expect(page.getByTestId('run-record')).toHaveAttribute('data-threads', '2');
+    await expect(page.getByTestId('run-record').locator('[data-detail="threads"]')).toHaveText('2');
 
     // A threaded search cancelled while the Engine worker runs it: the page asks the keeper on its link to grow the
     // memory, and ends the worker on the keeper's answer.

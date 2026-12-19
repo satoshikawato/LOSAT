@@ -1,0 +1,21 @@
+Bioseq-set ::= {
+  seq-set {
+    seq {
+      id { local str "C" },
+      descr { title "control protein" },
+      inst { repr raw, mol aa, length 8, seq-data iupacaa "MKVLAAGG" }
+    },
+    seq {
+      id { local str "P" },
+      inst { repr raw, mol aa, length 8, seq-data iupacaa "MKVLAAGG" },
+      annot { { data ftable {
+        { data prot { name { "equiv protein" } }, location equiv { int { from 0, to 3, id local str "P" }, int { from 4, to 7, id local str "P" } } }
+      } } }
+    },
+    seq {
+      id { local str "D" },
+      descr { title "after protein" },
+      inst { repr raw, mol aa, length 6, seq-data iupacaa "MKVLAA" }
+    }
+  }
+}

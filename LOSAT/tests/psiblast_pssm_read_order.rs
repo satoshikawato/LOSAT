@@ -9,16 +9,12 @@
 //! `prd_q3.faa`'s three queries warns once for it (`tests/db_search/README.md`, review 2 of
 //! pssmread; NCBI 2.17.0's merged stream of the same runs is byte-identical to LOSAT's).
 //!
-//! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-308 and 562
-//! ```c++
-//!                         pssm =
-//!                          ComputePssmForNextIteration(*seq, aln, psi_opts, scope,
-//!                                      results_1st_query.GetAncillaryData());
-//!     ...
-//!         formatter.PrintEpilog(opt);
-//! ```
+//! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-309 and 562
 
 use std::process::{Command, Stdio};
+
+mod temp_support;
+use temp_support::empty_home;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -66,7 +62,7 @@ fn merged(name: &str, outfmt: &str) -> String {
             command.env_remove(variable);
         }
     }
-    command.env("HOME", &dir).env("USERPROFILE", &dir);
+    empty_home(&mut command, &dir);
     let status = command.status().expect("run LOSAT CLI");
     let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();

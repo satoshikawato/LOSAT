@@ -1,7 +1,6 @@
 //! Command-line arguments for BLASTP
 
 use anyhow::{bail, Result};
-use clap::Args;
 use std::path::PathBuf;
 
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
@@ -9,30 +8,7 @@ use crate::config::{ProteinScoringSpec, ScoringMatrix};
 pub use crate::blastinput::value_parsers::SegSpec as BlastpSegSpec;
 use crate::blastinput::value_parsers::*;
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/blast_args.cpp:825-876
-// ```c
-// switch (comp_stat_string[0]) {
-// case '0': case 'F': case 'f':
-//     compo_mode = eNoCompositionBasedStats;
-//     break;
-// case '1':
-//     compo_mode = eCompositionBasedStats;
-//     break;
-// case 'D': case 'd':
-//     ...
-//     compo_mode = eCompositionMatrixAdjust;
-//     break;
-// case '2':
-//     compo_mode = eCompositionMatrixAdjust;
-//     break;
-// case '3':
-//     compo_mode = eCompoForceFullMatrixAdjust;
-//     break;
-// case 'T': case 't':
-//     compo_mode = ... eCompositionMatrixAdjust;
-//     break;
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:825-876
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlastpCompositionMode {
     NoCompositionBasedStats,
@@ -41,44 +17,37 @@ pub enum BlastpCompositionMode {
     ForceFullMatrixAdjust,
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/blast_args.cpp:877-886
-// ```c
-// opt.SetCompositionBasedStats(compo_mode);
-// if (program == eBlastp &&
-//     compo_mode != eNoCompositionBasedStats &&
-//     tolower(comp_stat_string[1]) == 'u') {
-//     opt.SetUnifiedP(1);
-// }
-// ```
+/// How a format's formatter cuts an app's traceback hit lists to the hit list size
+/// (`BlastpApp::list_cut`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListCut {
+    /// The lists as the search made them.
+    Uncut,
+    /// A copy of the lists cut after the round's PSSM and inclusion set are made from them.
+    AfterPssm,
+    /// The round's lists cut in place before its PSSM and inclusion set are made (psiblast's XML).
+    BeforePssm,
+}
+
+/// How psiblast's archives (outfmt 11) take part, at rounds, in a search whose first format is
+/// another (`BlastpArgs::archive_share`, LOSAT_X_PSIARCH): that format's reads of the subjects
+/// make each next round's PSSM, which can differ from the archive's own run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveShare {
+    /// The rule of `BlastpArgs::archive_joins` holds: the archives share the search while each
+    /// round's reads are those of their own run (the round driver's check at each round
+    /// boundary, `blast_engine::archive_reads`) and stop at the first where they may differ.
+    Checked,
+    /// The rule refuses (the search is the organism report's, outfmt 18, which keeps the lists as
+    /// the archive's does): the archives stop before round 1, writing nothing, and the caller runs
+    /// them alone (`api::archive_rerun`).
+    Alone,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:877-886
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:44-56
-// ```c++
-// CPsiBlastAppArgs::CPsiBlastAppArgs()
-// {
-//     bool const kQueryIsProtein = true;
-//     bool const kFilterByDefault = false;
-//     static const string kProgram("psiblast");
-//     CRef<IBlastCmdLineArgs> arg;
-//     arg.Reset(new CProgramDescriptionArgs(kProgram,
-//                                           "Position-Specific Iterated BLAST"));
-//     m_Args.push_back(arg);
-//     m_ClientId = kProgram + " " + CBlastVersion().Print();
-//
-//     static const char kDefaultTask[] = "psiblast";
-//     SetTask(kDefaultTask);
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:418-421
-// ```c++
-//         // Allow the fasta reader to complain on invalid sequence input
-//         SetDiagPostLevel(eDiag_Warning);
-//         SetDiagPostPrefix("psiblast");
-//         SetDiagHandler(&m_bah, false);
-// ```
-// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:117-119
-// ```c++
-//         SetDiagPostLevel(eDiag_Warning);
-//         SetDiagPostPrefix("rpsblast");
-//         SetDiagHandler(&bah, false);
-// ```
+// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:117-120
 /// The NCBI application whose search the blastp engine runs: blastp, the first round of
 /// psiblast (`algorithm/psiblast`), whose program is `ePSIBlast` (`eBlastTypePsiBlast` in the
 /// core) with blastp's search until a PSSM exists except blastp's restricted gapped alignment
@@ -91,27 +60,123 @@ pub enum BlastpApp {
     Blastp,
     Psiblast,
     Rpsblast,
+    /// deltablast (`algorithm/deltablast`): psiblast's rounds (`is_psi`) whose round 1 searches
+    /// the PSSM of the conserved domains that an RPS search of the query found.
+    Deltablast,
 }
 
 impl BlastpApp {
+    /// Whether the app runs psiblast's rounds and PSSM searches: psiblast and deltablast.
+    pub fn is_psi(self) -> bool {
+        matches!(self, BlastpApp::Psiblast | BlastpApp::Deltablast)
+    }
+
     /// The program's name in NCBI's messages (`Warning: [psiblast] ...`) and reports
     /// (`# PSIBLAST 2.17.0+` in upper case): its application's name
-    /// (`options::RequestKind::application`, the one table of the names).
+    /// (`options::RequestKind::application`, the table of the names).
     pub fn ncbi_name(self) -> &'static str {
+        self.request_kind().application()
+    }
+
+    /// The program type of the app's Seq-aligns where BLASTP does not name it
+    /// (`RunRecord::program_type`): psiblast's (every round), deltablast's (every round), and
+    /// rpsblast's.
+    pub fn program_type(self) -> Option<crate::report::record::ProgramType> {
+        use crate::report::record::ProgramType;
+        match self {
+            BlastpApp::Blastp => None,
+            BlastpApp::Psiblast => Some(ProgramType::PsiBlast),
+            BlastpApp::Deltablast => Some(ProgramType::DeltaBlast),
+            BlastpApp::Rpsblast => Some(ProgramType::RpsBlast),
+        }
+    }
+
+    /// The app's NCBI application (`options::RequestKind`).
+    pub fn request_kind(self) -> crate::report::archive::options::RequestKind {
         use crate::report::archive::options::RequestKind;
         match self {
             BlastpApp::Blastp => RequestKind::Blastp,
             BlastpApp::Psiblast => RequestKind::Psiblast,
+            BlastpApp::Deltablast => RequestKind::Deltablast,
             BlastpApp::Rpsblast => RequestKind::Rpsblast,
         }
-        .application()
     }
 
     /// Whether the app's Seq-aligns come from traceback hit lists longer than `max_target_seqs`
     /// that the formatter then cuts (`PruneSeqalign`): psiblast's larger lists, and rpsblast's
     /// merged volumes. `# N hits found` of outfmt 7 counts before the cut.
     pub fn prunes_after_traceback(self) -> bool {
-        matches!(self, BlastpApp::Psiblast | BlastpApp::Rpsblast)
+        matches!(
+            self,
+            BlastpApp::Psiblast | BlastpApp::Rpsblast | BlastpApp::Deltablast
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-711
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2362
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:873-901
+    /// How the formatter of the output format `outfmt` cuts the app's hit lists: the one owner of
+    /// this rule for the search (`report_prep::report_values` reads it of the first format) and
+    /// for the library's grouping of formats into searches (`api::run::search_groups`), since a
+    /// search's lists are cut once for all its reports. `WriteArchive` and the organism report
+    /// (`x_PrintTaxReport`, outfmt 18) cut nothing; psiblast's XML formatter and its XML2 and JSON
+    /// formatters (outfmt 13 to 16) cut the round's results themselves before the round's PSSM and
+    /// inclusion set are made (`TrimSeqAlign`); the other formats of psiblast and rpsblast cut a
+    /// copy after them (`PruneSeqalign`); the lists of the other apps are never longer than the
+    /// formats show.
+    pub fn list_cut(self, outfmt: i32) -> ListCut {
+        use crate::blastinput::app::output_format::{
+            ARCHIVE_FORMAT, JSON, TAX_FORMAT, XML, XML2_S,
+        };
+        match (self, outfmt) {
+            _ if !self.prunes_after_traceback() => ListCut::Uncut,
+            (_, ARCHIVE_FORMAT | TAX_FORMAT) => ListCut::Uncut,
+            (BlastpApp::Psiblast | BlastpApp::Deltablast, XML | JSON..=XML2_S) => {
+                ListCut::BeforePssm
+            }
+            _ => ListCut::AfterPssm,
+        }
+    }
+
+    /// The cut by which each format of `numbers` (a call's `-outfmt` numbers in the order of its
+    /// searches' formats) is searched with others: formats of one value share one search
+    /// (`api::run::search_groups`, the Web adapter's `search_groups`, the engine's check in
+    /// `resolve_for_formats`). It is the format's `list_cut`, except that the archive (outfmt 11)
+    /// joins the formats that cut a copy of the lists after the round's PSSM where one of them
+    /// comes before it and `joins` says so (`BlastpArgs::archive_joins`, LOSAT_X_PSIARCH; asked
+    /// once, and only there): such a search keeps the lists before the cut for the archive
+    /// (`report_prep::report_values`). The first of them is the search's first format, which
+    /// decides its reads of the subjects, so an archive that comes first keeps its own search;
+    /// and the archive does not join where the organism report (outfmt 18) is asked, whose search
+    /// keeps the lists as the archive's does (the two stay one search, which keeps no copy).
+    /// `joins` false gives each format's `list_cut`.
+    pub fn search_cuts(self, numbers: &[i32], joins: impl FnOnce() -> bool) -> Vec<ListCut> {
+        use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TAX_FORMAT};
+        let organism_report = numbers.contains(&TAX_FORMAT);
+        let mut joins = Some(joins);
+        let mut joined: Option<bool> = None;
+        let mut after_pssm = false;
+        numbers
+            .iter()
+            .map(|&number| {
+                let cut = self.list_cut(number);
+                after_pssm |= cut == ListCut::AfterPssm;
+                match cut {
+                    ListCut::Uncut
+                        if after_pssm && number == ARCHIVE_FORMAT && !organism_report =>
+                    {
+                        let joined = *joined
+                            .get_or_insert_with(|| joins.take().is_some_and(|joins| joins()));
+                        match joined {
+                            true => ListCut::AfterPssm,
+                            false => ListCut::Uncut,
+                        }
+                    }
+                    cut => cut,
+                }
+            })
+            .collect()
     }
 
     /// The name in LOSAT's rejections ("... is not supported by LOSAT's PSIBLAST").
@@ -120,6 +185,17 @@ impl BlastpApp {
             BlastpApp::Blastp => "BLASTP",
             BlastpApp::Psiblast => "PSIBLAST",
             BlastpApp::Rpsblast => "RPSBLAST",
+            BlastpApp::Deltablast => "DELTABLAST",
+        }
+    }
+
+    /// The application's name in NCBI's posts (`[psiblast]`).
+    pub fn post_name(self) -> &'static str {
+        match self {
+            BlastpApp::Blastp => "blastp",
+            BlastpApp::Psiblast => "psiblast",
+            BlastpApp::Rpsblast => "rpsblast",
+            BlastpApp::Deltablast => "deltablast",
         }
     }
 }
@@ -136,16 +212,7 @@ impl BlastpCompBasedStats {
         self.mode != BlastpCompositionMode::NoCompositionBasedStats
     }
 
-    // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/blastinput/blast_args.cpp:825-886
-    // ```c
-    // switch (comp_stat_string[0]) {
-    // case '0': ... case '1': ... case '2': ... case '3': ...
-    // }
-    // if (program == eBlastp && compo_mode != eNoCompositionBasedStats &&
-    //     tolower(comp_stat_string[1]) == 'u') {
-    //     opt.SetUnifiedP(1);
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:825-886
     pub fn to_ncbi_cli_string(self) -> String {
         let mode = match self.mode {
             BlastpCompositionMode::NoCompositionBasedStats => '0',
@@ -161,19 +228,8 @@ impl BlastpCompBasedStats {
     }
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/blast_args.cpp:838-886
-// ```c
-// switch (comp_stat_string[0]) {
-// ...
-// }
-// ...
-// if (program == eBlastp &&
-//     compo_mode != eNoCompositionBasedStats &&
-//     tolower(comp_stat_string[1]) == 'u') {
-//     opt.SetUnifiedP(1);
-// }
-// ```
-#[cfg(any(target_arch = "wasm32", test))]
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:838-886
+#[cfg(any(losat_web_abi_v1, test))]
 pub fn parse_comp_based_stats(value: &str) -> Result<BlastpCompBasedStats, String> {
     let mut chars = value.chars();
     let Some(first) = chars.next() else {
@@ -193,9 +249,9 @@ pub fn parse_comp_based_stats(value: &str) -> Result<BlastpCompBasedStats, Strin
     };
 
     // CLI v2 requires the complete mode token. NCBI blast_args.cpp:879-883:
-    // if (program == eBlastp && compo_mode != eNoCompositionBasedStats &&
-    //     tolower(comp_stat_string[1]) == 'u') { opt.SetUnifiedP(1); }
-    // The sole suffix is lowercase u, and only on enabled modes.
+    // for BLASTP with composition-based statistics enabled, NCBI accepts 'u' or 'U'
+    // (it lowercases first) to enable unified p-values (`SetUnifiedP`); LOSAT accepts
+    // only lowercase 'u', and only on enabled modes.
     let unified_p = match (chars.next(), chars.next()) {
         (None, None) => false,
         (Some('u'), None) if mode != BlastpCompositionMode::NoCompositionBasedStats => true,
@@ -209,522 +265,338 @@ pub fn parse_comp_based_stats(value: &str) -> Result<BlastpCompBasedStats, Strin
     Ok(BlastpCompBasedStats { mode, unified_p })
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/api/blast_prot_options.cpp:55-83
-// ```c
-// void CBlastProteinOptionsHandle::SetWordSize(int ws) {
-//     m_Opts->SetWordSize(ws);
-//     switch (ws) {
-//     case 3: m_Opts->SetWordThreshold(BLAST_WORD_THRESHOLD_BLASTP); break;
-//     case 5: m_Opts->SetWordThreshold(BLAST_WORD_THRESHOLD_BLASTP_FAST); break;
-//     case 6: m_Opts->SetWordThreshold(BLAST_WORD_THRESHOLD_BLASTP_WD_SZ_6); break;
-//     case 7: m_Opts->SetWordThreshold(BLAST_WORD_THRESHOLD_BLASTP_WD_SZ_7); break;
-//     }
-//     if (ws > 4) m_Opts->SetLookupTableType(eCompressedAaLookupTable);
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_prot_options.cpp:55-83
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlastpLookupTableType {
     AaLookupTable,
     CompressedAaLookupTable,
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/api/blast_prot_options.cpp:85-148
-// ```c
-// SetWordSize(BLAST_WORDSIZE_PROT);
-// SetWordThreshold(BLAST_WORD_THRESHOLD_BLASTP);
-// SetWindowSize(BLAST_WINDOW_SIZE_PROT);
-// SetMatrixName(BLAST_DEFAULT_MATRIX);
-// SetGapOpeningCost(BLAST_GAP_OPEN_PROT);
-// SetGapExtensionCost(BLAST_GAP_EXTN_PROT);
-// SetHitlistSize(500);
-// SetEvalueThreshold(BLAST_EXPECT_VALUE);
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_prot_options.cpp:85-148
 //
-// NCBI reference: ncbi-blast/c++/src/algo/blast/api/blast_advprot_options.cpp:48-66
-// ```c
-// CBlastProteinOptionsHandle::SetGappedExtensionDefaults();
-// m_Opts->SetCompositionBasedStats(eCompositionMatrixAdjust);
-// m_Opts->SetSmithWatermanMode(false);
-// ...
-// CBlastProteinOptionsHandle::SetQueryOptionDefaults();
-// SetSegFiltering(false);
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_advprot_options.cpp:48-66
 // CLI v2 names/defaults: NCBI c++/src/algo/blast/blastinput/blast_args.cpp:
 // 166-170,203-207,332-349,2657-2660,3158-3163; cmdline_flags.cpp:46-94.
-// arg_desc.AddOptionalKey(kArgMaxHSPsPerSubject, "int_value", ..., eInteger);
-// arg_desc.SetConstraint(kArgMaxHSPsPerSubject, new CArgAllowValuesGreaterThanOrEqual(1));
-// arg_desc.AddDefaultKey(kArgNumThreads, "int_value", ..., NStr::IntToString(kDfltValue));
-// The single-dash lexical translation is owned by crate::cli.
-// NCBI reference: c++/src/algo/blast/blastinput/blastp_args.cpp:44-60
-// ```c
-// CBlastpAppArgs::CBlastpAppArgs()
-// {
-//     CRef<IBlastCmdLineArgs> arg;
-//     static const string kProgram("blastp");
-//     arg.Reset(new CProgramDescriptionArgs(kProgram, "Protein-Protein BLAST"));
-//     const bool kQueryIsProtein = true;
-//     bool const kFilterByDefault = false;
-//     m_Args.push_back(arg);
-//     m_ClientId = kProgram + " " + CBlastVersion().Print();
-//
-//     static const char kDefaultTask[] = "blastp";
-//     SetTask(kDefaultTask);
-//     set<string> tasks
-//         (CBlastOptionsFactory::GetTasks(CBlastOptionsFactory::eProtProt));
-//     arg.Reset(new CTaskCmdLineArgs(tasks, kDefaultTask));
-//     m_Args.push_back(arg);
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastp_args.cpp:44-60
 /// BLASTP's `-task`: the command line's parser, and the check of `run_local` (`TaskParser::check`).
-pub(crate) const BLASTP_TASK: TaskParser =
-    task_parser("BLASTP", &["blastp", "blastp-fast", "blastp-short"], &[]);
+pub(crate) const BLASTP_TASK: TaskParser = task_parser("BLASTP", "blastp");
 
-// The values are read as NCBI's argument parser reads them (`value_parsers.rs`), with
+// The values are those that NCBI's argument reader read (`ncbi_app::args`, `from_args`), with
 // NCBI's declared constraints only; the checks that NCBI makes after reading the
-// arguments are in `check_options`, in NCBI's order. The single-dash lexical translation
-// is owned by crate::cli.
-#[derive(Args, Debug, Clone)]
-#[command(rename_all = "snake_case")]
+// arguments are in `check_options`, in NCBI's order.
+#[derive(Debug, Clone)]
 pub struct BlastpArgs {
-    // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:3425-3427
-    // ```c
-    //     arg_desc.AddDefaultKey(kArgQuery, "input_file",
-    //                      "Input file name",
-    //                      CArgDescriptions::eInputFile, kDfltArgQuery);
-    // ```
+    /// The arguments that the command line gave, for the import of a search strategy
+    /// (`cli::GivenArguments`; read only with `-import_search_strategy`).
+    pub(crate) given: crate::cli::GivenArguments,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3425-3427
     // `-` (the default) is standard input.
-    #[arg(long, default_value = "-", value_parser = ncbi_input_path(), value_name = "PATH")]
     pub query: PathBuf,
     // Optional for the parser: a missing `-subject` is NCBI's error after the parsing
     // (`blastinput/app.rs` `missing_subject_error`).
-    #[arg(long, value_parser = ncbi_input_path(), value_name = "PATH")]
     pub subject: Option<PathBuf>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2191-2199
-    // ```c++
-    //     arg_desc.SetCurrentGroup("General search options");
-    //     // database filename
-    //     if (m_IsIgBlast){
-    //         arg_desc.AddOptionalKey(kArgDb, "database_name", "Optional additional database name",
-    //                                 CArgDescriptions::eString);
-    //     } else {
-    //         arg_desc.AddOptionalKey(kArgDb, "database_name", "BLAST database name",
-    //                                 CArgDescriptions::eString);
-    //     }
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2364-2371
-    // ```c++
-    //         arg_desc.AddOptionalKey(kArgSubject, "subject_input_file",
-    //                                 "Subject sequence(s) to search",
-    //                                 CArgDescriptions::eInputFile);
-    //         ITERATE(vector<string>, dbarg, database_args) {
-    //             arg_desc.SetDependency(kArgSubject, CArgDescriptions::eExcludes,
-    //                                    *dbarg);
-    //         }
-    // ```
-    // (and the same exclusion for `-subject_loc`, blast_args.cpp:2377-2381). The exclusion
-    // is an error of the argument parser: LOSAT's parser reports it with its own text
-    // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES, exception 1).
-    #[arg(
-        long,
-        value_name = "NAME",
-        conflicts_with_all = ["subject", "subject_loc"],
-        help = "BLAST database name (a protein database, with or without parsed Seq-ids)"
-    )]
-    pub db: Option<String>,
+    // (and the same exclusion for `-subject_loc`, blast_args.cpp:2377-2381). NCBI's argument reader reports the
+    // exclusion (`cli::reader`).
+    pub db: Option<std::ffi::OsString>,
     /// `-taxids`, `-taxidlist`, `-negative_taxids`, `-negative_taxidlist` and
     /// `-no_taxid_expansion` (line DI-8).
-    #[command(flatten)]
     pub db_filter: crate::blastinput::db_filter::DbFilterArgs,
+    /// `-db_soft_mask` and `-db_hard_mask` (`blastinput::db_mask`; series NP, M4b).
+    pub db_mask: crate::blastinput::db_mask::DbMaskArgs,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2231-2237
-    // ```c++
-    //     // DB size
-    //     if (!m_IsMapper) {
-    //         arg_desc.SetCurrentGroup("Statistical options");
-    //         arg_desc.AddOptionalKey(kArgDbSize, "num_letters",
-    //                                 "Effective length of the database ",
-    //                                 CArgDescriptions::eInt8);
-    //     }
-    // ```
     // No constraint and no dependency: read with `-db` and with `-subject`.
-    #[arg(long, value_parser = ncbi_int8, value_name = "LETTERS", help = "Effective length of the database")]
     pub dbsize: Option<i64>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2663
-    // ```c++
-    //     arg_desc.AddFlag(kArgShowGIs, "Show NCBI GIs in deflines?", true);
-    // ```
-    #[arg(
-        long = "show_gis",
-        default_value_t = false,
-        help = "Show NCBI GIs in deflines?"
-    )]
     pub show_gis: bool,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2692-2693
+    // NCBI's `CBlastFormat::m_IsHTML` (blast_format.cpp:90,224), for `-outfmt` 0 to 4 and 18.
+    pub html: bool,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2050-2052
-    // ```c++
-    //     arg_desc.AddDefaultKey(kArgParseDeflines, "TF", "Should the query and "
-    // ```
     // `-parse_deflines` is a flag of the programs (blast_args.cpp:1961).
-    #[arg(
-        long = "parse_deflines",
-        default_value_t = false,
-        help = "Should the query and subject defline(s) be parsed?"
-    )]
     pub parse_deflines: bool,
     /// The ids of the search's records under `-parse_deflines` (`run`).
-    #[arg(skip)]
     pub id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:234-238
-    // ```c++
-    //     arg_desc.AddOptionalKey(kArgEffSearchSpace, "int_value",
-    //                             "Effective length of the search space",
-    //                             CArgDescriptions::eInt8);
-    // ```
-    #[arg(long, value_parser = crate::blastinput::value_parsers::nonnegative_ncbi_int8, value_name = "INT_VALUE", help = "Effective length of the search space")]
     pub searchsp: Option<i64>,
-    // NCBI reference: c++/src/algo/blast/api/blast_options_handle.cpp:225-228
-    // ```c
-    //     if (choice == eProtProt || choice == eAll) {
-    //         retval.insert("blastp");
-    //         retval.insert("blastp-short");
-    //         retval.insert("blastp-fast");
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_handle.cpp:225-228
     // `blastp-short` (word size 2, PAM30 9/1, `BlastpTaskOptions::create`) runs the lookup table
     // of word size 2 (item SC3).
-    #[arg(long, default_value = "blastp", value_parser = BLASTP_TASK)]
     pub task: String,
     // An omitted value keeps the default of the task (10).
-    #[arg(long, value_parser = blastp_real, help = "Expectation value (E) threshold for saving hits [default: 10; 20000 for blastp-short]")]
     pub evalue: Option<f64>,
-    #[arg(long, value_parser = blastp_threshold, help = "Minimum word score such that the word is added to the BLAST lookup table [default: 11, or the matrix's suggestion; 19.3, 21 or 20.25 for word sizes 5, 6 and 7; 20 for blastp-fast; 16 (PAM30's) for blastp-short]")]
     pub threshold: Option<f64>,
-    #[arg(long, value_parser = protein_word_size, help = "Word size for wordfinder algorithm [default: 3; 2 for blastp-short; 5 for blastp-fast]")]
     pub word_size: Option<i32>,
-    #[arg(long, default_value_t = 1, value_parser = blastn_count)]
     pub num_threads: usize,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3169-3181
-    // ```c++
-    //     if (m_MTMode >= 0) {
-    //     	arg_desc.AddDefaultKey(kArgMTMode, "int_value",
-    //                                "Multi-thread mode to use in BLAST search:\n "
-    //                                "0 auto split by database or queries \n "
-    //                                "1 split by queries\n "
-    //                                "2 split by database",
-    //                                CArgDescriptions::eInteger,
-    //                                NStr::IntToString(0));
-    //     	arg_desc.SetConstraint(kArgMTMode,
-    //                                new CArgAllowValuesBetween(0, 2, true));
-    //     	arg_desc.SetDependency(kArgMTMode,
-    //                                CArgDescriptions::eRequires,
-    //                                kArgNumThreads);
-    //     }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3168-3181
     // `-mt_mode` is read and has no effect: LOSAT's output is the same at every thread count
     // and for every value, and equals NCBI's `-num_threads 1` output (Owner 2026-10-13;
     // CLI DECISIONS 5). NCBI's `-mt_mode 1` (and `0` when it chooses to split by queries)
     // runs the queries in batches and writes the end of an outfmt 0 report or each XML
     // document per batch (`blastn_app.cpp:134-170`, `blastx_app.cpp` `x_RunMTBySplitQuery`);
     // that framing is not reproduced. The value must be 0 to 2 and `-num_threads` must be
-    // given with it, as in NCBI (clap's `requires` ignores a default value).
-    #[arg(long, value_name = "int_value", value_parser = crate::blastinput::value_parsers::ncbi_mt_mode, requires = "num_threads", help = "Multi-thread mode: 0 auto, 1 split by queries, 2 split by database (accepted; the output does not depend on it)")]
+    // given with it, as in NCBI (NCBI's argument reader checks the dependency, `cli::reader`).
     pub mt_mode: Option<u8>,
-    #[arg(long, value_name = "PATH", value_parser = ncbi_output_path())]
     pub out: Option<PathBuf>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3532-3535
-    // ```c++
-    //     arg_desc.AddOptionalKey(kArgOutputSearchStrategy,
-    //                             "filename",
-    //                             "File name to record the search strategy used",
-    //                             CArgDescriptions::eOutputFile);
-    // ```
     // The search strategy file (`report::archive::strategy`), created by `run` before the other
     // options are read.
-    #[arg(long, value_name = "filename", value_parser = ncbi_output_path(), help = "File name to record the search strategy used")]
     pub export_search_strategy: Option<PathBuf>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3527-3538
+    // The search strategy to import (`report::archive::read::import`), read by `run` before the
+    // other options (`import::apply`). NCBI's argument reader reports its exclusion of
+    // `-export_search_strategy` (`cli::reader`).
+    pub import_search_strategy: Option<PathBuf>,
+    /// The run state of an imported search strategy (`import::apply`).
+    pub(crate) import: Option<crate::report::archive::read::import::ImportRun>,
     // An omitted value keeps the default hit list size (500) and NCBI's numbers of
     // descriptions and alignments of the pairwise report (500, 250).
-    #[arg(long, value_parser = blastn_count, help = "Maximum number of aligned sequences to keep [default: 500]", conflicts_with_all = ["num_descriptions", "num_alignments"])]
     pub max_target_seqs: Option<usize>,
-    // NCBI blast_args.cpp:2665-2685,2732-2738: 0 or more; -max_target_seqs excludes both.
-    #[arg(long = "num_descriptions", value_name = "int_value", value_parser = report_count, help = "Number of database sequences to show one-line descriptions for. Not applicable for outfmt > 4 [default: 500]")]
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2665-2685,2732-2738: 0 or more; -max_target_seqs excludes both.
     pub num_descriptions: Option<usize>,
-    #[arg(long = "num_alignments", value_name = "int_value", value_parser = report_count, help = "Number of database sequences to show alignments for [default: 250]")]
     pub num_alignments: Option<usize>,
     /// `-line_length`, `-sorthits` and `-sorthsps` (NCBI's formatting handler,
     /// `blastinput::report_counts::FormattingArgs`; psiblast's and rpsblast's from their own
     /// parsers, `into_blastp_args`). Only blastp's report sorts (`ResolvedBlastpArgs::sort`).
-    #[command(flatten)]
     pub formatting: crate::blastinput::report_counts::FormattingArgs,
-    #[arg(long = "max_hsps", value_parser = blastn_count)]
     pub max_hsps_per_subject: Option<usize>,
-    // NCBI blast_args.cpp:196-201,313-315: no filter when omitted or 0.
-    #[arg(long = "qcov_hsp_perc", value_parser = blastp_query_coverage, help = "Percent query coverage per hsp")]
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:196-201,313-315: no filter when omitted or 0.
     pub qcov_hsp_perc: Option<f64>,
-    // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:3335-3340
-    // ```c
-    // CHspFilteringArgs::ExtractAlgorithmOptions(const CArgs& args,
-    //                                            CBlastOptions& opts)
-    // {
-    //     if (args[kArgCullingLimit]) {
-    //         opts.SetCullingLimit(args[kArgCullingLimit].AsInteger());
-    //     }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3335-3340
     /// If the query range of a hit is enveloped by that of at least this many
     /// higher-scoring hits, delete the hit (default: 0, no culling).
-    #[arg(long, value_parser = nonnegative_ncbi_integer)]
     pub culling_limit: Option<i32>,
-    #[arg(long)]
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3304-3328
+    // With `-culling_limit` NCBI refuses the command line, LOSAT's parser too (with its own
+    // text, as for the other exclusions). psiblast's are its parser's
+    // (`PsiblastArgs::best_hit_overhang`); rpsblast has neither.
+    /// Best Hit algorithm overhang value (recommended value: 0.1)
+    pub best_hit_overhang: Option<f64>,
+    /// Best Hit algorithm score edge value (recommended value: 0.1)
+    pub best_hit_score_edge: Option<f64>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3329,3347-3349
+    /// Return only the best HSP for each non overlapping query region
+    pub subject_besthit: bool,
     pub ungapped: bool,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:209-229, 276-286
-    // ```c++
-    //         arg_desc.SetCurrentGroup("Extension options");
-    //         // ungapped X-drop
-    //         // Default values: blastn=20, megablast=10, others=7
-    //         arg_desc.AddOptionalKey(kArgUngappedXDropoff, "float_value",
-    //                             "X-dropoff value (in bits) for ungapped extensions",
-    //                             CArgDescriptions::eDouble);
-    //
-    //         // Tblastx is ungapped only.
-    //         if (!m_IsTblastx) {
-    //          // initial gapped X-drop
-    //          // Default values: blastn=30, megablast=20, tblastx=0, others=15
-    //             arg_desc.AddOptionalKey(kArgGappedXDropoff, "float_value",
-    //                  "X-dropoff value (in bits) for preliminary gapped extensions",
-    //                  CArgDescriptions::eDouble);
-    //
-    //          // final gapped X-drop
-    //          // Default values: blastn/megablast=50, tblastx=0, others=25
-    //             arg_desc.AddOptionalKey(kArgFinalGappedXDropoff, "float_value",
-    //                          "X-dropoff value (in bits) for final gapped alignment",
-    //                          CArgDescriptions::eDouble);
-    //         }
-    //     ...
-    //     if (args.Exist(kArgUngappedXDropoff) && args[kArgUngappedXDropoff]) {
-    //         opt.SetXDropoff(args[kArgUngappedXDropoff].AsDouble());
-    //     }
-    //
-    //     if (args.Exist(kArgGappedXDropoff) && args[kArgGappedXDropoff]) {
-    //         opt.SetGapXDropoff(args[kArgGappedXDropoff].AsDouble());
-    //     }
-    //
-    //     if (args.Exist(kArgFinalGappedXDropoff) && args[kArgFinalGappedXDropoff]) {
-    //         opt.SetGapXDropoffFinal(args[kArgFinalGappedXDropoff].AsDouble());
-    //     }
-    // ```
     // BLASTP's X-drops in bits; `None`: the defaults of every task (`ResolvedBlastpArgs`).
     // psiblast's are its parser's (`PsiblastArgs::xdrop_ungap`); rpsblast's are its RPS engine's
     // (`rps`).
-    #[arg(long = "xdrop_ungap", value_name = "float_value", value_parser = blastp_real, help = "X-dropoff value (in bits) for ungapped extensions [default: 7]")]
     pub xdrop_ungap: Option<f64>,
-    #[arg(long = "xdrop_gap", value_name = "float_value", value_parser = blastp_real, help = "X-dropoff value (in bits) for preliminary gapped extensions [default: 15]")]
     pub xdrop_gap: Option<f64>,
-    #[arg(long = "xdrop_gap_final", value_name = "float_value", value_parser = blastp_real, help = "X-dropoff value (in bits) for final gapped alignment [default: 25]")]
     pub xdrop_gap_final: Option<f64>,
-    #[arg(long, value_parser = nonnegative_ncbi_integer, help = "Multiple hits window size, use 0 to specify 1-hit algorithm [default: 40, or the matrix's suggestion; 15 (PAM30's) for blastp-short]")]
     pub window_size: Option<i32>,
-    #[arg(
-        long,
-        help = "Scoring matrix name [default: BLOSUM62; PAM30 for blastp-short]"
-    )]
-    pub matrix: Option<String>,
-    #[arg(long = "gapopen", value_parser = ncbi_integer, help = "Cost to open a gap [default: 11, or the matrix's best value; 9 for blastp-short]")]
+    pub matrix: Option<std::ffi::OsString>,
     pub gap_open: Option<i32>,
-    #[arg(long = "gapextend", value_parser = ncbi_integer, help = "Cost to extend a gap [default: 1, or the matrix's best value]")]
     pub gap_extend: Option<i32>,
-    // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:796-797
-    // ```c
-    //     arg_desc.AddDefaultKey(kArgCompBasedStats, "compo", legend,
-    //                            CArgDescriptions::eString, m_DefaultOpt);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:796-797
     // Read when NCBI's handler reads it (`blastinput/app.rs` `parse_comp_based_stats`).
-    #[arg(
-        long,
-        default_value = "2",
-        help = "Use composition-based statistics: 0 (F, f) none, 1 composition-based statistics, 2 (D, d, T, t) conditional compositional score matrix adjustment, 3 unconditional compositional score matrix adjustment"
-    )]
-    pub comp_based_stats: String,
+    pub comp_based_stats: std::ffi::OsString,
     // Read when NCBI's filtering handler reads it (`blastinput/app.rs` `parse_seg_option`);
     // an omitted value keeps the default of the task (no filtering).
-    #[arg(long, help = "SEG: no, yes, or \"WINDOW LOCUT HICUT\" [default: no]")]
-    pub seg: Option<String>,
+    pub seg: Option<std::ffi::OsString>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:339-342
-    // ```c++
-    //         arg_desc.AddDefaultKey(kArgLookupTableMaskingOnly, "soft_masking",
-    //                         "Apply filtering locations as soft masks",
-    //                         CArgDescriptions::eBoolean,
-    //                         kDfltArgLookupTableMaskingOnlyProt);
-    // ```
-    #[arg(long, value_parser = ncbi_boolean, help = "Apply filtering locations as soft masks [default: false]")]
     pub soft_masking: Option<bool>,
-    // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:1938-1942,2549-2557
-    // arg_desc.AddFlag(kArgUseLCaseMasking,
-    //     "Use lower case filtering in query and subject sequence(s)?", true);
-    // ReadSequencesToBlast(..., use_lcase_masks, subjects, ...);
-    #[arg(long)]
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1938-1942,2549-2557
     pub lcase_masking: bool,
-    // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:803-806
-    // ```c
-    //     arg_desc.AddFlag(kArgUseSWTraceback,
-    //                      "Compute locally optimal Smith-Waterman alignments?",
-    //                      true);
-    // ```
-    #[arg(long)]
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:804-806
     pub use_sw_tback: bool,
-    // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:1945-1949
-    // ```c++
-    //     // query location
-    //     arg_desc.AddOptionalKey(kArgQueryLocation, "range",
-    //                             "Location on the query sequence in 1-based offsets "
-    //                             "(Format: start-stop)",
-    //                             CArgDescriptions::eString);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1945-1949
     // Read by the query options handler (`check_options`).
-    #[arg(
-        long = "query_loc",
-        value_name = "RANGE",
-        help = "Location on the query sequence in 1-based offsets (Format: start-stop)"
-    )]
-    pub query_loc: Option<String>,
-    // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:2372-2376
-    // ```c++
-    //         // subject location
-    //         arg_desc.AddOptionalKey(kArgSubjectLocation, "range",
-    //                         "Location on the subject sequence in 1-based offsets "
-    //                         "(Format: start-stop)",
-    //                         CArgDescriptions::eString);
-    // ```
+    pub query_loc: Option<std::ffi::OsString>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2372-2376
     // Read by the database arguments handler when it reads the subjects (`run`).
-    #[arg(
-        long = "subject_loc",
-        value_name = "RANGE",
-        conflicts_with_all = crate::blastinput::db_filter::DB_FILTER_OPTIONS,
-        help = "Location on the subject sequence in 1-based offsets (Format: start-stop)"
-    )]
-    pub subject_loc: Option<String>,
-    // NCBI's argument is a string (blast_args.cpp:2657-2660), parsed before the option
+    pub subject_loc: Option<std::ffi::OsString>,
+    // NCBI's argument is a string (c++/src/algo/blast/blastinput/blast_args.cpp:2657-2660), parsed before the option
     // handlers (`blastinput/app.rs` `parse_formatting_string`).
-    #[arg(long, default_value = "0", value_name = "SPEC", help = crate::cli::outfmt_help("0 to 16, 18 and 20", "6, 7, 10 and 20", ""))]
-    pub outfmt: String,
+    pub outfmt: std::ffi::OsString,
     /// The run's BLAST archive (outfmt 11), made by `run` and `run_local` before the search
     /// reads the arguments (`archive::handle_for`).
-    #[arg(skip)]
     pub archive: Option<crate::report::archive::ArchiveHandle>,
-    /// The run's search strategy export (`-export_search_strategy`), made by `run`
-    /// (`strategy::StrategyExport::for_run`).
-    #[arg(skip)]
+    /// The run's search strategy export (`-export_search_strategy`), made by `run` and by LOSAT
+    /// Web's `web_adapter::give_strategy` (`strategy::StrategyExport::for_args`).
     pub strategy: Option<crate::report::archive::strategy::StrategyExport>,
     /// The recorded options of the search strategy's requests of an application whose search is
     /// BLASTP's (psiblast, rpsblast: `archive::option_inputs`), made by its command line from its
     /// own arguments as given, with `-export_search_strategy`; `None` for BLASTP's.
-    #[arg(skip)]
     pub request_inputs: Option<Box<crate::report::archive::options::OptionInputs>>,
     /// The application whose search this is: psiblast's command line sets it
     /// (`algorithm/psiblast`).
-    #[arg(skip)]
     pub app: BlastpApp,
     /// The `[BLAST] BLASTDB` setting through which a `-subject` search's tabular reports look for
     /// the taxonomy database (`common::database::subject_taxonomy`), which a search of records of
     /// the library (`api::run`) reads from the call's application settings when a report looks
     /// every taxid up; `None` elsewhere (the command line passes its settings, LOSAT Web has no
     /// files). Not a public option.
-    #[arg(skip)]
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
+    /// The settings by which the options' resolution looks up the file of an ungapped search's
+    /// `-matrix` that NCBI's tables do not have (`ResolvedBlastpArgs::matrix_file`): the command
+    /// line's own settings (`search_cli`, `search_database`) and, for a search of the library with
+    /// `-subject`, the call's (`api::run`, from its application start); `None` in LOSAT Web, which
+    /// has no file system. Not a public option.
+    pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
+    /// The writes of the database handler's reading of the taxid or seqid list of `-db`
+    /// (`DbFilterArgs::resolve`: the posts of a missing taxonomy file, the standard error line of
+    /// a dropped token of a seqid list), with their kinds, set where the run reads the list
+    /// (`blast_engine::resolve_db_list`): psiblast's second `SetOptions` of a PHI-BLAST search
+    /// with rounds runs that handler again and writes them again (`PhiRounds::db_handler`). Empty
+    /// elsewhere. Not a public option.
+    pub(crate) db_handler_writes: crate::report::archive::DiagnosticWrites,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1117-1119
-    // ```c++
-    //     if (args[kArgPSIInclusionEThreshold]) {
-    //         opt.SetInclusionThreshold(args[kArgPSIInclusionEThreshold].AsDouble());
-    //     }
-    // ```
     /// psiblast's `-inclusion_ethresh`; `None` keeps the options' default
     /// (`PSI_INCLUSION_ETHRESH`, which blastp's options have too).
-    #[arg(skip)]
     pub inclusion_ethresh: Option<f64>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:584-591
-    // ```c
-    //    if (Blast_ProgramIsNucleotide(program_number)) {
-    //       ...
-    //    } else {
-    //       ...
-    //       (*options)->gap_trigger = BLAST_GAP_TRIGGER_PROT;
-    // ```
     /// psiblast's `-gap_trigger` in bits (`CGapTriggerArgs`); `None` keeps the options' default
     /// (`BLAST_GAP_TRIGGER_PROT`, 22 bits), the only value of blastp and rpsblast, which have no
     /// such argument.
-    #[arg(skip)]
     pub gap_trigger: Option<f64>,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1460-1471 (quoted at
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1460-1471 (cited at
     // `ResolvedBlastpArgs::sum_stats`)
     /// psiblast's `-sum_stats true` (`CGenericSearchArgs`): every round links the HSPs of each
     /// subject with sum statistics (`core::link_hsps`). blastp and rpsblast have no such argument
     /// (NCBI's rpsblast's `-sum_stats true` is refused, `rps_hooks`).
-    #[arg(skip)]
     pub sum_stats: bool,
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_input.hpp:180-182
-    // ```c++
-    //     int GetLocalIdCounterInitValue() const { return m_LocalIdCounter; }
-    //     ...
-    //     void SetLocalIdCounterInitValue(int val) { m_LocalIdCounter = val; }
-    // ```
     // The position in the whole input of the first of these records, as a reader's counter
     // starts there (`api::run_batches`): a query's `Query_N` in the messages. 0 on the command
     // line, whose records are the whole input.
-    #[arg(skip)]
     pub first_query_ordinal: usize,
+    /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
+    /// LOSAT's refusal of a record whose id matches a query of an earlier call
+    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
+    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// psiblast's PSSM options (`-save_pssm_after_last_round`, `-save_each_pssm`,
     /// `-out_ascii_pssm`, `-pseudocount`); `None` for blastp.
-    #[arg(skip)]
     pub psiblast_pssm: Option<crate::algorithm::psiblast::pssm::PsiblastPssmOptions>,
     /// rpsblast's options that its RPS engine applies (`algorithm::rps_search`); `None` for
     /// blastp and psiblast.
-    #[arg(skip)]
     pub rps: Option<crate::algorithm::rps_search::engine::RpsSearch>,
+    /// deltablast's options besides psiblast's (made by `algorithm::deltablast`); `None` for the
+    /// others.
+    pub delta: Option<DeltaOptions>,
 }
 
-// NCBI reference: c++/src/algo/blast/api/blast_options_handle.cpp:381-402
-// ```c
-//     else if (!NStr::CompareNocase(task, "blastp") ||
-//              !NStr::CompareNocase(task, "blastp-short") ||
-//              !NStr::CompareNocase(task, "blastp-fast"))
-//     {
-//          CBlastAdvancedProteinOptionsHandle* opts =
-//                dynamic_cast<CBlastAdvancedProteinOptionsHandle*>
-//                 (CBlastOptionsFactory::Create(eBlastp, locality));
-//          if (task == "blastp-short") {
-//             opts->SetMatrixName("PAM30");
-//             opts->SetGapOpeningCost(9);
-//             opts->SetGapExtensionCost(1);
-//             opts->SetEvalueThreshold(20000);
-//             opts->SetWordSize(2);
-//             opts->ClearFilterOptions();
-//          } else if (task == "blastp-fast") {
-//             opts->SetWordSize(5);
-//             opts->SetOptions().SetLookupTableType(eCompressedAaLookupTable);
-//             opts->SetWordThreshold(BLAST_WORD_THRESHOLD_BLASTP_FAST);
-//             opts->SetChaining(true);
-//          }
-//          retval = opts;
-//     }
-// ```
-// NCBI reference: c++/src/algo/blast/api/blast_prot_options.cpp:56-82
-// ```c
-// void CBlastProteinOptionsHandle::SetWordSize(int ws) {
-//
-//    	m_Opts->SetWordSize(ws);
-//    	switch (ws) {
-//    		case 3:
-//    		m_Opts->SetWordThreshold(BLAST_WORD_THRESHOLD_BLASTP);
-//    		break;
-// ...
-//    		default:
-//    		m_Opts->SetWordThreshold(BLAST_WORD_THRESHOLD_BLASTP);
-//    		break;
-//    	}
-//
-//    	if (ws > 4) {
-//    		m_Opts->SetLookupTableType(eCompressedAaLookupTable);
-//    	}
-//    	else {
-//    		m_Opts->SetLookupTableType(eAaLookupTable);
-//    	}
-// }
-// ```
+/// deltablast's options besides psiblast's (`BlastpArgs::delta`), made by `algorithm::deltablast`
+/// and read by blastp's domain search (`blast_engine::delta_hooks`).
+#[derive(Debug, Clone)]
+pub struct DeltaOptions {
+    /// `-domain_inclusion_ethresh`: the E-value below which a domain hit joins the PSSM.
+    pub domain_inclusion_ethresh: f64,
+    /// `-show_domain_hits`: each query's domain search results are reported before its results
+    /// (`blast_engine::delta_hooks::DomainFormatter`, item PS13b).
+    pub show_domain_hits: bool,
+    /// The domain search's arguments: rpsblast's on `-rpsdb`, with the E-value of the domain
+    /// search and the query's lower-case masking.
+    pub domain: Box<BlastpArgs>,
+}
+
+impl BlastpArgs {
+    // No NCBI counterpart: NCBI's command line runs one search of one format.
+    /// These arguments for a later search of their call, which reads its queries apart from the
+    /// call's first (`api::local_blast::ReportOutputs::search_spans_apart`): its search strategy
+    /// written nowhere (`StrategyExport::later_search`) and none of its PSSM files kept
+    /// (`keep_no_pssm_files`): the call's files are its first search's.
+    pub(crate) fn later_search(&mut self) {
+        crate::report::archive::strategy::StrategyExport::later_search(&mut self.strategy);
+        self.keep_no_pssm_files();
+    }
+
+    /// None of psiblast's PSSM files kept (`-out_pssm`, `-out_ascii_pssm`; `RunFiles::unkept`), and
+    /// numbered in streams of their own (`PssmVersions`), for a search of the call after the one
+    /// that writes them (`later_search`; the rerun of a joined archive,
+    /// `api::archive_rerun::rerun_command`): it neither writes them again nor moves on the numbers
+    /// of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
+    /// arguments share with its other searches.
+    pub(crate) fn keep_no_pssm_files(&mut self) {
+        if let Some(pssm) = self.psiblast_pssm.as_mut() {
+            pssm.run_files = crate::report::run_files::RunFiles::unkept();
+            pssm.versions = crate::algorithm::psiblast::pssm::PssmVersions::default();
+        }
+    }
+
+    // No NCBI counterpart: NCBI's programs read `CArgs` where their option handles take each value
+    // (line RG DECISIONS K4i-3-1).
+    /// The options of `args`, blastp's arguments as NCBI's argument reader read them
+    /// (`ncbi_app::args`): each key as given, or its default in NCBI's tables where the option
+    /// has one, each flag whether it was given, and the run's state, which the run fills in at
+    /// its start.
+    pub(crate) fn from_args(
+        args: &crate::ncbi_app::args::Args,
+    ) -> Result<Self, crate::ncbi_app::args::NotConverted> {
+        Ok(BlastpArgs {
+            given: crate::cli::GivenArguments::from_args(args),
+            query: args.option_or_default("query")?,
+            subject: args.given_option("subject")?,
+            db: args.given_option("db")?,
+            db_filter: crate::blastinput::db_filter::DbFilterArgs::from_args_with_ipg(args)?,
+            db_mask: crate::blastinput::db_mask::DbMaskArgs::from_args(args)?,
+            dbsize: args.given_option("dbsize")?,
+            show_gis: args.flag("show_gis"),
+            html: args.flag("html"),
+            parse_deflines: args.flag("parse_deflines"),
+            id_scope: Default::default(),
+            searchsp: args.given_option("searchsp")?,
+            task: args.option_or_default("task")?,
+            evalue: args.given_option("evalue")?,
+            threshold: args.given_option("threshold")?,
+            word_size: args.given_option("word_size")?,
+            num_threads: args.option_or_default("num_threads")?,
+            mt_mode: args.given_option("mt_mode")?,
+            out: args.given_option("out")?,
+            export_search_strategy: args.given_option("export_search_strategy")?,
+            import_search_strategy: args.given_option("import_search_strategy")?,
+            import: Default::default(),
+            max_target_seqs: args.given_option("max_target_seqs")?,
+            num_descriptions: args.given_option("num_descriptions")?,
+            num_alignments: args.given_option("num_alignments")?,
+            formatting: crate::blastinput::report_counts::FormattingArgs::from_args(args)?,
+            max_hsps_per_subject: args.given_option("max_hsps")?,
+            qcov_hsp_perc: args.given_option("qcov_hsp_perc")?,
+            culling_limit: args.given_option("culling_limit")?,
+            best_hit_overhang: args.given_option("best_hit_overhang")?,
+            best_hit_score_edge: args.given_option("best_hit_score_edge")?,
+            subject_besthit: args.flag("subject_besthit"),
+            ungapped: args.flag("ungapped"),
+            xdrop_ungap: args.given_option("xdrop_ungap")?,
+            xdrop_gap: args.given_option("xdrop_gap")?,
+            xdrop_gap_final: args.given_option("xdrop_gap_final")?,
+            window_size: args.given_option("window_size")?,
+            matrix: args.given_option("matrix")?,
+            gap_open: args.given_option("gapopen")?,
+            gap_extend: args.given_option("gapextend")?,
+            comp_based_stats: args.option_or_default("comp_based_stats")?,
+            seg: args.given_option("seg")?,
+            soft_masking: args.given_option("soft_masking")?,
+            lcase_masking: args.flag("lcase_masking"),
+            use_sw_tback: args.flag("use_sw_tback"),
+            query_loc: args.given_option("query_loc")?,
+            subject_loc: args.given_option("subject_loc")?,
+            outfmt: args.option_or_default("outfmt")?,
+            archive: Default::default(),
+            strategy: Default::default(),
+            request_inputs: Default::default(),
+            app: Default::default(),
+            taxdb_setting: Default::default(),
+            matrix_search: Default::default(),
+            db_handler_writes: Default::default(),
+            inclusion_ethresh: Default::default(),
+            gap_trigger: Default::default(),
+            sum_stats: Default::default(),
+            first_query_ordinal: Default::default(),
+            batch_scope: Default::default(),
+            psiblast_pssm: Default::default(),
+            rps: Default::default(),
+            delta: Default::default(),
+        })
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_handle.cpp:381-402
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_prot_options.cpp:56-82
 // The options of a task before the command line's values (BLAST_EXPECT_VALUE 10,
 // BLAST_WORDSIZE_PROT 3, BLAST_WORD_THRESHOLD_BLASTP 11, BLOSUM62 11/1, window 40, SEG
 // off for the advanced protein handle).
@@ -778,17 +650,7 @@ impl BlastpTaskOptions {
         Ok(options)
     }
 
-    // NCBI reference: c++/src/algo/blast/api/blast_options_local_priv.hpp:612-619
-    // ```c
-    // CBlastOptionsLocal::SetWordSize(int ws)
-    // {
-    //     m_LutOpts->word_size = ws;
-    //     if (m_LutOpts->lut_type == eCompressedAaLookupTable && ws <= 4)
-    // 	m_LutOpts->lut_type = eAaLookupTable;
-    //     else if (m_LutOpts->lut_type == eAaLookupTable && ws > 4)
-    // 	m_LutOpts->lut_type = eCompressedAaLookupTable;
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_local_priv.hpp:612-619
     fn set_word_size(&mut self, ws: i32) {
         self.word_size = ws;
         if self.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable && ws <= 4 {
@@ -807,8 +669,20 @@ pub struct ResolvedBlastpArgs {
     pub parse_deflines: bool,
     /// `-show_gis`, for the same reports.
     pub show_gis: bool,
+    /// The `-html` links of the outfmt 0 to 4 reports (`blastinput::app::html_links`); None
+    /// without `-html` or any of those formats.
+    pub html: Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>,
+    /// `-html` (NCBI's `CBlastFormat::m_IsHTML`, blast_format.cpp:90,224): the HTML form of the
+    /// outfmt 0 to 4 and 18 reports (the organism report takes no links).
+    pub is_html: bool,
     /// The `-db` value as NCBI keeps it (`db_name`), when the search is of a database.
-    pub db: Option<String>,
+    pub db: Option<Vec<u8>>,
+    /// `-db_soft_mask` or `-db_hard_mask` as the command line keeps it (`DbMaskArgs::option`;
+    /// series NP, M4b).
+    pub db_mask: Option<crate::blastinput::db_mask::DbMaskOption>,
+    /// The database masking as the formatter resolved it (`DbMaskOption::resolve`, in
+    /// `search`); `None` before, and for a search without it.
+    pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// `-dbsize` (`eff_len_options->db_length`; 0 when it is not given).
     pub dbsize: i64,
     /// `-searchsp`: the effective search space when above 0, and at any value no Gumbel block
@@ -816,6 +690,7 @@ pub struct ResolvedBlastpArgs {
     pub searchsp: Option<i64>,
     /// No Gumbel block (finite-size correction): `-searchsp` at any value, or BLASTP,
     /// PSIBLAST and RPSBLAST with the environment variable `OLD_FSC` (`app::old_fsc_environment`).
+    /// An ungapped search has none either, whatever this says (`has_gumbel`).
     pub old_fsc: bool,
     pub task: String,
     pub evalue: f64,
@@ -837,13 +712,16 @@ pub struct ResolvedBlastpArgs {
     /// `-sorthits` and `-sorthsps` of the pairwise report (`FormattingArgs::report_sort`):
     /// blastp's; none for psiblast and rpsblast, which read them and sort nothing.
     pub sort: crate::report::hit_sort::ReportSort,
-    /// Whether -max_target_seqs was given (the text of LOSAT's limit on the hit list size).
-    pub max_target_seqs_given: bool,
     pub max_hsps_per_subject: usize,
     /// The -qcov_hsp_perc value, or 0 (no filter).
     pub query_cov_hsp_perc: f64,
-    /// The -culling_limit value (0: no culling, as NCBI's `SetCullingLimit(0)`).
+    /// The -culling_limit value (0: no culling, as NCBI's `SetCullingLimit` of 0).
     pub culling_limit: i32,
+    /// The best hit filter of `-best_hit_overhang` and `-best_hit_score_edge`, `None` without
+    /// them (`BlastpArgs::best_hit`).
+    pub(crate) best_hit: Option<crate::core::hspfilter_besthit::BestHitParams>,
+    /// Whether -subject_besthit was given.
+    pub subject_besthit: bool,
     pub ungapped: bool,
     /// The X-drops in bits (`word_options->x_dropoff`, `ext_options->gap_x_dropoff` and
     /// `gap_x_dropoff_final`): `-xdrop_ungap`, `-xdrop_gap`, `-xdrop_gap_final` or the defaults
@@ -851,19 +729,6 @@ pub struct ResolvedBlastpArgs {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_prot_options.cpp:100-111 (no
     /// task changes them, blast_options_handle.cpp:381-402)
-    /// ```c++
-    /// CBlastProteinOptionsHandle::SetInitialWordOptionsDefaults()
-    /// {
-    ///     SetXDropoff(BLAST_UNGAPPED_X_DROPOFF_PROT);
-    ///     SetWindowSize(BLAST_WINDOW_SIZE_PROT);
-    /// }
-    ///
-    /// void
-    /// CBlastProteinOptionsHandle::SetGappedExtensionDefaults()
-    /// {
-    ///     SetGapXDropoff(BLAST_GAP_X_DROPOFF_PROT);
-    ///     SetGapXDropoffFinal(BLAST_GAP_X_DROPOFF_FINAL_PROT);
-    /// ```
     pub x_drop_ungapped_bits: f64,
     pub x_drop_gapped_bits: f64,
     pub x_drop_final_bits: f64,
@@ -871,24 +736,33 @@ pub struct ResolvedBlastpArgs {
     /// `BLAST_GAP_TRIGGER_PROT`. Every round converts it with the query's ungapped block
     /// (`kbp_std`) into the cutoff of the ungapped alignments that a gapped extension starts from.
     pub gap_trigger_bits: f64,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:777-784
-    // ```c
-    //    params->do_sum_stats = options->do_sum_stats;
-    // ...
-    //    if (params->do_sum_stats) {
-    //       BlastLinkHSPParametersNew(program_number, gapped_calculation,
-    //                                 &params->link_hsp_params);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:774-784
     /// `hit_params->do_sum_stats`: psiblast's `-sum_stats true`. The search links the HSPs of each
     /// subject (`core::link_hsps`) in the preliminary stage, the traceback and the
     /// composition-based redo, and lowers the cutoff scores of the HSPs it keeps
     /// (`BlastHitSavingParametersUpdate`).
     pub sum_stats: bool,
-    pub window_size: usize,
+    /// `-window_size` as the options hold it, a signed `Int4`: the command line takes 0 and more, a
+    /// search strategy any value, and NCBI runs it (blast_options.c has no check of it; a window
+    /// of 0 or less is the one-hit search: only a positive window sets the multiple-hit flag).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:137
+    pub window_size: i32,
     /// The matrix as the command line names it (NCBI keeps the spelling); `scoring.matrix`
     /// is its LOSAT matrix when LOSAT has it, otherwise BLOSUM62 (and the search rejects
     /// the name, `blast_engine.rs` `validate_requested_blastp_support`).
     pub matrix_name: String,
+    /// An ungapped search whose `-matrix` NCBI's tables do not have (`scoring.matrix` is then
+    /// BLOSUM62, which no search scores with): NCBI's set-up of the first query batch fails with
+    /// "Unknown error code -1" (`blastx/query_setup.rs` `unknown_matrix_message`,
+    /// `preliminary_search_error`).
+    pub unknown_matrix: bool,
+    /// The file that NCBI BLAST+ reads for `unknown_matrix`'s name
+    /// (`ncbi_environment::ApplicationSettings::matrix_file`), found with the settings' search of
+    /// the call (`BlastpArgs::matrix_search`) where the options are resolved, so for every entry of
+    /// a search alike; `None` without such a file and in LOSAT Web. The first query batch is
+    /// refused then (`blastx::query_setup::matrix_error_message`).
+    pub matrix_file: Option<PathBuf>,
     pub scoring: ProteinScoringSpec,
     /// The composition mode that the search runs: the `-comp_based_stats` value, or mode 0 when
     /// IDENTITY resets it (`identity_cbs_reset`; the archive records the value as given).
@@ -909,9 +783,14 @@ pub struct ResolvedBlastpArgs {
     pub chaining: bool,
     /// The `-query_loc` range, as given.
     pub query_range: Option<crate::blastinput::seq_range::SequenceRange>,
-    pub outfmt: String,
+    pub outfmt: std::ffi::OsString,
     /// The run's BLAST archive (outfmt 11), shared by the blocks and batches of the run.
     pub archive: Option<crate::report::archive::ArchiveHandle>,
+    /// LOSAT_X_PSIARCH: how the archives of the call share the search of its first format at
+    /// rounds (`BlastpArgs::archive_share` of the call's formats, set by the engine with them):
+    /// the round driver checks their reads at each round boundary (`ArchiveShare::Checked`,
+    /// `blast_engine::archive_reads`) or stops them before round 1 (`ArchiveShare::Alone`).
+    pub archive_share: Option<ArchiveShare>,
     /// The run's search strategy export (`BlastpArgs::strategy`), shared as the archive is.
     pub strategy: Option<crate::report::archive::strategy::StrategyExport>,
     /// The application whose search this is (`BlastpArgs::app`).
@@ -921,6 +800,14 @@ pub struct ResolvedBlastpArgs {
     pub inclusion_ethresh: f64,
     /// `BlastpArgs::first_query_ordinal`.
     pub first_query_ordinal: usize,
+    /// `BlastpArgs::batch_scope`.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
+    /// The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
+    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search` after the queries are read;
+    /// `None` in an ordinary run.
+    pub(crate) subject_finds: Option<std::sync::Arc<crate::blastinput::query_batch::SubjectFinds>>,
+    /// `BlastpArgs::id_scope`, which `subject_finds` is resolved in.
+    pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// The ASCII PSSMs that psiblast writes after its round (`algorithm::psiblast::pssm`).
     pub psi_pssm: Option<crate::algorithm::psiblast::pssm::PssmRequest>,
     /// psiblast `-in_pssm`: the query given as a PSSM, read with the options
@@ -933,6 +820,46 @@ pub struct ResolvedBlastpArgs {
     /// psiblast `-num_iterations` other than 1 for FASTA queries: the rounds that the round
     /// driver runs (`algorithm::psiblast::rounds`), with the PSSM files it writes.
     pub psi_rounds: Option<std::sync::Arc<crate::algorithm::psiblast::rounds::PsiRoundPlan>>,
+    /// deltablast: its options (`BlastpArgs::delta`) and, once the command line has opened them,
+    /// the domain database and its files (`blast_engine::delta_hooks`); `None` for the others.
+    pub(crate) delta: Option<std::sync::Arc<super::blast_engine::DeltaRun>>,
+    /// deltablast `-show_domain_hits`: the report of a query's domain search (an rpsblast call of
+    /// the domain database on the domain search's results) is made by deltablast's formatter,
+    /// whose side this is (`blast_engine::delta_hooks::DomainFormatter`): the program the report
+    /// names, the `-db` it names and the matrix of its positives. `None` for every other call.
+    pub(crate) domain_formatter: Option<std::sync::Arc<super::blast_engine::DomainFormatter>>,
+    /// psiblast `-phi_pattern` (item PS8a): round 1's pattern as compiled
+    /// (`phi_search::pattern::PhiPattern::compile`), or why it does not compile: NCBI's error,
+    /// which NCBI's engine raises after the prolog (`blast_engine/phi_hooks.rs`), or LOSAT's
+    /// refusal, raised where NCBI starts the search (`validate_requested_blastp_support`). The
+    /// search then runs PHI-BLAST's stages (`algorithm::phi_search`) in place of blastp's.
+    pub(crate) phi: Option<
+        std::sync::Arc<
+            Result<
+                std::sync::Arc<crate::algorithm::phi_search::pattern::PhiPattern>,
+                crate::algorithm::phi_search::pattern::PhiError,
+            >,
+        >,
+    >,
+    /// Whether NCBI's formatter is PHI-BLAST's (`phiblastp`) for the whole run: psiblast's
+    /// `-phi_pattern` (item PS8a). NCBI's psiblast makes its formatter from the first options
+    /// handle, so the rounds after a PHI-BLAST round 1, which search with the PSI-BLAST handle
+    /// (`phi_rounds`, `phi` then `None`), are reported under `phiblastp` too (item PS8b), with
+    /// round 1's pattern (`report_pattern`; `None` inside where the files are not read).
+    #[allow(clippy::type_complexity)]
+    pub(crate) phi_report: Option<
+        Option<
+            std::sync::Arc<
+                Result<
+                    std::sync::Arc<crate::algorithm::phi_search::pattern::PhiPattern>,
+                    crate::algorithm::phi_search::pattern::PhiError,
+                >,
+            >,
+        >,
+    >,
+    /// psiblast `-phi_pattern` with `-num_iterations` other than 1 (item PS8b): NCBI's second
+    /// `SetOptions` (`PhiRounds`), whose PSI-BLAST options search the rounds after round 1.
+    pub(crate) phi_rounds: Option<std::sync::Arc<PhiRounds>>,
     /// `traceback_hitlist_size`, computed once (psiblast's reads `ADAPTIVE_CBS`).
     traceback_hitlist: usize,
     /// Whether `taxdb.bti` is on NCBI's search path for a `-subject` search whose custom tabular
@@ -944,29 +871,54 @@ pub struct ResolvedBlastpArgs {
     /// The taxonomy database of a `-subject` search's organism report (outfmt 18), made with
     /// `subject_taxdb_found` (`common::database::SubjectTaxdb`); `None` otherwise.
     pub subject_taxdb: Option<crate::algorithm::common::database::SubjectTaxdb>,
+    /// The run's FASTA queries whose XML2 and JSON reports of psiblast and deltablast against a
+    /// database, made after NCBI's scope drops each query, show what the scope gives for their ids
+    /// (`report::query_bioseq::DroppedQueries`): set where the run checks those queries before its
+    /// search (`blast_engine::refuse_held_xml2_reports`), shared by its rounds' options.
+    pub(crate) dropped_queries: std::sync::Arc<crate::report::query_bioseq::DroppedQueries>,
 }
 
 impl ResolvedBlastpArgs {
+    /// Program name for LOSAT's refusal messages: `"DELTABLAST"` during `deltablast`'s domain
+    /// search (`RpsSearch::domain_search`), otherwise `self.app.name()`.
+    pub(crate) fn program_name(&self) -> &'static str {
+        self.rps_search
+            .as_deref()
+            .map_or_else(|| self.app.name(), |rps| rps.program())
+    }
+
+    /// Whether the search has a Gumbel block (the finite-size correction): not with `-searchsp`
+    /// or `OLD_FSC` (`old_fsc`), and not in an ungapped search, whose score block frees it.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:517-527 (cited at
+    /// `blast_engine::call_setup::gapped_block`) and c++/src/algo/blast/core/blast_stat.c:921-923
+    /// (cited at `ResolvedBlastpArgs::old_fsc`'s resolution, `BlastpArgs::check_options`)
+    pub fn has_gumbel(&self) -> bool {
+        !self.ungapped && !self.old_fsc
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1487
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:144-205
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:678-686
+    /// Whether the redo of the matches takes them in ascending subject OID order: the
+    /// Smith-Waterman redo of `-use_sw_tback` without composition-based statistics, whose stream
+    /// has no score sort, so that NCBI's `BlastHSPStreamClose` sorts it by OID (BLASTP's batches
+    /// and PSIBLAST's first round, `sw_c0`; PSIBLAST's PSSM rounds, `pssm_search::redo1`). With
+    /// composition-based statistics the redo takes the matches in the order of their preliminary
+    /// e-values. Without any redo (`-comp_based_stats 0` without `-use_sw_tback`) NCBI's ordinary
+    /// traceback reads the stream in OID order too, but its result does not depend on the order.
+    /// RPS-BLAST's redo reads its own lists (its engine's).
+    /// The one owner of that order: the sort of the preliminary lists, the choice of the batch
+    /// stream and the fetch notes read it.
+    pub(crate) fn sw_redo_in_oid_order(&self) -> bool {
+        self.use_sw_tback
+            && !self.ungapped
+            && self.rps_search.is_none()
+            && !self.comp_based_stats.is_enabled()
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:213-224
-    // ```c++
-    //     // When dealing with PSI-BLAST iterations, we need to keep a larger
-    //     // alignment for the PSSM engine as to replicate blastpgp's behavior
-    //     int hitlist_size_backup = m_OptsMemento->m_HitSaveOpts->hitlist_size;
-    //     if (m_OptsMemento->m_ProgramType == eBlastTypePsiBlast ) {
-    //         SBlastHitsParameters* bhp = NULL;
-    //         SBlastHitsParametersNew(m_OptsMemento->m_HitSaveOpts,
-    //                                 m_OptsMemento->m_ExtnOpts,
-    //                                 m_OptsMemento->m_ScoringOpts,
-    //                                 &bhp);
-    //         m_OptsMemento->m_HitSaveOpts->hitlist_size = bhp->prelim_hitlist_size;
-    //         SBlastHitsParametersFree(bhp);
-    //     }
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:92-93
-    // ```c
-    //        (*retval)->prelim_hitlist_size = GetPrelimHitlistSize(hit_options->hitlist_size,
-    //     		   ext_options->compositionBasedStats, scoring_options->gapped_calculation);
-    // ```
     /// The hit list size of the traceback (`hitParams->options->hitlist_size`: the heaps and the
     /// hit lists of the composition-based redo): the hit list size, or psiblast's preliminary hit
     /// list size. psiblast's formatter then keeps the first `max_target_seqs` subjects
@@ -976,56 +928,301 @@ impl ResolvedBlastpArgs {
         self.traceback_hitlist
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3288-3292
+    /// The heap of one query's redone matches as the composition-based redo starts.
+    ///
+    /// With unified P-values (BLASTP's `-comp_based_stats 1u`, `2u`, `3u`) the redo ends no match
+    /// early ([`super::hsp::BlastCompoHeap::without_early_end`]): the only query whose matches NCBI's test can
+    /// end is the last one of a query batch, whose result LOSAT defines by NCBI's search with a
+    /// copy of it after it, where NCBI redoes every match of it.
+    pub(crate) fn redone_match_heap(&self) -> super::hsp::BlastCompoHeap {
+        let heap =
+            super::hsp::BlastCompoHeap::new(self.traceback_hitlist_size(), self.inclusion_ethresh);
+        if self.comp_based_stats.unified_p {
+            heap.without_early_end()
+        } else {
+            heap
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:862-872
+    /// The program type of the search's XML2 and JSON documents (`blast_xml2::Xml2Run::program_type`):
+    /// the formatter's (`formatter_app`, `BlastpApp::program_type`), but none for psiblast's
+    /// `-phi_pattern` (`phi_report`, the rounds after round 1 too: NCBI's formatter takes the
+    /// first options handle's), whose search is PHI-BLAST's (`phiblastp`), not an iterative one
+    /// (`IsIterativeSearch`): its reports are not held but for `-subject`, its results are a
+    /// `search`, and its queries stay in the scope.
+    pub(crate) fn xml2_program_type(&self) -> Option<crate::report::record::ProgramType> {
+        self.formatter_app()
+            .program_type()
+            .filter(|_| self.phi_report.is_none())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:638-656
+    /// The pattern that the reports show (XML2's and JSON's `pattern`): the formatter's, round
+    /// 1's, also in the rounds after it (`phi_report`).
+    pub(crate) fn report_pattern(&self) -> Option<&[u8]> {
+        self.phi_report
+            .as_ref()?
+            .as_deref()?
+            .as_ref()
+            .ok()
+            .map(|phi| &phi.as_read[..])
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:94
+    /// The program that the reports name (the formatter's program): the application's, or
+    /// `phiblastp` for psiblast's `-phi_pattern` (`PHIBLASTP` in the prolog and in outfmt 7's
+    /// header, item PS8a), also in the rounds after its round 1 (`phi_report`, item PS8b).
+    ///
+    /// A domain section of deltablast's `-show_domain_hits` (`domain_formatter`) is deltablast's
+    /// formatter's: `deltablast` (outfmt 7's `# DELTABLAST` line).
+    pub(crate) fn report_program(&self) -> &'static str {
+        if self.phi_report.is_some() {
+            "phiblastp"
+        } else {
+            self.formatter_app().ncbi_name()
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+    /// The application whose formatter writes the call's reports: deltablast for a domain
+    /// section of `-show_domain_hits` (`domain_formatter`, an rpsblast call that deltablast's
+    /// formatter reports), the call's application otherwise.
+    pub(crate) fn formatter_app(&self) -> BlastpApp {
+        if self.domain_formatter.is_some() {
+            BlastpApp::Deltablast
+        } else {
+            self.app
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+    /// The matrix that the reports count the positives with and show the middle line of: the
+    /// formatter's, which is deltablast's `-matrix` for a domain section of `-show_domain_hits`
+    /// (`domain_formatter`; the domain search's own matrix is BLOSUM62), the search's otherwise.
+    pub(crate) fn shown_matrix(&self) -> ScoringMatrix {
+        self.domain_formatter
+            .as_deref()
+            .map_or(self.scoring.matrix, |formatter| formatter.matrix)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218
+    /// The matrix name as typed for the reports (outfmt 5 `<Parameters_matrix>` and its score
+    /// matrix lookup): deltablast's `-matrix` for a domain section of `-show_domain_hits`
+    /// (`domain_formatter`), the search's otherwise.
+    pub(crate) fn shown_matrix_name(&self) -> &str {
+        self.domain_formatter
+            .as_deref()
+            .map_or(self.matrix_name.as_str(), |formatter| {
+                formatter.matrix_name.as_str()
+            })
+    }
+
     fn compute_traceback_hitlist_size(&self) -> usize {
         match self.app {
             // RPS-BLAST's traceback keeps `hitlist_size` lists per volume (`s_RPSComputeTraceback`,
-            // `Blast_HSPResultsInsertHSPList(results, hsp_list, hitlist_size)`).
+            // `Blast_HSPResultsInsertHSPList` of `hsp_list` into `results` with `hitlist_size`).
             BlastpApp::Blastp | BlastpApp::Rpsblast => self.max_target_seqs,
-            BlastpApp::Psiblast => crate::algorithm::blastn::hsp::get_prelim_hitlist_size(
-                self.max_target_seqs,
-                self.comp_based_stats.is_enabled(),
-                true,
-            )
-            .max(1) as usize,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_options.cpp:46-50
+            // PHI-BLAST's handle is not psiblast's (`CPHIBlastProtOptionsHandle`): its traceback
+            // keeps `hitlist_size` lists, as blastp's.
+            BlastpApp::Psiblast if self.phi.is_some() => self.max_target_seqs,
+            BlastpApp::Psiblast | BlastpApp::Deltablast => {
+                crate::algorithm::blastn::hsp::get_prelim_hitlist_size(
+                    self.max_target_seqs,
+                    self.comp_based_stats.is_enabled(),
+                    true,
+                )
+            }
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:465-468
-    // ```c++
-    //             CRef<CBlastFastaInputSource> fasta(new CBlastFastaInputSource(
-    //                                          m_CmdLineArgs->GetInputStream(),
-    //                                          iconfig));
-    //             input.Reset(new CBlastInput(&*fasta, 1));
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:215-216
-    // ```c++
-    //         CBlastFastaInputSource fasta(m_CmdLineArgs->GetInputStream(), iconfig);
-    //         CBlastInput input(&fasta, m_CmdLineArgs->GetQueryBatchSize());
-    // ```
     /// The query batch size: blastp's (`BATCH_SIZE` or 10000 letters), or psiblast's 1, which
     /// reads no variable (a batch of one query, and of the queries without letters before it).
     pub fn query_batch_size(&self) -> Result<u32> {
         match self.app {
             BlastpApp::Blastp => crate::blastinput::app::query_batch_size(10000),
             BlastpApp::Psiblast => Ok(1),
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
+            // deltablast reads `BATCH_SIZE` (an error of its value stops every run) and searches
+            // batches of one query only with more than one round (`-num_iterations` 0 too reads
+            // batches of the size).
+            BlastpApp::Deltablast => {
+                let size = crate::blastinput::app::query_batch_size(10000)?;
+                Ok(match self.psi_rounds.as_ref() {
+                    Some(plan) if plan.num_iterations > 1 => 1,
+                    _ => size,
+                })
+            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:141-144
-            // ```c++
-            // CRPSBlastAppArgs::GetQueryBatchSize() const
-            // {
-            //     bool is_remote = (m_RemoteArgs.NotEmpty() && m_RemoteArgs->ExecuteRemotely());
-            //     return blast::GetQueryBatchSize(eRPSBlast, m_IsUngapped, is_remote);
-            // ```
             // (`eRPSBlast` takes the default of `GetQueryBatchSize`, 10000, or `BATCH_SIZE`.)
             BlastpApp::Rpsblast => crate::blastinput::app::query_batch_size(10000),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-277
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:351-365,490-497,538-544
+    /// Whether this run calls `BlastFormatter_PreFetchSequenceData` before `WriteArchive`: always
+    /// in `psiblast`, and in `deltablast` when `-num_iterations` is not 1 (`DoPsiBlastIterations`).
+    pub(crate) fn archive_after_prefetch(&self) -> bool {
+        match self.app {
+            BlastpApp::Psiblast => true,
+            BlastpApp::Deltablast => self
+                .psi_rounds
+                .as_ref()
+                .is_some_and(|plan| plan.num_iterations != 1),
+            BlastpApp::Blastp | BlastpApp::Rpsblast => false,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:211-229
+    /// How psiblast's `-phi_pattern` sets up each query batch (`query_batch::PsiblastPhi`), where
+    /// `searches_database` says whether the run searches `-db`: PHI-BLAST's one round
+    /// (`PsiblastPhi::Local`), its rounds against `-subject` (`PsiblastPhi::SubjectRounds`), and
+    /// `PsiblastPhi::None` without a pattern or for the rounds against a database.
+    pub(crate) fn psiblast_phi(
+        &self,
+        searches_database: bool,
+    ) -> crate::blastinput::query_batch::PsiblastPhi {
+        use crate::blastinput::query_batch::PsiblastPhi;
+        match (
+            self.phi.is_some(),
+            self.psi_rounds.is_some(),
+            searches_database,
+        ) {
+            (true, false, _) => PsiblastPhi::Local,
+            (true, true, false) => PsiblastPhi::SubjectRounds,
+            _ => PsiblastPhi::None,
         }
     }
 }
 
 impl BlastpArgs {
+    // No NCBI counterpart: NCBI's psiblast writes one format per run; LOSAT's library writes
+    // several from one call (`api::run`).
+    /// Whether the archive (outfmt 11) joins a search that cuts a copy of the lists after the
+    /// round's PSSM (`BlastpApp::search_cuts`, which asks this only where the archive follows a
+    /// format of such a search): the one owner of the rule under which that search writes the
+    /// bytes of the archive's own search (LOSAT_X_PSIARCH; psiblast only), at any number of
+    /// rounds. The search's first format decides the reads of its subjects, so the archive joins
+    /// where they cannot change what it writes. The first format's formatting handler lines are
+    /// not what the archive saves (it saves those of `-outfmt 11` alone,
+    /// `blastinput::report_counts::HandlerLines`), and the formats of a search share one hit
+    /// list size (`common_report_counts`; the callers group the formats by it,
+    /// `api::run::search_groups`), so neither is a term of the rule:
+    /// - no PSSM file written (`writes_files`: `-out_pssm` or `-out_ascii_pssm` writes one at
+    ///   one round only with `-save_pssm_after_last_round`, or with `-in_pssm` or `-in_msa`,
+    ///   whose PSSM is written before the round) and no `-phi_pattern`: a PHI-BLAST round is
+    ///   written of the lists that the first format reads;
+    /// - not `-subject` with `-in_pssm` or `-in_msa`: the archive of a PSSM search without a
+    ///   database is an error, which in the joined search would stop the other formats.
+    ///
+    /// With rounds the PSSM of a next round is made of the reads of the database's subjects that
+    /// the first format's prefetch and reports leave (the holders of a Seq-align id, the taxonomy
+    /// texts of the PSSM's loads), which can differ from the archive's own run. The archive
+    /// shares the search while each round's reads are those of its own run (a check at every
+    /// round boundary, `blast_engine::archive_reads`) and stops at the first boundary where they
+    /// may differ (`api::archive_rerun::ArchiveDiverged`): the caller then runs the archive
+    /// alone and skips the bytes already written. `-subject` rounds share round 1 and the
+    /// archive fails alone at round 2 (NCBI's `Empty reference for CSearchDatabase.`). The
+    /// archive after the organism report (outfmt 18), whose search keeps the lists as the
+    /// archive's does, is in that search whatever the rule; at rounds where the rule refuses, it
+    /// stops before round 1 and the caller runs it alone (`archive_share`, `ArchiveShare::Alone`).
+    ///
+    /// Records the side taken while the switch is on (`x_reach!`).
+    pub fn archive_joins(&self) -> bool {
+        self.archive_join() == Some(true)
+    }
+
+    /// The decision of `archive_joins` while the switch is on (psiblast): `Some(true)` where the
+    /// archive may share a search whose first format is another, `Some(false)` where it keeps a
+    /// search of its own (or, in the organism report's search at rounds, runs alone after it,
+    /// `archive_share`); `None` with the switch off and for the other apps, whose archive keeps
+    /// the search of its cut (`BlastpApp::list_cut`). Records the side taken (`x_reach!`).
+    pub fn archive_join(&self) -> Option<bool> {
+        if self.app != BlastpApp::Psiblast || !crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
+            return None;
+        }
+        let joins = self.archive_join_rule();
+        crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", joins);
+        Some(joins)
+    }
+
+    /// How the archives (outfmt 11) of one search of the formats `numbers` (in the order in which
+    /// it writes them) share it at rounds, where its first format is not an archive and the search
+    /// has rounds (`archive_has_rounds`): under the rule of `archive_joins` (asked last, so that
+    /// it records its side only where it decides), `Checked`, else `Alone`; `None` otherwise (the
+    /// archive keeps the search of its formats, or the switch is off). The one owner of that fact
+    /// for the library (`api::run::joined_archives`: each such archive fails alone) and the
+    /// engine, whose round driver checks at each round boundary whether the archive's own run
+    /// would make the same PSSM (`Checked`, `blast_engine::archive_reads`) or stops the archives
+    /// before round 1 (`Alone`), whatever the archive's `FormatRefusal`: that decides only what
+    /// follows where they stop (`FailsAlone`: the archive stops alone; `FailsCall`: the call
+    /// fails). The search is the organism report's (outfmt 18) or one that cuts a copy of the
+    /// lists after the round's PSSM (`BlastpApp::search_cuts`, which groups the archive with
+    /// such a format only under the rule).
+    pub fn archive_share(&self, numbers: &[i32]) -> Option<ArchiveShare> {
+        use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+        let shares = numbers
+            .first()
+            .is_some_and(|&first| first != ARCHIVE_FORMAT)
+            && numbers.contains(&ARCHIVE_FORMAT)
+            && self.archive_has_rounds();
+        match shares.then(|| self.archive_join()).flatten()? {
+            true => Some(ArchiveShare::Checked),
+            false => Some(ArchiveShare::Alone),
+        }
+    }
+
+    /// Whether the search runs rounds after the first (`-num_iterations` other than 1, with
+    /// `-in_pssm` a PSSM file's one round too): the joined archive then gets `FailsAlone`
+    /// (`api::archive_rerun`), and keeps `FailsCall` for one round.
+    pub fn archive_has_rounds(&self) -> bool {
+        self.psiblast_pssm
+            .as_ref()
+            .is_some_and(|pssm| pssm.rounds.is_some())
+    }
+
+    /// The rule of `archive_joins` for a psiblast search.
+    fn archive_join_rule(&self) -> bool {
+        self.psiblast_pssm.as_ref().is_some_and(|pssm| {
+            !pssm.writes_files()
+                && pssm.phi_pattern.is_none()
+                && pssm.phi_pattern_bytes.is_none()
+                && !(self.subject.is_some() && (pssm.in_pssm.is_some() || pssm.in_msa.is_some()))
+        })
+    }
+
     /// `-culling_limit`, 0 (no culling) when it is not given. The BLAST archive records
     /// whether it was given (`culling_limit`).
     pub fn culling_limit_value(&self) -> i32 {
         self.culling_limit.unwrap_or(0)
+    }
+
+    /// The best hit filter of `-best_hit_overhang` and `-best_hit_score_edge` (the one not given
+    /// takes its default), `None` when neither is given. The BLAST archive records the options
+    /// as given.
+    pub(crate) fn best_hit(&self) -> Option<crate::core::hspfilter_besthit::BestHitParams> {
+        crate::core::hspfilter_besthit::BestHitParams::from_options(
+            self.best_hit_overhang,
+            self.best_hit_score_edge,
+        )
+    }
+
+    /// Whether the search is ungapped with a `-matrix` that NCBI's tables do not have: the name
+    /// that NCBI looks for as a file (`ResolvedBlastpArgs::unknown_matrix`, which the resolution
+    /// sets for such a search; a gapped one refuses the name first).
+    pub(crate) fn unknown_matrix_name(&self) -> bool {
+        self.ungapped
+            && self.matrix.as_deref().is_some_and(|name| {
+                name.to_str()
+                    .and_then(|name| name.parse::<ScoringMatrix>().ok())
+                    .is_none()
+            })
     }
 
     /// The options as `check_options` resolves them, without NCBI's warnings.
@@ -1033,25 +1230,65 @@ impl BlastpArgs {
         self.check_options(&mut std::io::sink())
     }
 
+    /// `resolve` without opening `-in_pssm` or `-in_msa` from disk (for web ABI v2's `validate`,
+    /// which checks options alone without the run's working directory).
+    pub(crate) fn resolve_without_files(&self) -> Result<ResolvedBlastpArgs> {
+        self.check_options_with(None, OptionFiles::Unread, &mut std::io::sink(), None)
+    }
+
+    /// `check_options` of the first of the output formats `outfmts` (their numbers) of a
+    /// `run_local` call, which writes the formatting handler's lines of the run
+    /// (`report_counts::HandlerLines`: the archive's own where the archive comes later). With
+    /// `keep` (a call of later formats), the PSSM query as read is kept there for them
+    /// (`resolve_later_format`).
+    pub(crate) fn check_options_for_formats(
+        &self,
+        outfmts: &[i32],
+        diagnostics: &mut dyn std::io::Write,
+        keep: Option<&mut Option<PssmQueryRead>>,
+    ) -> Result<ResolvedBlastpArgs> {
+        self.check_options_with(Some(outfmts), OptionFiles::Read { keep }, diagnostics, None)
+    }
+
+    /// `resolve` of a later output format of a `run_local` call, with the PSSM query that its
+    /// first format read (`first`, `check_options_for_formats`; the call's last format takes it,
+    /// `take`, the others a copy): NCBI's run alone reads `-in_pssm` once, and its archive saves
+    /// each post of the reader once (line RG-XT item X7-2h, LIST cause V2: the call read the file
+    /// again for each later format, whose posts the archive saved again).
+    pub(crate) fn resolve_later_format(
+        &self,
+        first: &mut Option<PssmQueryRead>,
+        take: bool,
+    ) -> Result<ResolvedBlastpArgs> {
+        self.check_options_with(
+            None,
+            OptionFiles::Later { first, take },
+            &mut std::io::sink(),
+            None,
+        )
+    }
+
     /// NCBI's `CBlastAppArgs::SetOptions` for blastp after the files are opened: the task's
     /// options, each argument handler in the order of `CBlastpAppArgs` (with the warnings
     /// that they post to `diagnostics`), and `Validate`, with NCBI's errors.
     ///
-    /// NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:3631-3639
-    /// ```c
-    ///     NON_CONST_ITERATE(TBlastCmdLineArgs, arg, m_Args) {
-    ///         (*arg)->ExtractAlgorithmOptions(args, opts);
-    ///     }
-    ///
-    ///     m_IsUngapped = !opts.GetGappedMode();
-    ///     try { retval->Validate(); }
-    ///     catch (const CBlastException& e) {
-    ///         NCBI_THROW(CInputException, eInvalidInput, e.GetMsg());
-    ///     }
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3631-3639
     pub fn check_options(
         &self,
         diagnostics: &mut dyn std::io::Write,
+    ) -> Result<ResolvedBlastpArgs> {
+        self.check_options_with(None, OptionFiles::Read { keep: None }, diagnostics, None)
+    }
+
+    /// `check_options` of a run of the formats `run_formats` (this format alone when none):
+    /// the formatting handler's lines are written to `diagnostics`, or kept in `kept` for a
+    /// later write (`PhiRounds::handler`).
+    fn check_options_with(
+        &self,
+        run_formats: Option<&[i32]>,
+        files: OptionFiles<'_>,
+        diagnostics: &mut dyn std::io::Write,
+        kept: Option<&mut crate::blastinput::report_counts::HandlerLines>,
     ) -> Result<ResolvedBlastpArgs> {
         use crate::blastinput::app::CompositionMode;
         use crate::blastinput::protein_options_check::{
@@ -1061,60 +1298,39 @@ impl BlastpArgs {
             protein_gap_existence_extend_params, suggested_threshold, suggested_window_size,
             SuggestionProgram,
         };
+        let read_files = files.reads();
         let mut options = BlastpTaskOptions::create(&self.task)?;
-        // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:251-301
-        // ```c
-        //     if (args.Exist(kArgEvalue) && args[kArgEvalue]) {
-        //         opt.SetEvalueThreshold(args[kArgEvalue].AsDouble());
-        //     }
-        //
-        //     int gap_open=0, gap_extend=0;
-        //     if (args.Exist(kArgMatrixName) && args[kArgMatrixName])
-        //          BLAST_GetProteinGapExistenceExtendParams
-        //              (args[kArgMatrixName].AsString().c_str(), &gap_open, &gap_extend);
-        //
-        //     if (args.Exist(kArgGapOpen) && args[kArgGapOpen]) {
-        //         opt.SetGapOpeningCost(args[kArgGapOpen].AsInteger());
-        //     }
-        //     else if (args.Exist(kArgMatrixName) && args[kArgMatrixName]) {
-        //         opt.SetGapOpeningCost(gap_open);
-        //     }
-        // ...
-        //     if ( args.Exist(kArgWordSize) && args[kArgWordSize]) {
-        //         if (m_QueryIsProtein && args[kArgWordSize].AsInteger() > 4){
-        //            opt.SetLookupTableType(eCompressedAaLookupTable);
-        //            opt.SetWordThreshold(19.3);
-        //            if (args[kArgWordSize].AsInteger() > 5) {
-        //                opt.SetWordThreshold(21.0);
-        //            }
-        //            if (args[kArgWordSize].AsInteger() > 6) {
-        //                opt.SetWordThreshold(20.25);
-        //            }
-        //         }
-        //         opt.SetWordSize(args[kArgWordSize].AsInteger());
-        //
-        //     }
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:251-301
         if let Some(evalue) = self.evalue {
             options.evalue = evalue;
         }
-        let (matrix_gap_open, matrix_gap_extend) = self
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3801-3837
+        // After `-import_search_strategy` NCBI runs only the handlers that
+        // `SetOptionsForSavedStrategy` names: the rules of the generic search, word threshold and
+        // window size handlers below (the matrix's gap costs, threshold and window, the threshold
+        // of a word size above 4) are the command line's, and a strategy's options keep the
+        // task's values where it sets none (a hand-edited strategy: NCBI's export writes them).
+        let command_line = self.import.is_none();
+        let matrix_bytes = self
             .matrix
+            .as_deref()
+            .map(crate::utils::os_bytes::os_str_bytes);
+        let (matrix_gap_open, matrix_gap_extend) = matrix_bytes
             .as_deref()
             .and_then(protein_gap_existence_extend_params)
             .unwrap_or((0, 0));
         match (self.gap_open, &self.matrix) {
             (Some(gap_open), _) => options.gap_open = gap_open,
-            (None, Some(_)) => options.gap_open = matrix_gap_open,
-            (None, None) => {}
+            (None, Some(_)) if command_line => options.gap_open = matrix_gap_open,
+            (None, _) => {}
         }
         match (self.gap_extend, &self.matrix) {
             (Some(gap_extend), _) => options.gap_extend = gap_extend,
-            (None, Some(_)) => options.gap_extend = matrix_gap_extend,
-            (None, None) => {}
+            (None, Some(_)) if command_line => options.gap_extend = matrix_gap_extend,
+            (None, _) => {}
         }
         if let Some(word_size) = self.word_size {
-            if word_size > 4 {
+            if word_size > 4 && command_line {
                 options.lookup_table_type = BlastpLookupTableType::CompressedAaLookupTable;
                 options.threshold = 19.3;
                 if word_size > 5 {
@@ -1126,174 +1342,208 @@ impl BlastpArgs {
             }
             options.set_word_size(word_size);
         }
-        // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:396-406 (the
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:396-406 (the
         // filtering handler; `blastinput/app.rs` `parse_seg_option`)
-        // ```c
-        //         if (m_QueryIsProtein && args[kArgSegFiltering]) {
-        //             const string& seg_opts = args[kArgSegFiltering].AsString();
-        // ```
         if let Some(seg) = &self.seg {
-            options.seg = crate::blastinput::app::parse_seg_option(seg)?;
+            options.seg = crate::blastinput::app::parse_seg_option(
+                crate::utils::os_bytes::os_str_bytes(seg),
+            )?;
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:387-391
-        // ```c++
-        // CFilteringArgs::ExtractAlgorithmOptions(const CArgs& args, CBlastOptions& opt)
-        // {
-        //     if (args[kArgLookupTableMaskingOnly]) {
-        //         opt.SetMaskAtHash(args[kArgLookupTableMaskingOnly].AsBoolean());
-        //     }
-        // ```
         // The argument always has its default (`kDfltArgLookupTableMaskingOnlyProt`, "false"),
         // and no other handler of blastp sets `mask_at_hash`.
         let soft_masking = self.soft_masking.unwrap_or(false);
-        // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:634-639
-        // ```c
-        // CMatrixNameArg::ExtractAlgorithmOptions(const CArgs& args, CBlastOptions& opt)
-        // {
-        //     if (args[kArgMatrixName]) {
-        //         opt.SetMatrixName(args[kArgMatrixName].AsString().c_str());
-        //     }
-        // }
-        // ```
-        if let Some(matrix) = &self.matrix {
-            options.matrix_name = matrix.clone();
-        }
-        // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:586-623
-        // ```c
-        // s_IsDefaultWordThreshold(EProgram program, double threshold)
-        // {
-        //     int word_threshold = static_cast<int>(threshold);
-        //     bool retval = true;
-        //     if (program == eBlastp &&
-        //         word_threshold != BLAST_WORD_THRESHOLD_BLASTP) {
-        //         retval = false;
-        // ...
-        //     if (args[kArgWordScoreThreshold]) {
-        //         opt.SetWordThreshold(args[kArgWordScoreThreshold].AsDouble());
-        //     } else if (s_IsDefaultWordThreshold(opt.GetProgram(),
-        //                                         opt.GetWordThreshold())) {
-        //         double threshold = -1;
-        //         BLAST_GetSuggestedThreshold(opt.GetProgramType(),
-        //                                     opt.GetMatrixName(),
-        //                                     &threshold);
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:634-639
+        let matrix_name_bytes: Vec<u8> = match matrix_bytes.as_deref() {
+            Some(bytes) => {
+                options.matrix_name = String::from_utf8_lossy(bytes).into_owned();
+                bytes.to_vec()
+            }
+            None => options.matrix_name.as_bytes().to_vec(),
+        };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:586-623
+        // psiblast's programs (`ePSIBlast`, and `ePHIBlastp` with `-phi_pattern`) and deltablast's
+        // (`eDeltaBlast`) are not among those whose threshold away from 11 counts as set
+        // (`s_IsDefaultWordThreshold`): theirs is the matrix's suggestion, also after a word size
+        // above 4 (PHI-BLAST, probe `op.ws8.0`; psiblast's other searches and deltablast refuse
+        // such a word size).
         if let Some(threshold) = self.threshold {
             options.threshold = threshold;
-        } else if options.threshold as i32 == 11 {
-            options.threshold =
-                suggested_threshold(SuggestionProgram::Protein, &options.matrix_name);
+        } else if command_line && (options.threshold as i32 == 11 || self.app.is_psi()) {
+            options.threshold = suggested_threshold(SuggestionProgram::Protein, &matrix_name_bytes);
         }
-        // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:485-497
-        // ```c
-        // CWindowSizeArg::ExtractAlgorithmOptions(const CArgs& args, CBlastOptions& opt)
-        // {
-        //     if (args[kArgWindowSize]) {
-        //         opt.SetWindowSize(args[kArgWindowSize].AsInteger());
-        //     } else {
-        //         int window = -1;
-        //         BLAST_GetSuggestedWindowSize(opt.GetProgramType(),
-        //                                      opt.GetMatrixName(),
-        //                                      &window);
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:485-497
         options.window_size = match self.window_size {
             Some(window) => window,
-            None => suggested_window_size(&options.matrix_name),
+            None if command_line => suggested_window_size(&matrix_name_bytes),
+            None => options.window_size,
         };
-        // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:1995-1999
-        // ```c++
-        //     // set the sequence range
-        //     if (args.Exist(kArgQueryLocation) && args[kArgQueryLocation]) {
-        //         m_Range = ParseSequenceRange(args[kArgQueryLocation].AsString(),
-        //                                      "Invalid specification of query location");
-        //     }
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1995-1999
         // The query options handler comes after the window size handler and before the
         // formatting handler (blastp_args.cpp:44-120).
-        let query_range = crate::blastinput::seq_range::parse_optional_range(
-            self.query_loc.as_deref(),
-            crate::blastinput::seq_range::RangeRole::Query,
-        )?;
-        // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:2874-2886 and
+        let query_range = match self.import.as_ref().and_then(|import| import.query_range) {
+            Some(range) => Some(range),
+            None => crate::blastinput::seq_range::parse_optional_range(
+                self.query_loc.as_deref(),
+                crate::blastinput::seq_range::RangeRole::Query,
+            )?,
+        };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2874-2886 and
         // 2960-2977 (the formatting handler: other programs' formats, the hit list size
         // and its warning)
-        // ```c
-        //     if(hitlist_size < 5){
-        //    		ERR_POST(Warning << "Examining 5 or more matches is recommended");
-        //     }
-        // ```
-        let choice = crate::blastinput::app::parse_formatting_string(&self.outfmt)?;
+        let choice = crate::blastinput::app::parse_formatting_string(
+            crate::utils::os_bytes::os_str_bytes(&self.outfmt),
+        )?;
         crate::blastinput::app::formatting_handler_check(
             &choice,
             crate::blastinput::app::Program::Blastp,
         )?;
+        let db_name_bytes = self.db.as_deref().map(|db| {
+            crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
+        });
+        let request_kind = self.app.request_kind();
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1589
+        // With `-show_domain_hits` and `-num_iterations` other than 1, `-outfmt 11` falls through
+        // to pairwise formatting for the domain section, so `-html` builds HTML links.
+        let domain_pairwise_html = self.delta.as_ref().is_some_and(|d| d.show_domain_hits)
+            && self
+                .psiblast_pssm
+                .as_ref()
+                .and_then(|p| p.rounds)
+                .is_some_and(|rounds| rounds != 1)
+            && choice.number == crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+        let html_formats: &[i32] = if domain_pairwise_html {
+            &[
+                choice.number,
+                crate::blastinput::app::output_format::PAIRWISE,
+            ]
+        } else {
+            &[choice.number]
+        };
+        let html = crate::blastinput::app::html_links(
+            self.html,
+            request_kind,
+            request_kind,
+            db_name_bytes.as_deref(),
+            html_formats,
+        )?;
         // The hit list size and the counts of the pairwise report
-        // (`blastinput::report_counts`), with the handler's warnings.
-        let (counts, warnings) = crate::blastinput::report_counts::run_report_counts_with(
+        // (`blastinput::report_counts`), with the handler's warnings: this format's, and the
+        // archive's alone where the run has the archive after it (`HandlerLines`).
+        let (counts, lines) = crate::blastinput::report_counts::report_counts_in_run(
             self.app.ncbi_name(),
             &[choice.number],
+            run_formats.unwrap_or(&[choice.number]),
             self.max_target_seqs,
             self.num_descriptions,
             self.num_alignments,
             &self.formatting,
         )?;
-        diagnostics.write_all(&warnings)?;
-        // NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:893-903 (the
+        match kept {
+            Some(kept) => *kept = lines,
+            None => lines.write(diagnostics, self.archive.as_ref())?,
+        }
+        // An imported strategy's warnings for the options it replaces
+        // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
+        if let Some(import) = &self.import {
+            diagnostics.write_all(&import.option_warning_lines())?;
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:893-903 (the
         // composition-based statistics handler; `blastinput/app.rs`)
-        // ```c
-        //     if (args[kArgCompBasedStats]) {
-        //         unique_ptr<bool> ungapped(args.Exist(kArgUngapped)
-        //             ? new bool(args[kArgUngapped]) : 0);
-        //         s_SetCompositionBasedStats(opt,
-        //                                    args[kArgCompBasedStats].AsString(),
-        //                                    args[kArgUseSWTraceback],
-        //                                    ungapped.get());
-        //     }
-        // ```
-        // The unified P-values are blastp's only (`program == eBlastp`, blast_args.cpp:880-883).
+        // The unified P-values are blastp's only (`program` is `eBlastp`, blast_args.cpp:880-883).
         let (mode, unified_p) = crate::blastinput::app::parse_comp_based_stats(
-            &self.comp_based_stats,
+            crate::utils::os_bytes::os_str_bytes(&self.comp_based_stats),
             self.app == BlastpApp::Blastp,
             self.ungapped,
         )?;
         if let Some(pssm) = &self.psiblast_pssm {
             pssm.check()?;
         }
+        // psiblast `-phi_pattern` (PS8a): NCBI's PHI-BLAST options handle
+        // (`CPHIBlastProtOptionsHandle`, psiblast_args.cpp:123-131), whose program is
+        // `ePHIBlastp`.
+        let phi_file = self
+            .psiblast_pssm
+            .as_ref()
+            .and_then(|pssm| pssm.phi_pattern.as_deref());
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1338-1340
-        // ```c++
-        //     if (args.Exist(kArgPSIInputChkPntFile) && args[kArgPSIInputChkPntFile]) {
-        //         CNcbiIstream& in = args[kArgPSIInputChkPntFile].AsInputFile();
-        //         _ASSERT(m_Pssm.Empty());
-        // ```
         // psiblast's `-in_pssm` is read by the same handler, after the checks of its PSSM
         // files (`algorithm::psiblast::in_pssm`); the file as read goes to the rounds' plan
         // (`in_pssm_files`), and to the search strategy's request with `-db` (`PssmReader::strategy`).
         let mut in_pssm_file = None;
-        let psi_search = match self
-            .psiblast_pssm
-            .as_ref()
-            .and_then(|pssm| pssm.in_pssm.as_deref())
-        {
-            Some(path) => {
-                let (mut search, file) = crate::algorithm::pssm_search::in_pssm::read_in_pssm(
-                    path,
-                    crate::algorithm::pssm_search::in_pssm::PssmReader {
-                        // The PSSM engine makes the scores of a PSSM of frequency ratios only with
-                        // the options' matrix, as tblastn's (`opts.GetMatrixName()`; NCBI BLAST+
-                        // 2.17.0 `-matrix BLOSUM45 -gapopen 15 -gapextend 2`: the engine's error,
-                        // line RG D3-1 review 4c `out_m/` m13-m15).
-                        matrix_name: &options.matrix_name,
-                        strategy: self.export_search_strategy.is_some(),
-                        database: self.db.is_some(),
-                        archive: self.archive.as_ref(),
-                        ..crate::algorithm::pssm_search::in_pssm::PssmReader::PSIBLAST
-                    },
-                    diagnostics,
-                )?;
+        let pssm_reader = crate::algorithm::pssm_search::in_pssm::PssmReader {
+            // The PSSM engine makes the scores of a PSSM of frequency ratios only with
+            // the options' matrix, as tblastn's (`opts.GetMatrixName()`; NCBI BLAST+
+            // 2.17.0 `-matrix BLOSUM45 -gapopen 15 -gapextend 2`: the engine's error,
+            // line RG D3-1 review 4c `out_m/` m13-m15).
+            matrix_name: &options.matrix_name,
+            gap_open: options.gap_open,
+            gap_extend: options.gap_extend,
+            strategy: self.export_search_strategy.is_some(),
+            database: self.db.is_some(),
+            archive: self.archive.as_ref(),
+            ..crate::algorithm::pssm_search::in_pssm::PssmReader::PSIBLAST
+        };
+        let pssm_read = self.read_pssm_query(files, pssm_reader, diagnostics)?;
+        let psi_search = match pssm_read {
+            Some((mut search, mut file)) => {
+                // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:340
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:366-369
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:557
+                // The search strategy's request holds the object itself and is written in ASN.1
+                // text before the rounds: that write reads each delay buffer of another format
+                // into the object (`PssmWithParameters::update_delayed`), so round 1's files and
+                // archive write the values read, without the messages of that read again (line
+                // RG-F3, PR 2: probe AR4 K2). The request itself was taken as read
+                // (`PsiSearch::request`).
+                if file.valid
+                    && crate::algorithm::pssm_search::pssm_request_written(
+                        self.export_search_strategy.is_some(),
+                        self.db.is_some(),
+                    )
+                {
+                    file.object
+                        .update_delayed(crate::report::serial::asn_input::Encoding::Text);
+                }
+                // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:265-270
+                // psiblast's archive of each round of the PSSM holds the object that the search
+                // holds (the `CPsiBlast` constructor keeps the application's reference to it): after the
+                // constructor's scores, with the round's K/A written back
+                // (`blastp::archive::PsiArchive`).
+                if self.app.is_psi() && self.archive.is_some() && file.valid {
+                    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248
+                    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-396
+                    // With `-out_pssm` NCBI writes the object in ASN.1 text as round 1 starts
+                    // (`SavePssmToFile`), before the round's archive, which then writes the
+                    // values read in every format (line RG-F3, PR 2: probe AR3 B, an XML PSSM's
+                    // XML archive with `-out_pssm`).
+                    let mut object = file.object.clone();
+                    if self
+                        .psiblast_pssm
+                        .as_ref()
+                        .is_some_and(|pssm| pssm.out_pssm.is_some())
+                    {
+                        object.update_delayed(crate::report::serial::asn_input::Encoding::Text);
+                    }
+                    search.archive_pssm = Some(std::sync::Arc::new(object));
+                    search.archive_matrix_name_unwritable = file.matrix_name_unwritable();
+                }
                 in_pssm_file = Some(file);
                 search.setup_messages = crate::algorithm::psiblast::in_pssm::setup_messages(
                     &search,
                     mode,
                     &options.matrix_name,
+                );
+                // The XML and JSON reports' query definition that NCBI makes from the query's
+                // annotations, refused where NCBI's report would read it: the query set-up's
+                // stop, after round 1's files (line WQA DECISIONS 153, row 22). The format is the
+                // command line's, or one of the library API's, which
+                // `blast_engine::resolve_for_formats` resolves apart.
+                crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(
+                    &mut search,
+                    &[choice.number],
+                    "PSIBLAST",
                 );
                 Some(std::sync::Arc::new(search))
             }
@@ -1301,26 +1551,58 @@ impl BlastpArgs {
         };
         // A PSSM search runs modes 2 and 3 as 1 (`PsiBlastSetupScoreBlock`), which every later
         // reader of the options sees (`algorithm::psiblast::in_pssm::position_based_mode`).
-        let mode = if psi_search.is_some() {
+        let has_pssm_query = psi_search.is_some()
+            || self
+                .psiblast_pssm
+                .as_ref()
+                .is_some_and(|pssm| pssm.in_pssm.is_some() || pssm.in_msa.is_some());
+        let mode = if has_pssm_query {
             crate::algorithm::psiblast::in_pssm::position_based_mode(mode)
         } else {
             mode
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1382-1411
+        // The PHI-BLAST handler, the last of psiblast's, reads the pattern file
+        // (`phi_search::file`); LOSAT compiles it here and keeps the result for the search
+        // (`ResolvedBlastpArgs::phi`).
+        let phi = match phi_file.filter(|_| read_files) {
+            Some(path) => {
+                // The library API gives the file's bytes (`api::Inputs::phi_pattern`).
+                let given = self
+                    .psiblast_pssm
+                    .as_ref()
+                    .and_then(|pssm| pssm.phi_pattern_bytes.as_deref());
+                let bytes = match given {
+                    Some(bytes) => bytes.to_vec(),
+                    None => crate::algorithm::pssm_search::in_pssm::read_input_argument(
+                        "phi_pattern",
+                        path,
+                    )?,
+                };
+                let raw = crate::algorithm::phi_search::file::read_pattern(&bytes)
+                    .map_err(crate::algorithm::phi_search::file::PatternFileError::into_error)?;
+                Some(std::sync::Arc::new(
+                    crate::algorithm::phi_search::pattern::PhiPattern::compile(&raw)
+                        .map(std::sync::Arc::new),
+                ))
+            }
+            None => None,
+        };
+        let has_phi = phi_file.is_some();
+        // The formatter's PHI-BLAST (`phi_report`), kept in the rounds after round 1.
+        let phi_report = has_phi.then(|| phi.clone());
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:825-880
+        // The composition-based statistics handler sets the mode of the programs it lists, and
+        // PHI-BLAST is not one of them: round 1 runs without composition-based statistics and
+        // without the Smith-Waterman traceback whatever the arguments say (the value is still
+        // parsed above, with its errors).
+        let (mode, unified_p) = if has_phi {
+            (CompositionMode::NoCompositionBasedStats, false)
+        } else {
+            (mode, unified_p)
+        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:143-155
-        // ```c++
-        //     if (opts_memento->m_ScoringOpts->matrix &&
-        //         strcasecmp("identity", opts_memento->m_ScoringOpts->matrix) == 0 &&
-        //         opts_memento->m_ExtnOpts->compositionBasedStats > 0) {
-        //
-        //         opts_memento->m_ExtnOpts->compositionBasedStats = 0;
-        // ...
-        //         search_messages.AddMessageAllQueries(eBlastSevWarning, 0, os.str());
-        //     }
-        // ```
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3043
-        // ```c
-        //     int compositionTestIndex = extendParams->options->unifiedP;
-        // ```
         // IDENTITY has no composition data: NCBI searches it in mode 0 whatever mode was asked,
         // with a warning for each query of the first query batch (`identity_cbs_reset`; the reset
         // stays in the options of the later batches, `blastp_app.cpp:274`), as TBLASTN
@@ -1341,37 +1623,65 @@ impl BlastpArgs {
             gapped: !self.ungapped,
             gap_open: options.gap_open,
             gap_extend: options.gap_extend,
-            matrix_name: &options.matrix_name,
+            matrix_name: &matrix_name_bytes,
             threshold: options.threshold,
             word_size: options.word_size,
             compressed_lookup: options.lookup_table_type
                 == BlastpLookupTableType::CompressedAaLookupTable,
             hitlist_size: counts.hitlist_size,
             evalue: options.evalue,
-            psiblast: self.app == BlastpApp::Psiblast,
+            psiblast: self.app.is_psi(),
             psi_tblastn: false,
+            phi: has_phi,
             // blastp's and psiblast's `-xdrop_ungap`, or rpsblast's (`RpsSearch`).
             x_dropoff: self
                 .xdrop_ungap
                 .or_else(|| self.rps.as_ref().and_then(|rps| rps.x_drop_ungapped_bits)),
+            culling_limit: self.culling_limit,
+            best_hit_overhang: self.best_hit_overhang,
+            best_hit_score_edge: self.best_hit_score_edge,
         })?;
+        // NCBI reference (598d8ae6): c++/src/util/tables/raw_scoremat.c:131-166 (cited at
+        // `blastx::args::blastx_matrix`)
         // `validate_protein_options` has refused a matrix that NCBI's tables do not know in a
         // gapped search (blast_options.c:907-940). An ungapped search takes any name, and NCBI
         // fails at the score block of the first query batch ("BLAST engine error: Error: Unknown
-        // error code -1 " for each query, exit 3; NCBI BLAST+ 2.17.0, line LIB P-S3); LOSAT
-        // refuses every ungapped BLASTP search before that (`blast_engine.rs`
-        // `validate_requested_blastp_support`), so no search scores with the BLOSUM62 below. The
-        // port of `-ungapped` (series NP, O4) gives NCBI's error, as BLASTX does
-        // (`blastx/query_setup.rs` `unknown_matrix_message`).
-        let matrix = match options.matrix_name.parse::<ScoringMatrix>() {
-            Ok(matrix) => matrix,
-            Err(_) => {
-                debug_assert!(
-                    self.ungapped,
-                    "validate_protein_options refuses an unknown matrix of a gapped search"
+        // error code -1 " for each query, exit 3; NCBI BLAST+ 2.17.0, line LIB P-S3): the search
+        // reads `unknown_matrix` (`blast_engine.rs` `run_call`), as BLASTX does
+        // (`blastx/query_setup.rs` `unknown_matrix_message`), so no search scores with the
+        // BLOSUM62 below. NCBI 2.17.0 crashes on a name that its matrix loader reads as IDENTITY
+        // without IDENTITY's statistics table (`IDENTITYX`, exit 139): LOSAT refuses it, as BLASTX
+        // does (`blastx::args`, ungapped searches only: a gapped one stops at NCBI's matrix error
+        // first).
+        let matrix = std::str::from_utf8(&matrix_name_bytes)
+            .ok()
+            .and_then(|name| name.parse::<ScoringMatrix>().ok());
+        let unknown_matrix = matrix.is_none();
+        if unknown_matrix {
+            debug_assert!(
+                self.ungapped,
+                "validate_protein_options refuses an unknown matrix of a gapped search"
+            );
+            if matrix_name_bytes
+                .get(..8)
+                .is_some_and(|start| start.eq_ignore_ascii_case(b"identity"))
+            {
+                bail!(
+                    "-matrix {} is read as IDENTITY without IDENTITY's statistics table (NCBI BLAST+ 2.17.0 aborts); this is not supported by LOSAT's BLASTP",
+                    options.matrix_name
                 );
-                ScoringMatrix::Blosum62
             }
+        }
+        let matrix = matrix.unwrap_or(ScoringMatrix::Blosum62);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1306 (cited at
+        // `ncbi_environment::ApplicationSettings::matrix_file`: `BlastFindMatrixPath`)
+        // The file that NCBI reads for that name, looked up with the settings' search where every
+        // entry of a search resolves the options (`matrix_search`).
+        let matrix_file = match (&self.matrix_search, unknown_matrix) {
+            (Some(search), true) => search
+                .file(&matrix_name_bytes)
+                .map_err(anyhow::Error::msg)?,
+            _ => None,
         };
         let psi_pssm = self
             .psiblast_pssm
@@ -1384,43 +1694,32 @@ impl BlastpArgs {
             }
             None => None,
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:922-923
+        // `-searchsp` sets OLD_FSC (blast_args.cpp:303-307); every app reads the variable, and
+        // every search of the run: deltablast's domain search too (`DeltaRun::old_fsc`).
+        let old_fsc = crate::report::archive::read::import::ImportRun::old_fsc(
+            self.import.as_ref(),
+            self.searchsp,
+        );
         let mut resolved = ResolvedBlastpArgs {
             query: self.query.clone(),
             subject: self.subject.clone().unwrap_or_default(),
             parse_deflines: self.parse_deflines,
             show_gis: self.show_gis,
+            html,
+            is_html: self.html,
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2472-2476
-            // ```c++
-            //     if (args.Exist(kArgDb) && args[kArgDb]) {
-            // 	std::string local_dblist = NStr::TruncateSpaces( args[kArgDb].AsString() );
-            //
-            //         m_SearchDb.Reset(new CSearchDatabase( local_dblist,
-            //                                              mol_type));
-            // ```
             // The name without the white space at its ends: what the reader resolves and
             // what the reports show.
-            db: self
-                .db
-                .as_deref()
-                .map(crate::seqdb::db_argument_name)
-                .map(str::to_string),
+            db: db_name_bytes,
+            db_mask: self.db_mask.option(),
+            db_mask_resolved: None,
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2570-2572
-            // ```c++
-            //     if (args.Exist(kArgDbSize) && args[kArgDbSize]) {
-            //         opts.SetDbLength(args[kArgDbSize].AsInt8());
-            //     }
-            // ```
             // The options start with a database length of 0
-            // (blast_prot_options.cpp:150-156, `SetDbLength(0)`).
+            // (blast_prot_options.cpp:150-156, `SetDbLength` of 0).
             dbsize: self.dbsize.unwrap_or(0),
             searchsp: self.searchsp,
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:922-923
-            // ```c
-            //     use_old_fsc = getenv("OLD_FSC");
-            //     if (!use_old_fsc) sbp->gbp = s_BlastGumbelBlkNew();
-            // ```
-            // `-searchsp` sets OLD_FSC (blast_args.cpp:303-307); every app reads the variable.
-            old_fsc: self.searchsp.is_some() || crate::blastinput::app::old_fsc_environment(),
+            old_fsc,
             task: self.task.clone(),
             evalue: options.evalue,
             threshold: options.threshold,
@@ -1432,36 +1731,24 @@ impl BlastpArgs {
             num_descriptions: counts.num_descriptions,
             num_alignments: counts.num_alignments,
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2939-2941
-            // ```c++
-            //     	if (args[kArgLineLength]) {
-            //     	    m_LineLength = args[kArgLineLength].AsInteger();
-            //     	}
-            // ```
             // (Read for the output formats up to 4, the others warn, `warnings_with`.)
             line_length: self.formatting.line_length(),
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:246-248
-            // ```c++
-            //         formatter.SetLineLength(fmt_args->GetLineLength());
-            //         formatter.SetHitsSortOption(fmt_args->GetHitsSortOption());
-            //         formatter.SetHspsSortOption(fmt_args->GetHspsSortOption());
-            // ```
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:502
-            // ```c++
-            //         formatter.SetLineLength(fmt_args->GetLineLength());
-            // ```
             // (rpsblast_app.cpp:187 sets the line length only, as psiblast_app.cpp does.)
             sort: match self.app {
                 BlastpApp::Blastp => self.formatting.report_sort(),
-                BlastpApp::Psiblast | BlastpApp::Rpsblast => Default::default(),
+                BlastpApp::Psiblast | BlastpApp::Deltablast | BlastpApp::Rpsblast => {
+                    Default::default()
+                }
             },
-            max_target_seqs_given: self.max_target_seqs.is_some(),
-            // NCBI blast_args.cpp:317-318: if (args[kArgMaxHSPsPerSubject])
-            // opt.SetMaxHspsPerSubject(args[kArgMaxHSPsPerSubject].AsInteger());
+            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:317-318
             max_hsps_per_subject: self.max_hsps_per_subject.unwrap_or(0),
-            // NCBI blast_args.cpp:313-315: if (args[kArgQueryCovHspPerc])
-            // opt.SetQueryCovHspPerc(args[kArgQueryCovHspPerc].AsDouble());
+            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:313-315
             query_cov_hsp_perc: self.qcov_hsp_perc.unwrap_or(0.0),
             culling_limit: self.culling_limit_value(),
+            best_hit: self.best_hit(),
+            subject_besthit: self.subject_besthit,
             ungapped: self.ungapped,
             x_drop_ungapped_bits: self
                 .xdrop_ungap
@@ -1476,8 +1763,10 @@ impl BlastpArgs {
                 .gap_trigger
                 .unwrap_or(crate::algorithm::tblastx::constants::GAP_TRIGGER_BIT_SCORE),
             sum_stats: self.sum_stats,
-            window_size: usize::try_from(options.window_size).unwrap_or(0),
+            window_size: options.window_size,
             matrix_name: options.matrix_name,
+            unknown_matrix,
+            matrix_file,
             scoring: ProteinScoringSpec {
                 matrix,
                 gap_open: options.gap_open,
@@ -1504,581 +1793,267 @@ impl BlastpArgs {
             seg: options.seg,
             soft_masking,
             lcase_masking: self.lcase_masking,
-            use_sw_tback: self.use_sw_tback,
+            // PHI-BLAST's round 1 has no Smith-Waterman traceback (the handler above).
+            use_sw_tback: self.use_sw_tback && phi.is_none(),
             chaining: options.chaining,
             query_range,
             outfmt: self.outfmt.clone(),
             archive: self.archive.clone(),
+            archive_share: None,
             strategy: self.strategy.clone(),
             first_query_ordinal: self.first_query_ordinal,
+            batch_scope: self.batch_scope.clone(),
+            subject_finds: None,
+            id_scope: self.id_scope.clone(),
             psi_pssm,
             psi_search,
             rps_search: self.rps.clone().map(std::sync::Arc::new),
             psi_rounds,
+            delta: self.delta.clone().map(|options| {
+                std::sync::Arc::new(super::blast_engine::DeltaRun::new(
+                    options,
+                    self.lcase_masking,
+                    old_fsc,
+                ))
+            }),
+            phi,
             app: self.app,
             inclusion_ethresh: self
                 .inclusion_ethresh
                 .unwrap_or(super::blast_engine::PSI_INCLUSION_ETHRESH),
+            phi_report,
+            phi_rounds: None,
+            domain_formatter: None,
             traceback_hitlist: 0,
             subject_taxdb_found: false,
             subject_taxdb: None,
+            dropped_queries: Default::default(),
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_rps_options.cpp:60-66 (no word
         // threshold for RPS-BLAST: the reports print none, blast_format.cpp:2281-2284)
-        // ```c++
-        //     m_Opts->SetLookupTableType(eRPSLookupTable);
-        //     // N.B.: the word threshold is not set because for RPS-BLAST it CANNOT be
-        //     // done, i.e.: the RPS-BLAST databases already have this value encoded in
-        //     // them and therefore this value cannot be changed on an RPS-BLAST run
-        // ```
         if resolved.rps_search.is_some() {
             resolved.threshold = 0.0;
         }
         resolved.traceback_hitlist = resolved.compute_traceback_hitlist_size();
+        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
+        // psiblast `-phi_pattern` with rounds (item PS8b): the options of the later rounds.
+        if has_phi && resolved.psi_rounds.is_some() {
+            resolved.phi_rounds = Some(std::sync::Arc::new(
+                self.phi_second_set_options(run_formats, read_files),
+            ));
+        }
         Ok(resolved)
+    }
+
+    /// psiblast's PSSM query as the options' handler reads it, with its reader's posts (to
+    /// `diagnostics` and the run's archive, `reader.archive`): `-in_msa`'s PSSM, made first with
+    /// the matrix and gap costs that the generic search handler has set by then
+    /// (`algorithm::psiblast::in_msa`), or `-in_pssm`'s file (`pssm_search::in_pssm`). `files`
+    /// says whether the files are read, and a later format of a call takes the first format's read
+    /// (`OptionFiles::Later`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1319-1328
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1338-1340
+    fn read_pssm_query(
+        &self,
+        files: OptionFiles<'_>,
+        reader: crate::algorithm::pssm_search::in_pssm::PssmReader<'_>,
+        diagnostics: &mut dyn std::io::Write,
+    ) -> Result<Option<PssmQueryRead>> {
+        let keep = match files {
+            OptionFiles::Unread => return Ok(None),
+            OptionFiles::Later { first, take: true } => return Ok(first.take()),
+            OptionFiles::Later { first, take: false } => return Ok(first.clone()),
+            OptionFiles::Read { keep } => keep,
+        };
+        let Some(pssm) = self.psiblast_pssm.as_ref() else {
+            return Ok(None);
+        };
+        let read = match (&pssm.in_msa, pssm.in_pssm.as_deref()) {
+            (Some(input), _) => crate::algorithm::psiblast::in_msa::read_in_msa(
+                input,
+                &crate::algorithm::psiblast::in_msa::MsaScoring {
+                    matrix_name: reader.matrix_name,
+                    gap_open: reader.gap_open,
+                    gap_extend: reader.gap_extend,
+                    save_ascii_pssm: pssm.out_ascii_pssm.is_some(),
+                },
+                reader,
+                diagnostics,
+            )?,
+            (None, Some(path)) => {
+                crate::algorithm::pssm_search::in_pssm::read_in_pssm(path, reader, diagnostics)?
+            }
+            (None, None) => return Ok(None),
+        };
+        if let Some(keep) = keep {
+            *keep = Some(read.clone());
+        }
+        Ok(Some(read))
+    }
+
+    /// NCBI's second `SetOptions` of a PHI-BLAST search with rounds (item PS8b): psiblast removes
+    /// the pattern from the arguments and makes the PSI-BLAST options handle of the rounds after
+    /// round 1 with every argument handler again, which posts the handlers' warnings again and
+    /// validates the options as PSI-BLAST's (the lookup table's checks that PHI-BLAST skips): the
+    /// database handler's reading of the taxid or seqid list first (its writes as the first
+    /// reading made them, `db_handler_writes`), then the others (`check_options_with` of the
+    /// arguments without `-phi_pattern`). The options differ from PHI-BLAST's in what the PHI-BLAST handle
+    /// leaves out (`PhiLaterOptions`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2464-2512
+    #[cold]
+    #[inline(never)]
+    fn phi_second_set_options(&self, run_formats: Option<&[i32]>, read_files: bool) -> PhiRounds {
+        let mut psi = self.clone();
+        if let Some(pssm) = psi.psiblast_pssm.as_mut() {
+            pssm.phi_pattern = None;
+        }
+        // The handler's lines of a `SetOptions` that fails before them are none.
+        let mut handler = crate::blastinput::report_counts::HandlerLines::default();
+        let mut posts = Vec::new();
+        let later = psi
+            .check_options_with(
+                run_formats,
+                OptionFiles::all(read_files),
+                &mut posts,
+                Some(&mut handler),
+            )
+            .map(|resolved| PhiLaterOptions {
+                comp_based_stats: resolved.comp_based_stats,
+                identity_cbs_reset: resolved.identity_cbs_reset,
+                use_sw_tback: resolved.use_sw_tback,
+                traceback_hitlist: resolved.traceback_hitlist,
+            })
+            .map_err(|error| match error.downcast::<crate::cli::NativeError>() {
+                Ok(native) => PhiRoundsError::Native(native),
+                Err(other) => PhiRoundsError::Other(format!("{other:#}")),
+            });
+        PhiRounds {
+            db_handler: self.db_handler_writes.clone(),
+            handler,
+            posts,
+            later,
+        }
+    }
+}
+
+/// psiblast's PSSM query as the options' handler reads it (`-in_pssm`, or `-in_msa`'s PSSM): the
+/// search and the file as read, before what each output format makes of them
+/// (`BlastpArgs::check_options_with`).
+pub(crate) type PssmQueryRead = (
+    crate::algorithm::pssm_search::PsiSearch,
+    crate::algorithm::pssm_search::in_pssm::InPssmFile,
+);
+
+/// The files that `BlastpArgs::check_options_with` reads where the options' handlers read them:
+/// psiblast's PSSM query (`-in_pssm`, `-in_msa`) and PHI-BLAST pattern (`-phi_pattern`).
+enum OptionFiles<'a> {
+    /// None (`BlastpArgs::resolve_without_files`).
+    Unread,
+    /// Each from its file; the PSSM query's read is also kept in `keep`, where given, for the
+    /// later formats of a call (`BlastpArgs::check_options_for_formats`).
+    Read {
+        keep: Option<&'a mut Option<PssmQueryRead>>,
+    },
+    /// The PSSM query that the first format of a call read (`first`), not read or posted again:
+    /// the call's last format takes it (`take`), the others a copy; the pattern from its file
+    /// (`BlastpArgs::resolve_later_format`).
+    Later {
+        first: &'a mut Option<PssmQueryRead>,
+        take: bool,
+    },
+}
+
+impl OptionFiles<'_> {
+    /// Each file read (`read`), or none.
+    fn all(read: bool) -> Self {
+        if read {
+            Self::Read { keep: None }
+        } else {
+            Self::Unread
+        }
+    }
+
+    /// Whether the files are read (the first format's PSSM query standing for its read).
+    fn reads(&self) -> bool {
+        !matches!(self, Self::Unread)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3629-3640
+/// psiblast `-phi_pattern` with rounds (item PS8b): NCBI calls `SetOptions` a second time for
+/// each query, before its round 1, with the pattern removed from the arguments, for the
+/// PSI-BLAST options handle of the rounds after round 1. Every argument handler runs again: their
+/// writes come again (`db_handler`, `posts`), and the handle's `Validate` can fail where PHI-BLAST's passed
+/// (`later`'s error; `-word_size` above 4: `Word-size must be less than 5 for psiblast`). The
+/// database handler reads `-subject` again from its stream, which round 1's reading left at its
+/// end, and fails first (`psi_round::run_queries`).
+#[derive(Debug, Clone)]
+pub(crate) struct PhiRounds {
+    /// The second `SetOptions`' writes of the database handler (`BlastpArgs::db_handler_writes`),
+    /// written first, each as its kind (a post saved in the archive, a standard error line not).
+    pub(crate) db_handler: crate::report::archive::DiagnosticWrites,
+    /// The second `SetOptions`' formatting handler's lines, written after the database handler's
+    /// (`HandlerLines::write`: the archive saves its own alone where it comes after the first
+    /// format).
+    pub(crate) handler: crate::blastinput::report_counts::HandlerLines,
+    /// The second `SetOptions`' posts after the formatting handler's (an imported strategy's
+    /// warnings, the PSSM reader's), written after them.
+    pub(crate) posts: Vec<u8>,
+    /// The PSI-BLAST options of the later rounds, or the second `SetOptions`' error.
+    pub(crate) later: std::result::Result<PhiLaterOptions, PhiRoundsError>,
+}
+
+/// The options in which the PSI-BLAST handle of the rounds after a PHI-BLAST round 1 differs
+/// from the PHI-BLAST handle (`BlastpArgs::check_options_with`'s branches of `-phi_pattern`):
+/// the composition-based statistics, the Smith-Waterman traceback and the traceback's hit list
+/// size, which PHI-BLAST's handle does not take.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PhiLaterOptions {
+    comp_based_stats: BlastpCompBasedStats,
+    identity_cbs_reset: bool,
+    use_sw_tback: bool,
+    traceback_hitlist: usize,
+}
+
+/// The error of NCBI's second `SetOptions` (`PhiRounds`): NCBI's (an options error, exit status
+/// 1), or LOSAT's.
+#[derive(Debug, Clone)]
+pub(crate) enum PhiRoundsError {
+    Native(crate::cli::NativeError),
+    Other(String),
+}
+
+impl PhiRoundsError {
+    /// The error as the run returns it.
+    pub(crate) fn to_error(&self) -> anyhow::Error {
+        match self {
+            Self::Native(native) => native.clone().into(),
+            Self::Other(message) => anyhow::anyhow!("{message}"),
+        }
+    }
+}
+
+impl ResolvedBlastpArgs {
+    /// The options of a round after PHI-BLAST's round 1 (item PS8b): these options without the
+    /// pattern, with the PSI-BLAST handle's options (`later`); the reports keep `phiblastp`
+    /// (`phi_report`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn phi_later_round(&self, later: &PhiLaterOptions) -> Self {
+        let mut round = self.clone();
+        round.phi = None;
+        round.phi_rounds = None;
+        round.comp_based_stats = later.comp_based_stats;
+        round.identity_cbs_reset = later.identity_cbs_reset;
+        round.use_sw_tback = later.use_sw_tback;
+        round.traceback_hitlist = later.traceback_hitlist;
+        round
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_handle.cpp:336-342 and
-    // blast_aux.cpp:662-673 (quoted at `TaskParser::check`): a task read in lower case, LOSAT's
-    // refusal for another program's NCBI task, NCBI's error for a name NCBI does not know.
-    #[test]
-    fn task_check_reads_the_name_as_ncbis_options_factory() {
-        let mut task = String::from("BLASTP-Fast");
-        BLASTP_TASK.check(&mut task).unwrap();
-        assert_eq!(task, "blastp-fast");
-        let message = |name: &str| {
-            let mut task = name.to_string();
-            BLASTP_TASK.check(&mut task).unwrap_err().to_string()
-        };
-        assert_eq!(
-            message("blastx"),
-            "the task blastx is not supported by LOSAT's BLASTP (use blastp, blastp-fast or blastp-short)"
-        );
-        assert_eq!(message("BlastQ"), "'blastq' is not a supported task");
-    }
-
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:3152-3171 (`s_TruncateSpaces`
-    // with `eTrunc_Both`: `isspace` at both ends; `seqdb::db_argument_name`).
-    #[test]
-    fn the_database_name_loses_the_white_space_at_its_ends() {
-        let resolved_name = |given: &str| {
-            let cli = parse_cli(["losat", "blastp", "-query", "q.faa", "-db", given]);
-            let TestCommand::Blastp(args) = cli.command;
-            args.resolve().unwrap().db
-        };
-        for (given, kept) in [
-            ("db", "db"),
-            (" db ", "db"),
-            ("\tdir/db\n", "dir/db"),
-            ("\r\x0b\x0c db", "db"),
-            ("a b", "a b"),
-            (" a  b ", "a  b"),
-            ("", ""),
-            ("   ", ""),
-            ("\u{a0}db", "\u{a0}db"),
-        ] {
-            assert_eq!(resolved_name(given).as_deref(), Some(kept), "{given:?}");
-        }
-    }
-
-    // NCBI blast_args.cpp:332-349: parse the same single string as the public CLI.
-    fn parse_cli<'a>(args: impl IntoIterator<Item = &'a str>) -> TestCli {
-        crate::cli::try_parse_from(args).unwrap()
-    }
-
-    #[derive(clap::Parser, Debug)]
-    struct TestCli {
-        #[command(subcommand)]
-        command: TestCommand,
-    }
-
-    #[derive(clap::Subcommand, Debug)]
-    enum TestCommand {
-        Blastp(BlastpArgs),
-    }
-
-    #[test]
-    fn test_default_blastp_options_resolve_to_ncbi_defaults() {
-        let cli = parse_cli(["losat", "blastp", "-query", "q.faa", "-subject", "s.faa"]);
-        let TestCommand::Blastp(args) = cli.command;
-        assert_eq!(args.evalue, None);
-        assert_eq!(args.threshold, None);
-        assert_eq!(args.word_size, None);
-        assert_eq!(args.window_size, None);
-        assert_eq!(args.matrix, None);
-        assert_eq!(args.gap_open, None);
-        assert_eq!(args.gap_extend, None);
-        assert_eq!(args.comp_based_stats, "2");
-        assert_eq!(args.seg, None);
-        assert!(!args.ungapped);
-        assert!(!args.use_sw_tback);
-
-        let resolved = args.resolve().expect("resolved blastp args");
-        assert_eq!(resolved.task, "blastp");
-        assert_eq!(resolved.evalue, 10.0);
-        assert_eq!(resolved.word_size, 3);
-        assert_eq!(
-            resolved.lookup_table_type,
-            BlastpLookupTableType::AaLookupTable
-        );
-        assert_eq!(resolved.threshold, 11.0);
-        assert_eq!(resolved.window_size, 40);
-        assert_eq!(resolved.scoring.matrix, ScoringMatrix::Blosum62);
-        assert_eq!(resolved.scoring.gap_open, 11);
-        assert_eq!(resolved.scoring.gap_extend, 1);
-        assert_eq!(
-            resolved.comp_based_stats,
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::CompositionMatrixAdjust,
-                unified_p: false,
-            }
-        );
-        assert_eq!(resolved.seg, BlastpSegSpec::No);
-        assert_eq!(resolved.max_target_seqs, 500);
-        assert_eq!(resolved.max_hsps_per_subject, 0);
-        assert!(!resolved.ungapped);
-        assert!(!resolved.use_sw_tback);
-        assert!(!resolved.chaining);
-        assert!(!resolved.soft_masking);
-        assert_eq!(resolved.outfmt, "0");
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:143-155 (IDENTITY's
-    // search runs mode 0 whatever mode was asked; NCBI 2.17.0's footers and reports of
-    // `-matrix IDENTITY` with modes 1, 2, 3, T and 2u equal those of mode 0, item SC4b)
-    #[test]
-    fn identity_resets_the_composition_mode_to_0() {
-        let no_cbs = BlastpCompBasedStats {
-            mode: BlastpCompositionMode::NoCompositionBasedStats,
-            unified_p: false,
-        };
-        for (matrix, cbs, reset) in [
-            ("IDENTITY", "2", true),
-            ("identity", "1", true),
-            ("Identity", "3", true),
-            ("IDENTITY", "T", true),
-            ("IDENTITY", "2u", true),
-            ("IDENTITY", "0", false),
-            ("IDENTITY", "F", false),
-            ("IDENTITY", "0u", false),
-        ] {
-            let cli = parse_cli([
-                "losat",
-                "blastp",
-                "-query",
-                "q.faa",
-                "-subject",
-                "s.faa",
-                "-matrix",
-                matrix,
-                "-comp_based_stats",
-                cbs,
-            ]);
-            let TestCommand::Blastp(args) = cli.command;
-            let resolved = args.resolve().expect("resolved blastp args");
-            assert_eq!(resolved.comp_based_stats, no_cbs, "{matrix} {cbs}");
-            assert_eq!(resolved.identity_cbs_reset, reset, "{matrix} {cbs}");
-            assert_eq!(resolved.scoring.matrix, ScoringMatrix::Identity);
-            assert_eq!(
-                (resolved.scoring.gap_open, resolved.scoring.gap_extend),
-                (15, 2)
-            );
-            assert_eq!((resolved.threshold, resolved.window_size), (27.0, 40));
-        }
-        // The other matrices keep their mode.
-        let cli = parse_cli([
-            "losat", "blastp", "-query", "q.faa", "-subject", "s.faa", "-matrix", "PAM30",
-        ]);
-        let TestCommand::Blastp(args) = cli.command;
-        let resolved = args.resolve().expect("resolved blastp args");
-        assert!(!resolved.identity_cbs_reset);
-        assert_eq!(
-            resolved.comp_based_stats.mode,
-            BlastpCompositionMode::CompositionMatrixAdjust
-        );
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:387-391
-    // ```c++
-    //     if (args[kArgLookupTableMaskingOnly]) {
-    //         opt.SetMaskAtHash(args[kArgLookupTableMaskingOnly].AsBoolean());
-    //     }
-    // ```
-    // `-soft_masking` takes NCBI's boolean spellings (`NStr::StringToBool`); a task does not
-    // change it (`blastp-short`'s `ClearFilterOptions` comes before the handler).
-    #[test]
-    fn soft_masking_sets_mask_at_hash() {
-        let resolve = |extra: &[&str]| {
-            let mut argv = vec!["losat", "blastp", "-query", "q.faa", "-subject", "s.faa"];
-            argv.extend_from_slice(extra);
-            let TestCommand::Blastp(args) = parse_cli(argv).command;
-            args.resolve().expect("resolved blastp args").soft_masking
-        };
-        for value in ["true", "T", "1", "YES", "on"] {
-            assert!(resolve(&["-soft_masking", value]), "{value}");
-        }
-        for value in ["false", "F", "0", "no", "off"] {
-            assert!(!resolve(&["-soft_masking", value]), "{value}");
-        }
-        assert!(resolve(&["-task", "blastp-short", "-soft_masking", "true"]));
-        assert!(resolve(&[
-            "-task",
-            "blastp-fast",
-            "-soft_masking",
-            "true",
-            "-seg",
-            "yes"
-        ]));
-    }
-
-    // NCBI blast_args.cpp:2894-2973 (`blastinput::report_counts`): the hit list size and the
-    // counts of outfmt 0 from -num_descriptions / -num_alignments; "No hits are being saved".
-    #[test]
-    fn num_descriptions_and_num_alignments_set_the_counts() {
-        let resolve = |extra: &[&str]| {
-            let mut argv = vec!["losat", "blastp", "-query", "q.faa", "-subject", "s.faa"];
-            argv.extend_from_slice(extra);
-            let cli = parse_cli(argv);
-            let TestCommand::Blastp(args) = cli.command;
-            args.resolve()
-        };
-        let counts = |extra: &[&str]| {
-            let resolved = resolve(extra).unwrap();
-            (
-                resolved.max_target_seqs,
-                resolved.num_descriptions,
-                resolved.num_alignments,
-            )
-        };
-        assert_eq!(counts(&[]), (500, 500, 250));
-        assert_eq!(counts(&["-num_descriptions", "3"]), (250, 3, 250));
-        assert_eq!(counts(&["-num_alignments", "2"]), (500, 500, 2));
-        assert_eq!(
-            counts(&["-num_descriptions", "2", "-num_alignments", "4"]),
-            (4, 2, 4)
-        );
-        assert_eq!(counts(&["-max_target_seqs", "7"]), (7, 7, 7));
-        assert_eq!(counts(&["-outfmt", "6", "-num_alignments", "2"]), (2, 2, 2));
-        assert_eq!(
-            counts(&["-outfmt", "6", "-num_descriptions", "2"]),
-            (500, 500, 500)
-        );
-        let error = resolve(&["-num_descriptions", "0", "-num_alignments", "0"]).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "BLAST query/options error: No hits are being saved\nPlease refer to the BLAST+ user manual.\n"
-        );
-        assert!(resolve(&["-outfmt", "7", "-num_alignments", "0"]).is_err());
-        assert!(resolve(&["-num_descriptions", "0"]).is_ok());
-    }
-
-    #[test]
-    fn test_blastp_short_task_resolves_ncbi_defaults() {
-        // NCBI api/blast_options_handle.cpp:395-399: blastp-fast sets word size 5, the
-        // compressed lookup and BLAST_WORD_THRESHOLD_BLASTP_FAST (20), which is kept
-        // because (int)20 is not BLASTP's default threshold (blast_args.cpp:586-600).
-        let cli = parse_cli([
-            "losat",
-            "blastp",
-            "-query",
-            "q.faa",
-            "-subject",
-            "s.faa",
-            "-task",
-            "blastp-short",
-        ]);
-        let TestCommand::Blastp(mut args) = cli.command;
-        let resolved = args.resolve().expect("resolved blastp-short args");
-        assert_eq!(resolved.task, "blastp-short");
-        assert_eq!(resolved.evalue, 20000.0);
-        assert_eq!(resolved.scoring.matrix, ScoringMatrix::Pam30);
-        assert_eq!(resolved.scoring.gap_open, 9);
-        assert_eq!(resolved.scoring.gap_extend, 1);
-        assert_eq!(resolved.word_size, 2);
-        assert_eq!(resolved.threshold, 16.0);
-        assert_eq!(resolved.window_size, 15);
-        assert_eq!(resolved.seg, BlastpSegSpec::No);
-        assert!(!resolved.chaining);
-        args.evalue = Some(42.0);
-        assert_eq!(args.resolve().unwrap().evalue, 42.0);
-    }
-
-    #[test]
-    fn test_blastp_fast_task_resolves_ncbi_defaults() {
-        // NCBI api/blast_options_handle.cpp:395-399: blastp-fast sets word size 5, the
-        // compressed lookup and BLAST_WORD_THRESHOLD_BLASTP_FAST (20), which is kept
-        // because (int)20 is not BLASTP's default threshold (blast_args.cpp:586-600).
-        let cli = parse_cli(["losat", "blastp", "-query", "q.faa", "-subject", "s.faa"]);
-        let TestCommand::Blastp(mut args) = cli.command;
-        args.task = "blastp-fast".into();
-        let resolved = args.resolve().expect("resolved blastp-fast args");
-        assert_eq!(resolved.task, "blastp-fast");
-        assert_eq!(resolved.evalue, 10.0);
-        assert_eq!(resolved.word_size, 5);
-        assert_eq!(resolved.threshold, 20.0);
-        assert_eq!(
-            resolved.lookup_table_type,
-            BlastpLookupTableType::CompressedAaLookupTable
-        );
-        assert!(resolved.chaining);
-        args.evalue = Some(42.0);
-        assert_eq!(args.resolve().unwrap().evalue, 42.0);
-    }
-
-    #[test]
-    fn test_seg_yes_no_and_custom_parser() {
-        let cli = parse_cli([
-            "losat", "blastp", "-query", "q.faa", "-subject", "s.faa", "-seg", "no",
-        ]);
-        let TestCommand::Blastp(args) = cli.command;
-        assert_eq!(args.resolve().unwrap().seg, BlastpSegSpec::No);
-
-        let cli = parse_cli([
-            "losat", "blastp", "-query", "q.faa", "-subject", "s.faa", "-seg", "yes",
-        ]);
-        let TestCommand::Blastp(args) = cli.command;
-        assert_eq!(args.resolve().unwrap().seg, BlastpSegSpec::Yes);
-
-        let cli = parse_cli([
-            "losat",
-            "blastp",
-            "-query",
-            "q.faa",
-            "-subject",
-            "s.faa",
-            "-seg",
-            "15 2.5 3.0",
-        ]);
-        let TestCommand::Blastp(args) = cli.command;
-        assert_eq!(
-            args.resolve().unwrap().seg,
-            BlastpSegSpec::WindowLocutHicut {
-                window: 15,
-                locut: 2.5,
-                hicut: 3.0,
-            }
-        );
-    }
-
-    #[test]
-    fn test_comp_based_stats_parser_supports_ncbi_modes() {
-        assert_eq!(
-            parse_comp_based_stats("0").unwrap(),
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::NoCompositionBasedStats,
-                unified_p: false,
-            }
-        );
-        assert_eq!(
-            parse_comp_based_stats("1").unwrap(),
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::CompositionBasedStats,
-                unified_p: false,
-            }
-        );
-        assert_eq!(
-            parse_comp_based_stats("2u").unwrap(),
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::CompositionMatrixAdjust,
-                unified_p: true,
-            }
-        );
-        assert_eq!(
-            parse_comp_based_stats("3").unwrap(),
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::ForceFullMatrixAdjust,
-                unified_p: false,
-            }
-        );
-        assert_eq!(
-            parse_comp_based_stats("T").unwrap(),
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::CompositionMatrixAdjust,
-                unified_p: false,
-            }
-        );
-    }
-
-    #[test]
-    fn test_matrix_resolution_updates_gap_threshold_and_window_defaults() {
-        let cli = parse_cli([
-            "losat", "blastp", "-query", "q.faa", "-subject", "s.faa", "-matrix", "BLOSUM45",
-        ]);
-        let TestCommand::Blastp(args) = cli.command;
-        let resolved = args.resolve().expect("resolved blastp args");
-        assert_eq!(resolved.scoring.matrix, ScoringMatrix::Blosum45);
-        assert_eq!(resolved.scoring.gap_open, 14);
-        assert_eq!(resolved.scoring.gap_extend, 2);
-        assert_eq!(resolved.threshold, 14.0);
-        assert_eq!(resolved.window_size, 60);
-    }
-
-    #[test]
-    fn test_explicit_gap_values_override_matrix_defaults_independently() {
-        let cli = parse_cli([
-            "losat", "blastp", "-query", "q.faa", "-subject", "s.faa", "-matrix", "PAM70",
-            "-gapopen", "11",
-        ]);
-        let TestCommand::Blastp(args) = cli.command;
-        let resolved = args.resolve().expect("resolved blastp args");
-        assert_eq!(resolved.scoring.matrix, ScoringMatrix::Pam70);
-        assert_eq!(resolved.scoring.gap_open, 11);
-        assert_eq!(resolved.scoring.gap_extend, 1);
-    }
-
-    #[test]
-    fn test_word_size_above_four_selects_compressed_lookup_thresholds() {
-        let cli = parse_cli([
-            "losat",
-            "blastp",
-            "-query",
-            "q.faa",
-            "-subject",
-            "s.faa",
-            "-word_size",
-            "5",
-        ]);
-        let TestCommand::Blastp(args) = cli.command;
-        let resolved = args.resolve().expect("resolved blastp args");
-        assert_eq!(
-            resolved.lookup_table_type,
-            BlastpLookupTableType::CompressedAaLookupTable
-        );
-        assert_eq!(resolved.threshold, 19.3);
-
-        let cli = parse_cli([
-            "losat",
-            "blastp",
-            "-query",
-            "q.faa",
-            "-subject",
-            "s.faa",
-            "-word_size",
-            "7",
-        ]);
-        let TestCommand::Blastp(args) = cli.command;
-        let resolved = args.resolve().expect("resolved blastp args");
-        assert_eq!(resolved.threshold, 20.25);
-    }
-
-    #[test]
-    fn test_ungapped_with_composition_based_stats_is_rejected() {
-        let cli = parse_cli([
-            "losat",
-            "blastp",
-            "-query",
-            "q.faa",
-            "-subject",
-            "s.faa",
-            "-ungapped",
-            "-comp_based_stats",
-            "2",
-        ]);
-        let TestCommand::Blastp(args) = cli.command;
-        let err = args
-            .resolve()
-            .expect_err("ungapped comp-based stats should fail");
-        assert!(err
-            .to_string()
-            .contains("Composition-adjusted searched are not supported with an ungapped search"));
-    }
-
-    #[test]
-    fn test_comp_based_stats_cli_string_matches_ncbi_modes() {
-        assert_eq!(
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::NoCompositionBasedStats,
-                unified_p: false,
-            }
-            .to_ncbi_cli_string(),
-            "0"
-        );
-        assert_eq!(
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::CompositionBasedStats,
-                unified_p: false,
-            }
-            .to_ncbi_cli_string(),
-            "1"
-        );
-        assert_eq!(
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::CompositionMatrixAdjust,
-                unified_p: true,
-            }
-            .to_ncbi_cli_string(),
-            "2u"
-        );
-        assert_eq!(
-            BlastpCompBasedStats {
-                mode: BlastpCompositionMode::ForceFullMatrixAdjust,
-                unified_p: false,
-            }
-            .to_ncbi_cli_string(),
-            "3"
-        );
-    }
-
-    #[test]
-    fn test_seg_cli_string_matches_ncbi_forms() {
-        assert_eq!(BlastpSegSpec::No.to_ncbi_cli_string(), "no");
-        assert_eq!(BlastpSegSpec::Yes.to_ncbi_cli_string(), "yes");
-        assert_eq!(
-            BlastpSegSpec::WindowLocutHicut {
-                window: 12,
-                locut: 2.2,
-                hicut: 2.5,
-            }
-            .to_ncbi_cli_string(),
-            "12 2.2 2.5"
-        );
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:276-286,
-    // api/blast_prot_options.cpp:100-111 and core/blast_options.c:608-618 (quoted at the fields
-    // and at `validate_protein_options`): the X-drops reach the resolved arguments (7, 15 and 25
-    // bits at every task), and an ungapped X-drop of 0 or below is NCBI's options error.
-    #[test]
-    fn the_x_drops_reach_the_resolved_arguments() {
-        let resolved = |words: &[&str]| {
-            let mut argv = vec!["losat", "blastp", "-query", "q.faa", "-subject", "s.faa"];
-            argv.extend_from_slice(words);
-            let TestCommand::Blastp(args) = parse_cli(argv).command;
-            args.resolve()
-        };
-        let bits = |args: &ResolvedBlastpArgs| {
-            (
-                args.x_drop_ungapped_bits,
-                args.x_drop_gapped_bits,
-                args.x_drop_final_bits,
-            )
-        };
-        for task in ["blastp", "blastp-fast", "blastp-short"] {
-            let args = resolved(&["-task", task]).unwrap();
-            assert_eq!(bits(&args), (7.0, 15.0, 25.0), "{task}");
-        }
-        let args = resolved(&[
-            "-xdrop_ungap",
-            "3",
-            "-xdrop_gap",
-            "0",
-            "-xdrop_gap_final",
-            "-1e300",
-        ])
-        .unwrap();
-        assert_eq!(bits(&args), (3.0, 0.0, -1e300));
-        for value in ["0", "-1", "-0.0", "-inf"] {
-            let error = resolved(&["-xdrop_ungap", value]).unwrap_err();
-            assert!(
-                format!("{error:#}").contains("x_dropoff must be greater than zero"),
-                "{value}: {error:#}"
-            );
-        }
-        // `<= 0.0` is false for NaN, as in C: NCBI searches with it.
-        assert!(resolved(&["-xdrop_ungap", "+nan"]).is_ok());
-    }
-}
+#[path = "args_tests.rs"]
+mod tests;

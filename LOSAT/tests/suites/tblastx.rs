@@ -8,6 +8,8 @@
 
 #[path = "../run_local_tblastx.rs"]
 mod run_local_tblastx;
+#[path = "../tblastx_avg0_one_subject.rs"]
+mod tblastx_avg0_one_subject;
 #[path = "../tblastx_band.rs"]
 mod tblastx_band;
 #[path = "../tblastx_batch_pipe.rs"]
@@ -18,6 +20,8 @@ mod tblastx_chunk_merge;
 mod tblastx_ctx_table;
 #[path = "../tblastx_db_search.rs"]
 mod tblastx_db_search;
+#[path = "../tblastx_db_soft_lead.rs"]
+mod tblastx_db_soft_lead;
 #[path = "../tblastx_db_stream.rs"]
 mod tblastx_db_stream;
 #[path = "../tblastx_extbatch.rs"]

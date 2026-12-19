@@ -1,9 +1,9 @@
 //! When two Seq-ids are one `CSeq_id_Handle` in NCBI BLAST+ 2.17.0: the identity that
 //! `makeblastdb`'s `CMaskedRangeSet` matches a mask's Seq-id and a database sequence's Seq-ids
-//! by (`c++/src/app/blastdb/masked_range_set.{hpp,cpp}`: a `map<CSeq_id_Handle, CConstRef<CSeq_loc>>`
-//! per algorithm, filled with `CSeq_id_Handle::GetHandle(id)` and looked up the same way), and
+//! by (`c++/src/app/blastdb/masked_range_set.hpp`, `.cpp`: a `map<CSeq_id_Handle, CConstRef<CSeq_loc>>`
+//! per algorithm, filled with `CSeq_id_Handle::GetHandle` of the id and looked up the same way), and
 //! that the object manager keys the ranges of a PSSM query's annotations by
-//! (`algorithm::pssm_search::annot_index`, `CHandleRangeMap`; psiblast and tblastn `-in_pssm`
+//! (`objmgr::annot_index`, `CHandleRangeMap`; psiblast and tblastn `-in_pssm`
 //! probes of line RG D3-1, `om/` cases `s_i*` and `s_o*`, agree with the rules below and with
 //! [`mask_handle_order`]).
 //!
@@ -42,7 +42,8 @@
 //!
 //! The probes are in `tests/seqdb/mask_ids/` (`README.md` says how they were made).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
 
 use super::model::{
     Date, DateStd, GiimportId, ObjectId, ParsedSeqId, PatentNumber, PdbSeqId, TextseqId,
@@ -60,60 +61,197 @@ pub(crate) enum TreeHandle {
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-207
-// ```c++
-//     bool operator== (const CSeq_id_Handle& handle) const
-//         {
-//             return m_Packed == handle.m_Packed && m_Info == handle.m_Info;
-//         }
-//     ...
-//     bool operator<  (const CSeq_id_Handle& handle) const
-//         {
-//             // Packed (m_Packed != 0) first:
-//             // zeroes are converted to a highest unsigned value by decrement.
-//             TUintId p1 = INT_ID_TO(TUintId, m_Packed-1);
-//             TUintId p2 = INT_ID_TO(TUintId, handle.m_Packed-1);
-//             return p1 < p2 || (p1 == p2 && m_Info < handle.m_Info);
-//         }
-// ```
-/// The key of the `CSeq_id_Handle` that `CSeq_id_Handle::GetHandle(id)` gives in NCBI 2.17.0
+/// The key of the `CSeq_id_Handle` that `CSeq_id_Handle::GetHandle` of the id gives in NCBI 2.17.0
 /// (`CSeq_id_Mapper::GetHandle` -> `FindOrCreate`): two Seq-ids are one handle exactly when
 /// their keys are equal. `Ok(None)`: a Textseq-id with neither accession nor name, which gets a
 /// new handle on every call (seq_id_tree.cpp:1187-1198) and so is one handle with no Seq-id,
 /// itself included.
 pub(crate) fn mask_handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeHandle> {
-    let mut key = vec![handle_tree(id)];
+    let mut key = Vec::new();
+    Ok(mask_handle_key_into(id, &mut key)?.then_some(key))
+}
+
+/// Key byte sink: writes into a stack buffer for typical Seq-ids (zero heap allocation) and spills
+/// to a `Vec<u8>` only when a key exceeds the inline capacity.
+enum StackKeyBuf {
+    Stack { buf: [u8; 128], len: usize },
+    Heap(Vec<u8>),
+}
+
+impl StackKeyBuf {
+    fn new() -> Self {
+        Self::Stack {
+            buf: [0; 128],
+            len: 0,
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Stack { buf, len } => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
+trait KeySink {
+    fn push(&mut self, byte: u8);
+    fn extend_from_slice(&mut self, bytes: &[u8]);
+}
+
+impl KeySink for Vec<u8> {
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        Vec::push(self, byte);
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        Vec::extend_from_slice(self, bytes);
+    }
+}
+
+impl KeySink for StackKeyBuf {
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        match self {
+            Self::Stack { buf, len } if *len < buf.len() => {
+                buf[*len] = byte;
+                *len += 1;
+            }
+            Self::Stack { buf, len } => {
+                let mut vec = Vec::with_capacity(buf.len() * 2);
+                vec.extend_from_slice(&buf[..*len]);
+                vec.push(byte);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.push(byte),
+        }
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Stack { buf, len } if bytes.len() <= buf.len() - *len => {
+                buf[*len..*len + bytes.len()].copy_from_slice(bytes);
+                *len += bytes.len();
+            }
+            Self::Stack { buf, len } => {
+                let mut vec = Vec::with_capacity((*len + bytes.len()).max(buf.len() * 2));
+                vec.extend_from_slice(&buf[..*len]);
+                vec.extend_from_slice(bytes);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.extend_from_slice(bytes),
+        }
+    }
+}
+
+/// Borrowed `Object-id` tag for encoding a `local` or `general` handle key without cloning.
+#[derive(Clone, Copy)]
+pub(crate) enum ObjectTagRef<'a> {
+    Id(i32),
+    Str(&'a [u8]),
+}
+
+impl<'a> From<&'a ObjectId> for ObjectTagRef<'a> {
+    fn from(tag: &'a ObjectId) -> Self {
+        match tag {
+            ObjectId::Id(id) => Self::Id(*id),
+            ObjectId::Str(text) => Self::Str(text),
+        }
+    }
+}
+
+/// `f` of the bytes of [`mask_handle_key`] in a stack buffer (spilling to heap only for keys over
+/// 128 bytes), so that a key that is only read (hashed) costs no heap allocation; `None` where
+/// `mask_handle_key` gives `Ok(None)` or an error.
+pub(crate) fn with_handle_key<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    let mut key = StackKeyBuf::new();
+    mask_handle_key_into_sink(id, &mut key)
+        .ok()?
+        .then(|| f(key.as_slice()))
+}
+
+/// `f` of the bytes of [`mask_handle_key`] for a Textseq-id of `id`'s alternative with borrowed
+/// fields, in a stack buffer without cloning `id` or its fields.
+pub(crate) fn with_textseq_handle_key<R>(
+    id: &ParsedSeqId,
+    accession: Option<&[u8]>,
+    version: Option<i32>,
+    name: Option<&[u8]>,
+    release: Option<&[u8]>,
+    f: impl FnOnce(&[u8]) -> R,
+) -> Option<R> {
+    let mut key = StackKeyBuf::new();
+    key.push(handle_tree(id));
+    textseq_fields_key(
+        id.alternative(),
+        accession,
+        version,
+        name,
+        release,
+        &mut key,
+    )
+    .then(|| f(key.as_slice()))
+}
+
+/// `f` of the bytes of [`mask_handle_key`] for a `local` (`db = None`) or `general` (`db = Some`)
+/// Seq-id whose tag is borrowed via [`ObjectTagRef`], without allocating a `ParsedSeqId`.
+pub(crate) fn with_object_handle_key<R>(
+    id: &ParsedSeqId,
+    db: Option<&[u8]>,
+    tag: ObjectTagRef<'_>,
+    f: impl FnOnce(&[u8]) -> R,
+) -> R {
+    let mut key = StackKeyBuf::new();
+    key.push(handle_tree(id));
+    push_object_handle_body(&mut key, db, tag);
+    f(key.as_slice())
+}
+
+/// [`mask_handle_key`] written to the end of `key` (a buffer that its caller keeps, so that a key
+/// costs no allocation of its own): `Ok(false)` where `mask_handle_key` gives `Ok(None)`.
+pub(crate) fn mask_handle_key_into(
+    id: &ParsedSeqId,
+    key: &mut Vec<u8>,
+) -> Result<bool, TreeHandle> {
+    mask_handle_key_into_sink(id, key)
+}
+
+fn mask_handle_key_into_sink(id: &ParsedSeqId, key: &mut impl KeySink) -> Result<bool, TreeHandle> {
+    key.push(handle_tree(id));
     match id {
         // CSeq_id_Local_Tree: strings without case, integers exactly, a string never an integer
         // (seq_id_tree.cpp:1998-2011, seq_id_tree.hpp:767-768).
-        ParsedSeqId::Local(tag) => push_object_id(&mut key, tag),
+        ParsedSeqId::Local(tag) => push_object_handle_body(key, None, ObjectTagRef::from(tag)),
         // CSeq_id_int_Tree: the integer (seq_id_tree.cpp:412-424, 502-527).
         ParsedSeqId::Gibbsq(number) | ParsedSeqId::Gibbmt(number) => {
-            key.extend(number.to_le_bytes());
+            key.extend_from_slice(&number.to_le_bytes());
         }
         // CSeq_id_Gi_Tree: the GI; GI 0 has an info of its own (seq_id_tree.cpp:609-627).
-        ParsedSeqId::Gi(gi) => key.extend(gi.to_le_bytes()),
+        ParsedSeqId::Gi(gi) => key.extend_from_slice(&gi.to_le_bytes()),
         ParsedSeqId::Giim(giim) => return Err(TreeHandle::Giim { id: giim.id }),
         // CSeq_id_Patent_Tree: country and number (or application number) without case, the
         // kind of number, the sequence number; doc-type is not indexed (seq_id_tree.cpp:3074-3146).
         ParsedSeqId::Patent(patent) => {
-            push_bytes(&mut key, &patent.cit.country.to_ascii_lowercase());
+            push_lower(key, &patent.cit.country);
             let (kind, number) = match &patent.cit.id {
                 PatentNumber::Number(number) => (b'n', number),
                 PatentNumber::AppNumber(number) => (b'a', number),
             };
             key.push(kind);
-            push_bytes(&mut key, &number.to_ascii_lowercase());
-            key.extend(patent.seqid.to_le_bytes());
+            push_lower(key, number);
+            key.extend_from_slice(&patent.seqid.to_le_bytes());
         }
         // CSeq_id_General_Tree: db without case; a string tag without case, an integer tag exactly,
         // a string never an integer. Packed or plain, the classes are the same
         // (seq_id_tree.cpp:2578-2655, seq_id_tree.hpp:813-818, 918-925).
         ParsedSeqId::General(dbtag) => {
-            push_bytes(&mut key, &dbtag.db.to_ascii_lowercase());
-            push_object_id(&mut key, &dbtag.tag);
+            push_object_handle_body(key, Some(&dbtag.db), ObjectTagRef::from(&dbtag.tag));
         }
         // CSeq_id_PDB_Tree: `Equals` of the normalized ids (seq_id_tree.cpp:3408-3464, 3502-3523).
-        ParsedSeqId::Pdb(pdb) => push_pdb_normalized(&mut key, pdb),
+        ParsedSeqId::Pdb(pdb) => push_pdb_normalized(key, pdb),
         _ => {
             let Some(text) = id.textseq() else {
                 unreachable!("the other alternatives are Textseq-ids")
@@ -121,53 +259,127 @@ pub(crate) fn mask_handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeH
             return Ok(textseq_key(id, text, key));
         }
     }
-    Ok(Some(key))
+    Ok(true)
 }
 
-/// The key of a Textseq-id (`key` holds its tree).
-fn textseq_key(id: &ParsedSeqId, text: &TextseqId, mut key: Vec<u8>) -> Option<Vec<u8>> {
-    if text.accession.is_none() && text.name.is_none() {
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:359-388
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+/// The key of the info (`CSeq_id_Info`) of the handle that `CSeq_id_Handle::GetHandle` of the id gives:
+/// two Seq-ids whose keys are equal share one info, and `GetSeqId()` of either handle is made from
+/// the Seq-id that made it ([`handle_seq_id`]). It is [`mask_handle_key`] but for a Textseq-id that
+/// packs: its info is shared by every accession with the same prefix (without case), number of
+/// digits and version (the packed tree's `TKey`), whatever the number and, in the GenBank tree,
+/// whatever the alternative (GenBank, EMBL or DDBJ).
+pub(crate) fn mask_info_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeHandle> {
+    if let Some(text) = id.textseq().filter(|text| textseq_packs(text)) {
+        let accession = text
+            .accession
+            .as_deref()
+            .expect("a packed Textseq-id has an accession");
+        let (prefix_len, digits) =
+            textseq_packed_split(accession).expect("a packed Textseq-id splits");
+        let mut key = vec![handle_tree(id), b'I'];
+        push_lower(&mut key, &accession[..prefix_len]);
+        key.extend((digits as u32).to_le_bytes());
+        push_opt_i32(&mut key, text.version);
+        return Ok(Some(key));
+    }
+    mask_handle_key(id)
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+/// The shared info family of a packed GenBank, EMBL or DDBJ accession (`mask_info_key` for the
+/// three alternatives that share one tree, `handle_tree`): lower-cased prefix (at most 7 bytes),
+/// prefix length, packed digit count and optional version. Fixed-size so callers test whether a
+/// run mixes these three alternatives without heap allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct PackedGenbankFamily {
+    prefix: [u8; 7],
+    prefix_len: u8,
+    digits: u8,
+    version: Option<i32>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+/// Returns the [`PackedGenbankFamily`] of `id` when `id` is a GenBank, EMBL or DDBJ id whose
+/// accession packs (`textseq_packs`); `None` for every other Seq-id (no other Seq-id can share
+/// a `mask_info_key` across two alternatives).
+pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
+    let text = match id {
+        ParsedSeqId::Genbank(text) | ParsedSeqId::Embl(text) | ParsedSeqId::Ddbj(text) => text,
+        _ => return None,
+    };
+    if text.name.is_some() || text.release.is_some() {
         return None;
+    }
+    let acc = text.accession.as_deref()?;
+    let (prefix_len, digits) = textseq_packed_split(acc)?;
+    let mut prefix = [0u8; 7];
+    for (dst, &src) in prefix.iter_mut().zip(&acc[..prefix_len]) {
+        *dst = src.to_ascii_lowercase();
+    }
+    Some(PackedGenbankFamily {
+        prefix,
+        prefix_len: prefix_len as u8,
+        digits: digits as u8,
+        version: text.version,
+    })
+}
+
+/// The key of a Textseq-id written to `key` (which holds its tree): `false` for one with neither
+/// accession nor name.
+fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut impl KeySink) -> bool {
+    textseq_fields_key(
+        id.alternative(),
+        text.accession.as_deref(),
+        text.version,
+        text.name.as_deref(),
+        text.release.as_deref(),
+        key,
+    )
+}
+
+/// The key of a Textseq-id's borrowed fields written to `key` (which holds its tree).
+fn textseq_fields_key(
+    alternative: u8,
+    accession: Option<&[u8]>,
+    version: Option<i32>,
+    name: Option<&[u8]>,
+    release: Option<&[u8]>,
+    key: &mut impl KeySink,
+) -> bool {
+    if accession.is_none() && name.is_none() {
+        return false;
     }
     // Packed (seq_id_tree.cpp:1165-1185): accession only (name and release unset) and `ParseAcc`
     // gives a key: the accession without case and the version; the alternative is not part of the
     // key, so GenBank, EMBL and DDBJ share it (one tree, 253-257).
-    if text.name.is_none() && text.release.is_none() {
-        if let Some(accession) = &text.accession {
+    if name.is_none() && release.is_none() {
+        if let Some(accession) = accession {
             if textseq_packed_split(accession).is_some() {
                 key.push(b'P');
-                push_bytes(&mut key, &accession.to_ascii_lowercase());
-                push_opt_i32(&mut key, text.version);
-                return Some(key);
+                push_lower(key, accession);
+                push_opt_i32(key, version);
+                return true;
             }
         }
     }
     // Plain (`x_FindStrInfo` + `x_Equals`, seq_id_tree.cpp:1064-1131): the alternative, each
     // member's presence, accession and name without case, release and version exactly.
     key.push(b'L');
-    key.push(id.alternative());
-    push_opt_bytes(
-        &mut key,
-        text.accession
-            .as_ref()
-            .map(|a| a.to_ascii_lowercase())
-            .as_deref(),
-    );
-    push_opt_bytes(
-        &mut key,
-        text.name
-            .as_ref()
-            .map(|n| n.to_ascii_lowercase())
-            .as_deref(),
-    );
-    push_opt_bytes(&mut key, text.release.as_deref());
-    push_opt_i32(&mut key, text.version);
-    Some(key)
+    key.push(alternative);
+    push_opt_lower(key, accession);
+    push_opt_lower(key, name);
+    push_opt_bytes(key, release);
+    push_opt_i32(key, version);
+    true
 }
 
-/// `m_Packed` of the handle (0: the id has an info of its own). `CSeq_id_Handle::operator<`
-/// orders handles by `m_Packed - 1` as an unsigned number ([`mask_handle_order`]), then by the
-/// info's address; `CSeq_loc::Add(.., fMerge_All | fSort, NULL)` puts the ranges of each handle
+/// `m_Packed` of the handle (0: the id has an info of its own). `CSeq_id_Handle::operator<` orders
+/// handles by one less than `m_Packed`, as an unsigned number ([`mask_handle_order`]), then by the
+/// info's address; `CSeq_loc::Add` with `fMerge_All` and `fSort` puts the ranges of each handle
 /// together in that order (Seq_loc.cpp:4278, 4547-4596, 4641-4692, 5011-5021). Two different
 /// handles with the same `m_Packed` (both 0 included) are ordered by address, which no pure
 /// function knows.
@@ -215,72 +427,33 @@ pub(crate) fn mask_handle_packed(id: &ParsedSeqId) -> i64 {
     }
 }
 
-/// The position of a handle in `CSeq_id_Handle::operator<` among handles of different
-/// `m_Packed`: `m_Packed - 1` as an unsigned number (`TUintId`, 64 bits), so an unpacked handle
-/// (0) comes last.
+/// The position of a handle in `CSeq_id_Handle::operator<` among handles of different `m_Packed`:
+/// one less than `m_Packed`, as an unsigned number (`TUintId`, 64 bits), so an unpacked handle (0)
+/// comes last.
 pub(crate) fn mask_handle_order(packed: i64) -> u64 {
     (packed as u64).wrapping_sub(1)
 }
 
-// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:300-312 (the Seq-id of a
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:300-313 (the Seq-id of a
 // handle: its info's own, or the one its packed number and case variant give back)
-// ```c++
-//     CConstRef<CSeq_id> GetSeqId(void) const
-//         {
-//             CConstRef<CSeq_id> ret;
-//             if ( m_Packed || m_Variant ) {
-//                 ret = m_Info->GetPackedSeqId(m_Packed, m_Variant);
-//             }
-//             else {
-//                 ret = m_Info->GetSeqId();
-//             }
-//             return ret;
-//         }
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:736-786 (a case variant has
 // one bit per letter of the info's Seq-id, at most 64: `TVariant` is `Uint8`)
-// ```c++
-//     for ( size_t i = 0; variant && i != len; ++i ) {
-//         int c = Uint1(str[i]);
-//         if ( isalpha(c) ) {
-//             if ( variant & 1 ) {
-//                 // flip case
-// ...
-//     for ( size_t i = 0; bit && i != ref.size(); ++i ) {
-//         int cr = Uint1(ref[i]);
-//         if ( !isalpha(cr) ) {
-//             continue;
-//         }
-//         int cs = Uint1(str[i]);
-//         if ( cs != cr ) {
-//             ...
-//             variant |= bit;
-//         }
-//         bit <<= 1;
-//     }
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:938-966, 1022-1029 (a packed
 // Textseq-id is made again with the info's alternative and the accession's case; a plain one is
 // the info's Seq-id with the accession's case only), 1934-1950 (a local string id), 2172-2181,
 // 2338-2357, 2466-2481 (a general id: the database, then a string tag), 3408-3463 (a PDB id: the
 // variant of `CSeq_id_PDB_Info::Normalize` gives back the molecule's case, `chain` and `chain-id`)
-// ```c++
-//     const_cast<CSeq_id&>(*ret).Select(GetType(), eDoNotResetVariant);
-//     Restore(*const_cast<CTextseq_id*>(ret->GetTextseq_Id()), param, variant);
-// ...
-//     CRef<CSeq_id> ret(new CSeq_id);
-//     s_AssignSeq_id(*ret, *m_Seq_id);
-//     s_RestoreCaseVariant(const_cast<CTextseq_id*>(ret->GetTextseq_Id())->SetAccession(), variant);
-// ```
-/// `CSeq_id_Handle::GetSeqId()` of the handle that `CSeq_id_Handle::GetHandle(id)` gives when the
-/// handle's info was made from `first` (the two are one handle: [`mask_handle_key`], or the `giim`
-/// tree's [`GiimTree::made_from`]): the Seq-id that `AsString()` writes. The info keeps `first`;
+/// `CSeq_id_Handle::GetSeqId()` of the handle that `CSeq_id_Handle::GetHandle` of the id gives when the
+/// handle's info was made from `first` (the two share the info: [`mask_info_key`], or the `giim`
+/// tree's [`GiimTree::made_from`]): the Seq-id that `AsString()` writes and the masking tools'
+/// `seqloc_*` and `maskinfo_*` writers print. The info keeps `first`;
 /// the handle's case variant gives back the case of `id`'s first 64 letters where the tree keeps
 /// one:
 /// - a local string id; a general id's database, then its string tag;
 /// - a Textseq-id's accession only (a name keeps `first`'s case); a packed one (accession only)
 ///   takes `first`'s alternative (GenBank, EMBL and DDBJ are one tree);
-/// - a PDB id as a whole (molecule case, `chain` and `chain-id`, release date);
+/// - a PDB id as a whole (molecule case, `chain-id`, release date) but for its `chain`, the
+///   normalized one ([`pdb_handle_seq_id`]);
 /// - nothing of a patent or a `giim` id (`first` as it is); gi, gibbsq, gibbmt and local integer
 ///   ids are their number.
 pub(crate) fn handle_seq_id(first: &ParsedSeqId, id: &ParsedSeqId) -> ParsedSeqId {
@@ -301,6 +474,7 @@ pub(crate) fn handle_seq_id(first: &ParsedSeqId, id: &ParsedSeqId) -> ParsedSeqI
             ParsedSeqId::General(dbtag)
         }
         (ParsedSeqId::Patent(_) | ParsedSeqId::Giim(_), _) => first.clone(),
+        (_, ParsedSeqId::Pdb(own)) => ParsedSeqId::Pdb(pdb_handle_seq_id(own)),
         _ => match (first.textseq(), id.textseq()) {
             (Some(text), Some(own)) => {
                 let mut out = first.clone();
@@ -380,9 +554,10 @@ fn restore_case(to: &mut [&mut Vec<u8>], from: &[&Vec<u8>]) {
     }
 }
 
-/// Whether a Textseq-id packs (`FindOrCreate`, seq_id_tree.cpp:1165-1185): an accession only that
-/// `ParseAcc` takes.
-fn textseq_packs(text: &TextseqId) -> bool {
+/// Whether a Textseq-id packs (`FindOrCreate`): an accession only that `ParseAcc` takes.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1165-1185
+pub(crate) fn textseq_packs(text: &TextseqId) -> bool {
     text.name.is_none()
         && text.release.is_none()
         && text
@@ -391,9 +566,220 @@ fn textseq_packs(text: &TextseqId) -> bool {
             .is_some_and(|acc| textseq_packed_split(acc).is_some())
 }
 
+/// The prefix of the accession of `text` when its handle is packed (`textseq_packs`), which
+/// `GoodPrefix` compares other accessions with.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:824-880
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:440-442
+pub(crate) fn textseq_pack_prefix(text: &TextseqId) -> Option<&[u8]> {
+    if text.name.is_some() || text.release.is_some() {
+        return None;
+    }
+    let acc = text.accession.as_deref()?;
+    textseq_packed_split(acc).map(|(prefix_len, _)| &acc[..prefix_len])
+}
+
+/// The tree and upper-case accession of a text Seq-id whose handle is not packed and has an
+/// accession, which NCBI's text tree keeps by its accession (`m_ByAcc`).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200
+pub(crate) fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
+    unpacked_accession_as_given(id)
+        .map(|(tree, accession)| (tree, accession.to_ascii_uppercase().into_boxed_slice()))
+}
+
+/// `unpacked_accession` of the Seq-id whose handle key ([`mask_handle_key_into`]) is `key`: the
+/// tree and the accession in lower case (as the key keeps it), where the key is a text Seq-id's
+/// whose handle is not packed and that has an accession.
+pub(crate) fn unpacked_accession_of_key(key: &[u8]) -> Option<(u8, &[u8])> {
+    let (&tree, body) = key.split_first()?;
+    if !TEXT_TREES.contains(&tree) {
+        return None;
+    }
+    // `textseq_fields_key`'s plain form: `L`, the alternative, then the accession present.
+    let [b'L', _, 1, accession @ ..] = body else {
+        return None;
+    };
+    let (length, accession) = accession.split_first_chunk::<4>()?;
+    let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
+    accession.get(..length).map(|accession| (tree, accession))
+}
+
+/// `unpacked_accession` with the accession in its own letter case.
+fn unpacked_accession_as_given(id: &ParsedSeqId) -> Option<(u8, &[u8])> {
+    let text = id.textseq()?;
+    if textseq_packs(text) {
+        return None;
+    }
+    Some((handle_tree(id), text.accession.as_deref()?))
+}
+
+/// The handle trees of the text Seq-ids (`handle_tree`): GenBank (with EMBL and DDBJ), PIR,
+/// Swiss-Prot, other, PRF, TPA GenBank, TPA EMBL, TPA DDBJ, gpipe and named annotation track.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
+pub(crate) const TEXT_TREES: [u8; 10] = [4, 6, 7, 9, 13, 15, 16, 17, 18, 19];
+
+/// The unpacked accessions of NCBI's text trees (`unpacked_accession`) that the handles made so
+/// far hold, sorted by tree and upper-case accession: what decides whether a tree's `FindMatch` of
+/// a packed accession goes to that tree's accessions alone and returns ([`blocks`]), which skips
+/// a `pir` or `prf` accession's match to an id of that name and nothing else (`eOnlyName`). The
+/// owner of that rule for makeblastdb's titles (`writedb::asn_defline`) and the scope's weak
+/// keys (`seqid::relation::weak_keys_with`); `seqid::relation::loaded_find` still tests a loaded
+/// sequence's own ids by the same rule on its own (`holds_unpacked_prefix`), which line RG-KB
+/// item 12i-d moves here.
+///
+/// [`blocks`]: UnpackedAccessions::blocks
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1460
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:440-442, 524
+///
+/// Each accession keeps the moment of its first note ([`add_ids`], counted by [`now`]), so that a
+/// lookup can see the handles as they were at an earlier moment ([`blocks_until`]).
+///
+/// [`add_ids`]: UnpackedAccessions::add_ids
+/// [`now`]: UnpackedAccessions::now
+/// [`blocks_until`]: UnpackedAccessions::blocks_until
+///
+/// A set can keep some trees alone ([`in_trees`]): a tree's accessions block only that tree's
+/// name match, which finds only an id of that tree with a name and nothing else, so a caller
+/// whose data sources hold none in a tree needs none of its accessions.
+///
+/// [`in_trees`]: UnpackedAccessions::in_trees
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnpackedAccessions {
+    /// By tree (sorted, one entry per tree): each upper-case accession with the moment of its
+    /// first note. A note adds only the accessions not yet held, so that a repeated one costs a
+    /// lookup and not a pass over the set.
+    held: Vec<(u8, BTreeMap<Box<[u8]>, u32>)>,
+    /// The notes so far (`add_ids`).
+    notes: u32,
+    /// The trees (bit `1 << tree`) whose accessions the set keeps ([`in_trees`]); the others'
+    /// are not held, at the start or at a note.
+    ///
+    /// [`in_trees`]: UnpackedAccessions::in_trees
+    trees: u32,
+}
+
+impl UnpackedAccessions {
+    /// The set of the trees and accessions `held` (`unpacked_accession`), in any order.
+    pub(crate) fn of(held: impl IntoIterator<Item = (u8, Box<[u8]>)>) -> Self {
+        Self::in_trees(u32::MAX, held)
+    }
+
+    /// [`of`] that keeps the accessions of the trees `trees` alone (bit `1 << tree`), from
+    /// `held` and from every later note ([`add_ids`]): of the trees where the caller's data
+    /// sources hold an id with a name and nothing else (`relation::ScopeIndex::only_name_trees`),
+    /// the only trees whose accessions can block one of their lookups.
+    ///
+    /// [`of`]: UnpackedAccessions::of
+    /// [`add_ids`]: UnpackedAccessions::add_ids
+    pub(crate) fn in_trees(trees: u32, held: impl IntoIterator<Item = (u8, Box<[u8]>)>) -> Self {
+        let mut set = UnpackedAccessions {
+            held: Vec::new(),
+            notes: 0,
+            trees,
+        };
+        for (tree, accession) in held {
+            if set.keeps(tree) {
+                set.tree_mut(tree).entry(accession).or_insert(0);
+            }
+        }
+        set
+    }
+
+    /// The set of the unpacked accessions of the Seq-ids `ids`.
+    #[cfg(test)]
+    pub(crate) fn of_ids<'i>(ids: impl IntoIterator<Item = &'i ParsedSeqId>) -> Self {
+        Self::of(ids.into_iter().filter_map(unpacked_accession))
+    }
+
+    /// Whether the set keeps the accessions of the tree `tree` ([`in_trees`]).
+    ///
+    /// [`in_trees`]: UnpackedAccessions::in_trees
+    pub(crate) fn keeps(&self, tree: u8) -> bool {
+        1u32.checked_shl(u32::from(tree))
+            .is_some_and(|bit| self.trees & bit != 0)
+    }
+
+    /// Adds the unpacked accessions of the Seq-ids `ids` (handles made since) at a new moment.
+    /// One held already keeps the moment of its first note: a lookup at any moment since sees it.
+    /// The ids of a tree that the set does not keep add nothing (their tree is asked first).
+    pub(crate) fn add_ids<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>) {
+        self.notes = self.notes.saturating_add(1);
+        let moment = self.notes;
+        for id in ids {
+            if !self.keeps(handle_tree(id)) {
+                continue;
+            }
+            let Some((tree, accession)) = unpacked_accession_as_given(id) else {
+                continue;
+            };
+            let held = self.tree_mut(tree);
+            if accession.iter().any(u8::is_ascii_lowercase) {
+                held.entry(accession.to_ascii_uppercase().into_boxed_slice())
+                    .or_insert(moment);
+            } else if !held.contains_key(accession) {
+                held.insert(accession.into(), moment);
+            }
+        }
+    }
+
+    /// The accessions of the tree `tree`, added where it holds none yet.
+    fn tree_mut(&mut self, tree: u8) -> &mut BTreeMap<Box<[u8]>, u32> {
+        let at = match self.held.binary_search_by_key(&tree, |&(t, _)| t) {
+            Ok(at) => at,
+            Err(at) => {
+                self.held.insert(at, (tree, BTreeMap::new()));
+                at
+            }
+        };
+        &mut self.held[at].1
+    }
+
+    /// The moment now: a lookup at it sees every note so far ([`blocks_until`]).
+    ///
+    /// [`blocks_until`]: UnpackedAccessions::blocks_until
+    pub(crate) fn now(&self) -> u32 {
+        self.notes
+    }
+
+    /// Whether the tree `tree` holds an unpacked accession that starts with `prefix` in any
+    /// letter case: the first accession of the tree at or after `prefix` (`m_ByAcc.lower_bound`,
+    /// a map in `PNocase` order) is one (`GoodPrefix`). In a lexical order of the letters' one
+    /// case those that start with `prefix` follow it at once, so the first one tells.
+    pub(crate) fn blocks(&self, tree: u8, prefix: &[u8]) -> bool {
+        self.blocks_until(tree, prefix, u32::MAX)
+    }
+
+    /// [`blocks`] with the accessions noted by the moment `moment` ([`now`]): the tree's state
+    /// at a lookup then. Those that start with `prefix` follow one another, so any of them noted
+    /// by then is the first one at or after `prefix` of that state.
+    ///
+    /// [`blocks`]: UnpackedAccessions::blocks
+    /// [`now`]: UnpackedAccessions::now
+    pub(crate) fn blocks_until(&self, tree: u8, prefix: &[u8], moment: u32) -> bool {
+        let upper;
+        let prefix = if prefix.iter().any(u8::is_ascii_lowercase) {
+            upper = prefix.to_ascii_uppercase();
+            &upper[..]
+        } else {
+            prefix
+        };
+        let Ok(at) = self.held.binary_search_by_key(&tree, |&(t, _)| t) else {
+            return false;
+        };
+        self.held[at]
+            .1
+            .range::<[u8], _>((Bound::Included(prefix), Bound::Unbounded))
+            .take_while(|(accession, _)| accession.starts_with(prefix))
+            .any(|(_, &noted)| noted <= moment)
+    }
+}
+
 /// The handle's tree (`CSeq_id_Which_Tree::Initialize`, seq_id_tree.cpp:244-275): the alternative,
 /// with GenBank, EMBL and DDBJ in the GenBank tree.
-fn handle_tree(id: &ParsedSeqId) -> u8 {
+pub(crate) fn handle_tree(id: &ParsedSeqId) -> u8 {
     match id {
         ParsedSeqId::Embl(_) | ParsedSeqId::Ddbj(_) => {
             ParsedSeqId::Genbank(TextseqId::default()).alternative()
@@ -477,60 +863,92 @@ fn parse_digits(digits: &[u8]) -> i64 {
         .fold(0i64, |n, &c| n * 10 + i64::from(c - b'0'))
 }
 
-/// `CSeq_id_PDB_Info::Normalize` (seq_id_tree.cpp:3408-3464): an id with a release date that does
-/// not normalize is kept as it is; any other id loses its date, gets the molecule's 2nd-4th
-/// characters in upper case when the molecule has a lower-case letter, `chain_id` from `chain`
-/// (`char(chain)`) and `chain` from `chain_id[0]` (a signed char) when one of them is set
-/// (`chain` only for a 1-character `chain_id`). The tree compares the results with `Equals`
-/// (values and set flags; 3502-3523).
-fn push_pdb_normalized(key: &mut Vec<u8>, pdb: &PdbSeqId) {
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3464
+/// The PDB id that `CSeq_id_PDB_Info::Normalize` keys the tree with:
+/// `None` for an id with a release date that does not normalize, which is kept as it is; any other
+/// id loses its date, gets the molecule's 2nd-4th characters in upper case when the molecule has a
+/// lower-case letter, `chain_id` from `chain` (as a `char`) and `chain` from `chain_id[0]` (a
+/// signed char) when one of them is set (`chain` only for a 1-character `chain_id`). The tree
+/// compares the results with `Equals` (values and set flags; 3502-3523).
+pub(crate) fn pdb_normalized(pdb: &PdbSeqId) -> Option<PdbSeqId> {
     let date_packs = match &pdb.rel {
         None => true,
         Some(Date::Std(date)) => pdb_date_normalizes(date),
         Some(Date::Str(_)) => false,
     };
-    if let (false, Some(rel)) = (date_packs, &pdb.rel) {
-        key.push(b'R');
-        push_bytes(key, &pdb.mol);
-        push_opt_i32(key, pdb.chain);
-        push_date(key, rel);
-        push_opt_bytes(key, pdb.chain_id.as_deref());
-        return;
+    if !date_packs {
+        return None;
     }
     let has_chain = pdb.chain.is_some() || pdb.chain_id.as_ref().is_some_and(|c| c.len() == 1);
     let has_chain_id = pdb.chain_id.is_some() || pdb.chain.is_some();
     let need_upcase = pdb.mol.iter().any(u8::is_ascii_lowercase);
-    let (mol, chain, chain_id) = if pdb.rel.is_some()
-        || need_upcase
-        || pdb.chain.is_some() != has_chain
-        || pdb.chain_id.is_some() != has_chain_id
+    if pdb.rel.is_none()
+        && !need_upcase
+        && pdb.chain.is_some() == has_chain
+        && pdb.chain_id.is_some() == has_chain_id
     {
-        let mut mol = pdb.mol.clone();
-        if need_upcase {
-            mol.iter_mut()
-                .skip(1)
-                .take(3)
-                .for_each(u8::make_ascii_uppercase);
+        return Some(pdb.clone());
+    }
+    let mut mol = pdb.mol.clone();
+    if need_upcase {
+        mol.iter_mut()
+            .skip(1)
+            .take(3)
+            .for_each(u8::make_ascii_uppercase);
+    }
+    let chain_id = has_chain_id.then(|| {
+        pdb.chain_id
+            .clone()
+            .unwrap_or_else(|| vec![pdb.chain.unwrap_or(0) as u8])
+    });
+    let chain = has_chain.then(|| {
+        chain_id
+            .as_ref()
+            .and_then(|c| c.first())
+            .map_or(0, |&c| i32::from(c as i8))
+    });
+    Some(PdbSeqId {
+        mol,
+        chain,
+        rel: None,
+        chain_id,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3293-3346
+/// The Seq-id of the handle of the PDB id `pdb` (`CSeq_id_Handle::GetSeqId()`, which
+/// `GetPackedSeqId` makes from the normalized id, [`pdb_normalized`]): the members that `pdb`
+/// lacks are unset again and its molecule's case and release date come back, so the handle's
+/// Seq-id is `pdb` but for `chain`, the normalized one where `pdb` has a `chain`: a `chain` outside
+/// -128..=127 without a `chain-id` (the chain's low byte read back as a signed char), or a
+/// `chain` that is not `chain-id[0]` of an id that `Normalize` builds anew (a lower-case molecule
+/// letter, or a release date). The object manager looks the handle's Seq-id up, so a database whose stored id is
+/// `pdb` does not serve it where that differs (`ParsedSubject::scope_finds_none`).
+pub(crate) fn pdb_handle_seq_id(pdb: &PdbSeqId) -> PdbSeqId {
+    let mut handle = pdb.clone();
+    if let (Some(chain), Some(normalized)) = (handle.chain.as_mut(), pdb_normalized(pdb)) {
+        *chain = normalized.chain.unwrap_or(*chain);
+    }
+    handle
+}
+
+/// The key of a PDB id: the normalized id ([`pdb_normalized`]), or the id as it is (with its
+/// release date) where the date does not normalize.
+fn push_pdb_normalized(key: &mut impl KeySink, pdb: &PdbSeqId) {
+    let Some(normalized) = pdb_normalized(pdb) else {
+        key.push(b'R');
+        push_bytes(key, &pdb.mol);
+        push_opt_i32(key, pdb.chain);
+        if let Some(rel) = &pdb.rel {
+            push_date(key, rel);
         }
-        let chain_id = has_chain_id.then(|| {
-            pdb.chain_id
-                .clone()
-                .unwrap_or_else(|| vec![pdb.chain.unwrap_or(0) as u8])
-        });
-        let chain = has_chain.then(|| {
-            chain_id
-                .as_ref()
-                .and_then(|c| c.first())
-                .map_or(0, |&c| i32::from(c as i8))
-        });
-        (mol, chain, chain_id)
-    } else {
-        (pdb.mol.clone(), pdb.chain, pdb.chain_id.clone())
+        push_opt_bytes(key, pdb.chain_id.as_deref());
+        return;
     };
     key.push(b'N');
-    push_bytes(key, &mol);
-    push_opt_i32(key, chain);
-    push_opt_bytes(key, chain_id.as_deref());
+    push_bytes(key, &normalized.mol);
+    push_opt_i32(key, normalized.chain);
+    push_opt_bytes(key, normalized.chain_id.as_deref());
 }
 
 /// `CSeq_id_PDB_Info::x_NormalizeDate` (seq_id_tree.cpp:3381-3405): year 1-4095, month 1-15,
@@ -547,20 +965,23 @@ fn pdb_date_normalizes(date: &DateStd) -> bool {
         && in_range(date.second, 0, 62)
 }
 
-fn push_object_id(key: &mut Vec<u8>, tag: &ObjectId) {
+fn push_object_handle_body(key: &mut impl KeySink, db: Option<&[u8]>, tag: ObjectTagRef<'_>) {
+    if let Some(db) = db {
+        push_lower(key, db);
+    }
     match tag {
-        ObjectId::Id(id) => {
+        ObjectTagRef::Id(id) => {
             key.push(b'i');
-            key.extend(id.to_le_bytes());
+            key.extend_from_slice(&id.to_le_bytes());
         }
-        ObjectId::Str(text) => {
+        ObjectTagRef::Str(text) => {
             key.push(b's');
-            push_bytes(key, &text.to_ascii_lowercase());
+            push_lower(key, text);
         }
     }
 }
 
-fn push_date(key: &mut Vec<u8>, date: &Date) {
+fn push_date(key: &mut impl KeySink, date: &Date) {
     match date {
         Date::Str(text) => {
             key.push(b's');
@@ -568,7 +989,7 @@ fn push_date(key: &mut Vec<u8>, date: &Date) {
         }
         Date::Std(d) => {
             key.push(b'd');
-            key.extend(d.year.to_le_bytes());
+            key.extend_from_slice(&d.year.to_le_bytes());
             push_opt_i32(key, d.month);
             push_opt_i32(key, d.day);
             push_opt_bytes(key, d.season.as_deref());
@@ -579,12 +1000,31 @@ fn push_date(key: &mut Vec<u8>, date: &Date) {
     }
 }
 
-fn push_bytes(key: &mut Vec<u8>, bytes: &[u8]) {
-    key.extend((bytes.len() as u32).to_le_bytes());
+fn push_bytes(key: &mut impl KeySink, bytes: &[u8]) {
+    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
     key.extend_from_slice(bytes);
 }
 
-fn push_opt_bytes(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
+/// `push_bytes` of the bytes in lower case (ASCII).
+fn push_lower(key: &mut impl KeySink, bytes: &[u8]) {
+    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    for &byte in bytes {
+        key.push(byte.to_ascii_lowercase());
+    }
+}
+
+/// `push_opt_bytes` of the bytes in lower case (ASCII).
+fn push_opt_lower(key: &mut impl KeySink, bytes: Option<&[u8]>) {
+    match bytes {
+        None => key.push(0),
+        Some(bytes) => {
+            key.push(1);
+            push_lower(key, bytes);
+        }
+    }
+}
+
+fn push_opt_bytes(key: &mut impl KeySink, bytes: Option<&[u8]>) {
     match bytes {
         None => key.push(0),
         Some(bytes) => {
@@ -594,52 +1034,23 @@ fn push_opt_bytes(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
     }
 }
 
-fn push_opt_i32(key: &mut Vec<u8>, value: Option<i32>) {
+fn push_opt_i32(key: &mut impl KeySink, value: Option<i32>) {
     match value {
         None => key.push(0),
         Some(value) => {
             key.push(1);
-            key.extend(value.to_le_bytes());
+            key.extend_from_slice(&value.to_le_bytes());
         }
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2964
-// ```c++
-// CSeq_id_Info* CSeq_id_Giim_Tree::x_FindInfo(const CGiimport_id& gid) const
-// {
-//     TIdMap::const_iterator id_it = m_IdMap.find(gid.GetId());
-//     if (id_it == m_IdMap.end())
-//         return 0;
-//     ITERATE (TGiimList, dbr_it, id_it->second) {
-//         CConstRef<CSeq_id> id = (*dbr_it)->GetSeqId();
-//         const CGiimport_id& gid2 = id->GetGiim();
-//         // Both Db and Release must be equal
-//         if ( !gid.Equals(gid2) ) {
-//             return *dbr_it;
-//         }
-//     }
-//     // Not found
-//     return 0;
-// }
-// ...
-// CSeq_id_Handle CSeq_id_Giim_Tree::FindOrCreate(const CSeq_id& id)
-// {
-//     ...
-//     CSeq_id_Info* info = x_FindInfo(gid);
-//     if ( !info ) {
-//         info = CreateInfo(id);
-//         m_IdMap[gid.GetId()].push_back(info);
-//     }
-//     return CSeq_id_Handle(info);
-// }
-// ```
 /// NCBI's `CSeq_id_Giim_Tree` ([`TreeHandle::Giim`]): the live handles of each `giim` number, in
 /// the order they were made, each with the Giimport-id it was made from (`GetSeqId()` of the
 /// info). The one model of the tree: `makeblastdb`'s mask ranges (`writedb::mask_data::range_set`)
-/// and the object manager's index and attach of a PSSM query (`algorithm::pssm_search::annot_index`)
+/// and the object manager's index and attach of a PSSM query (`objmgr::annot_index`)
 /// keep their handles in it and drop each one when the last thing holding it goes.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct GiimTree {
     lists: HashMap<i32, Vec<(usize, GiimportId)>>,
     made: usize,

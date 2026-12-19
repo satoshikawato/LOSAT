@@ -1,0 +1,9 @@
+Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" },
+      annot { { data ftable { { data biosrc { org { taxname "Homo sapiens" } }, location int { from 0, to 9, strand plus, id local str "U" } }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 7, to 8, strand plus, id local str "U" }, int { from 0, to 1, strand plus, id local str "U" } } } } } } },
+    seq { id { local str "N2" }, descr { title "n2", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 3, seq-data ncbieaa "MKL" } }
+  }
+}

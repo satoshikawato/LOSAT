@@ -1,0 +1,416 @@
+{
+"BlastOutput2": [
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+{
+    "report": {
+      "program": "phiblastp",
+      "version": "PHIBLASTP 2.17.0+",
+      "reference": "Zheng Zhang, Alejandro A. Sch&auml;ffer, Webb Miller, Thomas L. Madden, David J. Lipman, Eugene V. Koonin, and Stephen F. Altschul (1998), \"Protein sequence similarity searches using patterns as seeds\", Nucleic Acids Res. 26:3986-3990.",
+      "search_target": {
+        "db": "tests/db_search/paja_taxid"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "pattern": "[AG]-x(4)-G-K-[ST]"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "empty first",
+          "query_len": 0,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|52"
+                }
+              ],
+              "len": 197,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 5.13912,
+                  "score": 17,
+                  "evalue": 0.397281,
+                  "identity": 0,
+                  "positive": 0,
+                  "query_from": 14,
+                  "query_to": 32,
+                  "hit_from": 11,
+                  "hit_to": 29,
+                  "align_len": 19,
+                  "gaps": 0,
+                  "qseq": "-------------------",
+                  "hseq": "LVIGPMFAGKSSTIIKIYQ",
+                  "midline": "                   "
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|68"
+                }
+              ],
+              "len": 1045,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 2.4563,
+                  "score": 8,
+                  "evalue": 2.55099,
+                  "identity": 0,
+                  "positive": 0,
+                  "query_from": 15,
+                  "query_to": 26,
+                  "hit_from": 101,
+                  "hit_to": 112,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "------------",
+                  "hseq": "IVAPNLKGKSLI",
+                  "midline": "            "
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|58"
+                }
+              ],
+              "len": 1890,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 2.4563,
+                  "score": 8,
+                  "evalue": 2.55099,
+                  "identity": 32,
+                  "positive": 32,
+                  "query_from": 17,
+                  "query_to": 238,
+                  "hit_from": 113,
+                  "hit_to": 317,
+                  "align_len": 237,
+                  "gaps": 47,
+                  "qseq": "---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",
+                  "hseq": "GLAGAGKTTMVKEL--------------------IAELDEAKIID----------SSTDEDMLLCCKSNSAIASLMSACKFDEKSLMYNSGVFLTLNKGFAIPVIHNKSEITPVK-INYVVN-NLCKRVSGGLGNLKFLVVDEYTMAGCREMVFIDAILRIVKLRPDIPFGGVCVIFLGDNRQNSAVVEDNNSGVQFKKQNNIKQNTQDQKSVSEKANNAIEDSDKNVATADDQELE",
+                  "midline": "              --------------------           ----------                                                            -      -                                                                                                                  "
+                }
+              ]
+            },
+            {
+              "num": 4,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|25"
+                }
+              ],
+              "len": 1243,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 1.50153,
+                  "score": 4,
+                  "evalue": 4.94451,
+                  "identity": 1,
+                  "positive": 1,
+                  "query_from": 5,
+                  "query_to": 43,
+                  "hit_from": 648,
+                  "hit_to": 685,
+                  "align_len": 39,
+                  "gaps": 1,
+                  "qseq": "---------------------------------------",
+                  "hseq": "KKAVYDGLLTSEGMIHPGKS-FTNNIRNFEFKLQIDDTV",
+                  "midline": "                    -                  "
+                }
+              ]
+            },
+            {
+              "num": 5,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|56"
+                }
+              ],
+              "len": 595,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 1.31259,
+                  "score": 3,
+                  "evalue": 5.63635,
+                  "identity": 2,
+                  "positive": 2,
+                  "query_from": 17,
+                  "query_to": 36,
+                  "hit_from": 413,
+                  "hit_to": 430,
+                  "align_len": 20,
+                  "gaps": 2,
+                  "qseq": "--------------------",
+                  "hseq": "AWVSTGKT--TVDNCQKNYI",
+                  "midline": "        --          "
+                }
+              ]
+            },
+            {
+              "num": 6,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|12"
+                }
+              ],
+              "len": 826,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 1.15612,
+                  "score": 2,
+                  "evalue": 6.28203,
+                  "identity": 0,
+                  "positive": 0,
+                  "query_from": 17,
+                  "query_to": 26,
+                  "hit_from": 98,
+                  "hit_to": 107,
+                  "align_len": 10,
+                  "gaps": 0,
+                  "qseq": "----------",
+                  "hseq": "ASALSGKSGI",
+                  "midline": "          "
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 86,
+            "db_len": 66738,
+            "hsp_len": 0,
+            "eff_space": 0,
+            "kappa": -1,
+            "lambda": -1,
+            "entropy": -1
+          },
+          "message": "Query_1 empty first:  Query_1 empty first: Sequence contains no data "
+        }
+      }
+    }
+  }
+,
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+Error: [psiblast] Error: Offset error at end of taxdb file.
+{
+    "report": {
+      "program": "phiblastp",
+      "version": "PHIBLASTP 2.17.0+",
+      "reference": "Zheng Zhang, Alejandro A. Sch&auml;ffer, Webb Miller, Thomas L. Madden, David J. Lipman, Eugene V. Koonin, and Stephen F. Altschul (1998), \"Protein sequence similarity searches using patterns as seeds\", Nucleic Acids Res. 26:3986-3990.",
+      "search_target": {
+        "db": "tests/db_search/paja_taxid"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "pattern": "[AG]-x(4)-G-K-[ST]"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "empty first",
+          "query_len": 0,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|56"
+                }
+              ],
+              "len": 595,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 8.80916,
+                  "score": 28,
+                  "evalue": 0.0312108,
+                  "identity": 1,
+                  "positive": 1,
+                  "query_from": 221,
+                  "query_to": 299,
+                  "hit_from": 350,
+                  "hit_to": 430,
+                  "align_len": 82,
+                  "gaps": 4,
+                  "qseq": "----------------------------------------------------------------------------------",
+                  "hseq": "KEVNKSLTNTDNNQVDMQSLMMTVLSNKNKKRNNTFSKRGNSDQQPSSKKKKINSGTQVTIKN-AWVSTGKTTVDNCQKNYI",
+                  "midline": "                                                               -                  "
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|25"
+                }
+              ],
+              "len": 1243,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 3.89073,
+                  "score": 13,
+                  "evalue": 0.943846,
+                  "identity": 0,
+                  "positive": 0,
+                  "query_from": 278,
+                  "query_to": 293,
+                  "hit_from": 656,
+                  "hit_to": 671,
+                  "align_len": 16,
+                  "gaps": 0,
+                  "qseq": "----------------",
+                  "hseq": "LTSEGMIHPGKSFTNN",
+                  "midline": "                "
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|12"
+                }
+              ],
+              "len": 826,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 3.59027,
+                  "score": 12,
+                  "evalue": 1.16238,
+                  "identity": 0,
+                  "positive": 0,
+                  "query_from": 259,
+                  "query_to": 289,
+                  "hit_from": 74,
+                  "hit_to": 105,
+                  "align_len": 32,
+                  "gaps": 1,
+                  "qseq": "--------------------------------",
+                  "hseq": "NLFNNIGFPAGLCGPFKRWSINFKASALSGKS",
+                  "midline": "                                "
+                }
+              ]
+            },
+            {
+              "num": 4,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|58"
+                }
+              ],
+              "len": 1890,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 2.19562,
+                  "score": 7,
+                  "evalue": 3.05618,
+                  "identity": 0,
+                  "positive": 0,
+                  "query_from": 268,
+                  "query_to": 291,
+                  "hit_from": 816,
+                  "hit_to": 839,
+                  "align_len": 24,
+                  "gaps": 0,
+                  "qseq": "------------------------",
+                  "hseq": "GRLFFKSSEWPNLSGEDNEGKTLH",
+                  "midline": "                        "
+                },
+                {
+                  "num": 2,
+                  "bit_score": 1.50153,
+                  "score": 4,
+                  "evalue": 4.94451,
+                  "identity": 0,
+                  "positive": 0,
+                  "query_from": 282,
+                  "query_to": 303,
+                  "hit_from": 113,
+                  "hit_to": 134,
+                  "align_len": 22,
+                  "gaps": 0,
+                  "qseq": "----------------------",
+                  "hseq": "GLAGAGKTTMVKELIAELDEAK",
+                  "midline": "                      "
+                }
+              ]
+            },
+            {
+              "num": 5,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|68"
+                }
+              ],
+              "len": 1045,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 1.0447,
+                  "score": 1,
+                  "evalue": 6.78644,
+                  "identity": 0,
+                  "positive": 0,
+                  "query_from": 282,
+                  "query_to": 290,
+                  "hit_from": 103,
+                  "hit_to": 111,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "---------",
+                  "hseq": "APNLKGKSL",
+                  "midline": "         "
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 86,
+            "db_len": 66738,
+            "hsp_len": 0,
+            "eff_space": 0,
+            "kappa": -1,
+            "lambda": -1,
+            "entropy": -1
+          },
+          "message": "Query_2 q_o2 ras2 with O .. :  Query_2 q_o2 ras2 with O .. : One or more O characters replaced by X for alignment score calculations at positions 200 "
+        }
+      }
+    }
+  }
+]
+}

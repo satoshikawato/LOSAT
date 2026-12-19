@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::algorithm::common::hard_chunk_walk::NcbiStart;
 use crate::seqdb::SeqType;
 
 fn dbmask(name: &str) -> PathBuf {
@@ -23,14 +24,14 @@ fn open(names: &[PathBuf]) -> (SeqDb, String) {
         .collect::<Vec<_>>()
         .join(" ");
     let mut db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
-    db.read_name_records(&name, true).unwrap();
+    db.read_name_records(name.as_bytes(), true).unwrap();
     (db, name)
 }
 
 fn soft(text: &str) -> DbMaskOption {
     DbMaskOption {
         kind: MaskKind::Soft,
-        algorithm: FilteringAlgorithm::parse(text),
+        algorithm: FilteringAlgorithm::parse(text.as_bytes()),
     }
 }
 
@@ -40,7 +41,10 @@ fn native(result: Result<impl std::fmt::Debug>) -> (i32, String) {
     let native = error
         .downcast_ref::<NativeError>()
         .unwrap_or_else(|| panic!("not NCBI's error: {error:#}"));
-    (native.exit, native.message.clone())
+    (
+        native.exit,
+        String::from_utf8(native.message.clone()).unwrap(),
+    )
 }
 
 /// `resolve` with its warnings collected.
@@ -50,7 +54,7 @@ fn resolve(
     name: &str,
 ) -> (Result<Option<ResolvedMask>>, String) {
     let mut warnings = Vec::new();
-    let resolved = option.resolve(db, name, "BLASTN", &mut |text| {
+    let resolved = option.resolve(db, name.as_bytes(), "BLASTN", "blastn", &mut |text| {
         warnings.extend_from_slice(text);
         Ok(())
     });
@@ -70,15 +74,15 @@ fn an_int4_in_ncbi_s_form_is_an_id_and_any_other_text_a_name() {
         ("-5", -5),
     ] {
         assert_eq!(
-            FilteringAlgorithm::parse(text),
+            FilteringAlgorithm::parse(text.as_bytes()),
             FilteringAlgorithm::Id(id),
             "{text:?}"
         );
     }
     for text in [" 11", "11 ", "11x", "", "2147483648", "dust", "-"] {
         assert_eq!(
-            FilteringAlgorithm::parse(text),
-            FilteringAlgorithm::Name(text.to_string()),
+            FilteringAlgorithm::parse(text.as_bytes()),
+            FilteringAlgorithm::Name(text.as_bytes().to_vec()),
             "{text:?}"
         );
     }
@@ -88,19 +92,19 @@ fn an_int4_in_ncbi_s_form_is_an_id_and_any_other_text_a_name() {
 #[test]
 fn the_soft_option_comes_first() {
     let args = DbMaskArgs {
-        db_soft_mask: Some("dust".to_string()),
-        db_hard_mask: Some("11".to_string()),
+        db_soft_mask: Some(std::ffi::OsString::from("dust")),
+        db_hard_mask: Some(std::ffi::OsString::from("11")),
     };
     assert_eq!(
         args.option(),
         Some(DbMaskOption {
             kind: MaskKind::Soft,
-            algorithm: FilteringAlgorithm::Name("dust".to_string()),
+            algorithm: FilteringAlgorithm::Name(b"dust".to_vec()),
         })
     );
     let args = DbMaskArgs {
         db_soft_mask: None,
-        db_hard_mask: Some("+30".to_string()),
+        db_hard_mask: Some(std::ffi::OsString::from("+30")),
     };
     assert_eq!(
         args.option(),
@@ -119,24 +123,24 @@ fn an_id_above_0_must_be_the_database_s() {
     let (a5, a5_name) = open(&[dbmask("a5")]);
     for text in ["11", "+12", "30", "dust", "0", "-1", "-5", "99x"] {
         soft(text)
-            .validate_at_open(&a5, &a5_name, true, "BLASTN")
+            .validate_at_open(&a5, a5_name.as_bytes(), true, "BLASTN")
             .unwrap_or_else(|error| panic!("{text}: {error:#}"));
     }
     for (text, id) in [("99", 99), ("10", 10)] {
         assert_eq!(
-            native(soft(text).validate_at_open(&a5, "db/a5", true, "BLASTN")),
+            native(soft(text).validate_at_open(&a5, b"db/a5", true, "BLASTN")),
             (
                 1,
-                format!("BLAST options error: Masking algorithm ID {id} is not supported in nucleotide 'db/a5' BLAST database\n")
+                format!("LOSAT options error: Masking algorithm ID {id} is not supported in nucleotide 'db/a5' BLAST database\n")
             )
         );
     }
     let (nm5, _) = open(&[dbmask("nm5")]);
     assert_eq!(
-        native(soft("11").validate_at_open(&nm5, "db/nm5", true, "BLASTN")),
+        native(soft("11").validate_at_open(&nm5, b"db/nm5", true, "BLASTN")),
         (
             1,
-            "BLAST options error: Masking algorithm ID 11 is not supported in nucleotide 'db/nm5' BLAST database\n"
+            "LOSAT options error: Masking algorithm ID 11 is not supported in nucleotide 'db/nm5' BLAST database\n"
                 .to_string()
         )
     );
@@ -162,7 +166,7 @@ fn a_name_is_the_stored_description_or_the_mask_id() {
     assert_eq!(warning, "");
     assert_eq!(
         (resolved.id, resolved.key.as_deref()),
-        (11, Some("10:window=64; level=20; linker=1"))
+        (11, Some(b"10:window=64; level=20; linker=1".as_slice()))
     );
     assert_eq!(resolved.shown.len(), 1);
     assert_eq!(
@@ -185,9 +189,9 @@ fn a_name_is_the_stored_description_or_the_mask_id() {
 
     let (k5, k5_name) = open(&[dbmask("k5")]);
     for (text, id, key) in [
-        ("mydust", 100, Some("mydust")),
+        ("mydust", 100, Some(b"mydust".as_slice())),
         ("100", 100, None),
-        ("mywm", 101, Some("mywm")),
+        ("mywm", 101, Some(b"mywm".as_slice())),
     ] {
         let (resolved, warning) = resolve(&soft(text), &k5, &k5_name);
         let resolved = resolved.unwrap().unwrap();
@@ -234,7 +238,7 @@ fn ids_0_and_below_minus_1_are_the_formatter_s_database_error() {
         assert_eq!(warning, "");
         assert_eq!(
             native(resolved),
-            (2, format!("BLAST Database error: Filtering algorithm ID {id} is not supported.\n{table}\n"))
+            (2, format!("LOSAT database error: Filtering algorithm ID {id} is not supported.\n{table}\n"))
         );
     }
 }
@@ -250,7 +254,7 @@ fn each_name_of_the_list_needs_the_id_in_its_own_database() {
             native(resolved),
             (
                 2,
-                "BLAST Database error: Filtering algorithm ID 11 is not supported.\n\n".to_string()
+                "LOSAT database error: Filtering algorithm ID 11 is not supported.\n\n".to_string()
             )
         );
     }
@@ -258,7 +262,7 @@ fn each_name_of_the_list_needs_the_id_in_its_own_database() {
     let (resolved, _) = resolve(&soft("12"), &db, &name);
     assert_eq!(
         native(resolved).1,
-        "BLAST Database error: Filtering algorithm ID 12 is not supported.\n\n\
+        "LOSAT database error: Filtering algorithm ID 12 is not supported.\n\n\
          Available filtering algorithms applied to database sequences:\n\n\
          Algorithm ID Algorithm name                          Algorithm options                       \n\
          11           dust                                    window=32; level=40; linker=1           \n\n"
@@ -281,7 +285,9 @@ fn each_name_of_the_list_needs_the_id_in_its_own_database() {
     // The search's table puts `a5` first (NCBI sorts the volumes by name): its 11 is `a5`'s
     // dust, which `b5`'s volume does not have (NCBI's stale volume-algorithm cache, M/DECISIONS
     // 9): LOSAT refuses the search (decision D5).
-    let error = resolved.check_losat_limits(&db, "BLASTN", 11).unwrap_err();
+    let error = resolved
+        .check_losat_limits(&db, "BLASTN", HardScan::Nucleotide { scanned_word: 11 })
+        .unwrap_err();
     assert!(
         format!("{error:#}")
             .contains("the volume has mask data without the filtering algorithm 11"),
@@ -304,11 +310,12 @@ fn the_archive_writes_the_key_of_a_name_or_the_id() {
         id: 11,
         key: None,
         shown: Vec::new(),
+        starts: Default::default(),
     };
     let params = |mask: &ResolvedMask| {
         mask.archive_params()
             .into_iter()
-            .map(|param| (param.name, param.value))
+            .map(|param| (param.name(), param.value))
             .collect::<Vec<_>>()
     };
     assert_eq!(
@@ -318,14 +325,14 @@ fn the_archive_writes_the_key_of_a_name_or_the_id() {
             ("SubjectMaskingType", ParamValue::Integer(1)),
         ]
     );
-    mask.key = Some("mydust".to_string());
+    mask.key = Some(b"mydust".to_vec());
     mask.kind = MaskKind::Hard;
     assert_eq!(
         params(&mask),
         [
             (
                 "DbFilteringAlgorithmKey",
-                ParamValue::Str("mydust".to_string())
+                ParamValue::Str(b"mydust".to_vec())
             ),
             ("SubjectMaskingType", ParamValue::Integer(2)),
         ]
@@ -333,7 +340,7 @@ fn the_archive_writes_the_key_of_a_name_or_the_id() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:241-268 and 579-584 (quoted
-// at `HardMaskShape::of`)
+// at `HardMaskShape::of_scan`)
 // A search with `-db_hard_mask` is refused, before anything is written, at the first searched
 // sequence whose masks NCBI's hard chunks do not handle (series NP, M4a-2b decisions H3-H5): a5's
 // s4 (OID 3) is masked whole ([0, 300): the "no chunking" branch scans the full range of a chunk
@@ -349,10 +356,11 @@ fn a_hard_masked_search_refuses_the_masks_that_ncbi_s_chunks_do_not_handle() {
         id,
         key: None,
         shown: Vec::new(),
+        starts: Default::default(),
     };
     let refusal = |db: &SeqDb, id, word| {
         mask(MaskKind::Hard, id)
-            .check_losat_limits(db, "BLASTN", word)
+            .check_losat_limits(db, "BLASTN", HardScan::Nucleotide { scanned_word: word })
             .map_err(|error| error.to_string())
     };
     let (a5, _) = open(&[dbmask("a5")]);
@@ -373,7 +381,7 @@ fn a_hard_masked_search_refuses_the_masks_that_ncbi_s_chunks_do_not_handle() {
         refusal(&a5, 11, word).unwrap();
     }
     mask(MaskKind::Soft, 11)
-        .check_losat_limits(&a5, "BLASTN", 7)
+        .check_losat_limits(&a5, "BLASTN", HardScan::Nucleotide { scanned_word: 7 })
         .unwrap();
     let (edge1, _) = open(&[dbmask("edge1")]);
     for word in [7, 11] {
@@ -405,12 +413,12 @@ fn a_hard_masked_search_refuses_the_masks_that_ncbi_s_chunks_do_not_handle() {
     }
     for id in 11..=16 {
         mask(MaskKind::Soft, id)
-            .check_losat_limits(&edge2, "BLASTN", 7)
+            .check_losat_limits(&edge2, "BLASTN", HardScan::Nucleotide { scanned_word: 7 })
             .unwrap();
     }
 }
 
-// The shapes of `HardMaskShape::of`, read off the chunks (blast_engine.c:221-276, 579-584, 1354,
+// The shapes of `HardMaskShape::of_scan`, read off the chunks (blast_engine.c:221-276, 579-584, 1354,
 // 1368-1370; na_ungapped.c:1647-1668): a mask that runs to the end after the chunk from 0 (empty
 // masks at 0 or at the end around it; the first range at or below MAX_DBSEQ_LEN), in a subject of
 // a word or more (`min_subj_seq_length` is 1 for BLASTN: 4 letters at word 4, review F2), at a
@@ -431,10 +439,7 @@ fn the_hard_mask_shapes_follow_ncbi_s_chunks() {
             reads.set(reads.get() + 1);
             Some(length)
         };
-        (
-            HardMaskShape::of(masks, None, &read, word).unwrap(),
-            reads.get(),
-        )
+        (shape_of(masks, None, &read, word).unwrap(), reads.get())
     };
     let shape = |masks: &[(u32, u32)], length: usize| shape_at(masks, length, 11);
     let tail = |start, end| Some(HardMaskShape::TailMask { start, end });
@@ -509,31 +514,22 @@ fn the_hard_mask_shapes_follow_ncbi_s_chunks() {
     assert_eq!(shape(&[(101, 102), (102, 103)], 1200), (short(102, 103), 1));
     // The final chunk (1000-1012, scanned from 1002) holds a word of 10 letters, not of 11.
     assert_eq!(
-        HardMaskShape::of(&[(1001, 1002)], None, &|| Some(1012), 11),
+        shape_of(&[(1001, 1002)], None, &|| Some(1012), 11),
         Ok(None)
     );
     assert_eq!(
-        HardMaskShape::of(&[(1001, 1002)], None, &|| Some(1012), 10),
+        shape_of(&[(1001, 1002)], None, &|| Some(1012), 10),
         Ok(short(1001, 1002))
     );
     // A subject that the scan reads no word of: shorter than the word.
     assert_eq!(shape_at(&[(0, 6)], 6, 7), (None, 1));
     assert_eq!(shape_at(&[(0, 7)], 7, 7), (tail(0, 7), 1));
-    assert_eq!(HardMaskShape::of(&[(0, 4)], None, &|| Some(4), 5), Ok(None));
-    assert_eq!(
-        HardMaskShape::of(&[(2, 4)], None, &|| Some(4), 4),
-        Ok(tail(2, 4))
-    );
-    assert_eq!(
-        HardMaskShape::of(&[(0, 4)], None, &|| Some(4), 4),
-        Ok(tail(0, 4))
-    );
-    assert_eq!(HardMaskShape::of(&[(1, 3)], None, &|| Some(3), 4), Ok(None));
+    assert_eq!(shape_of(&[(0, 4)], None, &|| Some(4), 5), Ok(None));
+    assert_eq!(shape_of(&[(2, 4)], None, &|| Some(4), 4), Ok(tail(2, 4)));
+    assert_eq!(shape_of(&[(0, 4)], None, &|| Some(4), 4), Ok(tail(0, 4)));
+    assert_eq!(shape_of(&[(1, 3)], None, &|| Some(3), 4), Ok(None));
     // The length that cannot be read ends the check.
-    assert_eq!(
-        HardMaskShape::of(&[(100, 300)], None, &|| None, 11),
-        Err(())
-    );
+    assert_eq!(shape_of(&[(100, 300)], None, &|| None, 11), Err(()));
     // The bounds of the length that the index gives (review 2 S4): the length is read only where
     // the shape differs between them (a mask that runs to the end, here at 300 or at 1201 of
     // 1200-1203), not where it is the same at all four (none, or a refusal read off the chunks).
@@ -544,7 +540,7 @@ fn the_hard_mask_shapes_follow_ncbi_s_chunks() {
             Some(length)
         };
         (
-            HardMaskShape::of(masks, Some(bounds), &read, word).unwrap(),
+            shape_of(masks, Some(bounds), &read, word).unwrap(),
             reads.get(),
         )
     };
@@ -570,14 +566,14 @@ fn the_hard_mask_shapes_follow_ncbi_s_chunks() {
     assert_eq!(bounded(&[(1001, 1002)], (1012, 1015), 1012), (None, 1));
 }
 
-// blast_app_util.cpp:644-651 and local_db_adapter.cpp:54-58 (quoted at `strategy_params`): after
+// blast_app_util.cpp:644-651 and local_db_adapter.cpp:54-58 (cited at `strategy_params`): after
 // the formatter's warning the search strategy still writes a name as its key (probe of
 // `-export_search_strategy` with `-db_soft_mask dust`; frozen as the strategy case
 // blastn.db.dbmask.name), not the empty name or the id -1.
 #[test]
 fn the_strategy_keeps_a_name_the_database_does_not_know() {
     let names = |params: Vec<Param>| -> Vec<&'static str> {
-        params.iter().map(|param| param.name).collect()
+        params.iter().map(|param| param.name()).collect()
     };
     assert_eq!(
         names(soft("dust").strategy_params(None)),
@@ -590,6 +586,7 @@ fn the_strategy_keeps_a_name_the_database_does_not_know() {
         id: 11,
         key: None,
         shown: Vec::new(),
+        starts: Default::default(),
     };
     assert_eq!(
         names(soft("+11").strategy_params(Some(&mask))),
@@ -616,7 +613,7 @@ fn open_listed(names: &[PathBuf], ids: &[&str]) -> (SeqDb, String) {
     });
     let mut db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
     db.restrict(&list, &mut Vec::new()).unwrap();
-    db.read_name_records(&name, true).unwrap();
+    db.read_name_records(name.as_bytes(), true).unwrap();
     (db, name)
 }
 
@@ -646,7 +643,7 @@ fn a_volume_without_the_algorithm_is_refused_only_where_the_search_reads_its_mas
             ]
         );
         resolved
-            .check_losat_limits(db, "BLASTN", 11)
+            .check_losat_limits(db, "BLASTN", HardScan::Nucleotide { scanned_word: 11 })
             .err()
             .map(|error| format!("{error:#}"))
     };
@@ -702,7 +699,7 @@ fn each_name_s_masked_using_line_comes_from_its_own_record() {
     );
     // Records read without the tables (another program's search) have none to give.
     let mut plain = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
-    plain.read_name_records(&name, false).unwrap();
+    plain.read_name_records(name.as_bytes(), false).unwrap();
     assert!(matches!(
         plain.name_mask_details(11),
         Err(crate::seqdb::NameMaskError::NotRead)
@@ -716,4 +713,605 @@ fn a_masked_using_list_of_another_length_than_the_names_is_a_bug() {
     let (resolved, _) = resolve(&soft("11"), &db, &name);
     let resolved = resolved.unwrap().unwrap();
     crate::algorithm::common::database::pairwise_database_masked(&db, Some(&resolved.shown[..1]));
+}
+
+/// `HardMaskShape::of_scan` of BLASTN's scan, whose words have `scanned_word` letters.
+fn shape_of(
+    masks: &[(u32, u32)],
+    bounds: Option<(usize, usize)>,
+    length: &dyn Fn() -> Option<usize>,
+    scanned_word: usize,
+) -> Result<Option<HardMaskShape>, ()> {
+    HardMaskShape::of_scan(
+        masks,
+        bounds,
+        length,
+        HardScan::Nucleotide { scanned_word },
+        None,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-830 (the frames' ranges
+// mapped from the bases' by x / 3, the minus frames reversed on frame -1's length), :221-276
+// (the "no chunking" branch of a chunk from 0 whose next range starts at the frame's end) and
+// :145-215 (the subject's list of ranges restored after the frame).
+// Of sorted masks within the sequence, none is refused. Where, after the mapping, a frame's last
+// range that starts at 0 (not cut at `MAX_DBSEQ_LEN`, with no range after it or one at the frame's
+// end) is the frame's first and shorter than the frame (a tail mask in frame +1, a head mask in
+// frame -1, a mask that ends 2 or 3 bases before the end in frame +2: NCBI's "no chunking" branch)
+// the chunk is searched alone since M4b-3 (the Owner's answers Q1 = B and Q2 = B of M4b,
+// 2026-11-21); where it is not the frame's first range (a mask within the first two bases or
+// within the one or two bases after the last whole codon, with no other mask in the frame, or an
+// empty mask at 0: NCBI frees memory that it did not allocate and crashes) the frame is searched
+// as its chunks give it since M4b-3c (the Owner's answer Q4 = B of M4b, 2026-11-22,
+// PD-LOSAT-NCBI-DEFECTS exception 27; refused before as `FrameStartMask`). A sequence shorter
+// than the shortest searched one is not searched, so never refused. The bounds of the length are
+// read where a mask may end past the sequence, the length otherwise. The second block holds the
+// cases of review F2 of M4b PR 2 (`M/m4b/scripts3/rule_check4.py`; NCBI BLAST+ 2.17.0 crashed on
+// [0, 1), [1, 2), [0, 2) of 1,200 bases, [1200, 1202) and [1201, 1202) of 1,202, [0, 1) with
+// [1199, 1200) of 1,200 and [0, 3) with [1200, 1201) of 1,201, and searched [0, 1) with
+// [600, 700) and [300, 400) with [1200, 1202)).
+#[test]
+fn translated_hard_masks_in_order_are_searched_also_where_a_frame_restarts_at_its_start() {
+    use std::cell::Cell;
+    let scan = HardScan::Translated {
+        word: 5,
+        window: 40,
+        zero_words: false,
+    };
+    let shape = |masks: &[(u32, u32)], length: usize| {
+        HardMaskShape::of_scan(masks, None, &|| Some(length), scan, None).unwrap()
+    };
+    assert_eq!(shape(&[(300, 390)], 1200), None);
+    assert_eq!(shape(&[(300, 390), (900, 960)], 1200), None);
+    assert_eq!(shape(&[(600, 700), (700, 800)], 1200), None);
+    assert_eq!(shape(&[(1000, 1200)], 1200), None);
+    assert_eq!(shape(&[(0, 1200)], 1200), None);
+    assert_eq!(shape(&[(0, 100)], 1200), None);
+    assert_eq!(shape(&[(0, 3)], 1200), None);
+    assert_eq!(shape(&[(0, 2)], 1200), None);
+    assert_eq!(shape(&[(1000, 1198)], 1200), None);
+    assert_eq!(shape(&[(1000, 1197)], 1200), None);
+    assert_eq!(shape(&[(1000, 1196)], 1200), None);
+    // A mask that runs to the end, or a head mask, after other masks: the chunk from the start
+    // ends at the first mask (plus frames) or the last (minus frames).
+    assert_eq!(shape(&[(300, 390), (900, 960)], 960), None);
+    assert_eq!(shape(&[(0, 50), (600, 700)], 1200), None);
+    // Empty masks before it: the chunk after them starts at 0 as well, the frame's second chunk
+    // (an empty range at 0 before it: NCBI crashes, exception 27); in the minus frames the empty
+    // ranges come last and the chunk from 0 is the first.
+    assert_eq!(shape(&[(0, 0), (1000, 1200)], 1200), None);
+    assert_eq!(shape(&[(0, 0), (0, 100)], 1200), None);
+    // A subject shorter than `min_length` bases is not searched.
+    assert_eq!(shape(&[(0, 16)], 16), None);
+    assert_eq!(shape(&[(0, 17)], 17), None);
+    // Review F2: a mask of 1 or 2 bases at the start (frame -1); 3 bases within the first 6 that
+    // leave the minus frames a letter after them; a mask at the end that leaves frame +1's last
+    // codon; the minus frames one letter shorter than frame -1.
+    assert_eq!(shape(&[(2, 3)], 1200), None);
+    assert_eq!(shape(&[(1, 3)], 1200), None);
+    assert_eq!(shape(&[(4, 7)], 1202), None);
+    assert_eq!(shape(&[(4, 6)], 1200), None);
+    assert_eq!(shape(&[(4, 6)], 1201), None);
+    assert_eq!(shape(&[(1196, 1200)], 1200), None);
+    // NCBI's crash (exception 27): masks within the first two bases (the plus frames) or within
+    // the bases after the last whole codon (the minus frames), alone or with a mask at the other
+    // end (frame +1 with [1199, 1200); frame -1 with [0, 3), which frame -1 also reads as its part
+    // from the start ending before its end, exception 21); another mask in the frame avoids it.
+    assert_eq!(shape(&[(0, 1)], 1200), None);
+    assert_eq!(shape(&[(1, 2)], 1200), None);
+    assert_eq!(shape(&[(1200, 1202)], 1202), None);
+    assert_eq!(shape(&[(1201, 1202)], 1202), None);
+    assert_eq!(shape(&[(0, 1), (1199, 1200)], 1200), None);
+    assert_eq!(shape(&[(0, 3), (1200, 1201)], 1201), None);
+    assert_eq!(shape(&[(0, 1), (600, 700)], 1200), None);
+    assert_eq!(shape(&[(300, 400), (1200, 1202)], 1202), None);
+    // The shortest searched subject: `min_length` (17 bases here) and one base less.
+    assert_eq!(shape(&[(14, 17)], 17), None);
+    assert_eq!(shape(&[(13, 16)], 16), None);
+    // Masks out of order come first, as for the other programs.
+    assert_eq!(
+        shape(&[(600, 700), (300, 390)], 1200),
+        Some(HardMaskShape::Unsorted {
+            before: (600, 700),
+            mask: (300, 390)
+        })
+    );
+    // Bounds that give one shape at every length are taken without the length.
+    let reads = Cell::new(0);
+    let read = || {
+        reads.set(reads.get() + 1);
+        Some(1200)
+    };
+    let of = |masks: &[(u32, u32)], bounds| {
+        HardMaskShape::of_scan(masks, Some(bounds), &read, scan, None)
+    };
+    assert_eq!(of(&[(300, 390)], (1197, 1200)), Ok(None));
+    assert_eq!(reads.get(), 0);
+    // Bounds whose lengths differed in shape before M4b-3 (at 1197 frame +2, of 398 residues, has
+    // no letter after the mask, at 1200 every frame has): one shape now, the length is not read.
+    assert_eq!(of(&[(1000, 1196)], (1197, 1200)), Ok(None));
+    assert_eq!(reads.get(), 0);
+    // A mask that ends past the shortest length: the length is read.
+    assert_eq!(of(&[(1000, 1198)], (1197, 1200)), Ok(None));
+    assert_eq!(reads.get(), 1);
+    // A mask that ends past the sequence (not written by makeblastdb) is refused as for the
+    // protein programs, before the frames.
+    let past = Some(HardMaskShape::PastEnd {
+        start: 300,
+        end: 1250,
+        length: 1200,
+    });
+    assert_eq!(of(&[(300, 1250)], (1197, 1200)), Ok(past));
+    assert_eq!(reads.get(), 2);
+    assert_eq!(
+        shape(&[(0, 100), (300, 1250)], 1200),
+        Some(HardMaskShape::PastEnd {
+            start: 300,
+            end: 1250,
+            length: 1200,
+        })
+    );
+}
+
+/// `HardMaskShape::of_scan` of the protein programs' scan (series NP, M4b): LOSAT's refusals that
+/// NCBI BLAST+ cannot freeze (a range longer than its chunks; a mask past the sequence, review L1
+/// of PR 1, which makeblastdb does not write), the ones that the rows db.pmask.*.rej.* also hold,
+/// and masks that the search takes, chunks shorter than the word included (rows
+/// db.pmask.*.pshort.*, db.pmask.*.pe_tiny.w0.*).
+#[test]
+fn protein_shapes_of_the_hard_masks() {
+    let protein = HardScan::Protein {
+        word: 3,
+        window: 40,
+        zero_words: false,
+    };
+    let of = |masks: &[(u32, u32)], length: usize, scan: HardScan| {
+        HardMaskShape::of_scan(masks, Some((length, length)), &|| Some(length), scan, None).unwrap()
+    };
+    // Masks within the sequence: searched, also where a chunk is shorter than the word (NCBI's
+    // one-hit scan reads no word of it, its two-hit scan one word that extends nothing).
+    assert_eq!(of(&[(10, 20), (50, 60)], 100, protein), None);
+    assert_eq!(of(&[(10, 20), (22, 60)], 100, protein), None);
+    assert_eq!(of(&[(10, 20), (20, 60)], 100, protein), None);
+    assert_eq!(of(&[(1, 10)], 100, protein), None);
+    // A mask that ends at the end after another chunk: the last chunk is not the first.
+    assert_eq!(of(&[(10, 20), (50, 100)], 100, protein), None);
+    // A mask that runs to the end after the chunk from the start (Q1 = B of M4b): searched over
+    // that chunk, at every word; masked whole too.
+    assert_eq!(of(&[(10, 100)], 100, protein), None);
+    assert_eq!(of(&[(0, 100)], 100, protein), None);
+    // The same chunk after an empty mask at 0 (a hand mask `from 0, to 4294967295`), as in
+    // BLASTN: searched over that chunk (NCBI's "no chunking" branch after an allocated chunk
+    // frees memory that it did not allocate; the near input's normal chunks give the result).
+    assert_eq!(of(&[(0, 0), (10, 100)], 100, protein), None);
+    assert_eq!(of(&[(0, 0), (0, 0), (0, 100)], 100, protein), None);
+    // A mask that ends past the sequence, or starts past it: its own shape, not a long range.
+    let past = of(&[(10, 20), (90, 120)], 100, protein);
+    assert_eq!(
+        past,
+        Some(HardMaskShape::PastEnd {
+            start: 90,
+            end: 120,
+            length: 100
+        })
+    );
+    assert!(past
+        .unwrap()
+        .text()
+        .starts_with("has a mask, [90, 120), ending past its 100 letters"));
+    assert_eq!(
+        of(&[(150, 160)], 100, protein),
+        Some(HardMaskShape::PastEnd {
+            start: 150,
+            end: 160,
+            length: 100
+        })
+    );
+    // A hard range longer than NCBI's chunks (MAX_DBSEQ_LEN): searched in overlapping chunks and
+    // merged across their overlap (series NP, M4b-3d).
+    let long = crate::core::subject_split::MAX_DBSEQ_LEN + 100;
+    assert_eq!(of(&[(10, 20)], long, protein), None);
+    // At exactly MAX_DBSEQ_LEN letters the range is one chunk.
+    assert_eq!(
+        of(
+            &[(10, 20)],
+            crate::core::subject_split::MAX_DBSEQ_LEN + 20,
+            protein
+        ),
+        None
+    );
+}
+
+/// `HardMaskShape::of_scan` of the protein programs on masks that overlap or nest, or are out of
+/// the order of their start (series NP, M4b-3b/M4b-3d; the masks of probe 2 of
+/// M/m4b3b/NOTES_M4B3B.md, a sequence of 240 letters, word 3): searched also where the walk of
+/// the chunks' diagonal offsets leaves the sequence (each sequence on its own,
+/// PD-LOSAT-NCBI-DEFECTS exception 29: the search's `DiagonalWalk::start`), `WordPastEnd` where a
+/// short chunk's one word read past the sentinel can change a result, and `Inverted` for a mask
+/// that ends before it starts; overlapping out-of-order parts are searched and merged across
+/// their overlap; in BLASTN `Unsorted` for every overlap, as before.
+#[test]
+fn protein_shapes_of_overlapping_masks() {
+    let two_hit = HardScan::Protein {
+        word: 3,
+        window: 40,
+        zero_words: false,
+    };
+    let one_hit = HardScan::Protein {
+        word: 3,
+        window: 0,
+        zero_words: false,
+    };
+    // A query with the gap `-`, whose lookup table can hold a word with the residue 0 (review H2).
+    let gap_query = HardScan::Protein {
+        word: 3,
+        window: 40,
+        zero_words: true,
+    };
+    let of = |masks: &[(u32, u32)], length: usize, scan: HardScan| {
+        HardMaskShape::of_scan(masks, Some((length, length)), &|| Some(length), scan, None).unwrap()
+    };
+    // e3, nest and big: searched; in the one-hit search (no window) nest and big go back below the
+    // sequence's start.
+    assert_eq!(of(&[(40, 60), (55, 70)], 240, two_hit), None);
+    assert_eq!(of(&[(40, 60), (55, 70)], 240, one_hit), None);
+    assert_eq!(of(&[(40, 100), (50, 60)], 240, two_hit), None);
+    assert_eq!(of(&[(40, 100), (50, 60)], 240, one_hit), None);
+    assert_eq!(of(&[(40, 120), (60, 130)], 240, two_hit), None);
+    assert_eq!(of(&[(40, 120), (60, 130)], 240, one_hit), None);
+    // Masks with the same start.
+    assert_eq!(of(&[(40, 100), (40, 60)], 240, two_hit), None);
+    // lk: its entries reach 98 past its end in the two-hit search (137 in the one-hit search), and
+    // with a query that can hit a word with the residue 0 its one word at 238, which covers the
+    // sentinel, 20 below its start: searched (the walk's margins: `hard_chunk_walk` tests).
+    assert_eq!(of(&[(40, 200), (60, 238)], 240, two_hit), None);
+    assert_eq!(of(&[(40, 200), (60, 238)], 240, gap_query), None);
+    assert_eq!(of(&[(40, 200), (60, 238)], 240, one_hit), None);
+    // A short chunk at the last letter, whose one word reads past the sentinel, after a chunk that
+    // went back within the window of its entries.
+    // Only a query that can hit a word with the residue 0, the sentinel's, finds a hit there
+    // (review H2).
+    let past = of(&[(10, 60), (20, 99), (30, 40)], 100, gap_query);
+    assert_eq!(past, Some(HardMaskShape::WordPastEnd { offset: 99 }));
+    assert!(past
+        .unwrap()
+        .text()
+        .starts_with("has a part between masks at 99 shorter than the word, whose one word"));
+    assert_eq!(of(&[(10, 60), (20, 99), (30, 40)], 100, two_hit), None);
+    assert_eq!(of(&[(10, 60), (20, 99), (30, 40)], 100, one_hit), None);
+    // Out of the order of their start: searched where the chunks that can hold alignments do not
+    // meet, as the seg masks of UniRef50_A0A835SUY3 (segmasker 2.17.0), whose third mask starts a
+    // letter before the second (the chunk between them is inverted, -8 letters), and a mask
+    // within the next one.
+    let uniref = [(801, 819), (870, 877), (869, 916), (956, 994)];
+    assert_eq!(of(&uniref, 1000, two_hit), None);
+    assert_eq!(of(&uniref, 1000, one_hit), None);
+    assert_eq!(of(&[(100, 130), (95, 140)], 240, two_hit), None);
+    assert_eq!(of(&[(100, 130), (95, 140)], 240, one_hit), None);
+    // A chunk shorter than the word holds no alignments ([100, 102), which ends past the last
+    // chunk's offset 101); the one-hit search goes back below the sequence's start there.
+    let short = [(50, 100), (102, 200), (60, 101)];
+    assert_eq!(of(&short, 300, two_hit), None);
+    assert_eq!(of(&short, 300, one_hit), None);
+    // Masks out of order whose final range starts before an earlier range's end: NCBI reads the
+    // merge overlap one slot past `hard_ranges` (blast_engine.c:579-580), so LOSAT refuses it
+    // (`LastRangeOverlap`, matching BLASTN's B-d boundary). Out-of-order merges in middle ranges
+    // and merges within a final range longer than `MAX_DBSEQ_LEN` are searched.
+    let last_overlap = HardMaskShape::LastRangeOverlap {
+        before: (250, 280),
+        mask: (100, 130),
+    };
+    assert_eq!(
+        of(&[(250, 280), (100, 130)], 300, two_hit),
+        Some(last_overlap)
+    );
+    assert_eq!(
+        of(&[(250, 280), (100, 130)], 300, one_hit),
+        Some(last_overlap)
+    );
+    assert!(last_overlap
+        .text()
+        .contains("merges alignments across an overlap read past its list of ranges"));
+    // Middle-range out-of-order merge (final mask at [260, 270) starts past earlier ends): allowed.
+    assert_eq!(
+        of(&[(250, 280), (100, 130), (260, 270)], 300, two_hit),
+        None
+    );
+    assert_eq!(
+        of(&[(250, 280), (100, 130), (260, 270)], 300, one_hit),
+        None
+    );
+    assert_eq!(of(&[(50, 60), (0, 0), (100, 300)], 300, two_hit), None);
+    // Final range longer than MAX_DBSEQ_LEN merges within its own range with DBSEQ_CHUNK_OVERLAP.
+    assert_eq!(of(&[(10, 20)], 5_000_300, two_hit), None);
+    assert_eq!(of(&[(10, 20)], 5_000_300, one_hit), None);
+    // Final chunk of a >5M final range that still overlaps an earlier range: refused.
+    assert_eq!(
+        of(&[(5_500_000, 5_500_100), (10, 20)], 6_000_000, two_hit),
+        Some(HardMaskShape::LastRangeOverlap {
+            before: (5_500_000, 5_500_100),
+            mask: (10, 20),
+        })
+    );
+    // A mask that ends before it starts.
+    let inverted = of(&[(50, 40)], 300, one_hit);
+    assert_eq!(
+        inverted,
+        Some(HardMaskShape::Inverted { start: 50, end: 40 })
+    );
+    assert_eq!(
+        inverted.unwrap().text(),
+        "has a mask, [50, 40), that ends before it starts, which makeblastdb does not write"
+    );
+    // BLASTN refuses every overlap and every mask out of order; translated programs search
+    // overlapping masks in start order and keep refusing masks out of start order or inverted.
+    let unsorted = |before, mask| Some(HardMaskShape::Unsorted { before, mask });
+    let blastn = HardScan::Nucleotide { scanned_word: 11 };
+    let translated = HardScan::Translated {
+        word: 3,
+        window: 40,
+        zero_words: false,
+    };
+    assert_eq!(
+        of(&[(40, 60), (55, 70)], 240, blastn),
+        unsorted((40, 60), (55, 70))
+    );
+    assert_eq!(
+        of(&[(250, 280), (100, 130)], 300, blastn),
+        unsorted((250, 280), (100, 130))
+    );
+    assert_eq!(of(&[(40, 60), (55, 70)], 240, translated), None);
+    assert_eq!(
+        of(&[(250, 280), (100, 130)], 300, translated),
+        unsorted((250, 280), (100, 130))
+    );
+}
+
+/// The start of a sequence among the searched ones (`NcbiStart`, `None`: after the others): a
+/// sequence on a new table at NCBI's one-thread offset (the start of the search, a small offset, a
+/// cleared table) has hits below its start that meet the entries that no sequence wrote, a one
+/// word past the sentinel with them; the margins below the start and past the end refuse no
+/// sequence at any start (each sequence is searched on its own, PD-LOSAT-NCBI-DEFECTS exception
+/// 23).
+#[test]
+fn protein_shapes_at_every_searched_place() {
+    let of = |masks: &[(u32, u32)], length: usize, window: i32, ncbi: Option<NcbiStart>| {
+        let scan = HardScan::Protein {
+            word: 3,
+            window,
+            zero_words: true,
+        };
+        HardMaskShape::of_scan(masks, Some((length, length)), &|| Some(length), scan, ncbi).unwrap()
+    };
+    for (masks, window) in [
+        // nest, one-hit: 10 below the start; lk, two-hit with the residue 0: 20 below the start
+        // and 98 past the end.
+        (&[(40, 100), (50, 60)][..], 0),
+        (&[(40, 200), (60, 238)][..], 40),
+    ] {
+        for ncbi in [
+            None,
+            Some(NcbiStart {
+                offset: window,
+                cleared: false,
+            }),
+            Some(NcbiStart {
+                offset: 5,
+                cleared: false,
+            }),
+            Some(NcbiStart {
+                offset: window,
+                cleared: true,
+            }),
+        ] {
+            assert_eq!(of(masks, 240, window, ncbi), None, "{masks:?} {ncbi:?}");
+        }
+    }
+}
+
+/// A mask that runs to the end after the chunk from the start, with masks stored after it (review
+/// L1, probe M/m4b3b/probe/fix1): refused in the protein programs, after a mask before it and
+/// one inside it too; without the later masks searched as before (PD-LOSAT-NCBI-DEFECTS exception
+/// 21).
+#[test]
+fn tail_masks_with_masks_stored_after_them() {
+    let of = |masks: &[(u32, u32)], window: i32| {
+        let scan = HardScan::Protein {
+            word: 3,
+            window,
+            zero_words: false,
+        };
+        HardMaskShape::of_scan(masks, Some((240, 240)), &|| Some(240), scan, None).unwrap()
+    };
+    let shape = HardMaskShape::TailMaskWithLaterMasks {
+        start: 65,
+        end: 240,
+    };
+    let refused = Some(shape);
+    for window in [0, 40] {
+        assert_eq!(of(&[(65, 240)], window), None);
+        assert_eq!(of(&[(65, 240), (55, 64)], window), refused);
+        assert_eq!(of(&[(65, 240), (100, 120)], window), refused);
+        assert_eq!(of(&[(55, 64), (65, 240)], window), None);
+    }
+    assert_eq!(
+        shape.text(),
+        "has a mask, [65, 240), running to its end after the part from its start, and masks \
+         stored after it, which NCBI BLAST+ 2.17.0 does not apply when it searches that part past \
+         its end but applies to the letters of its alignments"
+    );
+}
+
+/// Masks at random, apart in the order of their start, overlapping in that order, or out of it:
+/// masks apart are never refused, and the shape is read at the sequence's exact length (bounds
+/// that are not one length read it; `HardMaskShape::of_scan`). Masks out of the order of their
+/// start are searched where their chunks allow it, and many are.
+#[test]
+fn protein_shapes_of_random_masks() {
+    let mut state = 0x5851_f42d_4c95_7f2d_u64;
+    let mut next = |below: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % below
+    };
+    let shape = |masks: &[(u32, u32)], length: usize, scan: HardScan| {
+        HardMaskShape::of_scan(masks, Some((length, length)), &|| None, scan, None).unwrap()
+    };
+    let (mut cases, mut refused) = (0, 0);
+    let (mut out_of_order, mut searched) = (0, 0);
+    for _ in 0..20_000 {
+        let window = [0, 1, 40, 100][next(4) as usize];
+        let scan = HardScan::Protein {
+            word: 2 + next(5) as i32,
+            window,
+            zero_words: window == 100,
+        };
+        // 0: apart; 1: in the order of their start; 2: each start back by up to 29 letters.
+        let order = next(3);
+        let apart = order == 0;
+        let mut masks = Vec::new();
+        let mut start = 0u32;
+        for _ in 0..1 + next(5) {
+            start += next(60) as u32;
+            if order == 2 {
+                start = start.saturating_sub(next(30) as u32);
+            }
+            let end = start + next(50) as u32;
+            masks.push((start, end));
+            if apart {
+                start = end;
+            }
+        }
+        let last_end = masks.iter().map(|&(_, end)| end as usize).max().unwrap();
+        let length = last_end + 1 + next(20) as usize;
+        let high = length + 1 + next(12) as usize;
+        let found = shape(&masks, length, scan);
+        if apart {
+            assert_eq!(found, None, "{masks:?} {length} {scan:?}");
+        }
+        // Bounds of more than one length read the length.
+        assert_eq!(
+            HardMaskShape::of_scan(&masks, Some((length, high)), &|| None, scan, None),
+            Err(())
+        );
+        assert_eq!(
+            HardMaskShape::of_scan(&masks, Some((length, high)), &|| Some(length), scan, None),
+            Ok(found)
+        );
+        cases += 1;
+        refused += usize::from(found.is_some());
+        if masks.windows(2).any(|pair| pair[1].0 < pair[0].0) {
+            out_of_order += 1;
+            searched += usize::from(found.is_none());
+        }
+    }
+    assert!(cases == 20_000 && refused > 50, "{cases} {refused}");
+    assert!(
+        out_of_order > 1_000 && searched > 500,
+        "{out_of_order} {searched}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-276, 805-830
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1518-1538
+/// `HardMaskShape::of_scan`, `translated_walked`, and the new refusal shape for
+/// `HardScan::Translated` (series NP, M4b-3c part 2): masks that overlap or nest in start order
+/// (and equal starts) are accepted, out-of-start-order and inverted masks stay refused as
+/// `Unsorted`, `PastEnd` checks every mask's end (not only the last), BLASTN still refuses every
+/// overlap, and `translated_walked` marks sequences with a negative frame chunk.
+#[test]
+fn translated_overlapping_masks_narrowed_and_walked() {
+    let translated = HardScan::Translated {
+        word: 3,
+        window: 40,
+        zero_words: false,
+    };
+    let blastn = HardScan::Nucleotide { scanned_word: 11 };
+    let of = |masks: &[(u32, u32)], length: usize, scan: HardScan| {
+        HardMaskShape::of_scan(masks, None, &|| Some(length), scan, None).unwrap()
+    };
+
+    // Overlapping, nested, and equal-start masks in start order are accepted for translated scans.
+    assert_eq!(of(&[(120, 180), (165, 240)], 720, translated), None);
+    assert_eq!(of(&[(120, 600), (180, 300)], 720, translated), None);
+    assert_eq!(of(&[(120, 300), (120, 200)], 720, translated), None);
+    assert_eq!(of(&[(120, 200), (120, 300)], 720, translated), None);
+
+    // BLASTN keeps refusing every overlap.
+    assert_eq!(
+        of(&[(120, 180), (165, 240)], 720, blastn),
+        Some(HardMaskShape::Unsorted {
+            before: (120, 180),
+            mask: (165, 240),
+        })
+    );
+
+    // Out-of-start-order and inverted masks stay refused as `Unsorted`.
+    assert_eq!(
+        of(&[(300, 360), (120, 180)], 720, translated),
+        Some(HardMaskShape::Unsorted {
+            before: (300, 360),
+            mask: (120, 180),
+        })
+    );
+    assert_eq!(
+        of(&[(180, 120)], 720, translated),
+        Some(HardMaskShape::Unsorted {
+            before: (180, 120),
+            mask: (180, 120),
+        })
+    );
+
+    // `PastEnd` checks every mask's end (not only the last, which may nest inside an earlier one).
+    assert_eq!(
+        of(&[(120, 800), (180, 300)], 720, translated),
+        Some(HardMaskShape::PastEnd {
+            start: 120,
+            end: 800,
+            length: 720,
+        })
+    );
+    let reads = std::cell::Cell::new(0);
+    let read_len = || {
+        reads.set(reads.get() + 1);
+        Some(720)
+    };
+    assert_eq!(
+        HardMaskShape::of_scan(
+            &[(120, 800), (180, 300)],
+            Some((717, 720)),
+            &read_len,
+            translated,
+            None,
+        ),
+        Ok(Some(HardMaskShape::PastEnd {
+            start: 120,
+            end: 800,
+            length: 720,
+        }))
+    );
+    assert_eq!(reads.get(), 1);
+
+    // `translated_walked` marks negative frame chunks (previous mask end / 3 above next start / 3).
+    assert!(!translated_walked(&[]));
+    assert!(!translated_walked(&[(120, 180)]));
+    assert!(!translated_walked(&[(120, 180), (180, 240)]));
+    assert!(!translated_walked(&[(120, 182), (180, 240)]));
+    assert!(translated_walked(&[(120, 183), (180, 240)]));
+    assert!(translated_walked(&[(120, 600), (180, 300)]));
+
+    // Refusal message for `NoChunkingWithOverlaps`.
+    let no_chunking = HardMaskShape::NoChunkingWithOverlaps {
+        frame: 2,
+        start: 3,
+        end: 717,
+    };
+    assert_eq!(
+        no_chunking.text(),
+        "has masks that overlap and reading frame 2's part from its start running to the frame's \
+         end at the mask [3, 717), which NCBI BLAST+ 2.17.0 searches as the whole frame past the \
+         later masks"
+    );
 }

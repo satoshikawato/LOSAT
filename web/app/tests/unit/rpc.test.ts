@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { rpcClient, serveRpc, type RpcEndpoint } from '../../src/infra/data-worker/rpc';
 
 interface Service {
   add(a: number, b: number): Promise<number>;
   fail(): Promise<never>;
-  channel(): Promise<MessagePort>;
   bytes(): Promise<{ readonly data: Uint8Array }>;
   hidden(): Promise<string>;
+  count(bytes: Uint8Array, onStep: (step: number, of: number) => void): Promise<string>;
+  take(command: { readonly op: string; readonly bytes: Uint8Array }, whole: Uint8Array, part: Uint8Array): Promise<number[]>;
 }
 
 class Impl implements Service {
@@ -18,29 +19,42 @@ class Impl implements Service {
     error.name = 'StorageFullError';
     throw error;
   }
-  async channel() {
-    const channel = new MessageChannel();
-    channel.port2.onmessage = (event) => channel.port2.postMessage(`echo ${String(event.data)}`);
-    return channel.port1;
-  }
   async bytes() {
     return { data: new Uint8Array([1, 2, 3]) };
   }
   async hidden() {
     return 'secret';
   }
+  /** The function that the last `count` was given, kept to call it after the call has settled. */
+  told?: (step: number, of: number) => void;
+  async count(bytes: Uint8Array, onStep: (step: number, of: number) => void) {
+    this.told = onStep;
+    for (let step = 1; step <= bytes.length; step++) onStep(step, bytes.length);
+    return `counted ${bytes.length}`;
+  }
+  async take(command: { readonly op: string; readonly bytes: Uint8Array }, whole: Uint8Array, part: Uint8Array) {
+    return [command.bytes.length, whole.length, part.length];
+  }
 }
 
-const open: MessagePort[] = [];
-afterEach(() => {
-  for (const port of open.splice(0)) port.close();
-});
+/** Two in-memory endpoints wired asynchronously with structuredClone and transfer. */
+function pair(): [RpcEndpoint, RpcEndpoint] {
+  const left = new EventTarget();
+  const right = new EventTarget();
+  const make = (self: EventTarget, peer: EventTarget): RpcEndpoint => ({
+    postMessage: (message, transfer) => {
+      const cloned = structuredClone(message, { transfer });
+      queueMicrotask(() => peer.dispatchEvent(new MessageEvent('message', { data: cloned })));
+    },
+    addEventListener: (type, listener) => self.addEventListener(type, listener),
+  });
+  return [make(left, right), make(right, left)];
+}
 
 function connect(service: Service | Promise<Service> = new Impl()) {
-  const channel = new MessageChannel();
-  open.push(channel.port1, channel.port2);
-  serveRpc(channel.port2, service, ['add', 'fail', 'channel', 'bytes']);
-  return rpcClient<Service>(channel.port1, ['add', 'fail', 'channel', 'bytes', 'hidden']);
+  const [clientEnd, serverEnd] = pair();
+  serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count', 'take']);
+  return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count', 'take']);
 }
 
 describe('rpc', () => {
@@ -58,18 +72,73 @@ describe('rpc', () => {
     expect(error.message).toBe('Not enough temporary storage');
   });
 
+  // Review r2 of line WQA's D49b, L-c (2026-12-04): a reason whose name or message cannot be read (a revoked Proxy, a
+  // message getter that throws) is answered with fixed words, where the call waited until the worker ended.
+  it('answers a call whose method rejects with a reason that cannot be read', async () => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const unreadable = new Error('kept');
+    Object.defineProperty(unreadable, 'message', {
+      get() {
+        throw new Error('no message');
+      },
+    });
+    for (const reason of [revoked.proxy, unreadable]) {
+      const service = new Impl();
+      service.fail = () => Promise.reject(reason);
+      const error = await connect(service)
+        .fail()
+        .catch((e: unknown) => e as Error);
+      expect([error.name, error.message]).toEqual(['Error', 'an error without a message']);
+    }
+  });
+
+  // Line WUX (2026-12-01): DataGateway.indexSource tells the page how much of a source it has read while the call runs.
+  it("calls a call's function with each update before the result, and no more once the call has settled", async () => {
+    const impl = new Impl();
+    const client = connect(impl);
+    const steps: Array<readonly [number, number]> = [];
+    const bytes = new Uint8Array([1, 2, 3]);
+    expect(await client.count(bytes, (step, of) => steps.push([step, of]))).toBe('counted 3');
+    expect(steps).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+    // The bytes own their buffer, which moved to the served side (the transfer rule of rpc.ts).
+    expect(bytes.byteLength).toBe(0);
+    // An update after the result: a later answer on the same channel comes after it, and the function was not called.
+    impl.told!(4, 3);
+    expect(await client.add(1, 1)).toBe(2);
+    expect(steps).toHaveLength(3);
+  });
+
+  // Line WQA, D49b (2026-12-04): a chunk of a tool run's output reaches the Data worker moved (DataGateway.toolOutput); since
+  // #1899 the call copied it, where the MessagePort before had moved it.
+  it('moves the buffer that an argument, or a property of one, owns whole, and copies a view of part of a buffer', async () => {
+    const command = { op: 'write', bytes: new Uint8Array([1, 2, 3, 4]) };
+    const whole = new Uint8Array([5, 6]);
+    const backing = new Uint8Array([7, 8, 9]);
+    expect(await connect().take(command, whole, backing.subarray(1))).toEqual([4, 2, 2]);
+    // Moved: the caller's arrays are empty, their buffers are the served side's.
+    expect(command.bytes.byteLength).toBe(0);
+    expect(whole.byteLength).toBe(0);
+    // Copied: the rest of that buffer may still be the caller's.
+    expect(backing).toEqual(new Uint8Array([7, 8, 9]));
+  });
+
   it('serves only the listed methods', async () => {
     await expect(connect().hidden()).rejects.toThrow('unknown method hidden');
   });
 
-  it('transfers a returned MessagePort', async () => {
-    const port = await connect().channel();
-    open.push(port);
-    const reply = new Promise((resolve) => {
-      port.onmessage = (event) => resolve(event.data);
-    });
-    port.postMessage('hello');
-    expect(await reply).toBe('echo hello');
+  it('ignores a message that is not a call and does not answer it', async () => {
+    const [clientEnd, serverEnd] = pair();
+    const replies: unknown[] = [];
+    clientEnd.addEventListener('message', (event) => replies.push((event as MessageEvent).data));
+    serveRpc(serverEnd, new Impl(), ['add']);
+    clientEnd.postMessage({ type: 'run-output', runId: 'r1', message: { type: 'end', totals: {} } }, []);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(replies).toEqual([]);
   });
 
   it('rejects every call when the service fails to start', async () => {

@@ -1,0 +1,35 @@
+# TBLASTX 2.17.0+
+# Query: txq coding query
+# Database: tests/db_search/of1/txqid
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 29 hits found
+txq	Query_1	100.000	50	0	0	1	150	1	150	2.36e-35	130
+txq	Query_1	4.000	50	48	0	1	150	340	191	2.19e-30	114
+txq	Query_1	100.000	48	0	0	146	3	146	3	5.67e-17	73.5
+txq	Query_1	0.000	6	6	0	349	332	259	242	5.67e-17	14.8
+txq	Query_1	2.128	47	46	0	143	3	198	338	2.01e-14	64.3
+txq	Query_1	66.667	6	2	0	349	332	82	99	2.01e-14	15.3
+txq	Query_1	100.000	31	0	0	57	149	57	149	6.13e-11	49.6
+txq	Query_1	100.000	24	0	0	62	133	62	133	2.36e-07	37.7
+txq	Query_1	100.000	28	0	0	142	59	142	59	1.60e-06	35.0
+txq	Query_1	2.041	49	48	0	147	1	194	340	0.002	24.9
+txq	Query_1	30.000	10	7	0	393	422	62	91	1.9	14.8
+txq	other_n	95.000	40	2	0	445	326	1	120	6.63e-28	105
+txq	other_n	90.323	31	3	0	557	465	230	138	7.18e-21	82.6
+txq	other_n	81.081	37	7	0	333	443	113	3	3.45e-14	59.7
+txq	other_n	29.630	27	19	0	59	139	215	135	3.45e-14	18.5
+txq	other_n	72.414	29	8	0	471	557	144	230	2.22e-11	51.5
+txq	other_n	66.667	6	2	0	94	111	10	27	2.22e-11	17.1
+txq	other_n	78.571	28	6	0	472	555	145	228	7.82e-10	46.0
+txq	other_n	72.414	29	8	0	470	556	143	229	8.72e-10	46.4
+txq	other_n	57.143	7	3	0	82	102	97	117	8.72e-10	16.6
+txq	other_n	51.220	41	20	0	323	445	123	1	1.07e-09	45.5
+txq	other_n	47.222	36	19	0	425	318	21	128	2.36e-07	37.7
+txq	other_n	75.000	16	4	0	555	508	228	181	9.17e-07	27.6
+txq	other_n	76.923	13	3	0	514	476	187	149	9.17e-07	24.9
+txq	other_n	38.889	18	11	0	484	537	188	135	0.003	24.0
+txq	other_n	45.455	22	12	0	444	379	2	67	0.022	21.2
+txq	other_n	45.455	11	6	0	518	486	154	186	0.99	15.7
+txq	other_n	47.059	17	9	0	157	207	125	175	0.99	15.7
+txq	other_n	100.000	6	0	0	203	186	171	154	2.6	14.4
+# BLAST processed 1 queries

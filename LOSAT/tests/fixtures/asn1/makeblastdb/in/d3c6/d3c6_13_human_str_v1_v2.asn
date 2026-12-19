@@ -1,0 +1,40 @@
+Seq-entry ::= seq {
+  id { local str "str1" },
+  descr { source { org { taxname "Homo sapiens" } }, user { type str "AutodefOptions", data {} }, user {
+              type str "StructuredComment",
+              data {
+                { label str "StructuredCommentPrefix", data str "##HumanSTR-START##" },
+                { label str "STR locus name", data str "D3S1358" },
+                { label str "Length-based allele", data str "15" },
+                { label str "Bracketed repeat", data str "[TCTA]1[TCTG]2[TCTA]12" }
+              }
+            } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data imp { key "variation" }, location int { from 10, to 10, id local str "str1" }, dbxref { { db "dbSNP", tag str "rs12345" } } }
+             } } }
+}
+Seq-entry ::= seq {
+  id { local str "str2" },
+  descr { source { org { taxname "Homo sapiens" } }, user { type str "AutodefOptions", data {} }, user {
+              type str "StructuredComment",
+              data {
+                { label str "StructuredCommentPrefix", data str "##HumanSTR-START##" },
+                { label str "Assembly", data str "GRCh38" },
+                { label str "STR locus name", data str "D3S1358" },
+                { label str "Length-based allele", data str "15" },
+                { label str "Repeat motif", data str "TCTA" }
+              }
+            } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}

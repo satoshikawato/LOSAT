@@ -14,25 +14,17 @@
 //! size) makes small batches, so that a few queries make several batches and blocks. The same
 //! comparisons run with `-db` on a database of the subject proteome made with `losat makeblastdb`.
 //!
-//! The searches run four of the fixture's 101 queries (`queries`), except the default test's:
-//! blocks of 50,000 letters need all of them. The block plan reads no other size whose outcome the
-//! four change (it needs more than one block, the `Int8` search space of the database and the
-//! longest query, the diagonal table's window, the batches' split sizes and, for blastp-fast, their
-//! words, `x_word_blocks`, which also closes the blocks on them). Two rules of other default
-//! switches that read sizes are not
-//! reached by the four: a build ahead that lacks the room (`LOSAT_X_BPLKPAHEAD`:
-//! `blastp_lookup_ahead.rs`) and several redo windows that end inside queries
-//! (`LOSAT_X_BPREDOPAR`: the default test, `blastp_redo_par.rs`).
+//! The searches run four of the fixture's 101 queries (`queries`), except the default test's
+//! (blocks of 50,000 letters need all of them) and the split batch's (five, `queries_with_split`).
+//! The block plan reads no other size whose outcome the four change (it needs more than one block,
+//! the `Int8` search space of the database and the longest query, the diagonal table's window, the
+//! batches' split sizes and, for blastp-fast, their words: the table's build closes a block on them
+//! at a batch boundary, `x_cut_in_build`). Two rules of other default switches that read sizes are
+//! not reached by the four: a table built ahead that passes the largest before it by more than a
+//! half (`LOSAT_X_BPLKPAHEAD`: `blastp_lookup_ahead.rs`) and several redo windows that end inside
+//! queries (`LOSAT_X_BPREDOPAR`: the default test, `blastp_redo_par.rs`).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-287
-//! ```c++
-//!         for (; !input.End(); formatter.ResetScopeHistory(), QueryBatchCleanup()) {
-//!             CRef<CBlastQueryVector> query_batch(input.GetNextSeqBatch(*scope));
-//!             ...
-//!                 CLocalBlast lcl_blast(queries, m_OptsHndl, db_adapter);
-//!             ...
-//!                     formatter.PrintOneResultSet(**result, query_batch);
-//! ```
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -78,6 +70,32 @@ fn queries(tag: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("queries.faa");
     std::fs::write(&path, records[first..first + 4].concat()).unwrap();
+    path
+}
+
+/// NCBI's query chunk size for `queries_with_split`: its batch of 3,131 letters is split into two
+/// chunks of 1,616 (`calculate_num_chunks`, overlap 100), which NCBI does not split again.
+const SPLIT: (&str, &str) = ("CHUNK_SIZE", "1500");
+
+/// The queries of `queries` with BDT62547.1 (3,131 letters, rows across both of its chunks) after
+/// BDT62581.1: the batches of `BATCH` are {BDT62581.1}, {BDT62547.1}, {BDT62582.1, BDT62583.1} and
+/// {BDT62584.1}, the second split with `SPLIT`; blocks of `TWO_BLOCKS` letters are {BDT62581.1,
+/// BDT62547.1} and the other three, so the split batch comes after a batch of its block.
+fn queries_with_split(tag: &str) -> PathBuf {
+    let path = queries(tag);
+    let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
+    let long = text
+        .split('>')
+        .find(|record| record.starts_with("BDT62547.1 "))
+        .map(|record| format!(">{record}"))
+        .expect("the record is in the fixture");
+    let four = std::fs::read_to_string(&path).unwrap();
+    let second = four[1..].find('>').expect("four records") + 1;
+    std::fs::write(
+        &path,
+        format!("{}{long}{}", &four[..second], &four[second..]),
+    )
+    .unwrap();
     path
 }
 
@@ -201,9 +219,8 @@ fn blocks_write_the_rows_of_the_search_of_all_queries() {
 }
 
 // blastp-fast's compressed lookup table: each block builds its own (exactness argument for the
-// compressed scan in `x_query_blocks.rs`), after the count of its batches' words
-// (`x_word_blocks`, in groups on the pool at four threads: three groups of one batch here; one
-// counter for every batch at one thread).
+// compressed scan in `x_query_blocks.rs`); with the defaults a block closes in the table's build
+// (`x_cut_in_build`, at a batch boundary), with no count of its batches' words before it.
 #[test]
 fn blastp_fast_blocks_write_the_rows_of_the_search_of_all_queries() {
     let subject = fixture("MejoMJNV.faa");
@@ -213,12 +230,52 @@ fn blastp_fast_blocks_write_the_rows_of_the_search_of_all_queries() {
     std::fs::remove_dir_all(query.parent().unwrap()).unwrap();
 }
 
-// With a lowered threshold blastp-fast's blocks also close on the words of their tables
-// (`x_word_blocks` in `blast_engine.rs`): at `-threshold 7` the first two batches of `queries`
-// hold more words than four per backbone cell plus the largest batch's, so the blocks of
-// `TWO_BLOCKS` letters become a block per batch (three searches, at `-threshold 9` they stay two),
-// and the rows are those of the search of all queries. Four threads: the pool counts the batches
-// (one thread: the unit tests of `x_word_blocks`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-283
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215
+// A batch that NCBI splits (`CHUNK_SIZE`) inside a block: the block's search searches the batch's
+// chunks, each with its own lookup table, after the block's batch before it; the block's own
+// table holds no word of the split batch and is freed before the chunks (`CallTableWords`). The
+// rows are the rows of the search of all queries, from one search per block. Each lookup table:
+// exact blastp at one thread, blastp-fast at four (which builds the next block's table ahead).
+#[test]
+fn a_split_batch_in_a_block_writes_the_rows_of_the_search_of_all_queries() {
+    let subject = fixture("MejoMJNV.faa");
+    let subject = [OsStr::new("-subject"), subject.as_os_str()];
+    let query = queries_with_split("split");
+    for (task, threads) in [(EXACT, 1), (FAST, 4)] {
+        let what = format!("{task:?} threads {threads}");
+        let (reference, reference_searches, _log) =
+            blastp_against(&query, &subject, threads, &[BATCH, SPLIT, SWITCH_OFF], task);
+        assert!(
+            String::from_utf8_lossy(&reference)
+                .lines()
+                .any(|row| row.starts_with("BDT62547.1\t")),
+            "{what}: the split query has rows"
+        );
+        let (rows, searches, _log) = blastp_against(
+            &query,
+            &subject,
+            threads,
+            &[BATCH, SPLIT, ("LOSAT_X_BPQBLOCK", TWO_BLOCKS)],
+            task,
+        );
+        assert!(rows == reference, "{what}: rows differ");
+        assert_eq!(
+            searches,
+            reference_searches + 1,
+            "{what}: a search per block (two)"
+        );
+    }
+    std::fs::remove_dir_all(query.parent().unwrap()).unwrap();
+}
+
+// With a lowered threshold blastp-fast's blocks also close on the words of their tables, in the
+// table's build (`x_cut_in_build`; `x_bp_compressed_block_pass1` in `x_clut_block.rs` makes the
+// cut): at `-threshold 7` the first two batches of `queries` hold more words than four per backbone
+// cell plus the largest batch's, so the blocks of `TWO_BLOCKS` letters become a block per batch
+// (three searches, at `-threshold 9` they stay two), and the rows are those of the search of all
+// queries. Four threads. (`LOSAT_X_BPFFILL=0` counts the words before the blocks, `x_word_blocks`:
+// the unit tests of that function.)
 #[test]
 fn blastp_fast_blocks_close_on_the_words_of_a_lowered_threshold() {
     let subject = fixture("MejoMJNV.faa");
@@ -290,6 +347,102 @@ fn one_block_takes_the_search_of_all_queries() {
         );
     }
     std::fs::remove_dir_all(query.parent().unwrap()).unwrap();
+}
+
+/// One blastp run with unified P-values (`-comp_based_stats 2u`, outfmt 6, one thread) of a query
+/// file of `tests/fasta/x5` against the proteome `PajaWSV.faa`, in batches of `batch` letters and
+/// blocks of `block`: the exit status, the standard output, the lines of the standard error that
+/// are LOSAT's refusal, and the number of searches (`[TIMING] blastp_total` lines).
+fn blastp_unified_p(
+    query: &str,
+    batch: &str,
+    block: &str,
+    extra: &[&str],
+) -> (Option<i32>, Vec<u8>, Vec<String>, usize) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
+            || text == "BATCH_SIZE"
+            || text == "CHUNK_SIZE"
+            || text == "OVERLAP_CHUNK_SIZE"
+        {
+            command.env_remove(name);
+        }
+    }
+    let _log = worker_log_if_unset(&mut command, "blastp_query_blocks_worker");
+    let output = command
+        .arg("blastp")
+        .arg("-query")
+        .arg(fixture(query))
+        .arg("-subject")
+        .arg(fixture("PajaWSV.faa"))
+        .args(["-comp_based_stats", "2u", "-outfmt", "6"])
+        .args(["-num_threads", "1"])
+        .args(extra)
+        .env("LOSAT_TIMING", "1")
+        .env("BATCH_SIZE", batch)
+        .env("LOSAT_X_BPQBLOCK", block)
+        .output()
+        .expect("run LOSAT");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let searches = stderr
+        .lines()
+        .filter(|line| line.starts_with("[TIMING] blastp_total:"))
+        .count();
+    let refusals = stderr
+        .lines()
+        .filter(|line| line.contains("unified P-values"))
+        .map(str::to_owned)
+        .collect();
+    (output.status.code(), output.stdout, refusals, searches)
+}
+
+// Unified P-values (`-comp_based_stats 2u`). LOSAT refuses a query batch in which a query is
+// followed by one without a search space (PD-LOSAT-NCBI-DEFECTS), after the reports of the
+// batches before, which the search of all queries writes: the block plan leaves a search that can
+// meet that refusal (unified P-values without `-searchsp`) to it. With `-searchsp` nothing is
+// refused, and the search runs in blocks. No NCBI counterpart: the block search is LOSAT's.
+#[test]
+fn unified_p_values_without_a_search_space_take_the_search_of_all_queries() {
+    // `x5/aba2x.faa` in batches of 140 letters: {A, B}, then {A again, 50 X}, which is refused
+    // after the rows of the first batch, the same with blocks of one batch (`1`) and without.
+    let reference = blastp_unified_p("x5/aba2x.faa", "140", "0", &[]);
+    assert_eq!(reference.0, Some(1), "{:?}", reference.2);
+    assert!(
+        !reference.1.is_empty(),
+        "the rows of the batch before the refused one"
+    );
+    assert!(
+        reference.2.len() == 1
+            && reference.2[0].contains("for query again_BDT63085.1, which is followed")
+            && reference.2[0].contains("(allx: no residue that can be scored"),
+        "{:?}",
+        reference.2
+    );
+    let blocks = blastp_unified_p("x5/aba2x.faa", "140", "1", &[]);
+    assert_eq!(blocks.0, reference.0);
+    assert!(
+        blocks.1 == reference.1,
+        "the rows before the refusal differ"
+    );
+    assert_eq!(blocks.2, reference.2);
+
+    // `x5/ab.faa` in batches of 100 letters: {A}, {B}; nothing to refuse. Without `-searchsp`
+    // the search of all queries runs whatever the block size; with it, a search per block.
+    for (extra, block_searches) in [
+        (&[][..], 1),
+        (&["-searchsp", "100000000", "-evalue", "1000"][..], 2),
+    ] {
+        let reference = blastp_unified_p("x5/ab.faa", "100", "0", extra);
+        let blocks = blastp_unified_p("x5/ab.faa", "100", "1", extra);
+        assert_eq!(reference.0, Some(0), "{extra:?}");
+        assert_eq!(blocks.0, Some(0), "{extra:?}");
+        assert!(!reference.1.is_empty(), "{extra:?}: the queries have rows");
+        assert!(blocks.1 == reference.1, "{extra:?}: rows differ");
+        assert_eq!(reference.3, 1, "{extra:?}: the reference");
+        assert_eq!(blocks.3, block_searches, "{extra:?}: searches");
+    }
 }
 
 // The default: with no variable the block is 50,000 query letters (the fixture's queries have
@@ -454,14 +607,17 @@ fn blastp_xml2_cache(query: &Path, taxdb: &str, outfmt: &str) -> (bool, Vec<u8>,
     (output.status.success(), output.stdout, stderr, searches)
 }
 
-/// Line DBID L1d review 1 Low 1: outfmt 13 to 16 ask for the refusal of NCBI's taxonomy cache
-/// (a volume of `nz_reppo` holds 99990, the damaged last entry of `offset_last_past_end`, and 150
-/// of its cache slot) at the first batch that reports a subject with a positive taxid, which can
-/// be in a later block: such a run takes the search of all queries, which refuses before any
-/// byte. `qx` (no hits) then `qN` (a1, 99990) make two blocks; with a healthy taxonomy database
-/// the run searches them block by block.
+/// Line DBID L1d review 1 Low 1: the XML2 and JSON reports (outfmt 13 to 16) on a volume that
+/// holds 99990, the damaged last entry of `offset_last_past_end`, and 150 of its slot of NCBI's
+/// taxonomy cache (`nz_reppo`) follow that slot through the loads of every batch, and may be
+/// refused at a batch whose prefetch NCBI orders by addresses, which can be in a later block:
+/// such a run takes the search of all queries. `qx` (no hits) then `qN` (a1, 99990) make two
+/// blocks; with a healthy taxonomy database the run searches them block by block. Since line NP
+/// item O4b2-6 the damaged one writes NCBI BLAST+ 2.17.0's two offset errors (its ordinal ids
+/// fix the order of the loads; row `db.nz.cq.x.bp.reppo.b1.qx.16` freezes NCBI's bytes of this
+/// run) instead of a refusal.
 #[test]
-fn an_xml2_run_that_the_taxonomy_cache_refuses_takes_the_search_of_all_queries() {
+fn an_xml2_run_on_the_taxonomy_cache_slot_takes_the_search_of_all_queries() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = std::env::temp_dir().join(format!("losat-bpqblock-xml2cache-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -479,15 +635,18 @@ fn an_xml2_run_that_the_taxonomy_cache_refuses_takes_the_search_of_all_queries()
     assert!(ok, "{stderr}");
     assert_eq!(searches, 2, "the healthy taxonomy database: two blocks");
     for outfmt in ["15", "16"] {
-        let (ok, stdout, stderr, _) = blastp_xml2_cache(&query, "offset_last_past_end", outfmt);
-        assert!(!ok, "outfmt {outfmt}: refused");
-        assert!(
-            stdout.is_empty(),
-            "outfmt {outfmt}: {} bytes before the refusal",
-            stdout.len()
+        let (ok, stdout, stderr, searches) =
+            blastp_xml2_cache(&query, "offset_last_past_end", outfmt);
+        assert!(ok, "outfmt {outfmt}: {stderr}");
+        assert_eq!(searches, 1, "outfmt {outfmt}: the search of all queries");
+        assert!(!stdout.is_empty(), "outfmt {outfmt}");
+        assert_eq!(
+            stderr.matches("Offset error at end of taxdb file.").count(),
+            2,
+            "outfmt {outfmt}: {stderr}"
         );
         assert!(
-            stderr.contains("256-slot taxonomy cache"),
+            !stderr.contains("256-slot taxonomy cache"),
             "outfmt {outfmt}: {stderr}"
         );
     }

@@ -1,0 +1,234 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 4,
+          to 29,
+          strand unknown,
+          id swissprot {
+            name "E1A2_TEST",
+            accession "P0E1A2",
+            release "reviewed",
+            version 1
+          }
+        }
+      },
+      subject database "in/db/bpgb",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 2080
+        }
+      },
+      program-options {
+        {
+          name "RequiredStart",
+          value integer 4
+        },
+        {
+          name "RequiredEnd",
+          value integer 29
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 133
+          },
+          {
+            id str "blast_score",
+            value int 133
+          },
+          {
+            id str "e_value",
+            value real { 114952194609938, 10, -32 }
+          },
+          {
+            id str "bit_score",
+            value real { 55839775877052, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 26
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 26
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "E1A2_TEST",
+              accession "P0E1A2",
+              release "reviewed",
+              version 1
+            },
+            swissprot {
+              name "E1A2_TEST",
+              accession "P0E1A2",
+              release "reviewed",
+              version 1
+            }
+          },
+          starts {
+            4,
+            4
+          },
+          lens {
+            26
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 68
+          },
+          {
+            id str "blast_score",
+            value int 68
+          },
+          {
+            id str "e_value",
+            value real { 800246467663215, 10, -23 }
+          },
+          {
+            id str "bit_score",
+            value real { 30801803442424, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 23
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 23
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "E1A2_TEST",
+              accession "P0E1A2",
+              release "reviewed",
+              version 1
+            },
+            swissprot {
+              name "E1A1_TEST",
+              accession "P0E1A1",
+              release "reviewed",
+              version 1
+            }
+          },
+          starts {
+            4,
+            4
+          },
+          lens {
+            26
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 321690251786148, 10, -15 },
+        k { 131960473207449, 10, -15 },
+        h { 418315167959839, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 2080",
+      "Effective search space used: 2080",
+      "Length adjustment: 0"
+    }
+  }
+}

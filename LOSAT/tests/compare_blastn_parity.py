@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import math
 import os
 import shlex
@@ -23,23 +24,11 @@ from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from db_search_fixtures import ncbi_env  # noqa: E402  (NCBI's runs: the usage report off)
+import losat_wording  # noqa: E402  (LOSAT's words in NCBI's output, AGENTS.md rule 8)
 
 
-# NCBI reference: ncbi-blast/c++/src/objtools/align_format/format_flags.cpp:38-40
-# ```c
-# const char* kDfltArgTabularOutputFmt =
-#     "qaccver saccver pident length mismatch gapopen qstart qend sstart send "
-#     "evalue bitscore";
-# ```
-# NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1100-1108
-# ```c
-# ITERATE(list<ETabularField>, iter, m_FieldsToShow) {
-#     if (iter != m_FieldsToShow.begin())
-#         m_Ostream << m_FieldDelimiter;
-#     x_PrintField(*iter);
-# }
-# m_Ostream << "\n";
-# ```
+# NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40
+# NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
 DEFAULT_FIELDS = (
     "query",
     "subject",
@@ -80,15 +69,7 @@ class HspRow:
     def value_key(self) -> tuple[str, int, int, int, str, str]:
         return (self.pident, self.length, self.mismatch, self.gapopen, self.evalue, self.bitscore)
 
-    # NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1100-1108
-    # ```c
-    # ITERATE(list<ETabularField>, iter, m_FieldsToShow) {
-    #     if (iter != m_FieldsToShow.begin())
-    #         m_Ostream << m_FieldDelimiter;
-    #     x_PrintField(*iter);
-    # }
-    # m_Ostream << "\n";
-    # ```
+    # NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
     # All emitted default fields participate in structured equality.  Keeping
     # this key separate from ordinal lets a Counter retain duplicate rows while
     # the ordered list comparison below retains their emission order.
@@ -131,9 +112,16 @@ class HspRow:
         return self.length * bitscore
 
 
-def parse_outfmt(path: Path) -> list[HspRow]:
+def parse_outfmt(path: Path, data: bytes | None = None) -> list[HspRow]:
+    """The rows of the tabular output `path`; `data`, when given, is read in place of the file's
+    bytes (LOSAT's text of NCBI's output, `losat_wording.losat_output_bytes`)."""
     rows: list[HspRow] = []
-    with path.open("r", encoding="utf-8", errors="replace") as handle:
+    handle = (
+        path.open("r", encoding="utf-8", errors="replace")
+        if data is None
+        else io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace")
+    )
+    with handle:
         for line in handle:
             line = line.rstrip("\n")
             if not line or line.startswith("#"):
@@ -161,30 +149,29 @@ def parse_outfmt(path: Path) -> list[HspRow]:
     return rows
 
 
-# NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1098-1108
-# ```c
-# m_Ostream << "\n";
-# // The tabular writer emits the selected fields and delimiters directly to
-# // the output stream; byte comparison is therefore the final output gate.
-# ```
+# NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1098-1108
 def compare_raw_bytes(ncbi_path: Path, losat_path: Path) -> bool:
     ncbi_bytes = ncbi_path.read_bytes()
+    # LOSAT's text of NCBI's output (AGENTS.md rule 8): LOSAT names itself where NCBI writes its program
+    # and version (`-outfmt 7`: `# BLASTN (LOSAT 0.2.0)` for `# BLASTN 2.17.0+`). NCBI's file stays as
+    # written; raw_sha256_ncbi is the hash of NCBI's bytes.
+    expected = losat_wording.losat_output_bytes(ncbi_bytes)
     losat_bytes = losat_path.read_bytes()
-    if ncbi_bytes == losat_bytes:
-        print(f"  raw_bytes: exact ({len(ncbi_bytes)} bytes)")
+    if expected == losat_bytes:
+        print(f"  raw_bytes: exact ({len(losat_bytes)} bytes, LOSAT's text of NCBI's)")
         print(f"  raw_sha256_ncbi: {hashlib.sha256(ncbi_bytes).hexdigest()}")
         print(f"  raw_sha256_losat: {hashlib.sha256(losat_bytes).hexdigest()}")
         return True
 
-    common_len = min(len(ncbi_bytes), len(losat_bytes))
+    common_len = min(len(expected), len(losat_bytes))
     first_diff = next(
-        (index for index in range(common_len) if ncbi_bytes[index] != losat_bytes[index]),
+        (index for index in range(common_len) if expected[index] != losat_bytes[index]),
         common_len,
     )
     print(
         "  raw_bytes: DIFFER"
-        f" (ncbi={len(ncbi_bytes)} bytes, losat={len(losat_bytes)} bytes,"
-        f" first_diff={first_diff})"
+        f" (ncbi={len(ncbi_bytes)} bytes, LOSAT's text of NCBI's={len(expected)} bytes,"
+        f" losat={len(losat_bytes)} bytes, first_diff={first_diff})"
     )
     print(f"  raw_sha256_ncbi: {hashlib.sha256(ncbi_bytes).hexdigest()}")
     print(f"  raw_sha256_losat: {hashlib.sha256(losat_bytes).hexdigest()}")
@@ -209,17 +196,7 @@ def rows_by_coord(rows: Iterable[HspRow]) -> dict[tuple[str, str, int, int, int,
     return by_key
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:811-832
-# ```c
-# if (results.HasAlignments()) {
-#     CBlastFormatUtil::PruneSeqalign(*aln_set, copy_aln_set, m_HitlistSize);
-#     ITERATE(CSeq_align_set::Tdata, itr, copy_aln_set.Get()) {
-#         const CSeq_align& s = **itr;
-#         tabinfo.SetFields(s, *m_Scope, &m_ScoringMatrix);
-#         tabinfo.Print();
-#     }
-# }
-# ```
+# NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-832
 # NCBI emits every retained alignment in CSeq_align_set iteration order.  These
 # counters expose multiplicity without replacing the existing coordinate-key
 # diagnostics, which intentionally retain only the first row for each key.
@@ -228,14 +205,7 @@ def duplicate_coord_rows(rows: Iterable[HspRow]) -> dict[tuple[str, str, int, in
     return {key: count for key, count in counts.items() if count > 1}
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:828-832
-# ```c
-# ITERATE(CSeq_align_set::Tdata, itr, copy_aln_set.Get()) {
-#     const CSeq_align& s = **itr;
-#     tabinfo.SetFields(s, *m_Scope, &m_ScoringMatrix);
-#     tabinfo.Print();
-# }
-# ```
+# NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:828-832
 def first_order_difference(ncbi_rows: list[HspRow], losat_rows: list[HspRow]) -> int | None:
     for index, (ncbi_row, losat_row) in enumerate(zip(ncbi_rows, losat_rows)):
         if ncbi_row.structured_key != losat_row.structured_key:
@@ -306,17 +276,10 @@ def total_alignment_length(rows: Iterable[HspRow]) -> int:
     return sum(row.length for row in rows)
 
 
-# NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1100-1108
-# ```c
-# ITERATE(list<ETabularField>, iter, m_FieldsToShow) {
-#     if (iter != m_FieldsToShow.begin())
-#         m_Ostream << m_FieldDelimiter;
-#     x_PrintField(*iter);
-# }
-# m_Ostream << "\n";
-# ```
+# NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
 def compare_case(case_id: str, ncbi_path: Path, losat_path: Path, limit: int) -> dict[str, object]:
-    ncbi_rows = parse_outfmt(ncbi_path)
+    # NCBI's rows in LOSAT's text of NCBI's output (AGENTS.md rule 8, `losat_wording`).
+    ncbi_rows = parse_outfmt(ncbi_path, losat_wording.losat_output_bytes(ncbi_path.read_bytes()))
     losat_rows = parse_outfmt(losat_path)
     ncbi_structured_rows = [row.structured_key for row in ncbi_rows]
     losat_structured_rows = [row.structured_key for row in losat_rows]
@@ -488,22 +451,8 @@ def require_manifest_condition(row: dict[str, str], condition: bool, message: st
         raise ValueError(f"{row['case_id']}: {message}")
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/blast_args.cpp:365-368
-# ```c
-# arg_desc.AddDefaultKey(kArgLookupTableMaskingOnly, "soft_masking",
-#                 "Apply filtering locations as soft masks",
-#                 CArgDescriptions::eBoolean,
-#                 kDfltArgLookupTableMaskingOnlyNucl);
-# ```
-# NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/blast_args.cpp:475-480,505-511
-# ```c
-# arg_desc.AddOptionalKey(kArgWindowSize, "int_value",
-#                         "Multiple hits window size, use 0 to specify 1-hit algorithm",
-#                         CArgDescriptions::eInteger);
-# arg_desc.AddDefaultKey(kArgOffDiagonalRange, "int_value",
-#                         "Number of off-diagonals to search for the 2nd hit, use 0 to turn off",
-#                         CArgDescriptions::eInteger, NStr::IntToString(kDfltOffDiagonalRange));
-# ```
+# NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:365-368
+# NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:475-480,505-511
 # LOSAT does not expose every one of these NCBI switches yet.  A paired oracle
 # run is valid only for the manifest values matching the supported Rust path.
 def validate_manifest_row(row: dict[str, str]) -> None:
@@ -540,35 +489,8 @@ def validate_manifest_row(row: dict[str, str]) -> None:
     require_manifest_condition(row, row["outfmt"] in {"6", "7"}, "only outfmt 6/7 are parseable")
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-107,157-168,208
-# ```c
-# const string kArgQuery("query");
-# const string kArgOutput("out");
-# const string kArgSubject("subject");
-# const string kTask("task");
-# const string kArgNumThreads("num_threads");
-# const string kArgEvalue("evalue");
-# const string kArgMaxTargetSequences("max_target_seqs");
-# const string kArgGapOpen("gapopen");
-# const string kArgGapExtend("gapextend");
-# const string kArgMismatch("penalty");
-# const string kArgMatch("reward");
-# const string kArgWordSize("word_size");
-# const string kArgDustFiltering("dust");
-# const string kArgLookupTableMaskingOnly("soft_masking");
-# const string kArgMaxHSPsPerSubject("max_hsps");
-# ```
-# NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/blast_args.cpp:317-319,2960-2968
-# ```c
-# if (args.Exist(kArgMaxHSPsPerSubject) && args[kArgMaxHSPsPerSubject]) {
-#     opt.SetMaxHspsPerSubject(args[kArgMaxHSPsPerSubject].AsInteger());
-# }
-# if (args.Exist(kArgMaxTargetSequences) && args[kArgMaxTargetSequences]) {
-#     hitlist_size = args[kArgMaxTargetSequences].AsInteger();
-# }
-# m_NumDescriptions = hitlist_size;
-# m_NumAlignments = hitlist_size;
-# ```
+# NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-107,157-168,208
+# NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:317-319,2960-2968
 def build_losat_command(
     row: dict[str, str],
     losat_bin: Path,
@@ -620,19 +542,7 @@ def build_losat_command(
     return command
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-107,157-168,208
-# ```c
-# const string kArgQuery("query");
-# const string kArgOutput("out");
-# const string kArgSubject("subject");
-# const string kTask("task");
-# const string kArgNumThreads("num_threads");
-# const string kArgEvalue("evalue");
-# const string kArgWordSize("word_size");
-# const string kArgDustFiltering("dust");
-# const string kArgLookupTableMaskingOnly("soft_masking");
-# const string kArgMaxHSPsPerSubject("max_hsps");
-# ```
+# NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-107,157-168,208
 def build_ncbi_command(row: dict[str, str], ncbi_bin: str, output_path: Path | str) -> list[str]:
     validate_manifest_row(row)
     command = [
@@ -686,17 +596,7 @@ def refresh_losat_output(root: Path, row: dict[str, str], losat_bin: Path, print
     subprocess.run(cmd, cwd=root, check=True)
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-782,828-832
-# ```c
-# if (m_FormatType == CFormattingArgs::eTabular ||
-#     m_FormatType == CFormattingArgs::eTabularWithComments) {
-#     CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec, kDelim);
-#     ITERATE(CSeq_align_set::Tdata, itr, copy_aln_set.Get()) {
-#         tabinfo.SetFields(**itr, *m_Scope, &m_ScoringMatrix);
-#         tabinfo.Print();
-#     }
-# }
-# ```
+# NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-782,828-832
 # Fresh paired artifacts isolate both writers from stale checked-in output.  The
 # NCBI executable is an explicitly supplied/local comparison oracle only; this
 # helper does not locate, download, install, or link it into LOSAT.
@@ -715,17 +615,7 @@ def prepare_paired_output_dir(root: Path, requested: Path | None) -> Path:
     return output_dir
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-782,828-832
-# ```c
-# if (m_FormatType == CFormattingArgs::eTabular ||
-#     m_FormatType == CFormattingArgs::eTabularWithComments) {
-#     CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec, kDelim);
-#     ITERATE(CSeq_align_set::Tdata, itr, copy_aln_set.Get()) {
-#         tabinfo.SetFields(**itr, *m_Scope, &m_ScoringMatrix);
-#         tabinfo.Print();
-#     }
-# }
-# ```
+# NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-782,828-832
 def run_fresh_paired(
     root: Path,
     rows: list[dict[str, str]],
@@ -834,12 +724,7 @@ def main() -> int:
         action="store_true",
         help="Regenerate selected LOSAT output paths from the manifest before comparison.",
     )
-    # NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-51
-    # ```c
-    # const string kArgQuery("query");
-    # const string kArgOutput("out");
-    # const string kArgSubject("subject");
-    # ```
+    # NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-51
     # Paired mode invokes an already-available blastn only as a test oracle and
     # gives both processes the same manifest paths and cwd.
     parser.add_argument(
@@ -962,13 +847,7 @@ def main() -> int:
         write_targets(args.write_targets, results)
         print(f"wrote trace targets: {args.write_targets}")
 
-    # NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1100-1108
-    # ```c
-    # ITERATE(list<ETabularField>, iter, m_FieldsToShow) {
-    #     x_PrintField(*iter);
-    # }
-    # m_Ostream << "\n";
-    # ```
+    # NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
     # Raw and structured gates are independent: requesting either one makes its
     # own observed divergence determine the process status.
     return 1 if (args.fail_on_byte_diff and raw_failed) or (args.fail_on_diff and structured_failed) else 0

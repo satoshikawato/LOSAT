@@ -7,6 +7,13 @@
 
 use super::bioseq::{Bioseq, ParsedIds};
 use super::fasta_source::{fasta_reader_fasta, post_seq_id_warning, Warn};
+use crate::report::serial::asn_input::{Input, Names, R};
+use crate::report::serial::asn_text_reader::SliceSource;
+use crate::report::serial::asn_types::read::{ObjectStream, TypedReader};
+use crate::report::serial::asn_types::seq_id::read_seq_id;
+use crate::report::serial::asn_types::table::{member, named};
+use crate::report::serial::asn_types::{Post, ReadError, Value, M};
+use crate::report::serial::pssm::Seqdesc;
 use crate::seqid::accguide::{identify_seq_id, parse_flags, F_NUC, F_PROT};
 use crate::seqid::label::content;
 use crate::seqid::model::ParsedSeqId;
@@ -14,15 +21,15 @@ use crate::seqid::parse::{parse_ids, seq_id_from_text, set_typed, SeqIdError};
 use crate::seqid::rank::{best_rank_score, find_best};
 use crate::seqid::{BlastDefline, DeflineSet};
 
-/// `GetSeqIdString(true)`.
+/// `GetSeqIdString` with the version.
 fn seq_id_string_with_version(id: &ParsedSeqId) -> Vec<u8> {
     let mut out = Vec::new();
     content(id, true, &mut out);
     out
 }
 
-/// `CSeq_id(CSeq_id::e_Local, label)`: the typed `Set` of a local id (`SetStrOrId` of the
-/// trimmed label), which does not fail.
+/// A `CSeq_id` of type `CSeq_id::e_Local` made from `label`: the typed `Set` of a local id
+/// (`SetStrOrId` of the trimmed label), which does not fail.
 fn local_from_label(label: &[u8]) -> ParsedSeqId {
     set_typed(crate::seqid::accguide::SEQID_LOCAL, label, b"", 0, b"")
         .ok()
@@ -31,7 +38,8 @@ fn local_from_label(label: &[u8]) -> ParsedSeqId {
 }
 
 /// Whether `IdentifyAccession()` of `id` names the other molecule than `is_protein`:
-/// `(info & (fAcc_prot | fAcc_nuc)) && is_protein == !!(info & fAcc_nuc)`.
+/// the accession info (`info`) has `fAcc_prot` or `fAcc_nuc` set, and `is_protein` equals whether
+/// `fAcc_nuc` is set in it.
 fn of_other_molecule(id: &ParsedSeqId, is_protein: bool, warn: Warn<'_>) -> bool {
     let info = identify_seq_id(
         id,
@@ -46,25 +54,6 @@ fn of_other_molecule(id: &ParsedSeqId, is_protein: bool, warn: Warn<'_>) -> bool
 /// becomes the local id of its label.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:840-856
-/// ```c++
-///             if (!m_LongIDs) {
-///
-///                 // If accession's molecule type is different than expected,
-///                 // change sequence id to local. CFastaReader cannot distingush
-///                 // between bare pir protein ids genbank nucleotide ids.
-///                 CBioseq* bss = const_cast<CBioseq*>(bs.GetNonNullPointer());
-///                 for (auto& it: bss->SetId()) {
-///                     CSeq_id::EAccessionInfo info = it->IdentifyAccession();
-///                     if (!it->IsLocal() && !it->IsGi() &&
-///                         (info & (CSeq_id::fAcc_prot | CSeq_id::fAcc_nuc)) &&
-///                         m_IsProtein == !!(info & CSeq_id::fAcc_nuc)) {
-///
-///                         string label = it->GetSeqIdString(true);
-///                         it.Reset(new CSeq_id(CSeq_id::e_Local, label));
-///                     }
-///                 }
-///             }
-/// ```
 /// `IdentifyAccession()` runs for every id, local and GI ones included (its diagnostic,
 /// if any, is posted for them too).
 pub fn localize_other_molecule(ids: &mut [ParsedSeqId], is_protein: bool, warn: Warn<'_>) {
@@ -80,28 +69,6 @@ pub fn localize_other_molecule(ids: &mut [ParsedSeqId], is_protein: bool, warn: 
 /// the sequence is skipped and the GI of the last GI id is logged.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:812-833
-/// ```c++
-/// 	    if ( m_SkipLargeGis && !ids.empty() && ids.front().NotEmpty()){
-/// 		bool skip_this = false;
-/// 		for(list< CRef<CSeq_id> >::const_iterator it = ids.begin(); it != ids.end(); it++  ){
-/// 		    if( it->NotEmpty() ){
-/// 			CSeq_id::EAccessionInfo info = (*it)->IdentifyAccession();
-/// 			if( info == CSeq_id::EAccessionInfo::eAcc_gi ){
-/// 			    check_gi = (*it)->GetGi();
-/// 			    if( check_gi > max_gi32_val )
-/// 			    {
-/// 				skip_this = true;
-/// 			    }
-/// 			}
-/// 		    }
-/// 		}
-/// 		if( skip_this ){
-/// 		    m_LogFile << "Ignoring gi '" << check_gi << "' as it has value larger then " << 0xFFFFFFFF<< endl;
-/// 		    bs = src.GetNext();
-/// 		    continue;
-/// 		}
-/// 	    }
-/// ```
 /// `IdentifyAccession()` of a GI is `eAcc_gi` (its `E_Choice`), of no other id. The
 /// diagnostics of `IdentifyAccession` for the other ids are posted to `warn`.
 pub fn large_gi_to_skip(ids: &[ParsedSeqId], warn: Warn<'_>) -> Option<i64> {
@@ -123,87 +90,13 @@ pub fn large_gi_to_skip(ids: &[ParsedSeqId], warn: Warn<'_>) -> Option<i64> {
     skip_this.then_some(check_gi)
 }
 
-/// The second parse of `x_GetFastaReaderDeflines(bioseq, ..., accept_gt = false,
-/// parse_ids = true, long_seqids = false, scan = true)`: one definition line per part of
+/// The second parse of `x_GetFastaReaderDeflines` of the bioseq (`accept_gt` false,
+/// `parse_ids` true, `long_seqids` false, `scan` true): one definition line per part of
 /// the raw definition line between ^A; `None` where NCBI's parse throws a
 /// `CSeqIdException` (which `x_ExtractDeflines` catches) or finds no definition line.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1766-1767,1807-1880,1896-1900
-/// ```c++
-///     if (fasta.empty())
-///         return;
-///     ...
-///     } else {
-///
-///         int skip = 1;
-///         while(fasta.size()) {
-///             size_t id_start = skip;
-///             size_t pos_title = fasta.find(" ", skip);
-///             size_t pos_next = fasta.find("\001", skip);
-///             skip = 1;
-///
-///             if (pos_next == fasta.npos) {
-///                 if (accept_gt) {
-///                     pos_next = fasta.find(" >");
-///                     skip = 2;
-///                 }
-///             } else {
-///                 // If there is a ^A, turn off GT checking.
-///                 accept_gt = false;
-///             }
-///
-///             if (pos_next == fasta.npos) {
-///                 pos_next = fasta.size();
-///                 skip = 0;
-///             }
-///
-///             if (pos_title == fasta.npos || pos_title >= pos_next) {
-///                 // title field is missing
-///                 pos_title = pos_next;
-///             }
-///
-///             string ids(fasta, id_start, pos_title - id_start);
-///             if (pos_title == pos_next) pos_title--;
-///             string title(fasta, pos_title + 1, pos_next-pos_title - 1);
-///             string remaining(fasta, pos_next, fasta.size() - pos_next);
-///             fasta.swap(remaining);
-///
-///             // Parse ids.  They may or may not be bar-separated.
-///             list< CRef<CSeq_id> > seqids;
-///             if (ids.find('|') != NPOS){
-///             	CSeq_id::ParseFastaIds(seqids, ids);
-///             }
-///             else {
-///             	CRef<CSeq_id> id(new CSeq_id(ids, CSeq_id::fParse_RawText | CSeq_id::fParse_ValidLocal));
-///             	if ((id->Which() == CSeq_id::e_Prf) ||
-///             	    (id->Which() == CSeq_id::e_Pir)){
-///             		string label = id->GetSeqIdString(true);
-///                     id.Reset(new CSeq_id(CSeq_id::e_Local, label));
-///                 }
-///
-///             	CSeq_id::EAccessionInfo info = id->IdentifyAccession();
-///             	if ((info & (CSeq_id::fAcc_prot | CSeq_id::fAcc_nuc)) &&
-///             	    (bioseq.IsAa() == !!(info & CSeq_id::fAcc_nuc))) {
-///             	     string label = id->GetSeqIdString(true);
-///             	     id.Reset(new CSeq_id(CSeq_id::e_Local, label));
-///             	}
-///
-///             	seqids.push_back(id);
-///             }
-///
-///             // Build the actual defline.
-///
-///             defline.Reset(new CBlast_def_line);
-///             defline->SetSeqid().swap(seqids);
-///             defline->SetTitle(title);
-///             ...
-///             bdls->Set().push_back(defline);
-///         }
-///     }
-///     s_CheckEmptyLists(bdls, true);
-///     deflines = bdls;
-/// ```
-/// `ParseFastaIds(seqids, ids)` is `ParseIDs` with `fParse_RawText | fParse_AnyLocal`
+/// `ParseFastaIds` is `ParseIDs` with the flags `fParse_RawText` and `fParse_AnyLocal`
 /// (no `fParse_PartialOK`, Seq_id.cpp:2603-2611): any exception goes up. No membership,
 /// link or PIG is given (`ExtractBioseqDeflines` passes none). The `fasta` string is the
 /// one `fasta_reader_title` describes; its escapes do not fail.
@@ -235,7 +128,8 @@ pub fn second_parse(parsed: &ParsedIds, is_aa: bool, warn: Warn<'_>) -> Option<D
         let mut pos_title = pos_title.expect("set above");
         let ids = fasta[id_start.min(pos_title)..pos_title].to_vec();
         if pos_title == pos_next {
-            // `pos_title--` of 0 wraps; the title is then from 0 (`pos_title + 1`).
+            // Decrementing `pos_title` from 0 wraps; the title then starts at 0 (one more than
+            // `pos_title`).
             pos_title = pos_title.wrapping_sub(1);
         }
         let title_start = pos_title.wrapping_add(1);
@@ -251,10 +145,13 @@ pub fn second_parse(parsed: &ParsedIds, is_aa: bool, warn: Warn<'_>) -> Option<D
             ..BlastDefline::default()
         });
     }
-    Some(DeflineSet { deflines })
+    Some(DeflineSet {
+        deflines,
+        utf8: false,
+    })
 }
 
-/// The ids of one part of the second parse (`x_GetFastaReaderDeflines`, quoted there).
+/// The ids of one part of the second parse (`x_GetFastaReaderDeflines`, cited there).
 fn parse_second_ids(
     ids: &[u8],
     is_aa: bool,
@@ -284,113 +181,43 @@ fn parse_second_ids(
     Ok(vec![id])
 }
 
-/// `CBioseq::GetNonLocalId()` of a FASTA Bioseq: its best id by `s_BestNonLocalRank` if
-/// that is not local, else the non-local row of its Seq-hist alignment (an id with a
-/// range).
+/// `s_BestNonLocalRank`: ranks every non-local Seq-id by `best_rank_score` and local ids last.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:281-289
+pub(crate) fn best_non_local_rank(id: &ParsedSeqId) -> i32 {
+    if matches!(id, ParsedSeqId::Local(_)) {
+        i32::MAX - 1
+    } else {
+        best_rank_score(id)
+    }
+}
+
+/// `CBioseq::GetNonLocalId()` of a Bioseq: its best id by `s_BestNonLocalRank` if that is not
+/// local, else the non-local row paired with its local id in `Seq-hist.assembly`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:280-323
-/// ```c++
-/// static int s_BestNonLocalRank(const CRef<CSeq_id>& id)
-/// {
-///     if (id.Empty()) {
-///         return kMax_Int;
-///     } else if (id->IsLocal()) {
-///         return kMax_Int - 1;
-///     } else {
-///         return id->BestRankScore();
-///     }
-/// }
-///
-/// const CSeq_id* CBioseq::GetNonLocalId() const
-/// {
-///     CRef<CSeq_id> id = FindBestChoice(GetId(), &s_BestNonLocalRank);
-///     if (id.Empty()) {
-///         return NULL; // No way to verify potential IDs found elsewhere
-///     } else if ( !id->IsLocal() ) {
-///         return &*id;
-///     }
-///
-///     const CSeq_inst& inst = GetInst();
-///     if ( !inst.CanGetHist()  ||  !inst.GetHist().CanGetAssembly() ) {
-///         return NULL;
-///     }
-///
-///     ITERATE (CSeq_hist::TAssembly, it, inst.GetHist().GetAssembly() ) {
-///         try {
-///             if ((*it)->CheckNumRows() != 2) {
-///                 continue;
-///             }
-///         } catch (CSeqalignException&) { // fails basic validation; ignore
-///             continue;
-///         }
-///
-///         const CSeq_id& id1 = (*it)->GetSeq_id(0);
-///         const CSeq_id& id2 = (*it)->GetSeq_id(1);
-///         if (id1.IsLocal()  &&  id1.Match(*id)  &&  !id2.IsLocal()) {
-///             return &id2;
-///         } else if (id2.IsLocal()  &&  id2.Match(*id)  &&  !id1.IsLocal()) {
-///             return &id1;
-///         }
-///     }
-///
-///     return NULL;
-/// }
-/// ```
-/// The alignment of `CFastaReader::xCreateAlignment` has the generated `lcl|N` as its
-/// first row and the replaced id as its second; the generated id is the Bioseq's only id
-/// (the edits of `AddSequences` keep local ids), so the second row is returned when it is
-/// not local.
-fn non_local_id(parsed: &ParsedIds) -> Option<&ParsedSeqId> {
-    let score = |id: &ParsedSeqId| {
-        if matches!(id, ParsedSeqId::Local(_)) {
-            i32::MAX - 1
-        } else {
-            best_rank_score(id)
-        }
-    };
-    let best = find_best(&parsed.ids, score)?;
+fn non_local_id<'a>(
+    ids: &'a [ParsedSeqId],
+    hist_old_id: Option<&'a ParsedSeqId>,
+) -> Option<&'a ParsedSeqId> {
+    let best = find_best(ids, best_non_local_rank)?;
     if !matches!(best, ParsedSeqId::Local(_)) {
         return Some(best);
     }
-    let old = parsed.hist_old_id.as_ref()?;
-    let generated = parsed.ids.first()?;
+    let old = hist_old_id?;
+    let generated = ids.first()?;
     (generated == best && !matches!(old, ParsedSeqId::Local(_))).then_some(old)
 }
 
-/// `s_UseFastaReaderDeflines(bioseq, deflines, long_seqid = false)`.
+/// `s_UseFastaReaderDeflines` of the bioseq and its deflines (`long_seqid` false).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:736-762
-/// ```c++
-/// static bool s_UseFastaReaderDeflines(CConstRef<CBioseq> & bioseq, CConstRef<CBlast_def_line_set> & deflines, bool long_seqid)
-/// {
-/// 	if(deflines.Empty())
-/// 		return false;
-///
-/// 	const CSeq_id * bioseq_id = bioseq->GetNonLocalId();
-///
-/// 	if(bioseq_id == NULL ||
-///        // For bare pir and prf ids go with the one from defline.
-///        // This is to parse bare ids as local ones. The bare pdb ids are pdb in
-///        // bioseq (parsed by CFastaReader), but local in deflines (parsed by
-///        // CSeq_id).
-///        (!long_seqid && (bioseq_id->IsPrf() || bioseq_id->IsPir()))) {
-///         return true;
-///        }
-///
-/// 	// Bioseq has non-local id, make sure at least one id is non-local from CFastaReader
-/// 	// defline
-///     ITERATE(list< CRef<CBlast_def_line> >, iter, deflines->Get()) {
-///         CRef<CSeq_id> id = FindBestChoice((**iter).GetSeqid(), &CSeq_id::BestRank);
-///         if (id.NotEmpty()  &&  !id->IsLocal()) {
-///                 return true;
-///         }
-///     }
-///     return false;
-///
-/// }
-/// ```
-fn use_fasta_reader_deflines(parsed: &ParsedIds, deflines: &DeflineSet) -> bool {
-    match non_local_id(parsed) {
+pub(crate) fn use_fasta_reader_deflines(
+    ids: &[ParsedSeqId],
+    hist_old_id: Option<&ParsedSeqId>,
+    deflines: &DeflineSet,
+) -> bool {
+    match non_local_id(ids, hist_old_id) {
         None | Some(ParsedSeqId::Prf(_)) | Some(ParsedSeqId::Pir(_)) => true,
         Some(_) => deflines.deflines.iter().any(|defline| {
             find_best(&defline.ids, best_rank_score)
@@ -399,75 +226,12 @@ fn use_fasta_reader_deflines(parsed: &ParsedIds, deflines: &DeflineSet) -> bool 
     }
 }
 
-/// `CWriteDB::ExtractBioseqDeflines(bioseq, parse_ids = true, long_ids = false, scan =
-/// true)` for a Bioseq of the FASTA path (after the edits of `AddSequences`), without the
+/// `CWriteDB::ExtractBioseqDeflines` of the bioseq with `parse_ids` true, `long_ids` false and
+/// `scan` true, for a Bioseq of the FASTA path (after the edits of `AddSequences`), without the
 /// serialization (the writer posts its diagnostics).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:802-836
-/// ```c++
-///         if (bin_hdr.empty()) {
-/// 	    try {
-///             x_GetFastaReaderDeflines(*bioseq,
-///                                      deflines,
-///                                      membbits,
-///                                      linkouts,
-///                                      pig,
-///                                      false,
-///                                      parse_ids,
-///                                      long_ids,
-///                                      scan_bioseq_4_cfastareader_usrobj);
-/// 	      } catch ( const CSeqIdException&e ) {
-/// 		//LOG_POST(Info << "x_GetFastaReaderDeflines " << e.GetMsg() );
-/// 	    }
-///         }
-///
-///         if(!s_UseFastaReaderDeflines(bioseq, deflines, long_ids)) {
-///         	deflines.Reset();
-///         }
-///
-///         if (bin_hdr.empty() && deflines.Empty()) {
-///             x_BuildDeflinesFromBioseq(*bioseq,
-///                                       deflines,
-///                                       membbits,
-///                                       linkouts,
-///                                       pig);
-///         }
-///     }
-///
-///     if (bin_hdr.empty() &&
-///         (deflines.Empty() || deflines->Get().empty())) {
-///
-///         NCBI_THROW(CWriteDBException,
-///                    eArgErr,
-///                    "Error: No deflines provided.");
-///     }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:606-614,648,658-662,694,715-719
-/// ```c++
-///     ITERATE(list< CRef< CSeqdesc > >, iter, bioseq.GetDescr().Get()) {
-///         const CSeqdesc & desc = **iter;
-///
-///         if (desc.IsTitle()) {
-///             //defline->SetTitle((**iter)->GetTitle());
-///             titles = (**iter).GetTitle();
-///         }
-///     ...
-///     list< CRef<CSeq_id> > ids = bioseq.GetId();
-///     ...
-///     while(! ids.empty()) {
-///         defline.Reset(new CBlast_def_line);
-///
-///         defline->SetSeqid() = ids;
-///         ids.clear();
-///         ...
-///         defline->SetTitle(titles);
-///         ...
-///         bdls->Set().push_back(defline);
-///     }
-///
-///     s_CheckEmptyLists(bdls, true);
-///     deflines = bdls;
-/// ```
 /// (`x_BuildDeflinesFromBioseq`: the one definition line of the Bioseq's ids and title
 /// descriptor; a FASTA Bioseq has no taxon.) The Bioseq always has an id, so the "No
 /// deflines" error does not occur.
@@ -477,160 +241,398 @@ pub fn extract_bioseq_deflines(bioseq: &Bioseq, warn: Warn<'_>) -> DeflineSet {
         .as_ref()
         .expect("a Bioseq read with -parse_seqids");
     if let Some(deflines) = second_parse(parsed, bioseq.is_aa, warn) {
-        if use_fasta_reader_deflines(parsed, &deflines) {
+        if use_fasta_reader_deflines(&parsed.ids, parsed.hist_old_id.as_ref(), &deflines) {
             return deflines;
         }
     }
-    DeflineSet {
+    deflines_of_bioseq(
+        parsed.ids.clone(),
+        parsed.title_descr.clone().unwrap_or_default(),
+        &[],
+    )
+    .expect("a FASTA Bioseq has an id")
+}
+
+/// `x_BuildDeflinesFromBioseq` of a Bioseq of the ids `ids` whose descriptors give the title
+/// `title` (the last title descriptor; empty without one) and the taxids `taxids`
+/// ([`descr_taxids`]): one definition line of all the ids, the title and the first taxid;
+/// `None` for a Bioseq without ids, which leaves NCBI without definition lines ("Error: No
+/// deflines provided.", `x_ExtractDeflines`). The FASTA path ([`extract_bioseq_deflines`]) and
+/// the Bioseqs of PSSMs (makeprofiledb, [`bioseq_deflines`]) build theirs here.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:592-703
+pub(crate) fn deflines_of_bioseq(
+    ids: Vec<ParsedSeqId>,
+    title: Vec<u8>,
+    taxids: &[i32],
+) -> Option<DeflineSet> {
+    if ids.is_empty() {
+        return None;
+    }
+    Some(DeflineSet {
         deflines: vec![BlastDefline {
-            title: Some(parsed.title_descr.clone().unwrap_or_default()),
-            ids: parsed.ids.clone(),
+            title: Some(title),
+            ids,
+            taxid: taxids.first().copied(),
             ..BlastDefline::default()
         }],
+        utf8: false,
+    })
+}
+
+/// Why `CWriteDB::ExtractBioseqDeflines` makes no definition lines of a Bioseq.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum BioseqDeflinesError {
+    /// No binary definition lines and no ids: NCBI's `CWriteDBException` "Error: No deflines
+    /// provided.".
+    NoDeflines,
+    /// Binary definition lines (`x_GetBioseqBinaryHeader`, `Blast-def-line-set` in ASN.1 BER)
+    /// that NCBI's serial reader stops on (`ReadError`), or refuses (`ReadError::Unsupported`).
+    BinaryHeader(ReadError),
+    /// A descriptor stated as `NULL` (`Seqdesc::Empty`, the empty `CRef<CSeqdesc>` of NCBI's
+    /// reader) or a `Blast-def-line` element stated as `NULL` in binary definition lines:
+    /// `CObject::ThrowNullPointerException`'s `CCoreException`, "Attempt to access NULL pointer.".
+    NullDescriptor,
+}
+
+/// The definition lines of a Bioseq (`ExtractBioseqDeflines`), whether they are its binary ones
+/// (which NCBI does not encode again there), and the `(defline_index, slot_index)` positions of
+/// any `Seq-id` elements stated as `NULL` inside binary definition lines.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BioseqDeflines {
+    pub(crate) set: DeflineSet,
+    pub(crate) binary: bool,
+    pub(crate) null_seqids: Vec<(usize, usize)>,
+}
+
+/// The outcome of [`bioseq_deflines`], together with any diagnostic posts emitted while reading
+/// binary definition lines (`ASN1_BlastDefLine`), even when reading later fails.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BioseqDeflinesRead {
+    pub(crate) result: Result<BioseqDeflines, BioseqDeflinesError>,
+    pub(crate) posts: Vec<Post>,
+}
+
+/// The decoded binary `Blast-def-line-set`, noting empty `CRef<>` elements so the whole BER
+/// object finishes reading (emitting posts and any syntax errors in NCBI's order) before
+/// `s_CheckEmptyLists`, `FixTaxId`, or serialization checks run.
+pub(crate) struct DecodedBinaryDeflines {
+    pub(crate) set: DeflineSet,
+    pub(crate) null_defline: bool,
+    pub(crate) null_seqids: Vec<(usize, usize)>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/blastdb/blastdb.asn:32-47
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:722-733,777-808
+/// Decodes `Blast-def-line-set` from `header` through the single shared table-driven BER reader
+/// (`report::serial::asn_types`), using `names` for stream refusal wording.
+pub(crate) fn decode_binary_deflines_with_names(
+    header: &[u8],
+    names: Names,
+) -> (Result<DecodedBinaryDeflines, ReadError>, Vec<Post>) {
+    let (mut decoded, posts) = ObjectStream::binary(SliceSource::new(header), names)
+        .read_typed(named::BLAST_DEF_LINE_SET, read_defline_set);
+    if let Ok(ref mut inner) = decoded {
+        inner.set.utf8 = posts.iter().any(|post| matches!(post, Post::Utf8Tag(_)));
     }
+    (decoded, posts)
+}
+
+/// Decodes `Blast-def-line-set` from `header` with `Names::BINARY_DEFLINES`.
+fn decode_binary_deflines(header: &[u8]) -> (Result<DecodedBinaryDeflines, ReadError>, Vec<Post>) {
+    decode_binary_deflines_with_names(header, Names::BINARY_DEFLINES)
+}
+
+fn read_defline_set<I: Input>(r: &mut TypedReader<I>) -> R<DecodedBinaryDeflines> {
+    let mut deflines = Vec::new();
+    let mut null_defline = false;
+    let mut null_seqids = Vec::new();
+    r.list(named::BLAST_DEF_LINE_SET, |r, element| match element {
+        Some(ty) => {
+            let defline_idx = deflines.len();
+            let defline = read_defline(r, ty, defline_idx, &mut null_seqids)?;
+            deflines.push(defline);
+            Ok(())
+        }
+        None => {
+            null_defline = true;
+            Ok(())
+        }
+    })?;
+    Ok(DecodedBinaryDeflines {
+        set: DeflineSet {
+            deflines,
+            utf8: false,
+        },
+        null_defline,
+        null_seqids,
+    })
+}
+
+fn read_defline<I: Input>(
+    r: &mut TypedReader<I>,
+    ty: u16,
+    defline_idx: usize,
+    null_seqids: &mut Vec<(usize, usize)>,
+) -> R<BlastDefline> {
+    let mut defline = BlastDefline::default();
+    r.class(ty, |r, index, ty| {
+        match index {
+            0 => defline.title = Some(r.text(ty)?),
+            1 => {
+                let mut slot = 0usize;
+                r.list(ty, |r, element| {
+                    match element {
+                        Some(_) => defline.ids.push(read_seq_id(r)?),
+                        None => null_seqids.push((defline_idx, slot)),
+                    }
+                    slot += 1;
+                    Ok(())
+                })?;
+            }
+            2 => defline.taxid = Some(r.integer(ty)? as i32),
+            3 => defline.memberships = Some(read_int4_list(r, ty)?),
+            4 => defline.links = Some(read_int4_list(r, ty)?),
+            _ => defline.other_info = Some(read_int4_list(r, ty)?),
+        }
+        Ok(())
+    })?;
+    Ok(defline)
+}
+
+fn read_int4_list<I: Input>(r: &mut TypedReader<I>, ty: u16) -> R<Vec<i32>> {
+    let mut values = Vec::new();
+    r.list(ty, |r, element| {
+        if let Some(ty) = element {
+            values.push(r.integer(ty)? as i32);
+        }
+        Ok(())
+    })?;
+    Ok(values)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1574-1596
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:777-836
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:722-733,877-880
+// With `scan_bioseq_4_cfastareader_usrobj` false `x_GetFastaReaderDeflines` finds no definition
+// line, so the definition lines are the binary ones of the descriptors (decoded by
+// `x_SetDeflinesFromBinary`; its `s_CheckEmptyLists` is `WriteDb::set_deflines`'s), or else
+// `x_BuildDeflinesFromBioseq`'s. The binary ones replace the Bioseq's ids and title.
+/// `CWriteDB::ExtractBioseqDeflines` with `parse_ids`, and `long_ids` and `scan` false, of a
+/// Bioseq with descriptors (`descr`) and the ids `ids`, without the serialization (the writer
+/// posts its diagnostics: `WriteDb::post_extracted_deflines`, for the lines that are not binary).
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:592-616
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiobj.cpp:1001-1012
+// A descriptor stated as NULL throws where a loop over the descriptors reaches it: the binary
+// lines' loop before it finds them (it ends there), then, without binary lines, the loop of
+// `x_BuildDeflinesFromBioseq` over all of them, which runs before the ids are looked at (its test
+// of the ids is always true), so a Bioseq without ids throws there too (makeprofiledb 2.17.0, row
+// NE27 of `tests/fixtures/makeprofiledb`).
+pub(crate) fn bioseq_deflines(ids: &[ParsedSeqId], descr: &[Seqdesc]) -> BioseqDeflinesRead {
+    let header = match binary_header(descr) {
+        Ok(header) => header,
+        Err(error) => {
+            return BioseqDeflinesRead {
+                result: Err(error),
+                posts: Vec::new(),
+            };
+        }
+    };
+    if header.is_none() && descr.contains(&Seqdesc::Empty) {
+        return BioseqDeflinesRead {
+            result: Err(BioseqDeflinesError::NullDescriptor),
+            posts: Vec::new(),
+        };
+    }
+    if let Some(header) = header {
+        let (decoded, posts) = decode_binary_deflines(header);
+        let result = match decoded {
+            Ok(decoded) if decoded.null_defline => Err(BioseqDeflinesError::NullDescriptor),
+            Ok(decoded) => Ok(BioseqDeflines {
+                set: decoded.set,
+                binary: true,
+                null_seqids: decoded.null_seqids,
+            }),
+            Err(error) => Err(BioseqDeflinesError::BinaryHeader(error)),
+        };
+        return BioseqDeflinesRead { result, posts };
+    }
+    let title = descr
+        .iter()
+        .rev()
+        .find_map(|descriptor| match descriptor {
+            Seqdesc::Title(title) => Some(title.clone()),
+            Seqdesc::Other(_) | Seqdesc::Empty => None,
+        })
+        .unwrap_or_default();
+    let result = deflines_of_bioseq(ids.to_vec(), title, &descr_taxids(descr))
+        .map(|set| BioseqDeflines {
+            set,
+            binary: false,
+            null_seqids: Vec::new(),
+        })
+        .ok_or(BioseqDeflinesError::NoDeflines);
+    BioseqDeflinesRead {
+        result,
+        posts: Vec::new(),
+    }
+}
+
+/// The variant `variant` of the `Seqdesc` CHOICE `descriptor`, when it is that variant.
+fn seqdesc_variant(descriptor: &Seqdesc, variant: M) -> Option<&Value> {
+    match descriptor {
+        Seqdesc::Other(Value::Choice(index, value)) if *index == variant.at => Some(value),
+        _ => None,
+    }
+}
+
+/// The `Object-id` `value`'s `id`, when it is that variant.
+fn object_id_number(value: &Value) -> Option<i64> {
+    match value {
+        Value::Choice(index, id) if *index == member::object_id::ID.at => match id.as_ref() {
+            Value::Int(number) => Some(*number),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The `Object-id` `value`'s `str`, when it is that variant.
+fn object_id_str(value: &Value) -> Option<&[u8]> {
+    match value {
+        Value::Choice(index, text) if *index == member::object_id::STR.at => match text.as_ref() {
+            Value::Str(text) => Some(text),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The taxids of the `taxon` Dbtags of the `Org-ref` value `org` whose tag is an `id`, in order.
+fn org_taxids(org: &Value) -> impl Iterator<Item = i32> + '_ {
+    let tags = match org.member(member::org_ref::DB.index()) {
+        Some(Value::List(tags)) => tags.as_slice(),
+        _ => &[],
+    };
+    tags.iter().filter_map(|tag| {
+        let db = tag.member(member::dbtag::DB.index());
+        if !matches!(db, Some(Value::Str(db)) if db.as_slice() == b"taxon") {
+            return None;
+        }
+        // `CObject_id::TId` is an `int`; the reader keeps the INTEGER of Int4 storage.
+        object_id_number(tag.member(member::dbtag::TAG.index())?).map(|id| id as i32)
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:608-640
+/// The taxids that `x_BuildDeflinesFromBioseq` collects from `descr`: those of the `taxon` tags
+/// of each `source` descriptor's organism and each `org` descriptor, in order.
+pub(crate) fn descr_taxids(descr: &[Seqdesc]) -> Vec<i32> {
+    let mut taxids = Vec::new();
+    for descriptor in descr {
+        let org = seqdesc_variant(descriptor, member::seqdesc::ORG).or_else(|| {
+            seqdesc_variant(descriptor, member::seqdesc::SOURCE)?
+                .member(member::biosource::ORG.index())
+        });
+        if let Some(org) = org {
+            taxids.extend(org_taxids(org));
+        }
+    }
+    taxids
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Org_ref.cpp:71-90
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1417-1433
+/// `GetOrg().GetTaxId()` of the first `org` descriptor of `descr` (the first `taxon` tag whose tag
+/// is an `id`, 0 without one); `None` without an `org` descriptor. makeprofiledb's loop
+/// dereferences each descriptor until that one: a descriptor stated as `NULL` before it is
+/// `NullDescriptor`.
+pub(crate) fn first_org_taxid(descr: &[Seqdesc]) -> Result<Option<i32>, BioseqDeflinesError> {
+    for descriptor in descr {
+        if matches!(descriptor, Seqdesc::Empty) {
+            return Err(BioseqDeflinesError::NullDescriptor);
+        }
+        if let Some(org) = seqdesc_variant(descriptor, member::seqdesc::ORG) {
+            return Ok(Some(org_taxids(org).next().unwrap_or(0)));
+        }
+    }
+    Ok(None)
+}
+
+/// `kAsnDeflineObjLabel`.
+const ASN_DEFLINE_OBJ_LABEL: &[u8] = b"ASN1_BlastDefLine";
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:441-489
+/// `x_GetBioseqBinaryHeader`: the binary definition lines of `descr`, the first octet string of
+/// the first user object of type `ASN1_BlastDefLine` whose first field has that label and octet
+/// strings (`oss`); `None` when that string is missing or empty. A descriptor stated as `NULL`
+/// before that object (or anywhere without one) is `NullDescriptor`.
+fn binary_header(descr: &[Seqdesc]) -> Result<Option<&[u8]>, BioseqDeflinesError> {
+    for descriptor in descr {
+        if matches!(descriptor, Seqdesc::Empty) {
+            return Err(BioseqDeflinesError::NullDescriptor);
+        }
+        let Some(object) = seqdesc_variant(descriptor, member::seqdesc::USER) else {
+            continue;
+        };
+        let is_label =
+            |value: Option<&Value>| value.and_then(object_id_str) == Some(ASN_DEFLINE_OBJ_LABEL);
+        if !is_label(object.member(member::user_object::TYPE.index())) {
+            continue;
+        }
+        let Some(Value::List(fields)) = object.member(member::user_object::DATA.index()) else {
+            continue;
+        };
+        let Some(field) = fields.first() else {
+            continue;
+        };
+        if !is_label(field.member(member::user_field::LABEL.index())) {
+            continue;
+        }
+        if let Some(Value::Choice(index, data)) = field.member(member::user_field::DATA.index()) {
+            if *index == member::user_field::data::OSS.at {
+                return Ok(match data.as_ref() {
+                    Value::List(strings) => match strings.first() {
+                        Some(Value::Octets(bytes)) if !bytes.is_empty() => Some(bytes),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+            }
+        }
+    }
+    Ok(None)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:560-589
+/// `s_CheckEmptyLists`: clears empty `memberships` and `links` lists on every definition line.
+pub(crate) fn strip_empty_lists(set: &mut DeflineSet) {
+    for defline in &mut set.deflines {
+        if defline.memberships.as_ref().is_some_and(Vec::is_empty) {
+            defline.memberships = None;
+        }
+        if defline.links.as_ref().is_some_and(Vec::is_empty) {
+            defline.links = None;
+        }
+    }
+}
+
+/// `second_parse` from a raw `CFastaReader` `DefLine` field string (escaped as stored in the user
+/// object) without constructing a `ParsedIds`.
+pub(crate) fn second_parse_field(
+    defline_field: &[u8],
+    is_aa: bool,
+    warn: Warn<'_>,
+) -> Option<DeflineSet> {
+    let parsed = ParsedIds {
+        ids: Vec::new(),
+        hist_old_id: None,
+        defline_field: defline_field.to_vec(),
+        title_descr: None,
+    };
+    second_parse(&parsed, is_aa, warn)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::seqid::model::{ObjectId, TextseqId};
-
-    fn parsed(defline: &[u8], ids: Vec<ParsedSeqId>, title: Option<&[u8]>) -> ParsedIds {
-        // The DefLine field is PrintableString(defline); for these lines (no backslash,
-        // no control byte but ^A and tab) that is the line with \1 and \t escapes.
-        let mut field = Vec::new();
-        for &c in defline {
-            match c {
-                0x01 => field.extend_from_slice(b"\\1"),
-                b'\t' => field.extend_from_slice(b"\\t"),
-                _ => field.push(c),
-            }
-        }
-        ParsedIds {
-            ids,
-            hist_old_id: None,
-            defline_field: field,
-            title_descr: title.map(<[u8]>::to_vec),
-        }
-    }
-
-    fn refseq(acc: &str, version: i32) -> ParsedSeqId {
-        ParsedSeqId::Other(TextseqId {
-            accession: Some(acc.as_bytes().to_vec()),
-            version: Some(version),
-            ..TextseqId::default()
-        })
-    }
-
-    fn titles_and_ids(set: &DeflineSet) -> Vec<(Vec<u8>, Vec<ParsedSeqId>)> {
-        set.deflines
-            .iter()
-            .map(|d| (d.title.clone().unwrap(), d.ids.clone()))
-            .collect()
-    }
-
-    // survey B fixture p02_multi (makeblastdb 2.17.0, blastdbcmd %i|%t).
-    #[test]
-    fn the_second_parse_splits_at_ctrl_a_and_keeps_the_spaces_of_titles() {
-        let mut no_warn = |_: &[u8]| panic!("no warning");
-        let p = parsed(
-            b">ref|NP_100003.1| first title\x01ref|NP_100004.1| second title\x01gi|1005| third title",
-            vec![refseq("NP_100003", 1)],
-            Some(b"first title"),
-        );
-        let set = second_parse(&p, true, &mut no_warn).unwrap();
-        assert_eq!(
-            titles_and_ids(&set),
-            [
-                (b"first title".to_vec(), vec![refseq("NP_100003", 1)]),
-                (b"second title".to_vec(), vec![refseq("NP_100004", 1)]),
-                (b"third title".to_vec(), vec![ParsedSeqId::Gi(1005)]),
-            ]
-        );
-        let p = parsed(
-            b">ref|NP_100011.1|\ttab right after id",
-            vec![refseq("NP_100011", 1)],
-            None,
-        );
-        let set = second_parse(&p, true, &mut no_warn).unwrap();
-        assert_eq!(titles_and_ids(&set)[0].0, b"  tab right after id");
-        // A space right after '>': the id is empty, NCBI's parse throws.
-        let p = parsed(
-            b">  ref|NP_100008.1|  leading spaces",
-            vec![refseq("NP_100008", 1)],
-            Some(b"leading spaces"),
-        );
-        assert!(second_parse(&p, true, &mut no_warn).is_none());
-        let bioseq = Bioseq {
-            local_id: String::new(),
-            title: Vec::new(),
-            is_aa: true,
-            length: 1,
-            seq_data: None,
-            parsed: Some(p),
-            past_seq_pos: None,
-        };
-        let set = extract_bioseq_deflines(&bioseq, &mut no_warn);
-        assert_eq!(
-            titles_and_ids(&set),
-            [(b"leading spaces".to_vec(), vec![refseq("NP_100008", 1)])]
-        );
-    }
-
-    // survey B fixture p04_molmismatch and the probe of a nucleotide range.
-    #[test]
-    fn ids_of_the_other_molecule_become_local() {
-        let mut no_warn = |_: &[u8]| panic!("no warning");
-        let p = parsed(b">NC_000913.3 raw nucleotide", vec![], None);
-        let set = second_parse(&p, true, &mut no_warn).unwrap();
-        assert_eq!(
-            set.deflines[0].ids,
-            [ParsedSeqId::Local(ObjectId::Str(b"NC_000913.3".to_vec()))]
-        );
-        let mut ids = vec![refseq("NC_000913", 3), ParsedSeqId::Gi(5)];
-        localize_other_molecule(&mut ids, true, &mut no_warn);
-        assert_eq!(
-            ids[0],
-            ParsedSeqId::Local(ObjectId::Str(b"NC_000913.3".to_vec()))
-        );
-        assert_eq!(ids[1], ParsedSeqId::Gi(5));
-        // A nucleotide id with a range: the Bioseq has lcl|3 and the replaced ref id in
-        // its history, so the local second parse is not used.
-        let mut p = parsed(
-            b">NC_000913.3:1-5 t",
-            vec![ParsedSeqId::Local(ObjectId::Id(3))],
-            Some(b"t"),
-        );
-        p.hist_old_id = Some(refseq("NC_000913", 3));
-        let bioseq = Bioseq {
-            local_id: String::new(),
-            title: Vec::new(),
-            is_aa: false,
-            length: 1,
-            seq_data: None,
-            parsed: Some(p),
-            past_seq_pos: None,
-        };
-        let set = extract_bioseq_deflines(&bioseq, &mut no_warn);
-        assert_eq!(
-            titles_and_ids(&set),
-            [(b"t".to_vec(), vec![ParsedSeqId::Local(ObjectId::Id(3))])]
-        );
-    }
-
-    #[test]
-    fn large_gis_skip_the_sequence_and_log_the_last_gi() {
-        let mut no_warn = |_: &[u8]| panic!("no warning");
-        assert_eq!(
-            large_gi_to_skip(&[ParsedSeqId::Gi(4_294_967_295)], &mut no_warn),
-            None
-        );
-        assert_eq!(
-            large_gi_to_skip(
-                &[ParsedSeqId::Gi(4_294_967_296), ParsedSeqId::Gi(7)],
-                &mut no_warn
-            ),
-            Some(7)
-        );
-    }
-}
+#[path = "deflines_tests.rs"]
+mod tests;

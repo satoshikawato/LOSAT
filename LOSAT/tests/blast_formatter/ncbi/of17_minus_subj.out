@@ -1,0 +1,11 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:601
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/minus_subj.asn -outfmt 17 	PN:blastn
+Subject_1	0	Query_1	1	255	20H160M220H	*	0	0	*	*	AS:i:160	EV:f:2.97468e-84	NM:i:0	PI:f:100.00	BS:f:296.584
+Subject_2	0	Query_1	2	255	21H161M218H	*	0	0	*	*	AS:i:152	EV:f:8.32944e-80	NM:i:0	PI:f:98.14	BS:f:281.811
+Subject_2	16	Query_1	190	255	99H99M2I100M100H	*	0	0	*	*	AS:i:194	EV:f:3.74063e-103	NM:i:2	PI:f:100.00	BS:f:359.37
+Subject_1	16	Query_1	191	255	100H98M2I99M101H	*	0	0	*	*	AS:i:180	EV:f:2.26726e-95	NM:i:2	PI:f:97.97	BS:f:333.517
+Subject_3	16	Query_1	191	255	100H98M2H	*	0	0	*	*	AS:i:92	EV:f:1.88119e-46	NM:i:0	PI:f:97.96	BS:f:171.012
+Subject_1	0	Query_1	419	255	150H90M3D90M70H	*	0	0	*	*	AS:i:172	EV:f:6.34859e-91	NM:i:3	PI:f:100.00	BS:f:318.744
+Subject_2	0	Query_1	419	255	150H90M3D90M70H	*	0	0	*	*	AS:i:160	EV:f:2.97468e-84	NM:i:3	PI:f:97.78	BS:f:296.584
+Subject_3	0	Query_1	469	255	40M3D90M70H	*	0	0	*	*	AS:i:122	EV:f:3.95844e-63	NM:i:3	PI:f:100.00	BS:f:226.412

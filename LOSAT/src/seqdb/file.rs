@@ -17,11 +17,19 @@ use super::SeqDbError;
 /// only gives NCBI more zeros to read past the file, where LOSAT then refuses or reads none.
 pub(crate) const MAP_PAGE: u64 = 4096;
 
+/// The bytes that NCBI's mapping of a file of `len` bytes holds (`MAP_PAGE`): whole pages, the
+/// part of the last one after the end of the file zeros. The one form of `taxdb.btd` and
+/// RPS-BLAST's `.rps` (`rps::RpsVolumeFiles::row_after_rows`).
+pub(crate) fn mapped_length(len: u64) -> u64 {
+    len.div_ceil(MAP_PAGE).saturating_mul(MAP_PAGE)
+}
+
 /// Where `DbFile::read_range_in` puts the bytes it reads.
 enum RangeBuffer<'a> {
     /// A new buffer (`read_range`).
     New,
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `x_read_range_mapped`'s buffer.
+    /// `x_read_range_mapped`'s buffer (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes on
+    /// 64-bit glibc; a new buffer otherwise).
     Mapped,
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer (`x_read_range_into`).
     Given(&'a mut Vec<u8>),
@@ -32,87 +40,142 @@ enum RangeBuffer<'a> {
 pub struct DbFile {
     path: PathBuf,
     len: u64,
+    /// The file's own number in the process, which names it among a thread's windows
+    /// ([`in_order_reads`]).
+    id: u64,
+    /// Whether a read in OID order takes this file a window at a time ([`in_order_reads`]): a
+    /// volume's index, header and sequence files ([`DbFile::read_in_order`]).
+    in_order: bool,
+    /// Whether reads past the file's end up to its last 4 KiB mapped page (`mapped_length`) read
+    /// as zeros, matching POSIX `mmap` of a volume's `.pin`/`.nin`, `.psq`/`.nsq`, and
+    /// `.phr`/`.nhr` files (`CSeqDBFileMemMap`, `DbFile::zero_pad_last_page`). Empty files still
+    /// have `mapped_length(0) == 0`.
+    zero_page: bool,
     #[cfg(any(unix, windows))]
     file: File,
     #[cfg(not(any(unix, windows)))]
     file: std::sync::Mutex<File>,
 }
 
+/// The bytes that a read in OID order takes from a file at once ([`in_order_reads`]), and the
+/// reads that it serves: those of fewer bytes.
+const IN_ORDER_WINDOW: usize = 16 * 1024;
+
+/// The windows that a thread keeps while it reads in OID order ([`in_order_reads`]): one for each
+/// place a sequence's reads take (the index file's header and sequence offsets, and a
+/// nucleotide's ambiguity offsets; the header file; the sequence file's letters and ambiguity
+/// data), with room for a second volume.
+const IN_ORDER_WINDOWS: usize = 8;
+
+/// The number of the next file opened ([`DbFile::id`]).
+static NEXT_FILE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// `IN_ORDER_WINDOW` bytes of a file from `start`, which a read in OID order serves its reads
+/// from.
+struct Window {
+    /// The file's number ([`DbFile::id`]); 0 for none.
+    file: u64,
+    start: u64,
+    bytes: Vec<u8>,
+    /// When the window last served a read (`InOrder::tick`): the window least recently used is
+    /// the one read again.
+    used: u64,
+}
+
+/// A thread's reads in OID order ([`in_order_reads`]).
+struct InOrder {
+    /// The guards alive ([`InOrderReads`]).
+    depth: u32,
+    /// The reads served so far (`Window::used`).
+    tick: u64,
+    windows: Vec<Window>,
+}
+
+thread_local! {
+    static IN_ORDER: std::cell::RefCell<InOrder> = const {
+        std::cell::RefCell::new(InOrder {
+            depth: 0,
+            tick: 0,
+            windows: Vec::new(),
+        })
+    };
+}
+
+// No NCBI counterpart: NCBI maps a database file whole and reads a sequence through a pointer into
+// the mapping, where LOSAT reads each range by position (the module's comment). A reader of one
+// sequence after another (`blastdbcmd -entry all`) read every sequence's two index offsets, its
+// header and its letters with a system call each: 900,000 reads for 300,000 proteins, 43 % of
+// the run's time in the system (line DT, DT1-14).
+/// Reads in OID order on this thread until the guard is dropped: a read of fewer than
+/// `IN_ORDER_WINDOW` bytes of a file opened [`DbFile::read_in_order`] is served from the
+/// `IN_ORDER_WINDOW` bytes of the file that one read took from where a read last missed,
+/// `IN_ORDER_WINDOWS` windows kept (as `MADV_SEQUENTIAL` asks of a mapping). The bytes and the
+/// errors of every read are those of the file: a range is checked as before, and a window that
+/// cannot be read leaves the read to the file. Other files (the taxonomy's, the lookups', a
+/// column's), whose reads come in no order, are read as before. The windows are dropped with the
+/// last guard.
+pub fn in_order_reads() -> InOrderReads {
+    IN_ORDER.with_borrow_mut(|reads| reads.depth += 1);
+    InOrderReads {
+        _thread: std::marker::PhantomData,
+    }
+}
+
+/// The guard of [`in_order_reads`], kept on the thread that took it.
+#[must_use = "the reads are in OID order only while the guard lives"]
+pub struct InOrderReads {
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for InOrderReads {
+    fn drop(&mut self) {
+        IN_ORDER.with_borrow_mut(|reads| {
+            reads.depth -= 1;
+            if reads.depth == 0 {
+                reads.windows = Vec::new();
+            }
+        });
+    }
+}
+
 impl DbFile {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:123-129
-    // ```c++
-    //     if (! m_File.Open(CSeqDB_Path(m_FileName))) {
-    //         //m_Atlas.Unlock(locked);
-    //
-    //         string msg = string("Error: File (") + m_FileName + ") not found.";
-    //
-    //         NCBI_THROW(CSeqDBException, eFileErr, msg);
-    //     }
-    // ```
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:93-105
-    // ```c++
-    //     bool Open(const CSeqDB_Path & name)
-    //     {
-    //         _ASSERT(name.Valid());
-    //
-    //         // FIXME: should use path even in atlas code
-    //         bool success = m_Atlas.GetFileSizeL(name.GetPathS(), m_Length);
-    //
-    //         if (success) {
-    //             m_FileName = name.GetPathS();
-    //         }
-    //
-    //         return success;
-    //     }
-    // ```
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5932-5946
-    // ```c++
-    //         // Open file
-    //         errno = 0;
-    //         m_Handle->hMap = NcbiSys_open(_T_XCSTRING(m_FileName), m_Attrs->file_access);
-    //         if ( m_Handle->hMap < 0 ) {
-    //             errmsg = NcbiSys_strerror(errno);
-    //             break;
-    //         }
-    // #endif
-    //         // Success
-    //         return;
-    //     }
-    //     // Error: close and cleanup
-    //     x_Close();
-    //     NCBI_THROW(CFileException, eMemoryMap,
-    //                "CMemoryFile: Cannot memory map file '" + m_FileName + "':" + errmsg);
-    // ```
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:709-720
-    // ```c++
-    //             try {
-    //                 m_MappedFile = m_Atlas.GetMemoryFile(m_Filename);
-    //             }
-    //             catch (const CFileException& e) {
-    //                 if (e.GetErrCode() == CFileException::eMemoryMap &&
-    //                     NStr::Find(e.GetMsg(), "Too many open files") != NPOS) {
-    //                     NCBI_THROW(CSeqDBException, eTooManyOpenFiles, e.GetMsg());
-    //                 }
-    //                 else {
-    //                     NCBI_THROW(CSeqDBException, eMemoryMappingFailure, e.GetMsg());
-    //                 }
-    //             }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5600-5656
     // NCBI first asks whether the file exists (`GetFileSizeL`: `stat`
-    // succeeds and names a regular file, quoted at `alias::exists`) and gives
+    // succeeds and names a regular file, cited at `alias::exists`) and gives
     // "not found" otherwise; it then opens the file to map it, and an `open`
     // that fails is its memory-mapping error. LOSAT takes the same two steps
-    // with a plain `open` in place of the mapping.
+    // with a plain `open` in place of the mapping. NCBI maps the whole file
+    // there, and a mapping that fails is an error of that place too: LOSAT
+    // reads the first byte of a file that is not empty (`opened`), so a file
+    // whose bytes the system does not give fails where NCBI's fails (line WQA
+    // D18, 2026-11-21).
     /// Opens `path` for reading. A path that is no regular file is NCBI's
     /// "Error: File (...) not found."; a regular file that cannot be opened is
-    /// [`SeqDbError::Open`].
+    /// [`SeqDbError::Open`], one whose first byte cannot be read
+    /// [`SeqDbError::Map`].
     pub fn open(path: &Path) -> Result<Self, SeqDbError> {
         if !super::alias::exists(path) {
-            return Err(SeqDbError::NotFound(format!(
-                "Error: File ({}) not found.",
-                path.display()
-            )));
+            return Err(SeqDbError::NotFound(
+                [
+                    b"Error: File (".as_slice(),
+                    &crate::utils::os_bytes::path_bytes(path),
+                    b") not found.",
+                ]
+                .concat(),
+            ));
         }
+        Self::open_existing(path)
+    }
+
+    /// Opens `path`, a file whose caller found it a regular file (`alias::exists`, as
+    /// `isam::index_exists` does for both files of an ISAM), for reading: [`DbFile::open`] after
+    /// its test, which the file then needs no second time. A file that cannot be opened is
+    /// [`SeqDbError::Open`], one whose first byte cannot be read [`SeqDbError::Map`].
+    pub(super) fn open_existing(path: &Path) -> Result<Self, SeqDbError> {
         let file = File::open(path).map_err(|source| SeqDbError::Open {
             path: path.to_path_buf(),
             source,
@@ -124,14 +187,71 @@ impl DbFile {
                 source,
             })?
             .len();
-        Ok(Self {
+        #[cfg(all(test, target_os = "linux"))]
+        let file = refused_reads::handle(path, file);
+        Self::opened(path, file, len)
+    }
+
+    /// The file `path` of `len` bytes, open on `file`: the one constructor (`open` through
+    /// `open_existing`, and the tests' `with_handle`). It reads the first byte of a file that is
+    /// not empty, as NCBI maps the whole file where it opens it; a read that the system refuses
+    /// there is [`SeqDbError::Map`], NCBI's failed mapping of the file.
+    fn opened(path: &Path, file: File, len: u64) -> Result<Self, SeqDbError> {
+        let opened = Self {
             path: path.to_path_buf(),
             len,
+            id: NEXT_FILE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            in_order: false,
+            zero_page: false,
             #[cfg(any(unix, windows))]
             file,
             #[cfg(not(any(unix, windows)))]
             file: std::sync::Mutex::new(file),
-        })
+        };
+        if len > 0 {
+            opened
+                .read_exact_at_impl(&mut [0u8; 1], 0)
+                .map_err(|source| SeqDbError::Map {
+                    path: path.to_path_buf(),
+                    len,
+                    source,
+                })?;
+        }
+        Ok(opened)
+    }
+
+    /// The file `path` of `len` bytes open on the handle `file`, through the constructor of
+    /// `open` (the tests: a handle whose reads the system refuses, a directory's).
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn with_handle(path: &Path, file: File, len: u64) -> Result<Self, SeqDbError> {
+        Self::opened(path, file, len)
+    }
+
+    /// The file, read a window at a time where its reads are in OID order ([`in_order_reads`]):
+    /// a volume's index, header and sequence files.
+    pub(crate) fn read_in_order(mut self) -> Self {
+        self.in_order = true;
+        self
+    }
+
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:123-134
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1839
+    /// Enables POSIX `mmap` last-page zero reads up to [`mapped_length`] for a volume's index,
+    /// sequence, and header files (not for `CSeqDBRawFile::GetFileDataPtr` callers such as
+    /// columns or OID lists, which assert that the read end does not pass the file length).
+    pub(crate) fn zero_pad_last_page(mut self) -> Self {
+        self.zero_page = true;
+        self
+    }
+
+    /// The readable byte limit of this file: `mapped_length(self.len)` when
+    /// [`DbFile::zero_pad_last_page`] is enabled, otherwise `self.len`.
+    pub(crate) fn readable_len(&self) -> u64 {
+        if self.zero_page {
+            mapped_length(self.len)
+        } else {
+            self.len
+        }
     }
 
     /// Path this file was opened with.
@@ -150,18 +270,20 @@ impl DbFile {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1802-1817
-    // ```c++
-    //         *buffer = m_Seq->GetFileDataPtr(start_offset-1) + 1;
-    //         ...
-    //         *buffer = m_Seq->GetFileDataPtr(start_offset);
-    // ```
     // NCBI returns a pointer at `offset` of the mapped file; LOSAT fills `buf`
     // from the same offset. A range that passes the end of the file, which
-    // NCBI would read past its mapping, is an explicit format error.
+    // NCBI would read past its mapping, is an explicit format error. A read
+    // that the system refuses here, after the file's first byte was read where
+    // it was opened, is where NCBI reads mapped bytes that the system no
+    // longer gives and ends by SIGBUS: LOSAT's own error,
+    // [`SeqDbError::Read`] ("cannot be read"; line WQA D18, 2026-11-21).
     /// Fills `buf` with the bytes at `offset`.
     pub fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<(), SeqDbError> {
         let end = offset.checked_add(buf.len() as u64);
         if end.is_none_or(|end| end > self.len) {
+            if self.zero_page && end.is_some_and(|end| end <= mapped_length(self.len)) {
+                return self.read_exact_at_zero_page(buf, offset);
+            }
             return Err(SeqDbError::Format {
                 path: self.path.clone(),
                 message: format!(
@@ -172,11 +294,87 @@ impl DbFile {
                 ),
             });
         }
+        if self.in_order
+            && !buf.is_empty()
+            && buf.len() < IN_ORDER_WINDOW
+            && self.read_from_window(buf, offset)
+        {
+            return Ok(());
+        }
         self.read_exact_at_impl(buf, offset)
-            .map_err(|source| SeqDbError::Io {
+            .map_err(|source| SeqDbError::Read {
                 path: self.path.clone(),
                 source,
             })
+    }
+
+    /// Cold path for [`DbFile::read_exact_at`] when a range crosses `self.len` but stays within
+    /// `mapped_length(self.len)`: reads the held prefix from the file and zero-fills the tail of
+    /// the last 4 KiB page.
+    #[cold]
+    #[inline(never)]
+    fn read_exact_at_zero_page(&self, buf: &mut [u8], offset: u64) -> Result<(), SeqDbError> {
+        let held = self.len.saturating_sub(offset).min(buf.len() as u64) as usize;
+        if held > 0 {
+            self.read_exact_at_impl(&mut buf[..held], offset)
+                .map_err(|source| SeqDbError::Read {
+                    path: self.path.clone(),
+                    source,
+                })?;
+        }
+        buf[held..].fill(0);
+        Ok(())
+    }
+
+    /// Fills `buf` with the bytes at `offset` (inside the file) from a window of this thread's
+    /// reads in OID order ([`in_order_reads`]), the window read first where none holds them;
+    /// false where the thread does not read in order or the window cannot be read.
+    fn read_from_window(&self, buf: &mut [u8], offset: u64) -> bool {
+        IN_ORDER.with_borrow_mut(|reads| {
+            if reads.depth == 0 {
+                return false;
+            }
+            reads.tick += 1;
+            let end = offset + buf.len() as u64;
+            let held = reads.windows.iter().position(|window| {
+                window.file == self.id
+                    && window.start <= offset
+                    && end <= window.start + window.bytes.len() as u64
+            });
+            let at = match held {
+                Some(at) => at,
+                None => {
+                    let at = if reads.windows.len() < IN_ORDER_WINDOWS {
+                        reads.windows.push(Window {
+                            file: 0,
+                            start: 0,
+                            bytes: Vec::new(),
+                            used: 0,
+                        });
+                        reads.windows.len() - 1
+                    } else {
+                        let least = reads.windows.iter().enumerate().min_by_key(|(_, w)| w.used);
+                        least.map_or(0, |(at, _)| at)
+                    };
+                    let window = &mut reads.windows[at];
+                    // `end` is inside the file (`read_exact_at`), so the window holds the read.
+                    let len = (self.len - offset).min(IN_ORDER_WINDOW as u64) as usize;
+                    window.file = 0;
+                    window.bytes.resize(len, 0);
+                    if self.read_exact_at_impl(&mut window.bytes, offset).is_err() {
+                        return false;
+                    }
+                    window.file = self.id;
+                    window.start = offset;
+                    at
+                }
+            };
+            let window = &mut reads.windows[at];
+            window.used = reads.tick;
+            let from = (offset - window.start) as usize;
+            buf.copy_from_slice(&window.bytes[from..from + buf.len()]);
+            true
+        })
     }
 
     /// The bytes of `start..end` as a new buffer.
@@ -184,10 +382,11 @@ impl DbFile {
         self.read_range_in(start, end, RangeBuffer::New)
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `read_range` into a buffer taken from or sized
-    /// by `utils::x_mapped::X_BYTES.x_filled` (a mapped buffer from 1 MiB on, given back with
-    /// `x_mapped::X_BYTES.give`; a buffer of the pool is zeroed only past the bytes it holds).
-    /// No NCBI counterpart: only where the bytes are kept.
+    /// No NCBI counterpart (only where the bytes are kept): `read_range` into a buffer taken from
+    /// or sized by `utils::x_mapped::X_BYTES.x_filled` when `x_is_mapped(len)` holds (a mapped
+    /// buffer from `X_MAPPED_FROM` bytes on 64-bit glibc, given back with `X_BYTES.give`, zeroed
+    /// only past the bytes it already held), and a new buffer (`vec![0u8; len]`) otherwise. Used
+    /// by `LOSAT_X_BNMAPPED` and by pooled single-sequence reads (`SeqDb::x_read_sequence_pooled`).
     pub fn x_read_range_mapped(&self, start: u64, end: u64) -> Result<Vec<u8>, SeqDbError> {
         self.read_range_in(start, end, RangeBuffer::Mapped)
     }
@@ -213,32 +412,16 @@ impl DbFile {
         end: u64,
         buffer: RangeBuffer<'_>,
     ) -> Result<Vec<u8>, SeqDbError> {
-        if end < start {
-            return Err(SeqDbError::Format {
-                path: self.path.clone(),
-                message: format!("byte range {start}..{end} ends before it starts"),
-            });
-        }
         // Checked before the buffer is allocated: a corrupt offset must not
         // ask for gigabytes.
-        if end > self.len {
-            return Err(SeqDbError::Format {
-                path: self.path.clone(),
-                message: format!(
-                    "byte range {start}..{end} passes the end of the file ({} bytes)",
-                    self.len
-                ),
-            });
-        }
-        let len = usize::try_from(end - start).map_err(|_| SeqDbError::Format {
-            path: self.path.clone(),
-            message: format!("byte range {start}..{end} does not fit in memory"),
-        })?;
+        let len = self.range_len(start, end)?;
         // A buffer of the pool or of the worker keeps the bytes its last read left in it, and only
         // the bytes past them are zeroed before the read writes them all.
         let mut buf = match buffer {
-            RangeBuffer::New => vec![0u8; len],
-            RangeBuffer::Mapped => crate::utils::x_mapped::X_BYTES.x_filled(len, 0u8),
+            RangeBuffer::Mapped if crate::utils::x_mapped::x_is_mapped(len) => {
+                crate::utils::x_mapped::X_BYTES.x_filled(len, 0u8)
+            }
+            RangeBuffer::New | RangeBuffer::Mapped => vec![0u8; len],
             RangeBuffer::Given(kept) => {
                 crate::utils::x_mapped::X_BYTES.x_filled_kept(kept, len, 0u8)
             }
@@ -247,16 +430,50 @@ impl DbFile {
         Ok(buf)
     }
 
+    /// No NCBI counterpart (NCBI lends a pointer into its mapping of the file): the bytes of
+    /// `start..end` lent to `read`, with `read_range`'s errors in the same order. They are read
+    /// into this thread's own buffer, which keeps its room from one read to the next, so that a
+    /// reader of one record per sequence (a header, `Volume::with_header_record`) allocates
+    /// nothing per record; the thread holds the room of the longest range it was lent. A `read`
+    /// that itself reads a range here is lent a buffer of its own.
+    pub fn with_range<T>(
+        &self,
+        start: u64,
+        end: u64,
+        read: impl FnOnce(&[u8]) -> T,
+    ) -> Result<T, SeqDbError> {
+        thread_local! {
+            static LENT: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+        }
+        let mut buf = LENT.take();
+        let lent = self.range_len(start, end).and_then(|len| {
+            buf.clear();
+            buf.reserve_exact(len);
+            buf.resize(len, 0);
+            self.read_exact_at(&mut buf, start)
+        });
+        let out = lent.map(|()| read(&buf));
+        LENT.set(buf);
+        out
+    }
+
     /// The checks of `read_range(start, end)` before its buffer
     /// is allocated, with the same errors in the same order, without the read.
     pub fn x_check_range(&self, start: u64, end: u64) -> Result<(), SeqDbError> {
+        self.range_len(start, end).map(|_| ())
+    }
+
+    /// The length of the range `start..end`, or the error of a range that ends before it
+    /// starts, passes the end of the file or does not fit in memory: the checks of every read of
+    /// a range (`read_range`, `with_range`, `x_check_range`).
+    fn range_len(&self, start: u64, end: u64) -> Result<usize, SeqDbError> {
         if end < start {
             return Err(SeqDbError::Format {
                 path: self.path.clone(),
                 message: format!("byte range {start}..{end} ends before it starts"),
             });
         }
-        if end > self.len {
+        if end > self.readable_len() {
             return Err(SeqDbError::Format {
                 path: self.path.clone(),
                 message: format!(
@@ -268,8 +485,7 @@ impl DbFile {
         usize::try_from(end - start).map_err(|_| SeqDbError::Format {
             path: self.path.clone(),
             message: format!("byte range {start}..{end} does not fit in memory"),
-        })?;
-        Ok(())
+        })
     }
 
     /// The whole file.
@@ -318,3 +534,12 @@ impl DbFile {
         file.read_exact(buf)
     }
 }
+
+/// The tests' files whose bytes the system does not give: `DbFile::open` of a path listed here
+/// reads, in place of the file, through a handle that the test names (a directory's, whose read
+/// fails with EISDIR; a file shorter than the listed one, whose read past its end fails), with
+/// the listed file's length. A test reaches the reads of `DbFile` through the readers that open
+/// the file (`SeqDb::has_parsed_seqids`, `SeqDb::deflines`).
+#[cfg(all(test, target_os = "linux"))]
+#[path = "file_refused_reads_tests.rs"]
+pub(crate) mod refused_reads;

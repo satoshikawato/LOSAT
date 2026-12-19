@@ -1,21 +1,7 @@
 //! tblastn's lookup scan on presence bytes (`LOSAT_X_TBNSCANBYTE`, in the strict set;
 //! `src/algorithm/tblastx/x_scan_byte.rs`) on whole searches.
 //!
-//! NCBI reference: c++/src/algo/blast/core/blast_aascan.c:75-127
-//! ```c
-//! for (s = s_first; s <= s_last; s++) {
-//!     index = ComputeTableIndexIncremental(word_length, lookup->charsize, lookup->mask, s, index);
-//!     if (PV_TEST(pv, index, PV_ARRAY_BTS)) {
-//!         numhits = bbc[index].num_used;
-//!         if (numhits <= (array_size - totalhits)) {
-//!             ...
-//!         } else {
-//!             s_range[1] = (Int4)(s - subject->sequence);
-//!             return totalhits;
-//!         }
-//!     }
-//! }
-//! ```
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 //! The switch's scan returns NCBI's offset pairs and scan range on every call (the unit test
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects` compares the calls of both forms), so a search
 //! with it gives the report of the scan before it (`LOSAT_X_TBNSCANBYTE=0`) and takes as many scan
@@ -24,10 +10,14 @@
 //! WebAssembly, as before on aarch64; `=2` takes the plain loops on any CPU for every table and
 //! `=3` for sparse tables only. It is off with `=0`;
 //! it acts in the unit path, which every search takes. These tests compare the reports and read the
-//! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs=` line (`LOSAT_X_STATS=1`), the
+//! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps=` line (`LOSAT_X_STATS=1`), the
 //! `[X_STATS] TBNSCANBF` line of the branch-free scan before it. `LOSAT_X_CHAINRUN` (in the strict
 //! set) writes a chain's first pairs as one run in the AVX2 copy; `runs=` counts the scan calls
-//! whose copy did, and `the_chain_runs_change_no_report` compares it with `=0`.
+//! whose copy did, and `the_chain_runs_change_no_report` compares it with `=0`. `LOSAT_X_LISTSTEP`
+//! (in the strict set) writes a block's candidate list several words a step in the AVX2 candidate
+//! stage; `steps=` counts the scan calls that did, and `the_list_steps_change_no_report` compares it
+//! with `=0`. The same searches check `LOSAT_X_TBNHITSTEP` (in the strict set), the two-hit loop of
+//! the units after the scan (`the_hit_steps_change_no_report`).
 //!
 //! The queries are the first protein of `tests/fasta/PemoMJNVA.faa` (few candidate words, a sparse
 //! table) and all 115 of them (four query batches, no sparse table; the offset array fills, so the
@@ -146,11 +136,13 @@ fn avx2() -> bool {
 
 const OFF: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "0");
 const CHAINRUN_OFF: (&str, &str) = ("LOSAT_X_CHAINRUN", "0");
+const LISTSTEP_OFF: (&str, &str) = ("LOSAT_X_LISTSTEP", "0");
+const HITSTEP_OFF: (&str, &str) = ("LOSAT_X_TBNHITSTEP", "0");
 const PLAIN: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "2");
 const SPARSE: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "3");
 const RESUME_OFF: (&str, &str) = ("LOSAT_X_TBNSCANRESUME", "0");
 
-// NCBI reference: c++/src/algo/blast/core/blast_aascan.c:75-127 (above). Each search gives the
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (above). Each search gives the
 // report of the scan before the switch with the switch on (the default; =2, the plain loops), at
 // one and four threads; the lines say which scan ran, and at one thread every scan took the same
 // number of calls (with the offset array of the scan before: `LOSAT_X_TBNSCANRESUME=0`, whose
@@ -239,7 +231,7 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
     }
 }
 
-// NCBI reference: c++/src/algo/blast/core/blast_aascan.c:99-115 (the copy of a cell's hits). The
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-115 (the copy of a cell's hits). The
 // AVX2 copy writes the first `X_CHAIN_RUN` pairs of a chain as one run (`LOSAT_X_CHAINRUN`, on by
 // default; the unit test `x_scan_byte_equals_ncbi_scan_on_random_subjects` compares its calls with
 // NCBI's scan and with the copy before): every search gives the report of `=0`, at one and four
@@ -281,6 +273,80 @@ fn the_chain_runs_change_no_report() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90 (the presence test of
+// each word). The AVX2 candidate stage lists a block's candidates several words a step
+// (`LOSAT_X_LISTSTEP`, on by default; the unit test `indexes_and_presence_equal_the_rolled_index_and_pv`
+// compares its candidates with the rolled index and `pv`): every search gives the report of `=0`,
+// at one and four threads, with the same scan calls; with AVX2 every call of the default listed in
+// steps (`steps=` = `calls=`), with `=0` none, and without AVX2 nothing changes.
+#[test]
+fn the_list_steps_change_no_report() {
+    for query in queries() {
+        let (expected, stderr) = tblastn(query, 1, &[LISTSTEP_OFF]);
+        assert!(
+            !expected.is_empty(),
+            "{query:?}: the search must report hits"
+        );
+        let off = byte_scans(&stderr).map(|(counts, _)| counts);
+        let steps_off = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
+        assert!(
+            steps_off.is_none_or(|[steps]| steps == 0),
+            "{query:?}: =0 listed in steps"
+        );
+        for threads in [1, 4] {
+            let (report, stderr) = tblastn(query, threads, &[]);
+            assert!(
+                report == expected,
+                "{query:?}: {threads} threads: LOSAT_X_LISTSTEP changed the report"
+            );
+            let on = byte_scans(&stderr).map(|(counts, _)| counts);
+            if threads == 1 {
+                assert_eq!(on, off, "{query:?}: the same scan units and calls");
+            }
+            let steps = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
+            if avx2() {
+                let [_, calls] = on.expect("a TBNSCANBYTE line with AVX2");
+                assert_eq!(
+                    steps,
+                    Some([calls]),
+                    "{query:?}: every call listed in steps"
+                );
+                assert!(calls > 0, "{query:?}");
+            } else {
+                assert!(steps.is_none_or(|[steps]| steps == 0), "{query:?}: no AVX2");
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-552 (the tests of each hit
+// of the two-hit loop). The units' loop takes each hit's outcomes from one compare, two hits a step
+// (`LOSAT_X_TBNHITSTEP`, on by default; the unit tests of `tblastn/x_tbn_hitbf.rs` compare it with
+// the loop before and with the reference's statements on random tables): every search gives the
+// report of `=0`, at one and four threads, with the same scan calls.
+#[test]
+fn the_hit_steps_change_no_report() {
+    for query in queries() {
+        let (expected, stderr) = tblastn(query, 1, &[HITSTEP_OFF]);
+        assert!(
+            !expected.is_empty(),
+            "{query:?}: the search must report hits"
+        );
+        let off = byte_scans(&stderr).map(|(counts, _)| counts);
+        for threads in [1, 4] {
+            let (report, stderr) = tblastn(query, threads, &[]);
+            assert!(
+                report == expected,
+                "{query:?}: {threads} threads: LOSAT_X_TBNHITSTEP changed the report"
+            );
+            if threads == 1 {
+                let on = byte_scans(&stderr).map(|(counts, _)| counts);
+                assert_eq!(on, off, "{query:?}: the same scan units and calls");
+            }
+        }
+    }
+}
+
 const PAIRCAP_OFF: (&str, &str) = ("LOSAT_X_TBNPAIRCAP", "0");
 
 /// The scan calls of whichever scan line `stderr` holds.
@@ -291,12 +357,7 @@ fn scan_calls(stderr: &str) -> u64 {
         .expect("a scan line")[1]
 }
 
-// NCBI reference: c++/src/algo/blast/core/lookup_wrap.c:264-266
-// ```c
-//    case eAaLookupTable:
-//       offset_array_size = OFFSET_ARRAY_SIZE +
-//          ((BlastAaLookupTable*)lookup->lut)->longest_chain;
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-266
 // `LOSAT_X_TBNPAIRCAP` (in the strict set) gives the offset array 32768 + the longest chain where
 // that is less than 1024 x the longest chain (`=0`), and `LOSAT_X_TBNSCANRESUME` (in the strict
 // set) NCBI's 4096 + the longest chain to the scan on presence bytes, whose calls resume in the

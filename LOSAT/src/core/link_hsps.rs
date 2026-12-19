@@ -18,22 +18,8 @@
 //! sort it by score (`Blast_HSPListSortByScore`) as `BLAST_LinkHsps` does.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1760-1814
-//! ```c
-//!    /* Remove any information on number of linked HSPs from previous
-//!       linking. */
-//!    for (index = 0; index < hsp_list->hspcnt; ++index)
-//!        hsp_list->hsp_array[index]->num = 1;
-//!
-//!    /* Link up the HSP's for this hsp_list. */
-//!    if (link_hsp_params->longest_intron <= 0) {
-//!        s_BlastEvenGapLinkHSPs(program_number, hsp_list, query_info,
-//!                              subject_length, sbp, link_hsp_params,
-//!                              gapped_calculation);
-//! ...
-//!    /* Sort the HSP array by score */
-//!    Blast_HSPListSortByScore(hsp_list);
-//! ```
 
+use crate::core::blast_util::ncbi_int4_from_double;
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use std::cmp::Ordering;
 
@@ -42,14 +28,6 @@ use crate::stats::sum_statistics::{gap_decay_divisor, ncbi_large_gap_sum_e, smal
 use crate::stats::KarlinParams;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_parameters.h:66-71
-// ```c
-// #define BLAST_GAP_PROB 0.5         /**< Gap probability for ungapped search */
-// #define BLAST_GAP_PROB_GAPPED 1.0  /**< Gap probability for gapped search */
-// #define BLAST_GAP_DECAY_RATE 0.5   /**< Gap decay rate for ungapped search */
-// #define BLAST_GAP_DECAY_RATE_GAPPED 0.1/**< Gap decay rate for gapped search */
-// #define BLAST_GAP_SIZE 40          /**< Default gap size */
-// #define BLAST_OVERLAP_SIZE 9      /**< Default overlap size */
-// ```
 // With a gap probability of 1, the preliminary stage (which also links with small gaps) never
 // takes a large-gap set of more than one HSP (`1 - gap_prob == 0` gives it `INT4_MAX`); the
 // traceback links with large gaps only and does not divide by the probability. `BLAST_GAP_SIZE`
@@ -63,29 +41,42 @@ pub(crate) const BLAST_GAP_DECAY_RATE_GAPPED: f64 = 0.1;
 /// `BLAST_GAP_DECAY_RATE`, the gap decay rate of an ungapped search.
 pub(crate) const BLAST_GAP_DECAY_RATE: f64 = 0.5;
 
+/// The largest gap of the uneven-gap linking (`BlastLinkHSPParameters::longest_intron`, in letters
+/// of the translated sequence) that a search with sum statistics gets from `-max_intron_length`
+/// (`BlastHitSavingOptions::longest_intron`, in nucleotides), for the translated searches other
+/// than TBLASTX (BLASTX, TBLASTN and its `-in_pssm` search). `None`: NCBI frees the linking
+/// parameters and clears `params->do_sum_stats`, so the search runs as it does without sum
+/// statistics (a gapped search with a value of 1 to 4). 0 (an ungapped search with a value up to
+/// 4): the even-gap linking (`BLAST_LinkHsps`, link_hsps.c:1779 `longest_intron <= 0`).
+///
+/// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:77-78
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:788-815
+/// The command line refuses a negative value, as NCBI's does; a search strategy can carry any
+/// `int` (`LongestIntronLength`), and the subtraction of 2 passes the range of `Int4` for the
+/// two smallest values, where NCBI's arithmetic is undefined: LOSAT computes the difference in 64
+/// bits (its mathematical value) and NCBI's division of it, which truncates toward zero as Rust's
+/// does and falls in the range of `Int4` again.
+pub(crate) fn translated_longest_intron(max_intron_length: i32, gapped: bool) -> Option<i32> {
+    const DEFAULT_LONGEST_INTRON: i32 = 122;
+    // Within the range of `i32`: |(i32::MIN - 2) / 3| < 2^31.
+    let max_protein_gap = ((i64::from(max_intron_length) - 2) / 3) as i32;
+    if !gapped {
+        Some(max_protein_gap.max(0))
+    } else if max_intron_length == 0 {
+        Some((DEFAULT_LONGEST_INTRON - 2) / 3)
+    } else if max_protein_gap <= 0 {
+        None
+    } else {
+        Some(max_protein_gap)
+    }
+}
+
 /// The linking parameters (`BlastLinkHSPParameters`) of a protein search with sum statistics and
 /// even-gap linking: a gapped one (`preliminary`, `traceback`; psiblast) or an ungapped one
 /// (`ungapped`; BLASTX), and whether the query is translated.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:609-617
-/// ```c
-///    if (program_number == eBlastTypeBlastn || !gapped_calculation) {
-///       params->gap_prob = BLAST_GAP_PROB;
-///       params->gap_decay_rate = BLAST_GAP_DECAY_RATE;
-///    } else {
-///       params->gap_prob = BLAST_GAP_PROB_GAPPED;
-///       params->gap_decay_rate = BLAST_GAP_DECAY_RATE_GAPPED;
-///    }
-///    params->gap_size = BLAST_GAP_SIZE;
-///    params->overlap_size = BLAST_OVERLAP_SIZE;
-/// ```
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:609-618
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:633-637
-/// ```c
-///    if (gapped_calculation) {
-///       /* FIXME, is this correct?? */
-///       hit_params->link_hsp_params->cutoff_small_gap =
-///                                 word_params->cutoff_score_min;
-/// ```
 /// A gapped search sets no `cutoff_big_gap` (`CalculateLinkHSPCutoffs` runs only for ungapped
 /// searches, blast_engine.c:1448-1455), so it stays at the 0 of the `calloc`. The preliminary stage
 /// sets `cutoff_small_gap` to the smallest cutoff of the initial words
@@ -110,6 +101,10 @@ pub(crate) struct EvenGapLinkParams {
     /// `s_RevCompareHSPsTbx` and at the end by `s_FwdCompareHSPsTransl` (`even_gap_link_hsps`
     /// says why NCBI's `s_RevCompareHSPsTransl` before it changes nothing).
     pub(crate) query_translated: bool,
+    /// `Blast_SubjectIsTranslated` (TBLASTN's ungapped search): the subject length passed to the
+    /// linking is in nucleotides, and each query frame divides it and the context's length
+    /// adjustment by `CODON_LENGTH` (`link_frame`).
+    pub(crate) subject_translated: bool,
 }
 
 impl EvenGapLinkParams {
@@ -131,6 +126,7 @@ impl EvenGapLinkParams {
             cutoff_small_gap: 0,
             cutoff_big_gap: 0,
             query_translated: false,
+            subject_translated: false,
         }
     }
 
@@ -145,12 +141,22 @@ impl EvenGapLinkParams {
             cutoff_small_gap: cutoffs.cutoff_small_gap,
             cutoff_big_gap: cutoffs.cutoff_big_gap,
             query_translated,
+            subject_translated: false,
         }
     }
 
-    /// The query frame of the linking a context belongs to: `context / strand_factor`
-    /// (link_hsps.c:513; `strand_factor` is 3 for a translated query, else 1), with the division
-    /// by a constant.
+    /// The parameters of TBLASTN's ungapped linking with one subject: `ungapped` with a protein
+    /// query and a translated subject.
+    pub(crate) fn ungapped_translated_subject(cutoffs: LinkCutoffs) -> Self {
+        Self {
+            subject_translated: true,
+            ..Self::ungapped(cutoffs, false)
+        }
+    }
+
+    /// The query frame of the linking a context belongs to: the context divided by `strand_factor`
+    /// (link_hsps.c:513; `strand_factor` is 3 for a translated query, else 1), with the division by
+    /// a constant.
     fn query_frame(&self, context: usize) -> usize {
         if self.query_translated {
             context / 3
@@ -175,88 +181,16 @@ pub(crate) struct LinkCutoffs {
 /// `gap_decay_rate` `BLAST_GAP_DECAY_RATE`, blast_parameters.c:609-617).
 /// `kbp` is the Karlin block of the context with the smallest positive Lambda
 /// (`s_BlastFindSmallestLambda` on `sbp->kbp`); `avg_query_length` NCBI's average of the
-/// contexts' lengths, `(contexts[last].query_offset + contexts[last].query_length - 1) /
-/// (last_context + 1)`; `subject_length` the subject's length as the search gives it
+/// contexts' lengths: the last context's `query_offset` plus its `query_length`, less 1, divided
+/// by one more than `last_context`; `subject_length` the subject's length as the search gives it
 /// (`seq_arg.seq->length`, in nucleotides for a translated subject); `db_length`
 /// `BlastSeqSrcGetTotLen`; `subject_translated` `Blast_SubjectIsTranslated` (or RPS-TBLASTN);
 /// `cutoff_score_min` gives `word_params->cutoff_score_min`, which NCBI reads only for a search
 /// space of more than 8 windows. NCBI then multiplies both cutoffs by
-/// `(Int4)sbp->scale_factor`, which is 1 in the searches that call this (BLASTX and TBLASTX;
+/// `sbp->scale_factor` cast to `Int4`, which is 1 in the searches that call this (BLASTX and TBLASTX;
 /// only an RPS search scales its matrix), so the factor is left out.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:1011-1081
-/// ```c
-///     /* Get KarlinBlk for context with smallest lambda (still greater than zero) */
-///     s_BlastFindSmallestLambda(sbp->kbp, query_info, &kbp);
-///     if (!kbp)
-///         return;
-///
-///     window_size
-///         = link_hsp_params->gap_size + link_hsp_params->overlap_size + 1;
-///     gap_prob = link_hsp_params->gap_prob = BLAST_GAP_PROB;
-///     gap_decay_rate = link_hsp_params->gap_decay_rate;
-///     /* Use average query length */
-///
-///     query_length =
-///         (query_info->contexts[query_info->last_context].query_offset +
-///         query_info->contexts[query_info->last_context].query_length - 1)
-///         / (query_info->last_context + 1);
-///
-///     if (Blast_SubjectIsTranslated(program) || program == eBlastTypeRpsTblastn) {
-///         /* Lengths in subsequent calculations should be on the protein scale */
-///         subject_length /= CODON_LENGTH;
-///         db_length /= CODON_LENGTH;
-///     }
-///
-///
-///     /* Subtract off the expected score. */
-///    expected_length = (Int4)BLAST_Nint(log(kbp->K*((double) query_length)*
-///                                     ((double) subject_length))/(kbp->H));
-///    query_length = query_length - expected_length;
-///
-///    subject_length = subject_length - expected_length;
-///    query_length = MAX(query_length, 1);
-///    subject_length = MAX(subject_length, 1);
-///
-///    /* If this is a database search, use database length, else the single
-///       subject sequence length */
-///    if (db_length > subject_length) {
-///       y_variable = log((double) (db_length)/(double) subject_length)*(kbp->K)/
-///          (gap_decay_rate);
-///    } else {
-///       y_variable = log((double) (subject_length + expected_length)/
-///                        (double) subject_length)*(kbp->K)/(gap_decay_rate);
-///    }
-///
-///    search_sp = ((Int8) query_length)* ((Int8) subject_length);
-///    x_variable = 0.25*y_variable*((double) search_sp);
-///
-///    /* To use "small" gaps the query and subject must be "large" compared to
-///       the gap size. If small gaps may be used, then the cutoff values must be
-///       adjusted for the "bayesian" possibility that both large and small gaps
-///       are being checked for. */
-///
-///    if (search_sp > 8*window_size*window_size) {
-///       x_variable /= (1.0 - gap_prob + kEpsilon);
-///       link_hsp_params->cutoff_big_gap =
-///          (Int4) floor((log(x_variable)/kbp->Lambda)) + 1;
-///       x_variable = y_variable*(window_size*window_size);
-///       x_variable /= (gap_prob + kEpsilon);
-///       link_hsp_params->cutoff_small_gap =
-///          MAX(word_params->cutoff_score_min,
-///              (Int4) floor((log(x_variable)/kbp->Lambda)) + 1);
-///    } else {
-///       link_hsp_params->cutoff_big_gap =
-///          (Int4) floor((log(x_variable)/kbp->Lambda)) + 1;
-///       /* The following is equivalent to forcing small gap rule to be ignored
-///          when linking HSPs. */
-///       link_hsp_params->gap_prob = 0;
-///       link_hsp_params->cutoff_small_gap = 0;
-///    }
-///
-///    link_hsp_params->cutoff_big_gap *= (Int4)sbp->scale_factor;
-///    link_hsp_params->cutoff_small_gap *= (Int4)sbp->scale_factor;
-/// ```
 pub(crate) fn calculate_link_hsp_cutoffs(
     kbp: &KarlinParams,
     avg_query_length: i32,
@@ -270,25 +204,41 @@ pub(crate) fn calculate_link_hsp_cutoffs(
     let gap_prob = BLAST_GAP_PROB;
     let gap_decay_rate = BLAST_GAP_DECAY_RATE;
     let mut query_length = avg_query_length;
+    // NCBI's `Int4` subject length, widened (`SubjectPos`): the same below 2^31.
     let (mut subject_length, db_length) = if subject_translated {
-        ((subject_length / 3) as i32, db_length / 3)
+        (subject_length / 3, db_length / 3)
     } else {
-        (subject_length as i32, db_length)
+        (subject_length, db_length)
     };
-    // `BLAST_Nint`: rounds half away from zero.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/ncbi_math.c:437-441 (`BLAST_Nint` rounds
+    // half away from zero and converts to `long`)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:1036-1037 (the `(Int4)`
+    // of that `long`)
+    // An average query length of 0 makes the logarithm -inf: NCBI's `long` is then LONG_MIN (x86-64
+    // cvttsd2si; aarch64 saturates to the same value) and its low 32 bits, the `Int4`, are 0. Rust's
+    // `as i64` saturates to the same LONG_MIN and `as i32` keeps the same low bits; a direct `as i32`
+    // would give i32::MIN. Finite values in range convert the same either way.
     let expected = (kbp.k * query_length as f64 * subject_length as f64).glibc_ln() / kbp.h;
-    let expected_length = (expected + if expected >= 0.0 { 0.5 } else { -0.5 }) as i32;
+    let expected_length = (expected + if expected >= 0.0 { 0.5 } else { -0.5 }) as i64 as i32;
     query_length = (query_length - expected_length).max(1);
-    subject_length = (subject_length - expected_length).max(1);
-    let y_variable = if db_length > subject_length as i64 {
+    subject_length = (subject_length - i64::from(expected_length)).max(1);
+    let y_variable = if db_length > subject_length {
         (db_length as f64 / subject_length as f64).glibc_ln() * kbp.k / gap_decay_rate
     } else {
-        ((subject_length + expected_length) as f64 / subject_length as f64).glibc_ln() * kbp.k
+        ((subject_length + i64::from(expected_length)) as f64 / subject_length as f64).glibc_ln()
+            * kbp.k
             / gap_decay_rate
     };
-    let search_sp = query_length as i64 * subject_length as i64;
+    let search_sp = query_length as i64 * subject_length;
     let mut x_variable = 0.25 * y_variable * search_sp as f64;
-    let cutoff = |x: f64| (x.glibc_ln() / kbp.lambda).floor() as i32 + 1;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:1061-1072
+    // The `(Int4)` of `floor(log(x) / Lambda)` is NCBI's x86-64 conversion
+    // (`ncbi_int4_from_double`). Where the database is not longer than the subject less the
+    // expected length (one subject, for an expected length of 0), an expected length of 0 makes
+    // `y_variable` and `x_variable` 0 and the logarithm -inf, and a negative one makes them
+    // negative and the logarithm NaN; both convert to `INT_MIN`, so the big-gap cutoff is one more
+    // than `INT_MIN` (Rust's `as i32` would give 0 for NaN, a cutoff of 1).
+    let cutoff = |x: f64| ncbi_int4_from_double((x.glibc_ln() / kbp.lambda).floor()) + 1;
     let (gap_prob, cutoff_small_gap, cutoff_big_gap) = if search_sp > 8 * window_size * window_size
     {
         x_variable /= 1.0 - gap_prob + K_EPSILON;
@@ -307,14 +257,15 @@ pub(crate) fn calculate_link_hsp_cutoffs(
     }
 }
 
-/// One HSP as the linking reads it (`BlastHSP`): its context, its query and subject ranges
-/// (0-based, the end exclusive, `query.offset`/`query.end`, in the context's letters) and its raw
-/// score. The subject is not translated, so its frame is 0 for every HSP (a translated subject,
-/// TBLASTN's ungapped search, would add `subject.frame`: the sign splits the query frames and
-/// `s_RevCompareHSPsTbn` orders by it after the context).
+/// One HSP as the linking reads it (`BlastHSP`): its context, its subject frame
+/// (`subject.frame`: 0 for an untranslated subject; TBLASTN's ungapped search gives the frame of
+/// the translated subject, whose sign splits the query frames and orders the HSPs after the
+/// context in `s_RevCompareHSPsTbn`), its query and subject ranges (0-based, the end exclusive,
+/// `query.offset`/`query.end`, in the context's letters) and its raw score.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LinkHsp {
     pub(crate) context: usize,
+    pub(crate) subject_frame: i8,
     pub(crate) query_offset: i32,
     pub(crate) query_end: i32,
     pub(crate) subject_offset: i32,
@@ -347,36 +298,13 @@ pub(crate) struct LinkedHsp {
 const SMALL: usize = 0;
 const LARGE: usize = 1;
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:67-97 (LinkHSPStruct, BlastHSPLink)
-// ```c
-// typedef struct BlastHSPLink {
-//    struct LinkHSPStruct* link[eOrderingMethods]; /**< Best
-//                                            choice of HSP to link with */
-//    Int2  num[eOrderingMethods]; /**< number of HSP in the ordering. */
-//    Int4  sum[eOrderingMethods]; /**< Sum-Score of HSP. */
-//    double   xsum[eOrderingMethods]; /**< Sum-Score of HSP,
-//                                      multiplied by the appropriate Lambda. */
-//    Int4  changed; /**< Has the link been changed since previous access? */
-// } BlastHSPLink;
-// ...
-//    Int4 linked_to;     /**< Where this HSP is linked to? */
-//    Boolean linked_set;      /**< Is this HSp part of a linked set? */
-//    Boolean start_of_chain;  /**< If TRUE, this HSP starts a chain along the
-//                                "link" pointer. */
-//    Int4 q_offset_trim;   /**< Start of trimmed hsp in query */
-// ...
-//    ELinkOrderingMethod ordering_method; /**< Which method (max or
-//                                              no max for gaps) was
-//                                              used for this HSP? */
-//    struct LinkHSPStruct* prev;         /**< Previous HSP in a set, if any */
-//    struct LinkHSPStruct* next;         /**< Next HSP in a set, if any */
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:63-97 (LinkHSPStruct, BlastHSPLink)
 /// `LinkHSPStruct`; the links are slots of `even_gap_link_hsps`'s `nodes` (slot 0 is `hp_start`, the HSP of
 /// sorted position `i` is slot `i + 1`). `num` is NCBI's `Int2`: a set of more than 32,767 HSPs
-/// wraps on the store `H->hsp_link.num[index] = H_hsp_num+1` (an `Int4` converted to `Int2`,
-/// deterministic, so kept as NCBI's; the sums are `i64`, Owner 2026-10-10, as their `Int4`
-/// overflow is undefined), and every later reading takes the wrapped value: the sum statistics
-/// then give a set of a count below 1 the E-value 0 (`s_BlastSumP` returns 0 for `r < 1`).
+/// wraps on the store of `H_hsp_num` plus 1 into `H->hsp_link.num[index]` (an `Int4` converted to
+/// `Int2`, deterministic, so kept as NCBI's; the sums are `i64`, Owner 2026-10-10, as their `Int4`
+/// overflow is undefined), and every later reading takes the wrapped value: the sum statistics then
+/// give a set of a count below 1 the E-value 0 (`s_BlastSumP` returns 0 for `r < 1`).
 #[derive(Debug, Clone, Default)]
 struct Node {
     link: [Link; 2],
@@ -428,19 +356,8 @@ impl From<Option<usize>> for Link {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:100-109
-// ```c
-// typedef struct LinkHelpStruct {
-//   LinkHSPStruct* ptr;         /**< The HSP to which the info belongs */
-//   Int4 q_off_trim;            /**< query start of trimmed HSP */
-//   Int4 s_off_trim;            /**< subject start of trimmed HSP */
-//   Int4 sum[eOrderingMethods]; /**< raw score of linked set containing HSP(?) */
-//   Int4 maxsum1;               /**< threshold for stopping link attempts (?) */
-//   Int4 next_larger;           /**< offset into array of HelpStructs containing
-//                                    HSP with higher score, used in bailout
-//                                    calculations */
-// } LinkHelpStruct;
-// ```
-/// `LinkHelpStruct` (`maxsum1` is read only in NCBI's disabled `if(0)` test, so it is not kept).
+/// `LinkHelpStruct` (`maxsum1` is read only in a test that NCBI disables with the constant 0 as
+/// its condition, so it is not kept).
 #[derive(Debug, Clone, Copy, Default)]
 struct Helper {
     ptr: usize,
@@ -451,40 +368,12 @@ struct Helper {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:276-318
-// ```c
-// s_RevCompareHSPsTbn(const void *v1, const void *v2)
-// ...
-//    if (h1->context < h2->context)
-//       return -1;
-//    else if (h1->context > h2->context)
-//       return 1;
-//
-// 	if (SIGN(h1->subject.frame) != SIGN(h2->subject.frame))
-// ...
-// 	if (h1->query.offset < h2->query.offset)
-// 		return  1;
-// 	if (h1->query.offset > h2->query.offset)
-// 		return -1;
-// 	if (h1->query.end < h2->query.end)
-// 		return  1;
-// 	if (h1->query.end > h2->query.end)
-// 		return -1;
-// 	if (h1->subject.offset < h2->subject.offset)
-// 		return  1;
-// 	if (h1->subject.offset > h2->subject.offset)
-// 		return -1;
-// 	if (h1->subject.end < h2->subject.end)
-// 		return  1;
-// 	if (h1->subject.end > h2->subject.end)
-// 		return -1;
-// 	return 0;
-// ```
-/// `s_RevCompareHSPsTbn` (the subject frames are all 0), with the query frame (`frame1`, `frame2`:
-/// `context / strand_factor`) in place of `context`: `s_RevCompareHSPsTbx` (link_hsps.c:331-375)
-/// for a translated query, whose `NUM_FRAMES / 2` is the `strand_factor` 3.
-fn rev_compare_tbn(h1: &LinkHsp, frame1: usize, h2: &LinkHsp, frame2: usize) -> Ordering {
-    frame1
-        .cmp(&frame2)
+/// `s_RevCompareHSPsTbn`, with the HSPs' linking groups (`group1`, `group2`, `link_group`) in
+/// place of the context and the sign test of the subject frames: `s_RevCompareHSPsTbx`
+/// (link_hsps.c:331-375) for a translated query, whose `strand_factor` 3 is half of `NUM_FRAMES`.
+fn rev_compare_tbn(h1: &LinkHsp, group1: usize, h2: &LinkHsp, group2: usize) -> Ordering {
+    group1
+        .cmp(&group2)
         .then(h2.query_offset.cmp(&h1.query_offset))
         .then(h2.query_end.cmp(&h1.query_end))
         .then(h2.subject_offset.cmp(&h1.subject_offset))
@@ -492,50 +381,11 @@ fn rev_compare_tbn(h1: &LinkHsp, frame1: usize, h2: &LinkHsp, frame2: usize) -> 
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:197-224
-// ```c
-// s_RevCompareHSPs(const void *v1, const void *v2)
-// ...
-//    if (h1->context < h2->context)
-//       return -1;
-//    else if (h1->context > h2->context)
-//       return 1;
-//
-// 	if (h1->query.offset < h2->query.offset)
-// 		return  1;
-// 	if (h1->query.offset > h2->query.offset)
-// 		return -1;
-// 	/* Necessary in case both HSP's have the same query offset. */
-// 	if (h1->subject.offset < h2->subject.offset)
-// 		return 1;
-// 	if (h1->subject.offset > h2->subject.offset)
-// 		return -1;
-// 	return 0;
-// ```
 // `s_RevCompareHSPs` (and `s_RevCompareHSPsTransl`, link_hsps.c:226-262) compares the fields that
 // `s_FwdCompareHSPs` compares, in the other direction; `even_gap_link_hsps` explains why the stable
 // sort by `fwd_compare` alone gives the order of the two sorts.
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:119-144
-// ```c
-// s_FwdCompareHSPs(const void* v1, const void* v2)
-// ...
-//     if (h1->context < h2->context)
-//         return -1;
-//     if (h1->context > h2->context)
-//         return 1;
-//
-//     if (h1->query.offset < h2->query.offset)
-//         return -1;
-//     if (h1->query.offset > h2->query.offset)
-//         return 1;
-//     /* Necessary in case both HSP's have the same query offset. */
-//     if (h1->subject.offset < h2->subject.offset)
-//         return -1;
-//     if (h1->subject.offset > h2->subject.offset)
-//         return 1;
-//
-//     return 0;
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:119-146
 /// `s_FwdCompareHSPs`, and with a `strand_factor` of 3 `s_FwdCompareHSPsTransl`
 /// (link_hsps.c:157-188).
 fn fwd_compare(h1: &SortedHsp, h2: &SortedHsp) -> Ordering {
@@ -545,16 +395,51 @@ fn fwd_compare(h1: &SortedHsp, h2: &SortedHsp) -> Ordering {
         .then(h1.hsp.subject_offset.cmp(&h2.hsp.subject_offset))
 }
 
+/// The group of the HSPs that the linking links together, ascending as `s_RevCompareHSPsTbn`
+/// orders them: the query frame (the context divided by `strand_factor`), then the sign of the
+/// subject frame (0 for an untranslated subject; of two frames of different signs the larger frame
+/// has the larger sign). Taken once for each HSP, so that the sort compares one number.
+fn link_group(query_frame: usize, subject_frame: i8) -> usize {
+    query_frame * 3 + (subject_frame.signum() + 1) as usize
+}
+
 /// An HSP in the order of the first sort, with what the linking reads of it on every pass: its
-/// query frame (`context / strand_factor`) and the terms its score adds to a set's `xsum`,
-/// `score * kbp[context]->Lambda` and `kbp[context]->logK` (the same values NCBI computes on each
-/// pass, so the sums keep their bits).
+/// query frame (the context divided by `strand_factor`) and the terms its score adds to a set's
+/// `xsum`, the score times `kbp[context]->Lambda` and `kbp[context]->logK` (the same values NCBI
+/// computes on each pass, so the sums keep their bits).
 #[derive(Debug, Clone, Copy)]
 struct SortedHsp {
     hsp: LinkHsp,
     frame: usize,
     score_lambda: f64,
     log_k: f64,
+}
+
+/// `BLAST_LinkHsps`'s best e-value of a linked list sorted by score: the first HSP's, lowered by
+/// each later one below it (`<`: a NaN first e-value stays, a later NaN never takes its place);
+/// `None` for an empty list, which NCBI does not link. The one form of every linking's list
+/// (BLASTX's, TBLASTN's and the PSSM redo's).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1805-1809
+#[inline]
+pub(crate) fn linked_best_evalue(evalues: impl IntoIterator<Item = f64>) -> Option<f64> {
+    let mut evalues = evalues.into_iter();
+    let first = evalues.next()?;
+    Some(evalues.fold(
+        first,
+        |best, evalue| if evalue < best { evalue } else { best },
+    ))
+}
+
+/// `s_BlastUnevenGapLinkHSPs`'s test of a candidate set: whether the combined set's `evalue` is
+/// below NCBI's `MIN` macro of the best e-value and the candidate's (`common::ncbi_min_evalue`
+/// with the macro's arguments in its order), so that no candidate passes a NaN best e-value. The
+/// one form of BLASTX's and TBLASTN's uneven-gap linking.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1726-1730
+#[inline]
+pub(crate) fn link_candidate_wins(evalue: f64, best_evalue: f64, candidate_evalue: f64) -> bool {
+    evalue < crate::common::ncbi_min_evalue(candidate_evalue, best_evalue)
 }
 
 /// `BLAST_LinkHsps`'s linking of a list `items` in place: each item's linking view (`hsp`) is
@@ -584,9 +469,10 @@ pub(crate) fn link_in_place<T>(
 /// Links the HSPs of one subject (`s_BlastEvenGapLinkHSPs` for an untranslated subject) and
 /// gives `emit` the list NCBI builds, in its order: every HSP once, with its linked set's e-value
 /// and size. `contexts` gives the values of a context (`LinkHsp::context`); `subject_length` is the
-/// subject's length in letters. `contexts` is a trait object so that one copy of the linking serves
-/// every caller (a generic one was copied into each, which made the binary 35 KB larger and moved
-/// the default searches' code pages).
+/// subject's length in letters (in nucleotides for a translated subject,
+/// `EvenGapLinkParams::subject_translated`). `contexts` is a trait object so that one copy of the
+/// linking serves every caller (a generic one was copied into each, which made the binary 35 KB
+/// larger and moved the default searches' code pages).
 ///
 /// NCBI's `qsort` calls are stable sorts here (the comparators are partial: HSPs with the same
 /// start keep the order of the previous sort), as TBLASTX's port sorts them.
@@ -601,28 +487,7 @@ pub(crate) fn even_gap_link_hsps(
     if total_number_of_hsps == 0 {
         return;
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:468-493
-    // ```c
-    //    /* For convenience, include overlap size into the gap size */
-    // 	window_size = link_hsp_params->gap_size + link_hsp_params->overlap_size + 1;
-    //    trim_size = (link_hsp_params->overlap_size + 1) / 2;
-    // 	gap_prob = link_hsp_params->gap_prob;
-    // 	gap_decay_rate = link_hsp_params->gap_decay_rate;
-    // ...
-    //    /* Sort by (reverse) position. */
-    //    if (kTranslatedQuery) {
-    //       qsort(link_hsp_array,total_number_of_hsps,sizeof(LinkHSPStruct*),
-    //             s_RevCompareHSPsTbx);
-    //    } else {
-    //       qsort(link_hsp_array,total_number_of_hsps,sizeof(LinkHSPStruct*),
-    //             s_RevCompareHSPsTbn);
-    //    }
-    //
-    //    cutoff[0] = link_hsp_params->cutoff_small_gap;
-    //    cutoff[1] = link_hsp_params->cutoff_big_gap;
-    //
-    //    ignore_small_gaps = (cutoff[0] == 0);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:465-495
     // `link_hsp_params->gap_size` and `overlap_size` are the constants (`EvenGapLinkParams`); the
     // window of 50 is then the one every caller of `small_gap_sum_e` passes.
     let window_size = GAP_SIZE + OVERLAP_SIZE + 1;
@@ -633,17 +498,29 @@ pub(crate) fn even_gap_link_hsps(
     let ignore_small_gaps = params.cutoff_small_gap == 0;
     // `link_hsp_array`: the input positions in the order of `s_RevCompareHSPsTbn` (`Tbx`).
     let frame = |h: &LinkHsp| params.query_frame(h.context);
-    let mut order: Vec<usize> = (0..total_number_of_hsps).collect();
+    // Each entry holds an HSP's linking group (`link_group`, taken once for each HSP) in its high
+    // half and the HSP's input position in its low half: one array of the HSPs' number, as many
+    // subjects of few HSPs link one by one.
+    assert!(
+        u32::try_from(total_number_of_hsps).is_ok(),
+        "more HSPs than 32-bit positions"
+    );
+    let group = |entry: u64| (entry >> 32) as usize;
+    let position = |entry: u64| entry as u32 as usize;
+    let mut order: Vec<u64> = hsps
+        .iter()
+        .enumerate()
+        .map(|(i, h)| ((link_group(frame(h), h.subject_frame) as u64) << 32) | i as u64)
+        .collect();
     order.sort_by(|&a, &b| {
-        let (h1, h2) = (&hsps[a], &hsps[b]);
-        rev_compare_tbn(h1, frame(h1), h2, frame(h2))
+        rev_compare_tbn(&hsps[position(a)], group(a), &hsps[position(b)], group(b))
     });
     // Slot 0 is `hp_start`; the HSP at sorted position `i` is slot `i + 1`, read from a copy in that
     // order (one load where `hsps[order[i]]` takes two).
     let sorted: Vec<SortedHsp> = order
         .iter()
-        .map(|&i| {
-            let hsp = hsps[i];
+        .map(|&entry| {
+            let hsp = hsps[position(entry)];
             let c = contexts(hsp.context);
             SortedHsp {
                 hsp,
@@ -657,34 +534,6 @@ pub(crate) fn even_gap_link_hsps(
     let hsp_of = |slot: usize| -> &LinkHsp { &sorted[slot - 1].hsp };
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:510-536
-    // ```c
-    //    /* Put entries from different strands into separate 'query_frame's. */
-    //    {
-    //       Int4 cur_frame=0;
-    //       Int4 strand_factor = (kTranslatedQuery ? 3 : 1);
-    //       for (index=0;index<number_of_hsps;index++)
-    //       {
-    //         H=link_hsp_array[index];
-    //         H->start_of_chain = FALSE;
-    //         hp_frame_number[cur_frame]++;
-    //
-    //         H->prev= index ? link_hsp_array[index-1] : NULL;
-    //         H->next= index<(number_of_hsps-1) ? link_hsp_array[index+1] : NULL;
-    //         if (H->prev != NULL &&
-    //             ((H->hsp->context/strand_factor) !=
-    // 	     (H->prev->hsp->context/strand_factor) ||
-    //              (SIGN(H->hsp->subject.frame) != SIGN(H->prev->hsp->subject.frame))))
-    //         { /* If frame switches, then start new list. */
-    //            hp_frame_number[cur_frame]--;
-    //            hp_frame_number[++cur_frame]++;
-    //            hp_frame_start[cur_frame] = H;
-    //            H->prev->next = NULL;
-    //            H->prev = NULL;
-    //         }
-    //       }
-    //       num_query_frames = cur_frame+1;
-    //    }
-    // ```
     // (frame start slot, number of HSPs) of each query frame (a context, or the three contexts of a
     // strand of a translated query).
     let mut frames: Vec<(usize, usize)> = vec![(1, 0)];
@@ -694,7 +543,7 @@ pub(crate) fn even_gap_link_hsps(
         frames.last_mut().expect("one frame").1 += 1;
         nodes[slot].prev = Link::from((index > 0).then_some(slot - 1));
         nodes[slot].next = Link::from((index + 1 < total_number_of_hsps).then_some(slot + 1));
-        if index > 0 && sorted[index].frame != sorted[index - 1].frame {
+        if index > 0 && group(order[index]) != group(order[index - 1]) {
             frames.last_mut().expect("one frame").1 -= 1;
             frames.push((slot, 1));
             nodes[slot - 1].next = Link::NONE;
@@ -703,20 +552,6 @@ pub(crate) fn even_gap_link_hsps(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:538-552
-    // ```c
-    //    for (index=0;index<number_of_hsps;index++)
-    //    {
-    //        Int4 q_length, s_length;
-    //        H = link_hsp_array[index];
-    //        hsp = H->hsp;
-    //        q_length = (hsp->query.end - hsp->query.offset) / 4;
-    //        s_length = (hsp->subject.end - hsp->subject.offset) / 4;
-    //        H->q_offset_trim = hsp->query.offset + MIN(q_length, trim_size);
-    //        H->q_end_trim = hsp->query.end - MIN(q_length, trim_size);
-    //        H->s_offset_trim = hsp->subject.offset + MIN(s_length, trim_size);
-    //        H->s_end_trim = hsp->subject.end - MIN(s_length, trim_size);
-    //    }
-    // ```
     for slot in 1..=total_number_of_hsps {
         let hsp = *hsp_of(slot);
         let q_length = (hsp.query_end - hsp.query_offset) / 4;
@@ -729,11 +564,6 @@ pub(crate) fn even_gap_link_hsps(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:451-454
-    // ```c
-    //    lh_helper_size = MAX(1024,hsp_list->hspcnt+5);
-    //    lh_helper = (LinkHelpStruct *)
-    //       calloc(lh_helper_size, sizeof(LinkHelpStruct));
-    // ```
     let mut lh_helper: Vec<Helper> = vec![Helper::default(); total_number_of_hsps + 5];
 
     for &(frame_start, frame_count) in &frames {
@@ -752,24 +582,12 @@ pub(crate) fn even_gap_link_hsps(
                 gap_decay_rate,
                 cutoff,
                 ignore_small_gaps,
+                subject_translated: params.subject_translated,
             },
         );
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:988-1001
-    // ```c
-    //    if (kTranslatedQuery) {
-    //       qsort(link_hsp_array,total_number_of_hsps,sizeof(LinkHSPStruct*),
-    //             s_RevCompareHSPsTransl);
-    //       qsort(link_hsp_array, total_number_of_hsps,sizeof(LinkHSPStruct*),
-    //             s_FwdCompareHSPsTransl);
-    //    } else {
-    //       qsort(link_hsp_array,total_number_of_hsps,sizeof(LinkHSPStruct*),
-    //             s_RevCompareHSPs);
-    //       qsort(link_hsp_array, total_number_of_hsps,sizeof(LinkHSPStruct*),
-    //             s_FwdCompareHSPs);
-    //    }
-    // ```
     // The two sorts compare the same fields (the query frame, `query.offset`, `subject.offset`; the
     // offsets in the other direction), so a pair is equal under one exactly when it is equal under
     // the other. As stable sorts, the first keeps HSPs with equal fields in the slots' order and the
@@ -778,41 +596,7 @@ pub(crate) fn even_gap_link_hsps(
     let mut array: Vec<usize> = (1..=total_number_of_hsps).collect();
     array.sort_by(|&a, &b| fwd_compare(&sorted[a - 1], &sorted[b - 1]));
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1006-1080
-    // ```c
-    //    /* hook up the HSP's. */
-    // 	first_hsp = NULL;
-    // 	for (index=0, last_hsp=NULL;index<total_number_of_hsps; index++)
-    //    {
-    // 		H = link_hsp_array[index];
-    //
-    //       /* If this is not a single piece or the start of a chain, then Skip it. */
-    //       if (H->linked_set == TRUE && H->start_of_chain == FALSE)
-    // 			continue;
-    // ...
-    // 		if (H->hsp_link.link[ordering_method] == NULL)
-    // 		{
-    //          /* Grab the next HSP that is not part of a chain or the start of a chain */
-    // ...
-    // 		}
-    // 		else
-    // 		{
-    // 			/* The first one has the number of links correct. */
-    // 			num_links = H->hsp_link.num[ordering_method];
-    // 			link = H->hsp_link.link[ordering_method];
-    // 			while (link)
-    // 			{
-    // 				H->hsp->num = num_links;
-    //                 H->xsum = H->hsp_link.xsum[ordering_method];
-    // 				H->next = (LinkHSPStruct*) link;
-    // ...
-    // 			}
-    // 			/* Set these for last link in chain. */
-    // 			H->hsp->num = num_links;
-    // ...
-    //    for (index = 0, H = first_hsp; index < hsp_list->hspcnt; index++) {
-    //       hsp_list->hsp_array[index] = H->hsp;
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1006-1081
     // The list NCBI builds visits, in the array's order, each HSP that is not inside a chain,
     // and after a chain's head the rest of its chain.
     let mut emitted = 0usize;
@@ -824,7 +608,7 @@ pub(crate) fn even_gap_link_hsps(
         let method = usize::from(head.ordering_method);
         if head.link[method].get().is_none() {
             emit(LinkedHsp {
-                index: order[slot - 1],
+                index: position(order[slot - 1]),
                 evalue: head.evalue,
                 num: 1,
             });
@@ -835,7 +619,7 @@ pub(crate) fn even_gap_link_hsps(
         let mut current = Some(slot);
         while let Some(h) = current {
             emit(LinkedHsp {
-                index: order[h - 1],
+                index: position(order[h - 1]),
                 evalue: nodes[h].evalue,
                 num: num_links,
             });
@@ -858,9 +642,10 @@ struct LinkConstants {
     gap_decay_rate: f64,
     cutoff: [i64; 2],
     ignore_small_gaps: bool,
+    subject_translated: bool,
 }
 
-/// The linking of one query frame (`for (frame_index=0; ...)` of `s_BlastEvenGapLinkHSPs`).
+/// The linking of one query frame (the loop of `s_BlastEvenGapLinkHSPs` over `frame_index`, from 0).
 #[allow(clippy::too_many_arguments)]
 fn link_frame(
     nodes: &mut [Node],
@@ -879,33 +664,10 @@ fn link_frame(
         gap_decay_rate,
         cutoff,
         ignore_small_gaps,
+        subject_translated,
     } = k;
     let hsp_of = |slot: usize| -> &LinkHsp { &sorted[slot - 1].hsp };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:554-591
-    // ```c
-    //       hp_start = s_LinkHSPStructReset(hp_start);
-    //       hp_start->next = hp_frame_start[frame_index];
-    //       hp_frame_start[frame_index]->prev = hp_start;
-    //       number_of_hsps = hp_frame_number[frame_index];
-    //       query_context = hp_start->next->hsp->context;
-    //       length_adjustment = query_info->contexts[query_context].length_adjustment;
-    //       query_length = query_info->contexts[query_context].query_length;
-    //       query_length = MAX(query_length - length_adjustment, 1);
-    //       subject_length = subject_length_orig; /* in nucleotides even for tblast[nx] */
-    // ...
-    //       subject_length = MAX(subject_length - length_adjustment, 1);
-    //
-    //       lh_helper[0].ptr = hp_start;
-    //       lh_helper[0].q_off_trim = 0;
-    //       lh_helper[0].s_off_trim = 0;
-    //       lh_helper[0].maxsum1  = -10000;
-    //       lh_helper[0].next_larger  = 0;
-    // ...
-    //       first_pass=1;    /* do full search */
-    //       path_changed=1;
-    //       for (H=hp_start->next; H!=NULL; H=H->next)
-    //          H->hsp_link.changed=1;
-    // ```
     const HP_START: usize = 0;
     nodes[HP_START] = Node::default();
     nodes[HP_START].next = Link::some(frame_start);
@@ -915,9 +677,14 @@ fn link_frame(
     // frame of a translated query too (NCBI's `query_context`).
     let query_context = hsp_of(frame_start).context;
     let ctx = contexts(query_context);
-    let length_adjustment = ctx.length_adjustment;
+    let mut length_adjustment = ctx.length_adjustment;
     let query_length = (ctx.query_length - length_adjustment).max(1);
-    let subject_length = (subject_length_orig - length_adjustment).max(1);
+    let mut subject_length = subject_length_orig;
+    if subject_translated {
+        length_adjustment /= 3;
+        subject_length /= 3;
+    }
+    let subject_length = (subject_length - length_adjustment).max(1);
     let eff_searchsp = ctx.eff_searchsp;
 
     lh_helper[0].ptr = HP_START;
@@ -934,8 +701,9 @@ fn link_frame(
     }
 
     let score_of = |slot: usize| hsp_of(slot).score as i64;
-    // `H_hsp_xsum + score*kbp[H->hsp->context]->Lambda - kbp[H->hsp->context]->logK`, added in
-    // C's order: the score's term first, then logK subtracted.
+    // `H_hsp_xsum` plus the score times `kbp[H->hsp->context]->Lambda`, minus
+    // `kbp[H->hsp->context]->logK`, added in C's order: the score's term first, then logK
+    // subtracted.
     let add_xsum = |h_hsp_xsum: f64, slot: usize| {
         let s = &sorted[slot - 1];
         h_hsp_xsum + s.score_lambda - s.log_k
@@ -944,58 +712,6 @@ fn link_frame(
     while number_of_hsps > 0 {
         let mut best: [Option<usize>; 2] = [None, None];
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:603-656
-        // ```c
-        //          use_current_max=0;
-        //          if (!first_pass){
-        //             Int4 max0,max1;
-        //             /* Find the current max sums */
-        //             if(!ignore_small_gaps){
-        //                max0 = -cutoff[0];
-        //                max1 = -cutoff[1];
-        //                for (H=hp_start->next; H!=NULL; H=H->next) {
-        //                   Int4 sum0=H->hsp_link.sum[0];
-        //                   Int4 sum1=H->hsp_link.sum[1];
-        //                   if(sum0>=max0)
-        //                   {
-        //                      max0=sum0;
-        //                      best[0]=H;
-        //                   }
-        //                   if(sum1>=max1)
-        //                   {
-        //                      max1=sum1;
-        //                      best[1]=H;
-        //                   }
-        //                }
-        //             } else {
-        //                maxscore = -cutoff[1];
-        //                for (H=hp_start->next; H!=NULL; H=H->next) {
-        //                   Int4  sum=H->hsp_link.sum[1];
-        //                   if(sum>=maxscore)
-        //                   {
-        //                      maxscore=sum;
-        //                      best[1]=H;
-        //                   }
-        //                }
-        //             }
-        //             if(path_changed==0){
-        //                /* No path was changed, use these max sums. */
-        //                use_current_max=1;
-        //             }
-        //             else{
-        //                /* If max path hasn't chaged, we can use it */
-        //                /* Walk down best, give up if we find a removed item in path */
-        //                use_current_max=1;
-        //                if(!ignore_small_gaps){
-        //                   for (H=best[0]; H!=NULL; H=H->hsp_link.link[0])
-        //                      if (H->linked_to==-1000) {use_current_max=0; break;}
-        //                }
-        //                if(use_current_max)
-        //                   for (H=best[1]; H!=NULL; H=H->hsp_link.link[1])
-        //                      if (H->linked_to==-1000) {use_current_max=0; break;}
-        //
-        //             }
-        //          }
-        // ```
         let mut use_current_max = false;
         if !first_pass {
             if !ignore_small_gaps {
@@ -1049,33 +765,7 @@ fn link_frame(
         }
 
         if !use_current_max {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:663-692
-            // ```c
-            //             for (H=hp_start,H_index=1; H!=NULL; H=H->next,H_index++) {
-            //                Int4 s_frame = H->hsp->subject.frame;
-            //                Int4 s_off_t = H->s_offset_trim;
-            //                Int4 q_off_t = H->q_offset_trim;
-            //                lh_helper[H_index].ptr = H;
-            //                lh_helper[H_index].q_off_trim = q_off_t;
-            //                lh_helper[H_index].s_off_trim = s_off_t;
-            //                for(i=0;i<eOrderingMethods;i++)
-            //                   lh_helper[H_index].sum[i] = H->hsp_link.sum[i];
-            // ...
-            //                /* set next_larger to link back to closest entry with a sum1
-            //                   larger than this */
-            //                {
-            //                   Int4 cur_sum=lh_helper[H_index].sum[1];
-            //                   Int4 prev = H_index-1;
-            //                   Int4 prev_sum = lh_helper[prev].sum[1];
-            //                   while((cur_sum>=prev_sum) && (prev>0)){
-            //                      prev=lh_helper[prev].next_larger;
-            //                      prev_sum = lh_helper[prev].sum[1];
-            //                   }
-            //                   lh_helper[H_index].next_larger = prev;
-            //                }
-            //                H->linked_to = 0;
-            //             }
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:660-692
             let mut h = Some(HP_START);
             let mut h_index = 1usize;
             while let Some(slot) = h {
@@ -1091,72 +781,7 @@ fn link_frame(
             }
 
             if !ignore_small_gaps {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:697-768
-                // ```c
-                //                index=0;
-                //                maxscore = -cutoff[index];
-                //                H_index = 2;
-                //                for (H=hp_start->next; H!=NULL; H=H->next,H_index++)
-                //                {
-                // ...
-                //                   if (H->hsp->score > cutoff[index]) {
-                //                      Int4 H_query_etrim = H->q_end_trim;
-                //                      Int4 H_sub_etrim = H->s_end_trim;
-                //                      Int4 H_q_et_gap = H_query_etrim+window_size;
-                //                      Int4 H_s_et_gap = H_sub_etrim+window_size;
-                // ...
-                //                      for (H2_index=H_index-1; H2_index>1; H2_index=H2_index-1)
-                //                      {
-                // ...
-                //                         q_off_t = lh_helper[H2_index].q_off_trim;
-                //                         s_off_t = lh_helper[H2_index].s_off_trim;
-                //
-                //                         /* combine tests to reduce mispredicts -cfj */
-                //                         b1 = q_off_t <= H_query_etrim;
-                //                         b2 = s_off_t <= H_sub_etrim;
-                //                         sum = lh_helper[H2_index].sum[index];
-                //
-                //
-                //                         b4 = ( q_off_t > H_q_et_gap ) ;
-                //                         b5 = ( s_off_t > H_s_et_gap ) ;
-                // ...
-                //                         if(q_off_t > (H_q_et_gap+trim_size))
-                //                            break;
-                //
-                //                         if (b1|b2|b5|b4) continue;
-                //
-                //                         if (sum>H_hsp_sum)
-                //                         {
-                //                            H2=lh_helper[H2_index].ptr;
-                //                            H_hsp_num=H2->hsp_link.num[index];
-                //                            H_hsp_sum=H2->hsp_link.sum[index];
-                //                            H_hsp_xsum=H2->hsp_link.xsum[index];
-                //                            H_hsp_link=H2;
-                //                         }
-                //                      } /* end for H2... */
-                //                   }
-                //                   {
-                //                      Int4 score=H->hsp->score;
-                //                      double new_xsum =
-                //                        H_hsp_xsum + score*kbp[H->hsp->context]->Lambda -
-                //                        kbp[H->hsp->context]->logK;
-                //                      Int4 new_sum = H_hsp_sum + (score - cutoff[index]);
-                //
-                //                      H->hsp_link.sum[index] = new_sum;
-                //                      H->hsp_link.num[index] = H_hsp_num+1;
-                //                      H->hsp_link.link[index] = H_hsp_link;
-                //                      lh_helper[H_index].sum[index] = new_sum;
-                //                      if (new_sum >= maxscore)
-                //                      {
-                //                         maxscore=new_sum;
-                //                         best[index]=H;
-                //                      }
-                //                      H->hsp_link.xsum[index] = new_xsum;
-                //                      if(H_hsp_link)
-                //                         ((LinkHSPStruct*)H_hsp_link)->linked_to++;
-                //                   }
-                //                } /* end for H=... */
-                // ```
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:693-768
                 let index = SMALL;
                 let mut maxscore = -cutoff[index];
                 let mut h_index = 2usize;
@@ -1215,100 +840,7 @@ fn link_frame(
                 }
             }
 
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:770-889
-            // ```c
-            //             index=1;
-            //             maxscore = -cutoff[index];
-            //             H_index = 2;
-            //             for (H=hp_start->next; H!=NULL; H=H->next,H_index++)
-            //             {
-            // ...
-            //                H->hsp_link.changed=1;
-            //                H2 = H->hsp_link.link[index];
-            //                if ((!first_pass) && ((H2==0) || (H2->hsp_link.changed==0)))
-            //                {
-            // ...
-            //                   if(H2){
-            //                      H_hsp_num=H2->hsp_link.num[index];
-            //                      H_hsp_sum=H2->hsp_link.sum[index];
-            //                      H_hsp_xsum=H2->hsp_link.xsum[index];
-            //                   }
-            //                   H_hsp_link=H2;
-            //                   H->hsp_link.changed=0;
-            //                } else if (H->hsp->score > cutoff[index]) {
-            //                   Int4 H_query_etrim = H->q_end_trim;
-            //                   Int4 H_sub_etrim = H->s_end_trim;
-            // ...
-            //                   if(!first_pass&&H2&&H2->linked_to>=0){
-            //                      if(1){
-            //                         /* We set this to less than the real value to keep the
-            //                            original ordering in case of ties. */
-            //                         H_hsp_sum=H2->hsp_link.sum[index]-1;
-            // ...
-            //                   for (H2_index=H_index-1; H2_index>1;)
-            //                   {
-            //                      Int4 b0,b1,b2;
-            //                      Int4 q_off_t,s_off_t,sum,next_larger;
-            //                      LinkHelpStruct * H2_helper=&lh_helper[H2_index];
-            //                      sum = H2_helper->sum[index];
-            //                      next_larger = H2_helper->next_larger;
-            //
-            //                      s_off_t = H2_helper->s_off_trim;
-            //                      q_off_t = H2_helper->q_off_trim;
-            //
-            //                      b0 = sum <= H_hsp_sum;
-            //
-            //                      /* Compute the next H2_index */
-            //                      H2_index--;
-            //                      if(b0){	 /* If this sum is too small to beat H_hsp_sum, advance to a larger sum */
-            //                         H2_index=next_larger;
-            //                      }
-            //
-            //                      /* combine tests to reduce mispredicts -cfj */
-            //                      b1 = q_off_t <= H_query_etrim;
-            //                      b2 = s_off_t <= H_sub_etrim;
-            // ...
-            //                      if (!(b0|b1|b2) )
-            //                      {
-            //                         H2 = H2_helper->ptr;
-            //
-            //                         H_hsp_num=H2->hsp_link.num[index];
-            //                         H_hsp_sum=H2->hsp_link.sum[index];
-            //                         H_hsp_xsum=H2->hsp_link.xsum[index];
-            //                         H_hsp_link=H2;
-            //                      }
-            //                   } /* end for H2_index... */
-            //                } /* end if(H->score>cuttof[]) */
-            //                {
-            //                   Int4 score=H->hsp->score;
-            //                   double new_xsum =
-            //                      H_hsp_xsum + score*kbp[H->hsp->context]->Lambda -
-            //                      kbp[H->hsp->context]->logK;
-            //                   Int4 new_sum = H_hsp_sum + (score - cutoff[index]);
-            //
-            //                   H->hsp_link.sum[index] = new_sum;
-            //                   H->hsp_link.num[index] = H_hsp_num+1;
-            //                   H->hsp_link.link[index] = H_hsp_link;
-            //                   lh_helper[H_index].sum[index] = new_sum;
-            //                   lh_helper[H_index].maxsum1 = MAX(lh_helper[H_index-1].maxsum1, new_sum);
-            //                   /* Update this entry's 'next_larger' field */
-            //                   {
-            // ...
-            //                   }
-            //
-            //                   if (new_sum >= maxscore)
-            //                   {
-            //                      maxscore=new_sum;
-            //                      best[index]=H;
-            //                   }
-            //                   H->hsp_link.xsum[index] = new_xsum;
-            //                   if(H_hsp_link)
-            //                      ((LinkHSPStruct*)H_hsp_link)->linked_to++;
-            //                }
-            //             }
-            //             path_changed=0;
-            //             first_pass=0;
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:770-898
             let index = LARGE;
             let mut maxscore = -cutoff[index];
             let mut h_index = 2usize;
@@ -1380,61 +912,14 @@ fn link_frame(
             first_pass = false;
         }
 
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:891-946
-        // ```c
-        //          if (!ignore_small_gaps)
-        //          {
-        // ...
-        //             best[0]->hsp_link.sum[0] +=
-        //                (best[0]->hsp_link.num[0])*cutoff[0];
-        //
-        //             prob[0] = BLAST_SmallGapSumE(window_size,
-        //                          best[0]->hsp_link.num[0], best[0]->hsp_link.xsum[0],
-        //                          query_length, subject_length,
-        //                          query_info->contexts[query_context].eff_searchsp,
-        //                          BLAST_GapDecayDivisor(gap_decay_rate,
-        //                                               best[0]->hsp_link.num[0]) );
-        //
-        //             /* Adjust the e-value because we are performing multiple tests */
-        //             if( best[0]->hsp_link.num[0] > 1 ) {
-        //               if( gap_prob == 0 || (prob[0] /= gap_prob) > INT4_MAX ) {
-        //                 prob[0] = INT4_MAX;
-        //               }
-        //             }
-        //
-        //             prob[1] = BLAST_LargeGapSumE(best[1]->hsp_link.num[1],
-        //                          best[1]->hsp_link.xsum[1],
-        //                          query_length, subject_length,
-        //                          query_info->contexts[query_context].eff_searchsp,
-        //                          BLAST_GapDecayDivisor(gap_decay_rate,
-        //                                               best[1]->hsp_link.num[1]));
-        //
-        //             if( best[1]->hsp_link.num[1] > 1 ) {
-        //               if( 1 - gap_prob == 0 || (prob[1] /= 1 - gap_prob) > INT4_MAX ) {
-        //                 prob[1] = INT4_MAX;
-        //               }
-        //             }
-        //             ordering_method =
-        //                prob[0]<=prob[1] ? eLinkSmallGaps : eLinkLargeGaps;
-        //          }
-        //          else
-        //          {
-        //             /* We only consider the case of big gaps. */
-        //             best[1]->hsp_link.sum[1] +=
-        //                (best[1]->hsp_link.num[1])*cutoff[1];
-        //
-        //             prob[1] = BLAST_LargeGapSumE(
-        // ...
-        //             ordering_method = eLinkLargeGaps;
-        //          }
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:891-952
         let large_gap_e = |nodes: &[Node], best: usize| {
             let num = nodes[best].num[LARGE];
             ncbi_large_gap_sum_e(
                 num,
                 nodes[best].xsum[LARGE],
                 query_length,
-                subject_length,
+                i64::from(subject_length),
                 eff_searchsp,
                 gap_decay_divisor(gap_decay_rate, num as usize),
             )
@@ -1451,7 +936,7 @@ fn link_frame(
                 num0,
                 nodes[b0].xsum[SMALL],
                 query_length,
-                subject_length,
+                i64::from(subject_length),
                 eff_searchsp,
                 gap_decay_divisor(gap_decay_rate, num0 as usize),
             );
@@ -1489,34 +974,6 @@ fn link_frame(
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:948-980
-        // ```c
-        //          best[ordering_method]->start_of_chain = TRUE;
-        //          best[ordering_method]->hsp->evalue    = prob[ordering_method];
-        //
-        //          /* remove the links that have been ordered already. */
-        //          if (best[ordering_method]->hsp_link.link[ordering_method])
-        //             linked_set = TRUE;
-        //          else
-        //             linked_set = FALSE;
-        //
-        //          if (best[ordering_method]->linked_to>0) path_changed=1;
-        //          for (H=best[ordering_method]; H!=NULL;
-        //               H=H->hsp_link.link[ordering_method])
-        //          {
-        //             if (H->linked_to>1) path_changed=1;
-        //             H->linked_to=-1000;
-        //             H->hsp_link.changed=1;
-        //             /* record whether this is part of a linked set. */
-        //             H->linked_set = linked_set;
-        //             H->ordering_method = ordering_method;
-        //             H->hsp->evalue = prob[ordering_method];
-        //             if (H->next)
-        //                (H->next)->prev=H->prev;
-        //             if (H->prev)
-        //                (H->prev)->next=H->next;
-        //             number_of_hsps--;
-        //          }
-        // ```
         let chosen = best[ordering_method].expect("the chosen ordering has a best set");
         nodes[chosen].start_of_chain = true;
         nodes[chosen].evalue = prob[ordering_method];
@@ -1551,19 +1008,7 @@ fn link_frame(
 /// `next_larger` of `lh_helper[h_index]`: the closest earlier entry whose large-gap sum is
 /// larger.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:679-688 (the same at 864-873)
-/// ```c
-///                {
-///                   Int4 cur_sum=lh_helper[H_index].sum[1];
-///                   Int4 prev = H_index-1;
-///                   Int4 prev_sum = lh_helper[prev].sum[1];
-///                   while((cur_sum>=prev_sum) && (prev>0)){
-///                      prev=lh_helper[prev].next_larger;
-///                      prev_sum = lh_helper[prev].sum[1];
-///                   }
-///                   lh_helper[H_index].next_larger = prev;
-///                }
-/// ```
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:676-688 (the same at 864-873)
 fn next_larger(lh_helper: &[Helper], h_index: usize) -> usize {
     let cur_sum = lh_helper[h_index].sum[LARGE];
     let mut prev = h_index - 1;
@@ -1576,115 +1021,5 @@ fn next_larger(lh_helper: &[Helper], h_index: usize) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn context() -> LinkContext {
-        // BLOSUM62 11/1 gapped Lambda and K (blast_stat.c), a query of 300 letters.
-        LinkContext {
-            lambda: 0.267,
-            log_k: 0.041f64.glibc_ln(),
-            query_length: 300,
-            length_adjustment: 40,
-            eff_searchsp: 260 * 960,
-        }
-    }
-
-    /// The list `even_gap_link_hsps` gives for HSPs of one context.
-    fn linked(
-        hsps: &[LinkHsp],
-        ctx: LinkContext,
-        subject_length: i32,
-        params: &EvenGapLinkParams,
-    ) -> Vec<LinkedHsp> {
-        let mut out = Vec::new();
-        even_gap_link_hsps(hsps, &|_| ctx, subject_length, params, &mut |l| out.push(l));
-        out
-    }
-
-    fn hsp(q: (i32, i32), s: (i32, i32), score: i32) -> LinkHsp {
-        LinkHsp {
-            context: 0,
-            query_offset: q.0,
-            query_end: q.1,
-            subject_offset: s.0,
-            subject_end: s.1,
-            score,
-        }
-    }
-
-    #[test]
-    fn a_lone_hsp_gets_the_e_value_of_one_segment() {
-        let hsps = [hsp((10, 60), (20, 70), 80)];
-        let ctx = context();
-        let out = linked(&hsps, ctx, 1000, &EvenGapLinkParams::traceback());
-        assert_eq!(out.len(), 1);
-        assert_eq!((out[0].index, out[0].num), (0, 1));
-        let xsum = 80.0 * ctx.lambda - ctx.log_k;
-        let expected = (ctx.eff_searchsp as f64) * (-xsum).glibc_exp() / 0.9;
-        assert_eq!(out[0].evalue, expected);
-    }
-
-    #[test]
-    fn two_hsps_in_order_on_both_sequences_link_into_one_set() {
-        // The first HSP ends before the second starts on the query and on the subject.
-        let hsps = [hsp((200, 260), (500, 560), 60), hsp((10, 60), (20, 70), 80)];
-        let out = linked(&hsps, context(), 1000, &EvenGapLinkParams::traceback());
-        // The chain starts at the upstream HSP (the head) and follows its link downstream.
-        assert_eq!(out.iter().map(|l| l.index).collect::<Vec<_>>(), vec![1, 0]);
-        assert!(out.iter().all(|l| l.num == 2));
-        assert_eq!(out[0].evalue, out[1].evalue);
-    }
-
-    #[test]
-    fn hsps_in_opposite_orders_on_the_sequences_stay_apart() {
-        let hsps = [hsp((200, 260), (20, 70), 60), hsp((10, 60), (500, 560), 80)];
-        let out = linked(&hsps, context(), 1000, &EvenGapLinkParams::traceback());
-        assert!(out.iter().all(|l| l.num == 1));
-        // The list is in the forward order of the query starts.
-        assert_eq!(out.iter().map(|l| l.index).collect::<Vec<_>>(), vec![1, 0]);
-    }
-
-    #[test]
-    fn the_preliminary_cutoff_keeps_hsps_at_or_below_it_out_of_small_gap_sets() {
-        // Close HSPs (a gap of 10 letters on both sequences) with scores at the small-gap cutoff:
-        // NCBI walks for a predecessor only for a score above the cutoff.
-        let hsps = [hsp((70, 120), (80, 130), 41), hsp((10, 60), (20, 70), 41)];
-        let out = linked(&hsps, context(), 1000, &EvenGapLinkParams::preliminary(41));
-        assert!(out.iter().all(|l| l.num == 1), "{out:?}");
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:871 (the store into the `Int2`
-    // `num`, as at :756) and blast_stat.c:4390-4391 (`s_BlastSumP`: `if (r < 1) return 0.;`)
-    // ```c
-    //                   H->hsp_link.num[index] = H_hsp_num+1;
-    // ```
-    #[test]
-    fn a_set_of_more_than_32767_hsps_takes_the_wrapped_int2_count() {
-        // 32,770 HSPs in order on both sequences link into one large-gap set; NCBI's count wraps
-        // to -32766, and the sum statistics give a count below 1 the E-value 0.
-        let n = 32_770;
-        let hsps: Vec<LinkHsp> = (0..n)
-            .map(|i| hsp((100 * i, 100 * i + 30), (100 * i, 100 * i + 30), 60))
-            .collect();
-        let ctx = LinkContext {
-            query_length: 100 * n + 100,
-            eff_searchsp: (100 * n as i64) * (100 * n as i64),
-            ..context()
-        };
-        let params = EvenGapLinkParams {
-            gap_prob: 0.0,
-            gap_decay_rate: BLAST_GAP_DECAY_RATE,
-            cutoff_small_gap: 0,
-            cutoff_big_gap: 1,
-            query_translated: false,
-        };
-        let out = linked(&hsps, ctx, 100 * n + 100, &params);
-        assert_eq!(out.len(), n as usize);
-        assert!(out.iter().all(|l| l.num == -32766), "{:?}", &out[..2]);
-        assert!(out.iter().all(|l| l.evalue == 0.0), "{:?}", &out[..2]);
-        // One HSP fewer than the wrap keeps its count.
-        let out = linked(&hsps[..32_767], ctx, 100 * n + 100, &params);
-        assert!(out.iter().all(|l| l.num == 32_767), "{:?}", &out[..2]);
-    }
-}
+#[path = "link_hsps_tests.rs"]
+mod tests;

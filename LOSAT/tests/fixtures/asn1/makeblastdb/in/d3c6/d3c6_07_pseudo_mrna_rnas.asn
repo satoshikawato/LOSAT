@@ -1,0 +1,33 @@
+Seq-entry ::= seq {
+  id { local str "r1" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data {} } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data gene { locus "gP" }, location int { from 0, to 59, id local str "r1" } },
+            { data cdregion {}, location int { from 0, to 59, id local str "r1" }, xref { { data prot { name { "myprot" } } } }, pseudo FALSE },
+            { data gene { locus "TP53" }, location int { from 60, to 119, id local str "r1" } },
+            { data rna { type mRNA, ext name "tumor protein p53" }, location int { from 60, to 119, id local str "r1" } },
+            { data cdregion {}, location int { from 65, to 114, id local str "r1" }, xref { { data prot { name { "tumor protein p53" } } } } }
+             } } }
+}
+Seq-entry ::= seq {
+  id { local str "r2" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "UseNcRNAComment", data bool TRUE }, { label str "KeepPrecursorRNA", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data rna { type rRNA, ext name "16S ribosomal RNA" }, location int { from 0, to 29, id local str "r2" } },
+            { data rna { type tRNA, ext tRNA { aa ncbieaa 76 } }, location int { from 30, to 59, id local str "r2" } },
+            { data rna { type ncRNA, ext gen { class "other" } }, comment "my special ncRNA", location int { from 60, to 89, id local str "r2" } },
+            { data rna { type premsg, ext name "pre-miR-21" }, location int { from 90, to 119, id local str "r2" } }
+             } } }
+}

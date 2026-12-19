@@ -22,18 +22,19 @@
 //! # NCBI functions and what they became
 //!
 //! - `CSeqDBIsam` constructor, `x_InitSearch`, `x_FindIndexBounds`: [`StringIsam::open`] and
-//!   [`StringIsam::from_files`]; `x_OutOfBounds(string)`: the private `out_of_bounds`;
-//!   `GetIdBounds(string)`: `StringIsam::id_bounds`, which only the tests call.
+//!   [`StringIsam::from_files`]; `x_OutOfBounds` of a string: the private `out_of_bounds`;
+//!   `GetIdBounds` of a string: `StringIsam::id_bounds`, which only the tests call.
 //! - `x_StringSearch` with `x_DiffSample`, `x_DiffCharLease`, `x_DiffChar`, `x_LoadPage`,
 //!   `x_ExtractAllData`, `x_ExtractPageData`, `x_ExtractData`: [`StringIsam::string_search_into`]
 //!   (every line of the volume that matches a term, as `(key, data)` strings).
 //! - `StringToOids`: [`StringIsam::string_to_oids`]; `CSeqDBVol::x_CheckVersions`:
 //!   [`check_versions`]; the string case of `CSeqDBVol::x_StringToOids`:
 //!   [`StringIsam::string_id_to_oids`].
-//! - `IdsToOids(CSeqDBGiList&)` (`x_TranslateGiList<string>`): [`StringIsam::ids_to_oids`];
-//!   `CSeqDBGiList::InsureOrder` for the string list: [`insure_order`].
-//! - `IdsToOids(CSeqDBNegativeList&)` (`x_SearchNegativeMultiSeq`): [`StringIsam::negative_scan`];
-//!   `CSeqDBNegativeList` and `CSeqDBBitVector`: [`NegativeOids`].
+//! - `IdsToOids` of a `CSeqDBGiList` (`x_TranslateGiList<string>`): [`StringIsam::ids_to_oids`];
+//!   `CSeqDBGiList::InsureOrder` for the string list, with the list's order flag: [`insure_order`];
+//!   `SiToOid`: `filter::find_si`.
+//! - `IdsToOids` of a `CSeqDBNegativeList` (`x_SearchNegativeMultiSeq`):
+//!   [`StringIsam::negative_scan`]; `CSeqDBNegativeList` and `CSeqDBBitVector`: [`NegativeOids`].
 //! - `SeqDB_SimplifyAccession`, `SeqDB_SimplifySeqid`, `PreprocessIdsForISAMSiLookup`:
 //!   [`seqdb_simplify_accession`], [`simplify_accession_for_isam`].
 //!
@@ -47,14 +48,14 @@
 //!
 //! A negative id list is applied to a volume by [`StringIsam::negative_scan`]. Every line of the
 //! ISAM is read. A line whose key is in the sorted id list marks its OID *visible*
-//! (`AddVisibleOid`); any other line marks it *included* (`AddIncludedOid`). `GetOidStatus(oid)` is
-//! `included(oid) || !visible(oid)`: an OID is kept unless it was seen only through listed keys,
-//! so a sequence with one listed key and one unlisted key (an accession and its `.version`
-//! are two lines of one OID) stays. `GetNumOids()` is the larger of the two vectors' sizes (the
-//! highest OID set plus one); `CSeqDBOIDList::x_ApplyNegativeList` (`seqdboidlist.cpp:376-404`)
-//! clears every OID of the volume from `GetNumOids()` on and every OID below it whose status is
-//! false. Both vectors are `CSeqDBBitVector`s: `SetBit` grows `Size` to `oid + 1`, `GetBit` is
-//! false past `Size`.
+//! (`AddVisibleOid`); any other line marks it *included* (`AddIncludedOid`). `GetOidStatus` of
+//! `oid` is true when the OID is included or is not visible: an OID is kept unless it was seen only
+//! through listed keys, so a sequence with one listed key and one unlisted key (an accession and
+//! its `.version` are two lines of one OID) stays. `GetNumOids()` is the larger of the two vectors'
+//! sizes (the highest OID set plus one); `CSeqDBOIDList::x_ApplyNegativeList`
+//! (`seqdboidlist.cpp:376-404`) clears every OID of the volume from `GetNumOids()` on and every OID
+//! below it whose status is false. Both vectors are `CSeqDBBitVector`s: `SetBit` grows `Size` to
+//! one more than `oid`, `GetBit` is false past `Size`.
 //!
 //! # Quirks of NCBI that are kept
 //!
@@ -72,16 +73,16 @@
 //!   kept.
 //! - `StringToOids` looks for `gb|acc|` and `gb||acc` before `acc` (unless the id was simplified),
 //!   strips a numeric `.version` of 1 to 3 digits only when nothing matched, and last tries
-//!   `CSeq_id(acc, fParse_RawText | fParse_AnyLocal).AsFastaString()`; the `OID`s come from
-//!   `atoi` of the data strings. [`check_versions`] then keeps only OIDs whose Seq-ids hold the
-//!   accession (the text after the last `|` of `acc` before its first `.`) with the version the
-//!   text after that `.` starts with.
+//!   `AsFastaString()` of a `CSeq_id` made from `acc` with the flags `fParse_RawText` and
+//!   `fParse_AnyLocal`; the `OID`s come from `atoi` of the data strings. [`check_versions`] then
+//!   keeps only OIDs whose Seq-ids hold the accession (the text after the last `|` of `acc` before
+//!   its first `.`) with the version the text after that `.` starts with.
 //! - The positive batch (`x_TranslateGiList<string>`) is not "first ISAM line wins". For a key
 //!   that has several lines in one page, which line sets the OID of the equal list entries
 //!   depends on the path: an entry reached by `s_AdvanceKeyList`, which stops at the *last* line
 //!   with a key `<=` the id, takes that last line; an entry reached right after the previous
-//!   line was used (`++index`, `s_AdvanceGiList`, `s_SetTranslation` with `keys[index]`) takes
-//!   the line at `index`, the *first* line of the key when the previous list entry was a
+//!   line was used (the step of `index`, `s_AdvanceGiList`, `s_SetTranslation` with `keys[index]`)
+//!   takes the line at `index`, the *first* line of the key when the previous list entry was a
 //!   smaller key. Entries equal to a translated key later in the list are translated with it
 //!   (`s_SetTranslation`, which overwrites an OID that was set), and entries that have an OID
 //!   before the call are skipped by `s_AdvanceGiList` when it passes them.
@@ -100,23 +101,30 @@
 //! - A damaged file: NCBI reads past its mapping (undefined behaviour); every such read is an
 //!   `Err(SeqDbError::Format)` here, and so are an index that holds no sample, a page size or
 //!   count that does not fit the sample count, offsets outside the files, and an index
-//!   shorter than its offset tables. `s_AdvanceKeyList` can step to `-1` on an unsorted data
-//!   file (NCBI indexes `keys[-1]`): `Err` here.
+//!   shorter than its offset tables.
+//! - `s_AdvanceKeyList` steps to `-1` where the walk of a list meets a key below the first
+//!   sample key or below the first key of the page it loads: a list out of order (NCBI walks a
+//!   list in the order its flag leaves it, [`insure_order`]) or a data file out of order. NCBI
+//!   then reads the entry before the start of its vector of offsets or keys (undefined
+//!   behaviour): LOSAT's refusal ([`walk_before_start`]).
 //! - A volume whose files fail `x_InitSearch` (wrong version, type or data length) is opened as
 //!   NCBI does, uninitialised: lookups find nothing, and the batch calls fail with NCBI's
 //!   "Error: Unable to use ISAM index in batch mode.". NCBI's `x_FindIndexBounds` still reads the
 //!   index of such a volume; its result is never used and is not computed.
 //! - The warnings that `CSeq_id` posts while parsing a user's id (`ERR_POST` to the diagnostics
 //!   stream) are dropped.
-//! - Exceptions of `SeqDB_SimplifyAccession` that are not a `CSeqIdException` (a `ti` tag that is
-//!   not a number, a string tag of `BL_ORD_ID` or `PIG`) are [`SimplifyError::Exception`] with
-//!   the message NCBI's exception holds.
+//! - Exceptions of `SeqDB_SimplifyAccession` and `SeqDB_SimplifySeqid` that are not a
+//!   `CSeqIdException` (a `ti` tag that is not a number, a string tag of `BL_ORD_ID` or `PIG`)
+//!   are [`SimplifyError::Exception`] with NCBI's exception (`ncbi_str::string_to_int8`'s, or
+//!   `CObject_id::GetId()`'s `CInvalidChoiceSelection`, thrown in code that NCBI's `datatool`
+//!   generates, at the place that BLAST+ 2.17.0's report of it names: `OBJECT_ID_GET_ID`).
 //! - The functions assume the C locale (`tolower`, `toupper`, `isdigit`, `atoi`).
 
 use std::path::{Path, PathBuf};
 
 use super::file::DbFile;
 use super::SeqDbError;
+use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::{string_to_int, string_to_int8, string_to_uint, ALLOW_TRAILING_SYMBOLS};
 use crate::seqid::accguide::{parse_flags, SeqIdWarning, SEQID_NOT_SET};
 use crate::seqid::label;
@@ -125,19 +133,6 @@ use crate::seqid::parse::{parse_ids, seq_id_from_text, which_inverse_seq_id, Seq
 use crate::seqid::rank::{best_rank_score, find_best};
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:45-55
-// ```c++
-// /// Format version of the ISAM files
-// #define ISAM_VERSION 1
-//
-// /// Default page size for numeric indices
-// #define DEFAULT_NISAM_SIZE 256
-//
-// /// Default page size for string indices
-// #define DEFAULT_SISAM_SIZE 64
-//
-// /// Special page size value which indicates a memory-only string index
-// #define MEMORY_ONLY_PAGE_SIZE 1
-// ```
 /// `ISAM_VERSION`.
 const ISAM_VERSION: i32 = 1;
 /// `CSeqDBIsam::eString`.
@@ -147,10 +142,6 @@ const MEMORY_ONLY_PAGE_SIZE: i32 = 1;
 /// `m_KeySampleOffset` (`x_InitSearch`): the nine header fields.
 const KEY_SAMPLE_OFFSET: u64 = 9 * 4;
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:580-581
-// ```c++
-// /// The terminating character for string ISAM keys when data is present.
-// const char ISAM_DATA_CHAR = (char) 2;
-// ```
 /// `ISAM_DATA_CHAR`: the byte that ends a key when data follows.
 const ISAM_DATA_CHAR: u8 = 2;
 /// The bytes of the data file the negative scan reads at once (whole pages; LOSAT: NCBI maps
@@ -158,27 +149,6 @@ const ISAM_DATA_CHAR: u8 = 2;
 const SCAN_CHUNK: u64 = 4 << 20;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:560-578
-// ```c++
-// /// Return NUL for nulls or EOL characters
-// ///
-// /// This function returns a NUL byte for any of NUL, CR, or NL.  This
-// /// is done because these characters are used to terminate the
-// /// variable length records in a string-based ISAM file.
-// ///
-// /// @param c
-// ///   A character
-// /// @return
-// ///   NUL or the same character
-// static inline char
-// s_SeqDBIsam_NullifyEOLs(char c)
-// {
-//     if (SEQDB_ISEOL(c)) {
-//         return 0;
-//     } else {
-//         return c;
-//     }
-// }
-// ```
 /// `s_SeqDBIsam_NullifyEOLs`.
 fn nullify_eols(c: u8) -> u8 {
     if c == b'\n' || c == b'\r' {
@@ -189,65 +159,12 @@ fn nullify_eols(c: u8) -> u8 {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:583-587
-// ```c++
-// /// Returns true if the character is a terminator for an ISAM key.
-// static inline bool ENDS_ISAM_KEY(char P)
-// {
-//     return (P == ISAM_DATA_CHAR) || (s_SeqDBIsam_NullifyEOLs(P) == 0);
-// }
-// ```
 /// `ENDS_ISAM_KEY`.
 fn ends_isam_key(c: u8) -> bool {
     c == ISAM_DATA_CHAR || nullify_eols(c) == 0
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:589-632
-// ```c++
-// Int4 CSeqDBIsam::x_DiffChar(const string & term_in,
-//                             const char   * begin,
-//                             const char   * end,
-//                             bool           ignore_case)
-// {
-//     int result(-1);
-//     int i(0);
-//
-//     const char * file_data = begin;
-//     int bytes = int(end - begin);
-//
-//     for(i = 0; (i < bytes) && i < (int) term_in.size(); i++) {
-//         char ch1 = term_in[i];
-//         char ch2 = file_data[i];
-//
-//         if (ch1 != ch2) {
-//             ch1 = s_SeqDBIsam_NullifyEOLs(ch1);
-//             ch2 = s_SeqDBIsam_NullifyEOLs(ch2);
-//
-//             if (ignore_case) {
-//                 ch1 = toupper((unsigned char) ch1);
-//                 ch2 = toupper((unsigned char) ch2);
-//             }
-//
-//             if (ch1 != ch2) {
-//                 break;
-//             }
-//         }
-//     }
-//
-//     const char * p = file_data + i;
-//
-//     while((p < end) && ((*p) == ' ')) {
-//         p++;
-//     }
-//
-//     if (((p == end) || ENDS_ISAM_KEY(*p)) && (i == (int) term_in.size())) {
-//         result = -1;
-//     } else {
-//         result = i;
-//     }
-//
-//     return result;
-// }
-// ```
 /// `CSeqDBIsam::x_DiffChar`: `begin` is `[begin, end)`; the index of the first difference, or -1
 /// for a complete match.
 fn diff_char(term_in: &[u8], begin: &[u8], ignore_case: bool) -> i64 {
@@ -281,36 +198,6 @@ fn diff_char(term_in: &[u8], begin: &[u8], ignore_case: bool) -> i64 {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:793-820
-// ```c++
-// void CSeqDBIsam::x_ExtractData(const char     * key_start,
-//                                const char     * map_end,
-//                                vector<string> & keys_out,
-//                                vector<string> & data_out)
-// {
-//     const char * data_ptr(0);
-//     const char * p(key_start);
-//
-//     while(p < map_end) {
-//         switch(s_SeqDBIsam_NullifyEOLs(*p)) {
-//         case 0:
-//             if (data_ptr) {
-//                 keys_out.push_back(string(key_start, data_ptr));
-//                 data_out.push_back(string(data_ptr+1, p));
-//             } else {
-//                 keys_out.push_back(string(key_start, p));
-//                 data_out.push_back("");
-//             }
-//             return;
-//
-//         case ISAM_DATA_CHAR:
-//             data_ptr = p;
-//
-//         default:
-//             p++;
-//         }
-//     }
-// }
-// ```
 /// `CSeqDBIsam::x_ExtractData`: the key and the data of the line at the start of `line` (which
 /// ends where the page does); nothing when the page ends inside the line.
 fn extract_data(line: &[u8]) -> Option<IsamLine> {
@@ -337,69 +224,12 @@ fn extract_data(line: &[u8]) -> Option<IsamLine> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:634-686
-// ```c++
-// void CSeqDBIsam::x_ExtractPageData(const string   & term_in,
-//                                    TIndx            page_index,
-//                                    const char     * beginp,
-//                                    const char     * endp,
-//                                    vector<TIndx>  & indices_out,
-//                                    vector<string> & keys_out,
-//                                    vector<string> & data_out)
-// {
-//     // Collect all 'good' data from the page.
-//
-//     bool ignore_case = true;
-//
-//     Uint4 TermNum(0);
-//
-//     const char * indexp(beginp);
-//     bool found_match(false);
-//
-//     while (indexp < endp) {
-//         Int4 Diff = x_DiffChar(term_in,
-//                                indexp,
-//                                endp,
-//                                ignore_case);
-//
-//         if (Diff == -1) { // Complete match
-//             found_match = true;
-//
-//             x_ExtractData(indexp,
-//                           endp,
-//                           keys_out,
-//                           data_out);
-//
-//             indices_out.push_back(page_index + TermNum);
-//         } else {
-//             // If we found a match, but the current term doesn't
-//             // match, then we are past the set of matching entries.
-//
-//             if (found_match) {
-//                 break;
-//             }
-//         }
-//
-//         // Skip remainder of term, and any nulls after it.
-//
-//         while((indexp < endp) && s_SeqDBIsam_NullifyEOLs(*indexp)) {
-//             indexp++;
-//         }
-//         while((indexp < endp) && (! s_SeqDBIsam_NullifyEOLs(*indexp))) {
-//             indexp++;
-//         }
-//
-//         TermNum++;
-//     }
-// }
-// ```
 /// `CSeqDBIsam::x_ExtractPageData`: every line of `page` that matches `term_in`, up to the
 /// first line that does not once one matched.
 fn extract_page_data(term_in: &[u8], page: &[u8], lines: &mut Vec<IsamLine>) {
     let ignore_case = true;
-    let endp = page.len();
-    let mut indexp = 0;
     let mut found_match = false;
-    while indexp < endp {
+    for indexp in line_starts(page) {
         let diff = diff_char(term_in, &page[indexp..], ignore_case);
         if diff == -1 {
             found_match = true;
@@ -409,6 +239,16 @@ fn extract_page_data(term_in: &[u8], page: &[u8], lines: &mut Vec<IsamLine>) {
         } else if found_match {
             break;
         }
+    }
+}
+
+/// Where each line of `page` starts as `x_ExtractPageData` and `x_FindIndexBounds` walk them: the
+/// first at the page's start, each next one past the remainder of the term before it and any
+/// nulls (line ends, `nullify_eols`) after it.
+fn line_starts(page: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    let endp = page.len();
+    std::iter::successors((endp > 0).then_some(0), move |&start| {
+        let mut indexp = start;
         // Skip remainder of term, and any nulls after it.
         while indexp < endp && nullify_eols(page[indexp]) != 0 {
             indexp += 1;
@@ -416,7 +256,22 @@ fn extract_page_data(term_in: &[u8], page: &[u8], lines: &mut Vec<IsamLine>) {
         while indexp < endp && nullify_eols(page[indexp]) == 0 {
             indexp += 1;
         }
-    }
+        (indexp < endp).then_some(indexp)
+    })
+}
+
+/// The sample that `x_StringSearch` compares next between the samples `start` and `stop` (their
+/// sum as an unsigned 32-bit number, halved), one step for [`StringIsam::string_search_into`] and
+/// [`StringIsam::may_find_term_starting_with`], which follows its way.
+fn sample_between(start: i64, stop: i64) -> i64 {
+    i64::from(((stop + start) as u32) >> 1)
+}
+
+/// Whether `diff_char` of `term_in` and `begin` (ignoring case) gives a key that starts with
+/// `term_in`: the whole term matches, whatever follows it.
+fn starts_with_term(term_in: &[u8], begin: &[u8]) -> bool {
+    let diff = diff_char(term_in, begin, true);
+    diff == -1 || diff as usize == term_in.len()
 }
 
 /// One line of the data file as `x_ExtractData` gives it: the key and the text after its
@@ -445,30 +300,7 @@ struct Header {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1201-1209
-// ```c++
-// bool CSeqDBIsam::IndexExists(const string & dbname,
-//                              char           prot_nucl,
-//                              char           file_ext_char)
-// {
-//     string iname, dname;
-//     x_MakeFilenames(dbname, prot_nucl, file_ext_char, iname, dname);
-//
-//     return CFile(iname).Exists() && CFile(dname).Exists();
-// }
-// ```
 // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4038-4042 and 3941-3944
-// ```c++
-// inline
-// bool CFile::Exists(void) const
-// {
-//     return IsFile();
-// }
-// ...
-// bool CDirEntry::IsFile(EFollowLinks follow) const
-// {
-//     return GetType(follow) == eFile;
-// }
-// ```
 /// `CSeqDBIsam::IndexExists` of the index file `index` and the data file `data` of an ISAM (the
 /// string, PIG and trace-id ISAMs of a version 4 volume, `x_OpenStrFile`, `x_OpenPigFile`,
 /// `x_OpenTiFile`): both are regular files, or symbolic links to one (`CFile::Exists` is
@@ -479,30 +311,22 @@ pub(super) fn index_exists(index: &Path, data: &Path) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1150-1160
-// (quoted in full at `StringIsam::open`)
-// ```c++
-//     try {
-//         m_IndexLease.Init(m_IndexFname);
-//         m_DataLease.Init(m_DataFname);
-//     } catch (CException & e){
-//         m_IndexLease.Clear();
-//         m_DataLease.Clear();
-//         string msg("Error: Could not open input file (");
-//         msg += m_IndexFname + "/" + m_DataFname + ")";
-//         NCBI_THROW(CSeqDBException, eFileErr, msg);
-//
-//     }
-// ```
+// (cited at `StringIsam::open`)
 /// The open of the two files of an ISAM by the `CSeqDBIsam` constructor: NCBI's `Error: Could
 /// not open input file (<index>/<data>)` where one of them does not open
 /// ([`DbFile::open`]: no regular file, or one that `open` refuses).
 pub(super) fn open_files(index: &Path, data: &Path) -> Result<(DbFile, DbFile), SeqDbError> {
     let message = || {
-        SeqDbError::NotFound(format!(
-            "Error: Could not open input file ({}/{})",
-            index.display(),
-            data.display()
-        ))
+        SeqDbError::NotFound(
+            [
+                b"Error: Could not open input file (".as_slice(),
+                &crate::utils::os_bytes::path_bytes(index),
+                b"/",
+                &crate::utils::os_bytes::path_bytes(data),
+                b")",
+            ]
+            .concat(),
+        )
     };
     let index_file = DbFile::open(index).map_err(|_| message())?;
     let data_file = DbFile::open(data).map_err(|_| message())?;
@@ -510,18 +334,6 @@ pub(super) fn open_files(index: &Path, data: &Path) -> Result<(DbFile, DbFile), 
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:190-198
-// ```c++
-// CSeqDBVol::x_OpenStrFile(void) const{
-//     CFastMutexGuard mtx_gurad(m_MtxStr);
-//     if (m_IsamStr.NotEmpty()) {
-//     	m_IsamStr->AddReference();
-//     }
-//     else if(CSeqDBIsam::IndexExists(m_VolName, (m_IsAA?'p':'n'), 's') &&
-//             m_Idx->GetNumOIDs() != 0) {
-//         m_IsamStr = new CSeqDBIsam(m_Atlas, m_VolName, (m_IsAA?'p':'n'), 's', eStringId);
-//     }
-// }
-// ```
 /// The files of the ISAM of a volume with sequences as `x_OpenStrFile` and `x_OpenPigFile` make
 /// it (`index`, `data`): `None` where the volume has none ([`index_exists`]), the constructor's
 /// exception where one of them does not open ([`open_files`]), else both open. The one owner of
@@ -557,63 +369,25 @@ pub struct StringIsam {
 
 impl StringIsam {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1173-1210
-    // ```c++
-    // void CSeqDBIsam::x_MakeFilenames(const string & dbname,
-    //                                  char           prot_nucl,
-    //                                  char           file_ext_char,
-    //                                  string       & index_name,
-    //                                  string       & data_name)
-    // {
-    //     if (dbname.empty() ||
-    //         (! isalpha((unsigned char) prot_nucl)) ||
-    //         (! isalpha((unsigned char) file_ext_char))) {
-    //
-    //         NCBI_THROW(CSeqDBException,
-    //                    eArgErr,
-    //                    "Error: argument not valid");
-    //     }
-    //
-    //     index_name.reserve(dbname.size() + 4);
-    //     data_name.reserve(dbname.size() + 4);
-    //
-    //     index_name = dbname;
-    //     index_name += '.';
-    //     index_name += prot_nucl;
-    //     index_name += file_ext_char;
-    //
-    //     data_name = index_name;
-    //     index_name += 'i';
-    //     data_name  += 'd';
-    // }
-    //
-    // bool CSeqDBIsam::IndexExists(const string & dbname,
-    //                              char           prot_nucl,
-    //                              char           file_ext_char)
-    // {
-    //     string iname, dname;
-    //     x_MakeFilenames(dbname, prot_nucl, file_ext_char, iname, dname);
-    //
-    //     return CFile(iname).Exists() && CFile(dname).Exists();
-    // }
-    //
-    // ```
     /// `CSeqDBIsam::x_MakeFilenames` (`file_ext_char` is `s`): `<dbname>.ps?` or `.ns?`, the index
-    /// file ending in `i` and the data file in `d`.
-    pub fn file_names(dbname: &str, protein: bool) -> Result<(PathBuf, PathBuf), SeqDbError> {
-        if dbname.is_empty() {
+    /// file ending in `i` and the data file in `d`. The volume's path `dbname` is the bytes of
+    /// NCBI's `std::string`.
+    pub fn file_names(dbname: &Path, protein: bool) -> Result<(PathBuf, PathBuf), SeqDbError> {
+        if dbname.as_os_str().is_empty() {
             return Err(SeqDbError::NotFound(
-                "Error: argument not valid".to_string(),
+                "Error: argument not valid".to_string().into(),
             ));
         }
-        let mut index = format!("{dbname}.{}s", if protein { 'p' } else { 'n' });
+        let mut index = dbname.as_os_str().to_os_string();
+        index.push(if protein { ".ps" } else { ".ns" });
         let mut data = index.clone();
-        index.push('i');
-        data.push('d');
+        index.push("i");
+        data.push("d");
         Ok((PathBuf::from(index), PathBuf::from(data)))
     }
 
     /// `CSeqDBIsam::IndexExists` for the string index ([`index_exists`]: two regular files).
-    pub fn index_exists(dbname: &str, protein: bool) -> bool {
+    pub fn index_exists(dbname: &Path, protein: bool) -> bool {
         match Self::file_names(dbname, protein) {
             Ok((index, data)) => index_exists(&index, &data),
             Err(_) => false,
@@ -621,14 +395,14 @@ impl StringIsam {
     }
 
     /// The string index of the volume `dbname` (its path without extension).
-    pub fn open_volume(dbname: &str, protein: bool) -> Result<Self, SeqDbError> {
+    pub fn open_volume(dbname: &Path, protein: bool) -> Result<Self, SeqDbError> {
         let (index, data) = Self::file_names(dbname, protein)?;
         Self::open(&index, &data)
     }
 
     /// `x_OpenStrFile`: the string index of the volume `dbname` (its path without extension, a
     /// volume with sequences), `None` where it has none ([`open_if_exists`]).
-    pub fn open_existing(dbname: &str, protein: bool) -> Result<Option<Self>, SeqDbError> {
+    pub fn open_existing(dbname: &Path, protein: bool) -> Result<Option<Self>, SeqDbError> {
         let (index, data) = Self::file_names(dbname, protein)?;
         open_if_exists(&index, &data)?
             .map(|(index, data)| Self::from_files(index, data))
@@ -636,78 +410,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1102-1171
-    // ```c++
-    // CSeqDBIsam::CSeqDBIsam(CSeqDBAtlas  & atlas,
-    //                        const string & dbname,
-    //                        char           prot_nucl,
-    //                        char           file_ext_char,
-    //                        ESeqDBIdType   ident_type)
-    //     : m_Atlas          (atlas),
-    //       m_IdentType      (ident_type),
-    //       m_IndexLease     (atlas),
-    //       m_DataLease      (atlas),
-    //       m_Type           (eNumeric),
-    //       m_NumTerms       (0),
-    //       m_NumSamples     (0),
-    //       m_PageSize       (0),
-    //       m_MaxLineSize    (0),
-    //       m_IdxOption      (0),
-    //       m_Initialized    (false),
-    //       m_KeySampleOffset(0),
-    //       m_TestNonUnique  (true),
-    //       m_FileStart      (0),
-    //       m_FirstOffset    (0),
-    //       m_LastOffset     (0),
-    //       m_LongId         (false),
-    //       m_TermSize       (8)
-    // {
-    //     // These are the types that readdb.c seems to use.
-    //
-    //     switch(ident_type) {
-    //     case eGiId:
-    //     case ePigId:
-    //     case eTiId:
-    //         m_Type = eNumeric;
-    //         break;
-    //
-    //     case eStringId:
-    //     case eHashId:
-    //         m_Type = eString;
-    //         break;
-    //
-    //     default:
-    //         NCBI_THROW(CSeqDBException,
-    //                    eArgErr,
-    //                    "Error: ident type argument not valid");
-    //     }
-    //
-    //     x_MakeFilenames(dbname,
-    //                     prot_nucl,
-    //                     file_ext_char,
-    //                     m_IndexFname,
-    //                     m_DataFname);
-    //     try {
-    //         m_IndexLease.Init(m_IndexFname);
-    //         m_DataLease.Init(m_DataFname);
-    //     } catch (CException & e){
-    //         m_IndexLease.Clear();
-    //         m_DataLease.Clear();
-    //         string msg("Error: Could not open input file (");
-    //         msg += m_IndexFname + "/" + m_DataFname + ")";
-    //         NCBI_THROW(CSeqDBException, eFileErr, msg);
-    //
-    //     }
-    //     if(m_Type == eNumeric) {
-    //         m_PageSize = DEFAULT_NISAM_SIZE;
-    //     } else {
-    //         m_PageSize = DEFAULT_SISAM_SIZE;
-    //     }
-    //     if (eNoError !=x_InitSearch()) {
-    //         m_Initialized = false;
-    //     }
-    //     x_FindIndexBounds();
-    // }
-    // ```
     /// The constructor: opens the two files. A file that cannot be opened is NCBI's "Error: Could
     /// not open input file (`<index>/<data>`)".
     pub fn open(index_path: &Path, data_path: &Path) -> Result<Self, SeqDbError> {
@@ -742,72 +444,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:58-121
-    // ```c++
-    // CSeqDBIsam::EErrorCode
-    // CSeqDBIsam::x_InitSearch(void)
-    // {
-    //     if(m_Initialized == true)
-    //         return eNoError;
-    //
-    //     TIndx info_needed = 10 * sizeof(Int4);
-    //
-    //     bool found_index_file =
-    //         m_Atlas.GetFileSizeL(m_IndexFname, m_IndexFileLength);
-    //
-    //     if ((! found_index_file) || (m_IndexFileLength < info_needed)) {
-    //         return eWrongFile;
-    //     }
-    //
-    //
-    //     Int4 * FileInfo = (Int4*)m_IndexLease.GetFileDataPtr(m_IndexFname,0);
-    //
-    //     // Check for consistence of files and parameters
-    //
-    //     Int4 Version = SeqDB_GetStdOrd(& FileInfo[0]);
-    //
-    //     if (Version != ISAM_VERSION)
-    //         return eBadVersion;
-    //
-    //     Int4 IsamType = SeqDB_GetStdOrd(& FileInfo[1]);
-    //
-    //     if (IsamType == eNumericLongId && m_Type == eNumeric) {
-    //         m_LongId = true;
-    //         m_TermSize = 12;
-    //         IsamType = eNumeric;
-    //     }
-    //
-    //     if (IsamType != m_Type)
-    //         return eBadType;
-    //
-    //     m_NumTerms    = SeqDB_GetStdOrd(& FileInfo[3]);
-    //     m_NumSamples  = SeqDB_GetStdOrd(& FileInfo[4]);
-    //     m_PageSize    = SeqDB_GetStdOrd(& FileInfo[5]);
-    //     m_MaxLineSize = SeqDB_GetStdOrd(& FileInfo[6]);
-    //
-    //     if(m_PageSize != MEMORY_ONLY_PAGE_SIZE) {
-    //         // Special case of memory-only index
-    //         m_DataFileLength = SeqDB_GetStdOrd(& FileInfo[2]);
-    //
-    //         TIndx disk_file_length(0);
-    //         bool found_data_file =
-    //             m_Atlas.GetFileSizeL(m_DataFname, disk_file_length);
-    //
-    //         if ((! found_data_file) || (m_DataFileLength != disk_file_length)) {
-    //             return eWrongFile;
-    //         }
-    //     }
-    //
-    //     // This space reserved for future use
-    //
-    //     m_IdxOption = SeqDB_GetStdOrd(& FileInfo[7]);
-    //
-    //     m_KeySampleOffset = (9 * sizeof(Int4));
-    //
-    //     m_Initialized = true;
-    //
-    //     return eNoError;
-    // }
-    // ```
     /// `x_InitSearch`: `None` for NCBI's `eWrongFile`, `eBadVersion` and `eBadType`, which leave
     /// the index uninitialised.
     fn init_search(&self) -> Result<Option<Header>, SeqDbError> {
@@ -905,30 +541,8 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1646-1665
-    // ```c++
-    // void CSeqDBIsam::GetIdBounds(string         & low_id,
-    //                              string         & high_id,
-    //                              int            & count)
-    //
-    //
-    // {
-    //     if(m_Initialized == false) {
-    //         count = 0;
-    //         return;
-    //     }
-    //
-    //     if (! (m_FirstKey.IsSet() && m_LastKey.IsSet())) {
-    //         count = 0;
-    //         return;
-    //     }
-    //
-    //     low_id = m_FirstKey.GetString();
-    //     high_id = m_LastKey.GetString();
-    //     count = m_NumTerms;
-    // }
-    // ```
-    /// `GetIdBounds(string&, string&, int&)`: the lower-cased first and last key and the number
-    /// of lines; count 0 and empty keys for an uninitialised index.
+    /// `GetIdBounds` with two strings and an int, all by reference: the lower-cased first and last
+    /// key and the number of lines; count 0 and empty keys for an uninitialised index.
     #[cfg(test)]
     pub fn id_bounds(&self) -> (Vec<u8>, Vec<u8>, i32) {
         if !self.initialized {
@@ -975,35 +589,8 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:899-923
-    // ```c++
-    // void CSeqDBIsam::x_LoadPage(TIndx             SampleNum1,
-    //                             TIndx             SampleNum2,
-    //                             const char     ** beginp,
-    //                             const char     ** endp)
-    //
-    // {
-    //     // Load the appropriate page of terms into memory.
-    //
-    //     _ASSERT(SampleNum2 > SampleNum1);
-    //
-    //     TIndx begin_offset = m_KeySampleOffset + SampleNum1       * sizeof(Uint4);
-    //     //TIndx end_offset   = m_KeySampleOffset + (SampleNum2 + 1) * sizeof(Uint4);
-    //
-    //     Uint4 * key_offsets((Uint4*)m_IndexLease.GetFileDataPtr(begin_offset));
-    //
-    //
-    //     Uint4 key_off1 = SeqDB_GetStdOrd(& key_offsets[0]);
-    //     Uint4 key_off2 = SeqDB_GetStdOrd(& key_offsets[SampleNum2 - SampleNum1]);
-    //
-    //     *beginp = (const char *) m_DataLease.GetFileDataPtr(m_DataFname,key_off1);
-    //     *endp   = (const char *) m_DataLease.GetFileDataPtr(key_off2);
-    // }
-    //
-    //
-    // // ------------------------StringSearch--------------------------
-    // ```
-    /// `x_LoadPage(SampleNum1, SampleNum2)`: the data file's bytes from the first record of page
-    /// `s1` to the first of page `s2`.
+    /// `x_LoadPage` with `SampleNum1` and `SampleNum2`: the data file's bytes from the first record
+    /// of page `s1` to the first of page `s2`.
     fn load_page(&self, s1: i64, s2: i64) -> Result<Vec<u8>, SeqDbError> {
         let begin_offset = KEY_SAMPLE_OFFSET + 4 * s1 as u64;
         let key_off1 = self.index_u32(begin_offset)?;
@@ -1021,131 +608,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1461-1583
-    // ```c++
-    // void CSeqDBIsam::x_FindIndexBounds()
-    // {
-    //     Int4 Start (0);
-    //     Int4 Stop  (m_NumSamples - 1);
-    //
-    //     //m_Atlas.Lock(locked);
-    //
-    //
-    //     if (m_Type == eNumeric) {
-    //         //
-    //         // Get first key from data file
-    //
-    //         int num_elements(0);
-    //         int start(0);
-    //         const void * data_page(0);
-    //
-    //         x_MapDataPage(Start,
-    //                       start,
-    //                       num_elements,
-    //                       & data_page);
-    //
-    //
-    //         _ASSERT(num_elements);
-    //
-    //         int elem_index = 0;
-    //
-    //         Int8 data_gi(0);
-    //         int data_oid(-1);
-    //
-    //         x_GetDataElement(data_page,
-    //                          elem_index,
-    //                          data_gi,
-    //                          data_oid);
-    //
-    //         m_FirstKey.SetNumeric(data_gi);
-    //
-    //
-    //         //
-    //         // Get last key from data file
-    //
-    //         x_MapDataPage(Stop,
-    //                       start,
-    //                       num_elements,
-    //                       & data_page);
-    //
-    //
-    //         _ASSERT(num_elements);
-    //
-    //         elem_index = num_elements - 1;
-    //
-    //         x_GetDataElement(data_page,
-    //                          elem_index,
-    //                          data_gi,
-    //                          data_oid);
-    //
-    //         m_LastKey.SetNumeric(data_gi);
-    //     } else {
-    //         //
-    //         // Load the appropriate page of terms into memory.
-    //
-    //         const char * beginp(0);
-    //         const char * endp(0);
-    //
-    //         //
-    //         // Load the first page
-    //
-    //         x_LoadPage(Start, Start + 1, & beginp, & endp);
-    //
-    //         // Get first term
-    //
-    //         vector<string> keys_out;
-    //         vector<string> data_out; // not used
-    //
-    //         x_ExtractData(beginp,
-    //                       endp,
-    //                       keys_out,
-    //                       data_out);
-    //
-    //         x_Lower(keys_out.front());
-    //         m_FirstKey.SetString(keys_out.front());
-    //
-    //
-    //         //
-    //         // Load the last page
-    //
-    //         x_LoadPage(Stop, Stop + 1, & beginp, & endp);
-    //
-    //         // Advance to last item
-    //
-    //         const char * lastp(0);
-    //         const char * indexp(beginp);
-    //
-    //         while (indexp < endp) {
-    //             // Remember our new "last term" value.
-    //
-    //             lastp = indexp;
-    //
-    //             // Skip remainder of term, and any nulls after it.
-    //
-    //             while((indexp < endp) && s_SeqDBIsam_NullifyEOLs(*indexp)) {
-    //                 indexp++;
-    //             }
-    //             while((indexp < endp) && (! s_SeqDBIsam_NullifyEOLs(*indexp))) {
-    //                 indexp++;
-    //             }
-    //         }
-    //
-    //         // Get the last key
-    //
-    //         _ASSERT(lastp);
-    //
-    //         keys_out.clear();
-    //         data_out.clear();
-    //
-    //         x_ExtractData(lastp,
-    //                       endp,
-    //                       keys_out,
-    //                       data_out);
-    //
-    //         x_Lower(keys_out.front());
-    //         m_LastKey.SetString(keys_out.front());
-    //     }
-    // }
-    // ```
     /// `x_FindIndexBounds` (the string branch): the lower-cased first key of the first page and
     /// last key of the last page.
     fn find_index_bounds(&mut self) -> Result<(), SeqDbError> {
@@ -1160,20 +622,7 @@ impl StringIsam {
         let first = extract_data(&page).ok_or_else(|| corrupt(self, "first"))?;
         // Load the last page, advance to the last item
         let page = self.load_page(stop, stop + 1)?;
-        let endp = page.len();
-        let mut lastp = None;
-        let mut indexp = 0;
-        while indexp < endp {
-            // Remember our new "last term" value.
-            lastp = Some(indexp);
-            // Skip remainder of term, and any nulls after it.
-            while indexp < endp && nullify_eols(page[indexp]) != 0 {
-                indexp += 1;
-            }
-            while indexp < endp && nullify_eols(page[indexp]) == 0 {
-                indexp += 1;
-            }
-        }
+        let lastp = line_starts(&page).last();
         let last = lastp
             .and_then(|at| extract_data(&page[at..]))
             .ok_or_else(|| corrupt(self, "last"))?;
@@ -1183,39 +632,8 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1604-1623
-    // ```c++
-    // bool CSeqDBIsam::x_OutOfBounds(string key)
-    // {
-    //     if (! (m_FirstKey.IsSet() && m_LastKey.IsSet())) {
-    //         return false;
-    //     }
-    //
-    //     _ASSERT(m_Type == eString);
-    //
-    //     x_Lower(key);
-    //
-    //     if (m_FirstKey.OutsideFirstBound(key)) {
-    //         return true;
-    //     }
-    //
-    //     if (m_LastKey.OutsideLastBound(key)) {
-    //         return true;
-    //     }
-    //
-    //     return false;
-    // }
-    // ```
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:1142-1148
-    // ```c++
-    //     /// Converts a string to lower case.
-    //     static void x_Lower(string & s)
-    //     {
-    //         for(size_t i = 0; i < s.size(); i++) {
-    //             s[i] = tolower(s[i]);
-    //         }
-    //     }
-    // ```
-    /// `x_OutOfBounds(string)`: the lower-cased `key` is before the first key or after the last
+    /// `x_OutOfBounds` of a string: the lower-cased `key` is before the first key or after the last
     /// one.
     fn out_of_bounds(&self, key: &[u8]) -> bool {
         let (Some(first), Some(last)) = (&self.first_key, &self.last_key) else {
@@ -1226,51 +644,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:516-558
-    // ```c++
-    // int CSeqDBIsam::x_DiffCharLease(const string   & term_in,
-    //                                 CSeqDBFileMemMap & lease,
-    //                                 const string   & file_name,
-    //                                 TIndx            file_length,
-    //                                 Uint4            at_least,
-    //                                 TIndx            KeyOffset,
-    //                                 bool             ignore_case)
-    //
-    // {
-    //     int result(-1);
-    //
-    //     //m_Atlas.Lock(locked);
-    //
-    //     // Add one to term_end to insure we don't consider "AA" and "AAB"
-    //     // as equal.
-    //
-    //     TIndx offset_begin = KeyOffset;
-    //     TIndx term_end     = KeyOffset + term_in.size() + 1;
-    //     TIndx map_end      = term_end + at_least;
-    //
-    //     if (map_end > file_length) {
-    //         map_end = file_length;
-    //
-    //         if (term_end > map_end) {
-    //             term_end = map_end;
-    //             result = int(file_length - offset_begin);
-    //         }
-    //     }
-    //
-    //     const char * file_data = (const char *)lease.GetFileDataPtr(file_name,offset_begin);
-    //
-    //     Int4 dc_result =
-    //         x_DiffChar(term_in,
-    //                    file_data,
-    //                    file_data + term_in.size() + 1,
-    //                    ignore_case);
-    //
-    //     if (dc_result != -1) {
-    //         return dc_result;
-    //     }
-    //
-    //     return result;
-    // }
-    // ```
     /// `x_DiffCharLease` over the index file: the first difference of `term_in` and the bytes at
     /// `key_offset` (`x_DiffChar` over `term + 1` bytes, NUL past the end of the file), and
     /// those bytes (`KeyData`).
@@ -1308,43 +681,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:863-897
-    // ```c++
-    // int CSeqDBIsam::x_DiffSample(const string   & term_in,
-    //                              Uint4            SampleNum,
-    //                              TIndx          & KeyOffset)
-    //
-    // {
-    //     // Meaning:
-    //     // a. Compute SampleNum*4
-    //     // b. Address this number into SamplePos (indexlease)
-    //     // c. Swap this number to compute Key offset.
-    //     // d. Add to beginning of file to get key data pointer.
-    //
-    //     bool ignore_case(true);
-    //
-    //     TIndx SampleOffset(m_KeySampleOffset);
-    //
-    //     if(m_PageSize != MEMORY_ONLY_PAGE_SIZE) {
-    //         SampleOffset += (m_NumSamples + 1) * sizeof(Uint4);
-    //     }
-    //
-    //     TIndx offset_begin = SampleOffset + (SampleNum * sizeof(Uint4));
-    //     //TIndx offset_end   = offset_begin + sizeof(Uint4);
-    //
-    //     KeyOffset = SeqDB_GetStdOrd((Int4*)m_IndexLease.GetFileDataPtr(offset_begin));
-    //
-    //     Uint4 max_lines_2 = m_MaxLineSize * 2;
-    //
-    //     return x_DiffCharLease(term_in,
-    //                            m_IndexLease,
-    //                            m_IndexFname,
-    //                            m_IndexFileLength,
-    //                            max_lines_2,
-    //                            KeyOffset,
-    //                            ignore_case);
-    //
-    // }
-    // ```
     /// `x_DiffSample`: the first difference of `term_in` and the key of sample `sample_num`,
     /// and the bytes of that key.
     fn diff_sample(&self, term_in: &[u8], sample_num: i64) -> Result<(i64, Vec<u8>), SeqDbError> {
@@ -1359,112 +695,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:688-791
-    // ```c++
-    // void CSeqDBIsam::x_ExtractAllData(const string   & term_in,
-    //                                   TIndx            sample_index,
-    //                                   vector<TIndx>  & indices_out,
-    //                                   vector<string> & keys_out,
-    //                                   vector<string> & data_out)
-    //
-    // {
-    //     // The object at sample_index is known to match; we will iterate
-    //     // over the surrounding values to see if they match as well.  No
-    //     // assumptions about how many keys can match are made here.
-    //
-    //     bool ignore_case = true;
-    //
-    //     int pre_amt  = 1;
-    //     int post_amt = 1;
-    //
-    //     bool done_b(false), done_e(false);
-    //
-    //     const char * beginp(0);
-    //     const char * endp(0);
-    //
-    //     TIndx beg_off(0);
-    //     TIndx end_off(0);
-    //
-    //     while(! (done_b && done_e)) {
-    //         if (sample_index < pre_amt) {
-    //             beg_off = 0;
-    //             done_b = true;
-    //         } else {
-    //             beg_off = sample_index - pre_amt;
-    //         }
-    //
-    //         if ((m_NumSamples - sample_index) < post_amt) {
-    //             end_off = m_NumSamples;
-    //             done_e = true;
-    //         } else {
-    //             end_off = sample_index + post_amt;
-    //         }
-    //
-    //         x_LoadPage(beg_off, end_off, & beginp, & endp);
-    //
-    //         if (! done_b) {
-    //             Int4 diff_begin = x_DiffChar(term_in,
-    //                                          beginp,
-    //                                          endp,
-    //                                          ignore_case);
-    //
-    //             if (diff_begin != -1) {
-    //                 done_b = true;
-    //             } else {
-    //                 pre_amt ++;
-    //             }
-    //         }
-    //
-    //         if (! done_e) {
-    //             const char * last_term(0);
-    //             const char * p(endp-1);
-    //
-    //             // Skip over any non-terminating junk at the end
-    //
-    //             enum { eEndNulls, eLastTerm } search_stage = eEndNulls;
-    //
-    //             while(p > beginp) {
-    //                 bool terminal = (0 == s_SeqDBIsam_NullifyEOLs(*p));
-    //
-    //                 if (search_stage == eEndNulls) {
-    //                     if (! terminal) {
-    //                         search_stage = eLastTerm;
-    //                     }
-    //                 } else {
-    //                     if (terminal) {
-    //                         last_term = p + 1;
-    //                         break;
-    //                     }
-    //                 }
-    //
-    //                 p--;
-    //             }
-    //
-    //             if (! last_term) {
-    //                 last_term = beginp;
-    //             }
-    //
-    //             Int4 diff_end = x_DiffChar(term_in,
-    //                                        last_term,
-    //                                        endp,
-    //                                        ignore_case);
-    //
-    //             if (diff_end != -1) {
-    //                 done_e = true;
-    //             } else {
-    //                 post_amt ++;
-    //             }
-    //         }
-    //     }
-    //
-    //     x_ExtractPageData(term_in,
-    //                       m_PageSize * beg_off,
-    //                       beginp,
-    //                       endp,
-    //                       indices_out,
-    //                       keys_out,
-    //                       data_out);
-    // }
-    // ```
     /// `x_ExtractAllData`: the page of `sample_index`, known to hold a match, with the pages
     /// around it for as long as their first (before) and last (after) line match too.
     fn extract_all_data(
@@ -1530,176 +760,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:933-1100
-    // ```c++
-    // CSeqDBIsam::EErrorCode
-    // CSeqDBIsam::x_StringSearch(const string   & term_in,
-    //                            vector<string> & terms_out,
-    //                            vector<string> & values_out,
-    //                            vector<TIndx>  & indices_out)
-    //
-    // {
-    //     // These are always false; They may relate to the prior find_one /
-    //     // expand_to_many method of getting multiple OIDs.
-    //
-    //     bool short_match(false);
-    //     bool follow_match(false);
-    //
-    //     size_t preexisting_data_count = values_out.size();
-    //
-    //     if (m_Initialized == false) {
-    //         return eInitFailed;
-    //     }
-    //
-    //     if (x_OutOfBounds(term_in)) {
-    //         return eNotFound;
-    //     }
-    //
-    //     // We will set this option to avoid more complications
-    //     bool ignore_case = true;
-    //
-    //     // search the sample file first
-    //
-    //     TIndx Start(0);
-    //     TIndx Stop(m_NumSamples - 1);
-    //
-    //     int Length = (int) term_in.size();
-    //
-    //     TIndx SampleOffset(m_KeySampleOffset);
-    //
-    //     if(m_PageSize != MEMORY_ONLY_PAGE_SIZE) {
-    //         SampleOffset += (m_NumSamples + 1) * sizeof(Uint4);
-    //     }
-    //
-    //     int found_short(-1);
-    //
-    //     string short_term;
-    //     int SampleNum(-1);
-    //
-    //     while(Stop >= Start) {
-    //         SampleNum = ((Uint4)(Stop + Start)) >> 1;
-    //
-    //         TIndx KeyOffset(0);
-    //
-    //         int diff = x_DiffSample(term_in, SampleNum, KeyOffset);
-    //
-    //         // If this is an exact match, return the master term number.
-    //
-    //         const char * KeyData = (const char *)m_IndexLease.GetFileDataPtr(KeyOffset);
-    //         TIndx BytesToEnd = m_IndexFileLength - KeyOffset;
-    //
-    //         Uint4 max_lines_2 = m_MaxLineSize * 2;
-    //
-    //         if (BytesToEnd > (TIndx) max_lines_2) {
-    //             BytesToEnd = max_lines_2;
-    //         }
-    //
-    //         if (diff == -1) {
-    //             x_ExtractAllData(term_in,
-    //                              SampleNum,
-    //                              indices_out,
-    //                              terms_out,
-    //                              values_out);
-    //
-    //
-    //             return eNoError;
-    //         }
-    //
-    //         // If the key is a superset of the sample term, backup until
-    //         // just before the term.
-    //
-    //         if (short_match && (diff >= Length)) {
-    //             if (SampleNum > 0)
-    //                 SampleNum--;
-    //
-    //             while(SampleNum > 0) {
-    //                 TIndx key_offset =
-    //                     x_GetIndexKeyOffset(SampleOffset,
-    //                                         SampleNum);
-    //
-    //
-    //                 string prefix;
-    //                 x_GetIndexString(key_offset, Length, prefix, false);
-    //
-    //                 if (ignore_case) {
-    //                     if (NStr::CompareNocase(prefix, term_in) != 0) {
-    //                         break;
-    //                     }
-    //                 } else {
-    //                     if (prefix != term_in) {
-    //                         break;
-    //                     }
-    //                 }
-    //
-    //                 SampleNum--;
-    //             }
-    //
-    //             found_short = SampleNum + 1;
-    //
-    //             TIndx key_offset =
-    //                 x_GetIndexKeyOffset(SampleOffset,
-    //                                     SampleNum + 1);
-    //
-    //
-    //             string prefix;
-    //             x_GetIndexString(key_offset, max_lines_2, short_term, true);
-    //
-    //             break;
-    //         } else {
-    //             // If preceding is desired, note the key.
-    //
-    //             if (follow_match) {
-    //                 found_short = SampleNum;
-    //
-    //                 x_GetIndexString(KeyOffset, max_lines_2, short_term, true);
-    //             }
-    //         }
-    //
-    //         // Otherwise, search for the next sample.
-    //
-    //         if (ignore_case
-    //             ? tolower((unsigned char) term_in[diff]) < tolower((unsigned char) KeyData[diff])
-    //             : term_in[diff] < KeyData[diff]) {
-    //             Stop = --SampleNum;
-    //         } else {
-    //             Start = SampleNum + 1;
-    //         }
-    //     }
-    //
-    //
-    //     // If the term is out of range altogether, report not finding it.
-    //
-    //     if ( (SampleNum < 0) || (SampleNum >= m_NumSamples)) {
-    //         return eNotFound;
-    //     }
-    //
-    //     // Load the appropriate page of terms into memory.
-    //
-    //     const char * beginp(0);
-    //     const char * endp(0);
-    //
-    //     x_LoadPage(SampleNum, SampleNum + 1, & beginp, & endp);
-    //
-    //     // Search the page for the term.
-    //
-    //     x_ExtractPageData(term_in,
-    //                       m_PageSize * SampleNum,
-    //                       beginp,
-    //                       endp,
-    //                       indices_out,
-    //                       terms_out,
-    //                       values_out);
-    //
-    //     // For now the short and follow logic is not implemented.
-    //
-    //     EErrorCode rv(eNoError);
-    //
-    //     if (preexisting_data_count == values_out.size()) {
-    //         rv = eNotFound;
-    //     }
-    //
-    //     return rv;
-    // }
-    // ```
     /// `x_StringSearch`: appends the lines that match `term_in` to `lines`.
     fn string_search_into(
         &self,
@@ -1718,7 +778,7 @@ impl StringIsam {
         let mut stop: i64 = i64::from(self.num_samples) - 1;
         let mut sample_num: i64 = -1;
         while stop >= start {
-            sample_num = i64::from(((stop + start) as u32) >> 1);
+            sample_num = sample_between(start, stop);
             let (diff, key_data) = self.diff_sample(term_in, sample_num)?;
             // If this is an exact match, return the master term number.
             if diff == -1 {
@@ -1753,6 +813,52 @@ impl StringIsam {
         }
     }
 
+    // No NCBI counterpart: a question that LOSAT asks once for the terms of every generated
+    // query id instead of searching each (`lookup::SeqidLookup::may_find_generated_ids`).
+    /// Whether `x_StringSearch` ([`Self::string_search_into`]) of a term that starts with `prefix`
+    /// (in any ASCII case, as the search compares) may find a line: a necessary condition of a
+    /// find, the same for every such term. The search of each such term goes the way of
+    /// `prefix`'s over the samples as long as no sample's key starts with `prefix`: each step is
+    /// decided at the first byte where the sample's key differs from the term, which is then one
+    /// of `prefix` (`diff_char`, `diff_sample`; also where the index file ends inside the key), and
+    /// none of those keys is the term's. So where no sample on the way starts with `prefix`, every
+    /// such term ends at the same page (or none), finds a line there only where one starts with
+    /// `prefix`, and reads nothing that this does not read (the term's bounds check,
+    /// `out_of_bounds`, which this does not make, only ends a search sooner). No order of the keys
+    /// is assumed. Every line found by such a term starts with `prefix` (`diff_char`), so a key
+    /// that starts with it is found here where the keys are sorted.
+    pub(super) fn may_find_term_starting_with(&self, prefix: &[u8]) -> Result<bool, SeqDbError> {
+        if !self.initialized {
+            return Ok(false);
+        }
+        let mut start: i64 = 0;
+        let mut stop: i64 = i64::from(self.num_samples) - 1;
+        let mut sample_num: i64 = -1;
+        while stop >= start {
+            sample_num = sample_between(start, stop);
+            let (_, key_data) = self.diff_sample(prefix, sample_num)?;
+            // The terms' searches part here (or one of them matches the sample).
+            if starts_with_term(prefix, &key_data) {
+                return Ok(true);
+            }
+            // The first difference, a byte of `prefix`, as `string_search_into` takes it.
+            let diff = diff_char(prefix, &key_data, true) as usize;
+            let key_byte = key_data.get(diff).copied().unwrap_or(0);
+            if prefix[diff].to_ascii_lowercase() < key_byte.to_ascii_lowercase() {
+                sample_num -= 1;
+                stop = sample_num;
+            } else {
+                start = sample_num + 1;
+            }
+        }
+        if sample_num < 0 || sample_num >= i64::from(self.num_samples) {
+            return Ok(false);
+        }
+        let page = self.load_page(sample_num, sample_num + 1)?;
+        let found = line_starts(&page).any(|indexp| starts_with_term(prefix, &page[indexp..]));
+        Ok(found)
+    }
+
     /// `x_StringSearch` for one term: every line of the volume that matches it, ignoring ASCII
     /// case, in file order (see the quirks of `x_DiffChar` above). Empty for an uninitialised
     /// index.
@@ -1764,149 +870,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1236-1376
-    // ```c++
-    // void CSeqDBIsam::StringToOids(const string   & acc,
-    //                               vector<TOid>   & oids,
-    //                               bool             adjusted,
-    //                               bool           & version_check)
-    //
-    // {
-    //     bool strip_version = version_check;
-    //     version_check = false;
-    //
-    //     _ASSERT(m_IdentType == eStringId);
-    //
-    //     if(m_Initialized == false) {
-    //             return;
-    //     }
-    //
-    //     bool found = false;
-    //
-    //     string accession(string("gb|") + acc + "|");
-    //     string locus_str(string("gb||") + acc);
-    //
-    //     EErrorCode err = eNoError;
-    //
-    //     vector<string> keys_out;
-    //     vector<string> data_out;
-    //     vector<TIndx>  indices_out;
-    //
-    //     if (! adjusted) {
-    //         if ((err = x_StringSearch(accession,
-    //                                   keys_out,
-    //                                   data_out,
-    //                                   indices_out)) < 0) {
-    //             return;
-    //         }
-    //
-    //         if (err == eNoError) {
-    //             found = true;
-    //         }
-    //
-    //         if ((! found) &&
-    //             (err = x_StringSearch(locus_str,
-    //                                   keys_out,
-    //                                   data_out,
-    //                                   indices_out)) < 0) {
-    //
-    //             return;
-    //         }
-    //
-    //         if (err != eNotFound) {
-    //             found = true;
-    //         }
-    //     }
-    //
-    //     if ((! found) &&
-    //         (err = x_StringSearch(acc,
-    //                               keys_out,
-    //                               data_out,
-    //                               indices_out)) < 0) {
-    //
-    //
-    //         return;
-    //     }
-    //
-    //     if (err != eNotFound) {
-    //         found = true;
-    //     }
-    //
-    //     if ((! found) && strip_version) {
-    //         size_t pos = acc.find(".");
-    //
-    //         bool is_version = false;
-    //
-    //         if (pos != string::npos) {
-    //             int ver_len = static_cast<int>(acc.size() - pos) - 1;
-    //
-    //             is_version = (ver_len <= 3 && ver_len >= 1);
-    //
-    //             for(size_t vp = pos+1; vp < acc.size(); vp++) {
-    //                 if (! isdigit(acc[vp])) {
-    //                     is_version = false;
-    //                     break;
-    //                 }
-    //             }
-    //         }
-    //
-    //         if (is_version) {
-    //             string nover(acc, 0, pos);
-    //
-    //             err = x_StringSearch(nover,
-    //                                  keys_out,
-    //                                  data_out,
-    //                                  indices_out);
-    //
-    //
-    //             if (data_out.size()) {
-    //                 version_check = true;
-    //             }
-    //
-    //             if (err < 0) {
-    //                 return;
-    //             }
-    //         }
-    //     }
-    //
-    //     if (err != eNotFound) {
-    //         found = true;
-    //     }
-    //
-    //     if (! found) {
-    //         // Use CSeq_id to parse the id string and build a replacement,
-    //         // FASTA type string.  This allows some IDs, such as PDBs with
-    //         // chains, such as '1qcfA' to be parsed.
-    //
-    //         string id;
-    //
-    //         try {
-    //             CSeq_id seqid(acc, CSeq_id::fParse_RawText | CSeq_id::fParse_AnyLocal);
-    //             id = seqid.AsFastaString();
-    //         }
-    //         catch(CSeqIdException &) {
-    //         }
-    //
-    //         if (id.size() &&
-    //             ((err = x_StringSearch(id,
-    //                                    keys_out,
-    //                                    data_out,
-    //                                    indices_out)) < 0)) {
-    //
-    //             return;
-    //         }
-    //     }
-    //
-    //     if (err != eNotFound) {
-    //         found = true;
-    //     }
-    //
-    //     if (found) {
-    //         ITERATE(vector<string>, iter, data_out) {
-    //             oids.push_back(atoi((*iter).c_str()));
-    //         }
-    //     }
-    // }
-    // ```
     /// `StringToOids`: the OIDs (local to the volume) of the lines found for `acc`. `adjusted`:
     /// `acc` was simplified (the `simpler` of `SeqDB_SimplifyAccession`), so `gb|acc|` and
     /// `gb||acc` are not tried; `strip_version`: the in/out `version_check` of NCBI, true when the
@@ -2011,45 +974,10 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2638-2658
-    // ```c++
-    // void CSeqDBVol::x_StringToOids(const string          & acc,
-    //                                ESeqDBIdType            id_type,
-    //                                Int8                    ident,
-    //                                const string          & str_id,
-    //                                bool                    simpler,
-    //                                vector<int>           & oids) const
-    // {
-    //     bool vcheck (false);
-    //     bool fits_in_four = (ident == -1) || ! (ident >> 32);
-    //     bool needs_four = true;
-    //
-    //     switch(id_type) {
-    //     case eStringId:
-    //         x_OpenStrFile();
-    //         if (! m_IsamStr.Empty()) {
-    //             // Not simplified
-    //             vcheck = true;
-    //             m_IsamStr->StringToOids(str_id, oids, simpler, vcheck);
-    //             x_UnleaseStrFile();
-    //         }
-    //         break;
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2724-2733
-    // ```c++
-    //     if ((! fits_in_four) && needs_four) {
-    //         NCBI_THROW(CSeqDBException,
-    //                    eArgErr,
-    //                    "ID overflows range of specified type.");
-    //     }
-    //
-    //     if (vcheck) {
-    //         x_CheckVersions(acc, oids);
-    //     }
-    // }
-    // ```
     /// The string case of `CSeqDBVol::x_StringToOids`: `StringToOids` of the simplified id with
     /// `version_check` asked for, then `x_CheckVersions` of the user's `acc` when the lookup
-    /// stripped a version. `seq_ids` is `GetSeqIDs(oid)` of the volume.
+    /// stripped a version. `seq_ids` is `GetSeqIDs` of `oid` of the volume.
     pub fn string_id_to_oids(
         &self,
         acc: &[u8],
@@ -2065,42 +993,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:1371-1404
-    // ```c++
-    // template <> inline void
-    // CSeqDBIsam::x_LoadIndex<string>(CSeqDBFileMemMap & lease,
-    //                                 vector<string> & keys,
-    //                                 vector<TIndx>  & offs)
-    // {
-    //     TIndx offset_begin = m_KeySampleOffset;
-    //     TIndx sample_begin = offset_begin + sizeof(Uint4) * (m_NumSamples + 1);
-    //
-    //     // load offset array
-    //     const Uint4 * offset = (const Uint4 *) lease.GetFileDataPtr(offset_begin);
-    //     for (int index=0; index <= m_NumSamples; ++index, ++offset) {
-    //         // Get the data_offsets
-    //         offs.push_back(SeqDB_GetStdOrd((Uint4*) offset));
-    //     }
-    //
-    //     // load sample array
-    //     offset = (const Uint4 *) lease.GetFileDataPtr(sample_begin);
-    //     for (int index=0; index < m_NumSamples; ++index, ++offset) {
-    //         // Get the index_offsets
-    //         offset_begin = SeqDB_GetStdOrd((Uint4*) offset);
-    //
-    //         // Lookup the samples
-    //         const char * keydatap =  (const char *) lease.GetFileDataPtr(offset_begin) - 1;
-    //
-    //
-    //         const char * key_begin = ++ keydatap;
-    //         while (*keydatap != 0x02) ++keydatap;
-    //         keys.push_back(string(key_begin, keydatap));
-    //
-    //         /* key_begin = ++keydatap;
-    //         while (*keydatap != 0x00) ++keydatap;
-    //         vals.push_back(NStr::StringToUInt(string(key_begin, keydatap))); */
-    //     }
-    // }
-    // ```
     /// `x_LoadIndex<string>`: the offsets of the pages in the data file (`samples + 1` of them)
     /// and, when `with_keys`, the sample keys (the text before the `\x02`).
     fn load_index(&self, with_keys: bool) -> Result<(Vec<u64>, Vec<Vec<u8>>), SeqDbError> {
@@ -2140,28 +1032,6 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:1406-1425
-    // ```c++
-    // template <> inline void
-    // CSeqDBIsam::x_LoadData<string>(CSeqDBFileMemMap & lease,
-    //                                vector<string> & keys,
-    //                                vector<int>    & vals,
-    //                                int              num_keys,
-    //                                TIndx            begin)
-    // {
-    //     const char * keydatap = (const char *) lease.GetFileDataPtr(begin) - 1;
-    //
-    //     for (int index=0; index < num_keys; ++index) {
-    //
-    //         const char * key_begin = ++keydatap;
-    //         while (*keydatap != 0x02) ++keydatap;
-    //         keys.push_back(string(key_begin, keydatap));
-    //
-    //         key_begin = ++keydatap;
-    //         while (*keydatap != 0x0a) ++keydatap;
-    //         vals.push_back(NStr::StringToUInt(string(key_begin, keydatap)));
-    //     }
-    // }
-    // ```
     /// `x_LoadData<string>`: `num_keys` records of `page`: the keys and the OIDs.
     fn load_data<'a>(
         &self,
@@ -2216,152 +1086,35 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2540-2550
-    // ```c++
-    //     if (ids.GetNumSis() && (GetLMDBFileName() == kEmptyStr)) {
-    //         x_OpenStrFile();
-    //         if (m_IsamStr.NotEmpty()) {
-    //             m_IsamStr->IdsToOids(m_VolStart, m_VolEnd, ids);
-    //             x_UnleaseStrFile();
-    //         } else {
-    //             NCBI_THROW(CSeqDBException,
-    //                        eArgErr,
-    //                        "SI list specified but no ISAM file found for SI in " + m_VolName);
-    //         }
-    //     }
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1388-1419
-    // ```c++
-    // void CSeqDBIsam::IdsToOids(int              vol_start,
-    //                            int              vol_end,
-    //                            CSeqDBGiList   & ids)
-    //
-    //
-    // {
-    //     // The vol_start parameter is needed because translations in the
-    //     // GI list should refer to global OIDs, not per-volume OIDs.
-    //
-    //     switch (m_IdentType) {
-    //     case eGiId:
-    //         x_TranslateGiList<TGi>(vol_start, ids);
-    //         break;
-    //
-    //     case eTiId:
-    //         x_TranslateGiList<TTi>(vol_start, ids);
-    //         break;
-    //
-    //     case eStringId:
-    //         x_TranslateGiList<string>(vol_start, ids);
-    //         break;
-    //
-    //     case ePigId:
-    //         x_TranslateGiList<TPig>(vol_start, ids);
-    //         break;
-    //
-    //     default:
-    //         NCBI_THROW(CSeqDBException,
-    //                        eArgErr,
-    //                        "Error: Wrong type of idlist specified.");
-    //     }
-    // }
-    // ```
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:548-623
-    // ```c++
-    //     template <class T>
-    //     void x_TranslateGiList(int              vol_start,
-    //                            CSeqDBGiList   & gis)
-    //
-    //     {
-    //         int gilist_size = gis.GetSize<T>();
-    //         if (! gilist_size) return;
-    //
-    //         gis.InsureOrder(CSeqDBGiList::eGi);
-    //
-    //         if(m_Initialized == false) {
-    //                 NCBI_THROW(CSeqDBException,
-    //                        eArgErr,
-    //                        "Error: Unable to use ISAM index in batch mode.");
-    //         }
-    //
-    //         vector<T> sample_keys;
-    //         vector<TIndx> page_offs;
-    //         vector<T> keys;
-    //         vector<int> vals;
-    //
-    //         sample_keys.reserve(m_NumSamples);
-    //         page_offs.reserve(m_NumSamples + 1);
-    //         keys.reserve(m_PageSize);
-    //         vals.reserve(m_PageSize);
-    //
-    //         x_LoadIndex(m_IndexLease, sample_keys, page_offs);
-    //
-    //         int gilist_index = 0;
-    //         int sample_index = 0;
-    //
-    //         while((gilist_index < gilist_size) && (sample_index < m_NumSamples)) {
-    //
-    //             s_AdvanceGiList<T>(gis, gilist_index, gilist_size,
-    //                                sample_keys[sample_index]);
-    //
-    //             if (gilist_index >= gilist_size) break;
-    //
-    //             s_AdvanceKeyList<T>(sample_keys, sample_index, m_NumSamples,
-    //                                 gis.GetKey<T>(gilist_index));
-    //
-    //             // Now we should be ready to search a data block.
-    //             keys.clear();
-    //             vals.clear();
-    //
-    //             int num_keys = m_PageSize;
-    //             if (sample_index + 1 == m_NumSamples) {
-    //                 num_keys = m_NumTerms - sample_index * m_PageSize;
-    //             }
-    //             x_LoadData(m_DataLease, keys, vals, num_keys, page_offs[sample_index]);
-    //
-    //             int index = 0;
-    //
-    //             while ((gilist_index < gilist_size) && (index < num_keys)) {
-    //
-    //                 s_AdvanceKeyList<T>(keys, index, num_keys,
-    //                                     gis.GetKey<T>(gilist_index));
-    //
-    //                 s_SetTranslation<T>(gis, gilist_index, gilist_size,
-    //                                     keys[index], vals[index] + vol_start);
-    //
-    //                 ++index;
-    //                 if (index >= num_keys) break;
-    //
-    //                 s_AdvanceGiList<T>(gis, gilist_index, gilist_size, keys[index]);
-    //
-    //                 s_SetTranslation<T>(gis, gilist_index, gilist_size,
-    //                                     keys[index], vals[index] + vol_start);
-    //
-    //             }
-    //
-    //             // We could be finished here because we exhausted the GI list
-    //             // We must be done with that one by now..
-    //             ++sample_index;
-    //         }
-    //     }
-    // ```
-    /// `IdsToOids(vol_start, vol_end, CSeqDBGiList&)` for the string list
+    // The list is walked in the order it has after `InsureOrder` (`insure_order`): sorted where
+    // its order flag was not set yet, else as it is. A list whose ids changed after the flag was
+    // set (the alias files' `SEQIDLIST`, simplified again for each volume, `alias::ListSet`) can
+    // be out of order: the walk then skips the ids below a key it has passed, as NCBI's does,
+    // and where it meets an id below the key it starts from it is refused (`walk_before_start`).
+    /// `IdsToOids` with `vol_start`, `vol_end` and a `CSeqDBGiList` for the string list
     /// (`x_TranslateGiList<string>`): sets `oid` of every entry of `ids` whose `si` (lower-cased,
     /// simplified: [`simplify_accession_for_isam`]) is a key of the volume, to the OID of the
-    /// line plus `vol_start`. An entry that has an `oid` already is left as it is.
-    pub fn ids_to_oids(&self, vol_start: u32, ids: &mut [SiOid]) -> Result<(), SeqDbError> {
+    /// line plus `vol_start`. An entry that has an `oid` already is left as it is. `sorted` is
+    /// the list's order flag (`m_CurrentOrder` at `eGi`), which [`insure_order`] sets.
+    pub fn ids_to_oids(
+        &self,
+        vol_start: i32,
+        ids: &mut [SiOid],
+        sorted: &mut bool,
+    ) -> Result<(), SeqDbError> {
         let gilist_size = ids.len();
         if gilist_size == 0 {
             return Ok(());
         }
-        insure_order(ids);
+        insure_order(ids, sorted);
         if !self.initialized {
             return Err(batch_mode_error());
         }
         let (page_offs, sample_keys) = self.load_index(true)?;
         let num_samples = self.num_samples as usize;
-        let order_error = || SeqDbError::Format {
-            path: self.data.path().to_path_buf(),
-            message: "string ISAM keys are not in order".to_string(),
-        };
+        let order_error = || walk_before_start(self.data.path());
         let mut gilist_index = 0;
         let mut sample_index: i64 = 0;
         while gilist_index < gilist_size && (sample_index as usize) < num_samples {
@@ -2393,24 +1146,26 @@ impl StringIsam {
                     return Err(order_error());
                 }
                 set_translation(
+                    self.data.path(),
                     ids,
                     &mut gilist_index,
                     keys[index as usize],
                     vals[index as usize] as u32,
                     vol_start,
-                );
+                )?;
                 index += 1;
                 if index as usize >= num_keys {
                     break;
                 }
                 advance_gi_list(ids, &mut gilist_index, keys[index as usize]);
                 set_translation(
+                    self.data.path(),
                     ids,
                     &mut gilist_index,
                     keys[index as usize],
                     vals[index as usize] as u32,
                     vol_start,
-                );
+                )?;
             }
             // We could be finished here because we exhausted the GI list.
             // We must be done with that one by now..
@@ -2420,158 +1175,17 @@ impl StringIsam {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2582-2591
-    // ```c++
-    //     if (ids.GetNumSis()) {
-    //         x_OpenStrFile();
-    //         if (m_IsamStr.NotEmpty()) {
-    //             m_IsamStr->IdsToOids(m_VolStart, m_VolEnd, ids);
-    //             x_UnleaseStrFile();
-    //         } else {
-    //             NCBI_THROW(CSeqDBException,
-    //                        eArgErr,
-    //                        "SI list specified but no ISAM file found for SI in " + m_VolName);
-    //         }
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1421-1459
-    // ```c++
-    // void CSeqDBIsam::IdsToOids(int                  vol_start,
-    //                            int                  vol_end,
-    //                            CSeqDBNegativeList & ids)
-    //
-    //
-    // {
-    //     // The vol_start parameter is needed because translations in the
-    //     // GI list should refer to global OIDs, not per-volume OIDs.
-    //
-    //     _ASSERT(m_IdentType == eGiId || m_IdentType == eTiId || m_IdentType == eStringId);
-    //
-    //     //m_Atlas.Lock(locked);
-    //
-    //     ids.InsureOrder();
-    //
-    //     if ((m_IdentType == eGiId) && ids.GetNumGis()) {
-    //         x_SearchNegativeMulti(vol_start,
-    //                               vol_end,
-    //                               ids,
-    //                               false);
-    //
-    //     }
-    //
-    //     if ((m_IdentType == eTiId) && ids.GetNumTis()) {
-    //         x_SearchNegativeMulti(vol_start,
-    //                               vol_end,
-    //                               ids,
-    //                               true);
-    //
-    //     }
-    //
-    //     if(m_IdentType == eStringId && ids.GetNumSis()) {
-    //         x_SearchNegativeMultiSeq(vol_start,
-    //                               vol_end,
-    //                               ids);
-    //                               //true,
-    //
-    //     }
-    // }
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:333-418
-    // ```c++
-    // CSeqDBIsam::x_SearchNegativeMultiSeq(int              vol_start,
-    //                                      int              vol_end,
-    //                                      CSeqDBNegativeList & ids)
-    //
-    // {
-    //         int gilist_size = ids.ListSize();
-    //         if (! gilist_size) return;
-    //
-    //         if(m_Initialized == false) {
-    //             // Most ordinary errors (missing GIs for example) are
-    //             // ignored for "multi" mode searches.  But if a GI list is
-    //             // specified, and cannot be interpreted, it is an error.
-    //
-    //             NCBI_THROW(CSeqDBException,
-    //                        eArgErr,
-    //                        "Error: Unable to use ISAM index in batch mode.");
-    //         }
-    //
-    //
-    //         vector<string> sample_keys;
-    //         vector<TIndx> page_offs;
-    //         vector<string> keys;
-    //         vector<int> vals;
-    //
-    //         sample_keys.reserve(m_NumSamples);
-    //         page_offs.reserve(m_NumSamples + 1);
-    //         keys.reserve(m_PageSize);
-    //         vals.reserve(m_PageSize);
-    //
-    //
-    //         x_LoadIndex(m_IndexLease, sample_keys, page_offs);
-    //
-    //         int gilist_index = 0;
-    //         int sample_index = 0;
-    //
-    //         while(sample_index < m_NumSamples) {
-    //
-    //             // Now we should be ready to search a data block.
-    //             keys.clear();
-    //             vals.clear();
-    //
-    //             int num_keys = m_PageSize;
-    //             if (sample_index + 1 == m_NumSamples) {
-    //                 num_keys = m_NumTerms - sample_index * m_PageSize;
-    //             }
-    //
-    //             x_LoadData(m_DataLease, keys, vals, num_keys, page_offs[sample_index]);
-    //
-    //             for(int i = 0; i < num_keys; i++) {
-    //                 // 2. Look for it in the negative id list.
-    //
-    //                 bool found = false;
-    //                 if (gilist_index < gilist_size) {
-    //                     found = x_FindInNegativeList(ids,
-    //                                              gilist_index,
-    //                                              keys[i]);
-    //
-    //                 }
-    //                 if (vals[i] < vol_end) {
-    //                     if (found) {
-    //                         // OID is found, but may not be included yet.
-    //                         ids.AddVisibleOid(vals[i] + vol_start);
-    //                         //If next accession is the same as current, but with version
-    //                         if(s_IsSameAccession(keys, num_keys, i)) {
-    //                             i++; //skip next check - sequence already excluded
-    //                         }
-    //                     } else {
-    //                         // OID is included for iteration.
-    //                         //Only include next accession if it is not the same as current (but with version)
-    //                         //because it may be in exclude list. The check will be done in the next step
-    //                         if(!s_IsSameAccession(keys, num_keys, i)) {
-    //                             ids.AddIncludedOid(vals[i] + vol_start);
-    //                         }
-    //                     }
-    //                 }
-    //
-    //             }
-    //             // Move to next data page.  Note that for a negative ID list
-    //             // processing, we don't actually fetch any samples, because
-    //             // every ID->OID line needs to be examined anyway.
-    //
-    //             sample_index ++;
-    //
-    //         }
-    // }
-    //
-    // ```
-    /// `x_SearchNegativeMultiSeq` (through `IdsToOids(vol_start, vol_end, CSeqDBNegativeList&)`):
-    /// reads every line of the volume and marks its OID (plus `vol_start`) in `out`: visible if
-    /// its key is in `ids`, included if not. `ids` are the lower-cased simplified ids; they are
-    /// sorted here (`CSeqDBNegativeList::InsureOrder`). `vol_end` is the global end OID of the
-    /// volume (see the quirks above).
+    /// `x_SearchNegativeMultiSeq` (through `IdsToOids` with `vol_start`, `vol_end` and a
+    /// `CSeqDBNegativeList`): reads every line of the volume and marks its OID (plus `vol_start`)
+    /// in `out`: visible if its key is in `ids`, included if not. `ids` are the lower-cased
+    /// simplified ids; they are sorted here (`CSeqDBNegativeList::InsureOrder`). `vol_end` is the
+    /// global end OID of the volume (see the quirks above).
     pub fn negative_scan(
         &self,
-        vol_start: u32,
-        vol_end: u32,
+        vol_start: i32,
+        vol_end: i32,
         ids: &mut [Vec<u8>],
         out: &mut NegativeOids,
     ) -> Result<(), SeqDbError> {
@@ -2612,10 +1226,20 @@ impl StringIsam {
                     found = find_in_negative_list(ids, &mut gilist_index, keys[i]);
                 }
                 // 3. If not found, add the OID to the negative ID list.
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:391-407
+                // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdbcommon.hpp:982-996
+                // An OID below 0 (a volume after one of 2^31 sequences or more) is passed to
+                // `CSeqDBBitVector::SetBit`, which writes before its buffer and crashes
+                // (SIGSEGV); refuse it (PD-LOSAT-NCBI-DEFECTS, rule 3).
+                let oid = i64::from(vals[i]) + i64::from(vol_start);
                 if i64::from(vals[i]) < i64::from(vol_end) {
-                    let oid = (vals[i] as u32)
-                        .checked_add(vol_start)
-                        .ok_or_else(overflow)?;
+                    if oid < 0 {
+                        return Err(SeqDbError::Unsupported {
+                            path: self.data.path().to_path_buf(),
+                            message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+                        });
+                    }
+                    let oid = u32::try_from(oid).map_err(|_| overflow())?;
                     if i32::try_from(oid).is_err() {
                         return Err(overflow());
                     }
@@ -2673,9 +1297,27 @@ impl ScanChunk {
     }
 }
 
-/// NCBI's `CSeqDBException(eArgErr, "Error: Unable to use ISAM index in batch mode.")`.
-fn batch_mode_error() -> SeqDbError {
-    SeqDbError::NotFound("Error: Unable to use ISAM index in batch mode.".to_string())
+/// LOSAT's refusal where the walk of a list over the string ISAM of `path` steps before the
+/// first sample key or the first key of a page (`s_AdvanceKeyList` at -1): NCBI reads the entry
+/// before the start of its vector there.
+fn walk_before_start(path: &Path) -> SeqDbError {
+    SeqDbError::Unsupported {
+        path: path.to_path_buf(),
+        message: "NCBI's walk of an id list over the string ISAM meets an id below the key it \
+                  starts from (a list out of order, or keys out of order) and reads before the \
+                  start of its keys"
+            .to_string(),
+    }
+}
+
+/// NCBI's `CSeqDBException` of kind `eArgErr` with the message
+/// `"Error: Unable to use ISAM index in batch mode."`.
+pub(super) fn batch_mode_error() -> SeqDbError {
+    SeqDbError::NotFound(
+        "Error: Unable to use ISAM index in batch mode."
+            .to_string()
+            .into(),
+    )
 }
 
 /// One entry of a list of string ids (`CSeqDBGiList::SSiOid`): the id and its OID, set by
@@ -2687,7 +1329,7 @@ pub struct SiOid {
 }
 
 impl SiOid {
-    /// `SSiOid(si, -1)`.
+    /// `SSiOid` of `si` with the OID -1.
     pub fn new(si: impl Into<Vec<u8>>) -> Self {
         Self {
             si: si.into(),
@@ -2697,119 +1339,26 @@ impl SiOid {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:574-586
-// ```c++
-// /// Compare SSeqIdOid structs by SeqId.
-// class CSeqDB_SortSiLessThan {
-// public:
-//     /// Test whether lhs is less than (occurs before) rhs.
-//     /// @param lhs Left hand side of less-than operator. [in]
-//     /// @param rhs Right hand side of less-than operator. [in]
-//     /// @return True if lhs sorts before rhs by Seq-id.
-//     int operator()(const CSeqDBGiList::SSiOid & lhs,
-//                    const CSeqDBGiList::SSiOid & rhs)
-//     {
-//         return lhs.si < rhs.si;
-//     }
-// };
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:589-606
-// ```c++
-// template<class TCompare, class TVector>
-// void s_InsureOrder(TVector & v)
-// {
-//     bool already = true;
-//
-//     TCompare compare_less;
-//
-//     for(int i = 1; i < (int) v.size(); i++) {
-//         if (compare_less(v[i], v[i-1])) {
-//             already = false;
-//             break;
-//         }
-//     }
-//
-//     if (! already) {
-//         sort(v.begin(), v.end(), compare_less);
-//     }
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:616-651
-// ```c++
-// void CSeqDBGiList::InsureOrder(ESortOrder order)
-// {
-//     // Code depends on OID order after translation, because various
-//     // methods of SeqDB use this class for filtering purposes.
-//     static CFastMutex mtx;
-//     CFastMutexGuard mtx_gurad(mtx);
-//     if ((order < m_CurrentOrder) || (order == eNone)) {
-//         NCBI_THROW(CSeqDBException,
-//                    eFileErr,
-//                    "Out of sequence sort order requested.");
-//     }
-//
-//     // Input is usually sorted by GI, so we first test for sortedness.
-//     // If it will fail it will probably do so almost immediately.
-//
-//     if (order != m_CurrentOrder) {
-//         switch(order) {
-//         case eNone:
-//             break;
-//
-//         case eGi:
-//             s_InsureOrder<CSeqDB_SortGiLessThan>(m_GisOids);
-//             s_InsureOrder<CSeqDB_SortTiLessThan>(m_TisOids);
-//             s_InsureOrder<CSeqDB_SortSiLessThan>(m_SisOids);
-//             s_InsureOrder<CSeqDB_SortPigLessThan>(m_PigsOids);
-//             break;
-//
-//         default:
-//             NCBI_THROW(CSeqDBException,
-//                        eFileErr,
-//                        "Unrecognized sort order requested.");
-//         }
-//
-//         m_CurrentOrder = order;
-//     }
-// }
-// ```
-/// `CSeqDBGiList::InsureOrder(eGi)` for the string list: sorts by `si` (`std::string` order:
-/// unsigned bytes, then length) unless it is sorted already.
-pub fn insure_order(ids: &mut [SiOid]) {
+// The flag is NCBI's `m_CurrentOrder`: once it is `eGi`, `InsureOrder` leaves the list as it is,
+// whatever changed it since. NCBI's `std::sort` is not stable, which no result here shows: the
+// entries it sorts have no OID yet, and equal ids are then equal entries.
+/// `CSeqDBGiList::InsureOrder` with `eGi` for the string list: where the flag `sorted` is not set,
+/// sorts by `si` (`std::string` order: unsigned bytes, then length) unless it is sorted already,
+/// and sets the flag.
+pub fn insure_order(ids: &mut [SiOid], sorted: &mut bool) {
+    if *sorted {
+        return;
+    }
     let already = ids.windows(2).all(|w| w[1].si >= w[0].si);
     if !already {
         ids.sort_by(|a, b| a.si.cmp(&b.si));
     }
+    *sorted = true;
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:50-75
-// ```c++
-// // Use Parabolic Binary Search to find the first gilist that
-// // is greater-than-or-equal-to the key
-// template <class T> static inline void
-// s_AdvanceGiList(CSeqDBGiList & gis,
-//                 int          & gi_index,
-//                 int            gis_size,
-//                 const T      & key)
-// {
-//     while( (gi_index < gis_size)
-//        &&  (gis.GetKey<T>(gi_index) < key)) {
-//
-//         ++gi_index;
-//         int jump = 2;
-//
-//         while( (gi_index + jump < gis_size)
-//            &&  (gis.GetKey<T>(gi_index + jump) < key)) {
-//
-//             gi_index += jump;
-//             jump *= 2;
-//         }
-//     }
-//
-//     // skipping translated elements
-//     while( (gi_index < gis_size)
-//        &&  (gis.IsValueSet<T>(gi_index) )) ++gi_index;
-// }
-// ```
 /// `s_AdvanceGiList` for strings: moves `gi_index` to the first entry that is `>= key` (by
 /// jumps of doubling length), then past the entries already translated.
 fn advance_gi_list(gis: &[SiOid], gi_index: &mut usize, key: &[u8]) {
@@ -2829,31 +1378,6 @@ fn advance_gi_list(gis: &[SiOid], gi_index: &mut usize, key: &[u8]) {
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:77-99
-// ```c++
-// // Use Parabolic Binary Search to find the largest sample that
-// // is less-than-or-equal-to the first untranslated target GI.
-// template <class T> static inline void
-// s_AdvanceKeyList(const vector<T> & keys,
-//                  int             & index,
-//                  int               num_keys,
-//                  const T         & target)
-// {
-//     while( (index < num_keys)
-//        &&  (keys[index] <= target)) {
-//
-//         ++index;
-//         int jump = 2;
-//
-//         while( (index + jump < num_keys)
-//            &&  (keys[index + jump] <= target)) {
-//
-//             index += jump;
-//             jump *= 2;
-//         }
-//     }
-//     --index;
-// }
-// ```
 /// `s_AdvanceKeyList`: moves `index` to the last key that is `<= target`; -1 when none is.
 fn advance_key_list<K: AsRef<[u8]>>(keys: &[K], index: &mut i64, num_keys: usize, target: &[u8]) {
     let num_keys = num_keys as i64;
@@ -2869,70 +1393,34 @@ fn advance_key_list<K: AsRef<[u8]>>(keys: &[K], index: &mut i64, num_keys: usize
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:101-115
-// ```c++
-// // apply the translation (if we have it) for those GIs.
-// template <class T> static inline void
-// s_SetTranslation(CSeqDBGiList & gis,
-//                  int          & gi_index,
-//                  int            gis_size,
-//                  const T      & key,
-//                  int            value)
-// {
-//     while( (gi_index < gis_size)
-//        &&  (gis.GetKey<T>(gi_index) == key)) {
-//
-//         gis.SetValue<T>(gi_index, value);
-//         ++gi_index;
-//     }
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:324-331
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:60-73
+// `x_ApplyUserGiList` skips only `oid == -1` (not found); any `oid < -1` passes a sign-extended
+// `size_t` to `CSeqDB_BitSet::SetBit` and crashes (SIGSEGV), so refuse it (rule 3).
 /// `s_SetTranslation` for strings: the OID of every entry from `gi_index` on that equals `key`.
 fn set_translation(
+    path: &Path,
     gis: &mut [SiOid],
     gi_index: &mut usize,
     key: &[u8],
     value: u32,
-    vol_start: u32,
-) {
+    vol_start: i32,
+) -> Result<(), SeqDbError> {
+    let oid = i64::from(value) + i64::from(vol_start);
     while *gi_index < gis.len() && gis[*gi_index].si.as_slice() == key {
-        gis[*gi_index].oid = Some(value.wrapping_add(vol_start));
+        if oid < -1 {
+            return Err(SeqDbError::Unsupported {
+                path: path.to_path_buf(),
+                message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+            });
+        }
+        gis[*gi_index].oid = (oid >= 0).then_some(oid as u32);
         *gi_index += 1;
     }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:1460-1489
-// ```c++
-// inline bool
-// CSeqDBIsam::x_FindInNegativeList(CSeqDBNegativeList & ids,
-//                                  int                & index,
-//                                  string                 key)
-// {
-//     bool found = false;
-//
-//     // Skip any that are less than key.
-//     int ids_size = ids.ListSize();
-//
-//     while((index < ids_size) && (x_GetId(ids, index) < key)) {
-//         index++;
-//
-//         int jump = 2;
-//
-//         while((index + jump) < ids_size &&
-//               x_GetId(ids, index + jump) < key) {
-//             index += jump;
-//             jump += jump;
-//         }
-//     }
-//
-//     // Check whether the GI or TI was found.
-//
-//     if ((index < ids_size) && (x_GetId(ids,index) == key)) {
-//         found = true;
-//     }
-//
-//     return found;
-// }
-// ```
 /// `x_FindInNegativeList` for strings: moves `index` past the ids `< key`; whether the id it
 /// stops at is `key`.
 fn find_in_negative_list(ids: &[Vec<u8>], index: &mut usize, key: &[u8]) -> bool {
@@ -2951,26 +1439,8 @@ fn find_in_negative_list(ids: &[Vec<u8>], index: &mut usize, key: &[u8]) -> bool
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:304-319
-// ```c++
-// //In case if acc2 does not have version and acc1 has version
-// //check if it is the same accession
-// static bool s_IsSameAccession(string acc1, string acc2)
-// {
-//     bool sameAccession = false;
-//     if(NStr::Find(acc2,".") == NPOS) { // no version in acc2
-//         if(NStr::Find(acc1,".") != NPOS && NStr::Find(acc1, acc2) != NPOS) {
-//             string accession, version;
-//             NStr::SplitInTwo(acc1,".", accession, version);
-//             if(acc2 == accession) {
-//                 sameAccession = true;
-//             }
-//         }
-//     }
-//     return sameAccession;
-// }
-// ```
-/// `s_IsSameAccession(acc1, acc2)`: `acc2` has no `.`, `acc1` has one and holds `acc2`, and
-/// `acc2` is what `acc1` has before its first `.`.
+/// `s_IsSameAccession` with `acc1` and `acc2`: `acc2` has no `.`, `acc1` has one and holds `acc2`,
+/// and `acc2` is what `acc1` has before its first `.`.
 fn is_same_accession(acc1: &[u8], acc2: &[u8]) -> bool {
     if !acc2.contains(&b'.') {
         // no version in acc2
@@ -2986,20 +1456,8 @@ fn is_same_accession(acc1: &[u8], acc2: &[u8]) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:321-330
-// ```c++
-// //In case if keys[currIndex] does not have version and keys[currIndex + 1] has version
-// //check if it is the same accession
-// static bool s_IsSameAccession(vector <string> keys, int num_keys, int currIndex)
-// {
-//     bool sameAccession = false;
-//     if(currIndex < num_keys - 1) {
-//         sameAccession = s_IsSameAccession(keys[currIndex + 1], keys[currIndex]);
-//     }
-//     return sameAccession;
-// }
-// ```
-/// `s_IsSameAccession(keys, num_keys, currIndex)`: whether line `curr_index + 1` of the page is
-/// line `curr_index` with a version.
+/// `s_IsSameAccession` with `keys`, `num_keys` and `currIndex`: whether line `curr_index + 1` of
+/// the page is line `curr_index` with a version.
 fn is_same_accession_next(keys: &[&[u8]], num_keys: usize, curr_index: usize) -> bool {
     curr_index + 1 < num_keys && is_same_accession(keys[curr_index + 1], keys[curr_index])
 }
@@ -3041,47 +1499,6 @@ impl BitVector {
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdbcommon.hpp:976-1014
-// ```c++
-//     /// Include an OID in the iteration.
-//     ///
-//     /// The OID will be included by SeqDB in the set returned to users
-//     /// by OID iteration.
-//     ///
-//     /// @param oid The OID in question. [in]
-//     void AddIncludedOid(int oid)
-//     {
-//         m_Included.SetBit(oid);
-//     }
-//
-//     /// Indicate a visible OID.
-//     ///
-//     /// The OID will be marked as having been found in a GI or TI
-//     /// ISAM index (but possibly not included for iteration).
-//     ///
-//     /// @param oid The OID in question. [in]
-//     void AddVisibleOid(int oid)
-//     {
-//         m_Visible.SetBit(oid);
-//     }
-//
-//     /// Get the inclusion status of an OID.
-//     ///
-//     /// This returns true for OIDs that were in the included set and
-//     /// for OIDs that were not found in the ISAM file at all.
-//     ///
-//     /// @param oid The OID in question. [in]
-//     /// @return True if the OID is included by SeqDB.
-//     bool GetOidStatus(int oid)
-//     {
-//         return m_Included.GetBit(oid) || (! m_Visible.GetBit(oid));
-//     }
-//
-//     /// Get the size of the OID array.
-//     int GetNumOids()
-//     {
-//         return max(m_Visible.Size(), m_Included.Size());
-//     }
-// ```
 /// The OID sets of `CSeqDBNegativeList` that [`StringIsam::negative_scan`] fills (see the module
 /// documentation for what they mean).
 #[derive(Clone, Debug, Default)]
@@ -3116,13 +1533,13 @@ impl NegativeOids {
         self.visible.size.max(self.included.size)
     }
 
-    /// `m_Included.GetBit(oid)`.
+    /// `GetBit` of `oid` in `m_Included`.
     #[cfg(test)]
     pub fn is_included(&self, oid: u32) -> bool {
         self.included.get_bit(oid)
     }
 
-    /// `m_Visible.GetBit(oid)`.
+    /// `GetBit` of `oid` in `m_Visible`.
     #[cfg(test)]
     pub fn is_visible(&self, oid: u32) -> bool {
         self.visible.get_bit(oid)
@@ -3130,64 +1547,7 @@ impl NegativeOids {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2789
-// ```c++
-// void CSeqDBVol::x_CheckVersions(const string         & acc,
-//                                 vector<int>          & oids) const
-// {
-//     // If we resolved a string id by stripping the version off of the
-//     // string, we need to check (for each OID) if the real ID had a
-//     // matching version.
-//
-//     // This condition happens in two cases: where the database has a
-//     // different version of the same ID, and in the case of sparse
-//     // databases (which do not store the version).  In the latter
-//     // case, we may get a list of OIDs where some of the OIDs pass
-//     // this test, and others fail.
-//
-//     size_t pos = acc.find(".");
-//     _ASSERT(pos != acc.npos);
-//
-//     string ver_str(acc, pos+1, acc.size()-(pos+1));
-//     int vernum = NStr::StringToInt(ver_str,
-//                                    NStr::fConvErr_NoThrow |
-//                                    NStr::fAllowTrailingSymbols);
-//
-//     string nover(acc, 0, pos);
-//
-//     size_t pos2(0);
-//     while((pos2 = nover.find("|")) != nover.npos) {
-//         nover.erase(0, pos2+1);
-//     }
-//
-//     NON_CONST_ITERATE(vector<int>, iter, oids) {
-//         list< CRef<CSeq_id> > ids =
-//             GetSeqIDs(*iter);
-//
-//         bool found = false;
-//
-//         ITERATE(list< CRef<CSeq_id> >, seqid, ids) {
-//             const CTextseq_id * id = (*seqid)->GetTextseq_Id();
-//
-//             if (id &&
-//                 id->CanGetAccession() &&
-//                 id->GetAccession() == nover &&
-//                 id->CanGetVersion() &&
-//                 id->GetVersion() == vernum) {
-//
-//                 found = true;
-//                 break;
-//             }
-//         }
-//
-//         if (! found) {
-//             *iter = -1;
-//         }
-//     }
-//
-//     oids.erase(remove(oids.begin(), oids.end(), -1), oids.end());
-// }
-// ```
-/// `CSeqDBVol::x_CheckVersions`: removes the OIDs whose Seq-ids (`seq_ids` is `GetSeqIDs(oid)`
+/// `CSeqDBVol::x_CheckVersions`: removes the OIDs whose Seq-ids (`seq_ids` is `GetSeqIDs` of `oid`
 /// of the volume) hold no Textseq-id with the accession and version of the user's `acc`.
 pub fn check_versions(
     acc: &[u8],
@@ -3197,7 +1557,8 @@ pub fn check_versions(
     // If we resolved a string id by stripping the version off of the string, we need to check
     // (for each OID) if the real ID had a matching version.
     let pos = acc.iter().position(|&c| c == b'.');
-    // `acc.find(".")` is asserted to exist; without it `pos + 1` wraps to 0 and `nover` is `acc`.
+    // The `find` of a "." in `acc` is asserted to succeed; without it `pos + 1` wraps to 0 and
+    // `nover` is `acc`.
     let ver_str = &acc[pos.map_or(0, |p| p + 1)..];
     // `fConvErr_NoThrow`: 0 for a text NCBI cannot convert.
     let vernum = string_to_int(ver_str, ALLOW_TRAILING_SYMBOLS).unwrap_or(0);
@@ -3222,16 +1583,6 @@ pub fn check_versions(
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdbcommon.hpp:1951-1958
-// ```c++
-// enum ESeqDBIdType {
-//     eGiId,     /// Genomic ID is a relatively stable numeric identifier for sequences.
-//     eTiId,     /// Trace ID is a numeric identifier for Trace sequences.
-//     ePigId,    /// Each PIG identifier refers to exactly one protein sequence.
-//     eStringId, /// Some sequence sources uses string identifiers.
-//     eHashId,   /// Lookup from sequence hash values to OIDs.
-//     eOID       /// The ordinal id indicates the order of the data in the volume's index file.
-// };
-// ```
 /// `ESeqDBIdType`, without `eHashId` (a Seq-id is never simplified to a hash).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeqDbIdType {
@@ -3242,12 +1593,12 @@ pub enum SeqDbIdType {
     Oid,
 }
 
-/// The results of `SeqDB_SimplifyAccession(acc, num_id, str_id, simpler)`.
+/// The results of `SeqDB_SimplifyAccession` with `acc`, `num_id`, `str_id` and `simpler`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimplifiedAccession {
     /// The returned `ESeqDBIdType`.
     pub id_type: SeqDbIdType,
-    /// `num_id`: the GI, TI, PIG or OID (`(Uint4)-1` when none was set).
+    /// `num_id`: the GI, TI, PIG or OID (-1 cast to `Uint4` when none was set).
     pub num_id: i64,
     /// `str_id`: the key for the string index (not yet lower-cased: see
     /// [`simplify_accession_for_isam`]).
@@ -3259,33 +1610,51 @@ pub struct SimplifiedAccession {
 /// An exception of `SeqDB_SimplifyAccession`: NCBI lets it out of the call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SimplifyError {
-    /// A `CSeqIdException` of `CSeq_id(element)` or of the `db:tag` id.
+    /// A `CSeqIdException` that `CSeq_id` throws for `element` or for the `db:tag` id.
     SeqId(SeqIdError),
-    /// Another exception, with its message: a string tag read as a number, an integer read from
-    /// a string tag.
-    Exception(String),
+    /// Another exception of NCBI's: a string tag read as a number, an integer read from a string
+    /// tag.
+    Exception(NcbiException),
 }
 
 impl std::fmt::Display for SimplifyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SimplifyError::SeqId(error) => f.write_str(&error.what()),
-            SimplifyError::Exception(message) => f.write_str(message),
+            SimplifyError::SeqId(error) => f.write_str(&String::from_utf8_lossy(&error.what())),
+            SimplifyError::Exception(exception) => {
+                f.write_str(&String::from_utf8_lossy(exception.get_msg()))
+            }
         }
     }
 }
 
 impl std::error::Error for SimplifyError {}
 
+// NCBI reference (598d8ae6): c++/src/serial/datatool/choicestr.cpp:887-893 (cited at
+// `ThrowSite::generated`: the generated `C<type>_Base::ThrowInvalidSelection`)
+/// The place of `CObject_id::GetId()`'s throw in the file that NCBI's `datatool` generates for
+/// the CHOICE, as BLAST+ 2.17.0's `what()` of it names it: `src/objects/general/Object_id_.cpp`,
+/// line 96, no function (`Error: NCBI C++ Exception:` of a search whose Seq-align id is
+/// `gnl|PIG|abc`, exit status 255; probe t7 of line DBID pfoff-7,
+/// `blastdb-ids-20261021/R/pf7/t7`).
+pub(crate) const OBJECT_ID_GET_ID: ThrowSite = ThrowSite {
+    file: "src/objects/general/Object_id_.cpp",
+    line: 96,
+    kind: "CInvalidChoiceSelection::eFail",
+    function: None,
+};
+
+// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:122-150
 /// `CObject_id::GetId()`: a string tag is NCBI's `CInvalidChoiceSelection` (probe D11 of line
-/// BDC).
+/// BDC), thrown by the code that NCBI's `datatool` generates for the CHOICE
+/// ([`OBJECT_ID_GET_ID`]).
 fn object_id_id(tag: &ObjectId) -> Result<i64, SimplifyError> {
     match tag {
         ObjectId::Id(n) => Ok(i64::from(*n)),
-        ObjectId::Str(_) => Err(SimplifyError::Exception(
-            "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str"
-                .to_string(),
-        )),
+        ObjectId::Str(_) => Err(SimplifyError::Exception(NcbiException::new(
+            OBJECT_ID_GET_ID,
+            "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str",
+        ))),
     }
 }
 
@@ -3296,174 +1665,8 @@ fn fasta_string(id: &ParsedSeqId) -> Vec<u8> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2264-2427
-// ```c++
-// ESeqDBIdType SeqDB_SimplifySeqid(CSeq_id       & bestid,
-//                                  const string  * acc,
-//                                  Int8          & num_id,
-//                                  string        & str_id,
-//                                  bool          & simpler)
-// {
-//     ESeqDBIdType result = eStringId;
-//
-//     const CTextseq_id * tsip = 0;
-//
-//     bool matched = true;
-//
-//     switch(bestid.Which()) {
-//     case CSeq_id::e_Gi:
-//         simpler = true;
-//         num_id = GI_TO(Int8, bestid.GetGi());
-//         result = eGiId;
-//         break;
-//
-//     case CSeq_id::e_Gibbsq:    /* gibbseq */
-//         simpler = true;
-//         result = eStringId;
-//         str_id = NStr::UIntToString(bestid.GetGibbsq());
-//         break;
-//
-//     case CSeq_id::e_General:
-//         {
-//             const CDbtag & dbt = bestid.GetGeneral();
-//
-//             if (dbt.CanGetDb()) {
-//                 if (dbt.GetDb() == "BL_ORD_ID") {
-//                     simpler = true;
-//                     num_id = dbt.GetTag().GetId();
-//                     result = eOID;
-//                     break;
-//                 }
-//
-//                 if (dbt.GetDb() == "PIG") {
-//                     simpler = true;
-//                     num_id = dbt.GetTag().GetId();
-//                     result = ePigId;
-//                     break;
-//                 }
-//
-//                 if (dbt.GetDb() == "ti") {
-//                     simpler = true;
-//                     num_id = (dbt.GetTag().IsStr()
-//                               ? NStr::StringToInt8(dbt.GetTag().GetStr())
-//                               : dbt.GetTag().GetId());
-//
-//                     result = eTiId;
-//                     break;
-//                 }
-//
-//
-//                 if (NStr::CompareNocase(dbt.GetDb(), "GNOMON") == 0) {
-//                     str_id = bestid.AsFastaString();
-//                     str_id = NStr::ToLower(str_id);
-//                     result = eStringId;
-//                     break;
-//                 }
-//             }
-//
-//             if (dbt.CanGetTag() && dbt.GetTag().IsStr()) {
-//                 result = eStringId;
-//                 str_id = dbt.GetTag().GetStr();
-//                 str_id = NStr::ToLower(str_id);
-//             } else {
-//                 // Use the default logic.
-//                 matched = false;
-//             }
-//         }
-//         break;
-//
-//     case CSeq_id::e_Local:     /* local */
-//         simpler = true;
-//         result = eStringId;
-//         {
-//             const CObject_id & objid = bestid.GetLocal();
-//
-//             if (objid.IsStr()) {
-//                 // sparse version will leave "lcl|" off.
-//                 str_id = objid.GetStr();
-//                 str_id = NStr::ToLower(str_id);
-//             } else {
-//                 // Local numeric ids are stored as strings.
-//                 str_id = "lcl|" + NStr::IntToString(objid.GetId());
-//             }
-//         }
-//         break;
-//
-//         // tsip types
-//
-//     case CSeq_id::e_Embl:      /* embl */
-//     case CSeq_id::e_Ddbj:      /* ddbj */
-//     case CSeq_id::e_Genbank:   /* genbank */
-//     case CSeq_id::e_Tpg:       /* Third Party Annot/Seq Genbank */
-//     case CSeq_id::e_Tpe:       /* Third Party Annot/Seq EMBL */
-//     case CSeq_id::e_Tpd:       /* Third Party Annot/Seq DDBJ */
-//     case CSeq_id::e_Other:     /* other */
-//     case CSeq_id::e_Swissprot: /* swissprot (now with versions) */
-//     case CSeq_id::e_Gpipe:     /* internal NCBI genome pipeline */
-//         tsip = bestid.GetTextseq_Id();
-//         break;
-//
-//     case CSeq_id::e_Pir:       /* pir   */
-//     case CSeq_id::e_Prf:       /* prf   */
-//         tsip = bestid.GetTextseq_Id();
-//         break;
-//
-//     default:
-//         matched = false;
-//     }
-//
-//     // Default: if we have a string, use it; if we only have seqid,
-//     // create a string.  This should not happen if the seqid matches
-//     // one of the cases above, which currently correspond to all the
-//     // supported seqid types.
-//
-//     CSeq_id::ELabelFlags label_flags = (CSeq_id::ELabelFlags)
-//         (CSeq_id::fLabel_GeneralDbIsContent | CSeq_id::fLabel_Version);
-//
-//     if (! matched) {
-//         // (should not happen normally)
-//
-//         simpler = false;
-//         result  = eStringId;
-//
-//         if (acc) {
-//             str_id = *acc;
-//             str_id = NStr::ToLower(str_id);
-//         } else {
-//             bestid.GetLabel(& str_id, CSeq_id::eFasta, label_flags);
-//             str_id = NStr::ToLower(str_id);
-//         }
-//     }
-//
-//     if (tsip) {
-//         bool found = false;
-//
-//         if (tsip->CanGetAccession()) {
-//             str_id = tsip->GetAccession();
-//             str_id = NStr::ToLower(str_id);
-//             found = true;
-//
-//             if (tsip->CanGetVersion()) {
-//                 str_id += ".";
-//                 str_id += NStr::UIntToString(tsip->GetVersion());
-//             }
-//         } else if (tsip->CanGetName()) {
-//             str_id = tsip->GetName();
-//             str_id = NStr::ToLower(str_id);
-//             found = true;
-//         }
-//
-//         if (found) {
-//             simpler = true;
-//             result = eStringId;
-//         }
-//     }
-//
-//     return result;
-// }
-//
-// ```
-/// `SeqDB_SimplifySeqid(bestid, &acc, num_id, str_id, simpler)` (the call with `acc == NULL` is
-/// [`seqdb_simplify_seqid`]).
+/// `SeqDB_SimplifySeqid` with `bestid`, the address of `acc`, `num_id`, `str_id` and `simpler` (the
+/// call with no `acc` is [`seqdb_simplify_seqid`]).
 fn simplify_seqid(bestid: &ParsedSeqId, acc: &[u8]) -> Result<SimplifiedAccession, SimplifyError> {
     let mut out = SimplifiedAccession {
         id_type: SeqDbIdType::String,
@@ -3500,8 +1703,9 @@ fn simplify_seqid(bestid: &ParsedSeqId, acc: &[u8]) -> Result<SimplifiedAccessio
             if dbt.db == b"ti" {
                 out.simpler = true;
                 out.num_id = match &dbt.tag {
-                    ObjectId::Str(text) => string_to_int8(text, 0)
-                        .map_err(|error| SimplifyError::Exception(error.get_msg().to_string()))?,
+                    ObjectId::Str(text) => {
+                        string_to_int8(text, 0).map_err(SimplifyError::Exception)?
+                    }
                     ObjectId::Id(n) => i64::from(*n),
                 };
                 out.id_type = SeqDbIdType::Ti;
@@ -3576,29 +1780,15 @@ fn simplify_seqid(bestid: &ParsedSeqId, acc: &[u8]) -> Result<SimplifiedAccessio
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817
-// ```c++
-// void CSeqDBVol::SeqidToOids(CSeq_id              & seqid,
-//                             vector<int>          & oids,
-//                             CSeqDBLockHold       & locked) const
-// {
-//     Int8   ident   (-1);
-//     string str_id;
-//     bool   simpler (false);
-//
-//     ESeqDBIdType id_type = SeqDB_SimplifySeqid(seqid, 0, ident, str_id, simpler);
-//
-//     x_StringToOids(seqid.AsFastaString(), id_type, ident, str_id, simpler, oids);
-//
-// }
-// ```
-/// `SeqDB_SimplifySeqid(seqid, 0, num_id, str_id, simpler)` of `CSeqDBVol::SeqidToOids`: what a
-/// volume looks up for the Seq-id `seqid`. Without `acc`, NCBI's default case labels the Seq-id
-/// itself (`GetLabel` with `eFasta`), which is its FASTA string, the `acc` given here.
+/// `SeqDB_SimplifySeqid` with `seqid`, no accession, `num_id`, `str_id` and `simpler` of
+/// `CSeqDBVol::SeqidToOids`: what a volume looks up for the Seq-id `seqid`. Without `acc`, NCBI's
+/// default case labels the Seq-id itself (`GetLabel` with `eFasta`), which is its FASTA string, the
+/// `acc` given here.
 pub fn seqdb_simplify_seqid(seqid: &ParsedSeqId) -> Result<SimplifiedAccession, SimplifyError> {
     simplify_seqid(seqid, &fasta_string(seqid))
 }
 
-/// `WhichInverseSeqId(portion.c_str())`: the text up to its first NUL.
+/// `WhichInverseSeqId` of `portion.c_str()`: the text up to its first NUL.
 fn which_inverse(text: &[u8]) -> u32 {
     let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
     which_inverse_seq_id(&text[..end])
@@ -3612,50 +1802,6 @@ fn find_from(s: &[u8], byte: u8, from: usize) -> Option<usize> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2441-2482
-// ```c++
-// static size_t
-// s_SeqDB_EndOfFastaID(const string & str, size_t pos)
-// {
-//     // (Derived from s_EndOfFastaID()).
-//
-//     size_t vbar = str.find('|', pos);
-//
-//     if (vbar == string::npos) {
-//         return string::npos; // bad
-//     }
-//
-//     string portion(str, pos, vbar - pos);
-//
-//     CSeq_id::E_Choice choice =
-//         CSeq_id::WhichInverseSeqId(portion.c_str());
-//
-//     if (choice != CSeq_id::e_not_set) {
-//         size_t vbar_prev = vbar;
-//         int count;
-//         for (count=0; ; ++count, vbar_prev = vbar) {
-//             vbar = str.find('|', vbar_prev + 1);
-//
-//             if (vbar == string::npos) {
-//                 break;
-//             }
-//
-//             int start_pt = int(vbar_prev + 1);
-//             string element(str, start_pt, vbar - start_pt);
-//
-//             choice = CSeq_id::WhichInverseSeqId(element.c_str());
-//
-//             if (choice != CSeq_id::e_not_set) {
-//                 vbar = vbar_prev;
-//                 break;
-//             }
-//         }
-//     } else {
-//         return string::npos; // bad
-//     }
-//
-//     return (vbar == string::npos) ? str.size() : vbar;
-// }
-// ```
 /// `s_SeqDB_EndOfFastaID`: the end of the first Seq-id of `s` from `pos`, `None` (NCBI's
 /// `npos`) for a text that does not start with a Seq-id tag and `|`.
 fn end_of_fasta_id(s: &[u8], pos: usize) -> Option<usize> {
@@ -3678,47 +1824,9 @@ fn end_of_fasta_id(s: &[u8], pos: usize) -> Option<usize> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2496-2531
-// ```c++
-// static bool
-// s_SeqDB_ParseSeqIDs(const string              & line,
-//                     vector< CRef< CSeq_id > > & seqids)
-// {
-//     // (Derived from s_ParseFastaDefline()).
-//
-//     seqids.clear();
-//     size_t pos = 0;
-//
-//     while (pos < line.size()) {
-//         size_t end = s_SeqDB_EndOfFastaID(line, pos);
-//
-//         if (end == string::npos) {
-//             // We didn't get a clean parse -- ignore the data after
-//             // this point, and return what we have.
-//             break;
-//         }
-//
-//         string element(line, pos, end - pos);
-//
-//         CRef<CSeq_id> id;
-//
-//         try {
-//             id = new CSeq_id(element);
-//         }
-//         catch(invalid_argument &) {
-//             // Maybe this should be done: "seqids.clear();"
-//             break;
-//         }
-//
-//         seqids.push_back(id);
-//         pos = end + 1;
-//     }
-//
-//     return ! seqids.empty();
-// }
-// ```
-/// `s_SeqDB_ParseSeqIDs`: the Seq-ids at the start of `line` (`CSeq_id(element)` of every
+/// `s_SeqDB_ParseSeqIDs`: the Seq-ids at the start of `line` (`CSeq_id` of `element` of every
 /// element up to the first text that is not one). A `CSeqIdException` is not caught by NCBI's
-/// `catch(invalid_argument &)`.
+/// handler of `invalid_argument`.
 fn parse_seq_ids(line: &[u8]) -> Result<Vec<ParsedSeqId>, SimplifyError> {
     let mut seqids = Vec::new();
     let mut pos = 0;
@@ -3738,84 +1846,8 @@ fn parse_seq_ids(line: &[u8]) -> Result<Vec<ParsedSeqId>, SimplifyError> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2535-2608
-// ```c++
-// ESeqDBIdType SeqDB_SimplifyAccession(const string & acc,
-//                                      Int8         & num_id,
-//                                      string       & str_id,
-//                                      bool         & simpler)
-// {
-//     ESeqDBIdType result = eStringId;
-//     num_id = (Uint4)-1;
-//
-//     vector< CRef< CSeq_id > > seqid_set;
-//
-//     if (s_SeqDB_ParseSeqIDs(acc, seqid_set)) {
-//         // Something like SeqIdFindBest()
-//         CRef<CSeq_id> bestid =
-//             FindBestChoice(seqid_set, CSeq_id::BestRank);
-//
-//         result = SeqDB_SimplifySeqid(*bestid, & acc, num_id, str_id, simpler);
-//     } else {
-//
-//         // Check for bare pdb accession with underscore (such as 12AS_A). These
-//         // are not in the isam index and need to be translated to the
-//         // standard form (pdb|12AS|A).
-//         list< CRef<CSeq_id> > seqids;
-//         try {
-//             CSeq_id::ParseFastaIds(seqids, acc, false);
-//         }
-//         catch (...) {
-//             seqids.clear();
-//         }
-//
-//         if (!seqids.empty() && seqids.front()->IsPdb() &&
-//             acc.find("_") != string::npos) {
-//
-//             str_id = seqids.front()->AsFastaString();
-//             str_id = NStr::ToLower(str_id);
-//         }
-//         else if (!seqids.empty() && seqids.front()->IsLocal()) {
-//             // Chec for gnl dbs
-//             if( acc.find(":") != string::npos) {
-//                 static const char* GNL_DBs[] = {"CDD", "SRA", "TSA", "GNOMON", NULL};
-//                 string db_tag, gnl_id;
-//                 NStr::SplitInTwo(acc, ":", db_tag, gnl_id);
-//                 const char** p = GNL_DBs;
-//                 for (;  p  &&  *p;  ++p) {
-//                     if(NStr::EqualNocase(*p, db_tag.c_str())) {
-//                         str_id  = "gnl|" + db_tag + "|"  + gnl_id;
-//                         seqids.front().Reset();
-//                         CRef<CSeq_id> new_id(new CSeq_id(str_id));
-//                         seqids.front() = new_id;
-//                         break;
-//                     }
-//                 }
-//                 if(*p == NULL) {
-//                     str_id =  acc;
-//                 }
-//             }
-//             else {
-//                 Int8 n_id = 0;
-//                 if (NStr::StringToNumeric<Int8>(acc,&n_id, NStr::fConvErr_NoThrow)) {
-//                     str_id = "lcl|" + acc;
-//                 }
-//                 else {
-//                     str_id = acc;
-//                 }
-//             }
-//         }
-//         else {
-//             str_id = acc;
-//         }
-//         result = eStringId;
-//         simpler = false;
-//     }
-//
-//     return result;
-// }
-// ```
-/// `SeqDB_SimplifyAccession(acc, num_id, str_id, simpler)`: what the volume looks up for the
-/// user's id `acc`.
+/// `SeqDB_SimplifyAccession` with `acc`, `num_id`, `str_id` and `simpler`: what the volume looks up
+/// for the user's id `acc`.
 pub fn seqdb_simplify_accession(acc: &[u8]) -> Result<SimplifiedAccession, SimplifyError> {
     let seqid_set = parse_seq_ids(acc)?;
     if let Some(bestid) = find_best(seqid_set.iter(), best_rank_score) {
@@ -3871,38 +1903,9 @@ pub fn seqdb_simplify_accession(acc: &[u8]) -> Result<SimplifiedAccession, Simpl
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2610-2618
-// ```c++
-// const string SeqDB_SimplifyAccession(const string &acc)
-// {
-//     Int8 num_id;
-//     string str_id;
-//     bool simpler(false);
-//     ESeqDBIdType result = SeqDB_SimplifyAccession(acc, num_id, str_id, simpler);
-//     if (result == eStringId) return str_id;
-//     else return "";
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:608-614
-// ```c++
-// void CSeqDBGiList::PreprocessIdsForISAMSiLookup()
-// {
-//     NON_CONST_ITERATE(vector<CSeqDBGiList::SSiOid>, itr, m_SisOids) {
-//         string str_id = SeqDB_SimplifyAccession(itr->si);
-//         itr->si = NStr::ToLower(str_id);
-//     }
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1612-1618
-// ```c++
-// void CSeqDBNegativeList::PreprocessIdsForISAMSiLookup()
-// {
-//     NON_CONST_ITERATE(vector<string>, itr, m_Sis) {
-//         string str_id = SeqDB_SimplifyAccession(*itr);
-//         *itr = NStr::ToLower(str_id);
-//     }
-// }
-// ```
-/// `SeqDB_SimplifyAccession(acc)` followed by `NStr::ToLower`
+/// `SeqDB_SimplifyAccession` of `acc` followed by `NStr::ToLower`
 /// (`PreprocessIdsForISAMSiLookup`): the key of the string index for a user's id; empty for an id
 /// that devolves to a number (a GI, TI, PIG or OID).
 pub fn simplify_accession_for_isam(id: &[u8]) -> Result<Vec<u8>, SimplifyError> {

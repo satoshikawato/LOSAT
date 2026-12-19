@@ -1,0 +1,238 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: g
+           5 sequences; -2,147,483,194 total letters
+
+
+
+Query= qn
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ZZ000605.1 s4                                                         111     4e-30
+ZZ000604.1 s3                                                         111     4e-30
+ZZ000602.1 s1                                                         111     4e-30
+ZZ000601.1 s0                                                         111     4e-30
+
+
+>ZZ000605.1 s4
+Length=95
+
+ Score = 111 bits (60),  Expect = 4e-30
+ Identities = 60/60 (100%), Gaps = 0/60 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  18  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  77
+
+
+ Score = 93.5 bits (50),  Expect = 2e-24
+ Identities = 50/50 (100%), Gaps = 0/50 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAA  50
+           ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  30  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAA  79
+
+
+ Score = 89.8 bits (48),  Expect = 2e-23
+ Identities = 48/48 (100%), Gaps = 0/48 (0%)
+ Strand=Plus/Plus
+
+Query  13  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  18  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  65
+
+
+ Score = 71.3 bits (38),  Expect = 7e-18
+ Identities = 38/38 (100%), Gaps = 0/38 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAA  38
+           ||||||||||||||||||||||||||||||||||||||
+Sbjct  42  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAA  79
+
+
+ Score = 67.6 bits (36),  Expect = 9e-17
+ Identities = 36/36 (100%), Gaps = 0/36 (0%)
+ Strand=Plus/Plus
+
+Query  25  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||
+Sbjct  18  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  53
+
+
+>ZZ000604.1 s3
+Length=130
+
+ Score = 111 bits (60),  Expect = 4e-30
+ Identities = 60/60 (100%), Gaps = 0/60 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  36  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  95
+
+
+ Score = 89.8 bits (48),  Expect = 2e-23
+ Identities = 48/48 (100%), Gaps = 0/48 (0%)
+ Strand=Plus/Plus
+
+Query  13  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  36  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  83
+
+
+ Score = 89.8 bits (48),  Expect = 2e-23
+ Identities = 48/48 (100%), Gaps = 0/48 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  48
+           ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  48  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  95
+
+
+ Score = 67.6 bits (36),  Expect = 9e-17
+ Identities = 36/36 (100%), Gaps = 0/36 (0%)
+ Strand=Plus/Plus
+
+Query  25  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||
+Sbjct  36  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  71
+
+
+ Score = 67.6 bits (36),  Expect = 9e-17
+ Identities = 36/36 (100%), Gaps = 0/36 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  36
+           ||||||||||||||||||||||||||||||||||||
+Sbjct  60  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  95
+
+
+>ZZ000602.1 s1
+Length=110
+
+ Score = 111 bits (60),  Expect = 4e-30
+ Identities = 60/60 (100%), Gaps = 0/60 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  26  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  85
+
+
+ Score = 89.8 bits (48),  Expect = 2e-23
+ Identities = 48/48 (100%), Gaps = 0/48 (0%)
+ Strand=Plus/Plus
+
+Query  13  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  26  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  73
+
+
+ Score = 89.8 bits (48),  Expect = 2e-23
+ Identities = 48/48 (100%), Gaps = 0/48 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  48
+           ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  38  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  85
+
+
+ Score = 67.6 bits (36),  Expect = 9e-17
+ Identities = 36/36 (100%), Gaps = 0/36 (0%)
+ Strand=Plus/Plus
+
+Query  25  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||
+Sbjct  26  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  61
+
+
+ Score = 67.6 bits (36),  Expect = 9e-17
+ Identities = 36/36 (100%), Gaps = 0/36 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  36
+           ||||||||||||||||||||||||||||||||||||
+Sbjct  50  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  85
+
+
+>ZZ000601.1 s0
+Length=100
+
+ Score = 111 bits (60),  Expect = 4e-30
+ Identities = 60/60 (100%), Gaps = 0/60 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  21  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  80
+
+
+ Score = 91.6 bits (49),  Expect = 6e-24
+ Identities = 49/49 (100%), Gaps = 0/49 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGA  49
+           |||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  33  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGA  81
+
+
+ Score = 89.8 bits (48),  Expect = 2e-23
+ Identities = 48/48 (100%), Gaps = 0/48 (0%)
+ Strand=Plus/Plus
+
+Query  13  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  21  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  68
+
+
+ Score = 69.4 bits (37),  Expect = 3e-17
+ Identities = 37/37 (100%), Gaps = 0/37 (0%)
+ Strand=Plus/Plus
+
+Query  1   AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGA  37
+           |||||||||||||||||||||||||||||||||||||
+Sbjct  45  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGA  81
+
+
+ Score = 67.6 bits (36),  Expect = 9e-17
+ Identities = 36/36 (100%), Gaps = 0/36 (0%)
+ Strand=Plus/Plus
+
+Query  25  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  60
+           ||||||||||||||||||||||||||||||||||||
+Sbjct  21  AATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG  56
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 20800
+
+
+  Database: g
+    Posted date:  Nov 27, 2026  2:00 PM
+  Number of letters in database: -2,147,483,194
+  Number of sequences in database:  5
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

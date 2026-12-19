@@ -1,13 +1,13 @@
 //! `losat makeblastdb -mask_data`, `-mask_id` and `-mask_desc` through the command line: the
-//! words go through the parser and `makeblastdb::run_with` (the entry point of the command and of
-//! the library's `run_makeblastdb`), and the exit status, the log on the standard output and the
-//! text on the standard error stream are compared with what NCBI BLAST+ 2.17.0's makeblastdb wrote
-//! for the same words.
+//! words go through the parser and `makeblastdb::run_with` (which the command's `makeblastdb::run`
+//! calls; it calls `makeblastdb::run_in`, where the library's `run_makeblastdb` and LOSAT Web
+//! enter), and the exit status, the log on the standard output and the text on the standard error
+//! stream are compared with what NCBI BLAST+ 2.17.0's makeblastdb wrote for the same words.
 //!
 //! * `the_command_line_matches_makeblastdb_on_the_cases_of_the_writer_fixtures`: the 36 cases of
 //!   `tests/seqdb/mask_writer` (`expected/<case>.{rc,stderr,stdout}`), and the database each one
 //!   writes (files, algorithms and ranges as NCBI's `blastdbcmd` reads them back).
-//! * `the_command_line_matches_makeblastdb_on_every_mask_parse_file`: the 128 runs of
+//! * `the_command_line_matches_makeblastdb_on_every_mask_parse_file`: the 273 runs of
 //!   `tests/seqdb/mask_parse` (`expected.tsv`, `expected_stdout.tsv`).
 //! * `the_command_line_reaches_the_sequences_that_ncbi_reaches_with_parse_seqids`: a few of the
 //!   cases of `tests/seqdb/mask_ids`, with `-parse_seqids`, in the default format version 5.
@@ -31,11 +31,15 @@ use super::tests_e2e::{
 };
 use super::tests_ids::{masked_rows, rows, Row};
 use crate::seqdb::{SeqDb, SeqType};
+use crate::utils::test_dir::TempDir;
 use crate::writedb::makeblastdb::run_with;
 use crate::writedb::tests::{
-    files_named, log_with_markers, parse_makedb_words, replace_bytes, seqdb_fixtures, stored_date,
-    time_of, TempDir, LINUX,
+    base_in, files_named, log_with_markers, parse_makedb_words, replace_bytes, seqdb_fixtures,
+    stored_date, time_of, LINUX,
 };
+// Used by the build that meets a closed pipe, which is not run on Windows.
+#[cfg(not(windows))]
+use crate::writedb::tests::{ClosedAfter, FAILED_WRITE};
 
 /// What a run of the command left on its two streams, with the directory of the input files cut
 /// off and the log's time, path and seconds masked.
@@ -53,7 +57,7 @@ fn run_words(words: &[String], date: &str, dirs: &[&Path]) -> Output {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = run_with(
         &args,
-        None,
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
         Some(&now),
         LINUX,
         &mut std::io::empty(),
@@ -139,8 +143,8 @@ fn the_command_line_matches_makeblastdb_on_the_cases_of_the_writer_fixtures() {
             .unwrap();
         let stderr = read(&expected_dir, &format!("{name}.stderr"));
         let stdout = read(&expected_dir, &format!("{name}.stdout"));
-        let tmp = TempDir::new(name);
-        let base = tmp.base(name);
+        let tmp = TempDir::unique(&format!("writedb-{name}"));
+        let base = base_in(&tmp, name);
 
         let mut words: Vec<String> = [
             "-in",
@@ -191,17 +195,22 @@ fn the_command_line_matches_makeblastdb_on_the_cases_of_the_writer_fixtures() {
 
         let run = run_words(&words, &date, &[&dir, &seqdb]);
         assert_eq!(run.status, rc, "{name}: exit status\n{}", run.stderr);
-        assert_eq!(run.stderr, stderr, "{name}: standard error");
+        // NCBI's frozen text in LOSAT's words (`crate::wording`, AGENTS.md rule 8).
+        assert_eq!(
+            run.stderr,
+            crate::wording::losat_text(&stderr),
+            "{name}: standard error"
+        );
         assert_eq!(run.stdout, stdout, "{name}: standard output");
         if rc == 0 {
             built += 1;
             // makeblastdb also writes the metadata file, which the fixtures do not keep.
             for extension in ["njs", "pjs"] {
-                let _ = std::fs::remove_file(tmp.0.join(format!("{name}.{extension}")));
+                let _ = std::fs::remove_file(tmp.join(format!("{name}.{extension}")));
             }
             assert_eq!(
                 stored_title(
-                    &tmp.0.join(format!("{}.{letter}in", fixture_bases[0])),
+                    &tmp.join(format!("{}.{letter}in", fixture_bases[0])),
                     seqtype
                 ),
                 case.title,
@@ -226,7 +235,7 @@ fn the_command_line_matches_makeblastdb_on_the_cases_of_the_writer_fixtures() {
             // column files store the time of their creation to the second, which the command line
             // cannot be given, so that date is set to the one in NCBI's file first.
             for base in &fixture_bases {
-                let written = tmp.0.join(format!("{base}.{letter}aa"));
+                let written = tmp.join(format!("{base}.{letter}aa"));
                 if let (Some(want), Some(have)) = (
                     column_date(&dir.join("db").join(format!("{base}.{letter}aa"))),
                     column_date(&written),
@@ -239,11 +248,11 @@ fn the_command_line_matches_makeblastdb_on_the_cases_of_the_writer_fixtures() {
                     .unwrap();
                 }
             }
-            assert_same_files(&tmp.0, name, &dir.join("db"), name, case.version);
+            assert_same_files(&tmp, name, &dir.join("db"), name, case.version);
         } else {
             failed += 1;
             assert_eq!(
-                files_named(&tmp.0, &format!("{name}.")),
+                files_named(&tmp, &format!("{name}.")),
                 Vec::<String>::new(),
                 "{name}: files left behind"
             );
@@ -277,8 +286,8 @@ fn the_command_line_matches_makeblastdb_on_every_mask_parse_file() {
         } else {
             seqdb.join(&ncbi.fasta)
         };
-        let tmp = TempDir::new("mask-parse-cli");
-        let base = tmp.base("db");
+        let tmp = TempDir::unique("writedb-mask-parse-cli");
+        let base = base_in(&tmp, "db");
         // The default format version (5).
         let words: Vec<String> = [
             "-in",
@@ -300,53 +309,30 @@ fn the_command_line_matches_makeblastdb_on_every_mask_parse_file() {
         // 2.17.0 does (`db.not`, `db.ntf`, `db.nto` after "Masked data offsets out of bounds"):
         // nothing else is left.
         let no_files = || {
-            let left = files_named(&tmp.0, "db.");
+            let left = files_named(&tmp, "db.");
             assert!(
                 left.iter()
                     .all(|f| ["db.not", "db.ntf", "db.nto"].contains(&f.as_str())),
                 "{file}: files left behind: {left:?}"
             );
         };
-        match class {
-            Class::UnknownEncoding | Class::NoDatabase | Class::Equal => {
-                assert_eq!(run.status, ncbi.rc, "{context}");
-                assert_eq!(run.stderr, ncbi.stderr, "{file}: standard error");
-                assert_eq!(run.stdout, logs[file], "{file}: standard output");
-                if run.status == 0 && class == Class::Equal {
-                    compared += assert_database(&base, protein, file, ncbi);
-                } else {
-                    no_files();
-                }
-            }
-            Class::Serial | Class::OutOfMemory => {
-                assert_eq!(run.status, 255, "{context}");
-                assert!(
-                    run.stderr
-                        .starts_with(&format!("Error: mask data in '{file}': ")),
-                    "{context}"
-                );
-                assert_eq!(
-                    run.stderr.ends_with(DESTRUCTOR_MESSAGE),
-                    ncbi.stderr.ends_with(DESTRUCTOR_MESSAGE),
-                    "{file}: the message of the destructor"
-                );
-                assert_eq!(run.stdout, logs[file], "{file}: standard output");
-                no_files();
-            }
-            Class::Unsupported => {
-                assert_eq!(run.status, 1, "{context}");
-                assert!(
-                    run.stderr
-                        .starts_with("losat makeblastdb: mask data that LOSAT does not read: "),
-                    "{context}"
-                );
-                no_files();
-            }
+        assert_eq!(run.status, ncbi.rc, "{context}");
+        // NCBI's frozen text in LOSAT's words (`crate::wording`, AGENTS.md rule 8).
+        assert_eq!(
+            run.stderr,
+            crate::wording::losat_text(&ncbi.stderr),
+            "{file}: standard error"
+        );
+        assert_eq!(run.stdout, logs[file], "{file}: standard output");
+        if run.status == 0 && class == Class::Read {
+            compared += assert_database(&base, protein, file, ncbi);
+        } else {
+            no_files();
         }
     }
     assert!(compared > 300, "{compared} rows compared");
-    assert_eq!(classes["Equal"], 109);
-    assert_eq!(classes.values().sum::<usize>(), 162);
+    assert_eq!(classes["Read"], 164);
+    assert_eq!(classes.values().sum::<usize>(), 273);
 }
 
 #[test]
@@ -374,8 +360,8 @@ fn a_sample_of_the_mask_ids_cases_runs_through_the_command_line() {
     }));
     assert_eq!(chosen.len(), 6);
     for row in chosen {
-        let tmp = TempDir::new("mask-ids-cli");
-        let base = tmp.base("db");
+        let tmp = TempDir::unique("writedb-mask-ids-cli");
+        let base = base_in(&tmp, "db");
         let mut words: Vec<String> = [
             "-in",
             &in_words(&[dir.join("fasta").join(&row.fasta)]),
@@ -422,8 +408,8 @@ fn a_sample_of_the_mask_ids_cases_runs_through_the_command_line() {
 /// run (a range of the same sequence or of a later algorithm past the end, a later sequence, a
 /// later input file without sequences). NCBI's order never reaches a file there, so LOSAT gives
 /// makeblastdb's exit status, messages, log and files. Where nothing else fails (`tie`), LOSAT
-/// refuses at the close, after the log of the whole build, and leaves the files of NCBI's failed
-/// build of the same input (`oob_later_sequence`).
+/// refuses at the close, after the log of the whole build, and leaves no file of the build (a
+/// refusal of LOSAT's; NCBI builds the database).
 #[test]
 fn errors_of_makeblastdb_come_before_the_refusal_of_masks_ordered_by_address() {
     let dir = seqdb_fixtures().join("mask_order");
@@ -435,7 +421,7 @@ fn errors_of_makeblastdb_come_before_the_refusal_of_masks_ordered_by_address() {
         for version in ["5", "4"] {
             let stem = format!("{name}.v{version}");
             let expected = |extension: &str| read(&expected_dir, &format!("{stem}.{extension}"));
-            let tmp = TempDir::new("mask-order");
+            let tmp = TempDir::unique("writedb-mask-order");
             let in_files: Vec<_> = inputs.split(' ').map(|file| dir.join(file)).collect();
             let words: Vec<String> = [
                 "-in",
@@ -448,14 +434,14 @@ fn errors_of_makeblastdb_come_before_the_refusal_of_masks_ordered_by_address() {
                 "-mask_data",
                 &mask_words(&dir, masks),
                 "-out",
-                &tmp.base("db"),
+                &base_in(&tmp, "db"),
                 "-blastdb_version",
                 version,
             ]
             .map(str::to_string)
             .to_vec();
             let run = run_words(&words, "Oct 20, 2026  1:00 PM", &[&dir]);
-            let left: String = files_named(&tmp.0, "db.")
+            let left: String = files_named(&tmp, "db.")
                 .iter()
                 .map(|file| format!("{file}\n"))
                 .collect();
@@ -473,18 +459,15 @@ fn errors_of_makeblastdb_come_before_the_refusal_of_masks_ordered_by_address() {
                      database\n",
                     "{stem}"
                 );
-                assert_eq!(
-                    left,
-                    read(
-                        &expected_dir,
-                        &format!("oob_later_sequence.v{version}.files")
-                    ),
-                    "{stem}: files left"
-                );
+                assert_eq!(left, "", "{stem}: files left");
                 refused += 1;
             } else {
                 assert_eq!(format!("{}\n", run.status), expected("rc"), "{context}");
-                assert_eq!(run.stderr, expected("stderr"), "{stem}: standard error");
+                assert_eq!(
+                    run.stderr,
+                    crate::wording::losat_text(&expected("stderr")),
+                    "{stem}: standard error"
+                );
                 assert_eq!(left, expected("files"), "{stem}: files left");
                 compared += 1;
             }
@@ -493,11 +476,65 @@ fn errors_of_makeblastdb_come_before_the_refusal_of_masks_ordered_by_address() {
     assert_eq!((compared, refused), (8, 2));
 }
 
+/// The build `tie` of `tests/seqdb/mask_order`, which LOSAT refuses at its end, with its log on a
+/// pipe whose reader closes after the line "Adding sequences from FASTA": the first line of
+/// `EndBuild` ends the build with LOSAT's text of a failed write and exit status 6
+/// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, the Owner's answer 「Q-RGT-PIPE=A」 of
+/// 2026-12-04), and its files are removed as the refusal removes them: no file of the build is
+/// left, so no database whose masks are in LOSAT's order.
+#[cfg(not(windows))]
+#[test]
+fn a_refused_build_that_meets_a_closed_pipe_leaves_no_database() {
+    let dir = seqdb_fixtures().join("mask_order");
+    for version in ["5", "4"] {
+        let tmp = TempDir::unique("mask-order-closed");
+        let words: Vec<String> = [
+            "-in",
+            &in_words(&[dir.join("in.fna")]),
+            "-dbtype",
+            "nucl",
+            "-parse_seqids",
+            "-title",
+            "in.fna",
+            "-mask_data",
+            &mask_words(&dir, "tie.asnt"),
+            "-out",
+            &base_in(&tmp, "db"),
+            "-blastdb_version",
+            version,
+        ]
+        .map(str::to_string)
+        .to_vec();
+        let args = parse_makedb_words(&words);
+        // Up to "Adding sequences from FASTA": the head of the log, "Keep MBits", "Maximum file
+        // size", "Mask file".
+        let mut log = ClosedAfter::new(8);
+        let mut err = Vec::new();
+        let status = run_with(
+            &args,
+            &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+            Some(&time_of("Oct 20, 2026  1:00 PM")),
+            LINUX,
+            &mut std::io::empty(),
+            &mut log,
+            &mut err,
+        );
+        assert_eq!(status, 6, "v{version}");
+        assert_eq!(String::from_utf8_lossy(&err), FAILED_WRITE, "v{version}");
+        assert!(log.log.ends_with(b" seconds.\n"), "v{version}");
+        let left: String = files_named(&tmp, "db.")
+            .iter()
+            .map(|file| format!("{file}\n"))
+            .collect();
+        assert_eq!(left, "", "v{version}: files left");
+    }
+}
+
 #[test]
 fn the_command_line_reads_the_options_as_makeblastdb_does() {
     let tmp = option_root();
     let fasta = seqdb_fixtures().join("mask_nucl.fna");
-    let root = tmp.0.clone();
+    let root = tmp.to_path_buf();
     let missing = |name: &str| {
         format!("Error: [makeblastdb] Ignoring mask file '{name}' as it does not exist.\n")
     };
@@ -510,7 +547,7 @@ fn the_command_line_reads_the_options_as_makeblastdb_does() {
             None,
             None,
             1,
-            "BLAST options error: mask_data option found, but no files were specified.\n".into(),
+            "LOSAT options error: mask_data option found, but no files were specified.\n".into(),
             vec![],
         ),
         (
@@ -534,7 +571,7 @@ fn the_command_line_reads_the_options_as_makeblastdb_does() {
             Some("5"),
             None,
             1,
-            "BLAST options error: mask_id can not be numeric.\n".into(),
+            "LOSAT options error: mask_id can not be numeric.\n".into(),
             vec![],
         ),
         (
@@ -542,7 +579,7 @@ fn the_command_line_reads_the_options_as_makeblastdb_does() {
             Some("a"),
             None,
             1,
-            "BLAST options error: the size of mask_id does not match that of mask_data.\n".into(),
+            "LOSAT options error: the size of mask_id does not match that of mask_data.\n".into(),
             vec![],
         ),
         (
@@ -550,7 +587,7 @@ fn the_command_line_reads_the_options_as_makeblastdb_does() {
             Some("a"),
             Some("x,y"),
             1,
-            "BLAST options error: the size of mask_desc does not match that of mask_data.\n".into(),
+            "LOSAT options error: the size of mask_desc does not match that of mask_data.\n".into(),
             vec![],
         ),
         (
@@ -558,7 +595,7 @@ fn the_command_line_reads_the_options_as_makeblastdb_does() {
             None,
             None,
             1,
-            "BLAST options error: Unknown encoding for mask data in 'empty.txt'\n".into(),
+            "LOSAT options error: Unknown encoding for mask data in 'empty.txt'\n".into(),
             vec![],
         ),
         (
@@ -571,14 +608,14 @@ fn the_command_line_reads_the_options_as_makeblastdb_does() {
         ),
     ];
     for (mask_data, mask_id, mask_desc, status, stderr, files) in cases {
-        let tmp_out = TempDir::new("mask-options-cli");
+        let tmp_out = TempDir::unique("writedb-mask-options-cli");
         let mut words: Vec<String> = [
             "-in",
             &in_words(std::slice::from_ref(&fasta)),
             "-dbtype",
             "nucl",
             "-out",
-            &tmp_out.base("db"),
+            &base_in(&tmp_out, "db"),
             "-title",
             "mask_nucl.fna",
         ]

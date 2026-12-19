@@ -1,5 +1,5 @@
 //! Where the organism report (outfmt 18) reaches its stream (line RG T2, review 3 D1): NCBI's
-//! buffer of the stream writes at the end of an insertion of NCBI's (`out << value`), the
+//! buffer of the stream writes at the end of an insertion of NCBI's (`operator<<`), the
 //! `-out` file's `basic_filebuf` at the insertion that reaches its 8,191st byte, `cout`'s glibc
 //! buffer in whole blocks, so the insertions decide where the taxonomy database's texts on
 //! standard error come between the report's bytes, and which write fails on a full file. The
@@ -7,14 +7,7 @@
 //! the length and `"\n"`.
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:729
-//! ```c++
-//!         out << label << "= ";
-//! ```
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:743-744
-//! ```c++
-//!             out << "\nLength=";
-//!             out << cbs.GetInst().GetLength() <<"\n";
-//! ```
 //!
 //! The cases (NCBI BLAST+ 2.17.0, review 3's probe B, `tests/fixtures/tax_report_streams`): blastp
 //! of `ids/txr_p` with the taxonomy database `offset_last_past_end`, whose lookup of B's taxid
@@ -24,7 +17,9 @@
 //! after `Length=`; `query`: q1's title puts q2's `"Query"` at byte 8,186, so the buffer writes
 //! at its `"= "`. Under `prlimit --fsize` (SIGXFSZ ignored) the `-out` file takes 8,195 bytes
 //! (`length`: the write of 8,198 fails, "BLAST failed to write output", exit 6) or 8,192
-//! (`query`: the write at `"= "` is the end of a later block, exit 0). And a query without
+//! (`query`: the write at `"= "` is the end of a later block, NCBI's exit 0, the failure
+//! unreported; LOSAT's run ends with "BLAST failed to write output", exit 6, Owner decision
+//! RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero). And a query without
 //! warnings writes nothing to `cerr` (NCBI posts none), so it does not flush `cout` (fix 3's
 //! `T/t2/fix3/probe_tie.sh`, `blastx_tie.stdout.txt`), and a blastx run that holds its output for
 //! `-export_search_strategy` writes the same bytes (review 4 D1, `blastx_strategy.*`), also when it
@@ -35,10 +30,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// The taxonomy database's text of B's lookup (`offset_last_past_end`).
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const OFFSET_ERROR: &str = "Error: [blastp] Error: Offset error at end of taxdb file.\n";
 
 /// A case: its name, whether the second query (else the first) has the title, the title's
@@ -51,8 +49,8 @@ struct Case {
     fsize: Fsize,
 }
 
-/// The `-out` file of a case under `prlimit --fsize`: its room, and the run's exit status and
-/// standard error.
+/// The `-out` file of a case under `prlimit --fsize`: its room, and LOSAT's exit status and
+/// standard error (NCBI's but where NCBI's failure is unreported, RGCUT-1).
 #[cfg(target_os = "linux")]
 struct Fsize {
     room: u64,
@@ -77,10 +75,16 @@ const CASES: &[Case] = &[
         second_titled: false,
         title: 7447,
         #[cfg(target_os = "linux")]
+        // NCBI: exit status 0 and the three texts alone.
         fsize: Fsize {
             room: 8192,
-            exit: 0,
-            stderr: &[OFFSET_ERROR, OFFSET_ERROR, OFFSET_ERROR],
+            exit: 6,
+            stderr: &[
+                OFFSET_ERROR,
+                OFFSET_ERROR,
+                OFFSET_ERROR,
+                "BLAST failed to write output\n",
+            ],
         },
     },
 ];
@@ -146,7 +150,7 @@ fn losat(program: &str, dir: &Path, threads: &str) -> Command {
     // `prlimit --fsize` limits every file the run writes, and the caller's log may already be
     // past the room.
     command.env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"));
-    command.env("HOME", dir).env("USERPROFILE", dir);
+    empty_home(&mut command, dir);
     command
 }
 
@@ -206,24 +210,9 @@ fn under_fsize(command: &Command, room: u64, stdout: Stdio) -> std::process::Out
         };
     }
     let mut output = limited.output().expect("run LOSAT CLI under prlimit");
-    // An instrumented build (cargo llvm-cov, the nightly coverage jobs) writes its profile at the
-    // exit, where the same limit refuses it ("LLVM Profile Error: Failed to write file ...: File
-    // too large"). That line is the instrumentation's, not LOSAT's: it is not compared.
-    if std::env::var_os("LLVM_PROFILE_FILE").is_some() {
-        output.stderr = without_profile_errors(&output.stderr);
-    }
+    // The same limit refuses an instrumented build's profile: not compared.
+    output.stderr = crate::llvm_profile::without_profile_errors(&output.stderr);
     output
-}
-
-/// `stderr` without the lines of LLVM's profile runtime ("LLVM Profile Error: ...").
-#[cfg(target_os = "linux")]
-fn without_profile_errors(stderr: &[u8]) -> Vec<u8> {
-    stderr
-        .split_inclusive(|&byte| byte == b'\n')
-        .filter(|line| !line.starts_with(b"LLVM Profile Error: "))
-        .flatten()
-        .copied()
-        .collect()
 }
 
 /// The bytes of standard output and standard error of `command`, in one pipe (as `2>&1 | cat`),
@@ -242,6 +231,36 @@ fn merged(mut command: Command) -> (Vec<u8>, Option<i32>) {
     (bytes, child.wait().unwrap().code())
 }
 
+/// NCBI's frozen bytes of the fixture `name` in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+fn ncbi_fixture(name: &str) -> Vec<u8> {
+    losat::wording::losat_output_bytes(&fixture(name)).into_owned()
+}
+
+/// NCBI's bytes of the `-out /dev/stdout` fixture `name` (`ncbi_fixture`, NCBI's run on Linux) on
+/// this host, whose texts on standard error are `error`. NCBI's macOS build: the `-out` file's
+/// buffer (libc++'s over a C `FILE` of the pipe's `st_blksize`, 16,384 bytes) writes nothing before
+/// the report's 16,385th byte (`mac_file_buffer`), which these reports (8,712 to 8,718 bytes) do
+/// not reach, so every text on standard error comes first, in its order, and the report at the
+/// exit.
+#[cfg(unix)]
+fn ncbi_out_fixture(name: &str, error: &str) -> Vec<u8> {
+    let linux = ncbi_fixture(name);
+    if !cfg!(target_os = "macos") {
+        return linux;
+    }
+    let linux = String::from_utf8(linux).unwrap();
+    let report = linux.replace(error, "");
+    let blksize = crate::mac_file_buffer::pipe_blksize();
+    assert_eq!(
+        crate::mac_file_buffer::written(report.len(), blksize),
+        0,
+        "{name}: the report reaches a write of the -out buffer on a pipe of {blksize}-byte blocks"
+    );
+    [error.repeat(linux.matches(error).count()), report]
+        .concat()
+        .into_bytes()
+}
+
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
         manifest()
@@ -252,7 +271,8 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 /// `-out /dev/stdout` with standard error in the same pipe: the `-out` file's buffer is not
-/// written before a write to standard error (`cerr` is tied to `cout` only).
+/// written before a write to standard error (`cerr` is tied to `cout` only), so the texts come
+/// where its writes leave them (`ncbi_out_fixture`).
 #[cfg(unix)]
 #[test]
 fn the_out_files_buffer_writes_at_the_end_of_ncbis_insertions() {
@@ -263,7 +283,7 @@ fn the_out_files_buffer_writes_at_the_end_of_ncbis_insertions() {
             std::fs::remove_dir_all(&dir).unwrap();
             assert_eq!(exit, Some(0), "{}", case.name);
             assert!(
-                bytes == fixture(&format!("{}.out.txt", case.name)),
+                bytes == ncbi_out_fixture(&format!("{}.out.txt", case.name), OFFSET_ERROR),
                 "{} at {threads} threads:\n{}",
                 case.name,
                 String::from_utf8_lossy(&bytes)
@@ -283,7 +303,7 @@ fn the_standard_outputs_texts_come_after_the_report_before_them() {
             std::fs::remove_dir_all(&dir).unwrap();
             assert_eq!(exit, Some(0), "{}", case.name);
             assert!(
-                bytes == fixture(&format!("{}.stdout.txt", case.name)),
+                bytes == ncbi_fixture(&format!("{}.stdout.txt", case.name)),
                 "{} at {threads} threads:\n{}",
                 case.name,
                 String::from_utf8_lossy(&bytes)
@@ -293,8 +313,9 @@ fn the_standard_outputs_texts_come_after_the_report_before_them() {
 }
 
 /// `-out F` that takes `room` bytes (`prlimit --fsize`, SIGXFSZ ignored, so the write that
-/// passes it fails): the exit status says whether NCBI's buffer wrote past it during the run (6)
-/// or only at the end (0, the failure unreported).
+/// passes it fails): NCBI's exit status says whether NCBI's buffer wrote past it during the run (6)
+/// or only at the end (0, the failure unreported, where LOSAT's run ends with "BLAST failed to
+/// write output", exit 6: RGCUT-1).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_full_out_file_fails_where_ncbis_buffer_writes() {
@@ -316,7 +337,7 @@ fn a_full_out_file_fails_where_ncbis_buffer_writes() {
         );
         // The file holds the report's first `room` bytes (the report: NCBI's `-out` stream without
         // the texts on standard error).
-        let report = String::from_utf8(fixture(&format!("{}.out.txt", case.name)))
+        let report = String::from_utf8(ncbi_fixture(&format!("{}.out.txt", case.name)))
             .unwrap()
             .replace(OFFSET_ERROR, "");
         assert!(
@@ -331,7 +352,9 @@ fn a_full_out_file_fails_where_ncbis_buffer_writes() {
 /// output keeps what glibc's buffer holds: NCBI BLAST+ 2.17.0 (fix 3's `probe_tie.sh`), blastx of
 /// two queries (q1's report 4,682 bytes) with the taxonomy database `good`, standard output a file
 /// that takes 4,200 bytes: glibc writes the first block of 4,096 bytes while it writes q1's report,
-/// the rest at the exit, whose failure is unreported (exit 0).
+/// the rest at the exit, whose failure NCBI does not report (exit 0); LOSAT's run writes the same
+/// bytes and ends with "BLAST failed to write output", exit 6 (Owner decision RGCUT-1, 2026-12-04,
+/// Q-RGCUT=A).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_query_without_warnings_leaves_standard_output_held() {
@@ -351,9 +374,9 @@ fn a_query_without_warnings_leaves_standard_output_held() {
             output.status.code(),
             String::from_utf8_lossy(&output.stderr)
         ),
-        (Some(0), "".into())
+        (Some(6), "BLAST failed to write output\n".into())
     );
-    assert!(written == fixture("blastx_tie.stdout.txt")[..4200]);
+    assert!(written == ncbi_fixture("blastx_tie.stdout.txt")[..4200]);
 }
 
 /// blastx with `-export_search_strategy`, whose run held its output while a later batch's title
@@ -364,7 +387,8 @@ fn a_query_without_warnings_leaves_standard_output_held() {
 /// probe_strategy_stdout.sh`), the `length` case of blastx (q2's title of 7,441 bytes): with
 /// `-out /dev/stdout` the first three texts come before the report, which the file's buffer still
 /// holds, and the fourth inside q2's `Length=`; on standard output each comes after the report
-/// written before it (the tie). 9,002 bytes, exit 0 both.
+/// written before it (the tie). 9,002 bytes, exit 0 both. (NCBI's macOS build: `-out` as
+/// `ncbi_out_fixture` says, all five texts before the report.)
 #[cfg(unix)]
 #[test]
 fn a_blastx_strategy_report_is_written_where_ncbis_buffer_writes_it() {
@@ -389,8 +413,12 @@ fn a_blastx_strategy_report_is_written_where_ncbis_buffer_writes_it() {
             let (bytes, exit) = merged(run);
             std::fs::remove_dir_all(&dir).unwrap();
             assert_eq!(exit, Some(0), "{name}");
+            let want = match options.is_empty() {
+                true => ncbi_fixture(name),
+                false => ncbi_out_fixture(name, &OFFSET_ERROR.replace("blastp", "blastx")),
+            };
             assert!(
-                bytes == fixture(name),
+                bytes == want,
                 "{name} at {threads} threads:\n{}",
                 String::from_utf8_lossy(&bytes)
             );
@@ -451,9 +479,11 @@ fn hold_error_run(dir: &Path, threads: &str, replaced: bool) -> Command {
 #[test]
 fn a_blastx_strategy_run_that_ends_in_ncbis_error_writes_ncbis_order() {
     let db = std::fs::canonicalize(manifest().join("tests/db_search")).unwrap();
-    let expected = String::from_utf8(fixture("blastx_hold_error.txt"))
+    let expected = String::from_utf8(ncbi_fixture("blastx_hold_error.txt"))
         .unwrap()
         .replace("{DB}", db.to_str().unwrap());
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let expected = losat::wording::losat_text(&expected).into_owned();
     for replaced in [true, false] {
         for threads in ["1", "4"] {
             let dir = scratch(&format!("blastx-hold-error-{replaced}-{threads}"));
@@ -472,17 +502,16 @@ fn a_blastx_strategy_run_that_ends_in_ncbis_error_writes_ncbis_order() {
 /// The run of `a_blastx_strategy_run_that_ends_in_ncbis_error_writes_ncbis_order` with standard
 /// output a full device: NCBI BLAST+ 2.17.0 aborts where `cerr`'s tie writes q1's report (exit
 /// status 134, `terminate called after throwing an instance of 'std::__ios_failure'`, review 5's
-/// `out2/ncbi.full.err`), after the warning of `-max_target_seqs 1`. LOSAT reports the failed write
-/// with a non-zero exit status where NCBI aborts (as PD-LOSAT-CLI-NONSEARCH-DIFFERENCES's outfmt 6
-/// and 7; `cli::NcbiReportBuffer`) and writes nothing after it: the run stops at the tie (`Error:
-/// No space left on device`, exit status 1), with `q3 café` as with `q3 cafe` (no hold since line
-/// RG K4b; line RG T2's held run stopped at the release's write, "BLAST failed to write output",
-/// exit status 6).
+/// `out2/ncbi.full.err`), after the warning of `-max_target_seqs 1`. LOSAT aborts there as NCBI does
+/// (`report::ostream::ReportStream`: the tie of a failed `cout` while the formatter lives; line RG
+/// T6a) and writes nothing after it, with `q3 café` as with `q3 cafe` (no hold since line RG K4b;
+/// line RG T2's held run stopped at the release's write, "BLAST failed to write output", exit
+/// status 6).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_blastx_strategy_run_on_a_full_standard_output_reports_the_failed_write() {
     const WARNING: &str = "Warning: [blastx] Examining 5 or more matches is recommended\n";
-    const FAILURE: &str = "Error: No space left on device (os error 28)\n";
+    const FAILURE: &str = "terminate called after throwing an instance of 'std::__ios_failure'\n  what():  basic_ios::clear: iostream error\n";
     for replaced in [true, false] {
         let dir = scratch(&format!("blastx-hold-full-{replaced}"));
         let output = hold_error_run(&dir, "1", replaced)
@@ -497,10 +526,15 @@ fn a_blastx_strategy_run_on_a_full_standard_output_reports_the_failed_write() {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             (
-                output.status.code(),
+                std::os::unix::process::ExitStatusExt::signal(&output.status),
                 String::from_utf8_lossy(&output.stderr)
             ),
-            (Some(1), format!("{WARNING}{FAILURE}").into()),
+            (
+                Some(6),
+                losat::wording::losat_text(&format!("{WARNING}{FAILURE}"))
+                    .into_owned()
+                    .into()
+            ),
             "replaced {replaced}"
         );
     }
@@ -586,7 +620,7 @@ fn a_query_batch_that_ncbi_does_not_search_is_refused_after_its_length_line() {
             }
             let (bytes, exit) = merged(run);
             std::fs::remove_dir_all(&dir).unwrap();
-            let mut expected = fixture(&format!("unsearched.{name}.txt"));
+            let mut expected = ncbi_fixture(&format!("unsearched.{name}.txt"));
             if refused {
                 expected.extend_from_slice(unsearched_refusal(&program.to_uppercase()).as_bytes());
             }

@@ -14,7 +14,8 @@ use super::{
     search::{search_core, PreliminarySink},
     split::QueryChunk,
     statistics::{
-        evaluate_gapped, identity_and_positive, normalize_scores, reap_final, reap_preliminary,
+        evaluate_gapped, identity_and_positive, normalize_scores, prelim_evalue, reap_final,
+        reap_preliminary,
     },
     subjects::Subjects,
 };
@@ -24,25 +25,10 @@ use anyhow::Result;
 // The redo of a batch's matches with composition-based statistics (a child module, so that it uses
 // the private types of this file).
 mod kappa_batch;
+#[cfg(feature = "parallel")]
+pub(crate) mod x_redo_board;
 use kappa_batch::KappaBatch;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1763-1777
-// ```c++
-//     if(hit_params->options->query_cov_hsp_perc > 0 || hit_params->options->max_hsps_per_subject > 0 ||
-//        (hit_params->options->hsp_filt_opt != NULL && hit_params->options->hsp_filt_opt->subject_besthit_opts != NULL)) {
-//     	s_FilterBlastResults(results, hit_params->options, query_info, program_number);
-//     }
-//
-//     /* Re-sort the hit lists according to their best e-values, because they
-//        could have changed. Only do this for a database search. */
-//     if (BlastSeqSrcGetTotLen(seq_src) > 0) {
-//         Blast_HSPResultsSortByEvalue(results);
-//     }
-//
-//
-//     /* Eliminate extra hits from results, if preliminary hit list size is
-//        larger than the final hit list size */
-//     s_BlastPruneExtraHits(results, hit_params->options->hitlist_size);
-// ```
 /// The query offset, query end and context length of an HSP (`Blast_HSPQueryCoverageTest`):
 /// the offsets are in the residues of the HSP's query frame, whose length is the context's.
 fn query_extent(
@@ -56,59 +42,72 @@ fn query_extent(
     )
 }
 
+/// The stream of the preliminary stage of a batch or of a query chunk (`queries`: its query
+/// information), with the writer that the options choose: culling (`-culling_limit`), the best hit
+/// writer (`-best_hit_overhang` / `-best_hit_score_edge`, which exclude culling) or NCBI's
+/// collector; each of `prelim_hitlist_size` lists per query.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:297-363
+fn prelim_stream(options: &ResolvedOptions, queries: &PreparedQueryBatch) -> HspStream {
+    let max = prelim_hitlist_size(options);
+    if options.culling_limit > 0 {
+        HspStream::with_culling(
+            queries.contexts.iter().map(|c| c.length as i32).collect(),
+            options.culling_limit,
+            max,
+        )
+    } else if let Some(params) = options.best_hit {
+        let frames = super::besthit::QueryFrames::of(&queries.contexts);
+        HspStream::with_best_hit(
+            super::besthit::BestHitWriter::new(params, frames, max),
+            queries.original_lengths.len(),
+            max,
+        )
+    } else {
+        HspStream::new(queries.original_lengths.len(), max)
+    }
+}
+
 pub struct BatchResults {
     pub query_ordinal: usize,
     pub queries: Vec<Vec<HspList>>,
+    /// Whether `queries` are in the order of the reports: sorted and, for `-subject`'s records,
+    /// mapped (`BatchResults::put_in_report_order`, which sets it once); false as the search made
+    /// them.
+    pub(crate) in_report_order: bool,
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-101
-    // ```c++
-    //     // find the first valid context corresponding to this query
-    //     for (i = 0; i < context_per_query; i++) {
-    //         BlastContextInfo *ctx = query_info->contexts +
-    //                                 query_number * context_per_query + i;
-    //         if (ctx->is_valid) {
-    //             m_SearchSpace = ctx->eff_searchsp;
-    // 	    m_LengthAdjustment = ctx->length_adjustment;
-    //             break;
-    //         }
-    //     }
-    //     if (i >= context_per_query) {
-    //         return; // we didn't find a valid context :(
-    //     }
-    //
-    //     // fill in the Karlin blocks for that context, if they
-    //     // are valid
-    //     const int ctx_index = query_number * context_per_query + i;
-    //     if (sbp->kbp_std) {
-    //         s_InitializeKarlinBlk(sbp->kbp_std[ctx_index], &m_UngappedKarlinBlk);
-    //     }
-    // ```
     pub prepared: PreparedQueryBatch,
     pub parameters: Vec<ContextParameters>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:176-181,202-210
-    // ```c++
-    //
-    //     int status = m_PrelimSearch->CheckInternalData();
-    //     if (status != 0)
-    //     {
-    //          // Search was not run, but we send back an empty CSearchResultSet.
-    //          CRef<ILocalQueryData> local_query_data = m_QueryFactory->MakeLocalQueryData(m_Opts);
-    //               msg_vec.push_back(q_msg);
-    //               seqid_vec.push_back(query_id);
-    //               CRef<objects::CSeq_align_set> tmp_align;
-    //               sa_vec.push_back(tmp_align);
-    //               pair<double, double> tmp_pair(-1.0, -1.0);
-    //               CRef<CBlastAncillaryData>  tmp_ancillary_data(new CBlastAncillaryData(tmp_pair, tmp_pair, tmp_pair, 0));
-    //               ancill_vec.push_back(tmp_ancillary_data);
-    //
-    //               for(unsigned int i =1; i < num_subjects; i++)
-    // ```
     pub search_skipped: bool,
+    /// The ordinal id of the first of the batch's fetches with `check_oid_exclusion` (its
+    /// traceback's or redo's, by subject) that read a header with a UTF8String where a
+    /// VisibleString is expected: NCBI's warning comes there, before its Seq-aligns' reads
+    /// (`ReportedSubjects::read_titles`; of the units of a reader batch, the least).
+    pub fetched_utf8: Option<u32>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:177-181 (quoted
+    // at `report::archive::OptionsHandle::pass`)
+    /// The `EffectiveSearchSpace` option that the batch's search leaves in the options handle
+    /// where it is not context 0's search space (`archive::batch_searched_space`): RPSTBLASTN's
+    /// last search unit's (`rps_search::volumes::RpsUnits::request_space`). `None`: the search
+    /// space of context 0.
+    pub request_space: Option<i64>,
+    /// RPSTBLASTN: the HSPs of each query's profiles that the alias files' OID range leaves out
+    /// past the formatter's cut, which left the query's merged lists
+    /// (`rps_search::volumes::report_ordinal_ids`): outfmt 7's count and the prefetch's limit
+    /// still count them (`BatchResults::unlisted_hsps`). Empty where none left.
+    pub unlisted: Vec<usize>,
+    /// RPSTBLASTN: whether one of those HSPs starts with a gap in the profile's row
+    /// (`rps_search::volumes::Unlisted::subject_row_throws`), where NCBI's prefetch throws
+    /// (`empty_rows::prefetch_reads_unranged_row`).
+    pub unlisted_subject_row_throws: bool,
+    /// RPSTBLASTN over several volumes: the number of each query's merged lists that the
+    /// formatter's cut to the hit list size keeps, which counts following lists whose Seq-align
+    /// ids match as one subject (`database::ReportedSubjects::for_batch`,
+    /// `common::database::joined_cut`). Empty where the reports take
+    /// `ResolvedOptions::shown_lists` (`BatchResults::cut_lists`).
+    pub shown: Vec<usize>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:102-104
-    // ```c++
-    //     if (sbp->kbp_gap) {
-    //         s_InitializeKarlinBlk(sbp->kbp_gap[ctx_index], &m_GappedKarlinBlk);
-    //     }
-    // ```
     /// The gapped K of each query's footer where it is not the table's (`kbp_gap` of the query's
     /// first valid context): an RPSTBLASTN search with composition-based statistics writes NCBI's
     /// `kbp_gap[0]` (series PR, item PS12b, `rps_search::engine::batch_gapped_k`); `None` in
@@ -116,94 +115,53 @@ pub struct BatchResults {
     pub gapped_k: Option<Vec<f64>>,
 }
 
+impl BatchResults {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:139-185
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:176-181,202-210
+    /// Whether NCBI's result of each query of the batch has an alignment set: a batch that NCBI
+    /// searched, and every batch of RPSTBLASTN's search of several volumes, whose merge makes a
+    /// new set for every query (empty where the batch was not searched). The one rule of the
+    /// reports that tell the two apart: outfmt 7's hit count, XML2 and JSON (`hits` and the
+    /// message), the organism report.
+    pub(crate) fn has_alignment_set(&self, options: &super::args::ResolvedOptions) -> bool {
+        !self.search_skipped || options.merged_volumes()
+    }
+
+    /// The HSPs of the query `query` of the batch whose profiles left its merged lists past the
+    /// formatter's cut (`unlisted`), 0 for every other search.
+    pub fn unlisted_hsps(&self, query: usize) -> usize {
+        self.unlisted.get(query).copied().unwrap_or(0)
+    }
+
+    /// The lists of the query `query` that the reports NCBI's formatter cuts write
+    /// (`ResolvedOptions::shown_lists` says which): its first `shown` lists, else its first
+    /// `options.shown_lists()`.
+    pub(crate) fn shown_lists(
+        &self,
+        query: usize,
+        options: &super::args::ResolvedOptions,
+    ) -> &[HspList] {
+        self.cut_lists(query, options.shown_lists())
+    }
+
+    /// The lists of the query `query` that the formatter's cut keeps (`shown`, else the first
+    /// `cut`, `ResolvedOptions::shown_lists`): the one reading of that cut, which
+    /// `shown_lists` and `database::ReportedSubjects::for_batch` take.
+    pub(crate) fn cut_lists(&self, query: usize, cut: usize) -> &[HspList] {
+        let lists = &self.queries[query];
+        &lists[..lists
+            .len()
+            .min(self.shown.get(query).copied().unwrap_or(cut))]
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1539-1554
-// ```c++
-//             /* Calculate and fill the bit scores, since there will be no
-//                traceback stage where this can be done. */
-//             Blast_HSPListGetBitScores(hsp_list, gapped_calculation, sbp);
-//          }
-//
-//          // This should only happen for sra searches
-//          if((seq_arg.seq->bases_offset > 0) && (gapped_calculation))
-//          {
-//         	 if (Blast_SubjectIsTranslated(program_number))
-//         		 s_AdjustSubjectForTranslatedSraSearch(hsp_list, seq_arg.seq->bases_offset, seq_arg.seq->length);
-//         	 else
-//         		 s_AdjustSubjectForSraSearch(hsp_list, seq_arg.seq->bases_offset);
-//          }
-//
-//          /* Save the results. */
-//          status = BlastHSPStreamWrite(hsp_stream, &hsp_list);
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3625-3647
-// ```c++
-//                                 Blast_RedoOneMatch(
-//                                         alignments,             // thread-local
-//                                         redo_align_params,      // thread-local
-//                                         incoming_aligns,        // thread-local
-//                                         numAligns[frame_index], // local
-//                                         kbp->Lambda,            // thread-local
-//                                         &matchingSeq,           // thread-local
-//                                         -1,                     // const
-//                                         query_info,             // thread-local
-//                                         numContexts,            // thread-local
-//                                         matrix,                 // thread-local
-//                                         BLASTAA_SIZE,           // const
-//                                         NRrecord,               // thread-local
-//                                         &pvalueForThisPair,     // local
-//                                         compositionTestIndex,   // thread-local
-//                                         &LambdaRatio            // local
-//                                 );
-//                     }
-//
-//                     if (*pStatusCode != 0) {
-//                         goto match_loop_cleanup;
-//                     }
-//
-// ```
 pub trait RuntimeObserver: super::results::ResultsObserver + Send {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:292-301
-    // ```c++
-    //         // Restore the full query sequence for the traceback stage!
-    //         if (m_InternalData->m_Queries == NULL) {
-    //             CRef<ILocalQueryData> query_data
-    //                 (m_QueryFactory->MakeLocalQueryData(&*m_Options));
-    //             // Query masking info is calculated as a side-effect
-    //             CBlastScoreBlk sbp
-    //                 (CSetupFactory::CreateScoreBlock(opts_memento.get(), query_data,
-    //                                         NULL, m_Messages, NULL, NULL));
-    //             m_InternalData->m_Queries = query_data->GetSequenceBlk();
-    //         }
-    // ```
     fn restored(&mut self, _batch: &PreparedQueryBatch, _params: &[ContextParameters]) {}
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:252-275
-    // ```c++
-    // BlastCompo_HeapWouldInsert(BlastCompo_Heap * self,
-    //                            double eValue,
-    //                            int score,
-    //                            int subject_index)
-    // {
-    //     if (self->n < self->heapThreshold ||
-    //         eValue <= self->ecutoff ||
-    //         eValue <  self->worstEvalue) {
-    //         return TRUE;
-    //     } else {
-    //         /* self is either currently a heap, or must be converted to
-    //          * one; use s_CompoHeapRecordCompare to compare against
-    //          * the worst element in the heap */
-    //         BlastCompo_HeapRecord heapRecord; /* temporary record to
-    //                                              compare against */
-    //         if (self->heapArray == NULL) s_ConvertToHeap(self);
-    //
-    //         heapRecord.bestEvalue       = eValue;
-    //         heapRecord.bestScore        = score;
-    //         heapRecord.subject_index    = subject_index;
-    //         heapRecord.theseAlignments  = NULL;
-    //
-    //         return s_CompoHeapRecordCompare(&self->heapArray[1], &heapRecord);
-    //     }
-    // ```
     #[allow(clippy::too_many_arguments)]
     fn heap(
         &mut self,
@@ -217,16 +175,6 @@ pub trait RuntimeObserver: super::results::ResultsObserver + Send {
     ) {
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:757-764
-    // ```c++
-    //       gapped_calculation = FALSE;
-    //
-    //    if (options->do_sum_stats && gapped_calculation && avg_subj_length <= 0)
-    //        return 1;
-    //
-    //
-    //    /* If parameters have not yet been created, allocate and fill all
-    //       parameters that are constant throughout the search */
-    // ```
     fn link_setup(
         &mut self,
         _subject_length: i32,
@@ -236,33 +184,6 @@ pub trait RuntimeObserver: super::results::ResultsObserver + Send {
     ) {
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-    // ```c++
-    // {
-    //     Int4 index;
-    //
-    //     if (!hsp_list || hsp_list->hspcnt == 0)
-    //         return 0;
-    //
-    //     ASSERT(link_hsp_params);
-    //
-    //     /* Remove any information on number of linked HSPs from previous
-    //        linking. */
-    //     for (index = 0; index < hsp_list->hspcnt; ++index)
-    //         hsp_list->hsp_array[index]->num = 1;
-    //
-    //     /* Link up the HSP's for this hsp_list. */
-    //     if (link_hsp_params->longest_intron <= 0) {
-    //         s_BlastEvenGapLinkHSPs(program_number, hsp_list, query_info,
-    //                               subject_length, sbp, link_hsp_params,
-    //                               gapped_calculation);
-    //         /* The HSP's may be in a different order than they were before,
-    //            but hsp contains the first one. */
-    //     } else {
-    //         Blast_HSPListAdjustOddBlastnScores(hsp_list, gapped_calculation, sbp);
-    //         /* Calculate individual HSP e-values first - they'll be needed to
-    //            compare with sum e-values. Use decay rate to compensate for
-    //            multiple tests. */
-    // ```
     fn link_run(
         &mut self,
         _subject_length: i32,
@@ -271,6 +192,15 @@ pub trait RuntimeObserver: super::results::ResultsObserver + Send {
     ) {
     }
     fn early(&mut self, _evalue: f64, _queries: usize, _decision: bool) {}
+    // No NCBI counterpart (scheduling only, LOSAT_X_BXREDOFLOW): the form in which the composition
+    // redo makes its matches ahead; it does not change any value NCBI computes.
+    /// `None`: the switch's choice; `Some(true)` the flow, `Some(false)` the fork-join batches of
+    /// `=0`. A test's observer chooses each in one process (`runtime/kappa_batch_tests.rs`). Only
+    /// the pool's redo reads it, so it exists with the `parallel` feature alone.
+    #[cfg(feature = "parallel")]
+    fn x_redo_flow(&self) -> Option<bool> {
+        None
+    }
     // No NCBI counterpart: tells the search whether any observer callback records something; it
     // does not change any value NCBI computes.
     /// True when no callback records anything, so that work may be done out of order (and some of
@@ -299,26 +229,14 @@ pub(crate) fn x_bx_par_rule(rule: impl FnOnce() -> bool) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3329-3334,3499-3502
-// ```c
-//         if ((int) compo_adjust_mode > 1 && !positionBased) {
-//             NRrecord_tld[i] = Blast_CompositionWorkspaceNew();
-//             status_code = Blast_CompositionWorkspaceInit(
-//                     NRrecord_tld[i],
-//                     scoringParams->options->matrix
-//             );
-// ...
-//                 NRrecord             = NRrecord_tld[tid];
-//                 sbp                  = sbp_tld[tid];
-//                 redo_align_params    = redo_align_params_tld[tid];
-//                 matrix               = matrix_tld[tid];
-// ```
 // One XKappaWorker is the Rust counterpart of the per-thread state NCBI keeps in NRrecord_tld,
 // redo_align_params_tld and matrix_tld. It is used by one thread at a time.
 // One pool slot's Kappa state.  SAFETY of `Send`: the only non-Send field is the `context` cell of
 // the gapping parameters, which `redo_context_observed` fills for one synchronous call and restores
-// before returning; the state is only reached through its mutex.
+// before returning; the state is only reached through its mutex, or (`LOSAT_X_BXREDOFLOW`,
+// `kappa_batch.rs`) owned by the one thread that runs the flow's loop or one of its helpers.
 #[cfg(feature = "parallel")]
-struct XKappaWorker(KappaState);
+pub(super) struct XKappaWorker(pub(super) Box<KappaState>);
 #[cfg(feature = "parallel")]
 unsafe impl Send for XKappaWorker {}
 
@@ -346,16 +264,7 @@ fn x_kappa_workers(threads: usize, matches: usize) -> usize {
 type XMatrixLeft = Box<crate::core::composition_adjustment::adjust_scores::AdjustedProteinMatrix>;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1232-1234
-// ```c
-//                 if (compo_adjust_mode != eNoCompositionBasedStats &&
-//                         (subject_is_translated || hsp_index == 0
-//                                 || (nearIdenticalStatus != oldNearIdenticalStatus))) {
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3625-3626
-// ```c
-//                                 Blast_RedoOneMatch(
-//                                         alignments,             // thread-local
-// ```
 // x_speculate_match redoes one match with the same steps. Blast_AdjustScores runs for a protein
 // subject only when hsp_index == 0 (line 1233), so a match can read the matrix its predecessor left
 // behind. X_REDO_PROBE records whether that happened; if it did the result is dropped and the match
@@ -376,7 +285,7 @@ fn x_speculate_match(
     use crate::core::composition_adjustment::redo_alignment::X_REDO_PROBE;
     worker.x_set_matrix(None);
     X_REDO_PROBE.with(|probe| probe.set(0));
-    let encoded = subjects.read_encoded(list.oid).ok()?;
+    let encoded = subjects.read_searched(list.oid, options).ok()?;
     let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();
     let redone = worker.redo_list_observed(&input, batch, &encoded).ok()?;
     let probe = X_REDO_PROBE.with(|probe| probe.get());
@@ -453,36 +362,31 @@ impl Drop for XInnerSerial {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:256-265
-// ```c
-//                 if (IsMultiThreaded()) {
-//                      x_LaunchMultiThreadedSearch(*chunk_data);
-//                 } else {
-//                     retval =
-//                         CPrelimSearchRunner(*chunk_data, opts_memento.get())();
-// ```
 // NCBI runs the single-threaded search (CPrelimSearchRunner) when IsMultiThreaded() is false. This
 // is search_internal run on one thread, whatever thread that is, so that several batches can run
 // side by side.
 /// `search_internal` as the one-thread search, whatever thread it is called on. The caller runs
 /// several of these side by side; each takes the serial path of every stage (the Web's, `web.rs`).
-#[cfg(all(feature = "parallel", any(target_arch = "wasm32", test)))]
+#[cfg(all(feature = "parallel", any(losat_web_abi_v1, test)))]
 pub(crate) fn x_search_internal_serial<'a>(
     records: &[FastaRecord],
     subjects: impl Into<Subjects<'a>>,
     options: &ResolvedOptions,
 ) -> Result<Vec<BatchResults>> {
-    x_search_unit_serial(records, subjects, options, None)
+    x_search_unit_serial(records, subjects, options, None, None)
 }
 
 /// `x_search_internal_serial` for one unit of a reader batch of several, prepared in phase 1
 /// (`reader_batch.rs`); `None`: `records` are the reader batch (or the whole batch is one unit).
-/// Its callers are the several-batches-at-a-time paths, which need a pool (`parallel`).
+/// `scan_end` as in `x_search_unit_in_pool`. Its callers are the several-batches-at-a-time paths,
+/// which need a pool (`parallel`).
 #[cfg(feature = "parallel")]
 pub(crate) fn x_search_unit_serial<'a>(
     records: &[FastaRecord],
     subjects: impl Into<Subjects<'a>>,
     options: &ResolvedOptions,
     prep: Option<UnitPrep>,
+    scan_end: Option<&dyn Fn()>,
 ) -> Result<Vec<BatchResults>> {
     let _serial = XInnerSerial::enter();
     x_search_unit_in_pool(
@@ -491,15 +395,11 @@ pub(crate) fn x_search_unit_serial<'a>(
         options,
         &crate::utils::threading::SearchPool::x_serial(),
         prep,
+        scan_end,
     )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-// ```c
-//                 CLocalBlast lcl_blast(queries, m_OptsHndl, db_adapter);
-//                 lcl_blast.SetNumberOfThreads(m_CmdLineArgs->GetNumThreads());
-//                 results = lcl_blast.Run();
-// ```
 // The search of one query batch (lcl_blast.Run()) on a pool that the caller keeps. The search
 // itself is search_internal.
 /// `search_internal` on a pool that the caller keeps for all its query batches.
@@ -509,17 +409,22 @@ pub(crate) fn x_search_internal_in_pool<'a>(
     options: &ResolvedOptions,
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> Result<Vec<BatchResults>> {
-    x_search_unit_in_pool(records, subjects, options, pool, None)
+    x_search_unit_in_pool(records, subjects, options, pool, None, None)
 }
 
 /// `x_search_internal_in_pool` for one unit of a reader batch of several, prepared in phase 1
 /// (`reader_batch.rs`); `None`: `records` are the reader batch (or the whole batch is one unit).
+/// `scan_end` is called on this thread when the scan of the unit's batch has ended, before its
+/// batch end (the redo and the traceback), which holds no lookup or diagonal table of its letters
+/// (`search::search_core`): the batch flow gives back the unit's places there (`native.rs`,
+/// `x_flow`).
 pub(crate) fn x_search_unit_in_pool<'a>(
     records: &[FastaRecord],
     subjects: impl Into<Subjects<'a>>,
     options: &ResolvedOptions,
     pool: &crate::utils::threading::SearchPool<'_>,
     prep: Option<UnitPrep>,
+    scan_end: Option<&dyn Fn()>,
 ) -> Result<Vec<BatchResults>> {
     let subjects = subjects.into();
     let mut observer = Noop;
@@ -530,6 +435,8 @@ pub(crate) fn x_search_unit_in_pool<'a>(
         subjects,
         x_cursor: subjects.x_cursor(),
         x_residues: subjects.x_residue_pass(),
+        #[cfg(feature = "parallel")]
+        x_redo_board: super::search::x_bx_mem::redo_board(pool).cloned(),
         // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
         db_length: subjects.numbers()?.gumbel_total,
         ordinal: 0,
@@ -537,36 +444,19 @@ pub(crate) fn x_search_unit_in_pool<'a>(
         chunk: None,
         output: Vec::new(),
     };
-    search_core(records, subjects, options, &mut pipeline, pool, prep)?;
+    search_core(
+        records,
+        subjects,
+        options,
+        &mut pipeline,
+        pool,
+        prep,
+        scan_end,
+    )?;
     Ok(pipeline.output)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3625-3647
-// ```c++
-//                                 Blast_RedoOneMatch(
-//                                         alignments,             // thread-local
-//                                         redo_align_params,      // thread-local
-//                                         incoming_aligns,        // thread-local
-//                                         numAligns[frame_index], // local
-//                                         kbp->Lambda,            // thread-local
-//                                         &matchingSeq,           // thread-local
-//                                         -1,                     // const
-//                                         query_info,             // thread-local
-//                                         numContexts,            // thread-local
-//                                         matrix,                 // thread-local
-//                                         BLASTAA_SIZE,           // const
-//                                         NRrecord,               // thread-local
-//                                         &pvalueForThisPair,     // local
-//                                         compositionTestIndex,   // thread-local
-//                                         &LambdaRatio            // local
-//                                 );
-//                     }
-//
-//                     if (*pStatusCode != 0) {
-//                         goto match_loop_cleanup;
-//                     }
-//
-// ```
 pub(crate) fn search_internal_observed<'a>(
     records: &[FastaRecord],
     subjects: impl Into<Subjects<'a>>,
@@ -581,6 +471,8 @@ pub(crate) fn search_internal_observed<'a>(
         subjects,
         x_cursor: subjects.x_cursor(),
         x_residues: subjects.x_residue_pass(),
+        #[cfg(feature = "parallel")]
+        x_redo_board: None,
         // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
         db_length: subjects.numbers()?.gumbel_total,
         ordinal: 0,
@@ -589,7 +481,7 @@ pub(crate) fn search_internal_observed<'a>(
         output: Vec::new(),
     };
     crate::utils::threading::with_search_pool(options.num_threads as usize, "BLASTX", |pool| {
-        search_core(records, subjects, options, &mut pipeline, pool, None)
+        search_core(records, subjects, options, &mut pipeline, pool, None, None)
     })?;
     Ok(pipeline.output)
 }
@@ -604,6 +496,9 @@ struct Runtime<'a> {
     /// The residues that the `-ungapped` sink reads of a database
     /// read in blocks.
     x_residues: Option<super::x_db_stream::XPass<'a>>,
+    /// Run-scoped board of active composition-redo flows (`x_redo_board.rs`).
+    #[cfg(feature = "parallel")]
+    x_redo_board: Option<std::sync::Arc<x_redo_board::XRedoBoard>>,
     db_length: i64,
     ordinal: usize,
     stream: Option<HspStream>,
@@ -665,62 +560,10 @@ impl Runtime<'_> {
                 positive: 0,
                 edit_script: Vec::new(),
                 composition_method: 0,
+                query_left_out: 0,
             })
             .collect();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2538-2588
-        // ```c++
-        // Blast_HSPListSubjectBestHit(EBlastProgramType program,
-        // 		                    const BlastHSPSubjectBestHitOptions* subject_besthit_opts,
-        // 		                    const BlastQueryInfo *query_info,
-        //                             BlastHSPList* hsp_list)
-        // {
-        //    BlastHSP** hsp_array;  /* hsp_array to purge. */
-        //    const int range_diff = subject_besthit_opts->max_range_diff;
-        //    Boolean isBlastn = (program == eBlastTypeBlastn);
-        //    unsigned int i, j;
-        //    int o, e;
-        //    int curr_context, target_context;
-        //    int qlen;
-        //
-        //    /* If HSP list is empty, return immediately. */
-        //    if (hsp_list == NULL || hsp_list->hspcnt == 0)
-        //        return 0;
-        //
-        //    if (Blast_ProgramIsPhiBlast(program))
-        //        return hsp_list->hspcnt;
-        //
-        //    hsp_array = hsp_list->hsp_array;
-        //
-        //    // The hsp list is sorted by score
-        //    for(i=0; i < hsp_list->hspcnt -1; i++) {
-        // 	  if(hsp_array[i] == NULL){
-        // 		  continue;
-        // 	  }
-        //       j = 1;
-        //       o = hsp_array[i]->query.offset - range_diff;
-        //       e = hsp_array[i]->query.end + range_diff;
-        //       if (o < 0) o = 0;
-        //       if (e < 0) e = hsp_array[i]->query.end;
-        //       while (i+j < hsp_list->hspcnt) {
-        //           if (hsp_array[i+j] && hsp_array[i]->context == hsp_array[i+j]->context &&
-        //               ((hsp_array[i+j]->query.offset >= o) &&
-        //                (hsp_array[i+j]->query.end <= e))){
-        //        	      hsp_array[i+j] = Blast_HSPFree(hsp_array[i+j]);
-        //           }
-        //           j++;
-        //       }
-        //    }
-        //
-        //    Blast_HSPListPurgeNullHSPs(hsp_list);
-        //
-        //    if(isBlastn) {
-        // 	   for(i=0; i < hsp_list->hspcnt -1; i++) {
-        // 	   	  if(hsp_array[i] == NULL){
-        // 	   		  continue;
-        // 	   	  }
-        // 	   	  // Flip query offsets of current hsp to target context frame
-        // 	   	  j = 1;
-        // ```
         if self.options.subject_besthit && !hsps.is_empty() {
             self.observer.hsps("SUBJECT_BEST_IN", oid, &hsps);
             subject_besthit(&mut hsps);
@@ -728,95 +571,8 @@ impl Runtime<'_> {
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-899
-        // ```c++
-        //     if (hit_params->link_hsp_params) {
-        //         status = BLAST_LinkHsps(program_number, hsp_list_out, query_info,
-        //                   subject->length, gap_align->sbp, hit_params->link_hsp_params,
-        //                   score_options->gapped_calculation);
-        //     } else if (!Blast_ProgramIsPhiBlast(program_number)
-        //            && !(isRPS && !sbp->gbp)
-        //            /* do not calculate E-values for mapping */
-        //            && program_number != eBlastTypeMapping ) {
-        //         /* Calculate e-values for all HSPs. Skip this step
-        //            for PHI or RPS with old FSC, since calculating the E values
-        //            requires precomputation that has not been done yet */
-        //         double scale_factor = 1.0;
-        //         if (isRPS) {
-        //             scale_factor = score_params->scale_factor;
-        //         }
-        //         Blast_HSPListGetEvalues(program_number, query_info,
-        //                                          stat_length, hsp_list_out,
-        //                                          score_options->gapped_calculation,
-        //                                          isRPS, gap_align->sbp, 0, scale_factor);
-        //     }
-        //
-        //    /* Use score threshold rather than evalue if
-        //     * matrix_only_scoring is used.  -RMH-
-        //     */
-        //     if ( sbp->matrix_only_scoring )
-        //     {
-        //         status = Blast_HSPListReapByRawScore(hsp_list_out, hit_options);
-        //     }else {
-        //        /* Discard HSPs that don't pass the e-value test. */
-        //         status = s_Blast_HSPListReapByPrelimEvalue(hsp_list_out, hit_params);
-        // ```
         let input: Vec<_> = hsps.iter().map(|h| h.hsp.clone()).collect();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1490-1542
-        // ```c++
-        //             /* The following must be performed for any ungapped
-        //                search with a nucleotide database. */
-        //                status =
-        //                   Blast_HSPListReevaluateUngapped(
-        //                             program_number, hsp_list, query,
-        //                             seq_arg.seq, word_params, hit_params,
-        //                             query_info, sbp, score_params, seq_src,
-        //                             seq_arg.seq->gen_code_string);
-        //                if (status) {
-        //                   /* Tell the indexing library that this thread is done with
-        //                      preliminary search.
-        //                   */
-        //                   if( check_index_oid != 0 ) {
-        //                     ((T_MB_IdxEndSearchIndication)(
-        //                         lookup_wrap->end_search_indication))( last_vol_idx );
-        //                   }
-        //
-        //                   BlastSeqSrcReleaseSequence(seq_src, &seq_arg);
-        //                   return status;
-        //                }
-        //                /* Relink HSPs if sum statistics is used, because scores might
-        //                 * have changed after reevaluation with ambiguities, and there
-        //                 * will be no traceback stage where relinking is done normally.
-        //                 * If sum statistics are not used, just recalculate e-values.
-        //                 */
-        //                if (hit_params->link_hsp_params) {
-        //                    status =
-        //                        BLAST_LinkHsps(program_number, hsp_list, query_info,
-        //                                       seq_arg.seq->length, sbp,
-        //                                       hit_params->link_hsp_params,
-        //                                       gapped_calculation);
-        //                } else {
-        //                   Blast_HSPListGetEvalues(program_number, query_info,
-        //                                           stat_length, hsp_list,
-        //                                           gapped_calculation, FALSE,
-        //                                           sbp, 0, 1.0);
-        //                }
-        //                /* Use score threshold rather than evalue if
-        //                 * matrix_only_scoring is used.  -RMH-
-        //                 */
-        //                if ( sbp->matrix_only_scoring )
-        //                {
-        //                    status = Blast_HSPListReapByRawScore(hsp_list,
-        //                                           hit_params->options);
-        //                }else {
-        //         	   status = s_Blast_HSPListReapByPrelimEvalue(hsp_list, hit_params);
-        //                }
-        //
-        //                Blast_HSPListReapByQueryCoverage(hsp_list,hit_params->options, query_info, program_number);
-        //             /* Calculate and fill the bit scores, since there will be no
-        //                traceback stage where this can be done. */
-        //             Blast_HSPListGetBitScores(hsp_list, gapped_calculation, sbp);
-        //          }
-        // ```
         if !self.options.gapped {
             // With the database read in blocks, the length from
             // the index (`XCursor`), and the residues, which only `identity_and_positive` reads,
@@ -833,33 +589,6 @@ impl Runtime<'_> {
             };
             let subject_length = x_length.unwrap_or(encoded.len());
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-            // ```c++
-            // {
-            //     Int4 index;
-            //
-            //     if (!hsp_list || hsp_list->hspcnt == 0)
-            //         return 0;
-            //
-            //     ASSERT(link_hsp_params);
-            //
-            //     /* Remove any information on number of linked HSPs from previous
-            //        linking. */
-            //     for (index = 0; index < hsp_list->hspcnt; ++index)
-            //         hsp_list->hsp_array[index]->num = 1;
-            //
-            //     /* Link up the HSP's for this hsp_list. */
-            //     if (link_hsp_params->longest_intron <= 0) {
-            //         s_BlastEvenGapLinkHSPs(program_number, hsp_list, query_info,
-            //                               subject_length, sbp, link_hsp_params,
-            //                               gapped_calculation);
-            //         /* The HSP's may be in a different order than they were before,
-            //            but hsp contains the first one. */
-            //     } else {
-            //         Blast_HSPListAdjustOddBlastnScores(hsp_list, gapped_calculation, sbp);
-            //         /* Calculate individual HSP e-values first - they'll be needed to
-            //            compare with sum e-values. Use decay rate to compensate for
-            //            multiple tests. */
-            // ```
             if !input.is_empty() {
                 if let Some(link) = super::linking::link_parameters(self.options) {
                     self.observer.link_run(subject_length as i32, false, &link);
@@ -874,111 +603,15 @@ impl Runtime<'_> {
                 self.ungapped_link_state,
             )?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-            // ```c++
-            // s_Blast_HSPListReapByPrelimEvalue(BlastHSPList* hsp_list, const BlastHitSavingParameters* hit_params)
-            // {
-            //    BlastHSP* hsp;
-            //    BlastHSP** hsp_array;
-            //    Int4 hsp_cnt = 0;
-            //    Int4 index;
-            //    double cutoff;
-            //
-            //    if (hsp_list == NULL)
-            //       return 0;
-            //
-            //    cutoff = hit_params->prelim_evalue;
-            //
-            //    hsp_array = hsp_list->hsp_array;
-            //    for (index = 0; index < hsp_list->hspcnt; index++) {
-            //       hsp = hsp_array[index];
-            //
-            //       ASSERT(hsp != NULL);
-            //
-            //       if (hsp->evalue > cutoff) {
-            //          hsp_array[index] = Blast_HSPFree(hsp_array[index]);
-            //       } else {
-            //          if (index > hsp_cnt)
-            //             hsp_array[hsp_cnt] = hsp_array[index];
-            //          hsp_cnt++;
-            //       }
-            //    }
-            //
-            //    hsp_list->hspcnt = hsp_cnt;
-            //
-            //    return 0;
-            // }
-            //
-            // /** The core of the BLAST search: comparison between the (concatenated)
-            // ```
-            let reap_cutoff = self.options.evalue
-                * if self.options.composition > 1 && !self.options.old_fsc {
-                    5.0
-                } else {
-                    1.0
-                };
+            let reap_cutoff = prelim_evalue(self.options, batch.subject_option_spaces.is_some());
             self.observer.reap("PRE_REAP_IN", oid, &linked, reap_cutoff);
-            reap_preliminary(&mut linked, self.options);
+            reap_preliminary(&mut linked, reap_cutoff);
             self.observer
                 .reap("PRE_REAP_OUT", oid, &linked, reap_cutoff);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2736
-            // ```c++
-            //       if (!delete_hsp) {
-            //           const Uint1* query_nomask = query_blk->sequence_nomask +
-            //               query_info->contexts[context].query_offset;
-            //           Int4 align_length = 0;
-            //           Blast_HSPGetNumIdentitiesAndPositives(query_nomask,
-            //                    							    subject_start,
-            //                                					hsp,
-            //                                					score_params->options,
-            //                                					&align_length,
-            //                                					sbp);
-            //
-            //            delete_hsp = Blast_HSPTest(hsp, hit_params->options, align_length);
-            //       }
-            //       if (delete_hsp) { /* This HSP is now below the cutoff */
-            //          hsp_array[index] = Blast_HSPFree(hsp_array[index]);
-            //          purge = TRUE;
-            //       }
-            //    }
-            //
-            //    if (target_t)
-            //       target_t = BlastTargetTranslationFree(target_t);
-            //
-            //    if (purge)
-            //       Blast_HSPListPurgeNullHSPs(hsp_list);
-            //
-            //    /* Sort the HSP array by score (scores may have changed!) */
-            //    Blast_HSPListSortByScore(hsp_list);
-            //    Blast_HSPListAdjustOddBlastnScores(hsp_list, FALSE, sbp);
-            //    return 0;
-            // ```
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:776-790
-            // ```c++
-            //    if (!hsp->gap_info) {
-            //       /* Ungapped case. Check that lengths are the same in query and subject,
-            //          then count number of matches. */
-            //       if (q_length != s_length)
-            //          return -1;
-            //       align_length = q_length;
-            //       for (i=0; i<align_length; i++) {
-            //          if (*q == *s)
-            //             num_ident++;
-            //          else if (NULL != matrix) {
-            //         	 if (matrix[*q][*s] > 0)
-            //         		 num_pos ++;
-            //              }
-            //          q++;
-            //          s++;
-            //       }
-            // ```
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1448
-            // ```c++
-            //    *options = (BlastHitSavingOptions*) calloc(1, sizeof(BlastHitSavingOptions));
-            // ```
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:74
-            // ```c++
-            //     arg.Reset(new CGenericSearchArgs( !kQueryIsProtein ));
-            // ```
             // BLASTX has protein subjects: ambiguity rescoring is inactive. Every HSP's query and
             // subject lengths are equal (`q_end - q_start`, NCBI's `Int4`), so its alignment length
             // is that difference. BLASTX shows no `-perc_identity` (`CGenericSearchArgs`' default
@@ -1024,39 +657,13 @@ impl Runtime<'_> {
                         positive,
                         edit_script: Vec::new(),
                         composition_method: 0,
+                        query_left_out: 0,
                     })
                 })
                 .collect();
             payloads.sort_by(|a, b| super::preliminary::compare_score(&a.hsp, &b.hsp));
             let input: Vec<_> = payloads.iter().map(|h| h.hsp.clone()).collect();
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-            // ```c++
-            // {
-            //     Int4 index;
-            //
-            //     if (!hsp_list || hsp_list->hspcnt == 0)
-            //         return 0;
-            //
-            //     ASSERT(link_hsp_params);
-            //
-            //     /* Remove any information on number of linked HSPs from previous
-            //        linking. */
-            //     for (index = 0; index < hsp_list->hspcnt; ++index)
-            //         hsp_list->hsp_array[index]->num = 1;
-            //
-            //     /* Link up the HSP's for this hsp_list. */
-            //     if (link_hsp_params->longest_intron <= 0) {
-            //         s_BlastEvenGapLinkHSPs(program_number, hsp_list, query_info,
-            //                               subject_length, sbp, link_hsp_params,
-            //                               gapped_calculation);
-            //         /* The HSP's may be in a different order than they were before,
-            //            but hsp contains the first one. */
-            //     } else {
-            //         Blast_HSPListAdjustOddBlastnScores(hsp_list, gapped_calculation, sbp);
-            //         /* Calculate individual HSP e-values first - they'll be needed to
-            //            compare with sum e-values. Use decay rate to compensate for
-            //            multiple tests. */
-            // ```
             if !input.is_empty() {
                 if let Some(link) = super::linking::link_parameters(self.options) {
                     self.observer.link_run(subject_length as i32, false, &link);
@@ -1071,60 +678,12 @@ impl Runtime<'_> {
                 self.ungapped_link_state,
             )?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-            // ```c++
-            // s_Blast_HSPListReapByPrelimEvalue(BlastHSPList* hsp_list, const BlastHitSavingParameters* hit_params)
-            // {
-            //    BlastHSP* hsp;
-            //    BlastHSP** hsp_array;
-            //    Int4 hsp_cnt = 0;
-            //    Int4 index;
-            //    double cutoff;
-            //
-            //    if (hsp_list == NULL)
-            //       return 0;
-            //
-            //    cutoff = hit_params->prelim_evalue;
-            //
-            //    hsp_array = hsp_list->hsp_array;
-            //    for (index = 0; index < hsp_list->hspcnt; index++) {
-            //       hsp = hsp_array[index];
-            //
-            //       ASSERT(hsp != NULL);
-            //
-            //       if (hsp->evalue > cutoff) {
-            //          hsp_array[index] = Blast_HSPFree(hsp_array[index]);
-            //       } else {
-            //          if (index > hsp_cnt)
-            //             hsp_array[hsp_cnt] = hsp_array[index];
-            //          hsp_cnt++;
-            //       }
-            //    }
-            //
-            //    hsp_list->hspcnt = hsp_cnt;
-            //
-            //    return 0;
-            // }
-            //
-            // /** The core of the BLAST search: comparison between the (concatenated)
-            // ```
-            let reap_cutoff = self.options.evalue
-                * if self.options.composition > 1 {
-                    5.0
-                } else {
-                    1.0
-                };
+            let reap_cutoff = prelim_evalue(self.options, batch.subject_option_spaces.is_some());
             self.observer.reap("PRE_REAP_IN", oid, &linked, reap_cutoff);
-            reap_preliminary(&mut linked, self.options);
+            reap_preliminary(&mut linked, reap_cutoff);
             self.observer
                 .reap("PRE_REAP_OUT", oid, &linked, reap_cutoff);
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1533-1538
-            // ```c++
-            //                } else {
-            //         	   status = s_Blast_HSPListReapByPrelimEvalue(hsp_list, hit_params);
-            //                }
-            //
-            //                Blast_HSPListReapByQueryCoverage(hsp_list,hit_params->options, query_info, program_number);
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1521-1538
             // An ungapped search removes the HSPs below the query coverage before the hit list
             // receives the subject (a subject left without HSPs never reaches it); the
             // traceback's reap then removes nothing, because NCBI never splits the query of an
@@ -1157,33 +716,6 @@ impl Runtime<'_> {
             return Ok(());
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-        // ```c++
-        // {
-        //     Int4 index;
-        //
-        //     if (!hsp_list || hsp_list->hspcnt == 0)
-        //         return 0;
-        //
-        //     ASSERT(link_hsp_params);
-        //
-        //     /* Remove any information on number of linked HSPs from previous
-        //        linking. */
-        //     for (index = 0; index < hsp_list->hspcnt; ++index)
-        //         hsp_list->hsp_array[index]->num = 1;
-        //
-        //     /* Link up the HSP's for this hsp_list. */
-        //     if (link_hsp_params->longest_intron <= 0) {
-        //         s_BlastEvenGapLinkHSPs(program_number, hsp_list, query_info,
-        //                               subject_length, sbp, link_hsp_params,
-        //                               gapped_calculation);
-        //         /* The HSP's may be in a different order than they were before,
-        //            but hsp contains the first one. */
-        //     } else {
-        //         Blast_HSPListAdjustOddBlastnScores(hsp_list, gapped_calculation, sbp);
-        //         /* Calculate individual HSP e-values first - they'll be needed to
-        //            compare with sum e-values. Use decay rate to compensate for
-        //            multiple tests. */
-        // ```
         let subject_length = self.subject_length(oid)? as i32;
         if !input.is_empty() {
             if let Some(link) = super::linking::link_parameters(self.options) {
@@ -1200,50 +732,9 @@ impl Runtime<'_> {
             1.0,
         )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-        // ```c++
-        // s_Blast_HSPListReapByPrelimEvalue(BlastHSPList* hsp_list, const BlastHitSavingParameters* hit_params)
-        // {
-        //    BlastHSP* hsp;
-        //    BlastHSP** hsp_array;
-        //    Int4 hsp_cnt = 0;
-        //    Int4 index;
-        //    double cutoff;
-        //
-        //    if (hsp_list == NULL)
-        //       return 0;
-        //
-        //    cutoff = hit_params->prelim_evalue;
-        //
-        //    hsp_array = hsp_list->hsp_array;
-        //    for (index = 0; index < hsp_list->hspcnt; index++) {
-        //       hsp = hsp_array[index];
-        //
-        //       ASSERT(hsp != NULL);
-        //
-        //       if (hsp->evalue > cutoff) {
-        //          hsp_array[index] = Blast_HSPFree(hsp_array[index]);
-        //       } else {
-        //          if (index > hsp_cnt)
-        //             hsp_array[hsp_cnt] = hsp_array[index];
-        //          hsp_cnt++;
-        //       }
-        //    }
-        //
-        //    hsp_list->hspcnt = hsp_cnt;
-        //
-        //    return 0;
-        // }
-        //
-        // /** The core of the BLAST search: comparison between the (concatenated)
-        // ```
-        let reap_cutoff = self.options.evalue
-            * if self.options.composition > 1 {
-                5.0
-            } else {
-                1.0
-            };
+        let reap_cutoff = prelim_evalue(self.options, batch.subject_option_spaces.is_some());
         self.observer.reap("PRE_REAP_IN", oid, &linked, reap_cutoff);
-        reap_preliminary(&mut linked, self.options);
+        reap_preliminary(&mut linked, reap_cutoff);
         self.observer
             .reap("PRE_REAP_OUT", oid, &linked, reap_cutoff);
         let hsps = linked
@@ -1265,23 +756,6 @@ impl Runtime<'_> {
 }
 impl PreliminarySink for Runtime<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:176-181,202-210
-    // ```c++
-    //
-    //     int status = m_PrelimSearch->CheckInternalData();
-    //     if (status != 0)
-    //     {
-    //          // Search was not run, but we send back an empty CSearchResultSet.
-    //          CRef<ILocalQueryData> local_query_data = m_QueryFactory->MakeLocalQueryData(m_Opts);
-    //               msg_vec.push_back(q_msg);
-    //               seqid_vec.push_back(query_id);
-    //               CRef<objects::CSeq_align_set> tmp_align;
-    //               sa_vec.push_back(tmp_align);
-    //               pair<double, double> tmp_pair(-1.0, -1.0);
-    //               CRef<CBlastAncillaryData>  tmp_ancillary_data(new CBlastAncillaryData(tmp_pair, tmp_pair, tmp_pair, 0));
-    //               ancill_vec.push_back(tmp_ancillary_data);
-    //
-    //               for(unsigned int i =1; i < num_subjects; i++)
-    // ```
     fn unsearched_batch(
         &mut self,
         ordinal: usize,
@@ -1290,34 +764,21 @@ impl PreliminarySink for Runtime<'_> {
     ) -> Result<()> {
         self.output.push(BatchResults {
             query_ordinal: ordinal,
+            in_report_order: false,
             queries: vec![Vec::new(); batch.original_lengths.len()],
             prepared: batch.x_for_results(),
             parameters: params.to_vec(),
             search_skipped: true,
+            fetched_utf8: None,
+            request_space: None,
+            unlisted: Vec::new(),
+            unlisted_subject_row_throws: false,
+            shown: Vec::new(),
             gapped_k: None,
         });
         Ok(())
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-235
-    // ```c++
-    //     CEffectiveSearchSpacesMemento eff_memento(m_Options);
-    //     SplitQuery_SetEffectiveSearchSpace(m_Options, m_QueryFactory,
-    //                                        m_InternalData);
-    //     int retval = 0;
-    //
-    //     unique_ptr<const CBlastOptionsMemento> opts_memento
-    //         (m_Options->CreateSnapshot());
-    //     BLAST_SequenceBlk* queries = m_InternalData->m_Queries;
-    //     LookupTableOptions * lut_options = opts_memento->m_LutOpts;
-    //     BlastInitialWordOptions * word_options = opts_memento->m_InitWordOpts;
-    //
-    //     // Query splitting data structure (used only if applicable)
-    //     CRef<SBlastSetupData> setup_data(new SBlastSetupData(m_QueryFactory, m_Options));
-    //     CRef<CQuerySplitter> query_splitter = setup_data->m_QuerySplitter;
-    //     if (query_splitter->IsQuerySplit()) {
-    //
-    //         CRef<CSplitQueryBlk> split_query_blk = query_splitter->Split();
-    // ```
     fn batch_start(
         &mut self,
         ordinal: usize,
@@ -1325,94 +786,22 @@ impl PreliminarySink for Runtime<'_> {
         _params: &[ContextParameters],
     ) -> Result<()> {
         self.ordinal = ordinal;
-        self.stream = Some(if self.options.culling_limit > 0 {
-            HspStream::with_culling(
-                batch.contexts.iter().map(|c| c.length as i32).collect(),
-                self.options.culling_limit,
-                prelim_hitlist_size(self.options),
-            )
-        } else {
-            HspStream::new(
-                batch.original_lengths.len(),
-                prelim_hitlist_size(self.options),
-            )
-        });
+        self.stream = Some(prelim_stream(self.options, batch));
         Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:237-244
-    // ```c++
-    //         for (Uint4 i = 0; i < query_splitter->GetNumberOfChunks(); i++) {
-    //             try {
-    //                 CRef<IQueryFactory> chunk_qf =
-    //                     query_splitter->GetQueryFactoryForChunk(i);
-    //                 _TRACE("Query chunk " << i << "/" <<
-    //                        query_splitter->GetNumberOfChunks());
-    //                 CRef<SInternalData> chunk_data =
-    //                     SplitQuery_CreateChunkData(chunk_qf, m_Options,
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:185-210 (a
+    // chunk's stream and writer are set up with the chunk's own query information)
     fn chunk_start(&mut self, chunk: &QueryChunk) -> Result<()> {
-        self.chunk = Some(if self.options.culling_limit > 0 {
-            HspStream::with_culling(
-                chunk
-                    .prepared
-                    .contexts
-                    .iter()
-                    .map(|c| c.length as i32)
-                    .collect(),
-                self.options.culling_limit,
-                prelim_hitlist_size(self.options),
-            )
-        } else {
-            HspStream::new(
-                chunk.prepared.original_lengths.len(),
-                prelim_hitlist_size(self.options),
-            )
-        });
+        self.chunk = Some(prelim_stream(self.options, &chunk.prepared));
         Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:583-593
-    // ```c++
-    //                      overlap, score_options->gapped_calculation,
-    //                      Blast_ProgramIsMapping(program_number));
-    //
-    //         if((hit_params->options->hsp_filt_opt != NULL) &&
-    //            (hit_params->options->hsp_filt_opt->subject_besthit_opts != NULL)) {
-    //            	Blast_HSPListSubjectBestHit(program_number,
-    //            								hit_params->options->hsp_filt_opt->subject_besthit_opts,
-    //            								query_info, combined_hsp_list);
-    //         }
-    //
-    //     } /* End loop on chunks of subject sequence */
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1450-1458
-    // ```c++
-    //          searches. */
-    //       if (hit_params->link_hsp_params && !kNucleotide &&
-    //           !gapped_calculation) {
-    //           CalculateLinkHSPCutoffs(program_number, query_info, sbp,
-    //             hit_params->link_hsp_params, word_params, db_length,
-    //             seq_arg.seq->length);
-    //       }
-    //
-    //       if (Blast_SubjectIsTranslated(program_number)) {
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
-    // ```c++
-    //             Blast_HSPListAdjustOddBlastnScores(hsp_list, score_options->gapped_calculation, gap_align->sbp);
-    // #endif
-    //
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3916-3921
-    // ```c++
-    //
-    //       /* use priate interval tree when recomputing alignments */
-    //       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-    //                                         hit_options->min_diag_separation))
-    //       {
-    //          BlastHSP* new_hsp;
-    // ```
     fn containment(&mut self, h: &PreliminaryHsp, contained: bool) {
         self.observer.containment(h, contained);
     }
@@ -1428,27 +817,6 @@ impl PreliminarySink for Runtime<'_> {
         after: &[PreliminaryHsp],
     ) -> Result<()> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-568
-        // ```c++
-        //             Blast_HSPListAdjustOddBlastnScores(hsp_list, score_options->gapped_calculation, gap_align->sbp);
-        // #endif
-        //
-        //         }
-        //
-        //         Blast_HSPListSortByScore(hsp_list);
-        //
-        //
-        //         if (score_options->is_ooframe && kTranslatedSubject)
-        //             subject->length = prot_length;
-        //         } else {
-        //             BLAST_GetUngappedHSPList(init_hitlist, query_info, subject,
-        //                     hit_params->options, &hsp_list);
-        //         }
-        //
-        //         if (hsp_list->hspcnt == 0) continue;
-        //
-        //         /* The subject ordinal id is not yet filled in this HSP list */
-        //         hsp_list->oid = subject->oid;
-        // ```
         self.observer.preliminary_call(oid);
         // The score-only list is newly allocated with oid=0; the engine sets
         // its real subject OID only after endpoint purge/score sort.
@@ -1457,13 +825,6 @@ impl PreliminarySink for Runtime<'_> {
         Ok(())
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1451-1455
-    // ```c++
-    //       if (hit_params->link_hsp_params && !kNucleotide &&
-    //           !gapped_calculation) {
-    //           CalculateLinkHSPCutoffs(program_number, query_info, sbp,
-    //             hit_params->link_hsp_params, word_params, db_length,
-    //             seq_arg.seq->length);
-    // ```
     // search::compute_subject has performed this exact preparation before
     // WordFinder with worker-local state. Adopt it without recomputation,
     // retaining serial observer and linking state in input OID order.
@@ -1484,7 +845,7 @@ impl PreliminarySink for Runtime<'_> {
         }
         Ok(())
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1434-1443 (quoted above
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1434-1443 (cited above
     // `search::search_preliminary`): where NCBI computes the statistics of each subject (the
     // batch's `subject_option_spaces`), the e-values of a subject's HSPs read the subject's own
     // parameters, the ones `search::compute_own_subject` searched it with (`parameters::
@@ -1506,28 +867,7 @@ impl PreliminarySink for Runtime<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:268-271
-    // ```c++
-    //                 _ASSERT(chunk_data->m_HspStream->GetPointer());
-    //                 BlastHSPStreamMerge(split_query_blk->GetCStruct(), i,
-    //                                 chunk_data->m_HspStream->GetPointer(),
-    //                                 m_InternalData->m_HspStream->GetPointer());
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:307-319
-    // ```c++
-    //         if (IsMultiThreaded()) {
-    //              x_LaunchMultiThreadedSearch(*m_InternalData);
-    //         } else {
-    //             retval = CPrelimSearchRunner(*m_InternalData, opts_memento.get())();
-    //             if (retval) {
-    //                 NCBI_THROW(CBlastException, eCoreBlastError,
-    //                            BlastErrorCode2String(retval));
-    //             }
-    //         }
-    //     }
-    //
-    //     return m_InternalData;
-    // }
-    // ```
     fn chunk_end(&mut self, chunk: &QueryChunk, is_split: bool) -> Result<()> {
         let incoming = self.chunk.take().expect("chunk stream");
         if is_split {
@@ -1543,18 +883,6 @@ impl PreliminarySink for Runtime<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:292-301
-    // ```c++
-    //         // Restore the full query sequence for the traceback stage!
-    //         if (m_InternalData->m_Queries == NULL) {
-    //             CRef<ILocalQueryData> query_data
-    //                 (m_QueryFactory->MakeLocalQueryData(&*m_Options));
-    //             // Query masking info is calculated as a side-effect
-    //             CBlastScoreBlk sbp
-    //                 (CSetupFactory::CreateScoreBlock(opts_memento.get(), query_data,
-    //                                         NULL, m_Messages, NULL, NULL));
-    //             m_InternalData->m_Queries = query_data->GetSequenceBlk();
-    //         }
-    // ```
     fn batch_end(
         &mut self,
         batch: &PreparedQueryBatch,
@@ -1565,6 +893,11 @@ impl PreliminarySink for Runtime<'_> {
         use super::x_timing::End as XEnd;
         let x_t = super::x_timing::lap();
         let mut x_t_finish = None;
+        // `-use_sw_tback` with `-ungapped`: NCBI's traceback crashes at the redo's set-up of every
+        // batch it searches (`kappa::sw_ungapped_refusal`).
+        if self.options.use_sw_tback && !self.options.gapped {
+            return Err(super::kappa::sw_ungapped_refusal());
+        }
         let mut stream = self.stream.take().expect("batch stream");
 
         let mut full = params.to_vec();
@@ -1576,15 +909,6 @@ impl PreliminarySink for Runtime<'_> {
             None,
         )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1839-1846
-        // ```c++
-        //     if((ADAPTIVE_CBS_ENV != NULL) && (ext_options->compositionBasedStats) && (hit_options->hitlist_size < 1000)) {
-        //     	BlastHSPCBSStreamClose(hsp_stream, hit_options->hitlist_size);
-        //
-        //     }
-        //     else {
-        //     	BlastHSPStreamClose(hsp_stream);
-        //     }
-        // ```
         let hitlist_size = self.options.hitlist_size as usize;
         if crate::core::blast_hspstream::adaptive_cbs_close(
             self.options.composition > 0,
@@ -1595,26 +919,72 @@ impl PreliminarySink for Runtime<'_> {
             stream.close_observed(self.observer);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3560-3575 and
-        // blast_traceback.c:1567-1577 (quoted at `blastp::blast_engine::database::exclude_fetched`)
+        // blast_traceback.c:1567-1577 (cited at `blastp::blast_engine::database::exclude_fetched`)
         // The redo's and the traceback's fetches (`check_oid_exclusion`) exclude a subject that the
         // negative seqid list keeps without a line (`FetchExcluded`): its lists leave the closed
         // stream before the redo or the traceback reads it. An ungapped search fetches no protein
         // subject; its such hits leave at the Seq-aligns (`ReportedSubjects::drop_unaligned`).
-        // A header that the fetch cannot read ends NCBI's search: LOSAT's refusal
-        // (`FetchExcluded::refusal`).
-        if self.options.gapped {
+        // A header that the fetch cannot read ends NCBI's search where a fetch reads it: LOSAT's
+        // refusal (`FetchExcluded::refusal_at`) there; its list stays in the stream
+        // (`fetched_unreadable`), as the redo's early termination test may free it unfetched.
+        // The Smith-Waterman redo (`-use_sw_tback`, `sw_redo`) keeps such lists in the stream as
+        // markers, which clear its batch's status (`kappa_batch`), and notes its UTF8String reads
+        // from the same read of the headers.
+        // The subjects whose header holds a UTF8String where a VisibleString is expected, with
+        // the query of their list, its best E-value and whether it has HSPs, and the lists left in
+        // the stream's order (their query and subject) where there is one: the batch's first such
+        // fetch is NCBI's warning (`fetched_utf8`; the redo's, `kappa_batch::redo_fetched`).
+        let mut fetched_reads = Vec::new();
+        let mut fetched_unreadable = Vec::new();
+        let mut fetched_order = Vec::new();
+        let mut fetched_utf8 = None;
+        let sw_redo = self.options.use_sw_tback && self.options.gapped;
+        if self.options.gapped && !sw_redo {
             if let Some(excluded) = self
                 .subjects
                 .seqdb()
                 .and_then(crate::algorithm::common::database::FetchExcluded::of)
             {
-                stream
-                    .retain_closed(|lists| {
-                        excluded.retain(lists, |list| u32::try_from(list.oid).ok())
-                    })
-                    .map_err(|failed| {
-                        crate::algorithm::common::database::FetchExcluded::refusal(failed, "BLASTX")
-                    })?;
+                stream.retain_closed(|lists| {
+                    let found = excluded.retain_noting(
+                        lists,
+                        |list| u32::try_from(list.oid).ok(),
+                        |list| (list.query_index, list.best_evalue, !list.hsps.is_empty()),
+                    );
+                    if !found.utf8.is_empty() || !found.unreadable.is_empty() {
+                        fetched_order = lists
+                            .iter()
+                            .map(|list| (list.query_index, list.oid))
+                            .collect();
+                    }
+                    fetched_reads = found.utf8;
+                    fetched_unreadable = found.unreadable;
+                });
+                // The traceback fetches every subject of the stream.
+                if self.options.composition == 0 {
+                    if let Some(ordinal) =
+                        crate::algorithm::common::database::FetchedUtf8::traceback_first(
+                            &fetched_unreadable
+                                .iter()
+                                .map(|(read, _)| *read)
+                                .collect::<Vec<_>>(),
+                        )
+                    {
+                        return Err(
+                            crate::algorithm::common::database::FetchExcluded::refusal_at(
+                                excluded.db(),
+                                ordinal,
+                                self.options.app.name(),
+                            ),
+                        );
+                    }
+                    fetched_utf8 = crate::algorithm::common::database::FetchedUtf8::traceback_first(
+                        &fetched_reads
+                            .iter()
+                            .map(|(read, _)| *read)
+                            .collect::<Vec<_>>(),
+                    );
+                }
             }
         }
         self.observer.restored(batch, &full);
@@ -1624,41 +994,10 @@ impl PreliminarySink for Runtime<'_> {
             .collect();
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3281-3296
-        // ```c++
-        //
-        //         redoneMatches_tld[i] =
-        //                 (BlastCompo_Heap*) calloc(numQueries, sizeof(BlastCompo_Heap));
-        //         if (redoneMatches_tld[i] == NULL) {
-        //             status_code = -1;
-        //             goto function_cleanup;
-        //         }
-        //         for (query_index = 0; query_index < numQueries; query_index++) {
-        //             status_code =
-        //                 BlastCompo_HeapInitialize(&redoneMatches_tld[i][query_index],
-        //                                           hitParams->options->hitlist_size,
-        //                                           inclusion_ethresh);
-        //             if (status_code != 0) {
-        //                 goto function_cleanup;
-        //             }
-        //         }
-        // ```
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3120-3132
-        // ```c++
-        //     if (redoneMatches == NULL) {
-        //         status_code = -1;
-        //         goto function_cleanup;
-        //     }
-        //     for (query_index = 0;  query_index < numQueries;  query_index++) {
-        //         status_code =
-        //             BlastCompo_HeapInitialize(&redoneMatches[query_index],
-        //                                       hitParams->options->hitlist_size,
-        //                                       inclusion_ethresh);
-        //         if (status_code != 0) {
-        //             goto function_cleanup;
-        //         }
-        //     }
-        // ```
-        let mut inactive_heaps: Vec<_> = if self.options.composition != 0 {
+        // The redo runs with composition-based statistics or with the Smith-Waterman traceback.
+        let redo = self.options.composition != 0 || sw_redo;
+        let mut inactive_heaps: Vec<_> = if redo {
             (0..queries.len())
                 .map(|_| CompoHeap::new(self.options.hitlist_size as usize))
                 .collect()
@@ -1669,25 +1008,7 @@ impl PreliminarySink for Runtime<'_> {
             self.observer.heap(q, "INIT", 0.0, 0, -1, 0, heap);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3281-3296
-        // ```c++
-        //
-        //         redoneMatches_tld[i] =
-        //                 (BlastCompo_Heap*) calloc(numQueries, sizeof(BlastCompo_Heap));
-        //         if (redoneMatches_tld[i] == NULL) {
-        //             status_code = -1;
-        //             goto function_cleanup;
-        //         }
-        //         for (query_index = 0; query_index < numQueries; query_index++) {
-        //             status_code =
-        //                 BlastCompo_HeapInitialize(&redoneMatches_tld[i][query_index],
-        //                                           hitParams->options->hitlist_size,
-        //                                           inclusion_ethresh);
-        //             if (status_code != 0) {
-        //                 goto function_cleanup;
-        //             }
-        //         }
-        // ```
-        let mut heaps: Vec<_> = if self.options.composition != 0 {
+        let mut heaps: Vec<_> = if redo {
             (0..queries.len())
                 .map(|_| CompoHeap::new(self.options.hitlist_size as usize))
                 .collect()
@@ -1695,44 +1016,14 @@ impl PreliminarySink for Runtime<'_> {
             Vec::new()
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:414-426
-        // ```c++
-        // BlastCompo_HeapInitialize(BlastCompo_Heap * self, int heapThreshold,
-        //                           double ecutoff)
-        // {
-        //     self->n             = 0;
-        //     self->heapThreshold = heapThreshold;
-        //     self->ecutoff       = ecutoff;
-        //     self->heapArray     = NULL;
-        //     self->capacity      = MIN(HEAP_INITIAL_CAPACITY, heapThreshold);
-        //     self->worstEvalue   = 0;
-        //     /* Begin life as a list */
-        //     self->array = calloc(self->capacity + 1, sizeof(BlastCompo_HeapRecord));
-        //
-        //     return self->array != NULL ? 0 : -1;
-        // ```
         for (q, heap) in heaps.iter().enumerate() {
             self.observer
                 .heap(q + inactive_heaps.len(), "INIT", 0.0, 0, -1, 0, heap);
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3120-3132
-        // ```c++
-        //     if (redoneMatches == NULL) {
-        //         status_code = -1;
-        //         goto function_cleanup;
-        //     }
-        //     for (query_index = 0;  query_index < numQueries;  query_index++) {
-        //         status_code =
-        //             BlastCompo_HeapInitialize(&redoneMatches[query_index],
-        //                                       hitParams->options->hitlist_size,
-        //                                       inclusion_ethresh);
-        //         if (status_code != 0) {
-        //             goto function_cleanup;
-        //         }
-        //     }
-        // ```
 
-        let mut kappa = if self.options.composition != 0 {
+        let kappa = if redo {
             Some(KappaState::new(batch, &full, self.options)?)
         } else {
             None
@@ -1740,81 +1031,10 @@ impl PreliminarySink for Runtime<'_> {
         super::x_timing::end(XEnd::Init, x_t);
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3543
-        // ```c++
-        //                 if (BlastCompo_EarlyTermination(
-        //                         localMatch->best_evalue,
-        //                         redoneMatches,
-        //                         numQueries
-        //                 )) {
-        //                     Blast_HSPListFree(localMatch);
-        //                     if (seqSrc) {
-        //                         continue;
-        //                     }
-        //                     if(actual_num_threads > 1) {
-        // #pragma omp critical(intrpt)
-        //                     	interrupt = TRUE;
-        // #pragma omp flush(interrupt)
-        //                     	continue;
-        //                     }
-        //                 }
-        //
-        //                 query_index = localMatch->query_index;
-        //                 context_index = query_index * numFrames;
-        // ```
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1688-1707
-        // ```c++
-        //                         } /* fence_hit */
-        //                     }    /* !phi_blast */
-        //
-        //                 } else {
-        //                     /* traceback skipped; compute bit scores for searches
-        //                        where the traceback phase is seperated from the
-        //                        preliminary search. */
-        //                     Blast_HSPListGetBitScores(hsp_list, FALSE, sbp);
-        //                 }
-        //
-        //                 /* Free HSP list if all HSPs have been deleted. */
-        //
-        //                 batch->hsplist_array[hsplist_itr] = NULL;
-        //                 if (hsp_list->hspcnt == 0) {
-        //                     hsp_list = Blast_HSPListFree(hsp_list);
-        //                 }
-        //                 else {
-        //                     Blast_HSPResultsInsertHSPList(thread_data->tld[tid]->results, hsp_list,
-        //                                   hit_params->options->hitlist_size);
-        //                 }
-        // ```
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream_mt_utils.c:145-170
-        // ```c++
-        // int BlastHSPStreamToHSPStreamResultsBatch(BlastHSPStream* hsp_stream,
-        //                                           BlastHSPStreamResultsBatchArray** batches)
-        // {
-        //     BlastHSPStreamResultBatch *batch = NULL;
-        //
-        //     if (!batches || !hsp_stream) {
-        //         return BLASTERR_INVALIDPARAM;
-        //     }
-        //
-        //     *batches =
-        //         s_BlastHSPStreamResultsBatchArrayNew(s_BlastHSPStreamCountNumOids(hsp_stream));
-        //     if ( !*batches ) {
-        //         return BLASTERR_MEMORY;
-        //     }
-        //
-        //     for (batch = Blast_HSPStreamResultBatchInit(hsp_stream->results->num_queries);
-        //          BlastHSPStreamBatchRead(hsp_stream, batch) != kBlastHSPStream_Eof;
-        //          batch = Blast_HSPStreamResultBatchInit(hsp_stream->results->num_queries)) {
-        //         if (s_BlastHSPStreamResultsBatchArrayAppend(*batches, batch) != 0) {
-        //             s_BlastHSPStreamResultsBatchArrayReset(*batches);
-        //             *batches = BlastHSPStreamResultsBatchArrayFree(*batches);
-        //             return BLASTERR_MEMORY;
-        //         }
-        //     }
-        //     batch = Blast_HSPStreamResultBatchFree(batch);
-        //     return kBlastHSPStream_Success;
-        // ```
         let mut result_batches = Vec::new();
-        if !self.options.gapped || self.options.composition == 0 {
+        if !self.options.gapped || !redo {
             loop {
                 let lists = stream.batch_read_observed(self.observer);
                 if lists.is_empty() {
@@ -1835,8 +1055,9 @@ impl PreliminarySink for Runtime<'_> {
                     queries[list.query_index].update_observed(list, self.observer);
                 }
             }
-        } else if let Some(state) = &mut kappa {
-            x_t_finish = self.kappa_redo_batch(KappaBatch {
+        } else if let Some(state) = kappa {
+            let mut redo_fetched = None;
+            let kappa_batch = KappaBatch {
                 batch,
                 full: &full,
                 state,
@@ -1844,160 +1065,25 @@ impl PreliminarySink for Runtime<'_> {
                 queries: &mut queries,
                 heaps: &mut heaps,
                 inactive_heaps: &mut inactive_heaps,
-            })?;
+                fetched: (
+                    &fetched_reads,
+                    &fetched_unreadable,
+                    &fetched_order,
+                    &mut redo_fetched,
+                ),
+            };
+            x_t_finish = if sw_redo {
+                self.kappa_redo_batch::<true>(kappa_batch)?
+            } else {
+                self.kappa_redo_batch::<false>(kappa_batch)?
+            };
+            fetched_utf8 = redo_fetched;
         } else {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1707
-            // ```c++
-            //                                         score_params, hit_params,
-            //                                         query_info, pattern_blk);
-            //                     } else {
-            //                         Boolean fence_hit = FALSE;
-            //                         Blast_TracebackFromHSPList(program_number, hsp_list, query,
-            //                                          seq_arg.seq, query_info,
-            //                                          gap_align, sbp, score_params,
-            //                                          ext_params->options, hit_params,
-            //                                          seq_arg.seq->gen_code_string,
-            //                                          &fence_hit);
-            //
-            //                         if (fence_hit) {
-            //                             /* Disable range support and refetch the
-            //                             (whole) subject sequence */
-            //
-            //                             seq_arg.reset_ranges = TRUE;
-            //                             BlastSeqSrcReleaseSequence(seqsrc, &seq_arg);
-            //                             BlastSeqSrcGetSequence(seqsrc, &seq_arg);
-            //
-            //                             /* The C toolkit will erase genetic_code, so do it again */
-            //                             if (Blast_SubjectIsTranslated(program_number) &&
-            //                                 seq_arg.seq->gen_code_string == NULL) {
-            //                             	if (actual_num_threads > 1) {
-            // #pragma omp critical(tback_gen_code)
-            //                                     seq_arg.seq->gen_code_string =
-            //                                         GenCodeSingletonFind(default_db_genetic_code);
-            // #ifndef _OPENMP
-            //                                     ASSERT(seq_arg.seq->gen_code_string);
-            // #endif
-            //                                 }
-            //                             	else {
-            //                                     seq_arg.seq->gen_code_string =
-            //                                         GenCodeSingletonFind(default_db_genetic_code);
-            //                             	}
-            //                             }
-            //
-            //                             /* Retry the alignment with fence_hit set*/
-            //                             Blast_TracebackFromHSPList(program_number, hsp_list,
-            //                                                 query, seq_arg.seq,
-            //                                                 query_info, gap_align,
-            //                                                 sbp, score_params,
-            //                                                 ext_params->options,
-            //                                                 hit_params,
-            //                                                 seq_arg.seq->gen_code_string,
-            //                                                 &fence_hit);
-            // #ifndef _OPENMP
-            //                             ASSERT(fence_hit == FALSE);
-            // #endif
-            //                         } /* fence_hit */
-            //                     }    /* !phi_blast */
-            //
-            //                 } else {
-            //                     /* traceback skipped; compute bit scores for searches
-            //                        where the traceback phase is seperated from the
-            //                        preliminary search. */
-            //                     Blast_HSPListGetBitScores(hsp_list, FALSE, sbp);
-            //                 }
-            //
-            //                 /* Free HSP list if all HSPs have been deleted. */
-            //
-            //                 batch->hsplist_array[hsplist_itr] = NULL;
-            //                 if (hsp_list->hspcnt == 0) {
-            //                     hsp_list = Blast_HSPListFree(hsp_list);
-            //                 }
-            //                 else {
-            //                     Blast_HSPResultsInsertHSPList(thread_data->tld[tid]->results, hsp_list,
-            //                                   hit_params->options->hitlist_size);
-            //                 }
-            // ```
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1500-1508
-            // ```c++
-            //         Int4 i;
-            //         Uint4 actual_num_threads = 0;
-            //         BlastHSPStreamResultsBatchArray* batches = NULL;
-            //         Boolean has_been_interrupted = FALSE;
-            //
-            //         if ( (retval = BlastHSPStreamToHSPStreamResultsBatch(hsp_stream, &batches))) {
-            //             return retval;
-            //         }
-            //         ASSERT(batches);
-            // ```
-            for lists in result_batches {
-                let encoded = self.subjects.read_encoded(lists[0].oid)?;
-                for list in lists {
-                    let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:402-407
-                    // ```c++
-                    //        */
-                    //       if (program_number == eBlastTypeRpsBlast ||
-                    //           !BlastIntervalTreeContainsHSP(tree, hsp, query_info,
-                    //                                hit_options->min_diag_separation)) {
-                    //
-                    //          Int4 start_shift = 0;
-                    // ```
-                    let redone = super::traceback::ordinary_traceback_observed(
-                        &input,
-                        batch,
-                        &full,
-                        self.options,
-                        &encoded,
-                        &mut |h, contained| self.observer.containment(h, contained),
-                    )?;
-                    let (output, _) = finalize_redone(
-                        &redone,
-                        batch,
-                        &full,
-                        self.options,
-                        &encoded,
-                        self.db_length,
-                        list.query_index,
-                        list.oid,
-                        self.observer,
-                    )?;
-                    if !output.hsps.is_empty() {
-                        queries[list.query_index].update_observed(output, self.observer);
-                    }
-                }
-            }
+            self.ordinary_traceback(result_batches, batch, &full, &mut queries)?;
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:849-865
-        // ```c++
-        //     	  	  if(hit_options->max_hsps_per_subject) {
-        //     	  		  Blast_TrimHSPListByMaxHsps(hsp_list, hit_options);
-        //     	  	  }
-        //     	  	  if(hit_options->query_cov_hsp_perc) {
-        //     	  		  Blast_HSPListReapByQueryCoverage(hsp_list, hit_options, query_info, program_number);
-        //     	  		  if(hsp_list->hspcnt == 0){
-        //     	  			hit_list->hsplist_array[subject_index] =  Blast_HSPListFree(hsp_list);
-        //     	  		  }
-        //     	  	  }
-        //     	  	  if((hit_options->hsp_filt_opt != NULL) && (hit_options->hsp_filt_opt->subject_besthit_opts != NULL)) {
-        //     	  		  Blast_HSPListSubjectBestHit(program_number,
-        //     	  		  				           hit_options->hsp_filt_opt->subject_besthit_opts,
-        //     	  		  				           query_info, hsp_list);
-        //     	  	  }
-        //        }
-        //        if(hit_options->query_cov_hsp_perc) {
-        //             Blast_HitListPurgeNullHSPLists(hit_list);
-        // ```
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1717-1723
-        // ```c++
-        //         results = SThreadLocalDataArrayConsolidateResults(thread_data);
-        //         ASSERT(results);
-        //
-        //         /* post-traceback pipes */
-        //         BlastHSPStreamTBackClose(hsp_stream, results);
-        //
-        //     } /* end of else */
-        // ```
         if self.options.culling_limit > 0 {
             super::culling::traceback_pipe(
                 &mut queries,
@@ -2006,53 +1092,23 @@ impl PreliminarySink for Runtime<'_> {
                 prelim_hitlist_size(self.options),
                 self.observer,
             );
+        } else if let Some(params) = self.options.best_hit {
+            super::besthit::traceback_pipe(
+                &mut queries,
+                &super::besthit::QueryFrames::of(&batch.contexts),
+                params,
+                prelim_hitlist_size(self.options),
+            );
         }
         for query in &mut queries {
             for list in &mut query.lists {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2049-2070
-                // ```c++
-                // Int2 Blast_TrimHSPListByMaxHsps(BlastHSPList* hsp_list,
-                //                                 const BlastHitSavingOptions* hit_options)
-                // {
-                //    BlastHSP** hsp_array;
-                //    Int4 index;
-                //    Int4 hsp_max;
-                //
-                //    if ((hsp_list == NULL) ||
-                // 	   (hit_options->max_hsps_per_subject == 0) ||
-                // 	   (hsp_list->hspcnt <= hit_options->max_hsps_per_subject))
-                //       return 0;
-                //
-                //    hsp_max = hit_options->max_hsps_per_subject;
-                //    hsp_array = hsp_list->hsp_array;
-                //    for (index = hsp_max; index < hsp_list->hspcnt; index++) {
-                //       hsp_array[index] = Blast_HSPFree(hsp_array[index]);
-                //    }
-                //
-                //    hsp_list->hspcnt = hsp_max;
-                //    return 0;
-                // }
-                //
-                // ```
                 if self.options.max_hsps > 0 {
                     self.observer.hsps("MAX_HSPS_IN", list.oid, &list.hsps);
                     trim_by_max_hsps(&mut list.hsps, self.options.max_hsps as usize);
                     self.observer.hsps("MAX_HSPS_OUT", list.oid, &list.hsps);
                 }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2015-2045
-                // ```c++
-                //    for (index = 0; index < hsp_list->hspcnt; index++) {
-                //       hsp = hsp_array[index];
-                //       ASSERT(hsp != NULL);
-                //       if ( Blast_HSPQueryCoverageTest(hsp, hit_options->query_cov_hsp_perc,
-                // 			                          query_info->contexts[hsp->context].query_length)) {
-                //          hsp_array[index] = Blast_HSPFree(hsp_array[index]);
-                //          removed = TRUE;
-                // ...
-                //    if (removed) {
-                //        hsp_list->best_evalue = s_BlastGetBestEvalue(hsp_list);
-                //    }
-                // ```
                 // The context of an HSP is its query frame, whose length is the frame's.
                 if self.options.query_cov_hsp_perc > 0.0
                     && reap_by_query_coverage(
@@ -2064,59 +1120,6 @@ impl PreliminarySink for Runtime<'_> {
                     list.refresh();
                 }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2538-2588
-                // ```c++
-                // Blast_HSPListSubjectBestHit(EBlastProgramType program,
-                // 		                    const BlastHSPSubjectBestHitOptions* subject_besthit_opts,
-                // 		                    const BlastQueryInfo *query_info,
-                //                             BlastHSPList* hsp_list)
-                // {
-                //    BlastHSP** hsp_array;  /* hsp_array to purge. */
-                //    const int range_diff = subject_besthit_opts->max_range_diff;
-                //    Boolean isBlastn = (program == eBlastTypeBlastn);
-                //    unsigned int i, j;
-                //    int o, e;
-                //    int curr_context, target_context;
-                //    int qlen;
-                //
-                //    /* If HSP list is empty, return immediately. */
-                //    if (hsp_list == NULL || hsp_list->hspcnt == 0)
-                //        return 0;
-                //
-                //    if (Blast_ProgramIsPhiBlast(program))
-                //        return hsp_list->hspcnt;
-                //
-                //    hsp_array = hsp_list->hsp_array;
-                //
-                //    // The hsp list is sorted by score
-                //    for(i=0; i < hsp_list->hspcnt -1; i++) {
-                // 	  if(hsp_array[i] == NULL){
-                // 		  continue;
-                // 	  }
-                //       j = 1;
-                //       o = hsp_array[i]->query.offset - range_diff;
-                //       e = hsp_array[i]->query.end + range_diff;
-                //       if (o < 0) o = 0;
-                //       if (e < 0) e = hsp_array[i]->query.end;
-                //       while (i+j < hsp_list->hspcnt) {
-                //           if (hsp_array[i+j] && hsp_array[i]->context == hsp_array[i+j]->context &&
-                //               ((hsp_array[i+j]->query.offset >= o) &&
-                //                (hsp_array[i+j]->query.end <= e))){
-                //        	      hsp_array[i+j] = Blast_HSPFree(hsp_array[i+j]);
-                //           }
-                //           j++;
-                //       }
-                //    }
-                //
-                //    Blast_HSPListPurgeNullHSPs(hsp_list);
-                //
-                //    if(isBlastn) {
-                // 	   for(i=0; i < hsp_list->hspcnt -1; i++) {
-                // 	   	  if(hsp_array[i] == NULL){
-                // 	   		  continue;
-                // 	   	  }
-                // 	   	  // Flip query offsets of current hsp to target context frame
-                // 	   	  j = 1;
-                // ```
                 // NCBI calls Blast_HSPListSubjectBestHit on a list the coverage left empty after
                 // freeing it (blast_traceback.c:853-861); LOSAT skips the empty list.
                 if self.options.subject_besthit && !list.hsps.is_empty() {
@@ -2128,42 +1131,13 @@ impl PreliminarySink for Runtime<'_> {
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:864-866
-        // ```c++
-        //        if(hit_options->query_cov_hsp_perc) {
-        //             Blast_HitListPurgeNullHSPLists(hit_list);
-        //        }
-        // ```
         if self.options.query_cov_hsp_perc > 0.0 {
             for query in &mut queries {
                 query.lists.retain(|list| !list.hsps.is_empty());
             }
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1768-1777
-        // ```c++
-        //     /* Re-sort the hit lists according to their best e-values, because they
-        //        could have changed. Only do this for a database search. */
-        //     if (BlastSeqSrcGetTotLen(seq_src) > 0) {
-        //         Blast_HSPResultsSortByEvalue(results);
-        //     }
-        //
-        //
-        //     /* Eliminate extra hits from results, if preliminary hit list size is
-        //        larger than the final hit list size */
-        //     s_BlastPruneExtraHits(results, hit_params->options->hitlist_size);
-        // ```
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1768-1777
-        // ```c++
-        //     /* Re-sort the hit lists according to their best e-values, because they
-        //        could have changed. Only do this for a database search. */
-        //     if (BlastSeqSrcGetTotLen(seq_src) > 0) {
-        //         Blast_HSPResultsSortByEvalue(results);
-        //     }
-        //
-        //
-        //     /* Eliminate extra hits from results, if preliminary hit list size is
-        //        larger than the final hit list size */
-        //     s_BlastPruneExtraHits(results, hit_params->options->hitlist_size);
-        // ```
         // Not where `BlastSeqSrcGetTotLen` (`Subjects::total_length`) is 0 or negative: the lists
         // keep the traceback's order, by OID through `update_observed` (and the composition
         // heap's reversed order with composition-based statistics), NCBI's one-thread order.
@@ -2176,25 +1150,6 @@ impl PreliminarySink for Runtime<'_> {
             self.observer.targets("IN", q, &query.lists);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:878-894
-        // ```c++
-        // s_BlastPruneExtraHits(BlastHSPResults* results, Int4 hitlist_size)
-        // {
-        //    Int4 query_index, subject_index;
-        //    BlastHitList* hit_list;
-        //
-        //    for (query_index = 0; query_index < results->num_queries; ++query_index) {
-        //       if (!(hit_list = results->hitlist_array[query_index]))
-        //          continue;
-        //       for (subject_index = hitlist_size;
-        //            subject_index < hit_list->hsplist_count; ++subject_index) {
-        //          hit_list->hsplist_array[subject_index] =
-        //          Blast_HSPListFree(hit_list->hsplist_array[subject_index]);
-        //       }
-        //       hit_list->hsplist_count = MIN(hit_list->hsplist_count, hitlist_size);
-        //    }
-        // }
-        //
-        // ```
         for query in &mut queries {
             query.lists.truncate(self.options.hitlist_size as usize);
         }
@@ -2202,34 +1157,18 @@ impl PreliminarySink for Runtime<'_> {
             self.observer.targets("OUT", q, &query.lists);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-101
-        // ```c++
-        //     // find the first valid context corresponding to this query
-        //     for (i = 0; i < context_per_query; i++) {
-        //         BlastContextInfo *ctx = query_info->contexts +
-        //                                 query_number * context_per_query + i;
-        //         if (ctx->is_valid) {
-        //             m_SearchSpace = ctx->eff_searchsp;
-        // 	    m_LengthAdjustment = ctx->length_adjustment;
-        //             break;
-        //         }
-        //     }
-        //     if (i >= context_per_query) {
-        //         return; // we didn't find a valid context :(
-        //     }
-        //
-        //     // fill in the Karlin blocks for that context, if they
-        //     // are valid
-        //     const int ctx_index = query_number * context_per_query + i;
-        //     if (sbp->kbp_std) {
-        //         s_InitializeKarlinBlk(sbp->kbp_std[ctx_index], &m_UngappedKarlinBlk);
-        //     }
-        // ```
         self.output.push(BatchResults {
             query_ordinal: self.ordinal,
+            in_report_order: false,
             queries: queries.into_iter().map(|q| q.lists).collect(),
             prepared: batch.x_for_results(),
             parameters: full,
             search_skipped: false,
+            fetched_utf8,
+            request_space: None,
+            unlisted: Vec::new(),
+            unlisted_subject_row_throws: false,
+            shown: Vec::new(),
             gapped_k: None,
         });
         super::x_timing::end(XEnd::Finish, x_t_finish);
@@ -2237,43 +1176,58 @@ impl PreliminarySink for Runtime<'_> {
     }
 }
 
+impl Runtime<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1707
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1500-1508
+    /// The traceback of a gapped search without the redo (`batch_end`'s branch without
+    /// composition-based statistics or `-use_sw_tback`): the lists of `result_batches` into
+    /// `queries`.
+    ///
+    /// No NCBI counterpart (placement only): not inlined, so that its locals (the gapped
+    /// alignment's scratch among them) stay out of `batch_end`'s frame, which stays on the stack
+    /// under the redo of the other branch.
+    #[inline(never)]
+    fn ordinary_traceback(
+        &mut self,
+        result_batches: Vec<Vec<HspList>>,
+        batch: &PreparedQueryBatch,
+        full: &[ContextParameters],
+        queries: &mut [HitList],
+    ) -> Result<()> {
+        for lists in result_batches {
+            let encoded = self.subjects.read_searched(lists[0].oid, self.options)?;
+            for list in lists {
+                let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:402-407
+                let redone = super::traceback::ordinary_traceback_observed(
+                    &input,
+                    batch,
+                    full,
+                    self.options,
+                    &encoded,
+                    &mut |h, contained| self.observer.containment(h, contained),
+                )?;
+                let (output, _) = finalize_redone(
+                    &redone,
+                    batch,
+                    full,
+                    self.options,
+                    &encoded,
+                    self.db_length,
+                    list.query_index,
+                    list.oid,
+                    self.observer,
+                )?;
+                if !output.hsps.is_empty() {
+                    queries[list.query_index].update_observed(output, self.observer);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3670-3703
-// ```c++
-//                 if (hsp_list->hspcnt > 1) {
-//                     s_HitlistReapContained(hsp_list->hsp_array,
-//                             &hsp_list->hspcnt);
-//                 }
-//                 *pStatusCode =
-//                         s_HitlistEvaluateAndPurge(&best_score, &best_evalue,
-//                                 hsp_list,
-//                                 seqSrc,
-//                                 matchingSeq.length,
-//                                 program_number,
-//                                 queryInfo, context_index,
-//                                 sbp, hitParams,
-//                                 pvalueForThisPair, LambdaRatio,
-//                                 matchingSeq.index);
-//                 if (*pStatusCode != 0) {
-//                     goto query_loop_cleanup;
-//                 }
-//                 if (best_evalue <= hitParams->options->expect_value) {
-//                     /* The best alignment is significant */
-//                     s_HSPListNormalizeScores(hsp_list, kbp->Lambda, kbp->logK,
-//                             localScalingFactor);
-//                     s_ComputeNumIdentities(
-//                             queryBlk,
-//                             queryInfo,
-//                             subjectBlk,
-//                             seqSrc,
-//                             hsp_list,
-//                             scoringParams->options,
-//                             genetic_code_string,
-//                             sbp,
-//                             ranges
-//                     );
-//                     if (!seqSrc) {
-//                         goto query_loop_cleanup;
-// ```
 #[allow(clippy::too_many_arguments)]
 fn finalize_redone(
     redone: &[super::kappa::RedoneHsp],
@@ -2288,33 +1242,6 @@ fn finalize_redone(
 ) -> Result<(HspList, i32)> {
     let input: Vec<_> = redone.iter().map(|h| h.hsp.clone()).collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-    // ```c++
-    // {
-    //     Int4 index;
-    //
-    //     if (!hsp_list || hsp_list->hspcnt == 0)
-    //         return 0;
-    //
-    //     ASSERT(link_hsp_params);
-    //
-    //     /* Remove any information on number of linked HSPs from previous
-    //        linking. */
-    //     for (index = 0; index < hsp_list->hspcnt; ++index)
-    //         hsp_list->hsp_array[index]->num = 1;
-    //
-    //     /* Link up the HSP's for this hsp_list. */
-    //     if (link_hsp_params->longest_intron <= 0) {
-    //         s_BlastEvenGapLinkHSPs(program_number, hsp_list, query_info,
-    //                               subject_length, sbp, link_hsp_params,
-    //                               gapped_calculation);
-    //         /* The HSP's may be in a different order than they were before,
-    //            but hsp contains the first one. */
-    //     } else {
-    //         Blast_HSPListAdjustOddBlastnScores(hsp_list, gapped_calculation, sbp);
-    //         /* Calculate individual HSP e-values first - they'll be needed to
-    //            compare with sum e-values. Use decay rate to compensate for
-    //            multiple tests. */
-    // ```
     if !input.is_empty() {
         if let Some(link) = super::linking::link_parameters(options) {
             observer.link_run(subject.len() as i32, true, &link);
@@ -2327,44 +1254,9 @@ fn finalize_redone(
         options,
         subject.len() as i32,
         db_length,
-        if options.composition != 0 { 32.0 } else { 1.0 },
+        super::kappa::redo_scale(options),
     )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1976-2008
-    // ```c++
-    // Int2 Blast_HSPListReapByEvalue(BlastHSPList* hsp_list,
-    //         const BlastHitSavingOptions* hit_options)
-    // {
-    //    BlastHSP* hsp;
-    //    BlastHSP** hsp_array;
-    //    Int4 hsp_cnt = 0;
-    //    Int4 index;
-    //    double cutoff;
-    //
-    //    if (hsp_list == NULL)
-    //       return 0;
-    //
-    //    cutoff = hit_options->expect_value;
-    //
-    //    hsp_array = hsp_list->hsp_array;
-    //    for (index = 0; index < hsp_list->hspcnt; index++) {
-    //       hsp = hsp_array[index];
-    //
-    //       ASSERT(hsp != NULL);
-    //
-    //       if (hsp->evalue > cutoff) {
-    //          hsp_array[index] = Blast_HSPFree(hsp_array[index]);
-    //       } else {
-    //          if (index > hsp_cnt)
-    //             hsp_array[hsp_cnt] = hsp_array[index];
-    //          hsp_cnt++;
-    //       }
-    //    }
-    //
-    //    hsp_list->hspcnt = hsp_cnt;
-    //
-    //    return 0;
-    // }
-    // ```
     let observe_reap = !linked.hsps.is_empty();
     if observe_reap {
         observer.reap("FINAL_REAP_IN", oid, &linked, options.evalue);
@@ -2374,15 +1266,6 @@ fn finalize_redone(
         observer.reap("FINAL_REAP_OUT", oid, &linked, options.evalue);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:438-444
-    // ```c++
-    //     if (status == 0) {
-    //         Blast_HSPListReapByEvalue(hsp_list, hitParams->options);
-    //         if (hsp_list->hspcnt > 0) {
-    //             *pbestEvalue = hsp_list->best_evalue;
-    //             *pbestScore  = hsp_list->hsp_array[0]->score;
-    //         }
-    //     }
-    // ```
     let best_score = linked.hsps.first().map(|h| h.hsp.score).unwrap_or(0);
     let bits = normalize_scores(&mut linked, options);
     let hsps = linked
@@ -2401,6 +1284,7 @@ fn finalize_redone(
                 positive,
                 edit_script: r.edit_script.clone(),
                 composition_method: r.composition_method,
+                query_left_out: 0,
             }
         })
         .collect();

@@ -1,0 +1,19 @@
+Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq {
+      id { local str "A" },
+      inst { repr seg, mol dna, length 10, ext seg { whole local str "B" } }
+    },
+    seq {
+      id { local str "B" },
+      descr { title "b" },
+      inst { repr seg, mol dna, length 10, ext seg { whole local str "A" } }
+    },
+    seq {
+      id { local str "D" },
+      descr { title "after dna" },
+      inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" }
+    }
+  }
+}

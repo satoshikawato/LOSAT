@@ -1,0 +1,13 @@
+# BLASTN 2.17.0+
+# Query: NP_000002.1 query as the holder
+# Database: tests/db_search/multidb/ldgn
+# Fields: query id, subject id, subject sci names, evalue
+# 1 hits found
+gi|1|ref|NP_000002.1|	gi|1|ref|NP_000002.1|	N/A	0.0
+# BLASTN 2.17.0+
+# Query: XM_999999.1 the other query
+# Database: tests/db_search/multidb/ldgn
+# Fields: query id, subject id, subject sci names, evalue
+# 1 hits found
+ref|XM_999999.1|	gi|1|ref|NM_000002.1|	N/A	0.0
+# BLAST processed 2 queries

@@ -5,7 +5,7 @@
 //
 // Through the application, for a protein FASTA of N records (300 residues each, lines of
 // 60): the time from choosing the file to its record table (the Data worker's index scan
-// with the engine's serial reactor and the SHA-256 of every record), the engine's check of
+// with the engine's serial reactor), the engine's check of
 // the input (`register` on the Data worker's reactor), leaving one record out (a new
 // revision and the check again), and "Run LOSAT" (the run input and its SHA-256, the
 // engine's validate). One warm-up and three measured repetitions, each in a new page.

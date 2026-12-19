@@ -18,19 +18,13 @@
 //! files to a directory of its own.
 //!
 //! The queries are records of `MeenMJNV.faa`, not all 101 (one run on all 101 queries costs 2-8
-//! CPU s, one on `four_queries` 0.05-0.45 s, one on `drop_queries` 0.4-0.7 s): `four_queries` for
-//! every path that needs blocks, `drop_queries` for the one rule that reads the tables' sizes (the
+//! CPU s, one on `four_queries` 0.05-0.45 s, one on `room_queries` 0.4-0.7 s): `four_queries` for
+//! every path that needs blocks, `room_queries` for the one rule that reads the tables' sizes (the
 //! room of a build ahead). The other rules depend on the letters only through counts that the four
 //! queries keep: a block search needs more than one block, and a split batch at least two chunks
 //! (`CHUNK_SIZE` 400).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215
-//! ```c++
-//!     // 5. Create the lookup table
-//!     if ( !retval->m_QuerySplitter->IsQuerySplit() ) {
-//!         LookupTableWrap* lut =
-//!             CSetupFactory::CreateLookupTable(query_data, opts_memento.get(),
-//! ```
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -94,9 +88,9 @@ fn records(dir: &Path, name: &str, first: &str, last: &str) -> PathBuf {
 /// The queries of most searches: four consecutive records, BDT62581.1 (698 letters, one subject),
 /// BDT62582.1 (268, another), BDT62583.1 (629, no hits) and BDT62584.1 (944, five subjects), each a
 /// batch of its own at `BATCH_SIZE` 250 (a batch takes records while it holds fewer letters): four
-/// blocks of one batch at `LOSAT_X_BPQBLOCK=1`, two of two batches at `TWO_BATCH_BLOCKS`. No build
-/// ahead lacks the room (the vectors made ready for it hold at least 2^18 entries, more than any of
-/// their tables needs).
+/// blocks of one batch at `LOSAT_X_BPQBLOCK=1`, two of two batches at `TWO_BATCH_BLOCKS`. No table
+/// passes the largest before it by more than a half (the vectors made ready hold at least 2^18
+/// entries, more than any of their tables needs).
 fn four_queries(dir: &Path) -> Queries {
     Queries {
         file: records(dir, "four.faa", "BDT62581.1", "BDT62584.1"),
@@ -109,15 +103,15 @@ fn four_queries(dir: &Path) -> Queries {
 /// (1,573), the second built ahead.
 const TWO_BATCH_BLOCKS: &str = "900";
 
-/// The queries where a build ahead lacks the room: BDT62535.1 to BDT62547.1, the fixture's third to
-/// fifth query batches at `BATCH_SIZE` 3000 (3,183, 9,157 and 3,131 letters), three blocks of one
-/// batch at `LOSAT_X_BPQBLOCK=1`. The second batch's table (it holds BDT62546.1, 6,458 letters) has
-/// more hits (exact blastp: overflow entries) than the vectors made ready for it during the first
-/// block hold (`x_lookup_ahead.rs` `x_make_room`: new ones of twice the largest table so far, at
-/// least 2^18 entries), so that block builds its table itself; the third takes the values built
-/// ahead on the vectors the second made ready. With all 101 queries in blocks of one batch the same
-/// batch (the fourth block) is the one dropped.
-fn drop_queries(dir: &Path) -> Queries {
+/// The queries whose second block's table passes the largest table so far by more than a half:
+/// BDT62535.1 to BDT62547.1, the fixture's third to fifth query batches at `BATCH_SIZE` 3000 (3,183,
+/// 9,157 and 3,131 letters), three blocks of one batch at `LOSAT_X_BPQBLOCK=1`. The second batch's
+/// table (it holds BDT62546.1, 6,458 letters) has more hits (exact blastp: overflow entries) than
+/// the room a rule on the tables before it would make ready for it (twice the first block's, at
+/// least 2^18 entries); the room is the most its block's words can add, as the block plan counted
+/// them (`x_lookup_ahead.rs` `x_room_of`, `x_query_blocks::x_block_appends`), so the second and the
+/// third block both take the values built ahead.
+fn room_queries(dir: &Path) -> Queries {
     Queries {
         file: records(dir, "drop.faa", "BDT62535.1", "BDT62547.1"),
         batch_size: "3000",
@@ -298,7 +292,7 @@ fn assert_built_ahead(counts: &HashMap<String, u64>, searches: u64, what: &str) 
 
 // The block search with blocks of one batch and of two: each block after the first takes the values
 // built ahead during the block before it where they fit (below). Both tasks: blastp-fast's flat
-// table and exact blastp's table. Blocks of one batch with `drop_queries`, whose second block's build ahead lacks the room; blocks of two batches with
+// table and exact blastp's table. Blocks of one batch with `room_queries`, whose second block's table passes the largest so far; blocks of two batches with
 // `four_queries` (blastp-fast's build ahead makes its table of the block's query batches). One
 // case per path: four threads (every gate is `threads() > 1`; two threads, where the build ahead
 // has the block's one helper: the `-db` test and the `/dev/full` test); the build beside the redo
@@ -308,10 +302,10 @@ fn block_search_reports_with_the_switch_are_the_reports_without_it() {
     let dir = test_dir("blocks");
     let subject = fixture("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
-    let (four, drop) = (four_queries(&dir), drop_queries(&dir));
+    let (four, room) = (four_queries(&dir), room_queries(&dir));
     for (task, acts) in TASKS {
         for (queries, letters, blocks, dropped) in
-            [(&drop, "1", 3, 1), (&four, TWO_BATCH_BLOCKS, 2, 0)]
+            [(&room, "1", 3, 0), (&four, TWO_BATCH_BLOCKS, 2, 0)]
         {
             let base = with(acts, &[("LOSAT_X_BPQBLOCK", letters)]);
             let (off, on) = same_runs(&dir, task, queries, &subject, 4, &base, &[]);
@@ -320,9 +314,8 @@ fn block_search_reports_with_the_switch_are_the_reports_without_it() {
             assert_eq!(off.searches(), blocks, "{what}");
             let counts = on.printed("BPLKPAHEAD");
             assert_built_ahead(&counts, off.searches(), &what);
-            // `drop_queries`: the second block, whose table's hits (exact blastp: overflow) do not
-            // fit the vectors made ready, builds its table itself (exact blastp: after its thread
-            // took the neighbour lists back); the third takes the values built ahead.
+            // `room_queries`: the second block's table, larger than the first's by more than a half,
+            // fits the room made ready for it (its block's words), as does the third's.
             assert_eq!(counts["dropped"], dropped, "{what}: {counts:?}");
         }
     }
@@ -392,7 +385,12 @@ fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
 // The last block of a block search builds nothing ahead either (`assert_built_ahead`: blocks - 1
 // builds). The three are refusals of `x_query_block_plan`, which does not read the task, and the
 // switch's state is made in the block loop only (`XLookupAhead::new`): each runs once, the tasks
-// in turn.
+// in turn. Where blastp-fast's block plan is taken, the search of all queries searches with the
+// table the plan's first block built (`x_resolve_block_mode`, `x_initial_lookup`): its report is
+// also the one of `LOSAT_X_BPQBLOCK=0` (no block plan: the search builds its own table) and, for
+// the built-in block, of one thread, so a wrong table handed on would show; and the run builds one
+// flat table (`[X_STATS] BPLKPFLAT tables=1`, the plan's), so a table the search of all queries
+// does not take (it then builds its own, with the same report) would show too.
 #[test]
 fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
     let dir = test_dir("one");
@@ -418,6 +416,32 @@ fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
             counts.values().all(|&count| count == 0),
             "{task} {blocks:?} {extra:?}: {counts:?}"
         );
+        if task == fast {
+            let flat = on.printed("BPLKPFLAT");
+            assert_eq!(
+                flat["tables"], 1,
+                "{task} {blocks:?} {extra:?}: the plan's table not taken: {flat:?}"
+            );
+            let no_plan = with(acts, &[("LOSAT_X_BPQBLOCK", "0")]);
+            let mut others = vec![(
+                "LOSAT_X_BPQBLOCK=0",
+                blastp(&dir, task, &queries, &subject, 4, &no_plan, extra),
+            )];
+            if blocks.is_empty() {
+                let one = blastp(&dir, task, &queries, &subject, 1, &base, extra);
+                others.push(("1 thread", one));
+            }
+            for (other, run) in others {
+                let what = format!("{task} {blocks:?} {extra:?} against {other}");
+                assert!(run.stdout == off.stdout, "{what}: the report");
+                assert_eq!(
+                    run.stderr_compared(),
+                    off.stderr_compared(),
+                    "{what}: standard error"
+                );
+                assert_eq!(run.code, off.code, "{what}: exit code");
+            }
+        }
     }
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -490,10 +514,11 @@ fn the_switch_does_not_act_for_exact_blastp_without_the_in_place_table() {
 // Split query batches inside the blocks (`CHUNK_SIZE` 400, `OVERLAP_CHUNK_SIZE` 100: a batch is
 // split into letters / 300 chunks where that is two or more, `calculate_num_chunks`): each query
 // chunk builds its own table inside its block's search (nothing ahead) while the next block's table
-// is built ahead; for blastp-fast the pool's builds counted by `[X_STATS] BPLKPFLAT` then include
-// the builds ahead (one-latch passes on the second spare's vectors), and for exact blastp. `four_queries` at `BATCH_SIZE` 500: three blocks of one batch, {BDT62581.1} into 2
-// chunks, {BDT62582.1, BDT62583.1} (897 letters) into 2, the first holding parts of both queries,
-// and {BDT62584.1} into 3.
+// is built ahead, for blastp-fast and for exact blastp; for blastp-fast the pool's builds counted
+// by `[X_STATS] BPLKPFLAT` then include the chunks' tables and the builds ahead. `four_queries` at
+// `BATCH_SIZE` 500: three blocks of one batch, {BDT62581.1} into 2 chunks, {BDT62582.1,
+// BDT62583.1} (897 letters) into 2, the first holding parts of both queries, and {BDT62584.1}
+// into 3.
 #[test]
 fn query_chunks_of_split_batches_build_their_own_tables() {
     let dir = test_dir("chunks");

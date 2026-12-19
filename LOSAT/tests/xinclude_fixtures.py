@@ -27,6 +27,10 @@ names, and `side_sha256` lists them as `<name without the fixture id>=<SHA-256>`
 expectation that the run writes no file. A check compares the names and the bytes of the files. An
 argument of the row may name that `<tmp>` as `{pssm_dir}` (`-out_pssm {pssm_dir}/p.asn`), so that any
 other file the run writes there is seen: every name in `<tmp>` other than the PSSM files is reported.
+A row of outfmt 13 or 14, which NCBI runs only with `-out`, names its report `-out {pssm_dir}/<fixture_id>.report`:
+the master `<fixture_id>.report` and its side files `<fixture_id>.report_<n>.json|xml` are files of the row as
+the PSSM files are, listed after them (`.report=...`, `.report_1.json=...`), frozen and compared alike (line PS,
+PS15b-5: the PSSM files that psiblast writes before the error of a held report).
 
 The kinds `pssm-asn` and `pssm-both` (line PS, PS3: psiblast's ASN.1 PSSM, `-out_pssm`) are the same
 with `-out_pssm <tmp>/<fixture_id>.asn` added instead of the ASCII file, or with both added. Their
@@ -62,7 +66,11 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import losat_wording  # noqa: E402  (LOSAT's words in NCBI's frozen bytes, AGENTS.md rule 8)
 
 XINCLUDE = "xinclude"
 PSSM = "pssm"
@@ -79,10 +87,23 @@ EXTENSIONS = {"13": "json", "14": "xml"}
 _PSSM_INPUTS: list[Path] = []
 
 
+# The options of psiblast's command line that give the query as an alignment: the library API takes
+# the alignment as the inputs (`Inputs::msa`) and the two master options in its argv, but only with
+# the alignment (`db_search_fixtures.py check_row`: a row that gives them without `-in_msa`, the
+# rules of the options themselves, is `library-skip`).
+ALIGNMENT_OPTIONS = ("-in_msa", "-msa_master_idx", "-ignore_msa_master")
+
+
 def query_argv(cell: str, root: Path) -> list[str]:
     """The arguments of a query cell (`root`: the directory the runs start in, LOSAT/): `-query
     <cell>`, or for a PSSM query (psiblast, tblastn) `-in_pssm <file>` (`pssm-gz:<path>` inflated into a
-    temporary directory, `pssm:<path>` as it is)."""
+    temporary directory, `pssm:<path>` as it is), or for an alignment query (psiblast) `-in_msa <file>`
+    (`msa:<path>`), or none at all for the cell `none:` (a row that tests the options of an input the
+    command line does not give)."""
+    if cell == "none:":
+        return []
+    if cell.startswith("msa:"):
+        return ["-in_msa", cell.removeprefix("msa:")]
     if cell.startswith("pssm:"):
         return ["-in_pssm", cell.removeprefix("pssm:")]
     if cell.startswith("pssm-gz:"):
@@ -206,10 +227,9 @@ def freeze(result: Result, frozen: Path, row_id: str, outfmt: str) -> None:
         (frozen / side_name(row_id, n, outfmt)).write_bytes(side)
 
 
-def problems(result: Result, row: dict[str, str], frozen: Path, first_difference) -> list[str]:
-    """What differs between a run and the frozen files of `row` (empty: the same). `first_difference` is
-    the caller's `(expected, actual) -> text`. The row's hash columns must also agree with the frozen
-    files."""
+def frozen_files(row: dict[str, str], frozen: Path) -> tuple[bytes, list[bytes], list[str]]:
+    """The frozen master and side files of `row`, and what is wrong with them: the row's hash columns must
+    agree with them, and the side files must be numbered from 1."""
     row_id = row.get("fixture_id") or row["row_id"]
     outfmt = row.get("outfmt", "")
     out: list[str] = []
@@ -223,16 +243,25 @@ def problems(result: Result, row: dict[str, str], frozen: Path, first_difference
         out.append("frozen side files do not match side_sha256")
     if [path.name for path in names] != [side_name(row_id, n, outfmt) for n in range(1, len(names) + 1)]:
         out.append(f"frozen side files are named {[path.name for path in names]}")
+    return expected, expected_sides, out
+
+
+def problems(result: Result, row: dict[str, str], frozen: Path, first_difference) -> list[str]:
+    """What differs between a run and the frozen files of `row` (empty: the same). `first_difference` is
+    the caller's `(expected, actual) -> text`. The row's hash columns must also agree with the frozen
+    files (`frozen_files`)."""
+    expected, expected_sides, out = frozen_files(row, frozen)
     if result.run.stdout:
         out.append(f"stdout is not empty ({len(result.run.stdout)} bytes)")
     if result.master is None:
         out.append("no master file")
-    elif result.master != expected:
-        out.append("master " + first_difference(expected, result.master))
+    elif result.master != losat_wording.losat_output_bytes(expected):
+        out.append("master " + first_difference(losat_wording.losat_output_bytes(expected), result.master))
     if len(result.sides) != len(expected_sides):
         out.append(f"{len(result.sides)} side files, expected {len(expected_sides)}")
     else:
         for n, (want, got) in enumerate(zip(expected_sides, result.sides), 1):
+            want = losat_wording.losat_output_bytes(want)
             if want != got:
                 out.append(f"side file {n} " + first_difference(want, got))
     if result.stray:
@@ -255,13 +284,15 @@ class PssmResult:
 
 def pssm_files(directory: Path, row_id: str) -> tuple[list[tuple[str, bytes]], list[str]]:
     """The PSSM files of `row_id` in `directory` (`<row_id>.asn`, `<row_id>.asn.<n>` by n, then
-    `<row_id>.pssm`, `<row_id>.pssm.<n>`) and the other names."""
+    `<row_id>.pssm`, `<row_id>.pssm.<n>`, then the report of a row of outfmt 13 or 14,
+    `<row_id>.report`, `<row_id>.report_<n>.json|xml`) and the other names."""
     found: list[tuple[int, int, str]] = []
     stray = []
+    numbered = (r"\.([1-9][0-9]*)", r"\.([1-9][0-9]*)", r"_([1-9][0-9]*)\.(?:json|xml)")
     for path in directory.iterdir():
-        for group, extension in enumerate(("asn", "pssm")):
+        for group, extension in enumerate(("asn", "pssm", "report")):
             base = f"{row_id}.{extension}"
-            match = re.match(re.escape(base) + r"\.([1-9][0-9]*)$", path.name)
+            match = re.match(re.escape(base) + numbered[group] + "$", path.name)
             if path.name == base:
                 found.append((group, 0, path.name))
                 break

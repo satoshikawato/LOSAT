@@ -1,37 +1,30 @@
 //! BLASTN's BLAST archive (outfmt 11): the request options from the arguments, the archive of
 //! each query batch from the batch's report data, and the error archive.
 //!
-//! NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:302-306
-//! ```c++
-//!             if (isArchiveFormat) {
-//!                 formatter.WriteArchive(*queries, *m_OptsHndl, *results, 0, m_Bah.GetMessages());
-//!                 m_Bah.ResetMessages();
-//!             } else {
-//! ```
+//! NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:302-307
 //! One archive per query batch, written after the batch's search; `report::archive` writes
 //! the document, this module gathers what it holds from the hit lists, the query masks and
 //! the Karlin-Altschul blocks that BLASTN keeps for its other formats.
 
-use std::io::Write;
 use std::ops::Range;
 
 use anyhow::Result;
 
 use super::args::BlastnArgs;
-use super::coordination::collect_lowercase_masks;
 use super::hsp::BlastnHitList;
 use super::pairwise::shown_query_masks;
 use super::scoring::ContextKarlin;
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::blastinput::value_parsers::{parse_dust_filtering, DustSpec};
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::{Filter, OptionInputs};
+use crate::report::archive::read::import;
+use crate::report::archive::read::options::{EProgram, Setter};
 use crate::report::archive::requests::{LcaseFrames, RequestPolicy, RunRequests};
 use crate::report::archive::{
-    ka_block, write_archive, AlignSource, ArchiveHandle, ArchiveOut, BatchArchive, KaBlock,
-    RequestInputs,
+    ka_block, write_archive, AlignSource, ArchiveHandle, BatchArchive, KaBlock, RequestInputs,
 };
 #[cfg(test)]
 use crate::report::diag_log::ERROR;
@@ -40,9 +33,26 @@ use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, Subj
 use crate::report::serial::seqalign::{write_seq_aligns, Segments};
 use crate::utils::dust::MaskedInterval;
 
+/// What a BLASTN run's arguments give its search strategy's requests
+/// (`strategy::StrategyExport::for_args`): the archive's recorded options (`-dust` as given), the counts
+/// of the `HitlistSize` and the database of `-db`.
+impl crate::report::archive::strategy::StrategyArgs for BlastnArgs {
+    fn strategy_inputs(&self) -> crate::report::archive::strategy::StrategyInputs {
+        crate::report::archive::strategy::StrategyInputs {
+            inputs: option_inputs(self, self.dust_filtering.as_deref()),
+            counts: crate::report::archive::strategy::HitlistArgs {
+                max_target_seqs: self.max_target_seqs,
+                num_descriptions: self.num_descriptions,
+                num_alignments: self.num_alignments,
+            },
+            database: self.database_name(),
+        }
+    }
+}
+
 /// The recorded options of a BLASTN run (`options::algorithm_options`'s inputs). `dust` is
 /// the `-dust` value as given (`BlastnArgs::resolve_dust` consumes it).
-pub(crate) fn option_inputs(args: &BlastnArgs, dust: Option<&str>) -> OptionInputs {
+pub(crate) fn option_inputs(args: &BlastnArgs, dust: Option<&std::ffi::OsStr>) -> OptionInputs {
     let mut inputs = OptionInputs::new(Program::Blastn, &args.task);
     inputs.dbsize = args.dbsize;
     inputs.searchsp = args.searchsp;
@@ -52,8 +62,8 @@ pub(crate) fn option_inputs(args: &BlastnArgs, dust: Option<&str>) -> OptionInpu
     inputs.word_size = args.word_size.map(|size| size as i32);
     inputs.perc_identity = args.percent_identity;
     inputs.qcov_hsp_perc = args.qcov_hsp_perc;
-    // (`-ungapped` with outfmt 11 is refused, `cli_output_formats`; the search strategy records
-    // it, probe `ung` of RG-F1.)
+    // (An ungapped search's archive: `UngappedMode TRUE`, no gapped `ka-block`, Dense-diags;
+    // the search strategy records it too, probe `ung` of RG-F1.)
     inputs.ungapped = args.ungapped;
     inputs.max_hsps = args.max_hsps_per_subject.map(|count| count as i32);
     inputs.penalty = args.penalty;
@@ -68,7 +78,7 @@ pub(crate) fn option_inputs(args: &BlastnArgs, dust: Option<&str>) -> OptionInpu
     });
     inputs.template_length = args.template_length.map(i32::from);
     inputs.dust = dust
-        .and_then(|value| parse_dust_filtering(value).ok())
+        .and_then(|value| parse_dust_filtering(crate::utils::os_bytes::os_str_bytes(value)).ok())
         .map(|spec| match spec {
             DustSpec::No => Filter::No,
             DustSpec::Yes => Filter::Yes,
@@ -83,9 +93,18 @@ pub(crate) fn option_inputs(args: &BlastnArgs, dust: Option<&str>) -> OptionInpu
             },
         });
     inputs.soft_masking = Some(args.soft_masking());
-    inputs.window_masker_db = args.window_masker_db.clone();
+    inputs.filtering_db = args
+        .filtering_db
+        .as_deref()
+        .map(|v| crate::utils::os_bytes::os_str_bytes(v).into_owned());
+    inputs.window_masker_db = args
+        .window_masker_db
+        .as_deref()
+        .map(|v| crate::utils::os_bytes::os_str_bytes(v).into_owned());
     inputs.window_masker_taxid = args.window_masker_taxid;
     inputs.culling_limit = args.culling_limit;
+    inputs.best_hit_overhang = args.best_hit_overhang;
+    inputs.best_hit_score_edge = args.best_hit_score_edge;
     inputs.subject_besthit = args.subject_besthit;
     // The X-drops and the window as given (CGenericSearchArgs and CWindowSizeArg set them
     // only then, blast_args.cpp:280-286,487-489) and `-no_greedy` (the algorithms); the
@@ -94,11 +113,13 @@ pub(crate) fn option_inputs(args: &BlastnArgs, dust: Option<&str>) -> OptionInpu
     inputs.xdrop_gap_final = args.xdrop_gap_final;
     inputs.window_size = args.window_size;
     inputs.no_greedy = args.no_greedy;
-    inputs.mb_index_name = args.megablast_index_name().map(str::to_string);
+    inputs.mb_index_name = args.megablast_index_name().map(|(name, _)| name);
+    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
+    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
     inputs.hitlist_size = args
         .max_target_seqs
         .or(args.num_alignments)
-        .map_or(500, |size| size as i32);
+        .map_or(args.formatting.recorded_hitlist_start(), |size| size as i32);
     inputs
 }
 
@@ -106,7 +127,7 @@ pub(crate) fn option_inputs(args: &BlastnArgs, dust: Option<&str>) -> OptionInpu
 /// archive (`ArchiveHandle::for_program`, with BLASTN's recorded options).
 pub(crate) fn handle_for(
     args: &BlastnArgs,
-    dust: Option<&str>,
+    dust: Option<&std::ffi::OsStr>,
     archive_requested: bool,
     options: &crate::report::archive::OptionsHandle,
 ) -> Option<ArchiveHandle> {
@@ -115,7 +136,7 @@ pub(crate) fn handle_for(
     }
     Some(ArchiveHandle::for_program(
         &option_inputs(args, dust),
-        args.database_name(),
+        args.database_name().as_deref(),
         options,
     ))
 }
@@ -148,11 +169,23 @@ pub(crate) struct CallBatches<'a> {
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
     pub subject_records: Option<&'a [FastaRecord]>,
+    /// The record that the archive lists in each subject record's place (the run's
+    /// `db_subject::archive_listed`).
+    pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (line RG-XT item X7-6c); none in an ordinary run.
+    pub found: crate::report::archive::requests::FoundQueries<'a>,
     pub query_masks: &'a [Vec<MaskedInterval>],
-    /// The DUST-only masks of the call's queries (plus strand, in the searched letters),
-    /// made for every query; with `-window_masker_db` (`window_masker`) the WindowMasker masks.
-    /// Only the archive reads them (empty without it).
-    pub dust_masks: &'a [Vec<MaskedInterval>],
+    /// The masks from which the archive writes each query's `LCaseMask` (plus strand, in the
+    /// searched letters): its DUST masks, with `-window_masker_db` (`window_masker`) the
+    /// WindowMasker masks, or the search's masks where they give the same (`DustMasks`). Only the
+    /// archive reads them (none without it).
+    pub dust_masks: DustMasks<'a>,
+    /// With `-filtering_db`, the repeat hits of the call's queries (0-based, inclusive, in the
+    /// searched letters) that their batch's set-up found
+    /// (`repeat_filter::RepeatFilter::add_masks`), empty for a query without one.
+    /// Only the archive reads them (empty without it or without the option).
+    pub repeat_hits: &'a [Vec<(usize, usize)>],
     pub unsearched: &'a [bool],
     pub lcase_masking: bool,
     pub window_masker: bool,
@@ -160,6 +193,94 @@ pub(crate) struct CallBatches<'a> {
     pub minus_strand: bool,
     /// The queries of each batch of the call, in order; empty for a call that is one batch.
     pub spans: &'a [Range<usize>],
+    /// The search is not `-ungapped`: an ungapped search has no gapped Karlin-Altschul block
+    /// (`ka-blocks`) and its Seq-aligns are Dense-diags (`RunRecord::gapped`).
+    pub gapped: bool,
+}
+
+/// The masks from which the archive writes the `LCaseMask` of a call's queries
+/// (`CallBatches::dust_masks`): those of `masks`, by query, except the queries of `again` (sorted
+/// by query), whose DUST masks are there.
+///
+/// EXPERIMENT (LOSAT_X_ARCHDUST): `masks` are the search's masks of the queries, read where they
+/// are (not copied), and `again` the DUST masks made again for the queries whose search masks do
+/// not serve (`search_masks_serve`, `dust_again`); with `=0`, `masks` are the DUST masks made
+/// again for every query and `again` is empty. No NCBI counterpart (where LOSAT keeps the masks).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DustMasks<'a> {
+    pub masks: &'a [Vec<MaskedInterval>],
+    pub again: &'a [(usize, Vec<MaskedInterval>)],
+}
+
+impl<'a> DustMasks<'a> {
+    /// The masks of query `index` from which the archive writes its `LCaseMask`: its DUST masks
+    /// (WindowMasker's), or its search masks where they give the same.
+    pub(crate) fn of(&self, index: usize) -> &'a [MaskedInterval] {
+        match self.again.binary_search_by_key(&index, |(query, _)| *query) {
+            Ok(at) => &self.again[at].1,
+            Err(_) => &self.masks[index],
+        }
+    }
+}
+
+// No NCBI counterpart: EXPERIMENT (LOSAT_X_ARCHDUST) chooses which of LOSAT's masks the archive
+// reads; the `LCaseMask` it writes is the same (archive_tests.rs, the proofs).
+/// EXPERIMENT (LOSAT_X_ARCHDUST): whether the search's masks of a query (`coordination::query_masks`:
+/// DUST's, joined with the lower case of its searched letters and the repeat hits) give the
+/// archive's `LCaseMask` as its DUST masks do (`lcase_mask_intervals`, `repeat_mask_intervals`).
+/// They do without `-lcase_masking` and with `-window_masker_db` (whose masks the search holds as
+/// they are), and with `-lcase_masking` where the searched letters are the record's own at
+/// `offset`, so their lower case lies inside the record's (`archive_lowercase_runs`), which the
+/// archive joins anyway. They do not for a query whose view holds an earlier record's letters
+/// (`RecordSource::own_runs`, a repeated id) nor for a record cut to a range without its whole
+/// letters kept (no `RecordSource::uncut`, `offset` not 0), whose lower case the archive reads in
+/// the cut letters.
+pub(crate) fn search_masks_serve(
+    record: &FastaRecord,
+    offset: usize,
+    lcase_masking: bool,
+    window_masker: bool,
+) -> bool {
+    if !lcase_masking || window_masker {
+        return true;
+    }
+    match record.source.as_deref() {
+        Some(source) => source.own_runs().is_none() && (source.uncut.is_some() || offset == 0),
+        None => offset == 0,
+    }
+}
+
+// No NCBI counterpart: EXPERIMENT (LOSAT_X_ARCHDUST); the masks are those of
+// `coordination::apply_dust_masking`, which `=0` makes for every query.
+/// EXPERIMENT (LOSAT_X_ARCHDUST): the DUST masks of the `queries` whose search masks do not serve
+/// the archive (`search_masks_serve`; `placements` give their offsets), by query index, sorted:
+/// DUST run again on those queries' letters only, as `=0` runs it on every query.
+pub(crate) fn dust_again(
+    args: &BlastnArgs,
+    queries: &[FastaRecord],
+    placements: &Placements,
+    pool: &crate::utils::threading::SearchPool<'_>,
+) -> Vec<(usize, Vec<MaskedInterval>)> {
+    let window_masker = args.window_masker.is_some();
+    let again: Vec<usize> = (0..queries.len())
+        .filter(|&index| {
+            !search_masks_serve(
+                &queries[index],
+                placements.offset(index),
+                args.lcase_masking,
+                window_masker,
+            )
+        })
+        .collect();
+    if again.is_empty() {
+        return Vec::new();
+    }
+    let letters: Vec<&[u8]> = again
+        .iter()
+        .map(|&index| queries[index].sequence.as_slice())
+        .collect();
+    let masks = super::coordination::apply_dust_masking(args, letters.as_slice(), pool);
+    again.into_iter().zip(masks).collect()
 }
 
 /// What the archive of a call needs: the call's batches and their results.
@@ -169,6 +290,9 @@ pub(crate) struct ArchiveCall<'a> {
     /// The subject names of the Seq-aligns.
     pub subjects: SubjectNames<'a>,
     pub subject_placements: &'a Placements,
+    /// The pairs whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates
+    /// (`Placements::remap_offset`, line WUX item D-59-3).
+    pub subject_kept: &'a KeptSearched,
     pub hit_lists: &'a [Option<BlastnHitList>],
 }
 
@@ -193,6 +317,7 @@ struct BlastnAligns<'a> {
     queries: QueryNames<'a>,
     subjects: SubjectNames<'a>,
     subject_placements: &'a Placements,
+    subject_kept: &'a KeptSearched,
     hit_lists: &'a [Option<BlastnHitList>],
     /// The index of the batch's first query in the call.
     first: usize,
@@ -201,7 +326,8 @@ struct BlastnAligns<'a> {
 impl<'a> AlignSource for BlastnAligns<'a> {
     fn write<E: crate::report::serial::encoder::Encoder>(
         &mut self,
-        out: &mut ArchiveOut<'_, E>,
+        enc: &mut E,
+        flush: &mut dyn FnMut(&mut E),
     ) -> Result<()> {
         let mut segments = Segments::default();
         let mut subject_records: Vec<SubjectRecord<'a>> = Vec::new();
@@ -213,23 +339,22 @@ impl<'a> AlignSource for BlastnAligns<'a> {
             };
             super::seqalign::query_records(
                 hit_list,
+                self.first + offset,
                 &self.subjects,
-                self.subject_placements,
+                (self.subject_placements, self.subject_kept),
                 &mut subject_records,
                 &mut hsp_records,
             );
             let query = self.queries.record(self.first + offset);
-            out.write_with(|enc, flush| {
-                write_seq_aligns(
-                    enc,
-                    &self.run,
-                    &query,
-                    &subject_records,
-                    &hsp_records,
-                    &mut segments,
-                    |enc| flush(enc),
-                );
-            });
+            write_seq_aligns(
+                enc,
+                &self.run,
+                &query,
+                &subject_records,
+                &hsp_records,
+                &mut segments,
+                |enc| flush(enc),
+            );
         }
         Ok(())
     }
@@ -238,16 +363,6 @@ impl<'a> AlignSource for BlastnAligns<'a> {
 /// The intervals of a query's `LCaseMask` parameter, in record coordinates.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:110-127
-/// ```c++
-///     SetDiagFilter(eDiagFilter_Post, "!(1305.31)");
-///     CRef<CSeq_loc_Mapper> mapper = s_CreateSeqLocMapper(*query_id, seqloc,
-///                                                         scope);
-///     query_masks.Reset(mapper->Map(*query_masks));
-///
-///     const int kTopFlags = CSeq_loc::fStrand_Ignore|CSeq_loc::fMerge_All|CSeq_loc::fSort;
-///     if (orig_query_mask.NotEmpty() && !orig_query_mask->IsNull()) {
-///         CRef<CSeq_loc> tmp = orig_query_mask->Add(*query_masks,  kTopFlags, 0);
-/// ```
 /// The query vector's mask is the lower case of the whole record (`-lcase_masking`, read
 /// before any `-query_loc` cut, for both strands) merged with the DUST intervals of the
 /// searched range, which the mapper puts in the order of the query's strand. A merge
@@ -260,17 +375,6 @@ impl<'a> AlignSource for BlastnAligns<'a> {
 /// which replaced the others: every interval once for each frame, in the masker's order.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/winmask_filter.cpp:179-189
-/// ```c++
-///         if (mqr) {
-///             CRef<CSeqLocInfo> info_plus
-///                 (new CSeqLocInfo(&* ival, CSeqLocInfo::eFramePlus1));
-///             mqr->push_back(info_plus);
-///
-///             CRef<CSeqLocInfo> info_minus
-///                 (new CSeqLocInfo(&* ival, CSeqLocInfo::eFrameMinus1));
-///             mqr->push_back(info_minus);
-///         }
-/// ```
 fn lcase_mask_intervals(
     record: &FastaRecord,
     dust: &[MaskedInterval],
@@ -290,10 +394,7 @@ fn lcase_mask_intervals(
             .collect();
     }
     let user: Vec<(i32, i32)> = if lcase_masking {
-        collect_lowercase_masks(record.archive_letters())
-            .iter()
-            .map(|mask| (mask.start as i32, mask.end as i32 - 1))
-            .collect()
+        record.archive_lowercase_runs()
     } else {
         Vec::new()
     };
@@ -321,6 +422,43 @@ fn lcase_mask_intervals(
         .collect()
 }
 
+/// The `LCaseMask` intervals of a query whose repeat search (`-filtering_db`) found `hits` (in the
+/// searched letters, which start at `offset`): the query vector's masks before the search (the
+/// lower case of the whole record with `-lcase_masking`, DUST's of the searched letters) combined
+/// with the hits (`repeat_filter::combine`), in ascending order, each interval for both strands,
+/// whatever `-strand` is.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:290-304
+fn repeat_mask_intervals(
+    record: &FastaRecord,
+    dust: &[MaskedInterval],
+    offset: usize,
+    lcase_masking: bool,
+    hits: &[(usize, usize)],
+) -> Vec<(i32, i32)> {
+    let mut all: Vec<(usize, usize)> = if lcase_masking {
+        record
+            .archive_lowercase_runs()
+            .into_iter()
+            .map(|(from, to)| (from as usize, to as usize))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    all.extend(
+        dust.iter()
+            .map(|mask| (mask.start + offset, mask.end + offset - 1)),
+    );
+    all.extend(hits.iter().map(|&(from, to)| (from + offset, to + offset)));
+    super::repeat_filter::combine(all)
+        .into_iter()
+        .flat_map(|(from, to)| {
+            let interval = (from as i32, to as i32);
+            [interval, interval]
+        })
+        .collect()
+}
+
 /// Calls `each` with the queries and the archive of each batch of `call`, in order
 /// (`BatchArchive`: its request, `RunRequests::with_batch`, and its results).
 /// `first_context(first_query)` gives the values of a batch's first query.
@@ -341,7 +479,9 @@ pub(crate) fn for_each_batch(
         call.spans
     };
     // The request without `LCaseMask` parameters: the archive writes its own (above).
-    let requests = requests(call.subject_records, false);
+    let requests = call
+        .found
+        .requests(requests(call.subject_records, false).with_listing(call.subject_listing));
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;
@@ -366,7 +506,7 @@ pub(crate) fn for_each_batch(
                 if !shown.is_empty() {
                     masks.push(MaskEntry {
                         id: record.local_id.clone(),
-                        best: record.believed().map(|ids| ids.best.clone()),
+                        best: record.seq_loc_believed().map(|ids| ids.best.clone()),
                         frame: Frame::Plus1,
                         intervals: shown,
                     });
@@ -374,19 +514,28 @@ pub(crate) fn for_each_batch(
             }
             // The `LCaseMask` parameters are the masks of NCBI's query vector, which every
             // query has, valid or not and searched or not (`x_CalculateMasks`).
-            let intervals = lcase_mask_intervals(
-                record,
-                &call.dust_masks[index],
-                offset,
-                call.lcase_masking,
-                call.window_masker,
-                call.both_strands,
-                call.minus_strand,
-            );
+            let intervals = match call.repeat_hits.get(index).filter(|hits| !hits.is_empty()) {
+                Some(hits) => repeat_mask_intervals(
+                    record,
+                    call.dust_masks.of(index),
+                    offset,
+                    call.lcase_masking,
+                    hits,
+                ),
+                None => lcase_mask_intervals(
+                    record,
+                    call.dust_masks.of(index),
+                    offset,
+                    call.lcase_masking,
+                    call.window_masker,
+                    call.both_strands,
+                    call.minus_strand,
+                ),
+            };
             if !intervals.is_empty() {
                 lcase_masks.push(MaskEntry {
                     id: record.local_id.clone(),
-                    best: record.believed().map(|ids| ids.best.clone()),
+                    best: record.seq_loc_believed().map(|ids| ids.best.clone()),
                     frame: Frame::Plus1,
                     intervals,
                 });
@@ -396,7 +545,12 @@ pub(crate) fn for_each_batch(
         let ka_blocks = match &context.karlin {
             Some(blocks) => [
                 ka_block(&blocks.ungapped, false),
-                ka_block(&blocks.gapped, true),
+                // An ungapped search has no gapped block (`KaBlock::missing`, as BLASTX's).
+                if call.gapped {
+                    ka_block(&blocks.gapped, true)
+                } else {
+                    KaBlock::missing(true)
+                },
             ],
             None => [KaBlock::missing(false), KaBlock::missing(true)],
         };
@@ -417,6 +571,7 @@ pub(crate) fn for_each_batch(
                         space: context.context0_space,
                         query_length: context.context0_length,
                     }),
+                    round: None,
                 };
                 each(span, &batch)
             },
@@ -434,12 +589,13 @@ pub(crate) fn write_blastn_archives(
     call: &ArchiveCall<'_>,
     warnings: &mut QueryWarnings<'_>,
     first_context: &dyn Fn(usize) -> Result<FirstContext>,
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
 ) -> Result<()> {
     let run = RunRecord {
         program: Program::Blastn,
         db_title: call.subjects.db_title(),
-        gapped: true,
+        gapped: call.batches.gapped,
+        program_type: None,
     };
     for_each_batch(&call.batches, first_context, |span, batch| {
         for index in span.clone() {
@@ -454,6 +610,7 @@ pub(crate) fn write_blastn_archives(
             },
             subjects: call.subjects,
             subject_placements: call.subject_placements,
+            subject_kept: call.subject_kept,
             hit_lists: &call.hit_lists[span.clone()],
             first: span.start,
         };
@@ -462,253 +619,223 @@ pub(crate) fn write_blastn_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            &mut *warnings.sink,
+            warnings.archive_post_sink(),
         )
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::cli::{try_parse_from, Cli, Commands};
-    use crate::report::archive::options::{self, algorithm_options, ParamValue};
-    use crate::report::serial::real::double_to_string_posix;
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:128-133
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
+/// blastn's part of `-import_search_strategy` ([`import::apply`]): the arguments its command
+/// line keeps and its table of the strategy's setters over its own options. The setters that act
+/// together (DUST, the repeat filter, the gapped algorithms, the discontiguous template) are set
+/// after the table (`finish`).
+impl import::StrategyArgs for BlastnArgs {
+    const PROGRAM: Program = Program::Blastn;
 
-    // The `algorithm-options` that NCBI BLAST+ 2.17.0 wrote in the OF8 design's probes
-    // (S/probe8/out, `check_archive_layout.py opts`), without the `EffectiveSearchSpace` that
-    // each archive adds: the probe's name, the options given besides the inputs, and the
-    // list as `Name=variant:value`.
-    const CASES: &[(&str, &[&str], &str)] = &[
-    ("b_n_allN_db_fmt11", &[], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    // DI-6 (the frozen archives xdrop.*.11 of tests/outfmt0_manifest.tsv): the X-drops and the window
-    // as given, -no_greedy's algorithms (eDynProgScoreOnly, eDynProgTbck = 0), the window of
-    // dc-megablast replaced in its place, pyani ANIb's options.
-    ("di6_nogreedy", &["-no_greedy", "-gapopen", "5", "-gapextend", "2"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:5 GapExtensionCost=integer:2 GapExtnAlgorithm=integer:0 GapTracebackAlgorithm=integer:0 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("di6_xdrops", &["-xdrop_ungap", "5", "-xdrop_gap", "12.5", "-xdrop_gap_final", "150", "-window_size", "40"], "EvalueThreshold=cutoff:e-value:10 GapXDropoff=real:12.5 GapXDropoffFinal=real:150 MaskAtHash=boolean:True UngappedMode=boolean:False WindowSize=integer:40 HitlistSize=integer:500"),
-    ("di6_dc_win0", &["-task", "dc-megablast", "-window_size", "0"], "EvalueThreshold=cutoff:e-value:10 MBTemplateType=integer:0 MBTemplateLength=integer:18 WordSize=integer:11 WindowSize=integer:0 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("di6_anib", &["-task", "blastn", "-xdrop_gap_final", "150", "-dust", "no", "-evalue", "1e-15", "-max_target_seqs", "1"], "EvalueThreshold=cutoff:e-value:1e-15 GapXDropoffFinal=real:150 MaskAtHash=boolean:True DustFiltering=boolean:False UngappedMode=boolean:False HitlistSize=integer:1"),
-    // DI-6b (the frozen archives minraw.*.11): the value is not recorded (the remote options'
-    // eBlastOpt_CutoffScore is `if (0)`, api/blast_options_cxx.cpp:435-442).
-    ("di6b_minraw", &["-min_raw_gapped_score", "15"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("e_n_badpair_fmt11", &["-reward", "2", "-penalty", "-7"], "EvalueThreshold=cutoff:e-value:10 MismatchPenalty=integer:-7 MatchReward=integer:2 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("in_n_dust_minus_fmt11", &["-strand", "minus"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("in_n_lcase_mask_fmt11", &["-lcase_masking"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    // SM-3 (the frozen archives sm3.*.11 of tests/outfmt0_manifest.tsv): the value as given.
-    ("sm3_hard", &["-soft_masking", "false"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("sm3_soft", &["-soft_masking", "true"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("in_n_mts1_fmt11", &["-task", "blastn", "-max_target_seqs", "1"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:1"),
-    ("in_n_qloc_fmt11", &["-query_loc", "10-300"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("in_n_qloc_full_fmt11", &["-query_loc", "1-480"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("m_n_dust_plus_fmt11", &["-strand", "plus"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("m_n_lc_minus_fmt11", &["-lcase_masking", "-strand", "minus"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("opt_blastn_g1", &["-word_size", "20", "-evalue", "1e-5", "-perc_identity", "90", "-max_hsps", "1", "-qcov_hsp_perc", "50"], "EvalueThreshold=cutoff:e-value:1e-05 WordSize=integer:20 PercentIdentity=real:90 QueryCovHspPerc=real:50 MaxHspsPerSubject=integer:1 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("opt_blastn_g10", &["-gapopen", "2", "-gapextend", "2"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:2 GapExtensionCost=integer:2 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("opt_blastn_g1rev", &["-qcov_hsp_perc", "50", "-max_hsps", "1", "-perc_identity", "90", "-evalue", "1e-5", "-word_size", "20"], "EvalueThreshold=cutoff:e-value:1e-05 WordSize=integer:20 PercentIdentity=real:90 QueryCovHspPerc=real:50 MaxHspsPerSubject=integer:1 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("opt_blastn_g2", &["-penalty", "-3", "-culling_limit", "1", "-strand", "plus", "-dust", "no"], "EvalueThreshold=cutoff:e-value:10 MismatchPenalty=integer:-3 MaskAtHash=boolean:True DustFiltering=boolean:False UngappedMode=boolean:False Culling=integer:1 HitlistSize=integer:500"),
-    ("opt_blastn_g3", &["-reward", "2", "-penalty", "-3", "-gapopen", "5", "-gapextend", "2", "-subject_besthit", "-lcase_masking"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:5 GapExtensionCost=integer:2 MismatchPenalty=integer:-3 MatchReward=integer:2 MaskAtHash=boolean:True UngappedMode=boolean:False UseSubjectBestHit=boolean:True HitlistSize=integer:500"),
-    ("opt_blastn_g4", &["-max_target_seqs", "1", "-dust", "20 64 1", "-query_loc", "10-300", "-subject_loc", "10-300", "-dbsize", "1000000"], "EvalueThreshold=cutoff:e-value:10 DbLength=big-integer:1000000 MaskAtHash=boolean:True DustFilteringLevel=integer:20 DustFilteringWindow=integer:64 DustFilteringLinker=integer:1 UngappedMode=boolean:False HitlistSize=integer:1"),
-    ("opt_blastn_g5", &["-num_descriptions", "5", "-num_alignments", "5", "-strand", "minus"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:5"),
-    ("opt_blastn_g6", &["-task", "dc-megablast", "-template_type", "coding", "-template_length", "16", "-word_size", "12"], "EvalueThreshold=cutoff:e-value:10 MBTemplateType=integer:0 MBTemplateLength=integer:16 WordSize=integer:12 WindowSize=integer:40 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("opt_blastn_g7", &["-task", "blastn-short"], "EvalueThreshold=cutoff:e-value:1000 MatchReward=integer:1 MismatchPenalty=integer:-3 WordSize=integer:7 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("short_max_hsps1", &["-task", "blastn-short", "-max_hsps", "1"], "EvalueThreshold=cutoff:e-value:1000 MatchReward=integer:1 MismatchPenalty=integer:-3 WordSize=integer:7 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:True MaxHspsPerSubject=integer:1 UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("short_perc_identity90", &["-task", "blastn-short", "-perc_identity", "90"], "EvalueThreshold=cutoff:e-value:1000 MatchReward=integer:1 MismatchPenalty=integer:-3 WordSize=integer:7 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:True PercentIdentity=real:90 UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("opt_blastn_g8", &["-task", "blastn", "-word_size", "7", "-dust", "yes"], "EvalueThreshold=cutoff:e-value:10 WordSize=integer:7 MaskAtHash=boolean:True DustFiltering=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("opt_blastn_g9", &["-task", "megablast", "-word_size", "28", "-evalue", "10", "-strand", "both", "-dust", "yes"], "EvalueThreshold=cutoff:e-value:10 WordSize=integer:28 MaskAtHash=boolean:True DustFiltering=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("optdb_blastn_g4", &["-max_target_seqs", "1", "-dust", "20 64 1", "-query_loc", "10-300", "-dbsize", "1000000"], "EvalueThreshold=cutoff:e-value:10 DbLength=big-integer:1000000 MaskAtHash=boolean:True DustFilteringLevel=integer:20 DustFilteringWindow=integer:64 DustFilteringLinker=integer:1 UngappedMode=boolean:False HitlistSize=integer:1"),
-    ("t_n_cull0_fmt11", &["-culling_limit", "0"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False Culling=integer:0 HitlistSize=integer:500"),
-    ("t_n_dmb_opt_fmt11", &["-task", "dc-megablast", "-template_type", "optimal", "-template_length", "21"], "EvalueThreshold=cutoff:e-value:10 MBTemplateType=integer:1 MBTemplateLength=integer:21 WordSize=integer:11 WindowSize=integer:40 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("t_n_naln_fmt11", &["-num_alignments", "3"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:3"),
-    ("t_n_ndesc_fmt11", &["-num_descriptions", "3"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("t_n_pid0_fmt11", &["-perc_identity", "0"], "EvalueThreshold=cutoff:e-value:10 PercentIdentity=real:0 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-    ("t_n_strandplus_lc_fmt11", &["-lcase_masking", "-strand", "plus"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True UngappedMode=boolean:False HitlistSize=integer:500"),
-];
-
-    fn posix(value: f64) -> String {
-        let mut digits = Vec::new();
-        double_to_string_posix(value, 15, &mut digits);
-        String::from_utf8(digits).unwrap()
-    }
-
-    fn render(params: &[crate::report::archive::options::Param]) -> String {
-        params
-            .iter()
-            .map(|param| {
-                let value = match &param.value {
-                    ParamValue::Evalue(value) => format!("cutoff:e-value:{}", posix(*value)),
-                    ParamValue::Integer(value) => format!("integer:{value}"),
-                    ParamValue::BigInteger(value) => format!("big-integer:{value}"),
-                    ParamValue::Boolean(true) => "boolean:True".to_string(),
-                    ParamValue::Boolean(false) => "boolean:False".to_string(),
-                    ParamValue::Real(value) => format!("real:{}", posix(*value)),
-                    ParamValue::Str(value) => format!("string:{value}"),
-                    ParamValue::IntegerList(values) => format!("integer-list:{values:?}"),
-                };
-                format!("{}={value}", param.name)
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
-    fn parse(extra: &[&str]) -> Option<BlastnArgs> {
-        let mut argv = vec!["losat", "blastn", "-query", "q.fa", "-subject", "s.fa"];
-        argv.extend_from_slice(extra);
-        argv.extend_from_slice(&["-outfmt", "11"]);
-        let cli: Cli = try_parse_from(argv).ok()?;
-        match cli.command {
-            Commands::Blastn(args) => Some(args),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn the_option_lists_equal_those_of_ncbis_probes() {
-        let mut compared = 0;
-        for &(name, extra, expected) in CASES {
-            let args = parse(extra).unwrap_or_else(|| panic!("{name} {extra:?} does not parse"));
-            let dust = args.dust_filtering.clone();
-            let inputs = option_inputs(&args, dust.as_deref());
-            assert_eq!(
-                render(&algorithm_options(&inputs)),
-                expected,
-                "{name} {extra:?}"
-            );
-            compared += 1;
-        }
-        assert!(compared >= 27, "{compared}");
-    }
-
-    fn dust(ranges: &[(usize, usize)]) -> Vec<MaskedInterval> {
-        ranges
-            .iter()
-            .map(|&(start, end)| MaskedInterval::new(start, end))
-            .collect()
-    }
-
-    #[test]
-    fn lcase_mask_is_the_query_vector_mask() {
-        use crate::blastinput::fasta_reader::RecordSource;
-        // Lower case at 0..20 of the record, the range starts at 29: the lower case outside
-        // the range is kept, in record coordinates, once per strand.
-        let mut whole = vec![b'a'; 20];
-        whole.extend(std::iter::repeat_n(b'C', 280));
-        let mut record = FastaRecord::new("Query_1", b"q", &whole[29..]);
-        record.source = Some(Box::new(RecordSource {
-            defline: b">q".to_vec(),
-            uncut: Some(whole),
-            ..RecordSource::default()
-        }));
-        assert_eq!(
-            lcase_mask_intervals(&record, &[], 29, true, false, true, false),
-            vec![(0, 19), (0, 19)]
-        );
-        // Without -lcase_masking there is no user mask.
-        assert!(lcase_mask_intervals(&record, &[], 29, false, false, true, false).is_empty());
-        // DUST intervals of the range are mapped by the range's start, merged with the lower
-        // case when they overlap or abut, and sorted.
-        assert_eq!(
-            lcase_mask_intervals(
-                &record,
-                &dust(&[(0, 5), (30, 40)]),
-                20,
-                true,
-                false,
-                true,
-                false
-            ),
-            vec![(0, 24), (0, 24), (50, 59), (50, 59)]
-        );
-        // A DUST-only mask: ascending once on a single strand, descending with -strand minus,
-        // twice with both strands.
-        let plain = FastaRecord::new("Query_2", b"q", &[b'A'; 100]);
-        let intervals = dust(&[(5, 10), (20, 30)]);
-        assert_eq!(
-            lcase_mask_intervals(&plain, &intervals, 0, false, false, false, false),
-            vec![(5, 9), (20, 29)]
-        );
-        assert_eq!(
-            lcase_mask_intervals(&plain, &intervals, 0, false, false, false, true),
-            vec![(20, 29), (5, 9)]
-        );
-        assert_eq!(
-            lcase_mask_intervals(&plain, &intervals, 0, false, false, true, false),
-            vec![(5, 9), (5, 9), (20, 29), (20, 29)]
-        );
-        // A query with lower case is ascending even with -strand minus.
-        let mut lower = vec![b'A'; 100];
-        lower[50] = b'c';
-        let lower = FastaRecord::new("Query_3", b"q", &lower);
-        assert_eq!(
-            lcase_mask_intervals(&lower, &intervals, 0, true, false, false, true),
-            vec![(5, 9), (5, 9), (20, 29), (20, 29), (50, 50), (50, 50)]
-        );
-        // WindowMasker's masks replace the others: each interval twice (the plus and minus
-        // frames), in the masker's order, with every strand option (NCBI 2.17.0's archives of
-        // `-window_masker_db`, line NP M2).
-        for (both, minus) in [(true, false), (false, false), (false, true)] {
-            assert_eq!(
-                lcase_mask_intervals(&lower, &intervals, 3, true, true, both, minus),
-                vec![(8, 12), (8, 12), (23, 32), (23, 32)]
-            );
-        }
-    }
-
-    #[test]
-    fn the_service_follows_the_task() {
-        for (task, service) in [
-            ("megablast", "megablast"),
-            ("dc-megablast", "megablast"),
-            ("blastn", "plain"),
-            ("blastn-short", "plain"),
-        ] {
-            assert_eq!(options::service(Program::Blastn, task), service);
-        }
-    }
-
-    #[test]
-    fn error_lines_are_ncbis_error_texts_only() {
-        let native = |message: &str| {
-            anyhow::Error::from(crate::cli::NativeError {
-                exit: 1,
-                message: message.to_string(),
-            })
-        };
-        let lines = error_lines(
-            &native(
-                "BLAST query/options error: bad  option\nPlease refer to the BLAST+ user manual.\n",
-            ),
-            false,
+    fn runs(program: EProgram) -> bool {
+        matches!(
+            program,
+            EProgram::Blastn | EProgram::Megablast | EProgram::DiscMegablast
         )
-        .unwrap();
-        assert_eq!(
-            lines,
-            vec![
-                (ERROR, b"BLAST query/options error: bad option".to_vec()),
-                (ERROR, b"Please refer to the BLAST+ user manual.".to_vec()),
-            ]
+    }
+
+    fn imports(&self) -> bool {
+        self.import_search_strategy.is_some() && self.import.is_none()
+    }
+
+    fn defaults() -> Result<Self> {
+        match import::defaults_of("blastn")? {
+            crate::cli::Commands::Blastn(args) => Ok(args),
+            _ => unreachable!("the arguments of blastn"),
+        }
+    }
+
+    fn kept(self) -> import::Kept {
+        let given = self.given.list().to_vec();
+        let mb_index = import::MbIndexRequest::of(
+            self.use_index,
+            &self.task,
+            self.subject.is_some(),
+            self.index_name.as_deref(),
+            self.db.as_deref(),
         );
-        assert!(error_lines(&native("Command line argument error: x\n"), false).is_none());
-        let subject = error_lines(
-            &native("Command line argument error: Argument \"subject\". File is not accessible:  `a.fa'\n"),
-            true,
-        )
-        .unwrap();
-        assert_eq!(
-            subject,
-            vec![(
-                ERROR,
-                b"Command line argument error: Argument \"subject\". File is not accessible: `a.fa'".to_vec()
-            )]
-        );
-        assert!(error_lines(&anyhow::anyhow!("unsupported by LOSAT"), false).is_none());
-        // `CATCH_ALL`'s report of a `std::exception` (exit status 255, blast_app_util.hpp:260-263):
-        // one error message (line RG D3-1, `Error: vector::reserve` of the `-in_pssm` reader).
-        let std_exception =
-            anyhow::Error::from(crate::cli::NativeError::std_exception("vector::reserve"));
-        assert_eq!(
-            error_lines(&std_exception, false).unwrap(),
-            vec![(ERROR, b"Error: vector::reserve".to_vec())]
-        );
-        // A text with `Error: ` and another exit status is not one of `CATCH_ALL`'s reports.
-        assert!(error_lines(&native("Error: something\n"), false).is_none());
+        import::Kept {
+            path: self.import_search_strategy.expect("an import"),
+            given,
+            query: self.query,
+            query_loc: self.query_loc,
+            strand: Some(self.strand),
+            lcase_masking: self.lcase_masking,
+            parse_deflines: self.parse_deflines,
+            id_scope: self.id_scope,
+            out: self.out,
+            outfmt: self.outfmt,
+            show_gis: self.show_gis,
+            html: self.html,
+            num_descriptions: self.num_descriptions,
+            num_alignments: self.num_alignments,
+            max_target_seqs: self.max_target_seqs.map(|n| n as i64),
+            formatting: self.formatting,
+            num_threads: self.num_threads as i64,
+            mt_mode: self.mt_mode,
+            database: import::KeptDatabase::given(
+                self.db,
+                self.subject,
+                self.subject_loc,
+                self.db_filter,
+                self.db_mask,
+                self.dbsize,
+            ),
+            use_index: self.use_index == Some(true),
+            mb_index,
+        }
+    }
+
+    fn keep(&mut self, kept: import::Kept) -> Result<()> {
+        self.query = kept.query;
+        self.query_loc = kept.query_loc;
+        if let Some(strand) = kept.strand {
+            self.strand = strand;
+        }
+        self.lcase_masking = kept.lcase_masking;
+        self.parse_deflines = kept.parse_deflines;
+        self.id_scope = kept.id_scope;
+        self.out = kept.out;
+        self.outfmt = kept.outfmt;
+        self.show_gis = kept.show_gis;
+        self.html = kept.html;
+        self.num_descriptions = kept.num_descriptions;
+        self.num_alignments = kept.num_alignments;
+        self.max_target_seqs = kept
+            .max_target_seqs
+            .map(|n| usize::try_from(n).unwrap_or(0));
+        self.formatting = kept.formatting;
+        self.num_threads = usize::try_from(kept.num_threads).unwrap_or(1);
+        self.mt_mode = kept.mt_mode;
+        Ok(())
+    }
+
+    fn fields(&mut self) -> import::Fields<'_> {
+        import::Fields {
+            import_search_strategy: &mut self.import_search_strategy,
+            db: &mut self.db,
+            subject: &mut self.subject,
+            subject_loc: &mut self.subject_loc,
+            db_filter: &mut self.db_filter,
+            db_mask: &mut self.db_mask,
+            dbsize: &mut self.dbsize,
+            searchsp: &mut self.searchsp,
+            formatting: &mut self.formatting,
+            import: &mut self.import,
+        }
+    }
+
+    fn set_task(&mut self, task: &str) {
+        self.task = task.to_string();
+    }
+
+    fn set(&mut self, setter: &Setter, app: Program) -> Result<bool> {
+        match setter {
+            Setter::EvalueThreshold(v) => self.evalue = Some(*v),
+            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3832-3835
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1313-1319
+            // A size below 1 is 0 in the unsigned field, which the options' check after the
+            // import (`scoring.rs`) refuses as NCBI's refuses every size below 1.
+            Setter::WordSize(n) => self.word_size = Some(usize::try_from(*n).unwrap_or(0)),
+            Setter::WindowSize(n) => self.window_size = Some(*n),
+            Setter::MatchReward(n) => self.reward = Some(*n),
+            Setter::MismatchPenalty(n) => self.penalty = Some(*n),
+            Setter::GapOpeningCost(n) => self.gap_open = Some(*n),
+            Setter::GapExtensionCost(n) => self.gap_extend = Some(*n),
+            Setter::GapXDropoff(v) => self.xdrop_gap = Some(*v),
+            Setter::GapXDropoffFinal(v) => self.xdrop_gap_final = Some(*v),
+            Setter::CullingLimit(n) => self.culling_limit = Some(*n),
+            Setter::MaxHspsPerSubject(n) => {
+                self.max_hsps_per_subject = usize::try_from(*n).ok().filter(|n| *n > 0)
+            }
+            Setter::QueryCovHspPerc(v) => self.qcov_hsp_perc = Some(*v),
+            Setter::PercentIdentity(v) => self.percent_identity = Some(*v),
+            Setter::SubjectBestHit => self.subject_besthit = true,
+            Setter::BestHitOverhang(v) => self.best_hit_overhang = Some(*v),
+            Setter::BestHitScoreEdge(v) => self.best_hit_score_edge = Some(*v),
+            Setter::MaskAtHash(on) => self.soft_masking = Some(*on),
+            Setter::GappedMode(gapped) => self.ungapped = !*gapped,
+            Setter::WindowMaskerTaxId(n) => self.window_masker_taxid = Some(*n),
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_builder.cpp:458-462
+            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1967-1993
+            // The strategy's query strand (`Blast4-strand-type`: forward 1, reverse 2, both 3)
+            // with the command line's `-strand`, which `keep` set: a strategy's single strand
+            // where the command line searches both, the command line's where the strategy
+            // searches both or the same one. LOSAT refuses the other combinations.
+            Setter::StrandOption(n) => match (*n, self.strand.as_str()) {
+                (3, _) => {}
+                (1, "both" | "plus") => self.strand = "plus".to_string(),
+                (2, "both" | "minus") => self.strand = "minus".to_string(),
+                _ => return Err(import::Start::unported_setter(setter, app.name())),
+            },
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn finish(&mut self, collected: import::Collected, run: &import::ImportRun) -> Result<()> {
+        let program = run.app.name();
+        collected.no_seg(program)?;
+        collected.no_composition(program)?;
+        if let Some(value) = collected.dust.value() {
+            self.dust_filtering = Some(value.into());
+        }
+        // The repeat filter's database is `-filtering_db`'s (`repeat_filter`): the run looks it
+        // up as the command line's.
+        if let Some(database) = collected.repeat {
+            self.filtering_db = database.map(Into::into);
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:701-704
+        // `-no_greedy` sets both algorithms to dynamic programming; the greedy pair is
+        // megablast's default (the task's pair where the strategy sets one algorithm only).
+        let task_algorithm = i32::from(self.task == "megablast");
+        if collected.extension.is_some() || collected.traceback.is_some() {
+            match (
+                collected.extension.unwrap_or(task_algorithm),
+                collected.traceback.unwrap_or(task_algorithm),
+            ) {
+                (0, 0) => self.no_greedy = true,
+                (1, 1) if self.task == "megablast" => {}
+                pair => self.strategy_algorithms = Some(pair),
+            }
+        }
+        match (collected.template_type, collected.template_length) {
+            (None, None) => {}
+            (Some(kind), Some(length)) => {
+                self.template_type = Some(match kind {
+                    0 => super::disc_lookup::DiscWordType::Coding,
+                    1 => super::disc_lookup::DiscWordType::Optimal,
+                    2 => super::disc_lookup::DiscWordType::TwoTemplates,
+                    // NCBI's options check refuses it (`scoring::check_scoring_options`); the
+                    // search never starts.
+                    _ => {
+                        self.strategy_template_type = Some(kind);
+                        super::disc_lookup::DiscWordType::Coding
+                    }
+                });
+                self.template_length = Some(length);
+            }
+            _ => {
+                return Err(import::Start::unported(
+                    "a search strategy with a template type or length alone",
+                    program,
+                ))
+            }
+        }
+        Ok(())
+    }
+
+    fn into_command(self) -> crate::cli::Commands {
+        crate::cli::Commands::Blastn(self)
     }
 }
+
+#[cfg(test)]
+#[path = "archive_tests.rs"]
+mod tests;

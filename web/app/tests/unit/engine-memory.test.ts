@@ -4,16 +4,18 @@
 // With LOSAT_WEB_REACTORS, the serial reactor also runs one search per program with its
 // heap above 2 GiB and gives the bytes of an ordinary instance.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { instantiateSerial } from 'losat';
 import { OUTPUT_FORMATS } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
+import { readReactors, sha256Hex } from '../../../packages/losat/build/reactors';
 import { MemoryKeeper } from '../../../packages/losat/src/infra/engine-worker/memory-keeper';
-import type { KeeperGrown } from '../../../packages/losat/src/infra/engine-worker/protocol';
+import { EngineSignals, SIGNAL_BYTES } from '../../../packages/losat/src/infra/engine-worker/signals';
 import { ReactorAbi, ROLE_QUERY, ROLE_SUBJECT, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
 import {
   candidateMaximums,
@@ -207,17 +209,110 @@ describe('endWaits', () => {
     endWaits(plain);
     expect(new Int32Array(plain.buffer)[ENDING]).toBe(0);
   });
+
+  it('operates on relocated .bss guard cells without touching low stack memory [0..1024)', async () => {
+    const bssBase = 1_048_576;
+    const memory = new WebAssembly.Memory({ initial: 20, maximum: 20, shared: true });
+    const view = new Int32Array(memory.buffer);
+    const bssTable = (bssBase + WAIT_TABLE_ADDRESS) / 4;
+    const bssEnding = (bssBase + WAITS_ENDING_ADDRESS) / 4;
+    const worker = new NodeWorker(
+      `const { workerData, parentPort } = require('node:worker_threads');
+       const view = new Int32Array(workerData.buffer);
+       Atomics.store(view, workerData.table + 5, workerData.address + 1);
+       const result = Atomics.wait(view, workerData.address >> 2, 0);
+       Atomics.store(view, workerData.table + 5, 0);
+       parentPort.postMessage(result);`,
+      { eval: true, workerData: { buffer: memory.buffer, table: bssTable, address: 4096 } },
+    );
+    const woken = new Promise((resolve) => worker.once('message', resolve));
+    while (Atomics.load(view, bssTable + 5) === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    endWaits(memory, undefined, bssBase);
+    expect(await woken).toBe('ok');
+    expect(Atomics.load(view, bssEnding)).toBe(1);
+    expect([...new Uint8Array(memory.buffer, 0, 1024)].every((b) => b === 0)).toBe(true);
+    await worker.terminate();
+  });
 });
 
-// Line WQA's sweep, D8 (2026-11-20): the keeper opened a BroadcastChannel, which Firefox refuses with SecurityError where
-// the site's data is blocked; it listens on its link now (link.ts). The browser here refuses BroadcastChannel.
+describe('readReactors', () => {
+  function minimalReactorsDir(cellsBase?: number): string {
+    const uleb = (v: number): number[] => {
+      const out: number[] = [];
+      do {
+        const b = v & 0x7f;
+        v = Math.floor(v / 128);
+        out.push(b | (v ? 0x80 : 0));
+      } while (v);
+      return out;
+    };
+    const sleb = (v: number): number[] => {
+      const out: number[] = [];
+      for (;;) {
+        const b = v & 0x7f;
+        v >>= 7;
+        const done = (v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0);
+        out.push(b | (done ? 0 : 0x80));
+        if (done) return out;
+      }
+    };
+    const str = (s: string) => {
+      const b = [...new TextEncoder().encode(s)];
+      return [...uleb(b.length), ...b];
+    };
+    const sec = (id: number, payload: number[]) => [id, ...uleb(payload.length), ...payload];
+    const serial = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+    const exportsList = [[...str('grow'), 0, 1]];
+    if (cellsBase !== undefined) exportsList.push([...str('__losat_wasm_guard_cells'), 3, 0]);
+    const threads = new Uint8Array([
+      0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+      ...sec(1, [2, 0x60, 0, 1, 0x7f, 0x60, 1, 0x7f, 1, 0x7f]),
+      ...sec(2, [
+        2,
+        ...str('env'), ...str('memory'), 2, 3, ...uleb(20), ...uleb(64),
+        ...str('wasi_snapshot_preview1'), ...str('sched_yield'), 0, 0,
+      ]),
+      ...sec(3, [1, 1]),
+      ...(cellsBase === undefined ? [] : sec(6, [1, 0x7f, 0, 0x41, ...sleb(cellsBase), 0x0b])),
+      ...sec(7, [exportsList.length, ...exportsList.flat()]),
+      ...sec(10, [1, 6, 0, 0x20, 0, 0x40, 0, 0x0b]),
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), 'losat-read-reactors-'));
+    writeFileSync(join(dir, 'losat-web-serial.wasm'), serial);
+    writeFileSync(join(dir, 'losat-web-threads.wasm'), threads);
+    writeFileSync(
+      join(dir, 'artifacts.json'),
+      JSON.stringify({ artifacts: { serial: { sha256: sha256Hex(serial) }, threads: { sha256: sha256Hex(threads) } } }),
+    );
+    return dir;
+  }
+
+  it('refuses a threaded reactor without a __losat_wasm_guard_cells reservation at or above 1 MiB', () => {
+    for (const bad of [undefined, 65_536]) {
+      const dir = minimalReactorsDir(bad);
+      try {
+        expect(() => readReactors(dir)).toThrow(/lacks a __losat_wasm_guard_cells reservation at or above 1048576 bytes/);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    const okDir = minimalReactorsDir(1_048_576);
+    try {
+      const built = readReactors(okDir);
+      expect(built.threads.sha256).not.toBe(built.threads.artifactSha256);
+    } finally {
+      rmSync(okDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('MemoryKeeper', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  /** The keeper's link: the keeper's end, and the main thread's, which answers the hello as the Gateway does (answerLink). */
-  function keeperLink(): { readonly port: MessagePort; readonly gateway: MessagePort; readonly received: unknown[] } {
+  function keeperSignals() {
     vi.stubGlobal(
       'BroadcastChannel',
       class {
@@ -226,51 +321,42 @@ describe('MemoryKeeper', () => {
         }
       },
     );
-    const channel = new MessageChannel();
-    const received: unknown[] = [];
-    channel.port2.onmessage = (event: MessageEvent<{ type?: string }>) => {
-      if (event.data?.type === 'hello') channel.port2.postMessage({ type: 'hello' });
-      else received.push(event.data);
-    };
-    return { port: channel.port1, gateway: channel.port2, received };
+    const buffer = new SharedArrayBuffer(SIGNAL_BYTES);
+    const signals = new EngineSignals(buffer);
+    const host = signals.nextHost();
+    return { buffer, signals, host };
   }
 
-  async function grown(received: unknown[]): Promise<void> {
-    for (let i = 0; i < 1000 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 1));
-    expect(received).toEqual<KeeperGrown[]>([{ type: 'grown' }]);
-  }
-
-  it('is ready once its link carried messages both ways, then grows the memory to its maximum when asked there, and answers there', async () => {
+  it('grows the memory to its maximum when asked on the shared buffer, and answers there', async () => {
     const keeper = new MemoryKeeper();
     const memory = new WebAssembly.Memory({ initial: 1, maximum: 6, shared: true });
-    const { port, gateway, received } = keeperLink();
+    const { buffer, signals, host } = keeperSignals();
     try {
-      // The answer to its hello came back: the link carries messages also while the Engine worker runs synchronously.
-      expect(await keeper.receive({ type: 'keep', memory, maximumPages: 6, port })).toEqual({ type: 'ready' });
-      gateway.postMessage({ type: 'grow' });
-      await grown(received);
+      expect(keeper.receive({ type: 'keep', memory, maximumPages: 6, signals: buffer, host })).toEqual({ type: 'ready' });
+      expect(await signals.grow()).toBe(true);
       expect(memory.buffer.byteLength).toBe(6 * PAGE);
       // and ended the waits of the memory's threads (endWaits).
       expect(Atomics.load(new Int32Array(memory.buffer), WAITS_ENDING_ADDRESS / 4)).toBe(1);
     } finally {
-      gateway.close();
-      keeper.close();
+      signals.close();
     }
   });
 
-  it('is not ready while no answer to its hello came', async () => {
+  it('ignores a grow request once a newer host has taken over', async () => {
     const keeper = new MemoryKeeper();
     const memory = new WebAssembly.Memory({ initial: 1, maximum: 6, shared: true });
-    const channel = new MessageChannel();
-    let ready = false;
-    void keeper.receive({ type: 'keep', memory, maximumPages: 6, port: channel.port1 }).then(() => (ready = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(ready).toBe(false);
-    channel.port2.postMessage({ type: 'hello' });
-    for (let i = 0; i < 1000 && !ready; i++) await new Promise((resolve) => setTimeout(resolve, 1));
-    expect(ready).toBe(true);
-    channel.port2.close();
-    keeper.close();
+    const { buffer, signals, host } = keeperSignals();
+    try {
+      expect(keeper.receive({ type: 'keep', memory, maximumPages: 6, signals: buffer, host })).toEqual({ type: 'ready' });
+      signals.nextHost();
+      const growPromise = signals.grow();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(memory.buffer.byteLength).toBe(1 * PAGE);
+      signals.close();
+      expect(await growPromise).toBe(false);
+    } finally {
+      signals.close();
+    }
   });
 
   it('answers also when the grow throws: the Gateway ends the runtime only on the answer', async () => {
@@ -280,14 +366,12 @@ describe('MemoryKeeper', () => {
         throw new Error('not readable');
       },
     } as unknown as WebAssembly.Memory;
-    const { port, gateway, received } = keeperLink();
+    const { buffer, signals, host } = keeperSignals();
     try {
-      await keeper.receive({ type: 'keep', memory: broken, maximumPages: 6, port });
-      gateway.postMessage({ type: 'grow' });
-      await grown(received);
+      keeper.receive({ type: 'keep', memory: broken, maximumPages: 6, signals: buffer, host });
+      expect(await signals.grow()).toBe(true);
     } finally {
-      gateway.close();
-      keeper.close();
+      signals.close();
     }
   });
 });
@@ -349,7 +433,7 @@ describe('pointers of 2 GiB or more', () => {
     const response = TWO_GIB + PAGE;
     const failure = TWO_GIB + 2 * PAGE;
     const json = new TextEncoder().encode('{"handle": 7, "records": [{"id": "a", "length": 4}]}');
-    const message = new TextEncoder().encode('BLAST query error');
+    const message = new TextEncoder().encode('LOSAT query error');
     const calls: number[][] = [];
     const ref: { abi?: ReactorAbi } = {};
     const exports = {
@@ -359,8 +443,8 @@ describe('pointers of 2 GiB or more', () => {
         calls.push([ptr, len]);
         return 0;
       },
-      losat_web2_register: (programPtr: number, programLen: number, role: number, ptr: number, len: number) => {
-        calls.push([programPtr, programLen, role, ptr, len]);
+      losat_web2_register: (programPtr: number, programLen: number, role: number, dataLoaders: number, parseDeflines: number, ptr: number, len: number) => {
+        calls.push([programPtr, programLen, role, dataLoaders, parseDeflines, ptr, len]);
         new Uint8Array(memory.buffer, response, json.length).set(json);
         ref.abi!.emit(2, signed(response), json.length);
         return 7;
@@ -375,12 +459,12 @@ describe('pointers of 2 GiB or more', () => {
     } as unknown as AbiExports;
     ref.abi = new ReactorAbi(exports);
     expect(signed(input)).toBeLessThan(0);
-    expect(ref.abi.register('blastn', 1, new Uint8Array([62, 97, 10, 65]))).toEqual({ handle: 7, records: [{ id: 'a', length: 4 }] });
+    expect(ref.abi.register('blastn', 1, true, false, new Uint8Array([62, 97, 10, 65]))).toEqual({ handle: 7, records: [{ id: 'a', length: 4 }] });
     // The input bytes are at the unsigned address (the last argument written stays there).
     expect([...new Uint8Array(memory.buffer, input, 4)]).toEqual([62, 97, 10, 65]);
     // The engine receives the pointers it gave; as i32 they are the same bits.
-    expect(calls[0]!.map(signed)).toEqual([signed(input), 6, 1, signed(input), 4]);
-    expect(ref.abi.validate(['blastn'])).toBe('BLAST query error');
+    expect(calls[0]!.map(signed)).toEqual([signed(input), 6, 1, 1, 0, signed(input), 4]);
+    expect(ref.abi.validate(['blastn'])).toEqual({ ok: false, message: 'LOSAT query error' });
   });
 });
 
@@ -433,8 +517,8 @@ describe.skipIf(reactors === undefined)('the serial reactor with its heap above 
   /** SHA-256 and length of every stream of one search. */
   function search(abi: ReactorAbi, testCase: (typeof CASES)[number]): Record<number, { sha256: string; bytes: number }> {
     const [program, ...options] = testCase.argv;
-    const query = abi.register(program, ROLE_QUERY, readFileSync(resolve(LOSAT, testCase.query)));
-    const subject = abi.register(program, ROLE_SUBJECT, readFileSync(resolve(LOSAT, testCase.subject)));
+    const query = abi.register(program, ROLE_QUERY, true, false, readFileSync(resolve(LOSAT, testCase.query)));
+    const subject = abi.register(program, ROLE_SUBJECT, true, false, readFileSync(resolve(LOSAT, testCase.subject)));
     const streams = new Map<number, Uint8Array[]>();
     const argv = [program, '-query', testCase.query, '-subject', testCase.subject, ...options, '-num_threads', '1'];
     abi.run(argv, query.handle, subject.handle, (stream, bytes) => streams.set(stream, [...(streams.get(stream) ?? []), bytes.slice()]));

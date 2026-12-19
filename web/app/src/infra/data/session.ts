@@ -5,6 +5,7 @@
 // tmp/ whose lock nobody holds. Running, stopped (frozen or in the background) and
 // older-release tabs keep their locks, so their data stays. Time stamps are never used,
 // and without Web Locks nothing is removed.
+import { failureName, isInstanceOf, UNREADABLE_FAILURE } from 'losat/domain';
 import { MEMORY_RESULTS_CAPACITY_BYTES, type CleanupState } from '../../ports/data';
 import { isStorageFull, MEMORY_FULL_MESSAGE, StorageFullError, type BlockStore } from './block-store';
 import { MemoryBlockStore } from './memory-block-store';
@@ -14,13 +15,16 @@ export const TMP_DIRECTORY = 'tmp';
 /** Lock name prefix; shared by every release so that an older tab keeps its data. */
 export const SESSION_LOCK_PREFIX = 'losat-web:tmp:';
 
-/** The part of the Web Locks API (`navigator.locks`) that sessions use. */
+/** The part of the Web Locks API (`navigator.locks`) that sessions and saved-counts stores use. */
 export interface SessionLocks {
   request(
     name: string,
-    options: { readonly ifAvailable?: boolean },
+    options: { readonly ifAvailable?: boolean; readonly mode?: 'exclusive' | 'shared' },
     callback: (lock: object | null) => Promise<void>,
   ): Promise<unknown>;
+  query?(): Promise<{
+    readonly held?: ReadonlyArray<{ readonly name?: string; readonly mode?: 'exclusive' | 'shared' }>;
+  }>;
 }
 
 /** The directories of the working sessions (tmp/ in OPFS). */
@@ -41,7 +45,7 @@ export function holdSessionLock(locks: SessionLocks, token: string): Promise<voi
         resolve();
         return new Promise<void>(() => {});
       })
-      .catch((error: unknown) => reject(errorName(error) === 'SecurityError' ? new StorageRefusedError(error) : error));
+      .catch((error: unknown) => reject(failureName(error) === 'SecurityError' ? new StorageRefusedError(error) : error));
   });
 }
 
@@ -162,6 +166,18 @@ export interface DataSessionEnv {
   /** `navigator.locks`, or undefined where the browser has no Web Locks. */
   readonly locks: SessionLocks | undefined;
   readonly opfs: OpfsAccess;
+  /**
+   * Told once, before the storage is tried, whether the session holds its lock: its name once held (`DataSession.lock`),
+   * or undefined when it holds none. The Data worker answers no call before that (data-worker/serve.ts): the page learns
+   * from the lock's release that the worker ended (gateway.ts), so it must have it before it relies on an answer.
+   */
+  readonly lockKnown?: (lock: string | undefined) => void;
+  /**
+   * Told once, before the check of the session's own directory (`OpfsAccess.open`), whether the session reached the site's
+   * storage: true once it holds its lock and has opened tmp/ (`space()`), false once it keeps its data in memory without
+   * having reached it. The saved Example sets and counts open then (saved-store.ts).
+   */
+  readonly reachedKnown?: (reached: boolean) => void;
 }
 
 export interface DataSession {
@@ -179,6 +195,34 @@ export interface DataSession {
   readonly cleanup: Promise<CleanupState>;
 }
 
+/** A session's start (beginDataSession): its lock's step, the step that reaches the storage, and the session. */
+export interface DataSessionStart {
+  /** The lock's name once held, or undefined once the session holds none (DataSessionEnv.lockKnown) or failed to start. */
+  readonly lock: Promise<string | undefined>;
+  /** Whether the session reached the site's storage, before the check of its own directory (DataSessionEnv.reachedKnown). */
+  readonly reached: Promise<boolean>;
+  readonly session: Promise<DataSession>;
+}
+
+/**
+ * startDataSession, with its lock's step and the step that reaches the storage as promises of their own, before the
+ * storage is checked (the Data worker's serve.ts and saved-store.ts).
+ */
+export function beginDataSession(env: Omit<DataSessionEnv, 'lockKnown' | 'reachedKnown'>): DataSessionStart {
+  let known!: (lock: string | undefined) => void;
+  const lock = new Promise<string | undefined>((resolve) => (known = resolve));
+  let reachedKnown!: (reached: boolean) => void;
+  const reached = new Promise<boolean>((resolve) => (reachedKnown = resolve));
+  const session = startDataSession({ ...env, lockKnown: known, reachedKnown });
+  // A start that failed before these steps were known (not reachable today: startDataSession catches its failures) holds
+  // no lock and did not reach the storage.
+  session.catch(() => {
+    known(undefined);
+    reachedKnown(false);
+  });
+  return { lock, reached, session };
+}
+
 /**
  * Starts a working session. It holds its lock, then chooses the storage by trying OPFS
  * (never by browser name), and removes abandoned sessions in the background. A tab keeps
@@ -190,6 +234,8 @@ export interface DataSession {
 export async function startDataSession(env: DataSessionEnv): Promise<DataSession> {
   const { locks, token } = env;
   if (locks === undefined) {
+    env.lockKnown?.(undefined);
+    env.reachedKnown?.(false);
     const missing = new StorageUnsupportedError('this browser has no Web Locks API');
     return memorySession(
       { reason: UNSUPPORTED_REASON, error: detail(missing) },
@@ -199,6 +245,8 @@ export async function startDataSession(env: DataSessionEnv): Promise<DataSession
   try {
     await holdSessionLock(locks, token);
   } catch (error) {
+    env.lockKnown?.(undefined);
+    env.reachedKnown?.(false);
     // Refused (StorageRefusedError), as space() can be; any other failure leaves the storage untried.
     // Either way no other tab was asked, so nothing is said of them: the page said "the browser could
     // not tell whether other tabs still use it" where the browser had refused this site's storage
@@ -206,18 +254,21 @@ export async function startDataSession(env: DataSessionEnv): Promise<DataSession
     return memorySession(fallbackOf(error, UNRESERVED_REASON), STORAGE_UNREACHED);
   }
   const lock = SESSION_LOCK_PREFIX + token;
+  env.lockKnown?.(lock);
   let space: SessionSpace;
   try {
     space = await env.opfs.space();
   } catch (error) {
+    env.reachedKnown?.(false);
     return memorySession(fallbackOf(error, UNOPENED_REASON), STORAGE_UNREACHED, lock);
   }
+  env.reachedKnown?.(true);
   const reclaim = () =>
     reclaimAbandonedSessions(readable(space), locks, token).then(
       (removedSessions): CleanupState => ({ state: 'done', removedSessions }),
       (error: unknown): CleanupState => ({
         state: 'unavailable',
-        reason: error instanceof SessionsUnreadableError ? UNREADABLE_CLEANUP : LOCK_FAILED_CLEANUP,
+        reason: isInstanceOf(error, SessionsUnreadableError) ? UNREADABLE_CLEANUP : LOCK_FAILED_CLEANUP,
         error: detail(error),
       }),
     );
@@ -256,9 +307,9 @@ function memorySession(fallback: Fallback, cleanup: CleanupState, lock?: string)
 /** The reason for a failure of OPFS; `otherwise` is what any other failure at that step means. */
 function fallbackOf(error: unknown, otherwise: string): Fallback {
   const reason =
-    error instanceof StorageRefusedError
+    isInstanceOf(error, StorageRefusedError)
       ? REFUSED_REASON
-      : error instanceof StorageUnsupportedError
+      : isInstanceOf(error, StorageUnsupportedError)
         ? UNSUPPORTED_REASON
         : isStorageFull(error)
           ? FULL_REASON
@@ -282,21 +333,25 @@ function readable(space: SessionSpace): SessionSpace {
  * (StorageRefusedError, StorageFullError, SessionsUnreadableError keep it as their cause).
  */
 export function detail(error: unknown): string {
-  let inner = error;
-  while (inner instanceof Error && inner.cause !== undefined && isWrapper(inner)) inner = inner.cause;
-  if (inner instanceof Error || (typeof inner === 'object' && inner !== null)) {
-    const { name, message } = inner as { name?: unknown; message?: unknown };
-    const text = typeof message === 'string' ? message : '';
-    const label = typeof name === 'string' && name !== '' ? name : 'Error';
-    return text === '' ? label : `${label}: ${text}`;
+  try {
+    let inner = error;
+    while (isInstanceOf(inner, Error) && inner.cause !== undefined && isWrapper(inner)) inner = inner.cause;
+    if (isInstanceOf(inner, Error) || (typeof inner === 'object' && inner !== null)) {
+      // The name and the message are read on their own, as failureText does: a name that cannot be read gives "Error".
+      const name = failureName(inner);
+      const { message } = inner as { message?: unknown };
+      const text = typeof message === 'string' ? message : '';
+      const label = typeof name === 'string' && name !== '' ? name : 'Error';
+      return text === '' ? label : `${label}: ${text}`;
+    }
+    return String(inner);
+  } catch {
+    // A reason whose message or string form cannot be read (a revoked Proxy, a getter that throws): failureText's words.
+    return UNREADABLE_FAILURE;
   }
-  return String(inner);
 }
 
 function isWrapper(error: Error): boolean {
   return error instanceof StorageRefusedError || error instanceof StorageFullError || error instanceof SessionsUnreadableError;
 }
 
-function errorName(error: unknown): unknown {
-  return typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined;
-}

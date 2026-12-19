@@ -1,0 +1,4 @@
+qaccver,saccver,pident,length,mismatch,gapopen,qstart,qend,sstart,send,evalue,bitscore
+9,AB000011.1,0.000,0,0,0,0,0,0,0,0.0,739
+9,AB000012.1,0.000,0,0,0,0,0,0,0,0.0,684
+9,AB000013.2,0.000,0,0,0,0,0,0,0,1.14e-106,370

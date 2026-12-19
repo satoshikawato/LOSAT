@@ -1,0 +1,11 @@
+# macOS 15.8 (GitHub runners macos-15 arm64 and macos-15-intel x64: the same results), 2026-12-10, line RL4 probe
+# run 48470506653: a C++ program (Apple clang, the system's libc++) inserts the same line of L bytes (L-1 'a' and a
+# newline) again and again into `std::cout` or into a `std::ofstream` of "/dev/stdout", its standard output being a
+# regular file (st_blksize 4096), and after each insertion reads the file's size (fstat). columns: stream, L, the
+# first six insertions after which the file grew, as insertion:size (size = the bytes written so far).
+cout	1	4097:4096 8193:8192 12289:12288 16385:16384 20481:20480 24577:24576
+cout	70	59:4096 118:8192 176:12288 235:16384 293:20480 352:24576
+cout	5000	1:4096 2:8192 3:12288 4:16384 5:24576 6:28672
+ofstream	1	4097:4096 8193:8192 12289:12288 16385:16384 20481:20480 24577:24576
+ofstream	70	59:4096 118:8192 176:12288 235:16384 293:20480 352:24576
+ofstream	5000	1:4096 2:8192 3:12288 4:16384 5:24576 6:28672

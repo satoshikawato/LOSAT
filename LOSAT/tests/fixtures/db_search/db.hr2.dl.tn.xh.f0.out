@@ -1,0 +1,151 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: dlnA.fa; dlnB.fa; dlnC.fa
+           3 sequences; 720 total letters
+
+
+
+Query= qX
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in Y                                               169     6e-62
+HB_000001.1 H protein                                                 11.2    8.1  
+
+
+>YA_000001.1 Y protein
+ XX_000001.1 X copy in Y
+Length=240
+
+ Score = 169 bits (429),  Expect = 6e-62, Method: Compositional matrix adjust.
+ Identities = 4/80 (5%), Positives = 12/80 (15%), Gaps = 0/80 (0%)
+ Frame = +1
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+                    +      +        + T         R   ++       D     +    
+Sbjct  1    SKTNFPANSKRYIVAYFRNGMHCWHDTMPDACTIDQREQFVMYVGCVGTDPYQYSSYPVA  180
+
+Query  61   ELPDAAHHCSPPQDWHKMDL  80
+            +  +          W     
+Sbjct  181  DHKNNPLEKIMNNTWTGAPQ  240
+
+
+ Score = 14.2 bits (25),  Expect = 0.65, Method: Compositional matrix adjust.
+ Identities = 1/13 (8%), Positives = 2/13 (15%), Gaps = 0/13 (0%)
+ Frame = -2
+
+Query  41   ILSADRKQVDKMI  53
+              S   +      
+Sbjct  155  YGSVPTQPTYITN  117
+
+
+ Score = 11.9 bits (19),  Expect = 5.2, Method: Compositional matrix adjust.
+ Identities = 0/6 (0%), Positives = 1/6 (17%), Gaps = 0/6 (0%)
+ Frame = -3
+
+Query  35  RMRWHT  40
+            +    
+Sbjct  34  NV*S*P  17
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=240
+
+ Score = 11.2 bits (17),  Expect = 8.1, Method: Compositional matrix adjust.
+ Identities = 3/3 (100%), Positives = 3/3 (100%), Gaps = 0/3 (0%)
+ Frame = +3
+
+Query  18   VCY  20
+            VCY
+Sbjct  180  VCY  188
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.138    0.510    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+Query= qH
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+HB_000001.1 H protein                                                 167     8e-61
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=240
+
+ Score = 167 bits (422),  Expect = 8e-61, Method: Compositional matrix adjust.
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
+ Frame = +1
+
+Query  1    KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  60
+            KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW
+Sbjct  1    KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  180
+
+Query  61   SVIWIHNFDQRPAQCIFSRK  80
+            SVIWIHNFDQRPAQCIFSRK
+Sbjct  181  SVIWIHNFDQRPAQCIFSRK  240
+
+
+ Score = 11.2 bits (17),  Expect = 9.1, Method: Compositional matrix adjust.
+ Identities = 3/9 (33%), Positives = 4/9 (44%), Gaps = 0/9 (0%)
+ Frame = -3
+
+Query  70   QRPAQCIFS  78
+            Q    CI+ 
+Sbjct  184  QTKTVCIYG  158
+
+
+
+Lambda      K        H        a         alpha
+   0.330    0.142    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+  Database: dlnA.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnB.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnC.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

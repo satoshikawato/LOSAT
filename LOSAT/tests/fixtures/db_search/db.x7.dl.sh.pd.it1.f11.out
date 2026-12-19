@@ -1,0 +1,178 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "delta_blast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "myprof"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|myprof my pd query"
+                  }
+                }
+              },
+              title "my pd query"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 18,
+              seq-data ncbieaa "KTPAIRLLDKAKIPYELH"
+            }
+          }
+        }
+      },
+      subject database "tests/db_search/x7r/dommain",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "InclusionThreshold",
+          value real { 2, 10, -3 }
+        },
+        {
+          name "PseudoCountWeight",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 1
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "GapTrigger",
+          value real { 22, 10, 0 }
+        },
+        {
+          name "DomainInclusionThreshold",
+          value real { 5, 10, -2 }
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 1080
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 68
+          },
+          {
+            id str "blast_score",
+            value int 68
+          },
+          {
+            id str "e_value",
+            value real { 422781425496782, 10, -23 }
+          },
+          {
+            id str "bit_score",
+            value real { 30424897130037, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 18
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 18
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "myprof",
+            swissprot {
+              name "MAIN2",
+              accession "P00002",
+              release "reviewed",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            18
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 320378380591001, 10, -15 },
+        k { 139972870832751, 10, -15 },
+        h { 408114379365515, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 539039620045566, 10, -16 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 1080",
+      "Effective search space used: 1080",
+      "Length adjustment: 0"
+    }
+  }
+}

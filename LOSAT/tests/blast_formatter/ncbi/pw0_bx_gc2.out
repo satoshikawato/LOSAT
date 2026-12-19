@@ -1,0 +1,110 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: PajaWSV proteins
+           86 sequences; 66,738 total letters
+
+
+
+Query= qxg1 code 2
+
+Length=267
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       21.6    0.77 
+BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]       20.4    1.7  
+BDT63580.1 wsv360-like protein [Pasiphaea japonica whispovirus]       20.0    3.0  
+BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]       19.2    5.6  
+BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]       18.5    8.9  
+
+
+>BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]
+Length=2526
+
+ Score = 21.6 bits (44),  Expect = 0.77, Method: Compositional matrix adjust.
+ Identities = 7/10 (70%), Positives = 10/10 (100%), Gaps = 0/10 (0%)
+ Frame = -3
+
+Query  145   WMPSSSSCLI  116
+             W+PSSSSC++
+Sbjct  2310  WVPSSSSCIL  2319
+
+
+>BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]
+Length=141
+
+ Score = 20.4 bits (41),  Expect = 1.7, Method: Compositional matrix adjust.
+ Identities = 9/32 (28%), Positives = 18/32 (56%), Gaps = 2/32 (6%)
+ Frame = +3
+
+Query  63   DHAAHLLFSANRWEVCSKIKQL--LDDGIHVV  152
+            +   ++L S N  E+ S + +   +DD +HV+
+Sbjct  82   NFGGYILLSGNSGEIISGLGEPRDIDDELHVL  113
+
+
+>BDT63580.1 wsv360-like protein [Pasiphaea japonica whispovirus]
+Length=6062
+
+ Score = 20.0 bits (40),  Expect = 3.0, Method: Composition-based stats.
+ Identities = 10/22 (45%), Positives = 12/22 (55%), Gaps = 0/22 (0%)
+ Frame = -2
+
+Query  173   GNGRWGTNNMNTIIQQLFNF*T  108
+              NG   TNN N II+ +  F T
+Sbjct  4773  ANGLLSTNNDNNIIKSVDEFNT  4794
+
+
+>BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]
+Length=4023
+
+ Score = 19.2 bits (38),  Expect = 5.6, Method: Composition-based stats.
+ Identities = 10/24 (42%), Positives = 13/24 (54%), Gaps = 0/24 (0%)
+ Frame = -2
+
+Query  74    SSMIIQFNFFSQMISLY*LSEKIP  3
+             SS I   NF   +I+ Y  + KIP
+Sbjct  1239  SSEIEDANFLCALINKYGSASKIP  1262
+
+
+>BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]
+Length=771
+
+ Score = 18.5 bits (36),  Expect = 8.9, Method: Compositional matrix adjust.
+ Identities = 8/20 (40%), Positives = 13/20 (65%), Gaps = 0/20 (0%)
+ Frame = +3
+
+Query  72   AHLLFSANRWEVCSKIKQLL  131
+            A+++FS +R +    IKQ L
+Sbjct  291  AYMMFSRHRVQSGDCIKQFL  310
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2369376
+
+
+  Database: PajaWSV proteins
+    Posted date:  Oct 13, 2026  1:44 PM
+  Number of letters in database: 66,738
+  Number of sequences in database:  86
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

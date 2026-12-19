@@ -46,10 +46,15 @@ struct Probe {
 }
 
 impl Sequences for Probe {
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        super::tests::labels_match(self, a, b)
+    }
+
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         let letters = match seq {
             SeqKey::Query => self.query.0,
             SeqKey::Subject(index) => self.subjects[index as usize].0,
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend_from_slice(&letters[from as usize..=to as usize]);
     }
@@ -59,6 +64,7 @@ impl Sequences for Probe {
             match seq {
                 SeqKey::Query => self.query.1,
                 SeqKey::Subject(index) => self.subjects[index as usize].1,
+                SeqKey::Row(_) => unreachable!("no query row of another sequence"),
             }
             .as_bytes(),
         );
@@ -104,11 +110,20 @@ fn section(
             Some((sframe, probe.subjects[subject as usize].0.len())),
             &mut segments,
         );
-        hsps.push_dense_seg(subject, segments.starts(), segments.lens(), 0, 0, strands);
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            subject,
+            segments.stored_starts(),
+            segments.lens(),
+            0,
+            0,
+            strands,
+        );
     }
     let view = View {
         identity: matches!(format, 1 | 3),
         anchored: matches!(format, 1 | 2),
+        html: false,
     };
     let mut out = Vec::new();
     write_section(&mut out, view, 60, &hsps, probe).expect("the section");
@@ -1316,7 +1331,7 @@ txself  343  CISCAIMQTRSADHSGALV  287
 
 /// The section of a TBLASTX query whose own record is subject `own` of `probe` (`rows`: subject, query
 /// and subject start and end, their frames and BTOP, in NCBI's order), on which NCBI's merge throws: not
-/// an abort (`ncbi_aborts`), and `write_section` writes nothing of it and fails with NCBI's exception.
+/// an abort (`merge_stop`), and `write_section` writes nothing of it and fails with NCBI's exception.
 fn thrown(
     probe: &Probe,
     own: u32,
@@ -1340,12 +1355,24 @@ fn thrown(
             Some((sframe, probe.subjects[subject as usize].0.len())),
             &mut segments,
         );
-        hsps.push_dense_seg(subject, segments.starts(), segments.lens(), 0, 0, strands);
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            subject,
+            segments.stored_starts(),
+            segments.lens(),
+            0,
+            0,
+            strands,
+        );
     }
-    assert!(!ncbi_aborts(&hsps).expect("the merge"));
+    assert_ne!(
+        merge_stop(&hsps).expect("the merge"),
+        Some(MergeStop::Aborts)
+    );
     let view = View {
         identity: true,
         anchored: true,
+        html: false,
     };
     let mut out = Vec::new();
     let error = write_section(&mut out, view, 60, &hsps, probe).expect_err("NCBI's merge throws");
@@ -1408,7 +1435,7 @@ fn tblastx_self_record_merge_throws() {
     );
     assert_eq!(
         exception.get_msg(),
-        "CAlnMixMerger::x_Merge(): Internal error: Start iterator already exists for seq2."
+        b"CAlnMixMerger::x_Merge(): Internal error: Start iterator already exists for seq2."
     );
 }
 
@@ -1466,6 +1493,6 @@ fn tblastx_self_record_build_throws() {
     );
     assert_eq!(
         exception.get_msg(),
-        "CAlnMixSegments::Build(): Internal error: Infinite loop detected."
+        b"CAlnMixSegments::Build(): Internal error: Infinite loop detected."
     );
 }

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "m1b",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "db/m1b.faa",
+  "number-of-letters": 56,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-05T22:40:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49734,
+  "bytes-to-cache": 172,
+  "files": [
+    "m1b.pdb",
+    "m1b.phr",
+    "m1b.pin",
+    "m1b.pog",
+    "m1b.pos",
+    "m1b.pot",
+    "m1b.psq",
+    "m1b.ptf",
+    "m1b.pto"
+  ]
+}

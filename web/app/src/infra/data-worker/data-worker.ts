@@ -7,6 +7,7 @@
 // and of downloaded Example sets (the package's src/infra/reactor/inflater.ts) runs on an instance of its own
 // for each file, dropped at its end. This module is the worker's composition root.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
+import { createFakeDataParts } from 'virtual:losat-fake-data';
 import {
   instantiateSerial,
   loadReactor,
@@ -18,19 +19,17 @@ import {
   sha256Hex,
   type EngineControl,
   type ReactorAbi,
+  type ToolControl,
 } from 'losat';
 import type { FileInflater, InputChecker, RecordScanner, WholeFileInflater } from 'losat/ports';
-import type { CountsStore } from '../../ports/counts';
-import type { ExampleStore } from '../../ports/example';
-import { DataService } from '../data/data-service';
 import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
-import { startDataSession, type SessionLocks } from '../data/session';
-import { FakeInputChecker, FakeScanner } from '../fake/fake-fasta';
-import { COUNTS_STORE_METHODS, DATA_GATEWAY_METHODS, DATA_WORKER_METHODS, EXAMPLE_STORE_METHODS, type DataWorkerApi } from './methods';
-import { serveRpc, type RpcEndpoint } from './rpc';
+import { beginDataSession, type SessionLocks } from '../data/session';
+import type { RpcEndpoint } from './rpc';
+import { serveDataWorker } from './serve';
+import { sessionParts } from './session-parts';
 
 const token = crypto.randomUUID();
 const locks = 'locks' in navigator ? (navigator.locks as unknown as SessionLocks) : undefined;
@@ -39,17 +38,20 @@ let scanner: RecordScanner;
 let inflater: FileInflater;
 let whole: WholeFileInflater;
 let checker: InputChecker;
-let control: EngineControl;
+let control: EngineControl & ToolControl;
 if (ENGINE_ASSETS === null) {
   // A build without the engine (build/reactors.ts): the development build's fakes. Without the
   // engine's decoders every source is read as it is, whatever its name, and a downloaded Example
-  // set that is compressed cannot be read.
-  scanner = new FakeScanner();
+  // set that is compressed cannot be read. createFakeDataParts is null exactly when ENGINE_ASSETS is not
+  // (build/reactors.ts).
+  const fake = createFakeDataParts!();
+  scanner = fake.scanner;
   inflater = { open: async () => undefined };
   whole = { inflateFile: () => Promise.reject(new Error('this build has no engine')) };
-  checker = new FakeInputChecker();
+  checker = fake.checker;
   control = {
     describe: () => Promise.reject(new Error('this build has no engine')),
+    describeTool: () => Promise.reject(new Error('this build has no engine')),
     start: () => Promise.reject(new Error('this build has no engine')),
     validate: () => Promise.reject(new Error('this build has no engine')),
   };
@@ -82,84 +84,26 @@ if (ENGINE_ASSETS === null) {
   control = reactorControl(reactor, instantiate);
 }
 
-const started = startDataSession({ token, locks, opfs: opfsAccess });
-const service = started.then(
-  (session) =>
-    new DataService({
-      store: session.store,
-      ...(session.fallbackReason === undefined ? {} : { fallbackReason: session.fallbackReason }),
-      ...(session.fallbackError === undefined ? {} : { fallbackError: session.fallbackError }),
-      cleanup: session.cleanup,
-      scanner,
-      inflater,
-      checker,
-      digest: sha256Hex,
-      newToken: () => crypto.randomUUID(),
-      estimate: estimateStorage,
-    }),
+// The session's storage opens in the background (session.ts): a source is read once the session's lock is known, which
+// the page watches to learn that this worker ended, and the calls that need the storage, the saved Example sets or the
+// saved counts wait for them (serve.ts, DATA_WORKER_NEEDS in methods.ts). The stores of saved copies open once the
+// session has reached the storage, before the check of its own directory (session-parts.ts, saved-store.ts).
+const parts = sessionParts(
+  beginDataSession({ token, locks, opfs: opfsAccess }),
+  { scanner, inflater, checker, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
+  {
+    examples: () => opfsExampleStore(heldLocks()),
+    counts: (kept) => opfsCountsStore(heldLocks(), kept, estimateStorage),
+  },
 );
 
-/**
- * Saved Example sets last only where the session's data does (OPFS, under Web Locks); elsewhere
- * nothing is kept and each tab downloads again.
- */
-const examples = started.then(async (session): Promise<ExampleStore> => {
-  if (session.fallbackReason === undefined && locks !== undefined) {
-    try {
-      return await opfsExampleStore(locks);
-    } catch {
-      // No OPFS for examples: nothing is kept.
-    }
-  }
-  return {
-    readExample: async () => undefined,
-    saveExample: async () => undefined,
-    deleteExample: async () => undefined,
-  };
-});
-
-/** Saved WindowMasker counts last where the saved Example sets do; elsewhere each tab keeps its own download. */
-const counts = started.then(async (session): Promise<CountsStore> => {
-  if (session.fallbackReason === undefined && locks !== undefined) {
-    try {
-      return await opfsCountsStore(locks);
-    } catch {
-      // No OPFS for counts: nothing is kept.
-    }
-  }
-  return {
-    readCounts: async () => undefined,
-    beginCounts: async () => undefined,
-    appendCounts: async () => undefined,
-    finishCounts: () => Promise.reject(new Error('this browser keeps no counts')),
-    closeCounts: async () => undefined,
-    deleteCounts: async () => undefined,
-  };
-});
-
-const endpoint = Promise.all([service, examples, counts]).then(
-  ([data, saved, savedCounts]): DataWorkerApi => ({
-    ...delegate(data, DATA_GATEWAY_METHODS),
-    ...delegate(saved, EXAMPLE_STORE_METHODS),
-    ...delegate(savedCounts, COUNTS_STORE_METHODS),
-    inflateFile: (file, maxBytes) => whole.inflateFile(file, maxBytes),
-    describe: (program) => control.describe(program),
-    start: (argv) => control.start(argv),
-    validate: (argv, registry) => control.validate(argv, registry),
-    lifeLock: async () => (await started).lock,
-  }),
-);
-
-serveRpc(self as unknown as RpcEndpoint, endpoint, DATA_WORKER_METHODS);
-
-function delegate<T extends object, K extends keyof T>(target: T, methods: readonly K[]): Pick<T, K> {
-  return Object.fromEntries(
-    methods.map((method) => {
-      const fn = target[method] as (...args: unknown[]) => unknown;
-      return [method, (...args: unknown[]) => fn.apply(target, args)];
-    }),
-  ) as unknown as Pick<T, K>;
+/** The session's Web Locks, which a session that reached the storage holds (savedStore opens a store only then). */
+function heldLocks(): SessionLocks {
+  if (locks === undefined) throw new Error('this browser has no Web Locks API');
+  return locks;
 }
+
+serveDataWorker(self as unknown as RpcEndpoint, { ...parts, whole, control });
 
 async function estimateStorage(): Promise<{ usage: number; quota: number } | undefined> {
   if (typeof navigator.storage?.estimate !== 'function') return undefined;

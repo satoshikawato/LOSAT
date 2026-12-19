@@ -1,0 +1,15 @@
+# TBLASTX 2.17.0+
+# Query: KCW91004.1 q weak_unver pos1
+# Database: tests/db_search/kb12c/kcn
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 9 hits found
+KCW91004.1	KCW91004.1	100.000	120	0	0	1	360	1	360	6.17e-90	315
+KCW91004.1	KCW91004.1	100.000	119	0	0	359	3	359	3	1.08e-80	285
+KCW91004.1	KCW91004.1	100.000	120	0	0	360	1	360	1	7.23e-80	282
+KCW91004.1	KCW91004.1	100.000	83	0	0	111	359	111	359	5.25e-53	162
+KCW91004.1	KCW91004.1	100.000	17	0	0	3	53	3	53	5.25e-53	43.7
+KCW91004.1	KCW91004.1	100.000	9	0	0	47	73	47	73	5.25e-53	24.4
+KCW91004.1	KCW91004.1	100.000	73	0	0	358	140	358	140	1.27e-50	146
+KCW91004.1	KCW91004.1	100.000	21	0	0	64	2	64	2	1.27e-50	58.3
+KCW91004.1	KCW91004.1	100.000	44	0	0	200	331	200	331	1.74e-26	105
+# BLAST processed 1 queries

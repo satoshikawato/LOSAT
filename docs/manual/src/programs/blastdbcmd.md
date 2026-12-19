@@ -41,7 +41,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | `-line_length` | `80` | Letters per line in FASTA. |
 | `-target_only` | off | Write only the definition line of the entry you asked for. |
 | `-get_dups` | off | Also write sequences with duplicate accessions. |
-| `-mask_sequence_with` | none | Write masked letters in lower case, using the numeric id of a masking algorithm. |
+| `-mask_sequence_with` | none | Write masked letters in lower case, using the numeric id of a masking algorithm (or, on a database with GI-indexed masks, its name). |
 | `-tax_info` | off | Print the taxonomy information in the database. |
 | `-list` | none | List the databases in a directory. |
 | `-show_blastdb_search_path` | off | Print the directories searched for databases. |
@@ -50,12 +50,14 @@ For every option: `losat blastdbcmd -help`.
 
 ### Output specifiers
 
-`-outfmt` takes a text in which these specifiers are replaced for each sequence (one line per sequence). `%f` (FASTA) is the default; if you give `%f`, other specifiers are ignored.
+`-outfmt` takes a text in which these specifiers are replaced: one line for each definition line of a sequence (with `-target_only`, the target's line), or one line per sequence when no specifier reads the definition lines. `%f`, `%b` and `%d` write a FASTA record or an ASN.1 text document per sequence instead. `%f` (FASTA) is the default; if you give `%f`, `%b` or `%d`, other specifiers are ignored, and two of these three together are an error, as in NCBI.
 
 | Specifier | Meaning |
 | --- | --- |
 | `%f` | Sequence in FASTA format. |
 | `%s` | Sequence letters, without the definition line. |
+| `%b` | The sequence as an ASN.1 text Bioseq (ids, title, definition lines, taxonomy, letters). `-range` and `-strand` do not change it. |
+| `%d` | The definition lines as ASN.1 text (`Blast-def-line-set`; with `-target_only`, the target's `Blast-def-line`). |
 | `%a` | Accession. |
 | `%g` | GI. |
 | `%o` | Ordinal id (position in the database, from 0). |
@@ -68,9 +70,9 @@ For every option: `losat blastdbcmd -help`.
 | `%L`, `%C` | Common name; common names of the leaf nodes. |
 | `%B`, `%K` | BLAST name; super kingdom. |
 | `%e`, `%P` | Membership integer; PIG. |
-| `%m<id>` | Masking data of algorithm `<id>`, as `N-M` ranges separated by `;`, or `none`. |
+| `%m<id>` | Masking data of algorithm `<id>`, as `N-M` ranges separated by `;`, or `none`. A database built with `makeblastdb -gi_mask` has the ids 0, 1, ... of its GI-indexed masks. |
 
-The names (`%S`, `%L`, `%C`, `%N`, `%B`, `%K`) and `-tax_info` names need NCBI's taxonomy database files; without them LOSAT prints `N/A`, as NCBI does (see [BLAST databases](../databases.md)). `%d` and `%b` (ASN.1 texts) are refused.
+The names (`%S`, `%L`, `%C`, `%N`, `%B`, `%K`) and `-tax_info` names need NCBI's taxonomy database files; without them LOSAT prints `N/A`, as NCBI does (see [BLAST databases](../databases.md)).
 
 `-list DIRECTORY` prints one line per database in the directory. `-list_outfmt` changes the line: `%f` path, `%p` molecule type, `%t` title, `%d` date, `%l` letters, `%n` sequences, `%U` bytes, `%v` format version. `-recursive` goes into subdirectories and `-remove_redundant_dbs` hides databases that an alias file already names.
 
@@ -96,11 +98,10 @@ Two more differences are about NCBI failing:
 - An accession stored under more than about 500 sequences of a version 5 database stops NCBI with an error; LOSAT looks it up like any other accession.
 - `-taxids 1` (the root) makes NCBI search without end; LOSAT expands it and ends.
 
-See [the decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md). When the reader of the output closes a pipe early (`blastdbcmd ... | head`), LOSAT stops at once with exit status 0, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md). The full list is on [Differences from NCBI BLAST+](../differences.md).
+See [the decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md). When the reader of the output closes a pipe early (`blastdbcmd ... | head`), LOSAT stops at once and ends with `BLAST failed to write output` (exit status 6), as the search programs do, where NCBI ends with the signal (141), `-metadata` included. A failed write of `-metadata` that NCBI ends with exit status 0 (a full disk) ends with `BLAST failed to write output` (exit status 6) too. See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md). The full list is on [Differences from NCBI BLAST+](../differences.md).
 
 ## What LOSAT refuses
 
-- `-outfmt` with `%d` or `%b`.
 - A `-db` list in which an alias file and another name give the same volume.
 - A taxonomy lookup that reads a record of an empty `taxdb.btd`, or a name from a damaged `taxdb.btd` whose record reaches past the end of NCBI's mapping of the file (NCBI crashes or reads memory there). `-info` and formats that look up nothing (`-outfmt "%a %T"`) still work.
 - A failed write of `-metadata` output.

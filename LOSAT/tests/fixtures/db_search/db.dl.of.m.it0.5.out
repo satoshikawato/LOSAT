@@ -1,0 +1,1341 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<!DOCTYPE BlastOutput PUBLIC "-//NCBI//NCBI BlastOutput/EN" "http://www.ncbi.nlm.nih.gov/dtd/NCBI_BlastOutput.dtd">
+<BlastOutput>
+  <BlastOutput_program>deltablast</BlastOutput_program>
+  <BlastOutput_version>DELTABLAST 2.17.0+</BlastOutput_version>
+  <BlastOutput_reference>Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) &quot;Domain enhanced lookup time accelerated BLAST&quot;, Biology Direct 7:12.</BlastOutput_reference>
+  <BlastOutput_db>tests/db_search/delta/dbs</BlastOutput_db>
+  <BlastOutput_query-ID>Query_1</BlastOutput_query-ID>
+  <BlastOutput_query-def>qserp mutated serpin consensus</BlastOutput_query-def>
+  <BlastOutput_query-len>364</BlastOutput_query-len>
+  <BlastOutput_param>
+    <Parameters>
+      <Parameters_matrix>BLOSUM62</Parameters_matrix>
+      <Parameters_expect>10</Parameters_expect>
+      <Parameters_gap-open>11</Parameters_gap-open>
+      <Parameters_gap-extend>1</Parameters_gap-extend>
+      <Parameters_filter>F</Parameters_filter>
+    </Parameters>
+  </BlastOutput_param>
+<BlastOutput_iterations>
+<Iteration>
+  <Iteration_iter-num>1</Iteration_iter-num>
+  <Iteration_query-ID>Query_1</Iteration_query-ID>
+  <Iteration_query-def>qserp mutated serpin consensus</Iteration_query-def>
+  <Iteration_query-len>364</Iteration_query-len>
+<Iteration_hits>
+<Hit>
+  <Hit_num>1</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|0</Hit_id>
+  <Hit_def>s1 serpin variant a</Hit_def>
+  <Hit_accession>0</Hit_accession>
+  <Hit_len>369</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>393.071</Hsp_bit-score>
+      <Hsp_score>1010</Hsp_score>
+      <Hsp_evalue>4.72324e-138</Hsp_evalue>
+      <Hsp_query-from>2</Hsp_query-from>
+      <Hsp_query-to>364</Hsp_query-to>
+      <Hsp_hit-from>3</Hsp_hit-from>
+      <Hsp_hit-to>366</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>157</Hsp_identity>
+      <Hsp_positive>204</Hsp_positive>
+      <Hsp_gaps>3</Hsp_gaps>
+      <Hsp_align-len>365</Hsp_align-len>
+      <Hsp_qseq>NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV</Hsp_qseq>
+      <Hsp_hseq>NNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAEAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNR-SMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGYV</Hsp_hseq>
+      <Hsp_midline>NN F   LY  L+K  PD+ +  S L+I+  LA+ YLG +GE   Q     G P LDD+ +H+  ++LL +L   +KG  LK A R FV +GL  K D   L K Y+ A  ESV F++   A   I +W ++KT GKI+ LL  G+ DP  RLV VNA  FK K K PF  ELT + P  V  G + +V  M Q G F  AE E L  +  ELP KG+  SML +LP E   L   E+  +AE+ ++ L + K  +V  ++YL KF  ESS DLK+ L+ L I D  +  A  S   S +P Y SK  HKA+IEV  EG E A AT   IV R P  P +F A RP  FLI D++  +I F G V</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|1</Hit_id>
+  <Hit_def>s2 serpin variant b</Hit_def>
+  <Hit_accession>1</Hit_accession>
+  <Hit_len>359</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>237.065</Hsp_bit-score>
+      <Hsp_score>605</Hsp_score>
+      <Hsp_evalue>5.05281e-77</Hsp_evalue>
+      <Hsp_query-from>8</Hsp_query-from>
+      <Hsp_query-to>364</Hsp_query-to>
+      <Hsp_hit-from>2</Hsp_hit-from>
+      <Hsp_hit-to>356</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>120</Hsp_identity>
+      <Hsp_positive>158</Hsp_positive>
+      <Hsp_gaps>10</Hsp_gaps>
+      <Hsp_align-len>361</Hsp_align-len>
+      <Hsp_qseq>DLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL--PWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFA-NPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV</Hsp_qseq>
+      <Hsp_hseq>DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK-PNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSV</Hsp_hseq>
+      <Hsp_midline>DL+ + AK  P +   F  + I+ AL +  LG KG+T  Q+ +  G           HQ  + LL  L        L  A  L V   L+ K  F +  K  Y   V SV F+     A+   N+  E KT GK K  LS   LD  T LV VN I  KG  K PF PE T      V E  +V V +M   G  F   +DE L+ Q  EL  K  +  ML +L  +  GL  L +  +       + +  +  V +Y PK  I  + DL +  +   I DL S SA  S     +   V K  HK ++ VN EG E  AA  V  V    S+P  F  +R  L LI D++T  IL  G V</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>3</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|182</Hit_id>
+  <Hit_def>BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous nimavirus]</Hit_def>
+  <Hit_accession>182</Hit_accession>
+  <Hit_len>534</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>30.2129</Hsp_bit-score>
+      <Hsp_score>68</Hsp_score>
+      <Hsp_evalue>0.0599688</Hsp_evalue>
+      <Hsp_query-from>90</Hsp_query-from>
+      <Hsp_query-to>134</Hsp_query-to>
+      <Hsp_hit-from>217</Hsp_hit-from>
+      <Hsp_hit-to>255</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>10</Hsp_identity>
+      <Hsp_positive>18</Hsp_positive>
+      <Hsp_gaps>6</Hsp_gaps>
+      <Hsp_align-len>45</Hsp_align-len>
+      <Hsp_qseq>VTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEK</Hsp_qseq>
+      <Hsp_hseq>LQEKLKIDRNDLRLINNLYDDEKKAINFH------RKINDWIDMK</Hsp_hseq>
+      <Hsp_midline>+ + L    +   L  N YD   +++ F         IN+W + K</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>4</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|138</Hit_id>
+  <Hit_def>BDT63124.1 wsv343-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>138</Hit_accession>
+  <Hit_len>4245</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>27.1313</Hsp_bit-score>
+      <Hsp_score>60</Hsp_score>
+      <Hsp_evalue>0.722125</Hsp_evalue>
+      <Hsp_query-from>1</Hsp_query-from>
+      <Hsp_query-to>47</Hsp_query-to>
+      <Hsp_hit-from>2730</Hsp_hit-from>
+      <Hsp_hit-to>2776</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>11</Hsp_identity>
+      <Hsp_positive>20</Hsp_positive>
+      <Hsp_gaps>16</Hsp_gaps>
+      <Hsp_align-len>55</Hsp_align-len>
+      <Hsp_qseq>ENNDFELDLY--------NQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQ</Hsp_qseq>
+      <Hsp_hseq>ENFNLVTDLFVRNKLKAEKHVILSS-----LFSPHLVSAALSMA---VEGTTLAQ</Hsp_hseq>
+      <Hsp_midline>EN +   DL+          +         +FS   ++ AL++     +G T  Q</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>5</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|375</Hit_id>
+  <Hit_def>BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]</Hit_def>
+  <Hit_accession>375</Hit_accession>
+  <Hit_len>718</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>24.4349</Hsp_bit-score>
+      <Hsp_score>53</Hsp_score>
+      <Hsp_evalue>3.52142</Hsp_evalue>
+      <Hsp_query-from>29</Hsp_query-from>
+      <Hsp_query-to>134</Hsp_query-to>
+      <Hsp_hit-from>173</Hsp_hit-from>
+      <Hsp_hit-to>284</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>20</Hsp_identity>
+      <Hsp_positive>39</Hsp_positive>
+      <Hsp_gaps>16</Hsp_gaps>
+      <Hsp_align-len>117</Hsp_align-len>
+      <Hsp_qseq>IAWALALPYLGAKGE---TRH--QLRKALGLPWLDDEGVHQAIKSLLWSLKDW-EKGVHLKLARRLFVTKGLT--AKEDFPD---LAKNYYDAHVESVGFANPHAAAATINNWAEEK</Hsp_qseq>
+      <Hsp_hseq>IRTLLANLAKASREKALPTASTLELRHG-GKNNKKEKHHAPAFKNVGSDIVKVCLSQPVWALVHR----RDFKRGFDEWFENSDNLIRLLNNGNAENINAAMKTAVTKQINDAIKER</Hsp_hseq>
+      <Hsp_midline>I   LA     ++ +   T    +LR   G     ++    A K++   +           L  R    +       E F +   L +   + + E++  A   A    IN+  +E+</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>6</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|115</Hit_id>
+  <Hit_def>BDT63101.1 wsv295-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>115</Hit_accession>
+  <Hit_len>287</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>23.2793</Hsp_bit-score>
+      <Hsp_score>50</Hsp_score>
+      <Hsp_evalue>7.29612</Hsp_evalue>
+      <Hsp_query-from>283</Hsp_query-from>
+      <Hsp_query-to>317</Hsp_query-to>
+      <Hsp_hit-from>66</Hsp_hit-from>
+      <Hsp_hit-to>100</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>8</Hsp_identity>
+      <Hsp_positive>16</Hsp_positive>
+      <Hsp_gaps>2</Hsp_gaps>
+      <Hsp_align-len>36</Hsp_align-len>
+      <Hsp_qseq>TDLISPSAGLS-SIWSDEPPYVSKAIHKAIIEVNHE</Hsp_qseq>
+      <Hsp_hseq>SDVYDESGDFLEKVSHMTPTPLGR-FHAAVIEMSEE</Hsp_hseq>
+      <Hsp_midline>+D+   S      +    P  + +  H A+IE++ E</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+</Iteration_hits>
+  <Iteration_stat>
+    <Statistics>
+      <Statistics_db-num>492</Statistics_db-num>
+      <Statistics_db-len>341132</Statistics_db-len>
+      <Statistics_hsp-len>77</Statistics_hsp-len>
+      <Statistics_eff-space>87032176</Statistics_eff-space>
+      <Statistics_kappa>0.0614651420748347</Statistics_kappa>
+      <Statistics_lambda>0.267</Statistics_lambda>
+      <Statistics_entropy>0.14</Statistics_entropy>
+    </Statistics>
+  </Iteration_stat>
+</Iteration>
+<Iteration>
+  <Iteration_iter-num>2</Iteration_iter-num>
+  <Iteration_query-ID>Query_2</Iteration_query-ID>
+  <Iteration_query-def>YP_009220615.1 putative protein kinase [White spot syndrome virus]</Iteration_query-def>
+  <Iteration_query-len>730</Iteration_query-len>
+<Iteration_hits>
+<Hit>
+  <Hit_num>1</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|318</Hit_id>
+  <Hit_def>BDV50182.1 wsv423-like protein [Chiromantes dehaani nimavirus]</Hit_def>
+  <Hit_accession>318</Hit_accession>
+  <Hit_len>958</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>552.373</Hsp_bit-score>
+      <Hsp_score>1422</Hsp_score>
+      <Hsp_evalue>0</Hsp_evalue>
+      <Hsp_query-from>90</Hsp_query-from>
+      <Hsp_query-to>724</Hsp_query-to>
+      <Hsp_hit-from>343</Hsp_hit-from>
+      <Hsp_hit-to>957</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>288</Hsp_identity>
+      <Hsp_positive>401</Hsp_positive>
+      <Hsp_gaps>30</Hsp_gaps>
+      <Hsp_align-len>640</Hsp_align-len>
+      <Hsp_qseq>LREDYESTPYNFNRNKKKRPITIDENQFATLNPTYATDIIKKQQLPSVSAASVLRKHRANADTQYRKRFSHPNCAKFSTVNLKARDYTPLSVLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGLESPFHLIRQAAKLGLISDVQDVSSNYETIKQSCIDAKEKASKFLWSNNRTKQPPSSWWPVGFGSKNLSVLDTSPLLNWNRLCKNNGKGWIKTMSIDHMAKNVFKLSPGACESILEKKTTLLGEVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENVVQQPNPSTTSSKPAAELMQDHGS---LCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVPCKKYYNFK--CWGTDERFFSNHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQSPKHSL</Hsp_qseq>
+      <Hsp_hseq>INKSYQST---VDPRKKKTPIVILDHQQSTKRSDYIDELLP----PPPSSITTISYTQSSAPQQQRKN----NQVNYFKINLTTRVYDSLSIFRSHIGGGKHLGSSCNPVTETILLKRNCDRVEKWGKLTEPPVYFERVEADANICGGAYSSSSFRRQAAQLGLFGSIQNVILQFDTLKRQCNDC-------IKDTDKTVKVPNHWWPVGIEG---SVYQHRTCIDPRLLRANSNKRKIK--DIEYMAREVFKLSDSAIANVLNKTSSLLYEVSAVCSQWHKKRSLLSMPGHVPAKYASTTILIGPNERFLEVKDGVYYMLERGTVIKFMIHPTRFTDFVLETAIGYSIQNNIKGAVGVIGTCPEAFCIEMEFAGVTLQDVINGDLNCVL--NHPRAPGVPPTKTVCQQELIQHHMAPTKMTKMRGVLYGVRMLQVTGRLPEPLQEICKIPISDSYTAVGVTHVMREKLLGELPFVAAEIVNVVTRLSQQGLVNPDIKSDNVVIDGVTGQPKMIDFGLVIPVGKRETAREVISSSSASVYSDYPQTAPEYLMGEKCQEAAMTYGLSYMINDMLNTLVRRTGDMGAVSMSVNIPLRAFMVKAYAQDFRERPRAYLMAPLIGACFPFRHSIAKLFNEPKHTL</Hsp_hseq>
+      <Hsp_midline>+ + Y+ST    +  KKK PI I ++Q +T    Y  +++     P  S+ + +   +++A  Q RK     N   +  +NL  R Y  LS+ RSH+ G KHL SSC+ VTET ++KRN   ++KW KL +PP YF   EAD NI  G  S     RQAA+LGL   +Q+V   ++T+K+ C D        +   ++T + P+ WWPVG      SV      ++   L  N+ K  IK   I++MA+ VFKLS  A  ++L K ++LL EV+A C +W   R  + +P HV  +YAS  ++IGP+E +LEVK GVYYMLE G VIKFM     + +FV ET   ++++  +KGAVGV   C E FC+EM+FAG+++ DV+NGDL C +  N  + P    T +    EL+Q H +   + +MR  LYGVRMLQ TGRLPE LQ  CK PI+DS +A+ +   MRE++L +LPFV  EIVN+VTRLSQQGLVNPDIKSDN+VIDG+TGQPKMIDFGL++P  K    +     +    +S++P TAPE++  E C E AMT+GL+Y++ DML+ L++RT D+ A S+  NIP  + + K Y Q+   RPRAY +AP+IGACFPF+ +IAKLF  PKH+L</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|55</Hit_id>
+  <Hit_def>BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]</Hit_def>
+  <Hit_accession>55</Hit_accession>
+  <Hit_len>815</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>515.008</Hsp_bit-score>
+      <Hsp_score>1325</Hsp_score>
+      <Hsp_evalue>5.18421e-174</Hsp_evalue>
+      <Hsp_query-from>96</Hsp_query-from>
+      <Hsp_query-to>722</Hsp_query-to>
+      <Hsp_hit-from>186</Hsp_hit-from>
+      <Hsp_hit-to>812</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>273</Hsp_identity>
+      <Hsp_positive>383</Hsp_positive>
+      <Hsp_gaps>32</Hsp_gaps>
+      <Hsp_align-len>643</Hsp_align-len>
+      <Hsp_qseq>STPYNFNRNKKKRPITIDENQFATLNPTYATDIIKKQQL---------PSVSAASVLRKHRANADTQYRKRFSHPNCAKFSTVNLKARDYTPLSVLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGLESPFHLIRQAAKLGLISDVQDVSSNYETIKQSCIDAKEKASKFLWSNNRTKQPPSSWWPVGFG---SKNLSVLDTSPLLNWNRLCKNNGKGWIKTMSIDHMAKNVFKLSPGACESILEKKTTLLGEVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENV-VQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVP---CKKYYNFKCWGTDERFFSNHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQSPKH</Hsp_qseq>
+      <Hsp_hseq>SRHFNNNSHSKKIITHIPKSQMATKNNSYAADIITSSSSMSYRSNNTKSAIVTRSTTQRHSNN------KYFQQPKRACFQNISLKARVYTPLSILRSQILGGDHLGSLCEPVTETIIIRRDANSLEKWLTLKDTPSYFQRAEVNTNISCAQNSNYSFIRRVANFALIKPIQRVIERYSEIHTNCELAITKSYTLTPNQTRGYKLPDNMWPVGYDGGCDKPTMCVDISPFKTYRNYCTTH-------LDLLYLARDVFKLSQESYERIMKKETTLLFEVSWCCKQWCNNRKGVSRPPHVPEAYFPYTVFITPSERFLEVKLGVYYMLDTGRVIKFMTRPECLTEFVLESLFGFGIQGNLKGAVGVLSVCPEGFCLEMEFAGMALQDVLNGDLNCNLNGPVPPHNQNQHLRIDKP--EMIQHHMAPSKLKGILYNVRMLQVTGNLPDELKKKCTLHITDSHAAVGVANLMRDRFLNQLPFALTEIINIVTRLSQQGLVNPDIKADNIVIDGSTGQPKMIDFGLLLPADYCDKVKR-RNNPYPENVYNLYPQTAPEYLQGRMCNEAAMTYGLSYLISFVIATLSSRTTDFAVGSMKTNIKLSFLLGLAYDKCASKRPKPYILTKAIAGCFPLQEKIMKLFLNPKH</Hsp_hseq>
+      <Hsp_midline>S  +N N + KK    I ++Q AT N +YA DII               ++   S  ++H  N      K F  P  A F  ++LKAR YTPLS+LRS + G  HL S C+ VTET +++R+ +S++KW+ L+  P YF  AE +TNI+    S +  IR+ A   LI  +Q V   Y  I  +C  A  K+     +  R  + P + WPVG+     K    +D SP   +   C  +       + + ++A++VFKLS  + E I++K+TTLL EV+  CK+W + R+ +  P HV   Y    V I PSE +LEVK+GVYYML+TG+VIKFMT  E   EFV E++F   ++G +KGAVGV  +C EGFC+EM+FAG+++ DVLNGDL C ++  V     N      KP  E++Q H +  +++  LY VRMLQ TG LP+ L+ KC   ITDS +A+ +   MR+R LNQLPF L EI+NIVTRLSQQGLVNPDIK+DNIVIDG TGQPKMIDFGL++P   C K    +     E  ++ +P TAPE++   +C+E AMT+GL+YL+  +++ L  RT D +  S+ TNI    ++   YD+  + RP+ Y +   I  CFP ++ I KLF +PKH</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>3</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|396</Hit_id>
+  <Hit_def>BDU62129.1 wsv423-like protein [Chionoecetes opilio bacilliform virus]</Hit_def>
+  <Hit_accession>396</Hit_accession>
+  <Hit_len>617</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>473.792</Hsp_bit-score>
+      <Hsp_score>1218</Hsp_score>
+      <Hsp_evalue>1.31903e-160</Hsp_evalue>
+      <Hsp_query-from>166</Hsp_query-from>
+      <Hsp_query-to>726</Hsp_query-to>
+      <Hsp_hit-from>76</Hsp_hit-from>
+      <Hsp_hit-to>617</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>252</Hsp_identity>
+      <Hsp_positive>349</Hsp_positive>
+      <Hsp_gaps>21</Hsp_gaps>
+      <Hsp_align-len>562</Hsp_align-len>
+      <Hsp_qseq>FSTVNLKARDYTPLSVLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGLESPFHLIRQAAKLGLISDVQDVSSNYETIKQSCIDAKEKASKFLWSNNRTKQPPSSWWPVGFGSKNLSVLDTSPLLNWNRLCKNNGKGWIKTMSIDHMAKNVFKLSPGACESILEKKTTLLGEVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENVVQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVPCKKYYNFKCWGTDE-RFFSNHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQSPKHSLYS</Hsp_qseq>
+      <Hsp_hseq>FFDISLNTVVYNSHSILLSHIQQDKHLGSSCRTITDTLLVNRNKNSIGRWALIEKPPPYFVHVESDMNICNSICSSSSFERKAASMALVPELQLAITEFTQTRIKCNNIYRGRLNF----DNEVSPGSNLWPVGEEGSNMKPSSMFPI---NTLRSKTPVG--RRMSIAHTARDIFKVSDEAFARIITKRSSLLLEVHKICEGWLNDRKKIDVPSYVPKAYAPYTAIIGPSERFLEVKLGVYFMLEKGTVIKFLTEKACFSDFVIETEIGFSIDKKIKGAVGVIHTCPEAFCVEMSFAGVALQDVLNGDLNCIL--NV-----PVSTDGK--REFIQHHMIPVKATGALYGVRMLQVTGRLPPGLRS--VRPIIDSYSAVGVTGCMRKKLLEDIPFVIAEIINIVTRLSQQGLVNPDIKSDNIVIDGYSGQPMMIDFGLVIPVGKRDTSRSMLHEKTNMYVDYPQTAPEYLKGECCNEAAMTYGLAYLLTDMLNTLSTRTQDISPVSMSVNIPLVNFIAAAYDENPYKRPRAYLMAALIGACFPLPDHIASLFSDPKHTIFS</Hsp_hseq>
+      <Hsp_midline>F  ++L    Y   S+L SH++  KHL SSC T+T+T +V RN +SI +W  +EKPP YF   E+D NI   + S     R+AA + L+ ++Q   + +   +  C +       F    +    P S+ WPVG    N+      P+   N L      G  + MSI H A+++FK+S  A   I+ K+++LL EV   C+ W + R+ I VP++V   YA    +IGPSE +LEVK+GVY+MLE G VIKF+T+K  + +FV ET    +++ ++KGAVGV   C E FCVEM FAG+++ DVLNGDL C +  NV     P +T  K   E +Q H    +    LYGVRMLQ TGRLP GL+S   +PI DS SA+ + G MR+++L  +PFV+ EI+NIVTRLSQQGLVNPDIKSDNIVIDG +GQP MIDFGL++P  K    +    ++   + ++P TAPE++  E C+E AMT+GLAYLL DML+ L  RT D+S  S+  NIP ++ ++  YD+    RPRAY +A +IGACFP  D+IA LF  PKH+++S</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>4</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|98</Hit_id>
+  <Hit_def>BDT63084.1 wsv423-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>98</Hit_accession>
+  <Hit_len>932</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>452.606</Hsp_bit-score>
+      <Hsp_score>1163</Hsp_score>
+      <Hsp_evalue>1.4055e-148</Hsp_evalue>
+      <Hsp_query-from>139</Hsp_query-from>
+      <Hsp_query-to>724</Hsp_query-to>
+      <Hsp_hit-from>360</Hsp_hit-from>
+      <Hsp_hit-to>931</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>246</Hsp_identity>
+      <Hsp_positive>354</Hsp_positive>
+      <Hsp_gaps>48</Hsp_gaps>
+      <Hsp_align-len>603</Hsp_align-len>
+      <Hsp_qseq>AASVLRKHRANADTQYRK----RFSHP-NCAKFSTVNLKARDYTPLSVLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGLESPFHLIRQAAKLGLISDVQDVSSNYETIKQSC-----IDAKEKASKFLWSNNRTKQPPSSWWPVGF--GSKN-LSVLDTSPLLNWNRLCKNNGKGWI---KTMSIDHMAKNVFKLSPGACESILEKKTTLLGEVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENVVQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVPCKKYYNFKCWGTDERFFS-NHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQSPKHSL</Hsp_qseq>
+      <Hsp_hseq>AATGKRNERDAQSAQFSKVPGTRPQKPYRCRAFA---ISAKAYSPLTVFRAHLPGGCHTGAPCPPVVDTLVVNRNDFHTEKWERMMEPPSYFVRAEVNADISSCGNSSMNFRKRAVELGLVGEIWNFVRNFEMNRHRSRMVCKYAARRPVSNYLMYD--------SLWPVGYDGGSQNGKTMLDITPL-----------AGSIPSDKQVSLSFMIEDIFSLGPEAAARVVAKQTTLLREVASLCKAWVARRDTLPKPPHVPEAYLPHTTVVGPDELFLEVKRGVYYVIASGKVVKFMMKHSSMADFVAEVNVGLHI-GAVKGMSSISWVCPEAFCTVMDFAGLALQDVINGDLNCEL--------NLRTTREEGRPELVQHHMPPSNMRGLLYGVIMLQATGRLPSNLQSDCRLRILDSFSAVGVANIMRNRLLDQLPFALAEMVNIVTRLAQQGLVNPDIKSDNIVLDGLTGQPKMIDFGLVVPAGTQDICRGSVSSERAACLSFPQTAPEYLKGEPCNESAMAYGLCYMVGSLLEVLSRRTGDMAAVSMSVNIPLINFFAKSYKEDQKLRPRVHEMAPIIASCFPFKPHIARLFCEPKHTI</Hsp_hseq>
+      <Hsp_midline>AA+  R  R     Q+ K    R   P  C  F+   + A+ Y+PL+V R+H+ G  H  + C  V +T VV RN    +KW ++ +PP YF  AE + +I++   S  +  ++A +LGL+ ++ +   N+E  +          A+   S +L  +        S WPVG+  GS+N  ++LD +PL            G I   K +S+  M +++F L P A   ++ K+TTLL EV + CK W + R  +P P HV   Y     ++GP EL+LEVK GVYY++ +GKV+KFM       +FV E      + G +KG   +  +C E FC  MDFAG+++ DV+NGDL C++        N  TT  +   EL+Q H     MR  LYGV MLQATGRLP  LQS C+  I DS SA+ +   MR R+L+QLPF L E+VNIVTRL+QQGLVNPDIKSDNIV+DG+TGQPKMIDFGL+VP       +   + ER    + P TAPE++  E C+E+AM +GL Y++  +L +L +RT D++A S+  NIP ++  +K Y +++  RPR +E+AP+I +CFPFK +IA+LF  PKH++</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>5</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|219</Hit_id>
+  <Hit_def>BDT61690.1 wsv423-like protein [Marsupenaeus japonicus endogenous nimavirus]</Hit_def>
+  <Hit_accession>219</Hit_accession>
+  <Hit_len>422</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>111.705</Hsp_bit-score>
+      <Hsp_score>278</Hsp_score>
+      <Hsp_evalue>1.05993e-27</Hsp_evalue>
+      <Hsp_query-from>388</Hsp_query-from>
+      <Hsp_query-to>707</Hsp_query-to>
+      <Hsp_hit-from>139</Hsp_hit-from>
+      <Hsp_hit-to>402</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>91</Hsp_identity>
+      <Hsp_positive>143</Hsp_positive>
+      <Hsp_gaps>56</Hsp_gaps>
+      <Hsp_align-len>320</Hsp_align-len>
+      <Hsp_qseq>SQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENVVQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVPCKKYYNFKCWGTDERFFSNHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACF</Hsp_qseq>
+      <Hsp_hseq>SNVCIISP---------GVYYISKSDSIIKFLFKISNIEHFLNELFFGLLVQ-EVKGTVPIQHVYPEAFCYEMPFIGLS----LNYLLYDATD--VVKRPFLHCIAKKHCQPYNHD--------ETVYD-------------LVSTCTQTLAE-----------------QLPYVIAEMINILTRLNNQKIVYLDIKPDNFAIDICTGQPYLIDMGLMTFAGTKYSDIDFDVDESNFYKYPQSPPELLRAEKCESKSMSYGMSYNLNYILSNLDYKGYNVEPLS--KNSHFIKWLKNAKRENINLRPRMSELMDILKKCF</Hsp_hseq>
+      <Hsp_midline>S V +I P         GVYY+ ++  +IKF+        F+ E  F   ++  +KG V ++ +  E FC EM F G+S    LN  L    D  VV++P     + K       D        +T+Y              L S C + + +                 QLP+V+ E++NI+TRL+ Q +V  DIK DN  ID  TGQP +ID GL+      Y+   +  DE  F  +P + PE + +E C   +M++G++Y L  +LS L  +  ++   S   N  F+  +     +    RPR  E+  ++  CF</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>6</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|156</Hit_id>
+  <Hit_def>BDT63142.1 wsv137-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>156</Hit_accession>
+  <Hit_len>316</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>30.0422</Hsp_bit-score>
+      <Hsp_score>66</Hsp_score>
+      <Hsp_evalue>0.145551</Hsp_evalue>
+      <Hsp_query-from>485</Hsp_query-from>
+      <Hsp_query-to>540</Hsp_query-to>
+      <Hsp_hit-from>182</Hsp_hit-from>
+      <Hsp_hit-to>235</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>17</Hsp_identity>
+      <Hsp_positive>26</Hsp_positive>
+      <Hsp_gaps>2</Hsp_gaps>
+      <Hsp_align-len>56</Hsp_align-len>
+      <Hsp_qseq>QQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITD</Hsp_qseq>
+      <Hsp_hseq>EGPSCQTISGRPVAEFLYDDEALSRLR-TIFG-RAFSVDDASPAHTSVRCVSPDHD</Hsp_hseq>
+      <Hsp_midline>+ P+  T S +P AE + D  +L R+R T++G R        P     +C  P  D</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>7</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|486</Hit_id>
+  <Hit_def>BDU62219.1 wsv325-like protein [Chionoecetes opilio bacilliform virus]</Hit_def>
+  <Hit_accession>486</Hit_accession>
+  <Hit_len>464</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>26.5754</Hsp_bit-score>
+      <Hsp_score>57</Hsp_score>
+      <Hsp_evalue>2.10359</Hsp_evalue>
+      <Hsp_query-from>476</Hsp_query-from>
+      <Hsp_query-to>497</Hsp_query-to>
+      <Hsp_hit-from>280</Hsp_hit-from>
+      <Hsp_hit-to>301</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>9</Hsp_identity>
+      <Hsp_positive>16</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>22</Hsp_align-len>
+      <Hsp_qseq>KCKMDENVVQQPNPSTTSSKPA</Hsp_qseq>
+      <Hsp_hseq>KCKTHIDLLKAPDPTTYSSDPS</Hsp_hseq>
+      <Hsp_midline>KCK   ++++ P+P+T SS P+</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>8</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|265</Hit_id>
+  <Hit_def>BDT61736.1 hypothetical protein [Marsupenaeus japonicus endogenous nimavirus]</Hit_def>
+  <Hit_accession>265</Hit_accession>
+  <Hit_len>589</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>25.805</Hsp_bit-score>
+      <Hsp_score>55</Hsp_score>
+      <Hsp_evalue>3.11518</Hsp_evalue>
+      <Hsp_query-from>550</Hsp_query-from>
+      <Hsp_query-to>592</Hsp_query-to>
+      <Hsp_hit-from>85</Hsp_hit-from>
+      <Hsp_hit-to>125</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>13</Hsp_identity>
+      <Hsp_positive>26</Hsp_positive>
+      <Hsp_gaps>2</Hsp_gaps>
+      <Hsp_align-len>43</Hsp_align-len>
+      <Hsp_qseq>KMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDG</Hsp_qseq>
+      <Hsp_hseq>KLQNNLLSSIP--LTKILNISEKLKTKGIFKLTNISDHILLKG</Hsp_hseq>
+      <Hsp_midline>K++  +L+ +P  L +I+NI  +L  +G+      SD+I++ G</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>9</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|81</Hit_id>
+  <Hit_def>BDT63577.1 wsv220-like protein [Pasiphaea japonica whispovirus]</Hit_def>
+  <Hit_accession>81</Hit_accession>
+  <Hit_len>730</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>25.0346</Hsp_bit-score>
+      <Hsp_score>53</Hsp_score>
+      <Hsp_evalue>6.72536</Hsp_evalue>
+      <Hsp_query-from>100</Hsp_query-from>
+      <Hsp_query-to>131</Hsp_query-to>
+      <Hsp_hit-from>69</Hsp_hit-from>
+      <Hsp_hit-to>98</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>13</Hsp_identity>
+      <Hsp_positive>20</Hsp_positive>
+      <Hsp_gaps>2</Hsp_gaps>
+      <Hsp_align-len>32</Hsp_align-len>
+      <Hsp_qseq>NFNRNKKKRPITIDENQFATLNPTYATDIIKK</Hsp_qseq>
+      <Hsp_hseq>NFNSNKKKYAMSVDLNM--RIHFAYASFGVKK</Hsp_hseq>
+      <Hsp_midline>NFN NKKK  +++D N    ++  YA+  +KK</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>10</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|190</Hit_id>
+  <Hit_def>BDT61661.1 baculoviral IAP repeat-containing protein [Marsupenaeus japonicus endogenous nimavirus]</Hit_def>
+  <Hit_accession>190</Hit_accession>
+  <Hit_len>352</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>24.6494</Hsp_bit-score>
+      <Hsp_score>52</Hsp_score>
+      <Hsp_evalue>6.76888</Hsp_evalue>
+      <Hsp_query-from>63</Hsp_query-from>
+      <Hsp_query-to>98</Hsp_query-to>
+      <Hsp_hit-from>276</Hsp_hit-from>
+      <Hsp_hit-to>311</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>14</Hsp_identity>
+      <Hsp_positive>17</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>36</Hsp_align-len>
+      <Hsp_qseq>YSLRPMKRLKKNNGEVGGKAPPPVTLRLREDYESTP</Hsp_qseq>
+      <Hsp_hseq>YSYCPYLYLKKNIKYIENKNEIKKTLDIDEDYRRSP</Hsp_hseq>
+      <Hsp_midline>YS  P   LKKN   +  K     TL + EDY  +P</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+</Iteration_hits>
+  <Iteration_stat>
+    <Statistics>
+      <Statistics_db-num>492</Statistics_db-num>
+      <Statistics_db-len>341132</Statistics_db-len>
+      <Statistics_hsp-len>83</Statistics_hsp-len>
+      <Statistics_eff-space>194291512</Statistics_eff-space>
+      <Statistics_kappa>0.0405889046270069</Statistics_kappa>
+      <Statistics_lambda>0.267</Statistics_lambda>
+      <Statistics_entropy>0.14</Statistics_entropy>
+    </Statistics>
+  </Iteration_stat>
+</Iteration>
+<Iteration>
+  <Iteration_iter-num>3</Iteration_iter-num>
+  <Iteration_query-ID>Query_3</Iteration_query-ID>
+  <Iteration_query-def>CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit conformational polymorphism shifting from native to cleaved, latent, delta, or polymorphic forms. Many serpins, such as antitrypsin and antichymotrypsin, function as serine protease inhibitors which regulate blood coagulation cascades. Non-inhibitory serpins perform many diverse functions such as chaperoning proteins or transporting hormones. Serpins are of medical interest because mutants have been associated with blood clotting disorders, emphysema, cirrhosis, and dementia</Iteration_query-def>
+  <Iteration_query-len>364</Iteration_query-len>
+<Iteration_hits>
+<Hit>
+  <Hit_num>1</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|0</Hit_id>
+  <Hit_def>s1 serpin variant a</Hit_def>
+  <Hit_accession>0</Hit_accession>
+  <Hit_len>369</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>394.225</Hsp_bit-score>
+      <Hsp_score>1013</Hsp_score>
+      <Hsp_evalue>1.91132e-138</Hsp_evalue>
+      <Hsp_query-from>1</Hsp_query-from>
+      <Hsp_query-to>364</Hsp_query-to>
+      <Hsp_hit-from>2</Hsp_hit-from>
+      <Hsp_hit-to>366</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>196</Hsp_identity>
+      <Hsp_positive>246</Hsp_positive>
+      <Hsp_gaps>3</Hsp_gaps>
+      <Hsp_align-len>366</Hsp_align-len>
+      <Hsp_qseq>ANNDFALDLYKQLAKSEPDENVVFSPLSIASALALLYLGAGGETREQLRKVLGLPSLDDEDVHQAFKSLLSSLKDSEKGVELKLANRLFVQKGLTVKEDFLDLAKKYYDAEVESVDFANPEAAAAQINNWVEEKTNGKIKDLLSPDALDPDTRLVLVNAIYFKGKWKTPFDPELTRKRPFYVSEGESVQVPMMYQTGKFRYAEDEELDAQVLELPYKGSDLSMLIILPKEVTGLAELEEKLSAEKLDDLLSNLKEREV--EVTLPKFKIESSLDLKEVLQALGITDLFSPSADLSSISSDEPLYVSKVIHKAFIEVNEEGTEAAAATAVSIVPRRPSPPVEFKADRPFLFLIRDDTTGTILFLGRV</Hsp_qseq>
+      <Hsp_hseq>ANNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAEAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNR-SMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGYV</Hsp_hseq>
+      <Hsp_midline>ANN FA  LYK L+K  PD+N+  SPL+I++ LA+ YLG  GE  EQ   V G P LDD+++H+ F++LLS+L   +KG  LK ANR FV +GL  K D L L KKY+ AE ESV F++   A  QI +WV++KT GKI+DLL   + DPD RLV VNA YFK KWK PFD ELT++ P +V  G + +VP M Q G F YAE EEL  +V ELP+KG+  SML ILP E   L E E+  +AE+L++ LS+ K R+V  ++ L KFK ESS DLK+VL+ LGI D F+  A  S  SS +PLY SKV HKA IEV EEG EAA AT   IV R P PP +F A RPF FLI D++ G+I F+G V</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|1</Hit_id>
+  <Hit_def>s2 serpin variant b</Hit_def>
+  <Hit_accession>1</Hit_accession>
+  <Hit_len>359</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>237.449</Hsp_bit-score>
+      <Hsp_score>606</Hsp_score>
+      <Hsp_evalue>3.90532e-77</Hsp_evalue>
+      <Hsp_query-from>8</Hsp_query-from>
+      <Hsp_query-to>364</Hsp_query-to>
+      <Hsp_hit-from>2</Hsp_hit-from>
+      <Hsp_hit-to>356</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>154</Hsp_identity>
+      <Hsp_positive>193</Hsp_positive>
+      <Hsp_gaps>10</Hsp_gaps>
+      <Hsp_align-len>361</Hsp_align-len>
+      <Hsp_qseq>DLYKQLAKSEPDENVVFSPLSIASALALLYLGAGGETREQLRKVLGL--PSLDDEDVHQAFKSLLSSLKDSEKGVELKLANRLFVQKGLTVKEDFLDLAKKYYDAEVESVDFA-NPEAAAAQINNWVEEKTNGKIKDLLSPDALDPDTRLVLVNAIYFKGKWKTPFDPELTRKRPFYVSEGESVQVPMMYQTG-KFRYAEDEELDAQVLELPYKGSDLSMLIILPKEVTGLAELEEKLSAEKLDDLLSNLKEREVEVTLPKFKIESSLDLKEVLQALGITDLFSPSADLSSISSDEPLYVSKVIHKAFIEVNEEGTEAAAATAVSIVPRRPSPPVEFKADRPFLFLIRDDTTGTILFLGRV</Hsp_qseq>
+      <Hsp_hseq>DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK-PNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSV</Hsp_hseq>
+      <Hsp_midline>DL+K+ AK  P +N  F P+ I+ AL +L LG  G+T EQ+ +V G         D HQ F+ LL  L       EL  A  L V   L++K  F +  KK Y  EV SV F+     A+ Q N+ VE KT GK KD LS   LD DT LV VN IY KG WK PF PE TR    +V E E+V VP+M  TG  F Y +DE L+ QV EL YK  +  ML IL  +  GL +L +  +   L   + +  +  V +  PK KI  + DL +V +  GI DL S SAD S  S  +   V KV HK  + VN EG EA AA  V  V    S P  FK +R FL LI D++TG IL +G V</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>3</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|182</Hit_id>
+  <Hit_def>BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous nimavirus]</Hit_def>
+  <Hit_accession>182</Hit_accession>
+  <Hit_len>534</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>29.8262</Hsp_bit-score>
+      <Hsp_score>67</Hsp_score>
+      <Hsp_evalue>0.0872233</Hsp_evalue>
+      <Hsp_query-from>90</Hsp_query-from>
+      <Hsp_query-to>134</Hsp_query-to>
+      <Hsp_hit-from>217</Hsp_hit-from>
+      <Hsp_hit-to>255</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>12</Hsp_identity>
+      <Hsp_positive>24</Hsp_positive>
+      <Hsp_gaps>6</Hsp_gaps>
+      <Hsp_align-len>45</Hsp_align-len>
+      <Hsp_qseq>VQKGLTVKEDFLDLAKKYYDAEVESVDFANPEAAAAQINNWVEEK</Hsp_qseq>
+      <Hsp_hseq>LQEKLKIDRNDLRLINNLYDDEKKAINFH------RKINDWIDMK</Hsp_hseq>
+      <Hsp_midline>+Q+ L +  + L L    YD E ++++F        +IN+W++ K</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>4</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|138</Hit_id>
+  <Hit_def>BDT63124.1 wsv343-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>138</Hit_accession>
+  <Hit_len>4245</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>26.3594</Hsp_bit-score>
+      <Hsp_score>58</Hsp_score>
+      <Hsp_evalue>1.01842</Hsp_evalue>
+      <Hsp_query-from>23</Hsp_query-from>
+      <Hsp_query-to>47</Hsp_query-to>
+      <Hsp_hit-from>2755</Hsp_hit-from>
+      <Hsp_hit-to>2776</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>8</Hsp_identity>
+      <Hsp_positive>14</Hsp_positive>
+      <Hsp_gaps>3</Hsp_gaps>
+      <Hsp_align-len>25</Hsp_align-len>
+      <Hsp_qseq>VFSPLSIASALALLYLGAGGETREQ</Hsp_qseq>
+      <Hsp_hseq>LFSPHLVSAALSMA---VEGTTLAQ</Hsp_hseq>
+      <Hsp_midline>+FSP  +++AL++      G T  Q</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>5</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|21</Hit_id>
+  <Hit_def>BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]</Hit_def>
+  <Hit_accession>21</Hit_accession>
+  <Hit_len>395</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>24.4334</Hsp_bit-score>
+      <Hsp_score>53</Hsp_score>
+      <Hsp_evalue>3.24169</Hsp_evalue>
+      <Hsp_query-from>83</Hsp_query-from>
+      <Hsp_query-to>133</Hsp_query-to>
+      <Hsp_hit-from>6</Hsp_hit-from>
+      <Hsp_hit-to>51</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>10</Hsp_identity>
+      <Hsp_positive>19</Hsp_positive>
+      <Hsp_gaps>5</Hsp_gaps>
+      <Hsp_align-len>51</Hsp_align-len>
+      <Hsp_qseq>KLANRLFVQKGLTVKEDFLDLAKKYYDAEVESVDFANPEAAAAQINNWVEE</Hsp_qseq>
+      <Hsp_hseq>SSAIKLYAKTGLNL-----QQVESYYDEVVIHLSPKEKEITKKIFDKFVNK</Hsp_hseq>
+      <Hsp_midline>  A +L+ + GL +        + YYD  V  +     E      + +V +</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>6</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|375</Hit_id>
+  <Hit_def>BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]</Hit_def>
+  <Hit_accession>375</Hit_accession>
+  <Hit_len>718</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>24.0482</Hsp_bit-score>
+      <Hsp_score>52</Hsp_score>
+      <Hsp_evalue>5.91639</Hsp_evalue>
+      <Hsp_query-from>29</Hsp_query-from>
+      <Hsp_query-to>134</Hsp_query-to>
+      <Hsp_hit-from>173</Hsp_hit-from>
+      <Hsp_hit-to>284</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>24</Hsp_identity>
+      <Hsp_positive>46</Hsp_positive>
+      <Hsp_gaps>16</Hsp_gaps>
+      <Hsp_align-len>117</Hsp_align-len>
+      <Hsp_qseq>IASALALLYLGAGGE---TRE--QLRKVLGLPSLDDEDVHQAFKSLLSSLKDS-EKGVELKLANRLFVQKGLT--VKEDFLD---LAKKYYDAEVESVDFANPEAAAAQINNWVEEK</Hsp_qseq>
+      <Hsp_hseq>IRTLLANLAKASREKALPTASTLELRHG-GKNNKKEKHHAPAFKNVGSDIVKVCLSQPVWALVHR----RDFKRGFDEWFENSDNLIRLLNNGNAENINAAMKTAVTKQINDAIKER</Hsp_hseq>
+      <Hsp_midline>I + LA L   +  +   T    +LR   G  +  ++    AFK++ S +           L +R    +       E F +   L +   +   E+++ A   A   QIN+ ++E+</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>7</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|163</Hit_id>
+  <Hit_def>BDT63149.1 hypothetical protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>163</Hit_accession>
+  <Hit_len>297</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>23.2778</Hsp_bit-score>
+      <Hsp_score>50</Hsp_score>
+      <Hsp_evalue>6.99657</Hsp_evalue>
+      <Hsp_query-from>52</Hsp_query-from>
+      <Hsp_query-to>129</Hsp_query-to>
+      <Hsp_hit-from>183</Hsp_hit-from>
+      <Hsp_hit-to>270</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>20</Hsp_identity>
+      <Hsp_positive>38</Hsp_positive>
+      <Hsp_gaps>18</Hsp_gaps>
+      <Hsp_align-len>92</Hsp_align-len>
+      <Hsp_qseq>LGLPSLDDEDVHQAFKSLLSSLKDSEKGVELKLANRLFVQKGLT-------------VK-EDFLDLAKKYYDAEVESVDFANPEAAAAQINN</Hsp_qseq>
+      <Hsp_hseq>LQLSDDDETSINQKYGSMNSYIRIKVLEKFNKIAKHL-IAKKLKSCPGEGGYNEVERIKAEEYLHTLDRYFGTEVSQ---DKAEGSSAEAND</Hsp_hseq>
+      <Hsp_midline>L L   D+  ++Q + S+ S ++        K+A  L + K L              +K E++L    +Y+  EV        E ++A+ N+</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>8</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|115</Hit_id>
+  <Hit_def>BDT63101.1 wsv295-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>115</Hit_accession>
+  <Hit_len>287</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>23.2778</Hsp_bit-score>
+      <Hsp_score>50</Hsp_score>
+      <Hsp_evalue>7.23973</Hsp_evalue>
+      <Hsp_query-from>283</Hsp_query-from>
+      <Hsp_query-to>317</Hsp_query-to>
+      <Hsp_hit-from>66</Hsp_hit-from>
+      <Hsp_hit-to>100</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>11</Hsp_identity>
+      <Hsp_positive>19</Hsp_positive>
+      <Hsp_gaps>2</Hsp_gaps>
+      <Hsp_align-len>36</Hsp_align-len>
+      <Hsp_qseq>TDLFSPSADLS-SISSDEPLYVSKVIHKAFIEVNEE</Hsp_qseq>
+      <Hsp_hseq>SDVYDESGDFLEKVSHMTPTPLGR-FHAAVIEMSEE</Hsp_hseq>
+      <Hsp_midline>+D++  S D    +S   P  + +  H A IE++EE</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+</Iteration_hits>
+  <Iteration_stat>
+    <Statistics>
+      <Statistics_db-num>492</Statistics_db-num>
+      <Statistics_db-len>341132</Statistics_db-len>
+      <Statistics_hsp-len>77</Statistics_hsp-len>
+      <Statistics_eff-space>87032176</Statistics_eff-space>
+      <Statistics_kappa>0.0615006482107193</Statistics_kappa>
+      <Statistics_lambda>0.267</Statistics_lambda>
+      <Statistics_entropy>0.14</Statistics_entropy>
+    </Statistics>
+  </Iteration_stat>
+</Iteration>
+<Iteration>
+  <Iteration_iter-num>4</Iteration_iter-num>
+  <Iteration_query-ID>Query_4</Iteration_query-ID>
+  <Iteration_query-def>CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold containing a bundle of helices and a beta sandwich</Iteration_query-def>
+  <Iteration_query-len>369</Iteration_query-len>
+<Iteration_hits>
+<Hit>
+  <Hit_num>1</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|0</Hit_id>
+  <Hit_def>s1 serpin variant a</Hit_def>
+  <Hit_accession>0</Hit_accession>
+  <Hit_len>369</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>408.865</Hsp_bit-score>
+      <Hsp_score>1051</Hsp_score>
+      <Hsp_evalue>3.9522e-144</Hsp_evalue>
+      <Hsp_query-from>2</Hsp_query-from>
+      <Hsp_query-to>368</Hsp_query-to>
+      <Hsp_hit-from>2</Hsp_hit-from>
+      <Hsp_hit-to>368</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>276</Hsp_identity>
+      <Hsp_positive>300</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>367</Hsp_align-len>
+      <Hsp_qseq>ANNDFAFDLYKQLSKESPDKNIFFSPLSISTALAMLYLGARGETAEQLLSVLGFPELDDEEIHEGFQSLLSSLNKPDKGYTLKIANRLFVDKGLKLKPDFLQLLKKYYGAEVESVDFSDPAEARKQINSWVEKKTNGKIKDLLPEGSLDPDTRLVLVNAIYFKGKWKTPFDPELTKEEPFHVDNGTTVKVPMMSQEGTFRYAEDEELGCKVLELPYKGNLSMLIILPDEGGGLEELEKSLTAELLEEWLSSLKPRKVREELYLPKFKIESSYDLKEVLKKLGITDAFSSKADFSGISSSEPLYVSKVVHKAFIEVNEEGTEAAAATGVVIVPRAPPPPPEFVADRPFLFLIRDNSTGSILFMGRVVN</Hsp_qseq>
+      <Hsp_hseq>ANNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAEAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNRSMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGYVVN</Hsp_hseq>
+      <Hsp_midline>ANN FAF LYK LSK+SPD+NIF SPL+IST LAM YLG RGE AEQ LSV GFP+LDD+EIH+GFQ+LLS+LNK DKG+TLK ANR FVD+GLK KPD LQL KKY+GAE ESV FSD AEA KQI SWV+KKT GKI+DLL EGS DPD RLV VNA YFK KWK PFD ELT+EEP HVD GTT KVP MSQ+GTF YAE EEL CKV ELP+KGN SML ILP EGG LEE EKS TAE LEE LSS KPR+VRE+LYL KFK ESS+DLK+VLK+LGI DAF+SKA FSG SSS+PLY SKV HKA IEV EEG EAA ATG VIV RAP PPP+FVA RPF FLI DNS GSI FMG VVN</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|1</Hit_id>
+  <Hit_def>s2 serpin variant b</Hit_def>
+  <Hit_accession>1</Hit_accession>
+  <Hit_len>359</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>238.607</Hsp_bit-score>
+      <Hsp_score>609</Hsp_score>
+      <Hsp_evalue>1.73234e-77</Hsp_evalue>
+      <Hsp_query-from>9</Hsp_query-from>
+      <Hsp_query-to>369</Hsp_query-to>
+      <Hsp_hit-from>2</Hsp_hit-from>
+      <Hsp_hit-to>359</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>176</Hsp_identity>
+      <Hsp_positive>204</Hsp_positive>
+      <Hsp_gaps>11</Hsp_gaps>
+      <Hsp_align-len>365</Hsp_align-len>
+      <Hsp_qseq>DLYKQLSKESPDKNIFFSPLSISTALAMLYLGARGETAEQLLSVLGF--PELDDEEIHEGFQSLLSSLNKPDKGYTLKIANRLFVDKGLKLKPDFLQLLKKYYGAEVESVDFS-DPAEARKQINSWVEKKTNGKIKDLLPEGSLDPDTRLVLVNAIYFKGKWKTPFDPELTKEEPFHVDNGTTVKVPMMSQEG-TFRYAEDEELGCKVLELPYKGNLSMLIILPDEGGGLEELEKSLTAELLEEWLSSLKPRKVREELYLPKFKIESSYDLKEVLKKLGITDAFSSKADFSGISSSEPLYVSKVVHKAFIEVNEEGTEAAAATGVVIVPRAPPPPPEFVADRPFLFLIRDNSTGSILFMGRVVNP</Hsp_qseq>
+      <Hsp_hseq>DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYKPNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKS--TTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSVVWP</Hsp_hseq>
+      <Hsp_midline>DL+K+ +K SP KN FF P+ IS AL ML LG +G+TAEQ+  V GF        + H+ FQ LL  L +P     L  A  L VD  L LK  F +  KK YG EV SV FS    EA KQ N  VE KT GK KD L    LD DT LV VN IY KG WK PF PE T+ E  HV    TV VP+MS  G TF Y +DE L  +V EL YK N  ML IL  +  GL +L K+ T   L +W+ S    K    LY PK KI  ++DL +V +K GI D  S+ AD SG S  +   V KV HK  + VN EG EA AA GV  V      PP F  +R FL LI DNSTG IL MG VV P</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>3</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|182</Hit_id>
+  <Hit_def>BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous nimavirus]</Hit_def>
+  <Hit_accession>182</Hit_accession>
+  <Hit_len>534</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>29.8286</Hsp_bit-score>
+      <Hsp_score>67</Hsp_score>
+      <Hsp_evalue>0.0813216</Hsp_evalue>
+      <Hsp_query-from>91</Hsp_query-from>
+      <Hsp_query-to>135</Hsp_query-to>
+      <Hsp_hit-from>217</Hsp_hit-from>
+      <Hsp_hit-to>255</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>11</Hsp_identity>
+      <Hsp_positive>25</Hsp_positive>
+      <Hsp_gaps>6</Hsp_gaps>
+      <Hsp_align-len>45</Hsp_align-len>
+      <Hsp_qseq>VDKGLKLKPDFLQLLKKYYGAEVESVDFSDPAEARKQINSWVEKK</Hsp_qseq>
+      <Hsp_hseq>LQEKLKIDRNDLRLINNLYDDEKKAINFH------RKINDWIDMK</Hsp_hseq>
+      <Hsp_midline>+ + LK+  + L+L+   Y  E ++++F       ++IN W++ K</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>4</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|138</Hit_id>
+  <Hit_def>BDT63124.1 wsv343-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>138</Hit_accession>
+  <Hit_len>4245</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>26.3618</Hsp_bit-score>
+      <Hsp_score>58</Hsp_score>
+      <Hsp_evalue>1.03487</Hsp_evalue>
+      <Hsp_query-from>24</Hsp_query-from>
+      <Hsp_query-to>48</Hsp_query-to>
+      <Hsp_hit-from>2755</Hsp_hit-from>
+      <Hsp_hit-to>2776</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>10</Hsp_identity>
+      <Hsp_positive>12</Hsp_positive>
+      <Hsp_gaps>3</Hsp_gaps>
+      <Hsp_align-len>25</Hsp_align-len>
+      <Hsp_qseq>FFSPLSISTALAMLYLGARGETAEQ</Hsp_qseq>
+      <Hsp_hseq>LFSPHLVSAALSMA---VEGTTLAQ</Hsp_hseq>
+      <Hsp_midline> FSP  +S AL+M      G T  Q</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>5</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|21</Hit_id>
+  <Hit_def>BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]</Hit_def>
+  <Hit_accession>21</Hit_accession>
+  <Hit_len>395</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>23.6654</Hsp_bit-score>
+      <Hsp_score>51</Hsp_score>
+      <Hsp_evalue>5.69733</Hsp_evalue>
+      <Hsp_query-from>84</Hsp_query-from>
+      <Hsp_query-to>134</Hsp_query-to>
+      <Hsp_hit-from>6</Hsp_hit-from>
+      <Hsp_hit-to>51</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>12</Hsp_identity>
+      <Hsp_positive>21</Hsp_positive>
+      <Hsp_gaps>5</Hsp_gaps>
+      <Hsp_align-len>51</Hsp_align-len>
+      <Hsp_qseq>KIANRLFVDKGLKLKPDFLQLLKKYYGAEVESVDFSDPAEARKQINSWVEK</Hsp_qseq>
+      <Hsp_hseq>SSAIKLYAKTGLNL-----QQVESYYDEVVIHLSPKEKEITKKIFDKFVNK</Hsp_hseq>
+      <Hsp_midline>  A +L+   GL L     Q ++ YY   V  +   +    +K  + +V K</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>6</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|375</Hit_id>
+  <Hit_def>BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]</Hit_def>
+  <Hit_accession>375</Hit_accession>
+  <Hit_len>718</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>23.6654</Hsp_bit-score>
+      <Hsp_score>51</Hsp_score>
+      <Hsp_evalue>6.1113</Hsp_evalue>
+      <Hsp_query-from>30</Hsp_query-from>
+      <Hsp_query-to>135</Hsp_query-to>
+      <Hsp_hit-from>173</Hsp_hit-from>
+      <Hsp_hit-to>284</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>22</Hsp_identity>
+      <Hsp_positive>44</Hsp_positive>
+      <Hsp_gaps>16</Hsp_gaps>
+      <Hsp_align-len>117</Hsp_align-len>
+      <Hsp_qseq>ISTALAMLYLGARGE---TAE--QLLSVLGFPELDDEEIHEGFQSLLSSLNKP-DKGYTLKIANRLFVDKGLK--LKPDFLQ---LLKKYYGAEVESVDFSDPAEARKQINSWVEKK</Hsp_qseq>
+      <Hsp_hseq>IRTLLANLAKASREKALPTASTLELRHG-GKNNKKEKHHAPAFKNVGSDIVKVCLSQPVWALVHR----RDFKRGFDEWFENSDNLIRLLNNGNAENINAAMKTAVTKQINDAIKER</Hsp_hseq>
+      <Hsp_midline>I T LA L   +R +   TA   +L    G     ++     F+++ S + K         + +R    +  K      F     L++       E+++ +      KQIN  ++++</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>7</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|115</Hit_id>
+  <Hit_def>BDT63101.1 wsv295-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>115</Hit_accession>
+  <Hit_len>287</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>23.2802</Hsp_bit-score>
+      <Hsp_score>50</Hsp_score>
+      <Hsp_evalue>7.47802</Hsp_evalue>
+      <Hsp_query-from>285</Hsp_query-from>
+      <Hsp_query-to>319</Hsp_query-to>
+      <Hsp_hit-from>66</Hsp_hit-from>
+      <Hsp_hit-to>100</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>11</Hsp_identity>
+      <Hsp_positive>18</Hsp_positive>
+      <Hsp_gaps>2</Hsp_gaps>
+      <Hsp_align-len>36</Hsp_align-len>
+      <Hsp_qseq>TDAFSSKADFS-GISSSEPLYVSKVVHKAFIEVNEE</Hsp_qseq>
+      <Hsp_hseq>SDVYDESGDFLEKVSHMTPTPLGR-FHAAVIEMSEE</Hsp_hseq>
+      <Hsp_midline>+D +    DF   +S   P  + +  H A IE++EE</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+</Iteration_hits>
+  <Iteration_stat>
+    <Statistics>
+      <Statistics_db-num>492</Statistics_db-num>
+      <Statistics_db-len>341132</Statistics_db-len>
+      <Statistics_hsp-len>77</Statistics_hsp-len>
+      <Statistics_eff-space>88548416</Statistics_eff-space>
+      <Statistics_kappa>0.0614043180705626</Statistics_kappa>
+      <Statistics_lambda>0.267</Statistics_lambda>
+      <Statistics_entropy>0.14</Statistics_entropy>
+    </Statistics>
+  </Iteration_stat>
+</Iteration>
+<Iteration>
+  <Iteration_iter-num>5</Iteration_iter-num>
+  <Iteration_query-ID>Query_5</Iteration_query-ID>
+  <Iteration_query-def>CDD:197513 smart00093, SERPIN</Iteration_query-def>
+  <Iteration_query-len>359</Iteration_query-len>
+<Iteration_hits>
+<Hit>
+  <Hit_num>1</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|0</Hit_id>
+  <Hit_def>s1 serpin variant a</Hit_def>
+  <Hit_accession>0</Hit_accession>
+  <Hit_len>369</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>365.713</Hsp_bit-score>
+      <Hsp_score>939</Hsp_score>
+      <Hsp_evalue>2.60521e-127</Hsp_evalue>
+      <Hsp_query-from>1</Hsp_query-from>
+      <Hsp_query-to>358</Hsp_query-to>
+      <Hsp_hit-from>8</Hsp_hit-from>
+      <Hsp_hit-to>368</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>206</Hsp_identity>
+      <Hsp_positive>242</Hsp_positive>
+      <Hsp_gaps>11</Hsp_gaps>
+      <Hsp_align-len>365</Hsp_align-len>
+      <Hsp_qseq>FDLYKELAKESPDKNIFFSPVSISSALAMLSLGAKGSTATQILEVLGFNLTETSEADIHQGFQHLLHLLNRPDSQLELKTANALFVDKSLKLKDSFLEDIKKLYGAEVQSVDFSDKAEEAKKQINDWVEKKTQGKIKDLL--SDLDSDTRLVLVNAIYFKGKWKTPFDPELTREEDFHVDETTTVKVPMMSQTGRTFNYGHDEELNCQVLELPYKGNASMLIILPDEGG-LEKLEKALTPETLKKWMKSLTKRSV--ELYLPKFKIEGTYDLKDVLEKLGITDLFSNKADLSGISEDKDLKVSKVLHKAVLEVNEEGTEAAAATGVIAVPR--SLPPEFKANRPFLFLIRDNKTGSILFMGKVVN</Hsp_qseq>
+      <Hsp_hseq>FILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKL--DDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAE-AYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGT-FYYAEIEELMCKVRELPFKGNRSMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGYVVN</Hsp_hseq>
+      <Hsp_midline>F LYK L+K+SPD+NIF SP++IS+ LAM  LG +G  A Q L V GF      + +IH+GFQ LL  LN+ D    LK AN  FVD+ LK K   L+  KK +GAE +SV FSD AE A KQI  WV+KKT GKI+DLL     D D RLV VNA YFK KWK PFD ELT+EE  HVD  TT KVP MSQ G  F Y   EEL C+V ELP+KGN SML ILP EGG LE+ EK+ T E L++ + S   R V  +LYL KFK E ++DLK VL++LGI D F++KA  SG S  K L  SKV HKA++EV EEG EAA ATG + V R    PP+F A RPF FLI DN  GSI FMG VVN</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|1</Hit_id>
+  <Hit_def>s2 serpin variant b</Hit_def>
+  <Hit_accession>1</Hit_accession>
+  <Hit_len>359</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>266.717</Hsp_bit-score>
+      <Hsp_score>682</Hsp_score>
+      <Hsp_evalue>1.40199e-88</Hsp_evalue>
+      <Hsp_query-from>2</Hsp_query-from>
+      <Hsp_query-to>359</Hsp_query-to>
+      <Hsp_hit-from>2</Hsp_hit-from>
+      <Hsp_hit-to>359</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>239</Hsp_identity>
+      <Hsp_positive>243</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>358</Hsp_align-len>
+      <Hsp_qseq>DLYKELAKESPDKNIFFSPVSISSALAMLSLGAKGSTATQILEVLGFNLTETSEADIHQGFQHLLHLLNRPDSQLELKTANALFVDKSLKLKDSFLEDIKKLYGAEVQSVDFSDKAEEAKKQINDWVEKKTQGKIKDLLSDLDSDTRLVLVNAIYFKGKWKTPFDPELTREEDFHVDETTTVKVPMMSQTGRTFNYGHDEELNCQVLELPYKGNASMLIILPDEGGLEKLEKALTPETLKKWMKSLTKRSVELYLPKFKIEGTYDLKDVLEKLGITDLFSNKADLSGISEDKDLKVSKVLHKAVLEVNEEGTEAAAATGVIAVPRSLPPEFKANRPFLFLIRDNKTGSILFMGKVVNP</Hsp_qseq>
+      <Hsp_hseq>DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLSLLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYKPNADMLRILYDEPGLMKLMKATTPMTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAVYRSTPPMFKINRYFLNLICDNSTGDILNMGSVVWP</Hsp_hseq>
+      <Hsp_midline>DL+KE AK SP KN FF PV IS AL ML LG KG TA QI EV GF LT TS AD HQ FQ LL LL RP SQ EL TA AL VD SL LK SF ED KK YG EV SV FS KA EA KQ ND VE KT GK KD LS LD DT LV VN IY KG WK PF PE TR ED HV ET TV VP+MS TG TF YG DE LN QV EL YK NA ML IL DE GL KL KA TP TL KW+KS TK SV LY PK KI GT+DL DV EK GI DL SN AD SG SE KD KV KV HK VL VN EG EA AA GV AV RS PP FK NR FL LI DN TG IL MG VV P</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>3</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|182</Hit_id>
+  <Hit_def>BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous nimavirus]</Hit_def>
+  <Hit_accession>182</Hit_accession>
+  <Hit_len>534</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>29.4339</Hsp_bit-score>
+      <Hsp_score>66</Hsp_score>
+      <Hsp_evalue>0.110674</Hsp_evalue>
+      <Hsp_query-from>86</Hsp_query-from>
+      <Hsp_query-to>131</Hsp_query-to>
+      <Hsp_hit-from>217</Hsp_hit-from>
+      <Hsp_hit-to>255</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>13</Hsp_identity>
+      <Hsp_positive>25</Hsp_positive>
+      <Hsp_gaps>7</Hsp_gaps>
+      <Hsp_align-len>46</Hsp_align-len>
+      <Hsp_qseq>VDKSLKLKDSFLEDIKKLYGAEVQSVDFSDKAEEAKKQINDWVEKK</Hsp_qseq>
+      <Hsp_hseq>LQEKLKIDRNDLRLINNLYDDEKKAINFH-------RKINDWIDMK</Hsp_hseq>
+      <Hsp_midline>+ + LK+  + L  I  LY  E ++++F        ++INDW++ K</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>4</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|138</Hit_id>
+  <Hit_def>BDT63124.1 wsv343-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>138</Hit_accession>
+  <Hit_len>4245</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>26.3523</Hsp_bit-score>
+      <Hsp_score>58</Hsp_score>
+      <Hsp_evalue>0.97126</Hsp_evalue>
+      <Hsp_query-from>17</Hsp_query-from>
+      <Hsp_query-to>41</Hsp_query-to>
+      <Hsp_hit-from>2755</Hsp_hit-from>
+      <Hsp_hit-to>2776</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>10</Hsp_identity>
+      <Hsp_positive>15</Hsp_positive>
+      <Hsp_gaps>3</Hsp_gaps>
+      <Hsp_align-len>25</Hsp_align-len>
+      <Hsp_qseq>FFSPVSISSALAMLSLGAKGSTATQ</Hsp_qseq>
+      <Hsp_hseq>LFSPHLVSAALSMA---VEGTTLAQ</Hsp_hseq>
+      <Hsp_midline> FSP  +S+AL+M     +G+T  Q</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>5</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|163</Hit_id>
+  <Hit_def>BDT63149.1 hypothetical protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>163</Hit_accession>
+  <Hit_len>297</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>25.5819</Hsp_bit-score>
+      <Hsp_score>56</Hsp_score>
+      <Hsp_evalue>1.53855</Hsp_evalue>
+      <Hsp_query-from>40</Hsp_query-from>
+      <Hsp_query-to>126</Hsp_query-to>
+      <Hsp_hit-from>164</Hsp_hit-from>
+      <Hsp_hit-to>270</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>24</Hsp_identity>
+      <Hsp_positive>42</Hsp_positive>
+      <Hsp_gaps>30</Hsp_gaps>
+      <Hsp_align-len>112</Hsp_align-len>
+      <Hsp_qseq>TQILEVLGF-----------NLTETSEADIHQGFQHLLHLLNRPDSQLELKTANALFVDKSLK-------------LK-DSFLEDIKKLYGAEVQSVDFSDKAEEAKKQIND</Hsp_qseq>
+      <Hsp_hseq>DEFYDVLGLMPGSESKYEPLQLSDDDETSINQKYGSMNSYIRIKVLEKFNKIAKHL-IAKKLKSCPGEGGYNEVERIKAEEYLHTLDRYFGTEVS----QDKAEGSSAEAND</Hsp_hseq>
+      <Hsp_midline> +  +VLG             L++  E  I+Q +  +   +     +   K A  L + K LK             +K + +L  + + +G EV      DKAE +  + ND</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>6</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|227</Hit_id>
+  <Hit_def>BDT61698.1 wsv447-like protein [Marsupenaeus japonicus endogenous nimavirus]</Hit_def>
+  <Hit_accession>227</Hit_accession>
+  <Hit_len>1743</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>24.0411</Hsp_bit-score>
+      <Hsp_score>52</Hsp_score>
+      <Hsp_evalue>6.24993</Hsp_evalue>
+      <Hsp_query-from>115</Hsp_query-from>
+      <Hsp_query-to>151</Hsp_query-to>
+      <Hsp_hit-from>325</Hsp_hit-from>
+      <Hsp_hit-to>368</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>14</Hsp_identity>
+      <Hsp_positive>20</Hsp_positive>
+      <Hsp_gaps>7</Hsp_gaps>
+      <Hsp_align-len>44</Hsp_align-len>
+      <Hsp_qseq>DKAEEAKKQINDWVEKK----TQGKIKDLLSDLDSDT---RLVL</Hsp_qseq>
+      <Hsp_hseq>NYERNTKNTLNDALEKKSDSNTNKNIVDFFADLSEDISFEKMVL</Hsp_hseq>
+      <Hsp_midline>+     K  +ND +EKK    T   I D  +DL  D    ++VL</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>7</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|115</Hit_id>
+  <Hit_def>BDT63101.1 wsv295-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>115</Hit_accession>
+  <Hit_len>287</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>23.2708</Hsp_bit-score>
+      <Hsp_score>50</Hsp_score>
+      <Hsp_evalue>7.02957</Hsp_evalue>
+      <Hsp_query-from>277</Hsp_query-from>
+      <Hsp_query-to>311</Hsp_query-to>
+      <Hsp_hit-from>66</Hsp_hit-from>
+      <Hsp_hit-to>100</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>9</Hsp_identity>
+      <Hsp_positive>18</Hsp_positive>
+      <Hsp_gaps>2</Hsp_gaps>
+      <Hsp_align-len>36</Hsp_align-len>
+      <Hsp_qseq>TDLFSNKADLS-GISEDKDLKVSKVLHKAVLEVNEE</Hsp_qseq>
+      <Hsp_hseq>SDVYDESGDFLEKVSHMTPTPLGR-FHAAVIEMSEE</Hsp_hseq>
+      <Hsp_midline>+D++    D    +S      + +  H AV+E++EE</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>8</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|303</Hit_id>
+  <Hit_def>BDV50167.1 wsv447-like protein [Chiromantes dehaani nimavirus]</Hit_def>
+  <Hit_accession>303</Hit_accession>
+  <Hit_len>1775</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>23.6559</Hsp_bit-score>
+      <Hsp_score>51</Hsp_score>
+      <Hsp_evalue>7.6847</Hsp_evalue>
+      <Hsp_query-from>22</Hsp_query-from>
+      <Hsp_query-to>65</Hsp_query-to>
+      <Hsp_hit-from>883</Hsp_hit-from>
+      <Hsp_hit-to>923</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>12</Hsp_identity>
+      <Hsp_positive>20</Hsp_positive>
+      <Hsp_gaps>3</Hsp_gaps>
+      <Hsp_align-len>44</Hsp_align-len>
+      <Hsp_qseq>SISSALAMLSLGAKGSTATQILEVLGFNLTETSEADIHQGFQHL</Hsp_qseq>
+      <Hsp_hseq>SVFLAMRMLTSIAQGNMRSQ---SMKKEIEEDSPPDAKSLKQSL</Hsp_hseq>
+      <Hsp_midline>S+  A+ ML+  A+G+  +Q    +   + E S  D     Q L</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+</Iteration_hits>
+  <Iteration_stat>
+    <Statistics>
+      <Statistics_db-num>492</Statistics_db-num>
+      <Statistics_db-len>341132</Statistics_db-len>
+      <Statistics_hsp-len>77</Statistics_hsp-len>
+      <Statistics_eff-space>85515936</Statistics_eff-space>
+      <Statistics_kappa>0.0618752654054386</Statistics_kappa>
+      <Statistics_lambda>0.267</Statistics_lambda>
+      <Statistics_entropy>0.14</Statistics_entropy>
+    </Statistics>
+  </Iteration_stat>
+</Iteration>
+<Iteration>
+  <Iteration_iter-num>6</Iteration_iter-num>
+  <Iteration_query-ID>Query_1</Iteration_query-ID>
+  <Iteration_query-def>qserp mutated serpin consensus</Iteration_query-def>
+  <Iteration_query-len>364</Iteration_query-len>
+<Iteration_hits>
+<Hit>
+  <Hit_num>1</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|0</Hit_id>
+  <Hit_def>s1 serpin variant a</Hit_def>
+  <Hit_accession>0</Hit_accession>
+  <Hit_len>369</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>557.458</Hsp_bit-score>
+      <Hsp_score>1435</Hsp_score>
+      <Hsp_evalue>0</Hsp_evalue>
+      <Hsp_query-from>2</Hsp_query-from>
+      <Hsp_query-to>364</Hsp_query-to>
+      <Hsp_hit-from>3</Hsp_hit-from>
+      <Hsp_hit-to>366</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>157</Hsp_identity>
+      <Hsp_positive>204</Hsp_positive>
+      <Hsp_gaps>3</Hsp_gaps>
+      <Hsp_align-len>365</Hsp_align-len>
+      <Hsp_qseq>NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV</Hsp_qseq>
+      <Hsp_hseq>NNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAEAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNR-SMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGYV</Hsp_hseq>
+      <Hsp_midline>NN F   LY  L+K  PD+ +  S L+I+  LA+ YLG +GE   Q     G P LDD+ +H+  ++LL +L   +KG  LK A R FV +GL  K D   L K Y+ A  ESV F++   A   I +W ++KT GKI+ LL  G+ DP  RLV VNA  FK K K PF  ELT + P  V  G + +V  M Q G F  AE E L  +  ELP KG+  SML +LP E   L   E+  +AE+ ++ L + K  +V  ++YL KF  ESS DLK+ L+ L I D  +  A  S   S +P Y SK  HKA+IEV  EG E A AT   IV R P  P +F A RP  FLI D++  +I F G V</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|1</Hit_id>
+  <Hit_def>s2 serpin variant b</Hit_def>
+  <Hit_accession>1</Hit_accession>
+  <Hit_len>359</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>477.336</Hsp_bit-score>
+      <Hsp_score>1227</Hsp_score>
+      <Hsp_evalue>2.58618e-171</Hsp_evalue>
+      <Hsp_query-from>8</Hsp_query-from>
+      <Hsp_query-to>364</Hsp_query-to>
+      <Hsp_hit-from>2</Hsp_hit-from>
+      <Hsp_hit-to>356</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>120</Hsp_identity>
+      <Hsp_positive>158</Hsp_positive>
+      <Hsp_gaps>10</Hsp_gaps>
+      <Hsp_align-len>361</Hsp_align-len>
+      <Hsp_qseq>DLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL--PWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFA-NPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV</Hsp_qseq>
+      <Hsp_hseq>DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK-PNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSV</Hsp_hseq>
+      <Hsp_midline>DL+ + AK  P +   F  + I+ AL +  LG KG+T  Q+ +  G           HQ  + LL  L        L  A  L V   L+ K  F +  K  Y   V SV F+     A+   N+  E KT GK K  LS   LD  T LV VN I  KG  K PF PE T      V E  +V V +M   G  F   +DE L+ Q  EL  K  +  ML +L  +  GL  L +  +       + +  +  V +Y PK  I  + DL +  +   I DL S SA  S     +   V K  HK ++ VN EG E  AA  V  V    S+P  F  +R  L LI D++T  IL  G V</Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>3</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|7</Hit_id>
+  <Hit_def>BDT63503.1 wsv514-like protein [Pasiphaea japonica whispovirus]</Hit_def>
+  <Hit_accession>7</Hit_accession>
+  <Hit_len>2342</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>27.0379</Hsp_bit-score>
+      <Hsp_score>58</Hsp_score>
+      <Hsp_evalue>0.621233</Hsp_evalue>
+      <Hsp_query-from>247</Hsp_query-from>
+      <Hsp_query-to>307</Hsp_query-to>
+      <Hsp_hit-from>1151</Hsp_hit-from>
+      <Hsp_hit-to>1211</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>13</Hsp_identity>
+      <Hsp_positive>24</Hsp_positive>
+      <Hsp_gaps>0</Hsp_gaps>
+      <Hsp_align-len>61</Hsp_align-len>
+      <Hsp_qseq>DDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAI</Hsp_qseq>
+      <Hsp_hseq>EQTLNHYRPIDIAVESWKNNTNSPIDTTRLERKLGINFTKNNNCGSEDDWSNNTPPNTKVT</Hsp_hseq>
+      <Hsp_midline>+  L + + +++ V   K N  S  D     + L I    + + G    WS+  P  +K  </Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>4</Hit_num>
+  <Hit_id>gnl|BL_ORD_ID|146</Hit_id>
+  <Hit_def>BDT63132.1 wsv161-like protein [Sicyonia whispovirus]</Hit_def>
+  <Hit_accession>146</Hit_accession>
+  <Hit_len>664</Hit_len>
+  <Hit_hsps>
+    <Hsp>
+      <Hsp_num>1</Hsp_num>
+      <Hsp_bit-score>24.7267</Hsp_bit-score>
+      <Hsp_score>52</Hsp_score>
+      <Hsp_evalue>3.66569</Hsp_evalue>
+      <Hsp_query-from>19</Hsp_query-from>
+      <Hsp_query-to>92</Hsp_query-to>
+      <Hsp_hit-from>193</Hsp_hit-from>
+      <Hsp_hit-to>273</Hsp_hit-to>
+      <Hsp_query-frame>0</Hsp_query-frame>
+      <Hsp_hit-frame>0</Hsp_hit-frame>
+      <Hsp_identity>16</Hsp_identity>
+      <Hsp_positive>29</Hsp_positive>
+      <Hsp_gaps>7</Hsp_gaps>
+      <Hsp_align-len>81</Hsp_align-len>
+      <Hsp_qseq>DERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEG-------VHQAIKSLLWSLKDWEKGVHLKLARRLFVTK</Hsp_qseq>
+      <Hsp_hseq>DKSRRVRQLPLASSLVMPSIRGRGSTRPPKGLAVGTPLYINAGATIARVCLSQPYWALISRNDSRSGAAEWERASRRLLAS</Hsp_hseq>
+      <Hsp_midline>D+      L +A +L +P +  +G TR     A+G P   + G       + Q   +L+            + A R  +  </Hsp_midline>
+    </Hsp>
+  </Hit_hsps>
+</Hit>
+</Iteration_hits>
+  <Iteration_stat>
+    <Statistics>
+      <Statistics_db-num>492</Statistics_db-num>
+      <Statistics_db-len>341132</Statistics_db-len>
+      <Statistics_hsp-len>77</Statistics_hsp-len>
+      <Statistics_eff-space>87032176</Statistics_eff-space>
+      <Statistics_kappa>0.0377719188365911</Statistics_kappa>
+      <Statistics_lambda>0.267</Statistics_lambda>
+      <Statistics_entropy>0.14</Statistics_entropy>
+    </Statistics>
+  </Iteration_stat>
+</Iteration>
+</BlastOutput_iterations>
+</BlastOutput>
+

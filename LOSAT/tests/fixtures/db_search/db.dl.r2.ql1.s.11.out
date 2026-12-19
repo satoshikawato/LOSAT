@@ -1,0 +1,331 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "delta_blast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qserp mutated serpin consensus"
+                  }
+                }
+              },
+              title "qserp mutated serpin consensus"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 364,
+              seq-data ncbieaa "ENNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRH
+QLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAA
+ATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDA
+EDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQAL
+KITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTI
+LFPGRV"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "Subject_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s1 serpin variant a"
+                }
+              }
+            },
+            title "s1 serpin variant a"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 369,
+            seq-data ncbieaa "KANNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQ
+RLSVRGFPKLDDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAEAYK
+QITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGTFYYAE
+IEELMCKVRELPFKGNRSMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQL
+GICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSI
+RFMGYVVNV"
+          }
+        },
+        {
+          id {
+            local str "Subject_2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s2 serpin variant b"
+                }
+              }
+            },
+            title "s2 serpin variant b"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 359,
+            seq-data ncbieaa "NDLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGF
+WLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRND
+GVESKTAGKRKDTLSLLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLN
+KQVTELYYKPNADMLRILYDEPGLMKLMKATTPMTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSN
+SADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAVYRSTPPMFKINRYFLNLICDNSTGDILNMGSVVWP"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "InclusionThreshold",
+          value real { 2, 10, -3 }
+        },
+        {
+          name "PseudoCountWeight",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 1
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "GapTrigger",
+          value real { 22, 10, 0 }
+        },
+        {
+          name "DomainInclusionThreshold",
+          value real { 5, 10, -2 }
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 113560
+        }
+      },
+      program-options {
+        {
+          name "RequiredStart",
+          value integer 0
+        },
+        {
+          name "RequiredEnd",
+          value integer 199
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 570
+          },
+          {
+            id str "blast_score",
+            value int 570
+          },
+          {
+            id str "e_value",
+            value real { 893487090079783, 10, -91 }
+          },
+          {
+            id str "bit_score",
+            value real { 223616688453407, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 85
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 111
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 995, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_1"
+          },
+          starts {
+            1,
+            2
+          },
+          lens {
+            199
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 335
+          },
+          {
+            id str "blast_score",
+            value int 335
+          },
+          {
+            id str "e_value",
+            value real { 813330347857834, 10, -56 }
+          },
+          {
+            id str "bit_score",
+            value real { 133094788112829, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 66
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 83
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 955, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 7,
+          ids {
+            local str "Query_1",
+            local str "Subject_2"
+          },
+          starts {
+            7,
+            1,
+            -1,
+            48,
+            54,
+            50,
+            -1,
+            114,
+            118,
+            115,
+            144,
+            -1,
+            146,
+            141
+          },
+          lens {
+            47,
+            2,
+            64,
+            1,
+            26,
+            2,
+            51
+          },
+          strands {
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 31766684722529, 10, -14 },
+        k { 135616033441961, 10, -15 },
+        h { 420762441367068, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 599077808078523, 10, -16 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 113560",
+      "Effective search space used: 113560",
+      "Length adjustment: 30"
+    }
+  }
+}

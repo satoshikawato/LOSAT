@@ -1,0 +1,31 @@
+Seq-entry ::= set {
+  class gen-prod-set,
+  descr {
+    source { org { taxname "Homo sapiens" } },
+    user { type str "AutodefOptions", data { { label str "FeatureListType", data str "Complete Sequence" } } }
+  },
+  seq-set {
+    seq {
+      id { local str "m1" },
+      descr { molinfo { biomol mRNA } },
+      inst { repr raw, mol rna, length 120, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT" },
+      annot { { data ftable {
+        { data gene { locus "MYC" }, location int { from 0, to 119, id local str "m1" } },
+        { data cdregion {}, location int { from 0, to 119, id local str "m1" }, xref { { data prot { name { "myc proto-oncogene protein" } } } } }
+      } } }
+    }
+  }
+}
+Seq-entry ::= seq {
+  id { local str "ev1" },
+  descr {
+    source { org { taxname "Homo sapiens" } },
+    user { type str "AutodefOptions", data {} }
+  },
+  inst { repr raw, mol dna, length 120, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT" },
+  annot { { data ftable {
+    { data biosrc { org { taxname "Homo sapiens" }, subtype { { subtype endogenous-virus-name, name "HERV-K" } } }, location int { from 0, to 119, id local str "ev1" } },
+    { id local id 10, data gene { locus "env" }, location int { from 10, to 59, id local str "ev1" } },
+    { data cdregion {}, location int { from 65, to 115, id local str "ev1" }, xref { { id local id 10 }, { data prot { name { "envelope protein" } } } } }
+  } } }
+}

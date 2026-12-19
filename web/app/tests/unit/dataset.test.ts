@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { recordMismatch } from 'losat/domain';
-import { includedRecords, normalizeExclusion, recordName, type DatasetRecord, type DatasetRevision } from '../../src/domain/dataset';
+import {
+  excludedIndicesFor,
+  includedRecords,
+  normalizeExclusion,
+  recordExclusionKey,
+  recordName,
+  type DatasetRecord,
+  type DatasetRevision,
+} from '../../src/domain/dataset';
 
 const record = (index: number, id: string): DatasetRecord => ({
   index,
@@ -9,9 +17,7 @@ const record = (index: number, id: string): DatasetRecord => ({
   sequence_offset: index * 10 + 3,
   end_offset: index * 10 + 10,
   length: 6,
-  line_layout: { kind: 'uniform', width: 6, eol: 1 },
-  residue_counts: { A: 6 },
-  sha256: `hash-${id}`,
+  kind: 'nucleotide',
 });
 
 describe('dataset revisions', () => {
@@ -33,6 +39,26 @@ describe('dataset revisions', () => {
     expect(() => normalizeExclusion([-1], 3)).toThrow(RangeError);
     expect(() => normalizeExclusion([0.5], 3)).toThrow(RangeError);
   });
+
+  // Line WQA's D16 (Owner Q2=B): exclusions match by byte offset and ID so duplicate IDs,
+  // untitled records, and newly parsed records under another reader are handled accurately.
+  it('maps excluded keys to indices across reader tables without leaking onto duplicate or new records', () => {
+    const dup1 = { index: 0, id: 'dup', header_offset: 0 };
+    const dup2 = { index: 1, id: 'dup', header_offset: 20 };
+    const untitled1 = { index: 2, id: '', header_offset: 40 };
+    const untitled2 = { index: 3, id: '', header_offset: 55 };
+    const excludedKeys = new Set([recordExclusionKey(dup1), recordExclusionKey(untitled2)]);
+    expect(excludedIndicesFor([dup1, dup2, untitled1, untitled2], excludedKeys)).toEqual([0, 3]);
+    // A new record parsed between dup1 and dup2 enters as included while dup1 and untitled2 stay excluded.
+    const nextReader = [
+      { index: 0, id: 'dup', header_offset: 0 },
+      { index: 1, id: 'newly-parsed', header_offset: 10 },
+      { index: 2, id: 'dup', header_offset: 20 },
+      { index: 3, id: '', header_offset: 40 },
+      { index: 4, id: '', header_offset: 55 },
+    ];
+    expect(excludedIndicesFor(nextReader, excludedKeys)).toEqual([0, 4]);
+  });
 });
 
 describe('record names in the results', () => {
@@ -40,6 +66,14 @@ describe('record names in the results', () => {
     expect(recordName('q1', 'query', 0)).toBe('q1');
     expect(recordName('', 'query', 0)).toBe('Query_1');
     expect(recordName('', 'subject', 1)).toBe('Subject_2');
+  });
+
+  // line WQA's sweep, D7, 2026-11-19: a run of -parse_deflines names its records as its outputs do.
+  it('names a record by the ID that the outputs show, where the engine read the ids of the deflines', () => {
+    const shown = { query: ['AB000001.1'], subject: ['s1', 'NP_000006.1'] };
+    expect(recordName('gb|AB000001.1|', 'query', 0, shown)).toBe('AB000001.1');
+    expect(recordName('gi|6|ref|NP_000006.1|', 'subject', 1, shown)).toBe('NP_000006.1');
+    expect(recordName('gb|AB000001.1|', 'query', 0)).toBe('gb|AB000001.1|');
   });
 });
 

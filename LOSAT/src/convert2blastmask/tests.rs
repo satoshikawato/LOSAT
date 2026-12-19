@@ -22,20 +22,21 @@ fn with_algo<'a>(line: &[&'a str]) -> Vec<&'a str> {
 
 #[test]
 fn the_short_usage_is_the_head_of_the_help() {
-    let usage = crate::ncbi_app::short_usage(HELP);
+    let usage = crate::ncbi_app::short_usage(&TOOL);
     assert_eq!(usage.len(), 414);
     assert!(usage.starts_with("USAGE\n  convert2blastmask [-h] [-help] [-in input_file_name]"));
     assert_eq!(HELP.len(), 1203);
 }
 
 #[test]
-fn the_version_is_blast_s() {
+fn the_version_is_losat_s() {
     let (status, out, err) = run_words(&["-version"], b"");
     assert_eq!((status, err), (0, String::new()));
     assert!(
         out.starts_with(&format!(
-            "convert2blastmask: {}\n Package: LOSAT ",
-            crate::NCBI_BLAST_VERSION
+            "convert2blastmask: {}{}\n Package: LOSAT ",
+            crate::wording::NCBI_VERSION,
+            crate::wording::VERSION_LINE_SUFFIX
         )),
         "{out}"
     );
@@ -53,11 +54,7 @@ fn the_full_versions_are_blast_s() {
     ] {
         assert_eq!(
             run_words(&["-out", word], b""),
-            (
-                0,
-                print(request, "convert2blastmask", crate::NCBI_BLAST_VERSION),
-                String::new()
-            ),
+            (0, print(request, &TOOL), String::new()),
             "{word}"
         );
     }
@@ -69,11 +66,12 @@ fn the_full_versions_are_blast_s() {
 fn the_mandatory_keys_must_be_given() {
     let (status, out, err) = run_words(&["-masking_options", "o"], b"");
     assert_eq!((status, out), (1, String::new()));
-    assert!(err.ends_with(
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+    assert!(err.ends_with(&*crate::wording::losat_text(
         "Error: Argument \"masking_algorithm\". Mandatory value is missing:  `String'\n\
          Error:  (CArgException::eNoArg) Argument \"masking_algorithm\". Mandatory value is \
          missing:  `String'\n"
-    ));
+    )));
 }
 
 // NCBI 2.17.0 on `>s1 desc / ACGTacgtACGTNNNNnnnnACGT / acgt / >s2 / ACGTACGT / >s3 /

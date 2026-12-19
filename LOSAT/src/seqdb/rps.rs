@@ -3,69 +3,60 @@
 //! table (`.loo`) and the concatenated profile scores (`.rps`). The sequence part of the volume
 //! (the consensus sequences and their deflines) is an ordinary protein volume read by
 //! [`super::SeqDb`]. The `.loo` and `.rps` files are mapped (`utils::mapped_file`), never read
-//! into the heap (but the rows of a 26-column `.rps`, which are widened to 28).
+//! into the heap (but the rows of a 26-column `.rps`, which are widened to 28); `.rps` score-bound
+//! checks read through a small buffer, and `.loo` hit checks either walk the mapping (in parallel
+//! when a search pool is given) so the search reuses the faulted pages, or read the overflow array
+//! through a 1 MiB sliding buffer when a search wants only query-touched `.loo` pages resident.
 //!
 //! The files are opened in NCBI's order, with NCBI's errors (`RpsOpenError::Ncbi`, which a
 //! search reports as `BLAST engine error: <text>` with exit status 3); every inconsistency on
 //! which NCBI would read outside its buffers is LOSAT's refusal (`RpsOpenError::Refused`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:549-575
-//! ```c++
-//!     if (flags & fAuxInfoFile) {
-//!         m_AuxFile.Reset(new CRpsAuxFile(path));
-//!         ...
-//!     if (flags & fLookupTableFile) {
-//!         m_LutFile.Reset(new CRpsLookupTblFile(path));
-//!         ...
-//!     if (flags & fPssmFile) {
-//!         m_PssmFile.Reset(new CRpsPssmFile(path));
-//! ```
 
 use std::path::{Path, PathBuf};
 
+use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::utils::mapped_file::MappedFile;
+use crate::utils::os_bytes::path_from_bytes;
+
+use super::alias::SearchPath;
+use super::file::mapped_length;
+use super::{SeqDb, SeqType};
+
+mod cd_data;
+
+pub(crate) use cd_data::CdProfileFiles;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:549-575
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:341-348
+/// The four RPS-BLAST profile database file extensions beyond the protein BLAST volume files:
+/// the files `rpsblast` and `rpstblastn` open, and that makeprofiledb removes after a build that
+/// did not end. DELTA-BLAST's two more files are `CDD_DELTA_FILES`.
+pub(crate) const RPS_EXTENSIONS: [&str; 4] = ["rps", "loo", "aux", "freq"];
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:355-363
+/// DELTA-BLAST's files of a profile database beyond `RPS_EXTENSIONS` (`.wcounts`, `.obsr`): the
+/// files `deltablast` opens, and that makeprofiledb removes after a `-dbtype delta` build that
+/// did not end.
+pub(crate) const CDD_DELTA_FILES: [CddFreqsKind; 2] = [CddFreqsKind::Wcounts, CddFreqsKind::Obsr];
 
 /// `RPS_MAGIC_NUM`: the files of a 26-letter alphabet.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_rps.h:43-44
-/// ```c
-/// #define RPS_MAGIC_NUM 0x1e16    /**< RPS blast version number */
-/// #define RPS_MAGIC_NUM_28 0x1e17    /**< Version number for 28-letter alphabet */
-/// ```
 pub(crate) const RPS_MAGIC_NUM: i32 = 0x1e16;
 /// `RPS_MAGIC_NUM_28`: the files of the 28-letter alphabet (makeprofiledb 2.17 writes these).
 pub(crate) const RPS_MAGIC_NUM_28: i32 = 0x1e17;
 
 /// `RPS_HITS_PER_CELL`.
 ///
-/// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:330-344
-/// ```c
-/// #define RPS_HITS_PER_CELL 3 /**< maximum number of hits in an RPS backbone
-///                                  cell; ...
-/// typedef struct RPSBackboneCell {
-///     Int4 num_used;                   /**< number of hits in this cell */
-///     Int4 entries[RPS_HITS_PER_CELL]; /**< if the number of hits in this cell
-///                                           is RPS_HITS_PER_CELL or less, all
-///                                           hits go into this array. Otherwise,
-///                                           the first hit in the list goes into
-///                                           element 0 of the array, and element 1
-///                                           contains the byte offset into the
-///                                           overflow array where the list of the
-///                                           remaining hits begins */
-/// } RPSBackboneCell;
-/// ```
+/// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:330-347
 pub(crate) const RPS_HITS_PER_CELL: i32 = 3;
 
 /// The word size of the prebuilt table (`BLAST_WORDSIZE_PROT`) and its letters' bits
 /// (`ilog2(alphabet_size) + 1`, 5 for 26 and 28 letters): `backbone_size = 1 << 15`.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:148-153
-/// ```c
-///     lookup->wordsize = BLAST_WORDSIZE_PROT;
-///     lookup->charsize = ilog2(lookup->alphabet_size) + 1;
-///     lookup->backbone_size = 1 << (lookup->wordsize * lookup->charsize);
-///     lookup->mask = lookup->backbone_size - 1;
-/// ```
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:148-154
 pub(crate) const RPS_WORDSIZE: usize = 3;
 pub(crate) const RPS_CHARSIZE: usize = 5;
 pub(crate) const RPS_BACKBONE_SIZE: usize = 1 << (RPS_WORDSIZE * RPS_CHARSIZE);
@@ -74,11 +65,6 @@ pub(crate) const RPS_BACKBONE_SIZE: usize = 1 << (RPS_WORDSIZE * RPS_CHARSIZE);
 /// `2^RPS_BUCKET_BITS`: a position is its bucket's index times 2,048 plus a value below 2,048.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:349-351
-/// ```c
-/// /** The number of regions into which the concatenated RPS blast
-///     database is split via bucket sorting */
-/// #define RPS_BUCKET_SIZE 2048
-/// ```
 pub(crate) const RPS_BUCKET_SIZE: usize = 1 << RPS_BUCKET_BITS;
 pub(crate) const RPS_BUCKET_BITS: u32 = 11;
 
@@ -93,8 +79,8 @@ pub(crate) const RPS_BUCKET_BITS: u32 = 11;
 /// more instructions than 64).
 pub(crate) const RPS_GROUP_BUCKETS: usize = 64;
 
-/// The concatenated position of a table entry's word (`entry - (BLAST_WORDSIZE_PROT - 1)`, NCBI's
-/// `q_off = cell->entries[i] - table_correction`): the one producer of it.
+/// The concatenated position of a table entry's word (`entry` less `BLAST_WORDSIZE_PROT`, plus one;
+/// NCBI's `q_off` is `cell->entries[i]` minus `table_correction`): the one producer of it.
 #[inline(always)]
 pub(crate) fn entry_q_off(entry: i32) -> u32 {
     entry.wrapping_sub(RPS_WORDSIZE as i32 - 1) as u32
@@ -122,9 +108,9 @@ const LOO_HEADER_BYTES: usize = 40;
 /// Why a volume's RPS files cannot be searched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RpsOpenError {
-    /// NCBI's own error (`CBlastException` with `eRpsInit`): the text after `BLAST engine
-    /// error: `.
-    Ncbi(String),
+    /// NCBI's own error (`CBlastException` with `eRpsInit`): the bytes after `BLAST engine
+    /// error: ` (a path in them as the system's bytes).
+    Ncbi(Vec<u8>),
     /// LOSAT's refusal of files that NCBI would read outside their bounds or that LOSAT does not
     /// search.
     Refused(String),
@@ -150,24 +136,6 @@ impl From<RpsOpenError> for RpsVolumeFault {
 /// The contents of the `.aux` file.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:193-225
-/// ```c++
-///     // Read the data
-///     input >> matrix;
-///     input >> gap_open;
-///     input >> gap_extend;
-///     input >> ignore_me_d; // corresponds to BlastRPSAuxInfo::ungapped_k
-///     input >> ignore_me_d; // corresponds to BlastRPSAuxInfo::ungapped_h
-///     input >> ignore_me_i; // corresponds to BlastRPSAuxInfo::max_db_seq_length
-///     input >> ignore_me_i; // corresponds to BlastRPSAuxInfo::db_length
-///     input >> scale_factor;
-///     while (input) {
-///         int seq_size;   // unused value
-///         double k;
-///         input >> seq_size;
-///         input >> k;
-///         karlinK.push_back(k);
-///     }
-/// ```
 /// The loop pushes one more K after the last pair (the extraction that fails at the end of the
 /// file); it is never indexed and not kept here.
 #[derive(Debug, Clone, PartialEq)]
@@ -179,10 +147,29 @@ pub(crate) struct RpsAux {
     pub(crate) karlin_k: Vec<f64>,
 }
 
+/// The `.aux` text with the white space of the C locale (`isspace`, which the C++ stream's `>>`
+/// skips) made that of `split_ascii_whitespace`, which takes all of it but `\v`: the text
+/// itself when it holds no `\v` (one scan), else a copy with each `\v` a space.
+fn aux_spaced(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.as_bytes().contains(&b'\x0b') {
+        std::borrow::Cow::Owned(text.replace('\x0b', " "))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
 /// Reads the `.aux` text: the tokens separated by any white space, as the C++ stream's `>>`
-/// reads them. `None` when a token is not of its kind or a pair is incomplete (NCBI's stream
-/// then fails and leaves its values at 0).
+/// reads them. `None` when a token of the header is not of its kind or the header is short (NCBI's
+/// stream then fails and leaves its values unset). The pairs (length, K) that follow are read as
+/// NCBI's loop reads them while its stream has not failed: up to the end of the text or the first
+/// token that does not read (a length that is not a number, a K that is not a number, a last
+/// length without its K), where the stream fails and NCBI goes on with the pairs read; only the K
+/// of the profiles the database has are used. Not yet as NCBI: a token of a number followed by
+/// other bytes (`7.5` as a length, `0.05x`), of which NCBI's `>>` reads the number and leaves the
+/// rest for the next read, does not read here.
 pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
+    let text = aux_spaced(text);
     let mut tokens = text.split_ascii_whitespace();
     let matrix = tokens.next()?.to_string();
     let gap_open = tokens.next()?.parse::<i32>().ok()?;
@@ -195,9 +182,10 @@ pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
     }
     let scale = tokens.next()?.parse::<f64>().ok()?;
     let mut karlin_k = Vec::new();
-    while let Some(length) = tokens.next() {
-        length.parse::<i32>().ok()?;
-        let k = tokens.next()?.parse::<f64>().ok()?;
+    while let (Some(Ok(_)), Some(Ok(k))) = (
+        tokens.next().map(str::parse::<i32>),
+        tokens.next().map(str::parse::<f64>),
+    ) {
         karlin_k.push(k);
     }
     Some(RpsAux {
@@ -209,23 +197,60 @@ pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
     })
 }
 
-/// The path that NCBI's errors name: the volume's directory made absolute, with links and `..`
-/// resolved (`CSeqDB::FindVolumePaths`), and the volume's name without extension.
-pub(crate) fn canonical_volume_path(base: &Path) -> String {
-    let name = base.file_name().map(PathBuf::from).unwrap_or_default();
-    let dir = match base.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    std::fs::canonicalize(&dir)
-        .map(|dir| dir.join(&name))
-        .unwrap_or_else(|_| base.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:251-335
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:928-946
+// `CBlastRPSInfo::x_Init` names a volume's files by the first path of `CSeqDB::FindVolumePaths`
+// of the name that the search opens (`CLocalRPSBlast::Run`). The search of a database of one
+// volume opens its `-db` value, which the reader resolved once: the path is the volume's as the
+// reader recorded it (`alias::Resolver::normal_name`, `SeqDb::open_tree`: the directory where the
+// search path found it, normalised with its links followed, so that a volume found in a
+// relative `BLASTDB` keeps a relative name, `dbs/cdd`). The search of each volume of several
+// opens that recorded path, which `FindVolumePaths` resolves again: the search path's first
+// directory is the current one, absolute, where the recorded path is found, so the path is the
+// current directory joined to it with its directory normalised (`..` removed, links followed;
+// `NormalizePath` reads links on Unix only): `/work/dbs/cdd`. The `.freq` error alone names the
+// opened name itself (`RpsVolumeFiles::open_freq`).
+/// The volume `base` (a path without extension) as the database reader recorded it, as the
+/// system's bytes (NCBI's `std::string`): the volume's key in the run's set-up
+/// (`RpsVolumeSetup`; the reader records each volume once) and, where NCBI's search opens each
+/// volume by it, the name of the `.freq` error.
+pub(crate) fn recorded_volume_path(base: &Path) -> Vec<u8> {
+    crate::utils::os_bytes::path_bytes(base).into_owned()
 }
 
-/// A `.freq` file read at offsets: the file itself where the platform has positioned reads, else
-/// (WASI, which refuses rpsblast anyway) its bytes in the heap.
+/// Which path NCBI's errors of a volume's files (`.aux`, `.loo`, `.rps`) name: the first of
+/// `FindVolumePaths` of the name that NCBI's search opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VolumeNamed {
+    /// The volume's path as the reader recorded it: the volume of a database of one volume,
+    /// which the search opens by the `-db` value.
+    AsRecorded,
+    /// That path found again from the current directory (`alias::written_identity`): a volume
+    /// of a database of several, which the search opens by its recorded path.
+    FoundAgain,
+}
+
+impl VolumeNamed {
+    /// The path that NCBI's errors of the files of the volume `base` name, as the system's
+    /// bytes, without extension.
+    pub(crate) fn path(self, base: &Path) -> Vec<u8> {
+        let recorded = recorded_volume_path(base);
+        match self {
+            Self::AsRecorded => recorded,
+            Self::FoundAgain => {
+                super::alias::written_identity(&recorded, &SearchPath::current_dir())
+            }
+        }
+    }
+}
+
+/// A file read at offsets (`.freq`, `.wcounts` and `.obsr`, and the `.loo` file's check): the file
+/// itself where the platform has positioned reads, else (WASI, which refuses rpsblast anyway) its
+/// bytes in the heap.
 enum FreqSource {
     #[cfg(any(unix, windows))]
     File(std::fs::File),
@@ -302,9 +327,144 @@ fn cell_hits<'a>(cell: &'a [i32; 4], overflow: &'a [i32]) -> Option<(&'a [i32], 
     if cell[0] <= RPS_HITS_PER_CELL {
         return Some((cell.get(1..=usize::try_from(cell[0]).ok()?)?, &[]));
     }
+    Some((&cell[1..2], &overflow[overflow_run(cell, overflow.len())?]))
+}
+
+/// Source of `.loo` overflow entries for the single cell-validation walk (`check_cell_word`):
+/// either the mapped `.loo` slice (`MappedOverflow`) or a 1 MiB sliding file buffer
+/// (`BufferedOverflow`).
+trait OverflowSource {
+    fn len(&self) -> usize;
+    fn read_run(&mut self, range: std::ops::Range<usize>) -> Result<&[i32], String>;
+}
+
+struct MappedOverflow<'a>(&'a [i32]);
+
+impl OverflowSource for MappedOverflow<'_> {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline(always)]
+    fn read_run(&mut self, range: std::ops::Range<usize>) -> Result<&[i32], String> {
+        Ok(&self.0[range])
+    }
+}
+
+struct BufferedOverflow {
+    source: FreqSource,
+    overflow_start: usize,
+    overflow_len: usize,
+    raw: Vec<u8>,
+    buf: Vec<i32>,
+    win_start: usize,
+    win_end: usize,
+}
+
+impl BufferedOverflow {
+    const WINDOW_WORDS: usize = 256 * 1024;
+
+    fn new(source: FreqSource, overflow_start: usize, overflow_len: usize) -> Self {
+        Self {
+            source,
+            overflow_start,
+            overflow_len,
+            raw: Vec::new(),
+            buf: Vec::new(),
+            win_start: 0,
+            win_end: 0,
+        }
+    }
+}
+
+impl OverflowSource for BufferedOverflow {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.overflow_len
+    }
+
+    fn read_run(&mut self, range: std::ops::Range<usize>) -> Result<&[i32], String> {
+        if range.start < self.win_start || range.end > self.win_end {
+            let count = Self::WINDOW_WORDS
+                .max(range.len())
+                .min(self.overflow_len - range.start);
+            let byte_offset = (self.overflow_start + range.start * 4) as u64;
+            self.raw.resize(count * 4, 0);
+            self.source
+                .read_at(&mut self.raw, byte_offset)
+                .map_err(|_| ".loo file cannot be read".to_string())?;
+            self.buf.clear();
+            // Big-endian hosts are refused before opening; match the mapped slice's native read.
+            self.buf.extend(
+                self.raw
+                    .chunks_exact(4)
+                    .map(|w| i32::from_ne_bytes([w[0], w[1], w[2], w[3]])),
+            );
+            self.win_start = range.start;
+            self.win_end = range.start + count;
+        }
+        Ok(&self.buf[range.start - self.win_start..range.end - self.win_start])
+    }
+}
+
+/// Validates one 64-cell word of `.loo` cells against `rows_limit` and group order, reading
+/// overflow runs from `overflow`. Returns `(presence_bits, ungrouped)`.
+#[inline]
+fn check_cell_word(
+    cells: &[[i32; 4]],
+    word: usize,
+    check_hits: bool,
+    rows_limit: u32,
+    overflow: &mut impl OverflowSource,
+) -> Result<(u64, bool), String> {
+    let base = word * 64;
+    let mut bits = 0u64;
+    let mut ungrouped = false;
+    for offset in 0..64 {
+        let index = base + offset;
+        let cell = &cells[index];
+        let num_used = cell[0];
+        if num_used <= 0 {
+            continue;
+        }
+        bits |= 1u64 << offset;
+        if !check_hits {
+            continue;
+        }
+        if num_used > RPS_MAX_SCAN_HITS {
+            return Err(format!(
+                ".loo word {index} has {num_used} hits, more than one scan takes (NCBI BLAST+ does not end)"
+            ));
+        }
+        let ok = if num_used <= RPS_HITS_PER_CELL {
+            let head = &cell[1..=num_used as usize];
+            hits_in_rows_and_groups(head, &[], rows_limit, &mut ungrouped)
+        } else {
+            let Some(range) = overflow_run(cell, overflow.len()) else {
+                return Err(format!(
+                    ".loo word {index} names a position outside the profiles' rows"
+                ));
+            };
+            let run = overflow.read_run(range)?;
+            hits_in_rows_and_groups(&cell[1..2], run, rows_limit, &mut ungrouped)
+        };
+        if !ok {
+            return Err(format!(
+                ".loo word {index} names a position outside the profiles' rows"
+            ));
+        }
+    }
+    Ok((bits, ungrouped))
+}
+
+/// The entries of the overflow array (of `overflow_len` entries) that a cell with more hits than
+/// it holds (`cell[0] > RPS_HITS_PER_CELL`) lists after its first (`cell_hits`), `None` when they
+/// are not inside the array.
+fn overflow_run(cell: &[i32; 4], overflow_len: usize) -> Option<std::ops::Range<usize>> {
     let start = usize::try_from(cell[2]).ok()? / std::mem::size_of::<i32>();
-    let run = overflow.get(start..start.checked_add(usize::try_from(cell[0]).ok()? - 1)?)?;
-    Some((&cell[1..2], run))
+    let end = start.checked_add(usize::try_from(cell[0]).ok()? - 1)?;
+    (end <= overflow_len).then_some(start..end)
 }
 
 /// A cell's hits (`cell_hits`) for `check_cells`: whether every entry lies in the rows (`entry - 2
@@ -436,55 +596,53 @@ pub(crate) struct RpsVolumeFiles {
     regrouped: Option<(Vec<[i32; 4]>, Vec<i32>)>,
     /// The `.freq` file (frequency ratios), opened by [`Self::open_freq`]: read by `pread`, not
     /// mapped, so that its pages never count in the resident set (a CDD volume's is 81 MB; the
-    /// redo of a search touches almost all of it).
-    freq: Option<FreqSource>,
+    /// redo of a search touches almost all of it), with its length in bytes.
+    freq: Option<(FreqSource, u64)>,
 }
 
 impl RpsVolumeFiles {
-    /// rpsblast's `open_for` with an `.aux` without a token as a refusal (the tests' files).
+    /// rpsblast's `open_for_in_pool` with an `.aux` without a token as a refusal (the tests' files).
     #[cfg(test)]
     pub(crate) fn open(base: &Path, lengths: &[u32]) -> Result<Self, RpsOpenError> {
-        Self::open_for(base, lengths, "RPSBLAST").map_err(|fault| match fault {
-            RpsVolumeFault::Files(error) => error,
-            RpsVolumeFault::NoMatrix => RpsOpenError::Refused(
-                "a profile database whose .aux file is not NCBI's text (matrix, gap costs, statistics, scale, then pairs of a length and a K) is not supported by LOSAT's RPSBLAST".to_string(),
-            ),
-        })
+        Self::open_for_in_pool(base, VolumeNamed::AsRecorded, lengths, "RPSBLAST", None, false)
+            .map_err(|fault| match fault {
+                RpsVolumeFault::Files(error) => error,
+                RpsVolumeFault::NoMatrix => RpsOpenError::Refused(
+                    "a profile database whose .aux file is not NCBI's text (matrix, gap costs, statistics, scale, then pairs of a length and a K) is not supported by LOSAT's RPSBLAST".to_string(),
+                ),
+            })
     }
 
     /// Opens the RPS files of the volume `base` (its path without extension) whose sequence part
-    /// holds the profiles' consensus sequences of `lengths` letters (by local ordinal id).
+    /// holds the profiles' consensus sequences of `lengths` letters (by local ordinal id), running
+    /// the `.loo` hit check either across `pool` over the mapped overflow array or through a 1 MiB
+    /// sliding file buffer (`buffered_loo_check`) so pages not read by subsequent queries do not
+    /// become resident (DELTA-BLAST's single-query iterations on a large domain volume).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-188
-    /// ```c++
-    ///     const string file2open(filename_no_extn + kExtension);
-    ///     CNcbiIfstream auxfile(file2open.c_str());
-    ///     if (auxfile.bad() || auxfile.fail()) {
-    ///         NCBI_THROW(CBlastException, eRpsInit,
-    ///                    "Cannot open RPS-BLAST auxiliary file: " + file2open);
-    ///     }
-    /// ```
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:296-306
-    /// ```c++
-    ///     m_Data = (BlastRPSLookupFileHeader*) m_MmappedFile->GetPtr();
-    ///     if (m_Data->magic_number != RPS_MAGIC_NUM &&
-    ///         m_Data->magic_number != RPS_MAGIC_NUM_28) {
-    ///         m_Data = NULL;
-    ///         NCBI_THROW(CBlastException, eRpsInit,
-    ///                "RPS BLAST profile file (" + filename_no_extn + kExtension +
-    ///                ") is either corrupt or constructed for an incompatible "
-    ///                "architecture");
-    ///     }
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:294-306
     /// (The `.rps` file's check, rps_aux.cpp:338-348, is the same.)
     /// `program` is the name in LOSAT's refusals; an `.aux` without a token is
     /// `RpsVolumeFault::NoMatrix`, NCBI's engine error of each query (review A of PS12a, N2).
-    pub(crate) fn open_for(
+    /// NCBI's errors of the files name the volume as `named` says.
+    pub(crate) fn open_for_in_pool(
         base: &Path,
+        named: VolumeNamed,
         lengths: &[u32],
         program: &str,
+        pool: Option<&crate::utils::threading::SearchPool<'_>>,
+        buffered_loo_check: bool,
     ) -> Result<Self, RpsVolumeFault> {
-        Self::open_checking(base, lengths, program, true, false)
+        Self::open_checking(
+            base,
+            named,
+            lengths,
+            program,
+            true,
+            false,
+            pool,
+            buffered_loo_check,
+        )
     }
 
     /// `open_for` of files that `open_for` has checked in this run (series PR, item PS12s, D6):
@@ -494,21 +652,25 @@ impl RpsVolumeFiles {
     /// groups of buckets (`is_regrouped`), so they are regrouped again.
     pub(crate) fn open_checked(
         base: &Path,
+        named: VolumeNamed,
         lengths: &[u32],
         program: &str,
         regroup: bool,
     ) -> Result<Self, RpsVolumeFault> {
-        Self::open_checking(base, lengths, program, false, regroup)
+        Self::open_checking(base, named, lengths, program, false, regroup, None, false)
     }
 
     /// `open_for`, the table's hits checked (`check_cells`) when `check_hits`; the cells regrouped
     /// (`regroup_cells`) when the check finds them not grouped, or when `regroup`.
     fn open_checking(
         base: &Path,
+        named: VolumeNamed,
         lengths: &[u32],
         program: &str,
         check_hits: bool,
         regroup: bool,
+        pool: Option<&crate::utils::threading::SearchPool<'_>>,
+        buffered_loo_check: bool,
     ) -> Result<Self, RpsVolumeFault> {
         if cfg!(target_endian = "big") {
             return Err(RpsOpenError::Refused(format!(
@@ -516,27 +678,26 @@ impl RpsVolumeFiles {
             ))
             .into());
         }
-        let shown = canonical_volume_path(base);
+        // The name of NCBI's errors, made only for an error.
+        let shown = || named.path(base);
         let with = |extension: &str| {
             let mut path = base.as_os_str().to_os_string();
             path.push(extension);
             PathBuf::from(path)
         };
-        let aux_text = std::fs::read(with(".aux")).map_err(|_| {
-            RpsOpenError::Ncbi(format!("Cannot open RPS-BLAST auxiliary file: {shown}.aux"))
-        })?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184
+        // opens `.aux` as an input file stream given only its name: the text mode of the platform
+        // (on Windows each `\r\n` read as `\n`, and nothing after a Ctrl-Z; elsewhere the file's
+        // bytes). Only a stream that does not open is this error: a directory, which opens on
+        // Linux and whose read fails, is an `.aux` of no token (`files::read_text_file`).
+        let aux_text = crate::ncbi_app::files::read_text_file(with(".aux"))
+            .map_err(|_| RpsOpenError::Ncbi(aux_open_message(&shown())))?;
         let map = |extension: &str| {
-            MappedFile::open(&with(extension)).map_err(|_| {
-                RpsOpenError::Ncbi(format!(
-                    "Cannot memory map RPS-BLAST database file: {shown}{extension}"
-                ))
-            })
+            MappedFile::open(&with(extension))
+                .map_err(|_| RpsOpenError::Ncbi(mmap_fail_message(&shown(), extension)))
         };
-        let magic_error = |extension: &str| {
-            RpsOpenError::Ncbi(format!(
-                "RPS BLAST profile file ({shown}{extension}) is either corrupt or constructed for an incompatible architecture"
-            ))
-        };
+        let magic_error =
+            |extension: &str| RpsOpenError::Ncbi(magic_error_message(&shown(), extension, false));
         let empty = |extension: &str| {
             RpsOpenError::Refused(format!(
                 "a profile database whose {extension} file is shorter than its header (NCBI BLAST+ reads past it) is not supported by LOSAT's {program}"
@@ -566,30 +727,16 @@ impl RpsVolumeFiles {
             ))
         };
         let aux_text = std::str::from_utf8(&aux_text).ok();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-208
-        // ```c++
-        //     // Read the data
-        //     input >> matrix;
-        //     input >> gap_open;
-        //     input >> gap_extend;
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-209
         // An `.aux` of no token leaves the matrix name empty (the stream fails without throwing):
         // the files open, and the batch's score blocks fail (`RpsVolumeFault::NoMatrix`).
-        if aux_text.is_some_and(|text| text.split_ascii_whitespace().next().is_none()) {
+        if aux_text.is_some_and(|text| text.bytes().all(crate::ncbi_str::is_space)) {
             return Err(RpsVolumeFault::NoMatrix);
         }
         let aux = aux_text
             .and_then(parse_aux)
             .ok_or_else(|| refused(".aux file is not NCBI's text (matrix, gap costs, statistics, scale, then pairs of a length and a K)"))?;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:139-146
-        // ```c
-        //     /* set the alphabet size. Use hardwired numbers, since we cannot rely on
-        //        #define'd constants matching up to the sizes implicit in disk files */
-        //     if (lookup_header->magic_number == RPS_MAGIC_NUM)
-        //         lookup->alphabet_size = 26;
-        //     else
-        //         lookup->alphabet_size = 28;
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:139-149
         if loo_magic != rps_magic {
             return Err(
                 refused(".loo and .rps files are of different alphabets (magic numbers)").into(),
@@ -608,19 +755,20 @@ impl RpsVolumeFiles {
             .into());
         }
         let offsets = rps.i32s(8, num_profiles + 1).ok_or_else(|| empty(".rps"))?;
-        // Each profile's rows: its consensus letters and one sentinel row.
+        // Each profile's rows: its columns and one sentinel row. A profile whose `.psq` letters
+        // (the `.pin` length) are more or fewer than its columns opens: NCBI reads its letters
+        // only in the traceback, where LOSAT asks each read of them
+        // (`algorithm::rps_search::profile`; series PR, item PS10e).
         if offsets[0] != 0 {
             return Err(refused(".rps profiles do not start at row 0").into());
         }
-        for (i, &length) in lengths.iter().enumerate() {
-            let rows = i64::from(offsets[i + 1]) - i64::from(offsets[i]);
-            if rows != i64::from(length) + 1 {
-                return Err(refused(&format!(
-                    ".rps profile {i} has {} rows for a consensus sequence of {length} letters",
-                    rows - 1
-                ))
-                .into());
-            }
+        if let Some(i) = (0..num_profiles).find(|&i| offsets[i + 1] <= offsets[i]) {
+            return Err(refused(&format!(
+                ".rps profile {i} has no rows, not even its sentinel row (its offsets {} and {} do not ascend)",
+                offsets[i],
+                offsets[i + 1]
+            ))
+            .into());
         }
         let num_rows =
             usize::try_from(offsets[num_profiles]).map_err(|_| refused(".rps row count"))?;
@@ -652,14 +800,6 @@ impl RpsVolumeFiles {
             return Err(refused(".aux file has a K value that is not positive").into());
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:154-160
-        // ```c
-        //     lookup->rps_backbone = (RPSBackboneCell *) ((Uint1 *) lookup_header +
-        //                                                 lookup_header->
-        //                                                 start_of_backbone);
-        //     lookup->overflow =
-        //         (Int4 *) ((Uint1 *) lookup_header + lookup_header->start_of_backbone +
-        //                   (lookup->backbone_size + 1) * sizeof(RPSBackboneCell));
-        // ```
         let header = loo
             .i32s(0, LOO_HEADER_BYTES / 4)
             .ok_or_else(|| empty(".loo"))?;
@@ -682,8 +822,9 @@ impl RpsVolumeFiles {
         if files.cells().is_none() || files.overflow().is_none() {
             return Err(refused(".loo file is shorter than its backbone").into());
         }
+        let loo_path = (check_hits && buffered_loo_check).then(|| with(".loo"));
         let ungrouped = files
-            .check_cells(num_rows, check_hits)
+            .check_cells(num_rows, check_hits, pool, loo_path.as_deref())
             .map_err(|what| refused(&what))?;
         if ungrouped || regroup {
             let (cells, overflow) = (
@@ -707,44 +848,19 @@ impl RpsVolumeFiles {
     /// a file shorter than the rows that the `.rps` offsets name (NCBI reads past it) is
     /// LOSAT's refusal.
     ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:568-584
-    /// ```c++
-    ///     if (flags & fFreqRatiosFile) {
-    ///         try {
-    ///             // read frequency ratios data
-    ///             m_FreqRatiosFile.Reset(new CRpsFreqRatiosFile(path));
-    ///         } catch (const CBlastException& e) {
-    ///         	string msg = rps_dbname + " contains no frequency ratios needed for composition-based statistics.\n" \
-    ///         			     "Please disable composition-based statistics when searching against " + rps_dbname + ".";
-    ///             NCBI_RETHROW(e, CBlastException, eRpsInit, msg);
-    ///         }
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:594-601
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:485-499
-    /// ```c++
-    ///     m_Data = (BlastRPSFreqRatiosHeader *) m_MmappedFile->GetPtr();
-    ///     if (m_Data->magic_number != RPS_MAGIC_NUM &&
-    ///             m_Data->magic_number != RPS_MAGIC_NUM_28) {
-    ///             m_Data = NULL;
-    ///             NCBI_THROW(CBlastException, eRpsInit,
-    ///                    "RPS BLAST freq ratios file (" + filename_no_extn + kExtension +
-    ///                    ") is either corrupt or constructed for an incompatible "
-    ///                    "architecture");
-    /// ```
     /// The rows start after the header and `num_profiles + 1` offsets, with the profile count
-    /// of the `.rps` file (`freq_header->start_offsets + num_profiles + 1`,
+    /// of the `.rps` file (`freq_header->start_offsets` plus `num_profiles` plus one,
     /// blast_traceback.c:956-957), and their stride is the `.rps` alphabet.
     pub(crate) fn open_freq(
         &mut self,
         base: &Path,
         program: &str,
-        database_name: Option<&str>,
+        database_name: Option<&[u8]>,
     ) -> Result<(), RpsOpenError> {
-        let shown = database_name.map_or_else(|| canonical_volume_path(base), str::to_string);
-        let missing = || {
-            RpsOpenError::Ncbi(format!(
-                "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
-            ))
-        };
+        let shown = database_name.map_or_else(|| recorded_volume_path(base), <[u8]>::to_vec);
+        let missing = || RpsOpenError::Ncbi(freq_ratios_missing_message(&shown));
         let mut path = base.as_os_str().to_os_string();
         path.push(".freq");
         let freq = FreqSource::open(&PathBuf::from(path)).map_err(|_| missing())?;
@@ -758,12 +874,13 @@ impl RpsVolumeFiles {
         let needed = num_rows
             .checked_mul(self.alphabet * 4)
             .and_then(|bytes| bytes.checked_add(self.rows_start()));
-        if needed.is_none_or(|needed| freq.len().map_or(true, |len| len < needed)) {
+        let length = freq.len().ok();
+        if needed.is_none_or(|needed| length.is_none_or(|len| len < needed)) {
             return Err(RpsOpenError::Refused(
                 format!("a profile database whose .freq file is shorter than its rows (NCBI BLAST+ reads past it) is not supported by LOSAT's {program}"),
             ));
         }
-        self.freq = Some(freq);
+        self.freq = Some((freq, length.unwrap_or(0) as u64));
         Ok(())
     }
 
@@ -810,110 +927,138 @@ impl RpsVolumeFiles {
     /// The frequency ratios of the rows `start..start + count` into `out` (28 per row): each
     /// row takes `alphabet` integers from the `.freq` file at the `.rps` alphabet's stride,
     /// divided by `FREQ_RATIO_SCALE` and padded with 0.0 (a 26-column `.rps` with a 28-column
-    /// `.freq` reads rows two integers early, as NCBI does).
+    /// `.freq` reads rows two integers early, as NCBI does). NCBI reads the rows in the file's
+    /// mapping: bytes after the file's end read as the zeros of its last page
+    /// (`file::mapped_length`; the row after the rows of a profile whose `.pin` length is above
+    /// its columns, `rps_search::profile`), and `false` is returned where a row's bytes lie past
+    /// that page (NCBI's read faults).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:985-1006
-    /// ```c
-    ///    for (ic=0; ic<ncol; ic++) {
-    ///        for (ir=0; ir<psi_matrix->pssm->nrows; ir++) {
-    ///            psi_matrix->freq_ratios[ic][ir] = (double) freq[ic][ir]/ (double) FREQ_RATIO_SCALE;
-    ///        }
-    ///        for (;  ir<BLASTAA_SIZE; ir++) {
-    ///            psi_matrix->freq_ratios[ic][ir] = 0.0;
-    ///        }
-    ///    }
-    /// ```
-    /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_rps.h:91
-    /// ```c
-    /// #define FREQ_RATIO_SCALE 1000000000
-    /// ```
+    /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_rps.h:83
     pub(crate) fn freq_ratios(
         &self,
         start: usize,
         count: usize,
         bytes: &mut Vec<u8>,
         out: &mut Vec<[f64; 28]>,
-    ) -> std::io::Result<()> {
+    ) -> std::io::Result<bool> {
         out.clear();
-        let Some(freq) = self.freq.as_ref() else {
-            return Ok(());
+        let Some((freq, file_length)) = self.freq.as_ref() else {
+            return Ok(true);
         };
+        let file_length = *file_length;
         // (`bytes` only grows: a list's rows are not zeroed again for the next one.)
         let wanted = count * self.alphabet * 4;
         if bytes.len() < wanted {
             bytes.resize(wanted, 0);
         }
         let bytes = &mut bytes[..wanted];
-        freq.read_at(
-            bytes,
-            (self.rows_start() + start * self.alphabet * 4) as u64,
-        )?;
-        out.extend(bytes.chunks_exact(self.alphabet * 4).map(|row| {
-            let mut ratios = [0.0f64; 28];
-            for (ratio, value) in ratios.iter_mut().zip(row.chunks_exact(4)) {
-                *ratio = f64::from(i32::from_le_bytes([value[0], value[1], value[2], value[3]]))
-                    / 1_000_000_000.0;
+        let offset = (self.rows_start() + start * self.alphabet * 4) as u64;
+        let end = offset + wanted as u64;
+        if end > super::file::mapped_length(file_length) {
+            return Ok(false);
+        }
+        let in_file = usize::try_from(file_length.saturating_sub(offset))
+            .unwrap_or(usize::MAX)
+            .min(wanted);
+        let (read, zeros) = bytes.split_at_mut(in_file);
+        freq.read_at(read, offset)?;
+        zeros.fill(0);
+        // Each row is written where it stays (its zeros, then its ratios over them), not built
+        // aside and copied in.
+        out.reserve(count);
+        for row in bytes.chunks_exact(self.alphabet * 4) {
+            out.push([0.0; 28]);
+            let Some(ratios) = out.last_mut() else {
+                break;
+            };
+            for (ratio, value) in ratios.iter_mut().zip(row.as_chunks::<4>().0) {
+                *ratio = f64::from(i32::from_le_bytes(*value)) / 1_000_000_000.0;
             }
-            ratios
-        }));
-        Ok(())
+        }
+        Ok(true)
     }
 
     /// Every hit of the table names a position whose word lies in the concatenated rows
     /// (`entry - 2` from 0, `entry` before the last row), every overflow run lies in the
-    /// overflow array, no cell holds more hits than a scan can take; the presence bits. Returns
-    /// whether some cell lists its hits not in groups of buckets in order (`list_is_grouped`; false when
-    /// `check_hits` is not set).
+    /// overflow array, no cell holds more hits than a scan can take; the presence bits.
+    ///
+    /// When `buffered_path` is `None`, walks the mapped `.loo` directly (in parallel across `pool`
+    /// when available) so `rpsblast` reuses the faulted pages without extra syscalls or copies.
+    /// When `buffered_path` is `Some`, reads the overflow array through a 1 MiB sliding file
+    /// buffer (`BufferedOverflow`) so unused `.loo` pages are not faulted into the resident set
+    /// (`deltablast`). Both modes share the single per-word validation walk (`check_cell_word`).
+    /// Returns whether some cell lists its hits not in groups of buckets in order
+    /// (`list_is_grouped`; false when `check_hits` is false).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:162-173
-    /// ```c
-    ///     pv = lookup->pv = (PV_ARRAY_TYPE *) calloc(
-    ///                             (lookup->backbone_size >> PV_ARRAY_BTS),
-    ///                             sizeof(PV_ARRAY_TYPE));
-    ///
-    ///     for (i = 0; i < lookup->backbone_size; i++) {
-    ///         if (lookup->rps_backbone[i].num_used > 0) {
-    ///             PV_SET(pv, i, PV_ARRAY_BTS);
-    ///         }
-    ///     }
-    /// ```
-    fn check_cells(&mut self, num_rows: usize, check_hits: bool) -> Result<bool, String> {
+    fn check_cells(
+        &mut self,
+        num_rows: usize,
+        check_hits: bool,
+        pool: Option<&crate::utils::threading::SearchPool<'_>>,
+        buffered_path: Option<&Path>,
+    ) -> Result<bool, String> {
         let cells = self.cells().expect("checked by the caller");
-        let overflow = self.overflow().expect("checked by the caller");
         // `entry >= RPS_WORDSIZE - 1 && entry < num_rows` as one unsigned compare of `entry - 2`
         // (a negative entry wraps above any bound under 2^31 - 2).
         let rows_limit = u32::try_from(num_rows.saturating_sub(RPS_WORDSIZE - 1))
             .unwrap_or(u32::MAX)
             .min(i32::MAX as u32 - 1);
-        let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
+        let words = RPS_BACKBONE_SIZE / 64;
+        if let Some(loo_path) = buffered_path.filter(|_| check_hits) {
+            if let Ok(source) = FreqSource::open(loo_path) {
+                let overflow_start = self.backbone_start + (RPS_BACKBONE_SIZE + 1) * 16;
+                let overflow_len = self.loo.len().saturating_sub(overflow_start) / 4;
+                let mut reader = BufferedOverflow::new(source, overflow_start, overflow_len);
+                let mut pv = Vec::with_capacity(words);
+                let mut ungrouped = false;
+                for word in 0..words {
+                    let (bits, chunk_ungrouped) =
+                        check_cell_word(cells, word, true, rows_limit, &mut reader)?;
+                    pv.push(bits);
+                    ungrouped |= chunk_ungrouped;
+                }
+                self.pv = pv;
+                return Ok(ungrouped);
+            }
+        }
+        let overflow = self.overflow().expect("checked by the caller");
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        if check_hits && pool.is_some_and(|pool| pool.enabled() && pool.threads() > 1) {
+            use rayon::prelude::*;
+            let results: Vec<Result<(u64, bool), String>> =
+                pool.expect("checked above").install(|| {
+                    (0..words)
+                        .into_par_iter()
+                        .map(|word| {
+                            let mut source = MappedOverflow(overflow);
+                            check_cell_word(cells, word, true, rows_limit, &mut source)
+                        })
+                        .collect()
+                });
+            let mut pv = Vec::with_capacity(words);
+            let mut ungrouped = false;
+            for result in results {
+                let (bits, chunk_ungrouped) = result?;
+                pv.push(bits);
+                ungrouped |= chunk_ungrouped;
+            }
+            self.pv = pv;
+            return Ok(ungrouped);
+        }
+        let _ = pool;
+        let mut source = MappedOverflow(overflow);
+        let mut pv = Vec::with_capacity(words);
         let mut ungrouped = false;
-        for (index, cell) in cells.iter().enumerate().take(RPS_BACKBONE_SIZE) {
-            let num_used = cell[0];
-            if num_used <= 0 {
-                continue;
-            }
-            pv[index / 64] |= 1u64 << (index % 64);
-            if !check_hits {
-                continue;
-            }
-            if num_used > RPS_MAX_SCAN_HITS {
-                return Err(format!(
-                    ".loo word {index} has {num_used} hits, more than one scan takes (NCBI BLAST+ does not end)"
-                ));
-            }
-            // The cell's hits (`cell_hits`), each inside the rows, and whether their groups of
-            // buckets never decrease (`list_is_grouped`; one compare per hit in this walk).
-            let Some((head, run)) = cell_hits(cell, overflow) else {
-                return Err(format!(
-                    ".loo word {index} names a position outside the profiles' rows"
-                ));
-            };
-            let all_in_rows = hits_in_rows_and_groups(head, run, rows_limit, &mut ungrouped);
-            if !all_in_rows {
-                return Err(format!(
-                    ".loo word {index} names a position outside the profiles' rows"
-                ));
-            }
+        for word in 0..words {
+            let (bits, chunk_ungrouped) =
+                check_cell_word(cells, word, check_hits, rows_limit, &mut source)?;
+            pv.push(bits);
+            ungrouped |= chunk_ungrouped;
         }
         self.pv = pv;
         Ok(ungrouped)
@@ -945,6 +1090,32 @@ impl RpsVolumeFiles {
 
     fn rows_start(&self) -> usize {
         8 + 4 * (self.num_profiles + 1)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:184-190 (cited at
+    // `rps_search::RpsRows`)
+    /// NCBI's row after the concatenated rows (`rps_pssm[num_pssm_rows]`, a pointer to the bytes
+    /// that follow the last row in the mapped `.rps` file, at the row stride of the alphabet) as
+    /// each letter reads it: the file's own bytes there, then the zeros of its last memory page
+    /// (`file::mapped_length`), `None` for a letter whose four bytes lie past that page (NCBI's
+    /// read of them faults, SIGBUS: the file ends on a page boundary). The ungapped extensions
+    /// read it where the unit's concatenated length `Lc` is above the rows
+    /// (`rps_search::RpsPastRows`).
+    pub(crate) fn row_after_rows(&self) -> [Option<i32>; 28] {
+        let bytes = self.rps.bytes();
+        let mapped = super::file::mapped_length(bytes.len() as u64);
+        let num_rows = self.offsets()[self.num_profiles] as usize;
+        let start = (self.rows_start() + num_rows * self.alphabet * 4) as u64;
+        std::array::from_fn(|letter| {
+            let at = start + 4 * letter as u64;
+            (at + 4 <= mapped).then(|| {
+                let mut word = [0u8; 4];
+                for (k, byte) in word.iter_mut().enumerate() {
+                    *byte = bytes.get((at as usize) + k).copied().unwrap_or(0);
+                }
+                i32::from_ne_bytes(word)
+            })
+        })
     }
 
     /// The `num_profiles + 1` row offsets of the profiles (`start_offsets`).
@@ -993,458 +1164,415 @@ impl RpsVolumeFiles {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Shared NCBI error texts of `CBlastRPSInfo` and its file wrappers (`rps_aux.cpp`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-188
+fn aux_open_message(shown: &[u8]) -> Vec<u8> {
+    [b"Cannot open RPS-BLAST auxiliary file: ", shown, b".aux"].concat()
+}
 
-    /// A temporary directory of this test (tests of one binary run in parallel).
-    fn scratch(name: &str) -> PathBuf {
-        let dir = crate::utils::test_dir::temp_dir().join(format!(
-            "losat-rps-{name}-{}",
-            crate::utils::test_dir::process_id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:253-262
+fn mmap_fail_message(shown: &[u8], extension: &str) -> Vec<u8> {
+    [
+        b"Cannot memory map RPS-BLAST database file: ",
+        shown,
+        extension.as_bytes(),
+    ]
+    .concat()
+}
 
-    fn words(values: &[i32]) -> Vec<u8> {
-        values.iter().flat_map(|v| v.to_le_bytes()).collect()
-    }
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:294-301, 341-348, 391-398, 440-447, 489-496
+fn magic_error_message(shown: &[u8], extension: &str, freq_ratios: bool) -> Vec<u8> {
+    let prefix: &[u8] = if freq_ratios {
+        b"RPS BLAST freq ratios file ("
+    } else {
+        b"RPS BLAST profile file ("
+    };
+    [
+        prefix,
+        shown,
+        extension.as_bytes(),
+        b") is either corrupt or constructed for an incompatible architecture",
+    ]
+    .concat()
+}
 
-    /// A volume of two profiles (lengths 3 and 2), with `columns` columns, whose table holds
-    /// the word ending at row 2 in a cell and three words in one overflow run.
-    pub(crate) fn write_volume(dir: &Path, columns: usize, aux: &str) -> PathBuf {
-        let base = dir.join("v");
-        let magic = if columns == 26 {
-            RPS_MAGIC_NUM
-        } else {
-            RPS_MAGIC_NUM_28
-        };
-        let offsets = [0, 4, 7];
-        let mut rps = vec![magic, 2];
-        rps.extend_from_slice(&offsets);
-        for row in 0..7 {
-            for column in 0..columns {
-                rps.push((row * 100 + column) as i32);
-            }
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:598-602
+fn freq_ratios_missing_message(db_name: &[u8]) -> Vec<u8> {
+    [
+        db_name,
+        b" contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against ",
+        db_name,
+        b".",
+    ]
+    .concat()
+}
+
+const RPS_AUX_CPP: &str = "src/algo/blast/api/rps_aux.cpp";
+const BLAST_INVALID: &str = "CBlastException::eInvalid";
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5748-5756
+const NCBIFILE_MMAP_MISSING: ThrowSite = ThrowSite {
+    file: "src/corelib/ncbifile.cpp",
+    line: 5754,
+    kind: "CFileException::eMemoryMap",
+    function: Some("ncbi::CMemoryFileMap::CMemoryFileMap"),
+};
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5938-5946
+const NCBIFILE_MMAP_OPEN: ThrowSite = ThrowSite {
+    file: "src/corelib/ncbifile.cpp",
+    line: 5945,
+    kind: "CFileException::eMemoryMap",
+    function: Some("ncbi::CMemoryFileMap::x_Open"),
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:185-188
+const RPS_AUX_OPEN_SITE: ThrowSite = ThrowSite {
+    file: RPS_AUX_CPP,
+    line: 186,
+    kind: BLAST_INVALID,
+    function: Some("BLAST::ncbi::blast::CRpsAuxFile::CRpsAuxFile"),
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:258-261
+const RPS_MMAP_SITE: ThrowSite = ThrowSite {
+    file: RPS_AUX_CPP,
+    line: 259,
+    kind: BLAST_INVALID,
+    function: Some("BLAST::ncbi::blast::CRpsMmappedFile::CRpsMmappedFile"),
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:297-300
+const RPS_LOO_MAGIC_SITE: ThrowSite = ThrowSite {
+    file: RPS_AUX_CPP,
+    line: 298,
+    kind: BLAST_INVALID,
+    function: Some("BLAST::ncbi::blast::CRpsLookupTblFile::CRpsLookupTblFile"),
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:344-347
+const RPS_PSSM_MAGIC_SITE: ThrowSite = ThrowSite {
+    file: RPS_AUX_CPP,
+    line: 345,
+    kind: BLAST_INVALID,
+    function: Some("BLAST::ncbi::blast::CRpsPssmFile::CRpsPssmFile"),
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:394-397
+const RPS_WCOUNTS_MAGIC_SITE: ThrowSite = ThrowSite {
+    file: RPS_AUX_CPP,
+    line: 395,
+    kind: BLAST_INVALID,
+    function: Some("BLAST::ncbi::blast::CRpsFreqsFile::CRpsFreqsFile"),
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:443-446
+const RPS_OBSR_MAGIC_SITE: ThrowSite = ThrowSite {
+    file: RPS_AUX_CPP,
+    line: 444,
+    kind: BLAST_INVALID,
+    function: Some("BLAST::ncbi::blast::CRpsObsrFile::CRpsObsrFile"),
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:492-495
+const RPS_FREQ_MAGIC_SITE: ThrowSite = ThrowSite {
+    file: RPS_AUX_CPP,
+    line: 493,
+    kind: BLAST_INVALID,
+    function: Some("BLAST::ncbi::blast::CRpsFreqRatiosFile::CRpsFreqRatiosFile"),
+};
+
+const RPS_INIT_FN: Option<&str> = Some("BLAST::ncbi::blast::CBlastRPSInfo::x_Init");
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:526-529
+const RPS_INIT_PATH_SITE: ThrowSite = ThrowSite {
+    file: RPS_AUX_CPP,
+    line: 527,
+    kind: BLAST_INVALID,
+    function: RPS_INIT_FN,
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:599-602
+const RPS_INIT_FREQ_SITE: ThrowSite = ThrowSite {
+    file: RPS_AUX_CPP,
+    line: 601,
+    kind: BLAST_INVALID,
+    function: RPS_INIT_FN,
+};
+
+pub(crate) type RpsHeaderResult = Result<RpsProfileHeader, RpsHeaderError>;
+
+/// Which DELTA-BLAST frequency file header `read_cdd_freqs_header` reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CddFreqsKind {
+    /// `.freq` (`fFreqRatiosFile`, checked for magic, profile count and offsets).
+    Freq,
+    /// `.wcounts` (`fFrequenciesFile`, checked for magic, profile count and offsets).
+    Wcounts,
+    /// `.obsr` (`fObservationsFile`, checked for magic and profile count only).
+    Obsr,
+}
+
+impl CddFreqsKind {
+    pub(crate) fn ext(self) -> &'static str {
+        match self {
+            CddFreqsKind::Freq => ".freq",
+            CddFreqsKind::Wcounts => ".wcounts",
+            CddFreqsKind::Obsr => ".obsr",
         }
-        std::fs::write(base.with_extension("rps"), words(&rps)).unwrap();
-        let mut loo = vec![magic, 1, 0, 0, 0, 0, 0, 0, 40, 0];
-        let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
-        cells[5] = [1, 2, 0, 0];
-        cells[9] = [4, 2, 4, 0];
-        for cell in &cells {
-            loo.extend_from_slice(cell);
-        }
-        loo.extend_from_slice(&[99, 3, 5, 6]);
-        std::fs::write(base.with_extension("loo"), words(&loo)).unwrap();
-        std::fs::write(base.with_extension("aux"), aux).unwrap();
-        base
-    }
-
-    const AUX: &str =
-        "BLOSUM62\n11\n1\n0.000000e+00\n0.000000e+00\n0\n0\n100.000000\n3\n4.1e-02\n2\n3.9e-02\n";
-
-    #[test]
-    fn the_aux_text_is_read_as_the_streams_do() {
-        let aux = parse_aux(AUX).unwrap();
-        assert_eq!(aux.matrix, "BLOSUM62");
-        assert_eq!((aux.gap_open, aux.gap_extend, aux.scale), (11, 1, 100.0));
-        assert_eq!(aux.karlin_k, vec![0.041, 0.039]);
-        // Any white space separates the tokens.
-        assert_eq!(parse_aux(&AUX.replace('\n', " \t")).unwrap(), aux);
-        // A pair without its K, and a token of the wrong kind.
-        assert!(parse_aux(&format!("{AUX}7\n")).is_none());
-        assert!(parse_aux(&AUX.replace("\n11\n", "\neleven\n")).is_none());
-    }
-
-    #[test]
-    fn a_volume_of_28_columns_is_viewed_in_place() {
-        let dir = scratch("v28");
-        let base = write_volume(&dir, 28, AUX);
-        let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-        assert_eq!(files.alphabet, 28);
-        assert_eq!(files.offsets(), &[0, 4, 7]);
-        assert_eq!(files.rows().len(), 7);
-        assert_eq!(files.rows()[5][27], 527);
-        assert_eq!(files.cells().unwrap()[9], [4, 2, 4, 0]);
-        assert_eq!(files.overflow().unwrap(), &[99, 3, 5, 6]);
-        assert_eq!(files.pv()[0], (1 << 5) | (1 << 9));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_volume_of_26_columns_reads_the_next_rows_first_columns() {
-        let dir = scratch("v26");
-        let base = write_volume(&dir, 26, AUX);
-        let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-        assert_eq!(files.alphabet, 26);
-        let rows = files.rows();
-        assert_eq!(rows[2][25], 225);
-        // Letters 26 and 27 read the next row's columns 0 and 1 (stride 26).
-        assert_eq!((rows[2][26], rows[2][27]), (300, 301));
-        assert_eq!((rows[6][26], rows[6][27]), (0, 0));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A `.freq` file of `columns` columns for the two profiles of `write_volume` (rows 0 to
-    /// 6): the ratio of row `r`, column `c` is `r * 1000 + c` over 10^9.
-    fn write_freq(base: &Path, columns: usize) {
-        let magic = if columns == 26 {
-            RPS_MAGIC_NUM
-        } else {
-            RPS_MAGIC_NUM_28
-        };
-        let mut freq = vec![magic, 2, 0, 4, 7];
-        for row in 0..7 {
-            for column in 0..columns {
-                freq.push((row * 1000 + column) as i32);
-            }
-        }
-        std::fs::write(base.with_extension("freq"), words(&freq)).unwrap();
-    }
-
-    #[test]
-    fn the_freq_rows_have_the_rps_alphabets_stride() {
-        let dir = scratch("freq");
-        let mut ratios = Vec::new();
-        let mut bytes = Vec::new();
-        // 28 columns on both sides: rows as written, ÷ 10^9.
-        let base = write_volume(&dir, 28, AUX);
-        write_freq(&base, 28);
-        let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-        files.open_freq(&base, "RPSBLAST", None).unwrap();
-        files.freq_ratios(4, 2, &mut bytes, &mut ratios).unwrap();
-        assert_eq!(ratios.len(), 2);
-        assert_eq!(ratios[0][0], 4000.0 / 1e9);
-        assert_eq!(ratios[1][27], 5027.0 / 1e9);
-        // The next volume is written over these files. (Windows does not write a mapped file.)
-        drop(files);
-        // A 26-column `.rps` with a 28-column `.freq` reads rows two integers early: row r
-        // starts at integer 26 r of the rows (NCBI's drift), and columns 26 and 27 are 0.0.
-        let base = write_volume(&dir, 26, AUX);
-        write_freq(&base, 28);
-        let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-        files.open_freq(&base, "RPSBLAST", None).unwrap();
-        files.freq_ratios(2, 1, &mut bytes, &mut ratios).unwrap();
-        let flat: Vec<i32> = (0..7)
-            .flat_map(|row| (0..28).map(move |column| row * 1000 + column))
-            .collect();
-        assert_eq!(ratios[0][0], f64::from(flat[52]) / 1e9);
-        assert_eq!(ratios[0][25], f64::from(flat[77]) / 1e9);
-        assert_eq!((ratios[0][26], ratios[0][27]), (0.0, 0.0));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_score_bound_of_a_profile_sums_its_rows_positive_maxima() {
-        let dir = scratch("bounds");
-        let base = write_volume(&dir, 28, AUX);
-        let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-        // Row r holds r * 100 + c: the maximum of a row is r * 100 + 27. Profile 0 has rows
-        // 0..=3 (the last is its sentinel row), profile 1 rows 4..=6.
-        let bounds = files.profile_score_bounds(&base).unwrap();
-        assert_eq!(bounds, vec![27 + 127 + 227 + 327, 427 + 527 + 627]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_missing_or_bad_freq_file_is_ncbis_error_and_a_short_one_is_refused() {
-        let dir = scratch("freqerr");
-        let base = write_volume(&dir, 28, AUX);
-        let shown = canonical_volume_path(&base);
-        let text = format!(
-            "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
-        );
-        let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-        assert_eq!(
-            files.open_freq(&base, "RPSBLAST", None).err(),
-            Some(RpsOpenError::Ncbi(text.clone()))
-        );
-        std::fs::write(base.with_extension("freq"), words(&[7, 2, 0, 4, 7])).unwrap();
-        assert_eq!(
-            files.open_freq(&base, "RPSBLAST", None).err(),
-            Some(RpsOpenError::Ncbi(text))
-        );
-        // A database of one volume: its `-db` value as given (`RpsVolumeSetup::with_database`).
-        assert_eq!(
-            files.open_freq(&base, "RPSTBLASTN", Some("./cdd")).err(),
-            Some(RpsOpenError::Ncbi(
-                "./cdd contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against ./cdd.".to_string()
-            ))
-        );
-        write_freq(&base, 28);
-        let freq = std::fs::read(base.with_extension("freq")).unwrap();
-        std::fs::write(base.with_extension("freq"), &freq[..freq.len() - 4]).unwrap();
-        assert!(matches!(
-            files.open_freq(&base, "RPSBLAST", None),
-            Err(RpsOpenError::Refused(_))
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn ncbis_errors_come_in_ncbis_file_order() {
-        let dir = scratch("errors");
-        let base = write_volume(&dir, 28, AUX);
-        let shown = canonical_volume_path(&base);
-        let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
-        std::fs::write(base.with_extension("rps"), words(&[7, 2])).unwrap();
-        assert_eq!(
-            open(),
-            Some(RpsOpenError::Ncbi(format!(
-                "RPS BLAST profile file ({shown}.rps) is either corrupt or constructed for an incompatible architecture"
-            )))
-        );
-        std::fs::remove_file(base.with_extension("loo")).unwrap();
-        assert_eq!(
-            open(),
-            Some(RpsOpenError::Ncbi(format!(
-                "Cannot memory map RPS-BLAST database file: {shown}.loo"
-            )))
-        );
-        std::fs::remove_file(base.with_extension("aux")).unwrap();
-        assert_eq!(
-            open(),
-            Some(RpsOpenError::Ncbi(format!(
-                "Cannot open RPS-BLAST auxiliary file: {shown}.aux"
-            )))
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn inconsistent_files_are_refused() {
-        let dir = scratch("refused");
-        let base = write_volume(&dir, 28, AUX);
-        // The consensus lengths of the sequence part differ.
-        assert!(matches!(
-            RpsVolumeFiles::open(&base, &[3, 3]),
-            Err(RpsOpenError::Refused(_))
-        ));
-        // Too few K values.
-        std::fs::write(base.with_extension("aux"), AUX.replace("2\n3.9e-02\n", "")).unwrap();
-        assert!(matches!(
-            RpsVolumeFiles::open(&base, &[3, 2]),
-            Err(RpsOpenError::Refused(_))
-        ));
-        // A .rps cut inside its rows (NCBI crashes).
-        let base = write_volume(&dir, 28, AUX);
-        let rps = std::fs::read(base.with_extension("rps")).unwrap();
-        std::fs::write(base.with_extension("rps"), &rps[..rps.len() - 4]).unwrap();
-        assert!(matches!(
-            RpsVolumeFiles::open(&base, &[3, 2]),
-            Err(RpsOpenError::Refused(_))
-        ));
-        // Bytes after the last row are not read (NCBI searches the file).
-        let mut longer = rps.clone();
-        longer.extend_from_slice(&[0x7f; 112]);
-        std::fs::write(base.with_extension("rps"), &longer).unwrap();
-        let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-        assert_eq!(files.rows().len(), 7);
-        // (Windows does not write a mapped file.)
-        drop(files);
-        // An empty .rps (NCBI crashes).
-        let base = write_volume(&dir, 28, AUX);
-        std::fs::write(base.with_extension("rps"), b"").unwrap();
-        assert!(matches!(
-            RpsVolumeFiles::open(&base, &[3, 2]),
-            Err(RpsOpenError::Refused(_))
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    // D6 of PS12s: the files of a volume checked once in the run open again without LOSAT's check of
-    // the table's hits (`open_checked`): the presence bits are the same, and a hit outside the
-    // rows, which `open_for` refuses, is not read again.
-    #[test]
-    fn files_checked_in_the_run_open_without_the_check_of_the_hits() {
-        let dir = scratch("checked");
-        let base = write_volume(&dir, 28, AUX);
-        let checked = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-        let reopened = RpsVolumeFiles::open_checked(&base, &[3, 2], "RPSBLAST", false).unwrap();
-        assert_eq!(reopened.pv(), checked.pv());
-        assert_eq!(reopened.rows(), checked.rows());
-        drop((checked, reopened));
-        // The hit of word 5 at row 99 of 7 (cell 5's first entry, byte 40 + 5 * 16 + 4).
-        let mut loo = std::fs::read(base.with_extension("loo")).unwrap();
-        loo[124..128].copy_from_slice(&99i32.to_le_bytes());
-        std::fs::write(base.with_extension("loo"), &loo).unwrap();
-        assert!(matches!(
-            RpsVolumeFiles::open(&base, &[3, 2]),
-            Err(RpsOpenError::Refused(text)) if text.contains(".loo word 5 names a position")
-        ));
-        let reopened = RpsVolumeFiles::open_checked(&base, &[3, 2], "RPSBLAST", false).unwrap();
-        assert_ne!(reopened.pv()[0] & (1 << 5), 0);
-        drop(reopened);
-        // NCBI's own errors of the files stay: a missing .loo.
-        std::fs::remove_file(base.with_extension("loo")).unwrap();
-        assert!(matches!(
-            RpsVolumeFiles::open_checked(&base, &[3, 2], "RPSBLAST", false),
-            Err(RpsVolumeFault::Files(RpsOpenError::Ncbi(_)))
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A volume of two profiles of 140,000 and 100 letters (140,102 rows: 69 buckets, so two groups
-    /// of `RPS_GROUP_BUCKETS`) whose table holds the given cells' hits (word, hits in the cell's
-    /// order), the long lists in the overflow array.
-    fn write_wide_volume(dir: &Path, cell_hits: &[(usize, &[i32])]) -> PathBuf {
-        let base = dir.join("wide");
-        let (a, b) = (140_000usize, 100usize);
-        let mut rps = vec![RPS_MAGIC_NUM_28, 2, 0, (a + 1) as i32, (a + b + 2) as i32];
-        rps.extend(std::iter::repeat_n(3i32, (a + b + 2) * 28));
-        std::fs::write(base.with_extension("rps"), words(&rps)).unwrap();
-        let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
-        let mut overflow = Vec::new();
-        for &(word, hits) in cell_hits {
-            let mut cell = [hits.len() as i32, 0, 0, 0];
-            if hits.len() as i32 <= RPS_HITS_PER_CELL {
-                cell[1..=hits.len()].copy_from_slice(hits);
-            } else {
-                cell[1] = hits[0];
-                cell[2] = (overflow.len() * 4) as i32;
-                overflow.extend_from_slice(&hits[1..]);
-            }
-            cells[word] = cell;
-        }
-        let mut loo = vec![RPS_MAGIC_NUM_28, 1, 0, 0, 0, 0, 0, 0, 40, 0];
-        loo.extend(cells.iter().flatten());
-        loo.extend(overflow);
-        std::fs::write(base.with_extension("loo"), words(&loo)).unwrap();
-        std::fs::write(base.with_extension("aux"), AUX).unwrap();
-        base
-    }
-
-    // PS12m: the walk of `check_cells` (`hits_in_rows_and_groups`) and the regroup's test
-    // (`list_is_grouped`) are one predicate: they agree on random cells, ordered and not, in
-    // a cell's head and run, with entries in and out of the rows.
-    #[test]
-    fn the_check_walk_and_the_regroup_test_agree_on_grouped_cells() {
-        let mut state = 12345u64;
-        let mut next = move || {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            (state >> 33) as u32
-        };
-        let (mut grouped, mut ungrouped) = (0, 0);
-        for case in 0..4_000 {
-            let len = 1 + next() as usize % 40;
-            let rows = 140_000u32;
-            let mut list: Vec<i32> = (0..len).map(|_| 2 + (next() % (rows - 2)) as i32).collect();
-            if case % 3 != 0 {
-                // Ascending by group (what makeprofiledb writes), the order inside a group free.
-                list.sort_by_key(|&entry| entry_group(entry, RPS_GROUP_BUCKETS));
-            }
-            if case % 11 == 0 {
-                list[len / 2] = 1; // a hit outside the rows
-            }
-            let split = 1.min(len);
-            let (head, run) = list.split_at(split);
-            let mut walk_ungrouped = false;
-            let in_rows = hits_in_rows_and_groups(head, run, rows - 2, &mut walk_ungrouped);
-            assert_eq!(in_rows, list.iter().all(|&e| (2..rows as i32).contains(&e)));
-            assert_eq!(
-                !walk_ungrouped,
-                list_is_grouped(head, run, RPS_GROUP_BUCKETS),
-                "{list:?}"
-            );
-            if walk_ungrouped {
-                ungrouped += 1;
-            } else {
-                grouped += 1;
-            }
-        }
-        assert!(grouped > 500 && ungrouped > 500, "{grouped} {ungrouped}");
-    }
-
-    // PS12m: the groups of a cell's hits (entry - 2, per 2,048 rows, per 64 buckets) are
-    // non-decreasing in every table that makeprofiledb writes; a table that lists a cell otherwise
-    // is regrouped by a stable sort of the cell (the hits of one group keep their order), the copy
-    // read in place of the file's cells and overflow array; the other cells, and the cells whose
-    // buckets are unordered inside a group, are not touched, and grouped files are not copied.
-    #[test]
-    fn cells_not_in_groups_of_buckets_are_regrouped_stably() {
-        let dir = scratch("regroup");
-        const G1: i32 = 2 + 65 * 2048; // the first entry of bucket 65: group 1
-                                       // Group 1 is entries from 2 + 64 * 2048 = 131,074.
-        let drop_in_cell = [G1 + 5, 10];
-        let drop_after_first = [G1 + 5, 10, 20, G1 + 7]; // the drop is between the cell and the run
-        let drop_in_run = [10, G1, 20, G1 + 9, 30];
-        let grouped = [10, 20, G1];
-        let unordered_in_group = [3000, 10, 2500, 40_000, G1, G1 + 1]; // buckets drop, groups do not
-        let cells: [(usize, &[i32]); 5] = [
-            (5, &drop_in_cell),
-            (9, &drop_in_run),
-            (11, &grouped),
-            (13, &unordered_in_group),
-            (15, &drop_after_first),
-        ];
-        let base = write_wide_volume(&dir, &cells);
-        let lengths = [140_000, 100];
-        let files = RpsVolumeFiles::open(&base, &lengths).unwrap();
-        assert!(files.is_regrouped());
-        let (cells, overflow) = (files.cells().unwrap(), files.overflow().unwrap());
-        assert_eq!(cells[5], [2, 10, G1 + 5, 0]);
-        // The long list: 10 20 30 (group 0), then G1 and G1 + 9 in their order.
-        assert_eq!(&cells[9][..2], &[5, 10]);
-        let (head, run) = cell_hits(&cells[9], overflow).unwrap();
-        assert_eq!((head, run), (&[10][..], &[20, 30, G1, G1 + 9][..]));
-        assert_eq!(cells[11], [3, 10, 20, G1]);
-        // Unordered buckets inside group 0 stay as they are.
-        let (head, run) = cell_hits(&cells[13], overflow).unwrap();
-        assert_eq!(
-            (head, run),
-            (&[3000][..], &[10, 2500, 40_000, G1, G1 + 1][..])
-        );
-        // The drop between the cell's first hit and the run's first.
-        let (head, run) = cell_hits(&cells[15], overflow).unwrap();
-        assert_eq!((head, run), (&[10][..], &[20, G1 + 5, G1 + 7][..]));
-        // The reopening of a file checked in the run: regrouped when told so, as it was.
-        let reopened = RpsVolumeFiles::open_checked(&base, &lengths, "RPSBLAST", true).unwrap();
-        assert_eq!(reopened.cells(), files.cells());
-        assert_eq!(reopened.overflow(), files.overflow());
-        let raw = RpsVolumeFiles::open_checked(&base, &lengths, "RPSBLAST", false).unwrap();
-        assert!(!raw.is_regrouped());
-        assert_eq!(raw.cells().unwrap()[5], [2, G1 + 5, 10, 0]);
-        drop((files, reopened, raw));
-        // A table whose cells are grouped (a bucket drop inside a group is not a drop) is read in place.
-        let cells: [(usize, &[i32]); 2] = [
-            (9, &[10, 20, 3000, 2500, 40_000]),
-            (13, &unordered_in_group),
-        ];
-        let base = write_wide_volume(&dir, &cells);
-        let files = RpsVolumeFiles::open(&base, &lengths).unwrap();
-        assert!(!files.is_regrouped());
-        assert_eq!(files.cells().unwrap()[9][1], 10);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    // The sort of one cell: stable, so a group's hits keep the order they had, and idempotent on
-    // a grouped list; the regrouping works at any group size.
-    #[test]
-    fn a_cells_hits_are_sorted_by_group_and_keep_their_order_inside_one() {
-        // Buckets (entry - 2) / 2048: 2, 0, 1, 0, 2, 1, 0.
-        let original = [5000, 12, 2100, 30, 5001, 2050, 20];
-        for (group_buckets, sorted) in [
-            (1, [12, 30, 20, 2100, 2050, 5000, 5001]),
-            (2, [12, 2100, 30, 2050, 20, 5000, 5001]),
-        ] {
-            let mut hits = original;
-            assert!(!list_is_grouped(&hits[..1], &hits[1..], group_buckets));
-            regroup_cell(&mut hits, group_buckets);
-            assert_eq!(hits, sorted, "{group_buckets} buckets a group");
-            assert!(list_is_grouped(&hits[..1], &hits[1..], group_buckets));
-            let again = hits;
-            regroup_cell(&mut hits, group_buckets);
-            assert_eq!(hits, again);
-        }
-        assert_eq!(q_off_bucket(entry_q_off(2)), 0);
-        assert_eq!(q_off_bucket(entry_q_off(2049)), 0);
-        assert_eq!(q_off_bucket(entry_q_off(2050)), 1);
-        assert_eq!(entry_group(2 + 64 * 2048, 64), 1);
-        assert_eq!(entry_group(1 + 64 * 2048, 64), 0);
     }
 }
+
+/// The header fields of an RPS / DELTA-BLAST profile file (`.rps`, `.freq`, `.wcounts`, `.obsr`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RpsProfileHeader {
+    pub(crate) magic: i32,
+    pub(crate) num_profiles: i32,
+    pub(crate) offsets: Vec<i32>,
+}
+
+/// Why reading an RPS / DELTA-BLAST file header fails.
+#[derive(Debug)]
+pub(crate) enum RpsHeaderError {
+    /// NCBI's own chained `CBlastException` (`CBlastRPSInfo::x_Init` and its file wrappers).
+    Ncbi(NcbiException),
+    /// LOSAT's refusal where NCBI crashes (empty file mapped to NULL) or reads past its mapped
+    /// 4 KiB page.
+    Refused(String),
+}
+
+/// Resolves `db_name` as a protein database the way `CBlastRPSInfo::x_Init` calls
+/// `CSeqDB::FindVolumePaths`, returning the first volume path bytes.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:521-530
+fn resolve_rps_volume(
+    db_name: &[u8],
+    search_path: &SearchPath,
+    program: &str,
+) -> Result<Vec<u8>, RpsHeaderError> {
+    match SeqDb::volume_and_alias_paths(db_name, SeqType::Protein, search_path) {
+        Ok((volumes, _)) => volumes.into_iter().next().ok_or_else(|| {
+            RpsHeaderError::Refused(format!(
+                "an RPS database whose volume list is empty, which is not supported by LOSAT's {program}"
+            ))
+        }),
+        Err(error) => {
+            if let Some(exception) = error.ncbi_exception() {
+                return Err(RpsHeaderError::Ncbi(exception.clone()));
+            }
+            if error.is_seqdb_exception() {
+                if let (Some(site), Some(message)) =
+                    (error.throw_site(), error.ncbi_request_message())
+                {
+                    let inner = NcbiException::new(site, message);
+                    return Err(RpsHeaderError::Ncbi(
+                        inner.rethrow(RPS_INIT_PATH_SITE, "Cannot retrieve path to RPS database"),
+                    ));
+                }
+            }
+            Err(RpsHeaderError::Refused(
+                crate::algorithm::common::database::losat_reader_error(&error, program),
+            ))
+        }
+    }
+}
+
+/// Reads the mapped header of `<volume_path><ext>` as `CRpsMmappedFile` and its subclasses do,
+/// zero-filling bytes in the file's last 4 KiB page (`file::mapped_length`) and refusing empty
+/// files (where NCBI dereferences NULL) or reads past the mapped page.
+///
+/// `offsets_to_read`: `None` for `.loo` (magic only), `Some(None)` to read the file's own
+/// `num_profiles` offsets (`.rps`), or `Some(Some(n))` to read `n` offsets (`.freq`, `.wcounts`,
+/// or `0` for `.obsr`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:253-499
+fn read_mapped_rps_header(
+    volume_path: &[u8],
+    ext: &str,
+    magic_site: ThrowSite,
+    freq_ratios: bool,
+    offsets_to_read: Option<Option<i32>>,
+    program: &str,
+) -> RpsHeaderResult {
+    use std::io::Read;
+    let refused = |msg: String| RpsHeaderError::Refused(msg);
+    let mmap_err = |inner: NcbiException| {
+        RpsHeaderError::Ncbi(inner.rethrow(RPS_MMAP_SITE, mmap_fail_message(volume_path, ext)))
+    };
+    if cfg!(target_endian = "big") {
+        return Err(refused(format!(
+            "a profile database (its files are little endian) on a big-endian platform is not supported by LOSAT's {program}"
+        )));
+    }
+    let full_bytes = [volume_path, ext.as_bytes()].concat();
+    let full_path = path_from_bytes(full_bytes.clone());
+    let read_err = |source: std::io::Error| {
+        refused(format!(
+            "{}: read failed ({source}), which is not supported by LOSAT's {program}",
+            full_path.display()
+        ))
+    };
+    if !super::alias::exists(&full_path) {
+        let inner = NcbiException::new(
+            NCBIFILE_MMAP_MISSING,
+            super::oid_list::not_a_file(&full_bytes),
+        );
+        return Err(mmap_err(inner));
+    }
+    let mut file = match std::fs::File::open(&full_path) {
+        Ok(file) => file,
+        Err(source) => {
+            let Some(strerror) = crate::utils::os_error_text::ncbi_strerror(&source) else {
+                return Err(refused(format!(
+                    "{}: cannot be opened ({source}), which is not supported by LOSAT's {program}",
+                    full_path.display()
+                )));
+            };
+            let inner = NcbiException::new(
+                NCBIFILE_MMAP_OPEN,
+                [
+                    b"CMemoryFile: Cannot memory map file '".as_slice(),
+                    &full_bytes,
+                    b"':",
+                    strerror.as_bytes(),
+                ]
+                .concat(),
+            );
+            return Err(mmap_err(inner));
+        }
+    };
+    let file_len = file
+        .metadata()
+        .map_err(|source| {
+            refused(format!(
+                "{}: metadata failed ({source}), which is not supported by LOSAT's {program}",
+                full_path.display()
+            ))
+        })?
+        .len();
+    if file_len == 0 {
+        return Err(refused(format!(
+            "a profile database whose {ext} file has zero length (NCBI crashes on it) is not supported by LOSAT's {program}"
+        )));
+    }
+    let mapped_len = mapped_length(file_len);
+    // Read the first 8 bytes (magic + num_profiles), zero-filled inside the first 4 KiB page.
+    let head_read = file_len.min(8) as usize;
+    let mut head = [0u8; 8];
+    file.read_exact(&mut head[..head_read]).map_err(read_err)?;
+    let magic = i32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+    if magic != RPS_MAGIC_NUM && magic != RPS_MAGIC_NUM_28 {
+        let exc = NcbiException::new(
+            magic_site,
+            magic_error_message(volume_path, ext, freq_ratios),
+        );
+        return Err(RpsHeaderError::Ncbi(exc));
+    }
+    let Some(offset_spec) = offsets_to_read else {
+        return Ok(RpsProfileHeader {
+            magic,
+            num_profiles: 0,
+            offsets: Vec::new(),
+        });
+    };
+    let num_profiles = i32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+    let offset_count = match offset_spec {
+        None => num_profiles.max(0) as usize,
+        Some(expected) => expected.max(0) as usize,
+    };
+    let end_bytes = (offset_count as u64)
+        .checked_mul(4)
+        .and_then(|bytes| bytes.checked_add(8));
+    if end_bytes.is_none_or(|end| end > mapped_len) {
+        return Err(refused(format!(
+            "a profile database whose {ext} file header passes its mapped 4 KiB page (NCBI reads past its mapping) is not supported by LOSAT's {program}"
+        )));
+    }
+    let mut offsets = Vec::with_capacity(offset_count);
+    if offset_count > 0 {
+        let want_bytes = offset_count * 4;
+        let held_bytes = file_len.saturating_sub(8).min(want_bytes as u64) as usize;
+        let mut raw = vec![0u8; want_bytes];
+        if held_bytes > 0 {
+            file.read_exact(&mut raw[..held_bytes]).map_err(read_err)?;
+        }
+        for chunk in raw.chunks_exact(4) {
+            offsets.push(i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        }
+    }
+    Ok(RpsProfileHeader {
+        magic,
+        num_profiles,
+        offsets,
+    })
+}
+
+/// Reads the RPS header for `CCddDeltaHeadersTest::x_GetHeader` (`CBlastRPSInfo` with `fRpsBlast`):
+/// resolves `db_name` as protein, checks `.aux` opens, checks `.loo` magic, and reads `.rps` magic,
+/// `num_profiles`, and `start_offsets[0..num_profiles]`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-575
+pub(crate) fn read_cdd_rps_header(
+    db_name: &[u8],
+    search_path: &SearchPath,
+    program: &str,
+) -> RpsHeaderResult {
+    let volume_path = resolve_rps_volume(db_name, search_path, program)?;
+    let aux_path = path_from_bytes([volume_path.as_slice(), b".aux"].concat());
+    if std::fs::File::open(&aux_path).is_err() {
+        return Err(RpsHeaderError::Ncbi(NcbiException::new(
+            RPS_AUX_OPEN_SITE,
+            aux_open_message(&volume_path),
+        )));
+    }
+    read_mapped_rps_header(
+        &volume_path,
+        ".loo",
+        RPS_LOO_MAGIC_SITE,
+        false,
+        None,
+        program,
+    )?;
+    read_mapped_rps_header(
+        &volume_path,
+        ".rps",
+        RPS_PSSM_MAGIC_SITE,
+        false,
+        Some(None),
+        program,
+    )
+}
+
+/// Reads one DELTA-BLAST frequency file header (`.freq`, `.wcounts`, or `.obsr`) for
+/// `CCddDeltaHeadersTest::x_TestFreqs`, checking `expected_profiles` offsets for `.freq` and
+/// `.wcounts` and none for `.obsr`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:576-606
+pub(crate) fn read_cdd_freqs_header(
+    db_name: &[u8],
+    search_path: &SearchPath,
+    kind: CddFreqsKind,
+    expected_profiles: i32,
+    program: &str,
+) -> RpsHeaderResult {
+    let base_path = resolve_rps_volume(db_name, search_path, program)?;
+    let (magic_site, freq_ratios, offsets_to_read) = match kind {
+        CddFreqsKind::Freq => (RPS_FREQ_MAGIC_SITE, true, Some(Some(expected_profiles))),
+        CddFreqsKind::Wcounts => (RPS_WCOUNTS_MAGIC_SITE, false, Some(Some(expected_profiles))),
+        CddFreqsKind::Obsr => (RPS_OBSR_MAGIC_SITE, false, Some(Some(0))),
+    };
+    let result = read_mapped_rps_header(
+        &base_path,
+        kind.ext(),
+        magic_site,
+        freq_ratios,
+        offsets_to_read,
+        program,
+    );
+    match (kind, result) {
+        (CddFreqsKind::Freq, Err(RpsHeaderError::Ncbi(inner))) => Err(RpsHeaderError::Ncbi(
+            inner.rethrow(RPS_INIT_FREQ_SITE, freq_ratios_missing_message(db_name)),
+        )),
+        (_, other) => other,
+    }
+}
+
+#[cfg(test)]
+#[path = "rps_tests.rs"]
+mod tests;

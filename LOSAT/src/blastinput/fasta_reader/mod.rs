@@ -10,49 +10,6 @@
 //! residue in a masked interval is in lower case, every other residue in upper case.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:316-361
-//! ```c++
-//! void
-//! CBlastFastaInputSource::x_InitInputReader()
-//! {
-//!     CFastaReader::TFlags flags = m_Config.GetBelieveDeflines() ?
-//!                                     CFastaReader::fParseRawID:
-//!                                     (CFastaReader::fNoParseID |
-//!                                      CFastaReader::fDLOptional);
-//!
-//!     // Allow CFastaReader fSkipCheck flag to be set based
-//!     // on new CBlastInputSourceConfig property - GetSkipSeqCheck() -RMH-
-//!     flags += ( m_Config.GetSkipSeqCheck() ? CFastaReader::fSkipCheck : 0 );
-//!
-//!     flags += (m_ReadProteins
-//!               ? CFastaReader::fAssumeProt
-//!               : CFastaReader::fAssumeNuc);
-//!     const char* env_var = getenv("BLASTINPUT_GEN_DELTA_SEQ");
-//!     if (env_var == NULL || (env_var && string(env_var) == kEmptyStr)) {
-//!         flags += CFastaReader::fNoSplit;
-//!     }
-//!     // This is necessary to enable the ignoring of gaps in classes derived from
-//!     // CFastaReader
-//!
-//!    	flags+= CFastaReader::fHyphensIgnoreAndWarn;
-//!
-//!     flags+= CFastaReader::fDisableNoResidues;
-//!     // Do not check more than few characters in local ID for illegal characters.
-//!     // Illegal characters can be things like = and we want to let those through.
-//!     flags+= CFastaReader::fQuickIDCheck;
-//!
-//!     if (m_Config.GetDataLoaderConfig().UseDataLoaders()) {
-//!         m_InputReader.reset
-//!             (new CBlastInputReader(m_Config.GetDataLoaderConfig(),
-//!                                    m_ReadProteins,
-//!                                    m_Config.RetrieveSeqData(),
-//!                                    m_Config.GetSeqLenThreshold2Guess(),
-//!                                    *m_LineReader,
-//!                                    flags));
-//!     } else {
-//!         m_InputReader.reset(new CCustomizedFastaReader(*m_LineReader, flags,
-//!                                        m_Config.GetSeqLenThreshold2Guess()));
-//!     }
-//! ```
 //! `-parse_deflines` (`fParseRawID`) is `believed`; `fSkipCheck` is not set by the BLAST programs.
 
 pub mod believed;
@@ -94,8 +51,20 @@ pub struct ReaderConfig {
     pub strand: crate::report::archive::bioseq::SeqLocStrand,
     /// Whether the reader knows that the run writes the archive when it keeps the deflines
     /// (`keep_defline`), and refuses what the archive cannot write as it reads
-    /// (`refuse_range_in_archive`). The library API reads before it knows the formats.
+    /// (`refuse_range_in_archive`). The library API reads before it knows the formats: its
+    /// subject reader then leaves two records of one weak id family to the search as the
+    /// archive's reader does (`writes_archive`), which refuses them where it writes another format
+    /// (`api::input::check_subject_id_families`).
     pub archive_known: bool,
+    /// Whether the run writes the archive (`-outfmt 11`), whose list of the `-subject` records
+    /// answers two records of one accession with and without a version, or of one name with and
+    /// without an accession (`report::db_subject::archive_listed`): the subject reader leaves them
+    /// to it (`believed::duplicate_id`).
+    pub writes_archive: bool,
+    /// Whether the deflines are kept for an archive that the argv does not ask for and for nothing
+    /// else (`RecordFiles::for_unasked_archive_only`), which fails alone where it cannot write a
+    /// record: the reader refuses nothing for it.
+    pub unasked_archive: bool,
 }
 
 impl ReaderConfig {
@@ -107,11 +76,30 @@ impl ReaderConfig {
 
     // No NCBI counterpart: NCBI reads for one format; a caller of the library reads the records
     // before it asks for its formats (`api::read_fasta`), and the refusal comes with the search.
-    /// The reader of a caller that keeps every defline, whatever the formats of its searches
+    /// The reader of a caller that keeps every defline, whatever the formats of its searches, and
+    /// reads two subject records of one weak id family as the archive's reader does
     /// (`archive_known`).
     pub fn with_archive_unknown(mut self) -> Self {
         self.archive_known = false;
         self
+    }
+
+    /// The reader of a run that writes the archive (`-outfmt 11`) or does not (`writes_archive`).
+    pub fn with_archive(mut self, writes: bool) -> Self {
+        self.writes_archive = writes;
+        self
+    }
+
+    /// The reader of a run that writes `files` of its records: the deflines kept for the archive
+    /// and the strategy (`RecordFiles::keeps_deflines`), and the archive's checks
+    /// (`with_archive`).
+    pub fn with_record_files(self, files: crate::api::input::RecordFiles) -> Self {
+        Self {
+            unasked_archive: files.for_unasked_archive_only(),
+            ..self
+                .with_defline(files.keeps_deflines())
+                .with_archive(files.archive)
+        }
     }
 
     /// The reader with `-parse_deflines` or without it (`believed`).
@@ -129,16 +117,6 @@ impl ReaderConfig {
     /// The query reader of `program`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:66-74
-    /// ```c++
-    ///     // Set an appropriate default for the strand
-    ///     if (m_Strand == eNa_strand_other) {
-    ///         m_Strand = (m_DLConfig.m_IsLoadingProteins)
-    ///             ? eNa_strand_unknown
-    ///             : eNa_strand_both;
-    ///     }
-    ///     SetQueryLocalIdMode();
-    /// }
-    /// ```
     pub fn query(program: &'static str, protein: bool, data_loaders: bool) -> Self {
         Self {
             protein,
@@ -148,6 +126,8 @@ impl ReaderConfig {
             role: "query",
             keep_defline: false,
             archive_known: true,
+            writes_archive: false,
+            unasked_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -160,16 +140,6 @@ impl ReaderConfig {
     /// The subject reader of `program`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:230-237
-    /// ```c++
-    ///     SDataLoaderConfig dlconfig(read_proteins);
-    ///     dlconfig.OptimizeForWholeLargeSequenceRetrieval();
-    ///
-    ///     CBlastInputSourceConfig iconfig(dlconfig);
-    ///     iconfig.SetRange(range);
-    ///     iconfig.SetBelieveDeflines(parse_deflines);
-    ///     iconfig.SetLowercaseMask(use_lcase_masking);
-    ///     iconfig.SetSubjectLocalIdMode();
-    /// ```
     pub fn subject(program: &'static str, protein: bool, data_loaders: bool) -> Self {
         Self {
             protein,
@@ -179,6 +149,8 @@ impl ReaderConfig {
             role: "subject",
             keep_defline: false,
             archive_known: true,
+            writes_archive: false,
+            unasked_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -189,6 +161,61 @@ impl ReaderConfig {
     }
 }
 
+/// The longest record that LOSAT reads, gaps included: NCBI keeps positions in `TSeqPos` (32
+/// bits) and BLAST's sequence lengths in `Int4`.
+pub const MAX_RECORD_LETTERS: u64 = i32::MAX as u64;
+
+/// LOSAT's refusal of a record longer than [`MAX_RECORD_LETTERS`] letters, which the reader of
+/// `config` gives as it reads one (`FastaReader::check_length`) and LOSAT Web's index scan as it
+/// scans one (`web/adapter/src/scan/ncbi.rs`, which cannot read such a record into the reader).
+pub fn record_too_long(config: &ReaderConfig) -> ReadError {
+    ReadError::Unsupported(anyhow::anyhow!(
+        "a {} record longer than {MAX_RECORD_LETTERS} letters is not supported by LOSAT's {}",
+        config.role,
+        config.program
+    ))
+}
+
+/// The letters of the gap line `line` (`>?` and what follows on its line, after NCBI's
+/// `TruncateSpaces` and its change of `>?_` into `>`): the run of `N` or `X` that the reader puts
+/// in the record for it (`FastaReader::parse_gap_line`, `reader::gap_line_size`), without the
+/// line's warnings; `None` for a line that does not start with `>?`. LOSAT Web's index scan
+/// counts a gap line's letters with it, so that its lengths are the reader's
+/// (`web/adapter/src/scan/ncbi.rs`).
+pub fn gap_line_letters(line: &[u8]) -> Option<u32> {
+    if !line.starts_with(b">?") {
+        return None;
+    }
+    // Only the warnings can fail, and these are dropped.
+    reader::gap_line_size(line, 0, &mut |_| Ok(())).ok()
+}
+
+/// The whole record's letters before a `-query_loc` cut (`letters`), and, for a query whose ids
+/// repeat an earlier record's (`query_batch::RepeatQuery::set_up_source`), the lower-case runs
+/// `[from, to]` of the query's own record (`own_runs`, whole record, record coordinates), which
+/// NCBI's FASTA reader masks for `-lcase_masking` while the scope finds the earlier record's
+/// Bioseq (`FastaRecord::archive_lowercase_runs`), and the Seq-ids of that query's own record
+/// (`own_ids`), whose best is the id of its Seq-loc while its `believed` holds the earlier
+/// record's. Held behind `Option<Arc<UncutSource>>` on `RecordSource` so `RecordSource` stays
+/// three droppable fields and 48 bytes and drops via `Arc::drop_slow`, keeping
+/// `Option<Box<RecordSource>>` drop glue inline in `FastaRecord`.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct UncutSource {
+    /// The whole record's letters (or, for a repeated query with deflines, the earlier record's);
+    /// `None` for a repeated query whose source keeps no letters, only its `own_ids`.
+    pub letters: Option<Vec<u8>>,
+    /// The lower-case runs `[from, to]` of the record's own letters where `letters` holds an
+    /// earlier record's (`None` for every other record).
+    pub own_runs: Option<Vec<(i32, i32)>>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+    /// For a query whose ids repeat an earlier record's (`query_batch::RepeatQuery::
+    /// set_up_source_of`, whose `believed` then holds the earlier record's): the Seq-ids that
+    /// `-parse_deflines` read of its own record (`Some(None)`: none, its Seq-loc takes its local
+    /// id), whose best NCBI's reader gives the query's Seq-loc whatever the scope holds
+    /// (`FastaRecord::seq_loc_believed`); `None` for every other record.
+    pub own_ids: Option<Option<std::sync::Arc<believed::BelievedIds>>>,
+}
+
 /// The parts of a record that only the BLAST archive writes.
 ///
 /// NCBI keeps the defline line as read in the Bioseq's `CFastaReader` user object, and the
@@ -197,25 +224,106 @@ impl ReaderConfig {
 pub struct RecordSource {
     /// The defline line as read, with its `>`, without its line end (empty when not kept).
     pub defline: Vec<u8>,
-    /// The record's letters before a cut to a range (`FastaRecord::cut`).
-    pub uncut: Option<Vec<u8>>,
+    /// The record's letters before a cut to a range (`FastaRecord::cut`), and any repeated-query
+    /// own lower-case runs (`UncutSource`).
+    pub uncut: Option<std::sync::Arc<UncutSource>>,
     /// The Seq-ids `-parse_deflines` read (`believed`).
     pub believed: Option<std::sync::Arc<believed::BelievedIds>>,
     /// The start of the letters after a cut to a range, in the record.
-    pub cut_from: usize,
+    pub cut_from: u32,
     /// The length of the record before a cut to a range (0 for a record that no range cut);
-    /// BLASTX's reports read where the letters lie in the record from it and `cut_from`. A plain
-    /// `usize` keeps the source in glibc's 80-byte chunks.
-    pub uncut_length: usize,
+    /// BLASTX's reports read where the letters lie in the record from it and `cut_from`. 32 bits
+    /// hold every record LOSAT reads (`MAX_RECORD_LETTERS`, NCBI's `TSeqPos`).
+    pub uncut_length: u32,
 }
 
+// A record source stays in glibc's 64-byte chunks (48 bytes and the chunk header) with three
+// droppable fields so `Option<Box<RecordSource>>` drops stay inline in `FastaRecord`.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<RecordSource>() <= 48);
+
 impl RecordSource {
+    /// The whole record's letters kept before a cut (or an earlier record's for a repeated query).
+    #[inline]
+    pub fn uncut_letters(&self) -> Option<&[u8]> {
+        self.uncut.as_deref()?.letters.as_deref()
+    }
+
+    /// The lower-case runs `[from, to]` of the record's own letters where `uncut` holds an
+    /// earlier record's letters (`UncutSource::own_runs`), `None` for every other record.
+    #[inline]
+    pub fn own_runs(&self) -> Option<&[(i32, i32)]> {
+        self.uncut.as_deref()?.own_runs.as_deref()
+    }
+
+    /// The Seq-ids of a repeated query's own record where `believed` holds an earlier record's
+    /// (`UncutSource::own_ids`; `Some(None)`: it has none), `None` for every other record.
+    #[inline]
+    pub fn own_ids(&self) -> Option<Option<&believed::BelievedIds>> {
+        Some(self.uncut.as_deref()?.own_ids.as_ref()?.as_deref())
+    }
+
+    /// Store the whole record's letters (`letters`) without repeated-query own runs (a repeated
+    /// query keeps its own ids).
+    pub fn set_uncut(&mut self, letters: Vec<u8>) {
+        self.set_letters(letters, None);
+    }
+
+    /// Store an earlier record's letters (`letters`) together with the repeated query's own
+    /// lower-case runs (`own_runs`), keeping its own ids.
+    pub fn set_repeat_uncut(&mut self, letters: Vec<u8>, own_runs: Vec<(i32, i32)>) {
+        self.set_letters(letters, Some(own_runs));
+    }
+
+    fn set_letters(&mut self, letters: Vec<u8>, own_runs: Option<Vec<(i32, i32)>>) {
+        let own_ids = self
+            .uncut
+            .as_deref()
+            .and_then(|uncut| uncut.own_ids.clone());
+        self.uncut = Some(std::sync::Arc::new(UncutSource {
+            letters: Some(letters),
+            own_runs,
+            own_ids,
+        }));
+    }
+
+    /// Keep the Seq-ids of a repeated query's own record (`own`, `UncutSource::own_ids`) before
+    /// `believed` takes the earlier record's. A record already set up keeps those it has.
+    #[cold]
+    #[inline(never)]
+    pub fn set_own_ids(&mut self, own: Option<std::sync::Arc<believed::BelievedIds>>) {
+        if self.own_ids().is_none() {
+            std::sync::Arc::make_mut(self.uncut.get_or_insert_with(Default::default)).own_ids =
+                Some(own);
+        }
+    }
+
+    /// The `uncut` of the record cut from the one of this source, whose letters are `letters`:
+    /// the kept whole letters, else `letters`, with a repeated query's own ids.
+    fn kept_whole(&self, letters: &[u8]) -> std::sync::Arc<UncutSource> {
+        match self.uncut.as_ref() {
+            Some(uncut) if uncut.letters.is_some() => uncut.clone(),
+            kept => std::sync::Arc::new(UncutSource {
+                letters: Some(letters.to_vec()),
+                own_runs: None,
+                own_ids: kept.and_then(|uncut| uncut.own_ids.clone()),
+            }),
+        }
+    }
+
     /// The source of a part of the record (a chunk of a split query): all of it but the whole
-    /// letters, which only the archive's Bioseq of the record reads.
+    /// letters, which only the archive's Bioseq of the record reads (a repeated query keeps its
+    /// own ids).
     pub fn without_uncut(&self) -> Box<Self> {
         Box::new(Self {
             defline: self.defline.clone(),
-            uncut: None,
+            uncut: self.uncut.as_deref().and_then(|uncut| {
+                let own_ids = uncut.own_ids.clone()?;
+                Some(std::sync::Arc::new(UncutSource {
+                    own_ids: Some(own_ids),
+                    ..UncutSource::default()
+                }))
+            }),
             believed: self.believed.clone(),
             cut_from: self.cut_from,
             uncut_length: self.uncut_length,
@@ -227,9 +335,48 @@ impl RecordSource {
 // these would bring along.
 #[doc(hidden)]
 impl FastaRecord {
-    /// The Seq-ids `-parse_deflines` read, `None` without the option.
+    /// The Seq-ids `-parse_deflines` read, `None` without the option (and for the ids that the
+    /// reports do not show, `keeping_bioseq_ids`).
     pub fn believed(&self) -> Option<&believed::BelievedIds> {
-        self.source.as_ref()?.believed.as_deref()
+        self.source
+            .as_ref()?
+            .believed
+            .as_deref()
+            .filter(|ids| ids.shown)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+    /// The Seq-ids whose best is the id of the record's Seq-loc (`None`: its local id): the best
+    /// of its OWN record's ids, whatever NCBI's scope holds for them. `believed` for every record
+    /// but a repeated query, whose `believed` holds the earlier record's ids (the Bioseq that the
+    /// scope finds, whose ids its reports show) and whose own are `RecordSource::own_ids`. The
+    /// one producer of the query's Seq-loc id: the Seq-aligns', the archive's, and the one NCBI's
+    /// formatter asks its scope for (`RecordNames::seq_id`, `archive_seq_loc`,
+    /// `blast_xml::names::dropped_query_text`).
+    pub fn seq_loc_believed(&self) -> Option<&believed::BelievedIds> {
+        match self.source.as_deref()?.own_ids() {
+            Some(own) => own.filter(|ids| ids.shown),
+            None => self.believed(),
+        }
+    }
+
+    /// `believed`, shared (for a reader of the records that does not hold them:
+    /// `query_batch::BatchCount::next_batch`).
+    pub fn believed_shared(&self) -> Option<std::sync::Arc<believed::BelievedIds>> {
+        self.source
+            .as_ref()?
+            .believed
+            .clone()
+            .filter(|ids| ids.shown)
+    }
+
+    /// The Seq-ids of the Bioseq that the reports do not show (`keeping_bioseq_ids`).
+    fn kept_bioseq_ids(&self) -> Option<&believed::BelievedIds> {
+        self.source
+            .as_ref()?
+            .believed
+            .as_deref()
+            .filter(|ids| !ids.shown)
     }
 
     /// The record of the Bioseq whose Seq-ids are `ids` (at least one), shown as `-parse_deflines`
@@ -248,6 +395,21 @@ impl FastaRecord {
         self
     }
 
+    /// The record of the Bioseq whose Seq-ids are `ids` (at least one) that the reports show as a
+    /// record without them (its local id and title, as without `-parse_deflines`), and whose
+    /// Seq-aligns take the first (`seq_id`): the query of psiblast's and tblastn's `-in_pssm` whose
+    /// one Seq-id is an integer local id, without `-parse_deflines` (`pssm_search::PsiSearch::
+    /// query_record`; NCBI BLAST+ 2.17.0 shows the title and writes `local id 5` in the Seq-aligns).
+    pub fn keeping_bioseq_ids(mut self, ids: Vec<crate::seqid::ParsedSeqId>) -> Self {
+        let mut kept = believed::BelievedIds::of_bioseq(
+            ids,
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        kept.shown = false;
+        self.source.get_or_insert_with(Default::default).believed = Some(std::sync::Arc::new(kept));
+        self
+    }
+
     /// The record's names (`RecordNames`): its local ID, its title and the Seq-ids
     /// `-parse_deflines` read.
     pub fn names(&self) -> RecordNames<'_> {
@@ -255,6 +417,8 @@ impl FastaRecord {
             local_id: &self.local_id,
             title: &self.title,
             believed: self.believed(),
+            seq_loc: self.seq_loc_believed(),
+            bioseq_ids: self.kept_bioseq_ids(),
         }
     }
 
@@ -276,11 +440,8 @@ impl FastaRecord {
     /// The record as the Seq-loc of the archive's `seq-loc-list` (`-parse_deflines`, an id that is
     /// not local): the searched interval (`x_FastaToSeqLoc`; the `to` of an empty record is -1).
     pub fn archive_seq_loc(&self) -> Option<crate::report::archive::bioseq::QuerySeqLoc<'_>> {
-        let source = self.source.as_ref()?;
-        let from = source.cut_from as i32;
-        source
-            .believed
-            .as_ref()?
+        let from = self.source.as_ref()?.cut_from as i32;
+        self.seq_loc_believed()?
             .seq_loc(from, from + self.sequence.len() as i32 - 1)
     }
 
@@ -300,17 +461,6 @@ impl FastaRecord {
     /// interval, and no messages (the reader wrote them when it read the whole record).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:458-466
-    /// ```c++
-    ///     // set sequence range
-    ///     retval->SetInt().SetFrom(from);
-    ///     retval->SetInt().SetTo((to > 0 && to < seqlen) ? to : (seqlen-1));
-    ///
-    ///     // set ID
-    ///     retval->SetInt().SetId().Assign(*FindBestChoice(itr->GetId(), CSeq_id::BestRank));
-    ///
-    ///     return retval;
-    /// }
-    /// ```
     /// NCBI keeps the whole record and searches the interval of its location; LOSAT keeps
     /// the interval's letters and where it lies (`seq_range::Placements`).
     pub fn cut(&self, from: usize, to_exclusive: usize) -> Self {
@@ -322,15 +472,10 @@ impl FastaRecord {
             source: self.source.as_ref().map(|source| {
                 Box::new(RecordSource {
                     defline: source.defline.clone(),
-                    uncut: Some(
-                        source
-                            .uncut
-                            .clone()
-                            .unwrap_or_else(|| self.sequence.clone()),
-                    ),
+                    uncut: Some(source.kept_whole(&self.sequence)),
                     believed: source.believed.clone(),
-                    cut_from: source.cut_from + from,
-                    uncut_length: source.uncut_length.max(self.sequence.len()),
+                    cut_from: source.cut_from + from as u32,
+                    uncut_length: source.uncut_length.max(self.sequence.len() as u32),
                 })
             }),
         }
@@ -349,8 +494,21 @@ impl FastaRecord {
     pub fn archive_letters(&self) -> &[u8] {
         self.source
             .as_ref()
-            .and_then(|source| source.uncut.as_deref())
+            .and_then(|source| source.uncut_letters())
             .unwrap_or(&self.sequence)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874 (the reader's mask of
+    // the record's own lower-case letters)
+    /// The lower-case runs `[from, to]` of the record's own letters (whole record, record
+    /// coordinates), as NCBI's FASTA reader makes the `-lcase_masking` mask that the archive's and
+    /// the search strategy's `LCaseMask` hold: those of `archive_letters`, also for a query whose
+    /// view holds an earlier record's letters (`RecordSource::own_runs`).
+    pub fn archive_lowercase_runs(&self) -> Vec<(i32, i32)> {
+        match self.source.as_ref().and_then(|source| source.own_runs()) {
+            Some(runs) => runs.to_vec(),
+            None => crate::algorithm::common::masks::lowercase_runs(self.archive_letters()),
+        }
     }
 
     /// The record `cut` makes, in place: the letters before `from` and from `to_exclusive` on are
@@ -358,13 +516,46 @@ impl FastaRecord {
     /// keeps its source for outfmt 11 keeps the whole letters there first, as `cut` does.
     pub fn cut_in_place(&mut self, from: usize, to_exclusive: usize) {
         if let Some(source) = self.source.as_mut() {
-            source.uncut.get_or_insert_with(|| self.sequence.clone());
-            source.uncut_length = source.uncut_length.max(self.sequence.len());
-            source.cut_from += from;
+            if source.uncut_letters().is_none() {
+                source.uncut = Some(source.kept_whole(&self.sequence));
+            }
+            source.uncut_length = source.uncut_length.max(self.sequence.len() as u32);
+            source.cut_from += from as u32;
         }
         self.sequence.truncate(to_exclusive);
         self.sequence.drain(..from);
         self.warnings = Vec::new();
+    }
+}
+
+/// The library's `Hit::subject_title` of a subject read from FASTA: its title after the first word
+/// (lossy UTF-8), `None` for a title without a space. The one producer for every program; no
+/// report reads it (the reports take the title bytes by subject index).
+pub(crate) fn hit_subject_title(title: &[u8]) -> Option<String> {
+    title
+        .iter()
+        .position(|&byte| byte == b' ')
+        .map(|space| String::from_utf8_lossy(&title[space + 1..]).into_owned())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-558
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:586-589
+/// The id that the reports show for a query (`Query=`, `# Query:`, the XML family's query id): that
+/// of the Bioseq that NCBI's scope finds for the query's Seq-loc id (`GetSeqIdString`). With
+/// `-parse_deflines` the bare id of the Seq-ids of that Bioseq (`believed`,
+/// `BelievedIds::bare_id`), which for a query whose ids repeat an earlier record's of its scope
+/// are that record's (`query_batch::RepeatQuery::set_up_view`; NCBI BLAST+ 2.17.0, line RG-KB item
+/// 7e: `>gb|AB000001.1|ref|NP_000001.1| q one` then `>ref|NP_000001.1| q two` in one batch shows
+/// the second as `Query= AB000001.1 q one`); without the option the local id. The record's own
+/// `local_id` (the bare id of its own Seq-ids) stays the run's key of the query.
+pub(crate) fn query_id_of<'a>(
+    local_id: &'a [u8],
+    believed: Option<&believed::BelievedIds>,
+) -> Cow<'a, [u8]> {
+    match believed {
+        Some(ids) => Cow::Owned(ids.bare_id().into_bytes()),
+        None => Cow::Borrowed(local_id),
     }
 }
 
@@ -380,28 +571,54 @@ pub struct RecordNames<'a> {
     pub title: &'a [u8],
     /// The Seq-ids `-parse_deflines` read, `None` without the option.
     pub believed: Option<&'a believed::BelievedIds>,
+    /// The Seq-ids whose best is the id of the record's Seq-loc (`FastaRecord::seq_loc_believed`):
+    /// `believed`, but a repeated query's own record's.
+    pub seq_loc: Option<&'a believed::BelievedIds>,
+    /// The Seq-ids of the record's Bioseq that the reports do not show
+    /// (`FastaRecord::keeping_bioseq_ids`), which its Seq-id takes; `None` for other records.
+    pub bioseq_ids: Option<&'a believed::BelievedIds>,
+}
+
+/// A record whose names are a `RecordNames`: the shared reader's (`FastaRecord`) and BLASTX's
+/// (`algorithm::blastx::input::FastaRecord`), for code that reads the names of either. No NCBI
+/// counterpart: LOSAT has two record types (as `report::archive::requests::RequestRecord`).
+pub(crate) trait NamedRecord {
+    /// The record's names (the types' own `names`).
+    fn names(&self) -> RecordNames<'_>;
+}
+
+impl NamedRecord for FastaRecord {
+    fn names(&self) -> RecordNames<'_> {
+        FastaRecord::names(self)
+    }
+}
+
+impl NamedRecord for crate::algorithm::blastx::input::FastaRecord {
+    fn names(&self) -> RecordNames<'_> {
+        crate::algorithm::blastx::input::FastaRecord::names(self)
+    }
 }
 
 impl<'a> RecordNames<'a> {
     /// What `Query=` and `# Query:` show: the title, and with `-parse_deflines` the id before it
-    /// (`local_id`, `BelievedIds::bare_id`).
+    /// (`query_id`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:732-734
-    /// ```c++
-    ///     string all_id_str = GetSeqIdString(cbs, believe_query);
-    ///     all_id_str += " ";
-    ///     all_id_str = NStr::TruncateSpaces(all_id_str + GetSeqDescrString(cbs));
-    /// ```
     pub fn query_line(self) -> Cow<'a, [u8]> {
         if self.believed.is_none() {
             return Cow::Borrowed(self.title);
         }
-        let mut line = self.local_id.as_bytes().to_vec();
+        let mut line = self.query_id().into_owned();
         if !self.title.is_empty() {
             line.push(b' ');
             line.extend_from_slice(self.title);
         }
         Cow::Owned(line)
+    }
+
+    /// The id that the reports show for the record as a query (`query_id_of`).
+    pub fn query_id(self) -> Cow<'a, [u8]> {
+        query_id_of(self.local_id.as_bytes(), self.believed)
     }
 
     /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`).
@@ -419,9 +636,10 @@ impl<'a> RecordNames<'a> {
         crate::report::query_warnings::warning_query_id(self.warning_id(), self.title)
     }
 
-    /// The Seq-id of the record in the Seq-aligns and the archive.
+    /// The Seq-id of the record in the Seq-aligns and the archive: the id of its Seq-loc
+    /// (`seq_loc`).
     pub fn seq_id(self) -> crate::report::seqid::SeqId<'a> {
-        match self.believed {
+        match self.seq_loc.or(self.bioseq_ids) {
             Some(ids) => crate::report::seqid::SeqId::Db(&ids.best),
             None => crate::report::seqid::SeqId::Local(self.local_id),
         }
@@ -490,15 +708,6 @@ pub trait InputRecord: Sized {
     /// without one).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:366-372
-    /// ```c++
-    ///     string title(kEmptyStr);
-    ///     if (bh.CanGetDescr())
-    ///     {
-    ///     	const CSeq_descr::Tdata& descr = bh.GetDescr();
-    ///     	ITERATE(CSeq_descr::Tdata, desc, descr) {
-    ///         	if ((*desc)->Which() == CSeqdesc::e_Title && title == kEmptyStr) {
-    ///             		title = (*desc)->GetTitle();
-    /// ```
     fn title_bytes(&self) -> Cow<'_, [u8]>;
 
     /// The id of the record in NCBI's warnings when `-parse_deflines` read it.
@@ -565,23 +774,11 @@ impl std::error::Error for ReadError {}
 
 impl ReadError {
     /// The error as the programs end with it: a reader exception is NCBI's `BLAST query
-    /// error: <message>` with exit 1, a rejection is LOSAT's, and a failed write of the
-    /// messages is the write error.
-    ///
-    /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:181-184
-    /// ```c++
-    ///     catch (const CObjReaderParseException& e) {                             \
-    ///         LOG_POST(Error << "BLAST query error: " << e.GetMsg());             \
-    ///         exit_code = BLAST_INPUT_ERROR;                                      \
-    ///     }                                                                       \
-    /// ```
+    /// error: <message>` with exit 1 (`blastinput::app::query_error`, the one producer of that
+    /// line), a rejection is LOSAT's, and a failed write of the messages is the write error.
     pub fn into_app_error(self) -> anyhow::Error {
         match self {
-            ReadError::Parse { message, .. } => crate::cli::NativeError {
-                exit: 1,
-                message: format!("BLAST query error: {message}\n"),
-            }
-            .into(),
+            ReadError::Parse { message, .. } => crate::blastinput::app::query_error(&message),
             ReadError::Unsupported(error) => error,
             ReadError::Write(error) => error.into(),
         }
@@ -592,18 +789,6 @@ impl ReadError {
     /// error (`no_defline_error`), every other error is `into_app_error`'s.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:205-214
-    /// ```c++
-    ///         catch (const CObjReaderParseException& e) {
-    ///             auto err = e.GetErrCode();
-    ///             if (err == CObjReaderParseException::eEOF) {
-    ///                 break;
-    ///             } else if (err == CObjReaderParseException::eNoDefline) {
-    ///                 CNcbiStrstream ss;
-    ///                 ss << "Query input doesn't start with "
-    ///                     "a defline or comment, line " << e.GetPos() << ends;
-    ///                 NCBI_THROW(CInputException, eInvalidInput, ss.str());
-    ///             }
-    /// ```
     pub fn into_all_seqs_error(self) -> anyhow::Error {
         match self {
             ReadError::Parse {
@@ -622,22 +807,7 @@ impl ReadError {
 /// (`report::diag_log::sanitize`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:209-214
-/// ```c++
-///             } else if (err == CObjReaderParseException::eNoDefline) {
-///                 CNcbiStrstream ss;
-///                 ss << "Query input doesn't start with "
-///                     "a defline or comment, line " << e.GetPos() << ends;
-///                 NCBI_THROW(CInputException, eInvalidInput, ss.str());
-///             }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176
-/// ```c++
-///     catch (const blast::CInputException& e) {                               \
-///         LOG_POST(Error << "BLAST query/options error: " << e.GetMsg());     \
-///         LOG_POST(Error << "Please refer to the BLAST+ user manual.");       \
-///         exit_code = BLAST_INPUT_ERROR;                                      \
-///     }                                                                       \
-/// ```
 pub fn no_defline_error(line: u64) -> anyhow::Error {
     crate::blastinput::app::options_error(&format!(
         "Query input doesn't start with a defline or comment, line {line}\0"
@@ -654,18 +824,6 @@ impl FastaInputSource<crate::blastinput::input_files::InputFile> {
     /// the argument's stream, which reads as `stream::InputBackend::of` says).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:291-300
-    /// ```c++
-    /// CBlastFastaInputSource::CBlastFastaInputSource(CNcbiIstream& infile,
-    ///                                        const CBlastInputSourceConfig& iconfig)
-    ///     : m_Config(iconfig),
-    ///       m_LineReader(iconfig.GetConvertGapsToNs() ?
-    ///                    new CStreamLineReaderConverter(infile) :
-    ///                    new CStreamLineReader(infile)),
-    ///       m_ReadProteins(iconfig.IsProteinInput())
-    /// {
-    ///     x_InitInputReader();
-    /// }
-    /// ```
     /// `GetConvertGapsToNs` is set only by the mapper (magicblast).
     pub fn from_file(
         file: impl Into<crate::blastinput::input_files::InputFile>,
@@ -702,48 +860,7 @@ impl<R: Read + Seek> FastaInputSource<R> {
     /// Call it before the first record is read.
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:845-875
-    /// ```c++
-    /// bool
-    /// IsIStreamEmpty(CNcbiIstream & in)
-    /// {
-    /// #ifdef NCBI_OS_MSWIN
-    /// 	char c;
-    /// 	in.setf(ios::skipws);
-    /// 	if (!(in >> c))
-    /// 		return true;
-    /// 	in.unget();
-    /// 	return false;
-    /// #else
-    /// 	char c;
-    /// 	CNcbiStreampos orig_p = in.tellg();
-    /// 	// Piped input
-    /// 	if(orig_p < 0)
-    /// 		return false;
-    ///
-    /// 	IOS_BASE::iostate orig_state = in.rdstate();
-    /// 	IOS_BASE::fmtflags orig_flags = in.setf(ios::skipws);
-    ///
-    /// 	if(! (in >> c))
-    /// 		return true;
-    ///
-    /// 	in.seekg(orig_p);
-    /// 	in.flags(orig_flags);
-    /// 	in.clear();
-    /// 	in.setstate(orig_state);
-    ///
-    /// 	return false;
-    /// #endif
-    /// }
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:209-214
-    /// ```c++
-    ///         if(IsIStreamEmpty(m_CmdLineArgs->GetInputStream())) {
-    ///            	ERR_POST(Warning << "Query is Empty!");
-    ///            	return BLAST_EXIT_SUCCESS;
-    ///         }
-    ///         CBlastFastaInputSource fasta(m_CmdLineArgs->GetInputStream(), iconfig);
-    ///         CBlastInput input(&fasta);
-    /// ```
     /// LOSAT takes the Linux branch on every platform: the oracle is NCBI BLAST+ on Linux
     /// (`AUTHORITY.md` §C1).
     pub fn stream_is_empty(&mut self) -> bool {
@@ -770,16 +887,6 @@ impl<R: Read> FastaInputSource<R> {
     /// file's reader reads after `lines` lines, with the local ID `next_id`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:48-56
-    /// ```c++
-    /// CBlastInputSourceConfig::CBlastInputSourceConfig
-    ///     (const SDataLoaderConfig& dlconfig,
-    ///      objects::ENa_strand strand         /* = objects::eNa_strand_other */,
-    ///      bool lowercase                     /* = false */,
-    ///      bool believe_defline               /* = false */,
-    ///      TSeqRange range                    /* = TSeqRange() */,
-    ///      bool retrieve_seq_data             /* = true */,
-    ///      int local_id_counter               /* = 1 */,
-    /// ```
     /// The BLAST programs leave `local_id_counter` at 1 (`FastaReader::new`); a part's reader starts
     /// it where the file's one reader is (`FastaReader::x_start_at`).
     #[cfg_attr(not(all(unix, feature = "parallel")), allow(dead_code))]
@@ -802,15 +909,29 @@ impl<R: Read> FastaInputSource<R> {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:370-374
-    /// ```c++
-    /// bool
-    /// CBlastFastaInputSource::End()
-    /// {
-    ///     return m_LineReader->AtEOF();
-    /// }
-    /// ```
     pub fn end(&mut self) -> bool {
         self.reader.lines.at_eof()
+    }
+
+    /// Whether the input's stream has seen its end (NCBI's `eofbit`), without a read: its next
+    /// read reads nothing.
+    pub(crate) fn input_ended(&self) -> bool {
+        self.reader.lines.stream_ended()
+    }
+
+    /// The input's stream went bad (`cin`, whose tie's flush failed in the sentry of its read):
+    /// it reads nothing more; a line already read and put back is still read
+    /// (`LineReader::end_stream`).
+    pub(crate) fn end_input(&mut self) {
+        self.reader.lines.end_stream();
+    }
+
+    /// The input this source reads, given back: the bytes its stream buffered are dropped, so the
+    /// caller puts the input's position where its next reading starts
+    /// (`algorithm::blastx::blast_xml::prescan_queries`, which reads the query file before the
+    /// search and hands the same open file to the search).
+    pub(crate) fn into_input(self) -> R {
+        self.reader.lines.into_input()
     }
 
     /// The search whose records this source reads under `-parse_deflines`: a query and a subject
@@ -827,19 +948,6 @@ impl<R: Read> FastaInputSource<R> {
     /// go to `warn` as NCBI writes them, and are also kept in the record.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:376-387
-    /// ```c++
-    /// CRef<CSeq_loc>
-    /// CBlastFastaInputSource::x_FastaToSeqLoc(CRef<objects::CSeq_loc>& lcase_mask,
-    ///                                         CScope& scope)
-    /// {
-    ///     static const TSeqRange kEmptyRange(TSeqRange::GetEmpty());
-    ///     CRef<CBlastScopeSource> query_scope_source;
-    ///
-    ///     if (m_Config.GetLowercaseMask())
-    ///         lcase_mask = m_InputReader->SaveMask();
-    ///
-    ///     CRef<CSeq_entry> seq_entry(m_InputReader->ReadOneSeq());
-    /// ```
     /// The molecule checks after it (`Nucleotide FASTA provided for protein sequence` and
     /// the reverse) cannot fail: `AssignMolType` sets the molecule of the input.
     ///
@@ -871,37 +979,27 @@ impl<R: Read> FastaInputSource<R> {
         record.warnings = warnings;
         Ok(record)
     }
+
+    /// `next_sequence`, keeping `sequence` in upper case and returning its lowercase mask
+    /// intervals directly when `keep_masks` is set, without retaining the warnings already written
+    /// to `warn` (for `algorithm::blastx::input_source`).
+    pub(crate) fn next_sequence_upper(
+        &mut self,
+        keep_masks: bool,
+        warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> Result<UpperRecord, ReadError> {
+        self.reader.read_one_seq_upper(keep_masks, warn)
+    }
 }
+
+/// A FASTA record with upper-case letters and its lowercase mask intervals
+/// (`FastaInputSource::next_sequence_upper`).
+pub(crate) type UpperRecord = (FastaRecord, Vec<(i32, i32)>);
 
 /// All records of an input (`CBlastInput::GetAllSeqs`, the subjects): the messages go to
 /// `warn` as they are written; a reader error stops the reading.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:198-219
-/// ```c++
-/// CRef<CBlastQueryVector>
-/// CBlastInput::GetAllSeqs(CScope& scope)
-/// {
-///     CRef<CBlastQueryVector> retval(new CBlastQueryVector);
-///
-///     while (!End()) {
-///         try { retval->AddQuery(m_Source->GetNextSequence(scope)); }
-///         catch (const CObjReaderParseException& e) {
-///             auto err = e.GetErrCode();
-///             if (err == CObjReaderParseException::eEOF) {
-///                 break;
-///             } else if (err == CObjReaderParseException::eNoDefline) {
-///                 CNcbiStrstream ss;
-///                 ss << "Query input doesn't start with "
-///                     "a defline or comment, line " << e.GetPos() << ends;
-///                 NCBI_THROW(CInputException, eInvalidInput, ss.str());
-///             }
-///             throw;
-///         }
-///     }
-///
-///     return retval;
-/// }
-/// ```
 /// `eNoDefline` needs a reader without `fDLOptional`; the error is returned as the reader gave
 /// it, and a caller that reads subjects ends with `ReadError::into_all_seqs_error`.
 pub fn read_all<R: Read>(
@@ -929,68 +1027,8 @@ pub fn read_all<R: Read>(
 /// records are returned whole (`seq_range::cut_subjects` cuts them to `range`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:221-247
-/// ```c++
-/// CRef<CScope>
-/// ReadSequencesToBlast(CNcbiIstream& in,
-///                      bool read_proteins,
-///                      const TSeqRange& range,
-///                      bool parse_deflines,
-///                      bool use_lcase_masking,
-///                      CRef<CBlastQueryVector>& sequences,
-///                      bool gaps_to_Ns /* = false */)
-/// {
-///     SDataLoaderConfig dlconfig(read_proteins);
-///     dlconfig.OptimizeForWholeLargeSequenceRetrieval();
-///
-///     CBlastInputSourceConfig iconfig(dlconfig);
-///     iconfig.SetRange(range);
-///     iconfig.SetBelieveDeflines(parse_deflines);
-///     iconfig.SetLowercaseMask(use_lcase_masking);
-///     iconfig.SetSubjectLocalIdMode();
-///     if (!read_proteins && gaps_to_Ns) {
-///         iconfig.SetConvertGapsToNs(true);
-///     }
-///
-///     CRef<CBlastFastaInputSource> fasta(new CBlastFastaInputSource(in, iconfig));
-///     CRef<CBlastInput> input(new CBlastInput(fasta));
-///     CRef<CScope> scope(new CScope(*CObjectManager::GetInstance()));
-///     sequences = input->GetAllSeqs(*scope);
-///     return scope;
-/// }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:198-219
-/// ```c++
-/// CRef<CBlastQueryVector>
-/// CBlastInput::GetAllSeqs(CScope& scope)
-/// {
-///     CRef<CBlastQueryVector> retval(new CBlastQueryVector);
-///
-///     while (!End()) {
-///         try { retval->AddQuery(m_Source->GetNextSequence(scope)); }
-///         catch (const CObjReaderParseException& e) {
-///             auto err = e.GetErrCode();
-///             if (err == CObjReaderParseException::eEOF) {
-///                 break;
-///             } else if (err == CObjReaderParseException::eNoDefline) {
-///                 CNcbiStrstream ss;
-///                 ss << "Query input doesn't start with "
-///                     "a defline or comment, line " << e.GetPos() << ends;
-///                 NCBI_THROW(CInputException, eInvalidInput, ss.str());
-///             }
-///             throw;
-///         }
-///     }
-///
-///     return retval;
-/// }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
-/// ```c++
-///     if (from > seqlen) {
-///         NCBI_THROW(CInputException, eInvalidRange,
-///                    "Invalid from coordinate (greater than sequence length)");
-///     }
-/// ```
 /// `eNoDefline` needs a reader without `fDLOptional` (`-parse_deflines`): it is `GetAllSeqs`'s
 /// `CInputException` (`no_defline_error`). The range's `CInputException` is also
 /// `BLAST query/options error: ...` (`seq_range::record_interval`, `app::options_error`); any other
@@ -1014,21 +1052,50 @@ pub fn read_subjects_map<R: Read, T>(
     source: &mut FastaInputSource<R>,
     range: Option<&crate::blastinput::seq_range::SequenceRange>,
     warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
-    mut convert: impl FnMut(FastaRecord) -> anyhow::Result<T>,
+    convert: impl FnMut(FastaRecord) -> anyhow::Result<T>,
 ) -> anyhow::Result<Vec<T>> {
+    read_subjects_with(source, range, |source| source.next_sequence(warn), convert)
+}
+
+/// `read_subjects_map` reading each record with `FastaInputSource::next_sequence_upper` (upper-case
+/// letters and direct mask intervals, without copying warnings into the record).
+pub(crate) fn read_subjects_upper<R: Read, T>(
+    source: &mut FastaInputSource<R>,
+    range: Option<&crate::blastinput::seq_range::SequenceRange>,
+    keep_masks: bool,
+    warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+    mut convert: impl FnMut(FastaRecord, Vec<(i32, i32)>) -> anyhow::Result<T>,
+) -> anyhow::Result<Vec<T>> {
+    read_subjects_with(
+        source,
+        range,
+        |source| source.next_sequence_upper(keep_masks, warn),
+        |(record, masks)| convert(record, masks),
+    )
+}
+
+fn read_subjects_with<R: Read, Raw, T>(
+    source: &mut FastaInputSource<R>,
+    range: Option<&crate::blastinput::seq_range::SequenceRange>,
+    mut next: impl FnMut(&mut FastaInputSource<R>) -> Result<Raw, ReadError>,
+    mut convert: impl FnMut(Raw) -> anyhow::Result<T>,
+) -> anyhow::Result<Vec<T>>
+where
+    Raw: HasSequenceLen,
+{
     use crate::blastinput::seq_range::{record_interval, RecordInterval};
     let mut records = Vec::new();
     while !source.end() {
-        match source.next_sequence(warn) {
-            Ok(record) => {
+        match next(source) {
+            Ok(raw) => {
                 if let Some(range) = range {
-                    if record_interval(range, record.sequence.len()) == RecordInterval::PastEnd {
+                    if record_interval(range, raw.sequence_len()) == RecordInterval::PastEnd {
                         return Err(crate::blastinput::app::options_error(
                             "Invalid from coordinate (greater than sequence length)",
                         ));
                     }
                 }
-                records.push(convert(record)?);
+                records.push(convert(raw)?);
             }
             Err(ReadError::Parse {
                 code: ParseErrorCode::Eof,
@@ -1038,6 +1105,22 @@ pub fn read_subjects_map<R: Read, T>(
         }
     }
     Ok(records)
+}
+
+trait HasSequenceLen {
+    fn sequence_len(&self) -> usize;
+}
+
+impl HasSequenceLen for FastaRecord {
+    fn sequence_len(&self) -> usize {
+        self.sequence.len()
+    }
+}
+
+impl HasSequenceLen for (FastaRecord, Vec<(i32, i32)>) {
+    fn sequence_len(&self) -> usize {
+        self.0.sequence.len()
+    }
 }
 
 /// The queries of an input read to its end, as NCBI's batches read them one record at a
@@ -1067,31 +1150,7 @@ pub enum QueryEnd {
 /// records (written later, batch by batch, by the caller).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
-/// ```c++
-/// CRef<CBlastQueryVector>
-/// CBlastInput::GetNextSeqBatch(CScope& scope)
-/// {
-///     CRef<CBlastQueryVector> retval(new CBlastQueryVector);
-///     TSeqPos size_read = 0;
-///
-///     while (size_read < GetBatchSize()) {
-///
-///         if (End())
-///             break;
-///
-///         CRef<CBlastSearchQuery> q;
-///         try { q.Reset(m_Source->GetNextSequence(scope)); }
-///         catch (const CObjReaderParseException& e) {
-///             if (e.GetErrCode() == CObjReaderParseException::eEOF) {
-///                 break;
-///             }
-///             throw;
-///         }
-///         catch (const exception&) {
-///             continue; //SB-2307. ignore well formed, not found accession
-///         }
-/// ```
-/// The `catch (const exception&)` skips a query whose Seq-id was not found or whose
+/// The `catch` of `const exception&` skips a query whose Seq-id was not found or whose
 /// range does not fit (`seq_range.rs`); LOSAT rejects Seq-id lines.
 pub fn read_queries<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
     read_queries_with(source, |_, _| {})

@@ -1,0 +1,23 @@
+# TBLASTX 2.17.0+
+# Query: qx other taxid
+# Database: tests/db_search/tchar/tc_h3t_n
+# Fields: query id, subject id, subject title
+# 6 hits found
+qx	x1	x1 slot taxid other
+qx	x1	x1 slot taxid other
+qx	x1	x1 slot taxid other
+qx	x1	x1 slot taxid other
+qx	x1	x1 slot taxid other
+qx	x1	x1 slot taxid other
+# TBLASTX 2.17.0+
+# Query: qn a5 title
+# Database: tests/db_search/tchar/tc_h3t_n
+# Fields: query id, subject id, subject title
+# 6 hits found
+qn	a5	a5 nohit#
+qn	a5	a5 nohit#
+qn	a5	a5 nohit#
+qn	a5	a5 nohit#
+qn	a5	a5 nohit#
+qn	a5	a5 nohit#
+# BLAST processed 2 queries

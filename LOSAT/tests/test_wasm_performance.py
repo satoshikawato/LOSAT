@@ -1,9 +1,8 @@
 """Gate negatives; no algorithm emulation or replacement expected output.
 
-NCBI c++/src/objtools/align_format/tabular.cpp:1098-1108:
-  x_PrintField(*iter); ... m_Ostream << "\n";
-NCBI c++/src/algo/blast/format/blast_format.cpp:794-808:
-  dbname = string("User specified sequence set (Input: ") + m_SubjectTag ...;
+NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1098-1108:
+Each tabular row writes its fields in order via `x_PrintField` and ends with a newline on `m_Ostream`.
+NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:794-808:
 Synthetic subprocesses exercise the harness only, never certify a search.
 """
 
@@ -12,6 +11,8 @@ import json
 from types import SimpleNamespace
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -73,7 +74,6 @@ class GateTests(unittest.TestCase):
         self.assertIsNone(median["peak_rss_bytes"])
 
     # NCBI c++/src/algo/blast/api/prelim_stage.cpp:178-188:
-    # (*thread)->Join(&result);
     # Synthetic exact bytes isolate timing admission from the independent raw gate.
     def test_clock_consistency_gates_cold_warm_but_preserves_raw_audit(self):
         for phase, consistent in [("benchmark", False), ("benchmark", True),
@@ -158,6 +158,104 @@ class GateTests(unittest.TestCase):
         for data in (b"b\na\n", b"a\r\nb\r\n"):
             self.assertEqual(self.gate(b"a\nb\n", data), "BASELINE_PARITY_FAIL")
 
+    def losat_gate(self, expected, observed):
+        output = self.root / "losat.out"
+        output.write_bytes(observed)
+        return perf.losat_gate(
+            {
+                "status": "PASS",
+                "output": str(output),
+                "raw_output_sha256": hashlib.sha256(observed).hexdigest(),
+            },
+            hashlib.sha256(expected).hexdigest(),
+        )
+
+    # AGENTS.md rule 8: `losat_sha256` is the hash of a LOSAT v0.1.x output, in NCBI's words. LOSAT's
+    # output is read back in NCBI's words (`losat_gate`); the NCBI oracle stays on `raw_gate`.
+    def test_losat_gate_reads_losat_words_back_to_the_frozen_hash(self):
+        words = perf.losat_wording
+        frozen = b"# BLASTN " + words.NCBI_VERSION + b"\n# Query: x\na\n"
+        losat = b"# BLASTN " + words.REPORT_VERSION + b"\n# Query: x\na\n"
+        self.assertEqual(self.losat_gate(frozen, losat), "PASS")
+        self.assertEqual(self.gate(frozen, losat), "BASELINE_PARITY_FAIL")
+        # An output that still writes NCBI's words, and a real difference, fail.
+        self.assertEqual(self.losat_gate(frozen, frozen), "BASELINE_PARITY_FAIL")
+        self.assertEqual(
+            self.losat_gate(frozen, losat.replace(b"a\n", b"b\n")), "BASELINE_PARITY_FAIL"
+        )
+        self.assertEqual(perf.losat_gate({"status": "BAD_EXIT"}, "0" * 64), "BAD_EXIT")
+
+    # AGENTS.md rule 8: the warm host (run_wasm_performance_warm.js) refuses later repeats when a repeat's
+    # raw output differs from jobs.json's `expected_sha256`, before `losat_gate` reads the samples. That hash
+    # is LOSAT's text of the oracle's NCBI bytes, not `losat_sha256` (a v0.1.x hash in NCBI's words). The real
+    # host runs a module that leaves each repeat's output as the test wrote it.
+    def test_warm_host_expects_losat_text_of_an_outfmt7_oracle(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        words = perf.losat_wording
+        ncbi = b"# BLASTN " + words.NCBI_VERSION + b"\n# Query: q\n# 0 hits found\n# BLAST processed 1 queries\n"
+        losat = words.losat_output_bytes(ncbi)
+        self.assertNotEqual(losat, ncbi)
+        # (type () -> ()), one function, one page of memory, exports `memory` and `_start`, `_start` returns.
+        module = bytes.fromhex(
+            "0061736d01000000" "010401600000" "03020100" "0503010001"
+            "071302" "066d656d6f72790200" "065f73746172740000" "0a040102000b"
+        )
+        for name, written, accepted in (
+            ("losat-text", losat, True),
+            ("row-difference", losat.replace(b"# 0 hits", b"# 1 hits"), False),
+            ("ncbi-words", ncbi, False),
+        ):
+            with self.subTest(name=name):
+                directory = self.root / name
+                directory.mkdir()
+                wasm = directory / "module.wasm"
+                wasm.write_bytes(module)
+                case = {"program": "blastn", "case_id": "synthetic.outfmt7", "focus": {"benchmark": "true"},
+                        "losat_sha256": hashlib.sha256(ncbi).hexdigest(), "oracle_argv": ["oracle"]}
+                manifest = {"cases": [case], "cwd": str(directory),
+                            "measurement": {"host_cap": 1, "timeout_seconds": 60, "warmup_count": 1,
+                                            "timed_repetitions": 5, "memory_budget_bytes": 1 << 40},
+                            "runtime": {"node": node, "flags": [],
+                                        "runners": {"warm_serial": str(Path(perf.__file__).with_name(
+                                            "run_wasm_performance_warm.js"))}},
+                            "artifacts": {"serial": {"path": str(wasm)}}}
+                hosts = []
+
+                def execute(argv, cwd, place, env, timeout):
+                    place.mkdir(parents=True)
+                    output = place / "output.txt"
+                    if argv == ["oracle"]:
+                        output.write_bytes(ncbi)
+                        return {"status": "PASS", "output": str(output),
+                                "raw_output_sha256": hashlib.sha256(ncbi).hexdigest()}
+                    jobs = json.loads(Path(argv[-3]).read_text())
+                    hosts.append(jobs)
+                    for job in jobs:
+                        Path(job["output"]).write_bytes(written)
+                    done = subprocess.run(perf.authority.replace_output(argv, output), cwd=cwd, env=env,
+                                          capture_output=True, timeout=timeout)
+                    return {"status": "PASS" if done.returncode == 0 else "BAD_EXIT", "output": str(output),
+                            "stderr": done.stderr.decode(errors="replace"), "monotonic_clock_agreement": True}
+
+                args = SimpleNamespace(targets=["serial"], threads=[1], case=None)
+                dest = directory / "results"
+                dest.mkdir()
+                with mock.patch.object(perf, "execute", side_effect=execute), \
+                     mock.patch.object(perf, "thread_command", return_value=[
+                         "node", "runner", str(wasm), "-outfmt", "7", "-out", "unused"]):
+                    if accepted:
+                        self.assertEqual(perf.run_warm(args, manifest, dest), 0)
+                    else:
+                        with self.assertRaisesRegex(perf.GateFailure, "raw gate failed"):
+                            perf.run_warm(args, manifest, dest)
+                self.assertEqual({job["expected_sha256"] for job in hosts[0]},
+                                 {hashlib.sha256(losat).hexdigest()})
+                if accepted:
+                    rows = [json.loads(line) for line in (dest / "samples.jsonl").read_text().splitlines()]
+                    self.assertEqual([row["status"] for row in rows], ["PASS"] * 6)
+
     def test_serial_threaded_mislabel(self):
         serial = {"imports": [], "exports": [{"name": "_start"}]}
         threaded = {
@@ -191,8 +289,7 @@ class GateTests(unittest.TestCase):
             "import pathlib,sys;pathlib.Path(sys.argv[-1]).write_bytes(b'');sys.exit(7)"
         )
         self.assertEqual(result["status"], "BAD_EXIT")
-        # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:178-188
-        # (*thread)->Join(&result);
+        # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:178-188
         # Exact recorded endpoints cover the same process lifetime on failure.
         self.assertGreater(result["monotonic_end"], result["monotonic_start"])
         self.assertEqual(result["wall_seconds"], result["monotonic_end"] - result["monotonic_start"])
@@ -208,8 +305,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(result["status"], "TIMEOUT")
         self.assertGreater(result["wall_seconds"], 0)
 
-    # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:178-188
-    # (*thread)->Join(&result);
+    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:178-188
     # An early host timer wake must not terminate a search before its deadline.
     def test_early_watchdog_wake_preserves_success_and_cancellation(self):
         timer = perf.threading.Timer
@@ -222,8 +318,7 @@ class GateTests(unittest.TestCase):
         self.assertGreaterEqual(result["watchdog_clocks"]["early_wakeups"], 1)
         self.assertNotIn("fired", result["watchdog_clocks"])
 
-    # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:178-188
-    # (*thread)->Join(&result);
+    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:178-188
     # The same early wake still terminates a hung child at the monotonic deadline.
     def test_early_watchdog_wake_still_expires_at_monotonic_deadline(self):
         timer = perf.threading.Timer
@@ -306,8 +401,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:177-188
-# (*thread)->Run(); (*thread)->Join(&result);
+# NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:177-188
 class ThreadEvidenceTests(unittest.TestCase):
     def record(self):
         import json

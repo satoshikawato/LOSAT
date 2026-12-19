@@ -44,18 +44,18 @@ For every option: `losat dustmasker -help`.
 | `interval` | For each sequence, its definition line, then one line `START - END` per masked interval. Positions count from 0 and include both ends. |
 | `acclist` | One line per masked interval: the definition line, the start and the end, separated by tabs. |
 | `fasta` | The sequences with masked letters in lower case (`N` with `-hard_masking`). |
-| `seqloc_asn1_text`, `seqloc_asn1_bin`, `seqloc_xml` | The intervals as Seq-loc objects. |
+| `seqloc_asn1_text`, `seqloc_asn1_bin`, `seqloc_xml` | The intervals as Seq-loc objects. A sequence with several Seq-ids is named, here and in `maskinfo_*`, by its gi (not gi 0), else its first accession-type id (GenBank, RefSeq, Swiss-Prot, ...), else its first Seq-id, as NCBI's does. |
 | `maskinfo_asn1_text`, `maskinfo_asn1_bin`, `maskinfo_xml` | The intervals as masking information with the algorithm name and options. The `maskinfo_asn1_*` files are the input of `makeblastdb -mask_data`. |
 
 ## Differences from NCBI BLAST+
 
-None that change the output of a normal run. When the reader of the output closes a pipe early, LOSAT stops at once with exit status 0, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
+None that change the output of a normal run. When the reader of the output closes a pipe early, LOSAT stops at once and ends with `BLAST failed to write output` (exit status 6), as the search programs do, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
 
 ## What LOSAT refuses
 
 `dustmasker` runs every option of `-help`. It stops with an error, where NCBI crashes or reads memory outside its buffers, in these cases:
 
-- A FASTA record of 4,294,967,296 letters or more, counting the letters of its gap lines.
+- A nucleotide FASTA record that NCBI packs into a piece of 4,294,967,293 bases or more (such as 4,294,967,293 letters of `A`, `C`, `G` and `T` in a row), where NCBI crashes. Other records of 4,294,967,296 letters or more are read as NCBI reads them.
 - A database title in a text encoding that NCBI cannot tell, or a database definition line with bytes that NCBI reads as `#`.
 - A database sequence with a tax id whose record is in an empty `taxdb.btd`, or in a damaged `taxdb.btd` that reaches past the end of NCBI's mapping of the file.
 - A failed write of a `seqloc_*` or `maskinfo_*` output.

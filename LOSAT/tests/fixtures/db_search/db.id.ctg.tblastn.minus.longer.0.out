@@ -1,0 +1,80 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nctg_m; nctg_mg
+           2 sequences; 1,352 total letters
+
+
+
+Query= q1
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+contig_1                                                              210     1e-75
+
+
+>contig_1 
+Length=600
+
+ Score = 210 bits (534),  Expect = 1e-75, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = -1
+
+Query  1    TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD  60
+            TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD
+Sbjct  450  TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD  271
+
+Query  61   GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY  100
+            GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY
+Sbjct  270  GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY  151
+
+
+ Score = 210 bits (534),  Expect = 7e-75, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = -1
+
+Query  1    TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD  60
+            TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD
+Sbjct  450  TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD  271
+
+Query  61   GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY  100
+            GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY
+Sbjct  270  GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY  151
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.132    0.448    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 32232
+
+
+  Database: nctg_m
+    Posted date:  Dec 1, 2026  4:30 PM
+  Number of letters in database: 600
+  Number of sequences in database:  1
+
+  Database: nctg_mg
+    Posted date:  Dec 1, 2026  4:30 PM
+  Number of letters in database: 752
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

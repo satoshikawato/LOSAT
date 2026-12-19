@@ -2,6 +2,7 @@
 // synchronous access handles, which exist only in dedicated workers, so it runs only in
 // the Data worker. Blocks of one working session live under tmp/<session-token>/; their
 // names are internal tokens, never input names.
+import { failureName } from 'losat/domain';
 import {
   asStorageFull,
   checkRange,
@@ -21,7 +22,6 @@ import { StorageRefusedError, StorageUnsupportedError, TMP_DIRECTORY, type OpfsA
 interface SyncAccessHandle {
   write(buffer: BufferSource, options?: { at?: number }): number;
   truncate(size: number): void;
-  flush(): void;
   close(): void;
 }
 
@@ -104,45 +104,90 @@ export class OpfsBlockStore implements BlockStore {
     const block: OpfsBlock = { file, directory, name, handle, length: 0, state: 'open' };
     this.blocks.set(path, block);
     const live = () => this.blocks.get(path) === block;
-    return {
-      append: (bytes) => {
-        if (!live() || block.state !== 'open' || block.handle === undefined) {
-          throw new Error(`block ${path} is not open`);
-        }
-        let written: number;
+    const openHandle = (): SyncAccessHandle => {
+      if (!live() || block.state !== 'open' || block.handle === undefined) {
+        throw new Error(`block ${path} is not open`);
+      }
+      return block.handle;
+    };
+    const writeAt = (offset: number, bytes: Uint8Array) => {
+      const h = openHandle();
+      if (!Number.isSafeInteger(offset) || offset < 0) {
+        throw new RangeError(`invalid write offset ${offset} of block ${path}`);
+      }
+      if (bytes.length === 0) return;
+      let written: number;
+      try {
+        written = h.write(bytes as BufferSource, { at: offset });
+      } catch (error) {
+        if (!isStorageFull(error)) throw error;
+        block.state = 'full';
+        throw asStorageFull(error);
+      }
+      const nextLength = Math.max(block.length, offset + written);
+      this.used += nextLength - block.length;
+      block.length = nextLength;
+      if (written !== bytes.length) {
+        block.state = 'full';
+        throw new StorageFullError();
+      }
+    };
+    const truncate = (length: number) => {
+      const h = openHandle();
+      if (!Number.isSafeInteger(length) || length < 0) {
+        throw new RangeError(`invalid truncate length ${length} of block ${path}`);
+      }
+      try {
+        h.truncate(length);
+      } catch (error) {
+        if (!isStorageFull(error)) throw error;
+        block.state = 'full';
+        throw asStorageFull(error);
+      }
+      this.used += length - block.length;
+      block.length = length;
+    };
+    // BlockWriter's contract: a quota error or a short write leaves the block as it was before the call, and open (the
+    // file truncated back); only where the truncate fails too is the block 'full', as after a failed writeAt.
+    const append = (bytes: Uint8Array) => {
+      const h = openHandle();
+      if (bytes.length === 0) return;
+      const start = block.length;
+      const undo = (written: number, full: StorageFullError): StorageFullError => {
         try {
-          written = block.handle.write(bytes as BufferSource, { at: block.length });
-        } catch (error) {
-          if (!isStorageFull(error)) throw error;
+          h.truncate(start);
+        } catch {
+          // The file keeps what was written (as far as this store can tell): the block can only be discarded.
+          this.used += written;
+          block.length = start + written;
           block.state = 'full';
-          throw asStorageFull(error);
         }
-        block.length += written;
-        this.used += written;
-        if (written !== bytes.length) {
-          block.state = 'full';
-          throw new StorageFullError();
-        }
-      },
-      clear: () => {
-        if (!live() || block.state !== 'open' || block.handle === undefined) {
-          throw new Error(`block ${path} is not open`);
-        }
-        block.handle.truncate(0);
-        this.used -= block.length;
-        block.length = 0;
-      },
+        return full;
+      };
+      let written: number;
+      try {
+        written = h.write(bytes as BufferSource, { at: start });
+      } catch (error) {
+        if (!isStorageFull(error)) throw error;
+        throw undo(0, asStorageFull(error));
+      }
+      if (written !== bytes.length) throw undo(written, new StorageFullError());
+      this.used += written;
+      block.length = start + written;
+    };
+    return {
+      append,
+      writeAt,
+      truncate,
+      clear: () => truncate(0),
       seal: async () => {
         if (live() && block.state === 'full') throw new StorageFullError();
-        if (!live() || block.state !== 'open' || block.handle === undefined) {
-          throw new Error(`block ${path} is not open`);
-        }
-        try {
-          block.handle.flush();
-        } catch (error) {
-          throw isStorageFull(error) ? asStorageFull(error) : error;
-        }
-        block.handle.close();
+        const h = openHandle();
+        // Closed without flush(), which is the disk's fsync: a block lives only as long as its session, whose data the next
+        // tab removes once this one has ended (session.ts), so nothing reads it back after a crash, and the closed file
+        // gives what was written. On a busy disk an fsync took up to 3.6 s, and a run's blocks (five, six with a custom
+        // -outfmt) kept it on "finalizing" for 5 s and more (Chromium, storage.spec.ts; line WUX's dwfix notes, 2026-12-06).
+        h.close();
         block.handle = undefined;
         block.state = 'sealed';
         return block.length;
@@ -161,6 +206,16 @@ export class OpfsBlockStore implements BlockStore {
     try {
       const file = await block.file.getFile();
       return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+    } catch (error) {
+      throw isStorageRemoved(error) ? new StorageRemovedError(RESULTS_REMOVED_MESSAGE) : error;
+    }
+  }
+
+  async readFile(path: string, name: string, type = 'application/octet-stream'): Promise<File> {
+    const block = this.sealed(path);
+    try {
+      const file = await block.file.getFile();
+      return new File([file], name, { type, lastModified: file.lastModified });
     } catch (error) {
       throw isStorageRemoved(error) ? new StorageRemovedError(RESULTS_REMOVED_MESSAGE) : error;
     }
@@ -272,7 +327,7 @@ async function firstRoot(storage: StorageManager): Promise<FileSystemDirectoryHa
     try {
       return await storage.getDirectory();
     } catch (error) {
-      const name = (error as { name?: unknown }).name;
+      const name = failureName(error);
       if (name === 'UnknownError' && attempt < 2) continue;
       throw name === 'SecurityError' ? new StorageRefusedError(error) : error;
     }
@@ -291,7 +346,7 @@ async function sessionRemoved(token: string): Promise<boolean> {
     await (await root.getDirectoryHandle(TMP_DIRECTORY)).getDirectoryHandle(token);
     return false;
   } catch (error) {
-    if ((error as { name?: unknown }).name === 'NotFoundError') return true;
+    if (failureName(error) === 'NotFoundError') return true;
     throw error;
   }
 }
@@ -336,7 +391,7 @@ async function hasEntry(directory: FileSystemDirectoryHandle, name: string): Pro
     await directory.getFileHandle(name);
     return true;
   } catch (error) {
-    if ((error as { name?: unknown }).name === 'TypeMismatchError') return true;
+    if (failureName(error) === 'TypeMismatchError') return true;
     ignoreNotFound(error);
     return false;
   }
@@ -353,7 +408,7 @@ async function removeEntry(directory: FileSystemDirectoryHandle, name: string, r
       await directory.removeEntry(name, { recursive });
       return;
     } catch (error) {
-      const busy = (error as { name?: unknown }).name === 'NoModificationAllowedError';
+      const busy = failureName(error) === 'NoModificationAllowedError';
       if (!busy || attempt >= 40) {
         ignoreNotFound(error);
         return;
@@ -364,5 +419,5 @@ async function removeEntry(directory: FileSystemDirectoryHandle, name: string, r
 }
 
 function ignoreNotFound(error: unknown): void {
-  if ((error as { name?: unknown }).name !== 'NotFoundError') throw error;
+  if (failureName(error) !== 'NotFoundError') throw error;
 }

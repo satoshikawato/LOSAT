@@ -1,0 +1,9 @@
+# PSIBLAST 2.17.0+
+# Iteration: 1
+# Query: KCW91004.1 q weak_unver pos2
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+KCW91004.1	kcb3	100.000	200	0	0	1	200	1	200	1.01e-156	427
+KCW91004.1	KCW91004.1	2.500	120	117	0	201	320	1	120	1.08e-91	259
+# BLAST processed 1 queries

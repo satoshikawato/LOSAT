@@ -1,0 +1,132 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kd12d tblastx
+           24 sequences; 11,880 total letters
+
+
+
+Query= KCW92031 q tblastx.V.am flt
+
+Length=450
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+KCW92031.1 kd12d tblastx.V.am subject                                 275     1e-77  1
+
+
+>KCW92031.1 kd12d tblastx.V.am subject
+Length=570
+
+ Score = 275 bits (594),  Expect = 1e-77
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1/-1
+
+Query  1    EPAEAQCGDVESRDADGENAevqnymlwpawpidhirwyrLWVQGTDASYMVYWPQWEPW  180
+            EPAEAQCGDVESRDADGENAEVQNYMLWPAWPIDHIRWYRLWVQGTDASYMVYWPQWEPW
+Sbjct  420  EPAEAQCGDVESRDADGENAEVQNYMLWPAWPIDHIRWYRLWVQGTDASYMVYWPQWEPW  241
+
+Query  181  TKWNSRHTEKQRWVDSGWYARHNATDSITADDCYFFRLPS  300
+            TKWNSRHTEKQRWVDSGWYARHNATDSITADDCYFFRLPS
+Sbjct  240  TKWNSRHTEKQRWVDSGWYARHNATDSITADDCYFFRLPS  121
+
+
+ Score = 236 bits (510),  Expect = 5e-66
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = -1/+1
+
+Query  300  RRQTEEVAVVSGDRVGSVVTSVPTRVNPTLFFGVTRVPFGPRFPLRPVNHVRSVGTLNPQ  121
+            RRQTEEVAVVSGDRVGSVVTSVPTRVNPTLFFGVTRVPFGPRFPLRPVNHVRSVGTLNPQ
+Sbjct  121  RRQTEEVAVVSGDRVGSVVTSVPTRVNPTLFFGVTRVPFGPRFPLRPVNHVRSVGTLNPQ  300
+
+Query  120  TvptdvvdrpsrpqhvvlnfSVFTVSVTRFNVTALSFSRF  1
+            TVPTDVVDRPSRPQHVVLNFSVFTVSVTRFNVTALSFSRF
+Sbjct  301  TVPTDVVDRPSRPQHVVLNFSVFTVSVTRFNVTALSFSRF  420
+
+
+ Score = 212 bits (457),  Expect = 1e-58
+ Identities = 84/84 (100%), Positives = 84/84 (100%), Gaps = 0/84 (0%)
+ Frame = -3/+3
+
+Query  253  *RCDERTNQSQPNAVFRCDESSIWSTVPTaaskpckkrryPEPTDgtngcgrsakpatac  74
+            *RCDERTNQSQPNAVFRCDESSIWSTVPTAASKPCKKRRYPEPTDGTNGCGRSAKPATAC
+Sbjct  168  *RCDERTNQSQPNAVFRCDESSIWSTVPTAASKPCKKRRYPEPTDGTNGCGRSAKPATAC  347
+
+Query  73   sselqRFHRQRHEIQRHRTELQPV  2
+            SSELQRFHRQRHEIQRHRTELQPV
+Sbjct  348  SSELQRFHRQRHEIQRHRTELQPV  419
+
+
+ Score = 169 bits (364),  Expect(2) = 1e-48
+ Identities = 73/73 (100%), Positives = 73/73 (100%), Gaps = 0/73 (0%)
+ Frame = -2/+2
+
+Query  299  DGRRKK*QSSAVIESVAL*RAYQPESTQRCFSV*REFHLVHGSHCGQ*TM*EASVP*THR  120
+            DGRRKK*QSSAVIESVAL*RAYQPESTQRCFSV*REFHLVHGSHCGQ*TM*EASVP*THR
+Sbjct  122  DGRRKK*QSSAVIESVAL*RAYQPESTQRCFSV*REFHLVHGSHCGQ*TM*EASVP*THR  301
+
+Query  119  Ryqrmwsigqagh  81
+            RYQRMWSIGQAGH
+Sbjct  302  RYQRMWSIGQAGH  340
+
+
+ Score = 29.5 bits (58),  Expect(2) = 1e-48
+ Identities = 12/12 (100%), Positives = 12/12 (100%), Gaps = 0/12 (0%)
+ Frame = -2/+2
+
+Query  38   RDSTSPH*ASAG  3
+            RDSTSPH*ASAG
+Sbjct  383  RDSTSPH*ASAG  418
+
+
+ Score = 176 bits (379),  Expect = 6e-48
+ Identities = 82/82 (100%), Positives = 82/82 (100%), Gaps = 0/82 (0%)
+ Frame = +3/-3
+
+Query  3    TG*SSVR*R*IS*R*R*KR*sselhavagladrphplvpSVGSGyrrflhgllaavgTVD  182
+            TG*SSVR*R*IS*R*R*KR*SSELHAVAGLADRPHPLVPSVGSGYRRFLHGLLAAVGTVD
+Sbjct  418  TG*SSVR*R*IS*R*R*KR*SSELHAVAGLADRPHPLVPSVGSGYRRFLHGLLAAVGTVD  239
+
+Query  183  QMELSSHRKTALG*LWLVRSSQ  248
+            QMELSSHRKTALG*LWLVRSSQ
+Sbjct  238  QMELSSHRKTALG*LWLVRSSQ  173
+
+
+ Score = 135 bits (290),  Expect = 1e-35
+ Identities = 70/70 (100%), Positives = 70/70 (100%), Gaps = 0/70 (0%)
+ Frame = +2/-2
+
+Query  2    NRLKLSAvtlnlvtltvktlkfrttccgrlgrsttsvgtvCGFrvptlltwftgrsgnrg  181
+            NRLKLSAVTLNLVTLTVKTLKFRTTCCGRLGRSTTSVGTVCGFRVPTLLTWFTGRSGNRG
+Sbjct  419  NRLKLSAVTLNLVTLTVKTLKFRTTCCGRLGRSTTSVGTVCGFRVPTLLTWFTGRSGNRG  240
+
+Query  182  pngtlvtpkn  211
+            PNGTLVTPKN
+Sbjct  239  PNGTLVTPKN  210
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 426384
+
+
+  Database: kd12d tblastx
+    Posted date:  Nov 29, 2026  9:50 PM
+  Number of letters in database: 11,880
+  Number of sequences in database:  24
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

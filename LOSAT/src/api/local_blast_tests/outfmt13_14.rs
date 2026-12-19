@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::api::{read_input_file, read_inputs, run_to_file, validate, Inputs, Program, Role};
+use crate::utils::test_dir::TempDir;
 
 fn engine() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
@@ -18,29 +19,6 @@ fn inputs() -> PathBuf {
 
 fn frozen() -> PathBuf {
     engine().join("tests/fixtures/outfmt13_14")
-}
-
-fn temp_dir(stem: &str) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("system time before Unix epoch")
-        .as_nanos();
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat_outfmt1314_crate_{stem}_{}_{}",
-        crate::utils::test_dir::process_id(),
-        nanos
-    ));
-    fs::create_dir_all(&dir).expect("temp dir");
-    dir
-}
-
-/// A directory made by `temp_dir`, removed with what is in it when the value is dropped.
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 /// A `run_local` call without an output file and without a receiver of side files
@@ -60,12 +38,15 @@ fn run_local_does_not_write_outfmt_13_and_14() {
         let mut diagnostics = Vec::new();
         let mut sink = Vec::new();
         let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
             formats: vec![FormatOutput {
-                outfmt: format,
+                outfmt: format.as_bytes(),
                 refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                 sink: OutputSink::Writer(&mut sink),
             }],
             diagnostics: &mut diagnostics,
+            later_warnings: None,
             hits: None,
             observer: None,
         };
@@ -84,6 +65,7 @@ fn run_local_does_not_write_outfmt_13_and_14() {
         let error = run_local_blastp(
             args,
             &records(&query, ReaderConfig::query("BLASTP", true, true)),
+            &crate::api::QueryEnd::Input,
             &records(&subject, ReaderConfig::subject("BLASTP", true, true)),
             "",
             "",
@@ -111,6 +93,7 @@ fn run_local_does_not_write_outfmt_13_and_14() {
         let error = run_local_blastn(
             args,
             &records(&nquery, ReaderConfig::query("BLASTN", false, true)),
+            &crate::api::QueryEnd::Input,
             &records(&nsubject, ReaderConfig::subject("BLASTN", false, true)),
             &mut outputs,
         )
@@ -126,37 +109,43 @@ fn run_local_does_not_write_outfmt_13_and_14() {
     }
 }
 
-/// Without an output file or a receiver of side files, TBLASTN and TBLASTX (like BLASTP and BLASTN) stop at
-/// NCBI's XInclude error.
+/// Without an output file or a receiver of side files, TBLASTN, TBLASTX and BLASTX (like BLASTP and
+/// BLASTN) stop at NCBI's XInclude error, as their command lines do on standard output (BLASTX's
+/// library had its own refusal of the formats "in memory" until line RG F/d36 review 2).
 #[test]
-fn run_local_does_not_write_outfmt_13_and_14_in_tblastn_and_tblastx() {
+fn run_local_does_not_write_outfmt_13_and_14_in_tblastn_tblastx_and_blastx() {
     use super::support::reader_records as records;
     use crate::api::local_blast::{
-        run_local_tblastn, run_local_tblastx, FormatOutput, OutputSink, ReportOutputs,
+        run_local_blastx, run_local_tblastn, run_local_tblastx, FormatOutput, OutputSink,
+        ReportOutputs,
     };
     use crate::blastinput::fasta_reader::ReaderConfig;
     use crate::cli::{try_parse_from, Cli, Commands};
     let (pquery, nsubject) = (inputs().join("qprot_bad.faa"), inputs().join("snucl.fna"));
     let nquery = inputs().join("qnucl_valid.fna");
-    let scratch = TempDir(temp_dir("rl"));
+    let psubject = inputs().join("sprot.faa");
+    let scratch = TempDir::unique("outfmt1314-crate-rl");
     let pquery = {
         // qprot_bad.faa has a bad third record: use the first two
-        let valid = scratch.0.join("qprot_valid.faa");
+        let valid = scratch.join("qprot_valid.faa");
         let text = fs::read_to_string(&pquery).unwrap();
         fs::write(&valid, text.split(">q3").next().unwrap()).unwrap();
         valid
     };
     for format in ["13", "14"] {
-        for program in ["tblastn", "tblastx"] {
+        for program in ["tblastn", "tblastx", "blastx"] {
             let mut diagnostics = Vec::new();
             let mut sink = Vec::new();
             let mut outputs = ReportOutputs {
+                other_outfmts: &[],
+                html_posts: None,
                 formats: vec![FormatOutput {
-                    outfmt: format,
+                    outfmt: format.as_bytes(),
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::Writer(&mut sink),
                 }],
                 diagnostics: &mut diagnostics,
+                later_warnings: None,
                 hits: None,
                 observer: None,
             };
@@ -165,26 +154,40 @@ fn run_local_does_not_write_outfmt_13_and_14_in_tblastn_and_tblastx() {
             } else {
                 &nquery
             };
+            let subject = if program == "blastx" {
+                &psubject
+            } else {
+                &nsubject
+            };
             let cli: Cli = try_parse_from([
                 "LOSAT",
                 program,
                 "-query",
                 query.to_str().unwrap(),
                 "-subject",
-                nsubject.to_str().unwrap(),
+                subject.to_str().unwrap(),
             ])
             .unwrap();
             let error = match cli.command {
                 Commands::Tblastn(args) => run_local_tblastn(
                     args,
                     &records(query, ReaderConfig::query("TBLASTN", true, true)),
+                    &crate::api::QueryEnd::Input,
                     &records(&nsubject, ReaderConfig::subject("TBLASTN", false, true)),
                     &mut outputs,
                 ),
                 Commands::Tblastx(args) => run_local_tblastx(
                     args,
                     &records(query, ReaderConfig::query("TBLASTX", false, true)),
+                    &crate::api::QueryEnd::Input,
                     &records(&nsubject, ReaderConfig::subject("TBLASTX", false, true)),
+                    &mut outputs,
+                ),
+                Commands::Blastx(args) => run_local_blastx(
+                    args,
+                    &records(query, ReaderConfig::query("BLASTX", false, true)),
+                    &crate::api::QueryEnd::Input,
+                    &records(subject, ReaderConfig::subject("BLASTX", true, true)),
                     &mut outputs,
                 ),
                 _ => unreachable!(),
@@ -271,7 +274,7 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
     use crate::cli::{try_parse_from, Cli, Commands};
     use crate::report::blast_xml2::SideFileSink;
     use std::sync::Arc;
-    let work = temp_dir("receiver");
+    let work = TempDir::unique("outfmt1314-crate-receiver");
     let pquery = {
         // qprot_bad.faa has a bad third record: use the first two
         let valid = work.join("qprot_valid.faa");
@@ -321,12 +324,15 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
             let mut master = Vec::new();
             let mut diagnostics = Vec::new();
             let mut outputs = ReportOutputs {
+                other_outfmts: &[],
+                html_posts: None,
                 formats: vec![FormatOutput {
-                    outfmt: format,
+                    outfmt: format.as_bytes(),
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::Files(&mut master, SideFileSink::new("r", received.clone())),
                 }],
                 diagnostics: &mut diagnostics,
+                later_warnings: None,
                 hits: None,
                 observer: None,
             };
@@ -338,6 +344,7 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
                 Commands::Blastp(args) => run_local_blastp(
                     args,
                     &records(query, ReaderConfig::query("BLASTP", true, true)),
+                    &crate::api::QueryEnd::Input,
                     &records(subject, ReaderConfig::subject("BLASTP", true, true)),
                     "",
                     "",
@@ -346,24 +353,28 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
                 Commands::Blastn(args) => run_local_blastn(
                     args,
                     &records(query, ReaderConfig::query("BLASTN", false, true)),
+                    &crate::api::QueryEnd::Input,
                     &records(subject, ReaderConfig::subject("BLASTN", false, true)),
                     &mut outputs,
                 ),
                 Commands::Blastx(args) => run_local_blastx(
                     args,
                     &records(query, ReaderConfig::query("BLASTX", false, true)),
+                    &crate::api::QueryEnd::Input,
                     &records(subject, ReaderConfig::subject("BLASTX", true, true)),
                     &mut outputs,
                 ),
                 Commands::Tblastn(args) => run_local_tblastn(
                     args,
                     &records(query, ReaderConfig::query("TBLASTN", true, true)),
+                    &crate::api::QueryEnd::Input,
                     &records(subject, ReaderConfig::subject("TBLASTN", false, true)),
                     &mut outputs,
                 ),
                 Commands::Tblastx(args) => run_local_tblastx(
                     args,
                     &records(query, ReaderConfig::query("TBLASTX", false, true)),
+                    &crate::api::QueryEnd::Input,
                     &records(subject, ReaderConfig::subject("TBLASTX", false, true)),
                     &mut outputs,
                 ),
@@ -383,5 +394,4 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
             );
         }
     }
-    fs::remove_dir_all(work).ok();
 }

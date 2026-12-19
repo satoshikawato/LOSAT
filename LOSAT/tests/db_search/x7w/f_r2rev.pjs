@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "f_r2rev",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "/home/kawato/losat-work/.worktrees/rg-x71w/LOSAT/tests/db_search/x7w/f_s_r2rev.fa",
+  "number-of-letters": 450,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T16:14:00",
+  "number-of-volumes": 1,
+  "bytes-total": 796,
+  "bytes-to-cache": 604,
+  "files": [
+    "f_r2rev.phr",
+    "f_r2rev.pin",
+    "f_r2rev.pog",
+    "f_r2rev.psd",
+    "f_r2rev.psi",
+    "f_r2rev.psq"
+  ]
+}

@@ -26,22 +26,10 @@
 //!   `s_RemapToSubjectLoc` add to the rows (`FastaRecord::placement`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:518-531
-//! ```c
-//!             query = query_blk->sequence +
-//!                 query_info->contexts[hsp->context].query_offset;
-//!             query_nomask = query_blk->sequence_nomask +
-//!                 query_info->contexts[hsp->context].query_offset;
-//!         }
-//!
-//!         /* Translate subject if needed. */
-//!         if (program_number == eBlastTypeTblastn) {
-//!             ...
-//!         }
-//!         else
-//!             status = Blast_HSPGetNumIdentitiesAndPositives(query_nomask, subject, hsp, scoring_options, 0, sbp);
-//! ```
 
+use crate::core::subject_pos::SubjectPos;
 use std::io::Write;
+use std::sync::Arc;
 
 use anyhow::Result;
 
@@ -49,30 +37,74 @@ use super::database::ReportedSubjects;
 use super::input::FastaRecord;
 use super::runtime::BatchResults;
 use crate::blastinput::app::Program;
+use crate::report::db_subject::ParsedSubject;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::seqid::SeqId;
 use crate::report::serial::{write_query_to, SerialFormat};
 
 /// The subjects of a BLASTX search as the Seq-aligns name them: the records of `-subject`
-/// (`Subject_N`), or a database's reported sequences by rank with the database's title.
-pub(super) enum SeqalignSubjects<'a> {
+/// (`Subject_N`), or a database's reported sequences by rank with the database's title, named
+/// by their Seq-align ids where they have parsed Seq-ids (`parsed`, by rank; empty without
+/// them) and by their OIDs otherwise (`oids`).
+pub(crate) enum SeqalignSubjects<'a> {
     Records,
     Database {
-        reported: &'a ReportedSubjects,
+        parsed: &'a [Option<Arc<ParsedSubject>>],
+        oids: &'a [crate::seqdb::Oid],
         title: &'a [u8],
     },
 }
 
-/// Writes the documents of every query of `batches` to `writer`. A structured format writes
+impl<'a> SeqalignSubjects<'a> {
+    /// The reported sequences `reported` of a database titled `title`.
+    pub(crate) fn database(reported: &'a ReportedSubjects, title: &'a [u8]) -> Self {
+        SeqalignSubjects::Database {
+            parsed: reported.parsed(),
+            oids: reported.oids(),
+            title,
+        }
+    }
+
+    /// The parsed Seq-ids of the reported database sequence `index` (`None` for a `-subject`
+    /// record and for a sequence without them).
+    pub(crate) fn parsed_subject(&self, index: usize) -> Option<&'a ParsedSubject> {
+        match *self {
+            SeqalignSubjects::Records => None,
+            SeqalignSubjects::Database { parsed, .. } => {
+                parsed.get(index).and_then(Option::as_deref)
+            }
+        }
+    }
+
+    /// The Seq-align id of the subject `index` (`subjects`, the records of the report's subjects):
+    /// a `-subject` record's (`FastaRecord::seq_id`), a reported database sequence's
+    /// (`query_anchored::database_seq_id`).
+    pub(crate) fn seq_id(&self, index: usize, subjects: &'a [FastaRecord]) -> SeqId<'a> {
+        match *self {
+            SeqalignSubjects::Records => subjects[index].seq_id(),
+            SeqalignSubjects::Database { oids, .. } => {
+                crate::report::query_anchored::database_seq_id(
+                    self.parsed_subject(index),
+                    oids[index],
+                )
+            }
+        }
+    }
+}
+
+/// Writes the documents of every query of `batches` to `writer`, each of the lists that the
+/// formatter's cut keeps (`PruneSeqalign` with `m_HitlistSize`, blast_format.cpp:690-704, quoted
+/// in `report::render_queries_with`: RPSTBLASTN's merged lists of several volumes,
+/// `BatchResults::shown_lists`, of `options`). A structured format writes
 /// none of a query's own warnings (`ReportFormat::writes_query_warnings`); what goes to
 /// `stderr` here are NCBI's posts of the bytes that its stream replaces in a query's document
 /// (`write_query_to`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_blastx_seqalign(
     format: SerialFormat,
-    writer: &mut impl Write,
+    writer: &mut impl crate::report::ostream::ReportWrite,
     stderr: &mut dyn Write,
-    gapped: bool,
+    options: &super::args::ResolvedOptions,
     queries: &[FastaRecord],
     subjects: &[FastaRecord],
     names: &SeqalignSubjects<'_>,
@@ -84,16 +116,17 @@ pub(super) fn write_blastx_seqalign(
             SeqalignSubjects::Records => None,
             SeqalignSubjects::Database { title, .. } => Some(title),
         },
-        gapped,
+        gapped: options.gapped,
+        program_type: options.program_type(),
     };
     let mut subject_records: Vec<SubjectRecord<'_>> = Vec::new();
     let mut hsp_records: Vec<HspRecord<'_>> = Vec::new();
     let mut buf: Vec<u8> = Vec::new();
     for batch in batches {
-        for (qidx, lists) in batch.queries.iter().enumerate() {
+        for qidx in 0..batch.queries.len() {
             let query = &queries[batch.query_ordinal + qidx];
             query_records(
-                lists,
+                batch.shown_lists(qidx, options),
                 subjects,
                 names,
                 &mut subject_records,
@@ -107,6 +140,7 @@ pub(super) fn write_blastx_seqalign(
             write_query_to(
                 format,
                 &run,
+                options.app_name(),
                 &query_record,
                 &subject_records,
                 &hsp_records,
@@ -137,31 +171,27 @@ pub(super) fn query_records<'a>(
         }
         let subject_index = subject_records.len() as u32;
         let subject = &subjects[list.oid];
-        let parsed = match names {
-            SeqalignSubjects::Records => None,
-            SeqalignSubjects::Database { reported, .. } => reported.parsed_subject(list.oid),
-        };
+        let parsed = names.parsed_subject(list.oid);
         subject_records.push(SubjectRecord {
-            id: match names {
-                SeqalignSubjects::Records => subject.seq_id(),
-                SeqalignSubjects::Database { reported, .. } => match parsed {
-                    Some(subject) => SeqId::Db(subject.alignment_id()),
-                    None => SeqId::BlOrdId(reported.oid(list.oid)),
-                },
-            },
-            searched_length: i32::try_from(subject.sequence.len())?,
+            id: names.seq_id(list.oid, subjects),
+            searched_length: SubjectPos::try_from(subject.sequence.len())?,
             // `-subject_loc` (a `-db` subject is never cut).
-            offset: i32::try_from(subject.placement().offset)?,
+            offset: SubjectPos::try_from(subject.placement().offset)?,
             use_this_seqid: crate::report::db_subject::use_this_seqid(parsed),
         });
         for hsp in &list.hsps {
-            let (q_end, s_end) = hsp.seqalign_ends();
+            // The subject's end is the Seq-align's (the edit script from the starts); the query's
+            // is the HSP's own, which `Blast_HSPGetQueryCoverage` reads for `hsp_percent_coverage`
+            // (blast_seqalign.cpp:1222-1225): the redo of RPSTBLASTN leaves an HSP whose own end
+            // is not the script's, as the tabular `qcovhsp` reads it (`raw.q_end - raw.q_start`).
+            let (_, s_end) = hsp.seqalign_ends();
             hsp_records.push(HspRecord {
                 subject: subject_index,
                 q_offset: hsp.hsp.q_start,
-                q_end,
-                s_offset: hsp.hsp.s_start,
-                s_end,
+                q_end: hsp.hsp.q_end,
+                q_left_out: i32::try_from(hsp.query_left_out)?,
+                s_offset: SubjectPos::from(hsp.hsp.s_start),
+                s_end: SubjectPos::from(s_end),
                 q_frame: hsp.hsp.frame,
                 s_frame: 0,
                 score: hsp.hsp.score,
@@ -172,6 +202,7 @@ pub(super) fn query_records<'a>(
                 num_positives: i32::try_from(hsp.positive)?,
                 comp_adjust: u8::try_from(hsp.composition_method)?,
                 ops: &hsp.edit_script,
+                std_seg_nullb: None,
             });
         }
     }

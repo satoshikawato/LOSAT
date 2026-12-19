@@ -24,9 +24,15 @@ function dialogs(page: Page): string[] {
   return seen;
 }
 
-async function expectTab(page: Page, tab: 'search' | 'results'): Promise<void> {
+async function expectTab(
+  page: Page,
+  tab: 'search' | 'results' | 'windowmasker' | 'masking' | 'makeblastdb' | 'blast-formatter',
+): Promise<void> {
+  const panels = { windowmasker: 'wm-panel', masking: 'ms-panel', makeblastdb: 'mk-panel', 'blast-formatter': 'bf-panel' } as const;
+  if (tab in panels) await expect(page.getByTestId('tab-tools')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId(`tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId(`${tab}-panel`)).toBeVisible();
+  const panel = tab in panels ? panels[tab as keyof typeof panels] : `${tab}-panel`;
+  await expect(page.getByTestId(panel)).toBeVisible();
 }
 
 /** A page of the site before LOSAT, so that Back from LOSAT has somewhere to go. */
@@ -117,6 +123,20 @@ test('the tab buttons and the arrow keys keep one Results entry, and a reload op
   await page.keyboard.press('ArrowRight');
   await expectTab(page, 'results');
   await expect(page.getByTestId('tab-results')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expectTab(page, 'windowmasker');
+  await expect(page.getByTestId('tab-tools')).toBeFocused();
+  await page.getByTestId('tab-windowmasker').focus();
+  await page.keyboard.press('ArrowRight');
+  await expectTab(page, 'masking');
+  await expect(page.getByTestId('tab-masking')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expectTab(page, 'makeblastdb');
+  await expect(page.getByTestId('tab-makeblastdb')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expectTab(page, 'blast-formatter');
+  await expect(page.getByTestId('tab-blast-formatter')).toBeFocused();
+  await page.getByTestId('tab-tools').focus();
   await page.keyboard.press('ArrowRight');
   await expectTab(page, 'search');
   await expect.poll(() => page.evaluate(() => history.length)).toBe(length);

@@ -31,8 +31,8 @@ export default tseslint.config(
   restrict(['src/ports/**'], ['infra']),
   restrict(['src/infra/**'], []),
   // Firefox refuses `new BroadcastChannel()` where the site's data is blocked, on the page and in every worker, and every
-  // search failed (line WQA's sweep, D8, 2026-11-20): the host links its workers with MessageChannels (link.ts). Only the
-  // test hooks of test builds open one.
+  // search failed: the thread workers and the keeper signal the main thread on the
+  // generation's shared buffer (signals.ts). Only the test hooks of test builds open one.
   {
     files: ['src/**'],
     rules: {
@@ -41,7 +41,28 @@ export default tseslint.config(
         {
           selector:
             "NewExpression[callee.name='BroadcastChannel']:not(IfStatement[test.name='__LOSAT_TEST_HOOKS__'] *, ConditionalExpression[test.name='__LOSAT_TEST_HOOKS__'] *)",
-          message: 'The browser refuses a BroadcastChannel where the site\'s data is blocked: link workers with a MessageChannel (src/infra/engine-worker/link.ts).',
+          message: 'The browser refuses a BroadcastChannel where the site\'s data is blocked: signal on a shared buffer (src/infra/engine-worker/signals.ts).',
+        },
+        {
+          // `x instanceof Error ? x.message : ...` throws for a reason that is a revoked Proxy or has a throwing getter, in
+          // the very path that reports it (line WQA's D49b, 2026-12-04): failureText never throws.
+          selector:
+            "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][consequent.type='MemberExpression'][consequent.property.name='message']",
+          message: 'Use failureText from losat/domain: it reads a failure\'s name and message and never throws.',
+        },
+        {
+          // `x instanceof Error ? x : new Error(String(x))` throws for a revoked Proxy reason: toError never throws.
+          selector:
+            "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][test.left.type='Identifier'][consequent.type='Identifier']:not([consequent.name='undefined'])",
+          message: 'Use toError from losat/domain: it returns the Error or one with the reason\'s words and never throws.',
+        },
+        {
+          // `x instanceof Error && x.name === ...` and `x instanceof Error ? x.name : ...` throw for a reason with a throwing
+          // `name` getter or a revoked Proxy, in the path that reports it (line WQA's D49b, 2026-12-04): failureName and
+          // failureText never throw.
+          selector:
+            "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][consequent.type='MemberExpression'][consequent.property.name='name'], LogicalExpression[operator='&&'][left.type='BinaryExpression'][left.operator='instanceof'][left.right.name='Error'] > MemberExpression.right[property.name='name'], LogicalExpression[operator='&&'][left.type='BinaryExpression'][left.operator='instanceof'][left.right.name='Error'] > BinaryExpression.right > MemberExpression.left[property.name='name']",
+          message: 'Use failureName/failureText from losat/domain: they read a failure\'s name and never throw.',
         },
       ],
     },

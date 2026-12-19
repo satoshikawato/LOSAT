@@ -1,0 +1,3 @@
+Warning: The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output
+Warning: Examining 5 or more matches is recommended
+WARNING:   is not a valid seqid string.

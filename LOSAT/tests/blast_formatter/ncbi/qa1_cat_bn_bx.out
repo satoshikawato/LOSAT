@@ -1,0 +1,240 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: in/s3.fa
+           3 sequences; 1,000 total letters
+
+
+
+Query= qm minus and two HSPs
+
+Length=601
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2 subject two                                                        359     4e-103
+s1 subject one                                                        333     2e-95 
+s3 subject three                                                      226     4e-63 
+
+
+
+Query_1  1    AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACA  60
+1        22    .......................................C...................  80
+0        21   ............................................................  80
+
+Query_1  61   AGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGT  120
+1        81   ....................A.......................................  140
+0        81   ............................................................  140
+
+Query_1  121  AGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATAGTCATCTAGTAGAAGCACG  180
+1        141  C.........................................                    182
+0        141  ........................................                      180
+
+Query_1  181  TGCGGGGAGTGCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCTACGACTAACC  240
+1        301           ...................................................  251
+0        300            .......................................C..........  251
+2        100            .......................................C..........  51
+
+Query_1  241  ACAGTCGTCGACCACCACCTCCAACCTAATTCTCTAGAAATGGCGGCGTAACATTGCTGG  300
+1        250  ............................................................  189
+                                                              \           
+                                                              |           
+                                                             CT
+0        250  .............................A..............................  189
+                                                              \           
+                                                              |           
+                                                             CT
+2        50   .............................A..................              3
+
+Query_1  301  CAAATCCTATGTCTCATAACAGTATATGGTGGGCACGAGACCGTGTCGACTTAAGGATAG  360
+1        188  ............................................................  129
+0        188  .......A.......................................T............  129
+
+Query_1  361  CGGATTGCTCGGACAATACCCAACTGCTTTATCCTTCTACGTAAATCGTCTGAACAGATC  420
+1        128  ............................                                  101
+1        151                                                            ..  152
+0        128  ...........................                                   102
+0        151                                                            ..  152
+
+Query_1  421  GTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATT  480
+1        153  ............................A...............................  212
+0        153  ............................................................  212
+2        1                                                    ............  12
+
+Query_1  481  TCTAGAGATTTAGGTTGGAGGTGGTGGTACGCGACGACTGTGGTTAGTCGTGGCGCTGGC  540
+1        213  ........A...................---....................A........  269
+0        213  ............................---.............................  269
+2        13   ............................---.............................  69
+
+Query_1  541  ACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCA  600
+1        270  ...............................A............................  329
+0        270  ............................................................  329
+2        70   ............................................................  129
+
+Query_1  601  A  601
+1        330  .  330
+0        330  .  330
+2        130  .  130
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 567796
+
+
+  Database: in/s3.fa
+    Posted date:  Nov 23, 2026  7:19 AM
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: PajaWSV proteins
+           86 sequences; 66,738 total letters
+
+
+
+Query= qx1 blastx query one
+
+Length=293
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]       22.7    0.27 
+BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]       22.7    0.36 
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]       20.8    1.9  
+
+
+
+For reading frame +2 of query sequence:
+
+Query_1  62   DHAAHLLFSANRWEVCSKIKQLLDDGIHVVVSRRSKA*IPSSRAC  196
+74       82   NFGGYI.L.G.SG.II.GLGEPI..EL..LSN.PNTTALFKIKN.  128
+                                    \                      
+                                    |                      
+                                   RD
+
+For reading frame +3 of query sequence:
+
+Query_1  117  LNNCWMMVFMLLSRDDQKHEYHH  185
+58       730  ...ISNDE.TVI..E.TPK.IA.  752
+
+For reading frame -2 of query sequence:
+
+Query_1  130  QQLFNFRTNFPTISRKQ  80
+19       182  .K..EASK...V.K..E  198
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2801970
+
+
+Query= qx2 no hits
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63522.1 wsv151-like protein [Pasiphaea japonica whispovirus]       22.7    0.073
+BDT63533.1 wsv289-like protein [Pasiphaea japonica whispovirus]       20.4    0.64 
+BDT63508.1 wsv001-like protein [Pasiphaea japonica whispovirus]       20.0    0.83 
+BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]       19.6    0.97 
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]       18.5    3.0  
+BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]       18.1    4.1  
+BDT63552.1 wsv427-like protein [Pasiphaea japonica whispovirus]       17.3    7.4  
+BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       17.3    7.7  
+BDT63528.1 wsv192-like protein [Pasiphaea japonica whispovirus]       17.3    8.7  
+BDT63530.1 wsv327-like protein [Pasiphaea japonica whispovirus]       16.9    9.3  
+BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]       16.9    9.5  
+BDT63553.1 wsv433-like protein [Pasiphaea japonica whispovirus]       16.9    9.8  
+
+
+
+For reading frame +1 of query sequence:
+
+Query_2  13    DRLEYTRFLSSPNIGRGTPTQFGHNMFRLYLENFQKLFPVTDH  141
+18       1660                      ..PYFIL..C...SDLVNTE.T.  1682
+18       2130                .....VE                        2136
+25       381   .....SSMETF.                                 392
+
+For reading frame +2 of query sequence:
+
+Query_2  8     TVIGLSIRAFCHRLTSDVVHPPNSGTICFDYTWKISKNYFL*PTTL  145
+24       1371               .A.NTGF.D.Y..VF.N.EL.-.PSKIIT...   1401
+35       988                    LIF.K..E.LA.EFV..CTQEKYGYD..M  1019
+                                           \                 
+                                           |                 
+                                         SYG
+53       123   ..T.VTTSS--..T.T.T.AT.                          142
+
+For reading frame +3 of query sequence:
+
+Query_2  24   VYALFVIA*HRTWYTHPIRAQYVSIIPGKFPKTISCNR  137
+10       971  ..S...V------.NYTNY.LF.T..G.E           993
+30       687                       F...VSKVLK.SLP.E.  703
+
+For reading frame -1 of query sequence:
+
+Query_2  117   LEIFQV*SKHIVPELGGCTTSDVR  46
+31       474      .NCN.F..L.NIK..ES      490
+58       1822               .FAS.L...M.  1832
+54       67    .W.LNYWQ...I.S.PKNGR..    88
+
+For reading frame -2 of query sequence:
+
+Query_2  116  WKFSRYNRNILCPNWVGVPRPMLGDDKKRVYSSLSLCS  3
+24       759          ...P.SFIKM..INM..VYENLADN.G...  790
+                                                 \  
+                                                 |  
+                                                GR
+32       103  ..L.NFAAKLM.                            114
+55       810         KYV..K..                         817
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2801970
+
+
+  Database: PajaWSV proteins
+    Posted date:  Oct 13, 2026  1:44 PM
+  Number of letters in database: 66,738
+  Number of sequences in database:  86
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

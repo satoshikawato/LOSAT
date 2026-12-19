@@ -28,7 +28,7 @@ import { exampleById } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { navigate } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
-import { fasta, openFiles, openParameters, openSearch, paste, pickRun, program, runMessage, submit, waitStatus } from './support/search';
+import { described, fasta, openFiles, openParameters, openSearch, paste, pickRun, program, runMessage, submit, waitStatus } from './support/search';
 
 const ENGINE_ONLY = 'the FakeEngine build has no engine modules nor Engine worker: the engine build runs this test';
 const RELOAD = 'Reload the page.';
@@ -50,7 +50,8 @@ async function keepWorkers(page: Page): Promise<void> {
     const Native = window.Worker;
     const kept: Record<string, Worker[]> = {};
     const ended: Record<string, number> = {};
-    Object.assign(window, { keptWorkers: kept, endedWorkers: ended });
+    const endedSet = new Set<Worker>();
+    Object.assign(window, { keptWorkers: kept, endedWorkers: ended, endedWorkerSet: endedSet });
     window.Worker = class extends Native {
       private readonly kind: string;
       constructor(url: string | URL, options?: WorkerOptions) {
@@ -60,6 +61,7 @@ async function keepWorkers(page: Page): Promise<void> {
       }
       override terminate(): void {
         ended[this.kind] = (ended[this.kind] ?? 0) + 1;
+        endedSet.add(this);
         super.terminate();
       }
     };
@@ -67,63 +69,59 @@ async function keepWorkers(page: Page): Promise<void> {
 }
 
 /**
- * Keeps the page's ends of the links to the keepers of the engine's shared memory (link.ts), in their order, with the
- * Engine worker that posted each and whether it is open (`keeperLinks`). With `holdKeeper`, the page does not hear a
- * keeper answer that it grew the memory, as while its grow takes long (up to 2 s on a busy machine, gateway.ts).
+ * Tracks each Engine worker's shared signal buffer (signals.ts) from its `init` message (`keeperSignals`). With
+ * `holdKeeper`, the page does not see the keeper's `grown` signal, as while its grow takes long (gateway.ts).
  */
 async function watchKeepers(page: Page, { holdKeeper = false } = {}): Promise<void> {
   await page.addInitScript((hold) => {
-    const keepers: Array<{ readonly worker: Worker; open: boolean }> = [];
-    Object.assign(window, { keeperLinks: keepers });
-    // Worker.prototype's own onmessage, also under a subclass of Worker (keepWorkers).
-    let prototype: object = Worker.prototype;
-    while (Object.getOwnPropertyDescriptor(prototype, 'onmessage') === undefined) prototype = Object.getPrototypeOf(prototype);
-    const workerHandler = Object.getOwnPropertyDescriptor(prototype, 'onmessage')!;
-    const portHandler = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage')!;
-    const keep = (worker: Worker, port: MessagePort) => {
-      const entry = { worker, open: true };
-      keepers.push(entry);
-      const close = port.close.bind(port);
-      port.close = () => {
-        entry.open = false;
-        close();
-      };
-      if (!hold) return;
-      Object.defineProperty(port, 'onmessage', {
-        get: () => portHandler.get!.call(port),
-        set: (listener: ((event: MessageEvent) => void) | null) =>
-          portHandler.set!.call(port, listener === null ? null : (event: MessageEvent) => event.data?.type !== 'grown' && listener.call(port, event)),
-      });
+    const entries: Array<{ readonly worker: Worker; readonly buffer: SharedArrayBuffer }> = [];
+    const trackedBuffers = new Set<SharedArrayBuffer>();
+    Object.assign(window, { keeperSignals: entries });
+    const origPost = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
+      const init = message as { type?: string; use?: unknown } | null;
+      if (init?.type === 'init' && typeof SharedArrayBuffer === 'function' && init.use instanceof SharedArrayBuffer) {
+        entries.push({ worker: this, buffer: init.use });
+        trackedBuffers.add(init.use);
+      }
+      return (origPost as (...args: unknown[]) => void).apply(this, [message, ...rest]);
     };
-    Object.defineProperty(prototype, 'onmessage', {
-      configurable: true,
-      get(this: Worker) {
-        return workerHandler.get!.call(this);
-      },
-      set(this: Worker, listener: ((event: MessageEvent) => void) | null) {
-        workerHandler.set!.call(
-          this,
-          listener === null
-            ? null
-            : (event: MessageEvent) => {
-                if (event.data?.type === 'link' && event.data.role === 'keeper') keep(this, event.data.port);
-                listener.call(this, event);
-              },
-        );
-      },
-    });
+    if (!hold) return;
+    // Word index 3 in EngineSignals is GROWN: hold it at 0 on the main thread so grow() waits.
+    const GROWN_INDEX = 3;
+    const origLoad = Atomics.load as (typedArray: Int32Array, index: number) => number;
+    const origWaitAsync = Atomics.waitAsync as (
+      typedArray: Int32Array,
+      index: number,
+      value: number,
+      timeout?: number,
+    ) => { async: false; value: 'not-equal' | 'timed-out' } | { async: true; value: Promise<'ok' | 'timed-out'> };
+    Atomics.load = function (typedArray: Int32Array, index: number) {
+      if (index === GROWN_INDEX && trackedBuffers.has(typedArray.buffer as SharedArrayBuffer)) return 0;
+      return origLoad.call(Atomics, typedArray, index);
+    } as typeof Atomics.load;
+    Atomics.waitAsync = function (typedArray: Int32Array, index: number, value: number, timeout?: number) {
+      if (index === GROWN_INDEX && trackedBuffers.has(typedArray.buffer as SharedArrayBuffer)) {
+        return { async: true, value: new Promise<'ok'>(() => undefined) };
+      }
+      return origWaitAsync.call(Atomics, typedArray, index, value, timeout);
+    } as typeof Atomics.waitAsync;
   }, holdKeeper);
 }
 
-/** Whether the page's link to the keeper of the `index`th Engine worker it started is open. */
+/** Whether the keeper of the `index`th Engine worker has started and the page has not ended that worker. */
 async function keeperOpen(page: Page, index: number): Promise<boolean> {
   return page.evaluate((at) => {
-    const { keeperLinks, keptWorkers } = window as unknown as {
-      keeperLinks: Array<{ worker: Worker; open: boolean }>;
+    const { keeperSignals, keptWorkers, endedWorkerSet } = window as unknown as {
+      keeperSignals: Array<{ worker: Worker; buffer: SharedArrayBuffer }>;
       keptWorkers: Record<string, Worker[]>;
+      endedWorkerSet: Set<Worker>;
     };
     const worker = keptWorkers['losat-engine']?.[at];
-    return keeperLinks.some((link) => link.worker === worker && link.open);
+    const entry = keeperSignals.find((item) => item.worker === worker);
+    if (entry === undefined || endedWorkerSet.has(entry.worker)) return false;
+    // Word index 1 in EngineSignals is HOST (> 0 once a ThreadHost started its keeper).
+    return Atomics.load(new Int32Array(entry.buffer), 1) > 0;
   }, index);
 }
 
@@ -132,9 +130,15 @@ async function startedWorkers(page: Page, name: 'losat-data' | 'losat-engine'): 
   return page.evaluate((which) => (window as unknown as { keptWorkers: Record<string, Worker[]> }).keptWorkers[which]?.length ?? 0, name);
 }
 
-/** How many of the page's links to the keepers of the engine's shared memory are open. */
+/** How many Engine workers have an active keeper and have not been ended by the page. */
 async function openKeeperLinks(page: Page): Promise<number> {
-  return page.evaluate(() => (window as unknown as { keeperLinks: Array<{ open: boolean }> }).keeperLinks.filter((link) => link.open).length);
+  return page.evaluate(() => {
+    const { keeperSignals, endedWorkerSet } = window as unknown as {
+      keeperSignals: Array<{ worker: Worker; buffer: SharedArrayBuffer }>;
+      endedWorkerSet: Set<Worker>;
+    };
+    return keeperSignals.filter((entry) => !endedWorkerSet.has(entry.worker) && Atomics.load(new Int32Array(entry.buffer), 1) > 0).length;
+  });
 }
 
 /** How many workers of `name` the page ended itself. */
@@ -310,7 +314,7 @@ async function pastedWhileUnavailable(page: Page, file: Awaited<ReturnType<typeo
   await pasteBoth(page);
   await notRead(page);
   await expect(page.getByTestId('losat-unavailable')).toBeVisible();
-  await expect(page.getByTestId('search-panel')).toHaveAttribute('data-describe', 'failed');
+  await described(page, 'search-panel', 'failed');
   await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'unavailable');
   let last = -1;
   await expect
@@ -377,6 +381,40 @@ for (const end of ['a mode change', 'Cancel'] as const) {
     expect(away).toEqual([]);
   });
 }
+
+// W-3 of line WQA (2026-11-21): a mode pressed as LOSAT was asked again was not chosen (Firefox in CI, run 44767268395).
+// A mode change asks LOSAT again, and the alert above the tabs goes a moment later; when that came between the next
+// press and its release, the form moved up under the pointer by as much, and the release chose nothing. The page now
+// says what it said until the press ends (ui/press-hold.ts).
+test('a mode pressed as LOSAT is asked again is chosen, and the alert goes after the press', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  test.setTimeout(120_000);
+  const file = await engineFile(page);
+  await stubExampleHost(page);
+  await pastedWhileUnavailable(page, file);
+  // The connection is back, and the engine file is on its way: an Example asks LOSAT again.
+  file.mode = 'hold';
+  await page.getByTestId('example-refseq-16s-bacteria').click();
+  await expect.poll(() => file.held.length).toBeGreaterThan(0);
+  await expect(page.locator('main')).toHaveAttribute('data-losat', 'unavailable');
+  await expect(page.getByTestId('losat-unavailable')).toBeVisible();
+  // A press on BLASTN at the top of the page (as in CI: no scroll can keep it under the pointer).
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const mode = page.getByTestId('program-blastn');
+  const pressed = (await mode.boundingBox())!;
+  await page.mouse.move(pressed.x + pressed.width / 2, pressed.y + pressed.height / 2);
+  await page.mouse.down();
+  // The change to BLASTP that came before the press in CI comes during it here, and so does what it ends: the page
+  // no longer reads LOSAT as unavailable before the release.
+  await page.getByTestId('program-blastp').evaluate((input: HTMLInputElement) => input.click());
+  await expect(page.locator('main')).toHaveAttribute('data-losat', 'available', { timeout: 30_000 });
+  expect.soft((await mode.boundingBox())!.y, 'where BLASTN is at the release').toBe(pressed.y);
+  await page.mouse.up();
+  await expect(mode).toBeChecked();
+  await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+  file.mode = 'pass';
+  for (const route of file.held.splice(0)) await route.continue();
+});
 
 // The fifth review of D1 and D2, M1 (2026-11-19): what the form asked again read as asked while it was on its way, so a
 // second press (after Cancel, or of the other set) asked nothing: it was refused at once with "Reload the page", which
@@ -505,16 +543,22 @@ test('the page says that LOSAT could not start the part that keeps the results w
   if (BUILD_HAS_ENGINE) await optionsNotRead(page);
 });
 
-test('a search whose threaded module cannot be downloaded fails with the file and the remedy', async ({ page }) => {
+test('a search whose threaded module cannot be downloaded fails with the file and the remedy, and a search of one thread runs', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   await failRequests(page, /^\/engine\/losat-web-threads-[^/]*\.wasm$/, 'network error');
   await openSearch(page);
   await pasteBoth(page);
+  await page.getByTestId('threads').selectOption('2');
   await submit(page);
   await waitStatus(page, 1, 'failed', 30_000);
   expect(await runMessage(page, 1)).toMatch(
-    /^Run 1 failed: LOSAT could not download its engine file \/engine\/losat-web-threads-[0-9a-f]+\.wasm \(network error\)\. Reload the page\. A failed run keeps no results\.$/,
+    /^Run 1 failed: LOSAT could not download its engine file \/engine\/losat-web-threads-[0-9a-f]+\.wasm \(network error\)\. Reload the page\. It keeps no outputs\.$/,
   );
+  // The serial module is all that a search of one thread needs (line NP WW4k): it runs.
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('threads').selectOption('1');
+  await submit(page);
+  await waitStatus(page, 2, 'completed', 30_000);
 });
 
 test('a search whose Engine worker cannot be loaded fails with what could not start and the remedy', async ({ page }) => {
@@ -525,7 +569,20 @@ test('a search whose Engine worker cannot be loaded fails with what could not st
   await submit(page);
   await waitStatus(page, 1, 'failed', 30_000);
   expect(await runMessage(page, 1)).toBe(
-    `Run 1 failed: LOSAT could not start the part that runs searches. ${RELOAD} A failed run keeps no results.`,
+    `Run 1 failed: LOSAT could not start the part that runs searches. ${RELOAD} It keeps no outputs.`,
+  );
+});
+
+test('a search whose module loader cannot be loaded fails with what could not start and the remedy', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  // The worker that fetches, checks and compiles the engine modules off the page's main thread (line NP WW4k).
+  await failRequests(page, /^\/assets\/module-loader-worker-[^/]*\.js$/, 'network error');
+  await openSearch(page);
+  await pasteBoth(page);
+  await submit(page);
+  await waitStatus(page, 1, 'failed', 30_000);
+  expect(await runMessage(page, 1)).toBe(
+    `Run 1 failed: LOSAT could not start the part that runs searches. ${RELOAD} It keeps no outputs.`,
   );
 });
 
@@ -568,7 +625,7 @@ test('a search whose Data worker ended fails at once with what stopped, and its 
   // commit of its results, while the page already said that the part that keeps the results stopped (the review of D2, L2).
   await expect.poll(() => endedByPage(page, 'losat-engine'), { timeout: 15_000 }).toBe(engines + 1);
   await waitStatus(page, 1, 'failed', 30_000);
-  expect(await runMessage(page, 1)).toBe(`Run 1 failed: ${DATA_ENDED} A failed run keeps no results.`);
+  expect(await runMessage(page, 1)).toBe(`Run 1 failed: ${DATA_ENDED} It keeps no outputs.`);
   await expect(page.getByTestId('losat-unavailable')).toHaveText(DATA_ENDED);
 });
 
@@ -581,14 +638,19 @@ test('a search whose Engine worker ended fails with what stopped, and the next s
   expect(await openKeeperLinks(page)).toBe(1);
   await endWorker(page, 'losat-engine');
   await waitStatus(page, 1, 'failed', 30_000);
-  expect(await runMessage(page, 1)).toBe(`Run 1 failed: ${ENGINE_ENDED} A failed run keeps no results.`);
+  expect(await runMessage(page, 1)).toBe(`Run 1 failed: ${ENGINE_ENDED} It keeps no outputs.`);
   // The worker's threads and its keeper ended with it: the page ends its runtime at once. Before, the page waited for the
   // keeper's answer for good, with the keeper's channel open (here in Chromium, Firefox and WebKit).
   await expect.poll(() => openKeeperLinks(page), { timeout: 15_000 }).toBe(0);
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
   await page.getByTestId('tab-search').click();
+  // The next search, on 3,000 letters of the query with the same 2 threads, ends in seconds. Before, it searched the
+  // whole genomes again and had to end within 120 s, which a shared machine did not always allow: on the CI's WebKit it
+  // was still running at 120 s (dev 2026-11-23, run 45086947705), where it takes 8.5 s alone on a local machine.
+  await page.getByTestId('query-region-start').fill('1');
+  await page.getByTestId('query-region-stop').fill('3000');
   await submit(page);
-  await waitStatus(page, 2, 'completed', 120_000);
+  await waitStatus(page, 2, 'completed', 60_000);
 });
 
 // The third review of D1 and D2, L2 (2026-11-19): a runtime that waits for its keeper after a Cancel (or a renewal, a
@@ -638,7 +700,7 @@ for (const [end, sentence] of [
     await expect(page.getByTestId('run-2-option')).toHaveAttribute('data-status', 'running', { timeout: 60_000 });
     await endWorker(page, 'losat-engine', end === 'fails' ? 'out of memory' : undefined);
     await waitStatus(page, 2, 'failed', 30_000);
-    expect(await runMessage(page, 2)).toBe(`Run 2 failed: ${sentence} A failed run keeps no results.`);
+    expect(await runMessage(page, 2)).toBe(`Run 2 failed: ${sentence} It keeps no outputs.`);
   });
 }
 

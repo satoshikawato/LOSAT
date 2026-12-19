@@ -1,0 +1,8 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:dup2	LN:400
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/ncbi-official-2.17.0/ncbi-blast-2.17.0+/bin/blastn -db tests/db_search/nslice -query tests/db_search/q1c/dup2_bn.fna -parse_deflines -outfmt 17 -num_threads 1 	PN:blastn
+BL_ORD_ID:0	0	dup2	1	255	1000H400M4600H	*	0	0	*	*	AS:i:400	EV:f:0	NM:i:0	PI:f:100.00	BS:f:739.78
+BL_ORD_ID:2	0	dup2	1	255	1061H99M1D1M11D178M1D109M4552H	*	0	0	*	*	AS:i:279	EV:f:3.88895e-149	NM:i:13	PI:f:93.54	BS:f:516.336
+BL_ORD_ID:1	0	dup2	2	255	1001H399M4611H	*	0	0	*	*	AS:i:291	EV:f:8.29982e-156	NM:i:0	PI:f:90.98	BS:f:538.495
+BL_ORD_ID:2	0	dup2	1	255	1000H400M4600H	*	0	0	*	*	AS:i:400	EV:f:0	NM:i:0	PI:f:100.00	BS:f:739.78
+BL_ORD_ID:0	0	dup2	1	255	939H160M1I1M11I178M1I61M4648H	*	0	0	*	*	AS:i:292	EV:f:2.30766e-156	NM:i:13	PI:f:93.75	BS:f:540.342

@@ -1,0 +1,6 @@
+Error: (803.7) [deltablast] Blast4-archive.request.body.queue-search.queries.bioseq-set.seq-set.E.seq.descr.E.title
+Bad char [0xE9] in string at line 23
+q1 café title
+Error: (803.7) [deltablast] Blast4-archive.request.body.queue-search.queries.pssm.pssm.query.seq.descr.E.title
+Bad char [0xE9] in string at line 18
+q1 café title

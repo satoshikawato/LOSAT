@@ -1,0 +1,7 @@
+# BLASTN 2.17.0+
+# Query: q1 query one
+# Database: User specified sequence set (Input: )
+# Fields: query id, subject id, evalue, bit score
+# 1 hits found
+q1	s1	1.82e-61	217
+# BLAST processed 1 queries

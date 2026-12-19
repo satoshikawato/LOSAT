@@ -6,73 +6,17 @@ use super::{
         effective_lengths, ka_once_on, score_block_for, subject_parameters, ContextParameters,
     },
     preliminary::{purge_endpoints, sort_by_score, ungapped, PreliminaryHsp},
-    query_setup::{batch_ranges, PreparedQueryBatch, BATCH_SIZE},
+    query_setup::{unit_ranges, PreparedQueryBatch},
     reader_batch::{prepare_reader_batch, UnitPrep},
     seed::{BxLookup, Diagonals},
-    split::{split_queries, split_sizes, QueryChunk},
+    split::{self, split_queries, split_sizes, QueryChunk},
     subjects::Subjects,
 };
 use anyhow::{ensure, Result};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:235-271
-// ```c++
-//         CRef<CSplitQueryBlk> split_query_blk = query_splitter->Split();
-//
-//         for (Uint4 i = 0; i < query_splitter->GetNumberOfChunks(); i++) {
-//             try {
-//                 CRef<IQueryFactory> chunk_qf =
-//                     query_splitter->GetQueryFactoryForChunk(i);
-//                 _TRACE("Query chunk " << i << "/" <<
-//                        query_splitter->GetNumberOfChunks());
-//                 CRef<SInternalData> chunk_data =
-//                     SplitQuery_CreateChunkData(chunk_qf, m_Options,
-//                                                m_InternalData,
-//                                                GetNumberOfThreads());
-//
-//                 CRef<ILocalQueryData> query_data(
-//                         chunk_qf->MakeLocalQueryData( &*m_Options ) );
-//                 BLAST_SequenceBlk * chunk_queries =
-//                     query_data->GetSequenceBlk();
-//                 GetDbIndexSetUsingThreadsFn()( IsMultiThreaded() );
-//                 GetDbIndexRunSearchFn()(
-//                         chunk_queries, lut_options, word_options );
-//
-//                 if (IsMultiThreaded()) {
-//                      x_LaunchMultiThreadedSearch(*chunk_data);
-//                 } else {
-//                     retval =
-//                         CPrelimSearchRunner(*chunk_data, opts_memento.get())();
-//                     if (retval) {
-//                         NCBI_THROW(CBlastException, eCoreBlastError,
-//                                    BlastErrorCode2String(retval));
-//                     }
-//                 }
-//
-//
-//                 _ASSERT(chunk_data->m_HspStream->GetPointer());
-//                 BlastHSPStreamMerge(split_query_blk->GetCStruct(), i,
-//                                 chunk_data->m_HspStream->GetPointer(),
-//                                 m_InternalData->m_HspStream->GetPointer());
-// ```
 pub(crate) trait PreliminarySink {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:176-181,202-210
-    // ```c++
-    //
-    //     int status = m_PrelimSearch->CheckInternalData();
-    //     if (status != 0)
-    //     {
-    //          // Search was not run, but we send back an empty CSearchResultSet.
-    //          CRef<ILocalQueryData> local_query_data = m_QueryFactory->MakeLocalQueryData(m_Opts);
-    //               msg_vec.push_back(q_msg);
-    //               seqid_vec.push_back(query_id);
-    //               CRef<objects::CSeq_align_set> tmp_align;
-    //               sa_vec.push_back(tmp_align);
-    //               pair<double, double> tmp_pair(-1.0, -1.0);
-    //               CRef<CBlastAncillaryData>  tmp_ancillary_data(new CBlastAncillaryData(tmp_pair, tmp_pair, tmp_pair, 0));
-    //               ancill_vec.push_back(tmp_ancillary_data);
-    //
-    //               for(unsigned int i =1; i < num_subjects; i++)
-    // ```
     fn unsearched_batch(
         &mut self,
         _ordinal: usize,
@@ -90,23 +34,8 @@ pub(crate) trait PreliminarySink {
         Ok(())
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3916-3921
-    // ```c++
-    //
-    //       /* use priate interval tree when recomputing alignments */
-    //       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-    //                                         hit_options->min_diag_separation))
-    //       {
-    //          BlastHSP* new_hsp;
-    // ```
     fn containment(&mut self, _h: &PreliminaryHsp, _contained: bool) {}
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3917-3921
-    // ```c
-    //       /* use priate interval tree when recomputing alignments */
-    //       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-    //                                         hit_options->min_diag_separation))
-    //       {
-    //          BlastHSP* new_hsp;
-    // ```
     // NCBI tests each candidate HSP for containment in the interval tree. The containment callback
     // only reports that test to an observer. This method says whether the callback reads its
     // arguments, so that the search can skip the copy of every candidate HSP kept for it. No value
@@ -120,23 +49,7 @@ pub(crate) trait PreliminarySink {
         Ok(())
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1450-1458
-    // ```c++
-    //          searches. */
-    //       if (hit_params->link_hsp_params && !kNucleotide &&
-    //           !gapped_calculation) {
-    //           CalculateLinkHSPCutoffs(program_number, query_info, sbp,
-    //             hit_params->link_hsp_params, word_params, db_length,
-    //             seq_arg.seq->length);
-    //       }
-    //
-    //       if (Blast_SubjectIsTranslated(program_number)) {
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
-    // ```c++
-    //             Blast_HSPListAdjustOddBlastnScores(hsp_list, score_options->gapped_calculation, gap_align->sbp);
-    // #endif
-    //
-    // ```
     fn preliminary_purge(
         &mut self,
         _oid: usize,
@@ -175,23 +88,6 @@ pub(crate) trait PreliminarySink {
     }
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:491-505
-// ```c++
-//         BlastInitHitListReset(init_hitlist);
-//
-//         if (aux_struct->WordFinder) {
-//             aux_struct->WordFinder(subject, query, query_info, lookup, matrix,
-//                                    word_params, aux_struct->ewp,
-//                                    aux_struct->offset_pairs,
-//                                    kScanSubjectOffsetArraySize,
-//                                    init_hitlist, ungapped_stats);
-//
-//             if (init_hitlist->total == 0) continue;
-//         }
-//
-//         if (score_options->gapped_calculation) {
-//             Int4 prot_length = 0;
-//             if (score_options->is_ooframe) {
-// ```
 // The sink of `search_preliminary` (the tests'): it keeps nothing.
 #[cfg(test)]
 struct Discard;
@@ -199,123 +95,8 @@ struct Discard;
 impl PreliminarySink for Discard {}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-246
-// ```c++
-//     CEffectiveSearchSpacesMemento eff_memento(m_Options);
-//     SplitQuery_SetEffectiveSearchSpace(m_Options, m_QueryFactory,
-//                                        m_InternalData);
-//     int retval = 0;
-//
-//     unique_ptr<const CBlastOptionsMemento> opts_memento
-//         (m_Options->CreateSnapshot());
-//     BLAST_SequenceBlk* queries = m_InternalData->m_Queries;
-//     LookupTableOptions * lut_options = opts_memento->m_LutOpts;
-//     BlastInitialWordOptions * word_options = opts_memento->m_InitWordOpts;
-//
-//     // Query splitting data structure (used only if applicable)
-//     CRef<SBlastSetupData> setup_data(new SBlastSetupData(m_QueryFactory, m_Options));
-//     CRef<CQuerySplitter> query_splitter = setup_data->m_QuerySplitter;
-//     if (query_splitter->IsQuerySplit()) {
-//
-//         CRef<CSplitQueryBlk> split_query_blk = query_splitter->Split();
-//
-//         for (Uint4 i = 0; i < query_splitter->GetNumberOfChunks(); i++) {
-//             try {
-//                 CRef<IQueryFactory> chunk_qf =
-//                     query_splitter->GetQueryFactoryForChunk(i);
-//                 _TRACE("Query chunk " << i << "/" <<
-//                        query_splitter->GetNumberOfChunks());
-//                 CRef<SInternalData> chunk_data =
-//                     SplitQuery_CreateChunkData(chunk_qf, m_Options,
-//                                                m_InternalData,
-//                                                GetNumberOfThreads());
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1428-1443
-// ```c++
-//
-//        if (seq_arg.seq->length < min_subj_seq_length) {
-//            BlastSeqSrcReleaseSequence(seq_src, &seq_arg);
-//            continue;
-//        }
-//
-//        if (db_length == 0) {
-//            /* This is not a database search, hence need to recalculate and save
-//             the effective search spaces and length adjustments for all
-//             queries based on the length of the current single subject
-//             sequence. */
-//            if ((status = BLAST_OneSubjectUpdateParameters(program_number,
-//                           seq_arg.seq->length, score_options, query_info,
-//                           sbp, hit_params, word_params,
-//                           eff_len_params)) != 0)
-//               return status;
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:491-555
-// ```c++
-//         BlastInitHitListReset(init_hitlist);
-//
-//         if (aux_struct->WordFinder) {
-//             aux_struct->WordFinder(subject, query, query_info, lookup, matrix,
-//                                    word_params, aux_struct->ewp,
-//                                    aux_struct->offset_pairs,
-//                                    kScanSubjectOffsetArraySize,
-//                                    init_hitlist, ungapped_stats);
-//
-//             if (init_hitlist->total == 0) continue;
-//         }
-//
-//         if (score_options->gapped_calculation) {
-//             Int4 prot_length = 0;
-//             if (score_options->is_ooframe) {
-//                 /* Convert query offsets in all HSPs into the mixed-frame
-//                    coordinates */
-//                 s_TranslateHSPsToDNAPCoord(program_number, init_hitlist,
-//                        query_info, subject->frame, orig_length, backup.offset);
-//                 if (kTranslatedSubject) {
-//                     prot_length = subject->length;
-//                     subject->length = orig_length;
-//                 }
-//             }
-//         /** NB: If queries are concatenated, HSP offsets must be adjusted
-//           * inside the following function call, so coordinates are
-//           * relative to the individual contexts (i.e. queries, strands or
-//           * frames). Contexts should also be filled in HSPs when they
-//           * are saved.
-//           */
-//         /* fence_hit is null, since this is only for prelim stage. */
-//         if (aux_struct->GetGappedScore) {
-//             status = aux_struct->GetGappedScore(program_number, query,
-//                     query_info,
-//                     subject, gap_align, score_params, ext_params, hit_params,
-//                     word_params, init_hitlist, &hsp_list, gapped_stats, NULL);
-//         }
-//         else if (aux_struct->JumperGapped) {
-//             status = aux_struct->JumperGapped(subject, query, query_info,
-//                                               lookup, word_params,
-//                                               score_params, hit_params,
-//                                               aux_struct->offset_pairs,
-//                                               aux_struct->mapper_wordhits,
-//                                               kScanSubjectOffsetArraySize,
-//                                               gap_align, init_hitlist,
-//                                               &hsp_list, ungapped_stats,
-//                                               gapped_stats);
-//         }
-//         if (status) break;
-//
-//         /* No need to do this for short reads */
-//         if (aux_struct->GetGappedScore) {
-//
-//             /* Removes redundant HSPs. */
-//             Blast_HSPListPurgeHSPsWithCommonEndpoints(program_number, hsp_list, TRUE);
-//
-//             /* For nucleotide search, if match score is = 2, the odd scores
-//                are rounded down to the nearest even number. */
-// #if 0
-//             Blast_HSPListAdjustOddBlastnScores(hsp_list, score_options->gapped_calculation, gap_align->sbp);
-// #endif
-//
-//         }
-//
-//         Blast_HSPListSortByScore(hsp_list);
-// ```
 // Only the tests call it (not `pub`: a subject's `lowercase_masks` past its letters would give the
 // scan ranges outside the subject).
 #[cfg(test)]
@@ -325,55 +106,20 @@ pub(crate) fn search_preliminary(
     options: &ResolvedOptions,
 ) -> Result<()> {
     crate::utils::threading::with_search_pool(options.num_threads as usize, "BLASTX", |pool| {
-        search_core(records, subjects.into(), options, &mut Discard, pool, None)
+        search_core(
+            records,
+            subjects.into(),
+            options,
+            &mut Discard,
+            pool,
+            None,
+            None,
+        )
     })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:491-526
-// ```c++
-//         BlastInitHitListReset(init_hitlist);
-//
-//         if (aux_struct->WordFinder) {
-//             aux_struct->WordFinder(subject, query, query_info, lookup, matrix,
-//                                    word_params, aux_struct->ewp,
-//                                    aux_struct->offset_pairs,
-//                                    kScanSubjectOffsetArraySize,
-//                                    init_hitlist, ungapped_stats);
-//
-//             if (init_hitlist->total == 0) continue;
-//         }
-//
-//         if (score_options->gapped_calculation) {
-//             Int4 prot_length = 0;
-//             if (score_options->is_ooframe) {
-//                 /* Convert query offsets in all HSPs into the mixed-frame
-//                    coordinates */
-//                 s_TranslateHSPsToDNAPCoord(program_number, init_hitlist,
-//                        query_info, subject->frame, orig_length, backup.offset);
-//                 if (kTranslatedSubject) {
-//                     prot_length = subject->length;
-//                     subject->length = orig_length;
-//                 }
-//             }
-//         /** NB: If queries are concatenated, HSP offsets must be adjusted
-//           * inside the following function call, so coordinates are
-//           * relative to the individual contexts (i.e. queries, strands or
-//           * frames). Contexts should also be filled in HSPs when they
-//           * are saved.
-//           */
-//         /* fence_hit is null, since this is only for prelim stage. */
-//         if (aux_struct->GetGappedScore) {
-//             status = aux_struct->GetGappedScore(program_number, query,
-//                     query_info,
-//                     subject, gap_align, score_params, ext_params, hit_params,
-//                     word_params, init_hitlist, &hsp_list, gapped_stats, NULL);
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
-// ```c
-//     /* iterate over all subject sequences */
-//     while ( (seq_arg.oid = BlastSeqSrcIteratorNext(seq_src, itr))
-//            != BLAST_SEQSRC_EOF) {
-// ```
 // NCBI scans the subjects one after another in this loop. A pool of 2+ threads scans this many
 // consecutive subjects per worker in a wave (on its own diagonal table). Only the unit of parallel
 // work changes.
@@ -407,9 +153,13 @@ pub(crate) fn search_core(
     sink: &mut impl PreliminarySink,
     pool: &crate::utils::threading::SearchPool<'_>,
     prep: Option<UnitPrep>,
+    scan_end: Option<&dyn Fn()>,
 ) -> Result<()> {
     let past_head = std::cell::Cell::new(false);
-    x_search_core(records, subjects, options, sink, pool, prep, &past_head).map_err(|error| {
+    x_search_core(
+        records, subjects, options, sink, pool, prep, scan_end, &past_head,
+    )
+    .map_err(|error| {
         if past_head.get() {
             subjects.x_past_head(error)
         } else {
@@ -427,31 +177,12 @@ fn x_search_core(
     sink: &mut impl PreliminarySink,
     pool: &crate::utils::threading::SearchPool<'_>,
     prep: Option<UnitPrep>,
+    scan_end: Option<&dyn Fn()>,
     past_head: &std::cell::Cell<bool>,
 ) -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_multiseq.cpp:175-181
-    // ```c++
-    //     if(dbscan_mode)
-    //     {
-    // 	ITERATE(vector<BLAST_SequenceBlk*>, iter, m_ivSeqBlkVec)
-    // 	{
-    //             m_iTotalLength += (Int8) (*iter)->length;
-    // 	}
-    //     }
-    // ```
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:53-54
-    // ```c++
-    // /** Split subject sequences if longer than this */
-    // #define MAX_DBSEQ_LEN 5000000
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-250
-    // ```c++
-    //     if (backup->offset + MAX_DBSEQ_LEN <
-    //         backup->hard_ranges[backup->hm_index].right) {
-    //
-    //         subject->length = MAX_DBSEQ_LEN;
-    //         backup->next = backup->offset + MAX_DBSEQ_LEN - dbseq_chunk_overlap;
-    // ```
     // LOSAT does not split a subject; a batch that is searched refuses longer ones (below).
     let longest_subject = subjects.longest_length();
     let numbers = subjects.numbers()?;
@@ -461,12 +192,6 @@ fn x_search_core(
     let x_containment = sink.x_wants_containment();
     use super::x_timing::Batch as XBatch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:138-150
-    // ```c++
-    //     CRef<SBlastSetupData> retval(new SBlastSetupData(qf, options));
-    //     ...
-    //     // 1. Initialize the query data (borrow it from the factory)
-    //     CRef<ILocalQueryData> query_data(qf->MakeLocalQueryData(&*options));
-    // ```
     // NCBI's query splitter reads its sizes (`SBlastSetupData`, `CQuerySplitter`) before the
     // batch's queries are set up, so their errors come before the setup's (an empty query's
     // `Sequence contains no data`), also for a batch that is not searched. `records` are one
@@ -476,7 +201,19 @@ fn x_search_core(
             .and_then(|prep| prep.prepared.reader_shape.as_deref())
             .map_or(records.len(), |shape| shape.query_count),
     )?;
-    let ranges = batch_ranges(records, BATCH_SIZE);
+    let ranges = unit_ranges(records, options, subjects.seqdb());
+    // Dispatch point (LOSAT_X_BXCAPFILL, LOSAT_X_BXBUILDPAR, in the strict set): a reader batch
+    // searched whole is left the threads of its places (x_bx_mem::whole_batch_threads) for its
+    // contexts' blocks, its lookup table's build and its subjects. `None` for every other unit.
+    #[cfg(feature = "parallel")]
+    let x_whole = x_bx_mem::whole_batch_threads(
+        pool,
+        options,
+        subjects.len(),
+        super::query_setup::unit_places(records, options, subjects.seqdb()),
+    );
+    #[cfg(not(feature = "parallel"))]
+    let x_whole: Option<usize> = None;
     // The units of a reader batch (`records`) are prepared first, together, and the values NCBI
     // takes of the whole query batch are reduced (`reader_batch.rs`); each unit is then searched
     // from its preparation. A caller that searches the units one by one has prepared them
@@ -504,29 +241,12 @@ fn x_search_core(
             None => {
                 let UnitPrep {
                     prepared, params, ..
-                } = super::reader_batch::prepare_lone_unit(queries, options)?;
+                } = super::reader_batch::prepare_lone_unit(queries, options, x_whole.is_some())?;
                 (prepared, params)
             }
         };
         super::x_timing::batch(XBatch::QuerySetup, x_t);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:176-181,202-210
-        // ```c++
-        //
-        //     int status = m_PrelimSearch->CheckInternalData();
-        //     if (status != 0)
-        //     {
-        //          // Search was not run, but we send back an empty CSearchResultSet.
-        //          CRef<ILocalQueryData> local_query_data = m_QueryFactory->MakeLocalQueryData(m_Opts);
-        //               msg_vec.push_back(q_msg);
-        //               seqid_vec.push_back(query_id);
-        //               CRef<objects::CSeq_align_set> tmp_align;
-        //               sa_vec.push_back(tmp_align);
-        //               pair<double, double> tmp_pair(-1.0, -1.0);
-        //               CRef<CBlastAncillaryData>  tmp_ancillary_data(new CBlastAncillaryData(tmp_pair, tmp_pair, tmp_pair, 0));
-        //               ancill_vec.push_back(tmp_ancillary_data);
-        //
-        //               for(unsigned int i =1; i < num_subjects; i++)
-        // ```
         if !full_params.iter().any(|p| p.valid) {
             for context in &mut full.contexts {
                 context.is_valid = false;
@@ -534,6 +254,13 @@ fn x_search_core(
             sink.unsearched_batch(range.start, &full, &full_params)?;
             continue;
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:232-236
+        // NCBI's search of a batch that it splits stops at its chunks first (`split::chunk_stops`:
+        // chunks left without a query, a first chunk that would be split again), before the
+        // database's errors and the setup's below (2.17.0 probe of line RG item X-short-bat-2:
+        // also on a database whose sequences cannot be read), after the reports of the batches
+        // before.
+        split::chunk_stops(queries, &full, options, sizes)?;
         // NCBI reads the database's sequences in the preliminary search of the first batch
         // with a valid context (batches without one are not searched, above). The subjects are
         // checked there too, after the split sizes and the setup of the queries, whose errors
@@ -545,8 +272,11 @@ fn x_search_core(
             "BLASTX preliminary requires a protein subject"
         );
         // The refusal of a database sequence (`database::too_long`): the `-subject` record is
-        // named by its number in the file (`Subject_N`).
-        if longest_subject > super::database::MAX_DBSEQ_LEN {
+        // named by its number in the file (`Subject_N`). With `-db_hard_mask`, the hard-chunk loop
+        // splits and merges subjects longer than `MAX_DBSEQ_LEN`.
+        if longest_subject > super::database::MAX_DBSEQ_LEN
+            && !options.db_mask.as_ref().is_some_and(|mask| mask.is_hard())
+        {
             return Err(match &subjects {
                 Subjects::Fasta(records) => {
                     let (index, length) = records
@@ -558,9 +288,14 @@ fn x_search_core(
                     super::database::too_long(
                         format_args!("subject sequence {}", index + 1),
                         length,
+                        options.app.name(),
                     )
                 }
-                _ => super::database::too_long("a database sequence", longest_subject),
+                _ => super::database::too_long(
+                    "a database sequence",
+                    longest_subject,
+                    options.app.name(),
+                ),
             });
         }
         if subjects.is_unreadable() {
@@ -574,15 +309,6 @@ fn x_search_core(
         let mut x_raw_params = ka_once_on().then(|| full_params.clone());
         effective_lengths(&full, &mut full_params, options, db_length, db_count, None)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2781-2787
-        // ```c++
-        //       sbp->kbp_std[context] = kbp = Blast_KarlinBlkNew();
-        //       loop_status = Blast_KarlinBlkUngappedCalc(kbp, sbp->sfp[context]);
-        //       if (loop_status) {
-        //           contexts[context].is_valid = FALSE;
-        //           sbp->sfp[context] = Blast_ScoreFreqFree(sbp->sfp[context]);
-        //           sbp->kbp_std[context] = Blast_KarlinBlkFree(sbp->kbp_std[context]);
-        //           if (!Blast_QueryIsTranslated(program) ) {
-        // ```
         for (context, p) in full.contexts.iter_mut().zip(&full_params) {
             context.is_valid = p.valid;
         }
@@ -600,14 +326,16 @@ fn x_search_core(
             None => full_params.iter().map(|p| p.search_space).collect(),
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-222
-        // ```c++
-        //     CEffectiveSearchSpacesMemento eff_memento(m_Options);
-        //     SplitQuery_SetEffectiveSearchSpace(m_Options, m_QueryFactory,
-        //                                        m_InternalData);
-        //     int retval = 0;
-        // ```
         sink.batch_start(range.start, &full, &full_params)?;
         let mut chunks = split_queries(queries, &full, options, sizes)?;
+        // An overlap that is not a multiple of 3 moves the HSPs of the chunks after the first onto
+        // other frames: refused where the search would read the subjects, with a subject in hand
+        // and sequences that can be read (else NCBI's report or its read error stays).
+        if let Some(refusal) = split::out_of_frame(&chunks, sizes, options) {
+            if !subjects.is_empty() && subjects.sequence_file_read_error().is_none() {
+                return Err(refusal);
+            }
+        }
         // The statistics of each subject read the options' spaces of the whole query by each
         // chunk's context index (`s_GetEffectiveSearchSpaceForContext`, blast_setup.c:676-697).
         if subjects.per_subject() {
@@ -618,12 +346,6 @@ fn x_search_core(
         }
         super::x_timing::batch(XBatch::Setup, x_t);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:233-236
-        // ```c++
-        //     if (query_splitter->IsQuerySplit()) {
-        //
-        //         CRef<CSplitQueryBlk> split_query_blk = query_splitter->Split();
-        //
-        // ```
         let is_split = chunks.len() > 1;
         // With a pool of 2+ threads: one job per query chunk instead of one per
         // subject.  NCBI c++/src/algo/blast/api/prelim_stage.cpp:235-271 searches
@@ -631,24 +353,6 @@ fn x_search_core(
         // them; here a wave of chunks is searched on the pool and then written
         // to the sink in chunk order, subject by subject, as before.
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:237-271
-        // ```c
-        //         for (Uint4 i = 0; i < query_splitter->GetNumberOfChunks(); i++) {
-        // ...
-        //                 CRef<SInternalData> chunk_data =
-        //                     SplitQuery_CreateChunkData(chunk_qf, m_Options,
-        //                                                m_InternalData,
-        //                                                GetNumberOfThreads());
-        // ...
-        //                 if (IsMultiThreaded()) {
-        //                      x_LaunchMultiThreadedSearch(*chunk_data);
-        //                 } else {
-        //                     retval =
-        //                         CPrelimSearchRunner(*chunk_data, opts_memento.get())();
-        // ...
-        //                 BlastHSPStreamMerge(split_query_blk->GetCStruct(), i,
-        //                                 chunk_data->m_HspStream->GetPointer(),
-        //                                 m_InternalData->m_HspStream->GetPointer());
-        // ```
         // NCBI searches the query chunks one after another and relates them only in
         // BlastHSPStreamMerge. With a pool of 2+ threads a wave of chunks is searched on the pool
         // (x_compute_chunk) and written to the sink in chunk order below. Each chunk is searched
@@ -675,7 +379,7 @@ fn x_search_core(
             // Dispatch point (LOSAT_X_BXBUILDPAR, in the strict set): a capped wave's chunks build
             // their tables on the threads the cap leaves each (x_bx_mem.rs).
             let x_parts =
-                x_bx_mem::build_parts(pool, options, x_cap.is_some(), subjects.len(), false);
+                x_bx_mem::build_parts(pool, options, x_cap.is_some(), subjects.len(), false, None);
             let mut x_next = 0;
             while x_next < chunks.len() {
                 let x_wave = x_cap.map(|(k, _)| x_bx_mem::chunk_wave(pool, k));
@@ -703,11 +407,6 @@ fn x_search_core(
                         .collect()
                 });
                 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:269-271
-                // ```c
-                //                 BlastHSPStreamMerge(split_query_blk->GetCStruct(), i,
-                //                                 chunk_data->m_HspStream->GetPointer(),
-                //                                 m_InternalData->m_HspStream->GetPointer());
-                // ```
                 // Replay in chunk order: the sink sees chunk_start, each subject and chunk_end in
                 // the same order as the serial chunk loop below.
                 for (chunk, computed) in wave_chunks.iter().zip(computed) {
@@ -801,16 +500,6 @@ fn x_search_core(
         };
         for chunk in chunks {
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:237-244
-            // ```c++
-            //         for (Uint4 i = 0; i < query_splitter->GetNumberOfChunks(); i++) {
-            //             try {
-            //                 CRef<IQueryFactory> chunk_qf =
-            //                     query_splitter->GetQueryFactoryForChunk(i);
-            //                 _TRACE("Query chunk " << i << "/" <<
-            //                        query_splitter->GetNumberOfChunks());
-            //                 CRef<SInternalData> chunk_data =
-            //                     SplitQuery_CreateChunkData(chunk_qf, m_Options,
-            // ```
             sink.chunk_start(&chunk)?;
             let batch = &chunk.prepared;
             // Dispatch point (LOSAT_X_BXKAONCE, in the strict set): the one chunk of a batch that
@@ -821,14 +510,8 @@ fn x_search_core(
             // blocks kept above are its result. The chunks of a split batch have sequences of
             // their own and keep `score_block`.
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:243-246
-            // ```c++
-            //                 CRef<SInternalData> chunk_data =
-            //                     SplitQuery_CreateChunkData(chunk_qf, m_Options,
-            //                                                m_InternalData,
-            //                                                GetNumberOfThreads());
-            // ```
             // NCBI computes the query's score block once in setup, and a chunk's own only for a
-            // split query (the loop this is in runs only `if (query_splitter->IsQuerySplit())`).
+            // split query (the loop this is in runs only when `query_splitter->IsQuerySplit()` is true).
             let mut params = match x_raw_params.take() {
                 Some(raw) if !is_split => {
                     crate::utils::xreach::x_reach!("LOSAT_X_BXKAONCE", true);
@@ -842,44 +525,17 @@ fn x_search_core(
                 }
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:277-288
-            // ```c++
-            //             } catch (const CBlastException& e) {
-            //                 // This error message is safe to ignore for a given chunk,
-            //                 // because the chunks might end up producing a region of
-            //                 // the query for which ungapped Karlin-Altschul blocks
-            //                 // cannot be calculated
-            //                 const string err_msg1("search cannot proceed due to errors "
-            //                                      "in all contexts/frames of query "
-            //                                      "sequences");
-            //                 const string err_msg2(kBlastErrMsg_CantCalculateUngappedKAParams);
-            //                 if (e.GetMsg().find(err_msg1) == NPOS && e.GetMsg().find(err_msg2) == NPOS) {
-            //                     throw;
-            //                 }
-            // ```
             if !params.iter().any(|p| p.valid) {
                 continue;
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:685-696
-            // ```c++
-            //         if (context_index != 0) {
-            //             Blast_MessageWrite(blast_message, eBlastSevWarning, context_index,
-            //                     "One search space is being used for multiple sequences");
-            //         }
-            //         retval = eff_len_options->searchsp_eff[0];
-            //     } else if (eff_len_options->num_searchspaces > 1) {
-            //         ASSERT(context_index < eff_len_options->num_searchspaces);
-            //         retval = eff_len_options->searchsp_eff[context_index];
-            //     } else {
-            //         abort();    /* should never happen */
-            //     }
-            //     return retval;
-            // ```
             let x_t = super::x_timing::lap();
             let fixed_spaces = &spaces;
             // Dispatch point (LOSAT_X_BXBUILDPAR, in the strict set): a batch of the capped batch
             // flow builds its table on the threads the cap leaves it (x_bx_mem.rs).
             #[cfg(feature = "parallel")]
-            let x_parts = x_bx_mem::build_parts(pool, options, false, subjects.len(), true);
+            let x_parts =
+                x_bx_mem::build_parts(pool, options, false, subjects.len(), true, x_whole);
             #[cfg(not(feature = "parallel"))]
             let x_parts = 1;
             let lookup = BxLookup::x_new_in_parts(batch, &params, options, x_parts)?;
@@ -887,17 +543,6 @@ fn x_search_core(
             let xdrop =
                 subject_parameters(batch, &mut params, options, numbers, Some(fixed_spaces))?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-180
-            // ```c++
-            //     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-            //         (*thread)->Run();
-            //     }
-            //
-            //     // ... and wait for the threads to finish
-            //     Uint8 retv(0);
-            //     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-            //         void * result(0);
-            //         (*thread)->Join(&result);
-            // ```
             // utils::threading owns the search pool; each slot retains its own
             // diagonal table across bounded O(worker-count) reduction windows.
             // Caller/collector/Kappa state remains serial in the original OID order.
@@ -907,11 +552,6 @@ fn x_search_core(
             // would mean a fork-join for every `threads` subjects, each shorter than the
             // fork-join itself.
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
-            // ```c
-            //     /* iterate over all subject sequences */
-            //     while ( (seq_arg.oid = BlastSeqSrcIteratorNext(seq_src, itr))
-            //            != BLAST_SEQSRC_EOF) {
-            // ```
             // A worker scans `X_BX_CHUNK` consecutive subjects one after another, as the
             // serial loop does on the single table. Scheduling only.
             let wave_size = if pool.enabled() {
@@ -920,7 +560,7 @@ fn x_search_core(
                 1
             };
             #[cfg(feature = "parallel")]
-            let x_flow_k = x_subject_flow::chosen(pool, options, subjects);
+            let x_flow_k = x_subject_flow::chosen(pool, options, subjects, x_whole);
             // Dispatch point (LOSAT_X_BXDIAGKEEP, in the strict set): the flow's helpers run on the
             // tables their threads keep (x_bx_mem.rs); only where the flow searches the subjects
             // (the waves below then have nothing to do).
@@ -964,9 +604,9 @@ fn x_search_core(
             let x_flowed = if let Some(x_k) = x_flow_k {
                 let x_t = super::x_timing::lap();
                 // Dispatch point (LOSAT_X_BXCAPFILL, in the strict set): a batch of one task of the
-                // capped batch flow has helpers for the threads the cap leaves it
-                // (x_bx_mem::flow_threads).
-                let x_threads = x_bx_mem::flow_threads(pool, options, subjects.len());
+                // capped batch flow has helpers for the threads the cap leaves it, a reader batch
+                // searched whole for the threads of its places (x_bx_mem::flow_threads).
+                let x_threads = x_bx_mem::flow_threads(pool, options, subjects.len(), x_whole);
                 let helper_tables = if x_keep {
                     (1..x_threads)
                         .map(|_| {
@@ -994,7 +634,7 @@ fn x_search_core(
                     helper_tables,
                     xdrop,
                     x_containment,
-                    x_bx_mem::in_capped_batch(pool),
+                    x_bx_mem::in_capped_batch(pool) || x_whole.is_some(),
                     sink,
                 )?;
                 super::x_timing::batch(XBatch::ScanPar, x_t);
@@ -1038,14 +678,6 @@ fn x_search_core(
                         if pool.enabled() {
                             pool.install(|| {
                                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413,1469-1470
-                                // ```c
-                                //     /* iterate over all subject sequences */
-                                //     while ( (seq_arg.oid = BlastSeqSrcIteratorNext(seq_src, itr))
-                                //            != BLAST_SEQSRC_EOF) {
-                                // ...
-                                //       status =
-                                //           s_BlastSearchEngineCore(program_number, query, query_info,
-                                // ```
                                 // Each worker runs compute_subject for its `X_BX_CHUNK`
                                 // subjects in order; the results are flattened in subject order.
                                 let x_k = X_BX_CHUNK;
@@ -1124,44 +756,7 @@ fn x_search_core(
                     }
                     let SubjectComputation { raw, purged, .. } = computed;
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-899
-                    // ```c++
-                    //     if (hit_params->link_hsp_params) {
-                    //         status = BLAST_LinkHsps(program_number, hsp_list_out, query_info,
-                    //                   subject->length, gap_align->sbp, hit_params->link_hsp_params,
-                    //                   score_options->gapped_calculation);
-                    //     } else if (!Blast_ProgramIsPhiBlast(program_number)
-                    //            && !(isRPS && !sbp->gbp)
-                    //            /* do not calculate E-values for mapping */
-                    //            && program_number != eBlastTypeMapping ) {
-                    //         /* Calculate e-values for all HSPs. Skip this step
-                    //            for PHI or RPS with old FSC, since calculating the E values
-                    //            requires precomputation that has not been done yet */
-                    //         double scale_factor = 1.0;
-                    //         if (isRPS) {
-                    //             scale_factor = score_params->scale_factor;
-                    //         }
-                    //         Blast_HSPListGetEvalues(program_number, query_info,
-                    //                                          stat_length, hsp_list_out,
-                    //                                          score_options->gapped_calculation,
-                    //                                          isRPS, gap_align->sbp, 0, scale_factor);
-                    //     }
-                    //
-                    //    /* Use score threshold rather than evalue if
-                    //     * matrix_only_scoring is used.  -RMH-
-                    //     */
-                    //     if ( sbp->matrix_only_scoring )
-                    //     {
-                    //         status = Blast_HSPListReapByRawScore(hsp_list_out, hit_options);
-                    //     }else {
-                    //        /* Discard HSPs that don't pass the e-value test. */
-                    //         status = s_Blast_HSPListReapByPrelimEvalue(hsp_list_out, hit_params);
-                    // ```
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
-                    // ```c++
-                    //             Blast_HSPListAdjustOddBlastnScores(hsp_list, score_options->gapped_calculation, gap_align->sbp);
-                    // #endif
-                    //
-                    // ```
                     if options.gapped && !raw.is_empty() {
                         sink.preliminary_purge(oid, &raw, &purged)?;
                     }
@@ -1170,30 +765,20 @@ fn x_search_core(
                 super::x_timing::batch(XBatch::Replay, x_t_replay);
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:268-271
-            // ```c++
-            //                 _ASSERT(chunk_data->m_HspStream->GetPointer());
-            //                 BlastHSPStreamMerge(split_query_blk->GetCStruct(), i,
-            //                                 chunk_data->m_HspStream->GetPointer(),
-            //                                 m_InternalData->m_HspStream->GetPointer());
-            // ```
             let x_t = super::x_timing::lap();
             sink.chunk_end(&chunk, is_split)?;
             super::x_timing::batch(XBatch::ChunkEnd, x_t);
         }
+        // No NCBI counterpart (scheduling only): the scan of the batch has ended. The chunk loop's
+        // lookup tables and diagonal tables are dropped (a thread's kept table,
+        // `x_bx_mem::XDiagSlot`, waits in that thread for its next scan), so the batch end below
+        // (the redo and the traceback) holds the batch's matches and no table of its letters. The
+        // batch flow gives back the unit's places here (`native.rs`, `x_flow`).
+        if let Some(scan_end) = scan_end {
+            scan_end();
+        }
         // full preparation retains full DNA lengths, masked/nomask bytes and ordinal.
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:292-301
-        // ```c++
-        //         // Restore the full query sequence for the traceback stage!
-        //         if (m_InternalData->m_Queries == NULL) {
-        //             CRef<ILocalQueryData> query_data
-        //                 (m_QueryFactory->MakeLocalQueryData(&*m_Options));
-        //             // Query masking info is calculated as a side-effect
-        //             CBlastScoreBlk sbp
-        //                 (CSetupFactory::CreateScoreBlock(opts_memento.get(), query_data,
-        //                                         NULL, m_Messages, NULL, NULL));
-        //             m_InternalData->m_Queries = query_data->GetSequenceBlk();
-        //         }
-        // ```
         let x_t = super::x_timing::lap();
         sink.batch_end(&full, &full_params)?;
         super::x_timing::batch(XBatch::BatchEnd, x_t);
@@ -1204,40 +789,10 @@ fn x_search_core(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-179
-// ```c++
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         (*thread)->Run();
-//     }
-//
-//     // ... and wait for the threads to finish
-//     Uint8 retv(0);
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         void * result(0);
-// ```
 // Only independent seed/extension state belongs to workers. Existing LOSAT
 // utils::threading owns pool lifetime; all sink state is replayed by input OID.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:243-260
-// ```c
-//                 CRef<SInternalData> chunk_data =
-//                     SplitQuery_CreateChunkData(chunk_qf, m_Options,
-//                                                m_InternalData,
-//                                                GetNumberOfThreads());
-// ...
-//                 CRef<ILocalQueryData> query_data(
-//                         chunk_qf->MakeLocalQueryData( &*m_Options ) );
-// ...
-//                 if (IsMultiThreaded()) {
-//                      x_LaunchMultiThreadedSearch(*chunk_data);
-//                 } else {
-//                     retval =
-//                         CPrelimSearchRunner(*chunk_data, opts_memento.get())();
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
-// ```c
-//     /* iterate over all subject sequences */
-//     while ( (seq_arg.oid = BlastSeqSrcIteratorNext(seq_src, itr))
-//            != BLAST_SEQSRC_EOF) {
-// ```
 // x_compute_chunk is everything the serial chunk loop does for one chunk before it writes to the
 // sink: the chunk's scoring parameters, lookup table, diagonal table, subject parameters and the
 // subject loop. The code is the same; it returns the results instead of writing them to the sink.
@@ -1306,11 +861,24 @@ fn x_compute_chunk(
     Ok(Some((params, results)))
 }
 
+// `-db_soft_mask` and `-db_hard_mask` (series NP, M4b): the search of a masked database sequence.
+#[path = "search_db_masked.rs"]
+mod db_masked;
+
 struct SubjectComputation {
     raw: Vec<PreliminaryHsp>,
     purged: Vec<PreliminaryHsp>,
     containment: Vec<(PreliminaryHsp, bool)>,
     prepared_link: Option<crate::core::link_hsps::LinkCutoffs>,
+}
+
+/// A piece of a database sequence that a search with `-db_soft_mask` or `-db_hard_mask` scans in
+/// place of the sequence (`search_db_masked.rs`): its letters with the sentinel after them (and
+/// before them too for a batch with `x_ungap_sent`), and its scan ranges (`None`: every word).
+#[derive(Clone, Copy)]
+struct SubjectPiece<'a> {
+    buffer: &'a [u8],
+    ranges: Option<&'a [(i32, i32)]>,
 }
 
 #[cfg(feature = "parallel")]
@@ -1335,16 +903,6 @@ impl SubjectComputation {
     }
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-179
-// ```c++
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         (*thread)->Run();
-//     }
-//
-//     // ... and wait for the threads to finish
-//     Uint8 retv(0);
-//     NON_CONST_ITERATE(TBlastThreads, thread, the_threads) {
-//         void * result(0);
-// ```
 // Only independent seed/extension state belongs to workers. Existing LOSAT
 // utils::threading owns pool lifetime; all sink state is replayed by input OID.
 #[allow(clippy::too_many_arguments)]
@@ -1358,6 +916,7 @@ fn compute_subject(
     xdrop: i32,
     oid: usize,
     x_containment: bool,
+    piece: Option<SubjectPiece<'_>>,
 ) -> Result<SubjectComputation> {
     compute_subject_with(
         super::seed::Blosum62Bx,
@@ -1370,6 +929,7 @@ fn compute_subject(
         xdrop,
         oid,
         x_containment,
+        piece,
     )
 }
 
@@ -1388,6 +948,7 @@ fn compute_subject_of(
     xdrop: i32,
     oid: usize,
     x_containment: bool,
+    piece: Option<SubjectPiece<'_>>,
 ) -> Result<SubjectComputation> {
     compute_subject_with(
         super::seed::MatrixBx::of(options.scoring),
@@ -1400,6 +961,7 @@ fn compute_subject_of(
         xdrop,
         oid,
         x_containment,
+        piece,
     )
 }
 
@@ -1407,7 +969,7 @@ fn compute_subject_of(
 /// parameters `params`, or, where NCBI computes the statistics of each subject (the batch's
 /// `subject_option_spaces`, a database length of 0), with the subject's own
 /// (`compute_own_subject`): one test of the batch per subject on the default path.
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1428-1443 (quoted above
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1428-1443 (cited above
 // `search_preliminary`): the subject's own statistics before its scan.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
@@ -1463,6 +1025,24 @@ fn compute_subject_scored(
     oid: usize,
     x_containment: bool,
 ) -> Result<SubjectComputation> {
+    // `-db_soft_mask` and `-db_hard_mask` (`search_db_masked.rs`): one test of the options per
+    // subject on the default path.
+    if let Some(mask) =
+        crate::algorithm::common::db_mask_search::SearchMask::of(options.db_mask.as_ref())
+    {
+        return db_masked::compute_masked_subject(
+            subjects,
+            batch,
+            params,
+            options,
+            lookup,
+            diagonals,
+            xdrop,
+            oid,
+            x_containment,
+            mask,
+        );
+    }
     if options.scoring == crate::config::ScoringMatrix::Blosum62 {
         compute_subject(
             subjects,
@@ -1474,6 +1054,7 @@ fn compute_subject_scored(
             xdrop,
             oid,
             x_containment,
+            None,
         )
     } else {
         compute_subject_of(
@@ -1486,6 +1067,7 @@ fn compute_subject_scored(
             xdrop,
             oid,
             x_containment,
+            None,
         )
     }
 }
@@ -1535,7 +1117,7 @@ fn compute_own_subject(
         oid,
         x_containment,
     )?;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1448-1455 (quoted at
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1448-1455 (cited at
     // `compute_subject_with`): a reader batch searched in units (`reader_batch.rs`) links with
     // `cutoff_score_min` of the word parameters, the minimum over the batch's contexts
     // (blast_parameters.c:401-416, `parameters::subject_word_cutoff_min`) at the subject's length.
@@ -1559,7 +1141,11 @@ fn compute_own_subject(
 }
 
 /// The body of [`compute_subject`] with the matrix of `scoring`: BLOSUM62's stages are today's
-/// functions (`BxScoring::BLOSUM62`), another matrix's their instances for it.
+/// functions (`BxScoring::BLOSUM62`), another matrix's their instances for it. With `piece`, the
+/// search of a piece of a masked database sequence (`search_db_masked.rs`: the whole sequence over
+/// its soft ranges, or a hard chunk, whose link cutoffs of the chunk's length are not read); the
+/// masked search calls these bodies (no code placement in NCBI), so that the stages keep one call
+/// site each and stay inlined here.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn compute_subject_with<S: super::seed::BxScoring>(
@@ -1573,31 +1159,39 @@ fn compute_subject_with<S: super::seed::BxScoring>(
     xdrop: i32,
     oid: usize,
     x_containment: bool,
+    piece: Option<SubjectPiece<'_>>,
 ) -> Result<SubjectComputation> {
     #[cfg(feature = "blastx-worker-probe")]
     worker_probe("start", oid);
     let mut containment = Vec::new();
     // EXPERIMENT (LOSAT_X_BXUNGAPSENT): for a batch on the path of the seed loops' sentinel walks,
     // the subject with the sentinel before its residues too (`blastx/x_ungap_sent.rs`);
-    // `encoded` is the same bytes either way.
+    // `encoded` is the same bytes either way. A masked sequence's piece brings its own.
     let x_lead = batch.x_ungap_sent;
-    let x_buffer = if x_lead {
-        subjects.x_encoded_with_sentinels(oid)
-    } else {
-        subjects.encoded_with_sentinel(oid)
+    let x_buffer = match piece {
+        Some(piece) => std::borrow::Cow::Borrowed(piece.buffer),
+        None if x_lead => subjects.x_encoded_with_sentinels(oid),
+        None => subjects.encoded_with_sentinel(oid),
     };
     let encoded: &[u8] = &x_buffer[usize::from(x_lead)..];
     // `subjects.length(oid)` for every kind of subjects: the residues before the sentinel byte (a
     // database read in blocks then looks the subject up once).
     let subject_length = encoded.len() - 1;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
+    // A subject with no searchable letters (`BlastSeqSrcGetSequence` returns <= 0, including
+    // empty proteins and proteins of `>= 2^31` residues) is skipped without scanning or advancing
+    // the diagonal table.
+    if subject_length == 0 && piece.is_none() {
+        #[cfg(feature = "blastx-worker-probe")]
+        worker_probe("finish", oid);
+        return Ok(SubjectComputation {
+            raw: Vec::new(),
+            purged: Vec::new(),
+            containment,
+            prepared_link: None,
+        });
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1451-1455
-    // ```c++
-    //       if (hit_params->link_hsp_params && !kNucleotide &&
-    //           !gapped_calculation) {
-    //           CalculateLinkHSPCutoffs(program_number, query_info, sbp,
-    //             hit_params->link_hsp_params, word_params, db_length,
-    //             seq_arg.seq->length);
-    // ```
     // Worker-local cutoff preparation precedes WordFinder as in NCBI; only
     // adoption/observer notification is replayed on the serial OID collector.
     // `db_length` is `BlastSeqSrcGetTotLen` (blast_engine.c:1407), not the statistics' total:
@@ -1617,142 +1211,34 @@ fn compute_subject_with<S: super::seed::BxScoring>(
     };
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-515
-    // ```c++
-    //         scan_range[2] = scan_range[1];
-    //
-    //     while (scan_range[1] <= scan_range[2]) {
-    //         /* scan the subject sequence for hits */
-    //         hits = scansub(lookup_wrap, subject,
-    //                                   offset_pairs, array_size, scan_range);
-    //
-    //         totalhits += hits;
-    //         /* for each hit, */
-    //         for (i = 0; i < hits; ++i) {
-    //             Uint4 query_offset = offset_pairs[i].qs_offsets.q_off;
-    //             Uint4 subject_offset = offset_pairs[i].qs_offsets.s_off;
-    //
-    //             /* calculate the diagonal associated with this query-subject pair
-    //              */
-    //
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1450-1458
-    // ```c++
-    //          searches. */
-    //       if (hit_params->link_hsp_params && !kNucleotide &&
-    //           !gapped_calculation) {
-    //           CalculateLinkHSPCutoffs(program_number, query_info, sbp,
-    //             hit_params->link_hsp_params, word_params, db_length,
-    //             seq_arg.seq->length);
-    //       }
-    //
-    //       if (Blast_SubjectIsTranslated(program_number)) {
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-511
-    // ```c
-    //     while (scan_range[1] <= scan_range[2]) {
-    //         /* scan the subject sequence for hits */
-    //         hits = scansub(lookup_wrap, subject,
-    //                                   offset_pairs, array_size, scan_range);
-    //
-    //         totalhits += hits;
-    //         /* for each hit, */
-    //         for (i = 0; i < hits; ++i) {
-    //             Uint4 query_offset = offset_pairs[i].qs_offsets.q_off;
-    //             Uint4 subject_offset = offset_pairs[i].qs_offsets.s_off;
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:494-500
-    // ```c++
-    //             aux_struct->WordFinder(subject, query, query_info, lookup, matrix,
-    //                                    word_params, aux_struct->ewp,
-    //                                    aux_struct->offset_pairs,
-    //                                    kScanSubjectOffsetArraySize,
-    //                                    init_hitlist, ungapped_stats);
-    //
-    //             if (init_hitlist->total == 0) continue;
-    // ```
     // The seed loop reads the scanner's per-thread buffer in place (x_seed_scan.rs;
     // LOSAT_X_BXDIAG, chosen inside `x_word_finder_scan`, reads the lookup cells in place instead,
     // x_seed_diag.rs). A `-subject` with lower-case letters (`-lcase_masking`) is scanned over its
     // scan ranges by the reference word finder (x_soft_subject.rs). The tests compare both with
     // the reference word finder (`seed::word_finder_bx`).
-    let initial = if let Some(ranges) = super::x_soft_subject::x_subject_scan_ranges(subjects, oid)
-    {
-        super::x_soft_subject::x_word_finder(
-            scoring, batch, params, options, encoded, lookup, diagonals, &ranges, None,
-        )?
-    } else {
-        let x_sent = if x_lead {
-            super::seed::x_ungap_sent::XSent::new(scoring, &batch.sequence_start, &x_buffer)
-        } else {
-            None
-        };
-        super::seed::x_seed_scan::x_word_finder_scan(
-            scoring, batch, params, options, encoded, lookup, diagonals, x_sent,
-        )?
+    // A masked sequence's piece: its own scan ranges (a database sequence has no lower case).
+    let scan_ranges = super::x_soft_subject::x_subject_scan_ranges(subjects, oid);
+    let ranges = match piece {
+        Some(piece) => piece.ranges,
+        None => scan_ranges.as_deref(),
     };
-    let raw = if options.gapped {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3916-3921
-        // ```c++
-        //
-        //       /* use priate interval tree when recomputing alignments */
-        //       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-        //                                         hit_options->min_diag_separation))
-        //       {
-        //          BlastHSP* new_hsp;
-        // ```
-        let mut observe = |h: &super::preliminary::PreliminaryHsp, contained: bool| {
-            // No NCBI counterpart: the copy is skipped when nothing reads it; it does not
-            // change any value NCBI computes.
-            if x_containment {
-                containment.push((h.clone(), contained))
-            }
-        };
-        if S::BLOSUM62 {
-            super::preliminary::gapped_observed(
-                batch,
-                params,
-                options,
-                encoded,
-                &initial,
-                xdrop,
-                &mut observe,
-            )?
-        } else {
-            super::preliminary::gapped_observed_of(
-                scoring,
-                batch,
-                params,
-                options,
-                encoded,
-                &initial,
-                xdrop,
-                &mut observe,
-            )?
-        }
-    } else {
-        ungapped(batch, &initial)
-    };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:552-563
-    // ```c++
-    //
-    //         }
-    //
-    //         Blast_HSPListSortByScore(hsp_list);
-    //
-    //
-    //         if (score_options->is_ooframe && kTranslatedSubject)
-    //             subject->length = prot_length;
-    //         } else {
-    //             BLAST_GetUngappedHSPList(init_hitlist, query_info, subject,
-    //                     hit_params->options, &hsp_list);
-    //         }
-    // ```
-    let mut purged = raw.clone();
-    if options.gapped {
-        purge_endpoints(&mut purged);
-    } else {
-        sort_by_score(&mut purged);
-    }
+    let (raw, purged) = subject_hits_with(
+        scoring,
+        batch,
+        params,
+        options,
+        lookup,
+        diagonals,
+        xdrop,
+        &x_buffer,
+        x_lead,
+        ranges,
+        x_containment,
+        &mut containment,
+    )?;
     #[cfg(feature = "blastx-worker-probe")]
     worker_probe("finish", oid);
     Ok(SubjectComputation {
@@ -1763,15 +1249,200 @@ fn compute_subject_with<S: super::seed::BxScoring>(
     })
 }
 
+/// The preliminary HSPs of a subject or of a piece of a masked database sequence
+/// (`compute_subject_with`, its one caller): its word finder over the whole subject or over `ranges`, its
+/// gapped or ungapped extensions, and the list before (`raw`) and after the purge of the HSPs
+/// with common endpoints and the sort by score (`purged`). `x_buffer` is the subject's residues
+/// and the sentinel after them, and with `x_lead` the sentinel before them too.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn subject_hits_with<S: super::seed::BxScoring>(
+    scoring: S,
+    batch: &PreparedQueryBatch,
+    params: &[ContextParameters],
+    options: &ResolvedOptions,
+    lookup: &BxLookup,
+    diagonals: &mut Diagonals,
+    xdrop: i32,
+    x_buffer: &[u8],
+    x_lead: bool,
+    ranges: Option<&[(i32, i32)]>,
+    x_containment: bool,
+    containment: &mut Vec<(PreliminaryHsp, bool)>,
+) -> Result<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)> {
+    let encoded: &[u8] = &x_buffer[usize::from(x_lead)..];
+    let initial = if let Some(ranges) = ranges {
+        super::x_soft_subject::x_word_finder(
+            scoring, batch, params, options, encoded, lookup, diagonals, ranges, None,
+        )?
+    } else if options.window_size < 0 {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1429-1431
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:214-235
+        // A negative window (a search strategy's) takes the reference one-hit word finder on the
+        // search's one table, in the order of the subjects (the search runs on one thread,
+        // `ResolvedOptions`): the table carries its entries and its offset from one subject to
+        // the next, so none of the loops of `window_size >= 0`, which a subject's own search or
+        // another table's may stand for, is right. NCBI does not search an empty subject.
+        if encoded.len() <= 1 {
+            Vec::new()
+        } else {
+            super::seed::word_finder_bx_of(
+                scoring,
+                batch,
+                params,
+                options,
+                encoded,
+                lookup,
+                diagonals,
+                |_| {},
+            )?
+        }
+    } else {
+        let x_sent = if x_lead {
+            super::seed::x_ungap_sent::XSent::new(scoring, &batch.sequence_start, x_buffer)
+        } else {
+            None
+        };
+        super::seed::x_seed_scan::x_word_finder_scan(
+            scoring, batch, params, options, encoded, lookup, diagonals, x_sent,
+        )?
+    };
+    let subject_length = (encoded.len() - 1) as i32;
+    match hits_of_initial(
+        scoring,
+        batch,
+        params,
+        options,
+        encoded,
+        subject_length,
+        &initial,
+        xdrop,
+        x_containment,
+        containment,
+    )? {
+        Some(hits) => Ok(hits),
+        // The HSPs of a subject's letters lie inside the tree's bounds and are in order.
+        None => anyhow::bail!("BLASTX: an interval tree insertion of a whole subject never ends"),
+    }
+}
+
+/// The preliminary HSPs of the initial hits `initial` of a subject (`subject_hits_with`) or of a
+/// hard chunk shorter than the word (`search_db_masked.rs`): `encoded` is its letters and the
+/// sentinel after them, `subject_length` its length (NCBI's `subject->length`, the chunk's
+/// `Int4`), and the gapped or ungapped HSPs, before (`raw`) and after the purge of the HSPs with
+/// common endpoints and the sort by score (`purged`); `None` where NCBI's insertion of an HSP into
+/// the interval tree never ends (`preliminary::gapped_observed`).
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn hits_of_initial<S: super::seed::BxScoring>(
+    scoring: S,
+    batch: &PreparedQueryBatch,
+    params: &[ContextParameters],
+    options: &ResolvedOptions,
+    encoded: &[u8],
+    subject_length: i32,
+    initial: &[super::seed::InitHsp],
+    xdrop: i32,
+    x_containment: bool,
+    containment: &mut Vec<(PreliminaryHsp, bool)>,
+) -> Result<Option<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)>> {
+    let raw = if options.gapped {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3916-3921
+        let mut observe = |h: &super::preliminary::PreliminaryHsp, contained: bool| {
+            // No NCBI counterpart: the copy is skipped when nothing reads it; it does not
+            // change any value NCBI computes.
+            if x_containment {
+                containment.push((h.clone(), contained))
+            }
+        };
+        let gapped = if S::BLOSUM62 {
+            super::preliminary::gapped_observed(
+                batch,
+                params,
+                options,
+                encoded,
+                subject_length,
+                initial,
+                xdrop,
+                &mut observe,
+            )?
+        } else {
+            super::preliminary::gapped_observed_of(
+                scoring,
+                batch,
+                params,
+                options,
+                encoded,
+                subject_length,
+                initial,
+                xdrop,
+                &mut observe,
+            )?
+        };
+        let Some(raw) = gapped else {
+            return Ok(None);
+        };
+        raw
+    } else {
+        ungapped(batch, initial)
+    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:552-563
+    let mut purged = raw.clone();
+    if options.gapped {
+        purge_endpoints(&mut purged);
+    } else {
+        sort_by_score(&mut purged);
+    }
+    Ok(Some((raw, purged)))
+}
+
+/// [`hits_of_initial`] of a hard chunk shorter than the word by the search's matrix
+/// (`search_db_masked.rs`): the seeds `initial` of its one word, on its stored letters `letters`
+/// (the word's and the sentinel after them) with the chunk's length `length`.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn one_word_hits(
+    batch: &PreparedQueryBatch,
+    params: &[ContextParameters],
+    options: &ResolvedOptions,
+    letters: &[u8],
+    length: i32,
+    initial: &[super::seed::InitHsp],
+    xdrop: i32,
+    x_containment: bool,
+    containment: &mut Vec<(PreliminaryHsp, bool)>,
+) -> Result<Option<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)>> {
+    if options.scoring == crate::config::ScoringMatrix::Blosum62 {
+        hits_of_initial(
+            super::seed::Blosum62Bx,
+            batch,
+            params,
+            options,
+            letters,
+            length,
+            initial,
+            xdrop,
+            x_containment,
+            containment,
+        )
+    } else {
+        hits_of_initial(
+            super::seed::MatrixBx::of(options.scoring),
+            batch,
+            params,
+            options,
+            letters,
+            length,
+            initial,
+            xdrop,
+            x_containment,
+            containment,
+        )
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1659-1664
-// ```c++
-//     /* Use a local diagnostics structure, because the one passed in an input
-//       argument can be shared between multiple threads, so we don't want to pass
-//       it to the engine and have a lot of mutex contention. */
-//     BlastDiagnostics* local_diagnostics = Blast_DiagnosticsInit();
-//
-//     if ((status =
-// ```
 // Diagnostic-only host clock/worker identity; never read by search or reporting.
 #[cfg(feature = "blastx-worker-probe")]
 fn worker_probe(event: &str, oid: usize) {

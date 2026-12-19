@@ -1,0 +1,354 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "phiblastp",
+      "version": "PHIBLASTP 2.17.0+",
+      "reference": "Zheng Zhang, Alejandro A. Sch&auml;ffer, Webb Miller, Thomas L. Madden, David J. Lipman, Eugene V. Koonin, and Stephen F. Altschul (1998), \"Protein sequence similarity searches using patterns as seeds\", Nucleic Acids Res. 26:3986-3990.",
+      "search_target": {
+        "db": "tests/db_search/pssw/psw"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "pattern": "[AG]-x(4)-G-K-[ST]"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "YP_009220601.1 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus]",
+          "query_len": 398,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "dbj|BAA200302.1|",
+                  "accession": "BAA200302",
+                  "title": "sfail tks_M with D first, twice"
+                }
+              ],
+              "len": 160,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 141.554,
+                  "score": 378,
+                  "evalue": 9.77294e-43,
+                  "identity": 79,
+                  "positive": 80,
+                  "query_from": 2,
+                  "query_to": 81,
+                  "hit_from": 2,
+                  "hit_to": 81,
+                  "align_len": 80,
+                  "gaps": 0,
+                  "qseq": "QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKE",
+                  "hseq": "QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKD",
+                  "midline": "QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIK+"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 140.783,
+                  "score": 376,
+                  "evalue": 1.66826e-42,
+                  "identity": 79,
+                  "positive": 79,
+                  "query_from": 2,
+                  "query_to": 80,
+                  "hit_from": 82,
+                  "hit_to": 160,
+                  "align_len": 79,
+                  "gaps": 0,
+                  "qseq": "QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIK",
+                  "hseq": "QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIK",
+                  "midline": "QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIK"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 166,
+            "hsp_len": 8,
+            "eff_space": 150,
+            "kappa": 0.047,
+            "lambda": 0.27,
+            "entropy": 1
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "phiblastp",
+      "version": "PHIBLASTP 2.17.0+",
+      "reference": "Zheng Zhang, Alejandro A. Sch&auml;ffer, Webb Miller, Thomas L. Madden, David J. Lipman, Eugene V. Koonin, and Stephen F. Altschul (1998), \"Protein sequence similarity searches using patterns as seeds\", Nucleic Acids Res. 26:3986-3990.",
+      "search_target": {
+        "db": "tests/db_search/pssw/psw"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "pattern": "[AG]-x(4)-G-K-[ST]"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "YP_009220601.1 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus]",
+          "query_len": 398,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "dbj|BAA200302.1|",
+                  "accession": "BAA200302",
+                  "title": "sfail tks_M with D first, twice"
+                }
+              ],
+              "len": 160,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 7.10914,
+                  "score": 23,
+                  "evalue": 0.0289732,
+                  "identity": 12,
+                  "positive": 20,
+                  "query_from": 202,
+                  "query_to": 245,
+                  "hit_from": 13,
+                  "hit_to": 53,
+                  "align_len": 44,
+                  "gaps": 3,
+                  "qseq": "GKLVVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMCFPDRSSHT",
+                  "hseq": "GRVELVTGPMFAGKSTYLKNIYQQENG---GNKHCLFVKHSLET",
+                  "midline": "G++ ++ G    GKST  K +   +N    G ++  F   S  T"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 7.10914,
+                  "score": 23,
+                  "evalue": 0.0289732,
+                  "identity": 12,
+                  "positive": 20,
+                  "query_from": 202,
+                  "query_to": 245,
+                  "hit_from": 93,
+                  "hit_to": 133,
+                  "align_len": 44,
+                  "gaps": 3,
+                  "qseq": "GKLVVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMCFPDRSSHT",
+                  "hseq": "GRVELVTGPMFAGKSTYLKNIYQQENG---GNKHCLFVKHSLET",
+                  "midline": "G++ ++ G    GKST  K +   +N    G ++  F   S  T"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 166,
+            "hsp_len": 8,
+            "eff_space": 150,
+            "kappa": 0.047,
+            "lambda": 0.27,
+            "entropy": 1
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "phiblastp",
+      "version": "PHIBLASTP 2.17.0+",
+      "reference": "Zheng Zhang, Alejandro A. Sch&auml;ffer, Webb Miller, Thomas L. Madden, David J. Lipman, Eugene V. Koonin, and Stephen F. Altschul (1998), \"Protein sequence similarity searches using patterns as seeds\", Nucleic Acids Res. 26:3986-3990.",
+      "search_target": {
+        "db": "tests/db_search/pssw/psw"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "pattern": "[AG]-x(4)-G-K-[ST]"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "YP_009220601.1 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus]",
+          "query_len": 398,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "dbj|BAA200302.1|",
+                  "accession": "BAA200302",
+                  "title": "sfail tks_M with D first, twice"
+                }
+              ],
+              "len": 160,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 174.047,
+                  "score": 440,
+                  "evalue": 5.12166e-58,
+                  "identity": 79,
+                  "positive": 80,
+                  "query_from": 2,
+                  "query_to": 81,
+                  "hit_from": 2,
+                  "hit_to": 81,
+                  "align_len": 80,
+                  "gaps": 0,
+                  "qseq": "QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKE",
+                  "hseq": "QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKD",
+                  "midline": "QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIK+"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 169.81,
+                  "score": 429,
+                  "evalue": 1.82885e-56,
+                  "identity": 78,
+                  "positive": 78,
+                  "query_from": 3,
+                  "query_to": 80,
+                  "hit_from": 83,
+                  "hit_to": 160,
+                  "align_len": 78,
+                  "gaps": 0,
+                  "qseq": "LILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIK",
+                  "hseq": "LILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIK",
+                  "midline": "LILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIK"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 16.8856,
+                  "score": 32,
+                  "evalue": 0.399726,
+                  "identity": 11,
+                  "positive": 17,
+                  "query_from": 202,
+                  "query_to": 238,
+                  "hit_from": 13,
+                  "hit_to": 45,
+                  "align_len": 37,
+                  "gaps": 4,
+                  "qseq": "GKLVVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMCF",
+                  "hseq": "GRVELVTGPMFAGKSTYLKNIYQQEN----GGNKHCL",
+                  "midline": "G++ ++ G    GKST  K +   +N    GG   C "
+                },
+                {
+                  "num": 4,
+                  "bit_score": 16.8856,
+                  "score": 32,
+                  "evalue": 0.399726,
+                  "identity": 11,
+                  "positive": 17,
+                  "query_from": 202,
+                  "query_to": 238,
+                  "hit_from": 93,
+                  "hit_to": 125,
+                  "align_len": 37,
+                  "gaps": 4,
+                  "qseq": "GKLVVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMCF",
+                  "hseq": "GRVELVTGPMFAGKSTYLKNIYQQEN----GGNKHCL",
+                  "midline": "G++ ++ G    GKST  K +   +N    GG   C "
+                },
+                {
+                  "num": 5,
+                  "bit_score": 13.0336,
+                  "score": 22,
+                  "evalue": 7.67679,
+                  "identity": 3,
+                  "positive": 6,
+                  "query_from": 243,
+                  "query_to": 249,
+                  "hit_from": 64,
+                  "hit_to": 70,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "SHTGKLI",
+                  "hseq": "THAGEVI",
+                  "midline": "+H G++I"
+                },
+                {
+                  "num": 6,
+                  "bit_score": 13.0336,
+                  "score": 22,
+                  "evalue": 7.67679,
+                  "identity": 3,
+                  "positive": 6,
+                  "query_from": 243,
+                  "query_to": 249,
+                  "hit_from": 144,
+                  "hit_to": 150,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "SHTGKLI",
+                  "hseq": "THAGEVI",
+                  "midline": "+H G++I"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|ti|7204",
+                  "accession": "7204",
+                  "title": "sx_frag six letters of tks_W"
+                }
+              ],
+              "len": 6,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 15.3448,
+                  "score": 28,
+                  "evalue": 0.332538,
+                  "identity": 5,
+                  "positive": 6,
+                  "query_from": 11,
+                  "query_to": 16,
+                  "hit_from": 1,
+                  "hit_to": 6,
+                  "align_len": 6,
+                  "gaps": 0,
+                  "qseq": "MAGRVE",
+                  "hseq": "MAGRVD",
+                  "midline": "MAGRV+"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 166,
+            "hsp_len": 23,
+            "eff_space": 45000,
+            "kappa": 0.0441480897466728,
+            "lambda": 0.267,
+            "entropy": 0.14
+          },
+          "message": "Query_1 YP_009220601.1 TK.. :  Query_1 YP_009220601.1 TK.. : Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics "
+        }
+      }
+    }
+  }
+]
+}

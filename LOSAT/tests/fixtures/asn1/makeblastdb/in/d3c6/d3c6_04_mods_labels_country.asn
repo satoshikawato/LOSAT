@@ -1,0 +1,40 @@
+Seq-entry ::= seq {
+  id { local str "c1" },
+  descr { source { org { taxname "Escherichia coli", orgname { mod { { subtype strain, subname "K12; extra" }, { subtype isolate, subname "iso7" } } } }, subtype { { subtype clone, name "c42" }, { subtype country, name "USA: California" } } }, user { type str "AutodefOptions", data { { label str "UseLabels", data bool TRUE }, { label str "IncludeCountryText", data bool TRUE }, { label str "KeepAfterSemicolon", data bool TRUE }, { label str "ModifierList", data fields { { label str "SubSources", data strs { "clone", "country" } }, { label str "OrgMods", data strs { "strain", "isolate" } } } } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "c2" },
+  descr { source { origin mut, org { taxname "Escherichia coli (strain K12)", orgname { mod { { subtype strain, subname "M1; dropped" } } } } }, user { type str "AutodefOptions", data { { label str "ModifierList", data fields { { label str "OrgMods", data strs { "strain" } } } } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "c3" },
+  descr { source { org { taxname "Bacillus sp.", orgname { mod { { subtype strain, subname "X9" } } } } }, user { type str "AutodefOptions", data { { label str "DoNotApplyToSp", data bool TRUE }, { label str "ModifierList", data fields { { label str "OrgMods", data strs { "strain" } } } } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "c4" },
+  descr { source { org { taxname "Escherichia coli K12", orgname { mod { { subtype strain, subname "K12" } } } } }, user { type str "AutodefOptions", data { { label str "AllowModAtEndOfTaxname", data bool TRUE }, { label str "ModifierList", data fields { { label str "OrgMods", data strs { "strain" } } } } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}

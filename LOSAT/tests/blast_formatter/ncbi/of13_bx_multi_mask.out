@@ -1,0 +1,723 @@
+
+@OUT@/o.json 81
+{
+	"BlastJSON": [
+		{"File": "o.json_1.json" },
+		{"File": "o.json_2.json" }
+	]
+}
+@OUT@/o_1.json 7922
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastx",
+      "version": "BLASTX 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "Subject_1",
+          "Subject_2"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "query_gencode": 1
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "Query_1",
+            "query_title": "m_fam MelaMJNV 26001-31000",
+            "query_len": 5000,
+            "query_masking": [
+              {
+                "from": 39,
+                "to": 69
+              },
+              {
+                "from": 129,
+                "to": 153
+              },
+              {
+                "from": 270,
+                "to": 300
+              },
+              {
+                "from": 1044,
+                "to": 1086
+              },
+              {
+                "from": 1275,
+                "to": 1332
+              },
+              {
+                "from": 2949,
+                "to": 2973
+              },
+              {
+                "from": 3135,
+                "to": 3207
+              },
+              {
+                "from": 3363,
+                "to": 3420
+              },
+              {
+                "from": 3435,
+                "to": 3474
+              },
+              {
+                "from": 3486,
+                "to": 3522
+              },
+              {
+                "from": 3735,
+                "to": 3795
+              },
+              {
+                "from": 4428,
+                "to": 4470
+              },
+              {
+                "from": 4647,
+                "to": 4692
+              },
+              {
+                "from": 343,
+                "to": 388
+              },
+              {
+                "from": 952,
+                "to": 973
+              },
+              {
+                "from": 1147,
+                "to": 1180
+              },
+              {
+                "from": 1987,
+                "to": 2029
+              },
+              {
+                "from": 3127,
+                "to": 3190
+              },
+              {
+                "from": 3214,
+                "to": 3250
+              },
+              {
+                "from": 3412,
+                "to": 3445
+              },
+              {
+                "from": 3733,
+                "to": 3766
+              },
+              {
+                "from": 3787,
+                "to": 3844
+              },
+              {
+                "from": 3886,
+                "to": 3931
+              },
+              {
+                "from": 4312,
+                "to": 4360
+              },
+              {
+                "from": 4654,
+                "to": 4693
+              },
+              {
+                "from": 4903,
+                "to": 4945
+              },
+              {
+                "from": 164,
+                "to": 197
+              },
+              {
+                "from": 299,
+                "to": 344
+              },
+              {
+                "from": 998,
+                "to": 1082
+              },
+              {
+                "from": 1250,
+                "to": 1319
+              },
+              {
+                "from": 1739,
+                "to": 1790
+              },
+              {
+                "from": 1916,
+                "to": 1961
+              },
+              {
+                "from": 2714,
+                "to": 2732
+              },
+              {
+                "from": 3152,
+                "to": 3179
+              },
+              {
+                "from": 3422,
+                "to": 3449
+              },
+              {
+                "from": 3464,
+                "to": 3500
+              },
+              {
+                "from": 3734,
+                "to": 3806
+              }
+            ],
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "BDT61930.1",
+                    "title": "BDT61930.1 semaphorin-1A-like protein [Penaeus monodon majanivirus A]"
+                  }
+                ],
+                "len": 575,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 20.7866,
+                    "score": 42,
+                    "evalue": 1.19555,
+                    "identity": 9,
+                    "positive": 10,
+                    "query_from": 2317,
+                    "query_to": 2382,
+                    "query_frame": 1,
+                    "hit_from": 370,
+                    "hit_to": 391,
+                    "align_len": 22,
+                    "gaps": 0,
+                    "qseq": "YIHVTISRKCSSSRRGYYMFYP",
+                    "hseq": "YHHTTIKEHCSYVKDNYGSFEP",
+                    "midline": "Y H TI   CS  +  Y  F P"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 19.2458,
+                    "score": 38,
+                    "evalue": 3.73029,
+                    "identity": 6,
+                    "positive": 9,
+                    "query_from": 2736,
+                    "query_to": 2765,
+                    "query_frame": 3,
+                    "hit_from": 451,
+                    "hit_to": 460,
+                    "align_len": 10,
+                    "gaps": 0,
+                    "qseq": "DVLRVFTSIC",
+                    "hseq": "DVLRKFSNVC",
+                    "midline": "DVLR F+++C"
+                  },
+                  {
+                    "num": 3,
+                    "bit_score": 18.8606,
+                    "score": 37,
+                    "evalue": 4.13039,
+                    "identity": 13,
+                    "positive": 19,
+                    "query_from": 1405,
+                    "query_to": 1509,
+                    "query_frame": 1,
+                    "hit_from": 236,
+                    "hit_to": 277,
+                    "align_len": 42,
+                    "gaps": 7,
+                    "qseq": "KQSYVYTESTLHV-LRYSYILYICD------LHTCVHVIVLE",
+                    "hseq": "KDDSTKTENGLVLRARATNILIRCDDDNDIFMDVCVHIVDKE",
+                    "midline": "K     TE+ L +  R + IL  CD      +  CVH++  E"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "BDT61866.1",
+                    "title": "BDT61866.1 wsv220-like protein [Penaeus monodon majanivirus A]"
+                  }
+                ],
+                "len": 731,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 18.0902,
+                    "score": 35,
+                    "evalue": 8.48672,
+                    "identity": 6,
+                    "positive": 12,
+                    "query_from": 1216,
+                    "query_to": 1269,
+                    "query_frame": 1,
+                    "hit_from": 400,
+                    "hit_to": 417,
+                    "align_len": 18,
+                    "gaps": 0,
+                    "qseq": "LNFIIMLQCLDQYIYIYK",
+                    "hseq": "INTIELLECMPMYLFDSK",
+                    "midline": "+N I +L+C+  Y++  K"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 50,
+              "eff_space": 1948896,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+
+@OUT@/o_2.json 13882
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastx",
+      "version": "BLASTX 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "Subject_1",
+          "Subject_2"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "query_gencode": 1
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "Query_2",
+            "query_title": "m_mix MelaMJNV 56001-61600",
+            "query_len": 5600,
+            "query_masking": [
+              {
+                "from": 57,
+                "to": 102
+              },
+              {
+                "from": 162,
+                "to": 201
+              },
+              {
+                "from": 258,
+                "to": 315
+              },
+              {
+                "from": 564,
+                "to": 633
+              },
+              {
+                "from": 831,
+                "to": 906
+              },
+              {
+                "from": 909,
+                "to": 942
+              },
+              {
+                "from": 1026,
+                "to": 1065
+              },
+              {
+                "from": 1074,
+                "to": 1116
+              },
+              {
+                "from": 1149,
+                "to": 1203
+              },
+              {
+                "from": 2274,
+                "to": 2322
+              },
+              {
+                "from": 3054,
+                "to": 3102
+              },
+              {
+                "from": 3144,
+                "to": 3168
+              },
+              {
+                "from": 3183,
+                "to": 3210
+              },
+              {
+                "from": 3219,
+                "to": 3264
+              },
+              {
+                "from": 3318,
+                "to": 3381
+              },
+              {
+                "from": 3480,
+                "to": 3516
+              },
+              {
+                "from": 3567,
+                "to": 3633
+              },
+              {
+                "from": 3762,
+                "to": 3816
+              },
+              {
+                "from": 4005,
+                "to": 4056
+              },
+              {
+                "from": 4158,
+                "to": 4197
+              },
+              {
+                "from": 4773,
+                "to": 4803
+              },
+              {
+                "from": 4911,
+                "to": 4965
+              },
+              {
+                "from": 5007,
+                "to": 5055
+              },
+              {
+                "from": 5364,
+                "to": 5445
+              },
+              {
+                "from": 5553,
+                "to": 5595
+              },
+              {
+                "from": 31,
+                "to": 91
+              },
+              {
+                "from": 133,
+                "to": 187
+              },
+              {
+                "from": 229,
+                "to": 283
+              },
+              {
+                "from": 319,
+                "to": 358
+              },
+              {
+                "from": 517,
+                "to": 562
+              },
+              {
+                "from": 589,
+                "to": 634
+              },
+              {
+                "from": 1024,
+                "to": 1060
+              },
+              {
+                "from": 1084,
+                "to": 1120
+              },
+              {
+                "from": 1162,
+                "to": 1216
+              },
+              {
+                "from": 2290,
+                "to": 2323
+              },
+              {
+                "from": 3061,
+                "to": 3076
+              },
+              {
+                "from": 3769,
+                "to": 3817
+              },
+              {
+                "from": 4105,
+                "to": 4156
+              },
+              {
+                "from": 5197,
+                "to": 5215
+              },
+              {
+                "from": 5464,
+                "to": 5527
+              },
+              {
+                "from": 56,
+                "to": 98
+              },
+              {
+                "from": 143,
+                "to": 194
+              },
+              {
+                "from": 239,
+                "to": 290
+              },
+              {
+                "from": 434,
+                "to": 467
+              },
+              {
+                "from": 515,
+                "to": 557
+              },
+              {
+                "from": 590,
+                "to": 635
+              },
+              {
+                "from": 1028,
+                "to": 1118
+              },
+              {
+                "from": 1889,
+                "to": 1928
+              },
+              {
+                "from": 1964,
+                "to": 2009
+              },
+              {
+                "from": 2123,
+                "to": 2153
+              },
+              {
+                "from": 2687,
+                "to": 2726
+              },
+              {
+                "from": 3062,
+                "to": 3080
+              },
+              {
+                "from": 3122,
+                "to": 3170
+              },
+              {
+                "from": 3452,
+                "to": 3518
+              },
+              {
+                "from": 3617,
+                "to": 3665
+              },
+              {
+                "from": 3773,
+                "to": 3809
+              },
+              {
+                "from": 3974,
+                "to": 4010
+              },
+              {
+                "from": 4124,
+                "to": 4166
+              },
+              {
+                "from": 4976,
+                "to": 4991
+              },
+              {
+                "from": 5072,
+                "to": 5120
+              },
+              {
+                "from": 5147,
+                "to": 5177
+              },
+              {
+                "from": 5351,
+                "to": 5420
+              }
+            ],
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "BDT61866.1",
+                    "title": "BDT61866.1 wsv220-like protein [Penaeus monodon majanivirus A]"
+                  }
+                ],
+                "len": 731,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 747.273,
+                    "score": 1928,
+                    "evalue": 0,
+                    "identity": 427,
+                    "positive": 538,
+                    "query_from": 3411,
+                    "query_to": 5525,
+                    "query_frame": -1,
+                    "hit_from": 19,
+                    "hit_to": 725,
+                    "align_len": 712,
+                    "gaps": 12,
+                    "qseq": "SISVFEEAVKNISIYLLEEAERGSWGDEQSVESKNGLNERPKASDREKDMENKNLGLYVPAEINLDAWRVGDPLQIFKDAYTARLIVNITFHHNKIAEIIYMLISELLLILRTNINE-GKKQLQEYGRVEPMSINEIVKSLEGIIKEKKIEVDLQRFREIINQLETELINYDRESRLSDYFLDNIQKSYSTNLSYNSDTTKLIPNDGCLHIIDDDIPFSIETISSIFPSTRRKRPLKNIIGnppdkndkddPWVKEREQTGYSIDSFHSIWMSEFADYPINLVNKIIEDILSKYIIPLKDVFHICLHIKAHLKCARSIKSTWYDNVTCVYELPPIYSMQDTWLELENILNIYAYVAKVFLNIYELFSSSNKL--QDDWTHTKEIYINTMELLESIPVFLFDTKWMDEHIYSWPYTKRLIHQLPIKDYLSENYLLKTALIVPPNTLNPITEIESKDGIIIRLKIKAIERIIQLRTTIHDIFDDGFVTVVNDTHKttrtsctsdstTKHDTDVndldiniliDGPLKNNPYIVHPLYNLKVIHQ-DNLSTPGLASLEEWDARYYLSSENGVLsssvt-nknvnnnnnnnnntnSHSPWFWRsl-plfkpsllknsssslpcKFWETALCQICNSQ-YDYNQRSYSKNTEILENMIMKIESTESLKEQNKIKDIETIVIQDKQLESYEKQEERRSRNVERSIFITILCKNLLTTL",
+                    "hseq": "SIAAFEEAVKNISIYLLEEAERGSWGDDQN-KLKDLYDGKSEADGLEEDTENKNLGLYVPAGIDMRAWRAGDALGDYKNAYAARLIVNITFHHNKIAEILYTLIAELLLLLEDNINDDGKTQLQEYGRLKPASVNETVKSLENVIREKNIEVDLKRFREIVLRLENDSRNFDRESRLSDWLLDNIQERYPAGGG--TTTTTTTSNNEYLCTIDDTTPLSTDTILSTLPSARRERPVRNIVGESSSAPPDRP-WEDEREQTGYSIFSFRSVWMSEYGDYPINLVNAIIERLLLRYVVPLRDVFHVCFHLKAHLTCARNVNATWYENATFAYGLPPVYSMRDTWLELENLLNVYACVAKLFLNMYDLLSSSSHGFHQSDLTRTKEAYINTIELLECMPMYLFDSKWMDENFYSWPYTRRGVRQLPVRNYLSENYLLRTVLVIPPNGIHPITKRKNNSGILMRLKVKAVEYITHLRTDMREIFDDGFVTIVKDNLQ-KTTNTTPRSDSRNINGMNDFEARILCDSTFENNPYVVHPLYHLKIAHRPSNWSGKGLASIEEWDARYHLASESGTLSSSVTNKNNNNNNNNNNNNNNNRSSWFWRSLPLFKPSLLKDSSSDSLPYKFWEAALRHIHSHQEFDRPMMNYSKNTEALEIMIKMVEVTEASTEKKKKSDIEDILVQDKQLESYEKQEERRLRNVERSIFLTILCKNMLTTL",
+                    "midline": "SI+ FEEAVKNISIYLLEEAERGSWGD+Q+ + K+  + + +A   E+D ENKNLGLYVPA I++ AWR GD L  +K+AY ARLIVNITFHHNKIAEI+Y LI+ELLL+L  NIN+ GK QLQEYGR++P S+NE VKSLE +I+EK IEVDL+RFREI+ +LE +  N+DRESRLSD+ LDNIQ+ Y       + TT    N+  L  IDD  P S +TI S  PS RR+RP++NI+G           W  EREQTGYSI SF S+WMSE+ DYPINLVN IIE +L +Y++PL+DVFH+C H+KAHL CAR++ +TWY+N T  Y LPP+YSM+DTWLELEN+LN+YA VAK+FLN+Y+L SSS+    Q D T TKE YINT+ELLE +P++LFD+KWMDE+ YSWPYT+R + QLP+++YLSENYLL+T L++PPN ++PIT+ ++  GI++RLK+KA+E I  LRT + +IFDDGFVT+V D  +   T+ T  S +++   +ND +  IL D   +NNPY+VHPLY+LK+ H+  N S  GLAS+EEWDARY+L+SE+G LSSSVT   N NNNNNNNNN N+ S WFWRSL       L  +SS SLP KFWE AL  I + Q +D    +YSKNTE LE MI  +E TE+  E+ K  DIE I++QDKQLESYEKQEERR RNVERSIF+TILCKN+LTTL"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 18.8606,
+                    "score": 37,
+                    "evalue": 5.63963,
+                    "identity": 9,
+                    "positive": 15,
+                    "query_from": 2596,
+                    "query_to": 2667,
+                    "query_frame": 1,
+                    "hit_from": 307,
+                    "hit_to": 328,
+                    "align_len": 24,
+                    "gaps": 2,
+                    "qseq": "RYVL*WKVKDTFIIFFYLVLNLRC",
+                    "hseq": "RYVV--PLRDVFHVCFHLKAHLTC",
+                    "midline": "RYV+   ++D F + F+L  +L C"
+                  },
+                  {
+                    "num": 3,
+                    "bit_score": 18.0902,
+                    "score": 35,
+                    "evalue": 8.98169,
+                    "identity": 6,
+                    "positive": 8,
+                    "query_from": 1348,
+                    "query_to": 1380,
+                    "query_frame": 1,
+                    "hit_from": 142,
+                    "hit_to": 152,
+                    "align_len": 11,
+                    "gaps": 0,
+                    "qseq": "QYGKESPISVN",
+                    "hseq": "EYGRLKPASVN",
+                    "midline": "+YG+  P SVN"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "BDT61930.1",
+                    "title": "BDT61930.1 semaphorin-1A-like protein [Penaeus monodon majanivirus A]"
+                  }
+                ],
+                "len": 575,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 24.6386,
+                    "score": 52,
+                    "evalue": 0.0850791,
+                    "identity": 26,
+                    "positive": 50,
+                    "query_from": 4860,
+                    "query_to": 5183,
+                    "query_frame": -1,
+                    "hit_from": 183,
+                    "hit_to": 285,
+                    "align_len": 115,
+                    "gaps": 19,
+                    "qseq": "INEGKKQLQEYGRVEPMS-------INEIVKSLEGIIKEKKIEVDLQRFREIINQLETELINYDRESRLSDYFLDNIQKSYSTNLSYNSDTTKLIPNDGCLHIIDDDIPFSIETI",
+                    "hseq": "LSRNKKNFNDYYAGDPTSVFFTADEIKSISRRIKTSRKNERIKIILSKYRKKIKDDSTKTEN------------GLVLRARATNILIRCDDDNDIFMDVCVHIVDKESYVWIKTI",
+                    "midline": "++  KK   +Y   +P S       I  I + ++   K ++I++ L ++R+ I    T+  N              + ++ +TN+    D    I  D C+HI+D +    I+TI"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 19.631,
+                    "score": 39,
+                    "evalue": 2.88437,
+                    "identity": 5,
+                    "positive": 10,
+                    "query_from": 3085,
+                    "query_to": 3120,
+                    "query_frame": -3,
+                    "hit_from": 403,
+                    "hit_to": 414,
+                    "align_len": 12,
+                    "gaps": 0,
+                    "qseq": "ETLFHIWYGRIY",
+                    "hseq": "ETITNIWFNRLF",
+                    "midline": "ET+ +IW+ R++"
+                  },
+                  {
+                    "num": 3,
+                    "bit_score": 18.4754,
+                    "score": 36,
+                    "evalue": 7.71963,
+                    "identity": 13,
+                    "positive": 25,
+                    "query_from": 5131,
+                    "query_to": 5283,
+                    "query_frame": -3,
+                    "hit_from": 378,
+                    "hit_to": 415,
+                    "align_len": 53,
+                    "gaps": 17,
+                    "qseq": "HCSVNSKHY--FSP*QDC*NYIHVNIRIIINTENKY**G*KTVTGIWSSRTYV",
+                    "hseq": "HCSYVKDNYGSFEP------FMNTILPLLIN---------ETITNIWFNRLFL",
+                    "midline": "HCS    +Y  F P      +++  + ++IN         +T+T IW +R ++"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 50,
+              "eff_space": 1948896,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+}

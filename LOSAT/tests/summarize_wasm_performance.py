@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Recheck retained raw evidence and export PR01 tables without changing gates.
 
-NCBI c++/src/objtools/align_format/tabular.cpp:1098-1108:
-  x_PrintField(*iter); ... m_Ostream << "\n";
+NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1098-1108:
+Each tabular row writes its fields in order via `x_PrintField` and ends with a
+newline on `m_Ostream`.
 Hashes here cover those complete ordered bytes; TSV tables summarize evidence
 and never replace the saved search output or its acceptance decision.
 """
@@ -20,7 +21,8 @@ import wasm_performance as perf
 def series_result(rows, measurement):
     """Require every ordered raw-output gate, including the diagnostic output.
 
-    NCBI tabular.cpp:1098-1108: x_PrintField(*iter); ... m_Ostream << "\n";
+    NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1098-1108
+    Each tabular record prints fields via `x_PrintField` followed by a newline.
     A successful earlier output cannot stand in for a later failed command.
     """
     failed = next((s for s in rows if s["status"] != "PASS"), None)
@@ -75,7 +77,7 @@ def main():
                         raise perf.GateFailure("retained output byte length changed")
                 if row["status"] == "PASS":
                     expected = cases[(row["program"], row["case_id"])]["losat_sha256"]
-                    if row.get("raw_output_sha256") != expected:
+                    if perf.losat_gate(row, expected) != "PASS":
                         raise perf.GateFailure("PASS sample differs from frozen output")
                     if row.get("exit_status", 0) != 0:
                         raise perf.GateFailure("PASS sample has nonzero process exit")
@@ -153,7 +155,7 @@ def main():
                 "program": row["program"],
                 "case_id": row["case_id"],
                 "kind": row["kind"],
-                "canonical_gate": perf.raw_gate(result, case["losat_sha256"]),
+                "canonical_gate": perf.losat_gate(result, case["losat_sha256"]),
                 "oracle_contract": perf.oracle_contract(case, oracle, result),
             }
         )

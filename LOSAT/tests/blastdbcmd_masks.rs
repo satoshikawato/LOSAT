@@ -10,18 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// `fs::canonicalize` without the `\\?\` prefix that Windows puts on its result (as
-/// `blastdbcmd_retrieve.rs`).
-fn canonical(path: &Path) -> PathBuf {
-    let path = fs::canonicalize(path).unwrap();
-    #[cfg(windows)]
-    if let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-        if plain.as_bytes().get(1) == Some(&b':') {
-            return PathBuf::from(plain);
-        }
-    }
-    path
-}
+use crate::ncbi_windows_paths::{blastdbcmd_bytes_on_platform, canonical};
 
 fn run_dir() -> PathBuf {
     canonical(
@@ -78,9 +67,12 @@ fn blastdbcmd(words: &[&str], config: &Path) -> (Vec<u8>, Vec<u8>, i32) {
     (output.stdout, output.stderr, output.status.code().unwrap())
 }
 
-/// The frozen file `name` of `tests/blastdbcmd/expected`, with `{R}` placed.
+/// The frozen file `name` of `tests/blastdbcmd/expected`, with `{R}` placed, in LOSAT's words
+/// (NCBI's bytes through `losat::wording`, AGENTS.md rule 8).
 fn expected(name: &str) -> Vec<u8> {
     let text = fs::read(run_dir().join("expected").join(name)).unwrap();
+    // The paths of `-info` with the platform's separator (no case here has `-metadata`).
+    let text = blastdbcmd_bytes_on_platform(&text, &["{R}"], &[]);
     let root = run_dir();
     let root = root.to_str().unwrap().as_bytes();
     let mut placed = Vec::with_capacity(text.len());
@@ -91,7 +83,7 @@ fn expected(name: &str) -> Vec<u8> {
         rest = &rest[at + 3..];
     }
     placed.extend_from_slice(rest);
-    placed
+    losat::wording::losat_output_bytes(&placed).into_owned()
 }
 
 /// The probe's cases: id, words, exit status. `db/nm5` and `db/nm4` have the dust masks 11 and
@@ -289,10 +281,6 @@ const CASES: &[(&str, &[&str], i32)] = &[
 fn masks_are_ncbi_s_bytes() {
     let config = TestDir::new("cases");
     for &(id, words, status) in CASES {
-        // The lines of `-info` name a path with the platform's separator.
-        if cfg!(windows) && words.contains(&"-info") {
-            continue;
-        }
         let (stdout, stderr, code) = blastdbcmd(words, &config.0);
         let (want_out, want_err) = (
             expected(&format!("{id}.stdout")),
@@ -428,9 +416,10 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
             stdout.ends_with("\n\nBLASTDB Version: 4\n"),
             "{name}: {stdout}"
         );
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             String::from_utf8_lossy(&stderr),
-            format!("BLAST Database error: {message}\n"),
+            losat::wording::losat_text(&format!("LOSAT database error: {message}\n")),
             "{name}"
         );
         assert_eq!(code, 2, "{name}");
@@ -440,9 +429,10 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
             &config.0,
         );
         assert!(stdout.is_empty(), "{name}");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             String::from_utf8_lossy(&stderr),
-            format!("Error: [blastdbcmd] {message}\n"),
+            losat::wording::losat_text(&format!("Error: [blastdbcmd] {message}\n")),
             "{name}"
         );
         assert_eq!(code, 1, "{name}");
@@ -479,9 +469,12 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     patched[key..key + 2].copy_from_slice(b"11");
     fs::write(&index, patched).unwrap();
     let (_, stderr, code) = blastdbcmd(&["-db", &db, "-info"], &config.0);
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     assert_eq!(
         String::from_utf8_lossy(&stderr),
-        "BLAST Database error: CSeqDBColumn: Error; duplicate metadata key.\n"
+        losat::wording::losat_text(
+            "LOSAT database error: CSeqDBColumn: Error; duplicate metadata key.\n"
+        )
     );
     assert_eq!(code, 2);
 
@@ -521,7 +514,7 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     assert!(stdout.is_empty());
     assert_eq!(
         String::from_utf8_lossy(&stderr),
-        "Error: [blastdbcmd] CBlastDbBlob::x_ReadRaw: hit end of data\n"
+        "Error: [blastdbcmd] Database column data: hit end of data\n"
     );
     assert_eq!(code, 1);
 }

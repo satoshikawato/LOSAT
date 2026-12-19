@@ -41,6 +41,10 @@ TEXT = {
     "sl_comment.txt": "# a comment only\n\n",
     "sl_none.txt": "UNKNOWN1\nUNKNOWN2\n",
     "sl_empty.txt": "",
+    # tokens of form feeds and vertical tabs (line RG-F3 item O-3): each is dropped with NCBI's `cerr` line
+    # "WARNING:  <token> is not a valid seqid string.", which its BLAST archive (outfmt 11) does not keep; ids of
+    # tfp and of tfn around them, so one list serves the protein and the nucleotide database
+    "sl_ff.txt": ">P69905.2\n\f\f\nP01942 ENST00000320868.9\n\v\f\nFBtr0083245\n",
     # queries of the rows db.ec.* (line DI-8c: a list that keeps no sequence of the database):
     # two queries, the title of the first longer than the 35 bytes of a warning's query id
     "q_multi.faa": ">first protein query with a title long enough to be cut\nMVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR\n>second\nMVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH\n",

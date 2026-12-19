@@ -1,0 +1,13 @@
+# BLASTN 2.17.0+
+# Query: qm1 masked query
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+qm1	sm1	100.000	180	0	0	1	180	31	210	2.85e-96	333
+# BLASTN 2.17.0+
+# Query: qm2 second query
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+qm2	sm2	100.000	100	0	0	1	100	1	100	4.54e-52	185
+# BLAST processed 2 queries

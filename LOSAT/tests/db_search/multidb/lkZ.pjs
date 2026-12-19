@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "lkZ",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "z/lkZ.fa",
+  "number-of-letters": 160,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-07T00:01:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49575,
+  "bytes-to-cache": 258,
+  "files": [
+    "lkZ.pdb",
+    "lkZ.phr",
+    "lkZ.pin",
+    "lkZ.pog",
+    "lkZ.pos",
+    "lkZ.pot",
+    "lkZ.psq",
+    "lkZ.ptf",
+    "lkZ.pto"
+  ]
+}

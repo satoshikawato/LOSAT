@@ -10,17 +10,25 @@
 // file, so no other call of it (a scan, a check, another validation) meets the file, whose start
 // would read a file named `.ncbirc` or `<program>.ini` as the CLI reads one in its directory, and
 // the memory that the file takes goes with that instance, however large the file chosen.
+import { failureText } from '../../domain/failure.js';
 import { OUTPUT_FORMATS, type OutputFormat } from '../../domain/output-format.js';
 import type { ResolvedDefault } from '../../domain/parameters.js';
 import type { ProgramId } from '../../domain/programs.js';
-import type { EngineGateway, ParameterDescription, ProgramDescription, StartResult, ValidationResult } from '../../ports/engine.js';
+import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
+import type { EngineGateway, ParameterDescription, ProgramDescription, StartResult, ToolEngine, ValidationResult } from '../../ports/engine.js';
 import { FILE_REGISTRY, loadFile, type ReactorAbi } from './abi.js';
 
 export type EngineControl = Pick<EngineGateway, 'describe' | 'start' | 'validate'>;
 
+/** Control-reactor description of CLI tools (`-xmlhelp`). */
+export type ToolControl = Pick<ToolEngine, 'describeTool'>;
+
 interface DescribeJson {
   readonly program: ProgramId;
   readonly formats: readonly number[];
+  readonly outfmts: readonly number[];
+  readonly fields: ReadonlyArray<readonly [string, string]>;
+  readonly delimiter: boolean;
   readonly parameters: ReadonlyArray<{
     readonly flag: string;
     readonly help: string;
@@ -80,6 +88,9 @@ export function toProgramDescription(json: unknown): ProgramDescription {
   return {
     program: value.program,
     formats,
+    outfmts: value.outfmts,
+    fields: value.fields,
+    delimiter: value.delimiter,
     parameters: value.parameters.map((parameter): ParameterDescription => {
       const resolved = resolvedDefault(value.defaults, parameter.flag);
       return {
@@ -101,10 +112,24 @@ export function toProgramDescription(json: unknown): ProgramDescription {
  * instance; `instantiate` opens a new instance of the serial module, which a validation with a
  * registry file takes for itself.
  */
-export function reactorControl(reactor: () => Promise<ReactorAbi>, instantiate: () => Promise<ReactorAbi>): EngineControl {
+export function reactorControl(reactor: () => Promise<ReactorAbi>, instantiate: () => Promise<ReactorAbi>): EngineControl & ToolControl {
   return {
     async describe(program) {
       return toProgramDescription((await reactor()).describe(program));
+    },
+    async describeTool(tool): Promise<ToolDescription> {
+      const stdout: Uint8Array[] = [];
+      const stderr: Uint8Array[] = [];
+      const status = (await reactor()).tool([tool, '-xmlhelp'], {
+        stdout: (bytes) => void stdout.push(bytes.slice()),
+        stderr: (bytes) => void stderr.push(bytes.slice()),
+        file: () => undefined,
+      });
+      if (status !== 0) {
+        const message = decodeUtf8Chunks(stderr).trim();
+        throw new Error(message || `${tool} -xmlhelp exited with status ${status}`);
+      }
+      return parseToolDescription(decodeUtf8Chunks(stdout));
     },
     async start(argv): Promise<StartResult> {
       return (await reactor()).start(argv);
@@ -120,14 +145,24 @@ export function reactorControl(reactor: () => Promise<ReactorAbi>, instantiate: 
         try {
           abi = await instantiate();
         } catch (error) {
-          throw new Error(`the engine could not open an instance for the file of -conffile: ${error instanceof Error ? error.message : String(error)}`, {
+          throw new Error(`the engine could not open an instance for the file of -conffile: ${failureText(error).message}`, {
             cause: error,
           });
         }
         await loadFile(abi, FILE_REGISTRY, registry.name, registry.file);
       }
-      const message = abi.validate(argv);
-      return message === undefined ? { ok: true } : { ok: false, message };
+      return abi.validate(argv);
     },
   };
+}
+
+function decodeUtf8Chunks(chunks: readonly Uint8Array[]): string {
+  const length = chunks.reduce((total, chunk) => total + chunk.length, 0);
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return new TextDecoder().decode(bytes);
 }

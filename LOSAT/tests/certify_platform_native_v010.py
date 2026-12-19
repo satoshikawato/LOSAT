@@ -27,6 +27,7 @@ from typing import Iterable, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from frozen_allowlist import Allowlist  # noqa: E402
+import losat_wording  # noqa: E402  (LOSAT's words read back to NCBI's, AGENTS.md rule 8)
 
 
 EXPECTED_COUNTS = {"blastn": 14, "blastp": 9, "tblastx": 20}
@@ -1107,10 +1108,10 @@ def _validate_native_authority_document(document: dict[str, object]) -> NativeAu
     )
 
 
-# NCBI references:
-# - ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-832
+# NCBI references (598d8ae6):
+# - c++/src/algo/blast/format/blast_format.cpp:770-832
 #   dispatches the selected output format.
-# - ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1098-1108
+# - c++/src/objtools/align_format/tabular.cpp:1098-1108
 #   writes the selected fields and row terminator directly to the output stream.
 def _load_native_authority_bytes(raw: bytes, path: Path) -> NativeAuthority:
     try:
@@ -1191,10 +1192,10 @@ def run_capture(
     )
 
 
-# NCBI references:
-# - ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-832
+# NCBI references (598d8ae6):
+# - c++/src/algo/blast/format/blast_format.cpp:770-832
 #   formats the search result produced from the supplied query and subject.
-# - ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1098-1108
+# - c++/src/objtools/align_format/tabular.cpp:1098-1108
 #   emits the raw fields whose certification fingerprint is input-byte-bound.
 # Certification therefore materializes the exact candidate Git blobs before either
 # implementation runs; checkout filters are not an input authority.
@@ -1512,7 +1513,7 @@ def replace_output(command: Sequence[str], output: Path) -> list[str]:
     raise CertificationFailure(f"output option absent from command: {command}")
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-832
+# NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-832
 # The frozen raw-output hashes select accepted formatter bytes, so the manifest
 # that supplies them is parsed from the exact candidate Git blob.
 def _canonical_lines(raw: bytes) -> tuple[list[str], list[str]]:
@@ -1724,17 +1725,7 @@ def _input_arguments(
     return arguments
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:794-808
-# ```c++
-# if (m_FormatType == CFormattingArgs::eTabularWithComments) {
-#     if (m_IsDbScan)
-#         dbname = string("User specified sequence set (Input: ")
-#                  + m_SubjectTag + string(")");
-#     tabinfo.PrintHeader(strProgVersion, *(bhandle.GetBioseqCore()),
-#                         dbname, results.GetRID(), itr_num, aln_set,
-#                         subject_bioseq);
-# }
-# ```
+# NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:794-808
 # The input argument is therefore certification provenance for commented tabular
 # output. Only its filesystem layer is redirected to the immutable PR 5 spelling.
 def _adapt_fixture_arguments(
@@ -1865,9 +1856,9 @@ def required_fixture_relatives(steps: Sequence[SearchStep]) -> list[PurePosixPat
     return sorted(required, key=PurePosixPath.as_posix)
 
 
-# NCBI references:
-# - ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-832
-# - ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1098-1108
+# NCBI references (598d8ae6):
+# - c++/src/algo/blast/format/blast_format.cpp:770-832
+# - c++/src/objtools/align_format/tabular.cpp:1098-1108
 # The exact query/subject bytes feed the certified raw formatter bytes. Copy the
 # candidate blob verbatim; do not normalize or repair committed data.
 def stage_required_fixtures(
@@ -1946,13 +1937,7 @@ def fixture_staging_identity(records: Sequence[StagedFixture]) -> dict[str, obje
     }
 
 
-# NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-832
-# ```c++
-# ITERATE(CSeq_align_set::Tdata, itr, copy_aln_set.Get()) {
-#     tabinfo.SetFields(**itr, *m_Scope, &m_ScoringMatrix);
-#     tabinfo.Print();
-# }
-# ```
+# NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-832
 # Existing program authorities own command construction and output classification.
 # This platform layer records and invokes those commands without sorting or rewriting
 # LOSAT output; the Gate A manifest's raw SHA-256 is the cross-platform gate.
@@ -2075,8 +2060,7 @@ def build_steps(
     return steps
 
 
-# NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1098-1108
-#   x_PrintField(*iter); m_Ostream << "\n";
+# NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1098-1108
 # Gate A compares these raw bytes by SHA-256 without normalization. The known
 # frozen mismatches are read from the candidate commit's Git blob, like the
 # other control files; a frozen manifest is never rewritten (a new output
@@ -2199,12 +2183,21 @@ def allowed_known_mismatch_lines(
     ]
 
 
-# NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1098-1108
-#   x_PrintField(*iter); m_Ostream << "\n";
+# NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1098-1108
 # One rule for a Gate A output hash in execution, resume and aggregation: the
 # Gate A manifest hash, or, for a case in frozen_mismatch_allowlist.json, only its
 # recorded actual output. A listed case that matches its frozen hash again is
 # a stale entry and fails.
+def gate_a_observed_sha256(output: Path) -> str:
+    """What Gate A compares with a step's `expected_losat_sha256`. The canonical hashes
+    (platform_native_v011_canonical.tsv) are of LOSAT v0.1.x outputs, which wrote NCBI's version
+    line; LOSAT writes its own name and version since 2026-11-21 (AGENTS.md rule 8), so its output
+    is read back in NCBI's words first, and an output that still writes NCBI's words matches
+    nothing (`losat_wording.ncbi_words_sha256`, as set G's check_wasm_threading_regressions.py
+    does). The frozen hashes are never rewritten; `output_sha256` stays the raw file's hash."""
+    return losat_wording.ncbi_words_sha256(output.read_bytes())
+
+
 def gate_a_verification(
     kind: str,
     program: str,
@@ -2349,10 +2342,10 @@ def _authority_executable(
     return matches[0]
 
 
-# NCBI references:
-# - ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-832
+# NCBI references (598d8ae6):
+# - c++/src/algo/blast/format/blast_format.cpp:770-832
 #   selects the requested tabular formatter before the search output is written.
-# - ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1098-1108
+# - c++/src/objtools/align_format/tabular.cpp:1098-1108
 #   preserves the requested field order and row terminator in the raw stream.
 def _verify_native_invocation_identity(
     repo_root: Path,
@@ -2508,10 +2501,10 @@ def verify_native_invocation_identity(
         ) from error
 
 
-# NCBI references:
-# - ncbi-blast/c++/src/objtools/align_format/tabular.cpp:59-91
+# NCBI references (598d8ae6):
+# - c++/src/objtools/align_format/tabular.cpp:59-91
 #   expands the selected tabular fields in their requested order.
-# - ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1098-1108
+# - c++/src/objtools/align_format/tabular.cpp:1098-1108
 #   writes those exact rows and terminators; Gate B therefore hashes raw bytes.
 def verify_native_raw_fingerprint(
     authority: NativeAuthority,
@@ -2562,18 +2555,19 @@ def verify_native_raw_fingerprint(
     }
 
 
-def line_endings_only(left: Path, right: Path) -> bool:
-    left_bytes = left.read_bytes()
-    right_bytes = right.read_bytes()
-    return left_bytes != right_bytes and canonical_newlines(
-        left_bytes
-    ) == canonical_newlines(right_bytes)
+def line_endings_only(ncbi_output: Path, losat_output: Path) -> bool:
+    # LOSAT's output against LOSAT's text of NCBI's (AGENTS.md rule 8, `losat_wording`).
+    ncbi_bytes = losat_wording.losat_output_bytes(ncbi_output.read_bytes())
+    losat_bytes = losat_output.read_bytes()
+    return ncbi_bytes != losat_bytes and canonical_newlines(
+        ncbi_bytes
+    ) == canonical_newlines(losat_bytes)
 
 
-# NCBI references:
-# - ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:828-832
+# NCBI references (598d8ae6):
+# - c++/src/algo/blast/format/blast_format.cpp:828-832
 #   emits retained alignments before this post-acceptance comparison exists.
-# - ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1100-1108
+# - c++/src/objtools/align_format/tabular.cpp:1100-1108
 #   writes exact field values and terminators already bound by Gate B's raw hash.
 def report_native_vs_losat_diagnostic(
     catalog: Catalog,
@@ -2999,7 +2993,7 @@ def import_resume(
                     step.program,
                     step.case_id,
                     step.expected_losat_sha256,
-                    str(record["output_sha256"]),
+                    gate_a_observed_sha256(prior_output),
                     allowlist,
                 )
             except CertificationFailure as error:
@@ -3123,7 +3117,7 @@ def _execute_step(
             step.program,
             step.case_id,
             step.expected_losat_sha256,
-            output_hash,
+            gate_a_observed_sha256(final_output),
             allowlist,
         )
     else:
@@ -3217,12 +3211,17 @@ def finalize_evidence(
                     f"Gate A allowlist coverage changed: {step.step_id}"
                 )
         if step.kind == "matrix":
+            # The hash Gate A compared (`gate_a_observed_sha256`): the canonical hash itself when
+            # exact, the listed actual hash when allowed.
+            gate_a = record["verification"]
             matrix_rows.append(
                 {
                     "program": step.program,
                     "case_id": step.case_id,
                     "expected_sha256": step.expected_losat_sha256,
-                    "observed_sha256": record["output_sha256"],
+                    "observed_sha256": gate_a.get(
+                        "allowed_actual_sha256", gate_a["canonical_sha256"]
+                    ),
                     "status": GATE_A_ALLOWED if allowed else "EXACT_BYTES",
                 }
             )
@@ -3866,7 +3865,7 @@ def aggregate_platform_evidence(
                         str(expected_step["program"]),
                         str(expected_step["case_id"]),
                         str(expected_step["expected_losat_sha256"]),
-                        str(completion.get("output_sha256")),
+                        gate_a_observed_sha256(output_path),
                         allowlist,
                     )
                 except CertificationFailure as error:

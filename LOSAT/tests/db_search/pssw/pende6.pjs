@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pende6",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pende6",
+  "number-of-letters": 808,
+  "number-of-sequences": 7,
+  "last-updated": "2026-11-29T21:41:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50965,
+  "bytes-to-cache": 960,
+  "files": [
+    "pende6.pdb",
+    "pende6.phr",
+    "pende6.pin",
+    "pende6.pog",
+    "pende6.pos",
+    "pende6.pot",
+    "pende6.psq",
+    "pende6.ptf",
+    "pende6.pto"
+  ]
+}

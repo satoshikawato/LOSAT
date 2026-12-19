@@ -1,0 +1,78 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x7s7/s_g2.fa).
+           2 sequences; 790 total letters
+
+
+
+Query= NP_000009.1 query
+
+Length=340
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+LOCUSY other                                                          712     0.0  
+
+
+
+NP_000009.1  1    FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  60
+LOCUSY       1    ............................................................  60
+LOCUSY       290  ............................................................  349
+
+NP_000009.1  61   IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTM  120
+LOCUSY       61   ............................................................  120
+LOCUSY       350  .........................................MYVKNI               396
+LOCUSY       193        F.T.IKETENESKF.Q.S.SAMVDDNELEARQNDG.LDISI.I             235
+
+NP_000009.1  121  DSNTFNHRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSA  180
+LOCUSY       121  ............................................................  180
+LOCUSY       59                                          .T.A.MSVLTD.T.         72
+
+NP_000009.1  181  QGWMPNELGGHTCHLANQECSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFF  240
+LOCUSY       181  ............................................................  240
+
+NP_000009.1  241  CCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLAT  300
+LOCUSY       241  ............................................................  300
+
+NP_000009.1  301  DCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  340
+LOCUSY       301  ........................................  340
+LOCUSY       160                    VY.VLRA..N.FPNKQIFMQ..  181
+
+
+Lambda      K        H        a         alpha
+   0.327    0.138    0.520    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 220932
+
+
+  Database: User specified sequence set (Input: tests/db_search/x7s7/s_g2.fa).
+    Posted date:  Unknown
+  Number of letters in database: 790
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

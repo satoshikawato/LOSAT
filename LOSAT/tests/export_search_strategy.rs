@@ -15,9 +15,22 @@
 //! blastx's batch of a record
 //! without letters; tblastx `-matrix BLOSUM99`, whose gap costs are 0 and 0), and the order of the
 //! errors (the file is made after the argument parser and before the other options are read: an
-//! error after it leaves the file empty, the parser's errors leave an existing file alone).
+//! error after it leaves the file empty, the parser's errors leave an existing file alone). Under
+//! `-parse_deflines`, LOSAT's refusal of two queries with one id writes no request of the refused
+//! batch: the file and the standard output are NCBI's of a near input whose reader stops at that
+//! batch (`near:` rows, line WQA D10 round 5, 2026-11-20).
 //! The first batch's request alone when NCBI fails to format that batch in BLAST XML (a matrix
-//! name its XML data does not know). psiblast's request of each query (before its rounds, with the
+//! name its XML data does not know). Under `-parse_deflines` without `-export_search_strategy`,
+//! two queries with one id end with NCBI's `SetupQueries_OMF` error (`CSeqVector_CI: cannot locate
+//! segment at <pos>` / `Sequence contains no data`, exit 3) in every output format when every
+//! searched record of the batch lacks a valid initial context and at least one posts a warning
+//! (line RG-KB item 7b; in `blastn` with DUST, its default, or WindowMasker also when any searched
+//! record of the batch passes its earlier record's end: the masks of the batch stop at that record,
+//! and every searched record posts that record's message), and with NCBI's XML matrix failure when the failure comes before NCBI
+//! shows anything that the repeated record's letters decide (the `.pd.xmlmatrix.` rows, line
+//! RG-KB items 7 and 7b: a repeat in the first query's batch, and with held reports a repeat in
+//! any batch up to that of the first query of another id, including when a non-split batch's
+//! records have no valid Karlin-Altschul context and the subjects pass set-up). psiblast's request of each query (before its rounds, with the
 //! search space of the query before; `Web_StepNumber`), rpsblast's and rpstblastn's (the profile
 //! database's length and `.aux` costs in the requests after the first; `-mt_mode 1` at 4 and 8
 //! threads writes NCBI's `-num_threads 1` file, DECISIONS F1b-2). A PSSM query's request with
@@ -35,7 +48,12 @@
 //! columns mean); the frozen bytes are `tests/fixtures/strategy/<name>.ss`, `.out` and `.err`,
 //! written by NCBI's program run from a copy of `LOSAT/` (the RG-F1 freeze script
 //! `remaining-gaps-20261112/F/f1/freeze_strategy.py` of the line's records, NCBI BLAST+ 2.17.0).
-//! Every row runs at 1, 4 and 8 threads. An env value `{rps:NAMES[-EXT]}` is a folder of the
+//! Every row runs at 1, 4 and 8 threads; a row whose NCBI bytes at 4 or 8 threads are not its
+//! 1-thread ones has a freeze of its own at each in `n4/` and `n8/` with its exit status (`.rc`;
+//! NCBI 2.17.0 `-num_threads 4` and `8`, two equal runs each; psiblast's and tblastn `-in_pssm`'s
+//! database without its sequence file or with no included OID posts the multithreaded scan's
+//! error, line RG-D2 items 5 and 1), checked on a host of at
+//! least that many CPUs (`thread_freeze_support`). An env value `{rps:NAMES[-EXT]}` is a folder of the
 //! run's own with the profile databases NAMES (`+`-separated) of `tests/db_search/rps` inflated,
 //! without their files of extension EXT, and the files NAMES with a `/` copied (`rps_databases`);
 //! NCBI's messages name it `{RPS}`.
@@ -44,6 +62,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 mod reach_support;
+mod thread_freeze_support;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -104,11 +123,15 @@ fn cases() -> Vec<Case> {
 }
 
 fn frozen(name: &str, ext: &str) -> Option<Vec<u8>> {
-    std::fs::read(fixtures().join(format!("{name}.{ext}"))).ok()
+    frozen_in(&fixtures(), name, ext)
+}
+
+fn frozen_in(dir: &Path, name: &str, ext: &str) -> Option<Vec<u8>> {
+    std::fs::read(dir.join(format!("{name}.{ext}"))).ok()
 }
 
 /// One run of the case from `LOSAT/` in a clean environment plus the case's and `extra_env`;
-/// `{ss}` is `ss`. Standard input is empty.
+/// `{ss}` is the file `s.ss` of the run's own folder (`check`). Standard input is empty.
 /// NCBI's messages were frozen on Linux. On Windows LOSAT writes the platform's separators, as
 /// NCBI's Windows build does: `\` in paths and `;` between the directories of a search path
 /// (`in search path [{ENGINE};;]` for Linux's `[{ENGINE}::]`).
@@ -224,6 +247,23 @@ fn run_dir(case: &Case, label: &str) -> PathBuf {
 }
 
 fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
+    // NCBI's files of the row at this count: a row whose bytes at more than one thread are not its
+    // 1-thread ones has its own freeze in `n<threads>/` with its exit status (`thread_freeze_support`;
+    // psiblast's and tblastn `-in_pssm`'s database without its sequence file, line RG-D2 items 5
+    // and 1), checked on a host of at least that many CPUs.
+    let count: usize = threads.parse().expect("a thread count");
+    let Some(freeze) =
+        thread_freeze_support::freeze_dir(&fixtures(), &format!("{}.rc", case.name), count)
+    else {
+        return;
+    };
+    let rc = match frozen_in(&freeze, &case.name, "rc") {
+        Some(rc) if freeze != fixtures() => String::from_utf8_lossy(&rc)
+            .trim()
+            .parse()
+            .expect("the freeze's exit status"),
+        _ => case.rc,
+    };
     let dir = run_dir(case, label);
     let ss = dir.join("s.ss");
     if let Some(pre) = &case.pre {
@@ -234,13 +274,16 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(
         output.status.code(),
-        Some(case.rc),
+        Some(rc),
         "{label}: exit status; stderr: {stderr}"
     );
     match case.check.as_str() {
         "ncbi" | "parser" => {
             let written = std::fs::read(&ss).ok();
-            let want = frozen(&case.name, "ss");
+            // NCBI's file in LOSAT's words: a file that also holds a report (`-out` and
+            // `-export_search_strategy` the same file) states LOSAT's version (AGENTS.md rule 8).
+            let want = frozen_in(&freeze, &case.name, "ss")
+                .map(crate::outfmt11_blastx::expected_losat_bytes);
             assert_eq!(
                 written.is_some(),
                 want.is_some(),
@@ -255,39 +298,41 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
                     crate::outfmt11_blastx::first_difference(written, want)
                 );
             }
-            if case.check == "parser" {
-                assert!(output.stdout.is_empty(), "{label}: standard output");
-                assert!(stderr.starts_with("error: "), "{label}: {stderr}");
-            } else {
-                let want_out = frozen(&case.name, "out").unwrap_or_default();
-                assert!(
-                    output.stdout == want_out,
-                    "{label}: stdout differs ({} bytes, NCBI wrote {}): {}",
-                    output.stdout.len(),
-                    want_out.len(),
-                    crate::outfmt11_blastx::first_difference(&output.stdout, &want_out)
-                );
-                let engine = engine();
-                let rps = dir.join("rpsdb");
-                let mut stderr = stderr;
-                for form in [std::fs::canonicalize(&rps).unwrap_or_default(), rps] {
-                    if !form.as_os_str().is_empty() {
-                        stderr = stderr.replace(form.to_str().unwrap(), "{RPS}");
-                    }
+            // NCBI's bytes on both streams; a `parser` case's are NCBI's argument reader's (its
+            // usage and posts on the standard error, nothing on the standard output: line RG item
+            // K4i-2b round 2, frozen on the workstation with NCBI BLAST+ 2.17.0).
+            let want_out = crate::outfmt11_blastx::expected_losat_bytes(
+                frozen_in(&freeze, &case.name, "out").unwrap_or_default(),
+            );
+            assert!(
+                output.stdout == want_out,
+                "{label}: stdout differs ({} bytes, NCBI wrote {}): {}",
+                output.stdout.len(),
+                want_out.len(),
+                crate::outfmt11_blastx::first_difference(&output.stdout, &want_out)
+            );
+            let engine = engine();
+            let rps = dir.join("rpsdb");
+            let mut stderr = stderr;
+            for form in [std::fs::canonicalize(&rps).unwrap_or_default(), rps] {
+                if !form.as_os_str().is_empty() {
+                    stderr = stderr.replace(form.to_str().unwrap(), "{RPS}");
                 }
-                let stderr = stderr.replace(engine.to_str().unwrap(), "{ENGINE}");
-                let stderr = if cfg!(windows) {
-                    unix_separators(&stderr)
-                } else {
-                    stderr
-                };
-                let want_err = frozen(&case.name, "err").unwrap_or_default();
-                assert_eq!(
-                    stderr,
-                    String::from_utf8_lossy(&want_err),
-                    "{label}: stderr"
-                );
             }
+            let stderr = stderr.replace(engine.to_str().unwrap(), "{ENGINE}");
+            let stderr = if cfg!(windows) {
+                unix_separators(&stderr)
+            } else {
+                stderr
+            };
+            let want_err = crate::outfmt11_blastx::expected_losat_bytes(
+                frozen_in(&freeze, &case.name, "err").unwrap_or_default(),
+            );
+            assert_eq!(
+                stderr,
+                String::from_utf8_lossy(&want_err),
+                "{label}: stderr"
+            );
         }
         "refuse" => {
             assert!(output.stdout.is_empty(), "{label}: standard output");
@@ -295,6 +340,40 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
                 stderr.contains(&case.expect),
                 "{label}: the refusal says {:?}: {stderr}",
                 case.expect
+            );
+        }
+        // LOSAT's refusal at a query batch: the strategy file and the standard output are NCBI's
+        // of the near input whose reader stops at that batch (line WQA D10 round 5, 2026-11-20).
+        check if check.starts_with("near:") => {
+            let near = &check["near:".len()..];
+            assert!(
+                stderr.contains(&case.expect),
+                "{label}: the refusal says {:?}: {stderr}",
+                case.expect
+            );
+            let written = std::fs::read(&ss).ok();
+            let want = frozen(near, "ss");
+            assert_eq!(
+                written.is_some(),
+                want.is_some(),
+                "{label}: the strategy file is there, as NCBI's of {near}"
+            );
+            if let (Some(written), Some(want)) = (&written, &want) {
+                assert!(
+                    written == want,
+                    "{label}: strategy file differs from {near}'s ({} bytes, NCBI wrote {}): {}",
+                    written.len(),
+                    want.len(),
+                    crate::outfmt11_blastx::first_difference(written, want)
+                );
+            }
+            let want_out = frozen(near, "out").unwrap_or_default();
+            assert!(
+                output.stdout == want_out,
+                "{label}: stdout differs from {near}'s ({} bytes, NCBI wrote {}): {}",
+                output.stdout.len(),
+                want_out.len(),
+                crate::outfmt11_blastx::first_difference(&output.stdout, &want_out)
             );
         }
         other => panic!("{label}: check {other}"),
@@ -532,4 +611,245 @@ fn a_piped_query_runs_as_the_regular_file() {
         assert_eq!(file.3, pipe.3, "{program} {path}: exit status");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `-out` with a strategy file and an `-outfmt` that NCBI cannot read (line RG F/d36, fix round
+/// 6): the file is created only where NCBI reaches it. NCBI runs its argument handlers in order
+/// (blast_args.cpp: `-subject` opened and `-subject_loc` read, `-query` opened, `-out` created,
+/// `-query_loc` read, then the formatting handler's error), so a query or subject file it cannot
+/// open and a `-subject_loc` it cannot read end the run with no `-out` file at all; a
+/// `-query_loc` it cannot read, and a run whose arguments are all good, end it with an empty one.
+/// The exit status and the (empty) strategy file are NCBI BLAST+ 2.17.0's, one fresh run of each
+/// row (`-num_threads 1`, under the oracle lock); the row's `-out` is `{dir}/o.txt`.
+#[test]
+fn out_is_created_only_where_ncbi_reaches_it() {
+    /// The programs' query and subject files (the rows of `cases.tsv` use the same).
+    const PROGRAMS: [(&str, &str, &str); 6] = [
+        (
+            "blastn",
+            "tests/fasta/outfmt11/arch_q.fna",
+            "tests/fasta/outfmt11/arch_s.fna",
+        ),
+        (
+            "blastp",
+            "tests/fasta/outfmt11/arch_bp_q.faa",
+            "tests/fasta/outfmt11/arch_bp_s.faa",
+        ),
+        (
+            "blastx",
+            "tests/fasta/outfmt11/arch_q.fna",
+            "tests/fasta/outfmt11/arch_bp_s.faa",
+        ),
+        (
+            "tblastn",
+            "tests/fasta/outfmt11/arch_tbn_q.faa",
+            "tests/fasta/outfmt11/arch_tbn_s.fna",
+        ),
+        (
+            "tblastx",
+            "tests/fasta/outfmt11/arch_tbx_q.fna",
+            "tests/fasta/outfmt11/arch_tbx_s.fna",
+        ),
+        (
+            "psiblast",
+            "tests/fasta/psiblast/tk.faa",
+            "tests/fasta/outfmt11/arch_bp_s.faa",
+        ),
+    ];
+    const NO_QUERY: &str = "tests/fasta/strategy/no_such_query.fa";
+    const NO_SUBJECT: &str = "tests/fasta/strategy/none.fa";
+    /// One class of row: the query and subject it replaces, the arguments it adds, its
+    /// `-outfmt`, NCBI's exit status and whether NCBI creates `-out`.
+    struct Kind {
+        name: &'static str,
+        query: Option<&'static str>,
+        subject: Option<&'static str>,
+        extra: &'static [&'static str],
+        outfmt: &'static str,
+        rc: i32,
+        out_made: bool,
+    }
+    let kinds = [
+        Kind {
+            name: "missing -query",
+            query: Some(NO_QUERY),
+            subject: None,
+            extra: &[],
+            outfmt: "99",
+            rc: 1,
+            out_made: false,
+        },
+        Kind {
+            name: "missing -subject",
+            query: None,
+            subject: Some(NO_SUBJECT),
+            extra: &[],
+            outfmt: "99",
+            rc: 1,
+            out_made: false,
+        },
+        Kind {
+            name: "bad -subject_loc",
+            query: None,
+            subject: None,
+            extra: &["-subject_loc", "abc"],
+            outfmt: "99",
+            rc: 3,
+            out_made: false,
+        },
+        Kind {
+            name: "bad -query_loc",
+            query: None,
+            subject: None,
+            extra: &["-query_loc", "abc"],
+            outfmt: "abc",
+            rc: 3,
+            out_made: true,
+        },
+        Kind {
+            name: "good arguments",
+            query: None,
+            subject: None,
+            extra: &[],
+            outfmt: "99",
+            rc: 255,
+            out_made: true,
+        },
+    ];
+    let dir = std::env::temp_dir().join(format!("losat_strategy_out_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (program, query, subject) in PROGRAMS {
+        for (n, kind) in kinds.iter().enumerate() {
+            for threads in ["1", "4"] {
+                let run = dir.join(format!("{program}_{n}_{threads}"));
+                let _ = std::fs::remove_dir_all(&run);
+                std::fs::create_dir_all(&run).unwrap();
+                let (ss, out) = (run.join("s.ss"), run.join("o.txt"));
+                let label = format!("{program} with {} at {threads} threads", kind.name);
+                let output = Command::new(BIN)
+                    .current_dir(engine())
+                    .args([program, "-query", kind.query.unwrap_or(query)])
+                    .args(["-subject", kind.subject.unwrap_or(subject)])
+                    .args(kind.extra)
+                    .args(["-outfmt", kind.outfmt, "-num_threads", threads])
+                    .arg("-export_search_strategy")
+                    .arg(&ss)
+                    .arg("-out")
+                    .arg(&out)
+                    .stdin(Stdio::null())
+                    .output()
+                    .expect("run losat");
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(
+                    output.status.code(),
+                    Some(kind.rc),
+                    "{label}: exit status; stderr: {stderr}"
+                );
+                assert!(output.stdout.is_empty(), "{label}: standard output");
+                // NCBI's `-out` is there (empty: the run ends before the first byte) or absent.
+                assert_eq!(
+                    std::fs::read(&out).ok(),
+                    kind.out_made.then(Vec::new),
+                    "{label}: the -out file (NCBI creates it: {})",
+                    kind.out_made
+                );
+                // The strategy file is made first, and left empty by the error after it.
+                assert_eq!(
+                    std::fs::read(&ss).ok(),
+                    Some(Vec::new()),
+                    "{label}: the strategy file"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run of `-html` whose `./.ncbirc` is malformed (`tests/db_search/html/rc/bad`) ends in NCBI's
+/// prolog: `BlastPrintReference`'s registry exception, exit status 255, after the start of the HTML
+/// prolog and before NCBI's first request. With `-export_search_strategy -` (NCBI's `cout`, whose
+/// first request would come after that point) the five programs write NCBI's standard output
+/// (NCBI's prolog, in LOSAT's words) with exit status 255, as the run without the option does: the
+/// exception is NCBI's error (`cli::native_error_of`; line RG F1w review 2, S-b: the held prolog
+/// was dropped and stdout was empty). NCBI's bytes are `html_rcbad/<program>.out`: NCBI BLAST+
+/// 2.17.0's run of the same argv with `-export_search_strategy -` in a folder with that `.ncbirc`
+/// (the same bytes without the option). BLASTP and TBLASTN write it there too, before their first
+/// batch, as NCBI does (line RG item T4b-f: they wrote it with the first report, after LOSAT's
+/// refusal; the handoff `F/f1w/handoff_T4_html_order.md` of line RG's records).
+#[test]
+fn a_malformed_ncbirc_ends_an_html_run_with_ncbis_prolog() {
+    let folder = engine().join("tests/db_search/html/rc/bad");
+    for (program, query, subject) in [
+        (
+            "blastp",
+            "tests/fasta/html/pq_spec.faa",
+            "tests/fasta/html/ps_spec.faa",
+        ),
+        (
+            "tblastn",
+            "tests/fasta/outfmt11/arch_tbn_q.faa",
+            "tests/fasta/outfmt11/arch_tbn_s.fna",
+        ),
+        (
+            "blastx",
+            "tests/fasta/outfmt11/arch_bx_q.fna",
+            "tests/fasta/outfmt11/arch_bx_s.faa",
+        ),
+        (
+            "blastn",
+            "tests/fasta/outfmt11/arch_q.fna",
+            "tests/fasta/outfmt11/arch_s.fna",
+        ),
+        (
+            "tblastx",
+            "tests/fasta/outfmt11/arch_tbx_q.fna",
+            "tests/fasta/outfmt11/arch_tbx_s.fna",
+        ),
+    ] {
+        let run = |extra: &[&str]| {
+            let mut command = Command::new(BIN);
+            command
+                .current_dir(&folder)
+                .arg(program)
+                .arg("-query")
+                .arg(engine().join(query))
+                .arg("-subject")
+                .arg(engine().join(subject))
+                .args(["-html", "-num_threads", "1"])
+                .args(extra)
+                .stdin(Stdio::null());
+            for (name, _) in std::env::vars() {
+                if name.starts_with("LOSAT_X_") || name.starts_with("NCBI") {
+                    command.env_remove(name);
+                }
+            }
+            command.output().expect("run losat")
+        };
+        let want = crate::outfmt11_blastx::expected_losat_bytes(
+            std::fs::read(fixtures().join(format!("html_rcbad/{program}.out"))).unwrap(),
+        );
+        let without = run(&[]);
+        let with = run(&["-export_search_strategy", "-"]);
+        for (label, output) in [("without the option", &without), ("with -", &with)] {
+            assert_eq!(
+                output.status.code(),
+                Some(255),
+                "{program} {label}: exit status; stderr: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                output.stdout == want,
+                "{program} {label}: stdout differs ({} bytes, NCBI wrote {}): {}",
+                output.stdout.len(),
+                want.len(),
+                crate::outfmt11_blastx::first_difference(&output.stdout, &want)
+            );
+        }
+        assert_eq!(
+            String::from_utf8_lossy(&with.stderr),
+            String::from_utf8_lossy(&without.stderr),
+            "{program}: stderr"
+        );
+    }
 }

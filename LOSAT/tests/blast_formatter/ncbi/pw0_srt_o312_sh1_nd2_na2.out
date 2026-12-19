@@ -1,0 +1,129 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 400 total letters
+
+
+
+Query= q1 query one
+
+Length=120
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+s1 subject one                                                        217      217    100%   2e-61  99%       
+
+
+> s1 subject one
+Length=400
+
+ Score = 217 bits (117),  Expect = 2e-61
+ Identities = 119/120 (99%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  101  CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  160
+
+Query  61   AATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  120
+             |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  161  CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 43401
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 400
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 1,000 total letters
+
+
+
+Query= q1 query one
+
+Length=120
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+s1 subject one                                                        96.8     96.8   98%    1e-25  33%       
+s2 subject two                                                        93.2     93.2   98%    1e-24  32%       
+
+
+> s1 subject one
+Length=400
+
+ Score = 96.8 bits (205),  Expect = 1e-25
+ Identities = 116/117 (99%), Gaps = 0/117 (0%)
+ Strand=Plus/Plus
+
+Query  2    GCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACA  61
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| 
+Sbjct  102  GCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACC  161
+
+Query  62   ATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGA  118
+            |||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  162  ATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGA  218
+
+
+> s2 subject two
+Length=400
+
+ Score = 93.2 bits (197),  Expect = 1e-24
+ Identities = 114/117 (97%), Gaps = 0/117 (0%)
+ Strand=Plus/Plus
+
+Query  2    GCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACA  61
+            ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||| 
+Sbjct  102  GCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTCGACACGGTCTCGTGCCCACC  161
+
+Query  62   ATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGA  118
+            ||||||||||||||||||| |||||||||||||||||||||||||||||||||||||
+Sbjct  162  ATATACTGTTATGAGACATAGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGA  218
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 7566
+
+
+Query= q2 query two
+
+Length=100

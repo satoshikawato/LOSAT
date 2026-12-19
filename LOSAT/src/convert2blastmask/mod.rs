@@ -9,119 +9,38 @@
 
 mod work;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
-use crate::ncbi_app::args::{flag, key, mandatory_key, Constraint, Desc, Kind};
-use crate::ncbi_app::{no_dependencies, Tool};
+use crate::ncbi_app::Tool;
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "CONVERT2BLASTMASK";
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:141-145
-// ```c++
-// const char * const CConvert2BlastMaskApplication::USAGE_LINE
-//     = "Convert masking information in lower-case masked FASTA input to file formats suitable for makeblastdb";
-//
-// void CConvert2BlastMaskApplication::Init(void) {
-//     HideStdArgs(fHideLogfile | fHideConffile | fHideFullVersion | fHideXmlHelp | fHideDryRun);
-// ```
 /// The text of `convert2blastmask -help` (NCBI 2.17.0's, frozen): `-logfile`, `-conffile`,
 /// `-version-full`, `-xmlhelp` and `-dryrun` are hidden. Its part before `REQUIRED ARGUMENTS`
 /// is the usage that `-h` and the argument errors print.
 const HELP: &str = include_str!("help.txt");
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:154-186
-// ```c++
-//     arg_desc->AddDefaultKey("in", "input_file_name",
-//                             "Input file name",
-//                             CArgDescriptions::eInputFile, "-");
-//
-//     arg_desc->AddDefaultKey("out", "output_file_name",
-//                             "Output file name",
-//                             CArgDescriptions::eOutputFile, "-");
-//
-//     arg_desc->AddDefaultKey("outfmt", "output_format",
-//                             "Output file format",
-//                             CArgDescriptions::eString, "maskinfo_asn1_text");
-//
-//     CArgAllow_Strings* strings_allowed = new CArgAllow_Strings();
-//     strings_allowed->Allow("maskinfo_asn1_text");
-//     strings_allowed->Allow("maskinfo_asn1_bin");
-//     strings_allowed->Allow("maskinfo_xml");
-//     strings_allowed->Allow("interval");
-//     arg_desc->SetConstraint("outfmt", strings_allowed);
-//
-//     arg_desc->AddFlag      ( "parse_seqids",
-//                              "Parse Seq-ids in FASTA input", true );
-//
-//     arg_desc->AddKey       ("masking_algorithm", "mask_program_name",
-//                             "Masking algorithm name (e.g.: dust, seg, "
-//                             "windowmasker, repeat). Use 'other' for "
-//                             "user-defined type",
-//                             CArgDescriptions::eString);
-//
-//     arg_desc->AddKey     ("masking_options", "mask_program_options",
-//                           "Masking algorithm options to create the masked input"
-//                           " (free text to describe/include (command line) "
-//                           "options used to create the masking)",
-//                           CArgDescriptions::eString);
-// ```
-/// The arguments of `CConvert2BlastMaskApplication::Init` in the order it describes them; the
-/// values that `-outfmt` allows are listed in the order of their `std::set`.
-const DESCS: &[Desc] = &[
-    key("in", Kind::InputFile, Some("-"), None),
-    key("out", Kind::OutputFile, Some("-"), None),
-    key(
-        "outfmt",
-        Kind::Text,
-        Some("maskinfo_asn1_text"),
-        Some(Constraint::Strings(&[
-            "interval",
-            "maskinfo_asn1_bin",
-            "maskinfo_asn1_text",
-            "maskinfo_xml",
-        ])),
-    ),
-    flag("parse_seqids"),
-    mandatory_key("masking_algorithm", Kind::Text),
-    mandatory_key("masking_options", Kind::Text),
-];
-
 // NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:111-120
-// ```c++
-//     CConvert2BlastMaskApplication() {
-//         CRef<CVersion> version(new CVersion());
-//         version->SetVersionInfo(new CBlastVersion());
-//         SetFullVersion(version);
-//         m_StopWatch.Start();
-//         if (m_UsageReport.IsEnabled()) {
-//         	m_UsageReport.AddParam(CBlastUsageReport::eVersion, GetVersion().Print());
-//         	m_UsageReport.AddParam(CBlastUsageReport::eProgram, (string) "convert2blastmask");
-//         }
-//     }
-// ```
-/// convert2blastmask as NCBI's application runs it (`ncbi_app`): BLAST's version, BLAST's
-/// usage report (`ncbi_environment`), no dependencies between its arguments and no prefix on
-/// its diagnostics.
-static TOOL: Tool = Tool {
+/// convert2blastmask as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's
+/// states BLAST's (`ncbi_version::print`), the
+/// arguments of its XML (`ncbi_xmlhelp/convert2blastmask.xml`) and no prefix on its diagnostics.
+pub(crate) static TOOL: Tool = Tool {
     program: "convert2blastmask",
     refusal_name: PROGRAM,
-    version: crate::NCBI_BLAST_VERSION,
     help: HELP,
-    descs: DESCS,
-    dependencies: no_dependencies,
     post_prefix: None,
+    ncbi_version: crate::wording::NCBI_VERSION,
+    components: &[],
+    help_full: None,
+    short_description: None,
+    dry_run: None,
+    closed_pipe_ends_run: true,
 };
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:259-263
-// ```c++
-// int main(int argc, const char* argv[])
-// {
-//     // Execute main application function
-//     return CConvert2BlastMaskApplication().AppMain(argc, argv);
-// }
-// ```
 /// Runs `convert2blastmask` with `words` (the command line after `losat convert2blastmask`),
 /// after its application start `start`, on the process's standard streams; the exit status.
 pub(crate) fn run(
@@ -141,6 +60,55 @@ pub(crate) fn run_with(
     err: &mut dyn Write,
 ) -> i32 {
     crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
+}
+
+/// `run_with` of LOSAT Web's run (`ncbi_app::run_in`; line NP WW4c, 2026-11-28): the files that
+/// the run writes (`-out FILE`, `-logfile FILE`) go to `files`, and `-xmlhelp` prints NCBI's XML,
+/// as on the command line.
+pub(crate) fn run_in(
+    words: &[OsString],
+    files: &crate::report::run_files::RunFiles,
+    input: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), work::run)
+}
+
+/// The checks of a convert2blastmask run up to its opening of `-out` (LOSAT Web's validation of the
+/// words, `web_adapter::check_convert2blastmask`; line NP WW4c, WW4f): `run_in` with the body
+/// `work::check`. The standard input is empty; the exit status, with the standard error on `err`
+/// and the file of `-logfile` to `files`.
+pub(crate) fn check_in(
+    words: &[OsString],
+    files: &crate::report::run_files::RunFiles,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    crate::ncbi_app::run_in(
+        &TOOL,
+        words,
+        files,
+        (&mut std::io::empty(), out, err),
+        work::check,
+    )
+}
+
+// No NCBI counterpart: LOSAT Web reads `-logfile` against the input names the run opens for
+// reading (line WQA D19; line NP WW4c). `-in` is opened before `-out`, so a missing input ends the
+// run before `-out` opens and `for_out` is empty.
+/// The input file names that a `convert2blastmask` run with `words` opens for reading:
+/// `(for_logfile, for_out)`: `-in`, unless it is the standard input.
+pub(crate) fn read_files<S: AsRef<OsStr>>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let mut for_logfile = Vec::new();
+    crate::ncbi_app::args::scan_argv(TOOL.program, words, |name, value| {
+        if name == "in" {
+            if let Some(path) = value.filter(|v| !v.is_empty() && *v != OsStr::new("-")) {
+                for_logfile.push(path.as_encoded_bytes().to_vec());
+            }
+        }
+    });
+    (for_logfile, Vec::new())
 }
 
 #[cfg(test)]

@@ -37,7 +37,10 @@ fn floats(hsps: &[HspRecord], value: impl Fn(&HspRecord) -> f64) -> ArrayRef {
     Arc::new(Float64Array::from_iter_values(hsps.iter().map(value)))
 }
 
-fn texts<'a>(hsps: &'a [HspRecord], value: impl Fn(&'a HspRecord) -> Option<&'a str>) -> ArrayRef {
+fn texts<'a, T: AsRef<str>>(
+    hsps: &'a [HspRecord],
+    value: impl Fn(&'a HspRecord) -> Option<T>,
+) -> ArrayRef {
     Arc::new(hsps.iter().map(value).collect::<LargeStringArray>())
 }
 
@@ -51,9 +54,19 @@ fn strand_name(strand: Option<Strand>) -> Option<&'static str> {
 /// The table of `hsps`.
 pub fn of_records(hsps: &[HspRecord]) -> RecordBatch {
     RecordBatch::try_from_iter_with_nullable([
-        // The columns of `-outfmt 6`, in its order.
-        ("qaccver", texts(hsps, |hsp| Some(&hsp.query_id)), false),
-        ("saccver", texts(hsps, |hsp| Some(&hsp.subject_id)), false),
+        // The columns of `-outfmt 6`, in its order. The ids are text here: one U+FFFD per
+        // maximal ill-formed subpart of their bytes (`Id::to_string_lossy`); the reports keep
+        // the bytes.
+        (
+            "qaccver",
+            texts(hsps, |hsp| Some(hsp.query_id.to_string_lossy())),
+            false,
+        ),
+        (
+            "saccver",
+            texts(hsps, |hsp| Some(hsp.subject_id.to_string_lossy())),
+            false,
+        ),
         ("pident", floats(hsps, HspRecord::percent_identity), false),
         ("length", ints(hsps, |hsp| hsp.length), false),
         (
@@ -125,6 +138,11 @@ pub fn of_records(hsps: &[HspRecord]) -> RecordBatch {
         ("s_idx", ints(hsps, |hsp| hsp.s_idx), false),
         ("rank", ints(hsps, |hsp| hsp.rank), false),
         ("round", ints(hsps, |hsp| hsp.round as usize), false),
+        (
+            "occurrence",
+            optional_ints(hsps, |hsp| hsp.occurrence.map(i64::from)),
+            true,
+        ),
     ])
     .expect("the columns have one length")
 }
@@ -166,8 +184,12 @@ fn runs<T: PartialEq + Copy>(values: &[T]) -> impl Iterator<Item = (T, usize, us
 /// The HSPs of a search: one row per HSP, in the order of the final hit list.
 ///
 /// A table has `len`, indexing (an `Hsp`), slicing (a table) and iteration, and any Arrow
-/// consumer reads it without a copy through `__arrow_c_stream__`: `pyarrow.table(hsps)`,
-/// `polars.DataFrame(hsps)`, `pandas.DataFrame.from_arrow(hsps)`.
+/// consumer reads it without a copy through `__arrow_c_stream__`: `pyarrow.table`,
+/// `polars.DataFrame` and `pandas.DataFrame.from_arrow`, given the table.
+///
+/// The ids (`qaccver`, `saccver`) are text, with one U+FFFD per maximal ill-formed subpart of
+/// their bytes, as `bytes.decode("utf-8", "replace")` gives; the exact bytes are those of the
+/// HSP's row in a report, `report.bytes[report.spans[hsp.index]]`.
 #[pyclass(frozen, module = "pylosat._pylosat")]
 pub struct HspTable {
     batch: Arc<RecordBatch>,
@@ -411,11 +433,22 @@ impl Hsp {
         self.int("round")
     }
 
+    /// psiblast's PHI-BLAST round (`phi_pattern`): the pattern occurrence in the query whose
+    /// result holds the HSP (1-based); `None` in every other search and round.
+    #[getter]
+    fn occurrence(&self) -> Option<i64> {
+        self.optional_int("occurrence")
+    }
+
+    /// `qaccver`, as text: its bytes with one U+FFFD per maximal ill-formed subpart, as
+    /// `bytes.decode("utf-8", "replace")` gives; `report.bytes[report.spans[hsp.index]]` holds
+    /// the row with the exact bytes.
     #[getter]
     fn query_id(&self) -> String {
         self.required_text("qaccver")
     }
 
+    /// `saccver`, as text, as `query_id`.
     #[getter]
     fn subject_id(&self) -> String {
         self.required_text("saccver")

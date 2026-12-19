@@ -9,13 +9,6 @@
 //! the whole query batch.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3410-3420
-//! ```c
-//!     for (index1=q_start; index1<hsp_end; index1++) {
-//!         if (!(positionBased))
-//!             score += sbp->matrix->data[*query_var][*subject_var];
-//!         else
-//!             score += sbp->psi_matrix->pssm->data[index1][*subject_var];
-//! ```
 //! NCBI's code is the same for both, with a branch on `positionBased` (or `use_pssm`) where it
 //! reads a score: `MatrixScore` holds tblastn's calls as they were, each `#[inline(always)]`, so
 //! that the default instance is tblastn's code; `PssmScore` calls the PSSM kernels of
@@ -23,7 +16,8 @@
 
 use super::search_init::{XTwoHit, XUngapWalks};
 use crate::algorithm::blastp::extension::{
-    extend_one_hit_for, BlastpOneHitUngappedResult, BlastpTwoHitUngappedResult,
+    extend_one_hit_for, extend_one_hit_outside, BlastpOneHitUngappedResult,
+    BlastpTwoHitUngappedResult, ChunkLetters,
 };
 use crate::algorithm::blastp::gapalign::{
     blast_gapped_alignment_with_traceback_in_window, blastp_get_start_for_gapped_alignment,
@@ -32,11 +26,14 @@ use crate::algorithm::blastp::gapalign::{
     GAPPED_START_WINDOW,
 };
 use crate::algorithm::pssm_search::gapalign::{
-    pssm_gapped_alignment_with_traceback, pssm_get_offsets_for_gapped_alignment,
+    pssm_gapped_alignment_with_traceback, pssm_gapped_start, pssm_get_offsets_for_gapped_alignment,
     pssm_get_start_for_gapped_alignment, pssm_score_only_gapped_alignment, PssmGapScratch,
 };
 use crate::algorithm::pssm_search::rows::{PssmRows, QueryPssm};
-use crate::algorithm::pssm_search::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
+use crate::algorithm::pssm_search::ungapped::{
+    pssm_extend_one_hit, pssm_extend_one_hit_outside, pssm_extend_two_hit,
+    pssm_extend_two_hit_outside,
+};
 use crate::config::ScoringMatrix;
 use crate::utils::matrix::BLASTAA_SIZE;
 use anyhow::Result;
@@ -74,6 +71,15 @@ pub(super) trait TbnScore: Copy + Send + Sync {
 
     /// What the thread keeps of a unit's gapped-alignment memory.
     fn kept_scratch(scratch: Self::Scratch) -> GapAlignScratch;
+
+    /// Score of concatenated query offset `q` against subject residue `s_letter` (`OneWord`).
+    fn residue_score(
+        self,
+        query_sequence: &[u8],
+        q: i32,
+        s_letter: u8,
+        matrix: ScoringMatrix,
+    ) -> i32;
 
     /// `BlastGetStartForGappedAlignment` of an ungapped HSP of `length` letters
     /// (blast_gapalign.c:3393-3439).
@@ -136,6 +142,20 @@ pub(super) trait TbnScore: Copy + Send + Sync {
         s_off: usize,
         dropoff: i32,
         word_size: usize,
+        matrix: ScoringMatrix,
+    ) -> Option<BlastpOneHitUngappedResult>;
+
+    /// `one_hit` of a word before its chunk (`s_off` below 0, masks stored out of order), on the
+    /// letters around the chunk (`XTwoHit::x_one_hit_around`).
+    #[allow(clippy::too_many_arguments)]
+    fn one_hit_around(
+        self,
+        query: &[u8],
+        chunk: ChunkLetters<'_>,
+        q_off: i32,
+        s_off: i32,
+        dropoff: i32,
+        word_size: i32,
         matrix: ScoringMatrix,
     ) -> Option<BlastpOneHitUngappedResult>;
 
@@ -223,9 +243,19 @@ impl TbnScore for MatrixScore {
         scratch
     }
 
-    // NCBI c++/src/algo/blast/core/blast_gapalign.c:3936-3953:
-    // max_offset = BlastGetStartForGappedAlignment(query_tmp.sequence,
-    //     subject->sequence, gap_align->sbp, q_start, length, s_start, length);
+    #[inline(always)]
+    fn residue_score(
+        self,
+        query_sequence: &[u8],
+        q: i32,
+        s_letter: u8,
+        matrix: ScoringMatrix,
+    ) -> i32 {
+        crate::utils::matrix::protein_score_rows(matrix).score(query_sequence[q as usize], s_letter)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3936-3953:
+    // Selects the gapped alignment start offset from the query and subject windows.
     #[inline(always)]
     fn gapped_start(
         self,
@@ -243,25 +273,8 @@ impl TbnScore for MatrixScore {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1054,1083 and
     // c++/src/algo/blast/core/blast_gapalign.c:3394,3401,3405-3413,3419-3420,3435-3437
-    // ```c
-    //     init_hit_width = q_right_off - q_left_off + 1;
-    //     *hsp_len = left_disp + right_disp + init_hit_width;
-    // ...
-    //    const BlastScoreBlk* sbp, Uint4 q_start, Uint4 q_length,
-    //     if (q_length <= HSP_MAX_WINDOW) {
-    //     hsp_end = q_start + HSP_MAX_WINDOW;
-    // ...
-    //             score += sbp->matrix->data[*query_var][*subject_var];
-    // ...
-    //     hsp_end = q_start + MIN(q_length, s_length);
-    //     for (index1=q_start + HSP_MAX_WINDOW; index1<hsp_end; index1++) {
-    // ...
-    //        max_offset -= HSP_MAX_WINDOW/2;
-    //     else
-    //        max_offset = q_start;
-    // ```
-    // A negative Int4 length read as Uint4 is above HSP_MAX_WINDOW, and q_start + MIN(q_length,
-    // s_length) wraps back to q_start + length, so only the first window is scored: its sum over
+    // A negative Int4 length read as Uint4 is above HSP_MAX_WINDOW, and `q_start` plus `min(q_length,
+    // s_length)` wraps back to `q_start + length`, so only the first window is scored: its sum over
     // the bytes NCBI reads gives q_start + 5 when above 0, else q_start (`gapped_start_int4` of
     // `blastp::gapalign`, which BLASTX shares). BLASTP's own function for this
     // (`blastp::blast_engine`) reads its sequences with the letters past them as the sentinel
@@ -284,29 +297,8 @@ impl TbnScore for MatrixScore {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4171-4189,4257-4258,4295
-    // ```c
-    //    if (subject_length < MAX_SUBJECT_OFFSET) {
-    //       *start_shift = 0;
-    //       return;
-    //    }
-    // ...
-    //    if (s_offset <= max_extension_left) {
-    //       *start_shift = 0;
-    //    } else {
-    //       *start_shift = s_offset - max_extension_left;
-    //       *subject_offset_ptr = max_extension_left;
-    //    }
-    //
-    //    *subject_length_ptr =
-    //       MIN(subject_length, s_offset + max_extension_right) - *start_shift;
-    // ...
-    //    AdjustSubjectRange(&s_length, &subject_length, q_length, query_length,
-    //                       &subject_shift);
-    // ...
-    //    if (q_length < query_length && s_length < subject_length) {
-    // ```
     // NCBI's `subject->length` enters the alignment only through `AdjustSubjectRange` and the
-    // test of the right extension. With `s_off >= subject->length`, the alignment on the letters
+    // test of the right extension. With `s_off` at or past `subject->length`, the alignment on the letters
     // up to `s_off` (a `subject->length` of `s_off + 1`) gives NCBI's values whenever both lengths
     // are on the same side of MAX_SUBJECT_OFFSET: the same shift (it depends on `s_offset` alone),
     // a right extension that does not run in either case (`s_length` is not below the adjusted
@@ -351,14 +343,7 @@ impl TbnScore for MatrixScore {
         ))
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:785-790
-    // ```c
-    //                 score = s_BlastAaExtendOneHit(matrix, subject, query,
-    //                                               subject_offset, query_offset,
-    //                                               cutoffs->x_dropoff,
-    //                                               &hsp_q, &hsp_s, &hsp_len,
-    //                                               wordsize, use_pssm, &s_last_off);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:785-791
     #[inline(always)]
     fn one_hit(
         self,
@@ -373,8 +358,25 @@ impl TbnScore for MatrixScore {
         extend_one_hit_for(matrix, query, subject, q_off, s_off, dropoff, word_size)
     }
 
-    // NCBI c++/src/algo/blast/core/blast_gapalign.c:3953:
-    // status = s_BlastProtGappedAlignment(...);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:785-791 (cited at
+    // `blastp::extension::extend_one_hit_outside`)
+    fn one_hit_around(
+        self,
+        query: &[u8],
+        chunk: ChunkLetters<'_>,
+        q_off: i32,
+        s_off: i32,
+        dropoff: i32,
+        word_size: i32,
+        matrix: ScoringMatrix,
+    ) -> Option<BlastpOneHitUngappedResult> {
+        Some(extend_one_hit_outside(
+            matrix, query, chunk, q_off, s_off, dropoff, word_size,
+        ))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3953:
+    // Computes preliminary gapped protein alignment score via `s_BlastProtGappedAlignment`.
     #[inline(always)]
     fn score_only(
         self,
@@ -402,8 +404,8 @@ impl TbnScore for MatrixScore {
         )
     }
 
-    // NCBI c++/src/algo/blast/core/blast_traceback.c:436-449:
-    // retval = BlastGetOffsetsForGappedAlignment(...);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-449:
+    // Computes gapped alignment starting offsets via `BlastGetOffsetsForGappedAlignment`.
     #[inline(always)]
     fn offsets(
         self,
@@ -420,13 +422,7 @@ impl TbnScore for MatrixScore {
         )
     }
 
-    // NCBI reference: c++/src/algo/blast/core/blast_traceback.c:509-512
-    // ```c
-    //            BLAST_GappedAlignmentWithTraceback(program_number, query,
-    //                  adjusted_subject, gap_align, score_params, q_start, s_start,
-    //                  query_length, adjusted_s_length,
-    //                  fence_hit);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:509-512
     #[inline(always)]
     fn traceback(
         self,
@@ -490,7 +486,18 @@ impl<'a> TbnScore for PssmScore<'a> {
         scratch.0
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3410-3420 (quoted at
+    #[inline(always)]
+    fn residue_score(
+        self,
+        _query_sequence: &[u8],
+        q_pos: i32,
+        s_res: u8,
+        _matrix: ScoringMatrix,
+    ) -> i32 {
+        self.0.row(q_pos as usize)[s_res as usize]
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3410-3420 (cited at
     // `pssm_search::gapalign::pssm_get_start_for_gapped_alignment`)
     fn gapped_start(
         self,
@@ -510,21 +517,14 @@ impl<'a> TbnScore for PssmScore<'a> {
         ) as usize
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3394,3405-3413
-    // ```c
-    //    const BlastScoreBlk* sbp, Uint4 q_start, Uint4 q_length,
-    // ...
-    //     hsp_end = q_start + HSP_MAX_WINDOW;
-    // ...
-    //             score += sbp->psi_matrix->pssm->data[index1][*subject_var];
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3394-3414
     // A negative length is not below HSP_MAX_WINDOW as Uint4, so the first window of
     // HSP_MAX_WINDOW positions is scored (`pssm_get_start_for_gapped_alignment` takes the Int4
     // length) on the bytes NCBI reads (`subject_window`: past the frame its NULLB, whose score is
     // the PSSM's '-' column, then the next frame's letters, and past NCBI's buffer NULLBs, exception
-    // 3). A window past the PSSM's last row reads past NCBI's matrix (`data` has one row per query
-    // position, no sentinel row; exception 3 reads letters past a sequence, not rows past a matrix):
-    // no result to port, so the search stops (PD-LOSAT-NCBI-DEFECTS, rule 3).
+    // 3). A window past the PSSM's last row reads past NCBI's matrix (exception 3 reads letters
+    // past a sequence, not rows past a matrix): no result to port, so the search stops, as
+    // psiblast's and deltablast's (`pssm_search::gapalign::pssm_gapped_start`, its one refusal).
     fn gapped_start_int4(
         self,
         _query_window: &[u8; GAPPED_START_WINDOW],
@@ -533,22 +533,13 @@ impl<'a> TbnScore for PssmScore<'a> {
         length: i32,
         _matrix: ScoringMatrix,
     ) -> Result<usize> {
-        if q_start + GAPPED_START_WINDOW > self.0.rows.len() {
-            anyhow::bail!(
-                "TBLASTN -in_pssm with -window_size 0: a one-hit alignment of negative length at query position {} would read past the PSSM (NCBI BLAST+ reads past its matrix there), which LOSAT does not support",
-                q_start + 1
-            );
+        match pssm_gapped_start(self.0, subject_window, i32::try_from(q_start)?, length, 0) {
+            Ok(start) => Ok(start as usize),
+            Err(past) => Err(past.refusal("TBLASTN -in_pssm")),
         }
-        Ok(pssm_get_start_for_gapped_alignment(
-            self.0,
-            subject_window,
-            i32::try_from(q_start)?,
-            length,
-            0,
-        ) as usize)
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4245-4347 (quoted at
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4245-4347 (cited at
     // `pssm_search::gapalign::pssm_score_only_gapped_alignment`, which takes `subject->length`)
     #[cold]
     fn score_only_past_chunk(
@@ -590,14 +581,8 @@ impl<'a> TbnScore for PssmScore<'a> {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:785-790 (quoted at
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:785-791 (cited at
     // `pssm_search::ungapped::pssm_extend_one_hit`, the `use_pssm` branch)
-    // ```c
-    //                 score = s_BlastAaExtendOneHit(matrix, subject, query,
-    //                                               subject_offset, query_offset,
-    // ...
-    //                                               wordsize, use_pssm, &s_last_off);
-    // ```
     // The query offsets are the PSSM's row indices (one context at offset 0).
     fn one_hit(
         self,
@@ -619,7 +604,29 @@ impl<'a> TbnScore for PssmScore<'a> {
         ))
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4245-4347 (quoted at
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:785-791 (cited at
+    // `pssm_search::ungapped::pssm_extend_one_hit_outside`)
+    fn one_hit_around(
+        self,
+        _query: &[u8],
+        chunk: ChunkLetters<'_>,
+        q_off: i32,
+        s_off: i32,
+        dropoff: i32,
+        word_size: i32,
+        _matrix: ScoringMatrix,
+    ) -> Option<BlastpOneHitUngappedResult> {
+        Some(pssm_extend_one_hit_outside(
+            &XOneHitRows(self.0),
+            chunk,
+            s_off,
+            q_off,
+            dropoff,
+            word_size,
+        ))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4245-4347 (cited at
     // `pssm_search::gapalign::pssm_score_only_gapped_alignment`; `subject->length` is the unit's
     // letters, the slice)
     fn score_only(
@@ -654,7 +661,7 @@ impl<'a> TbnScore for PssmScore<'a> {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3248-3320 (quoted at
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3248-3320 (cited at
     // `pssm_search::gapalign::pssm_get_offsets_for_gapped_alignment`)
     fn offsets(
         self,
@@ -677,7 +684,7 @@ impl<'a> TbnScore for PssmScore<'a> {
         Some((usize::try_from(q).ok()?, usize::try_from(s).ok()?))
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4599-4718 (quoted at
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4599-4718 (cited at
     // `pssm_search::gapalign::pssm_gapped_alignment_with_traceback`, which reports the fence)
     fn traceback(
         self,
@@ -738,7 +745,7 @@ impl PssmRows for XOneHitRows<'_> {
 /// reference (the finder is made with `XTwoHit::x_with_walks`). The query offsets of the word
 /// finder are the PSSM's row indices (one context, at offset 0).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157 (quoted at
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157 (cited at
 /// `pssm_search::ungapped::pssm_extend_two_hit`)
 #[derive(Clone, Copy)]
 pub(super) struct XPssmWalks<'a>(pub(super) &'a QueryPssm);
@@ -748,7 +755,7 @@ impl XUngapWalks for XPssmWalks<'_> {
         self,
         _query: &[u8],
         subject: &[u8],
-        s_left_off: usize,
+        s_left_off: i32,
         s_right_off: usize,
         q_right_off: usize,
         dropoff: i32,
@@ -757,12 +764,32 @@ impl XUngapWalks for XPssmWalks<'_> {
         Some(Some(pssm_extend_two_hit(
             self.0,
             subject,
-            s_left_off as i32,
+            s_left_off,
             s_right_off as i32,
             q_right_off as i32,
             dropoff,
             word_size as i32,
         )))
+    }
+
+    fn two_hit_around(
+        self,
+        chunk: ChunkLetters<'_>,
+        s_left_off: i32,
+        s_right_off: i32,
+        q_right_off: i32,
+        dropoff: i32,
+        word_size: i32,
+    ) -> Option<BlastpTwoHitUngappedResult> {
+        Some(pssm_extend_two_hit_outside(
+            self.0,
+            chunk,
+            s_left_off,
+            s_right_off,
+            q_right_off,
+            dropoff,
+            word_size,
+        ))
     }
 }
 
@@ -772,12 +799,24 @@ impl XUngapWalks for std::convert::Infallible {
         self,
         _query: &[u8],
         _subject: &[u8],
-        _s_left_off: usize,
+        _s_left_off: i32,
         _s_right_off: usize,
         _q_right_off: usize,
         _dropoff: i32,
         _word_size: usize,
     ) -> Option<Option<BlastpTwoHitUngappedResult>> {
+        match self {}
+    }
+
+    fn two_hit_around(
+        self,
+        _chunk: ChunkLetters<'_>,
+        _s_left_off: i32,
+        _s_right_off: i32,
+        _q_right_off: i32,
+        _dropoff: i32,
+        _word_size: i32,
+    ) -> Option<BlastpTwoHitUngappedResult> {
         match self {}
     }
 }

@@ -14,7 +14,12 @@ import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type Results
 import { flagGiven, windowAround } from '../domain/result-index';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
+import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
+import { placeParts } from './message-place-text';
+import PlaceWords from './PlaceWords.vue';
 import LosatLoader from './LosatLoader.vue';
+import OptionName from './OptionName.vue';
+import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
 
 const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
@@ -35,8 +40,11 @@ const limitGiven = computed(() => flagGiven(props.state.loaded?.run.snapshot.arg
 const outfmt0 = computed(() => props.state.loaded?.limits.outfmt0);
 /** -sorthits orders outfmt 0's hit list: its first subjects are not the first ones in the engine's order. */
 const sorted = computed(() => props.state.loaded?.limits.sorted === true);
-/** Outfmt 0's own search failed: stream 0 is empty next to the tabular records (its error is in the diagnostics). */
-const outfmt0Failed = computed(() => props.state.loaded?.outfmt0Failed === true);
+/** Where the error of outfmt 0 is, in words, when the run could not write it, as the engine said; undefined where it was written. */
+const outfmt0Error = computed(() => {
+  const loaded = props.state.loaded;
+  return loaded?.outfmt0Error === undefined ? undefined : placeParts(loaded.outfmt0Error, loaded.run);
+});
 const plural = (count: number, one: string, many = `${one}s`) => `${formatCount(count)} ${count === 1 ? one : many}`;
 /** The subjects whose alignments outfmt 0 shows, "3 subjects" or "subjects" where -num_alignments cannot be read. */
 const alignedSubjects = computed(() => (outfmt0.value?.alignments === undefined ? 'subjects' : plural(outfmt0.value.alignments, 'subject')));
@@ -52,40 +60,74 @@ const heading = computed(() => {
 // --- the window of Ranges ------------------------------------------------------------------------
 
 const win = ref({ start: 0, end: 0 });
-const windowKey = computed(() => `${props.state.runId}:${props.state.qIdx}:${props.state.sIdx}:${ranges.value.length}`);
+let inView = true;
+let winDirty = false;
+let observeDirty = false;
+const windowKey = computed(() => `${props.state.runId}:${props.state.qIdx}:${props.state.round ?? 0}:${props.state.sIdx}:${ranges.value.length}`);
+function syncWin(): void {
+  winDirty = false;
+  const at = selectedAt.value;
+  const inside = at >= win.value.start && at < win.value.end;
+  if (!inside) win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
+}
 // Another subject (or other filters) centres the window on the selected Range; so does a selection
-// outside it. A selection inside it keeps the Ranges where they are.
+// outside it. A selection inside it keeps the Ranges where they are. When the Alignments section
+// is scrolled off-screen (e.g. while working in the Dot Plot below), moving the window on a
+// selection change waits until the section comes back into view or reveal() runs.
 watch(
   [windowKey, selectedAt],
   ([key, at], before) => {
+    if (before === undefined || key !== before[0]) {
+      winDirty = false;
+      win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
+      return;
+    }
     const inside = at >= win.value.start && at < win.value.end;
-    if (before === undefined || key !== before[0] || !inside) win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
+    if (inside) return;
+    if (!inView) {
+      winDirty = true;
+      return;
+    }
+    win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
   },
   { immediate: true },
 );
 const shown = computed(() => ranges.value.slice(win.value.start, win.value.end));
 
 /**
- * Applies a change of the blocks (Ranges added above, a section read) and keeps the first block
- * that starts on the screen where it was (else the one that the screen's top cuts): a block that
- * grows above it, or Ranges added above it, would push the Range being read down. The browsers'
- * own scroll anchoring is off for the blocks (styles.css), as WebKit has none.
+ * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
+ * read (keep-in-place.ts): the reader's place first (the Dot Plot under the pointer or with the
+ * focus); else the Range being read (rangeAnchor), measured only then. Out of view, the Alignments
+ * keep only the reader's place: a block that grows above the plot moves it as much.
  */
-async function keepInPlace(change: () => void): Promise<void> {
+function keepRangesInPlace(change: () => void): Promise<void> {
+  if (!inView) return keepInPlace(NOWHERE, change);
+  let anchor: Place | undefined;
+  return keepInPlace(() => (anchor ??= rangeAnchor())(), change);
+}
+
+/**
+ * The Range being read: the first block that starts on the screen; else, where the Alignments end on
+ * the screen, their end, so that what follows them stays where it is; else the block that the
+ * screen's top cuts. A block that grows above it, or Ranges added above it, would push the Range
+ * being read down; a block that grew at the screen's top pushed what follows down by as much
+ * (2026-12-04).
+ */
+function rangeAnchor(): Place {
   const blocks = [...(root.value?.querySelectorAll<HTMLElement>('section.range-block') ?? [])];
-  const anchor =
-    blocks.find((block) => block.getBoundingClientRect().top >= 0 && block.getBoundingClientRect().top < window.innerHeight) ??
-    blocks.find((block) => block.getBoundingClientRect().bottom > 0);
-  const before = anchor?.getBoundingClientRect().top;
-  change();
-  await nextTick();
-  if (anchor === undefined || before === undefined || !anchor.isConnected) return;
-  const moved = anchor.getBoundingClientRect().top - before;
-  if (Math.abs(moved) >= 1) window.scrollBy(0, moved);
+  const onScreen = (y: number) => y >= 0 && y < window.innerHeight;
+  const first = blocks.find((block) => onScreen(block.getBoundingClientRect().top));
+  if (first !== undefined) return () => topOf(first);
+  const end = root.value;
+  if (end !== undefined && onScreen(end.getBoundingClientRect().bottom)) {
+    return () => (end.isConnected ? end.getBoundingClientRect().bottom : undefined);
+  }
+  const cut = blocks.find((block) => block.getBoundingClientRect().top < 0 && block.getBoundingClientRect().bottom > 0);
+  return () => topOf(cut);
 }
 
 function showEarlier(): void {
-  void keepInPlace(() => (win.value = { start: Math.max(0, win.value.start - REACH), end: win.value.end }));
+  void keepRangesInPlace(() => (win.value = { start: Math.max(0, win.value.start - REACH), end: win.value.end }));
 }
 function showLater(): void {
   win.value = { start: win.value.start, end: Math.min(ranges.value.length, win.value.end + REACH) };
@@ -94,12 +136,16 @@ function showLater(): void {
 // --- moving the selection ------------------------------------------------------------------------
 
 const key = (id: HspId) => `${id.qIdx}-${id.rank}`;
+/** Cache key including round so switching PSI-BLAST iterations never reuses another round's section. */
+const sectionKey = (id: HspId) => `${id.qIdx}-${id.round}-${id.rank}`;
 
 /**
  * Brings an HSP's Range into view (the HSP chosen in the table, the plots or by the Range's
  * buttons); with `focus`, the keyboard's focus moves to its label too.
  */
 async function reveal(id: HspId, focus = false): Promise<void> {
+  if (winDirty) syncWin();
+  flushArrived();
   await nextTick();
   const label = root.value?.querySelector<HTMLElement>(`[data-testid="range-${key(id)}"] .range-label`);
   if (label === null || label === undefined) return;
@@ -122,7 +168,7 @@ function selectSubject(offset: number): void {
 
 // --- the sections, read as they come into view -------------------------------------------------------
 
-/** Sections read for this run's Ranges, by `${qIdx}-${rank}`: the text, or null where it could not be read. */
+/** Sections read for this run's Ranges, by `${qIdx}-${round}-${rank}`: the text, or null where it could not be read. */
 const sections = reactive(new Map<string, string | null>());
 const reading = new Set<string>();
 /** Failed blocks that left the screen: they are read again when they come back into view. */
@@ -135,17 +181,21 @@ const away = new Set<string>();
  */
 const arrived = new Map<string, string | null>();
 let arrival = 0;
-function arrive(k: string, text: string | null): void {
-  arrived.set(k, text);
-  if (arrival !== 0) return;
+function flushArrived(): void {
+  if (arrived.size === 0 || arrival !== 0) return;
   arrival = requestAnimationFrame(() => {
     arrival = 0;
     const batch = [...arrived];
     arrived.clear();
-    void keepInPlace(() => {
+    void keepRangesInPlace(() => {
       for (const [k, value] of batch) sections.set(k, value);
     });
   });
+}
+function arrive(k: string, text: string | null): void {
+  arrived.set(k, text);
+  if (!inView) return;
+  flushArrived();
 }
 
 watch(
@@ -159,7 +209,7 @@ watch(
 );
 
 function read(range: RangeEntry): void {
-  const k = key(range.id);
+  const k = sectionKey(range.id);
   if (sections.has(k) || reading.has(k) || arrived.has(k)) return;
   reading.add(k);
   const runId = props.state.runId;
@@ -176,38 +226,66 @@ function read(range: RangeEntry): void {
 
 /** Reads a failed section again ("Try again", or its block back in view). */
 function retry(range: RangeEntry): void {
-  const k = key(range.id);
+  const k = sectionKey(range.id);
   away.delete(k);
   sections.delete(k);
   read(range);
 }
 
 let observer: IntersectionObserver | undefined;
+let viewObserver: IntersectionObserver | undefined;
 /** Observes the blocks whose section waits to be read, or could not be read (after each change of the blocks shown). */
 function observe(): void {
   if (observer === undefined || root.value === undefined) return;
   observer.disconnect();
+  if (!inView) {
+    observeDirty = true;
+    return;
+  }
+  observeDirty = false;
   for (const element of root.value.querySelectorAll<HTMLElement>('[data-lazy]')) observer.observe(element);
 }
 onMounted(() => {
   observer = new IntersectionObserver(
     (entries) => {
+      if (!inView) return;
       for (const item of entries) {
         const k = (item.target as HTMLElement).dataset['range'];
         const range = shown.value.find((r) => key(r.id) === k);
-        if (range === undefined || k === undefined) continue;
-        if (sections.get(k) !== null) {
+        if (range === undefined) continue;
+        const sk = sectionKey(range.id);
+        if (sections.get(sk) !== null) {
           if (item.isIntersecting) read(range);
-        } else if (!item.isIntersecting) away.add(k);
-        else if (away.has(k)) retry(range);
+        } else if (!item.isIntersecting) away.add(sk);
+        else if (away.has(sk)) retry(range);
       }
     },
     { rootMargin: '300px 0px' },
   );
+  // Zero top margin so scrolling past Alignments down to Dot Plot stops observing off-screen
+  // Range blocks immediately, while 300px bottom margin pre-loads ranges approaching from below.
+  viewObserver = new IntersectionObserver(
+    (entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      if (visible === inView) return;
+      inView = visible;
+      if (!visible) {
+        observer?.disconnect();
+        observeDirty = true;
+        return;
+      }
+      if (winDirty) void keepRangesInPlace(syncWin);
+      flushArrived();
+      if (observeDirty) void nextTick(observe);
+    },
+    { rootMargin: '0px 0px 300px 0px' },
+  );
+  if (root.value !== undefined) viewObserver.observe(root.value);
   observe();
 });
 onUnmounted(() => {
   observer?.disconnect();
+  viewObserver?.disconnect();
   if (arrival !== 0) cancelAnimationFrame(arrival);
 });
 watch([shown, () => props.state.hsp, () => sections.size], () => void nextTick(observe), { flush: 'post' });
@@ -222,7 +300,7 @@ watch(
 );
 
 const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
-  const text = sections.get(key(range.id));
+  const text = sections.get(sectionKey(range.id));
   return text === undefined ? 'pending' : text === null ? 'failed' : 'ready';
 };
 </script>
@@ -259,7 +337,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
       </p>
       <section
         v-for="range in shown"
-        :key="key(range.id)"
+        :key="sectionKey(range.id)"
         class="range-block"
         :class="{ selected: range === ranges[selectedAt] }"
         :data-testid="`range-${key(range.id)}`"
@@ -307,37 +385,37 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           <p v-if="detail.state === 'failed'" class="error" data-testid="detail-error">The HSP could not be read: {{ detail.error }}</p>
           <template v-if="range.inOutfmt0">
             <p v-if="detail.state === 'loading'" class="muted"><LosatLoader />Reading the alignment…</p>
-            <pre
+            <OutputText
               v-if="detail.section !== undefined"
-              v-scroll-focus="`Range ${range.n} in outfmt 0`"
-              class="output range-text"
+              :text="detail.section"
+              :label="`Range ${range.n} in outfmt 0`"
+              class="range-text"
               data-testid="detail-section"
-              >{{ detail.section }}</pre
-            >
+            />
           </template>
-          <p v-else-if="outfmt0Failed" class="notice" data-testid="detail-not-in-outfmt0">
-            No outfmt 0 alignment is linked to this HSP: the search of outfmt 0 failed, and its error is in the diagnostics. The outfmt 6 row
+          <p v-else-if="outfmt0Error !== undefined" class="notice" data-testid="detail-not-in-outfmt0">
+            No outfmt 0 alignment is linked to this HSP: outfmt 0 could not be written, and its error is <PlaceWords :parts="outfmt0Error" />. The outfmt 6 row
             below and outfmt 7 hold the HSP.
           </p>
           <p v-else-if="outfmt0?.separate" class="notice" data-testid="detail-not-in-outfmt0">
             No outfmt 0 alignment is linked to this HSP. Its search has a hit list of its own<template v-if="outfmt0.hitList !== undefined">
               ({{ plural(outfmt0.hitList, 'subject') }} per query)</template
-            >, because <span class="option-name">-num_descriptions</span> and <span class="option-name">-num_alignments</span> give it another size
+            >, because <OptionName name="-num_descriptions" /> and <OptionName name="-num_alignments" /> give it another size
             than outfmt 6 and 7, and it shows the alignments of its first {{ alignedSubjects }}<template v-if="sorted">
-              in its order of <span class="option-name">-sorthits</span></template
+              in its order of <OptionName name="-sorthits" /></template
             >
-            (<span class="option-name">-num_alignments</span>). Those can be other subjects, or another set of HSPs of a subject (which may
+            (<OptionName name="-num_alignments" />). Those can be other subjects, or another set of HSPs of a subject (which may
             include this one), than outfmt 6 and 7 keep. The outfmt 6 row below and outfmt 7 hold the HSP.
           </p>
           <p v-else class="notice" data-testid="detail-not-in-outfmt0">
             outfmt 0 does not show this HSP. It shows the alignments of the first {{ state.outfmt0Subjects }} subjects of this query<template
               v-if="sorted"
             >
-              in its order of <span class="option-name">-sorthits</span></template
+              in its order of <OptionName name="-sorthits" /></template
             >
-            (BLAST+'s <span class="option-name">-num_alignments</span>: <template v-if="outfmt0?.alignments !== undefined">{{ outfmt0.alignments }}</template
+            (<OptionName name="-num_alignments" />: <template v-if="outfmt0?.alignments !== undefined">{{ outfmt0.alignments }}</template
             ><template v-else>250</template
-            ><template v-if="limitGiven">, here <span class="option-name">-max_target_seqs</span></template
+            ><template v-if="limitGiven">, here <OptionName name="-max_target_seqs" /></template
             >), and this subject <template v-if="sorted">is not one of them</template><template v-else>comes after them</template>. The outfmt 6
             row below and outfmt 7 hold the HSP.
           </p>
@@ -347,14 +425,14 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
 
         <!-- Another HSP of the subject: its section, read when the block comes into view. -->
         <template v-else-if="range.inOutfmt0">
-          <pre
+          <OutputText
             v-if="sectionState(range) === 'ready'"
-            v-scroll-focus="`Range ${range.n} in outfmt 0`"
-            class="output range-text"
+            :text="sections.get(sectionKey(range.id)) ?? ''"
+            :label="`Range ${range.n} in outfmt 0`"
+            class="range-text"
             data-testid="range-section"
             data-state="ready"
-            >{{ sections.get(key(range.id)) }}</pre
-          >
+          />
           <p
             v-else-if="sectionState(range) === 'failed'"
             class="error"

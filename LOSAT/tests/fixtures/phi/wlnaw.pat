@@ -1,0 +1,2 @@
+ID  WLNAW
+PA  W-L-N-A-W-S-K

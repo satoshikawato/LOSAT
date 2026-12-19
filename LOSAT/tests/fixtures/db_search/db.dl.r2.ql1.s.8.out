@@ -1,0 +1,210 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "deltablast",
+          data int 14
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 570
+        },
+        {
+          id str "blast_score",
+          value int 570
+        },
+        {
+          id str "e_value",
+          value real { 893487090079783, 10, -91 }
+        },
+        {
+          id str "bit_score",
+          value real { 223616688453407, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 85
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 111
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 995, 10, -1 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          local str "Subject_1"
+        },
+        starts {
+          1,
+          2
+        },
+        lens {
+          199
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "deltablast",
+          data int 14
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 335
+        },
+        {
+          id str "blast_score",
+          value int 335
+        },
+        {
+          id str "e_value",
+          value real { 813330347857834, 10, -56 }
+        },
+        {
+          id str "bit_score",
+          value real { 133094788112829, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 66
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 83
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 955, 10, -1 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 7,
+        ids {
+          local str "Query_1",
+          local str "Subject_2"
+        },
+        starts {
+          7,
+          1,
+          -1,
+          48,
+          54,
+          50,
+          -1,
+          114,
+          118,
+          115,
+          144,
+          -1,
+          146,
+          141
+        },
+        lens {
+          47,
+          2,
+          64,
+          1,
+          26,
+          2,
+          51
+        },
+        strands {
+          plus,
+          plus,
+          plus,
+          plus,
+          plus,
+          plus,
+          plus,
+          plus,
+          plus,
+          plus,
+          plus,
+          plus,
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}

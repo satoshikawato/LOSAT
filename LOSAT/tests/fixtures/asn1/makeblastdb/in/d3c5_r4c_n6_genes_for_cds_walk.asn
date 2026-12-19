@@ -1,0 +1,36 @@
+Bioseq-set ::= {
+  seq-set {
+    seq {
+      id { local str "C" },
+      descr { title "control protein" },
+      inst { repr raw, mol aa, length 8, seq-data iupacaa "MKVLAAGG" }
+    },
+    set {
+      class nuc-prot,
+      descr { source { org { taxname "Homo sapiens" } } },
+      seq-set {
+        seq {
+          id { local str "N" },
+          descr { title "nuc N", molinfo { biomol genomic } },
+          inst { repr seg, mol dna, length 30, ext seg { whole local str "X" } },
+          annot { { data ftable {
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 17, id local str "N" } }
+          } } }
+        },
+        seq {
+          id { local str "P" },
+          descr { molinfo { biomol peptide } },
+          inst { repr raw, mol aa, length 6, seq-data iupacaa "MHASEH" },
+          annot { { data ftable {
+            { data prot { name { "hypothetical protein" } }, location whole local str "P" }
+          } } }
+        }
+      }
+    },
+    seq {
+      id { local str "D" },
+      descr { title "after protein" },
+      inst { repr raw, mol aa, length 6, seq-data iupacaa "MKVLAA" }
+    }
+  }
+}

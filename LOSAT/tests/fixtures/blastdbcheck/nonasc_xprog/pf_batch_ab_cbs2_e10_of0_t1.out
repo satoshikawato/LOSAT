@@ -1,0 +1,102 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s.fna
+           1 sequences; 9,500 total letters
+
+
+
+Query= qa
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              436     2e-145
+
+
+>s1 probe
+Length=9500
+
+ Score = 436 bits (1122),  Expect = 2e-145, Method: Compositional matrix adjust.
+ Identities = 199/200 (99%), Positives = 199/200 (99%), Gaps = 0/200 (0%)
+ Frame = +1
+
+Query  1    YWLRTKSYYFQEVVEEKTCHRTCCCAGDVCFVDHVGDVCFRPVCGWQRPTARSFGKYTMC  60
+            YWLRTKSYYFQEVVEEKTCHRTCCCAGDVCFVDHVGDVCFRPVCGWQRPTARSFGKYTMC
+Sbjct  121  YWLRTKSYYFQEVVEEKTCHRTCCCAGDVCFVDHVGDVCFRPVCGWQRPTARSFGKYTMC  300
+
+Query  61   NNVMLKRVFYYISHWQFATFCGHDRIKMTHFHNVGLFRIRNTLAWGVSQRKDEDNDQFLG  120
+            NNVMLK VFYYISHWQFATFCGHDRIKMTHFHNVGLFRIRNTLAWGVSQRKDEDNDQFLG
+Sbjct  301  NNVMLKXVFYYISHWQFATFCGHDRIKMTHFHNVGLFRIRNTLAWGVSQRKDEDNDQFLG  480
+
+Query  121  MAPSQEDPKEDPPIEQCCCNAQFRINYRVIKYKVPRAHSYRPNLEDMYFIRYATSDPPIQ  180
+            MAPSQEDPKEDPPIEQCCCNAQFRINYRVIKYKVPRAHSYRPNLEDMYFIRYATSDPPIQ
+Sbjct  481  MAPSQEDPKEDPPIEQCCCNAQFRINYRVIKYKVPRAHSYRPNLEDMYFIRYATSDPPIQ  660
+
+Query  181  NECQNYLMDTVPCYWCKKSP  200
+            NECQNYLMDTVPCYWCKKSP
+Sbjct  661  NECQNYLMDTVPCYWCKKSP  720
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.140    0.497    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 500160
+
+
+Query= qb
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              130     9e-41
+
+
+>s1 probe
+Length=9500
+
+ Score = 130 bits (326),  Expect = 9e-41, Method: Compositional matrix adjust.
+ Identities = 59/60 (98%), Positives = 59/60 (98%), Gaps = 0/60 (0%)
+ Frame = +3
+
+Query  1     THYLVFLMICMWALGHWDYAIATRNVCKRNSQHVGWHRIYYLLKACNQPSQTNQGPTCLM  60
+             THYLVFLMICMWALGHWDYAIATRNVCKRN QHVGWHRIYYLLKACNQPSQTNQGPTCLM
+Sbjct  5301  THYLVFLMICMWALGHWDYAIATRNVCKRNXQHVGWHRIYYLLKACNQPSQTNQGPTCLM  5480
+
+
+
+Lambda      K        H        a         alpha
+   0.330    0.137    0.511    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 100416
+
+
+  Database: s.fna
+    Posted date:  Nov 30, 2026  6:04 AM
+  Number of letters in database: 9,500
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

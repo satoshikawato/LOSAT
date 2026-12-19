@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "rb_gb",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "db/rb_gb.faa",
+  "number-of-letters": 446,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-06T22:14:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49980,
+  "bytes-to-cache": 561,
+  "files": [
+    "rb_gb.pdb",
+    "rb_gb.phr",
+    "rb_gb.pin",
+    "rb_gb.pog",
+    "rb_gb.pos",
+    "rb_gb.pot",
+    "rb_gb.psq",
+    "rb_gb.ptf",
+    "rb_gb.pto"
+  ]
+}

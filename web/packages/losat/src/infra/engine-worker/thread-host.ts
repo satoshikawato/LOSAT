@@ -17,9 +17,10 @@
 // pool spawns, and they cannot return while it waits, because the engine's thread library holds a
 // lock across `thread-spawn` that an ending thread needs (S09). A search of N threads therefore
 // has one set of N-1 thread workers, all ready before the search starts (`prepare`).
+import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { endWaits, growToMaximum } from '../reactor/shared-memory.js';
 import type { InstanceUse } from './instance-use.js';
-import type { MainLinks } from './link.js';
+import { EngineSignals } from './signals.js';
 import {
   SLOT_ENDED,
   SLOT_FAILED,
@@ -38,17 +39,21 @@ export interface ThreadHostOptions {
   readonly memory: WebAssembly.Memory;
   /** The maximum of `memory` in pages (shared-memory.ts). */
   readonly maximumPages: number;
-  /**
-   * The links to the main thread (link.ts): each thread worker's, on which a thread that stops reports it, and the
-   * keeper's, on which the main thread asks it to grow the memory (memory-keeper.ts).
-   */
-  readonly main: MainLinks;
+  /** Base address of `.bss` guard cells (`__losat_wasm_guard_cells`), when exported. */
+  readonly guardCellsBase?: number;
   /**
    * The use count of the instance (instance-use.ts): each thread counts from its spawn until
    * it returns, so that the Gateway does not end the runtime at once while a thread may grow
-   * the memory.
+   * the memory. Its buffer is the generation's, on which a thread that stops or does not start tells the main thread, and
+   * the main thread asks the keeper to grow the memory (signals.ts).
    */
   readonly use: InstanceUse;
+  /**
+   * The run's working directory of the instance (run-directory.ts), on a table of descriptors in a SharedArrayBuffer:
+   * each thread worker shares the table, and each thread starts with the directory's files of the run that spawns it and
+   * the run's store of the bytes that its reads keep (`kept`). An empty one of its own by default (an instance without files).
+   */
+  readonly directory?: RunDirectory;
   readonly createWorker?: () => Worker;
   /** Starts the keeper of the memory (tests may start a fake one). */
   readonly createKeeper?: () => Worker;
@@ -93,8 +98,12 @@ export class ThreadHost {
   private readonly keeper: Worker;
   private keeperReady = false;
   private keeperError: string | undefined;
+  private readonly directory: RunDirectory;
+  private readonly signals: EngineSignals;
 
   constructor(private readonly options: ThreadHostOptions) {
+    this.directory = options.directory ?? new RunDirectory(new SharedArrayBuffer(TABLE_BYTES));
+    this.signals = new EngineSignals(options.use.buffer);
     this.keeper =
       options.createKeeper?.() ??
       new Worker(new URL('./memory-keeper-worker.js', import.meta.url), { type: 'module', name: 'losat-memory' });
@@ -104,22 +113,24 @@ export class ThreadHost {
     this.keeper.onerror = (event) => {
       this.keeperError = `the memory keeper failed: ${workerError(event)}`;
     };
-    // The keeper's link is the host's first: on it the Gateway closes the links of the host before (gateway.ts, link).
+    // The host's number, before its keeper starts: a keeper of an earlier host answers the Gateway no more (signals.ts).
     const keep: KeeperCommand = {
       type: 'keep',
       memory: options.memory,
       maximumPages: options.maximumPages,
-      port: options.main.link('keeper'),
+      ...(options.guardCellsBase === undefined ? {} : { guardCellsBase: options.guardCellsBase }),
+      signals: options.use.buffer,
+      host: this.signals.nextHost(),
     };
-    this.keeper.postMessage(keep, [keep.port]);
+    this.keeper.postMessage(keep);
   }
 
   /**
    * Makes `count` thread workers (the threads of a search of `count` + 1 threads), if there
    * are fewer, and waits until `count` of them are ready: also those whose thread of the
    * previous search is still returning. The keeper must hold the memory too: without it, the
-   * Gateway could not have the memory grown before it ends the runtime during the search. A
-   * thread worker or the keeper is ready only once its link carries messages (link.ts).
+   * Gateway could not have the memory grown before it ends the runtime during the search: the keeper is ready once it
+   * waits for the Gateway's request (signals.ts).
    */
   async prepare(count: number): Promise<void> {
     // A runtime that the Gateway ends starts no thread worker (runtime.ts, load).
@@ -151,7 +162,14 @@ export class ThreadHost {
     this.options.use.startThread();
     const tid = this.nextTid++;
     const started = new Int32Array(new SharedArrayBuffer(4));
-    const command: ThreadCommand = { type: 'start', tid, startArg, started: started.buffer as SharedArrayBuffer };
+    const command: ThreadCommand = {
+      type: 'start',
+      tid,
+      startArg,
+      started: started.buffer as SharedArrayBuffer,
+      files: this.directory.list,
+      kept: this.directory.kept as SharedArrayBuffer | undefined,
+    };
     slot.worker.postMessage(command);
     // In slices: in WebKit a worker whose thread waits ends only when the wait returns, and keeps
     // the shared memory until then (shared-memory.ts, endWaits).
@@ -167,7 +185,7 @@ export class ThreadHost {
     slot.error = `thread ${tid} did not start`;
     this.options.use.endThread(slot.state, SLOT_FAILED);
     // The search cannot go on as the engine planned it; the main thread ends this runtime.
-    this.options.main.fault({ type: 'fault', tid, message: `The engine stopped: thread ${tid} did not start in time` });
+    this.signals.fault({ type: 'fault', tid, message: `The engine stopped: thread ${tid} did not start in time` });
     return -1;
   };
 
@@ -201,7 +219,8 @@ export class ThreadHost {
         }
         try {
           // Their threads that wait wait in slices from now on, so that the browser can end them.
-          (this.options.endWaits ?? endWaits)(this.options.memory);
+          if (this.options.endWaits !== undefined) this.options.endWaits(this.options.memory);
+          else endWaits(this.options.memory, undefined, this.options.guardCellsBase);
         } catch {
           // As for the grow.
         }
@@ -246,16 +265,15 @@ export class ThreadHost {
       // An error that ended a thread that ran counts it off.
       if (!this.options.use.endThread(state, SLOT_FAILED)) Atomics.store(state, 0, SLOT_FAILED);
     };
-    const faults = this.options.main.link('thread');
     const command: ThreadCommand = {
       type: 'prepare',
       module: this.options.module,
       memory: this.options.memory,
       slot: state.buffer as SharedArrayBuffer,
-      faults,
       use: this.options.use.buffer,
+      directory: this.directory.table as SharedArrayBuffer,
     };
-    worker.postMessage(command, [faults]);
+    worker.postMessage(command);
     return slot;
   }
 }

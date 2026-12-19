@@ -1,0 +1,227 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "delta_blast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qserp mutated serpin consensus"
+                  }
+                }
+              },
+              title "qserp mutated serpin consensus"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 364,
+              seq-data ncbieaa "ENNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRH
+QLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAA
+ATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDA
+EDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQAL
+KITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTI
+LFPGRV"
+            }
+          }
+        }
+      },
+      subject database "tests/db_search/delta/dbs",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -5 }
+        },
+        {
+          name "InclusionThreshold",
+          value real { 5, 10, -3 }
+        },
+        {
+          name "PseudoCountWeight",
+          value integer 5
+        },
+        {
+          name "GapOpeningCost",
+          value integer 9
+        },
+        {
+          name "GapExtensionCost",
+          value integer 2
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean TRUE
+        },
+        {
+          name "MatrixName",
+          value string "BLOSUM80"
+        },
+        {
+          name "WordThreshold",
+          value integer 12
+        },
+        {
+          name "BestHitOverhang",
+          value real { 1, 10, -1 }
+        },
+        {
+          name "BestHitScoreEdge",
+          value real { 1, 10, -1 }
+        },
+        {
+          name "WindowSize",
+          value integer 25
+        },
+        {
+          name "HitlistSize",
+          value integer 2
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 1
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "GapTrigger",
+          value real { 22, 10, 0 }
+        },
+        {
+          name "DomainInclusionThreshold",
+          value real { 1, 10, -2 }
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 108028816
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 915
+          },
+          {
+            id str "blast_score",
+            value int 915
+          },
+          {
+            id str "e_value",
+            value real { 672043340829257, 10, -147 }
+          },
+          {
+            id str "bit_score",
+            value real { 424018334374615, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 156
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 991758241758242, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 5,
+          ids {
+            local str "Query_1",
+            general {
+              db "BL_ORD_ID",
+              tag id 0
+            }
+          },
+          starts {
+            1,
+            2,
+            220,
+            -1,
+            221,
+            221,
+            -1,
+            258,
+            258,
+            260
+          },
+          lens {
+            219,
+            1,
+            37,
+            2,
+            104
+          },
+          strands {
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 339773798247683, 10, -15 },
+        k { 176249197736558, 10, -15 },
+        h { 654615747539747, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 319, 10, -3 },
+        k { 130313194891007, 10, -15 },
+        h { 42, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 108028816",
+      "Effective search space used: 108028816",
+      "Length adjustment: 32"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [deltablast] Examining 5 or more matches is recommended"
+    }
+  }
+}

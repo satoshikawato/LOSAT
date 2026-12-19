@@ -14,12 +14,15 @@
 //   browser can remove them under an open tab (WA2-SC-05). The two are asked apart: the
 //   Data worker's answer comes at once or not at all, while the check of the stored results
 //   takes longer the more runs there are, so it has no time limit.
+import { failureText } from 'losat/domain';
 import type { StoredResultsCheck } from '../ports/data';
 import type { PagePort, WakeLockHandle } from '../ports/page';
 import type { RunStatus } from '../domain/run';
-import type { AppState } from './coordinator';
+import type { AnyRunView, AppState } from './coordinator';
+import { isToolRun } from './run-kept';
 import { holdsInputs, type DraftState } from './draft';
 import { Store } from './store';
+import type { ToolForm } from './tool-draft-core';
 
 export type WakeLockState = 'unsupported' | 'off' | 'requesting' | 'held' | 'failed';
 
@@ -59,6 +62,8 @@ export interface AttentionDeps {
   readonly runs: Store<AppState>;
   /** The search form, whose inputs a reload would lose. */
   readonly draft?: Store<DraftState>;
+  /** The tool tabs' forms (WindowMasker, Masking, Format Archive), whose inputs a reload would lose. */
+  readonly tools?: readonly ToolForm[];
   /** A call that the Data worker answers at once (its storage status): whether it still answers. */
   readonly probe: () => Promise<unknown>;
   /** Asks the Data worker whether the stored results of the completed runs are still there (RunStore.checkStoredResults). */
@@ -97,6 +102,7 @@ export class Attention {
     });
     deps.runs.subscribe(() => this.update());
     deps.draft?.subscribe(() => this.updateLeaveGuard());
+    for (const tool of deps.tools ?? []) tool.state.subscribe(() => this.updateLeaveGuard());
     deps.page.onVisibilityChange((visible) => (visible ? this.shown() : this.hide()));
     this.update();
   }
@@ -128,8 +134,9 @@ export class Attention {
     const draft = this.deps.draft?.get();
     const on =
       this.state.get().busy ||
-      this.deps.runs.get().runs.some((run) => run.status === 'completed') ||
-      (draft !== undefined && holdsInputs(draft));
+      this.deps.runs.get().runs.some(holdsResults) ||
+      (draft !== undefined && holdsInputs(draft)) ||
+      (this.deps.tools ?? []).some((tool) => tool.holdsInputs());
     if (on === this.leaveGuard) return;
     this.leaveGuard = on;
     this.deps.page.setLeaveGuard(on);
@@ -158,7 +165,7 @@ export class Attention {
         },
         (error: unknown) => {
           this.refusedAt = occasion;
-          this.set({ wakeLock: 'failed', wakeLockError: error instanceof Error ? error.message : String(error) });
+          this.set({ wakeLock: 'failed', wakeLockError: failureText(error).message });
           // An occasion came while the request was made (the page was shown again): ask once more.
           if (occasion !== this.occasion) this.updateWakeLock();
         },
@@ -238,14 +245,14 @@ export class Attention {
   }
 
   /**
-   * The numbers of the completed runs among `runIds`, in order. A run no longer in the list is left out, and so is
-   * one that is not completed: a run whose commit reached the Data worker but whose answer did not is failed here.
+   * The numbers of the runs that hold results (a completed run, or a failed one that kept its outputs) among `runIds`,
+   * in order. A run no longer in the list is left out, and so is one without results: a run whose commit reached the Data worker but whose answer did not is failed here.
    */
   private completed(runIds: readonly string[]): number[] {
     const ids = new Set(runIds);
     return this.deps.runs
       .get()
-      .runs.filter((run) => run.status === 'completed' && ids.has(run.snapshot.runId))
+      .runs.filter((run) => holdsResults(run) && ids.has(run.snapshot.runId))
       .map((run) => run.snapshot.number)
       .sort((a, b) => a - b);
   }
@@ -257,4 +264,10 @@ export class Attention {
     }
     this.state.set(next as AttentionState);
   }
+}
+
+/** A run that holds results of its session: a completed run, a failed search that kept outputs, or a failed tool run that wrote outputs. */
+export function holdsResults(run: AnyRunView | { readonly status: string; readonly result?: unknown }): boolean {
+  if (run.status === 'completed' || run.result !== undefined) return true;
+  return 'snapshot' in run && isToolRun(run) && run.record.exitStatus !== undefined;
 }

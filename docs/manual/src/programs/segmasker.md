@@ -44,20 +44,20 @@ For every option: `losat segmasker -help`.
 | --- | --- |
 | `interval` | For each sequence, its definition line, then one line `START - END` per masked interval. Positions count from 0 and include both ends. |
 | `fasta` | The sequences with masked letters in lower case. |
-| `seqloc_asn1_text`, `seqloc_asn1_bin`, `seqloc_xml` | The intervals as Seq-loc objects. |
+| `seqloc_asn1_text`, `seqloc_asn1_bin`, `seqloc_xml` | The intervals as Seq-loc objects. A sequence with several Seq-ids is named, here and in `maskinfo_*`, by its gi (not gi 0), else its first accession-type id (GenBank, RefSeq, Swiss-Prot, ...), else its first Seq-id, as NCBI's does. |
 | `maskinfo_asn1_text`, `maskinfo_asn1_bin`, `maskinfo_xml` | The intervals as masking information with the algorithm name and options. The `maskinfo_asn1_*` files are the input of `makeblastdb -mask_data`. |
 
 ## Differences from NCBI BLAST+
 
-None that change the output of a normal run. When the reader of the output closes a pipe early, LOSAT stops at once with exit status 0, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
+None that change the output of a normal run. When the reader of the output closes a pipe early, LOSAT stops at once and ends with `BLAST failed to write output` (exit status 6), as the search programs do, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
 
 ## What LOSAT refuses
 
 `segmasker` runs every option of `-help`. It stops with an error, where NCBI crashes or reads memory outside its buffers, in these cases:
 
-- Everything that [`dustmasker`](dustmasker.md) refuses: a database title in an encoding NCBI cannot tell, a database sequence with a tax id from an empty or damaged `taxdb.btd`, a failed write of a `seqloc_*` or `maskinfo_*` output, and a FASTA record of 4,294,967,296 letters or more.
+- Everything that [`dustmasker`](dustmasker.md) refuses: a database title in an encoding NCBI cannot tell, a database sequence with a tax id from an empty or damaged `taxdb.btd`, and a failed write of a `seqloc_*` or `maskinfo_*` output.
 - A protein database with residue bytes above 127. `makeblastdb` writes 0 to 27; NCBI's SEG reads larger bytes as negative numbers.
-- Some database errors are written without the place in NCBI's source that NCBI's message names (a missing database or volume, an alias file without `DBLIST`, an empty database name, an alias value that NCBI cannot convert).
+- Consistent with LOSAT's error wording ([Differences from NCBI BLAST+](../differences.md#wording-of-messages)), database errors keep NCBI's message and diagnostic codes without NCBI's C++ source paths and function headers.
 
 See [What LOSAT refuses](../refusals.md).
 

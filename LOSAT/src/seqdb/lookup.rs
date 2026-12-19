@@ -8,21 +8,17 @@ use std::sync::OnceLock;
 
 use super::file::DbFile;
 use super::filter::{entries_accessions_to_oids, LmdbEntry};
-use super::isam::{seqdb_simplify_seqid, SeqDbIdType, SimplifiedAccession, StringIsam};
-use super::isam_num::NumericIsam;
+use super::isam::{
+    seqdb_simplify_seqid, SeqDbIdType, SimplifiedAccession, SimplifyError, StringIsam,
+};
+use super::isam_num::{ListIsam, NumericIsam, Opened};
 use super::lmdb_read::Env;
-use super::volume::with_extension;
 use super::{SeqDb, SeqDbError, SeqType};
+use crate::ncbi_exception::NcbiException;
+use crate::seqid::model::ObjectId;
 use crate::seqid::{label, ParsedSeqId};
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2724-2728
-// ```c++
-//     if ((! fits_in_four) && needs_four) {
-//         NCBI_THROW(CSeqDBException,
-//                    eArgErr,
-//                    "ID overflows range of specified type.");
-//     }
-// ```
 /// The exception of a version 4 lookup whose number does not fit 32 bits.
 pub const ID_OVERFLOWS: &str = "ID overflows range of specified type.";
 
@@ -34,14 +30,17 @@ pub struct IdLookup<'a> {
     /// The LMDB files of a version 5 database; none for version 4.
     entries: Vec<LmdbEntry>,
     isams: Isams<'a>,
+    /// The first read of a candidate's header that `x_CheckVersions` makes (`take_utf8`).
+    utf8: super::Utf8Reads,
 }
 
-/// The ISAMs of each volume (GIs; for version 4 also the strings and the PIGs), each opened at
-/// the first lookup that reaches the volume.
+/// The ISAMs of each volume (GIs; for version 4 also the strings, the PIGs and the trace ids),
+/// each opened at the first lookup that reaches the volume.
 pub(super) struct VolumeIsams {
     gi: Vec<OnceLock<Option<NumericIsam>>>,
     strings: Vec<OnceLock<Option<StringIsam>>>,
     pig: Vec<OnceLock<Option<NumericIsam>>>,
+    ti: Vec<OnceLock<Option<Opened>>>,
     /// Whether a string ISAM keeps its index file in memory (`StringIsam::keep_index`), as NCBI
     /// maps it: the search programs' lookups of the reported sequences (`SeqDb::seqid_lookup`).
     index_in_memory: bool,
@@ -53,6 +52,7 @@ impl VolumeIsams {
             gi: cells(volumes),
             strings: cells(volumes),
             pig: cells(volumes),
+            ti: cells(volumes),
             index_in_memory,
         }
     }
@@ -96,6 +96,7 @@ impl SeqDb {
             db: self,
             entries,
             isams: Isams::Own(VolumeIsams::new(self.volumes.len(), false)),
+            utf8: Default::default(),
         })
     }
 }
@@ -116,53 +117,34 @@ fn opened<T>(
 }
 
 impl IdLookup<'_> {
-    /// `x_CheckOrFindOID(oid) && oid == oid0` once NCBI's OID list is set up (the search's
-    /// lookups of its reported Seq-ids, after the search): an OID the database includes.
+    /// The first of the lookups' reads of a header (`x_CheckVersions` of an accession whose
+    /// version the lookup stripped) that took a UTF8String for a VisibleString, which the caller
+    /// takes after its lookup: NCBI posted its warning there (`seqdb::Utf8Reads`).
+    pub fn take_utf8(&self) -> Option<super::Utf8Note> {
+        self.utf8.take()
+    }
+
+    /// `x_CheckOrFindOID` of `oid` together with the test that `oid` is `oid0` once NCBI's OID list
+    /// is set up (the search's lookups of its reported Seq-ids, after the search): an OID the
+    /// database includes.
     fn visible(&self, oid: u32) -> bool {
         self.db.includes_oid(oid)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1237-1246
-    // ```c++
-    //     if (m_LMDBSet.IsBlastDBVersion5()) {
-    //     	vector<int>  tmp;
-    //     	m_LMDBSet.AccessionToOids(acc, tmp);
-    //    	    for(unsigned int i=0; i < tmp.size(); i++) {
-    //    	    	int oid2 = tmp[i];
-    //             if (x_CheckOrFindOID(oid2, locked) && (tmp[i] == oid2)) {
-    //             	oids.push_back(tmp[i]);
-    //             }
-    //         }
-    //     }
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:275-286
-    // ```c++
-    // void CSeqDBLMDBSet::AccessionToOids(const string & acc, vector<TOid>  & oids)const
-    // {
-    // 	m_LMDBEntrySet[0]->AccessionToOids(acc, oids);
-    // 	vector <TOid> tmp;
-    // 	for(unsigned int i=1; i < m_LMDBEntrySet.size(); i++) {
-    // 		m_LMDBEntrySet[i]->AccessionToOids(acc, tmp);
-    // 		if(!tmp.empty()){
-    // 			oids.insert(oids.end(), tmp.begin(), tmp.end());
-    // 			tmp.clear();
-    // 		}
-    // 	}
-    // }
-    // ```
     /// Every OID of the key `acc` in a version 5 database: the LMDB files in the database's
     /// order, inside a file the order of LMDB's duplicates (`memcmp` of the 4 little-endian
     /// bytes). NCBI sets its OID list up first, so its check keeps the included OIDs.
     pub fn accession_to_oids(&self, acc: &[u8]) -> Result<Vec<u32>, SeqDbError> {
-        self.db.set_up_oid_list();
+        self.db.build_oid_list()?;
         let mut oids = Vec::new();
         for entry in &self.entries {
             for oid in entry.oids(acc)? {
-                if let Some(oid) = entry
-                    .database_oid(oid)
-                    .filter(|&oid| self.db.check_oid(oid))
-                {
-                    oids.push(oid);
+                if let Some(oid) = entry.database_oid(oid) {
+                    if self.db.check_oid(oid)? {
+                        oids.push(oid);
+                    }
                 }
             }
         }
@@ -170,26 +152,6 @@ impl IdLookup<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1347-1361
-    // ```c++
-    // void CSeqDBImpl::AccessionsToOids(const vector<string>& accs, vector<blastdb::TOid>& oids)
-    // {
-    //     CHECK_MARKER();
-    //     oids.clear();
-    //     oids.resize(accs.size());
-    //     if (m_LMDBSet.IsBlastDBVersion5()) {
-    //     	m_LMDBSet.AccessionsToOids(accs,oids);
-    //     	CSeqDBLockHold locked(m_Atlas);
-    //     	for(unsigned int i=0; i < oids.size(); i++) {
-    //     		if(oids[i] == kSeqDBEntryNotFound) {
-    //     			continue;
-    //     		}
-    //     		blastdb::TOid oid2 = oids[i];
-    //     		if (!(x_CheckOrFindOID(oid2, locked) && (oids[i] == oid2))) {
-    //     			oids[i] = kSeqDBEntryNotFound;
-    //     		}
-    //     	}
-    //     }
-    // ```
     /// One OID for each of `accs` in a version 5 database (`None`: not found), the first
     /// duplicate of the key in the last LMDB file that has it, kept when NCBI's check keeps it
     /// (`SeqDb::check_oid`: NCBI does not set its OID list up first, so the check of the first
@@ -202,67 +164,17 @@ impl IdLookup<'_> {
     ) -> Result<(), SeqDbError> {
         entries_accessions_to_oids(&self.entries, accs, oids)?;
         for slot in oids.iter_mut() {
-            if slot.is_some_and(|oid| !self.db.check_oid(oid)) {
-                *slot = None;
+            if let Some(oid) = *slot {
+                if !self.db.check_oid(oid)? {
+                    *slot = None;
+                }
             }
         }
         Ok(())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1247-1275
-    // ```c++
-    //     else {
-    //         vector<int> vol_oids;
-    //
-    //         for(int vol_idx = 0; vol_idx < m_VolSet.GetNumVols(); vol_idx++) {
-    //             // Append any additional OIDs from this volume's indices.
-    //             m_VolSet.GetVol(vol_idx)->AccessionToOids(acc,
-    //                                                       vol_oids,
-    //                                                       locked);
-    //
-    //             if (vol_oids.empty()) {
-    //                 continue;
-    //             }
-    //
-    //             int vol_start = m_VolSet.GetVolOIDStart(vol_idx);
-    //
-    //             ITERATE(vector<int>, iter, vol_oids) {
-    //                 int oid1 = ((*iter) + vol_start);
-    //                 int oid2 = oid1;
-    //
-    //                 // Remove OIDs already found in OIDs.
-    //
-    //                 if (find(oids.begin(), oids.end(), oid1) != oids.end()) {
-    //                     continue;
-    //                 }
-    //
-    //                 // Filter out any oids not in the virtual oid bitmaps.
-    //
-    //                 if (x_CheckOrFindOID(oid2, locked) && (oid1 == oid2)) {
-    //                     oids.push_back(oid1);
-    //                 }
-    //             }
-    //
-    //             vol_oids.clear();
-    //         }
-    //     }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1247-1279
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2791-2802
-    // ```c++
-    // void CSeqDBVol::AccessionToOids(const string         & acc,
-    //                                 vector<int>          & oids,
-    //                                 CSeqDBLockHold       & locked) const
-    // {
-    //     Int8   ident   (-1);
-    //     string str_id;
-    //     bool   simpler (false);
-    //
-    //     ESeqDBIdType id_type = SeqDB_SimplifyAccession(acc, ident, str_id, simpler);
-    //
-    //     x_StringToOids(acc, id_type, ident, str_id, simpler, oids);
-    //
-    // }
-    // ```
     /// Every OID of the user's id `acc` in a version 4 database, `simplified` its
     /// `SeqDB_SimplifyAccession` (which every volume computes alike): the volumes in order, in a
     /// volume the order of its ISAM (the lines of the string ISAM sort the OIDs of one key as
@@ -277,14 +189,13 @@ impl IdLookup<'_> {
         acc: &[u8],
         simplified: &SimplifiedAccession,
     ) -> Result<Option<Vec<u32>>, SeqDbError> {
-        self.db.set_up_oid_list();
+        self.db.build_oid_list()?;
         if simplified.id_type == SeqDbIdType::Oid {
             let oid = u32::try_from(simplified.num_id).ok();
-            return Ok(Some(
-                oid.filter(|&oid| self.db.check_oid(oid))
-                    .into_iter()
-                    .collect(),
-            ));
+            return Ok(Some(match oid {
+                Some(oid) if self.db.check_oid(oid)? => vec![oid],
+                _ => Vec::new(),
+            }));
         }
         let mut oids = Vec::new();
         for at in 0..self.db.volumes.len() {
@@ -293,14 +204,14 @@ impl IdLookup<'_> {
             if !(ident == -1 || ident >> 32 == 0) {
                 return Ok(None);
             }
-            let vol_start = i64::from(self.db.volume_starts[at]);
+            let range = self.db.volume_ranges[at];
             for oid in vol_oids {
-                let Some(oid) = u32::try_from(i64::from(oid) + vol_start)
-                    .ok()
-                    .filter(|&oid| self.db.check_oid(oid))
-                else {
+                let Some(oid) = range.found_oid(i64::from(oid)) else {
                     continue;
                 };
+                if !self.db.check_oid(oid)? {
+                    continue;
+                }
                 if !oids.contains(&oid) {
                     oids.push(oid);
                 }
@@ -310,69 +221,9 @@ impl IdLookup<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2638-2722
-    // ```c++
-    //     switch(id_type) {
-    //     case eStringId:
-    //         x_OpenStrFile();
-    //         if (! m_IsamStr.Empty()) {
-    //             // Not simplified
-    //             vcheck = true;
-    //             m_IsamStr->StringToOids(str_id, oids, simpler, vcheck);
-    //             x_UnleaseStrFile();
-    //         }
-    //         break;
-    //
-    //     case ePigId:
-    //         // Converted to PIG type.
-    //         x_OpenPigFile();
-    //         if (! m_IsamPig.Empty()) {
-    //             int oid(-1);
-    //
-    //             if (m_IsamPig->PigToOid((int) ident, oid)) {
-    //                 oids.push_back(oid);
-    //             }
-    //             x_UnleasePigFile();
-    //         }
-    //         break;
-    //
-    //     case eGiId:
-    //         // Converted to GI type.
-    //         x_OpenGiFile();
-    //         if (! m_IsamGi.Empty()) {
-    //             int oid(-1);
-    //
-    //             if (m_IsamGi->IdToOid(ident, oid)) {
-    //                 oids.push_back(oid);
-    //             }
-    //             x_UnleaseGiFile();
-    //         }
-    //         break;
-    //
-    //     case eTiId:
-    //         // Converted to TI type.
-    //          x_OpenTiFile();
-    //         if (! m_IsamTi.Empty()) {
-    //             ...
-    //         }
-    //         else {
-    //         	x_OpenStrFile();
-    //         	if (m_IsamStr.NotEmpty()) {
-    //             	// Not every database with TIs has a TI index, so fall
-    //             	// back to a string comparison if the first attempt fails.
-    //             	//
-    //             	// 1. TI's don't have versions.
-    //             	// 2. Specify "adjusted" as true, because lookup of
-    //             	//    "gb|.." and similar tricks are not needed for TIs.
-    //         		m_IsamStr->StringToOids(acc, oids, true, vcheck);
-    //         		x_UnleaseStrFile();
-    //         	}
-    //         }
-    //         break;
-    // ```
     /// `CSeqDBVol::x_StringToOids` of the volume `at` without its final checks (the size of the
     /// number, then `x_CheckVersions`, which [`StringIsam::string_id_to_oids`] runs): the OIDs
-    /// local to the volume. A volume with a trace-id ISAM (`.nti`, which makeblastdb never
-    /// writes) is refused when a `ti` id reaches it.
+    /// local to the volume.
     fn volume_string_to_oids(
         &self,
         at: usize,
@@ -380,38 +231,33 @@ impl IdLookup<'_> {
         simplified: &SimplifiedAccession,
     ) -> Result<Vec<i32>, SeqDbError> {
         let volume = &self.db.volumes[at];
-        if volume.num_oids() == 0 {
+        if volume.ncbi_num_oids() == 0 {
             return Ok(Vec::new());
         }
         let seqtype = self.db.seqtype;
-        let protein = seqtype == SeqType::Protein;
-        // NCBI reads the index of a volume whose files fail `x_InitSearch` all the same
-        // (`x_FindIndexBounds` in the constructor) and crashes (probe I of line BDC: an empty,
-        // short or garbage index, another version or type, a data file of another length).
-        let string_isam = || {
-            opened(&self.isams.strings[at], || {
-                let name = volume.base().to_string_lossy();
-                let Some(isam) = StringIsam::open_existing(&name, protein)? else {
-                    return Ok(None);
-                };
-                if !isam.is_initialized() {
-                    return Err(SeqDbError::NcbiCrashes {
-                        path: volume.base().to_path_buf(),
-                        message: "a string ISAM whose header does not fit its files".to_string(),
-                    });
-                }
-                if self.isams.index_in_memory {
-                    return Ok(Some(isam.keep_index()?));
-                }
-                Ok(Some(isam))
-            })
-        };
+        let string_isam = || self.string_isam(at);
         let local = |oids: Vec<u32>| oids.into_iter().map(|oid| oid as i32).collect();
         let found = |oid: Option<i32>| oid.into_iter().collect();
         Ok(match simplified.id_type {
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2768-2770
+            // `x_CheckVersions` reads the header of each candidate, with the warning of a
+            // UTF8String that its read takes for a VisibleString (`take_utf8`).
             SeqDbIdType::String => match string_isam()? {
                 Some(isam) => local(isam.string_id_to_oids(acc, simplified, &mut |oid| {
-                    let set = volume.defline_set(oid)?;
+                    let read = super::SeqLocation {
+                        volume: at,
+                        vol_oid: oid,
+                        // The note reads the volume and its local OID only (`utf8_string_path_at`).
+                        id: oid.wrapping_add_signed(self.db.volume_ranges[at].start()),
+                    };
+                    // A read that fails may have posted the warning before (the note's path is
+                    // then that of the string before the failure, `utf8_string_path`).
+                    let set = volume
+                        .defline_set(oid)
+                        .inspect_err(|_| self.utf8.note(0, read))?;
+                    if set.utf8 {
+                        self.utf8.note(0, read);
+                    }
                     Ok(set
                         .deflines
                         .into_iter()
@@ -434,42 +280,88 @@ impl IdLookup<'_> {
                 None => Vec::new(),
             },
             SeqDbIdType::Ti => {
-                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:214-223
-                // ```c++
-                // CSeqDBVol::x_OpenTiFile(void) const{
-                //     CFastMutexGuard mtx_gurad(m_MtxTi);
-                //     if (m_IsamTi.NotEmpty()) {
-                //     	m_IsamTi->AddReference();
-                //     }
-                //     else if (CSeqDBIsam::IndexExists(m_VolName, (m_IsAA?'p':'n'), 't') &&
-                //              m_Idx->GetNumOIDs() != 0) {
-                //         m_IsamTi = new CSeqDBIsam(m_Atlas, m_VolName, (m_IsAA?'p':'n'), 't', eTiId);
-                //     }
-                // }
-                // ```
-                // The trace-id ISAM exists where `IndexExists` says so, as the string and PIG
-                // ISAMs (`isam::index_exists`: two regular files).
-                let index = with_extension(volume.base(), seqtype, "ti");
-                if super::isam::index_exists(&index, &with_extension(volume.base(), seqtype, "td"))
-                {
-                    return Err(SeqDbError::Unsupported {
-                        path: index,
-                        message: "an ISAM of trace ids".to_string(),
-                    });
-                }
-                match string_isam()? {
-                    Some(isam) => local(isam.string_to_oids(acc, true, false)?.oids),
-                    None => Vec::new(),
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2686-2709
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1222-1234
+                // A volume with a trace-id ISAM (`x_OpenTiFile`; makeblastdb writes none) looks
+                // the TI up there alone: one whose data file has another length than its index
+                // says finds nothing. A volume without one looks it up in its string ISAM.
+                let isam = opened(&self.isams.ti[at], || {
+                    NumericIsam::open_for_list(
+                        volume.base(),
+                        seqtype,
+                        ListIsam::Ti,
+                        volume.ncbi_num_oids(),
+                    )
+                })?;
+                match isam {
+                    Some(Opened::Ready(isam)) => found(isam.id_to_oid(simplified.num_id)?),
+                    Some(Opened::Uninitialized) => Vec::new(),
+                    None => match string_isam()? {
+                        Some(isam) => local(isam.string_to_oids(acc, true, false)?.oids),
+                        None => Vec::new(),
+                    },
                 }
             }
             SeqDbIdType::Oid => vec![simplified.num_id as i32],
         })
     }
 
+    /// The string ISAM of the volume `at`, a volume with sequences, opened at its first use.
+    /// NCBI reads the index of a volume whose files fail `x_InitSearch` all the same
+    /// (`x_FindIndexBounds` in the constructor) and crashes (probe I of line BDC: an empty, short
+    /// or garbage index, another version or type, a data file of another length).
+    fn string_isam(&self, at: usize) -> Result<Option<&StringIsam>, SeqDbError> {
+        let volume = &self.db.volumes[at];
+        let protein = self.db.seqtype == SeqType::Protein;
+        opened(&self.isams.strings[at], || {
+            let Some(isam) = StringIsam::open_existing(volume.base(), protein)? else {
+                return Ok(None);
+            };
+            if !isam.is_initialized() {
+                return Err(SeqDbError::NcbiCrashes {
+                    path: volume.base().to_path_buf(),
+                    message: "a string ISAM whose header does not fit its files".to_string(),
+                });
+            }
+            if self.isams.index_in_memory {
+                return Ok(Some(isam.keep_index()?));
+            }
+            Ok(Some(isam))
+        })
+    }
+
+    /// The OIDs under the key `key` (as given: no other form tried, no version stripped, no
+    /// header read) in the string ISAMs of the volumes of a version 4 database, the volumes in
+    /// order, each OID once, the search's list's OIDs only: LOSAT's own search of the sequences
+    /// that hold an id that NCBI's lookup throws on (`SeqidLookup::thrown_id_oids`).
+    fn string_key_oids(&self, key: &[u8]) -> Result<Vec<u32>, SeqDbError> {
+        let mut oids = Vec::new();
+        for at in 0..self.db.volumes.len() {
+            if self.db.volumes[at].ncbi_num_oids() == 0 {
+                continue;
+            }
+            let Some(isam) = self.string_isam(at)? else {
+                continue;
+            };
+            let range = self.db.volume_ranges[at];
+            for oid in isam.string_to_oids(key, true, false)?.oids {
+                if let Some(oid) = range
+                    .found_oid(i64::from(oid))
+                    .filter(|&oid| self.visible(oid))
+                {
+                    if !oids.contains(&oid) {
+                        oids.push(oid);
+                    }
+                }
+            }
+        }
+        Ok(oids)
+    }
+
     /// The GI ISAM of the volume `at` (`x_OpenGiFile`).
     fn gi_isam(&self, at: usize) -> Result<Option<&NumericIsam>, SeqDbError> {
         let volume = &self.db.volumes[at];
-        if volume.num_oids() == 0 {
+        if volume.ncbi_num_oids() == 0 {
             return Ok(None);
         }
         opened(&self.isams.gi[at], || {
@@ -478,65 +370,19 @@ impl IdLookup<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1190-1205
-    // ```c++
-    // bool CSeqDBImpl::GiToOidwFilterCheck(TGi gi, int & oid)
-    // {
-    //     CHECK_MARKER();
-    //     CSeqDBLockHold locked(m_Atlas);
-    //
-    //     for(int i = 0; i < m_VolSet.GetNumVols(); i++) {
-    //     	oid =-1;
-    //         if (m_VolSet.GetVol(i)->GiToOid(gi, oid, locked)) {
-    //            	oid += m_VolSet.GetVolOIDStart(i);
-    //             int oid0 = oid;
-    //             if (CheckOrFindOID(oid) && (oid==oid0)) {
-    //             	return true;
-    //             }
-    //         }
-    //     }
-    //     return false;
-    // }
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1111-1122
-    // ```c++
-    // bool CSeqDBImpl::PigToOid(int pig, int & oid) const
-    // {
-    //     CHECK_MARKER();
-    //
-    //     for(int i = 0; i < m_VolSet.GetNumVols(); i++) {
-    //         if (m_VolSet.GetVol(i)->PigToOid(pig, oid)) {
-    //             oid += m_VolSet.GetVolOIDStart(i);
-    //             return true;
-    //         }
-    //     }
-    //
-    //     return false;
-    // }
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2413-2422
-    // ```c++
-    // bool CSeqDBVol::PigToOid(int pig, int & oid) const
-    // {
-    // 	bool rv = false;
-    //     x_OpenPigFile();
-    //     if (m_IsamPig.NotEmpty()) {
-    //     	rv = m_IsamPig->PigToOid(pig, oid);
-    //     	x_UnleasePigFile();
-    //     }
-    //     return rv;
-    // }
-    // ```
     // A volume's ISAM sets `oid` to -1 when it does not hold the PIG (`x_IdentToOid`); a
     // volume without PIG files (`x_OpenPigFile` opens none for an empty volume) leaves it
-    // as it was, which in blastdbcmd is uninitialised (`CSeqDB::TOID oid;`). No list filters
-    // the OID.
+    // as it was, which in blastdbcmd is uninitialised (`oid` is declared without a value). No
+    // list filters the OID.
     /// The OID of the PIG `pig`: `Some(Some(oid))` from the first volume whose PIG file has
     /// it, `Some(None)` when a volume has PIG files and none holds it (NCBI's -1), `None` when
     /// no volume has PIG files (NCBI's OID is then never set).
     pub fn pig_to_oid(&self, pig: i32) -> Result<Option<Option<u32>>, SeqDbError> {
         let mut searched = false;
         for (at, volume) in self.db.volumes.iter().enumerate() {
-            if volume.num_oids() == 0 {
+            if volume.ncbi_num_oids() == 0 {
                 continue;
             }
             let isam = opened(&self.isams.pig[at], || {
@@ -547,7 +393,7 @@ impl IdLookup<'_> {
             };
             searched = true;
             if let Some(oid) = isam.id_to_oid(i64::from(pig))? {
-                let oid = i64::from(oid) + i64::from(self.db.volume_starts[at]);
+                let oid = i64::from(oid) + i64::from(self.db.volume_ranges[at].start());
                 return u32::try_from(oid).map(|oid| Some(Some(oid))).map_err(|_| {
                     SeqDbError::Format {
                         path: volume.base().to_path_buf(),
@@ -560,34 +406,15 @@ impl IdLookup<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1190-1206
-    // ```c++
-    // bool CSeqDBImpl::GiToOidwFilterCheck(TGi gi, int & oid)
-    // {
-    //     CHECK_MARKER();
-    //     CSeqDBLockHold locked(m_Atlas);
-    //
-    //     for(int i = 0; i < m_VolSet.GetNumVols(); i++) {
-    //     	oid =-1;
-    //         if (m_VolSet.GetVol(i)->GiToOid(gi, oid, locked)) {
-    //            	oid += m_VolSet.GetVolOIDStart(i);
-    //             int oid0 = oid;
-    //             if (CheckOrFindOID(oid) && (oid==oid0)) {
-    //             	return true;
-    //             }
-    //         }
-    //     }
-    //     return false;
-    // }
-    // ```
     // NCBI's callers in blastdbcmd (`x_GetOids`, `x_ProcessBatchEntry_NoDup`) read `oid`, not
     // the answer: where the last volume holds the GI and the check does not keep its OID, `oid`
     // is where `CheckOrFindOID` left it (the next OID of the list, the range's start, or the
     // OID itself past the range's end), which blastdbcmd writes (cases A183-A190 of
     // tests/blastdbcmd_alias_keys.rs). A volume without the GI leaves -1 (`x_IdentToOid`).
-    /// `GiToOidwFilterCheck(gi, oid)`: NCBI's `oid` when it is not negative. The OID of the GI in
-    /// the first volume whose file has it and whose OID NCBI's check keeps (`SeqDb::check_or_find_oid`;
-    /// NCBI does not set its OID list up first), else, when the last volume has the GI, the OID that
-    /// the check moved to.
+    /// `GiToOidwFilterCheck` with `gi` and `oid`: NCBI's `oid` when it is not negative. The OID of
+    /// the GI in the first volume whose file has it and whose OID NCBI's check keeps
+    /// (`SeqDb::check_or_find_oid`; NCBI does not set its OID list up first), else, when the last
+    /// volume has the GI, the OID that the check moved to.
     pub fn gi_to_oid(&self, gi: i64) -> Result<Option<u32>, SeqDbError> {
         let mut left = None;
         for at in 0..self.db.volumes.len() {
@@ -598,12 +425,11 @@ impl IdLookup<'_> {
             let Some(oid) = isam.id_to_oid(gi)? else {
                 continue;
             };
-            let Ok(found) = u32::try_from(i64::from(oid) + i64::from(self.db.volume_starts[at]))
-            else {
+            let Some(found) = self.db.volume_ranges[at].found_oid(i64::from(oid)) else {
                 continue;
             };
             let mut oid = found;
-            if self.db.check_or_find_oid(&mut oid) && oid == found {
+            if self.db.check_or_find_oid(&mut oid)? && oid == found {
                 return Ok(Some(oid));
             }
             left = Some(oid);
@@ -671,6 +497,13 @@ impl LmdbKept {
 }
 
 impl SeqDb {
+    /// Whether a lookup of Seq-ids ([`SeqDb::seqid_lookup`]) was made on this database, which
+    /// is what opens its id indexes (tests of the searches that NCBI opens none for).
+    #[cfg(test)]
+    pub(crate) fn seqid_lookup_made(&self) -> bool {
+        self.lookup_isams.get().is_some()
+    }
+
     /// The lookup of the Seq-align ids of the reported sequences of a search. The database's
     /// LMDB files (version 5) and ISAMs are opened at the first lookup of the search and stay
     /// open; each `SeqidLookup` reads the LMDB files through environments of its own.
@@ -701,6 +534,7 @@ impl SeqDb {
                 db: self,
                 entries: Vec::new(),
                 isams: Isams::Shared(isams),
+                utf8: Default::default(),
             },
             kept: std::cell::RefCell::new(envs.iter().map(|_| LmdbKept::default()).collect()),
             envs,
@@ -709,22 +543,10 @@ impl SeqDb {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:190-198
-    // ```c++
-    // CSeqDBVol::x_OpenStrFile(void) const{
-    //     CFastMutexGuard mtx_gurad(m_MtxStr);
-    //     if (m_IsamStr.NotEmpty()) {
-    //     	m_IsamStr->AddReference();
-    //     }
-    //     else if(CSeqDBIsam::IndexExists(m_VolName, (m_IsAA?'p':'n'), 's') &&
-    //             m_Idx->GetNumOIDs() != 0) {
-    //         m_IsamStr = new CSeqDBIsam(m_Atlas, m_VolName, (m_IsAA?'p':'n'), 's', eStringId);
-    //     }
-    // }
-    // ```
-    // `x_OpenPigFile` (seqdbvol.cpp:136-145, quoted at `NumericIsam::open_pig_volume`) likewise;
+    // `x_OpenPigFile` (seqdbvol.cpp:136-145, cited at `NumericIsam::open_pig_volume`) likewise;
     // the GI ISAM's failure to open is caught (`NumericIsam::open_volume`). The constructor of an
     // ISAM whose files exist (regular files, `CFile::Exists`) throws `Error: Could not open input
-    // file` where one does not open (seqdbisam.cpp:1102-1171, quoted at `StringIsam::open`), at
+    // file` where one does not open (seqdbisam.cpp:1102-1171, cited at `StringIsam::open`), at
     // the first lookup that reaches the volume, which then fails on a file with NCBI's exception
     // (the prefetch's stop, `common::database::batch_prefetch`).
     /// Whether a lookup of a reported sequence's Seq-align id (`seqid_lookup`) may fail to open an
@@ -740,36 +562,16 @@ impl SeqDb {
             super::isam::open_if_exists(&index, &data).is_err()
         };
         self.volumes.iter().any(|volume| {
-            if volume.num_oids() == 0 {
+            if volume.ncbi_num_oids() == 0 {
                 return false;
             }
-            StringIsam::file_names(&volume.base().to_string_lossy(), protein).map_or(true, fails)
+            StringIsam::file_names(volume.base(), protein).map_or(true, fails)
                 || fails(NumericIsam::pig_file_names(volume.base(), self.seqtype))
         })
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2679-2696
-// ```c++
-// bool IsStringId(const CSeq_id & id)
-// {
-// 	 switch(id.Which()) {
-// 	    case CSeq_id::e_Gi:
-// 	    	return false;
-// 	    break;
-// 	    case CSeq_id::e_General:
-// 	    {
-// 	    	const CDbtag & dbt = id.GetGeneral();
-//             if (dbt.CanGetDb() && (dbt.GetDb() == "PIG")) {
-//             	return false;
-//             }
-// 	    }
-// 	    default:
-// 	    	return true;
-// 	    break;
-// 	 };
-// }
-// ```
 /// `IsStringId`: whether a version 5 database looks `id` up in its LMDB files (a `general` id
 /// other than `PIG` falls through to the default).
 fn is_string_id(id: &ParsedSeqId) -> bool {
@@ -781,23 +583,12 @@ fn is_string_id(id: &ParsedSeqId) -> bool {
 }
 
 impl SeqidLookup<'_> {
+    /// [`IdLookup::take_utf8`] of the lookups of the Seq-align ids.
+    pub fn take_utf8(&self) -> Option<super::Utf8Note> {
+        self.volumes.take_utf8()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
-    // ```c++
-    // bool CSeqDB::SeqidToOid(const CSeq_id & seqid, int & oid) const
-    // {
-    //     ////m_Impl->Verify();
-    //     bool rv = false;
-    //
-    //     oid = -1;
-    //
-    //     vector<int> oids;
-    //     m_Impl->SeqidToOids(seqid, oids, false);
-    //
-    //     if (! oids.empty()) {
-    //         rv = true;
-    //         oid = oids[0];
-    //     }
-    // ```
     /// `CSeqDB::SeqidToOid`: the OID that NCBI's lookup of the Seq-id `seqid` gives first, the
     /// one whose Bioseq NCBI's BLAST database data loader serves for it
     /// (`CBlastDbDataLoader::x_GetOid`, bdbloader.cpp:393; the search's own database, so its
@@ -812,18 +603,6 @@ impl SeqidLookup<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_lmdb.cpp:178-190
-    // ```c++
-    //     	SKeyValuePair kv;
-    //     	kv.id = seqid->GetSeqIdString(true);
-    //     	kv.oid = oid;
-    //     	kv.saveToOidList = true;
-    //     	m_list.push_back(kv);
-    //     	string id_upper = kv.id;
-    //     	NStr::ToUpper(id_upper);
-    //     	if(kv.id != id_upper) {
-    //     		SKeyValuePair kv_u;
-    //     		kv_u.id = id_upper;
-    // ```
     // makeblastdb writes the key of a Seq-id other than a text, `pdb`, `pir` or `prf` id also in
     // upper case, and for a `pdb` id its molecule and the molecule in upper case
     // (writedb_lmdb.cpp:136-150), where NCBI's lookup reads the key as given: `lcl|abc` does not
@@ -852,23 +631,7 @@ impl SeqidLookup<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_lmdb.cpp:128-131
-    // ```c++
-    //     if(seqid->IsPir() || seqid->IsPrf()) {
-    //     	SKeyValuePair kv_pir;
-    //     	kv_pir.id = seqid->AsFastaString();
-    // ```
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_lmdb.cpp:160-176
-    // ```c++
-    //     if(seqid->GetTextseq_Id() != NULL) {
-    //     	SKeyValuePair kv;
-    //     	kv.id = seqid->GetSeqIdString(false);
-    //     	kv.oid = oid;
-    //     	string id_v = seqid->GetSeqIdString(true);
-    //     	if( kv.id != id_v) {
-    //     		m_list.push_back(kv);
-    //     		SKeyValuePair kv_v;
-    //     		kv_v.id = id_v;
-    // ```
     // A text Seq-id's key has no upper-case copy: an accession's is in upper case
     // (`GetSeqIdString`, `seqid::label::content`), so the lookup finds every holder of it, but a
     // name alone and a `pir` or `prf` id's FASTA text (also its accession) are as written, and
@@ -916,6 +679,58 @@ impl SeqidLookup<'_> {
         Ok(oids)
     }
 
+    // No NCBI counterpart: a question that LOSAT asks once for a run instead of looking up the
+    // generated id of each query record that it drops (line RG item X7-2c, round P4b,
+    // `report::query_bioseq::EarlierLookup`).
+    /// Whether a lookup of a generated local id `lcl|Query_N` (`seqid::relation::generated_number`,
+    /// in any letter case) may find a sequence (`seqid_to_oids`, `case_folded_oids`): a necessary
+    /// condition of a find, asked once for every such id. Version 5: whether a key of an LMDB
+    /// file's accession table (of the files that the lookups read, [`Self::in_indexed_files`])
+    /// starts with `query_` in any letter case (`LmdbEntry::has_key_in_any_case_starting_with`),
+    /// the keys looked up being the id's letters and the same in upper case. Version 4: whether
+    /// the search of a volume's string ISAM for a term that starts with `query_` or with the
+    /// FASTA label of that local id, `lcl|query_`, may find a line
+    /// (`StringIsam::may_find_term_starting_with`), the terms looked up being the id's letters in
+    /// lower case, then the FASTA label of their raw-text parse, a local id
+    /// (`StringIsam::string_to_oids`). Where it fails, the lookups fail first on the same files:
+    /// the same OID list built and LMDB tables or ISAMs opened.
+    pub fn may_find_generated_ids(&self) -> Result<bool, SeqDbError> {
+        let db = self.volumes.db;
+        db.build_oid_list()?;
+        let prefix = crate::seqid::relation::GENERATED_ID_PREFIX;
+        if db.is_version5() {
+            let mut kept = self.kept.borrow_mut();
+            for ((entry, env), kept) in self.envs.iter().zip(kept.iter_mut()) {
+                let Some(acc2oid) = self.acc2oid_of(kept, entry, env)? else {
+                    continue;
+                };
+                if entry.has_key_in_any_case_starting_with(env, &acc2oid, prefix)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        let mut labelled = Vec::new();
+        label::fasta(
+            &ParsedSeqId::Local(ObjectId::Str(prefix.to_vec())),
+            &mut labelled,
+        );
+        for at in 0..db.volumes.len() {
+            if db.volumes[at].ncbi_num_oids() == 0 {
+                continue;
+            }
+            let Some(isam) = self.volumes.string_isam(at)? else {
+                continue;
+            };
+            if isam.may_find_term_starting_with(prefix)?
+                || isam.may_find_term_starting_with(&labelled)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The OIDs of the key `key` in every LMDB file (`LmdbEntry::oids_of`), in the files' order,
     /// the search's list's OIDs only.
     fn lmdb_oids(&self, key: &[u8]) -> Result<Vec<u32>, SeqDbError> {
@@ -949,7 +764,7 @@ impl SeqidLookup<'_> {
             Err(error)
                 if self.skip_unindexed
                     && error.ncbi_message().as_deref()
-                        == Some(super::tax_files::NO_ACCESSION_INFO) =>
+                        == Some(super::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
             {
                 Ok(None)
             }
@@ -981,56 +796,6 @@ impl SeqidLookup<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459
-    // ```c++
-    // void CSeqDBImpl::SeqidToOids(const CSeq_id & seqid_in,
-    //                              vector<int>   & oids,
-    //                              bool            multi)
-    // {
-    //     ...
-    //     if (m_LMDBSet.IsBlastDBVersion5() && (!is_BL_ORD_ID)) {
-    //     	if(IsStringId(seqid_in)) {
-    //     		vector<int>  tmp;
-    //     		if(seqid_in.IsPir() || seqid_in.IsPrf()) {
-    //     			m_LMDBSet.AccessionToOids(seqid_in.AsFastaString(), tmp);
-    //     		}
-    //     		else {
-    //     			m_LMDBSet.AccessionToOids(seqid_in.GetSeqIdString(true), tmp);
-    //     		}
-    //     		for(unsigned int i=0; i < tmp.size(); i++) {
-    //     			int oid2 = tmp[i];
-    //     			if (x_CheckOrFindOID(oid2, locked) && (tmp[i] == oid2)) {
-    //     				oids.push_back(tmp[i]);
-    //     			}
-    //     		}
-    //     		return;
-    //     	}
-    //     }
-    //     ...
-    //     for(int vol_idx = 0; vol_idx < m_VolSet.GetNumVols(); vol_idx++) {
-    //        	// Append any additional OIDs from this volume's indices.
-    //        	m_VolSet.GetVol(vol_idx)->SeqidToOids(seqid, vol_oids, locked);
-    //
-    //        	if (vol_oids.empty()) {
-    //            	continue;
-    //        	}
-    //
-    //        	int vol_start = m_VolSet.GetVolOIDStart(vol_idx);
-    //
-    //        	ITERATE(vector<int>, iter, vol_oids) {
-    //            	int oid1 = ((*iter) + vol_start);
-    //            	int oid2 = oid1;
-    //
-    //            	// Filter out any oids not in the virtual oid bitmaps.
-    //
-    //            	if (x_CheckOrFindOID(oid2, locked) && (oid1 == oid2)) {
-    //                	oids.push_back(oid1);
-    //
-    //                	if (! multi) {
-    //                    	return;
-    //                	}
-    //            	}
-    //        	}
-    // ```
     /// Whether [`SeqidLookup::seqid_to_oids`] looks `seqid` up by its key in the LMDB files (a
     /// text id of a version 5 database but `gnl|BL_ORD_ID|n`), not by `SeqDB_SimplifyAccession`.
     fn keys_in_lmdb(&self, seqid: &ParsedSeqId) -> bool {
@@ -1038,18 +803,62 @@ impl SeqidLookup<'_> {
         self.volumes.db.is_version5() && !bl_ord_id && is_string_id(seqid)
     }
 
-    /// The message of the exception that NCBI's lookup of `seqid` throws on the id itself, before
-    /// it reads a file: `SeqDB_SimplifyAccession`'s (a string tag of `BL_ORD_ID` or `PIG`, a `ti`
-    /// that is not a number, a `CSeqIdException`), which is no `CSeqDBException` (NCBI's
-    /// prefetch catches it with its warning, `common::database::batch_prefetch`, where it rethrows
-    /// the exception of a file). `None` where the lookup reads the files.
-    pub fn throws_on_id(&self, seqid: &ParsedSeqId) -> Option<String> {
+    /// The exception that NCBI's lookup of `seqid` throws on the id itself, before it reads a
+    /// file: `SeqDB_SimplifySeqid`'s (a string tag of `BL_ORD_ID` or `PIG`, `CObject_id::GetId`'s
+    /// `CInvalidChoiceSelection`; a `ti` that is not a number, `NStr::StringToInt8`'s
+    /// `CStringException`; a `CSeqIdException`), which is no `CSeqDBException`: NCBI's prefetch
+    /// catches it with its warning (`common::database::batch_prefetch`), where it rethrows the
+    /// exception of a file, and `CATCH_ALL` ends a run with it as `Error: ` and its `what()`, exit
+    /// status 255 (`cli::NativeError::exception`; probe t7 of line DBID pfoff-7). `None` where the
+    /// lookup reads the files.
+    pub fn throws_on_id(&self, seqid: &ParsedSeqId) -> Option<NcbiException> {
         if self.keys_in_lmdb(seqid) {
             return None;
         }
-        seqdb_simplify_seqid(seqid)
-            .err()
-            .map(|error| error.to_string())
+        match seqdb_simplify_seqid(seqid).err()? {
+            SimplifyError::SeqId(error) => Some(error.exception()),
+            SimplifyError::Exception(exception) => Some(exception),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_isam.cpp:580-587
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_lmdb.cpp:178-193
+    // makeblastdb keys a general id in a version 4 string ISAM by its FASTA text in lower case and,
+    // for a string tag, by the tag in lower case (a sparse database by the tag alone); in a version
+    // 5 LMDB file by its content text (`PIG:abc`) and that text in upper case.
+    /// The OIDs of the sequences that may hold an id that NCBI's scope takes for `seqid`, a
+    /// Seq-align id whose lookup throws on the id ([`SeqidLookup::throws_on_id`]), the search's
+    /// list's OIDs only: LOSAT's own search under the keys that makeblastdb writes for such an id
+    /// (version 4: its FASTA text and its tag, in lower case; version 5: its content text as
+    /// written and in upper case), a superset that the caller keeps to the sequences whose
+    /// definition lines hold such an id (`common::database::HeaderReader::failed_holders`).
+    pub fn thrown_id_oids(&self, seqid: &ParsedSeqId) -> Result<Vec<u32>, SeqDbError> {
+        let mut oids = Vec::new();
+        let mut add = |found: Vec<u32>| {
+            for oid in found {
+                if !oids.contains(&oid) {
+                    oids.push(oid);
+                }
+            }
+        };
+        if self.volumes.db.is_version5() {
+            let mut key = Vec::new();
+            label::content(seqid, true, &mut key);
+            add(self.lmdb_oids(&key)?);
+            key.make_ascii_uppercase();
+            add(self.lmdb_oids(&key)?);
+            return Ok(oids);
+        }
+        let mut key = Vec::new();
+        label::fasta(seqid, &mut key);
+        key.make_ascii_lowercase();
+        add(self.volumes.string_key_oids(&key)?);
+        if let ParsedSeqId::General(dbtag) = seqid {
+            if let ObjectId::Str(tag) = &dbtag.tag {
+                add(self.volumes.string_key_oids(&tag.to_ascii_lowercase())?);
+            }
+        }
+        Ok(oids)
     }
 
     /// `CSeqDBImpl::SeqidToOids`: the OIDs that NCBI's lookup of the Seq-id `seqid` gives, in its
@@ -1058,9 +867,14 @@ impl SeqidLookup<'_> {
     /// LMDB's order of the duplicates; every OID, as NCBI's), version 4 and the GIs and PIGs in the
     /// ISAMs of the volumes in order, and `gnl|BL_ORD_ID|n` is `n` from the start of each volume
     /// in turn. Empty: not found, also where NCBI's lookup throws on a number that does not fit 32
-    /// bits. An error of a file is NCBI's exception of the lookup.
+    /// bits. An error of a file is NCBI's exception of the lookup. NCBI's lookup sets the OID
+    /// list up first (`SeqDb::includes_oid`): where the open did not build it, the lookup does
+    /// ([`SeqDb::build_oid_list`]), and the lines of the alias files' id lists come then
+    /// (`SeqDb::take_cerr`; probe O4-10 of line RG-F3: blast_formatter of an archive of an alias
+    /// whose `NSEQ` and `LENGTH` cover it writes its line at the report's first lookup of a hit).
     pub fn seqid_to_oids(&self, seqid: &ParsedSeqId, multi: bool) -> Result<Vec<u32>, SeqDbError> {
         let db = self.volumes.db;
+        db.build_oid_list()?;
         if self.keys_in_lmdb(seqid) {
             let mut key = Vec::new();
             if matches!(seqid, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_)) {
@@ -1070,8 +884,8 @@ impl SeqidLookup<'_> {
             }
             return self.lmdb_oids(&key);
         }
-        let simplified =
-            seqdb_simplify_seqid(seqid).map_err(|error| SeqDbError::NotFound(error.to_string()))?;
+        let simplified = seqdb_simplify_seqid(seqid)
+            .map_err(|error| SeqDbError::NotFound(error.to_string().into_bytes()))?;
         let mut fasta = Vec::new();
         label::fasta(seqid, &mut fasta);
         let mut oids = Vec::new();
@@ -1083,10 +897,10 @@ impl SeqidLookup<'_> {
             if !(ident == -1 || ident >> 32 == 0) {
                 return Ok(Vec::new());
             }
-            let vol_start = i64::from(db.volume_starts[at]);
+            let range = db.volume_ranges[at];
             for oid in vol_oids {
-                if let Some(oid) = u32::try_from(i64::from(oid) + vol_start)
-                    .ok()
+                if let Some(oid) = range
+                    .found_oid(i64::from(oid))
                     .filter(|&oid| self.volumes.visible(oid))
                 {
                     oids.push(oid);

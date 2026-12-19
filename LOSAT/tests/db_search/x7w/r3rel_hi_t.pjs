@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "r3rel_hi_t",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "d_r3rel_hi.fa",
+  "number-of-letters": 728,
+  "number-of-sequences": 2,
+  "last-updated": "2026-11-30T06:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1163,
+  "bytes-to-cache": 827,
+  "files": [
+    "r3rel_hi_t.phr",
+    "r3rel_hi_t.pin",
+    "r3rel_hi_t.pog",
+    "r3rel_hi_t.psd",
+    "r3rel_hi_t.psi",
+    "r3rel_hi_t.psq"
+  ]
+}

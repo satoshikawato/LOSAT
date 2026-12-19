@@ -1,7 +1,7 @@
 //! The masked ranges of the sequences, by algorithm and sequence
 //! (`CMaskedRangeSet`, `c++/src/app/blastdb/masked_range_set.cpp`), with the
 //! combination of several Seq-locs of one sequence (`CSeq_loc::Add` with
-//! `fMerge_All | fSort`, Seq_loc.cpp:4283-4693, 5060-5084).
+//! the flags `fMerge_All` and `fSort`, Seq_loc.cpp:4283-4693, 5060-5084).
 //!
 //! A mask finds a sequence the way NCBI's `map<CSeq_id_Handle, CConstRef<CSeq_loc>>` does: through
 //! the handle of its Seq-id, and a sequence looks its Seq-ids up in the order of its `GetId()`
@@ -12,9 +12,10 @@
 //! (`Range`): empty ranges (`to < from`, and `to` = 4294967295 whose open end wraps to 0) and the
 //! whole range (`0..4294967295`) take part in the sort and the merge exactly as in NCBI, an empty
 //! result becomes an `empty` Seq-loc that the final `CSeq_loc_CI` skips, a whole one a `whole`
-//! Seq-loc that the writer's bounds check then refuses as NCBI's does. The sort is libstdc++'s
-//! `std::sort` (`stl_sort`), because the order in which it leaves equivalent empty ranges can
-//! change the merge.
+//! Seq-loc that the writer's bounds check then refuses as NCBI's does. The order in which the sort
+//! leaves different empty ranges, which the comparators do not order, can change the merge, so the
+//! sort (`sort_as_observed`) makes the comparator calls and leaves the order that the C++ `sort` of
+//! NCBI's build was observed to (`tests/unit/sort_observed/README.md`).
 //!
 //! Handles of `giim` Seq-ids are kept in a list per number, as NCBI's `CSeq_id_Giim_Tree`
 //! (seq_id_tree.hpp:966-967, seq_id_tree.cpp:2926-2964): a Seq-id finds the first stored handle of
@@ -28,13 +29,13 @@
 //! LOSAT refuses (`WriteDbError::Unsupported`, "losat makeblastdb: ...", exit status 1) only what
 //! NCBI decides by memory addresses. `x_MergeAndSort` groups the ranges of a combination in
 //! `map<CSeq_id_Handle_Wrapper, TRanges>` (Seq_loc.cpp:4651-4686), ordered by
-//! `CSeq_id_Handle::operator<`: `m_Packed - 1` as unsigned, then the address of the handle's info
-//! (seq_id_handle.hpp:201-207); the plus-strand groups are written before the minus-strand ones
-//! (`x_RangesToSeq_loc` once per map, 4688-4691), and ranges of different handles are never merged.
-//! Two different handles with the same `m_Packed` (`gi|5` and `gb|AY000005.1|`, 5; two unpacked
-//! handles such as a local id and a `general` string tag, or two `giim` handles, 0) are ordered by
-//! address, so LOSAT refuses a combination that writes ranges of two such handles on one strand
-//! in an order that matters (the ranges written of one are not those of the other repeated,
+//! `CSeq_id_Handle::operator<`: `m_Packed` less 1 as unsigned, then the address of the handle's
+//! info (seq_id_handle.hpp:201-207); the plus-strand groups are written before the minus-strand
+//! ones (`x_RangesToSeq_loc` once per map, 4688-4691), and ranges of different handles are never
+//! merged. Two different handles with the same `m_Packed` (`gi|5` and `gb|AY000005.1|`, 5; two
+//! unpacked handles such as a local id and a `general` string tag, or two `giim` handles, 0) are
+//! ordered by address, so LOSAT refuses a combination that writes ranges of two such handles on one
+//! strand in an order that matters (the ranges written of one are not those of the other repeated,
 //! `note_ties`). One strand each is decided, as plus before minus (review probe p4).
 //!
 //! The refusal waits for the end of the build. `get_ranges` writes LOSAT's order (tied groups in
@@ -44,8 +45,9 @@
 //! order is visible only in the column files that a successful build keeps, so every error of
 //! NCBI that comes later in the run decides the outcome first: the bounds check of the same
 //! sequence over all its algorithms (`SetMaskData`, writedb_impl.cpp:1339-1386), and any error of
-//! a later sequence or file, after which `EndBuild(true)` removes the files (build_db.cpp:1415-1417).
-//! A refusal at the close leaves the files that such an error leaves (`BuildDatabase::end_build`).
+//! a later sequence or file, after which `EndBuild` with `erase` true removes the files
+//! (build_db.cpp:1415-1417). A refusal at the close leaves the files that such an error leaves
+//! (`BuildDatabase::end_build`).
 //!
 //! `giim` handles need no rule of their own: the first mask Seq-id of a number makes the first
 //! handle, which stays (a key of `m_Values`); a Seq-id that is not `Equals` to it finds that
@@ -66,24 +68,6 @@ use crate::writedb::mask_info::MaskPart;
 use crate::writedb::WriteDbError;
 
 // NCBI reference (598d8ae6): c++/include/objects/blastdb/defline_extra.hpp:78-93
-// ```c++
-// struct SBlastDbMaskData {
-//
-//     /// Construct and clear this object.
-//     SBlastDbMaskData() : algorithm_id((int)eBlast_filter_program_not_set) {}
-//
-//     /// Identifies the algorithm used.
-//     int algorithm_id;
-//
-//     /// Start and end offsets of the filtered area.
-//     vector< pair<TSeqPos, TSeqPos> > offsets;
-//
-//     /// Determines whether this object contains no offsets
-//     bool empty() const {
-//         return offsets.empty();
-//     }
-// };
-// ```
 /// `SBlastDbMaskData`: the masked ranges of one sequence for one algorithm,
 /// each `(start, end)` with `end` exclusive.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -93,108 +77,49 @@ pub(crate) struct MaskedRanges {
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_writer/writedb.hpp:64-79
-// ```c++
-// class NCBI_XOBJWRITE_EXPORT CMaskedRangesVector: public vector<SBlastDbMaskData>
-// {
-// public:
-//     /// Our parent class
-//     typedef vector<SBlastDbMaskData> TParent;
-//
-//     /// Redefine empty to mean no elements or none of its elements being empty
-//     bool empty() const {
-//         ITERATE(TParent, itr, *this) {
-//             if ( !itr->empty() ) {
-//                 return false;
-//             }
-//         }
-//         return true;
-//     }
-// };
-// ```
 /// `CMaskedRangesVector::empty`: no algorithm has a range.
 pub(crate) fn ranges_are_empty(ranges: &[MaskedRanges]) -> bool {
     ranges.iter().all(|r| r.offsets.is_empty())
 }
 
-// NCBI reference (598d8ae6): c++/include/util/range.hpp:148-151,178-191,256-308,326-334,358-367
-// ```c++
-//     bool Empty(void) const
-//         {
-//             return GetToOpen() <= GetFrom();
-//         }
-//     TThisType& SetTo(position_type to)
-//         {
-//             return SetToOpen(to+1);
-//         }
-//     TThisType& Set(position_type from, position_type to)
-//         {
-//             return SetFrom(from).SetTo(to);
-//         }
-//     static position_type GetWholeFrom(void) { return GetPositionMin(); }
-//     static position_type GetWholeToOpen(void) { return GetPositionMax(); }
-//     bool IsWhole(void) const { return IsWholeFrom() && IsWholeTo(); }
-//     static position_type GetEmptyFrom(void) { return GetPositionMax(); }
-//     static position_type GetEmptyToOpen(void) { return GetPositionMax(); }
-//     TThisType IntersectionWith(const TThisType& r) const
-//         {
-//             return TThisType(max(GetFrom(), r.GetFrom()),
-//                              min(GetToOpen(), r.GetToOpen()));
-//         }
-//     bool IntersectingWith(const TThisType& r) const
-//         {
-//             return IntersectionWith(r).NotEmpty();
-//         }
-//     TThisType& CombineWith(const TThisType& r)
-//         {
-//             if ( !r.Empty() ) {
-//                 if ( !Empty() ) {
-//                     m_From = min(m_From, r.GetFrom());
-//                     m_ToOpen = max(m_ToOpen, r.GetToOpen());
-//                 }
-//                 else {
-//                     *this = r;
-//                 }
-//             }
-//             return *this;
-//         }
-// ```
+// NCBI reference (598d8ae6): c++/include/util/range.hpp:148-151,178-191,256-308,312-353,358-367
 /// NCBI's `CRange<TSeqPos>`: `from` and the open end `to_open`, in `TSeqPos` (unsigned 32-bit,
 /// wrapping) arithmetic. `GetTo()` is `to_open - 1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Range {
-    from: u32,
-    to_open: u32,
+pub(crate) struct Range {
+    pub(crate) from: u32,
+    pub(crate) to_open: u32,
 }
 
 impl Range {
     /// `TRange::GetEmpty()`.
-    const EMPTY: Range = Range {
+    pub(crate) const EMPTY: Range = Range {
         from: u32::MAX,
         to_open: u32::MAX,
     };
     /// `TRange::GetWhole()`.
-    const WHOLE: Range = Range {
+    pub(crate) const WHOLE: Range = Range {
         from: 0,
         to_open: u32::MAX,
     };
 
     /// `Set(from, to)`, as `CSeq_loc_CI` makes the range of an interval or a point.
-    fn new(from: u32, to: u32) -> Self {
+    pub(crate) fn new(from: u32, to: u32) -> Self {
         Range {
             from,
             to_open: to.wrapping_add(1),
         }
     }
 
-    fn to(self) -> u32 {
+    pub(crate) fn to(self) -> u32 {
         self.to_open.wrapping_sub(1)
     }
 
-    fn is_empty(self) -> bool {
+    pub(crate) fn is_empty(self) -> bool {
         self.to_open <= self.from
     }
 
-    fn is_whole(self) -> bool {
+    pub(crate) fn is_whole(self) -> bool {
         self == Self::WHOLE
     }
 
@@ -214,50 +139,35 @@ impl Range {
     }
 }
 
+/// How `x_MergeRanges` merged `rg2` into `rg1` (`Seq_loc.cpp:4334-4389`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RangeMergeKind {
+    /// `rg2` is contained in `rg1`.
+    ContainedInFirst,
+    /// `rg1` is contained in `rg2` (`rg1` becomes `rg2`).
+    ContainedInSecond,
+    /// `rg1` and `rg2` overlap (`rg1 += rg2`).
+    Overlapping,
+    /// `rg2` abuts `rg1` on its upper end (`!reverse`, `CopyTo`).
+    AbuttingTo,
+    /// `rg2` abuts `rg1` on its lower end (`reverse`, `CopyFrom`).
+    AbuttingFrom,
+}
+
+/// `x_MergeAndSort` default-strand accumulation for one orientation group.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4662-4683
+pub(crate) fn combine_default_strand(default: &mut i32, strand: i32) {
+    let rev = matches!(strand, 2 | 4);
+    if *default == 0 {
+        *default = strand;
+    } else if *default != strand {
+        *default = if rev { 2 } else { 1 };
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4283-4298
-// ```c++
-// class CRange_Less
-// {
-// public:
-//     CRange_Less(void) {}
-//
-//     bool operator() (const TRangeWithFuzz& rg1, const TRangeWithFuzz& rg2) const
-//     {
-//         if ( rg1.IsWhole() ) {
-//             return !rg2.IsWhole();
-//         }
-//         if ( rg1.Empty() ) {
-//             return !rg2.Empty()  &&  !rg2.IsWhole();
-//         }
-//         return !rg2.IsWhole()  &&  !rg2.Empty()  &&  rg1 < rg2;
-//     }
-// };
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4301-4322
-// ```c++
-// class CRange_ReverseLess
-// {
-// public:
-//     CRange_ReverseLess(void) {}
-//
-//     bool operator() (const TRangeWithFuzz& rg1, const TRangeWithFuzz& rg2) const
-//     {
-//         if ( rg1.IsWhole() ) {
-//             return !rg2.IsWhole();
-//         }
-//         if ( rg1.Empty() ) {
-//             return !rg2.Empty()  &&  !rg2.IsWhole();
-//         }
-//         if ( rg2.IsWhole()  ||  rg2.Empty() ) {
-//             return false;
-//         }
-//         if (rg1.GetTo() != rg2.GetTo()) {
-//             return rg1.GetTo() > rg2.GetTo();
-//         }
-//         return rg1.GetFrom() < rg2.GetFrom();
-//     }
-// };
-// ```
 /// `CRange_Less` (or `CRange_ReverseLess` with `reverse`): whole ranges first, then empty ones,
 /// then the others.
 fn range_less(rg1: &Range, rg2: &Range, reverse: bool) -> bool {
@@ -282,253 +192,181 @@ fn range_less(rg1: &Range, rg2: &Range, reverse: bool) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4333-4389
-// ```c++
-// static
-// bool x_MergeRanges(TRangeWithFuzz& rg1, ENa_strand str1,
-//                    const TRangeWithFuzz& rg2, ENa_strand str2,
-//                    CSeq_loc::TOpFlags flags)
-// {
-//     if ( !x_MatchStrand(str1, str2, flags) ) {
-//         return false;
-//     }
-//     // Check contained
-//     if ( (flags & CSeq_loc::fMerge_Contained) != 0 ) {
-//         if (rg1.GetFrom() <= rg2.GetFrom()  &&  rg1.GetTo() >= rg2.GetTo()) {
-//             // rg2 already contained in rg1
-//             ...
-//             return true;
-//         }
-//         if (rg1.GetFrom() >= rg2.GetFrom()  &&  rg1.GetTo() <= rg2.GetTo()) {
-//             // rg1 contained in rg2
-//             ...
-//             rg1 = rg2;
-//             ...
-//             return true;
-//         }
-//     }
-//     // Check overlapping
-//     if ( (flags & CSeq_loc::fMerge_OverlappingOnly) != 0  &&
-//         rg1.IntersectingWith(rg2) ) {
-//         rg1 += rg2;
-//         return true;
-//     }
-//     // Check abutting
-//     if ((flags & CSeq_loc::fMerge_AbuttingOnly) != 0) {
-//         if ( !IsReverse(str1) ) {
-//             if ( rg1.GetToOpen() == rg2.GetFrom() ) {
-//                 rg1.CopyTo(rg2);
-//                 return true;
-//             }
-//         }
-//         else {
-//             if (rg1.GetFrom() == rg2.GetToOpen()) {
-//                 rg1.CopyFrom(rg2);
-//                 return true;
-//             }
-//         }
-//     }
-//     return false;
-// }
-// ```
-// `fMerge_All` sets all three merge bits; the strand of both ranges of a comparison is the default
-// strand of their group, whose reverse-ness is `reverse`. Fuzz is not kept (only the positions
-// reach the database).
-fn merge_ranges(rg1: &mut Range, rg2: Range, reverse: bool) -> bool {
+#[inline(always)]
+fn merge_ranges<const MERGE_ABUTTING: bool, const TRACK_KIND: bool>(
+    rg1: &mut Range,
+    rg2: Range,
+    reverse: bool,
+) -> Option<RangeMergeKind> {
+    let hit = |kind: RangeMergeKind| {
+        if TRACK_KIND {
+            Some(kind)
+        } else {
+            Some(RangeMergeKind::ContainedInFirst)
+        }
+    };
     // Contained.
     if rg1.from <= rg2.from && rg1.to() >= rg2.to() {
-        return true;
+        return hit(RangeMergeKind::ContainedInFirst);
     }
     if rg1.from >= rg2.from && rg1.to() <= rg2.to() {
         *rg1 = rg2;
-        return true;
+        return hit(RangeMergeKind::ContainedInSecond);
     }
     // Overlapping: `rg1 += rg2` (`CombineWith`).
     if rg1.intersecting(rg2) {
         rg1.combine(rg2);
-        return true;
+        return hit(RangeMergeKind::Overlapping);
     }
-    // Abutting: `CopyTo` sets `to_open` to `rg2.GetTo() + 1`, `CopyFrom` sets `from`.
-    if !reverse {
-        if rg1.to_open == rg2.from {
-            rg1.to_open = rg2.to_open;
-            return true;
+    // Abutting: `CopyTo` sets `to_open` to one more than `rg2.GetTo()`, `CopyFrom` sets `from`.
+    if MERGE_ABUTTING {
+        if !reverse {
+            if rg1.to_open == rg2.from {
+                rg1.to_open = rg2.to_open;
+                return hit(RangeMergeKind::AbuttingTo);
+            }
+        } else if rg1.from == rg2.to_open {
+            rg1.from = rg2.from;
+            return hit(RangeMergeKind::AbuttingFrom);
         }
-    } else if rg1.from == rg2.to_open {
-        rg1.from = rg2.from;
-        return true;
     }
-    false
+    None
 }
 
-// NCBI reference (598d8ae6): /usr/include/c++/8/bits/stl_algo.h (libstdc++ of GCC 8.5, which
-// built makeblastdb 2.17.0: `strings makeblastdb` = "GCC: (GNU) 8.5.0 20210514 (Red Hat 8.5.0-26)")
-// ```c++
-// enum { _S_threshold = 16 };
-// __sort(__first, __last, __comp) {
-//   if (__first != __last) {
-//     std::__introsort_loop(__first, __last, std::__lg(__last - __first) * 2, __comp);
-//     std::__final_insertion_sort(__first, __last, __comp);
-//   }
-// }
-// __introsort_loop(__first, __last, __depth_limit, __comp) {
-//   while (__last - __first > int(_S_threshold)) {
-//     if (__depth_limit == 0) {
-//       std::__partial_sort(__first, __last, __last, __comp);   // __heap_select + __sort_heap
-//       return;
-//     }
-//     --__depth_limit;
-//     _RandomAccessIterator __cut = std::__unguarded_partition_pivot(__first, __last, __comp);
-//     std::__introsort_loop(__cut, __last, __depth_limit, __comp);
-//     __last = __cut;
-//   }
-// }
-// __unguarded_partition_pivot(__first, __last, __comp) {
-//   _RandomAccessIterator __mid = __first + (__last - __first) / 2;
-//   std::__move_median_to_first(__first, __first + 1, __mid, __last - 1, __comp);
-//   return std::__unguarded_partition(__first + 1, __last, __first, __comp);
-// }
-// __move_median_to_first(__result, __a, __b, __c, __comp) {
-//   if (__comp(__a, __b)) {
-//     if (__comp(__b, __c)) std::iter_swap(__result, __b);
-//     else if (__comp(__a, __c)) std::iter_swap(__result, __c);
-//     else std::iter_swap(__result, __a);
-//   }
-//   else if (__comp(__a, __c)) std::iter_swap(__result, __a);
-//   else if (__comp(__b, __c)) std::iter_swap(__result, __c);
-//   else std::iter_swap(__result, __b);
-// }
-// __unguarded_partition(__first, __last, __pivot, __comp) {
-//   while (true) {
-//     while (__comp(__first, __pivot)) ++__first;
-//     --__last;
-//     while (__comp(__pivot, __last)) --__last;
-//     if (!(__first < __last)) return __first;
-//     std::iter_swap(__first, __last);
-//     ++__first;
-//   }
-// }
-// __final_insertion_sort(__first, __last, __comp) {
-//   if (__last - __first > int(_S_threshold)) {
-//     std::__insertion_sort(__first, __first + int(_S_threshold), __comp);
-//     std::__unguarded_insertion_sort(__first + int(_S_threshold), __last, __comp);
-//   }
-//   else std::__insertion_sort(__first, __last, __comp);
-// }
-// __insertion_sort(__first, __last, __comp) {
-//   if (__first == __last) return;
-//   for (__i = __first + 1; __i != __last; ++__i) {
-//     if (__comp(__i, __first)) {
-//       __val = *__i; move_backward(__first, __i, __i + 1); *__first = __val;
-//     }
-//     else std::__unguarded_linear_insert(__i, __comp);
-//   }
-// }
-// __unguarded_linear_insert(__last, __comp) {
-//   __val = *__last; __next = __last; --__next;
-//   while (__comp(__val, __next)) { *__last = *__next; __last = __next; --__next; }
-//   *__last = __val;
-// }
-// ```
-// NCBI reference (598d8ae6): /usr/include/c++/8/bits/stl_heap.h (__make_heap, __adjust_heap,
-// __push_heap, __pop_heap, __sort_heap), and stl_algo.h __heap_select
-// ```c++
-// __heap_select(__first, __middle, __last, __comp) {
-//   std::__make_heap(__first, __middle, __comp);
-//   for (__i = __middle; __i < __last; ++__i)
-//     if (__comp(__i, __first)) std::__pop_heap(__first, __middle, __i, __comp);
-// }
-// __make_heap(__first, __last, __comp) {
-//   if (__last - __first < 2) return;
-//   __len = __last - __first; __parent = (__len - 2) / 2;
-//   while (true) {
-//     __value = *(__first + __parent);
-//     std::__adjust_heap(__first, __parent, __len, __value, __comp);
-//     if (__parent == 0) return;
-//     __parent--;
-//   }
-// }
-// __adjust_heap(__first, __holeIndex, __len, __value, __comp) {
-//   __topIndex = __holeIndex; __secondChild = __holeIndex;
-//   while (__secondChild < (__len - 1) / 2) {
-//     __secondChild = 2 * (__secondChild + 1);
-//     if (__comp(__first + __secondChild, __first + (__secondChild - 1))) __secondChild--;
-//     *(__first + __holeIndex) = *(__first + __secondChild);
-//     __holeIndex = __secondChild;
-//   }
-//   if ((__len & 1) == 0 && __secondChild == (__len - 2) / 2) {
-//     __secondChild = 2 * (__secondChild + 1);
-//     *(__first + __holeIndex) = *(__first + (__secondChild - 1));
-//     __holeIndex = __secondChild - 1;
-//   }
-//   std::__push_heap(__first, __holeIndex, __topIndex, __value, __comp);
-// }
-// __push_heap(__first, __holeIndex, __topIndex, __value, __comp) {
-//   __parent = (__holeIndex - 1) / 2;
-//   while (__holeIndex > __topIndex && __comp(__first + __parent, __value)) {
-//     *(__first + __holeIndex) = *(__first + __parent);
-//     __holeIndex = __parent; __parent = (__holeIndex - 1) / 2;
-//   }
-//   *(__first + __holeIndex) = __value;
-// }
-// __pop_heap(__first, __last, __result, __comp) {
-//   __value = *__result; *__result = *__first;
-//   std::__adjust_heap(__first, 0, __last - __first, __value, __comp);
-// }
-// __sort_heap(__first, __last, __comp) {
-//   while (__last - __first > 1) { --__last; std::__pop_heap(__first, __last, __last, __comp); }
-// }
-// ```
-/// `std::sort` of libstdc++ (introsort): the same permutation as NCBI's `sort(..)`, also of
-/// elements that compare equivalent and differ (two empty ranges).
-fn stl_sort<T: Copy>(v: &mut [T], less: &impl Fn(&T, &T) -> bool) {
-    if v.is_empty() {
+/// `x_RangesToSeq_loc` merge pass over already-sorted `(Range, T)` items for one
+/// `(id, orientation)` group: initializes `last_rg = Range::EMPTY` and passes every item
+/// (including the first) through `merge_ranges`.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4573-4593
+#[inline(always)]
+fn merge_sorted_ranges<T: Clone + Default, const MERGE_ABUTTING: bool, const TRACK_KIND: bool>(
+    items: impl IntoIterator<Item = (Range, T)>,
+    reverse: bool,
+    mut on_merge: impl FnMut(&mut T, Range, &T, Range, RangeMergeKind),
+    mut push: impl FnMut(Range, T),
+) {
+    let mut last_rg = Range::EMPTY;
+    let mut last_data = T::default();
+    let mut have_range = false;
+    for (rg, data) in items {
+        if TRACK_KIND {
+            let old_rg = last_rg;
+            if let Some(kind) = merge_ranges::<MERGE_ABUTTING, true>(&mut last_rg, rg, reverse) {
+                on_merge(&mut last_data, old_rg, &data, rg, kind);
+                have_range = true;
+                continue;
+            }
+        } else if merge_ranges::<MERGE_ABUTTING, false>(&mut last_rg, rg, reverse).is_some() {
+            have_range = true;
+            continue;
+        }
+        if have_range {
+            push(last_rg, last_data);
+        }
+        last_rg = rg;
+        last_data = data;
+        have_range = true;
+    }
+    if have_range {
+        push(last_rg, last_data);
+    }
+}
+
+/// `x_RangesToSeq_loc` sort-and-merge pass for one `(id, orientation)` group.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4283-4389,4564-4593
+pub(crate) fn merge_and_sort_ranges<T: Clone + Default>(
+    items: &[(Range, T)],
+    reverse: bool,
+    merge_abutting: bool,
+    on_merge: impl FnMut(&mut T, Range, &T, Range, RangeMergeKind),
+) -> Vec<(Range, T)> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    if reverse {
+        sort_as_observed(&mut order, &mut |&a, &b| {
+            range_less(&items[a].0, &items[b].0, true)
+        });
+    } else {
+        sort_as_observed(&mut order, &mut |&a, &b| {
+            range_less(&items[a].0, &items[b].0, false)
+        });
+    }
+    let mut out = Vec::with_capacity(order.len());
+    let sorted = order.into_iter().map(|i| items[i].clone());
+    if merge_abutting {
+        merge_sorted_ranges::<T, true, true>(sorted, reverse, on_merge, |rg, data| {
+            out.push((rg, data));
+        });
+    } else {
+        merge_sorted_ranges::<T, false, true>(sorted, reverse, on_merge, |rg, data| {
+            out.push((rg, data));
+        });
+    }
+    out
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4565-4572
+// NCBI sorts the ranges of a group with the C++ library's `sort`, whose order of the elements that
+// the comparator leaves unordered is not specified. The functions below were written from what the
+// `sort` of g++ 13.3 was seen to do with a comparator that recorded each call (the two elements it
+// was handed, in argument order, and its answer) and with the order it left: every answer sequence
+// of a strict weak order for 0 to 9 elements, random strict weak orders with many ties, NCBI's range
+// comparators, and comparators that decide lazily to force long chains of splits
+// (`tests/unit/sort_observed/`). They make the same calls, in the same order, and leave the same
+// order; no library source was read.
+
+/// Sorts the ranges of one group and strand with `range_less` (`CRange_ReverseLess` when
+/// `reverse`). Each strand has its own comparator with nothing captured, so the sort neither
+/// tests the strand nor reads it from memory at each comparison.
+fn sort_ranges(ranges: &mut [Range], reverse: bool) {
+    if reverse {
+        sort_as_observed(ranges, &mut |a: &Range, b: &Range| range_less(a, b, true));
+    } else {
+        sort_as_observed(ranges, &mut |a: &Range, b: &Range| range_less(a, b, false));
+    }
+}
+
+/// Stretches of at most this many elements are not split; the closing insertion pass orders them.
+const SPLIT_ABOVE: usize = 16;
+
+/// Sorts `v` by `less` as observed: stretches longer than [`SPLIT_ABOVE`] are split around a pivot
+/// (`split_stretch`) at most `2 * floor(log2(len))` times along any chain of splits, a stretch that
+/// would need more is ordered through a heap (`heap_order`), and an insertion pass over the whole
+/// slice finishes (`insertion_pass`). Fewer than two elements: no call.
+fn sort_as_observed<T: Copy>(v: &mut [T], less: &mut impl FnMut(&T, &T) -> bool) {
+    let len = v.len();
+    if len < 2 {
         return;
     }
-    let depth = 2 * (usize::BITS - 1 - v.len().leading_zeros()) as usize;
-    introsort_loop(v, 0, v.len(), depth, less);
-    // `__final_insertion_sort`.
-    if v.len() > STL_THRESHOLD {
-        insertion_sort(&mut v[..STL_THRESHOLD], less);
-        for i in STL_THRESHOLD..v.len() {
-            unguarded_linear_insert(v, i, less);
-        }
-    } else {
-        insertion_sort(v, less);
-    }
+    split_stretch(v, 2 * len.ilog2() as usize, less);
+    insertion_pass(v, less);
 }
 
-const STL_THRESHOLD: usize = 16;
-
-fn introsort_loop<T: Copy>(
-    v: &mut [T],
-    first: usize,
-    mut last: usize,
-    mut depth: usize,
-    less: &impl Fn(&T, &T) -> bool,
-) {
-    while last - first > STL_THRESHOLD {
-        if depth == 0 {
-            heap_sort(&mut v[first..last], less);
+/// While `v` is longer than [`SPLIT_ABOVE`]: with no split left, orders it through a heap; else
+/// moves a pivot to its front, splits it, handles the part right of the cut first (with the splits
+/// left at this level) and then goes on with the part left of it.
+fn split_stretch<T: Copy>(v: &mut [T], mut splits: usize, less: &mut impl FnMut(&T, &T) -> bool) {
+    let mut end = v.len();
+    while end > SPLIT_ABOVE {
+        if splits == 0 {
+            heap_order(&mut v[..end], less);
             return;
         }
-        depth -= 1;
-        let mid = first + (last - first) / 2;
-        move_median_to_first(v, first, first + 1, mid, last - 1, less);
-        let cut = unguarded_partition(v, first + 1, last, first, less);
-        introsort_loop(v, cut, last, depth, less);
-        last = cut;
+        splits -= 1;
+        pivot_to_front(&mut v[..end], less);
+        let cut = split_around_front(&mut v[..end], less);
+        split_stretch(&mut v[cut..end], splits, less);
+        end = cut;
     }
 }
 
-fn move_median_to_first<T: Copy>(
-    v: &mut [T],
-    result: usize,
-    a: usize,
-    b: usize,
-    c: usize,
-    less: &impl Fn(&T, &T) -> bool,
-) {
-    let pick = if less(&v[a], &v[b]) {
+/// Swaps into `v[0]` the middle one of `v[1]`, `v[len / 2]` and `v[len - 1]`. The calls: first
+/// `(v[1], v[len / 2])`; if true, `(v[len / 2], v[len - 1])` (true: `v[len / 2]`), then
+/// `(v[1], v[len - 1])` (true: `v[len - 1]`, false: `v[1]`); if false, `(v[1], v[len - 1])` (true:
+/// `v[1]`), then `(v[len / 2], v[len - 1])` (true: `v[len - 1]`, false: `v[len / 2]`).
+fn pivot_to_front<T: Copy>(v: &mut [T], less: &mut impl FnMut(&T, &T) -> bool) {
+    let (a, b, c) = (1, v.len() / 2, v.len() - 1);
+    let chosen = if less(&v[a], &v[b]) {
         if less(&v[b], &v[c]) {
             b
         } else if less(&v[a], &v[c]) {
@@ -543,108 +381,112 @@ fn move_median_to_first<T: Copy>(
     } else {
         b
     };
-    v.swap(result, pick);
+    v.swap(0, chosen);
 }
 
-fn unguarded_partition<T: Copy>(
-    v: &mut [T],
-    mut first: usize,
-    mut last: usize,
-    pivot: usize,
-    less: &impl Fn(&T, &T) -> bool,
-) -> usize {
+/// Splits `v[1..]` around the pivot `v[0]`, which stays in place, and returns the cut. A left
+/// mark from 1 moves right while `(element, pivot)` is true; a right mark from the end moves left,
+/// one step first and then while `(pivot, element)` is true. When the left mark is not before the
+/// right one, the left mark is the cut; else the two elements are swapped, the left mark steps
+/// right and the scan goes on. A strict weak order always stops both marks inside `v`.
+fn split_around_front<T: Copy>(v: &mut [T], less: &mut impl FnMut(&T, &T) -> bool) -> usize {
+    let mut left = 1;
+    let mut right = v.len();
     loop {
-        while less(&v[first], &v[pivot]) {
-            first += 1;
+        while less(&v[left], &v[0]) {
+            left += 1;
         }
-        last -= 1;
-        while less(&v[pivot], &v[last]) {
-            last -= 1;
+        right -= 1;
+        while less(&v[0], &v[right]) {
+            right -= 1;
         }
-        if first >= last {
-            return first;
+        if left >= right {
+            return left;
         }
-        v.swap(first, last);
-        first += 1;
+        v.swap(left, right);
+        left += 1;
     }
 }
 
-fn insertion_sort<T: Copy>(v: &mut [T], less: &impl Fn(&T, &T) -> bool) {
-    for i in 1..v.len() {
-        if less(&v[i], &v[0]) {
-            let val = v[i];
-            v.copy_within(0..i, 1);
-            v[0] = val;
-        } else {
-            unguarded_linear_insert(v, i, less);
-        }
-    }
-}
-
-fn unguarded_linear_insert<T: Copy>(v: &mut [T], mut last: usize, less: &impl Fn(&T, &T) -> bool) {
-    let val = v[last];
-    while less(&val, &v[last - 1]) {
-        v[last] = v[last - 1];
-        last -= 1;
-    }
-    v[last] = val;
-}
-
-/// `__partial_sort(first, last, last)`: `__heap_select` (a heap of all of it) and `__sort_heap`.
-fn heap_sort<T: Copy>(v: &mut [T], less: &impl Fn(&T, &T) -> bool) {
+/// Orders `v` through a heap with its greatest element at the front, the way `sort` did on a
+/// stretch it could not split any more and `partial_sort` does over a whole range: the heap is
+/// built by sinking the elements from position `(len - 2) / 2` down to 0, then the front is swapped
+/// to the end of the heap, which shrinks by one, until one element is left.
+fn heap_order<T: Copy>(v: &mut [T], less: &mut impl FnMut(&T, &T) -> bool) {
     let len = v.len();
-    if len >= 2 {
-        let mut parent = (len - 2) / 2;
-        loop {
-            let value = v[parent];
-            adjust_heap(v, parent, len, value, less);
-            if parent == 0 {
-                break;
-            }
-            parent -= 1;
-        }
+    if len < 2 {
+        return;
     }
-    let mut last = len;
-    while last > 1 {
-        last -= 1;
-        let value = v[last];
-        v[last] = v[0];
-        adjust_heap(&mut v[..last], 0, last, value, less);
-    }
-}
-
-fn adjust_heap<T: Copy>(
-    v: &mut [T],
-    mut hole: usize,
-    len: usize,
-    value: T,
-    less: &impl Fn(&T, &T) -> bool,
-) {
-    let top = hole;
-    let mut second = hole;
-    while len > 0 && second < (len - 1) / 2 {
-        second = 2 * (second + 1);
-        if less(&v[second], &v[second - 1]) {
-            second -= 1;
-        }
-        v[hole] = v[second];
-        hole = second;
-    }
-    if len & 1 == 0 && len >= 2 && second == (len - 2) / 2 {
-        second = 2 * (second + 1);
-        v[hole] = v[second - 1];
-        hole = second - 1;
-    }
-    // `__push_heap`.
-    while hole > top {
-        let parent = (hole - 1) / 2;
-        if !less(&v[parent], &value) {
+    let mut top = (len - 2) / 2;
+    loop {
+        let value = v[top];
+        sink(v, top, value, less);
+        if top == 0 {
             break;
         }
-        v[hole] = v[parent];
-        hole = parent;
+        top -= 1;
     }
-    v[hole] = value;
+    for end in (1..len).rev() {
+        let value = v[end];
+        v[end] = v[0];
+        sink(&mut v[..end], 0, value, less);
+    }
+}
+
+/// Puts `value` into the heap `heap` whose position `top` is free: the free position moves down,
+/// each step to the greater child (the right one unless `(right, left)` is true), until it has no
+/// two children; at an even length a free position whose only child is the last element takes that
+/// child. Then `value` climbs from there towards `top` while `(parent, value)` is true.
+fn sink<T: Copy>(heap: &mut [T], top: usize, value: T, less: &mut impl FnMut(&T, &T) -> bool) {
+    let len = heap.len();
+    let mut free = top;
+    let mut child = top;
+    while child < (len - 1) / 2 {
+        child = 2 * (child + 1);
+        if less(&heap[child], &heap[child - 1]) {
+            child -= 1;
+        }
+        heap[free] = heap[child];
+        free = child;
+    }
+    if len.is_multiple_of(2) && child == (len - 2) / 2 {
+        child = 2 * (child + 1);
+        heap[free] = heap[child - 1];
+        free = child - 1;
+    }
+    while free > top {
+        let parent = (free - 1) / 2;
+        if !less(&heap[parent], &value) {
+            break;
+        }
+        heap[free] = heap[parent];
+        free = parent;
+    }
+    heap[free] = value;
+}
+
+/// Inserts each element, from the second on, into the ordered elements before it. Among the
+/// first [`SPLIT_ABOVE`] positions an element is first compared with the front, `(element,
+/// v[0])`, and goes to the front if that is true; otherwise (and always from position
+/// [`SPLIT_ABOVE`] on) it moves left past its neighbours while `(element, neighbour)` is true.
+/// After the splits a least element is among the first [`SPLIT_ABOVE`] positions, so under a
+/// strict weak order the walk left stops inside `v`.
+fn insertion_pass<T: Copy>(v: &mut [T], less: &mut impl FnMut(&T, &T) -> bool) {
+    let head = v.len().min(SPLIT_ABOVE);
+    for i in 1..v.len() {
+        let value = v[i];
+        if i < head && less(&value, &v[0]) {
+            v.copy_within(0..i, 1);
+            v[0] = value;
+            continue;
+        }
+        let mut place = i;
+        while less(&value, &v[place - 1]) {
+            v[place] = v[place - 1];
+            place -= 1;
+        }
+        v[place] = value;
+    }
 }
 
 /// What `CSeq_id_Handle::GetHandle` makes of a Seq-id.
@@ -691,7 +533,7 @@ struct Part {
     /// `None` for an `empty` or `null` Seq-loc: skipped by `CSeq_loc_CI` (`eEmpty_Skip`, the
     /// final iteration), `TRange::GetEmpty()` with `eEmpty_Allow` (inside `CSeq_loc::Add`).
     range: Option<Range>,
-    /// `IsReverse(strand)`: the strand is used for nothing else.
+    /// `IsReverse` of the strand: the strand is used for nothing else.
     reverse: bool,
 }
 
@@ -744,24 +586,7 @@ impl Loc {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/seqloc.asn:115-121
-// ```asn
-// Na-strand ::= ENUMERATED {          -- strand of nucleic acid
-//     unknown (0) ,
-//     plus (1) ,
-//     minus (2) ,
-//     both (3) ,                -- in forward orientation
-//     both-rev (4) ,            -- in reverse orientation
-//     other (255) }
-// ```
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Na_strand.hpp:74-79
-// ```c++
-// inline
-// bool IsReverse(ENa_strand s)
-// {
-//     // treat unknown as forward
-//     return (s == eNa_strand_minus  ||  s == eNa_strand_both_rev);
-// }
-// ```
 const NA_STRAND_MINUS: u8 = 2;
 const NA_STRAND_BOTH_REV: u8 = 4;
 
@@ -789,173 +614,18 @@ struct Group {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:5060-5084
-// ```c++
-// CRef<CSeq_loc> CSeq_loc::Add(const CSeq_loc& other,
-//                              TOpFlags        flags,
-//                              ISynonymMapper* syn_mapper) const
-// {
-//     ...
-//     CRef<CSeq_loc> ret(new CSeq_loc);
-//     CSeq_loc tmp;
-//     tmp.SetMix().AddSeqLoc(const_cast<CSeq_loc&>(*this));
-//     tmp.SetMix().AddSeqLoc(const_cast<CSeq_loc&>(other));
-//     if ( (flags & CSeq_loc::fMerge_SingleRange) != 0 ) {
-//         x_SingleRange(*ret, tmp, *syn_mapper);
-//     }
-//     else if ( (flags & CSeq_loc::fSort) == 0 ) {
-//         x_MergeNoSort(*ret, tmp, flags, *syn_mapper);
-//     }
-//     else {
-//         x_MergeAndSort(*ret, tmp, flags, *syn_mapper);
-//     }
-//     return ret;
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4640-4693
-// ```c++
-// static
-// void x_MergeAndSort(CSeq_loc& dst,
-//                     const CSeq_loc& src,
-//                     CSeq_loc::TOpFlags flags,
-//                     ISynonymMapper& syn_mapper)
-// {
-//     bool use_strand = (flags & CSeq_loc::fStrand_Ignore) == 0;
-//     // Id -> range map for both strands
-//     ...
-//     // Split location by by id/strand/range
-//     for (CSeq_loc_CI it(src, CSeq_loc_CI::eEmpty_Allow); it; ++it) {
-//         CSeq_id_Handle_Wrapper idh(syn_mapper.GetBestSynonym(it.GetSeq_id()), it.GetSeq_id());
-//         ENa_strand strand = it.GetStrand();
-//         if ( IsReverse(strand) ) {
-//             id_map_minus[idh].push_back(TRangeWithFuzz(it));
-//             ...
-//         }
-//         else {
-//             id_map_plus[idh].push_back(TRangeWithFuzz(it));
-//             ...
-//         }
-//     }
-//
-//     x_RangesToSeq_loc(dst, id_map_plus, default_plus, flags);
-//     if ( use_strand ) {
-//         x_RangesToSeq_loc(dst, id_map_minus, default_minus, flags);
-//     }
-//     if (dst.Which() == CSeq_loc::e_not_set) {
-//         dst.SetNull();
-//     }
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4546-4594
-// ```c++
-// static
-// void x_RangesToSeq_loc(CSeq_loc& dst,
-//                        TIdToRangeMap& id_map,
-//                        ENa_strand default_strand,
-//                        CSeq_loc::TOpFlags flags)
-// {
-//     // Iterate ids for each strand
-//     NON_CONST_ITERATE(TIdToRangeMap, id_it, id_map) {
-//         ...
-//         TRanges& ranges = id_it->second;
-//         if ( (flags & CSeq_loc::fSort) != 0 ) {
-//             if ( !IsReverse(default_strand) ) {
-//                 sort(ranges.begin(), ranges.end(), CRange_Less());
-//             }
-//             else {
-//                 sort(ranges.begin(), ranges.end(), CRange_ReverseLess());
-//             }
-//         }
-//         // Merge ranges according to the flags, add to destination
-//         TRangeWithFuzz last_rg(TRangeWithFuzz::GetEmpty());
-//         bool have_range = false;
-//         ITERATE(TRanges, rg, ranges) {
-//             if (x_MergeRanges(last_rg, default_strand,
-//                             *rg, default_strand,
-//                             flags)) {
-//                 have_range = true;
-//                 continue;
-//             }
-//             // No merging - push current range, reset last values
-//             if (have_range) {
-//                 x_PushRange(dst, id_it->first, last_rg, default_strand);
-//             }
-//             last_rg = *rg;
-//             have_range = true;
-//         }
-//         if (have_range) {
-//             x_PushRange(dst, id_it->first, last_rg, default_strand);
-//         }
-//     }
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:1439-1471,1500-1531
-// ```c++
-// void CSeq_loc_CI_Impl::x_ProcessLocation(const CSeq_loc& loc)
-// {
-//     switch ( loc.Which() ) {
-//     case CSeq_loc::e_not_set:
-//     case CSeq_loc::e_Null:
-//     case CSeq_loc::e_Empty:
-//         {
-//             if (m_EmptyFlag == CSeq_loc_CI::eEmpty_Allow) {
-//                 SSeq_loc_CI_RangeInfo info;
-//                 if (loc.Which() == CSeq_loc::e_Empty) {
-//                     x_SetId(info, loc.GetEmpty());
-//                 }
-//                 else {
-//                     info.m_Id.Reset(new CSeq_id);
-//                 }
-//                 info.m_Range = TRange::GetEmpty();
-//                 info.m_Loc = &loc;
-//                 m_Ranges.push_back(info);
-//             }
-//             return;
-//         }
-//     case CSeq_loc::e_Whole:
-//         {
-//             SSeq_loc_CI_RangeInfo info;
-//             x_SetId(info, loc.GetWhole());
-//             info.m_Range = TRange::GetWhole();
-//             ...
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4392-4437
-// ```c++
-// static
-// void x_PushRange(CSeq_loc& dst,
-//                  const CSeq_id_Handle_Wrapper& idh,
-//                  const TRangeWithFuzz& rg,
-//                  ENa_strand strand)
-// {
-//     ...
-//     if ( !idh ) {
-//         // NULL
-//         ... dst.SetMix().Set().push_back(Ref(new CSeq_loc(CSeq_loc::e_Null)));
-//         return;
-//     }
-//     CRef<CSeq_id> id(new CSeq_id());
-//     id->Assign(*idh.GetSeqId());
-//     if ( rg.IsWhole() ) {
-//         ... whole->SetWhole(*id);
-//     }
-//     else if ( rg.Empty() ) {
-//         ... empty->SetEmpty(*id);
-//     }
-//     else ... (a point or an interval with `strand` unless it is unknown)
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:335-338
-// ```c++
-// CSeq_id_Handle CSeq_id_not_set_Tree::FindOrCreate(const CSeq_id& /*id*/)
-// {
-//     return null;
-// }
-// ```
 // `CSeq_loc_CI` (`eEmpty_Allow`) first makes the handle of every range's Seq-id (`x_SetId`), then
 // the loop takes `GetBestSynonym` = `GetHandle` of each again; both sets of handles go when
 // `x_MergeAndSort` returns. A `null` Seq-loc has an unset Seq-id, whose handle is the null one:
 // its group writes one `null` Seq-loc. A whole range becomes a `whole` Seq-loc and an empty one an
 // `empty` Seq-loc, both without strand (the next iteration sees them on the plus strand).
-/// `L1->Add(L2, fMerge_All | fSort, NULL)`: the Seq-loc `x_MergeAndSort` writes, with what in
-/// it depends on memory addresses (`Loc::written`).
+/// `Add` of `L2` to `L1` with the flags `fMerge_All` and `fSort`, and no synonym mapper: the
+/// Seq-loc `x_MergeAndSort` writes, with what in it depends on memory addresses (`Loc::written`).
 fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
     let parts = || {
         l1.parts
@@ -1034,7 +704,7 @@ fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
     for (number, handle) in made {
         tree.drop_handle(number, handle);
     }
-    // `operator<`: `m_Packed - 1` unsigned, then the info's address (the null handle's is 0).
+    // `operator<`: `m_Packed` less 1, unsigned, then the info's address (the null handle's is 0).
     // Groups that the address orders keep the order of their first range here.
     groups.sort_by_key(|g| (mask_handle_order(g.packed), g.handle != GroupHandle::Null));
     let mut out = Loc::default();
@@ -1057,7 +727,11 @@ fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
             if ranges.is_empty() {
                 continue;
             }
-            let mut pushed = Vec::new();
+            let mut pushed = Vec::with_capacity(if group.handle == GroupHandle::Null {
+                1
+            } else {
+                ranges.len()
+            });
             if group.handle == GroupHandle::Null {
                 // "All NULLs merged".
                 pushed.push(Part {
@@ -1066,45 +740,34 @@ fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
                     reverse: false,
                 });
             } else {
-                stl_sort(ranges, &|a: &Range, b: &Range| range_less(a, b, reverse));
+                sort_ranges(ranges, reverse);
                 let id = id_index[index];
-                let mut push = |rg: Range| {
-                    pushed.push(if rg.is_whole() {
-                        Part {
-                            id,
-                            range: Some(Range::WHOLE),
-                            reverse: false,
-                        }
-                    } else if rg.is_empty() {
-                        Part {
-                            id,
-                            range: None,
-                            reverse: false,
-                        }
-                    } else {
-                        Part {
-                            id,
-                            range: Some(rg),
-                            reverse,
-                        }
-                    });
-                };
-                let mut last = Range::EMPTY;
-                let mut have_range = false;
-                for &rg in ranges.iter() {
-                    if merge_ranges(&mut last, rg, reverse) {
-                        have_range = true;
-                        continue;
-                    }
-                    if have_range {
-                        push(last);
-                    }
-                    last = rg;
-                    have_range = true;
-                }
-                if have_range {
-                    push(last);
-                }
+                merge_sorted_ranges::<(), true, false>(
+                    ranges.iter().map(|&rg| (rg, ())),
+                    reverse,
+                    |_, _, _, _, _| {},
+                    |rg, ()| {
+                        pushed.push(if rg.is_whole() {
+                            Part {
+                                id,
+                                range: Some(Range::WHOLE),
+                                reverse: false,
+                            }
+                        } else if rg.is_empty() {
+                            Part {
+                                id,
+                                range: None,
+                                reverse: false,
+                            }
+                        } else {
+                            Part {
+                                id,
+                                range: Some(rg),
+                                reverse,
+                            }
+                        });
+                    },
+                );
             }
             written.push((index, pushed));
         }
@@ -1189,38 +852,7 @@ impl MaskedRangeSet {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/masked_range_set.hpp:48-53
-    // ```c++
-    //     void Insert(int              algo_id,
-    //                 const CSeq_id  & id,
-    //                 const CSeq_loc & v)
-    //     {
-    //         x_CombineLocs(x_Set(algo_id, CSeq_id_Handle::GetHandle(id)), v);
-    //     }
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blastdb/masked_range_set.cpp:86-106
-    // ```c++
-    // void CMaskedRangeSet::x_CombineLocs(CConstRef<CSeq_loc> & L1,
-    //                                     const CSeq_loc      & L2)
-    // {
-    //     if (L1.Empty()) {
-    //         L1.Reset(& L2);
-    //     } else {
-    //         L1 = L1->Add(L2, CSeq_loc::fMerge_All | CSeq_loc::fSort, NULL);
-    //     }
-    // }
-    //
-    // CConstRef<CSeq_loc> & CMaskedRangeSet::x_Set(int algo_id, CSeq_id_Handle idh)
-    // {
-    //     if ((int)m_Values.size() <= algo_id) {
-    //         m_Values.resize(algo_id+1);
-    //     }
-    //     if (m_Values[algo_id].empty()) {
-    //         m_Ranges.resize(m_Ranges.size()+1);
-    //         m_Ranges[m_Ranges.size()-1].algorithm_id = algo_id;
-    //     }
-    //     return m_Values[algo_id][idh];
-    // }
-    // ```
     // The first Seq-loc of an (algorithm, handle) is kept as it was given: unsorted,
     // overlapping, with its ranges in the order `CSeq_loc_CI` visits them. Each later one is added
     // to the stored one with `CSeq_loc::Add`. `x_Set` makes the map element (and the algorithm's
@@ -1266,40 +898,6 @@ impl MaskedRangeSet {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/masked_range_set.cpp:38-69
-    // ```c++
-    // CMaskedRangesVector &
-    // CMaskedRangeSet::GetRanges(const list< CRef<CSeq_id> > & idlist)
-    // {
-    //     // For each algorithm for which data is provided
-    //
-    //     NON_CONST_ITERATE(CMaskedRangesVector, algo_iter, m_Ranges) {
-    //         algo_iter->offsets.resize(0);
-    //         int algo_id = algo_iter->algorithm_id;
-    //
-    //         // Combine Seq-loc ranges for all provided Seq-ids.
-    //
-    //         CConstRef<CSeq_loc> oid_ranges;
-    //
-    //         ITERATE(list< CRef<CSeq_id> >, id_iter, idlist) {
-    //             CSeq_id_Handle idh = CSeq_id_Handle::GetHandle(**id_iter);
-    //             x_FindAndCombine(oid_ranges, algo_id, idh);
-    //         }
-    //
-    //         if (oid_ranges.Empty()) {
-    //             continue;
-    //         }
-    //
-    //         for(CSeq_loc_CI ranges(*oid_ranges); ranges; ++ranges) {
-    //             CSeq_loc::TRange rng = ranges.GetRange();
-    //             pair<TSeqPos, TSeqPos> pr(rng.GetFrom(), rng.GetToOpen());
-    //
-    //             algo_iter->offsets.push_back(pr);
-    //         }
-    //     }
-    //
-    //     return m_Ranges;
-    // }
-    // ```
     /// `GetRanges`: the ranges of the sequence that has the Seq-ids `ids` (`bs->GetId()`), looked
     /// up in that order: one `MaskedRanges` for each algorithm that has any mask (in the order
     /// of its first `insert`), with no offsets where the sequence has none. A range whose end is

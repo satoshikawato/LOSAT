@@ -19,10 +19,15 @@ struct Probe {
 }
 
 impl Sequences for Probe {
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        super::tests::labels_match(self, a, b)
+    }
+
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         let letters = match seq {
             SeqKey::Query => self.query,
             SeqKey::Subject(_) => self.subject,
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend_from_slice(&letters[from as usize..=to as usize]);
     }
@@ -31,6 +36,7 @@ impl Sequences for Probe {
         out.extend_from_slice(match seq {
             SeqKey::Query => b"Query_1",
             SeqKey::Subject(_) => b"0",
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         });
     }
 
@@ -59,6 +65,16 @@ fn hsps(probe: &Probe, rows: &[(u32, u32, u32, u32, i8, &str)]) -> Hsps {
 
 /// The section's HSPs `rows` (the subject's OID, then as in `hsps`) of a query of `query_len` nucleotides.
 fn subject_hsps(query_len: usize, rows: &[(u32, u32, u32, u32, u32, i8, &str)]) -> Hsps {
+    subject_hsps_at(query_len, rows, 0)
+}
+
+/// `subject_hsps` with each subject start moved by `subject_offset` (a subject whose records the
+/// probe's letters are from there on).
+fn subject_hsps_at(
+    query_len: usize,
+    rows: &[(u32, u32, u32, u32, u32, i8, &str)],
+    subject_offset: u64,
+) -> Hsps {
     let mut hsps = Hsps::of_translated_query();
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, qframe, btop) in rows {
@@ -80,7 +96,15 @@ fn subject_hsps(query_len: usize, rows: &[(u32, u32, u32, u32, u32, i8, &str)]) 
                 &mut segments,
             )
         };
-        hsps.push_dense_seg(subject, segments.starts(), segments.lens(), 0, 0, strands);
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            subject,
+            segments.stored_starts(),
+            segments.lens(),
+            0,
+            subject_offset,
+            strands,
+        );
     }
     hsps
 }
@@ -90,6 +114,7 @@ fn section(probe: &Probe, rows: &[(u32, u32, u32, u32, i8, &str)], format: u8) -
     let view = View {
         identity: matches!(format, 1 | 3),
         anchored: matches!(format, 1 | 2),
+        html: false,
     };
     let mut out = Vec::new();
     write_section(&mut out, view, 60, &hsps(probe, rows), probe).expect("the section");
@@ -251,7 +276,7 @@ Query_1  45  CYYAPVPCSELFC  7
     );
 }
 
-// s1.d.nd0.f1: a section of one HSP of length 0, an alignment of no columns (`(int)GetAlnStop()` is -1): the section's blank line only.
+// s1.d.nd0.f1: a section of one HSP of length 0, an alignment of no columns (`GetAlnStop()` cast to `int` is -1): the section's blank line only.
 #[test]
 fn blastx_hsp_of_length_0_alone_writes_no_line() {
     let probe = Probe {
@@ -307,8 +332,8 @@ fn blastx_hsp_of_length_0_at_a_codon_of_frame_plus_one_frees_the_segment() {
 // Review 3 of T3c, D1 (the 8 differences of its seed-11 fuzz: cases r11_001 and r11_019, `-strand minus -num_descriptions 0`,
 // formats 1 to 4): the first frame group holds the HSPs of length 0 alone (in f3147 below the frame +1 HSPs too), each a
 // segment of length 0 of the query's row of its own frame (`x_SetSeqFrame`). `FillUnalignedRegions`
-// fills a row from the end of its previous segment, the own start of a segment of length 0, so `row->SetStarts()[new_start]
-// = seg` (alnsegments.cpp:323) replaces the row's `CRef` of it. Official NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV) where that
+// fills a row from the end of its previous segment, the own start of a segment of length 0, so `seg` stored in `row->SetStarts()`
+// at `new_start` (alnsegments.cpp:323) replaces the row's `CRef` of it. Official NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV) where that
 // was the last `CRef` and `m_Segments` still lists the segment (valgrind: invalid reads in `x_CreateDenseg` of a block
 // "free'd by `FillUnalignedRegions`"): in r11_001 the segment of the HSP at qstart 86, the second of its frame 2 row (the
 // first, of the HSP at 59, is `x_Merge`'s last), in r11_019 that of the HSP at 136. NCBI exits 0 where the replaced
@@ -437,7 +462,7 @@ fn blastx_fill_after_a_segment_of_length_0_frees_its_last_reference() {
 // (`Mix::held` scans every row's map, not only `x_Merge`'s `seg`): where a run of `x_MinimizeGaps` ends at a segment
 // that shares a row with an earlier one, each new segment is bound at the starts of both on that row
 // (alnsegments.cpp:478-480, :526), and `FillUnalignedRegions` can write at the earlier one (:317, :323). Here one frame +1
-// HSP whose subject has inserted letters on either side of a query letter that it lacks (BTOP `-KA--K`, an insertion
+// HSP whose subject has inserted letters on either side of a query letter that it lacks (BTOP "-KA--K", an insertion
 // next to a deletion): the subject row's two one-letter segments, in one run, become one segment bound at subject
 // offsets 29 and 30, and the fill of the subject row writes at 29. A synthetic HSP: about 26,000 searches of the
 // probe sets of reviews 3 and 4 and the outfmt 1 to 4 fixture rows met no such replacement.
@@ -445,4 +470,55 @@ fn blastx_fill_after_a_segment_of_length_0_frees_its_last_reference() {
 fn blastx_fill_at_a_start_that_its_row_still_holds_elsewhere_frees_nothing() {
     let hsps = subject_hsps(53, &[(0, 7, 48, 27, 42, 1, "3-KA--K5A--K-K4")]);
     assert!(matches!(super::aln_mix::merge(&hsps, &[0]), Ok(Some(_))));
+}
+
+// The merge drops a row that holds no start (`x_CreateDenseg`'s removal of empty rows,
+// `aln_mix::Mix::create_denseg`) while the rows it keeps hold subject starts that 32 bits do not
+// hold, which move with their cells to the kept rows (review R3-3 L2, line RG-D2 item ls). The
+// frame +1 group of f0616.d.nd0 (`blastx_hsp_of_length_0_joins_the_frame_plus_one_group`: its 5
+// HSPs of frame +1 and the HSP of length 0, merged as 8 rows, one without a start) with the
+// subject moved by 2^32 - 8 (starts below and at or past `NARROW_ESCAPE`) and by 2^33 (every
+// subject start escaped) merges as the unmoved subject does, each subject start moved by as much.
+#[test]
+fn a_merge_that_drops_an_empty_row_keeps_the_escaped_subject_starts() {
+    let merged = |offset: u64| {
+        let rows = [
+            (0, 49, 50, 3, 2, -2, ""),
+            (0, 34, 36, 9, 9, 1, "1"),
+            (0, 13, 18, 3, 4, 1, "QR1"),
+            (0, 28, 30, 10, 10, 1, "1"),
+            (0, 13, 18, 7, 8, 1, "QEFY"),
+            (0, 31, 33, 3, 3, 1, "1"),
+        ];
+        let (mut groups, frames) =
+            merge_groups(&subject_hsps_at(56, &rows, offset)).expect("the merge");
+        assert_eq!((groups.len(), frames), (1, 1), "offset {offset}");
+        groups.pop().expect("the frame +1 group").1
+    };
+    let near = merged(0);
+    for offset in [(1 << 32) - 8, 1 << 33] {
+        let far = merged(offset);
+        let context = format!("offset {offset}");
+        assert_eq!(
+            (&far.ids, &far.lens, &far.plus, &far.widths),
+            (&near.ids, &near.lens, &near.plus, &near.widths),
+            "{context}"
+        );
+        let rows = near.ids.len();
+        let expected: Vec<SubjectPos> = near
+            .full_starts()
+            .iter()
+            .enumerate()
+            .map(|(cell, &start)| match near.ids[cell % rows] {
+                SeqKey::Subject(_) if start >= 0 => start + offset as SubjectPos,
+                _ => start,
+            })
+            .collect();
+        assert_eq!(far.full_starts(), expected, "{context}");
+        assert!(
+            far.starts
+                .contains(&crate::core::subject_pos::NARROW_ESCAPE),
+            "{context}"
+        );
+    }
 }

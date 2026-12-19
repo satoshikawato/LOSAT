@@ -194,7 +194,7 @@ fn ranged_runs_do_not_depend_on_the_threads_or_the_batch_flow() {
         if *fails {
             assert_eq!(reference.code, Some(3), "{what}");
             assert!(
-                String::from_utf8_lossy(&reference.stderr).contains("Empty CBlastQueryVector"),
+                String::from_utf8_lossy(&reference.stderr).contains("Empty sequence list"),
                 "{what}"
             );
         } else {

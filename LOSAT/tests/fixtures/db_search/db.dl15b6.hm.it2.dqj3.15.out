@@ -1,0 +1,274 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x72c/dq_s_copy"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "AB000001",
+              "query_title": "domain unv",
+              "query_len": 690,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB000001|",
+                      "accession": "AB000001",
+                      "title": "domain unv"
+                    }
+                  ],
+                  "len": 690,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 1463.37,
+                      "score": 3788,
+                      "evalue": 0,
+                      "identity": 690,
+                      "positive": 690,
+                      "query_from": 1,
+                      "query_to": 690,
+                      "hit_from": 1,
+                      "hit_to": 690,
+                      "align_len": 690,
+                      "gaps": 0,
+                      "qseq": "MRFCAEYAKENKSLCVRCKCFCEKGVLRIGSILSNGVKKWYHVICLTGGPTDSIQNPQEDIAGWETLRIRDKILVKEMLLSNTINYWNLSPVPNPDKRDNFHRFRILCKDISAEPGSLSKSHIVRQCLSDVSDIQLWVFMLLPGVRRRVYNLQNKQIIKIFAKIFETGVGVISYGLETGELSQTVANIFKDSKIIRPQLESTLTLIEVDALLEELSGKTKMVEQTVVLRHVTERCTVDDLEIFIRLIKADLRINAGAKPILNAITRGAFQAFRITNDLSAVMRRVKNGENLEITSANVMTPVLPMLAEACTSVEEAFKKIVGICVEIKYDGERIQVHMKDGEVEFFSRSRHPVAPHKIEGLHQCVLSALPNTSDFIIDAEILLVTVKDGEPAAFGTLGKHKMAELTNNGLACSCLFVFDCLWYNGQSLMNHPLQFRRSVLEGNMINIENRVMLVKTTRVESPEELQEVIIRALHHRLEGLVLKDAQGTYEPGKRHWLKVKKDYLLGGSLADSVDLVVLGAWYGSGKKVGKKSVFLMGCRDERCDNKWYAVTKVHTGHDNATLEKLQHKLDMVKISKNSRLVPFWLKLNKRTVPDFVATDPKNSPVWEITGSRFTYTVDGGISIRFPRVTKERDDKNWLTATSLLMLQELYEKSKMGIQSKRRWEEEEEGSYKRRMRSNMSLWRPPICELG",
+                      "hseq": "MRFCAEYAKENKSLCVRCKCFCEKGVLRIGSILSNGVKKWYHVICLTGGPTDSIQNPQEDIAGWETLRIRDKILVKEMLLSNTINYWNLSPVPNPDKRDNFHRFRILCKDISAEPGSLSKSHIVRQCLSDVSDIQLWVFMLLPGVRRRVYNLQNKQIIKIFAKIFETGVGVISYGLETGELSQTVANIFKDSKIIRPQLESTLTLIEVDALLEELSGKTKMVEQTVVLRHVTERCTVDDLEIFIRLIKADLRINAGAKPILNAITRGAFQAFRITNDLSAVMRRVKNGENLEITSANVMTPVLPMLAEACTSVEEAFKKIVGICVEIKYDGERIQVHMKDGEVEFFSRSRHPVAPHKIEGLHQCVLSALPNTSDFIIDAEILLVTVKDGEPAAFGTLGKHKMAELTNNGLACSCLFVFDCLWYNGQSLMNHPLQFRRSVLEGNMINIENRVMLVKTTRVESPEELQEVIIRALHHRLEGLVLKDAQGTYEPGKRHWLKVKKDYLLGGSLADSVDLVVLGAWYGSGKKVGKKSVFLMGCRDERCDNKWYAVTKVHTGHDNATLEKLQHKLDMVKISKNSRLVPFWLKLNKRTVPDFVATDPKNSPVWEITGSRFTYTVDGGISIRFPRVTKERDDKNWLTATSLLMLQELYEKSKMGIQSKRRWEEEEEGSYKRRMRSNMSLWRPPICELG",
+                      "midline": "MRFCAEYAKENKSLCVRCKCFCEKGVLRIGSILSNGVKKWYHVICLTGGPTDSIQNPQEDIAGWETLRIRDKILVKEMLLSNTINYWNLSPVPNPDKRDNFHRFRILCKDISAEPGSLSKSHIVRQCLSDVSDIQLWVFMLLPGVRRRVYNLQNKQIIKIFAKIFETGVGVISYGLETGELSQTVANIFKDSKIIRPQLESTLTLIEVDALLEELSGKTKMVEQTVVLRHVTERCTVDDLEIFIRLIKADLRINAGAKPILNAITRGAFQAFRITNDLSAVMRRVKNGENLEITSANVMTPVLPMLAEACTSVEEAFKKIVGICVEIKYDGERIQVHMKDGEVEFFSRSRHPVAPHKIEGLHQCVLSALPNTSDFIIDAEILLVTVKDGEPAAFGTLGKHKMAELTNNGLACSCLFVFDCLWYNGQSLMNHPLQFRRSVLEGNMINIENRVMLVKTTRVESPEELQEVIIRALHHRLEGLVLKDAQGTYEPGKRHWLKVKKDYLLGGSLADSVDLVVLGAWYGSGKKVGKKSVFLMGCRDERCDNKWYAVTKVHTGHDNATLEKLQHKLDMVKISKNSRLVPFWLKLNKRTVPDFVATDPKNSPVWEITGSRFTYTVDGGISIRFPRVTKERDDKNWLTATSLLMLQELYEKSKMGIQSKRRWEEEEEGSYKRRMRSNMSLWRPPICELG"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 1,
+                "db_len": 690,
+                "hsp_len": 39,
+                "eff_space": 423801,
+                "kappa": 0.053089584,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "AB000001",
+              "query_title": "domain unv",
+              "query_len": 690,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "dbS",
+                      "accession": "dbS",
+                      "title": "S copy"
+                    }
+                  ],
+                  "len": 690,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 1982.74,
+                      "score": 5137,
+                      "evalue": 0,
+                      "identity": 690,
+                      "positive": 690,
+                      "query_from": 1,
+                      "query_to": 690,
+                      "hit_from": 1,
+                      "hit_to": 690,
+                      "align_len": 690,
+                      "gaps": 0,
+                      "qseq": "MRFCAEYAKENKSLCVRCKCFCEKGVLRIGSILSNGVKKWYHVICLTGGPTDSIQNPQEDIAGWETLRIRDKILVKEMLLSNTINYWNLSPVPNPDKRDNFHRFRILCKDISAEPGSLSKSHIVRQCLSDVSDIQLWVFMLLPGVRRRVYNLQNKQIIKIFAKIFETGVGVISYGLETGELSQTVANIFKDSKIIRPQLESTLTLIEVDALLEELSGKTKMVEQTVVLRHVTERCTVDDLEIFIRLIKADLRINAGAKPILNAITRGAFQAFRITNDLSAVMRRVKNGENLEITSANVMTPVLPMLAEACTSVEEAFKKIVGICVEIKYDGERIQVHMKDGEVEFFSRSRHPVAPHKIEGLHQCVLSALPNTSDFIIDAEILLVTVKDGEPAAFGTLGKHKMAELTNNGLACSCLFVFDCLWYNGQSLMNHPLQFRRSVLEGNMINIENRVMLVKTTRVESPEELQEVIIRALHHRLEGLVLKDAQGTYEPGKRHWLKVKKDYLLGGSLADSVDLVVLGAWYGSGKKVGKKSVFLMGCRDERCDNKWYAVTKVHTGHDNATLEKLQHKLDMVKISKNSRLVPFWLKLNKRTVPDFVATDPKNSPVWEITGSRFTYTVDGGISIRFPRVTKERDDKNWLTATSLLMLQELYEKSKMGIQSKRRWEEEEEGSYKRRMRSNMSLWRPPICELG",
+                      "hseq": "MRFCAEYAKENKSLCVRCKCFCEKGVLRIGSILSNGVKKWYHVICLTGGPTDSIQNPQEDIAGWETLRIRDKILVKEMLLSNTINYWNLSPVPNPDKRDNFHRFRILCKDISAEPGSLSKSHIVRQCLSDVSDIQLWVFMLLPGVRRRVYNLQNKQIIKIFAKIFETGVGVISYGLETGELSQTVANIFKDSKIIRPQLESTLTLIEVDALLEELSGKTKMVEQTVVLRHVTERCTVDDLEIFIRLIKADLRINAGAKPILNAITRGAFQAFRITNDLSAVMRRVKNGENLEITSANVMTPVLPMLAEACTSVEEAFKKIVGICVEIKYDGERIQVHMKDGEVEFFSRSRHPVAPHKIEGLHQCVLSALPNTSDFIIDAEILLVTVKDGEPAAFGTLGKHKMAELTNNGLACSCLFVFDCLWYNGQSLMNHPLQFRRSVLEGNMINIENRVMLVKTTRVESPEELQEVIIRALHHRLEGLVLKDAQGTYEPGKRHWLKVKKDYLLGGSLADSVDLVVLGAWYGSGKKVGKKSVFLMGCRDERCDNKWYAVTKVHTGHDNATLEKLQHKLDMVKISKNSRLVPFWLKLNKRTVPDFVATDPKNSPVWEITGSRFTYTVDGGISIRFPRVTKERDDKNWLTATSLLMLQELYEKSKMGIQSKRRWEEEEEGSYKRRMRSNMSLWRPPICELG",
+                      "midline": "MRFCAEYAKENKSLCVRCKCFCEKGVLRIGSILSNGVKKWYHVICLTGGPTDSIQNPQEDIAGWETLRIRDKILVKEMLLSNTINYWNLSPVPNPDKRDNFHRFRILCKDISAEPGSLSKSHIVRQCLSDVSDIQLWVFMLLPGVRRRVYNLQNKQIIKIFAKIFETGVGVISYGLETGELSQTVANIFKDSKIIRPQLESTLTLIEVDALLEELSGKTKMVEQTVVLRHVTERCTVDDLEIFIRLIKADLRINAGAKPILNAITRGAFQAFRITNDLSAVMRRVKNGENLEITSANVMTPVLPMLAEACTSVEEAFKKIVGICVEIKYDGERIQVHMKDGEVEFFSRSRHPVAPHKIEGLHQCVLSALPNTSDFIIDAEILLVTVKDGEPAAFGTLGKHKMAELTNNGLACSCLFVFDCLWYNGQSLMNHPLQFRRSVLEGNMINIENRVMLVKTTRVESPEELQEVIIRALHHRLEGLVLKDAQGTYEPGKRHWLKVKKDYLLGGSLADSVDLVVLGAWYGSGKKVGKKSVFLMGCRDERCDNKWYAVTKVHTGHDNATLEKLQHKLDMVKISKNSRLVPFWLKLNKRTVPDFVATDPKNSPVWEITGSRFTYTVDGGISIRFPRVTKERDDKNWLTATSLLMLQELYEKSKMGIQSKRRWEEEEEGSYKRRMRSNMSLWRPPICELG"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 1,
+                "db_len": 690,
+                "hsp_len": 39,
+                "eff_space": 423801,
+                "kappa": 0.0643545663065604,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 3,
+            "search": {
+              "query_id": "AB000001",
+              "query_title": "domain unv",
+              "query_len": 690,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "dbS",
+                      "accession": "dbS",
+                      "title": "S copy"
+                    }
+                  ],
+                  "len": 690,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 1463.72,
+                      "score": 3788,
+                      "evalue": 0,
+                      "identity": 690,
+                      "positive": 690,
+                      "query_from": 1,
+                      "query_to": 690,
+                      "hit_from": 1,
+                      "hit_to": 690,
+                      "align_len": 690,
+                      "gaps": 0,
+                      "qseq": "MRFCAEYAKENKSLCVRCKCFCEKGVLRIGSILSNGVKKWYHVICLTGGPTDSIQNPQEDIAGWETLRIRDKILVKEMLLSNTINYWNLSPVPNPDKRDNFHRFRILCKDISAEPGSLSKSHIVRQCLSDVSDIQLWVFMLLPGVRRRVYNLQNKQIIKIFAKIFETGVGVISYGLETGELSQTVANIFKDSKIIRPQLESTLTLIEVDALLEELSGKTKMVEQTVVLRHVTERCTVDDLEIFIRLIKADLRINAGAKPILNAITRGAFQAFRITNDLSAVMRRVKNGENLEITSANVMTPVLPMLAEACTSVEEAFKKIVGICVEIKYDGERIQVHMKDGEVEFFSRSRHPVAPHKIEGLHQCVLSALPNTSDFIIDAEILLVTVKDGEPAAFGTLGKHKMAELTNNGLACSCLFVFDCLWYNGQSLMNHPLQFRRSVLEGNMINIENRVMLVKTTRVESPEELQEVIIRALHHRLEGLVLKDAQGTYEPGKRHWLKVKKDYLLGGSLADSVDLVVLGAWYGSGKKVGKKSVFLMGCRDERCDNKWYAVTKVHTGHDNATLEKLQHKLDMVKISKNSRLVPFWLKLNKRTVPDFVATDPKNSPVWEITGSRFTYTVDGGISIRFPRVTKERDDKNWLTATSLLMLQELYEKSKMGIQSKRRWEEEEEGSYKRRMRSNMSLWRPPICELG",
+                      "hseq": "MRFCAEYAKENKSLCVRCKCFCEKGVLRIGSILSNGVKKWYHVICLTGGPTDSIQNPQEDIAGWETLRIRDKILVKEMLLSNTINYWNLSPVPNPDKRDNFHRFRILCKDISAEPGSLSKSHIVRQCLSDVSDIQLWVFMLLPGVRRRVYNLQNKQIIKIFAKIFETGVGVISYGLETGELSQTVANIFKDSKIIRPQLESTLTLIEVDALLEELSGKTKMVEQTVVLRHVTERCTVDDLEIFIRLIKADLRINAGAKPILNAITRGAFQAFRITNDLSAVMRRVKNGENLEITSANVMTPVLPMLAEACTSVEEAFKKIVGICVEIKYDGERIQVHMKDGEVEFFSRSRHPVAPHKIEGLHQCVLSALPNTSDFIIDAEILLVTVKDGEPAAFGTLGKHKMAELTNNGLACSCLFVFDCLWYNGQSLMNHPLQFRRSVLEGNMINIENRVMLVKTTRVESPEELQEVIIRALHHRLEGLVLKDAQGTYEPGKRHWLKVKKDYLLGGSLADSVDLVVLGAWYGSGKKVGKKSVFLMGCRDERCDNKWYAVTKVHTGHDNATLEKLQHKLDMVKISKNSRLVPFWLKLNKRTVPDFVATDPKNSPVWEITGSRFTYTVDGGISIRFPRVTKERDDKNWLTATSLLMLQELYEKSKMGIQSKRRWEEEEEGSYKRRMRSNMSLWRPPICELG",
+                      "midline": "MRFCAEYAKENKSLCVRCKCFCEKGVLRIGSILSNGVKKWYHVICLTGGPTDSIQNPQEDIAGWETLRIRDKILVKEMLLSNTINYWNLSPVPNPDKRDNFHRFRILCKDISAEPGSLSKSHIVRQCLSDVSDIQLWVFMLLPGVRRRVYNLQNKQIIKIFAKIFETGVGVISYGLETGELSQTVANIFKDSKIIRPQLESTLTLIEVDALLEELSGKTKMVEQTVVLRHVTERCTVDDLEIFIRLIKADLRINAGAKPILNAITRGAFQAFRITNDLSAVMRRVKNGENLEITSANVMTPVLPMLAEACTSVEEAFKKIVGICVEIKYDGERIQVHMKDGEVEFFSRSRHPVAPHKIEGLHQCVLSALPNTSDFIIDAEILLVTVKDGEPAAFGTLGKHKMAELTNNGLACSCLFVFDCLWYNGQSLMNHPLQFRRSVLEGNMINIENRVMLVKTTRVESPEELQEVIIRALHHRLEGLVLKDAQGTYEPGKRHWLKVKKDYLLGGSLADSVDLVVLGAWYGSGKKVGKKSVFLMGCRDERCDNKWYAVTKVHTGHDNATLEKLQHKLDMVKISKNSRLVPFWLKLNKRTVPDFVATDPKNSPVWEITGSRFTYTVDGGISIRFPRVTKERDDKNWLTATSLLMLQELYEKSKMGIQSKRRWEEEEEGSYKRRMRSNMSLWRPPICELG"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 1,
+                "db_len": 690,
+                "hsp_len": 39,
+                "eff_space": 423801,
+                "kappa": 0.044241318357293,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 4,
+            "search": {
+              "query_id": "AB000001",
+              "query_title": "domain unv",
+              "query_len": 690,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 1,
+                "db_len": 690,
+                "hsp_len": 0,
+                "eff_space": 13800,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "No hits found"
+            }
+          },
+          {
+            "iter_num": 5,
+            "search": {
+              "query_id": "AB000001",
+              "query_title": "domain unv",
+              "query_len": 690,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 1,
+                "db_len": 690,
+                "hsp_len": 0,
+                "eff_space": 13800,
+                "kappa": 0.0447349279440166,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "No hits found"
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x72c/dq_s_copy"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "lcl|q3",
+              "query_len": 20,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 1,
+                "db_len": 690,
+                "hsp_len": 0,
+                "eff_space": 13800,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "No hits found"
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "lcl|q3",
+              "query_len": 20,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 1,
+                "db_len": 690,
+                "hsp_len": 0,
+                "eff_space": 13800,
+                "kappa": 0.0447349279440166,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "No hits found"
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

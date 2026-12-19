@@ -40,14 +40,14 @@ All contributions that touch alignment or search code must strictly satisfy thes
 ### 1. NCBI BLAST+ Source as the Ground Truth
 - The authoritative reference for all algorithmic behavior is the official NCBI BLAST C/C++ source code (`ncbi-blast`).
 - We do not speculate, approximate, or introduce heuristics that NCBI does not use. Every ported algorithm must faithfully follow NCBI's exact logic, scoring, and statistics.
-- Code modifications affecting search or scoring behavior must include the corresponding NCBI C/C++ reference comments (file path and line numbers) immediately above the Rust code:
+- Code modifications affecting search or scoring behavior must cite the corresponding NCBI C/C++ source (file path and line numbers in the pinned tree, NCBI BLAST+ 2.17.0 at commit `598d8ae6`) immediately above the Rust code, without copying the source text into the comment (`scripts/ncbi_ref.py <file>[:<line>]` prints the cited lines):
   ```rust
-  // NCBI reference: c++/src/algo/blast/core/blast_hits.c:993-1001
+  // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:993-1001
   ```
 
 ### 2. Standalone Pure-Rust Implementation
 - LOSAT is a pure-Rust application. It must never embed, link, or invoke external NCBI BLAST+ binaries or C/C++ shared libraries at runtime or build time.
-- Official NCBI BLAST+ executables (v2.17.0+) are used strictly as an **external validation oracle** during parity testing and benchmarks.
+- Official NCBI BLAST+ executables (2.17.0) are used strictly as an **external validation oracle** during parity testing and benchmarks.
 - Unsupported options must fail fast with an explicit error message rather than degrading silently or delegating to external tools.
 
 ### 3. Bit-Perfect Output Parity
@@ -68,7 +68,7 @@ All contributions that touch alignment or search code must strictly satisfy thes
 
 When reporting an issue or output discrepancy against NCBI BLAST+, please provide:
 
-1. **Exact command lines** used for both `LOSAT` and the matching NCBI BLAST+ program (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `makeblastdb` or `blastdbcmd`).
+1. **Exact command lines** used for both `LOSAT` and the matching NCBI BLAST+ program (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `makeblastdb` or `blastdbcmd`).
 2. **Minimal reproducible FASTA inputs** (synthetic or non-sensitive sequences).
 3. **Exact diff of outputs**, highlighting discrepancies in coordinates, scores, or E-values.
 4. **Environment details**: OS, architecture, LOSAT version/commit, and NCBI BLAST+ version.
@@ -87,6 +87,18 @@ cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-features
 cargo build --release
+```
+
+For manual and documentation changes:
+
+```bash
+python3 -m unittest tests/test_check_manual_links.py
+python3 scripts/check_manual_links.py docs/manual/src --repo-root . \
+  --repo-readme README.md --repo-readme benchmarks/README.md \
+  --repo-readme benchmarks/v0.2.0/README.md --repo-readme docs/release/v0.2.0.md \
+  --repo-readme packaging/bioconda/README.md \
+  --package-readme LOSAT/README.md --package-readme python/README.md \
+  --package-readme web/packages/losat/README.md --check-figure-sync
 ```
 
 For packaging changes:
@@ -115,7 +127,7 @@ python3 LOSAT/tests/check_public_api.py update
 
 ## Parity Evidence & Testing
 
-Any behavioral change to search, scoring, or filtering algorithms must be compared with the output of official NCBI BLAST+ (v2.17.0+):
+Any behavioral change to search, scoring, or filtering algorithms must be compared with the output of official NCBI BLAST+ (2.17.0):
 
 1. **Run Comparison Suite**:
    ```bash
@@ -139,7 +151,7 @@ Any behavioral change to search, scoring, or filtering algorithms must be compar
 
 ## Pull Request Checklist
 
-Before opening a PR, please verify:
+Before opening a PR, please check:
 - [ ] An issue was opened and approved by the maintainer for non-trivial changes.
 - [ ] Relevant NCBI C/C++ source citations are included in code comments for all ported algorithms.
 - [ ] No runtime, build, or fallback code invokes external NCBI binaries or libraries.
@@ -158,7 +170,7 @@ Before opening a PR, please verify:
   3. The repository owner marks it ready. `platform checks result` runs the pull-request set (every `outputs (<id>)` job, the compare job and every `cargo test (<id>)` job), and auto-merge merges the pull request when it and the other required checks pass.
   4. The push to `main` runs the full set of platform checks (five platforms) when the engine, the Cargo files or the workflow changed, as they do in a promotion. With the weekly run (Sunday 19:23 UTC) these are the two full-set runs that the switch lifetime rule counts (`AGENTS.md`, "Lifetime").
 - After the promotion is merged, the same session checks which switches graduate (on `dev` for 7 days and in two passing full-set runs after reaching `main`) and opens one pull request per graduation, into `dev`.
-- Pull requests of this repository get auto-merge (merge commit) when they are opened as ready or marked ready for review.
+- Pull requests of this repository get auto-merge (merge commit) when they are opened as ready or marked ready for review (`.github/workflows/auto-merge.yml`), except Dependabot's pull requests into `main` (its security updates), which the repository owner merges or closes (Owner, 2026-12-05). A pull request opened or marked ready with a merge conflict starts no run of that workflow: once the conflict is resolved, turn auto-merge on with `gh pr merge --auto --merge <number>`.
 - A pull request into `dev` merges when `rust`, `fast output regressions` and `web result` pass. The pull request into `main` merges when those and `platform checks result` pass (the rulesets are set by the repository owner).
 - `rust` (`.github/workflows/ci.yml`) passes when its jobs do: `rust lint` (the Python checks, `cargo deny` with `deny.toml` for licences, sources and bans, `cargo fmt --check`, `cargo clippy`), `public api` (above), `cargo test (build lib)` and `cargo test (build rest)`, which build the test binaries in two parts on two runners (`cargo nextest archive`: the unit tests; the integration tests with `losat` and the examples) and run the doc tests, and `cargo test (lib 1/2)` to `cargo test (rest 4/4)`, which run `cargo test --all-features` from those archives in six shards on six runners (`--partition count:k/n`). CI builds the test profile at opt-level 3 with line tables only (`CARGO_PROFILE_TEST_*`); debug assertions and overflow checks stay on.
 - `rust` runs the tests with the performance switches as they are by default (`LOSAT/src/utils/xswitch.rs`); a switch's own tests compare it with `LOSAT_X_<NAME>=0`. `fast output regressions` (`.github/workflows/ci.yml`) records which side each conditional switch took (`LOSAT_X_REACH`), and `LOSAT/tests/switch_reach_check.py` fails the pull request when a side that `LOSAT/tests/switch_reach_expected.tsv` requires was not reached.

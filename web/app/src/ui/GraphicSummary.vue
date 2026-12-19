@@ -17,8 +17,8 @@ import type { HspId, ResultsBrowser, ResultsState, SubjectEntry } from '../appli
 import { headingTitle } from '../domain/outfmt0';
 import { placeBox } from '../domain/plot-geometry';
 import { rulerTicks, scoreBin, SCORE_BINS } from '../domain/plot-scale';
+import { runInputRecords } from '../domain/run';
 import { formatCount } from './format';
-import './plots.css';
 
 const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
 const emit = defineEmits<{ 'show-alignment': [id: HspId] }>();
@@ -54,6 +54,7 @@ const MUTED = '#5b6475';
 /** The halo of the selected HSP, as the dot plot draws it. */
 const HALO = 'rgba(255, 196, 0, 0.75)';
 
+const figure = ref<HTMLElement>();
 const scroller = ref<HTMLElement>();
 const canvas = ref<HTMLCanvasElement>();
 const popover = ref<HTMLElement>();
@@ -69,8 +70,9 @@ const popoverAt = ref({ left: 0, top: 0 });
 
 const loaded = computed(() => props.state.loaded);
 const subjects = computed(() => props.state.subjects);
-const record = computed(() => loaded.value?.run.snapshot.query.records[props.state.qIdx ?? -1]);
-const queryLength = computed(() => Math.max(1, record.value?.length ?? 1));
+const query = computed(() => props.state.queries.find((q) => q.qIdx === props.state.qIdx));
+const record = computed(() => (loaded.value === undefined ? undefined : runInputRecords(loaded.value.run, 'query')[props.state.qIdx ?? -1]));
+const queryLength = computed(() => Math.max(1, record.value?.length ?? query.value?.length ?? 1));
 const drawnSubjects = computed(() => (showAll.value ? subjects.value : subjects.value.slice(0, FIRST_SUBJECTS)));
 
 /**
@@ -127,7 +129,7 @@ const layout = computed<Layout>(() => {
 });
 const selectedIndex = computed(() => {
   const id = props.state.hsp;
-  return id === undefined || id.qIdx !== props.state.qIdx ? -1 : (layout.value.byRank.get(id.rank) ?? -1);
+  return id === undefined || id.qIdx !== props.state.qIdx || id.round !== props.state.round ? -1 : (layout.value.byRank.get(id.rank) ?? -1);
 });
 
 const canvasWidth = computed(() => Math.max(160, Math.min(MAX_WIDTH, areaWidth.value)));
@@ -187,8 +189,24 @@ function hit(x: number, y: number, touch = false): number {
 // --- drawing -------------------------------------------------------------------------------------
 
 let frame = 0;
+let inView = true;
+let pendingDraw = false;
 function schedule(): void {
+  if (!inView) {
+    pendingDraw = true;
+    return;
+  }
   if (frame === 0) frame = requestAnimationFrame(render);
+}
+
+function onScroll(): void {
+  const top = scroller.value?.scrollTop ?? 0;
+  if (top !== scrollTop.value) {
+    // The rows moved under the pointer: the next move of the pointer hovers again.
+    scrollTop.value = top;
+    hovered.value = -1;
+  }
+  schedule();
 }
 
 let requested = '';
@@ -325,7 +343,7 @@ function draw(): void {
 function idOf(k: number): HspId {
   const table = loaded.value!.index.table;
   const row = layout.value.tableRow[k]!;
-  return { runId: loaded.value!.run.snapshot.runId, qIdx: table.qIdx[row]!, rank: table.rank[row]! };
+  return { runId: loaded.value!.run.snapshot.runId, qIdx: table.qIdx[row]!, round: table.round[row]!, rank: table.rank[row]! };
 }
 
 /** Selects an HSP and asks for its alignment. */
@@ -529,6 +547,7 @@ function placePopover(): void {
 // --- life cycle ----------------------------------------------------------------------------------
 
 let observer: ResizeObserver | undefined;
+let viewObserver: IntersectionObserver | undefined;
 onMounted(() => {
   // The scroller's content box: its width leaves out a scroll bar, so the canvas never overflows sideways.
   observer = new ResizeObserver((entries) => {
@@ -539,11 +558,26 @@ onMounted(() => {
     areaWidth.value = Math.max(160, Math.floor(scroller.value.clientWidth));
     observer.observe(scroller.value);
   }
+  // Zero top margin skips off-screen redraws while scrolled down to the Dot Plot; 1000px bottom
+  // margin keeps the summary live when it sits below the fold under the QueryPicker on initial load.
+  viewObserver = new IntersectionObserver(
+    (entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      inView = visible;
+      if (visible && pendingDraw) {
+        pendingDraw = false;
+        schedule();
+      }
+    },
+    { rootMargin: '0px 0px 1000px 0px' },
+  );
+  if (figure.value !== undefined) viewObserver.observe(figure.value);
   schedule();
 });
 onUnmounted(() => {
   document.removeEventListener('keydown', onEscape);
   observer?.disconnect();
+  viewObserver?.disconnect();
   if (frame !== 0) cancelAnimationFrame(frame);
 });
 
@@ -583,7 +617,7 @@ const selectedText = computed(() => (selectedIndex.value < 0 ? '' : `${props.sta
 </script>
 
 <template>
-  <figure class="graphic-summary" data-testid="graphic-summary">
+  <figure ref="figure" class="graphic-summary" data-testid="graphic-summary">
     <div class="graphic-tools">
       <span class="graphic-hints"><span>hover to see the title</span><span>click to show alignments</span></span>
       <div class="graphic-legend" data-testid="graphic-legend" role="group" :aria-labelledby="legendTitle">
@@ -599,7 +633,7 @@ const selectedText = computed(() => (selectedIndex.value < 0 ? '' : `${props.sta
       >
     </figcaption>
     <div class="graphic-frame">
-      <div ref="scroller" class="graphic-scroll" :style="{ height: `${canvasHeight}px` }" @scroll="schedule">
+      <div ref="scroller" class="graphic-scroll" :style="{ height: `${canvasHeight}px` }" @scroll="onScroll">
         <div class="graphic-spacer" :style="{ height: `${contentHeight}px` }">
           <canvas
             ref="canvas"

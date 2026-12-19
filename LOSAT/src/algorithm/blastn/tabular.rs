@@ -2,40 +2,16 @@
 //! default `std` fields with a tab) and outfmt 10 and 20: the adapter of the shared writer
 //! (`report::tabular`, NCBI's `CBlastTabularInfo`). For each query in order it writes the query's
 //! warnings, outfmt 7's comment lines and one row per HSP of the query's final hit list, in the
-//! list's order; outfmt 20's header line comes before the first query of the run and outfmt 7's
-//! count of queries after the last.
+//! list's order; outfmt 7's count of queries comes after the last (outfmt 20's header line is the
+//! run's, before the search, `report::tabular::write_field_names`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-834
-//! ```c++
-//!         if (results.HasAlignments()) {
-//!     	    CSeq_align_set copy_aln_set;
-//!             CBlastFormatUtil::PruneSeqalign(*aln_set, copy_aln_set, m_HitlistSize);
-//!
-//!             {
-//!             	unsigned int scores = CBlastFormatUtil::eNoQuerySubjCov;
-//!             	if(string::npos != m_CustomOutputFormatSpec.find("qcovs"))
-//!             		scores |= CBlastFormatUtil::eQueryCovPerSubj ;
-//!             	if(string::npos != m_CustomOutputFormatSpec.find("qcovus") &&
-//!             			ncbi::NStr::ToLower(m_Program) == string("blastn"))
-//!             		scores |= CBlastFormatUtil::eQueryCovPerUniqSubj ;
-//!
-//!             	if(scores != CBlastFormatUtil::eNoQuerySubjCov)
-//!             		CBlastFormatUtil::InsertSubjectScores (copy_aln_set, bhandle, m_QueryRange, (CBlastFormatUtil::ESubjectScores) scores);
-//!            	}
-//!             tabinfo.SetQueryGeneticCode(m_QueryGenCode);
-//!             tabinfo.SetDbGeneticCode(m_DbGenCode);
-//!             ITERATE(CSeq_align_set::Tdata, itr, copy_aln_set.Get()) {
-//!                     const CSeq_align& s = **itr;
-//!                     tabinfo.SetFields(s, *m_Scope, &m_ScoringMatrix);
-//!                     tabinfo.Print();
-//!             }
-//! ```
 //! What `SetFields` reads of an HSP is its Seq-align (`algorithm::blastn::blast_xml` has the
 //! coordinates): the query on its plus strand, the subject descending for a minus-strand HSP
 //! (frames `1/-1`), the score, e-value and bit score, the alignment's lengths and gaps, and for
 //! `qseq`, `sseq`, `btop`, `positive` and `ppos` the two rows, from which it counts the
 //! identities again (`report::tabular::TabularWriter::row`). BLASTN's formatter reads no other
-//! sequence data (`SetNoFetch(true)`) and has no scoring matrix: positives are identities.
+//! sequence data (`SetNoFetch` of true) and has no scoring matrix: positives are identities.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -43,7 +19,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use super::hsp::{blastn_hsp_count, BlastnHitList, BlastnHsp};
-use super::pairwise::xml_rows_into;
+use super::pairwise::{found_rows_into, xml_rows_into};
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::common::tabular::TabularSubjects;
 use crate::api::local_blast::{FormatProbe, HspIndex};
@@ -51,17 +27,18 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::GapEditOp;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, hsp_coverage, taxdb_warning_line, union_length, TabularHsp, TabularKind,
-    TabularNames, TabularQuery, TabularRows, TabularSpec, TabularWriter,
+    coverage_percent, union_length, QueryCoveragePerHsp, TabularHsp, TabularKind, TabularNames,
+    TabularQuery, TabularRows, TabularSpec, TabularWriter,
 };
-
-const PROGRAM: &str = "BLASTN";
+use crate::utils::lower_bound::lower_bound_by;
 
 /// What the report needs besides the final hit lists.
 pub(crate) struct BlastnTabular<'a> {
     pub spec: &'a TabularSpec,
-    /// The queries of this call (their searched letters, which the rows read).
+    /// The queries of this call.
     pub queries: &'a [FastaRecord],
+    /// The records whose letters the rows read (`pairwise::QueryRecords`).
+    pub query_records: super::pairwise::QueryRecords<'a>,
     /// By query: the shown id (the default outfmt 6 query id), the title (outfmt 7's
     /// `# Query:` line) and the searched length.
     pub query_ids: &'a [Arc<[u8]>],
@@ -69,70 +46,59 @@ pub(crate) struct BlastnTabular<'a> {
     pub searched_lengths: &'a [usize],
     /// The length of the `-query_loc` range as given (NCBI's `m_QueryRange`), `None` without it.
     pub range_length: Option<usize>,
+    /// By query: the length that the rows show without `-query_loc`, the searched length or of a
+    /// query whose ids repeat an earlier record's that record's (`query_batch::shown_lengths`).
+    pub shown_lengths: &'a [usize],
+    /// An ungapped search (`-ungapped`), whose Seq-aligns are Dense-diags (`qcovhsp`,
+    /// `report::tabular::QueryCoveragePerHsp`).
+    pub ungapped: bool,
     /// Outfmt 7's `# Database:` text.
-    pub database: &'a str,
+    pub database: &'a [u8],
     pub subjects: TabularSubjects<'a>,
     /// The letters of the subjects, which the rows read.
     pub letters: SubjectLetters<'a>,
     /// By query: whether NCBI did not search its batch (outfmt 7's lines without a count).
     pub unsearched: &'a [bool],
-    /// Whether outfmt 20's header line comes before the first query (the run's first report).
-    pub prolog: bool,
     /// The number of queries formatted (outfmt 7's last line), `None` without the epilog.
     pub epilog: Option<usize>,
     /// Whether `taxdb.bti` is on NCBI's search path (`SeqDB_ResolveDbPath`).
     pub taxdb_found: bool,
+    /// The running application (`BlastnArgs::app`): the prefix of the taxonomy warning and the
+    /// name in LOSAT's refusals.
+    pub app: crate::blastinput::app::Program,
     /// The names of the taxonomy database that the rows look up (`None`: every lookup fails).
     pub names: Option<&'a TabularNames>,
-}
-
-/// Writes outfmt 20's line of the field names (`PrintProlog`; nothing for the other kinds).
-/// The taxonomy database's warning of the formatter that NCBI makes for it is written before the
-/// search (`write_tabular_prolog_warning`).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
-/// ```c++
-///     if (m_FormatType == CFormattingArgs::eCommaSeparatedValuesWithHeader) {
-///         const CBlastTabularInfo::EFieldDelimiter kDelim = CBlastTabularInfo::eComma;
-///         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec, kDelim);
-///         if(!m_CustomDelim.empty()) {
-///             tabinfo.SetCustomDelim(m_CustomDelim);
-///         }
-///         tabinfo.PrintFieldSpecs();
-///         return;
-///     }
-/// ```
-pub(crate) fn write_tabular_prolog(spec: &TabularSpec, writer: &mut dyn Write) -> Result<()> {
-    let version = format!("BLASTN {}", crate::NCBI_BLAST_VERSION);
-    TabularWriter::new(spec, &version, None).prolog(writer)?;
-    Ok(())
 }
 
 /// Writes the warning of the formatter that NCBI makes for outfmt 20's header line, which it
 /// writes before it reads the first query batch (`PrintProlog`, blastn_app.cpp:258): the
 /// taxonomy database's warning when the field list checks it and `taxdb.bti` is not found
-/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). A run that finds it writes nothing here, so
-/// the line itself can come with the first report, after LOSAT's refusals.
+/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). The line itself follows it
+/// (`report::tabular::write_field_names`, in `blast_engine::write_pairwise_prologs`).
 pub(crate) fn write_tabular_prolog_warning(
     spec: &TabularSpec,
     taxdb_found: bool,
+    app: crate::blastinput::app::Program,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
-    if spec.kind == TabularKind::CsvWithHeader && spec.checks_taxdb() && !taxdb_found {
-        diagnostics.write_all(taxdb_warning_line("blastn").as_bytes())?;
+    if let Some(line) = spec
+        .formatter_warning(taxdb_found, app.ncbi_name())
+        .filter(|_| spec.kind == TabularKind::CsvWithHeader)
+    {
+        diagnostics.write_all(line.as_bytes())?;
         diagnostics.flush()?;
     }
     Ok(())
 }
 
 /// Writes the report of every query of `hit_lists` (indexed by query) to `writer`, each query's
-/// warnings (and the taxonomy database's warning of its formatter) before its lines, outfmt 20's
-/// header line first when `tab.prolog` and outfmt 7's last line after the last query when
-/// `tab.epilog`. `probe` marks each row (the format observer).
+/// warnings (and the taxonomy database's warning of its formatter) before its lines, and outfmt
+/// 7's last line after the last query when `tab.epilog` (outfmt 20's header line came before the
+/// search, `report::tabular::write_field_names`). `probe` marks each row (the format observer).
 pub(crate) fn write_blastn_tabular(
     tab: &BlastnTabular<'_>,
     hit_lists: &[Option<BlastnHitList>],
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     mut warnings: Option<&mut QueryWarnings<'_>>,
     mut probe: Option<&mut FormatProbe<'_>>,
 ) -> Result<()> {
@@ -143,26 +109,25 @@ pub(crate) fn write_blastn_tabular(
         != crate::report::tabular::SubjectFetch::Never;
     // The refusals of `sall*` (`ParsedSubject::all_tabular_ids`) come before the first byte;
     // those of the other ids are the reader's (`ShownSubjects`).
-    for hit_list in hit_lists.iter().flatten().filter(|_| needs.all_deflines) {
-        for hsp_list in &hit_list.hsplist_array {
+    for (q_idx, hit_list) in hit_lists.iter().enumerate().filter(|_| needs.all_deflines) {
+        for hsp_list in hit_list.iter().flat_map(|hit_list| &hit_list.hsplist_array) {
             if let Some(first) = hsp_list.hsps.first() {
-                tab.subjects.values(first.s_idx as usize, spec, PROGRAM)?;
+                tab.subjects
+                    .values_for(q_idx, first.s_idx as usize, spec, tab.app.name())?;
             }
         }
     }
-    let version = format!("BLASTN {}", crate::NCBI_BLAST_VERSION);
-    let table = TabularWriter::new(spec, &version, None);
+    let version = format!("BLASTN {}", crate::wording::REPORT_VERSION);
+    let table = TabularWriter::new(
+        spec,
+        crate::blastinput::app::Program::Blastn,
+        &version,
+        None,
+    );
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:139-158
-    // ```c++
-    // CBlastTabularInfo::CBlastTabularInfo(CNcbiOstream& ostr, const string& format,
-    // ...
-    //     x_CheckTaxDB();
-    // }
-    // ```
-    let taxdb_warning =
-        (spec.checks_taxdb() && !tab.taxdb_found).then(|| taxdb_warning_line("blastn"));
+    let taxdb_warning = spec.formatter_warning(tab.taxdb_found, tab.app.ncbi_name());
     let warn = |writer: &mut dyn Write, warnings: Option<&mut QueryWarnings<'_>>| -> Result<()> {
         if let (Some(line), Some(warnings)) = (taxdb_warning.as_deref(), warnings) {
             writer.flush()?;
@@ -171,9 +136,6 @@ pub(crate) fn write_blastn_tabular(
         }
         Ok(())
     };
-    if tab.prolog {
-        table.prolog(writer)?;
-    }
     let mut buf: Vec<u8> = Vec::new();
     let (mut query_row, mut subject_row): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
@@ -186,15 +148,10 @@ pub(crate) fn write_blastn_tabular(
         }
         warn(&mut *writer, warnings.as_deref_mut())?;
         let hit_list = hit_list.as_ref();
-        let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
-        // ```c++
-        //             if(m_QueryRange.NotEmpty())
-        //             	m_QueryLength = m_QueryRange.GetLength();
-        //             else
-        //             	m_QueryLength = query_bh.GetBioseqLength();
-        // ```
-        let query_length = tab.range_length.unwrap_or(searched_length);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
+        let query_length = tab
+            .range_length
+            .unwrap_or(tab.shown_lengths.get(q_idx).copied().unwrap_or_default());
         let query = TabularQuery::of_ids(
             tab.queries.get(q_idx).and_then(FastaRecord::believed),
             tab.query_ids
@@ -209,55 +166,132 @@ pub(crate) fn write_blastn_tabular(
             tab.query_titles
                 .get(q_idx)
                 .map_or(&b"unknown"[..], |title| title.as_ref()),
-            tab.database.as_bytes(),
+            tab.database,
             (!tab.unsearched.get(q_idx).copied().unwrap_or(false))
                 .then(|| blastn_hsp_count(hit_list)),
         )?;
-        if probe.is_some() {
-            writer.write_all(&buf)?;
-            buf.clear();
-        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
+        // NCBI's formatter inserts the header and each row's fields into the stream as it prints
+        // them: inserted here as they are made, standard output's writes are NCBI's
+        // (`report::ostream`; a query's rows inserted at once would be one write of their whole
+        // blocks where NCBI writes each block as it fills).
+        writer.write_all(&buf)?;
+        buf.clear();
         let Some(hit_list) = hit_list else {
-            writer.write_all(&buf)?;
+            // `~CBlastTabularInfo` of the query's report flushes the stream.
+            writer.ncbi_flush()?;
             continue;
         };
+        let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
         // The query's formatter (`TabularRows`).
         let mut rows = TabularRows::default();
-        for hsp_list in &hit_list.hsplist_array {
+        let q_offset = tab.query_records.record(q_idx).map_or(0, |r| r.offset);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-825
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:632-658
+        // `InsertSubjectScores` computes `qcovs` / `qcovus` over the query's pruned hits after the
+        // query header and before any row is formatted; a gapped (`Dense-seg`) class N HSP throws
+        // `CDense_seg::GetSeqStop(): Row is empty`.
+        if !tab.ungapped && (needs.qcovs || needs.qcovus) {
+            if let Some(exception) = super::left_of_query::gapped_insert_subject_scores_throw(
+                hit_list,
+                q_offset,
+                query_length,
+                needs.qcovs,
+                needs.qcovus,
+            ) {
+                return Err(crate::report::tabular::run_end(
+                    writer,
+                    &[],
+                    &exception,
+                    || {
+                        if let Some(warnings) = warnings.as_deref_mut() {
+                            warnings.end_run();
+                        }
+                    },
+                ));
+            }
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+        // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
+        // subject once), with those of the subjects that follow it in its hit
+        // (`report::tabular::subject_coverage`).
+        let lists = &hit_list.hsplist_array[..];
+        let coverage = if needs.qcovs || needs.qcovus {
+            let parsed = tab.subjects.parsed();
+            crate::report::tabular::subject_coverage(
+                lists,
+                |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
+                },
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let mut group_hsps: Vec<BlastnHsp> = Vec::new();
+        let (mut group_qcovs, mut group_qcovus) = (-1, -1);
+        for (list_index, hsp_list) in hit_list.hsplist_array.iter().enumerate() {
             let Some(first) = hsp_list.hsps.first() else {
                 continue;
             };
             let s_idx = first.s_idx as usize;
-            let values = tab.subjects.values(s_idx, spec, PROGRAM)?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-            // ```c++
-            //     CConstRef<CBioseq> query_bioseq = query_handle.GetCompleteBioseq();
-            //     int query_len = 0;
-            //     if(query_range.NotEmpty())
-            //     {
-            //     	query_len = query_range.GetLength();
-            //     }
-            //     else if (!query_bioseq.Empty() && query_bioseq->IsSetLength())
-            //     {
-            //     	query_len = query_bioseq->GetLength();
-            //     }
-            // ```
-            // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
-            // subject once).
-            let qcovs = if needs.qcovs {
+            let values = tab
+                .subjects
+                .values_for(q_idx, s_idx, spec, tab.app.name())?;
+            // The HSPs of the group that this list starts (`SubjectCoverage::Group`), else none.
+            let group: &[BlastnHsp] = match coverage.get(list_index) {
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) if range.len() == 1 => {
+                    &hsp_list.hsps
+                }
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                    group_hsps.clear();
+                    group_hsps.extend(
+                        lists[range.clone()]
+                            .iter()
+                            .flat_map(|list| list.hsps.iter().cloned()),
+                    );
+                    &group_hsps
+                }
+                _ => &[],
+            };
+            let starts = matches!(
+                coverage.get(list_index),
+                Some(crate::report::tabular::SubjectCoverage::Group(_))
+            );
+            let kept = matches!(
+                coverage.get(list_index),
+                Some(crate::report::tabular::SubjectCoverage::Kept)
+            );
+            let qcovs = if needs.qcovs && starts {
                 query_ranges.clear();
-                query_ranges.extend(
-                    hsp_list
-                        .hsps
-                        .iter()
-                        .map(|hsp| (hsp.q_start as u64 - 1, hsp.q_end as u64 - 1)),
-                );
-                coverage_percent(union_length(&mut query_ranges), query_length)
+                query_ranges.extend(group.iter().filter_map(|hsp| {
+                    if hsp.starts_left_of_record(q_offset, tab.ungapped) {
+                        super::left_of_query::non_empty_record_query_range(
+                            hsp,
+                            q_offset,
+                            tab.ungapped,
+                        )
+                    } else {
+                        let from = hsp.q_start.min(hsp.q_end).saturating_sub(1) as u64;
+                        let to = hsp.q_start.max(hsp.q_end).saturating_sub(1) as u64;
+                        Some((from, to))
+                    }
+                }));
+                group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                group_qcovs
+            } else if needs.qcovs && kept {
+                group_qcovs
             } else {
                 -1
             };
-            let qcovus = if needs.qcovus {
-                uniq_subject_coverage(&hsp_list.hsps, query_length)
+            let qcovus = if needs.qcovus && starts {
+                group_qcovus = uniq_subject_coverage(group, query_length, q_offset, tab.ungapped);
+                group_qcovus
+            } else if needs.qcovus && kept {
+                group_qcovus
             } else {
                 -1
             };
@@ -266,7 +300,7 @@ pub(crate) fn write_blastn_tabular(
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match rows.last_found() {
                 Some(kept) if table.fails(&subject) => {
-                    Some(tab.subjects.values(kept, spec, PROGRAM)?)
+                    Some(tab.subjects.values_for(q_idx, kept, spec, tab.app.name())?)
                 }
                 _ => None,
             };
@@ -274,37 +308,49 @@ pub(crate) fn write_blastn_tabular(
                 .as_ref()
                 .map(|values| values.nucleotide_subject(tab.names, -1, -1));
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
-            // ```c++
-            //        		const CBioseq_Handle& subject_bh =
-            //                 scope.GetBioseqHandle(align.GetSeq_id(1));
-            // ```
             // A table whose rows read the subject (every row or none in BLASTN,
             // `TabularSpec::subject_fetch`) loads it at its first row where the query's batch
             // did not prefetch it: the texts of its taxonomy lookups follow the rows before it
             // (`QueryWarnings::subject_read`), before those of the row's own lookups. A table
             // that reads a subject whose load throws outside the subject block ends the run at
             // its first row (`TabularWriter::ends_run`).
+            if fetches {
+                if let Some(warnings) = warnings.as_deref_mut() {
+                    if warnings.reads_with_texts(q_idx) {
+                        warnings.subject_read(q_idx, hsp_list.oid, &mut *writer)?;
+                    }
+                }
+            }
             if let Some(end) = table.ends_run(
                 &subject,
                 crate::blastinput::app::Program::Blastn,
                 first.num_ident,
             ) {
-                return Err(crate::report::tabular::run_end(writer, &buf, end, || {
+                return Err(crate::report::tabular::run_end(writer, &[], end, || {
                     if let Some(warnings) = warnings.as_deref_mut() {
                         warnings.end_run();
                     }
                 }));
             }
-            if fetches && !subject.throws() {
-                if let Some(warnings) = warnings.as_deref_mut() {
-                    if warnings.reads_with_texts(q_idx) {
-                        writer.write_all(&buf)?;
-                        buf.clear();
-                        warnings.subject_read(q_idx, hsp_list.oid, &mut *writer)?;
-                    }
-                }
-            }
+            // The subject's `qcovhsp` rule: its rows only divide.
+            let qcovhsp = QueryCoveragePerHsp::of_subject(
+                tab.ungapped,
+                hsp_list.hsps.len(),
+                searched_length as i32,
+                query_length as i32,
+            );
             for hsp in &hsp_list.hsps {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
+                // The row's read of the subject's definition line posts for the bytes of its
+                // title that NCBI replaces (`QueryWarnings::title_read`), before the texts of the
+                // row's lookups.
+                if let Some(warnings) = warnings.as_deref_mut().filter(|warnings| {
+                    table.title_posts(&subject, warnings.title_decodes(), hsp_list.oid)
+                }) {
+                    writer.write_all(&buf)?;
+                    buf.clear();
+                    warnings.title_read(hsp_list.oid, &mut *writer)?;
+                }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
                 // `x_SetTaxInfo`) follow the rows before it.
                 if let (Some(names), Some(warnings), true) = (
@@ -314,102 +360,113 @@ pub(crate) fn write_blastn_tabular(
                 ) {
                     let text = names.row_messages(spec, subject.taxonomy);
                     if !text.is_empty() {
-                        writer.write_all(&buf)?;
-                        buf.clear();
                         writer.flush()?;
                         warnings.sink.write_all(&text)?;
                         warnings.sink.flush()?;
                     }
                 }
-                // A row whose subject's load throws prints none of its letters.
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:877-1095
+                // After the subject block (when subject lookup fails, NCBI returns early at line
+                // 877), an HSP whose query row starts below 0 in record coordinates throws
+                // `eInvalidDenseg` whenever the field list inspects row 0 through `CAlnVec`.
+                if !table.fails(&subject) && hsp.starts_left_of_record(q_offset, tab.ungapped) {
+                    if let Some(exception) =
+                        super::left_of_query::tabular_exception(spec, hsp.num_ident)
+                    {
+                        return Err(crate::report::tabular::run_end(
+                            writer,
+                            &[],
+                            &exception,
+                            || {
+                                if let Some(warnings) = warnings.as_deref_mut() {
+                                    warnings.end_run();
+                                }
+                            },
+                        ));
+                    }
+                }
+                // A row whose subject's load throws prints none of its letters. The row of a
+                // sequence whose Bioseq the scope finds as a query shows that query's letters
+                // (line RG item X7-2b, `TabularSubjects::seen_at`).
                 if needs.rows && !subject.throws() {
-                    xml_rows_into(
-                        hsp,
-                        tab.queries,
-                        tab.letters,
-                        &mut query_row,
-                        &mut subject_row,
-                    )
+                    match tab.subjects.seen_at(q_idx, s_idx) {
+                        Some(found) => found_rows_into(
+                            hsp,
+                            tab.query_records,
+                            found.letters(),
+                            &mut query_row,
+                            &mut subject_row,
+                        ),
+                        None => xml_rows_into(
+                            hsp,
+                            tab.query_records,
+                            tab.letters,
+                            &mut query_row,
+                            &mut subject_row,
+                        ),
+                    }
                     .context("BLASTN tabular rows of a final HSP")?;
                 }
+                let span = hsp.internal_q_end_0 - hsp.internal_q_offset_0;
                 let row = tabular_hsp(
                     hsp,
-                    searched_length,
+                    qcovhsp.of_hsp(span, span),
                     needs
                         .rows
                         .then_some((query_row.as_slice(), subject_row.as_slice())),
                 );
-                match probe.as_deref_mut() {
-                    // One printed row is one HSP; the probe marks it without changing it.
-                    Some(probe) => {
-                        buf.clear();
-                        table.row(&mut buf, &mut rows, &query, &subject, kept.as_ref(), &row);
-                        writer.flush()?;
-                        probe.begin(hsp_index);
-                        writer.write_all(&buf)?;
-                        writer.flush()?;
-                        probe.end(hsp_index);
-                        buf.clear();
-                    }
-                    None => table.row(&mut buf, &mut rows, &query, &subject, kept.as_ref(), &row),
+                // A row where NCBI has no result ends the run after the bytes before its stop.
+                if let Some(stop) =
+                    table.row(&mut buf, &mut rows, &query, &subject, kept.as_ref(), &row)
+                {
+                    return Err(crate::report::tabular::row_stop_end(
+                        writer,
+                        &buf,
+                        stop,
+                        tab.subjects.stopped_subject(stop.subject, stop.lineless),
+                        tab.app.name(),
+                        || {
+                            if let Some(warnings) = warnings.as_deref_mut() {
+                                warnings.end_run();
+                            }
+                        },
+                    ));
+                }
+                // One printed row is one HSP; the probe marks it without changing it.
+                if let Some(probe) = probe.as_deref_mut() {
+                    writer.flush()?;
+                    probe.begin(hsp_index);
+                }
+                writer.write_all(&buf)?;
+                buf.clear();
+                if let Some(probe) = probe.as_deref_mut() {
+                    writer.flush()?;
+                    probe.end(hsp_index);
                 }
                 hsp_index += 1;
             }
         }
-        writer.write_all(&buf)?;
+        writer.ncbi_flush()?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
-    // ```c++
-    //     if (m_FormatType == CFormattingArgs::eTabularWithComments) {
-    //         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec);
-    //         tabinfo.PrintNumProcessed(m_QueriesFormatted);
-    //         return;
-    // ```
     if let (TabularKind::Commented, Some(num_queries)) = (spec.kind, tab.epilog) {
         warn(&mut *writer, warnings)?;
         table.epilog(writer, num_queries)?;
+        writer.ncbi_flush()?;
     }
     Ok(())
 }
 
 /// The values of one HSP's row: its Seq-align's coordinates, scores and lengths (`SetFields`),
-/// `rows` when a field shows them.
+/// its `qcovhsp` (`report::tabular::QueryCoveragePerHsp`), `rows` when a field shows them.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1061-1091
-/// ```c++
-///         if(x_IsFieldRequested(eSubjectStrand))
-///         {
-///         	if(!subject_is_na)
-///         		m_SubjectStrand = NA;
-///         	else
-///         		m_SubjectStrand = ((s_start - s_end) > 0 )? "minus":"plus";
-///         }
-///     }
-///     SetEndpoints(q_start, q_end, s_start, s_end);
-///
-///     int query_frame = 1, subject_frame = 1;
-///     if (kTranslated) {
-///     ...
-///     else {
-///     	if (x_IsFieldRequested(eSubjFrame) || x_IsFieldRequested(eFrames)) {
-///     		if ((s_start - s_end) > 0 ) {
-///     			subject_frame = -1;
-///     		}
-///     	}
-///     }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1121
-/// ```c++
-///             if (chunk->IsGap()) {
-///                 ++num_gap_opens;
-///                 num_gaps += chunk_length;
-///             }
-/// ```
 /// The gaps are the letters of the edit script's gap operations; the gap openings and the
 /// identities are the default row's (`write_hsp_rows`).
 fn tabular_hsp<'r>(
     hsp: &BlastnHsp,
-    searched_length: usize,
+    qcovhsp: i32,
     rows: Option<(&'r [u8], &'r [u8])>,
 ) -> TabularHsp<'r> {
     let gaps = hsp.gap_info.as_deref().map_or(0, |ops| {
@@ -423,7 +480,7 @@ fn tabular_hsp<'r>(
         q_end: hsp.q_end as i64,
         s_start: hsp.s_start as i64,
         s_end: hsp.s_end as i64,
-        evalue: hsp.e_value,
+        evalue: crate::report::serial::seqalign::seqalign_evalue_read(hsp.e_value),
         bit_score: hsp.bit_score,
         score: hsp.raw_score,
         length: hsp.length,
@@ -433,76 +490,102 @@ fn tabular_hsp<'r>(
         q_frame: 1,
         s_frame: if hsp.s_start > hsp.s_end { -1 } else { 1 },
         rows,
-        // `Blast_HSPGetQueryCoverage` of the HSP's context, which has the searched length.
-        end_gaps: true,
-        qcovhsp: hsp_coverage((hsp.q_end - hsp.q_start + 1) as i32, searched_length as i32),
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:288-297
+        // A BLASTN alignment (X-drop or greedy) starts and ends with a substitution, so its rows
+        // have no end gaps: a `-` at a row's end fills a segment past the query's end (an HSP that
+        // NCBI keeps outside its query context, `pairwise::context_letters`), the gap character
+        // (`TabularHsp::ops`: no script).
+        ops: &[],
+        qcovhsp,
     }
 }
 
 /// `qcovus` of one subject's HSPs (in the Seq-align order) for a query of `query_length`:
-/// `GetUniqSeqCoverage` in percent as `InsertSubjectScores` keeps it, -1 (`N/A`) when nothing is
-/// covered.
+/// `GetUniqSeqCoverage` in percent as `InsertSubjectScores` keeps it (`coverage_percent`, the rule
+/// of `qcovs`), -1 (`N/A`) when nothing is covered. The covered length is at most the query's: a
+/// query gap's wrapped `TSeqPos` range is empty (range.hpp:158-166), so its `int` is the length.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:646-657
-/// ```c++
-///        	if((check_type & eQueryCovPerUniqSubj)) {
-///        		int uniq_coverage = align_format::CAlignFormatUtil::GetUniqSeqCoverage(tmp_align_set);
-///        		if (uniq_coverage)
-///        	    {
-///        	    	double uniq_subj_coverage = 100.0 * (double) uniq_coverage/ (double) query_len;
-///        	    	if(uniq_subj_coverage < 99)
-///        	        	uniq_subj_coverage +=0.5;
-///
-///        	         (*left_it)->SetNamedScore ("uniq_seq_percent_coverage", (int) uniq_subj_coverage);
-///        	    }
-///        	}
-/// ```
-fn uniq_subject_coverage(hsps: &[BlastnHsp], query_length: usize) -> i32 {
+fn uniq_subject_coverage(
+    hsps: &[BlastnHsp],
+    query_length: usize,
+    q_offset: usize,
+    ungapped: bool,
+) -> i32 {
     if query_length == 0 {
         return -1;
     }
-    // `int uniq_coverage` of the `TSeqPos` length.
-    let covered = uniq_seq_coverage(hsps) as i32;
-    if covered == 0 {
-        return -1;
-    }
-    let mut pct = 100.0 * f64::from(covered) / query_length as f64;
-    if pct < 99.0 {
-        pct += 0.5;
-    }
-    pct as i32
+    // `uniq_coverage`, an `int`, of the `TSeqPos` length. Any gapped class N throw was already
+    // raised by `gapped_insert_subject_scores_throw` before the subject loop.
+    let covered = uniq_seq_coverage(hsps, q_offset, ungapped)
+        .expect("gapped qcovus throw handled before subject loop") as usize;
+    coverage_percent(covered, query_length)
 }
 
-/// NCBI's `CRange<TSeqPos>`: `from` and `to_open` as `TSeqPos` (unsigned 32-bit, wrapping).
+/// A position of a [`SeqRange`]: `TSeqPos` (`u32`, wrapping as NCBI's) for the query, `u64` for
+/// the subject, whose positions reach past 2^32 (line RG-D2 item ls, Owner Q-D2T-LONGSEQ=A,
+/// 2026-11-30); a subject range is never empty or wrapped (its HSP's letters), so below 2^32 both
+/// widths give the same ranges.
+pub(crate) trait RangePos: Copy + Ord + Default {
+    const ONE: Self;
+    fn wrapping_add(self, other: Self) -> Self;
+    fn wrapping_sub(self, other: Self) -> Self;
+    fn saturating_sub(self, other: Self) -> Self;
+}
+
+macro_rules! range_pos {
+    ($($t:ty),*) => {$(
+        impl RangePos for $t {
+            const ONE: Self = 1;
+            #[inline(always)]
+            fn wrapping_add(self, other: Self) -> Self {
+                <$t>::wrapping_add(self, other)
+            }
+            #[inline(always)]
+            fn wrapping_sub(self, other: Self) -> Self {
+                <$t>::wrapping_sub(self, other)
+            }
+            #[inline(always)]
+            fn saturating_sub(self, other: Self) -> Self {
+                <$t>::saturating_sub(self, other)
+            }
+        }
+    )*};
+}
+range_pos!(u32, u64);
+
+/// NCBI's `CRange<TSeqPos>`: `from` and `to_open` as `TSeqPos` (unsigned 32-bit, wrapping), or
+/// as `u64` for a subject's range ([`RangePos`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SeqRange {
-    from: u32,
-    to_open: u32,
+pub(crate) struct SeqRange<P = u32> {
+    pub(crate) from: P,
+    pub(crate) to_open: P,
 }
 
-impl SeqRange {
-    /// `CRange(from, to)` (`Set`: `SetFrom(from).SetTo(to)`, `SetToOpen(to + 1)`).
-    fn new(from: u32, to: u32) -> Self {
+impl<P: RangePos> SeqRange<P> {
+    /// `CRange` from `from` to `to` (`Set` calls `SetFrom` with `from` and `SetTo` with `to`,
+    /// which is `SetToOpen` with `to` plus 1).
+    pub(crate) fn new(from: P, to: P) -> Self {
         SeqRange {
             from,
-            to_open: to.wrapping_add(1),
+            to_open: to.wrapping_add(P::ONE),
         }
     }
 
-    fn to(self) -> u32 {
-        self.to_open.wrapping_sub(1)
+    pub(crate) fn to(self) -> P {
+        self.to_open.wrapping_sub(P::ONE)
     }
 
     fn is_empty(self) -> bool {
         self.to_open <= self.from
     }
 
-    fn length(self) -> u32 {
+    fn length(self) -> P {
         self.to_open.saturating_sub(self.from)
     }
 
     /// `CombineWith`.
-    fn combine_with(&mut self, r: SeqRange) {
+    pub(crate) fn combine_with(&mut self, r: Self) {
         if !r.is_empty() {
             if !self.is_empty() {
                 self.from = self.from.min(r.from);
@@ -516,14 +599,7 @@ impl SeqRange {
     /// `s_FixMinusStrandRange`.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4829-4836
-    /// ```c++
-    /// static inline CRange<TSeqPos> & s_FixMinusStrandRange(CRange<TSeqPos> & rng)
-    /// {
-    /// 	if(rng.GetFrom() > rng.GetTo()){
-    /// 		rng.Set(rng.GetTo(), rng.GetFrom());
-    /// 	}
-    /// ```
-    fn fix_minus_strand(self) -> Self {
+    pub(crate) fn fix_minus_strand(self) -> Self {
         if self.from > self.to() {
             SeqRange::new(self.to(), self.from)
         } else {
@@ -536,80 +612,32 @@ impl SeqRange {
 /// `x_CombineWith`, `x_Subtract` and `GetCoveredLength` that `GetUniqSeqCoverage` calls, with
 /// their `TSeqPos` arithmetic).
 #[derive(Clone, Debug, Default)]
-struct RangeCollection(Vec<SeqRange>);
+pub(crate) struct RangeCollection<P = u32>(pub(crate) Vec<SeqRange<P>>);
 
-impl RangeCollection {
-    /// `std::lower_bound` from `start` with `PRangeLessPos` (`R.GetToOpen() <= Pos`): the first
-    /// range with `to_open > pos` while the ranges are sorted. libstdc++'s halving, step for
-    /// step, since a range that a query gap made (`to_open` 0, `uniq_seq_coverage`) leaves the
-    /// collection unsorted, where the probes decide the result.
+impl<P: RangePos> RangeCollection<P> {
+    /// `lower_bound(begin, end, pos, p)` of `x_CombineWith` and `x_Subtract` (cited below) from
+    /// position `start`: the first position of `start..len` whose range is not less than `pos` by
+    /// `p` (less: `to_open <= pos`), or `len` when there is none.
     ///
-    /// libstdc++ reference (bits/stl_algobase.h, `std::__lower_bound`):
-    /// ```c++
-    ///       while (__len > 0)
-    /// 	{
-    /// 	  _DistanceType __half = __len >> 1;
-    /// 	  _ForwardIterator __middle = __first;
-    /// 	  std::advance(__middle, __half);
-    /// 	  if (__comp(__middle, __val))
-    /// 	    {
-    /// 	      __first = __middle;
-    /// 	      ++__first;
-    /// 	      __len = __len - __half - 1;
-    /// 	    }
-    /// 	  else
-    /// 	    __len = __half;
-    /// 	}
-    ///       return __first;
-    /// ```
-    fn lower_bound(&self, start: usize, pos: u32) -> usize {
-        let mut first = start;
-        let mut len = self.0.len() - start;
-        while len > 0 {
-            let half = len >> 1;
-            let middle = first + half;
-            if self.0[middle].to_open <= pos {
-                first = middle + 1;
-                len = len - half - 1;
-            } else {
-                len = half;
-            }
-        }
-        first
+    /// NCBI reference (598d8ae6): c++/include/util/range_coll.hpp:44-51
+    /// The ranges are not always in the order of `to_open`: a query gap at the first or last subject
+    /// letter of a part gives a query range whose `TSeqPos` arithmetic wrapped (`uniq_seq_coverage`).
+    /// The position found then depends on which ranges are compared, so they are compared in the
+    /// order NCBI's `lower_bound` compares them (`utils::lower_bound`).
+    fn lower_bound(&self, start: usize, pos: P) -> usize {
+        lower_bound_by(start, self.0.len(), |i| self.0[i].to_open <= pos)
     }
 
-    /// `x_CombineWith(const TRange&)`.
+    /// `x_CombineWith` of a `TRange`.
     ///
     /// NCBI reference (598d8ae6): c++/include/util/range_coll.hpp:321-346
-    /// ```c++
-    ///         position_type pos_from = r.GetFrom();
-    ///         position_type pos_to_open = r.GetToOpen();
-    ///
-    ///         if (pos_from == TRange::GetWholeFrom()) {
-    ///             pos_from++; // Prevent overflow
-    ///         }
-    ///         iterator it_begin_m =
-    ///             lower_bound(begin_nc(), end_nc(), pos_from - 1, p); /* NCBI_FAKE_WARNING: WorkShop */
-    ///         if(it_begin_m != end_nc() && it_begin_m->GetFrom() <= pos_to_open)  { // intersection
-    ///             iterator it_end_m = lower_bound(it_begin_m, end_nc(), pos_to_open, p);
-    ///             it_begin_m->CombineWith(r);
-    ///
-    ///             if(it_end_m != end_nc()  &&  it_end_m->GetFrom() <= pos_to_open) {// subject to merge
-    ///                 it_begin_m->SetToOpen(it_end_m->GetToOpen());
-    ///                 ++it_end_m; // including it into erased set
-    ///             }
-    ///             m_vRanges.erase(it_begin_m + 1, it_end_m);
-    ///         } else {
-    ///             m_vRanges.insert(it_begin_m, r);
-    ///         }
-    /// ```
-    fn combine_with(&mut self, r: SeqRange) {
+    pub(crate) fn combine_with(&mut self, r: SeqRange<P>) {
         let mut pos_from = r.from;
         let pos_to_open = r.to_open;
-        if pos_from == 0 {
-            pos_from += 1;
+        if pos_from == P::default() {
+            pos_from = P::ONE;
         }
-        let begin = self.lower_bound(0, pos_from - 1);
+        let begin = self.lower_bound(0, pos_from.wrapping_sub(P::ONE));
         if begin < self.0.len() && self.0[begin].from <= pos_to_open {
             let mut end = self.lower_bound(begin, pos_to_open);
             self.0[begin].combine_with(r);
@@ -623,34 +651,10 @@ impl RangeCollection {
         }
     }
 
-    /// `x_Subtract(const TRange&)`.
+    /// `x_Subtract` of a `TRange`.
     ///
     /// NCBI reference (598d8ae6): c++/include/util/range_coll.hpp:348-376
-    /// ```c++
-    ///         iterator it_begin_e = lower_bound(begin_nc(), end_nc(), pos_from, P);
-    ///         if(it_begin_e != end_nc()) {   // possible intersection
-    ///
-    ///             if(it_begin_e->GetFrom() < pos_from  &&  it_begin_e->GetToOpen() > pos_to_open)    {
-    ///                 //it_begin_e contains R, split it in two
-    ///                 TRange it_r = *it_begin_e;
-    ///                 it_begin_e = m_vRanges.insert(it_begin_e, it_r);
-    ///                 it_begin_e->SetToOpen(pos_from);
-    ///                 (++it_begin_e)->SetFrom(pos_to_open);
-    ///             } else  {
-    ///                 if(it_begin_e->GetFrom() < pos_from) { // cut this segement , but don't erase
-    ///                     it_begin_e->SetToOpen(pos_from);
-    ///                     ++it_begin_e;
-    ///                 }
-    ///                 iterator it_end_e = lower_bound(it_begin_e, end_nc(), pos_to_open, P);
-    ///                 if(it_end_e != end_nc()  &&  it_end_e->GetFrom() < pos_to_open)    {
-    ///                     it_end_e->SetFrom(pos_to_open); // truncate
-    ///                 }
-    ///                 // erase ranges fully covered by R
-    ///                 m_vRanges.erase(it_begin_e, it_end_e);
-    ///             }
-    ///         }
-    /// ```
-    fn subtract(&mut self, r: SeqRange) {
+    pub(crate) fn subtract(&mut self, r: SeqRange<P>) {
         let pos_from = r.from;
         let pos_to_open = r.to_open;
         let mut begin = self.lower_bound(0, pos_from);
@@ -674,48 +678,59 @@ impl RangeCollection {
             self.0.drain(begin..end);
         }
     }
+}
 
+impl RangeCollection<u32> {
     /// `GetCoveredLength`: the sum of the lengths, in `TSeqPos`.
-    fn covered_length(&self) -> u32 {
+    pub(crate) fn covered_length(&self) -> u32 {
         self.0
             .iter()
             .fold(0u32, |total, range| total.wrapping_add(range.length()))
     }
 }
 
-/// The subject range of an HSP's Seq-align (`GetSeqRange(1)`, record coordinates, 0-based).
-fn subject_range(hsp: &BlastnHsp) -> SeqRange {
+/// The subject range of an HSP's Seq-align (`GetSeqRange` of row 1, record coordinates, 0-based).
+fn subject_range(hsp: &BlastnHsp) -> SeqRange<u64> {
     let (low, high) = (hsp.s_start.min(hsp.s_end), hsp.s_start.max(hsp.s_end));
-    SeqRange::new(low as u32 - 1, high as u32 - 1)
+    SeqRange::new(low as u64 - 1, high as u64 - 1)
 }
 
-/// The query range of an HSP's Seq-align (`GetSeqRange(0)`: the query always ascending).
-fn query_range(hsp: &BlastnHsp) -> SeqRange {
-    SeqRange::new(hsp.q_start as u32 - 1, hsp.q_end as u32 - 1)
+/// The query range of an HSP's Seq-align (`GetSeqRange` of row 0: the query always ascending).
+///
+/// NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:98-121
+/// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:162-169
+fn query_range(hsp: &BlastnHsp, q_offset: usize, ungapped: bool) -> SeqRange {
+    if !hsp.starts_left_of_record(q_offset, ungapped) {
+        let from = hsp.q_start.min(hsp.q_end).saturating_sub(1) as u32;
+        let to = hsp.q_start.max(hsp.q_end).saturating_sub(1) as u32;
+        return SeqRange::new(from, to);
+    }
+    let (from, to) = super::left_of_query::record_query_u32_range(hsp, q_offset, ungapped);
+    let range = SeqRange::new(from, to);
+    if range.is_empty() {
+        SeqRange {
+            from: u32::MAX,
+            to_open: u32::MAX,
+        }
+    } else {
+        range
+    }
 }
 
 /// The query position (record coordinates, 0-based) in the column of the HSP's alignment that
 /// holds subject position `subject_pos`, -1 where the query has a gap there: `CAlnMap`'s
-/// `GetSeqPosFromAlnPos(0, GetAlnPosFromSeqPos(1, subject_pos))` on the HSP's Dense-seg, whose
-/// subject row ascends and whose query row descends for a minus-strand HSP
+/// `GetSeqPosFromAlnPos` in row 0 of the column that `GetAlnPosFromSeqPos` gives for
+/// `subject_pos` in row 1, on the HSP's Dense-seg, whose subject row ascends and whose query row
+/// descends for a minus-strand HSP
 /// (`s_CollectSeqAlignData`; the columns are the edit script's).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:663-686
-/// ```c++
-///     TNumseg seg = GetSeg(aln_pos);
-///     TSignedSeqPos pos = GetStart(for_row, seg);
-///     if (pos >= 0) {
-///         TSeqPos delta = (aln_pos - GetAlnStart(seg)) * GetWidth(for_row);
-///         if (IsPositiveStrand(for_row)) {
-///             pos += delta;
-///         } else {
-///             pos += x_GetLen(for_row, x_GetRawSegFromSeg(seg)) - 1 - delta;
-///         }
-///     } else if (dir != eNone) {
-/// ```
-fn query_position(hsp: &BlastnHsp, subject_pos: u32) -> i64 {
+fn query_position(hsp: &BlastnHsp, subject_pos: u64, q_offset: usize, ungapped: bool) -> i64 {
+    if hsp.starts_left_of_record(q_offset, ungapped) {
+        return -1;
+    }
     let subject_first = hsp.s_start.min(hsp.s_end) as i64 - 1;
-    let target = i64::from(subject_pos) - subject_first;
+    let target = subject_pos as i64 - subject_first;
     let ungapped = [GapEditOp::Sub(
         (hsp.internal_q_end_0 - hsp.internal_q_offset_0) as u32,
     )];
@@ -751,58 +766,29 @@ fn query_position(hsp: &BlastnHsp, subject_pos: u32) -> i64 {
 
 /// `GetUniqSeqCoverage` of one subject's HSPs in the Seq-align order: the query letters that
 /// the HSPs cover, where a part of an HSP whose subject letters an HSP before it covered does
-/// not count (its query positions mapped through the alignment's columns).
+/// not count (its query positions mapped through the alignment's columns). Returns
+/// `Err(dense_seg_empty_row_stop())` when a gapped (`!ungapped`) class N HSP enters a whole-range
+/// `GetSeqRange` branch on row 0 (`first` or an HSP with no subject overlap against earlier HSPs).
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4838-4892
-/// ```c++
-/// 	list<CRef<CSeq_align> >::iterator mItr=alnset.Set().begin();
-/// 	CRangeCollection<TSeqPos> subj_rng_coll((*mItr)->GetSeqRange(1));
-/// 	CRange<TSeqPos> q_rng((*mItr)->GetSeqRange(0));
-/// 	CRangeCollection<TSeqPos> query_rng_coll(s_FixMinusStrandRange(q_rng));
-/// 	++mItr;
-/// 	for(;mItr != alnset.Set().end(); ++mItr) {
-/// 		const CRange<TSeqPos> align_subj_rng((*mItr)->GetSeqRange(1));
-/// 		// subject range should always be on the positive strand
-/// 		ASSERT(align_subj_rng.GetTo() > align_subj_rng.GetFrom());
-/// 		CRangeCollection<TSeqPos> coll(align_subj_rng);
-/// 		coll.Subtract(subj_rng_coll);
-///
-/// 		if (coll.empty())
-/// 			continue;
-///
-/// 		if(coll[0] == align_subj_rng) {
-/// 			CRange<TSeqPos> query_rng ((*mItr)->GetSeqRange(0));
-/// 			query_rng_coll += s_FixMinusStrandRange(query_rng);
-/// 			subj_rng_coll += align_subj_rng;
-/// 		}
-/// 		else {
-/// 			ITERATE (CRangeCollection<TSeqPos>, uItr, coll) {
-/// 				CRange<TSeqPos> query_rng;
-/// 				const CRange<TSeqPos> & subj_rng = (*uItr);
-/// 				...
-/// 				CAlnMap map(densegAln->GetSegs().GetDenseg());
-/// 				TSignedSeqPos subj_aln_start =  map.GetAlnPosFromSeqPos(1,subj_rng.GetFrom());
-/// 				TSignedSeqPos subj_aln_end =  map.GetAlnPosFromSeqPos(1,subj_rng.GetTo());
-/// 				query_rng.SetFrom(map.GetSeqPosFromAlnPos(0,subj_aln_start));
-/// 				query_rng.SetTo(map.GetSeqPosFromAlnPos(0,subj_aln_end));
-///
-/// 				query_rng_coll += s_FixMinusStrandRange(query_rng);
-/// 				subj_rng_coll += subj_rng;
-/// 			}
-/// 		}
-/// 	}
-///
-/// 	return query_rng_coll.GetCoveredLength();
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4838-4896
+/// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:235-237
 /// A query gap in the column of a part's first or last subject letter gives NCBI the position
-/// -1, which the `TSeqPos` range keeps as 2^32 - 1 (the same arithmetic here). LOSAT's BLASTN
-/// alignments are always gapped Dense-segs (no Dense-diag).
-fn uniq_seq_coverage(hsps: &[BlastnHsp]) -> u32 {
+/// -1, which the `TSeqPos` range keeps as 2^32 - 1 (the same arithmetic here).
+pub(super) fn uniq_seq_coverage(
+    hsps: &[BlastnHsp],
+    q_offset: usize,
+    ungapped: bool,
+) -> std::result::Result<u32, crate::ncbi_exception::NcbiException> {
     let Some((first, rest)) = hsps.split_first() else {
-        return 0;
+        return Ok(0);
     };
+    if !ungapped && first.starts_left_of_record(q_offset, false) {
+        return Err(super::left_of_query::dense_seg_empty_row_stop());
+    }
     let mut subject_ranges = RangeCollection(vec![subject_range(first)]);
-    let mut query_ranges = RangeCollection(vec![query_range(first).fix_minus_strand()]);
+    let mut query_ranges = RangeCollection(vec![
+        query_range(first, q_offset, ungapped).fix_minus_strand()
+    ]);
     for hsp in rest {
         let align_subject = subject_range(hsp);
         let mut parts = RangeCollection(vec![align_subject]);
@@ -813,13 +799,16 @@ fn uniq_seq_coverage(hsps: &[BlastnHsp]) -> u32 {
             continue;
         }
         if parts.0[0] == align_subject {
-            query_ranges.combine_with(query_range(hsp).fix_minus_strand());
+            if !ungapped && hsp.starts_left_of_record(q_offset, false) {
+                return Err(super::left_of_query::dense_seg_empty_row_stop());
+            }
+            query_ranges.combine_with(query_range(hsp, q_offset, ungapped).fix_minus_strand());
             subject_ranges.combine_with(align_subject);
         } else {
             for part in parts.0 {
                 // `SetFrom` and `SetTo` of a `TSignedSeqPos` into the `TSeqPos` range.
-                let from = query_position(hsp, part.from) as u32;
-                let to = query_position(hsp, part.to()) as u32;
+                let from = query_position(hsp, part.from, q_offset, ungapped) as u32;
+                let to = query_position(hsp, part.to(), q_offset, ungapped) as u32;
                 let query_part = SeqRange {
                     from,
                     to_open: to.wrapping_add(1),
@@ -829,149 +818,9 @@ fn uniq_seq_coverage(hsps: &[BlastnHsp]) -> u32 {
             }
         }
     }
-    query_ranges.covered_length()
+    Ok(query_ranges.covered_length())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn collection(ranges: &[(u32, u32)]) -> RangeCollection {
-        let mut out = RangeCollection::default();
-        for &(from, to) in ranges {
-            out.combine_with(SeqRange::new(from, to));
-        }
-        out
-    }
-
-    fn pairs(collection: &RangeCollection) -> Vec<(u32, u32)> {
-        collection.0.iter().map(|r| (r.from, r.to())).collect()
-    }
-
-    #[test]
-    fn range_collection_merges_overlapping_and_touching_ranges() {
-        let merged = collection(&[(10, 19), (30, 39), (20, 25), (0, 3)]);
-        assert_eq!(pairs(&merged), [(0, 3), (10, 25), (30, 39)]);
-        assert_eq!(merged.covered_length(), 4 + 16 + 10);
-        let spanning = collection(&[(10, 19), (30, 39), (5, 50)]);
-        assert_eq!(pairs(&spanning), [(5, 50)]);
-        let zero = collection(&[(5, 9), (0, 4)]);
-        assert_eq!(pairs(&zero), [(0, 9)]);
-    }
-
-    // A query gap at a part's last subject letter makes the range [from, to_open 0), which is
-    // empty and leaves the collection unsorted: the probes of `std::lower_bound` then decide
-    // where later ranges go (`uniq_seq_coverage`).
-    #[test]
-    fn lower_bound_probes_as_libstdcxx() {
-        let unsorted = RangeCollection(vec![
-            SeqRange::new(0, 9),
-            SeqRange {
-                from: 1546,
-                to_open: 0,
-            },
-            SeqRange::new(20, 29),
-            SeqRange::new(40, 49),
-        ]);
-        // The probes: [20, 30) is below 35, then [40, 50) is not.
-        assert_eq!(unsorted.lower_bound(0, 35), 3);
-        // A linear scan would answer 0 ([0, 10) is not below 5); the halving probes [20, 30),
-        // which is not below 5, then [1546, 0), which is, and answers 2.
-        assert_eq!(unsorted.lower_bound(0, 5), 2);
-        let mut collection = unsorted.clone();
-        collection.combine_with(SeqRange::new(12, 14));
-        assert_eq!(
-            collection
-                .0
-                .iter()
-                .map(|r| (r.from, r.to_open))
-                .collect::<Vec<_>>(),
-            [(0, 10), (1546, 0), (12, 15), (20, 30), (40, 50)]
-        );
-    }
-
-    #[test]
-    fn range_collection_subtracts_as_ncbi() {
-        let mut parts = RangeCollection(vec![SeqRange::new(0, 99)]);
-        parts.subtract(SeqRange::new(10, 19));
-        assert_eq!(pairs(&parts), [(0, 9), (20, 99)]);
-        parts.subtract(SeqRange::new(90, 120));
-        assert_eq!(pairs(&parts), [(0, 9), (20, 89)]);
-        parts.subtract(SeqRange::new(0, 30));
-        assert_eq!(pairs(&parts), [(31, 89)]);
-        parts.subtract(SeqRange::new(0, 200));
-        assert!(parts.0.is_empty());
-    }
-
-    fn hsp(
-        q: (usize, usize),
-        s: (usize, usize),
-        minus: bool,
-        ops: Option<Vec<GapEditOp>>,
-    ) -> BlastnHsp {
-        BlastnHsp {
-            identity: 0.0,
-            length: 0,
-            mismatch: 0,
-            gapopen: 0,
-            q_start: q.0,
-            q_end: q.1,
-            s_start: s.0,
-            s_end: s.1,
-            e_value: 0.0,
-            bit_score: 0.0,
-            num_ident: 0,
-            query_frame: if minus { -1 } else { 1 },
-            query_length: 1000,
-            q_idx: 0,
-            s_idx: 0,
-            raw_score: 0,
-            internal_q_offset_0: 0,
-            internal_q_end_0: (q.1 - q.0 + 1) as i32,
-            internal_s_offset_0: 0,
-            internal_s_end_0: s.0.max(s.1) - s.0.min(s.1) + 1,
-            internal_query_context_offset: 0,
-            gap_info: ops,
-            num_positives: 0,
-        }
-    }
-
-    #[test]
-    fn query_positions_follow_the_columns() {
-        // Query 11..=20 against subject 101..=111 with a query gap after 4 columns.
-        let gapped = hsp(
-            (11, 20),
-            (101, 111),
-            false,
-            Some(vec![
-                GapEditOp::Sub(4),
-                GapEditOp::Del(1),
-                GapEditOp::Sub(6),
-            ]),
-        );
-        assert_eq!(query_position(&gapped, 100), 10);
-        assert_eq!(query_position(&gapped, 103), 13);
-        assert_eq!(query_position(&gapped, 104), -1);
-        assert_eq!(query_position(&gapped, 105), 14);
-        assert_eq!(query_position(&gapped, 110), 19);
-        // A minus-strand HSP: the query descends along the subject.
-        let minus = hsp((11, 20), (110, 101), true, None);
-        assert_eq!(query_position(&minus, 100), 19);
-        assert_eq!(query_position(&minus, 109), 10);
-    }
-
-    #[test]
-    fn uniq_coverage_skips_subject_letters_covered_before() {
-        // Two HSPs on disjoint subject ranges: both query ranges count.
-        let a = hsp((1, 100), (1, 100), false, None);
-        let b = hsp((201, 300), (201, 300), false, None);
-        assert_eq!(uniq_seq_coverage(&[a.clone(), b]), 200);
-        // A repeat of the query on the same subject letters counts once.
-        let repeat = hsp((401, 500), (1, 100), false, None);
-        assert_eq!(uniq_seq_coverage(&[a.clone(), repeat]), 100);
-        // A partly covered HSP: only its uncovered subject part maps to query letters.
-        let partial = hsp((501, 600), (51, 150), false, None);
-        assert_eq!(uniq_seq_coverage(&[a, partial]), 100 + 50);
-        assert_eq!(uniq_subject_coverage(&[], 100), -1);
-    }
-}
+#[path = "tabular_tests.rs"]
+mod tests;

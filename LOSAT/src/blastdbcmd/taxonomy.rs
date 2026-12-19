@@ -2,20 +2,21 @@
 //! descendants (`x_InitBlastDB_TaxIdList`), whose sequences `retrieve` writes, and
 //! `-tax_info`, the taxids of the database (`x_PrintBlastDatabaseTaxInformation`).
 
+use crate::wording::QUERY_OPTIONS_ERROR;
 use std::collections::BTreeSet;
-use std::io::{BufWriter, Write};
 
 use crate::algorithm::common::database::TaxdbRun;
 use crate::blastinput::db_filter::{NO_TAXONOMY_WARNING, TAXONOMY_FILE};
 use crate::ncbi_app::args::{arg_message, Args};
-use crate::ncbi_app::files::{
-    flush_before_diagnostic, input_lines, read_input_file, Cin, LineEnds, Ostream,
-};
+use crate::ncbi_app::files::{input_lines, read_input_file, Cin, LineEnds, OutputFile};
 use crate::ncbi_str::{string_to_int, ALLOW_LEADING_SPACES, ALLOW_TRAILING_SPACES};
+use crate::report::ostream::CutBuffer;
 use crate::seqdb::file::DbFile;
-use crate::seqdb::tax_sqlite::TaxonomySqlite;
+use crate::seqdb::lmdb_read::ReadError;
+use crate::seqdb::tax_sqlite::{QueryReadFailure, TaxonomySqlite};
 use crate::seqdb::taxdb::{TaxLookup, TaxNames};
-use crate::seqdb::{SearchPath, SeqDb};
+use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
+use crate::utils::decimal::push_decimal;
 
 use super::{database_error, refusal, Diag};
 
@@ -23,49 +24,7 @@ use super::{database_error, refusal, Diag};
 /// diagnostics already posted.
 pub(super) struct Ended(pub i32);
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:320-357
-// ```c++
-// void
-// CBlastDBCmdApp::x_InitBlastDB_TaxIdList()
-// {
-//    	const CArgs& args = GetArgs();
-//     vector<string> ids;
-//     if(args[kArgTaxIdList].HasValue()) {
-//     	string input = args[kArgTaxIdList].AsString();
-//     	NStr::Split(input, ",", ids);
-//     }
-//     else {
-//     	CNcbiIstream& input = args[kArgTaxIdListFile].AsInputFile();
-//     	while (input) {
-//     		string line;
-//     	    NcbiGetlineEOL(input, line);
-//     	    if ( !line.empty() ) {
-//     	       	ids.push_back(line);
-//     	    }
-//     	}
-//     }
-//
-//     unique_ptr<ITaxonomy4Blast> tb;
-//     if( ! args[kArgNoTaxIdExpansion].AsBoolean() ){
-//         try{
-//             tb.reset(new CTaxonomy4BlastSQLite());
-//         }
-//         catch(CException &){
-//             LOG_POST(Warning << "The -taxids command line option requires additional data files. Please see the section 'Taxonomic filtering for BLAST databases' in https://www.ncbi.nlm.nih.gov/books/NBK569839/ for details.");
-//         }
-//     }
-//
-//     for (auto id : ids) {
-//         auto taxid = NStr::StringToNumeric<TTaxId>(id, NStr::fAllowLeadingSpaces | NStr::fAllowTrailingSpaces);
-//     	m_TaxIdList.insert(taxid);
-//         if (tb) {
-//             vector<int> descendants;
-//             tb->GetLeafNodeTaxids(taxid, descendants);
-//             for (auto d: descendants)
-//                 m_TaxIdList.insert(static_cast<TTaxId>(d));
-//         }
-//     }
-// ```
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:319-357
 // `NStr::Split` keeps the empty pieces of `1,,2` and `1,` and gives none for the empty
 // string (probes J101, J102, S36 of line BDC). The lines of the file are those of
 // `NcbiGetlineEOL` (`args::input_lines`), as `-entry_batch` reads them: on Linux a line
@@ -86,22 +45,21 @@ pub(super) fn tax_id_list(
     diag: &mut Diag,
     stdin: &mut Cin<'_>,
 ) -> Result<BTreeSet<i32>, Ended> {
-    let ids: Vec<Vec<u8>> = match (args.value("taxids"), args.value("taxidlist")) {
-        (Some(""), _) => Vec::new(),
-        (Some(input), _) => input.split(',').map(|id| id.as_bytes().to_vec()).collect(),
+    let ids: Vec<Vec<u8>> = match (args.bytes("taxids"), args.os_value("taxidlist")) {
+        (Some(input), _) if input.is_empty() => Vec::new(),
+        (Some(input), _) => input
+            .split(|&byte| byte == b',')
+            .map(<[u8]>::to_vec)
+            .collect(),
         (None, Some(file)) => {
             let Ok(bytes) = read_input_file("taxidlist", file, stdin) else {
                 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
-                // ```c++
-                //     catch (const CArgException& e) {                                        \
-                //         LOG_POST(Error << "Command line argument error: " << e.GetMsg());   \
-                //         exit_code = BLAST_INPUT_ERROR;                                      \
-                //     }                                                                       \
-                // ```
-                diag.post(&format!(
-                    "Command line argument error: {}",
-                    arg_message("taxidlist", "File is not accessible", file)
-                ));
+                let message = arg_message(
+                    "taxidlist",
+                    "File is not accessible",
+                    &crate::utils::os_bytes::os_str_bytes(file),
+                );
+                diag.post_arg_error(&message);
                 return Err(Ended(1));
             };
             input_lines(&bytes, LineEnds::HOST)
@@ -115,8 +73,8 @@ pub(super) fn tax_id_list(
         None
     } else {
         match path
-            .resolve_file(TAXONOMY_FILE)
-            .map(|file| DbFile::open(file.as_ref()))
+            .resolve_file(TAXONOMY_FILE.as_bytes())
+            .map(|file| DbFile::open(&crate::utils::os_bytes::path_of_bytes(&file)))
         {
             Some(Ok(file)) => Some(file),
             _ => {
@@ -128,7 +86,9 @@ pub(super) fn tax_id_list(
     let taxonomy = match &source {
         Some(file) => match TaxonomySqlite::open(file) {
             Ok(taxonomy) => Some(taxonomy),
-            Err(_) => {
+            // Every exception of NCBI's constructor, a read that SQLite fails included
+            // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3).
+            Err(ReadError::Unreadable(_) | ReadError::Format(_)) => {
                 diag.post(NO_TAXONOMY_WARNING.trim_end_matches('\n'));
                 None
             }
@@ -147,11 +107,21 @@ pub(super) fn tax_id_list(
         };
         tax_ids.insert(taxid);
         if let Some(taxonomy) = &taxonomy {
-            let descendants = taxonomy.descendants(taxid).map_err(|reason| {
-                Ended(diag.refuse(&refusal(&format!(
+            let descendants = taxonomy.descendants(taxid).map_err(|error| match error {
+                // A read that SQLite fails: the statement's destructor posts the error, then the
+                // step's exception ends the run (`tax_sqlite::QueryReadFailure`; review 1 of line
+                // WQA D18b, L3).
+                ReadError::Unreadable(_) => {
+                    diag.write_text(&QueryReadFailure::finalize_post("blastdbcmd"));
+                    Ended(database_error(
+                        diag,
+                        SeqDbError::Ncbi(QueryReadFailure::step()),
+                    ))
+                }
+                ReadError::Format(reason) => Ended(diag.refuse(&refusal(&format!(
                     "{TAXONOMY_FILE}: the descendants of taxid {taxid} are not readable \
                      ({reason})"
-                ))))
+                )))),
             })?;
             tax_ids.extend(descendants);
         }
@@ -182,57 +152,7 @@ struct TaxFields {
     need_num_seqs: bool,
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:592-647
-// ```c++
-// 	CPrintTaxFields(CNcbiOstream & out, const string & fmt): m_Out(out), m_NeedTaxInfoLookup(false), m_NeedNumSeqs(false) {
-// 		vector<string> fields;
-//         string sp = kEmptyStr;
-// 	    for (unsigned int i = 0; i < fmt.size(); i++) {
-// 	    	if (fmt[i] == '%') {
-// 		        if (fmt[i+1] == '%') {
-// 		            sp += fmt[i];
-// 		            continue;
-// 		        }
-// 		        i++;
-// 		        switch (fmt[i]) {
-// 		        case 'f' :
-// 		        	m_NeedTaxInfoLookup = true;
-// 		      		m_Seperators.push_back(sp);
-// 		      		for(unsigned int i=eTaxID; i < eMaxFields; i++){
-// 		                if ( i == eNumSeqs ) continue;
-// 		      		    m_Fields.push_back(i);
-// 		      		    m_Seperators.push_back("\t");
-// 		      		}
-// 		        break;
-// 		        case 'T' :
-//        				m_Fields.push_back(eTaxID);
-//        			break;
-// 		        ...
-// 		        case 'n' :
-// 		        	m_Fields.push_back(eNumSeqs);
-//                     m_NeedNumSeqs = true;
-// 		        break;
-// 		        default:
-// 	                sp += fmt[i-1];
-// 	                sp += fmt[i];
-// 	                continue;
-// 	            break;
-// 		        }
-// 	            m_Seperators.push_back(sp);
-// 	            sp = kEmptyStr;
-// 	    	}
-// 	    	else {
-// 		        sp += fmt[i];
-// 	    	}
-// 	    }
-// 		m_Seperators.push_back(sp);
-//
-// 		if(m_Fields.empty()) {
-// 			NCBI_THROW(CInputException, eInvalidInput,
-// 				       "Invalid format options for tax_info.");
-// 		}
-// 	}
-// ```
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:592-653
 // Ported as it reads, the quirks with it (probes T10-T12, J140-J159 of line BDC): `%f`
 // pushes the text before it and a tab per field, then the text after the `switch` again,
 // so after `%f` the fields shift onto the tabs (`%f %n` is `T\tS\tL\tK\tB\tN`); `%%` adds one
@@ -240,7 +160,8 @@ struct TaxFields {
 // `%%x`); a `%` that ends the format reads the string's NUL and adds `%` and a NUL byte;
 // any other letter adds itself and its `%` as text.
 impl TaxFields {
-    /// `CPrintTaxFields(out, fmt)`; `Err` for NCBI's `Invalid format options for tax_info.`
+    /// `CPrintTaxFields` with `out` and `fmt`; `Err` for NCBI's
+    /// `Invalid format options for tax_info.`
     fn parse(fmt: &[u8]) -> Result<Self, ()> {
         let at = |i: usize| fmt.get(i).copied().unwrap_or(0);
         let mut fields = Vec::new();
@@ -318,28 +239,11 @@ impl TaxFields {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:665-697
-    // ```c++
-    // 	void PrintEntry(const SSeqDBTaxInfo & t, int num_seqs){
-    // 		for(unsigned int i=0; i < m_Fields.size(); i++) {
-    // 			m_Out << m_Seperators[i];
-    // 			switch (m_Fields[i]){
-    // 				case eTaxID:
-    // 					m_Out << t.taxid;
-    // 				break;
-    // 				...
-    // 				case eNumSeqs:
-    // 					m_Out << num_seqs;
-    // 				break;
-    // 				...
-    // 			}
-    // 		}
-    // 		m_Out << m_Seperators.back();
-    // 		m_Out << "\n";
-    // 	}
-    // ```
-    /// `PrintEntry`: the line of `taxid` with its `names` and its number of sequences.
-    fn line(&self, taxid: i32, names: &LineNames, num_seqs: usize, out: &mut Vec<u8>) {
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:657-697
+    /// `PrintEntry`: the line of `taxid` with its `names` and its number of sequences, NCBI's
+    /// insertions: each separator, each field, the last separator, then a line feed (a string of
+    /// one byte, no flush).
+    fn line(&self, taxid: i32, names: &LineNames, num_seqs: usize, out: &mut CutBuffer) {
         let name = |pick: fn(&TaxNames) -> &[u8]| -> &[u8] {
             match names {
                 LineNames::Named(names) => pick(names),
@@ -347,22 +251,31 @@ impl TaxFields {
                 LineNames::NotAvailable => b"N/A",
             }
         };
+        let mut number = Vec::with_capacity(20);
         for (i, field) in self.fields.iter().enumerate() {
-            out.extend_from_slice(&self.separators[i]);
+            out.insertion(&self.separators[i]);
             match field {
-                Field::TaxId => out.extend_from_slice(taxid.to_string().as_bytes()),
-                Field::SciName => out.extend_from_slice(name(|n| &n.scientific_name)),
-                Field::CommonName => out.extend_from_slice(name(|n| &n.common_name)),
+                Field::TaxId => {
+                    number.clear();
+                    push_decimal(&mut number, i64::from(taxid));
+                    out.insertion(&number);
+                }
+                Field::SciName => out.insertion(name(|n| &n.scientific_name)),
+                Field::CommonName => out.insertion(name(|n| &n.common_name)),
                 // `tax_info` refuses a kingdom past NCBI's mapping of taxdb.btd.
                 Field::SuperKingdom => {
-                    out.extend_from_slice(name(|n| n.super_kingdom.as_deref().unwrap_or_default()))
+                    out.insertion(name(|n| n.super_kingdom.as_deref().unwrap_or_default()))
                 }
-                Field::BlastName => out.extend_from_slice(name(|n| &n.blast_name)),
-                Field::NumSeqs => out.extend_from_slice(num_seqs.to_string().as_bytes()),
+                Field::BlastName => out.insertion(name(|n| &n.blast_name)),
+                Field::NumSeqs => {
+                    number.clear();
+                    push_decimal(&mut number, num_seqs as i64);
+                    out.insertion(&number);
+                }
             }
         }
-        out.extend_from_slice(self.separators.last().map_or(&[][..], Vec::as_slice));
-        out.push(b'\n');
+        out.insertion(self.separators.last().map_or(&[][..], Vec::as_slice));
+        out.insertion(b"\n");
     }
 }
 
@@ -376,41 +289,7 @@ enum LineNames {
     NotAvailable,
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:700-733
-// ```c++
-//     CNcbiOstream& out = args[kArgOutput].AsOutputFile();
-//     const string& kFmt = args["outfmt"].AsString();
-//     CPrintTaxFields tf(out, kFmt);
-//     set<TTaxId> tax_ids;
-//     m_BlastDb->GetDBTaxIds(tax_ids);
-//
-//     // Print basic database information
-//     out << "# of Tax IDs in Database: " << tax_ids.size() << endl;
-// 	SSeqDBTaxInfo info;
-//     ITERATE(set<TTaxId>, itr, tax_ids) {
-//     	SSeqDBTaxInfo info;
-//     	if(tf.NeedTaxNames()){
-//     		CSeqDBTaxInfo::GetTaxNames(*itr, info);
-//     		if(info.taxid == ZERO_TAX_ID){
-//     			info.taxid = *itr;
-//    				info.scientific_name = NA;
-//    				...
-//    			}
-//     	}
-//     	else {
-//    			info.taxid = *itr;
-//     	}
-//         int num_seqs = 0;
-//         if(tf.NeedNumSeqs()) {
-//             vector<blastdb::TOid> rv;
-//             set<TTaxId> ti;
-//             ti.insert(*itr);
-//             m_BlastDb->TaxIdsToOids(ti, rv);
-//             num_seqs = rv.size();
-//         }
-//    		tf.PrintEntry(info, num_seqs);
-//     }
-// ```
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:699-733
 // NCBI's exceptions escape to `Run`: the format's (`CInputException`, exit status 1), the
 // reader's (`CSeqDBException`, exit status 2) after the lines already written. Taxid 0 (the
 // sequences without one) is a taxid like any other; taxdb has no names for it (T12). The
@@ -422,21 +301,27 @@ enum LineNames {
 // `endl` of the count, `cerr`'s tie).
 /// `-tax_info` of `db`: the number of its taxids, then a line for each, ascending, to `out`;
 /// the exit status.
-pub(super) fn tax_info(db: &SeqDb, args: &Args, diag: &mut Diag, out: &mut Ostream<'_>) -> i32 {
-    let fmt = args.value("outfmt").unwrap_or("%f");
-    let Ok(fields) = TaxFields::parse(fmt.as_bytes()) else {
+pub(super) fn tax_info(db: &SeqDb, args: &Args, diag: &mut Diag, out: &mut OutputFile<'_>) -> i32 {
+    let fmt = args
+        .bytes("outfmt")
+        .unwrap_or(std::borrow::Cow::Borrowed(b"%f"));
+    let Ok(fields) = TaxFields::parse(&fmt) else {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176
-        // ```c++
-        //     catch (const blast::CInputException& e) {                               \
-        //         LOG_POST(Error << "BLAST query/options error: " << e.GetMsg());     \
-        //         LOG_POST(Error << "Please refer to the BLAST+ user manual.");       \
-        //         exit_code = BLAST_INPUT_ERROR;                                      \
-        //     }                                                                       \
-        // ```
-        diag.post("BLAST query/options error: Invalid format options for tax_info.");
-        diag.post("Please refer to the BLAST+ user manual.");
+        diag.post(&format!(
+            "{QUERY_OPTIONS_ERROR} Invalid format options for tax_info."
+        ));
+        // Exception (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`, exception 12).
+        diag.post(crate::wording::USER_MANUAL_FOOTER);
         return 1;
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    // `GetDBTaxIds` reads the database's OID list, before the v4 database's refusal of a taxonomy
+    // list: a database whose constructor did not build it builds it here (probe O4-20, rows
+    // `-tax_info` of a lazy alias).
+    if let Err(error) = db.build_oid_list() {
+        return database_error(diag, error);
+    }
+    super::write_alias_cerr(db, diag);
     let lookup = match db.tax_id_lookup() {
         Ok(lookup) => lookup,
         Err(error) => return database_error(diag, error),
@@ -447,18 +332,28 @@ pub(super) fn tax_info(db: &SeqDb, args: &Args, diag: &mut Diag, out: &mut Ostre
     };
     let taxdb = TaxdbRun::sequential();
     let need_kingdom = fields.fields.contains(&Field::SuperKingdom);
-    let mut sink = BufWriter::new(out);
-    let _ = writeln!(sink, "# of Tax IDs in Database: {}", tax_ids.len());
-    let mut line = Vec::new();
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:706
+    // The text, the number, `endl`; the lines then go out a block at a time (`CutBuffer`), and
+    // each text on standard error comes after NCBI's writes of them (`Diag`): a closed pipe ends
+    // the program there.
+    let mut text = CutBuffer::default();
+    text.insertion(b"# of Tax IDs in Database: ");
+    let mut count = Vec::new();
+    push_decimal(&mut count, tax_ids.len() as i64);
+    text.insertion(&count);
+    text.endl();
     for &taxid in &tax_ids {
         let names = if fields.need_names {
             let mut messages = Vec::new();
             let lookup = taxdb.lookup(db, taxid, &mut messages);
+            if !messages.is_empty() && text.write_to(out).is_err() {
+                return 0;
+            }
             for message in &messages {
-                if flush_before_diagnostic(&mut sink) {
+                diag.err_post(message);
+                if diag.closed() {
                     return 0;
                 }
-                diag.err_post(message);
             }
             // A lookup whose result NCBI reads past its mapping of taxdb.btd is refused where
             // the line writes it: names of no defined result, a kingdom past the mapping. Taxid
@@ -478,7 +373,7 @@ pub(super) fn tax_info(db: &SeqDb, args: &Args, diag: &mut Diag, out: &mut Ostre
                 Ok(TaxLookup::Unnamed) => LineNames::Empty,
                 Ok(TaxLookup::NotInIndex | TaxLookup::PastMapping(_)) => LineNames::NotAvailable,
                 Err(error) => {
-                    if flush_before_diagnostic(&mut sink) {
+                    if text.write_to(out).is_err() {
                         return 0;
                     }
                     return database_error(diag, error);
@@ -491,7 +386,7 @@ pub(super) fn tax_info(db: &SeqDb, args: &Args, diag: &mut Diag, out: &mut Ostre
             match lookup.tax_ids_to_oids(&BTreeSet::from([taxid])) {
                 Ok(oids) => oids.len(),
                 Err(error) => {
-                    if flush_before_diagnostic(&mut sink) {
+                    if text.write_to(out).is_err() {
                         return 0;
                     }
                     return database_error(diag, error);
@@ -500,83 +395,18 @@ pub(super) fn tax_info(db: &SeqDb, args: &Args, diag: &mut Diag, out: &mut Ostre
         } else {
             0
         };
-        line.clear();
-        fields.line(taxid, &names, num_seqs, &mut line);
-        // `out` is the run's `ncbi_app::files::Ostream`: a failed write does nothing, as in
-        // NCBI's stream (no exception is enabled on it); a closed pipe ends the program, where
-        // SIGPIPE ends NCBI's.
-        if sink.write_all(&line).is_err() {
+        fields.line(taxid, &names, num_seqs, &mut text);
+        // `out` is the run's `files::OutputFile`: a failed write does nothing, as in NCBI's
+        // stream (no exception is enabled on it); a closed pipe ends the program, where SIGPIPE
+        // ends NCBI's.
+        if text.bytes.len() >= 1 << 16 && text.write_to(out).is_err() {
             return 0;
         }
     }
-    let _ = sink.flush();
+    let _ = text.write_to(out);
     0
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn line(fmt: &str) -> Vec<u8> {
-        let fields = TaxFields::parse(fmt.as_bytes()).unwrap();
-        let names = TaxNames {
-            taxid: 9606,
-            scientific_name: b"Homo sapiens".to_vec(),
-            common_name: b"human".to_vec(),
-            blast_name: b"primates".to_vec(),
-            super_kingdom: Ok(b"Eukaryota".to_vec()),
-        };
-        let mut out = Vec::new();
-        fields.line(9606, &LineNames::Named(names), 3, &mut out);
-        out
-    }
-
-    // NCBI's lines for these formats: probes T10-T12, J140-J159 of line BDC.
-    #[test]
-    fn the_format_is_read_as_ncbi_s_loop_reads_it() {
-        assert_eq!(
-            line("%f"),
-            b"9606\tHomo sapiens\thuman\tEukaryota\tprimates\n"
-        );
-        assert_eq!(
-            line("%f %n"),
-            b"9606\tHomo sapiens\thuman\tEukaryota\tprimates\t3\n"
-        );
-        assert_eq!(
-            line("%T %f"),
-            b"9606 9606\tHomo sapiens\thuman\tEukaryota\tprimates\n"
-        );
-        assert_eq!(
-            line("%T|%S|%L|%K|%B|%n"),
-            b"9606|Homo sapiens|human|Eukaryota|primates|3\n"
-        );
-        assert_eq!(line("%T%n%S"), b"96063Homo sapiens\n");
-        assert_eq!(line("%%T"), b"%9606\n");
-        assert_eq!(line("%%x %T"), b"%%x 9606\n");
-        assert_eq!(line("%x %T %n"), b"%x 9606 3\n");
-        assert_eq!(line("%T %"), b"9606 %\0\n");
-        assert_eq!(line("%T %%"), b"9606 %%\0\n");
-        assert_eq!(line("%n"), b"3\n");
-        assert!(TaxFields::parse(b"abc").is_err());
-        assert!(TaxFields::parse(b"").is_err());
-        assert!(TaxFields::parse(b"%x").is_err());
-    }
-
-    #[test]
-    fn missing_names_are_not_available() {
-        let fields = TaxFields::parse(b"%f").unwrap();
-        let mut out = Vec::new();
-        fields.line(0, &LineNames::NotAvailable, 0, &mut out);
-        assert_eq!(out, b"0\tN/A\tN/A\tN/A\tN/A\n");
-    }
-
-    // NCBI's lines for a taxid found in the index without names (probe of line RG T5b,
-    // `T/t5b/out/extra/tabs0.taxinfo.ncbi.out`: `9606||||`).
-    #[test]
-    fn a_taxid_found_without_names_has_empty_names() {
-        let fields = TaxFields::parse(b"%T|%S|%L|%K|%B").unwrap();
-        let mut out = Vec::new();
-        fields.line(9606, &LineNames::Empty, 0, &mut out);
-        assert_eq!(out, b"9606||||\n");
-    }
-}
+#[path = "taxonomy_tests.rs"]
+mod tests;

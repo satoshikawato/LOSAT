@@ -1,0 +1,493 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: dbs.faa
+           492 sequences; 341,132 total letters
+
+Results from round 0
+
+
+Query= same title
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 serpin variant a                                                   393     5e-138
+s2 serpin variant b                                                   237     5e-77 
+BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogeno...  30.2    0.060 
+BDT63124.1 wsv343-like protein [Sicyonia whispovirus]                 27.1    0.72  
+BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]        24.4    3.5   
+BDT63101.1 wsv295-like protein [Sicyonia whispovirus]                 23.3    7.3   
+
+
+>s1 serpin variant a
+Length=369
+
+ Score = 393 bits (1010),  Expect = 5e-138, Method: Composition-based stats.
+ Identities = 157/365 (43%), Positives = 204/365 (56%), Gaps = 3/365 (1%)
+
+Query  2    NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEG  61
+            NN F   LY  L+K  PD+ +  S L+I+  LA+ YLG +GE   Q     G P LDD+ 
+Sbjct  3    NNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKE  62
+
+Query  62   VHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPH  121
+            +H+  ++LL +L   +KG  LK A R FV +GL  K D   L K Y+ A  ESV F++  
+Sbjct  63   IHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVA  122
+
+Query  122  AAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFD  181
+             A   I +W ++KT GKI+ LL  G+ DP  RLV VNA  FK K K PF  ELT + P  
+Sbjct  123  EAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLH  182
+
+Query  182  VSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKP  241
+            V  G + +V  M Q G F  AE E L  +  ELP KG+  SML +LP E   L   E+  
+Sbjct  183  VDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNR-SMLPILPIEGGMLEEREKSR  241
+
+Query  242  SAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDE  299
+            +AE+ ++ L + K  +V  ++YL KF  ESS DLK+ L+ L I D  +  A  S   S +
+Sbjct  242  TAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSK  301
+
+Query  300  PPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTIL  359
+            P Y SK  HKA+IEV  EG E A AT   IV R P  P +F A RP  FLI D++  +I 
+Sbjct  302  PLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIR  361
+
+Query  360  FPGRV  364
+            F G V
+Sbjct  362  FMGYV  366
+
+
+>s2 serpin variant b
+Length=359
+
+ Score = 237 bits (605),  Expect = 5e-77, Method: Composition-based stats.
+ Identities = 120/361 (33%), Positives = 158/361 (44%), Gaps = 10/361 (3%)
+
+Query  8    DLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL--PWLDDEGVHQA  65
+            DL+ + AK  P +   F  + I+ AL +  LG KG+T  Q+ +  G           HQ 
+Sbjct  2    DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQP  61
+
+Query  66   IKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFA-NPHAAA  124
+             + LL  L        L  A  L V   L+ K  F +  K  Y   V SV F+     A+
+Sbjct  62   FQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEAS  121
+
+Query  125  ATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSE  184
+               N+  E KT GK K  LS   LD  T LV VN I  KG  K PF PE T      V E
+Sbjct  122  KQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLE  179
+
+Query  185  GHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSA  243
+              +V V +M   G  F   +DE L+ Q  EL  K  +  ML +L  +  GL  L +  + 
+Sbjct  180  TETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK-PNADMLRIL-YDEPGLMKLMKATTP  237
+
+Query  244  EKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYV  303
+                  + +  +  V +Y PK  I  + DL +  +   I DL S SA  S     +   V
+Sbjct  238  MTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKV  297
+
+Query  304  SKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGR  363
+             K  HK ++ VN EG E  AA  V  V    S+P  F  +R  L LI D++T  IL  G 
+Sbjct  298  DKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGS  355
+
+Query  364  V  364
+            V
+Sbjct  356  V  356
+
+
+>BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous 
+nimavirus]
+Length=534
+
+ Score = 30.2 bits (68),  Expect = 0.060, Method: Composition-based stats.
+ Identities = 10/45 (22%), Positives = 18/45 (40%), Gaps = 6/45 (13%)
+
+Query  90   VTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEK  134
+            + + L    +   L  N YD   +++ F         IN+W + K
+Sbjct  217  LQEKLKIDRNDLRLINNLYDDEKKAINFH------RKINDWIDMK  255
+
+
+>BDT63124.1 wsv343-like protein [Sicyonia whispovirus]
+Length=4245
+
+ Score = 27.1 bits (60),  Expect = 0.72, Method: Composition-based stats.
+ Identities = 11/55 (20%), Positives = 20/55 (36%), Gaps = 16/55 (29%)
+
+Query  1     ENNDFELDLY--------NQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQ  47
+             EN +   DL+          +         +FS   ++ AL++     +G T  Q
+Sbjct  2730  ENFNLVTDLFVRNKLKAEKHVILSS-----LFSPHLVSAALSMA---VEGTTLAQ  2776
+
+
+>BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]
+Length=718
+
+ Score = 24.4 bits (53),  Expect = 3.5, Method: Composition-based stats.
+ Identities = 20/117 (17%), Positives = 39/117 (33%), Gaps = 16/117 (14%)
+
+Query  29   IAWALALPYLGAKGE---TRH--QLRKALGLPWLDDEGVHQAIKSLLWSLKDW-EKGVHL  82
+            I   LA     ++ +   T    +LR   G     ++    A K++   +          
+Sbjct  173  IRTLLANLAKASREKALPTASTLELRHG-GKNNKKEKHHAPAFKNVGSDIVKVCLSQPVW  231
+
+Query  83   KLARRLFVTKGLT--AKEDFPD---LAKNYYDAHVESVGFANPHAAAATINNWAEEK  134
+             L  R    +       E F +   L +   + + E++  A   A    IN+  +E+
+Sbjct  232  ALVHR----RDFKRGFDEWFENSDNLIRLLNNGNAENINAAMKTAVTKQINDAIKER  284
+
+
+>BDT63101.1 wsv295-like protein [Sicyonia whispovirus]
+Length=287
+
+ Score = 23.3 bits (50),  Expect = 7.3, Method: Composition-based stats.
+ Identities = 8/36 (22%), Positives = 16/36 (44%), Gaps = 2/36 (6%)
+
+Query  283  TDLISPSAGLS-SIWSDEPPYVSKAIHKAIIEVNHE  317
+            +D+   S      +    P  + +  H A+IE++ E
+Sbjct  66   SDVYDESGDFLEKVSHMTPTPLGR-FHAAVIEMSEE  100
+
+
+
+Lambda      K        H
+   0.315    0.134    0.396 
+
+Gapped
+Lambda      K        H
+   0.267   0.0615    0.140 
+
+Effective search space used: 87032176
+Results from round 0
+
+
+Query= another record
+
+Length=359
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 serpin variant a                                                   364     8e-127
+s2 serpin variant b                                                   312     1e-106
+BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogeno...  29.4    0.11  
+BDT63124.1 wsv343-like protein [Sicyonia whispovirus]                 26.4    0.97  
+BDT63149.1 hypothetical protein [Sicyonia whispovirus]                23.7    5.4   
+BDV50167.1 wsv447-like protein [Chiromantes dehaani nimavirus]        23.7    6.6   
+BDT63101.1 wsv295-like protein [Sicyonia whispovirus]                 23.3    7.1   
+BDT61698.1 wsv447-like protein [Marsupenaeus japonicus endogenous...  23.3    8.2   
+
+
+>s1 serpin variant a
+Length=369
+
+ Score = 364 bits (936),  Expect = 8e-127, Method: Composition-based stats.
+ Identities = 140/363 (39%), Positives = 171/363 (47%), Gaps = 11/363 (3%)
+
+Query  3    LHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPF  62
+            L+K  +K SP +N F  P+ IS  L M  LG +G+ AEQ   V GF        + H+ F
+Sbjct  10   LYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPK--LDDKEIHKGF  67
+
+Query  63   QQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASK  122
+            Q LL  L +      L  A    VD  L  K    + RKK +G E  SV+FS    EA K
+Sbjct  68   QALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSD-VAEAYK  126
+
+Query  123  QRNDGVESKTAGKRKDTL--SLLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLET  180
+            Q    V+ KT GK +D L     D D  LV VN  Y K  WK PF  E T+ E  HV   
+Sbjct  127  QITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTG  186
+
+Query  181  ETVSVPVMSATGCTFWYGQDEMLNKQVTELYYKPNADMLRILYDEPG-LMKLMKATTPMT  239
+             T  VP MS  G TF+Y + E L  +V EL +K N  ML IL  E G L +  K+ T   
+Sbjct  187  TTDKVPSMSQKG-TFYYAEIEELMCKVRELPFKGNRSMLPILPIEGGMLEEREKSRTAER  245
+
+Query  240  LSKWVKSTTKCSV--MLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKV  297
+            L + + S     V   LY  K K   + DL  V ++ GI D  ++ A  SG S  K    
+Sbjct  246  LEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYD  305
+
+Query  298  DKVTHKIVLMVNMEGEEAIAAEG--VRAVYRSTPPMFKINRYFLNLICDNSTGDILNMGS  355
+             KV HK ++ V  EG EA  A G  +       PP F   R F  LI DNS G I  MG 
+Sbjct  306  SKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGY  365
+
+Query  356  VVW  358
+            VV 
+Sbjct  366  VVN  368
+
+
+>s2 serpin variant b
+Length=359
+
+ Score = 312 bits (802),  Expect = 1e-106, Method: Composition-based stats.
+ Identities = 359/359 (100%), Positives = 359/359 (100%), Gaps = 0/359 (0%)
+
+Query  1    NDLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQ  60
+            NDLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQ
+Sbjct  1    NDLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQ  60
+
+Query  61   PFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEA  120
+            PFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEA
+Sbjct  61   PFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEA  120
+
+Query  121  SKQRNDGVESKTAGKRKDTLSLLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLET  180
+            SKQRNDGVESKTAGKRKDTLSLLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLET
+Sbjct  121  SKQRNDGVESKTAGKRKDTLSLLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLET  180
+
+Query  181  ETVSVPVMSATGCTFWYGQDEMLNKQVTELYYKPNADMLRILYDEPGLMKLMKATTPMTL  240
+            ETVSVPVMSATGCTFWYGQDEMLNKQVTELYYKPNADMLRILYDEPGLMKLMKATTPMTL
+Sbjct  181  ETVSVPVMSATGCTFWYGQDEMLNKQVTELYYKPNADMLRILYDEPGLMKLMKATTPMTL  240
+
+Query  241  SKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKV  300
+            SKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKV
+Sbjct  241  SKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKV  300
+
+Query  301  THKIVLMVNMEGEEAIAAEGVRAVYRSTPPMFKINRYFLNLICDNSTGDILNMGSVVWP  359
+            THKIVLMVNMEGEEAIAAEGVRAVYRSTPPMFKINRYFLNLICDNSTGDILNMGSVVWP
+Sbjct  301  THKIVLMVNMEGEEAIAAEGVRAVYRSTPPMFKINRYFLNLICDNSTGDILNMGSVVWP  359
+
+
+>BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous 
+nimavirus]
+Length=534
+
+ Score = 29.4 bits (66),  Expect = 0.11, Method: Composition-based stats.
+ Identities = 7/46 (15%), Positives = 16/46 (35%), Gaps = 7/46 (15%)
+
+Query  86   VDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESK  131
+            +   L +  +        Y  E  ++ F        ++ ND ++ K
+Sbjct  217  LQEKLKIDRNDLRLINNLYDDEKKAINFH-------RKINDWIDMK  255
+
+
+>BDT63124.1 wsv343-like protein [Sicyonia whispovirus]
+Length=4245
+
+ Score = 26.4 bits (58),  Expect = 0.97, Method: Composition-based stats.
+ Identities = 9/25 (36%), Positives = 12/25 (48%), Gaps = 3/25 (12%)
+
+Query  17    FFDPVDISDALIMLDLGIKGDTAEQ  41
+              F P  +S AL M    ++G T  Q
+Sbjct  2755  LFSPHLVSAALSMA---VEGTTLAQ  2776
+
+
+>BDT63149.1 hypothetical protein [Sicyonia whispovirus]
+Length=297
+
+ Score = 23.7 bits (51),  Expect = 5.4, Method: Composition-based stats.
+ Identities = 8/33 (24%), Positives = 14/33 (42%), Gaps = 4/33 (12%)
+
+Query  94   LSFTEDRKKTYGIEVASVLFSLKAMEASKQRND  126
+              +     + +G EV+      KA  +S + ND
+Sbjct  242  EEYLHTLDRYFGTEVS----QDKAEGSSAEAND  270
+
+
+>BDV50167.1 wsv447-like protein [Chiromantes dehaani nimavirus]
+Length=1775
+
+ Score = 23.7 bits (51),  Expect = 6.6, Method: Composition-based stats.
+ Identities = 9/44 (20%), Positives = 14/44 (32%), Gaps = 3/44 (7%)
+
+Query  22   DISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQL  65
+             +  A+ ML    +G+   Q        +   S  D     Q L
+Sbjct  883  SVFLAMRMLTSIAQGNMRSQ---SMKKEIEEDSPPDAKSLKQSL  923
+
+
+>BDT63101.1 wsv295-like protein [Sicyonia whispovirus]
+Length=287
+
+ Score = 23.3 bits (50),  Expect = 7.1, Method: Composition-based stats.
+ Identities = 8/36 (22%), Positives = 15/36 (42%), Gaps = 2/36 (6%)
+
+Query  277  EDLNSNSADTS-GRSELKDTKVDKVTHKIVLMVNME  311
+             D+   S D     S +  T + +  H  V+ ++ E
+Sbjct  66   SDVYDESGDFLEKVSHMTPTPLGR-FHAAVIEMSEE  100
+
+
+>BDT61698.1 wsv447-like protein [Marsupenaeus japonicus endogenous 
+nimavirus]
+Length=1743
+
+ Score = 23.3 bits (50),  Expect = 8.2, Method: Composition-based stats.
+ Identities = 9/44 (20%), Positives = 13/44 (30%), Gaps = 7/44 (16%)
+
+Query  115  LKAMEASKQRNDGVESK----TAGKRKDTLSLLDDDT---CLVT  151
+                      ND +E K    T     D  + L +D     +V 
+Sbjct  325  NYERNTKNTLNDALEKKSDSNTNKNIVDFFADLSEDISFEKMVL  368
+
+
+
+Lambda      K        H
+   0.315    0.134    0.396 
+
+Gapped
+Lambda      K        H
+   0.267   0.0615    0.140 
+
+Effective search space used: 87032176
+Results from round 0
+
+
+Query= same title
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 serpin variant a                                                   393     5e-138
+s2 serpin variant b                                                   237     5e-77 
+BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogeno...  30.2    0.060 
+BDT63124.1 wsv343-like protein [Sicyonia whispovirus]                 27.1    0.72  
+BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]        24.4    3.5   
+BDT63101.1 wsv295-like protein [Sicyonia whispovirus]                 23.3    7.3   
+
+
+>s1 serpin variant a
+Length=369
+
+ Score = 393 bits (1010),  Expect = 5e-138, Method: Composition-based stats.
+ Identities = 157/365 (43%), Positives = 204/365 (56%), Gaps = 3/365 (1%)
+
+Query  2    NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEG  61
+            NN F   LY  L+K  PD+ +  S L+I+  LA+ YLG +GE   Q     G P LDD+ 
+Sbjct  3    NNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKE  62
+
+Query  62   VHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPH  121
+            +H+  ++LL +L   +KG  LK A R FV +GL  K D   L K Y+ A  ESV F++  
+Sbjct  63   IHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVA  122
+
+Query  122  AAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFD  181
+             A   I +W ++KT GKI+ LL  G+ DP  RLV VNA  FK K K PF  ELT + P  
+Sbjct  123  EAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLH  182
+
+Query  182  VSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKP  241
+            V  G + +V  M Q G F  AE E L  +  ELP KG+  SML +LP E   L   E+  
+Sbjct  183  VDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNR-SMLPILPIEGGMLEEREKSR  241
+
+Query  242  SAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDE  299
+            +AE+ ++ L + K  +V  ++YL KF  ESS DLK+ L+ L I D  +  A  S   S +
+Sbjct  242  TAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSK  301
+
+Query  300  PPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTIL  359
+            P Y SK  HKA+IEV  EG E A AT   IV R P  P +F A RP  FLI D++  +I 
+Sbjct  302  PLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIR  361
+
+Query  360  FPGRV  364
+            F G V
+Sbjct  362  FMGYV  366
+
+
+>s2 serpin variant b
+Length=359
+
+ Score = 237 bits (605),  Expect = 5e-77, Method: Composition-based stats.
+ Identities = 120/361 (33%), Positives = 158/361 (44%), Gaps = 10/361 (3%)
+
+Query  8    DLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL--PWLDDEGVHQA  65
+            DL+ + AK  P +   F  + I+ AL +  LG KG+T  Q+ +  G           HQ 
+Sbjct  2    DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQP  61
+
+Query  66   IKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFA-NPHAAA  124
+             + LL  L        L  A  L V   L+ K  F +  K  Y   V SV F+     A+
+Sbjct  62   FQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEAS  121
+
+Query  125  ATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSE  184
+               N+  E KT GK K  LS   LD  T LV VN I  KG  K PF PE T      V E
+Sbjct  122  KQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLE  179
+
+Query  185  GHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSA  243
+              +V V +M   G  F   +DE L+ Q  EL  K  +  ML +L  +  GL  L +  + 
+Sbjct  180  TETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK-PNADMLRIL-YDEPGLMKLMKATTP  237
+
+Query  244  EKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYV  303
+                  + +  +  V +Y PK  I  + DL +  +   I DL S SA  S     +   V
+Sbjct  238  MTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKV  297
+
+Query  304  SKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGR  363
+             K  HK ++ VN EG E  AA  V  V    S+P  F  +R  L LI D++T  IL  G 
+Sbjct  298  DKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGS  355
+
+Query  364  V  364
+            V
+Sbjct  356  V  356
+
+
+>BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous 
+nimavirus]
+Length=534
+
+ Score = 30.2 bits (68),  Expect = 0.060, Method: Composition-based stats.
+ Identities = 10/45 (22%), Positives = 18/45 (40%), Gaps = 6/45 (13%)
+
+Query  90   VTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEK  134
+            + + L    +   L  N YD   +++ F         IN+W + K
+Sbjct  217  LQEKLKIDRNDLRLINNLYDDEKKAINFH------RKINDWIDMK  255
+
+
+>BDT63124.1 wsv343-like protein [Sicyonia whispovirus]
+Length=4245
+
+ Score = 27.1 bits (60),  Expect = 0.72, Method: Composition-based stats.
+ Identities = 11/55 (20%), Positives = 20/55 (36%), Gaps = 16/55 (29%)
+
+Query  1     ENNDFELDLY--------NQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQ  47
+             EN +   DL+          +         +FS   ++ AL++     +G T  Q
+Sbjct  2730  ENFNLVTDLFVRNKLKAEKHVILSS-----LFSPHLVSAALSMA---VEGTTLAQ  2776
+
+
+>BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]
+Length=718
+
+ Score = 24.4 bits (53),  Expect = 3.5, Method: Composition-based stats.
+ Identities = 20/117 (17%), Positives = 39/117 (33%), Gaps = 16/117 (14%)
+
+Query  29   IAWALALPYLGAKGE---TRH--QLRKALGLPWLDDEGVHQAIKSLLWSLKDW-EKGVHL  82
+            I   LA     ++ +   T    +LR   G     ++    A K++   +          
+Sbjct  173  IRTLLANLAKASREKALPTASTLELRHG-GKNNKKEKHHAPAFKNVGSDIVKVCLSQPVW  231
+
+Query  83   KLARRLFVTKGLT--AKEDFPD---LAKNYYDAHVESVGFANPHAAAATINNWAEEK  134
+             L  R    +       E F +   L +   + + E++  A   A    IN+  +E+
+Sbjct  232  ALVHR----RDFKRGFDEWFENSDNLIRLLNNGNAENINAAMKTAVTKQINDAIKER  284
+
+
+>BDT63101.1 wsv295-like protein [Sicyonia whispovirus]
+Length=287
+
+ Score = 23.3 bits (50),  Expect = 7.3, Method: Composition-based stats.
+ Identities = 8/36 (22%), Positives = 16/36 (44%), Gaps = 2/36 (6%)
+
+Query  283  TDLISPSAGLS-SIWSDEPPYVSKAIHKAIIEVNHE  317
+            +D+   S      +    P  + +  H A+IE++ E
+Sbjct  66   SDVYDESGDFLEKVSHMTPTPLGR-FHAAVIEMSEE  100
+
+
+
+Lambda      K        H
+   0.315    0.134    0.396 
+
+Gapped
+Lambda      K        H
+   0.267   0.0615    0.140 
+
+Effective search space used: 87032176
+
+
+  Database: dbs.faa
+    Posted date:  Oct 25, 2026  12:08 AM
+  Number of letters in database: 341,132
+  Number of sequences in database:  492
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -5,54 +5,39 @@
 //! and has no PSSM version here.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:354
-//! ```c
-//!    gap_align->positionBased = (sbp->psi_matrix != NULL);
-//! ```
 
 use super::rows::PssmRows;
-use crate::algorithm::blastp::gapalign::adjust_subject_range;
+use crate::algorithm::blastp::gapalign::{
+    adjust_subject_range, gap_dp_reserve_band, gap_dp_reserve_initial, BlastGapDp,
+};
 use crate::common::GapEditOp;
+// The traceback's result, which the Smith-Waterman round loop reads (one owner of the loop).
+use crate::core::composition_adjustment::smith_waterman::SwXdropTraceback;
 
-/// NCBI's `MININT` (blast_gapalign.c:58).
+/// NCBI's `MININT` (c++/src/algo/blast/core/blast_gapalign.c:58).
 const MININT: i32 = i32::MIN / 2;
-/// NCBI's `HSP_MAX_WINDOW` (blast_gapalign.h).
+/// NCBI's `HSP_MAX_WINDOW` (c++/include/algo/blast/core/blast_gapalign.h).
 const HSP_MAX_WINDOW: i32 = 11;
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:368-376
-// ```c
-// enum {
-//     SCRIPT_SUB           = eGapAlignSub,     /**< Substitution */
-//     SCRIPT_GAP_IN_A      = eGapAlignDel,     /**< Deletion */
-//     SCRIPT_GAP_IN_B      = eGapAlignIns,     /**< Insertion */
-//     SCRIPT_OP_MASK       = 0x07, /**< Mask for edit script operations */
-//
-//     SCRIPT_EXTEND_GAP_A  = 0x10, /**< continue a gap in A */
-//     SCRIPT_EXTEND_GAP_B  = 0x40  /**< continue a gap in B */
-// };
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:363-376
 const SCRIPT_SUB: u8 = 3;
 const SCRIPT_GAP_IN_A: u8 = 0;
 const SCRIPT_GAP_IN_B: u8 = 6;
 const SCRIPT_OP_MASK: u8 = 0x07;
 const SCRIPT_EXTEND_GAP_A: u8 = 0x10;
 const SCRIPT_EXTEND_GAP_B: u8 = 0x40;
-/// NCBI's `FENCE_SENTRY` (blast_gapalign.h): no protein letter has this value, so a PSSM
+/// NCBI's `FENCE_SENTRY` (c++/include/algo/blast/core/blast_gapalign.h): no protein letter has this value, so a PSSM
 /// alignment never meets it; kept for the statement order of `ALIGN_EX`.
 const FENCE_SENTRY: u8 = 201;
 
-/// The DP cell of NCBI's `BlastGapDP`.
-#[derive(Clone, Copy)]
-struct GapDp {
-    best: i32,
-    best_gap: i32,
-}
-
-/// The memory of the PSSM gapped kernels (`gap_align->dp_mem` and the traceback rows of
-/// `ALIGN_EX`), kept from one alignment to the next as NCBI keeps its `BlastGapAlignStruct`.
-/// NCBI's `dp_mem` grows with `dp_mem_alloc` and its cells are written before they are read;
-/// here the vector holds `N + 2` cells of each extension (the most the DP addresses), so the
-/// values are the same and only the allocation differs.
+/// The memory of the PSSM gapped kernels (`gap_align->dp_mem` with its `dp_mem_alloc`, and the
+/// traceback rows of `ALIGN_EX`), kept from one alignment to the next as NCBI keeps its
+/// `BlastGapAlignStruct`. The DP cells grow with NCBI's window, the band that the X-drop test
+/// reaches (`gap_dp_reserve_initial`, `gap_dp_reserve_band`, blastp's owner of that rule), not
+/// with the subject's letters.
 pub(crate) struct PssmGapScratch {
-    dp: Vec<GapDp>,
+    dp: Vec<BlastGapDp>,
+    /// NCBI's `dp_mem_alloc`.
+    dp_mem_alloc: usize,
     /// The traceback rows of `ALIGN_EX`, one after the other.
     cells: Vec<u8>,
     /// For each row: its first cell in `cells` and its `edit_start_offset`.
@@ -62,25 +47,30 @@ pub(crate) struct PssmGapScratch {
 }
 
 impl PssmGapScratch {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:313-319
     pub(crate) fn new() -> Self {
         Self {
             dp: Vec::new(),
+            dp_mem_alloc: 1000,
             cells: Vec::new(),
             rows: Vec::new(),
             ops: Vec::new(),
         }
     }
+}
 
-    fn reserve_dp(&mut self, n: usize) {
-        if self.dp.len() < n + 2 {
-            self.dp.resize(
-                n + 2,
-                GapDp {
-                    best: MININT,
-                    best_gap: MININT,
-                },
-            );
-        }
+/// NCBI's `num_extra_cells`: how far past the band's last cell the X-drop test can reach. The
+/// sum is taken in `usize`: `pssm_sw_xdrop_traceback`'s doubled X-drop may be `i32::MAX`, where
+/// NCBI's `Int4` sum overflows; the window holds the mathematical count (the DP's values do not
+/// depend on it).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:797-800
+#[inline(always)]
+fn num_extra_cells(x_dropoff: i32, gap_extend: i32, n: usize) -> usize {
+    if gap_extend > 0 {
+        (x_dropoff / gap_extend).max(0) as usize + 3
+    } else {
+        n + 3
     }
 }
 
@@ -109,17 +99,6 @@ fn subject_letter(subject: &[u8], base: usize, n: usize, b_index: usize, reverse
 /// query_offset]` forward.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:839-849
-/// ```c
-///         if (!(gap_align->positionBased)) {
-///             ...
-///         }
-///         else {
-///             if(reversed || reverse_sequence)
-///                 matrix_row = pssm[M - a_index];
-///             else
-///                 matrix_row = pssm[a_index + query_offset];
-///         }
-/// ```
 #[inline(always)]
 fn pssm_row<R: PssmRows>(
     rows: &R,
@@ -141,46 +120,6 @@ fn pssm_row<R: PssmRows>(
 /// window.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3393-3439
-/// ```c
-///     if (q_length <= HSP_MAX_WINDOW) {
-///         max_offset = q_start + q_length/2;
-///         return max_offset;
-///     }
-///
-///     hsp_end = q_start + HSP_MAX_WINDOW;
-///     query_var = query + q_start;
-///     subject_var = subject + s_start;
-///     score=0;
-///     for (index1=q_start; index1<hsp_end; index1++) {
-///         if (!(positionBased))
-///             score += sbp->matrix->data[*query_var][*subject_var];
-///         else
-///             score += sbp->psi_matrix->pssm->data[index1][*subject_var];
-///         query_var++; subject_var++;
-///     }
-///     max_score = score;
-///     max_offset = hsp_end - 1;
-///     hsp_end = q_start + MIN(q_length, s_length);
-///     for (index1=q_start + HSP_MAX_WINDOW; index1<hsp_end; index1++) {
-///         if (!(positionBased)) {
-///             ...
-///         } else {
-///             score -= sbp->psi_matrix->pssm->data[index1-HSP_MAX_WINDOW][*(subject_var-HSP_MAX_WINDOW)];
-///             score += sbp->psi_matrix->pssm->data[index1][*subject_var];
-///         }
-///         if (score > max_score) {
-///             max_score = score;
-///             max_offset = index1;
-///         }
-///         query_var++; subject_var++;
-///     }
-///     if (max_score > 0)
-///        max_offset -= HSP_MAX_WINDOW/2;
-///     else
-///        max_offset = q_start;
-///
-///     return max_offset;
-/// ```
 pub(crate) fn pssm_get_start_for_gapped_alignment<R: PssmRows>(
     rows: &R,
     subject: &[u8],
@@ -225,59 +164,99 @@ pub(crate) fn pssm_get_start_for_gapped_alignment<R: PssmRows>(
     }
 }
 
+/// A gapped start that NCBI's search does not finish: a one-hit HSP of negative length (only
+/// `-window_size 0` makes one) whose first window, the rows from `q_start` (from 0) on, passes the
+/// last row of a PSSM's matrix that ends there (`PssmRows::matrix_rows`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WindowPastPssm {
+    pub(crate) q_start: i32,
+}
+
+impl WindowPastPssm {
+    /// LOSAT's refusal of the start in `program`'s search (`PSIBLAST`, `DELTABLAST`, `TBLASTN
+    /// -in_pssm`; PD-LOSAT-NCBI-DEFECTS, rule 3: NCBI reads past its matrix there): after NCBI's
+    /// prolog and the reports before it (the rounds before, the batches before), as every refusal
+    /// of a step where NCBI's search crashes (`blastinput::app::ErrorAfterBatchReports`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn refusal(self, program: &str) -> anyhow::Error {
+        anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
+            "{program} with -window_size 0: a one-hit alignment of negative length at query position {} would read past the PSSM (NCBI BLAST+ reads past its matrix there), which LOSAT does not support",
+            i64::from(self.q_start) + 1
+        )))
+    }
+}
+
+/// The first `WindowPastPssm` of a search of several subjects, by the subjects' order (each
+/// subject's search notes its own, on any thread): the one NCBI's search, which takes the
+/// subjects in turn, meets first.
+#[derive(Debug, Default)]
+pub(crate) struct FirstWindowPast(std::sync::Mutex<Option<(usize, WindowPastPssm)>>);
+
+impl FirstWindowPast {
+    /// Notes `past`, met in the search of the subject `s_idx`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn note(&self, s_idx: usize, past: WindowPastPssm) {
+        let mut first = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if first.is_none_or(|(noted, _)| s_idx < noted) {
+            *first = Some((s_idx, past));
+        }
+    }
+
+    /// The refusal of the first start noted (`WindowPastPssm::refusal` of `program`), if any.
+    pub(crate) fn check(&self, program: &str) -> anyhow::Result<()> {
+        match *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            Some((_, past)) => Err(past.refusal(program)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `pssm_get_start_for_gapped_alignment` of a PSSM search's HSP, or `WindowPastPssm` where the
+/// PSSM's matrix ends after its last row (`PssmRows::matrix_rows`: a query's PSSM, in psiblast's
+/// and deltablast's PSSM rounds and TBLASTN's `-in_pssm`) and the first window of a one-hit HSP of
+/// negative `length` passes that row: NCBI reads `data[q_start + i]` there for every row of the
+/// window, past its matrix's rows, and its search crashes or reads undefined memory. The matrix's
+/// rows are the PSSM's columns, which with psiblast's `-query_loc` in rounds 2 and later go on past
+/// the query (the range) to the record's last letter (`QueryPssm::of_range`): a window past the
+/// range and inside the record reads those rows and keeps its start, as NCBI's does. RPS-BLAST's
+/// searches do not run this check (`PssmRows::matrix_rows`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3405-3416
+#[inline(always)]
+pub(crate) fn pssm_gapped_start<R: PssmRows>(
+    rows: &R,
+    subject: &[u8],
+    q_start: i32,
+    length: i32,
+    s_start: i32,
+) -> Result<i32, WindowPastPssm> {
+    if length < 0
+        && rows.matrix_rows().is_some_and(|matrix_rows| {
+            i64::from(q_start) + i64::from(HSP_MAX_WINDOW) > matrix_rows as i64
+        })
+    {
+        return Err(WindowPastPssm { q_start });
+    }
+    Ok(pssm_get_start_for_gapped_alignment(
+        rows, subject, q_start, length, s_start,
+    ))
+}
+
 /// `BlastGetOffsetsForGappedAlignment` with a PSSM: the traceback's start for an HSP whose gapped
 /// start is not set, or `None` when no window scores above 0. The windows read 11 letters from
 /// the HSP's starts and ends; a window outside the subject gives no start (as for BLASTP, this is
 /// not reached: a preliminary gapped start is never both 0).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3248-3320
-/// ```c
-///     if (q_length <= HSP_MAX_WINDOW) {
-///         *q_retval = q_start + q_length/2;
-///         *s_retval = s_start + q_length/2;
-///         return TRUE;
-///     }
-///
-///     hsp_end = q_start + HSP_MAX_WINDOW;
-///     ...
-///         else
-///             score += sbp->psi_matrix->pssm->data[index1][*subject_var];
-///     ...
-///     hsp_end = q_start + MIN(q_length, s_length);
-///     for (index1=q_start + HSP_MAX_WINDOW; index1<hsp_end; index1++) {
-///         ...
-///         } else {
-///             score -= sbp->psi_matrix->pssm->data[index1-HSP_MAX_WINDOW][*(subject_var-HSP_MAX_WINDOW)];
-///             score += sbp->psi_matrix->pssm->data[index1][*subject_var];
-///         }
-///     ...
-///     if (max_score > 0)
-///     {
-///         *q_retval = max_offset;
-///         *s_retval = (max_offset - q_start) + s_start;
-///         return TRUE;
-///     }
-///     else  /* Test the window around the ends of the HSP. */
-///     {
-///         score=0;
-///         query_var = query + q_start + q_length - HSP_MAX_WINDOW;
-///         subject_var = subject + s_start + s_length - HSP_MAX_WINDOW;
-///         for (index1=hsp->query.end-HSP_MAX_WINDOW; index1<hsp->query.end; index1++) {
-///             if (!(positionBased))
-///                 score += sbp->matrix->data[*query_var][*subject_var];
-///             else
-///                 score += sbp->psi_matrix->pssm->data[index1][*subject_var];
-///             query_var++; subject_var++;
-///         }
-///         if (score > 0)
-///         {
-///             *q_retval = hsp->query.end - HSP_MAX_WINDOW/2;
-///             *s_retval = hsp->subject.end - HSP_MAX_WINDOW/2;
-///             return TRUE;
-///         }
-///     }
-///     return FALSE;
-/// ```
 pub(crate) fn pssm_get_offsets_for_gapped_alignment<R: PssmRows>(
     rows: &R,
     subject: &[u8],
@@ -294,6 +273,9 @@ pub(crate) fn pssm_get_offsets_for_gapped_alignment<R: PssmRows>(
     let score_at = |q: i32, s: i32| -> Option<i32> {
         let row = (q >= 0 && (q as usize) < rows.len()).then(|| rows.row(q as usize))?;
         let s = subject.get(usize::try_from(s).ok()?)?;
+        if rows.reads_by_letter(row) {
+            rows.letters_read(row, std::iter::once(*s));
+        }
         Some(row[*s as usize])
     };
     let mut score = 0;
@@ -333,108 +315,6 @@ pub(crate) fn pssm_get_offsets_for_gapped_alignment<R: PssmRows>(
 /// subject is read from `s_base + 1` up.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:776-985
-/// ```c
-///     *a_offset = 0;
-///     *b_offset = 0;
-///     gap_open = score_params->gap_open;
-///     gap_extend = score_params->gap_extend;
-///     gap_open_extend = gap_open + gap_extend;
-///     x_dropoff = gap_align->gap_x_dropoff;
-///
-///     if (x_dropoff < gap_open_extend)
-///         x_dropoff = gap_open_extend;
-///
-///     if(N <= 0 || M <= 0)
-///         return 0;
-///     ...
-///     if (gap_extend > 0)
-///         num_extra_cells = x_dropoff / gap_extend + 3;
-///     else
-///         num_extra_cells = N + 3;
-///     ...
-///     score = -gap_open_extend;
-///     score_array[0].best = 0;
-///     score_array[0].best_gap = -gap_open_extend;
-///
-///     for (i = 1; i <= N; i++) {
-///         if (score < -x_dropoff)
-///             break;
-///
-///         score_array[i].best = score;
-///         score_array[i].best_gap = score - gap_open_extend;
-///         score -= gap_extend;
-///     }
-///
-///     b_size = i;
-///     best_score = 0;
-///     first_b_index = 0;
-///     ...
-///     for (a_index = 1; a_index <= M; a_index++) {
-///         ...
-///         score = MININT;
-///         score_gap_row = MININT;
-///         last_b_index = first_b_index;
-///
-///         for (b_index = first_b_index; b_index < b_size; b_index++) {
-///
-///             b_ptr += b_increment;
-///             score_gap_col = score_array[b_index].best_gap;
-///             next_score = score_array[b_index].best + matrix_row[ *b_ptr ];
-///
-///             if (score < score_gap_col)
-///                 score = score_gap_col;
-///
-///             if (score < score_gap_row)
-///                 score = score_gap_row;
-///
-///             if (best_score - score > x_dropoff) {
-///                 if (b_index == first_b_index)
-///                     first_b_index++;
-///                 else
-///                     score_array[b_index].best = MININT;
-///             }
-///             else {
-///                 last_b_index = b_index;
-///                 if (score > best_score) {
-///                     best_score = score;
-///                     *a_offset = a_index;
-///                     *b_offset = b_index;
-///                 }
-///                 score_gap_row -= gap_extend;
-///                 score_gap_col -= gap_extend;
-///                 score_array[b_index].best_gap = MAX(score - gap_open_extend,
-///                                                     score_gap_col);
-///                 score_gap_row = MAX(score - gap_open_extend, score_gap_row);
-///                 score_array[b_index].best = score;
-///             }
-///
-///             score = next_score;
-///         }
-///
-///         if (first_b_index == b_size)
-///             break;
-///         ...
-///         if (last_b_index < b_size - 1) {
-///             b_size = last_b_index + 1;
-///         }
-///         else {
-///             while (score_gap_row >= (best_score - x_dropoff) && b_size <= N) {
-///                 score_array[b_size].best = score_gap_row;
-///                 score_array[b_size].best_gap = score_gap_row - gap_open_extend;
-///                 score_gap_row -= gap_extend;
-///                 b_size++;
-///             }
-///         }
-///
-///         if (b_size <= N) {
-///             score_array[b_size].best = MININT;
-///             score_array[b_size].best_gap = MININT;
-///             b_size++;
-///         }
-///     }
-///
-///     return best_score;
-/// ```
 /// The direction is a constant (`REVERSE`, one function for each), and each row reads its columns
 /// in three runs (series PR, item PS12s, D5): before, inside and after the columns whose subject
 /// letter is in `subject` (`subject_columns`, once per call), the runs outside reading 0, the
@@ -461,9 +341,12 @@ fn semi_gapped_align_score_only<R: PssmRows, const REVERSE: bool>(
     if n == 0 || m == 0 {
         return (0, 0, 0);
     }
-    scratch.reserve_dp(n);
-    // The cells the DP addresses: 0 to N + 1 (`b_size` is at most N + 1).
-    let dp = &mut scratch.dp[..n + 2];
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:797-807
+    let extra = num_extra_cells(x_dropoff, gap_extend, n);
+    let PssmGapScratch {
+        dp, dp_mem_alloc, ..
+    } = scratch;
+    gap_dp_reserve_initial(dp, dp_mem_alloc, extra, n);
     // The subject letters of the DP's columns, taken once (D5 of PS12s): column `b_index` reads
     // `subject_letter(subject, s_base, n, b_index, REVERSE)`, which is a letter of `subject` for
     // the columns `inside` and 0 (the sentinel's value, NCBI's read past it) for the others.
@@ -501,8 +384,10 @@ fn semi_gapped_align_score_only<R: PssmRows, const REVERSE: bool>(
         let lo = inside.start.clamp(start, end);
         let hi = inside.end.clamp(lo, end);
         {
+            // The row's cells, taken once the window has grown (between rows only).
+            let row = &mut dp[..end];
             // One cell of the row (the statements of NCBI's inner loop, in its order).
-            let mut cell = |b_index: usize, dp_cell: &mut GapDp, letter: u8| {
+            let mut cell = |b_index: usize, dp_cell: &mut BlastGapDp, letter: u8| {
                 let mut score_gap_col = dp_cell.best_gap;
                 let next_score = dp_cell.best + matrix_row[letter as usize];
                 if score < score_gap_col {
@@ -531,12 +416,12 @@ fn semi_gapped_align_score_only<R: PssmRows, const REVERSE: bool>(
                 }
                 score = next_score;
             };
-            for (b_index, dp_cell) in (start..lo).zip(&mut dp[start..lo]) {
+            for (b_index, dp_cell) in (start..lo).zip(&mut row[start..lo]) {
                 cell(b_index, dp_cell, 0);
             }
             if lo < hi {
                 let width = hi - lo;
-                let cells = &mut dp[lo..hi];
+                let cells = &mut row[lo..hi];
                 if REVERSE {
                     // Column `b` reads `letters[n - 1 - b]`: the run reads its letters backward.
                     let run = &letters[n - hi..n - lo];
@@ -550,7 +435,7 @@ fn semi_gapped_align_score_only<R: PssmRows, const REVERSE: bool>(
                     }
                 }
             }
-            for (b_index, dp_cell) in (hi..end).zip(&mut dp[hi..end]) {
+            for (b_index, dp_cell) in (hi..end).zip(&mut row[hi..end]) {
                 cell(b_index, dp_cell, 0);
             }
         }
@@ -561,6 +446,8 @@ fn semi_gapped_align_score_only<R: PssmRows, const REVERSE: bool>(
         if first_b_index == b_size {
             break;
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:923-931
+        gap_dp_reserve_band(dp, dp_mem_alloc, last_b_index, extra, n);
         if last_b_index + 1 < b_size {
             b_size = last_b_index + 1;
         } else {
@@ -623,66 +510,6 @@ pub(crate) struct PssmScoreOnly {
 /// `subject->length`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4245-4347
-/// ```c
-///       q_length = init_hsp->offsets.qs_offsets.q_off + 1;
-///       s_length = init_hsp->offsets.qs_offsets.s_off + 1;
-///       query = query_blk->sequence;
-///       subject = subject_blk->sequence;
-///    ...
-///    AdjustSubjectRange(&s_length, &subject_length, q_length, query_length,
-///                       &subject_shift);
-///
-///    found_start = FALSE;
-///    found_end = FALSE;
-///
-///    /* Looking for "left" score */
-///    score_left = 0;
-///    if (q_length != 0 && s_length != 0) {
-///       found_start = TRUE;
-///       ...
-///             score_left = Blast_SemiGappedAlign(query, subject+subject_shift,
-///                                    q_length, s_length,
-///                                    &private_q_start, &private_s_start, TRUE,
-///                                    NULL, gap_align, score_params,
-///                                    init_hsp->offsets.qs_offsets.q_off,
-///                                    FALSE, TRUE,
-///                                    fence_hit);
-///       gap_align->query_start = q_length - private_q_start;
-///       gap_align->subject_start = s_length - private_s_start + subject_shift;
-///    }
-///
-///    score_right = 0;
-///    if (q_length < query_length && s_length < subject_length) {
-///       found_end = TRUE;
-///       ...
-///             score_right = Blast_SemiGappedAlign(
-///                                    query+init_hsp->offsets.qs_offsets.q_off,
-///                                    subject+init_hsp->offsets.qs_offsets.s_off,
-///                                    query_length-q_length,
-///                                    subject_length-s_length,
-///                                    &(gap_align->query_stop),
-///                                    &(gap_align->subject_stop),
-///                                    TRUE, NULL, gap_align, score_params,
-///                                    init_hsp->offsets.qs_offsets.q_off, FALSE,
-///                                    FALSE,
-///                                    fence_hit);
-///          ...
-///          gap_align->query_stop += init_hsp->offsets.qs_offsets.q_off + 1;
-///          gap_align->subject_stop += init_hsp->offsets.qs_offsets.s_off + 1;
-///       }
-///    }
-///
-///    if (found_start == FALSE) {  /* impossible for in-frame */
-///       gap_align->query_start = init_hsp->offsets.qs_offsets.q_off;
-///       gap_align->subject_start = init_hsp->offsets.qs_offsets.s_off;
-///    }
-///    if (found_end == FALSE) {    /* impossible for out-of-frame */
-///       gap_align->query_stop = init_hsp->offsets.qs_offsets.q_off;
-///       gap_align->subject_stop = init_hsp->offsets.qs_offsets.s_off;
-///    }
-///
-///    gap_align->score = score_right+score_left;
-/// ```
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pssm_score_only_gapped_alignment<R: PssmRows>(
     rows: &R,
@@ -749,166 +576,10 @@ pub(crate) fn pssm_score_only_gapped_alignment<R: PssmRows>(
 /// as `GapPrelimEditBlockAdd` writes them, from the best cell back to the start).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:420-735
-/// ```c
-///     if(N <= 0 || M <= 0)
-///         return 0;
-///     ...
-///     for (i = 1; i <= N; i++) {
-///         if (score < -x_dropoff)
-///             break;
-///
-///         score_array[i].best = score;
-///         score_array[i].best_gap = score - gap_open_extend;
-///         score -= gap_extend;
-///         edit_script_row[i] = SCRIPT_GAP_IN_A;
-///     }
-///     state_struct->used = i + 1;
-///     ...
-///     for (a_index = 1; a_index <= M; a_index++) {
-///         ...
-///         edit_script[a_index] = state_struct->state_array +
-///                                 state_struct->used + 1;
-///         edit_start_offset[a_index] = first_b_index;
-///
-///         /* the inner loop assumes the current traceback
-///            row begins at offset zero of B */
-///
-///         edit_script_row = edit_script[a_index] - first_b_index;
-///         orig_b_index = first_b_index;
-///         ...
-///         for (b_index = first_b_index; b_index < b_size; b_index++) {
-///             int matrix_index = 0;
-///
-///             b_ptr += b_increment;
-///             score_gap_col = score_array[b_index].best_gap;
-///
-///             matrix_index = *b_ptr;
-///
-///             if (matrix_index == FENCE_SENTRY) {
-///                 if (fence_hit) {
-///                     *fence_hit = 1;
-///                 }
-///                 break;
-///             }
-///
-///             next_score = score_array[b_index].best + matrix_row[ *b_ptr ];
-///
-///             script = SCRIPT_SUB;
-///             script_col = SCRIPT_EXTEND_GAP_B;
-///             script_row = SCRIPT_EXTEND_GAP_A;
-///
-///             if (score < score_gap_col) {
-///                 script = SCRIPT_GAP_IN_B;
-///                 score = score_gap_col;
-///             }
-///             if (score < score_gap_row) {
-///                 script = SCRIPT_GAP_IN_A;
-///                 score = score_gap_row;
-///             }
-///
-///             if (best_score - score > x_dropoff) {
-///
-///                 if (first_b_index == b_index)
-///                     first_b_index++;
-///                 else
-///                     score_array[b_index].best = MININT;
-///             }
-///             else {
-///                 last_b_index = b_index;
-///                 if (score > best_score) {
-///                     best_score = score;
-///                     *a_offset = a_index;
-///                     *b_offset = b_index;
-///                 }
-///
-///                 score_gap_row -= gap_extend;
-///                 score_gap_col -= gap_extend;
-///                 if (score_gap_col < (score - gap_open_extend)) {
-///                     score_array[b_index].best_gap = score - gap_open_extend;
-///                 }
-///                 else {
-///                     score_array[b_index].best_gap = score_gap_col;
-///                     script += script_col;
-///                 }
-///
-///                 if (score_gap_row < (score - gap_open_extend))
-///                     score_gap_row = score - gap_open_extend;
-///                 else
-///                     script += script_row;
-///
-///                 score_array[b_index].best = score;
-///             }
-///
-///             score = next_score;
-///             edit_script_row[b_index] = script;
-///         }
-///
-///         if (first_b_index == b_size || (fence_hit && *fence_hit))
-///             break;
-///         ...
-///         if (last_b_index < b_size - 1) {
-///             b_size = last_b_index + 1;
-///         }
-///         else {
-///             while (score_gap_row >= (best_score - x_dropoff) && b_size <= N) {
-///
-///                 score_array[b_size].best = score_gap_row;
-///                 score_array[b_size].best_gap = score_gap_row - gap_open_extend;
-///                 score_gap_row -= gap_extend;
-///                 edit_script_row[b_size] = SCRIPT_GAP_IN_A;
-///                 b_size++;
-///             }
-///         }
-///         ...
-///         if (b_size <= N) {
-///             score_array[b_size].best = MININT;
-///             score_array[b_size].best_gap = MININT;
-///             b_size++;
-///         }
-///     }
-///
-///     a_index = *a_offset;
-///     b_index = *b_offset;
-///     script = SCRIPT_SUB;
-///
-///     if (fence_hit && *fence_hit)
-///         goto done;
-///
-///     while (a_index > 0 || b_index > 0) {
-///         next_script =
-///             edit_script[a_index][b_index - edit_start_offset[a_index]];
-///
-///         switch(script) {
-///         case SCRIPT_GAP_IN_A:
-///             script = next_script & SCRIPT_OP_MASK;
-///             if (next_script & SCRIPT_EXTEND_GAP_A)
-///                 script = SCRIPT_GAP_IN_A;
-///             break;
-///
-///         case SCRIPT_GAP_IN_B:
-///             script = next_script & SCRIPT_OP_MASK;
-///             if (next_script & SCRIPT_EXTEND_GAP_B)
-///                 script = SCRIPT_GAP_IN_B;
-///             break;
-///
-///         default:
-///             script = next_script & SCRIPT_OP_MASK;
-///             break;
-///         }
-///
-///         if (script == SCRIPT_GAP_IN_A) {
-///             b_index--;
-///         }
-///         else if (script == SCRIPT_GAP_IN_B) {
-///             a_index--;
-///         }
-///         else {
-///             a_index--;
-///             b_index--;
-///         }
-///         GapPrelimEditBlockAdd(edit_block, (EGapAlignOpType)script, 1);
-///     }
-/// ```
+/// Each row takes its DP cells and its traceback cells as two slices once the window has grown
+/// (it grows between rows only), and its loop walks them together: their pointers and lengths
+/// stay in registers and the cells need no bounds checks. The statements, their order and the
+/// values are NCBI's.
 #[allow(clippy::too_many_arguments)]
 fn align_ex<R: PssmRows>(
     rows: &R,
@@ -929,13 +600,16 @@ fn align_ex<R: PssmRows>(
     if n == 0 || m == 0 {
         return (0, 0, 0, Vec::new());
     }
-    scratch.reserve_dp(n);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:457-468
+    let extra = num_extra_cells(x_dropoff, gap_extend, n);
     let PssmGapScratch {
         dp,
+        dp_mem_alloc,
         cells,
         rows: trace_rows,
         ops,
     } = scratch;
+    gap_dp_reserve_initial(dp, dp_mem_alloc, extra, n);
     cells.clear();
     trace_rows.clear();
     // Row 0 (`edit_script[0]`): its cells 1.. are gaps in A; cell 0 is never read.
@@ -968,15 +642,27 @@ fn align_ex<R: PssmRows>(
         let mut score = MININT;
         let mut score_gap_row = MININT;
         let mut last_b_index = first_b_index;
-        let mut b_index = first_b_index;
-        while b_index < b_size {
+        // The column of the row's last new best score (NCBI's `*a_offset = a_index; *b_offset =
+        // b_index` at each one), `usize::MAX` while the row has none.
+        let mut row_best = usize::MAX;
+        // The end of the columns read: `b_size`, or the fence's column.
+        let mut b_end = b_size;
+        // `edit_script_row[orig_b_index..b_size]` and `score_array[orig_b_index..b_size]`
+        // (`orig_b_index` is below `b_size`: a row that leaves none ends the loop below).
+        let width = b_size - orig_b_index;
+        cells.resize(row_start + width, SCRIPT_SUB);
+        let row_scripts = &mut cells[row_start..row_start + width];
+        let row_cells = &mut dp[orig_b_index..b_size];
+        for (k, (dp_cell, script_cell)) in row_cells.iter_mut().zip(row_scripts).enumerate() {
+            let b_index = orig_b_index + k;
             let letter = subject_letter(subject, s_base, n, b_index, reverse);
-            let mut score_gap_col = dp[b_index].best_gap;
+            let mut score_gap_col = dp_cell.best_gap;
             if letter == FENCE_SENTRY {
                 *fence_hit = true;
+                b_end = b_index;
                 break;
             }
-            let next_score = dp[b_index].best + matrix_row[letter as usize];
+            let next_score = dp_cell.best + matrix_row[letter as usize];
             let mut script = SCRIPT_SUB;
             if score < score_gap_col {
                 script = SCRIPT_GAP_IN_B;
@@ -990,21 +676,20 @@ fn align_ex<R: PssmRows>(
                 if first_b_index == b_index {
                     first_b_index += 1;
                 } else {
-                    dp[b_index].best = MININT;
+                    dp_cell.best = MININT;
                 }
             } else {
                 last_b_index = b_index;
                 if score > best_score {
                     best_score = score;
-                    a_offset = a_index;
-                    b_offset = b_index;
+                    row_best = b_index;
                 }
                 score_gap_row -= gap_extend;
                 score_gap_col -= gap_extend;
                 if score_gap_col < (score - gap_open_extend) {
-                    dp[b_index].best_gap = score - gap_open_extend;
+                    dp_cell.best_gap = score - gap_open_extend;
                 } else {
-                    dp[b_index].best_gap = score_gap_col;
+                    dp_cell.best_gap = score_gap_col;
                     script += SCRIPT_EXTEND_GAP_B;
                 }
                 if score_gap_row < (score - gap_open_extend) {
@@ -1012,15 +697,28 @@ fn align_ex<R: PssmRows>(
                 } else {
                     script += SCRIPT_EXTEND_GAP_A;
                 }
-                dp[b_index].best = score;
+                dp_cell.best = score;
             }
             score = next_score;
-            cells.push(script);
-            b_index += 1;
+            *script_cell = script;
+        }
+        if row_best != usize::MAX {
+            a_offset = a_index;
+            b_offset = row_best;
+        }
+        // The letters of the cells this row read (before the band's end or the fence), for a row
+        // whose letters are read one by one (`PssmRows::reads_by_letter`).
+        if rows.reads_by_letter(matrix_row) {
+            rows.letters_read(
+                matrix_row,
+                (orig_b_index..b_end).map(|b| subject_letter(subject, s_base, n, b, reverse)),
+            );
         }
         if first_b_index == b_size || *fence_hit {
             break;
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:641-649
+        gap_dp_reserve_band(dp, dp_mem_alloc, last_b_index, extra, n);
         if last_b_index + 1 < b_size {
             b_size = last_b_index + 1;
         } else {
@@ -1083,34 +781,95 @@ fn align_ex<R: PssmRows>(
     (a_offset, b_offset, best_score, edit_ops)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/phi_gapalign.c:671-736
+/// PHI-BLAST's score-only extension (`phi_search::align`): `semi_gapped_align_score_only` with the
+/// rows of the query's score matrix, whose cells NCBI's matrix branch reads when the call's query
+/// offset is its query pointer's (DESIGN_ps8 §2.1). Returns (`*a_offset`, `*b_offset`, score).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn phi_score_only(
+    rows: &super::rows::QueryPssm,
+    m: usize,
+    query_offset: usize,
+    subject: &[u8],
+    s_base: usize,
+    n: usize,
+    gap_open: i32,
+    gap_extend: i32,
+    x_drop: i32,
+    reverse: bool,
+    scratch: &mut PssmGapScratch,
+) -> (usize, usize, i32) {
+    if reverse {
+        semi_gapped_align_score_only::<super::rows::QueryPssm, true>(
+            rows,
+            m,
+            query_offset,
+            subject,
+            s_base,
+            n,
+            gap_open,
+            gap_extend,
+            x_drop,
+            scratch,
+        )
+    } else {
+        semi_gapped_align_score_only::<super::rows::QueryPssm, false>(
+            rows,
+            m,
+            query_offset,
+            subject,
+            s_base,
+            n,
+            gap_open,
+            gap_extend,
+            x_drop,
+            scratch,
+        )
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/phi_gapalign.c:831-906
+/// PHI-BLAST's `ALIGN_EX` (`phi_search::align`), with the query's matrix rows; no fence.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn phi_align_ex(
+    rows: &super::rows::QueryPssm,
+    m: usize,
+    query_offset: usize,
+    subject: &[u8],
+    s_base: usize,
+    n: usize,
+    gap_open: i32,
+    gap_extend: i32,
+    x_drop: i32,
+    reverse: bool,
+    scratch: &mut PssmGapScratch,
+) -> (usize, usize, i32, Vec<GapEditOp>) {
+    let mut fence_hit = false;
+    align_ex(
+        rows,
+        m,
+        query_offset,
+        subject,
+        s_base,
+        n,
+        gap_open,
+        gap_extend,
+        x_drop,
+        reverse,
+        scratch,
+        &mut fence_hit,
+    )
+}
+
+/// PHI-BLAST's edit script of its left operations (with the pattern's appended) and right ones.
+pub(crate) fn phi_edit_script(rev: Vec<GapEditOp>, fwd: Vec<GapEditOp>) -> Vec<GapEditOp> {
+    prelim_edit_blocks_to_script(rev, fwd)
+}
+
 /// `Blast_PrelimEditBlockToGapEditScript`: the left extension's operations as they are, then the
 /// right extension's reversed, merging the two last operations when they are of one kind.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2494-2534
-/// ```c
-///    if (fwd_prelim_tback->num_ops > 0 && rev_prelim_tback->num_ops > 0 &&
-///        fwd_prelim_tback->edit_ops[(fwd_prelim_tback->num_ops)-1].op_type ==
-///          rev_prelim_tback->edit_ops[(rev_prelim_tback->num_ops)-1].op_type)
-///      merge_ops = TRUE;
-///    ...
-///    for (i=0; i < rev_prelim_tback->num_ops; i++) {
-///       ...
-///    }
-///
-///    if (fwd_prelim_tback->num_ops == 0)
-///       return esp;
-///
-///    if (merge_ops)
-///        esp->num[index-1] += fwd_prelim_tback->edit_ops[(fwd_prelim_tback->num_ops)-1].num;
-///
-///    /* If we merge, then we skip the first one. */
-///    if (merge_ops)
-///       i = fwd_prelim_tback->num_ops - 2;
-///    else
-///       i = fwd_prelim_tback->num_ops - 1;
-///
-///    for (; i >= 0; i--) {
-/// ```
 fn prelim_edit_blocks_to_script(rev: Vec<GapEditOp>, fwd: Vec<GapEditOp>) -> Vec<GapEditOp> {
     let mut esp = rev;
     let merge = match (esp.last_mut(), fwd.last()) {
@@ -1148,73 +907,6 @@ pub(crate) struct PssmTraceback {
 /// absolute query position.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4599-4718
-/// ```c
-///         score_left = ALIGN_EX(query, subject, q_start+1, s_start+1,  &private_q_length, &private_s_length, rev_prelim_tback,
-///                               gap_align,
-///                               score_params, q_start, FALSE /*reversed*/, TRUE /*reverse_sequence*/,
-///              fence_hit);
-///
-///        gap_align->query_start = q_start - private_q_length + 1;
-///        gap_align->subject_start = s_start - private_s_length + 1;
-///     }
-///
-///     score_right = 0;
-///
-///     if ((! (fence_hit && *fence_hit)) &&
-///         (q_start < q_length) &&
-///         (s_start < s_length)) {
-///
-///        found_end = TRUE;
-///        ...
-///             score_right =
-///                ALIGN_EX(query+q_start, subject+s_start,
-///                   q_length-q_start-1, s_length-s_start-1, &private_q_length,
-///                   &private_s_length, fwd_prelim_tback, gap_align,
-///                   score_params, q_start, FALSE, FALSE,
-///                   fence_hit);
-///         }
-///
-///         gap_align->query_stop = q_start + private_q_length + 1;
-///         gap_align->subject_stop = s_start + private_s_length + 1;
-///     }
-///
-///     if (found_end == FALSE) {
-///         gap_align->query_stop = q_start - 1;
-///         gap_align->subject_stop = s_start - 1;
-///     }
-///     ...
-///         GapEditScript *esp = Blast_PrelimEditBlockToGapEditScript(
-///                                                         rev_prelim_tback,
-///                                                         fwd_prelim_tback);
-///         ...
-///         gap_align->edit_script = esp;
-///         if (esp) {
-///             while (esp->size && esp->op_type[0] != eGapAlignSub) {
-///                 score_left += score_params->gap_open +
-///                              esp->num[0] * score_params->gap_extend;
-///
-///                 if (esp->op_type[0] == eGapAlignDel)
-///                     gap_align->subject_start += esp->num[0];
-///                 else
-///                     gap_align->query_start += esp->num[0];
-///                 ...
-///             }
-///             i = esp->size;
-///             while (esp->size && esp->op_type[i-1] != eGapAlignSub) {
-///                 score_right += score_params->gap_open +
-///                              esp->num[i-1] * score_params->gap_extend;
-///
-///                 if (esp->op_type[i-1] == eGapAlignDel)
-///                     gap_align->subject_stop -= esp->num[i-1];
-///                 else
-///                     gap_align->query_stop -= esp->num[i-1];
-///                 ...
-///             }
-///         }
-///     }
-///
-///     gap_align->score = score_right + score_left;
-/// ```
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pssm_gapped_alignment_with_traceback<R: PssmRows>(
     rows: &R,
@@ -1312,9 +1004,9 @@ pub(crate) fn pssm_gapped_alignment_with_traceback<R: PssmRows>(
     }
 }
 
-/// The rows of a PSSM as `ALIGN_EX` reads them from `query_offset = queryStart - 1`
-/// (`s_SWFindFinalEndsUsingXdrop`): its row `a_index` (from 1) is the PSSM's row `start + a_index
-/// - 1`.
+/// The rows of a PSSM as `ALIGN_EX` reads them from a `query_offset` of one less than
+/// `queryStart` (`s_SWFindFinalEndsUsingXdrop`): its row `a_index` (from 1) is the PSSM's row
+/// `start + a_index - 1`.
 struct RowsFrom<'r, R> {
     rows: &'r R,
     start: usize,
@@ -1330,17 +1022,20 @@ impl<R: PssmRows> PssmRows for RowsFrom<'_, R> {
     fn len(&self) -> usize {
         self.rows.len() + 1 - self.start
     }
-}
 
-/// The traceback of a Smith-Waterman alignment (`s_SWFindFinalEndsUsingXdrop`): its extents from
-/// the start in the query and the subject (`*queryAlignmentExtent`, `*matchAlignmentExtent`), the
-/// X-drop alignment's score and its edit script.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SwXdropTraceback {
-    pub(crate) query_extent: i32,
-    pub(crate) match_extent: i32,
-    pub(crate) score: i32,
-    pub(crate) edit_script: Vec<GapEditOp>,
+    #[inline(always)]
+    fn reads_by_letter(&self, row: &[i32; crate::core::blast_util::BLASTAA_SIZE]) -> bool {
+        self.rows.reads_by_letter(row)
+    }
+
+    #[inline(always)]
+    fn letters_read(
+        &self,
+        row: &[i32; crate::core::blast_util::BLASTAA_SIZE],
+        letters: impl Iterator<Item = u8>,
+    ) {
+        self.rows.letters_read(row, letters);
+    }
 }
 
 /// `s_SWFindFinalEndsUsingXdrop` with a PSSM, as `s_NewAlignmentUsingXdrop` calls it: the forward
@@ -1348,51 +1043,14 @@ pub(crate) struct SwXdropTraceback {
 /// rectangle that ends at `(query_end, match_end)` (both included), its X-drop doubled up to two
 /// times while the score stays below the Smith-Waterman `score`, and the edit script of the last
 /// try (`Blast_PrelimEditBlockToGapEditScript` of an empty left part). `subject` is NCBI's
-/// `subject->data - 1`: the letters after one sentinel byte.
+/// `subject->data` less one: the letters after one sentinel byte.
 ///
-/// NCBI's `gap_x_dropoff *= 2` overflows `Int4` above 2^30 (undefined behavior); the doubled value
-/// is kept here as its mathematical value, which saturates at `i32::MAX` without a change:
+/// NCBI's doubling of `gap_x_dropoff` overflows `Int4` above 2^30 (undefined behavior); the doubled
+/// value is kept here as its mathematical value, which saturates at `i32::MAX` without a change:
 /// `ALIGN_EX` compares it with differences of `Int4` scores only.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:844-879
-/// ```c
-///     Int4 XdropAlignScore;         /* alignment score obtained using X-dropoff
-///                                    * method rather than Smith-Waterman */
-///     Int4 doublingCount = 0;       /* number of times X-dropoff had to be
-///                                    * doubled */
-///     Int4 gap_x_dropoff_orig = gap_align->gap_x_dropoff;
-///
-///     GapPrelimEditBlockReset(gap_align->rev_prelim_tback);
-///     GapPrelimEditBlockReset(gap_align->fwd_prelim_tback);
-///     do {
-///         XdropAlignScore =
-///             ALIGN_EX(&(query->data[queryStart]) - 1,
-///                      &(subject->data[matchStart]) - 1,
-///                      queryEnd - queryStart + 1, matchEnd - matchStart + 1,
-///                      queryAlignmentExtent,
-///                      matchAlignmentExtent, gap_align->fwd_prelim_tback,
-///                      gap_align, scoringParams, queryStart - 1, FALSE, FALSE,
-///                      NULL);
-///
-///         gap_align->gap_x_dropoff *= 2;
-///         doublingCount++;
-///         if((XdropAlignScore < score) && (doublingCount < 3)) {
-///             GapPrelimEditBlockReset(gap_align->fwd_prelim_tback);
-///         }
-///     } while((XdropAlignScore < score) && (doublingCount < 3));
-///
-///     gap_align->gap_x_dropoff = gap_x_dropoff_orig;
-///     *newScore = XdropAlignScore;
-/// ```
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1849-1854
-/// ```c
-///     *pqueryEnd = queryStart + queryExtent;
-///     *pmatchEnd = matchStart + matchExtent;
-///
-///     editScript =
-///         Blast_PrelimEditBlockToGapEditScript(gap_align->rev_prelim_tback,
-///                                              gap_align->fwd_prelim_tback);
-/// ```
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:844-883
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1849-1857
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pssm_sw_xdrop_traceback<R: PssmRows>(
     rows: &R,
@@ -1441,391 +1099,5 @@ pub(crate) fn pssm_sw_xdrop_traceback<R: PssmRows>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::algorithm::pssm_search::rows::QueryPssm;
-    use crate::core::blast_util::BLASTAA_SIZE;
-
-    /// A PSSM built from BLOSUM62's rows of `query` (NCBIstdaa): the PSSM kernels must then give
-    /// the alignments of blastp's matrix kernels.
-    fn blosum62_pssm(query: &[u8]) -> QueryPssm {
-        QueryPssm {
-            rows: query
-                .iter()
-                .map(|&q| {
-                    let mut row = [0i32; BLASTAA_SIZE];
-                    for (s, cell) in row.iter_mut().enumerate() {
-                        *cell = crate::utils::matrix::blosum62_score(q, s as u8);
-                    }
-                    row
-                })
-                .collect(),
-        }
-    }
-
-    fn encode(text: &str) -> Vec<u8> {
-        text.bytes()
-            .map(crate::utils::matrix::aa_char_to_ncbistdaa)
-            .collect()
-    }
-
-    // The PSSM kernels on BLOSUM62 rows agree with blastp's matrix kernels (gapalign.rs), which
-    // the BLASTP fixtures check against NCBI: same ends, score and edit script, on a pair with a
-    // gap in each sequence.
-    #[test]
-    fn blosum62_rows_give_blastps_alignments() {
-        let query = encode("MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ");
-        let subject_letters =
-            encode("MKTAYIAKQRQISFVKSHFSRQDLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVKVKVKALPDAQ");
-        let mut subject = subject_letters.clone();
-        subject.push(0);
-        let rows = blosum62_pssm(&query);
-        let mut scratch = PssmGapScratch::new();
-        let (q_off, s_off) = (30usize, 31usize);
-        let ours = pssm_score_only_gapped_alignment(
-            &rows,
-            &subject,
-            subject_letters.len(),
-            q_off,
-            s_off,
-            11,
-            1,
-            38,
-            &mut scratch,
-        );
-        let theirs = crate::algorithm::blastp::gapalign::blastp_score_only_gapped_alignment(
-            &query,
-            &subject_letters,
-            q_off,
-            s_off,
-            crate::config::ScoringMatrix::Blosum62,
-            11,
-            1,
-            38,
-            crate::algorithm::blastp::gapalign::BlastpGappedAlignmentMode::Exact,
-        );
-        assert_eq!(
-            (
-                ours.query_start,
-                ours.query_stop,
-                ours.subject_start,
-                ours.subject_stop,
-                ours.score
-            ),
-            (
-                theirs.query_start,
-                theirs.query_stop,
-                theirs.subject_start,
-                theirs.subject_stop,
-                theirs.score
-            )
-        );
-        let traced = pssm_gapped_alignment_with_traceback(
-            &rows,
-            &subject,
-            subject_letters.len(),
-            q_off,
-            s_off,
-            11,
-            1,
-            64,
-            &mut scratch,
-        );
-        let reference = crate::algorithm::blastp::gapalign::blast_gapped_alignment_with_traceback(
-            &query,
-            &subject_letters,
-            q_off,
-            s_off,
-            crate::config::ScoringMatrix::Blosum62,
-            None,
-            11,
-            1,
-            64,
-        )
-        .expect("an alignment");
-        assert_eq!(traced.query_start, reference.query_start);
-        assert_eq!(traced.query_stop, reference.query_stop);
-        assert_eq!(traced.subject_start, reference.subject_start);
-        assert_eq!(traced.subject_stop, reference.subject_stop);
-        assert_eq!(traced.score, reference.score);
-        assert_eq!(traced.edit_script, reference.edit_script);
-        assert!(traced
-            .edit_script
-            .iter()
-            .any(|op| matches!(op, GapEditOp::Del(_))));
-    }
-
-    // NCBI's `ALIGN_EX` (quoted at `semi_gapped_align_score_only`) raises an X-drop below the
-    // gap costs to `gap_open_extend`: X-drops of 0 and below (RPS-BLAST's `-xdrop_gap 0`, `-1`)
-    // align as the cost itself does, in `Int4` arithmetic.
-    #[test]
-    fn x_drops_at_or_below_zero_align_as_the_gap_costs() {
-        let query = encode("MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ");
-        let subject_letters =
-            encode("MKTAYIAKQRQISFVKSHFSRQDLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVKVKVKALPDAQ");
-        let mut subject = subject_letters.clone();
-        subject.push(0);
-        let rows = blosum62_pssm(&query);
-        let mut scratch = PssmGapScratch::new();
-        let (q_off, s_off) = (30usize, 31usize);
-        let score_only = |x_drop: i32, scratch: &mut PssmGapScratch| {
-            let found = pssm_score_only_gapped_alignment(
-                &rows,
-                &subject,
-                subject_letters.len(),
-                q_off,
-                s_off,
-                11,
-                1,
-                x_drop,
-                scratch,
-            );
-            (
-                found.query_start,
-                found.query_stop,
-                found.subject_start,
-                found.subject_stop,
-                found.score,
-            )
-        };
-        let traced = |x_drop: i32, scratch: &mut PssmGapScratch| {
-            let found = pssm_gapped_alignment_with_traceback(
-                &rows,
-                &subject,
-                subject_letters.len(),
-                q_off,
-                s_off,
-                11,
-                1,
-                x_drop,
-                scratch,
-            );
-            (
-                found.query_start,
-                found.query_stop,
-                found.subject_start,
-                found.subject_stop,
-                found.score,
-                found.edit_script,
-            )
-        };
-        let at_cost = score_only(12, &mut scratch);
-        let traced_at_cost = traced(12, &mut scratch);
-        for x_drop in [0, -1, -200, i32::MIN] {
-            assert_eq!(score_only(x_drop, &mut scratch), at_cost, "{x_drop}");
-            assert_eq!(traced(x_drop, &mut scratch), traced_at_cost, "{x_drop}");
-        }
-        // The cost is a real X-drop: a larger one can find more.
-        assert!(score_only(38, &mut scratch).4 >= at_cost.4);
-    }
-
-    #[test]
-    fn gapped_start_is_the_middle_of_the_best_window() {
-        let query = encode("AAAAAAAAAAWWWWWWWWWWWWAAAA");
-        let rows = blosum62_pssm(&query);
-        // The subject equals the query: the windows grow to the first all-W one (ending at 20).
-        let start = pssm_get_start_for_gapped_alignment(&rows, &query, 0, 26, 0);
-        assert_eq!(start, 20 - HSP_MAX_WINDOW / 2);
-        // A short HSP starts at its middle.
-        assert_eq!(
-            pssm_get_start_for_gapped_alignment(&rows, &query, 4, 10, 4),
-            9
-        );
-    }
-
-    /// The score-only DP before D5 of PS12s (`reverse` a value, each column's letter read by
-    /// `subject_letter`): the reference that `semi_gapped_align_score_only` must equal.
-    #[allow(clippy::too_many_arguments)]
-    fn score_only_reference<R: PssmRows>(
-        rows: &R,
-        m: usize,
-        query_offset: usize,
-        subject: &[u8],
-        s_base: usize,
-        n: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        reverse: bool,
-    ) -> (usize, usize, i32) {
-        let gap_open_extend = gap_open + gap_extend;
-        let x_dropoff = x_drop.max(gap_open_extend);
-        if n == 0 || m == 0 {
-            return (0, 0, 0);
-        }
-        let mut dp = vec![
-            GapDp {
-                best: MININT,
-                best_gap: MININT,
-            };
-            n + 2
-        ];
-        let mut score = -gap_open_extend;
-        dp[0].best = 0;
-        dp[0].best_gap = -gap_open_extend;
-        let mut i = 1usize;
-        while i <= n {
-            if score < -x_dropoff {
-                break;
-            }
-            dp[i].best = score;
-            dp[i].best_gap = score - gap_open_extend;
-            score -= gap_extend;
-            i += 1;
-        }
-        let mut b_size = i;
-        let mut best_score = 0i32;
-        let mut a_offset = 0usize;
-        let mut b_offset = 0usize;
-        let mut first_b_index = 0usize;
-        for a_index in 1..=m {
-            let matrix_row = pssm_row(rows, m, a_index, query_offset, reverse);
-            let mut score = MININT;
-            let mut score_gap_row = MININT;
-            let mut last_b_index = first_b_index;
-            let mut b_index = first_b_index;
-            while b_index < b_size {
-                let letter = subject_letter(subject, s_base, n, b_index, reverse);
-                let mut score_gap_col = dp[b_index].best_gap;
-                let next_score = dp[b_index].best + matrix_row[letter as usize];
-                if score < score_gap_col {
-                    score = score_gap_col;
-                }
-                if score < score_gap_row {
-                    score = score_gap_row;
-                }
-                if best_score - score > x_dropoff {
-                    if b_index == first_b_index {
-                        first_b_index += 1;
-                    } else {
-                        dp[b_index].best = MININT;
-                    }
-                } else {
-                    last_b_index = b_index;
-                    if score > best_score {
-                        best_score = score;
-                        a_offset = a_index;
-                        b_offset = b_index;
-                    }
-                    score_gap_row -= gap_extend;
-                    score_gap_col -= gap_extend;
-                    dp[b_index].best_gap = (score - gap_open_extend).max(score_gap_col);
-                    score_gap_row = (score - gap_open_extend).max(score_gap_row);
-                    dp[b_index].best = score;
-                }
-                score = next_score;
-                b_index += 1;
-            }
-            if first_b_index == b_size {
-                break;
-            }
-            if last_b_index + 1 < b_size {
-                b_size = last_b_index + 1;
-            } else {
-                while score_gap_row >= (best_score - x_dropoff) && b_size <= n {
-                    dp[b_size].best = score_gap_row;
-                    dp[b_size].best_gap = score_gap_row - gap_open_extend;
-                    score_gap_row -= gap_extend;
-                    b_size += 1;
-                }
-            }
-            if b_size <= n {
-                dp[b_size].best = MININT;
-                dp[b_size].best_gap = MININT;
-                b_size += 1;
-            }
-        }
-        (a_offset, b_offset, best_score)
-    }
-
-    // D5 of PS12s: the score-only DP with `reverse` a constant and the subject's letters taken
-    // once per call gives the reference's ends and score, on random PSSMs and subjects, both
-    // directions, scratch kept from call to call, and calls whose columns read the sentinel or
-    // past the subject (letter 0): extensions that reach the subject's end, a subject cut short,
-    // a base past it.
-    #[test]
-    fn the_score_only_dp_equals_its_reference() {
-        let mut state = 7u64;
-        let mut next = |bound: u64| -> u64 {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (state >> 33) % bound
-        };
-        let mut scratch = PssmGapScratch::new();
-        for case in 0..3000 {
-            let length = 1 + next(120) as usize;
-            let rows = QueryPssm {
-                rows: (0..length)
-                    .map(|_| {
-                        let mut row = [0i32; BLASTAA_SIZE];
-                        for cell in row.iter_mut() {
-                            *cell = next(16) as i32 - 9;
-                        }
-                        // Matches often score well, so that alignments grow.
-                        row[(next(20) + 1) as usize] = 5 + next(6) as i32;
-                        row
-                    })
-                    .collect(),
-            };
-            let subject_length = next(150) as usize;
-            let mut subject: Vec<u8> = (0..subject_length).map(|_| 1 + next(24) as u8).collect();
-            if next(4) != 0 {
-                subject.push(0);
-            }
-            let m = 1 + next(length as u64) as usize;
-            let query_offset = next((length - m + 1) as u64) as usize;
-            let s_base = next(subject.len() as u64 + 3) as usize;
-            let n = next(subject.len() as u64 + 4) as usize;
-            let (gap_open, gap_extend) = [(11, 1), (1100, 100), (0, 1), (9, 2)][next(4) as usize];
-            let x_drop = [0, 7, 38, 160, 3000][next(5) as usize];
-            for reverse in [false, true] {
-                // The reverse DP reads rows `m - a_index` (0 to m - 1), the forward one rows
-                // `a_index + query_offset` (up to m + query_offset): both inside `length`.
-                if !reverse && m + query_offset >= length {
-                    continue;
-                }
-                let expected = score_only_reference(
-                    &rows,
-                    m,
-                    query_offset,
-                    &subject,
-                    s_base,
-                    n,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    reverse,
-                );
-                let got = if reverse {
-                    semi_gapped_align_score_only::<_, true>(
-                        &rows,
-                        m,
-                        query_offset,
-                        &subject,
-                        s_base,
-                        n,
-                        gap_open,
-                        gap_extend,
-                        x_drop,
-                        &mut scratch,
-                    )
-                } else {
-                    semi_gapped_align_score_only::<_, false>(
-                        &rows,
-                        m,
-                        query_offset,
-                        &subject,
-                        s_base,
-                        n,
-                        gap_open,
-                        gap_extend,
-                        x_drop,
-                        &mut scratch,
-                    )
-                };
-                assert_eq!(got, expected, "case {case} reverse {reverse}");
-            }
-        }
-    }
-}
+#[path = "gapalign_tests.rs"]
+mod tests;

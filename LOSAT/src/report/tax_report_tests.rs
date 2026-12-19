@@ -8,6 +8,20 @@ use crate::seqdb::taxdb::LazyTaxDb;
 use crate::seqdb::SearchPath;
 use std::path::{Path, PathBuf};
 
+/// `organism_report` of HSPs whose Seq-aligns all read, ended with the report's text.
+fn report_of(
+    hsps: &[TaxHsp],
+    subjects: &dyn TaxSubjects,
+    lookups: &mut TaxLookups,
+    html: bool,
+) -> Result<(Vec<Step>, Text)> {
+    let (steps, ending) = organism_report(hsps, &[], subjects, lookups, html)?;
+    match ending {
+        Ending::Report(text) => Ok((steps, text)),
+        Ending::Throws(_) => panic!("a report of Seq-aligns that all read does not throw"),
+    }
+}
+
 fn fixture(variant: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/seqdb/taxdb")
@@ -17,14 +31,14 @@ fn fixture(variant: &str) -> PathBuf {
 /// The organism report's names of the taxonomy database in `dir` (as the search path's current
 /// directory and `BLASTDB`), opened at the first lookup.
 fn names_in(dir: &Path) -> TabularNames {
-    let path = SearchPath::new(dir, Some(dir.as_os_str()), None).unwrap();
+    let path = SearchPath::new(dir, Some(dir.as_os_str()), None);
     TabularNames::for_report(
         TaxNamesDb::new(
             std::sync::Arc::new(LazyTaxDb::new(path)),
             None,
             |error: crate::seqdb::SeqDbError, _: &str| anyhow::anyhow!("{error}"),
         ),
-        "blastp",
+        Some("blastp"),
     )
 }
 
@@ -35,7 +49,7 @@ fn names(variant: Option<&str>) -> Option<TabularNames> {
 
 /// The lookups of `names` without a `./.ncbirc` (the test process's directory is not read).
 fn lookups(names: Option<&TabularNames>) -> TaxLookups {
-    TaxLookups::with_registry(names, "BLASTP", None)
+    TaxLookups::with_registry(names, "BLASTP", Some("blastp"), None)
 }
 
 struct Subjects(Vec<Vec<TaxDefline>>);
@@ -68,11 +82,11 @@ fn hsp(subject: usize, evalue: f64, bit_score: f64) -> TaxHsp {
 
 /// The organism report (without the caption and the `Query=` block) and its reads and lookups.
 fn report(
-    subjects: &Subjects,
+    subjects: &dyn TaxSubjects,
     hsps: &[TaxHsp],
     names: Option<&TabularNames>,
 ) -> (Vec<u8>, Vec<Step>) {
-    let (steps, text) = organism_report(hsps, subjects, &mut lookups(names)).unwrap();
+    let (steps, text) = report_of(hsps, subjects, &mut lookups(names), false).unwrap();
     let mut out = Vec::new();
     text.insert_into(
         &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut out)).unwrap(),
@@ -87,7 +101,7 @@ fn looked_up(steps: &[Step]) -> Vec<i32> {
         .iter()
         .filter_map(|step| match step {
             Step::LookUp(taxid) => Some(*taxid),
-            Step::Read(_) => None,
+            Step::Read { .. } => None,
         })
         .collect()
 }
@@ -204,9 +218,15 @@ fn rows_group_by_taxid_in_first_seen_order_with_ncbi_widths() {
         looked_up(&steps),
         [9606, 8888, 10090, 32630, 777, 4932, 12908]
     );
+    // Each read of a subject reads its definition lines again at the first (`title_again`).
     assert_eq!(
         steps.iter().step_by(2).copied().collect::<Vec<_>>(),
-        (0..7).map(Step::Read).collect::<Vec<_>>()
+        (0..7)
+            .map(|subject| Step::Read {
+                subject,
+                title_again: true
+            })
+            .collect::<Vec<_>>()
     );
 }
 
@@ -246,10 +266,16 @@ fn a_subject_whose_lookup_throws_feeds_every_hsp_and_keeps_earlier_rows() {
     assert_eq!(
         steps,
         [
-            Step::Read(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(9606),
             Step::LookUp(777),
-            Step::Read(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(777)
         ]
     );
@@ -290,6 +316,137 @@ fn consecutive_hsps_of_a_found_subject_give_one_row() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034
+/// A database sequence with a definition line without a Seq-id (x1 OID6 of line RG D1c-1c-b:
+/// `NP_000110 g1`, then a line without a Seq-id; 3 HSPs, NCBI BLAST+ 2.17.0 probe `x.bp.x1.o18`
+/// shows `NP_000110 g1` three times): its walk ends before that line and the sequence is taken as
+/// shown, so its row comes once, with its first HSP's scores (approved exception 39 of
+/// PD-LOSAT-NCBI-DEFECTS); its later HSPs read it again, as NCBI's do. A sequence whose first
+/// line has no Seq-id (x1 OID3) writes no row and is read again at each HSP. Both text and HTML
+/// forms follow the same rule.
+#[test]
+fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let refseq = |accession: &str| {
+        vec![ParsedSeqId::Other(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })]
+    };
+    let subject = |lines: Vec<(Vec<ParsedSeqId>, &str, i32)>| {
+        let deflines = lines
+            .into_iter()
+            .map(|(ids, title, taxid)| BlastDefline {
+                ids,
+                title: Some(title.as_bytes().to_vec()),
+                taxid: Some(taxid),
+                ..BlastDefline::default()
+            })
+            .collect();
+        let set = DeflineSet {
+            deflines,
+            utf8: false,
+        };
+        Some(std::sync::Arc::new(ParsedSubject::new(set).unwrap()))
+    };
+    let parsed = [
+        subject(vec![
+            (refseq("NP_000110"), "g1", 9606),
+            (vec![], "g2", 10090),
+        ]),
+        subject(vec![
+            (vec![], "lead", 10090),
+            (refseq("NP_000106"), "delta2", 9606),
+        ]),
+        subject(vec![(refseq("NP_000101"), "alpha", 9606)]),
+    ];
+    let queries = [TaxQuery {
+        title: b"x1",
+        length: 150,
+        hsps: Some(vec![
+            hsp(0, 2.2, 15.4),
+            hsp(0, 5.2, 14.6),
+            hsp(0, 6.8, 14.2),
+            hsp(1, 2.5, 15.2),
+            hsp(1, 4.1, 14.8),
+            hsp(2, 3.0, 15.0),
+        ]),
+    }];
+    let source = crate::report::defline::SourceTaxname::Unnamed;
+    let plain = |subject: usize| TaxPlain::Stored {
+        oid: crate::seqdb::Oid::of_unrestricted(subject as u32),
+        title: b"",
+        source: &source,
+        taxid: 9606,
+    };
+    let table = SubjectTable::new(&queries, &parsed, plain, true, None, "BLASTP");
+    let names = names(Some("of18"));
+    let hsps = queries[0].hsps.as_deref().unwrap();
+    let (out, steps) = report(&table, hsps, names.as_ref());
+    let rows: Vec<&[u8]> = out
+        .split(|&b| b == b'\n')
+        .filter(|row| row.starts_with(b" NP_"))
+        .collect();
+    let want: [&[u8]; 2] = [
+        b" NP_000110 g1                                                                          15.4  2.2     ",
+        b" NP_000101 alpha                                                                       15.0  3.0     ",
+    ];
+    assert_eq!(rows, want, "{}", String::from_utf8_lossy(&out));
+    // The taxid of a line without a Seq-id is never looked up. NCBI reads a subject whose walk
+    // meets such a line again at each of its next HSPs, its definition lines too where the
+    // report shows a line of it (probe `K/kb/i9b2/lbprobe`); the rows are written once.
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::LookUp(9606),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::Read {
+                subject: 1,
+                title_again: false
+            },
+            Step::Read {
+                subject: 1,
+                title_again: false
+            },
+            Step::Read {
+                subject: 2,
+                title_again: true
+            }
+        ]
+    );
+    // HTML form shows the same two rows once each and lists both accessions once in accList.
+    let (html_steps, html_text) =
+        report_of(hsps, &table, &mut lookups(names.as_ref()), true).unwrap();
+    let mut html_bytes = Vec::new();
+    html_text
+        .insert_into(
+            &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut html_bytes)).unwrap(),
+        )
+        .unwrap();
+    let html_str = String::from_utf8_lossy(&html_bytes);
+    assert_eq!(html_steps, steps);
+    assert_eq!(html_str.matches(">NP_000110</a>").count(), 1, "{html_str}");
+    assert_eq!(html_str.matches(">NP_000101</a>").count(), 1, "{html_str}");
+    assert!(
+        html_str.contains("value=\"NP_000110, NP_000101\""),
+        "{html_str}"
+    );
+    assert!(!html_str.contains("NP_000106"), "{html_str}");
+}
+
 #[test]
 fn a_description_width_that_wraps_pads_with_ncbis_runs() {
     // probe `wrap.blastp.s.long_name85.t2.as64` (NCBI 2.17.0, 64 GiB; `.sq` of its stdout): an
@@ -301,13 +458,23 @@ fn a_description_width_that_wraps_pads_with_ncbis_runs() {
     let title = "name-only swissprot id of 85 bytes";
     let subjects = Subjects(vec![vec![line(&label, title, 0)]]);
     let names = names(Some("of18"));
-    let (steps, text) = organism_report(
+    let (steps, text) = report_of(
         &[hsp(0, 7e-63, 180.3)],
         &subjects,
         &mut lookups(names.as_ref()),
+        false,
     )
     .unwrap();
-    assert_eq!(steps, [Step::Read(0), Step::LookUp(0)]);
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::LookUp(0)
+        ]
+    );
     let row = format!(" {label} {title}<SP*4294967262>180   7e-63   \n");
     assert_eq!(
         String::from_utf8(squeezed(&text)).unwrap(),
@@ -392,13 +559,24 @@ fn bl_taxid_in_a_name_is_refused() {
         line("s1", "t", 8889),
     ]]);
     let (out, steps) = report(&unreached, &[hsp(0, 1e-5, 50.0)], Some(&names));
-    assert_eq!(steps, [Step::Read(0)]);
+    assert_eq!(
+        steps,
+        [Step::Read {
+            subject: 0,
+            title_again: false
+        }]
+    );
     assert!(out.ends_with(b"Accession...  Description... Score... E-value... \n"));
     let reached = Subjects(vec![vec![line("s1", "t", 8889)]]);
-    let error = organism_report(&[hsp(0, 1e-5, 50.0)], &reached, &mut lookups(Some(&names)))
-        .err()
-        .unwrap()
-        .to_string();
+    let error = report_of(
+        &[hsp(0, 1e-5, 50.0)],
+        &reached,
+        &mut lookups(Some(&names)),
+        false,
+    )
+    .err()
+    .unwrap()
+    .to_string();
     assert!(error.contains("<@bl_taxid@>"), "{error}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -439,10 +617,25 @@ fn a_title_that_throws_drops_its_subject_before_it_widens() {
         String::from_utf8_lossy(&out),
         String::from_utf8_lossy(&want)
     );
-    // Each HSP of the first subject reads it again.
+    // Each HSP of the first subject reads it again; its title throws before the read again of
+    // its definition lines (`title_again: false`).
     assert_eq!(
         steps,
-        [Step::Read(0), Step::Read(0), Step::Read(1), Step::LookUp(0)]
+        [
+            Step::Read {
+                subject: 0,
+                title_again: false
+            },
+            Step::Read {
+                subject: 0,
+                title_again: false
+            },
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
+            Step::LookUp(0)
+        ]
     );
 }
 
@@ -477,7 +670,7 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
         length: 250,
         hsps: Some(vec![hsp(0, 3e-171, 461.0), hsp(1, 1e-3, 30.0)]),
     }];
-    let report = TaxReport::new(&queries, &subjects, lookups(names.as_ref())).unwrap();
+    let report = TaxReport::new(&queries, &subjects, lookups(names.as_ref()), false).unwrap();
     let reads = vec![vec![
         crate::report::query_warnings::SubjectRead::of_text(0, b"read A\n"),
         crate::report::query_warnings::SubjectRead::of_text(1, b"read B\n"),
@@ -491,6 +684,7 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
                 .unwrap(),
             &mut merged.clone(),
             Some((&mut cursor, 0)),
+            None,
             b"q",
             250,
         )
@@ -506,6 +700,64 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
+#[test]
+fn a_subjects_definition_lines_are_read_twice_at_each_seq_align_before_its_lookups() {
+    // RG-KB 9b-2 (probe `K/kb/i9b2/probe`, `blastp.base.f18`): each read of a subject (its load,
+    // `ExtractBlastDefline`) and the read again at its first line (`GetDisplayIds`) post the title's
+    // replaced bytes, after the load's texts and before the line's lookup; A's HSP after B's reads
+    // A again (B is not A); C's titles come before the lookup of its taxid (99990, whose lookup in
+    // `offset_last_past_end` writes the offset error).
+    let subjects = Subjects(vec![
+        vec![line("AAA00001", "a_title", 9606)],
+        vec![line("BBB00001", "b_title", 9606)],
+        vec![line("CCC00001", "c_title", 99990)],
+    ]);
+    let names = names(Some("offset_last_past_end"));
+    let queries = [TaxQuery {
+        title: b"q",
+        length: 250,
+        hsps: Some(vec![
+            hsp(0, 3e-171, 461.0),
+            hsp(1, 1e-3, 30.0),
+            hsp(0, 1e-2, 28.0),
+            hsp(2, 2e-2, 27.0),
+        ]),
+    }];
+    let report = TaxReport::new(&queries, &subjects, lookups(names.as_ref()), false).unwrap();
+    let reads = vec![vec![crate::report::query_warnings::SubjectRead::of_text(
+        0,
+        b"read A\n",
+    )]];
+    let mut cursor = ReadCursor::new(&reads).unwrap();
+    let mut titles = crate::report::query_warnings::TitleDecodes::default();
+    let ((pa, ta), (pc, tc)) = (title_posts(&["title A"]), title_posts(&["title C"]));
+    titles.insert(0, pa);
+    titles.insert(2, pc);
+    let merged = Merged::default();
+    report
+        .write_query(
+            0,
+            &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut merged.clone()))
+                .unwrap(),
+            &mut merged.clone(),
+            Some((&mut cursor, 0)),
+            Some(&titles),
+            b"q",
+            250,
+        )
+        .unwrap();
+    let merged = String::from_utf8(std::mem::take(&mut *merged.0.lock().unwrap())).unwrap();
+    let start = merged.find("Length=250\n").unwrap() + "Length=250\n".len();
+    let end = merged
+        .find(&format!("\n{}Organism Report", " ".repeat(43)))
+        .unwrap();
+    assert_eq!(
+        &merged[start..end],
+        format!("read A\n{ta}{ta}{ta}{ta}{tc}{tc}Error: [blastp] Error: Offset error at end of taxdb file.\n")
+    );
+}
+
 #[test]
 fn a_refused_title_is_refused_where_ncbi_makes_or_shows_it() {
     let refused = |shown_only| TaxDefline {
@@ -517,10 +769,11 @@ fn a_refused_title_is_refused_where_ncbi_makes_or_shows_it() {
     };
     let names = names(Some("of18"));
     let run = |subject: TaxDefline| {
-        organism_report(
+        report_of(
             &[hsp(0, 1e-5, 50.0)],
             &Subjects(vec![vec![subject]]),
             &mut lookups(names.as_ref()),
+            false,
         )
     };
     // Taxid 777 is not in the database: NCBI drops the row and never shows the title.
@@ -549,7 +802,8 @@ fn the_tax_browser_url_reads_ncbirc_as_ncbi() {
         b"http://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi".to_vec()
     );
     // An empty PROTOCOL is the scheme (`GetProtocol`'s `HasEntry` counts it); an empty browser URL
-    // is NCBI's (`Get(...).empty()`). NCBI BLAST+ 2.17.0, `./.ncbirc` `[BLASTFMTUTIL]` `PROTOCOL=`,
+    // is NCBI's (the caller tests whether `Get` gives an empty string). NCBI BLAST+ 2.17.0,
+    // `./.ncbirc` `[BLASTFMTUTIL]` `PROTOCOL=`,
     // outfmt 18 of a taxid whose name holds `<@taxBrowserURL@>` (line RG, review of T4a0 `pe`):
     // `Url //www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi rid 0 ...`.
     let read = read_registry(
@@ -604,7 +858,7 @@ fn a_query_that_ncbi_did_not_search_is_refused_after_its_query_block() {
             hsps: None,
         },
     ];
-    let report = TaxReport::new(&queries, &subjects, lookups(None)).unwrap();
+    let report = TaxReport::new(&queries, &subjects, lookups(None), false).unwrap();
     let mut out = Vec::new();
     for q_idx in 0..2 {
         let mut sink = OutputSink::Writer(&mut out);
@@ -612,6 +866,7 @@ fn a_query_that_ncbi_did_not_search_is_refused_after_its_query_block() {
             q_idx,
             &mut crate::cli::NcbiOstream::sink(&mut sink).unwrap(),
             &mut io::sink(),
+            None,
             None,
             queries[q_idx].title,
             queries[q_idx].length,
@@ -641,6 +896,42 @@ fn a_query_that_ncbi_did_not_search_is_refused_after_its_query_block() {
     }
 }
 
+/// psiblast `-phi_pattern` with a matrix and gap costs without PHI-BLAST's statistics: NCBI
+/// searches no query and its report stops with the same null pointer exception (NCBI BLAST+
+/// 2.17.0, `PS/tmp/rev8b/ncbi/n.b90.18`); LOSAT's refusal names NCBI's message (PS8b fix round 1).
+#[test]
+fn the_refusal_of_an_unsearched_phi_query_names_ncbis_message() {
+    let subjects = Subjects(vec![vec![line("AAA00001", "a_title", 9606)]]);
+    let queries = [TaxQuery {
+        title: b"q1",
+        length: 250,
+        hsps: None,
+    }];
+    let report = TaxReport::new(&queries, &subjects, lookups(None), false)
+        .unwrap()
+        .with_unsearched_cause("Matrix BLOSUM90 not allowed in PHI-BLAST\n");
+    let mut out = Vec::new();
+    let mut sink = OutputSink::Writer(&mut out);
+    let error = report
+        .write_query(
+            0,
+            &mut crate::cli::NcbiOstream::sink(&mut sink).unwrap(),
+            &mut io::sink(),
+            None,
+            None,
+            queries[0].title,
+            queries[0].length,
+        )
+        .unwrap_err();
+    assert!(error.is::<TaxReportRefusal>(), "{error}");
+    assert!(
+        error.to_string().starts_with(
+            "the organism report (outfmt 18) of a query that is not searched (-phi_pattern: \"Matrix BLOSUM90 not allowed in PHI-BLAST\"), where NCBI BLAST+ stops with a null pointer exception"
+        ),
+        "{error}"
+    );
+}
+
 /// `Subjects` whose loads throw for the subjects `thrown` (a batch whose prefetch is off).
 struct ThrowingSubjects(Subjects, Vec<usize>);
 
@@ -658,7 +949,7 @@ impl TaxSubjects for ThrowingSubjects {
     }
 }
 
-// NCBI taxFormat.cpp:995-1023 (`x_InitTaxInfoMap`: the `catch` of each HSP's load, `continue`)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:995-1023 (`x_InitTaxInfoMap`: the `catch` of each HSP's load, `continue`)
 // where the load of a subject throws (`DB contains no accession info.`, a batch whose prefetch is
 // off; review 2 of line DBID pfoff-2, M2, probe `bp.fmt.U2.18`): the report leaves out each HSP of
 // that subject before any read or lookup, and the subject is not the previous id, so the report
@@ -679,8 +970,263 @@ fn the_hsps_of_a_subject_whose_load_throws_are_left_out() {
         hsp(1, 1e-20, 60.0),
     ];
     let names = names(Some("of18"));
-    let (steps, _) = organism_report(&hsps, &subjects, &mut lookups(names.as_ref())).unwrap();
+    let (steps, _) = report_of(&hsps, &subjects, &mut lookups(names.as_ref()), false).unwrap();
     // 0's HSPs read and look nothing up and leave the previous id (1) as it was, so 1's second
     // HSP is skipped as the previous id's.
-    assert_eq!(steps, [Step::Read(1), Step::LookUp(10090)]);
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
+            Step::LookUp(10090)
+        ]
+    );
+}
+
+/// The HTML organism report (`-html`) of `subjects`' `hsps` read through `lookups`.
+fn report_html(subjects: &Subjects, hsps: &[TaxHsp], mut lookups: TaxLookups) -> Vec<u8> {
+    let (_, text) = report_of(hsps, subjects, &mut lookups, true).unwrap();
+    let mut out = Vec::new();
+    text.insert_into(
+        &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut out)).unwrap(),
+    )
+    .unwrap();
+    out
+}
+
+/// The subjects and HSPs of query q1 of NCBI's probe `bp.di.f18.tax.h` (line RG T4,
+/// `T/t4/out/bp.di.f18.tax.h.out`), in report order.
+fn t4_query_one() -> (Subjects, Vec<TaxHsp>) {
+    let subjects = Subjects(vec![
+        vec![line("XP_000101", "subject one two HSPs", 9606)],
+        vec![line(
+            "s3_local_identifier",
+            "subject three with a title that is longer than the description column",
+            9606,
+        )],
+        vec![line(
+            "XP_000111",
+            "subject eleven strong then planted weak HSP",
+            9606,
+        )],
+        vec![line("P99902", "subject two", 10090)],
+        vec![line("tag_s8", "subject eight", 10090)],
+        vec![line("AAB00104", "subject four", 562)],
+        vec![line(
+            "XP_000105",
+            "subject five <@score@> s <@evalue@> e <@acc_hd@> a <@descr_text@> d <@taxid@> t",
+            32630,
+        )],
+        vec![line("BAA00110", "subject ten", 12908)],
+    ]);
+    let hsps = vec![
+        hsp(0, 5e-109, 313.2),
+        hsp(1, 4e-87, 247.3),
+        hsp(2, 1e-71, 211.1),
+        hsp(3, 4e-53, 159.1),
+        hsp(4, 1e-48, 147.5),
+        hsp(5, 3e-45, 138.3),
+        hsp(6, 9e-43, 131.7),
+        hsp(7, 2e-28, 94.04),
+    ];
+    (subjects, hsps)
+}
+
+#[test]
+fn the_html_report_is_ncbis_table_with_open_links_and_hidden_inputs() {
+    // NCBI BLAST+ 2.17.0 `blastp -outfmt 18 -html` (probe `bp.di.f18.tax.h`, query q1): the
+    // header's `<a>` stays open, the description is the title's first 60 bytes with the later
+    // replacements filled in it, the inputs follow `</table>`, and there is no newline.
+    let names = names(Some("of18"));
+    let (subjects, hsps) = t4_query_one();
+    assert_eq!(
+        String::from_utf8(report_html(&subjects, &hsps, lookups(names.as_ref()))).unwrap(),
+        [
+            "<table><caption><h2>Organism Report</h2></caption>",
+            "<tr><th>Accession</th><th>Descr</th><th>Score</th><th>E-value</th></tr>",
+            "<tr><th colspan=\"4\"><a href=\"https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=9606\" name=\"9606\" title=\"Show taxonomy info for Homo sapiens (taxid 9606)\" target=\"lnktx0\">Homo sapiens (human) [primates]</th></tr>",
+            "<tr><td><a title=\"Show report for XP_000101\" target=\"lnktx0\" href=\"https://www.ncbi.nlm.nih.gov/protein/XP_000101?report=fwwwtax&amp;log$=taxrep&amp;RID=0\">XP_000101</a></td><td>subject one two HSPs</td><td>313</td><td>5e-109</td></tr>",
+            "<tr><td><a title=\"Show report for s3_local_identifier\" target=\"lnktx0\" href=\"https://www.ncbi.nlm.nih.gov/protein/s3_local_identifier?report=fwwwtax&amp;log$=taxrep&amp;RID=0\">s3_local_identifier</a></td><td>subject three with a title that is longer than the descripti</td><td>247</td><td>4e-87</td></tr>",
+            "<tr><td><a title=\"Show report for XP_000111\" target=\"lnktx0\" href=\"https://www.ncbi.nlm.nih.gov/protein/XP_000111?report=fwwwtax&amp;log$=taxrep&amp;RID=0\">XP_000111</a></td><td>subject eleven strong then planted weak HSP</td><td>211</td><td>1e-71</td></tr>",
+            "<tr><th colspan=\"4\"><a href=\"https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=10090\" name=\"10090\" title=\"Show taxonomy info for Mus musculus (taxid 10090)\" target=\"lnktx0\">Mus musculus (house mouse) [rodents]</th></tr>",
+            "<tr><td><a title=\"Show report for P99902\" target=\"lnktx0\" href=\"https://www.ncbi.nlm.nih.gov/protein/P99902?report=fwwwtax&amp;log$=taxrep&amp;RID=0\">P99902</a></td><td>subject two</td><td>159</td><td>4e-53</td></tr>",
+            "<tr><td><a title=\"Show report for tag_s8\" target=\"lnktx0\" href=\"https://www.ncbi.nlm.nih.gov/protein/tag_s8?report=fwwwtax&amp;log$=taxrep&amp;RID=0\">tag_s8</a></td><td>subject eight</td><td>147</td><td>1e-48</td></tr>",
+            "<tr><th colspan=\"4\"><a href=\"https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=562\" name=\"562\" title=\"Show taxonomy info for Escherichia coli (taxid 562)\" target=\"lnktx0\">Escherichia coli () [enterobacteria]</th></tr>",
+            "<tr><td><a title=\"Show report for AAB00104\" target=\"lnktx0\" href=\"https://www.ncbi.nlm.nih.gov/protein/AAB00104?report=fwwwtax&amp;log$=taxrep&amp;RID=0\">AAB00104</a></td><td>subject four</td><td>138</td><td>3e-45</td></tr>",
+            "<tr><th colspan=\"4\"><a href=\"https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=32630\" name=\"32630\" title=\"Show taxonomy info for synthetic construct (taxid 32630)\" target=\"lnktx0\">synthetic construct () [-]</th></tr>",
+            "<tr><td><a title=\"Show report for XP_000105\" target=\"lnktx0\" href=\"https://www.ncbi.nlm.nih.gov/protein/XP_000105?report=fwwwtax&amp;log$=taxrep&amp;RID=0\">XP_000105</a></td><td>subject five 131 s 9e-43 e <@acc_hd@> a <@descr_t</td><td>131</td><td>9e-43</td></tr>",
+            "<tr><th colspan=\"4\"><a href=\"https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=12908\" name=\"12908\" title=\"Show taxonomy info for unclassified sequences (taxid 12908)\" target=\"lnktx0\">unclassified sequences () [unclassified]</th></tr>",
+            "<tr><td><a title=\"Show report for BAA00110\" target=\"lnktx0\" href=\"https://www.ncbi.nlm.nih.gov/protein/BAA00110?report=fwwwtax&amp;log$=taxrep&amp;RID=0\">BAA00110</a></td><td>subject ten</td><td>94.0</td><td>2e-28</td></tr></table>",
+            "<input type=\"hidden\" id=\"txForSeq_9606\" value=\"XP_000101, s3_local_identifier, XP_000111\" />",
+            "<input type=\"hidden\" id=\"txForSeq_10090\" value=\"P99902, tag_s8\" />",
+            "<input type=\"hidden\" id=\"txForSeq_562\" value=\"AAB00104\" />",
+            "<input type=\"hidden\" id=\"txForSeq_32630\" value=\"XP_000105\" />",
+            "<input type=\"hidden\" id=\"txForSeq_12908\" value=\"BAA00110\" />",
+        ]
+        .concat()
+    );
+    // Query pq2 of the same probe: no hits, the table's header row only.
+    assert_eq!(
+        report_html(&Subjects(Vec::new()), &[], lookups(names.as_ref())),
+        b"<table><caption><h2>Organism Report</h2></caption><tr><th>Accession</th><th>Descr</th><th>Score</th><th>E-value</th></tr></table>".to_vec()
+    );
+}
+
+#[test]
+fn the_html_report_takes_the_scheme_and_the_browser_of_ncbirc() {
+    // Probes `bp.di.f18.rc_p_http.h`, `rc_p_empty.h` and `rc_taxbr.h` (each `./.ncbirc` in
+    // `T/t4/rc/<case>`): the first organism header and the first row.
+    use crate::blastinput::ncbi_registry::{read_registry, Layer};
+    let names = names(Some("of18"));
+    let (subjects, hsps) = t4_query_one();
+    let first = |ncbirc: &[u8]| {
+        let read = read_registry(ncbirc, Layer::SystemWide).unwrap();
+        let lookups =
+            TaxLookups::with_registry(names.as_ref(), "BLASTP", Some("blastp"), Some(&read));
+        let out = report_html(&subjects, &hsps[..1], lookups);
+        let at = find(&out, b"<tr><th colspan", 0).unwrap();
+        String::from_utf8(out[at..find(&out, b"</td><td>subject", at).unwrap()].to_vec()).unwrap()
+    };
+    let expected = |browser: &str, scheme: &str| {
+        format!(
+            "<tr><th colspan=\"4\"><a href=\"{browser}?id=9606\" name=\"9606\" title=\"Show taxonomy info for Homo sapiens (taxid 9606)\" target=\"lnktx0\">Homo sapiens (human) [primates]</th></tr><tr><td><a title=\"Show report for XP_000101\" target=\"lnktx0\" href=\"{scheme}//www.ncbi.nlm.nih.gov/protein/XP_000101?report=fwwwtax&amp;log$=taxrep&amp;RID=0\">XP_000101</a>"
+        )
+    };
+    let ncbi = "//www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi";
+    assert_eq!(
+        first(b"[BLASTFMTUTIL]\nPROTOCOL=http:\n"),
+        expected(&format!("http:{ncbi}"), "http:")
+    );
+    assert_eq!(first(b"[BLASTFMTUTIL]\nPROTOCOL=\n"), expected(ncbi, ""));
+    assert_eq!(
+        first(b"[TAX_BROWSER]\nBLASTFMTUTIL=<@protocol@>//tax.example/browse\n"),
+        expected("https://tax.example/browse", "https:")
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
+/// A file of the taxonomy database that does not open (`taxdb.btd` of mode 000) throws at every
+/// lookup, which the organism report's `catch` takes as a taxid not found: no row, every HSP
+/// widens the columns, and no error (NCBI BLAST+ 2.17.0 writes the same report as with a taxid
+/// that is not found: review 1 of line WQA D18b, L1, `-subject -outfmt 18`).
+#[cfg(unix)]
+#[test]
+fn a_taxonomy_file_that_does_not_open_leaves_every_hsp_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_tax_report_unopened_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["taxdb.bti", "taxdb.btd"] {
+        std::fs::copy(fixture("of18").join(name), dir.join(name)).unwrap();
+    }
+    let btd = dir.join("taxdb.btd");
+    std::fs::set_permissions(&btd, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let superuser = std::fs::File::open(&btd).is_ok();
+    let subjects = Subjects(vec![vec![line("XP_000206", "md2 ok first", 9606)]]);
+    let names = names_in(&dir);
+    let result = report_of(
+        &[hsp(0, 1e-86, 243.4), hsp(0, 9.6, 11.9)],
+        &subjects,
+        &mut lookups(Some(&names)),
+        false,
+    );
+    std::fs::set_permissions(&btd, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    if superuser {
+        // A user that reads every file.
+        return;
+    }
+    let (steps, text) = result.expect("the report's catch takes the throw");
+    let mut out = Vec::new();
+    text.insert_into(
+        &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut out)).unwrap(),
+    )
+    .unwrap();
+    let (none, _) = report(&subjects, &[hsp(0, 1e-86, 243.4), hsp(0, 9.6, 11.9)], None);
+    assert_eq!(
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&none)
+    );
+    assert_eq!(looked_up(&steps), [9606, 9606]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:995-1023
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1130-1155
+/// Where a file of the taxonomy database does not open, NCBI's load of a database sequence that
+/// looks a positive taxid up throws at each HSP, with the batch's prefetch on or off: the report
+/// leaves such a subject's HSPs out before it widens the columns (outfmt 18 with `-db` and
+/// `taxdb.btd` of mode 000 gives the header of zero widths, `Accession...`; review 1 of line WQA
+/// D18b, probe 12 `btd.bx.18`). A sequence without a positive taxid is loaded, and its lookup
+/// throws after it widens them.
+#[test]
+fn loads_that_throw_at_a_positive_taxid_leave_its_subjects_out() {
+    let source = crate::report::defline::SourceTaxname::Unnamed;
+    let queries = [TaxQuery {
+        title: b"q",
+        length: 10,
+        hsps: Some(vec![hsp(0, 1e-50, 150.0), hsp(1, 1e-40, 120.0)]),
+    }];
+    let plain = |subject: usize| TaxPlain::Stored {
+        oid: crate::seqdb::Oid::of_unrestricted(subject as u32),
+        title: b"title",
+        source: &source,
+        taxid: [9606, 0][subject],
+    };
+    let table = |throws: bool| {
+        SubjectTable::new(&queries, &[], plain, true, None, "BLASTP").with_loads_that_throw(throws)
+    };
+    let hsps = queries[0].hsps.as_deref().unwrap();
+    let (steps, _) = report_of(hsps, &table(true), &mut lookups(None), false).unwrap();
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
+            Step::LookUp(0)
+        ]
+    );
+    let (steps, _) = report_of(hsps, &table(false), &mut lookups(None), false).unwrap();
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::LookUp(9606),
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
+            Step::LookUp(0)
+        ]
+    );
+}
+
+/// The posts of one read of a title (`TitleDecodes` holds posts, whose texts are made where they
+/// are written), one for each of `names`, which each text names, and those texts.
+fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts, String) {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let posts = ReplacedPosts::new(
+        "blastp",
+        names
+            .iter()
+            .map(|name| ReplacedChar {
+                trace: name.to_string(),
+                byte: 1,
+                position: StreamPosition::Byte(0),
+                string: std::sync::Arc::from(&[][..]),
+                fixed: 0,
+            })
+            .collect(),
+    );
+    let text = String::from_utf8(posts.text()).unwrap();
+    (posts, text)
 }

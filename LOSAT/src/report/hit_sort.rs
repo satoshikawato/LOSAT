@@ -3,32 +3,18 @@
 //! BLASTP, BLASTX, TBLASTN and TBLASTX, and the values that the description table's columns of
 //! `-sorthits` read.
 //!
-//! NCBI sorts `std::list`s with comparators of which some are not strict weak orders (`>=`) and
-//! some sort the HSP lists of both hits they compare as a side effect, so the order is the one
-//! that libstdc++'s merge sort gives with that comparator: `list_sort` is that algorithm, call
-//! for call, and the comparators keep their side effects on the hits' HSP orders.
+//! NCBI sorts `std::list`s with comparators of which some are not strict weak orders (`>=`, and
+//! the percent-identity comparators on a list with an HSP without identities) and some sort the
+//! HSP lists of both hits they compare as a side effect, so the order is the one that the C++
+//! library's list sort gives with that comparator: `list_sort` hands the comparator the same
+//! elements in the same order (as observed with g++ 13), and the comparators keep their side
+//! effects on the hits' HSP orders.
+
+use std::cell::Cell;
 
 use super::pairwise::PairwiseHit;
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2938-2946,2979-2988
-// ```c++
-//     if(m_OutputFormat <= eFlatQueryAnchoredNoIdentities) {
-//     	...
-//     	if (args[kArgLineLength]) {
-//     	    m_LineLength = args[kArgLineLength].AsInteger();
-//     	}
-//     	if(args.Exist(kArgSortHits) && args[kArgSortHits])
-//     	{
-//     		m_HitsSortOption = args[kArgSortHits].AsInteger();
-//     	}
-//     ...
-//     if(args.Exist(kArgSortHSPs) && args[kArgSortHSPs])
-//     {
-//         int hspsSortOption = args[kArgSortHSPs].AsInteger();
-//         if(m_OutputFormat == ePairwise) {
-//        	    m_HspsSortOption = hspsSortOption;
-//         }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2910-2988
 /// `-sorthits` and `-sorthsps` as the pairwise report reads them (NCBI's `m_HitsSortOption` and
 /// `m_HspsSortOption`; `None` is NCBI's -1, the option not given). psiblast and rpsblast keep the
 /// default: their applications do not hand the options to the formatter
@@ -43,25 +29,13 @@ pub struct ReportSort {
 
 impl ReportSort {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
-    // ```c++
-    //     //invoke sorting only for m_HitsSortOption > CAlignFormatUtil::eEvalue or m_HspsSortOption > CAlignFormatUtil::eHspEvalue
-    //     if(m_HitsSortOption > 0 || m_HspsSortOption > 0) {
-    //         aln_set = CBlastFormatUtil::SortSeqalignForSortableFormat(
-    // ```
-    /// Whether the report sorts each query's hits (`m_HitsSortOption > 0 || m_HspsSortOption >
-    /// 0`): a value of 0 (by E-value, the order of the search's results) sorts nothing.
+    /// Whether the report sorts each query's hits (when either `m_HitsSortOption` or `m_HspsSortOption`
+    /// is positive): a value of 0 (by E-value, the order of the search's results) sorts nothing.
     pub fn sorts(&self) -> bool {
         self.hits.is_some_and(|hits| hits > 0) || self.hsps.is_some_and(|hsps| hsps > 0)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:518-522
-    // ```c++
-    //     if(m_HitsSortOption >= 0) {
-    //         flags |= CShowBlastDefline::eShowPercentIdent;
-    //         flags |= CShowBlastDefline::eShowTotalScore;
-    //         flags |= CShowBlastDefline::eShowQueryCoverage;
-    //     }
-    // ```
     /// Whether the description table shows the total score, query cover and identity columns:
     /// `-sorthits` is given, at any value (0 too).
     pub fn shows_columns(&self) -> bool {
@@ -69,13 +43,6 @@ impl ReportSort {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:518-522,1522-1530
-    // ```c++
-    //     if(m_HitsSortOption >= 0) {
-    //         flags |= CShowBlastDefline::eShowPercentIdent;
-    //     ...
-    //     if(m_HitsSortOption > 0 || m_HspsSortOption > 0) {
-    //         aln_set = CBlastFormatUtil::SortSeqalignForSortableFormat(
-    // ```
     /// Whether the report reads the HSPs' `HspScores` (the Seq-aligns' identities,
     /// `PairwiseHit::seqalign_num_ident`): it sorts (`sorts`) or shows the columns
     /// (`shows_columns`). Without either the report reads none of them, and TBLASTX does not
@@ -86,31 +53,7 @@ impl ReportSort {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:813-848
-// ```c++
-//     bool hasScore = false;
-//     score = -1;
-//     bits = -1;
-//     evalue = -1;
-//     sum_n = -1;
-//     num_ident = -1;
-//     ...
-//     //look for scores at seqalign level first
-//     hasScore = s_GetBlastScore(aln.GetScore(), score, bits, evalue,
-//                                sum_n, num_ident, use_this_gi, comp_adj_method);
-// ```
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:252-264
-// ```c++
-// TSeqPos CSeq_align::GetSeqStart(TDim row) const
-// {
-//     switch (GetSegs().Which()) {
-//     case C_Segs::e_Denseg:
-//         return GetSegs().GetDenseg().GetSeqStart(row);
-//     ...
-//     case C_Segs::e_Dendiag:
-//     case C_Segs::e_Std:
-//     case C_Segs::e_Disc:
-//         return GetSeqRange(row).GetFrom();
-// ```
 /// The values of one HSP that the sorts and the description table's columns read: its scores
 /// (`GetAlnScores`: the bit score, the E-value, `e_value` or the linked set's `sum_e`, which the
 /// report shows, and the Seq-align's `num_ident`, the engine's identities, which every HSP's
@@ -126,21 +69,136 @@ pub(crate) struct HspScores {
     pub(crate) length: i64,
     pub(crate) query_from: u64,
     pub(crate) query_to: u64,
+    pub(crate) query_sort_start: i64,
     pub(crate) subject_from: u64,
+    /// The HSP's Seq-align is a Std-seg that NCBI cannot convert to a Dense-seg
+    /// (`PairwiseEdge::unconverted`): `GetAlignmentLength` of it throws, which the sorts that
+    /// read it record (`SortedHits::unconverted_read`); `length` is then not read by anything,
+    /// unless `untranslated`.
+    pub(crate) unconverted: bool,
+    /// The unconverted HSP's Std-seg converts to a Dense-seg (`CreateDensegFromStdseg`) and only
+    /// TBLASTX's translation of it (`CreateTranslatedDensegFromNADenseg`) throws: `GetAlignmentLength`
+    /// throws only with NCBI's `kTranslation`, and without it is `length`, the columns of that
+    /// Dense-seg (`alignment_length`).
+    pub(crate) untranslated: bool,
+    /// The rows (query, subject) of the HSP's Std-seg Seq-align whose `GetSeqRange` throws (a
+    /// row of Seq-ids that are not one, or of no letters): the sorts that read such a row record
+    /// it (`SortedHits::unconverted_read`); its range here is then not read by anything.
+    pub(crate) unread_rows: [bool; 2],
+    /// The `seq_` scores of the HSP's Seq-align do not read (`GetSeqAlignSetCalcParamsFromASN`
+    /// throws: `blast_formatter`'s `ReadAlign::table_values`): the sort by percent identity, which
+    /// reads those of each hit's first HSP, records it (`SortedHits::unconverted_read`).
+    pub(crate) unread_table: bool,
+    /// The scores of the HSP's Seq-align do not read (`GetAlnScores` throws: `blast_formatter`'s
+    /// `ReadAlign::scores`, a value of the other kind): each comparator that reads them records it
+    /// (`SortedHits::unconverted_read`); `bits`, `evalue` and `num_ident` are then not read.
+    pub(crate) unread_scores: bool,
+    /// The `seq_evalue` and `seq_percent_identity` of the HSP's Seq-align
+    /// (`GetSeqAlignSetCalcParamsFromASN`, -1 where it has none: `blast_formatter`'s
+    /// `ReadAlign::table_values`; -1 for every search's): the sort by percent identity
+    /// (`-sorthits 3`) compares hits by those of their first HSPs.
+    pub(crate) seq_evalue: f64,
+    pub(crate) seq_percent_identity: f64,
+}
+
+/// The `seq_evalue` and `seq_percent_identity` of HSP `index` among `given` (by HSP index,
+/// increasing: `pairwise::PairwiseConfig::seq_scores`), `None` where it has neither.
+pub(crate) fn given_seq_scores(given: &[(u32, [f64; 2])], index: usize) -> Option<[f64; 2]> {
+    let index = u32::try_from(index).ok()?;
+    given
+        .binary_search_by_key(&index, |(at, _)| *at)
+        .ok()
+        .map(|at| given[at].1)
+}
+
+/// What a sort's comparator read of an HSP where NCBI's read throws (`SortedHits::unconverted_read`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FailedRead {
+    /// `GetAlignmentLength` of an unconverted HSP (`HspScores::unconverted`): the error of its
+    /// conversion to a Dense-seg.
+    Length,
+    /// `GetSeqRange` of the row (0 the query's, 1 the subject's) that does not read
+    /// (`HspScores::unread_rows`): that range's error.
+    Range(usize),
+    /// `GetSeqAlignSetCalcParamsFromASN` of a hit whose first HSP's `seq_` scores do not read
+    /// (`HspScores::unread_table`): their error.
+    Scores,
+    /// `GetAlnScores` of an HSP whose scores do not read (`HspScores::unread_scores`): their error.
+    AlnScores,
 }
 
 impl HspScores {
     /// The values of the HSP of `hit` (its 1-based coordinates as the report shows them, from
-    /// <= to after `GetSeqRange`'s swap of a minus strand).
+    /// <= to after `GetSeqRange`'s swap of a minus strand, or the `TSeqPos` range of a BLASTN
+    /// `-db` HSP whose Seq-align query start is below 0).
     pub(crate) fn of(hit: &PairwiseHit) -> Self {
+        if let Some(untranslated) = hit.edge.as_unconverted() {
+            return Self {
+                unconverted: true,
+                untranslated,
+                ..Self::of_hit(&hit.hit, hit.seqalign_num_ident)
+            };
+        }
+        if let Some(left) = hit.left_of_record() {
+            return Self::of_left_of_record(
+                hit.hit.bit_score,
+                hit.hit.e_value,
+                hit.seqalign_num_ident,
+                hit.hit.length,
+                left,
+                (hit.hit.s_start, hit.hit.s_end),
+            );
+        }
         Self::of_hit(&hit.hit, hit.seqalign_num_ident)
+    }
+
+    // NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:98-121
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
+    /// `HspScores` of a BLASTN `-db` HSP whose Seq-align query start `start` is below 0 in record
+    /// coordinates (length `len`): `CDense_diag::GetSeqRange` on row 0 uses unsigned `TSeqPos`
+    /// (`from = start as u32`, `to = from + len - 1`, empty when `from + len` wraps across 0),
+    /// while `SortHspByMasterStartAscending` casts `min(from, to)` to signed `int`.
+    pub(crate) fn of_left_of_record(
+        bits: f64,
+        e_value: f64,
+        seqalign_num_ident: i64,
+        length: usize,
+        (start, query_len): (i32, u32),
+        subject: (usize, usize),
+    ) -> Self {
+        let zero_based = |position: usize| (position as u64).saturating_sub(1);
+        let from = start as u32;
+        let to = from.wrapping_add(query_len).wrapping_sub(1);
+        let (query_from, query_to) = match from.checked_add(query_len) {
+            Some(to_open) if to_open > from => (u64::from(from), u64::from(to_open - 1)),
+            // Empty `CRange<TSeqPos>`: skipped by `query_coverage`.
+            _ => (1, 0),
+        };
+        Self {
+            bits,
+            evalue: crate::report::serial::seqalign::seqalign_evalue(e_value),
+            num_ident: seqalign_num_ident,
+            length: length as i64,
+            query_from,
+            query_to,
+            query_sort_start: i64::from(from.min(to) as i32),
+            subject_from: zero_based(subject.0.min(subject.1)),
+            unconverted: false,
+            untranslated: false,
+            unread_rows: [false; 2],
+            unread_table: false,
+            unread_scores: false,
+            seq_evalue: -1.0,
+            seq_percent_identity: -1.0,
+        }
     }
 
     /// The values of the HSP `h` of a report's hit list whose Seq-align carries the identities
     /// `seqalign_num_ident` (`PairwiseHit::seqalign_num_ident`): [`Self::of`] of the report's row
     /// of it, which the models of the reads read before the rows are made
     /// (`x_pairwise_par::QueryGroup::read_order`).
-    pub(crate) fn of_hit(h: &crate::common::Hit, seqalign_num_ident: usize) -> Self {
+    pub(crate) fn of_hit(h: &crate::common::Hit, seqalign_num_ident: i64) -> Self {
         Self::of_values(
             h.bit_score,
             h.e_value,
@@ -158,7 +216,7 @@ impl HspScores {
     pub(crate) fn of_values(
         bits: f64,
         e_value: f64,
-        seqalign_num_ident: usize,
+        seqalign_num_ident: i64,
         length: usize,
         query: (usize, usize),
         subject: (usize, usize),
@@ -167,53 +225,45 @@ impl HspScores {
         Self {
             bits,
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1190
-            // ```c++
-            //     // Set the E-Value
-            //     double evalue = (hsp->evalue < SMALLEST_EVALUE) ? 0.0 : hsp->evalue;
-            //     if (evalue >= 0.0) {
-            //         string score_type = (hsp->num <= 1) ? "e_value" : "sum_e";
-            //         scores.push_back(s_MakeScore(score_type, evalue, 0, false));
-            //     }
-            // ```
             // The comparators read the Seq-align's E-value (`GetAlnScores`), 0 below 1e-180:
-            // two HSPs below it tie.
-            evalue: crate::report::serial::seqalign::seqalign_evalue(e_value),
-            num_ident: seqalign_num_ident as i64,
+            // two HSPs below it tie; -1 where the Seq-align has none.
+            evalue: crate::report::serial::seqalign::seqalign_evalue_read(e_value),
+            num_ident: seqalign_num_ident,
             length: length as i64,
             query_from: zero_based(query.0.min(query.1)),
             query_to: zero_based(query.0.max(query.1)),
+            query_sort_start: zero_based(query.0.min(query.1)) as i64,
             subject_from: zero_based(subject.0.min(subject.1)),
+            unconverted: false,
+            untranslated: false,
+            unread_rows: [false; 2],
+            unread_table: false,
+            unread_scores: false,
+            seq_evalue: -1.0,
+            seq_percent_identity: -1.0,
+        }
+    }
+
+    /// These values with the `seq_evalue` and `seq_percent_identity` `seq` of the HSP's Seq-align
+    /// (`None`: it has neither, -1 as here).
+    pub(crate) fn with_seq_scores(self, seq: Option<[f64; 2]>) -> Self {
+        match seq {
+            Some([seq_evalue, seq_percent_identity]) => Self {
+                seq_evalue,
+                seq_percent_identity,
+                ..self
+            },
+            None => self,
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
-    // ```c++
-    // int CAlignFormatUtil::GetAlignmentLength(const CSeq_align& aln, bool do_translation)
-    // {
-    //     ...
-    //     if (aln.GetSegs().IsStd()) {
-    //         CRef<CSeq_align> denseg_aln = aln.CreateDensegFromStdseg();
-    //         // When both query and subject are translated, i.e. tblastx, convert
-    //         // to a special type of Dense-seg.
-    //         if (do_translation) {
-    //             final_aln = denseg_aln->CreateTranslatedDensegFromNADenseg();
-    //         } else {
-    //             final_aln = denseg_aln;
-    //
-    //         }
-    //     } else if (aln.GetSegs().IsDendiag()) {
-    //         final_aln = CreateDensegFromDendiag(aln);
-    //     }
-    //     ...
-    //     CAlnMap alnmap(ds);
-    //     return alnmap.GetAlnStop() + 1;
-    // ```
-    /// `GetAlignmentLength(aln, translation)`: the HSP's columns, except TBLASTX's (`tblastx`),
-    /// whose Std-seg of two nucleotide rows becomes a Dense-seg of nucleotide lengths, three per
-    /// amino acid, unless `translation` (`CreateTranslatedDensegFromNADenseg`, the lengths in
-    /// amino acids).
+    /// `GetAlignmentLength` of `aln` and `translation`: the HSP's columns, except TBLASTX's
+    /// (`tblastx`), whose Std-seg of two nucleotide rows becomes a Dense-seg of nucleotide lengths,
+    /// three per amino acid, unless `translation` (`CreateTranslatedDensegFromNADenseg`, the
+    /// lengths in amino acids); an `untranslated` HSP's `length` is its Dense-seg's columns.
     pub(crate) fn alignment_length(&self, tblastx: bool, translation: bool) -> i64 {
-        if tblastx && !translation {
+        if tblastx && !translation && !self.untranslated {
             3 * self.length
         } else {
             self.length
@@ -221,185 +271,109 @@ impl HspScores {
     }
 }
 
-// libstdc++ (GCC 13, the C++ library of NCBI BLAST+'s Linux builds): bits/list.tcc:614-662
-// ```c++
-//       sort(_StrictWeakOrdering __comp)
-//       {
-// 	// Do nothing if the list has length 0 or 1.
-// 	if (this->_M_impl._M_node._M_next != &this->_M_impl._M_node
-// 	    && this->_M_impl._M_node._M_next->_M_next != &this->_M_impl._M_node)
-// 	{
-// 	  using __detail::_Scratch_list;
-// 	  _Scratch_list __carry;
-// 	  _Scratch_list __tmp[64];
-// 	  _Scratch_list* __fill = __tmp;
-// 	  _Scratch_list* __counter;
-// 	  ...
-// 	      do
-// 		{
-// 		  __carry._M_take_one(begin()._M_node);
-//
-// 		  for(__counter = __tmp;
-// 		      __counter != __fill && !__counter->empty();
-// 		      ++__counter)
-// 		    {
-//
-// 		      __counter->merge(__carry, __ptr_comp);
-// 		      __carry.swap(*__counter);
-// 		    }
-// 		  __carry.swap(*__counter);
-// 		  if (__counter == __fill)
-// 		    ++__fill;
-// 		}
-// 	      while ( !empty() );
-//
-// 	      for (__counter = __tmp + 1; __counter != __fill; ++__counter)
-// 		__counter->merge(__counter[-1], __ptr_comp);
-// 	      __fill[-1].swap(this->_M_impl._M_node);
-// ```
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3072-3075
-// ```c++
-//     HspListToHitList(seqalign_hit_list, source);
-//
-//     if (hit_sort == eTotalScore) {
-//         seqalign_hit_list.sort(SortHitByTotalScoreDescending);
-// ```
-/// libstdc++'s `std::list::sort(comp)` of `list`: the bottom-up merge sort of 64 buckets, with
-/// `comp(a, b)` (whether `a` goes before `b`) called on the same elements in the same order as
-/// libstdc++ calls it (`comp` may change state that later calls read). A list of 0 or 1
-/// elements is left as it is without a call. The Vec stands for the list: `merge` builds the
-/// merged list as libstdc++ splices it.
-pub(crate) fn list_sort<T>(list: &mut Vec<T>, mut comp: impl FnMut(&T, &T) -> bool) {
-    if list.len() < 2 {
+/// `list.sort(less)` of a C++ `std::list` holding the elements of `list` (NCBI's sorts of hits and
+/// HSPs): `less` is called with the same elements, in the same argument order and in the same
+/// sequence as the list sort of the C++ library that NCBI's BLAST+ 2.17.0 is built with (GCC 13),
+/// and the elements end in the order that the answers give. The steps were written from what
+/// g++ 13's `std::list::sort` did with comparators that recorded each call and answered from a
+/// script or at random (every answer sequence for lists of up to 9 elements, and random answers
+/// for lists of up to 20,000 elements); the fixture of the test `list_sort_calls_as_observed`
+/// (`tests/unit/list_sort_observed`) keeps a part of those records.
+///
+/// A list of fewer than two elements is left as it is, without a call. Otherwise the sort reads
+/// the elements from the front, one at a time, and keeps those read as runs: stretches of
+/// consecutive elements, merged in order, whose lengths are distinct powers of two, the longer
+/// runs nearer the front. Each element read is a new run of one at the back; then, while the run
+/// before the last one has the same length as the last one, the two are merged into one. When all
+/// the elements are read, the runs are merged from the back: the last run with the one before it,
+/// then that run with the one before it, up to the first run.
+///
+/// Two neighbouring runs are merged by taking their elements from the front: while both have
+/// elements left, `less(later, earlier)` is asked with the first element left of the run behind
+/// (`later`) and the first one left of the run in front (`earlier`); the answer true takes the
+/// element of the run behind, false the one of the run in front. When one run is used up, the rest
+/// of the other follows without a call. With a strict weak order `less` this is a stable sort
+/// (elements that compare equal keep their order); with any other comparator the order is still
+/// the one that the same answers give in NCBI's sort.
+fn list_sort(list: &mut [usize], mut less: impl FnMut(&usize, &usize) -> bool) {
+    let len = list.len();
+    if len < 2 {
         return;
     }
-    let mut tmp: Vec<Vec<T>> = (0..64).map(|_| Vec::new()).collect();
-    let mut fill = 0usize;
-    for item in std::mem::take(list) {
-        let mut carry = vec![item];
-        let mut counter = 0usize;
-        while counter != fill && !tmp[counter].is_empty() {
-            merge(&mut tmp[counter], &mut carry, &mut comp);
-            std::mem::swap(&mut carry, &mut tmp[counter]);
-            counter += 1;
-        }
-        std::mem::swap(&mut carry, &mut tmp[counter]);
-        if counter == fill {
-            fill += 1;
+    let mut front_run = Vec::with_capacity(len);
+    for read in 1..=len {
+        // The runs are the binary digits of `read - 1` before this element is read.
+        let mut size = 1;
+        while (read - 1) & size != 0 {
+            merge_runs(
+                list,
+                read - 2 * size,
+                read - size,
+                read,
+                &mut front_run,
+                &mut less,
+            );
+            size *= 2;
         }
     }
-    // `__counter->merge(__counter[-1])`: bucket `counter` holds the older elements (`this`),
-    // bucket `counter - 1` the newer ones (`x`).
-    for counter in 1..fill {
-        let (newer, older) = tmp.split_at_mut(counter);
-        merge(&mut older[0], &mut newer[counter - 1], &mut comp);
+    // The runs in front of `start` have the lengths of the binary digits of `start`, the shortest
+    // last; the merged back part runs from `start` to the end.
+    let mut start = len;
+    while start != 0 {
+        let size = start & start.wrapping_neg();
+        merge_runs(list, start - size, start, len, &mut front_run, &mut less);
+        start -= size;
     }
-    *list = std::mem::take(&mut tmp[fill - 1]);
 }
 
-// libstdc++ (GCC 13): bits/stl_list.h:194-214
-// ```c++
-// 	merge(_List_node_base& __x, _Cmp __comp)
-// 	{
-// 	  _List_node_base* __first1 = _M_next;
-// 	  _List_node_base* const __last1 = this;
-// 	  _List_node_base* __first2 = __x._M_next;
-// 	  _List_node_base* const __last2 = std::__addressof(__x);
-//
-// 	  while (__first1 != __last1 && __first2 != __last2)
-// 	    {
-// 	      if (__comp(__first2, __first1))
-// 		{
-// 		  _List_node_base* __next = __first2->_M_next;
-// 		  __first1->_M_transfer(__first2, __next);
-// 		  __first2 = __next;
-// 		}
-// 	      else
-// 		__first1 = __first1->_M_next;
-// 	    }
-// 	  if (__first2 != __last2)
-// 	    this->_M_transfer(__first2, __last2);
-// 	}
-// ```
-/// `this.merge(x, comp)`: an element of `x` goes before the element of `this` it is compared
-/// with only when `comp(x's, this's)`; the rest of `x` goes after `this`. `x` is left empty.
-fn merge<T>(this: &mut Vec<T>, x: &mut Vec<T>, comp: &mut impl FnMut(&T, &T) -> bool) {
-    if x.is_empty() {
+/// Merges the run `list[start..middle]` with the run `list[middle..end]` behind it, as
+/// `list_sort` describes; `front_run` is scratch space for the run in front.
+fn merge_runs(
+    list: &mut [usize],
+    start: usize,
+    middle: usize,
+    end: usize,
+    front_run: &mut Vec<usize>,
+    less: &mut impl FnMut(&usize, &usize) -> bool,
+) {
+    if start == middle || middle == end {
         return;
     }
-    let mut merged = Vec::with_capacity(this.len() + x.len());
-    let mut first1 = std::mem::take(this).into_iter().peekable();
-    let mut first2 = std::mem::take(x).into_iter().peekable();
-    while let (Some(older), Some(newer)) = (first1.peek(), first2.peek()) {
-        if comp(newer, older) {
-            merged.extend(first2.next());
+    front_run.clear();
+    front_run.extend_from_slice(&list[start..middle]);
+    let (mut front, mut behind, mut next) = (0, middle, start);
+    while front < front_run.len() && behind < end {
+        if less(&list[behind], &front_run[front]) {
+            list[next] = list[behind];
+            behind += 1;
         } else {
-            merged.extend(first1.next());
+            list[next] = front_run[front];
+            front += 1;
         }
+        next += 1;
     }
-    merged.extend(first1);
-    merged.extend(first2);
-    *this = merged;
+    // The rest of the run behind is in place already; the rest of the run in front fills the gap.
+    let rest = &front_run[front..];
+    list[next..next + rest.len()].copy_from_slice(rest);
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1383-1400
-// ```c++
-// bool CAlignFormatUtil::
-// SortHspByScoreDescending(const CRef<CSeq_align>& info1,
-//                          const CRef<CSeq_align>& info2)
-// {
-//     ...
-//     GetAlnScores(*info1, score1,  bits1, evalue1, sum_n1, num_ident1, use_this_gi1);
-//     GetAlnScores(*info2, score2,  bits2, evalue2, sum_n2, num_ident2, use_this_gi2);
-//     return bits1 > bits2;
-//
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1382-1400
 /// `SortHspByScoreDescending`.
 pub(crate) fn hsp_by_score_descending(info1: &HspScores, info2: &HspScores) -> bool {
     info1.bits > info2.bits
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1403-1431
-// ```c++
-//     start1 = min(info1->GetSeqStart(0), info1->GetSeqStop(0));
-//     start2 = min(info2->GetSeqStart(0), info2->GetSeqStop(0)) ;
-//
-//     if (start1 == start2) {
-//         //same start then arrange by bits score
-//         ...
-//         GetAlnScores(*info1, score1,  bits1, evalue1, sum_n1, num_ident1, use_this_gi1);
-//         GetAlnScores(*info2, score2,  bits2, evalue2, sum_n2, num_ident2, use_this_gi2);
-//         return evalue1 < evalue2;
-//
-//     } else {
-//
-//         return start1 < start2;
-//     }
-// ```
 /// `SortHspByMasterStartAscending`.
 pub(crate) fn hsp_by_query_start_ascending(info1: &HspScores, info2: &HspScores) -> bool {
-    if info1.query_from == info2.query_from {
+    if info1.query_sort_start == info2.query_sort_start {
         info1.evalue < info2.evalue
     } else {
-        info1.query_from < info2.query_from
+        info1.query_sort_start < info2.query_sort_start
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1433-1458
-// ```c++
-//     start1 = min(info1->GetSeqStart(1), info1->GetSeqStop(1));
-//     start2 = min(info2->GetSeqStart(1), info2->GetSeqStop(1)) ;
-//
-//     if (start1 == start2) {
-//         ...
-//         return evalue1 < evalue2;
-//
-//     } else {
-//
-//         return start1 < start2;
-//     }
-// ```
 /// `SortHspBySubjectStartAscending`.
 pub(crate) fn hsp_by_subject_start_ascending(info1: &HspScores, info2: &HspScores) -> bool {
     if info1.subject_from == info2.subject_from {
@@ -410,26 +384,6 @@ pub(crate) fn hsp_by_subject_start_ascending(info1: &HspScores, info2: &HspScore
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1296
-// ```c++
-//     int length1 = GetAlignmentLength(*info1, kTranslation);
-//     int length2 = GetAlignmentLength(*info2, kTranslation);
-//     bool retval = false;
-//
-//
-//     if(length1 > 0 && length2 > 0 && num_ident1 > 0 &&num_ident2 > 0 ) {
-//         if (((double)num_ident1)/length1 == ((double)num_ident2)/length2) {
-//
-//             retval = evalue1 < evalue2;
-//
-//         } else {
-//             retval = ((double)num_ident1)/length1 >= ((double)num_ident2)/length2;
-//
-//         }
-//     } else {
-//         retval = evalue1 < evalue2;
-//     }
-//     return retval;
-// ```
 /// `SortHspByPercentIdentityDescending` with NCBI's `kTranslation` (`translation`; the lengths
 /// of `HspScores::alignment_length`).
 pub(crate) fn hsp_by_percent_identity_descending(
@@ -454,18 +408,7 @@ pub(crate) fn hsp_by_percent_identity_descending(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3163-3171
-// ```c++
-// double CAlignFormatUtil::GetPercentIdentity(int numerator, int denominator)
-// {
-//      if (numerator == denominator)
-//         return 100;
-//      else {
-//        double retval =100*(double)numerator/(double)denominator;
-//        return retval;
-//      }
-// }
-// ```
-/// `GetPercentIdentity(numerator, denominator)`.
+/// `GetPercentIdentity` of `numerator` and `denominator`.
 pub(crate) fn percent_identity(numerator: i64, denominator: i64) -> f64 {
     if numerator == denominator {
         100.0
@@ -475,35 +418,6 @@ pub(crate) fn percent_identity(numerator: i64, denominator: i64) -> f64 {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4317-4356
-// ```c++
-// double CAlignFormatUtil::GetSeqAlignSetCalcPercentIdent(const CSeq_align_set& aln, bool do_translation)
-// {
-//     ...
-//     if(aln.Get().empty())
-//       return -1;
-//
-//     double highest_bits = 0;
-//     int highest_length = 1;
-//     int highest_ident = 0;
-//     ...
-//     ITERATE(CSeq_align_set::Tdata, iter, aln.Get()) {
-//         int align_length = CAlignFormatUtil::GetAlignmentLength(**iter, do_translation);
-//
-//         CAlignFormatUtil::GetAlnScores(**iter, score, bits, evalue, sum_n,
-//                                    num_ident, use_this_gi);
-//         ...
-//         if (bits > highest_bits) {  // this is the replacement condition (WB-1175)
-//             highest_length = align_length;
-//             highest_ident = num_ident;
-// ///         highest_identity = 100*num_ident/align_length;
-//             highest_bits = bits;
-//         }
-//     }
-//
-//     double percent_identity = CAlignFormatUtil::GetPercentIdentity(highest_ident, highest_length);
-//     return percent_identity;
-// }
-// ```
 /// `GetSeqAlignSetCalcPercentIdent` of the HSPs `order` of `hsps`.
 fn set_percent_identity(
     hsps: &[HspScores],
@@ -527,60 +441,7 @@ fn set_percent_identity(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
-// ```c++
-// int CAlignFormatUtil::GetMasterCoverage(const CSeq_align_set& alnset)
-// {
-//
-//     list<CRange<TSeqPos> > merge_list;
-//
-//     list<CRange<TSeqPos> > temp;
-//     ITERATE(CSeq_align_set::Tdata, iter, alnset.Get()) {
-//         CRange<TSeqPos> seq_range = (*iter)->GetSeqRange(0);
-//         //for minus strand
-//         if(seq_range.GetFrom() > seq_range.GetTo()){
-//             seq_range.Set(seq_range.GetTo(), seq_range.GetFrom());
-//         }
-//         temp.push_back(seq_range);
-//     }
-//
-//     temp.sort(FromRangeAscendingSort);
-//
-//     merge_list = s_MergeRangeList(temp);
-//
-//     int master_covered_lenghth = 0;
-//     ITERATE(list<CRange<TSeqPos> >, iter, merge_list) {
-//         master_covered_lenghth += iter->GetLength();
-//     }
-//     return master_covered_lenghth;
-// }
-// ```
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2940-2963
-// ```c++
-// static list<CRange<TSeqPos> > s_MergeRangeList(list<CRange<TSeqPos> > &source)
-// {
-//     ...
-//     ITERATE(list<CRange<TSeqPos> >, iter, source) {
-//
-//         if (is_first) {
-//             merge_list.push_back(*iter);
-//             is_first= false;
-//             prev_range = *iter;
-//         } else {
-//             if (prev_range.IntersectingWith(*iter)) {
-//                 merge_list.pop_back();
-//                 CRange<TSeqPos> temp_range = prev_range.CombinationWith(*iter);
-//                 merge_list.push_back(temp_range);
-//                 prev_range = temp_range;
-//             } else {
-//                 merge_list.push_back(*iter);
-//                 prev_range = *iter;
-//             }
-//         }
-//
-//     }
-//     return merge_list;
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2940-2966
 /// `GetMasterCoverage` (and the `master_covered_length` of `GetSeqAlignCoverageParams`, which
 /// merges the same ranges, align_format_util.cpp:2997-3010): the number of query positions in
 /// the union of the HSPs' query ranges. The ranges sorted by their start and merged where they
@@ -589,6 +450,7 @@ fn set_percent_identity(
 pub(crate) fn query_coverage<'a>(hsps: impl IntoIterator<Item = &'a HspScores>) -> u64 {
     let mut ranges: Vec<(u64, u64)> = hsps
         .into_iter()
+        .filter(|hsp| hsp.query_from <= hsp.query_to)
         .map(|hsp| (hsp.query_from, hsp.query_to))
         .collect();
     ranges.sort_unstable();
@@ -616,80 +478,27 @@ pub(crate) fn query_coverage<'a>(hsps: impl IntoIterator<Item = &'a HspScores>) 
 pub(crate) struct SortedHits {
     pub(crate) hits: Vec<usize>,
     pub(crate) hsps: Vec<Vec<usize>>,
+    /// The first HSP (its hit, its index among the hit's HSPs) of which a comparator read what
+    /// NCBI cannot read: `GetAlignmentLength` while the HSP is unconverted
+    /// (`HspScores::unconverted`) or `GetSeqRange` of a row that does not read
+    /// (`HspScores::unread_rows`), or `GetAlnScores` of one whose scores do not read
+    /// (`HspScores::unread_scores`), with what it read. NCBI's sort throws that read's error there,
+    /// so the order is then never used.
+    pub(crate) unconverted_read: Option<(usize, usize, FailedRead)>,
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3103-3118
-// ```c++
-// CRef<CSeq_align_set>
-// CAlignFormatUtil::SortSeqalignForSortableFormat(CSeq_align_set& aln_set,
-//                                              bool nuc_to_nuc_translation,
-//                                              int hit_sort,
-//                                              int hsp_sort) {
-//
-//     if (hit_sort <= eEvalue && hsp_sort <= eHspEvalue) {
-//        return (CRef<CSeq_align_set>) &aln_set;
-//     }
-//
-// //  seqalign_vec[0] = const_cast<CSeq_align_set*>(&aln_set);
-//     list< CRef<CSeq_align_set> > seqalign_hit_total_list = SortOneSeqalignForSortableFormat(aln_set,
-//                                                             nuc_to_nuc_translation,
-//                                                             hit_sort,
-//                                                             hsp_sort);
-//     return HitListToHspList(seqalign_hit_total_list);
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3102-3118
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3100
-// ```c++
-//     list< CRef<CSeq_align_set> > seqalign_hit_total_list;
-//     list< CRef<CSeq_align_set> > seqalign_hit_list;
-//     HspListToHitList(seqalign_hit_list, source);
-//
-//     if (hit_sort == eTotalScore) {
-//         seqalign_hit_list.sort(SortHitByTotalScoreDescending);
-//     } else if (hit_sort == eHighestScore) {
-//         seqalign_hit_list.sort(CAlignFormatUtil::SortHitByScoreDescending);
-//     } else if (hit_sort == ePercentIdentity) {
-//         SortHitByPercentIdentityDescending(seqalign_hit_list,
-//                                                nuc_to_nuc_translation);
-//     } else if (hit_sort == eQueryCoverage) {
-//         seqalign_hit_list.sort(SortHitByMasterCoverageDescending);
-//     }
-//
-//     ITERATE(list< CRef<CSeq_align_set> >, iter2, seqalign_hit_list) {
-//         CRef<CSeq_align_set> temp(*iter2);
-//         if (hsp_sort == eQueryStart) {
-//             temp->Set().sort(SortHspByMasterStartAscending);
-//         } else if (hsp_sort == eHspPercentIdentity) {
-//             temp->Set().sort(SortHspByPercentIdentityDescending);
-//         } else if (hsp_sort == eScore) {
-//             temp->Set().sort(SortHspByScoreDescending);
-//         } else if (hsp_sort == eSubjectStart) {
-//             temp->Set().sort(SortHspBySubjectStartAscending);
-//
-//         }
-//         seqalign_hit_total_list.push_back(temp);
-//     }
-//     return seqalign_hit_total_list;
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1249-1257
-// ```c++
-// SortHitByPercentIdentityDescending(list< CRef<CSeq_align_set> >&
-//                                    seqalign_hit_list,
-//                                    bool do_translation
-//                                    )
-// {
-//
-//     kTranslation = do_translation;
-//     seqalign_hit_list.sort(SortHitByPercentIdentityDescendingEx);
-// }
-// ```
-/// `SortSeqalignForSortableFormat(aln_set, tblastx, hit_sort, hsp_sort)` of one query whose
-/// hits (`HspListToHitList`: one per subject, as the report groups them) are `hits`, each with its
-/// HSPs in the report's order; `None` when `sort` sorts nothing (no work, the order stays).
+/// `SortSeqalignForSortableFormat` of `aln_set` with `tblastx`, `hit_sort` and `hsp_sort`, for one
+/// query whose hits (`HspListToHitList`: one per subject, as the report groups them) are `hits`,
+/// each with its HSPs in the report's order; `None` when `sort` sorts nothing (no work, the order
+/// stays).
 ///
 /// NCBI's `kTranslation` is a static that only the hit sort by percent identity sets, to
-/// `m_Program == "tblastx"`, before it sorts each query's hits; it is zero-initialised, so it is
-/// `tblastx && -sorthits 3` for the whole run, and the HSP sort by percent identity reads it too.
+/// whether `m_Program` is "tblastx", before it sorts each query's hits; it is zero-initialised, so
+/// it is true for the whole run exactly when the program is `tblastx` and `-sorthits 3` is given,
+/// and the HSP sort by percent identity reads it too.
 pub(crate) fn sort_query_hits(
     sort: ReportSort,
     tblastx: bool,
@@ -699,35 +508,83 @@ pub(crate) fn sort_query_hits(
         return None;
     }
     let translation = tblastx && sort.hits == Some(3);
+    let read = Cell::new(None);
     let mut orders: Vec<Vec<usize>> = hits.iter().map(|hsps| (0..hsps.len()).collect()).collect();
     let mut order: Vec<usize> = (0..hits.len()).collect();
     match sort.hits {
         Some(2) => list_sort(&mut order, |&a, &b| {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1597-1622
+            // `GetAlnScores` of each of `a`'s HSPs, then of `b`'s, in their order.
+            for hit in [a, b] {
+                for &k in &orders[hit] {
+                    read_scores(&read, hits, (hit, k));
+                }
+            }
             total_score(&hits[a], &orders[a]) >= total_score(&hits[b], &orders[b])
         }),
         Some(1) => list_sort(&mut order, |&a, &b| {
-            hit_by_score_descending(hits, &mut orders, a, b)
+            hit_by_score_descending(hits, &mut orders, a, b, &read)
         }),
         Some(3) => list_sort(&mut order, |&a, &b| {
-            hit_by_percent_identity_descending(hits, &mut orders, a, b, tblastx, translation)
+            hit_by_percent_identity_descending(
+                hits,
+                &mut orders,
+                (a, b),
+                &read,
+                tblastx,
+                translation,
+            )
         }),
-        Some(4) => list_sort(&mut order, |&a, &b| {
-            hit_by_query_coverage_descending(hits, &orders, a, b)
-        }),
+        Some(4) => {
+            let has_unread_query = hits
+                .iter()
+                .any(|hsps| hsps.iter().any(|hsp| hsp.unread_rows[0]));
+            list_sort(&mut order, |&a, &b| {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+                // `GetMasterCoverage` of `a`'s HSPs, then of `b`'s, reads their query ranges.
+                if has_unread_query {
+                    for hit in [a, b] {
+                        for k in 0..hits[hit].len() {
+                            read_range(&read, hits, (hit, k), 0);
+                        }
+                    }
+                }
+                hit_by_query_coverage_descending(hits, &orders, a, b, &read)
+            });
+        }
         _ => {}
     }
-    for (hsps, hsp_order) in hits.iter().zip(orders.iter_mut()) {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3085-3097
+    // The HSPs of each hit are sorted in the sorted order of the hits.
+    for &hit in &order {
+        let (hsps, hsp_order) = (&hits[hit], &mut orders[hit]);
         match sort.hsps {
             Some(2) => list_sort(hsp_order, |&x, &y| {
+                read_range(&read, hits, (hit, x), 0);
+                read_range(&read, hits, (hit, y), 0);
+                // The E-values of equal starts (`GetAlnScores`).
+                if hsps[x].query_sort_start == hsps[y].query_sort_start {
+                    read_scores(&read, hits, (hit, x));
+                    read_scores(&read, hits, (hit, y));
+                }
                 hsp_by_query_start_ascending(&hsps[x], &hsps[y])
             }),
             Some(3) => list_sort(hsp_order, |&x, &y| {
+                read_percent_identity(&read, hits, (hit, [x, y]), translation);
                 hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
             }),
             Some(1) => list_sort(hsp_order, |&x, &y| {
+                read_scores(&read, hits, (hit, x));
+                read_scores(&read, hits, (hit, y));
                 hsp_by_score_descending(&hsps[x], &hsps[y])
             }),
             Some(4) => list_sort(hsp_order, |&x, &y| {
+                read_range(&read, hits, (hit, x), 1);
+                read_range(&read, hits, (hit, y), 1);
+                if hsps[x].subject_from == hsps[y].subject_from {
+                    read_scores(&read, hits, (hit, x));
+                    read_scores(&read, hits, (hit, y));
+                }
                 hsp_by_subject_start_ascending(&hsps[x], &hsps[y])
             }),
             _ => {}
@@ -736,43 +593,82 @@ pub(crate) fn sort_query_hits(
     Some(SortedHits {
         hits: order,
         hsps: orders,
+        unconverted_read: read.get(),
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1272
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4334-4336
+/// Notes that a comparator reads `GetAlignmentLength` of HSP `k` of hit `hit` (the percent
+/// identity sorts: `SortHspByPercentIdentityDescending` reads `info1`'s, then `info2`'s;
+/// `GetSeqAlignSetCalcPercentIdent` every HSP's, in the hit's order): `read` keeps the first read
+/// of an unconverted HSP (`SortedHits::unconverted_read`); an `untranslated` one throws only
+/// with NCBI's `kTranslation` (`translation`).
+fn read_length(
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
+    hits: &[Vec<HspScores>],
+    (hit, k): (usize, usize),
+    translation: bool,
+) {
+    let hsp = &hits[hit][k];
+    if hsp.unconverted && (translation || !hsp.untranslated) && read.get().is_none() {
+        read.set(Some((hit, k, FailedRead::Length)));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1403-1458
+/// Notes that a comparator reads `GetSeqRange` of `row` of HSP `k` of hit `hit` (the sorts by
+/// query coverage, query start and subject start): `read` keeps the first read of a row that
+/// does not read (`HspScores::unread_rows`, `SortedHits::unconverted_read`).
+fn read_range(
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
+    hits: &[Vec<HspScores>],
+    (hit, k): (usize, usize),
+    row: usize,
+) {
+    if read.get().is_none() && hits[hit][k].unread_rows[row] {
+        read.set(Some((hit, k, FailedRead::Range(row))));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+/// Notes that a comparator reads `GetAlnScores` of HSP `k` of hit `hit`: `read` keeps the first
+/// read of an HSP whose scores do not read (`HspScores::unread_scores`,
+/// `SortedHits::unconverted_read`).
+fn read_scores(
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
+    hits: &[Vec<HspScores>],
+    (hit, k): (usize, usize),
+) {
+    // The HSP's flag first: most HSPs read, and the comparators note each read.
+    if hits[hit][k].unread_scores && read.get().is_none() {
+        read.set(Some((hit, k, FailedRead::AlnScores)));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1272
+/// The reads of `SortHspByPercentIdentityDescending` of HSPs `x` and `y` of hit `hit`:
+/// `GetAlnScores` of `x`, of `y`, then `GetAlignmentLength` of `x`, of `y`.
+fn read_percent_identity(
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
+    hits: &[Vec<HspScores>],
+    (hit, [x, y]): (usize, [usize; 2]),
+    translation: bool,
+) {
+    read_scores(read, hits, (hit, x));
+    read_scores(read, hits, (hit, y));
+    read_length(read, hits, (hit, x), translation);
+    read_length(read, hits, (hit, y), translation);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1597-1622
-// ```c++
-//     double total_bits1 = 0, total_bits2 = 0;
-//
-//     ITERATE(CSeq_align_set::Tdata, iter, info1->Get()) {
-//         CAlignFormatUtil::GetAlnScores(**iter, score1, bits, evalue,
-//                                        sum_n, num_ident, use_this_gi);
-//         total_bits1 += bits;
-//     }
-//     ...
-//     return total_bits1 >= total_bits2;
-// ```
 /// The sum of the bit scores of the HSPs `order` of `hsps`, added in that order from 0
 /// (`SortHitByTotalScoreDescending` compares two with `>=`).
 pub(crate) fn total_score(hsps: &[HspScores], order: &[usize]) -> f64 {
     order.iter().fold(0.0, |total, &k| total + hsps[k].bits)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1298-1316
-// ```c++
-// bool CAlignFormatUtil::
-// SortHitByScoreDescending(const CRef<CSeq_align_set>& info1,
-//                          const CRef<CSeq_align_set>& info2)
-// {
-//     CRef<CSeq_align_set> i1(info1), i2(info2);
-//
-//     i1->Set().sort(SortHspByScoreDescending);
-//     i2->Set().sort(SortHspByScoreDescending);
-//     ...
-//     GetAlnScores(*(info1->Get().front()), score1,  bits1, evalue1, sum_n1, num_ident1, use_this_gi1);
-//     GetAlnScores(*(info2->Get().front()), score2,  bits2, evalue2, sum_n2, num_ident2, use_this_gi2);
-//     return bits1 > bits2;
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1297-1317
 /// `SortHitByScoreDescending` of hits `a` and `b`: sorts both hits' HSPs by score (kept: the
 /// order of their HSPs afterwards), then compares their first HSPs' bit scores.
 fn hit_by_score_descending(
@@ -780,92 +676,73 @@ fn hit_by_score_descending(
     orders: &mut [Vec<usize>],
     a: usize,
     b: usize,
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
 ) -> bool {
     for hit in [a, b] {
         let hsps = &hits[hit];
         list_sort(&mut orders[hit], |&x, &y| {
+            read_scores(read, hits, (hit, x));
+            read_scores(read, hits, (hit, y));
             hsp_by_score_descending(&hsps[x], &hsps[y])
         });
     }
+    read_scores(read, hits, (a, orders[a][0]));
+    read_scores(read, hits, (b, orders[b][0]));
     hits[a][orders[a][0]].bits > hits[b][orders[b][0]].bits
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1595
-// ```c++
-// static void s_CalcAlnPercentIdent(const CRef<CSeq_align_set>& info1,
-//                                const CRef<CSeq_align_set>& info2,
-//                                double &percentIdent1,
-//                                double &percentIdent2)
-// {
-//
-//     CRef<CSeq_align_set> i1(info1), i2(info2);
-//     percentIdent1 = -1;
-//     percentIdent2 = -1;
-//
-//     i1->Set().sort(CAlignFormatUtil::SortHspByPercentIdentityDescending);
-//     i2->Set().sort(CAlignFormatUtil::SortHspByPercentIdentityDescending);
-//
-//     percentIdent1 = CAlignFormatUtil::GetSeqAlignSetCalcPercentIdent(*info1, kTranslation);
-//     percentIdent2 = CAlignFormatUtil::GetSeqAlignSetCalcPercentIdent(*info2, kTranslation);
-//     return;
-// }
-// ...
-//     unique_ptr<CAlignFormatUtil::SSeqAlignSetCalcParams> seqSetInfo1( CAlignFormatUtil::GetSeqAlignSetCalcParamsFromASN(*info1));
-//     unique_ptr<CAlignFormatUtil::SSeqAlignSetCalcParams> seqSetInfo2( CAlignFormatUtil::GetSeqAlignSetCalcParamsFromASN(*info2));
-//     double evalue1 = seqSetInfo1->evalue;
-//     double evalue2 = seqSetInfo2->evalue;
-//     double percentIdent1 = seqSetInfo1->percent_identity;
-//     double  percentIdent2 = seqSetInfo2->percent_identity;
-//
-//     bool retval = false;
-//     if(percentIdent1 < 0 || percentIdent2 < 0) {
-//         s_CalcAlnPercentIdent(info1, info2,percentIdent1,percentIdent2);
-//     }
-//     if(percentIdent1 > 0 &&percentIdent2 > 0) {
-//         if (percentIdent1 == percentIdent2) {
-//             retval = evalue1 < evalue2;
-//
-//         } else {
-//             retval = percentIdent1 >= percentIdent2;
-//         }
-//     } else {
-//         retval = evalue1 < evalue2;
-//     }
-//     return retval;
-// ```
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4474-4485
-// ```c++
-//     bool hasScore = false;
-//     double evalue = -1;
-//     double bitScore = -1;
-//     double totalBitScore = -1;
-//     int percentCoverage = -1;
-//     double percentIdent = -1;
-//     ...
-//     hasScore = s_GetBlastScore(aln.GetScore(),evalue,bitScore, totalBitScore,percentCoverage,percentIdent,hspNum,totalLen,rawScore,sum_n,use_this_gi);
-// ```
-/// `SortHitByPercentIdentityDescendingEx` of hits `a` and `b`. The Seq-aligns of a BLAST+ search
-/// carry none of the "seq_*" scores that `GetSeqAlignSetCalcParamsFromASN` reads, so both
-/// E-values and percentages start at -1: the comparison sorts both hits' HSPs by percent
-/// identity (kept) and takes their `GetSeqAlignSetCalcPercentIdent`; equal percentages, or one
-/// not above 0, compare their E-values of -1 (`-1 < -1`, false).
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4473-4488
+/// `SortHitByPercentIdentityDescendingEx` of hits `a` and `b`: the `seq_evalue` and
+/// `seq_percent_identity` of each one's first HSP as they are (`HspScores::seq_evalue`; -1 where
+/// it has none, as every search's Seq-align; one that does not read, `HspScores::unread_table`,
+/// is the sort's error); where either percentage is below 0, the comparison sorts both hits'
+/// HSPs by percent identity (kept) and takes their `GetSeqAlignSetCalcPercentIdent`. Equal
+/// percentages, or one not above 0, compare the E-values (`-1 < -1`, false).
 fn hit_by_percent_identity_descending(
     hits: &[Vec<HspScores>],
     orders: &mut [Vec<usize>],
-    a: usize,
-    b: usize,
+    (a, b): (usize, usize),
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
     tblastx: bool,
     translation: bool,
 ) -> bool {
-    let (evalue1, evalue2) = (-1.0f64, -1.0f64);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1578
+    // `GetSeqAlignSetCalcParamsFromASN` of `a`'s, then `b`'s, first HSP reads its `seq_` scores:
+    // their `seq_evalue` and `seq_percent_identity`, -1 where it has none.
     for hit in [a, b] {
-        let hsps = &hits[hit];
-        list_sort(&mut orders[hit], |&x, &y| {
-            hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
-        });
+        let k = orders[hit][0];
+        if read.get().is_none() && hits[hit][k].unread_table {
+            read.set(Some((hit, k, FailedRead::Scores)));
+        }
     }
-    let percent1 = set_percent_identity(&hits[a], &orders[a], tblastx, translation);
-    let percent2 = set_percent_identity(&hits[b], &orders[b], tblastx, translation);
+    let first = |hit: usize| &hits[hit][orders[hit][0]];
+    let (evalue1, evalue2) = (first(a).seq_evalue, first(b).seq_evalue);
+    let (mut percent1, mut percent2) =
+        (first(a).seq_percent_identity, first(b).seq_percent_identity);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1581-1582
+    // Only where either is below 0 (`s_CalcAlnPercentIdent`): both hits' HSPs are sorted by
+    // percent identity and each hit's identity computed from them.
+    if percent1 < 0.0 || percent2 < 0.0 {
+        for hit in [a, b] {
+            let hsps = &hits[hit];
+            list_sort(&mut orders[hit], |&x, &y| {
+                read_percent_identity(read, hits, (hit, [x, y]), translation);
+                hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
+            });
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4330-4340
+        // `GetSeqAlignSetCalcPercentIdent` of each HSP: its length, then its scores.
+        for hit in [a, b] {
+            for &k in &orders[hit] {
+                read_length(read, hits, (hit, k), translation);
+                read_scores(read, hits, (hit, k));
+            }
+        }
+        percent1 = set_percent_identity(&hits[a], &orders[a], tblastx, translation);
+        percent2 = set_percent_identity(&hits[b], &orders[b], tblastx, translation);
+    }
     if percent1 > 0.0 && percent2 > 0.0 {
         if percent1 == percent2 {
             evalue1 < evalue2
@@ -878,22 +755,6 @@ fn hit_by_percent_identity_descending(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1318-1344
-// ```c++
-//     int cov1 = GetMasterCoverage(*info1);
-//     int cov2 = GetMasterCoverage(*info2);
-//     bool retval = false;
-//
-//     if (cov1 > cov2) {
-//         retval = cov1 > cov2;
-//     } else if (cov1 == cov2) {
-//         ...
-//         GetAlnScores(*(info1->Get().front()), score1,  bits1, evalue1, sum_n1, num_ident1, use_this_gi1);
-//         GetAlnScores(*(info2->Get().front()), score2,  bits2, evalue2, sum_n2, num_ident2, use_this_gi2);
-//         retval = evalue1 < evalue2;
-//     }
-//
-//     return retval;
-// ```
 /// `SortHitByMasterCoverageDescending` of hits `a` and `b` (their first HSPs in their current
 /// orders).
 fn hit_by_query_coverage_descending(
@@ -901,12 +762,15 @@ fn hit_by_query_coverage_descending(
     orders: &[Vec<usize>],
     a: usize,
     b: usize,
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
 ) -> bool {
     let cov1 = query_coverage(&hits[a]);
     let cov2 = query_coverage(&hits[b]);
     if cov1 > cov2 {
         true
     } else if cov1 == cov2 {
+        read_scores(read, hits, (a, orders[a][0]));
+        read_scores(read, hits, (b, orders[b][0]));
         hits[a][orders[a][0]].evalue < hits[b][orders[b][0]].evalue
     } else {
         false

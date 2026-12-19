@@ -1,0 +1,164 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "rpsblast",
+      "version": "RPSBLAST 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "in/rps/rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "YP_009220601.1 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus]",
+          "query_len": 398,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 317.093,
+                  "score": 812,
+                  "evalue": 4.59984e-113,
+                  "identity": 190,
+                  "positive": 190,
+                  "query_from": 1,
+                  "query_to": 190,
+                  "hit_from": 1,
+                  "hit_to": 190,
+                  "align_len": 190,
+                  "gaps": 0,
+                  "qseq": "MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD",
+                  "hseq": "MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD",
+                  "midline": "MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 18.9251,
+                  "score": 38,
+                  "evalue": 0.295273,
+                  "identity": 10,
+                  "positive": 15,
+                  "query_from": 216,
+                  "query_to": 244,
+                  "hit_from": 106,
+                  "hit_to": 140,
+                  "align_len": 35,
+                  "gaps": 6,
+                  "qseq": "STQAKLLLTNKNSPLY--GGEYMCFPD----RSSH",
+                  "hseq": "VVKARALFDQINSARIETGTPYVCFKDTINRKSNQ",
+                  "midline": "  +A+ L    NS     G  Y+CF D    +S+ "
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.6879,
+                  "score": 27,
+                  "evalue": 7.18405,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 355,
+                  "query_to": 365,
+                  "hit_from": 108,
+                  "hit_to": 118,
+                  "align_len": 11,
+                  "gaps": 0,
+                  "qseq": "RARALFLDLAN",
+                  "hseq": "KARALFDQINS",
+                  "midline": "+ARALF  + +"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 14.6879,
+                  "score": 27,
+                  "evalue": 7.85121,
+                  "identity": 5,
+                  "positive": 10,
+                  "query_from": 228,
+                  "query_to": 247,
+                  "hit_from": 83,
+                  "hit_to": 102,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "SPLYGGEYMCFPDRSSHTGK",
+                  "hseq": "SDVHGEEFKALYEKYEAEGK",
+                  "midline": "S ++G E+    ++    GK"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 14.338,
+                  "score": 26,
+                  "evalue": 8.51021,
+                  "identity": 5,
+                  "positive": 6,
+                  "query_from": 180,
+                  "query_to": 189,
+                  "hit_from": 149,
+                  "hit_to": 158,
+                  "align_len": 10,
+                  "gaps": 0,
+                  "qseq": "GAEMYAAACR",
+                  "hseq": "GAHITAGKCR",
+                  "midline": "GA + A  CR"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 32,
+            "eff_space": 169824,
+            "kappa": 0.04996776,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

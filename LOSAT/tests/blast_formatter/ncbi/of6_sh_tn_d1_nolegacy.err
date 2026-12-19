@@ -1,0 +1,3 @@
+BLAST engine error: NCBI C++ Exception:
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/algo/blast/api/blast_objmgr_tools.cpp", line 337: Error: (CBlastException::eInvalid) BLAST:: - Could not find length of query # 0 with Seq-id [lcl|Subject_1]
+

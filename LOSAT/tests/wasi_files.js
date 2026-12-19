@@ -9,15 +9,6 @@ const { waitForStream } = require("./wasi_artifact");
 const tty = { isatty: descriptor => require("tty").isatty(descriptor) };
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:114-127
-// ```c++
-// CMemoryFile* CSeqDBAtlas::GetMemoryFile(const string& fileName)
-// {
-//     std::lock_guard<std::mutex> guard(m_FileMemMapMutex);
-//     auto it = m_FileMemMap.find(fileName);
-//     ...
-//     CAtlasMappedFile* file(new CAtlasMappedFile(fileName));
-//     m_FileMemMap[fileName].reset(file);
-// ```
 // NCBI opens a database file once for the process, and every thread reads it there. LOSAT does
 // the same with one descriptor (LOSAT/src/seqdb/file.rs: a seek and a read under a lock), so a
 // descriptor must name the same open file on every thread, as in the native process's table.
@@ -33,23 +24,12 @@ const tty = { isatty: descriptor => require("tty").isatty(descriptor) };
 // instead of 9.3 s on ws, 2026-10-27.)
 //
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:225-228
-// ```c++
-//         CBlastFormat formatter(opt, *db_adapter,
-//                                fmt_args->GetFormattedOutputChoice(),
-//                                query_opts->GetParseDeflines(),
-//                                m_CmdLineArgs->GetOutputStream(),
-// ```
 // The output (-out) is one stream of the process too. LOSAT creates the file at the report's
 // first write, and a write from a thread other than the one that opened -out must work: a file
 // opened by one thread and written by another gave EBADF, so opens for writing enter the table as
 // well as opens for reading.
 //
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:727-729
-// ```c++
-//             fstrm->open(AsString().c_str(),IOS_BASE::in | mode);
-//             if ( !fstrm->is_open() ) {
-//                 delete fstrm;
-// ```
 // NCBI opens a file argument by its name through the OS, so -query /dev/stdin and -out /dev/stdout
 // name the process's standard input and output whatever they are. uvwasi resolves symbolic links
 // itself and cannot follow /dev/stdout -> /proc/self/fd/1 -> "pipe:[N]": with a pipe there it gave
@@ -99,8 +79,10 @@ function sharedFileTable() {
 }
 
 // The file functions of one thread with the shared table in front of its own uvwasi functions
-// (`local`, which take the guest's signed i32 values themselves).
-function sharedFileImports(table, memory, local) {
+// (`local`, which take the guest's signed i32 values themselves). `directory`: the host directory
+// that descriptor 3 preopens as "/work" (a LOSAT Web reactor's run directory, wasi_thread_worker.js
+// createWasi), else "/".
+function sharedFileImports(table, memory, local, directory) {
   const { os, position, rights, kind } = sharedFileViews(table);
   const slotOf = fd => (fd >>> 0) - SHARED_FD_BASE;
   const shared = fd => slotOf(fd) >= 0 && slotOf(fd) < SHARED_FDS;
@@ -290,6 +272,7 @@ function sharedFileImports(table, memory, local) {
     }
     return -1;
   };
+  const root = Buffer.from(directory === undefined ? "/" : `${directory.replace(/\/+$/, "")}/`);
   const pathOpen = imports.path_open;
   imports.path_open = (...args) => {
     const [dirfd, dirflags, path, pathLength, oflags] = args.slice(0, 5).map(arg => arg >>> 0);
@@ -300,8 +283,11 @@ function sharedFileImports(table, memory, local) {
       : oflags !== 0 || fdflags !== 0)) return pathOpen(...args);
     let slot = -1, descriptor = -1;
     try {
-      // The guest's bytes as they are (the path may create a file).
-      const host = Buffer.concat([Buffer.from("/"), new Uint8Array(buffer(path + pathLength), path, pathLength)]);
+      // The guest's bytes as they are (the path may create a file). A path that leaves the run
+      // directory (`..`) stays with uvwasi, which refuses it as it refuses it at 1 thread.
+      const guest = Buffer.from(new Uint8Array(buffer(path + pathLength), path, pathLength));
+      if (directory !== undefined && guest.toString("latin1").split("/").includes("..")) return pathOpen(...args);
+      const host = Buffer.concat([root, guest]);
       const follow = (dirflags & LOOKUP_SYMLINK_FOLLOW) !== 0;
       const stat = (follow ? fs.statSync : fs.lstatSync)(host, { throwIfNoEntry: false });
       const kept = stat => stat.isFile() || stat.isCharacterDevice() || stat.isFIFO();
@@ -333,4 +319,72 @@ function sharedFileImports(table, memory, local) {
   return imports;
 }
 
-module.exports = { sharedFileTable, sharedFileImports, sharedFileViews };
+// A folder that the guest opens for reading opens, and its reads fail with EISDIR, as on Linux, where a
+// command line's read of a folder named as its input (`windowmasker -in <folder>`) fails with "Is a directory".
+// uvwasi opens a folder too, but gives its descriptor no right to read or seek, so the read failed with ENOTCAPABLE
+// ("Capabilities insufficient", line NP WW3a's review, 2026-11-23). As the browser host does
+// (web/packages/losat/src/infra/reactor/run-directory.ts), a folder's descriptor seeks and tells a position of its
+// own (its end is 0), as Linux's lseek of a directory succeeds. `imports` are a thread's uvwasi imports, whose
+// descriptor PREOPEN_ROOT_FD is the preopen of the host's folder `root`; a folder's descriptor is that thread's own, as
+// uvwasi's descriptors are. Returns the imports with path_open, fd_read, fd_pread, fd_seek, fd_tell, fd_close and
+// fd_renumber wrapped.
+function directoryReads(imports, memory, root) {
+  const folders = new Map(); // a folder's descriptor -> its position
+  const view = (pointer, length) => {
+    if (pointer + length > memory.buffer.byteLength) memory.grow(0);
+    return new DataView(memory.buffer, pointer, length);
+  };
+  const { path_open: open, fd_read: read, fd_pread: pread, fd_seek: seek, fd_tell: tell, fd_close: close, fd_renumber: renumber } = imports;
+  const folder = fd => folders.has(fd >>> 0);
+  return {
+    ...imports,
+    path_open: (...args) => {
+      const errno = open(...args);
+      if (errno !== 0) return errno;
+      const [dirfd, dirflags, path, pathLength] = args.slice(0, 4).map(arg => arg >>> 0);
+      const opened = view(args[8] >>> 0, 4).getUint32(0, true);
+      folders.delete(opened);
+      if (dirfd === PREOPEN_ROOT_FD && (BigInt.asUintN(64, args[5]) & RIGHT_FD_WRITE) === 0n) {
+        const guest = new Uint8Array(view(path, pathLength).buffer, path, pathLength);
+        const host = Buffer.concat([Buffer.from(`${root.replace(/\/+$/, "")}/`), Buffer.from(guest)]);
+        const stat = (dirflags & LOOKUP_SYMLINK_FOLLOW ? fs.statSync : fs.lstatSync)(host, { throwIfNoEntry: false });
+        if (stat && stat.isDirectory()) folders.set(opened, 0n);
+      }
+      return 0;
+    },
+    fd_read: (fd, ...args) => (folder(fd) ? WASI_ERRNO.EISDIR : read(fd, ...args)),
+    fd_pread: (fd, ...args) => (folder(fd) ? WASI_ERRNO.EISDIR : pread(fd, ...args)),
+    fd_seek: (fd, offset, whence, result) => {
+      if (!folder(fd)) return seek(fd, offset, whence, result);
+      const base = [0n, folders.get(fd >>> 0), 0n][whence >>> 0];
+      if (base === undefined) return WASI_EINVAL;
+      const position = base + BigInt.asIntN(64, BigInt(offset));
+      if (position < 0n) return WASI_EINVAL;
+      folders.set(fd >>> 0, position);
+      view(result >>> 0, 8).setBigUint64(0, position, true);
+      return 0;
+    },
+    fd_tell: (fd, result) => {
+      if (!folder(fd)) return tell(fd, result);
+      view(result >>> 0, 8).setBigUint64(0, folders.get(fd >>> 0), true);
+      return 0;
+    },
+    fd_close: fd => {
+      const errno = close(fd);
+      if (errno === 0) folders.delete(fd >>> 0);
+      return errno;
+    },
+    fd_renumber: (from, to) => {
+      const errno = renumber(from, to);
+      if (errno === 0) {
+        const position = folders.get(from >>> 0);
+        folders.delete(from >>> 0);
+        folders.delete(to >>> 0);
+        if (position !== undefined) folders.set(to >>> 0, position);
+      }
+      return errno;
+    },
+  };
+}
+
+module.exports = { sharedFileTable, sharedFileImports, sharedFileViews, directoryReads };

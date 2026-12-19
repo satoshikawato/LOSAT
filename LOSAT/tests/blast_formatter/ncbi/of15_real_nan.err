@@ -1,0 +1,4 @@
+Error: (802.5) CObjectOStream: error at line 40: BlastOutput2.report.results.bl2seq.E.hits.E.hsps.E.evalue: invalid double: not a number
+Error: line 40: invalid double: not a numberNCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/serial/objostrjson.cpp", line 213: Error: (CSerialException::eInvalidData) ncbi::CObjectOStreamJson::WriteDouble2() - line 40: invalid double: not a number ( at BlastOutput2.report.results.bl2seq.[].[].hits.[].[].hsps.[].[].evalue)
+

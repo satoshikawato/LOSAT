@@ -2,12 +2,6 @@
 //! each query batch from the batch's report data, and the error archive.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:280-283
-//! ```c++
-//!             if (fmt_args->ArchiveFormatRequested(args)) {
-//!                 formatter.WriteArchive(*queries, *m_OptsHndl, *results,  0, m_Bah.GetMessages());
-//!                 m_Bah.ResetMessages();
-//!             } else {
-//! ```
 //! One archive per query batch, written after the batch's search; `report::archive` writes
 //! the document, this module gathers what BLASTP holds for its other formats: the hit lists
 //! (the Seq-aligns of outfmt 8), the SEG masks, and the Karlin-Altschul blocks and search
@@ -15,7 +9,6 @@
 //! context of a batch is its first query (a first query without one gives both blocks the
 //! `-1` triple), and the batch's `EffectiveSearchSpace` option is that query's search space.
 
-use std::io::Write;
 use std::ops::Range;
 
 use anyhow::Result;
@@ -25,26 +18,55 @@ use super::hsp::BlastpHitList;
 use super::seqalign::{query_records, EngineCounts};
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::core::blast_util::ncbi_int4_from_double;
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::OptionInputs;
+use crate::report::archive::read::import;
+use crate::report::archive::read::options::{EProgram, Setter};
 use crate::report::archive::requests::{LcaseFrames, RequestPolicy, RunRequests};
 use crate::report::archive::{
-    ka_block, write_archive, AlignSource, ArchiveHandle, ArchiveOut, BatchArchive, KaBlock,
+    ka_block, write_archive, AlignSource, ArchiveHandle, BatchArchive, KaBlock,
 };
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::serial::seqalign::write_seq_aligns;
 use crate::stats::tables::KarlinParams;
 
+/// What a BLASTP run's arguments give its search strategy's requests
+/// (`strategy::StrategyExport::for_args`): the archive's recorded options, the counts
+/// of the `HitlistSize` and the database of `-db`.
+impl crate::report::archive::strategy::StrategyArgs for BlastpArgs {
+    fn strategy_inputs(&self) -> crate::report::archive::strategy::StrategyInputs {
+        crate::report::archive::strategy::StrategyInputs {
+            inputs: option_inputs(self),
+            counts: crate::report::archive::strategy::HitlistArgs {
+                max_target_seqs: self.max_target_seqs,
+                num_descriptions: self.num_descriptions,
+                num_alignments: self.num_alignments,
+            },
+            database: self.db.as_deref().map(|v| {
+                crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(v))
+                    .to_vec()
+            }),
+        }
+    }
+}
+
 /// The recorded options of a BLASTP run (`options::algorithm_options`'s inputs), from the
 /// arguments as given: a value is recorded only when it was given or the class of its argument
 /// always sets it (`S/DESIGN_OF8.md` 2.2). An application whose search is BLASTP's (psiblast,
 /// rpsblast) gives its own (`BlastpArgs::request_inputs`), made from these and its arguments.
 pub(crate) fn option_inputs(args: &BlastpArgs) -> OptionInputs {
+    // The archive's `HitlistSize` is that of outfmt 11, whoever made the other options.
+    let hitlist_size = args
+        .max_target_seqs
+        .or(args.num_alignments)
+        .map_or(args.formatting.recorded_hitlist_start(), |size| size as i32);
     if let Some(inputs) = &args.request_inputs {
-        return OptionInputs::clone(inputs);
+        let mut inputs = OptionInputs::clone(inputs);
+        inputs.hitlist_size = hitlist_size;
+        return inputs;
     }
     let mut inputs = OptionInputs::new(Program::Blastp, &args.task);
     inputs.dbsize = args.dbsize;
@@ -52,7 +74,10 @@ pub(crate) fn option_inputs(args: &BlastpArgs) -> OptionInputs {
     inputs.evalue = args.evalue;
     inputs.gapopen = args.gap_open;
     inputs.gapextend = args.gap_extend;
-    inputs.matrix = args.matrix.clone();
+    inputs.matrix = args
+        .matrix
+        .as_deref()
+        .map(|v| crate::utils::os_bytes::os_str_bytes(v).into_owned());
     // `-xdrop_gap` and `-xdrop_gap_final` as given (`SetGapXDropoff`, `SetGapXDropoffFinal`);
     // `-xdrop_ungap` has no entry (NCBI records none, `tblastn/archive.rs` `opt_xdropu`).
     inputs.xdrop_gap = args.xdrop_gap;
@@ -61,41 +86,30 @@ pub(crate) fn option_inputs(args: &BlastpArgs) -> OptionInputs {
     inputs.qcov_hsp_perc = args.qcov_hsp_perc;
     inputs.max_hsps = args.max_hsps_per_subject.map(|count| count as i32);
     inputs.culling_limit = args.culling_limit;
+    inputs.best_hit_overhang = args.best_hit_overhang;
+    inputs.best_hit_score_edge = args.best_hit_score_edge;
+    inputs.subject_besthit = args.subject_besthit;
     // `-threshold` is read as a double and recorded as an `int` (`static_cast<int>`), converted
     // as the x86-64 build does (`INT_MIN` past `Int4`, as the lookup table takes it:
     // `ncbi_int4_from_double`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:884-892
-    // ```c++
-    // CBlastOptions::SetWordThreshold(double w)
-    // {
-    //     ...
-    //     if (m_Remote) {
-    //         m_Remote->SetValue(eBlastOpt_WordThreshold, static_cast<int>(w));
-    //     }
-    // }
-    // ```
     inputs.threshold = args.threshold.map(ncbi_int4_from_double);
     inputs.window_size = args.window_size;
     inputs.ungapped = args.ungapped;
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:387-391
-    // ```c++
-    //     if (args[kArgLookupTableMaskingOnly]) {
-    //         opt.SetMaskAtHash(args[kArgLookupTableMaskingOnly].AsBoolean());
-    //     }
-    // ```
     // `MaskAtHash` is recorded with the value given (the class always sets it: false when absent).
     inputs.soft_masking = args.soft_masking;
-    inputs.seg = args
-        .seg
-        .as_deref()
-        .and_then(crate::report::archive::options::seg_filter);
-    inputs.hitlist_size = args
-        .max_target_seqs
-        .or(args.num_alignments)
-        .map_or(500, |size| size as i32);
-    if let Ok((mode, unified_p)) =
-        crate::blastinput::app::parse_comp_based_stats(&args.comp_based_stats, true, false)
-    {
+    inputs.seg = args.seg.as_deref().and_then(|v| {
+        crate::report::archive::options::seg_filter(crate::utils::os_bytes::os_str_bytes(v))
+    });
+    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
+    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
+    inputs.hitlist_size = hitlist_size;
+    if let Ok((mode, unified_p)) = crate::blastinput::app::parse_comp_based_stats(
+        crate::utils::os_bytes::os_str_bytes(&args.comp_based_stats),
+        true,
+        false,
+    ) {
         inputs.comp_based_stats = mode as i32;
         inputs.unified_p = unified_p;
     }
@@ -115,19 +129,22 @@ pub(crate) fn handle_for(
     }
     // NCBI keeps the name without the white space at its ends (`NStr::TruncateSpaces`,
     // blast_args.cpp:2472-2476), and the request's `database` is that name.
-    let database = args.db.as_deref().map(crate::seqdb::db_argument_name);
+    let database = args.db.as_deref().map(|v| {
+        crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(v)).to_vec()
+    });
     Some(ArchiveHandle::for_program(
         &option_inputs(args),
-        database,
+        database.as_deref(),
         options,
     ))
 }
 
 /// The requests of a run's batches (`RunRequests`): protein queries and subjects (the `-subject`
 /// records `subjects`, `None` for `-db`), and with `-lcase_masking` (`lcase_masking`) one `notset`
-/// mask of each query's lower-case runs (SEG is never one); `pssm` is psiblast's `-in_pssm` as
-/// read, which every request holds in place of the queries (`RunRequests::with_pssm_query`,
-/// `PsiSearch::request`).
+/// mask of each query's lower-case runs (SEG is never one); `pssm` is the PSSM that every request
+/// holds in place of the queries (`RunRequests::with_pssm_query`): the search strategy's of
+/// psiblast's `-in_pssm` as read (`PsiSearch::request`), the archive's of a PSSM round
+/// (`PsiArchive::pssm`).
 pub(crate) fn requests(
     subjects: Option<&[FastaRecord]>,
     lcase_masking: bool,
@@ -145,6 +162,7 @@ pub(crate) fn requests(
 }
 
 pub(crate) use crate::report::archive::error_lines;
+pub(crate) use crate::report::archive::requests::{FoundQueries, FoundRecords};
 
 /// The queries of a call's batches and what their archives read (`for_each_batch`).
 pub(crate) struct CallBatches<'a> {
@@ -154,8 +172,14 @@ pub(crate) struct CallBatches<'a> {
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
     pub subject_records: Option<&'a [FastaRecord]>,
-    /// The SEG masks and, with `-lcase_masking`, the lower-case runs of each query, in record
-    /// coordinates (`query_record_masks`).
+    /// The record that the archive lists in each subject record's place (the run's
+    /// `db_subject::archive_listed`).
+    pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (`FoundQueries`); none in an ordinary run.
+    pub found: FoundQueries<'a>,
+    /// The SEG masks and, with `-lcase_masking`, the lower-case runs of each query that the
+    /// results carry, in record coordinates (`blast_engine::result_query_masks`).
     pub masks: &'a [Vec<(i32, i32)>],
     /// `-lcase_masking`.
     pub lcase_masking: bool,
@@ -165,15 +189,37 @@ pub(crate) struct CallBatches<'a> {
     pub spans: &'a [Range<usize>],
 }
 
+/// What psiblast's archive of one round sets in its request (`WriteArchive` with the round's
+/// number, `blast_engine::report_write::psi_archive`).
+pub(crate) struct PsiArchive {
+    pub round: crate::report::archive::ArchiveRound,
+    /// The PSSM that the request of a PSSM search holds in place of the query, with the round's
+    /// K/A written back; `None` for a FASTA query's first round (its Bioseq).
+    pub pssm: Option<std::sync::Arc<crate::report::serial::pssm::PssmWithParameters>>,
+    /// psiblast `-phi_pattern`'s rounds after round 1 (item PS8b): the context 0 that PHI-BLAST's
+    /// round 1 left in the options handle of the archive, whose `EffectiveSearchSpace` option it
+    /// gives in place of the round's own (`RoundOutcome::phi_handle`).
+    pub handle_space: Option<crate::report::archive::SearchedContext0>,
+}
+
 /// What the archive of a call needs: the call's batches (the batches of one block, or of the
 /// whole search) and their results.
 pub(crate) struct ArchiveCall<'a> {
     pub handle: &'a ArchiveHandle,
+    /// psiblast's round; `None` for BLASTP and RPS-BLAST.
+    pub psi: Option<&'a PsiArchive>,
+    /// `!args.ungapped`: the archive's Seq-aligns are those of outfmt 8 (`write_blastp_seqalign`).
+    pub gapped: bool,
+    /// The app's program type (`BlastpApp::program_type`, `RunRecord::program_type`).
+    pub program_type: Option<crate::report::record::ProgramType>,
     pub batches: CallBatches<'a>,
     pub query_lengths: &'a [usize],
     /// The subject names of the Seq-aligns.
     pub subjects: SubjectNames<'a>,
     pub subject_placements: &'a Placements,
+    /// The pairs whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates
+    /// (`Placements::remap_offset`, line WUX item D-59-3).
+    pub subject_kept: &'a KeptSearched,
     pub hit_lists: &'a [Option<BlastpHitList>],
     pub engine_counts: &'a EngineCounts,
 }
@@ -200,6 +246,7 @@ struct BlastpAligns<'a> {
     queries: QueryNames<'a>,
     subjects: SubjectNames<'a>,
     subject_placements: &'a Placements,
+    subject_kept: &'a KeptSearched,
     hit_lists: &'a [Option<BlastpHitList>],
     engine_counts: &'a EngineCounts,
     /// The index of the batch's first query in the call.
@@ -209,7 +256,8 @@ struct BlastpAligns<'a> {
 impl<'a> AlignSource for BlastpAligns<'a> {
     fn write<E: crate::report::serial::encoder::Encoder>(
         &mut self,
-        out: &mut ArchiveOut<'_, E>,
+        enc: &mut E,
+        flush: &mut dyn FnMut(&mut E),
     ) -> Result<()> {
         let mut segments = crate::report::serial::seqalign::Segments::default();
         let mut subject_records: Vec<SubjectRecord<'a>> = Vec::new();
@@ -224,24 +272,22 @@ impl<'a> AlignSource for BlastpAligns<'a> {
                 hit_list,
                 q_idx,
                 &self.subjects,
-                self.subject_placements,
+                (self.subject_placements, self.subject_kept),
                 self.engine_counts,
                 self.queries.placements.offset(q_idx) as i32,
                 &mut subject_records,
                 &mut hsp_records,
             );
             let query = self.queries.record(q_idx);
-            out.write_with(|enc, flush| {
-                write_seq_aligns(
-                    enc,
-                    &self.run,
-                    &query,
-                    &subject_records,
-                    &hsp_records,
-                    &mut segments,
-                    |enc| flush(enc),
-                );
-            });
+            write_seq_aligns(
+                enc,
+                &self.run,
+                &query,
+                &subject_records,
+                &hsp_records,
+                &mut segments,
+                |enc| flush(enc),
+            );
         }
         Ok(())
     }
@@ -249,9 +295,11 @@ impl<'a> AlignSource for BlastpAligns<'a> {
 
 /// Calls `each` with the queries and the archive of each batch of `call`, in order
 /// (`BatchArchive`: its request, `RunRequests::with_batch`, and its results).
-/// `first_context(first_query)` gives the values of a batch's first query.
+/// `first_context(first_query)` gives the values of a batch's first query; `psi` is psiblast's
+/// round.
 pub(crate) fn for_each_batch(
     call: &CallBatches<'_>,
+    psi: Option<&PsiArchive>,
     first_context: &dyn Fn(usize) -> FirstContext,
     mut each: impl FnMut(Range<usize>, &BatchArchive<'_>) -> Result<()>,
 ) -> Result<()> {
@@ -261,9 +309,15 @@ pub(crate) fn for_each_batch(
     } else {
         call.spans
     };
-    // psiblast's `-in_pssm` writes no archive (`in_pssm::check_in_pssm_options`): the requests'
-    // queries are the call's records.
-    let requests = requests(call.subject_records, call.lcase_masking, None);
+    // The requests' queries are the call's records, or the PSSM of a PSSM search.
+    let requests = call.found.requests(
+        requests(
+            call.subject_records,
+            call.lcase_masking,
+            psi.and_then(|psi| psi.pssm.clone()),
+        )
+        .with_listing(call.subject_listing),
+    );
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;
@@ -274,13 +328,16 @@ pub(crate) fn for_each_batch(
 
         // The results' masks are those of the search, so only a searched batch has them: one
         // `notset` mask per query with the SEG intervals and lower-case runs (a protein query).
+        // `call.masks` are the results' (`blast_engine::result_query_masks`: none for psiblast).
         let mut masks: Vec<MaskEntry> = Vec::new();
         if searched {
             for index in span.clone() {
                 if !call.masks[index].is_empty() {
                     masks.push(MaskEntry {
                         id: call.queries[index].local_id.clone(),
-                        best: call.queries[index].believed().map(|ids| ids.best.clone()),
+                        best: call.queries[index]
+                            .seq_loc_believed()
+                            .map(|ids| ids.best.clone()),
                         frame: Frame::NotSet,
                         intervals: call.masks[index].clone(),
                     });
@@ -307,10 +364,14 @@ pub(crate) fn for_each_batch(
                     ka_blocks,
                     search_space: context.search_space,
                     length_adjustment: context.length_adjustment,
-                    searched_space: searched.then_some(crate::report::archive::SearchedContext0 {
-                        space: context.context0_space,
-                        query_length: context.context0_length,
-                    }),
+                    searched_space: match psi.and_then(|psi| psi.handle_space) {
+                        Some(handle) => Some(handle),
+                        None => searched.then_some(crate::report::archive::SearchedContext0 {
+                            space: context.context0_space,
+                            query_length: context.context0_length,
+                        }),
+                    },
+                    round: psi.map(|psi| psi.round),
                 };
                 each(span, &batch)
             },
@@ -328,16 +389,16 @@ pub(crate) fn write_blastp_archives(
     call: &ArchiveCall<'_>,
     warnings: &mut QueryWarnings<'_>,
     first_context: &dyn Fn(usize) -> FirstContext,
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
 ) -> Result<()> {
     let run = RunRecord {
         program: Program::Blastp,
         db_title: call.subjects.db_title(),
-        // The value cannot differ: `-ungapped` is refused before the search
-        // (`validate_requested_blastp_support`), so every BLASTP run is gapped, as in `seqalign.rs`.
-        gapped: true,
+        // An ungapped search's Seq-aligns are Dense-diags, as in outfmt 8 (`seqalign.rs`).
+        gapped: call.gapped,
+        program_type: call.program_type,
     };
-    for_each_batch(&call.batches, first_context, |span, batch| {
+    for_each_batch(&call.batches, call.psi, first_context, |span, batch| {
         for index in span.clone() {
             warnings.before_query(index, &mut *writer)?;
         }
@@ -350,6 +411,7 @@ pub(crate) fn write_blastp_archives(
             },
             subjects: call.subjects,
             subject_placements: call.subject_placements,
+            subject_kept: call.subject_kept,
             hit_lists: &call.hit_lists[span.clone()],
             engine_counts: call.engine_counts,
             first: span.start,
@@ -359,173 +421,157 @@ pub(crate) fn write_blastp_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            &mut *warnings.sink,
+            warnings.archive_post_sink(),
         )
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::cli::{try_parse_from, Cli, Commands};
-    use crate::report::archive::options::{algorithm_options, ParamValue};
-    use crate::report::serial::real::double_to_string_posix;
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:128-133
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
+/// blastp's part of `-import_search_strategy` ([`import::apply`]): the arguments its command
+/// line keeps and its table of the strategy's setters over its own options.
+impl import::StrategyArgs for BlastpArgs {
+    const PROGRAM: Program = Program::Blastp;
 
-    // The `algorithm-options` that NCBI BLAST+ 2.17.0 wrote for blastp (S/of8/a2/out, the OF8a2
-    // probes; `check_archive_layout.py opts`), without the `EffectiveSearchSpace` that each
-    // archive adds: the name, the options given besides the inputs, and the list as
-    // `Name=variant:value`.
-    const CASES: &[(&str, &[&str], &str)] = &[
-        ("def", &[], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("fast", &["-task", "blastp-fast"], "EvalueThreshold=cutoff:e-value:10 WordSize=integer:5 WordThreshold=integer:20 MaskAtHash=boolean:False SegFiltering=boolean:False WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("short", &["-task", "blastp-short"], "EvalueThreshold=cutoff:e-value:20000 MatrixName=string:PAM30 GapOpeningCost=integer:9 GapExtensionCost=integer:1 WordSize=integer:2 WordThreshold=integer:16 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:False WindowSize=integer:15 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("cbs0", &["-comp_based_stats", "0"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:0 SmithWatermanMode=boolean:False"),
-        ("cbs1", &["-comp_based_stats", "1"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:1 SmithWatermanMode=boolean:False"),
-        ("cbs3", &["-comp_based_stats", "3"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:3 SmithWatermanMode=boolean:False"),
-        ("cbs3sw", &["-comp_based_stats", "3", "-use_sw_tback"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:3 SmithWatermanMode=boolean:True"),
-        ("cbsF", &["-comp_based_stats", "F"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:0 SmithWatermanMode=boolean:False"),
-        ("cbst", &["-comp_based_stats", "t"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("cbsD", &["-comp_based_stats", "D"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("cbs2u", &["-comp_based_stats", "2u"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 UnifiedP=integer:1 SmithWatermanMode=boolean:False"),
-        ("cbs1u", &["-comp_based_stats", "1U"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:1 UnifiedP=integer:1 SmithWatermanMode=boolean:False"),
-        ("cbs0u", &["-comp_based_stats", "0u"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:0 SmithWatermanMode=boolean:False"),
-        ("cbs3u_sw", &["-comp_based_stats", "3u", "-use_sw_tback"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:3 UnifiedP=integer:1 SmithWatermanMode=boolean:True"),
-        ("segyes", &["-seg", "yes"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:True WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("segno", &["-seg", "no"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("segpar", &["-seg", "10 1.8 2.1"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFilteringWindow=integer:10 SegFilteringLocut=real:1.8 SegFilteringHicut=real:2.1 WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        // SM-1 probes (ncbi-parity-20261019/SM/probe/arch): `-soft_masking` sets `MaskAtHash` after
-        // the task's `ClearFilterOptions` (blast_args.cpp:387-391).
-        ("opt_soft", &["-soft_masking", "true"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_softf", &["-soft_masking", "false"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_soft_seg", &["-soft_masking", "true", "-seg", "yes"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:True SegFiltering=boolean:True WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_soft_fast", &["-soft_masking", "true", "-task", "blastp-fast"], "EvalueThreshold=cutoff:e-value:10 WordSize=integer:5 WordThreshold=integer:20 MaskAtHash=boolean:True SegFiltering=boolean:False WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_soft_short", &["-soft_masking", "true", "-task", "blastp-short"], "EvalueThreshold=cutoff:e-value:20000 MatrixName=string:PAM30 GapOpeningCost=integer:9 GapExtensionCost=integer:1 WordSize=integer:2 WordThreshold=integer:16 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:True WindowSize=integer:15 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("segyes_short", &["-seg", "yes", "-task", "blastp-short"], "EvalueThreshold=cutoff:e-value:20000 MatrixName=string:PAM30 GapOpeningCost=integer:9 GapExtensionCost=integer:1 WordSize=integer:2 WordThreshold=integer:16 DustFiltering=boolean:False SegFiltering=boolean:True RepeatFiltering=boolean:False MaskAtHash=boolean:False WindowSize=integer:15 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt1", &["-evalue", "1e-5", "-threshold", "12", "-word_size", "2", "-max_hsps", "1", "-qcov_hsp_perc", "50", "-window_size", "30"], "EvalueThreshold=cutoff:e-value:1e-05 WordSize=integer:2 QueryCovHspPerc=real:50 MaxHspsPerSubject=integer:1 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:12 WindowSize=integer:30 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_ws5", &["-word_size", "5"], "EvalueThreshold=cutoff:e-value:10 WordThreshold=integer:19 WordSize=integer:5 MaskAtHash=boolean:False SegFiltering=boolean:False WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_ws6", &["-word_size", "6"], "EvalueThreshold=cutoff:e-value:10 WordThreshold=integer:21 WordSize=integer:6 MaskAtHash=boolean:False SegFiltering=boolean:False WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_ws7", &["-word_size", "7", "-threshold", "15"], "EvalueThreshold=cutoff:e-value:10 WordThreshold=integer:15 WordSize=integer:7 MaskAtHash=boolean:False SegFiltering=boolean:False WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_matrix80", &["-matrix", "BLOSUM80"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:10 GapExtensionCost=integer:1 MaskAtHash=boolean:False SegFiltering=boolean:False MatrixName=string:BLOSUM80 WordThreshold=integer:12 WindowSize=integer:25 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_matrix45", &["-matrix", "BLOSUM45"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:14 GapExtensionCost=integer:2 MaskAtHash=boolean:False SegFiltering=boolean:False MatrixName=string:BLOSUM45 WordThreshold=integer:14 WindowSize=integer:60 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_pam30", &["-matrix", "PAM30"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:9 GapExtensionCost=integer:1 MaskAtHash=boolean:False SegFiltering=boolean:False MatrixName=string:PAM30 WordThreshold=integer:16 WindowSize=integer:15 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_pam70", &["-matrix", "PAM70"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:10 GapExtensionCost=integer:1 MaskAtHash=boolean:False SegFiltering=boolean:False MatrixName=string:PAM70 WordThreshold=integer:14 WindowSize=integer:20 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_gaps", &["-gapopen", "9", "-gapextend", "2"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:9 GapExtensionCost=integer:2 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_dbsize", &["-dbsize", "1000000"], "EvalueThreshold=cutoff:e-value:10 DbLength=big-integer:1000000 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_w0", &["-window_size", "0"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:0 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_mts1", &["-max_target_seqs", "1"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:1 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_mts4", &["-max_target_seqs", "4"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:4 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_naln3", &["-num_alignments", "3"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:3 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_ndesc", &["-num_descriptions", "3"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_ndescaln", &["-num_descriptions", "3", "-num_alignments", "4"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:4 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_thr_frac", &["-threshold", "11.7"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_ev", &["-evalue", "0.01"], "EvalueThreshold=cutoff:e-value:0.01 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_xdrop", &["-matrix", "BLOSUM62", "-gapopen", "11", "-gapextend", "1"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:11 GapExtensionCost=integer:1 MaskAtHash=boolean:False SegFiltering=boolean:False MatrixName=string:BLOSUM62 WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_fast_ws3", &["-task", "blastp-fast", "-word_size", "3"], "EvalueThreshold=cutoff:e-value:10 WordSize=integer:3 WordThreshold=integer:20 MaskAtHash=boolean:False SegFiltering=boolean:False WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_fast_thr", &["-task", "blastp-fast", "-threshold", "15"], "EvalueThreshold=cutoff:e-value:10 WordSize=integer:5 WordThreshold=integer:15 MaskAtHash=boolean:False SegFiltering=boolean:False WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_short_matrix", &["-task", "blastp-short", "-matrix", "BLOSUM62"], "EvalueThreshold=cutoff:e-value:20000 MatrixName=string:BLOSUM62 GapOpeningCost=integer:11 GapExtensionCost=integer:1 WordSize=integer:2 WordThreshold=integer:11 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:False WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_short_ev", &["-task", "blastp-short", "-evalue", "100", "-word_size", "3"], "EvalueThreshold=cutoff:e-value:100 MatrixName=string:PAM30 GapOpeningCost=integer:9 GapExtensionCost=integer:1 WordSize=integer:3 WordThreshold=integer:16 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:False WindowSize=integer:15 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_short_cbs", &["-task", "blastp-short", "-comp_based_stats", "0"], "EvalueThreshold=cutoff:e-value:20000 MatrixName=string:PAM30 GapOpeningCost=integer:9 GapExtensionCost=integer:1 WordSize=integer:2 WordThreshold=integer:16 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:False WindowSize=integer:15 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:0 SmithWatermanMode=boolean:False"),
-        ("opt_short_ws6", &["-task", "blastp-short", "-word_size", "6"], "EvalueThreshold=cutoff:e-value:20000 MatrixName=string:PAM30 GapOpeningCost=integer:9 GapExtensionCost=integer:1 WordSize=integer:6 WordThreshold=integer:21 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:False WindowSize=integer:15 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_short_thr", &["-task", "blastp-short", "-threshold", "12"], "EvalueThreshold=cutoff:e-value:20000 MatrixName=string:PAM30 GapOpeningCost=integer:9 GapExtensionCost=integer:1 WordSize=integer:2 WordThreshold=integer:12 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:False WindowSize=integer:15 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_short_ws4", &["-task", "blastp-short", "-word_size", "4", "-matrix", "BLOSUM62"], "EvalueThreshold=cutoff:e-value:20000 MatrixName=string:BLOSUM62 GapOpeningCost=integer:11 GapExtensionCost=integer:1 WordSize=integer:4 WordThreshold=integer:11 DustFiltering=boolean:False SegFiltering=boolean:False RepeatFiltering=boolean:False MaskAtHash=boolean:False WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_ws4", &["-word_size", "4"], "EvalueThreshold=cutoff:e-value:10 WordSize=integer:4 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_ws2_matrix", &["-word_size", "2", "-matrix", "BLOSUM80"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:10 GapExtensionCost=integer:1 WordSize=integer:2 MaskAtHash=boolean:False SegFiltering=boolean:False MatrixName=string:BLOSUM80 WordThreshold=integer:12 WindowSize=integer:25 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_gapopen_only", &["-gapopen", "10"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_gapext_only", &["-gapextend", "2"], "EvalueThreshold=cutoff:e-value:10 GapExtensionCost=integer:2 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_fast_matrix", &["-task", "blastp-fast", "-matrix", "BLOSUM80"], "EvalueThreshold=cutoff:e-value:10 WordSize=integer:5 WordThreshold=integer:20 GapOpeningCost=integer:10 GapExtensionCost=integer:1 MaskAtHash=boolean:False SegFiltering=boolean:False MatrixName=string:BLOSUM80 WindowSize=integer:25 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_pam30_thr", &["-matrix", "PAM30", "-threshold", "11"], "EvalueThreshold=cutoff:e-value:10 GapOpeningCost=integer:9 GapExtensionCost=integer:1 MaskAtHash=boolean:False SegFiltering=boolean:False MatrixName=string:PAM30 WordThreshold=integer:11 WindowSize=integer:15 HitlistSize=integer:500 UngappedMode=boolean:False CompositionBasedStats=integer:2 SmithWatermanMode=boolean:False"),
-        ("opt_ungapped_cbs0", &["-ungapped", "-comp_based_stats", "0"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:True CompositionBasedStats=integer:0 SmithWatermanMode=boolean:False"),
-        ("opt_ungapped_cbsF", &["-ungapped", "-comp_based_stats", "F"], "EvalueThreshold=cutoff:e-value:10 MaskAtHash=boolean:False SegFiltering=boolean:False WordThreshold=integer:11 WindowSize=integer:40 HitlistSize=integer:500 UngappedMode=boolean:True CompositionBasedStats=integer:0 SmithWatermanMode=boolean:False"),
-    ];
-
-    fn posix(value: f64) -> String {
-        let mut digits = Vec::new();
-        double_to_string_posix(value, 15, &mut digits);
-        String::from_utf8(digits).unwrap()
+    fn runs(program: EProgram) -> bool {
+        program == EProgram::Blastp
     }
 
-    fn render(params: &[crate::report::archive::options::Param]) -> String {
-        params
-            .iter()
-            .map(|param| {
-                let value = match &param.value {
-                    ParamValue::Evalue(value) => format!("cutoff:e-value:{}", posix(*value)),
-                    ParamValue::Integer(value) => format!("integer:{value}"),
-                    ParamValue::BigInteger(value) => format!("big-integer:{value}"),
-                    ParamValue::Boolean(true) => "boolean:True".to_string(),
-                    ParamValue::Boolean(false) => "boolean:False".to_string(),
-                    ParamValue::Real(value) => format!("real:{}", posix(*value)),
-                    ParamValue::Str(value) => format!("string:{value}"),
-                    ParamValue::IntegerList(values) => format!("integer-list:{values:?}"),
-                };
-                format!("{}={value}", param.name)
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+    fn imports(&self) -> bool {
+        self.import_search_strategy.is_some()
+            && self.import.is_none()
+            && self.app == super::args::BlastpApp::Blastp
     }
 
-    /// The arguments of `extra` after `-query q.fa -subject s.fa`, with `-outfmt 11`.
-    fn parse(extra: &[&str]) -> Option<BlastpArgs> {
-        let mut argv = vec!["losat", "blastp", "-query", "q.fa", "-subject", "s.fa"];
-        argv.extend_from_slice(extra);
-        argv.extend_from_slice(&["-outfmt", "11"]);
-        let cli: Cli = try_parse_from(argv).ok()?;
-        match cli.command {
-            Commands::Blastp(args) => Some(args),
-            _ => None,
+    fn defaults() -> Result<Self> {
+        match import::defaults_of("blastp")? {
+            crate::cli::Commands::Blastp(args) => Ok(args),
+            _ => unreachable!("the arguments of blastp"),
         }
     }
 
-    // A `-threshold` past `Int4` (2147483648, 1e10, +inf, 1e999) is recorded as `INT_MIN`, as
-    // NCBI BLAST+ 2.17.0 converts it (the lookup table takes the same value). NCBI's build writes
-    // it as `-8` in the archive, from a signed overflow that LOSAT does not reproduce
-    // (`report/serial/asn_text.rs` `itoa_i32`).
-    #[test]
-    fn a_threshold_past_int4_is_recorded_as_int_min() {
-        let inputs = |value: &str| {
-            option_inputs(&parse(&["-threshold", value]).unwrap_or_else(|| panic!("{value}")))
-        };
-        let listed = |threshold: &str| {
-            let case = CASES
-                .iter()
-                .find(|case| case.0 == "opt_thr_frac")
-                .expect("opt_thr_frac");
-            case.2.replace(
-                "WordThreshold=integer:11",
-                &format!("WordThreshold=integer:{threshold}"),
-            )
-        };
-        for value in ["2147483648", "1e10", "+inf", "1e999"] {
-            assert_eq!(
-                render(&algorithm_options(&inputs(value))),
-                listed("-2147483648"),
-                "{value}"
-            );
-        }
-        assert_eq!(
-            render(&algorithm_options(&inputs("2147483647.5"))),
-            listed("2147483647")
-        );
-    }
-
-    #[test]
-    fn the_option_lists_equal_those_of_ncbis_probes() {
-        assert!(CASES.len() >= 50);
-        for &(name, extra, expected) in CASES {
-            let args = parse(extra).unwrap_or_else(|| panic!("{name} {extra:?} does not parse"));
-            assert_eq!(
-                render(&algorithm_options(&option_inputs(&args))),
-                expected,
-                "{name} {extra:?}"
-            );
+    fn kept(self) -> import::Kept {
+        let given = self.given.list().to_vec();
+        import::Kept {
+            path: self.import_search_strategy.expect("an import"),
+            given,
+            query: self.query,
+            query_loc: self.query_loc,
+            strand: None,
+            lcase_masking: self.lcase_masking,
+            parse_deflines: self.parse_deflines,
+            id_scope: self.id_scope,
+            out: self.out,
+            outfmt: self.outfmt,
+            show_gis: self.show_gis,
+            html: self.html,
+            num_descriptions: self.num_descriptions,
+            num_alignments: self.num_alignments,
+            max_target_seqs: self.max_target_seqs.map(|n| n as i64),
+            formatting: self.formatting,
+            num_threads: self.num_threads as i64,
+            mt_mode: self.mt_mode,
+            database: import::KeptDatabase::given(
+                self.db,
+                self.subject,
+                self.subject_loc,
+                self.db_filter,
+                self.db_mask,
+                self.dbsize,
+            ),
+            use_index: false,
+            mb_index: import::MbIndexRequest::None,
         }
     }
 
-    #[test]
-    fn the_service_is_plain() {
-        assert_eq!(
-            crate::report::archive::options::service(Program::Blastp, "blastp-short"),
-            "plain"
-        );
+    fn keep(&mut self, kept: import::Kept) -> Result<()> {
+        self.query = kept.query;
+        self.query_loc = kept.query_loc;
+        self.lcase_masking = kept.lcase_masking;
+        self.parse_deflines = kept.parse_deflines;
+        self.id_scope = kept.id_scope;
+        self.out = kept.out;
+        self.outfmt = kept.outfmt;
+        self.show_gis = kept.show_gis;
+        self.html = kept.html;
+        self.num_descriptions = kept.num_descriptions;
+        self.num_alignments = kept.num_alignments;
+        self.max_target_seqs = kept
+            .max_target_seqs
+            .map(|n| usize::try_from(n).unwrap_or(0));
+        self.formatting = kept.formatting;
+        self.num_threads = usize::try_from(kept.num_threads).unwrap_or(1);
+        self.mt_mode = kept.mt_mode;
+        Ok(())
+    }
+
+    fn fields(&mut self) -> import::Fields<'_> {
+        import::Fields {
+            import_search_strategy: &mut self.import_search_strategy,
+            db: &mut self.db,
+            subject: &mut self.subject,
+            subject_loc: &mut self.subject_loc,
+            db_filter: &mut self.db_filter,
+            db_mask: &mut self.db_mask,
+            dbsize: &mut self.dbsize,
+            searchsp: &mut self.searchsp,
+            formatting: &mut self.formatting,
+            import: &mut self.import,
+        }
+    }
+
+    fn set_task(&mut self, task: &str) {
+        self.task = task.to_string();
+    }
+
+    fn set(&mut self, setter: &Setter, _app: Program) -> Result<bool> {
+        match setter {
+            Setter::EvalueThreshold(v) => self.evalue = Some(*v),
+            Setter::WordSize(n) => self.word_size = Some(*n),
+            Setter::WordThreshold(n) => self.threshold = Some(f64::from(*n)),
+            Setter::WindowSize(n) => self.window_size = Some(*n),
+            Setter::MatrixName(name) => self.matrix = Some(name.clone().into()),
+            Setter::GapOpeningCost(n) => self.gap_open = Some(*n),
+            Setter::GapExtensionCost(n) => self.gap_extend = Some(*n),
+            Setter::GapXDropoff(v) => self.xdrop_gap = Some(*v),
+            Setter::GapXDropoffFinal(v) => self.xdrop_gap_final = Some(*v),
+            Setter::GapTrigger(v) => self.gap_trigger = Some(*v),
+            Setter::CullingLimit(n) => self.culling_limit = Some(*n),
+            Setter::MaxHspsPerSubject(n) => {
+                self.max_hsps_per_subject = usize::try_from(*n).ok().filter(|n| *n > 0)
+            }
+            Setter::QueryCovHspPerc(v) => self.qcov_hsp_perc = Some(*v),
+            Setter::SubjectBestHit => self.subject_besthit = true,
+            Setter::BestHitOverhang(v) => self.best_hit_overhang = Some(*v),
+            Setter::BestHitScoreEdge(v) => self.best_hit_score_edge = Some(*v),
+            Setter::MaskAtHash(on) => self.soft_masking = Some(*on),
+            Setter::SmithWatermanMode(on) => self.use_sw_tback = *on,
+            Setter::GappedMode(gapped) => self.ungapped = !*gapped,
+            Setter::SumStatisticsMode(on) => self.sum_stats = *on,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn finish(&mut self, collected: import::Collected, run: &import::ImportRun) -> Result<()> {
+        let program = run.app.name();
+        collected.no_dust(program)?;
+        collected.no_repeat(program)?;
+        collected.no_nucleotide_algorithms(program)?;
+        if let Some(value) = collected.seg.value() {
+            self.seg = Some(value.into());
+        }
+        if let Some(value) = collected.composition_value(true, program)? {
+            self.comp_based_stats = value.into();
+        }
+        Ok(())
+    }
+
+    fn into_command(self) -> crate::cli::Commands {
+        crate::cli::Commands::Blastp(self)
     }
 }
+
+#[cfg(test)]
+#[path = "archive_tests.rs"]
+mod tests;

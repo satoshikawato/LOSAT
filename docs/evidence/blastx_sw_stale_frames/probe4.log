@@ -1,0 +1,39 @@
+wsq: untimed request 15269 rl4sites-c45: 2 CPUs on node 0
+wsq: lease 15269 rl4sites-c45: node 0 CPUs 88-89 (waited 1 s)
+== /home/losatbench/losat-bench/work/rl4sites-c45/rcw.fna:/home/losatbench/losat-bench/work/rl4sites-c45/subj.faa
+  n1 rc -6 out 0 sha e3b0c44298fc err b'malloc(): unaligned fastbin chunk detected 3\n'
+     | 
+  n2 rc -6 out 0 sha e3b0c44298fc err b'malloc(): unaligned fastbin chunk detected 3\n'
+  n3 rc -6 out 0 sha e3b0c44298fc err b'malloc(): unaligned fastbin chunk detected 3\n'
+  p170 rc -11 out 0 sha e3b0c44298fc err b''
+  p85 rc -11 out 0 sha e3b0c44298fc err b''
+  vg rc -11 out 0 sha e3b0c44298fc err b''
+     | 
+  vg errors: ['Invalid read of size 8', " Address 0x18 is not stack'd, malloc'd or (recently) free'd"]
+  gdb ['enter hspcnt=2 listlen=2 list=0x294bf80 ctx=6 oid=0', 'ret status=-1', 'enter hspcnt=0 listlen=2 list=0x294bf80 ctx=6 oid=1', 'ret status=0', 'enter hspcnt=2 listlen=2 list=0x2996e60 ctx=2 oid=1', 'Program received signal SIGABRT, Aborted.']
+  ncbi-q0:qok1_rc qok rc -11 out 0 sha e3b0c44298fc err b''
+  ncbi-q1:tks_W_nt tk rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+  clean(concat rc0 per-query) out 0 sha e3b0c44298fc
+  l1 rc 3 out 0 sha e3b0c44298fc err b'LOSAT engine error: Traceback failed\n'
+     | 
+  l2 rc 3 out 0 sha e3b0c44298fc err b'LOSAT engine error: Traceback failed\n'
+== /home/losatbench/losat-bench/work/rl4sites-c45/qok1_w12.fna:/home/losatbench/losat-bench/work/rl4sites-c45/subj4.faa
+  n1 rc -6 out 0 sha e3b0c44298fc err b'free(): invalid next size (fast)\n'
+     | 
+  n2 rc -6 out 0 sha e3b0c44298fc err b'free(): invalid next size (fast)\n'
+  n3 rc -6 out 0 sha e3b0c44298fc err b'free(): invalid next size (fast)\n'
+  p170 rc -6 out 0 sha e3b0c44298fc err b'free(): invalid next size (fast)\n'
+  p85 rc -6 out 0 sha e3b0c44298fc err b'free(): invalid next size (fast)\n'
+  vg rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+     | 
+  vg errors: ['Invalid write of size 8']
+  gdb ['enter hspcnt=4 listlen=4 list=0x295fb30 ctx=6 oid=0', 'ret status=-1', 'enter hspcnt=1 listlen=1 list=0x29c66a0 ctx=0 oid=1', 'ret status=0', 'enter hspcnt=0 listlen=4 list=0x2958170 ctx=10 oid=1', 'Program received signal SIGABRT, Aborted.']
+  ncbi-q0:qok1_nt qok rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+  ncbi-q1:tks_W_nt tk rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+  ncbi-q2:nohit02 CCC rc 0 out 0 sha e3b0c44298fc err b'Warning: [blastx] Query_1 nohit02 CCCCGGGGA.. : Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Ple'
+  ncbi-q3:nohit03 CCC rc 0 out 0 sha e3b0c44298fc err b'Warning: [blastx] Query_1 nohit03 CCCCGGGGA.. : Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Ple'
+  ncbi-q4:nohit04 CCC rc 0 out 0 sha e3b0c44298fc err b'Warning: [blastx] Query_1 nohit04 CCCCGGGGA.. : Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Ple'
+  clean(concat rc0 per-query) out 0 sha e3b0c44298fc
+  l1 rc 3 out 0 sha e3b0c44298fc err b'LOSAT engine error: Traceback failed\n'
+     | 
+  l2 rc 3 out 0 sha e3b0c44298fc err b'LOSAT engine error: Traceback failed\n'

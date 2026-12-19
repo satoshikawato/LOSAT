@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
-import { CUSTOM_OUTPUT, type IndexedRecord } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { DataService, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
@@ -14,55 +14,95 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
+/** A reason whose `instanceof` throws: a revoked Proxy (ECMA-262 Proxy [[GetPrototypeOf]]). */
+function revokedProxy(): unknown {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+}
+
 function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStore } = {}) {
   let token = 0;
-  const store = overrides.store ?? new MemoryBlockStore();
+  const { store = new MemoryBlockStore(), ...deps } = overrides;
   const data = new DataService({
-    store,
+    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
-    ...overrides,
+    ...deps,
   });
   return { data, store };
 }
 
 const THREE = '>a one\nACGT\nAC\n>b\nGG\n>c three\nTTT';
+/** The engine's readers of kinds 1 and 2: BLASTN's query and BLASTP's query, with NCBI's data loaders on. */
+const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
+const PROTEIN: FastaReader = { program: 'blastp', role: 'query', dataLoaders: true, parseDeflines: false };
 
 describe('DataService sources and record tables', () => {
-  it('keeps a File reference and builds its record table with per-record SHA-256', async () => {
+  it('keeps a File reference and builds its record table with the kind of each record', async () => {
     const { data } = service({ readChunkBytes: 5 });
     const file = new File([THREE], 'three.fa');
     const source = await data.addSource(file);
     expect(source).toEqual({ sourceId: 'token-1', name: 'three.fa', size: file.size });
-    const revision = await data.indexSource(source.sourceId, 1);
+    const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
     expect(Object.isFrozen(revision)).toBe(true);
+    expect(Object.isFrozen(revision.records)).toBe(true);
     expect(revision.excluded).toEqual([]);
-    expect(revision.records.map((r) => [r.id, r.length])).toEqual([
-      ['a', 6],
-      ['b', 2],
-      ['c', 3],
+    expect(revision.records).toEqual([
+      { index: 0, id: 'a', header_offset: 0, sequence_offset: 7, end_offset: 15, length: 6, kind: 'nucleotide' },
+      { index: 1, id: 'b', header_offset: 15, sequence_offset: 18, end_offset: 21, length: 2, kind: 'nucleotide' },
+      { index: 2, id: 'c', header_offset: 21, sequence_offset: 30, end_offset: 33, length: 3, kind: 'nucleotide' },
     ]);
-    for (const record of revision.records) {
-      expect(record.sha256).toBe(sha256(THREE.slice(record.header_offset, record.end_offset)));
-    }
+    for (const record of revision.records) expect(Object.isFrozen(record)).toBe(true);
   });
+
+  // Line WUX (2026-12-01): NCBI pdbaa as a subject (100.9 MB, 156,894 records, deflines up to 168,784 characters, with ^A
+  // between the titles) stayed on "Reading the records…" with no change for 11-19 s: the data layer took a SHA-256 of
+  // every record, which nothing read, and kept and sent every record's residue counts, where the page reads only the kind
+  // that they suggest.
+  it('reads many records with long deflines without a digest per record, keeps the kind of each, and tells how much it has read', async () => {
+    const digested: number[] = [];
+    const chunk = 64 * 1024;
+    const { data } = service({ readChunkBytes: chunk, digest: async (bytes) => (digested.push(bytes.length), sha256Hex(bytes)) });
+    const count = 20_000;
+    const long = Array.from({ length: 6_000 }, (_, i) => `pdb|${1000 + i}|A Chain A, Protein`).join('\x01');
+    const sequence = (i: number) => (i % 1000 === 1 ? 'ACGTACGTAC' : i === 3 ? '**' : 'MKVLAAGIVG');
+    const text = Array.from({ length: count }, (_, i) => `>${i === 7 ? long : `r${i} protein ${i} ${'x'.repeat(i % 400)}`}\n${sequence(i)}\n`).join('');
+    expect(long.length).toBeGreaterThanOrEqual(100_000);
+    const source = await data.addSource(new File([text], 'many.fa'));
+    const reads: Array<readonly [number, number]> = [];
+    const revision = await data.indexSource(source.sourceId, PROTEIN, (read, size) => reads.push([read, size]));
+    expect(digested).toEqual([]);
+    expect(revision.records).toHaveLength(count);
+    expect(revision.records[7]!.id).toBe(long.slice(0, long.indexOf(' ')));
+    for (const record of revision.records) {
+      expect(Object.keys(record).sort()).toEqual(
+        record.index === 3
+          ? ['end_offset', 'header_offset', 'id', 'index', 'length', 'sequence_offset']
+          : ['end_offset', 'header_offset', 'id', 'index', 'kind', 'length', 'sequence_offset'],
+      );
+      if (record.index !== 3) expect(record.kind, record.id).toBe(record.index % 1000 === 1 ? 'nucleotide' : 'protein');
+    }
+    // One for each range read, after the scan has taken it, up to the size of the source.
+    const size = source.size;
+    expect(reads).toEqual(Array.from({ length: Math.ceil(size / chunk) }, (_, i) => [Math.min(size, (i + 1) * chunk), size]));
+    expect(reads.length).toBeGreaterThan(10);
+  }, 60_000);
 
   it('keeps records with the same ID apart and keeps the original headers and case (REQ-05)', async () => {
     const { data } = service();
     const text = '>dup First Header\nacgtACGT\n>dup second\nGGCC\n';
     const source = await data.addSource(new File([text], 'dup.fa'));
-    const revision = await data.indexSource(source.sourceId, 1);
+    const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
     expect(revision.records.map((r) => [r.index, r.id, r.length])).toEqual([
       [0, 'dup', 8],
       [1, 'dup', 4],
     ]);
-    expect(revision.records[0]!.sha256).not.toBe(revision.records[1]!.sha256);
     // The reader stores residues upper case; the extracted record keeps the original bytes.
-    expect(revision.records[0]!.residue_counts).toEqual({ A: 2, C: 2, G: 2, T: 2 });
+    expect(revision.records[0]!.kind).toBe('nucleotide');
     const second = await data.reviseDataset(revision.revisionId, [0]);
     const input = await data.buildRunInput([second.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>dup second\nGGCC\n');
@@ -73,18 +113,64 @@ describe('DataService sources and record tables', () => {
     const count = 150_000;
     const text = Array.from({ length: count }, (_, i) => `>r${i}\nA\n`).join('');
     const source = await data.addSource(new File([text], 'many.fa'));
-    const revision = await data.indexSource(source.sourceId, 1);
+    const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
     const excluded = await data.reviseDataset(revision.revisionId, [0]);
     const input = await data.buildRunInput([excluded.revisionId]);
     expect(input.records).toHaveLength(count - 1);
     expect(input.records[0]).toEqual({ id: 'r1', length: 1 });
-    expect(await data.checkInput('blastn', 'query', [excluded.revisionId])).toMatchObject({ ok: true });
+    expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toMatchObject({ ok: true });
   }, 60_000);
 
-  it('rejects a source that the reader cannot read', async () => {
+  // Line WQA's D10, 2026-11-19: the reader's error ends the records, as the command line's query
+  // batches end; a run input keeps the bytes from the error on, and lists no record after it.
+  it("keeps the records before the reader's error, and the error, which every run input of the source keeps", async () => {
     const { data } = service();
-    const source = await data.addSource(new File(['>a\n$$$$\nACGT\n'], 'plain.txt'));
-    await expect(data.indexSource(source.sourceId, 1)).rejects.toThrow("Near line 2, there's a line that doesn't look like plausible data");
+    const text = '>a\nACGT\n>b\nAC\n>c\n$$$$\n>d\nACGT\n';
+    const source = await data.addSource(new File([text], 'stop.fa'));
+    const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
+    expect(revision.records.map((record) => record.id)).toEqual(['a', 'b']);
+    expect(revision.readerError).toEqual({
+      offset: 14,
+      defline: true,
+      message: "FASTA input: Near line 6, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
+    });
+    const whole = await data.buildRunInput([revision.revisionId]);
+    expect(decoder.decode(whole.bytes)).toBe(text);
+    expect(whole.records).toEqual([
+      { id: 'a', length: 4 },
+      { id: 'b', length: 2 },
+    ]);
+    const excluded = await data.reviseDataset(revision.revisionId, [0]);
+    expect(excluded.readerError).toEqual(revision.readerError);
+    const input = await data.buildRunInput([excluded.revisionId]);
+    expect(decoder.decode(input.bytes)).toBe('>b\nAC\n>c\n$$$$\n>d\nACGT\n');
+    expect(input.records).toEqual([{ id: 'b', length: 2 }]);
+    const later = await data.addSource(new File(['>e\nACGT\n'], 'later.fa'));
+    const laterRevision = await data.indexSource(later.sourceId, NUCLEOTIDE);
+    const joined = await data.buildRunInput([revision.revisionId, laterRevision.revisionId]);
+    expect(decoder.decode(joined.bytes)).toBe(text);
+    expect(joined.records).toHaveLength(2);
+    expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toEqual({
+      ok: true,
+      records: [{ id: 'b', length: 2 }],
+      readerError: "LOSAT query error: FASTA input: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
+    });
+    expect(await data.checkInput({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, [revision.revisionId])).toMatchObject({ ok: false });
+  });
+
+  it("rejects a reader's error that is not after the records inside the source", async () => {
+    for (const offset of [2, 40]) {
+      const { data } = service({
+        scanner: {
+          async scan() {
+            const { records } = await new FakeScanner().scan(NUCLEOTIDE, (async function* () { yield new TextEncoder().encode('>a\nACGT\n'); })());
+            return { records, reader_error: { offset, defline: true, message: 'x' } };
+          },
+        },
+      });
+      const source = await data.addSource(new File(['>a\nACGT\n>b\n'], 'x.fa'));
+      await expect(data.indexSource(source.sourceId, NUCLEOTIDE)).rejects.toThrow("invalid offset of the reader's error");
+    }
   });
 
   it('rejects a record table whose offsets are not ordered inside the source', async () => {
@@ -97,7 +183,6 @@ describe('DataService sources and record tables', () => {
           sequence_offset: 3,
           end_offset: 999,
           length: 1,
-          line_layout: { kind: 'uniform', width: 1, eol: 1 },
           residue_counts: { A: 1 },
         };
         return { records: [record] };
@@ -105,13 +190,13 @@ describe('DataService sources and record tables', () => {
     };
     const { data } = service({ scanner: broken });
     const source = await data.addSource(new File(['>x\nA\n'], 'x.fa'));
-    await expect(data.indexSource(source.sourceId, 1)).rejects.toThrow('invalid record table');
+    await expect(data.indexSource(source.sourceId, NUCLEOTIDE)).rejects.toThrow('invalid record table');
   });
 
   it('makes a new revision for a new selection and refuses unknown records', async () => {
     const { data } = service();
     const source = await data.addSource(new File([THREE], 'three.fa'));
-    const base = await data.indexSource(source.sourceId, 1);
+    const base = await data.indexSource(source.sourceId, NUCLEOTIDE);
     const revised = await data.reviseDataset(base.revisionId, [2, 0, 2]);
     expect(revised.revisionId).not.toBe(base.revisionId);
     expect(revised.excluded).toEqual([0, 2]);
@@ -123,7 +208,7 @@ describe('DataService sources and record tables', () => {
     const { data } = service();
     const text = `${THREE}\n\n`;
     const source = await data.addSource(new File([text], 'three.fa'));
-    const revision = await data.indexSource(source.sourceId, 1);
+    const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
     const input = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(input.bytes)).toBe(text);
     expect(input.sha256).toBe(sha256(text));
@@ -137,7 +222,7 @@ describe('DataService sources and record tables', () => {
   it('gives the included original records in order when records are left out', async () => {
     const { data } = service();
     const source = await data.addSource(new File([THREE], 'three.fa'));
-    const revision = await data.reviseDataset((await data.indexSource(source.sourceId, 1)).revisionId, [1]);
+    const revision = await data.reviseDataset((await data.indexSource(source.sourceId, NUCLEOTIDE)).revisionId, [1]);
     const input = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>a one\nACGT\nAC\n>c three\nTTT');
     expect(input.records).toEqual([
@@ -148,14 +233,72 @@ describe('DataService sources and record tables', () => {
 
   it('adds one newline after a source without a final newline when another follows', async () => {
     const { data } = service();
-    const first = await data.indexSource((await data.addSource(new File(['>x\nAC'], 'x.fa'))).sourceId, 1);
-    const second = await data.indexSource((await data.addSource(new File(['>y\nGG\n'], 'y.fa'))).sourceId, 1);
+    const first = await data.indexSource((await data.addSource(new File(['>x\nAC'], 'x.fa'))).sourceId, NUCLEOTIDE);
+    const second = await data.indexSource((await data.addSource(new File(['>y\nGG\n'], 'y.fa'))).sourceId, NUCLEOTIDE);
     const input = await data.buildRunInput([first.revisionId, second.revisionId, first.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>x\nAC\n>y\nGG\n>x\nAC');
     expect(input.records.map((r) => r.id)).toEqual(['x', 'y', 'x']);
     // A source whose records are all left out adds nothing, not even the newline.
     const none = await data.reviseDataset(second.revisionId, [0]);
     expect(decoder.decode((await data.buildRunInput([first.revisionId, none.revisionId])).bytes)).toBe('>x\nAC');
+  });
+
+  // Line WQA's D17: mixed line endings in combined and selected inputs keep CR mode for pure-CR
+  // joins, mark assembled inputs so the engine's register can report its own reading without a
+  // second scan in buildRunInput, and leave single unmodified sources unflagged.
+  it('handles CR, CRLF and LF combinations without corrupting CR mode and avoids rescanning (D17)', async () => {
+    let scans = 0;
+    const baseScanner = new FakeScanner();
+    const countingScanner: RecordScanner = {
+      async scan(reader, chunks) {
+        scans++;
+        return baseScanner.scan(reader, chunks);
+      },
+    };
+    const { data } = service({ scanner: countingScanner });
+    const crNoFinal = await data.indexSource((await data.addSource(new File(['>a\rACGT\r>b\rGGCC'], 'cr_nf.fa'))).sourceId, NUCLEOTIDE);
+    const crFinal = await data.indexSource((await data.addSource(new File(['>c\rTTTT\r'], 'cr.fa'))).sourceId, NUCLEOTIDE);
+    const lf = await data.indexSource((await data.addSource(new File(['>d\nAAAA\n'], 'lf.fa'))).sourceId, NUCLEOTIDE);
+    const crlf = await data.indexSource((await data.addSource(new File(['>e\r\nCCCC\r\n'], 'crlf.fa'))).sourceId, NUCLEOTIDE);
+    const lfStrayCr = await data.indexSource((await data.addSource(new File(['>f\nACGT\r'], 'stray.fa'))).sourceId, NUCLEOTIDE);
+    expect(scans).toBe(5);
+
+    // Single unmodified source: not assembled, no rescan.
+    const single = await data.buildRunInput([crFinal.revisionId]);
+    expect(single.assembled).toBeUndefined();
+    expect(single.records).toEqual([{ id: 'c', length: 4 }]);
+
+    // Pure-CR without trailing CR + pure-CR gets a CR separator (not LF) and is marked assembled.
+    const crJoined = await data.buildRunInput([crNoFinal.revisionId, crFinal.revisionId]);
+    expect(decoder.decode(crJoined.bytes)).toBe('>a\rACGT\r>b\rGGCC\r>c\rTTTT\r');
+    expect(crJoined.assembled).toBe(true);
+    expect(crJoined.records.map((r) => [r.id, r.length])).toEqual([
+      ['a', 4],
+      ['b', 4],
+      ['c', 4],
+    ]);
+
+    // Pure-CR already ending in CR + LF adds no extra newline.
+    const crThenLf = await data.buildRunInput([crFinal.revisionId, lf.revisionId]);
+    expect(decoder.decode(crThenLf.bytes)).toBe('>c\rTTTT\r>d\nAAAA\n');
+    expect(crThenLf.assembled).toBe(true);
+
+    // CRLF + LF keeps original bytes unchanged.
+    const crlfThenLf = await data.buildRunInput([crlf.revisionId, lf.revisionId]);
+    expect(decoder.decode(crlfThenLf.bytes)).toBe('>e\r\nCCCC\r\n>d\nAAAA\n');
+
+    // LF stream ending in a stray CR gets an LF separator so CRLF completes the line.
+    const strayJoined = await data.buildRunInput([lfStrayCr.revisionId, lf.revisionId]);
+    expect(decoder.decode(strayJoined.bytes)).toBe('>f\nACGT\r\n>d\nAAAA\n');
+
+    // Selection (one source with a record left out) is marked assembled without rescanning.
+    const selected = await data.reviseDataset(crNoFinal.revisionId, [0]);
+    const selectedInput = await data.buildRunInput([selected.revisionId]);
+    expect(selectedInput.assembled).toBe(true);
+    expect(selectedInput.records).toEqual([{ id: 'b', length: 4 }]);
+
+    // buildRunInput never calls the scanner again.
+    expect(scans).toBe(5);
   });
 });
 
@@ -164,13 +307,13 @@ describe('DataService dropSource (SURVEY #15)', () => {
     const { data } = service();
     const dropped = await data.addSource(new File([THREE], 'three.fa'));
     const kept = await data.addSource(new File(['>k\nACGT\n'], 'kept.fa'));
-    const nucleotide = await data.indexSource(dropped.sourceId, 1);
-    const protein = await data.indexSource(dropped.sourceId, 2);
+    const nucleotide = await data.indexSource(dropped.sourceId, NUCLEOTIDE);
+    const protein = await data.indexSource(dropped.sourceId, PROTEIN);
     const selection = await data.reviseDataset(nucleotide.revisionId, [1]);
-    const other = await data.indexSource(kept.sourceId, 1);
+    const other = await data.indexSource(kept.sourceId, NUCLEOTIDE);
     await data.dropSource(dropped.sourceId);
     await expect(data.previewSource(dropped.sourceId, 10)).rejects.toThrow(`unknown source ${dropped.sourceId}`);
-    await expect(data.indexSource(dropped.sourceId, 1)).rejects.toThrow(`unknown source ${dropped.sourceId}`);
+    await expect(data.indexSource(dropped.sourceId, NUCLEOTIDE)).rejects.toThrow(`unknown source ${dropped.sourceId}`);
     for (const revision of [nucleotide, protein, selection]) {
       await expect(data.buildRunInput([revision.revisionId])).rejects.toThrow(`unknown dataset revision ${revision.revisionId}`);
       await expect(data.reviseDataset(revision.revisionId, [])).rejects.toThrow(`unknown dataset revision ${revision.revisionId}`);
@@ -185,7 +328,7 @@ describe('DataService dropSource (SURVEY #15)', () => {
     const { data } = service();
     const tables = data as unknown as { sources: Map<string, File>; revisions: Map<string, unknown> };
     const source = await data.addSource(new File([THREE], 'three.fa'));
-    const base = await data.indexSource(source.sourceId, 1);
+    const base = await data.indexSource(source.sourceId, NUCLEOTIDE);
     await data.reviseDataset(base.revisionId, [0]);
     expect([tables.sources.size, tables.revisions.size]).toEqual([1, 2]);
     await data.dropSource(source.sourceId);
@@ -197,11 +340,14 @@ describe('DataService runs and storage status', () => {
   it('reports the storage it uses, the session bytes and the cleanup state', async () => {
     let settle!: (value: { state: 'done'; removedSessions: number }) => void;
     const { data } = service({
-      fallbackReason: REFUSED_REASON,
-      fallbackError: 'SecurityError: Security error when calling GetDirectory',
-      cleanup: new Promise((resolve) => {
-        settle = resolve;
-      }),
+      session: {
+        store: new MemoryBlockStore(),
+        fallbackReason: REFUSED_REASON,
+        fallbackError: 'SecurityError: Security error when calling GetDirectory',
+        cleanup: new Promise((resolve) => {
+          settle = resolve;
+        }),
+      },
       estimate: async () => ({ usage: 10, quota: 1000 }),
     });
     expect(await data.storageInfo()).toEqual({
@@ -213,7 +359,7 @@ describe('DataService runs and storage status', () => {
       cleanup: { state: 'pending' },
     });
     settle({ state: 'done', removedSessions: 2 });
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     const writer = new RunOutputWriter(port);
     writer.write(6, encoder.encode('12345'));
     writer.end();
@@ -246,22 +392,58 @@ describe('DataService runs and storage status', () => {
     expect(await data.readOutput('run-2', CUSTOM_OUTPUT)).toEqual(new Uint8Array(0));
     // A run without it has no block of it, and says so when it is asked for.
     blocks.length = 0;
-    const plain = new RunOutputWriter(await data.openRun('run-3'));
+    const plain = new RunOutputWriter(await data.openRun('run-3', OUTPUT_FORMATS));
     expect(blocks).toEqual(['out0', 'out6', 'out7', 'hits', 'diagnostics']);
     plain.end();
     expect((await data.commitRun('run-3')).byteLengths).toEqual({ 0: 0, 6: 0, 7: 0 });
     await expect(data.readOutput('run-3', CUSTOM_OUTPUT)).rejects.toThrow('run run-3 does not write output 4');
     // An engine that writes it for a run that does not fails the run.
-    const stray = new RunOutputWriter(await data.openRun('run-4'));
+    const stray = new RunOutputWriter(await data.openRun('run-4', OUTPUT_FORMATS));
     stray.write(CUSTOM_OUTPUT, encoder.encode('x'));
     stray.end();
     await expect(data.commitRun('run-4')).rejects.toThrow('The engine wrote output stream 4, which this run does not write');
   });
 
+  // The engine's signal of stream 9 (ABI v2 §5): an output that failed, alone in the search of the others or with its
+  // search in a run of two searches, is empty and named in the result with where its error is, as the engine said,
+  // also where no chunk of it came (line WQA's sweep, D7, 2026-11-19 and 2026-11-20); an empty output that the engine
+  // did not name is not.
+  it('names the outputs that the engine said failed in the result, with where their errors are, and keeps them empty', async () => {
+    const { data } = service();
+    const writer = new RunOutputWriter(await data.openRun('run-1', OUTPUT_FORMATS));
+    writer.write(0, encoder.encode('BLASTN 2.17.0+\n'));
+    writer.write(6, encoder.encode('row\n'));
+    writer.discard(0, 'diagnostics');
+    writer.write(7, encoder.encode('# BLASTN\n'));
+    writer.end();
+    const result = await data.commitRun('run-1');
+    expect(result.failed).toEqual([{ output: 0, error: 'diagnostics' }]);
+    expect(result.byteLengths).toEqual({ 0: 0, 6: 4, 7: 9 });
+    expect(await data.readOutput('run-1', 0)).toEqual(new Uint8Array(0));
+    const tabular = new RunOutputWriter(await data.openRun('run-2', OUTPUT_FORMATS));
+    tabular.discard(7, 'logfile');
+    tabular.discard(6, 'logfile');
+    tabular.write(0, encoder.encode('TBLASTX 2.17.0+\n'));
+    tabular.end();
+    expect((await data.commitRun('run-2')).failed).toEqual([
+      { output: 6, error: 'logfile' },
+      { output: 7, error: 'logfile' },
+    ]);
+    const nowhere = new RunOutputWriter(await data.openRun('run-4', OUTPUT_FORMATS));
+    nowhere.discard(6, 'nowhere');
+    nowhere.end();
+    expect((await data.commitRun('run-4')).failed).toEqual([{ output: 6, error: 'nowhere' }]);
+    const empty = new RunOutputWriter(await data.openRun('run-3', OUTPUT_FORMATS));
+    empty.end();
+    const none = await data.commitRun('run-3');
+    expect(none.byteLengths[0]).toBe(0);
+    expect(none.failed).toEqual([]);
+  });
+
   it('refuses a second run with the same id and a commit of an unknown run', async () => {
     const { data } = service();
-    await data.openRun('run-1');
-    await expect(data.openRun('run-1')).rejects.toThrow('already exists');
+    await data.openRun('run-1', OUTPUT_FORMATS);
+    await expect(data.openRun('run-1', OUTPUT_FORMATS)).rejects.toThrow('already exists');
     await expect(data.commitRun('run-2')).rejects.toThrow('not staged');
   });
 
@@ -275,7 +457,7 @@ describe('DataService runs and storage status', () => {
       throw Object.assign(new Error('in use'), { name: 'NoModificationAllowedError' });
     };
     const { data } = service({ store });
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     store.setCapacity(0);
     const writer = new RunOutputWriter(port);
     writer.write(6, encoder.encode('row'));
@@ -284,20 +466,115 @@ describe('DataService runs and storage status', () => {
     expect(removals).toBeGreaterThan(0);
   });
 
+  // Line WQA, D49b: a command whose failure could not be turned into an Error rejected, and so did the run's command chain:
+  // every later command of the run rejected unrun, and its commit neither answered with the failure nor removed the blocks.
+  const UNREADABLE = 'an error without a message';
+  it.each([
+    // String() of it throws.
+    ['an object without a prototype', () => Object.create(null) as unknown, UNREADABLE],
+    // `instanceof` of it throws.
+    ['a revoked Proxy', () => revokedProxy(), UNREADABLE],
+    // Its name is not read (a store-full reason is told by its name), but its string form is: the run keeps those words.
+    [
+      'an object whose name getter throws',
+      () => ({
+        get name(): string {
+          throw new Error('no name');
+        },
+      }),
+      '[object Object]',
+    ],
+    [
+      'an Error whose message getter throws',
+      () =>
+        Object.defineProperty(new Error(), 'message', {
+          get(): string {
+            throw new Error('no message');
+          },
+        }),
+      UNREADABLE,
+    ],
+  ])("answers every command of a tool run after one whose store failed with %s, with the run's failure", async (_, why, words) => {
+    const store = new MemoryBlockStore();
+    const create = store.create.bind(store);
+    store.create = async (path) => {
+      if (path.endsWith('/f0')) throw why();
+      return create(path);
+    };
+    const removeAll = store.removeAll.bind(store);
+    const removed: string[] = [];
+    store.removeAll = async (prefix) => {
+      removed.push(prefix);
+      await removeAll(prefix);
+    };
+    const { data } = service({ store });
+    await data.openToolRun('tool-1');
+    const failure = { name: 'Error', message: words };
+    expect(await data.toolOutput('tool-1', { id: 1, op: 'open', key: 'file:0', name: 'db.pin' })).toEqual({
+      id: 1,
+      ok: false,
+      error: failure,
+    });
+    expect(await data.toolOutput('tool-1', { id: 2, op: 'stdout', bytes: encoder.encode('later') })).toEqual({
+      id: 2,
+      ok: false,
+      error: failure,
+    });
+    expect(await data.toolOutput('tool-1', { id: 3, op: 'commit' })).toEqual({ id: 3, ok: false, error: failure });
+    expect(removed).toContain('tools/token-1');
+    expect(await data.toolOutput('tool-1', { id: 4, op: 'commit' })).toEqual({
+      id: 4,
+      ok: false,
+      error: { name: 'Error', message: 'run tool-1 was discarded' },
+    });
+  });
+
+  // WUX-3 W5: an output that blast_formatter made from a search run's archive is kept among the run's blocks, each making
+  // in a folder of its own, and goes with the run.
+  it("keeps a made output in a folder of its own among the search run's blocks, and deletes it with the run", async () => {
+    const { data, store } = service();
+    await expect(data.openToolRun('made-0', 'run-1')).rejects.toThrow('run run-1 has no stored results');
+    const writer = new RunOutputWriter(await data.openRun('run-1', OUTPUT_FORMATS));
+    writer.write(6, encoder.encode('row\n'));
+    await expect(data.openToolRun('made-0', 'run-1')).rejects.toThrow('run run-1 has no stored results');
+    writer.end();
+    await data.commitRun('run-1');
+    for (const [id, text] of [
+      ['made-1', '<xml/>'],
+      ['made-2', '{}'],
+    ] as const) {
+      await data.openToolRun(id, 'run-1');
+      expect(await data.toolOutput(id, { id: 1, op: 'stdout', bytes: encoder.encode(text) })).toMatchObject({ ok: true });
+      expect(await data.toolOutput(id, { id: 2, op: 'commit' })).toMatchObject({ ok: true });
+    }
+    expect(decoder.decode(await store.read('runs/token-1/made-token-2/stdout', 0, 6))).toBe('<xml/>');
+    expect(decoder.decode(await store.read('runs/token-1/made-token-3/stdout', 0, 2))).toBe('{}');
+    expect(decoder.decode(await data.readToolOutputRange('made-1', 'stdout', 0, 6))).toBe('<xml/>');
+    // A run of Tools keeps its blocks in a folder of its own, which the search run's deletion does not reach.
+    await data.openToolRun('tool-1');
+    await data.toolOutput('tool-1', { id: 1, op: 'stdout', bytes: encoder.encode('out') });
+    await data.toolOutput('tool-1', { id: 2, op: 'commit' });
+    expect(await store.size('tools/token-4/stdout')).toBe(3);
+    await data.deleteRun('run-1');
+    await expect(data.readToolOutputRange('made-1', 'stdout', 0, 6)).rejects.toThrow('tool run made-1 has no committed output');
+    await expect(store.size('runs/token-1/made-token-2/stdout')).rejects.toThrow('does not exist');
+    expect(decoder.decode(await data.readToolOutputRange('tool-1', 'stdout', 0, 3))).toBe('out');
+  });
+
   it('counts the HSP records as readHits reads them: blank lines and empty chunks are not records', async () => {
     const { data } = service();
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     // Raw messages, as an engine that does not filter empty chunks would send them.
     const chunks = [new Uint8Array(0), encoder.encode('{"index":0}\n\n{"inde'), encoder.encode('x":1}\n  \n{"index":2}')];
-    for (const bytes of chunks) port.postMessage({ type: 'chunk', stream: 1, bytes });
-    port.postMessage({ type: 'end', chunks: chunks.length, bytes: chunks.reduce((sum, c) => sum + c.length, 0) });
+    for (const bytes of chunks) port.postMessage({ type: 'chunk', stream: 1, bytes }, []);
+    port.postMessage({ type: 'end', chunks: chunks.length, bytes: chunks.reduce((sum, c) => sum + c.length, 0) }, []);
     expect((await data.commitRun('run-1')).hitCount).toBe(3);
     expect((await data.readHits('run-1')).map((hit) => hit.index)).toEqual([0, 1, 2]);
   });
 
   it('commits a run once when the commit is asked for twice', async () => {
     const { data } = service();
-    const writer = new RunOutputWriter(await data.openRun('run-1'));
+    const writer = new RunOutputWriter(await data.openRun('run-1', OUTPUT_FORMATS));
     writer.write(6, encoder.encode('row\n'));
     const [first, second] = [data.commitRun('run-1'), data.commitRun('run-1')];
     writer.end();
@@ -307,7 +584,7 @@ describe('DataService runs and storage status', () => {
 
   it('frees the bytes of a run that runs out of storage at once', async () => {
     const { data, store } = service();
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     store.setCapacity(8);
     const writer = new RunOutputWriter(port);
     writer.write(6, encoder.encode('1234'));
@@ -317,10 +594,30 @@ describe('DataService runs and storage status', () => {
     expect(store.usage()).toBe(0);
   });
 
+  // Line WQA, D49b: the same reason left `append` from its catch, so the run kept no failure and lost the chunk.
+  it('keeps a store failure whose reason is a revoked Proxy as the run failure', async () => {
+    const store = new MemoryBlockStore();
+    const create = store.create.bind(store);
+    store.create = async (path) => {
+      const writer = await create(path);
+      return {
+        ...writer,
+        append: () => {
+          throw revokedProxy();
+        },
+      };
+    };
+    const { data } = service({ store });
+    const writer = new RunOutputWriter(await data.openRun('run-1', OUTPUT_FORMATS));
+    writer.write(6, encoder.encode('row'));
+    writer.end();
+    await expect(data.commitRun('run-1')).rejects.toThrow('an error without a message');
+  });
+
   it('reports the memory budget of results kept in memory with its own message', async () => {
     const store = new MemoryBlockStore({ capacityBytes: 8, fullMessage: MEMORY_FULL_MESSAGE });
     const { data } = service({ store });
-    const port = await data.openRun('run-1');
+    const port = await data.openRun('run-1', OUTPUT_FORMATS);
     const writer = new RunOutputWriter(port);
     writer.write(0, encoder.encode('123456789'));
     writer.end();
@@ -328,11 +625,197 @@ describe('DataService runs and storage status', () => {
   });
 });
 
+// WUX-3 design §5.2 and §7 (r3 M-r3-2, r4 M-r4-1, r5 M-r5-1, r6 M-r6-1; line WUX's W3-C1, 2026-12-09): where the
+// storage runs out, the run's archive (stream 13) goes first, and the run keeps the outputs that dev keeps; with no
+// archive bytes to give back, the run fails as on dev.
+describe("DataService storage full: the run's archive goes first", () => {
+  const CAPACITY = 100;
+  const ARCHIVED: readonly StoredOutput[] = [...OUTPUT_FORMATS, ARCHIVE_STREAM];
+  const fill = (length: number, seed: number) => Uint8Array.from({ length }, (_, index) => (seed * 31 + index) & 255);
+  const row = encoder.encode('row\n');
+
+  /**
+   * A memory store that gives space back in the order that OPFS does in Chromium (line WUX's W3 notes, e2e-diag-4.log):
+   * a block's `clear()` keeps its space from the other blocks until the block closes (`discard`, before it returns, or
+   * `seal`).
+   */
+  function opfsOrderStore(): MemoryBlockStore {
+    const store = new MemoryBlockStore({ capacityBytes: CAPACITY });
+    const create = store.create.bind(store);
+    let held = 0;
+    store.create = async (path) => {
+      const writer = await create(path);
+      let kept = 0;
+      const close = () => {
+        held -= kept;
+        kept = 0;
+        store.setCapacity(CAPACITY - held);
+      };
+      return {
+        ...writer,
+        clear: () => {
+          const before = store.usage();
+          writer.clear();
+          kept += before - store.usage();
+          held += before - store.usage();
+          store.setCapacity(CAPACITY - held);
+        },
+        seal: () => {
+          const sealing = writer.seal();
+          close();
+          return sealing;
+        },
+        discard: () => {
+          const discarding = writer.discard();
+          close();
+          return discarding;
+        },
+      };
+    };
+    return store;
+  }
+
+  const stores = [
+    ['a memory store', () => new MemoryBlockStore({ capacityBytes: CAPACITY })],
+    ["a store whose clear() gives other blocks no space (OPFS's order)", opfsOrderStore],
+  ] as const;
+
+  /** The chunks that the engine sends up to the archive's drop and one chunk after it; all fit without the archive. */
+  type Chunk = readonly [stream: 0 | typeof ARCHIVE_STREAM, bytes: Uint8Array];
+  const drops: ReadonlyArray<readonly [name: string, chunks: readonly Chunk[]]> = [
+    ['the archive, then outfmt 0 beyond the storage, stored in the space that the archive held', [
+      [ARCHIVE_STREAM, fill(60, 1)],
+      [0, fill(30, 2)],
+      [0, fill(30, 3)],
+    ]],
+    ['outfmt 0, then the archive beyond the storage, then outfmt 0 that fits only in the space that the archive held', [
+      [0, fill(40, 4)],
+      [ARCHIVE_STREAM, fill(50, 5)],
+      [ARCHIVE_STREAM, fill(20, 6)],
+      [0, fill(50, 7)],
+    ]],
+    ['an archive whose first chunk does not fit, then outfmt 0', [
+      [0, fill(40, 8)],
+      [ARCHIVE_STREAM, fill(70, 9)],
+      [0, fill(50, 10)],
+    ]],
+  ];
+
+  async function dropped(store: MemoryBlockStore, chunks: readonly Chunk[]) {
+    const { data } = service({ store });
+    const writer = new RunOutputWriter(await data.openRun('run-1', ARCHIVED));
+    for (const [stream, bytes] of chunks) writer.write(stream, bytes);
+    // A later chunk of the archive is stored nowhere and fails nothing.
+    writer.write(ARCHIVE_STREAM, fill(10, 11));
+    writer.write(6, row);
+    const out0 = Buffer.concat(chunks.filter(([stream]) => stream === 0).map(([, bytes]) => bytes));
+    return { data, writer, out0: new Uint8Array(out0) };
+  }
+
+  for (const [storeName, makeStore] of stores) {
+    describe(storeName, () => {
+      for (const [dropName, chunks] of drops) {
+        it(`${dropName}: the run commits without its archive, with the outputs that dev stores`, async () => {
+          const store = makeStore();
+          const { data, writer, out0 } = await dropped(store, chunks);
+          writer.end();
+          const result = await data.commitRun('run-1');
+          expect(result.byteLengths).toEqual({ 0: out0.length, 6: 4, 7: 0 });
+          expect(result.failed).toEqual([]);
+          expect(result.archiveLost).toEqual({ reason: 'storage-full' });
+          expect(await data.readOutput('run-1', 0)).toEqual(out0);
+          expect(await data.readOutput('run-1', 6)).toEqual(row);
+          await expect(data.readOutput('run-1', ARCHIVE_STREAM)).rejects.toThrow('run run-1 does not write output 13');
+          expect(store.usage()).toBe(out0.length + 4);
+        });
+
+        it(`${dropName}: the engine's later discard of the archive says where its error is, and fails nothing`, async () => {
+          const store = makeStore();
+          const { data, writer, out0 } = await dropped(store, chunks);
+          writer.discard(ARCHIVE_STREAM, 'diagnostics');
+          writer.end();
+          const result = await data.commitRun('run-1');
+          expect(result.byteLengths).toEqual({ 0: out0.length, 6: 4, 7: 0 });
+          expect(result.failed).toEqual([]);
+          expect(result.archiveLost).toEqual({ reason: 'failed', error: 'diagnostics' });
+          expect(await data.readOutput('run-1', 0)).toEqual(out0);
+        });
+
+        it(`${dropName}: a run that the engine fails after the drop keeps the outputs that dev keeps`, async () => {
+          const store = makeStore();
+          const { data, writer, out0 } = await dropped(store, chunks);
+          writer.discard(7, 'run');
+          writer.discard(ARCHIVE_STREAM, 'run');
+          writer.fail();
+          const kept = await data.keepFailedRun('run-1');
+          expect(kept?.result?.byteLengths).toEqual({ 0: out0.length, 6: 4, 7: 0 });
+          expect(kept?.result?.failed).toEqual([{ output: 7, error: 'run' }]);
+          expect(kept?.result?.archiveLost).toEqual({ reason: 'failed', error: 'run' });
+          expect(await data.readOutput('run-1', 0)).toEqual(out0);
+          expect(await data.readOutput('run-1', 6)).toEqual(row);
+          await expect(data.readOutput('run-1', ARCHIVE_STREAM)).rejects.toThrow('run run-1 does not write output 13');
+        });
+      }
+
+      it('an archive without bytes gives nothing back: the run fails as on dev', async () => {
+        const store = makeStore();
+        const { data } = service({ store });
+        const writer = new RunOutputWriter(await data.openRun('run-1', ARCHIVED));
+        writer.write(0, fill(60, 12));
+        writer.write(0, fill(50, 13));
+        writer.write(ARCHIVE_STREAM, fill(10, 14));
+        writer.end();
+        await expect(data.commitRun('run-1')).rejects.toThrow('Not enough temporary storage');
+        expect(store.usage()).toBe(0);
+      });
+
+      it('after the drop, a chunk beyond the storage fails the run as on dev', async () => {
+        const store = makeStore();
+        const { data, writer } = await dropped(store, drops[0]![1]);
+        writer.write(0, fill(50, 15));
+        writer.end();
+        await expect(data.commitRun('run-1')).rejects.toThrow('Not enough temporary storage');
+        expect(store.usage()).toBe(0);
+      });
+    });
+  }
+
+  // PR-2 review round 1, A-L1: where the store could not undo the failed append (OPFS: the browser refused to truncate
+  // the file back, and the block takes no more bytes), the second append after the archive's drop fails for the block,
+  // not for the storage; the run fails as on dev, for the storage, and not with "block ... is not open".
+  it('a block that its store could not undo fails the run for the storage, as on dev', async () => {
+    const store = new MemoryBlockStore({ capacityBytes: CAPACITY });
+    const create = store.create.bind(store);
+    store.create = async (path) => {
+      const writer = await create(path);
+      let full = false;
+      return {
+        ...writer,
+        append: (bytes: Uint8Array) => {
+          if (full) throw new Error(`block ${path} is not open`);
+          try {
+            writer.append(bytes);
+          } catch (error) {
+            full = true;
+            throw error;
+          }
+        },
+      };
+    };
+    const { data, writer } = await dropped(store, drops[0]![1]);
+    writer.end();
+    const commit = data.commitRun('run-1');
+    await expect(commit).rejects.toThrow('Not enough temporary storage');
+    await expect(commit).rejects.toMatchObject({ name: 'StorageFullError' });
+    expect(store.usage()).toBe(0);
+  });
+});
+
 // WA2-SC-05: the browser removed the stored results of every run under a tab hidden for about half an hour, and
 // the check after the tab came back said they were available. The check reads a byte of each run's HSP records.
 describe('DataService checkStoredResults', () => {
   async function committed(data: DataService, runId: string, hits: string): Promise<void> {
-    const writer = new RunOutputWriter(await data.openRun(runId));
+    const writer = new RunOutputWriter(await data.openRun(runId, OUTPUT_FORMATS));
     writer.write(6, encoder.encode('row\n'));
     if (hits !== '') writer.write(1, encoder.encode(hits));
     writer.end();
@@ -361,7 +844,7 @@ describe('DataService checkStoredResults', () => {
     await committed(data, 'run-2', ''); // no HSPs: an empty block, opened but not read
     await committed(data, 'run-3', '{"index":0}\n');
     await committed(data, 'run-4', '{"index":0}\n');
-    await data.openRun('run-5'); // staged: nothing stored to check yet
+    await data.openRun('run-5', OUTPUT_FORMATS); // staged: nothing stored to check yet
     expect(await data.checkStoredResults()).toEqual({ removed: [], unreadable: [] });
     // One block of each committed run, the HSP records that opening the run reads, and at most its first byte.
     expect(reads).toEqual([

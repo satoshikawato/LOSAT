@@ -1,0 +1,363 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/delta/dbs"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "Query_2",
+              "query_title": "YP_009220615.1 putative protein kinase [White spot syndrome virus]",
+              "query_len": 730,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 492,
+                "db_len": 341132,
+                "hsp_len": 42,
+                "eff_space": 664608,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "No hits found"
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "Query_2",
+              "query_title": "YP_009220615.1 putative protein kinase [White spot syndrome virus]",
+              "query_len": 730,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|318",
+                      "accession": "318",
+                      "title": "BDV50182.1 wsv423-like protein [Chiromantes dehaani nimavirus]"
+                    }
+                  ],
+                  "len": 958,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 552.373,
+                      "score": 1422,
+                      "evalue": 0,
+                      "identity": 288,
+                      "positive": 401,
+                      "query_from": 90,
+                      "query_to": 724,
+                      "hit_from": 343,
+                      "hit_to": 957,
+                      "align_len": 640,
+                      "gaps": 30,
+                      "qseq": "LREDYESTPYNFNRNKKKRPITIDENQFATLNPTYATDIIKKQQLPSVSAASVLRKHRANADTQYRKRFSHPNCAKFSTVNLKARDYTPLSVLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGLESPFHLIRQAAKLGLISDVQDVSSNYETIKQSCIDAKEKASKFLWSNNRTKQPPSSWWPVGFGSKNLSVLDTSPLLNWNRLCKNNGKGWIKTMSIDHMAKNVFKLSPGACESILEKKTTLLGEVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENVVQQPNPSTTSSKPAAELMQDHGS---LCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVPCKKYYNFK--CWGTDERFFSNHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQSPKHSL",
+                      "hseq": "INKSYQST---VDPRKKKTPIVILDHQQSTKRSDYIDELLP----PPPSSITTISYTQSSAPQQQRKN----NQVNYFKINLTTRVYDSLSIFRSHIGGGKHLGSSCNPVTETILLKRNCDRVEKWGKLTEPPVYFERVEADANICGGAYSSSSFRRQAAQLGLFGSIQNVILQFDTLKRQCNDC-------IKDTDKTVKVPNHWWPVGIEG---SVYQHRTCIDPRLLRANSNKRKIK--DIEYMAREVFKLSDSAIANVLNKTSSLLYEVSAVCSQWHKKRSLLSMPGHVPAKYASTTILIGPNERFLEVKDGVYYMLERGTVIKFMIHPTRFTDFVLETAIGYSIQNNIKGAVGVIGTCPEAFCIEMEFAGVTLQDVINGDLNCVL--NHPRAPGVPPTKTVCQQELIQHHMAPTKMTKMRGVLYGVRMLQVTGRLPEPLQEICKIPISDSYTAVGVTHVMREKLLGELPFVAAEIVNVVTRLSQQGLVNPDIKSDNVVIDGVTGQPKMIDFGLVIPVGKRETAREVISSSSASVYSDYPQTAPEYLMGEKCQEAAMTYGLSYMINDMLNTLVRRTGDMGAVSMSVNIPLRAFMVKAYAQDFRERPRAYLMAPLIGACFPFRHSIAKLFNEPKHTL",
+                      "midline": "+ + Y+ST    +  KKK PI I ++Q +T    Y  +++     P  S+ + +   +++A  Q RK     N   +  +NL  R Y  LS+ RSH+ G KHL SSC+ VTET ++KRN   ++KW KL +PP YF   EAD NI  G  S     RQAA+LGL   +Q+V   ++T+K+ C D        +   ++T + P+ WWPVG      SV      ++   L  N+ K  IK   I++MA+ VFKLS  A  ++L K ++LL EV+A C +W   R  + +P HV  +YAS  ++IGP+E +LEVK GVYYMLE G VIKFM     + +FV ET   ++++  +KGAVGV   C E FC+EM+FAG+++ DV+NGDL C +  N  + P    T +    EL+Q H +   + +MR  LYGVRMLQ TGRLPE LQ  CK PI+DS +A+ +   MRE++L +LPFV  EIVN+VTRLSQQGLVNPDIKSDN+VIDG+TGQPKMIDFGL++P  K    +     +    +S++P TAPE++  E C E AMT+GL+Y++ DML+ L++RT D+ A S+  NIP  + + K Y Q+   RPRAY +AP+IGACFPF+ +IAKLF  PKH+L"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|55",
+                      "accession": "55",
+                      "title": "BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 815,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 515.008,
+                      "score": 1325,
+                      "evalue": 5.18421e-174,
+                      "identity": 273,
+                      "positive": 383,
+                      "query_from": 96,
+                      "query_to": 722,
+                      "hit_from": 186,
+                      "hit_to": 812,
+                      "align_len": 643,
+                      "gaps": 32,
+                      "qseq": "STPYNFNRNKKKRPITIDENQFATLNPTYATDIIKKQQL---------PSVSAASVLRKHRANADTQYRKRFSHPNCAKFSTVNLKARDYTPLSVLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGLESPFHLIRQAAKLGLISDVQDVSSNYETIKQSCIDAKEKASKFLWSNNRTKQPPSSWWPVGFG---SKNLSVLDTSPLLNWNRLCKNNGKGWIKTMSIDHMAKNVFKLSPGACESILEKKTTLLGEVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENV-VQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVP---CKKYYNFKCWGTDERFFSNHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQSPKH",
+                      "hseq": "SRHFNNNSHSKKIITHIPKSQMATKNNSYAADIITSSSSMSYRSNNTKSAIVTRSTTQRHSNN------KYFQQPKRACFQNISLKARVYTPLSILRSQILGGDHLGSLCEPVTETIIIRRDANSLEKWLTLKDTPSYFQRAEVNTNISCAQNSNYSFIRRVANFALIKPIQRVIERYSEIHTNCELAITKSYTLTPNQTRGYKLPDNMWPVGYDGGCDKPTMCVDISPFKTYRNYCTTH-------LDLLYLARDVFKLSQESYERIMKKETTLLFEVSWCCKQWCNNRKGVSRPPHVPEAYFPYTVFITPSERFLEVKLGVYYMLDTGRVIKFMTRPECLTEFVLESLFGFGIQGNLKGAVGVLSVCPEGFCLEMEFAGMALQDVLNGDLNCNLNGPVPPHNQNQHLRIDKP--EMIQHHMAPSKLKGILYNVRMLQVTGNLPDELKKKCTLHITDSHAAVGVANLMRDRFLNQLPFALTEIINIVTRLSQQGLVNPDIKADNIVIDGSTGQPKMIDFGLLLPADYCDKVKR-RNNPYPENVYNLYPQTAPEYLQGRMCNEAAMTYGLSYLISFVIATLSSRTTDFAVGSMKTNIKLSFLLGLAYDKCASKRPKPYILTKAIAGCFPLQEKIMKLFLNPKH",
+                      "midline": "S  +N N + KK    I ++Q AT N +YA DII               ++   S  ++H  N      K F  P  A F  ++LKAR YTPLS+LRS + G  HL S C+ VTET +++R+ +S++KW+ L+  P YF  AE +TNI+    S +  IR+ A   LI  +Q V   Y  I  +C  A  K+     +  R  + P + WPVG+     K    +D SP   +   C  +       + + ++A++VFKLS  + E I++K+TTLL EV+  CK+W + R+ +  P HV   Y    V I PSE +LEVK+GVYYML+TG+VIKFMT  E   EFV E++F   ++G +KGAVGV  +C EGFC+EM+FAG+++ DVLNGDL C ++  V     N      KP  E++Q H +  +++  LY VRMLQ TG LP+ L+ KC   ITDS +A+ +   MR+R LNQLPF L EI+NIVTRLSQQGLVNPDIK+DNIVIDG TGQPKMIDFGL++P   C K    +     E  ++ +P TAPE++   +C+E AMT+GL+YL+  +++ L  RT D +  S+ TNI    ++   YD+  + RP+ Y +   I  CFP ++ I KLF +PKH"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|396",
+                      "accession": "396",
+                      "title": "BDU62129.1 wsv423-like protein [Chionoecetes opilio bacilliform virus]"
+                    }
+                  ],
+                  "len": 617,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 473.792,
+                      "score": 1218,
+                      "evalue": 1.31903e-160,
+                      "identity": 252,
+                      "positive": 349,
+                      "query_from": 166,
+                      "query_to": 726,
+                      "hit_from": 76,
+                      "hit_to": 617,
+                      "align_len": 562,
+                      "gaps": 21,
+                      "qseq": "FSTVNLKARDYTPLSVLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGLESPFHLIRQAAKLGLISDVQDVSSNYETIKQSCIDAKEKASKFLWSNNRTKQPPSSWWPVGFGSKNLSVLDTSPLLNWNRLCKNNGKGWIKTMSIDHMAKNVFKLSPGACESILEKKTTLLGEVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENVVQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVPCKKYYNFKCWGTDE-RFFSNHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQSPKHSLYS",
+                      "hseq": "FFDISLNTVVYNSHSILLSHIQQDKHLGSSCRTITDTLLVNRNKNSIGRWALIEKPPPYFVHVESDMNICNSICSSSSFERKAASMALVPELQLAITEFTQTRIKCNNIYRGRLNF----DNEVSPGSNLWPVGEEGSNMKPSSMFPI---NTLRSKTPVG--RRMSIAHTARDIFKVSDEAFARIITKRSSLLLEVHKICEGWLNDRKKIDVPSYVPKAYAPYTAIIGPSERFLEVKLGVYFMLEKGTVIKFLTEKACFSDFVIETEIGFSIDKKIKGAVGVIHTCPEAFCVEMSFAGVALQDVLNGDLNCIL--NV-----PVSTDGK--REFIQHHMIPVKATGALYGVRMLQVTGRLPPGLRS--VRPIIDSYSAVGVTGCMRKKLLEDIPFVIAEIINIVTRLSQQGLVNPDIKSDNIVIDGYSGQPMMIDFGLVIPVGKRDTSRSMLHEKTNMYVDYPQTAPEYLKGECCNEAAMTYGLAYLLTDMLNTLSTRTQDISPVSMSVNIPLVNFIAAAYDENPYKRPRAYLMAALIGACFPLPDHIASLFSDPKHTIFS",
+                      "midline": "F  ++L    Y   S+L SH++  KHL SSC T+T+T +V RN +SI +W  +EKPP YF   E+D NI   + S     R+AA + L+ ++Q   + +   +  C +       F    +    P S+ WPVG    N+      P+   N L      G  + MSI H A+++FK+S  A   I+ K+++LL EV   C+ W + R+ I VP++V   YA    +IGPSE +LEVK+GVY+MLE G VIKF+T+K  + +FV ET    +++ ++KGAVGV   C E FCVEM FAG+++ DVLNGDL C +  NV     P +T  K   E +Q H    +    LYGVRMLQ TGRLP GL+S   +PI DS SA+ + G MR+++L  +PFV+ EI+NIVTRLSQQGLVNPDIKSDNIVIDG +GQP MIDFGL++P  K    +    ++   + ++P TAPE++  E C+E AMT+GLAYLL DML+ L  RT D+S  S+  NIP ++ ++  YD+    RPRAY +A +IGACFP  D+IA LF  PKH+++S"
+                    }
+                  ]
+                },
+                {
+                  "num": 4,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|98",
+                      "accession": "98",
+                      "title": "BDT63084.1 wsv423-like protein [Sicyonia whispovirus]"
+                    }
+                  ],
+                  "len": 932,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 452.606,
+                      "score": 1163,
+                      "evalue": 1.4055e-148,
+                      "identity": 246,
+                      "positive": 354,
+                      "query_from": 139,
+                      "query_to": 724,
+                      "hit_from": 360,
+                      "hit_to": 931,
+                      "align_len": 603,
+                      "gaps": 48,
+                      "qseq": "AASVLRKHRANADTQYRK----RFSHP-NCAKFSTVNLKARDYTPLSVLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGLESPFHLIRQAAKLGLISDVQDVSSNYETIKQSC-----IDAKEKASKFLWSNNRTKQPPSSWWPVGF--GSKN-LSVLDTSPLLNWNRLCKNNGKGWI---KTMSIDHMAKNVFKLSPGACESILEKKTTLLGEVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENVVQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVPCKKYYNFKCWGTDERFFS-NHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQSPKHSL",
+                      "hseq": "AATGKRNERDAQSAQFSKVPGTRPQKPYRCRAFA---ISAKAYSPLTVFRAHLPGGCHTGAPCPPVVDTLVVNRNDFHTEKWERMMEPPSYFVRAEVNADISSCGNSSMNFRKRAVELGLVGEIWNFVRNFEMNRHRSRMVCKYAARRPVSNYLMYD--------SLWPVGYDGGSQNGKTMLDITPL-----------AGSIPSDKQVSLSFMIEDIFSLGPEAAARVVAKQTTLLREVASLCKAWVARRDTLPKPPHVPEAYLPHTTVVGPDELFLEVKRGVYYVIASGKVVKFMMKHSSMADFVAEVNVGLHI-GAVKGMSSISWVCPEAFCTVMDFAGLALQDVINGDLNCEL--------NLRTTREEGRPELVQHHMPPSNMRGLLYGVIMLQATGRLPSNLQSDCRLRILDSFSAVGVANIMRNRLLDQLPFALAEMVNIVTRLAQQGLVNPDIKSDNIVLDGLTGQPKMIDFGLVVPAGTQDICRGSVSSERAACLSFPQTAPEYLKGEPCNESAMAYGLCYMVGSLLEVLSRRTGDMAAVSMSVNIPLINFFAKSYKEDQKLRPRVHEMAPIIASCFPFKPHIARLFCEPKHTI",
+                      "midline": "AA+  R  R     Q+ K    R   P  C  F+   + A+ Y+PL+V R+H+ G  H  + C  V +T VV RN    +KW ++ +PP YF  AE + +I++   S  +  ++A +LGL+ ++ +   N+E  +          A+   S +L  +        S WPVG+  GS+N  ++LD +PL            G I   K +S+  M +++F L P A   ++ K+TTLL EV + CK W + R  +P P HV   Y     ++GP EL+LEVK GVYY++ +GKV+KFM       +FV E      + G +KG   +  +C E FC  MDFAG+++ DV+NGDL C++        N  TT  +   EL+Q H     MR  LYGV MLQATGRLP  LQS C+  I DS SA+ +   MR R+L+QLPF L E+VNIVTRL+QQGLVNPDIKSDNIV+DG+TGQPKMIDFGL+VP       +   + ER    + P TAPE++  E C+E+AM +GL Y++  +L +L +RT D++A S+  NIP ++  +K Y +++  RPR +E+AP+I +CFPFK +IA+LF  PKH++"
+                    }
+                  ]
+                },
+                {
+                  "num": 5,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|219",
+                      "accession": "219",
+                      "title": "BDT61690.1 wsv423-like protein [Marsupenaeus japonicus endogenous nimavirus]"
+                    }
+                  ],
+                  "len": 422,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 111.705,
+                      "score": 278,
+                      "evalue": 1.05993e-27,
+                      "identity": 91,
+                      "positive": 143,
+                      "query_from": 388,
+                      "query_to": 707,
+                      "hit_from": 139,
+                      "hit_to": 402,
+                      "align_len": 320,
+                      "gaps": 56,
+                      "qseq": "SQVVMIGPSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMDENVVQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVPCKKYYNFKCWGTDERFFSNHPHTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACF",
+                      "hseq": "SNVCIISP---------GVYYISKSDSIIKFLFKISNIEHFLNELFFGLLVQ-EVKGTVPIQHVYPEAFCYEMPFIGLS----LNYLLYDATD--VVKRPFLHCIAKKHCQPYNHD--------ETVYD-------------LVSTCTQTLAE-----------------QLPYVIAEMINILTRLNNQKIVYLDIKPDNFAIDICTGQPYLIDMGLMTFAGTKYSDIDFDVDESNFYKYPQSPPELLRAEKCESKSMSYGMSYNLNYILSNLDYKGYNVEPLS--KNSHFIKWLKNAKRENINLRPRMSELMDILKKCF",
+                      "midline": "S V +I P         GVYY+ ++  +IKF+        F+ E  F   ++  +KG V ++ +  E FC EM F G+S    LN  L    D  VV++P     + K       D        +T+Y              L S C + + +                 QLP+V+ E++NI+TRL+ Q +V  DIK DN  ID  TGQP +ID GL+      Y+   +  DE  F  +P + PE + +E C   +M++G++Y L  +LS L  +  ++   S   N  F+  +     +    RPR  E+  ++  CF"
+                    }
+                  ]
+                },
+                {
+                  "num": 6,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|156",
+                      "accession": "156",
+                      "title": "BDT63142.1 wsv137-like protein [Sicyonia whispovirus]"
+                    }
+                  ],
+                  "len": 316,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 30.0422,
+                      "score": 66,
+                      "evalue": 0.145551,
+                      "identity": 17,
+                      "positive": 26,
+                      "query_from": 485,
+                      "query_to": 540,
+                      "hit_from": 182,
+                      "hit_to": 235,
+                      "align_len": 56,
+                      "gaps": 2,
+                      "qseq": "QQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITD",
+                      "hseq": "EGPSCQTISGRPVAEFLYDDEALSRLR-TIFG-RAFSVDDASPAHTSVRCVSPDHD",
+                      "midline": "+ P+  T S +P AE + D  +L R+R T++G R        P     +C  P  D"
+                    }
+                  ]
+                },
+                {
+                  "num": 7,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|486",
+                      "accession": "486",
+                      "title": "BDU62219.1 wsv325-like protein [Chionoecetes opilio bacilliform virus]"
+                    }
+                  ],
+                  "len": 464,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 26.5754,
+                      "score": 57,
+                      "evalue": 2.10359,
+                      "identity": 9,
+                      "positive": 16,
+                      "query_from": 476,
+                      "query_to": 497,
+                      "hit_from": 280,
+                      "hit_to": 301,
+                      "align_len": 22,
+                      "gaps": 0,
+                      "qseq": "KCKMDENVVQQPNPSTTSSKPA",
+                      "hseq": "KCKTHIDLLKAPDPTTYSSDPS",
+                      "midline": "KCK   ++++ P+P+T SS P+"
+                    }
+                  ]
+                },
+                {
+                  "num": 8,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|265",
+                      "accession": "265",
+                      "title": "BDT61736.1 hypothetical protein [Marsupenaeus japonicus endogenous nimavirus]"
+                    }
+                  ],
+                  "len": 589,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 25.805,
+                      "score": 55,
+                      "evalue": 3.11518,
+                      "identity": 13,
+                      "positive": 26,
+                      "query_from": 550,
+                      "query_to": 592,
+                      "hit_from": 85,
+                      "hit_to": 125,
+                      "align_len": 43,
+                      "gaps": 2,
+                      "qseq": "KMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDG",
+                      "hseq": "KLQNNLLSSIP--LTKILNISEKLKTKGIFKLTNISDHILLKG",
+                      "midline": "K++  +L+ +P  L +I+NI  +L  +G+      SD+I++ G"
+                    }
+                  ]
+                },
+                {
+                  "num": 9,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|81",
+                      "accession": "81",
+                      "title": "BDT63577.1 wsv220-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 730,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 25.0346,
+                      "score": 53,
+                      "evalue": 6.72536,
+                      "identity": 13,
+                      "positive": 20,
+                      "query_from": 100,
+                      "query_to": 131,
+                      "hit_from": 69,
+                      "hit_to": 98,
+                      "align_len": 32,
+                      "gaps": 2,
+                      "qseq": "NFNRNKKKRPITIDENQFATLNPTYATDIIKK",
+                      "hseq": "NFNSNKKKYAMSVDLNM--RIHFAYASFGVKK",
+                      "midline": "NFN NKKK  +++D N    ++  YA+  +KK"
+                    }
+                  ]
+                },
+                {
+                  "num": 10,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|190",
+                      "accession": "190",
+                      "title": "BDT61661.1 baculoviral IAP repeat-containing protein [Marsupenaeus japonicus endogenous nimavirus]"
+                    }
+                  ],
+                  "len": 352,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 24.6494,
+                      "score": 52,
+                      "evalue": 6.76888,
+                      "identity": 14,
+                      "positive": 17,
+                      "query_from": 63,
+                      "query_to": 98,
+                      "hit_from": 276,
+                      "hit_to": 311,
+                      "align_len": 36,
+                      "gaps": 0,
+                      "qseq": "YSLRPMKRLKKNNGEVGGKAPPPVTLRLREDYESTP",
+                      "hseq": "YSYCPYLYLKKNIKYIENKNEIKKTLDIDEDYRRSP",
+                      "midline": "YS  P   LKKN   +  K     TL + EDY  +P"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 492,
+                "db_len": 341132,
+                "hsp_len": 83,
+                "eff_space": 194291512,
+                "kappa": 0.0405889046270069,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

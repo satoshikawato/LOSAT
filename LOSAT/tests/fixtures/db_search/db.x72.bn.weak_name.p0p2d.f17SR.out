@@ -1,0 +1,6 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:kcb4	LN:600
+@SQ	SN:KCW91005.1	LN:960
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blastn -db tests/db_search/kb12c/kcn -query tests/db_search/kb12c/qnn_weak_name_2.fna -evalue 1e-10 -parse_deflines -outfmt 17 SR -num_threads 1 	PN:blastn
+KCNAMEE	0	kcb4	1	255	600M360H	*	0	0	*	*	AS:i:600	EV:f:0	NM:i:0	PI:f:100.00	BS:f:1109.11
+KCNAMEE	0	KCW91005.1	1	255	600H360M	*	0	0	*	*	AS:i:360	EV:f:0	NM:i:0	PI:f:100.00	BS:f:665.914

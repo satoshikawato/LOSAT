@@ -1,0 +1,50 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: arch_sprot
+           2 sequences; 279 total letters
+
+
+
+Query= b1 sp1 plus
+
+Length=114
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+sp1 subject protein alpha                                             78.2    1e-25
+sp2 subject protein beta, distant                                     58.5    6e-18
+
+
+>sp1 subject protein alpha
+Length=137
+
+ Score = 78.2 bits (191),  Expect = 1e-25, Method: Compositional matrix adjust.
+ Identities = 37/38 (97%), Positives = 37/38 (97%), Gaps = 0/38 (0%)
+ Frame = +1
+
+Query  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMHVMKGWENY  114
+            MWMEHSVLKAVFAVRRKVMDDPKIRDGPM VMKGWENY
+Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY  38
+
+
+>sp2 subject protein beta, distant
+Length=142
+
+ Score = 58.5 bits (140),  Expect = 6e-18, Method: Compositional matrix adjust.
+ Identities = 29/37 (78%), Positives = 30/37 (81%), Gaps = 0/37 (0%)
+ Frame = +1
+
+Query  4    WMEHSVLKAVFAVRRKVMDDPKIRDGPMHVMKGWENY  114
+            WMEHSVLKA     RKVMDDPKIRDGPM VMK WE+Y
+Sbjct  2    WMEHSVLKADQLQLRKVMDDPKIRDGPMAVMKVWESY  38
+
+
+

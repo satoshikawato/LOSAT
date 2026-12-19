@@ -53,7 +53,7 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-wasip1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 18.19.1
 
@@ -100,7 +100,7 @@ jobs:
         run: |
           cd LOSAT
           cargo build --release --locked
-          cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --target-dir target/serial-command --locked
+          cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1 --target-dir target/serial-command --locked
 
       - name: Package and publish dry runs
         run: |
@@ -181,8 +181,7 @@ jobs:
       - name: Build exact native release artifact
         run: cd LOSAT && cargo build --release --locked
 
-      # NCBI reference (598d8ae6): c++/src/algo/blast/core/boost_erf.c:143-143
-      # result *= expl(-z * z) / z;
+      # Boost (NCBI 598d8ae6 copy): c++/src/algo/blast/core/boost_erf.c:143 (a long-double product)
       # The shipped binary holds FMA instructions and references to fma only where LOSAT's one
       # mul_add emulates that line (docs/agents/diagnostics.md, "Floating-point contract").
       - name: Floating-point contract of the artifact
@@ -191,7 +190,7 @@ jobs:
 
       - name: Assemble, extract, and smoke native artifact
         run: |
-          # NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-107
+          # NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-107
           # The helper invokes a committed BLASTP contract without changing or classifying its output.
           python LOSAT/tests/prepare_release_candidate_v010.py native \
             --repo-root . \
@@ -221,7 +220,7 @@ jobs:
           toolchain: 1.92.0
           targets: wasm32-wasip1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 18.19.1
 
@@ -235,11 +234,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
 
       - name: Build exact serial-Wasm release artifact
-        run: cd LOSAT && cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --target-dir target/serial-command --locked
+        run: cd LOSAT && cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1 --target-dir target/serial-command --locked
 
       - name: Assemble, extract, and smoke serial-Wasm artifact
         run: |
-          # NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-107
+          # NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46-107
           # The WASI runner supplies the existing CLI inputs and does not implement BLAST behavior.
           python LOSAT/tests/prepare_release_candidate_v010.py wasm \
             --repo-root . \
@@ -274,7 +273,7 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-wasip1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 18.19.1
 
@@ -295,11 +294,11 @@ jobs:
         run: |
           cd LOSAT
           cargo build --release --locked
-          cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --target-dir target/serial-command --locked
+          cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1 --target-dir target/serial-command --locked
 
       - name: Run full integrated certification only when explicitly requested
         run: |
-          # NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-832
+          # NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-832
           # Existing program authorities classify raw output; this job only invokes and archives them.
           python LOSAT/tests/certify_integrated_runtime_v010.py \
             --expected-sha "$CANDIDATE_SHA" \

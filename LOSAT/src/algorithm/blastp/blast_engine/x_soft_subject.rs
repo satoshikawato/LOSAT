@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use super::super::x_seed_fused::x_test_hit;
 use super::BlastpRuntimeLookup;
+use crate::algorithm::common::diag_entry::{batch_context_distance, DiagTable};
 use crate::algorithm::common::masks::lowercase_runs;
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair as OffsetPair;
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
@@ -18,24 +19,11 @@ use crate::algorithm::tblastx::lookup::{
     BlastAaLookupTable, XCell, XHit, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::report::pairwise::PairwiseHit;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:817-826
-// ```c++
-//             s_SeqLoc2MaskedSubjRanges(masks, &*range, length,  masked_ranges);
-//             if ( !masked_ranges.empty() ) {
-//                 ...
-//             	subj->length = length;
-//                 BlastSeqBlkSetSeqRanges(subj, (SSeqRange*) masked_ranges.get_data(),
-//                                     static_cast<Uint4>(masked_ranges.size()) + 1, true, eSoftSubjMasking);
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:211-213
-// ```c
-//     // Fill out the boundary of the sequence to compliment the masks
-//     tmp[0].left = 0;
-//     tmp[num_seq_ranges - 1].right = seq_blk->length;
-// ```
 /// The scan ranges of `letters` (a subject as it is searched, cut to `-subject_loc`): `(left,
 /// right)`, one more than its lower-case runs. The array of pairs is read one place along, so each
 /// range runs from the last letter of a run (inclusive) to the first letter of the next. Empty
@@ -66,7 +54,7 @@ pub(super) fn x_subject_scan_ranges(records: &[FastaRecord]) -> Vec<Vec<(i32, i3
 }
 
 /// Makes `FastaRecord::cut` keep each record's whole letters (`archive_letters`) as well for a
-/// `-subject_loc`: the outfmt 0 rows show the runs of the whole record ([`x_masked_subject_rows`]).
+/// `-subject_loc`: the outfmt 0 rows show the runs of the whole record (`set_row_masks`).
 pub(super) fn x_keep_whole_letters(records: &mut [FastaRecord]) {
     for record in records {
         record.source.get_or_insert_with(Default::default);
@@ -74,28 +62,7 @@ pub(super) fn x_keep_whole_letters(records: &mut [FastaRecord]) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-59
-// ```c
-//     while (range[1] > range[2]) {
-//         range[0]++;
-//         if (range[0] >= (Int4)subject->num_seq_ranges) {
-//             return FALSE;
-//         }
-//         range[1] = subject->seq_ranges[range[0]].left + word_length - lut_word_length;
-//         range[2] = subject->seq_ranges[range[0]].right - lut_word_length;
-//     }
-//     return TRUE;
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (`s_BlastAaScanSubject`)
-// ```c
-//     while (s_DetermineScanningOffsets(subject, word_length, word_length, s_range)) {
-//     s_first=subject->sequence + s_range[1];
-//     s_last=subject->sequence + s_range[2];
-//     /* prime the index */
-//     index = ComputeTableIndex(word_length - 1, lookup->charsize, s_first);
-//     for (s = s_first; s <= s_last; s++) {
-//         index = ComputeTableIndexIncremental(word_length, lookup->charsize, lookup->mask, s, index);
-//         if (PV_TEST(pv, index, PV_ARRAY_BTS)) {
-// ```
 /// The scan of the standard table over `ranges`, from `range` on: each hit in the order of NCBI's
 /// buffer. A clamped first range can hold a word that runs past the sentinel, whose letters are read
 /// as sentinels (as `x_seed_fused::x_scan_cells`).
@@ -141,27 +108,7 @@ fn scan_standard<K: XCell>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-505 (`s_BlastAaWordFinder_TwoHit`)
-// ```c
-//     scan_range[0] = 0;
-//     scan_range[1] = subject->seq_ranges[0].left;
-//     scan_range[2] = subject->seq_ranges[0].right - wordsize;
-//
-//     if (scan_range[2] < scan_range[1])
-//         scan_range[2] = scan_range[1];
-//
-//     while (scan_range[1] <= scan_range[2]) {
-//         /* scan the subject sequence for hits */
-//         hits = scansub(lookup_wrap, subject,
-//                                   offset_pairs, array_size, scan_range);
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:762-769 (`s_BlastAaWordFinder_OneHit`)
-// ```c
-//     scan_range[0] = 0;
-//     scan_range[1] = subject->seq_ranges[0].left;
-//     scan_range[2] = subject->seq_ranges[0].right - wordsize;
-//
-//     while (scan_range[1] <= scan_range[2]) {
-// ```
 /// The word finders' scan over `ranges`: each word hit in NCBI's order. `clamps_scan_end` is the
 /// two-hit search's raise of the first range's end, which scans one word of a first range too short
 /// for it; the one-hit search scans nothing at all then, later ranges included. A subject longer
@@ -254,34 +201,46 @@ fn scan(
     }
 }
 
-// NCBI's longest subject chunk (`MAX_DBSEQ_LEN`, blast_gapalign.h:54) and the overlap of two
-// subject chunks (`DBSEQ_CHUNK_OVERLAP`, blast_hits.h:192): the one copy of both macros.
-use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
+// NCBI's longest subject chunk (`MAX_DBSEQ_LEN`, c++/include/algo/blast/core/blast_gapalign.h:54), the overlap of two
+// subject chunks (`DBSEQ_CHUNK_OVERLAP`, blast_hits.h:192), and the one owner of `s_GetNextSubjectChunk` (`HardSplitState`).
+use crate::core::subject_split::{HardSplitState, DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:280-310 (`s_GetNextSubjectChunk`)
+/// Cuts soft-mask scan ranges `ranges` (subject coordinates) to the chunk `[offset, offset +
+/// chunk_length)` in chunk-local coordinates into `out`, advancing `sm_index` as NCBI's
+/// `s_GetNextSubjectChunk` does (saturating at 0 when the first chunk has no overlapping range).
+/// Returns `false` when no range overlaps the chunk (`SUBJECT_SPLIT_NO_RANGE`).
+pub(super) fn cut_chunk_soft_ranges(
+    ranges: &[(i32, i32)],
+    sm_index: &mut usize,
+    offset: i32,
+    chunk_length: i32,
+    out: &mut Vec<(i32, i32)>,
+) -> bool {
+    let end_pos = offset + chunk_length;
+    let mut i = *sm_index;
+    while i < ranges.len() && ranges[i].1 < offset {
+        i += 1;
+    }
+    let first = i;
+    while i < ranges.len() && ranges[i].0 < end_pos {
+        i += 1;
+    }
+    *sm_index = i.saturating_sub(1);
+    out.clear();
+    if i == first {
+        return false;
+    }
+    for &(left, right) in &ranges[first..i] {
+        out.push((left - offset, right - offset));
+    }
+    out[0].0 = out[0].0.max(0);
+    let last = out.len() - 1;
+    out[last].1 = out[last].1.min(chunk_length);
+    true
+}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-310 (`s_GetNextSubjectChunk`)
-// ```c
-//     if (backup->offset + MAX_DBSEQ_LEN <
-//         backup->hard_ranges[backup->hm_index].right) {
-//         subject->length = MAX_DBSEQ_LEN;
-//         backup->next = backup->offset + MAX_DBSEQ_LEN - dbseq_chunk_overlap;
-//     } else {
-//         subject->length = backup->hard_ranges[backup->hm_index].right
-//                         - backup->offset;
-//     ...
-//     while (backup->soft_ranges[i].right < start) ++i;
-//     start = i;
-//     while (i < backup->num_soft_ranges
-//         && backup->soft_ranges[i].left < len) ++i;
-//     len = i - start;
-//     backup->sm_index = i - 1;
-//     ...
-//     if (len == 0) return SUBJECT_SPLIT_NO_RANGE;
-//     ...
-//     if (subject->seq_ranges[0].left < 0)
-//         subject->seq_ranges[0].left = 0;
-//     if (subject->seq_ranges[len-1].right > subject->length)
-//         subject->seq_ranges[len-1].right = subject->length;
-// ```
 /// The words that NCBI's word finder scans in the chunks of a subject of `length` letters with the
 /// scan ranges `ranges`, as `(first, last)` word starts of the subject, in order and merged, and the
 /// raised words of the chunks after the first. Each chunk takes its own ranges and its own start of
@@ -301,36 +260,16 @@ fn chunk_scans(
         Some(previous) if first <= previous.1 + 1 => previous.1 = previous.1.max(last),
         _ => scans.push((first, last)),
     };
-    let mut next = 0;
-    let mut sm_index = 0;
-    while next < length {
-        let offset = next;
-        let chunk_length = if offset + (MAX_DBSEQ_LEN as i32) < length {
-            next = offset + MAX_DBSEQ_LEN as i32 - DBSEQ_CHUNK_OVERLAP as i32;
-            MAX_DBSEQ_LEN as i32
-        } else {
-            next = length;
-            length - offset
-        };
-        let mut i = sm_index;
-        while ranges[i].1 < offset {
-            i += 1;
-        }
-        let first = i;
-        while i < ranges.len() && ranges[i].0 < offset + chunk_length {
-            i += 1;
-        }
-        sm_index = i - 1;
-        if i == first {
+    let mut split = HardSplitState::default();
+    split.start(length as usize, vec![(0, length)], false);
+    let mut sm_index = 0usize;
+    let mut chunk: Vec<(i32, i32)> = Vec::new();
+    while let Some(hard) = split.next_chunk(DBSEQ_CHUNK_OVERLAP) {
+        let offset = hard.offset as i32;
+        let chunk_length = hard.length;
+        if !cut_chunk_soft_ranges(ranges, &mut sm_index, offset, chunk_length, &mut chunk) {
             continue;
         }
-        let mut chunk: Vec<(i32, i32)> = ranges[first..i]
-            .iter()
-            .map(|&(left, right)| (left - offset, right - offset))
-            .collect();
-        chunk[0].0 = chunk[0].0.max(0);
-        let end = chunk.len() - 1;
-        chunk[end].1 = chunk[end].1.min(chunk_length);
         let mut range = [0, chunk[0].0, chunk[0].1 - word_size];
         if clamps_scan_end && range[2] < range[1] {
             range[2] = range[1];
@@ -360,24 +299,30 @@ fn chunk_scans(
     (scans, raised)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-552 (quoted at
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-552 (cited at
 // `x_seed_fused::x_test_hit`)
-/// The two-hit test of each hit of [`x_for_each_hit`], in scan order; `candidate(query_offset,
-/// subject_offset, last_hit, diff, entry)` as for `x_seed_fused::x_scan_two_hit`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-573
+/// The two-hit test of each hit of [`x_for_each_hit`], in scan order, on the diagonal table
+/// `table` at the offset `diag_offset`: the scan's one ring (`common::diag_entry::DiagRing`), or
+/// NCBI's ring of each query batch (`common::query_batch_tables::QueryBatchTables`, a
+/// `-db_hard_mask` sequence that `db_masked.rs` keeps apart). `candidate(query_offset,
+/// subject_offset, last_hit, diff, entry)` as for `x_seed_fused::x_scan_two_hit`, with the
+/// distance as its context test reads it in the offsets of the hit's batch
+/// (`common::diag_entry::batch_context_distance`; as it is on one ring, whose batch starts at 0).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn x_scan_two_hit_ranges<F>(
+pub(super) fn x_scan_two_hit_ranges<T, F>(
     lookup: &BlastpRuntimeLookup,
     subject: &[u8],
     subject_length: usize,
     ranges: &[(i32, i32)],
     offset_pairs: &mut [OffsetPair],
-    diag_array: &mut [DiagStruct],
-    diag_mask: i32,
+    table: &mut T,
     diag_offset: i32,
     window: i32,
     word_size: i32,
     mut candidate: F,
 ) where
+    T: DiagTable<Cell = DiagStruct>,
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
     x_for_each_hit(
@@ -390,11 +335,8 @@ pub(super) fn x_scan_two_hit_ranges<F>(
         &mut |pair, fresh| {
             let query_offset = pair.q_off as i32;
             let subject_offset = pair.s_off as i32;
-            let entry = &mut diag_array[((query_offset - subject_offset) & diag_mask) as usize];
+            let (entry, batch_start) = table.two_hit_entry(query_offset, subject_offset);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:172
-            // ```c
-            //         ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-            // ```
             // A chunk's diagonals start past every hit of the chunk before, so the raised word of
             // a later chunk only becomes its diagonal's last hit (`x_test_hit` with a hit a window
             // or more back, or a flag that it clears).
@@ -406,63 +348,37 @@ pub(super) fn x_scan_two_hit_ranges<F>(
             if let Some((last_hit, diff)) =
                 x_test_hit(entry, subject_offset, diag_offset, window, word_size)
             {
+                let diff = batch_context_distance(query_offset, diff, batch_start);
                 candidate(query_offset, subject_offset, last_hit, diff, entry);
             }
         },
     );
 }
 
-// NCBI reference: c++/src/algo/blast/api/blast_seqalign.cpp:1588-1600
-// ```c++
-//         // Union subject sequence ranges
-//         vector <TSeqRange> ranges;
-//         for (int i=0; i<hsp_list->hspcnt; i++) {
-//             const BlastHSP* hsp = hsp_list->hsp_array[i];
-//             TSeqRange rg;
-//             rg.SetFrom(hsp->subject.offset);
-//             rg.SetTo(hsp->subject.end);
-//             ranges.push_back(rg);
-//         }
-//
-//         // Extract subject masks
-//         TMaskedSubjRegions masks;
-//         if (!ranges.empty() && seqinfo_src->GetMasks(kOid, ranges, masks)) {
-// ```
-// NCBI reference: c++/src/algo/blast/api/seqinfosrc_seqvec.cpp:115-122
-// ```c++
-//     for (size_t ir=0; ir< target_ranges.size(); ir++) {
-//         if (target_ranges[ir] != TSeqRange::GetEmpty() &&
-//            loc.IntersectingWith(target_ranges[ir])) {
-//            CRef<CSeqLocInfo> sli(new CSeqLocInfo(interval, frame));
-//            retval.push_back(sli);
-//            return;
-//         }
-//     }
-// ```
-// NCBI reference: c++/src/objtools/align_format/showalign.cpp:2518-2521
-// ```c++
-//                     } else if (m_SeqLocChar==eLowerCase){
-//                         actualSeq[i-start]=tolower((unsigned char) actualSeq[i-start]);
-//                     }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1588-1600
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqvec.cpp:115-122
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2518-2521
 /// The subject masks of each query's hits (`GetSubjectMasks` of the query's results, by (query,
 /// subject)): the lower-case runs of the subject's record (record coordinates, inclusive) that
 /// meet the closed range `[offset, end]` of one of the query's HSPs with it in the searched letters
 /// (the end is one past the HSP): with `-subject_loc` the two coordinates differ by the interval's
-/// start, so a run is kept by where it would lie in the interval and shown where it lies in the
-/// record. A `-db` subject has no records here and no masks. The outfmt 0 rows show them
-/// ([`x_masked_subject_rows`]), the query-anchored reports map them to their columns
+/// start where the remap moves the pair (`Placements::remap_offset` of `(placements, kept)`, line
+/// WUX item D-59-3), so a run is kept by where it would lie in the interval and shown where it
+/// lies in the record; a pair that the remap keeps has its HSP at the searched coordinates, which
+/// its rows read from the record's own start (the found Bioseq). A `-db` subject has no records
+/// here: a masked database search's masks are `db_mask_search::shown_db_subject_masks`'s. The
+/// outfmt 0 rows show them (`set_row_masks`), the query-anchored reports map them to their columns
 /// (`report::query_anchored`).
 #[cold]
 #[inline(never)]
 pub(super) fn x_subject_masks(
     hits: &[PairwiseHit],
     subject_records: &[FastaRecord],
-    placements: &Placements,
+    (placements, kept): (&Placements, &KeptSearched),
 ) -> HashMap<(u32, u32), Vec<(i32, i32)>> {
     let mut hsp_ranges: HashMap<(u32, u32), Vec<(i32, i32)>> = HashMap::new();
     for hit in hits {
-        let shift = placements.offset(hit.hit.s_idx as usize);
+        let shift = placements.remap_offset(kept, hit.hit.q_idx as usize, hit.hit.s_idx as usize);
         hsp_ranges
             .entry((hit.hit.q_idx, hit.hit.s_idx))
             .or_default()
@@ -488,106 +404,6 @@ pub(super) fn x_subject_masks(
         .collect()
 }
 
-/// The outfmt 0 copies of `hits` with each subject row's masked letters in lower case: the runs
-/// of [`x_subject_masks`] of the row's query and subject that hold its letters.
-#[cold]
-#[inline(never)]
-pub(super) fn x_masked_subject_rows(
-    hits: &[PairwiseHit],
-    subject_records: &[FastaRecord],
-    placements: &Placements,
-) -> Vec<PairwiseHit> {
-    let masks = x_subject_masks(hits, subject_records, placements);
-    let mut hits = hits.to_vec();
-    for hit in &mut hits {
-        let Some(runs) = masks.get(&(hit.hit.q_idx, hit.hit.s_idx)) else {
-            continue;
-        };
-        let Some(row) = hit.subject_seq.as_mut() else {
-            continue;
-        };
-        let mut bytes = std::mem::take(row).into_bytes();
-        let mut position = hit.hit.s_start as i32 - 1;
-        for (column, letter) in bytes.iter_mut().enumerate() {
-            // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-            if *letter == b'-' && !hit.subject_stored_gaps.contains(&(column as u32)) {
-                continue;
-            }
-            if runs
-                .iter()
-                .any(|&(from, to)| from <= position && position <= to)
-            {
-                letter.make_ascii_lowercase();
-            }
-            position += 1;
-        }
-        *row = String::from_utf8(bytes).expect("ASCII alignment row");
-    }
-    hits
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:211-213 (quoted at
-    // `scan_ranges`): the left end is the last letter of the run before, included.
-    #[test]
-    fn scan_ranges_run_from_the_last_lower_case_letter() {
-        assert!(scan_ranges(b"MKV").is_empty());
-        assert_eq!(scan_ranges(b"MKvvA"), [(0, 2), (3, 5)]);
-        assert_eq!(scan_ranges(b"mKVvA"), [(0, 0), (0, 3), (3, 5)]);
-        assert_eq!(scan_ranges(b"MKv"), [(0, 2), (2, 3)]);
-        assert_eq!(scan_ranges(b"mkv"), [(0, 0), (2, 3)]);
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-310 (quoted at
-    // `chunk_scans`): an 11,200,000-letter subject is cut at 4,999,900 and 9,999,800. A chunk
-    // starts with the last range of the chunk before; when that range reaches into it by fewer
-    // letters than a word, its one-hit scan stops at once (aa_ungapped.c:762-766) and its two-hit
-    // scan takes one word (`:499-500`).
-    #[test]
-    fn each_chunk_starts_its_own_scan() {
-        let length = 11_200_000;
-        // A run of 4,999,890..=5,000,050: the second chunk's first range starts 150 letters in,
-        // and the scan is that of the whole subject.
-        let wide = [(0, 4_999_890), (5_000_050, length)];
-        for raise in [false, true] {
-            assert_eq!(
-                chunk_scans(&wide, length, 3, raise),
-                (vec![(0, 4_999_887), (5_000_050, length - 3)], vec![])
-            );
-        }
-        // A run of 4,999,902..=5,000,001: the second chunk's first range is its letters 0..2.
-        let short = [(0, 4_999_902), (5_000_001, length)];
-        assert_eq!(
-            chunk_scans(&short, length, 3, false),
-            (vec![(0, 4_999_899), (9_999_800, length - 3)], vec![])
-        );
-        assert_eq!(
-            chunk_scans(&short, length, 3, true),
-            (
-                vec![(0, 4_999_900), (5_000_001, length - 3)],
-                vec![4_999_900]
-            )
-        );
-        // A run of 4,999,800..=9,999,999 covers the second chunk (SUBJECT_SPLIT_NO_RANGE).
-        let covered = [(0, 4_999_800), (9_999_999, length)];
-        for raise in [false, true] {
-            assert_eq!(
-                chunk_scans(&covered, length, 3, raise),
-                (vec![(0, 4_999_797), (9_999_999, length - 3)], vec![])
-            );
-        }
-        // 5,000,001 letters: a second chunk of 101 letters, whose first range is 0..2.
-        let tail = [(0, 4_999_902), (5_000_000, 5_000_001)];
-        assert_eq!(
-            chunk_scans(&tail, 5_000_001, 3, false),
-            (vec![(0, 4_999_899)], vec![])
-        );
-        assert_eq!(
-            chunk_scans(&tail, 5_000_001, 3, true),
-            (vec![(0, 4_999_900)], vec![4_999_900])
-        );
-    }
-}
+#[path = "x_soft_subject_tests.rs"]
+mod tests;

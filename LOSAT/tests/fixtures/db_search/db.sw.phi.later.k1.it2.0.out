@@ -1,0 +1,213 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: psw
+           2 sequences; 166 total letters
+
+Results from round 1
+
+
+Query= YP_009220601.1 TK-TMK, chimeric thymidine and thymidylate kinase
+[White spot syndrome virus]
+
+Length=398
+2 occurrence(s) of pattern: 
+[AG]-X(4)-G-K-[ST] at position(s) 20, 209 of query sequence
+pattern probability=8.338e-05
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BAA200302.1 sfail tks_M with D first, twice                           141     1e-42
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BAA200302.1 sfail tks_M with D first, twice                            7.1    0.029
+
+
+
+Significant alignments for pattern occurrence 1 at position 20
+
+>BAA200302.1 sfail tks_M with D first, twice
+Length=160
+
+ Score = 141 bits (378),  Expect = 1e-42
+ Identities = 79/80 (99%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
+
+pattern                        ********                                  
+Query    2   QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGT  61
+             QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGT
+Sbjct    2   QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGT  61
+
+Query    62  IVTHAGEVIEGCTTVSSIKE  81
+             IVTHAGEVIEGCTTVSSIK+
+Sbjct    62  IVTHAGEVIEGCTTVSSIKD  81
+
+
+ Score = 140 bits (376),  Expect = 2e-42
+ Identities = 79/79 (100%), Positives = 79/79 (100%), Gaps = 0/79 (0%)
+
+pattern                         ********                                  
+Query    2    QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGT  61
+              QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGT
+Sbjct    82   QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGT  141
+
+Query    62   IVTHAGEVIEGCTTVSSIK  80
+              IVTHAGEVIEGCTTVSSIK
+Sbjct    142  IVTHAGEVIEGCTTVSSIK  160
+
+
+
+
+Significant alignments for pattern occurrence 2 at position 209
+
+>BAA200302.1 sfail tks_M with D first, twice
+Length=160
+
+ Score =  7.1 bits (23),  Expect = 0.029
+ Identities = 12/44 (27%), Positives = 20/44 (45%), Gaps = 3/44 (7%)
+
+pattern              ********                             
+Query    202  GKLVVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMCFPDRSSHT  245
+              G++ ++ G    GKST  K +   +N    G ++  F   S  T
+Sbjct    13   GRVELVTGPMFAGKSTYLKNIYQQENG---GNKHCLFVKHSLET  53
+
+
+ Score =  7.1 bits (23),  Expect = 0.029
+ Identities = 12/44 (27%), Positives = 20/44 (45%), Gaps = 3/44 (7%)
+
+pattern              ********                             
+Query    202  GKLVVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMCFPDRSSHT  245
+              G++ ++ G    GKST  K +   +N    G ++  F   S  T
+Sbjct    93   GRVELVTGPMFAGKSTYLKNIYQQENG---GNKHCLFVKHSLET  133
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 150
+Results from round 2
+
+
+Query= YP_009220601.1 TK-TMK, chimeric thymidine and thymidylate kinase
+[White spot syndrome virus]
+
+Length=398
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+BAA200302.1 sfail tks_M with D first, twice                           174     5e-58
+
+Sequences not found previously or not previously below threshold:
+
+ti:7204 sx_frag six letters of tks_W                                  15.3    0.33 
+
+
+>BAA200302.1 sfail tks_M with D first, twice
+Length=160
+
+ Score = 174 bits (440),  Expect = 5e-58, Method: Composition-based stats.
+ Identities = 79/80 (99%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
+
+Query  2   QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGT  61
+           QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGT
+Sbjct  2   QLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGT  61
+
+Query  62  IVTHAGEVIEGCTTVSSIKE  81
+           IVTHAGEVIEGCTTVSSIK+
+Sbjct  62  IVTHAGEVIEGCTTVSSIKD  81
+
+
+ Score = 169 bits (429),  Expect = 2e-56, Method: Composition-based stats.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  3    LILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTI  62
+            LILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTI
+Sbjct  83   LILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTI  142
+
+Query  63   VTHAGEVIEGCTTVSSIK  80
+            VTHAGEVIEGCTTVSSIK
+Sbjct  143  VTHAGEVIEGCTTVSSIK  160
+
+
+ Score = 16.9 bits (32),  Expect = 0.40, Method: Composition-based stats.
+ Identities = 11/37 (30%), Positives = 17/37 (46%), Gaps = 4/37 (11%)
+
+Query  202  GKLVVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMCF  238
+            G++ ++ G    GKST  K +   +N    GG   C 
+Sbjct  13   GRVELVTGPMFAGKSTYLKNIYQQEN----GGNKHCL  45
+
+
+ Score = 16.9 bits (32),  Expect = 0.40, Method: Composition-based stats.
+ Identities = 11/37 (30%), Positives = 17/37 (46%), Gaps = 4/37 (11%)
+
+Query  202  GKLVVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMCF  238
+            G++ ++ G    GKST  K +   +N    GG   C 
+Sbjct  93   GRVELVTGPMFAGKSTYLKNIYQQEN----GGNKHCL  125
+
+
+ Score = 13.0 bits (22),  Expect = 7.7, Method: Composition-based stats.
+ Identities = 3/7 (43%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+
+Query  243  SHTGKLI  249
+            +H G++I
+Sbjct  64   THAGEVI  70
+
+
+ Score = 13.0 bits (22),  Expect = 7.7, Method: Composition-based stats.
+ Identities = 3/7 (43%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+
+Query  243  SHTGKLI  249
+            +H G++I
+Sbjct  144  THAGEVI  150
+
+
+>ti:7204 sx_frag six letters of tks_W
+Length=6
+
+ Score = 15.3 bits (28),  Expect = 0.33, Method: Composition-based stats.
+ Identities = 5/6 (83%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+
+Query  11  MAGRVE  16
+           MAGRV+
+Sbjct  1   MAGRVD  6
+
+
+
+Lambda      K        H        a         alpha
+   0.320    0.137    0.406    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0441    0.140     1.90     42.6     43.6 
+
+Effective search space used: 45000
+
+Search has CONVERGED!
+
+
+  Database: psw
+    Posted date:  Nov 27, 2026  8:47 PM
+  Number of letters in database: 166
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

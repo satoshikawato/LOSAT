@@ -1,19 +1,24 @@
 //! The BLAST archive (outfmt 11, `ARCHIVE_FORMAT` text, `bin`, `xml`) and the search strategy
-//! (`-export_search_strategy`) of the five searches with strings that NCBI's serial streams do not
-//! write as they are: a byte outside `0x20..=0x7E` in ASN.1 text and binary, a control byte other
-//! than TAB, LF and CR in XML. NCBI writes `#` and posts `Error: (803.7) [<program>] <stack
-//! trace>` / `Bad char [0x<hex>] in string at line N|byte N` / the string for each byte; the posts
-//! of a search strategy request are messages of the batch's archive. Each row of
-//! `tests/archive_replaced/cases.tsv` gives NCBI BLAST+ 2.17.0's output file, standard output,
-//! standard error, strategy file and log file, frozen in `tests/archive_replaced/ncbi/<name>.*`
-//! (probe of line RG, item K4b, 2026-11-14, the local official release; an absent file is
-//! empty), and its exit status (`<name>.rc`, 0 when absent). NCBI is not run here. The titles (`é`, DEL, 0xFF), a `-parse_deflines`
-//! local id with DEL, the `-db` name `in/dé/ndb` and the `-window_masker_db` paths `in/wé/...`
-//! and `in/w\x01/...` come from `in/` and from the database and counts files that the test puts
-//! under those names in a directory of its own (the repository holds no such names; the
-//! control byte's directory only on Unix). Every row without `-logfile` and
-//! `-export_search_strategy` runs through the library API too (`examples/library_command_line`),
-//! with the same bytes.
+//! (`-export_search_strategy`) of the five searches and of `psiblast -in_pssm` with strings that
+//! NCBI's serial streams do not write as they are: a byte outside `0x20..=0x7E` in ASN.1 text and
+//! binary, a control byte other than TAB, LF and CR in XML. NCBI writes `#` and posts `Error:
+//! (803.7) [<program>] <stack trace>` / `Bad char [0x<hex>] in string at line N|byte N` / the
+//! string for each byte; the posts of a search strategy request are messages of the batch's
+//! archive. Each row of `tests/archive_replaced/cases.tsv` gives NCBI BLAST+ 2.17.0's output file,
+//! standard output, standard error, strategy file and log file, frozen in
+//! `tests/archive_replaced/ncbi/<name>.*` (probe of line RG, item K4b, 2026-11-14, the local
+//! official release; the rows `ps_*`: line WQA-AR item D65, 2026-12-08, the official release on ws;
+//! an absent file is empty), and its exit status (`<name>.rc`, 0 when absent). NCBI is not run
+//! here. The titles (`é`, DEL, 0xFF), a `-parse_deflines` local id with DEL, the `-db` names
+//! `in/dé/ndb`, `in/d/paja` and `in/d\x01/paja` (copies of `tests/db_search/paja`), the
+//! `-window_masker_db` paths `in/wé/...` and `in/w\x01/...` and the PSSM `in/ps9_xml_dl_base.xml`
+//! (a copy of `tests/fixtures/pssm/ps9_xml_dl_base.xml`) come from `in/` and from the database,
+//! counts and PSSM files that the test puts under those names in a directory of its own (the
+//! repository holds no such names; the control byte's directories only on Unix). The rows `ps_*`
+//! read a PSSM whose author list is a delayed member written over several lines: NCBI writes its
+//! bytes as it read them and leaves their ends of line out of the line of its post. Every row
+//! without `-logfile` and `-export_search_strategy` runs through the library API too
+//! (`examples/library_command_line`), with the same bytes.
 //!
 //! NCBI posts each byte when it writes it, and its `cerr` is tied to `cout`: in one file (`2>&1`)
 //! a post follows the bytes of the archive that NCBI's serial buffer (`COStreamBuffer`, 4096 bytes
@@ -29,6 +34,9 @@
 //! batch's reader messages, before its report (DECISIONS K4b-2), with the reports on the standard
 //! output; `k_*_pf` stop the first batch with NCBI's exception after its posts, whose exit
 //! status `<name>.rc` gives (the status is 0 without the file; RG K4b review L7, 2026-11-14).
+//! LOSAT's version is longer than NCBI's, so the merged run of a row whose posts come after it
+//! reads a query with a shorter title (`balanced_title`): its posts then come after the same bytes
+//! as NCBI's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,6 +49,7 @@ fn fixtures() -> PathBuf {
 }
 
 /// One row of the table.
+#[derive(Clone)]
 struct Case {
     name: String,
     program: String,
@@ -98,8 +107,9 @@ fn runs_here(case: &Case) -> bool {
     !cfg!(windows) || !case.words.iter().any(|word| word.contains('\u{1}'))
 }
 
-/// A directory where the rows run: `in/` of the fixtures with the database under `in/dé/` and the
-/// WindowMasker counts under `in/wé/` and (Unix) `in/w\x01/`, made for `tag` once per run.
+/// A directory where the rows run: `in/` of the fixtures with the database under `in/dé/`, the
+/// WindowMasker counts under `in/wé/` and (Unix) `in/w\x01/`, `tests/db_search/paja` under `in/d/`
+/// and (Unix) `in/d\x01/` and the XML PSSM `in/ps9_xml_dl_base.xml`, made for `tag` once per run.
 fn run_directory(tag: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("archive_replaced-{tag}-{}", std::process::id()));
@@ -128,6 +138,27 @@ fn run_directory(tag: &str) -> PathBuf {
         )
         .unwrap();
     }
+    // The psiblast rows' database `tests/db_search/paja` under `in/d/` and (Unix) `in/d\x01/`,
+    // and their XML PSSM.
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut paja = vec!["d"];
+    if cfg!(unix) {
+        paja.push("d\u{1}");
+    }
+    for name in paja {
+        fs::create_dir_all(input.join(name)).unwrap();
+        for entry in fs::read_dir(tests.join("db_search")).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name().to_string_lossy().starts_with("paja.") {
+                fs::copy(entry.path(), input.join(name).join(entry.file_name())).unwrap();
+            }
+        }
+    }
+    fs::copy(
+        tests.join("fixtures/pssm/ps9_xml_dl_base.xml"),
+        input.join("ps9_xml_dl_base.xml"),
+    )
+    .unwrap();
     fs::create_dir_all(dir.join("files")).unwrap();
     dir
 }
@@ -146,15 +177,15 @@ struct Streams {
     status: i32,
 }
 
-/// `case` run by `binary` in `dir`, and with `merged` once more with the standard output and
-/// error in one file (`2>&1`).
-fn run(binary: &Path, case: &Case, dir: &Path, merged: bool) -> Streams {
+/// `case` run by `binary` in `dir`, and with `merged` once more, as that row, with the standard
+/// output and error in one file (`2>&1`).
+fn run(binary: &Path, case: &Case, dir: &Path, merged: Option<&Case>) -> Streams {
     let file = |ext: &str| format!("files/{}.{ext}", case.name);
     let mut streams = run_once(binary, case, dir, None);
-    if merged {
+    if let Some(merged) = merged {
         let path = dir.join(file("merged"));
         let one = fs::File::create(&path).unwrap();
-        let again = run_once(binary, case, dir, Some(one));
+        let again = run_once(binary, merged, dir, Some(one));
         assert_eq!(
             again.status, streams.status,
             "{}: the exit status of the second run",
@@ -219,26 +250,83 @@ fn run_once(binary: &Path, case: &Case, dir: &Path, one: Option<fs::File>) -> St
     }
 }
 
+/// NCBI's frozen bytes of the row, in LOSAT's words (NCBI's bytes through `losat::wording`,
+/// AGENTS.md rule 8: the posts, the messages of the archives).
 fn expected(case: &Case) -> Streams {
-    let read = |ext: &str| {
+    let frozen = |ext: &str| {
         fs::read(fixtures().join("ncbi").join(format!("{}.{ext}", case.name))).unwrap_or_default()
     };
+    let read = |ext: &str| losat::wording::losat_output_bytes(&frozen(ext)).into_owned();
     let merged = fixtures()
         .join("ncbi")
         .join(format!("{}.merged", case.name));
-    let status = String::from_utf8(read("rc")).unwrap();
+    let status = String::from_utf8(frozen("rc")).unwrap();
     Streams {
         out: read("out"),
         strat: read("strat"),
         log: read("log"),
         stdout: read("stdout"),
         stderr: read("err"),
-        merged: fs::read(merged).ok(),
+        merged: fs::read(merged)
+            .ok()
+            .map(|bytes| losat::wording::losat_output_bytes(&bytes).into_owned()),
         status: match status.trim() {
             "" => 0,
             text => text.parse().unwrap(),
         },
     }
+}
+
+/// NCBI's standard output in the frozen merged stream `merged` before its last post: `merged`
+/// without the posts of `err` (its standard error, a run of its own; a post starts a line with
+/// `Error: (`), each found in order, up to the last; `None` when a post is not found.
+fn stdout_before_posts(merged: &[u8], err: &[u8]) -> Option<Vec<u8>> {
+    let starts: Vec<usize> = (0..err.len())
+        .filter(|&at| err[at..].starts_with(b"Error: (") && (at == 0 || err[at - 1] == b'\n'))
+        .collect();
+    let mut bounds = vec![0];
+    bounds.extend(starts.into_iter().filter(|&at| at > 0));
+    bounds.push(err.len());
+    let mut stdout = Vec::new();
+    let mut done = 0;
+    for post in bounds.windows(2).map(|pair| &err[pair[0]..pair[1]]) {
+        if post.is_empty() {
+            continue;
+        }
+        let at = done + merged[done..].windows(post.len()).position(|w| w == post)?;
+        stdout.extend_from_slice(&merged[done..at]);
+        done = at + post.len();
+    }
+    Some(stdout)
+}
+
+/// The merged run of a row with NCBI's merged stream: the row itself and NCBI's stream in LOSAT's
+/// words, or, where LOSAT's version adds bytes before the posts, the row with a shorter query
+/// title written to `dir` and NCBI's stream with that title (`balanced_title`).
+fn merged_run(case: &Case, dir: &Path, want: &mut Streams) -> Case {
+    let frozen = |ext: &str| {
+        fs::read(fixtures().join("ncbi").join(format!("{}.{ext}", case.name))).unwrap_or_default()
+    };
+    let merged = frozen("merged");
+    let Some(stdout) = stdout_before_posts(&merged, &frozen("err")) else {
+        return case.clone();
+    };
+    let Some(query_at) = case.words.iter().position(|word| word == "-query") else {
+        return case.clone();
+    };
+    let query = fs::read_to_string(dir.join(&case.words[query_at + 1])).unwrap();
+    let parse_deflines = case.words.iter().any(|word| word == "-parse_deflines");
+    let Some(balanced) =
+        crate::balanced_title::balanced_title(&merged, &stdout, &query, parse_deflines)
+    else {
+        return case.clone();
+    };
+    let path = format!("files/{}.q.fa", case.name);
+    fs::write(dir.join(&path), balanced.query).unwrap();
+    want.merged = Some(balanced.expected);
+    let mut run = case.clone();
+    run.words[query_at + 1] = path;
+    run
 }
 
 /// The names of the rows whose run through `binary` differs from NCBI's, printed with the first
@@ -258,7 +346,11 @@ fn rows_that_differ(binary: &Path, tag: &str, library: bool) -> Vec<String> {
         }
         ran += 1;
         let mut want = expected(&case);
-        let got = run(binary, &case, &dir, want.merged.is_some());
+        let merged = want
+            .merged
+            .is_some()
+            .then(|| merged_run(&case, &dir, &mut want));
+        let got = run(binary, &case, &dir, merged.as_ref());
         if want.merged.is_some() {
             // The merged stream holds the standard output, which the table does not repeat.
             want.stdout = got.stdout.clone();

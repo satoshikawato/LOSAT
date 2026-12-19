@@ -1,0 +1,4 @@
+zzq	myprof	18	cd00002, YbaK_deacylase, This CD includes cysteinyl-tRNA(Pro) deacylases from Haemophilus influenzae and Escherichia coli and other related bacterial proteins. These trans-acting, single-domain proteins are homologs of ProX and also the cis-acting prolyl-tRNA synthetase (ProRS) inserted (INS) editing domain.  The bacterial amino acid trans-editing enzyme YbaK is a deacylase that hydrolyzes cysteinyl-tRNA(Pro)'s mischarged by prolyl-tRNA synthetase.   YbaK also hydrolyzes glycyl-tRNA's, alanyl-tRNA's, seryl-tRNA's, and prolyl-tRNA's.  YbaK is homologous to the INS domain of prolyl-tRNA synthetase (ProRS) as well as the trans-editing enzyme ProX of Aeropyrum pernix which hydrolyzes alanyl-tRNA's and glycyl-tRNA's.	2	KTPAIRLLDKAKIPYELH	18
+zzq	AB000001	20	main local ab	N/A	KTPAIRLLDKAKIPYELHKK	20
+zzq	gb|Query_1|	20	main gb query1	N/A	KTPAIRLLDKAKIPYELHKK	20
+zzq	sp|P00002.1|MAIN2	18	main protein 2	N/A	KTPAIRLLDKAKIPYELH	18

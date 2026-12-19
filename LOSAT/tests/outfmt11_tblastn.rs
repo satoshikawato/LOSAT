@@ -30,12 +30,14 @@ fn engine() -> PathBuf {
 }
 
 fn frozen(name: &str, ext: &str) -> Vec<u8> {
-    std::fs::read(
-        engine()
-            .join("tests/fixtures/outfmt11")
-            .join(format!("tbn_{name}.{ext}")),
+    crate::outfmt11_blastx::expected_losat_bytes(
+        std::fs::read(
+            engine()
+                .join("tests/fixtures/outfmt11")
+                .join(format!("tbn_{name}.{ext}")),
+        )
+        .unwrap_or_default(),
     )
-    .unwrap_or_default()
 }
 
 fn input(name: &str) -> String {
@@ -483,10 +485,18 @@ fn non_ascii_titles_and_database_names_are_written_as_ncbi_writes_them() {
             // The first batch is completed: its archive is written with the title as `caf##`,
             // before the reader error.
             crate::outfmt11_titles::assert_replaced("utf8", &output, format);
-            assert!(stderr.contains("CFastaReader"), "{format}: {stderr}");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            assert!(
+                stderr.contains(&*losat::wording::losat_text("CFastaReader: ")),
+                "{format}: {stderr}"
+            );
         } else {
             // Without the archive the run reaches the reader error.
-            assert!(stderr.contains("CFastaReader"), "{format}: {stderr}");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            assert!(
+                stderr.contains(&*losat::wording::losat_text("CFastaReader: ")),
+                "{format}: {stderr}"
+            );
         }
     }
     for database in ["caf\u{e9}", "d\u{7f}b"] {
@@ -522,7 +532,7 @@ fn a_missing_database_gives_an_error_archive() {
     let line = stderr.trim_end();
     assert!(
         line.starts_with(
-            "BLAST Database error: No alias or index file found for nucleotide database ["
+            "LOSAT database error: No alias or index file found for nucleotide database ["
         ),
         "{line}"
     );

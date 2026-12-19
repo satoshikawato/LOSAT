@@ -34,7 +34,9 @@ test('a tab keeps its outputs in OPFS under tmp/<session>/runs/<run>/, named by 
   expect(sessions[0]).toMatch(UUID);
   expect(await heldSessionLocks(probe)).toEqual(sessions);
   const files = await sessionFiles(probe, sessions[0]!);
+  // `arch`: the run's archive (-outfmt 11), from which the Outputs make the other formats (WUX-3 design §5.2).
   expect(files.map((path) => path.replace(UUID, '<run>'))).toEqual([
+    'runs/<run>/arch',
     'runs/<run>/diagnostics',
     'runs/<run>/hits',
     'runs/<run>/out0',

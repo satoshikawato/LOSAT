@@ -1,0 +1,136 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input:
+tests/fasta/outfmt11/arch_bx_batches.fna).
+           6 sequences; 669 total letters
+
+
+
+Query= b1 sp1 plus
+
+Length=114
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+b1 sp1 plus                                                           101     2e-27  1
+b2 sp2 minus                                                          54.2    4e-13  1
+b3 no hits                                                            10.2    6.5    1
+
+
+> b1 sp1 plus
+Length=114
+
+ Score = 101 bits (216),  Expect = 2e-27
+ Identities = 38/38 (100%), Positives = 38/38 (100%), Gaps = 0/38 (0%)
+ Frame = -1/-1
+
+Query  114  IVLPSFHYMHRSIPDFWIIHNLSSNRKDCL*HAMFHPH  1
+            IVLPSFHYMHRSIPDFWIIHNLSSNRKDCL*HAMFHPH
+Sbjct  114  IVLPSFHYMHRSIPDFWIIHNLSSNRKDCL*HAMFHPH  1
+
+
+ Score = 99.6 bits (211),  Expect = 8e-27
+ Identities = 38/38 (100%), Positives = 38/38 (100%), Gaps = 0/38 (0%)
+ Frame = +1/+1
+
+Query  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMHVMKGWENY  114
+            MWMEHSVLKAVFAVRRKVMDDPKIRDGPMHVMKGWENY
+Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMHVMKGWENY  114
+
+
+ Score = 93.2 bits (197),  Expect = 7e-25
+ Identities = 37/37 (100%), Positives = 37/37 (100%), Gaps = 0/37 (0%)
+ Frame = +2/+2
+
+Query  2    CGWNIAC*RQSLRFDERLWMIQKSGMDLCM**KDGRT  112
+            CGWNIAC*RQSLRFDERLWMIQKSGMDLCM**KDGRT
+Sbjct  2    CGWNIAC*RQSLRFDERLWMIQKSGMDLCM**KDGRT  112
+
+
+ Score = 93.2 bits (197),  Expect = 7e-25
+ Identities = 37/37 (100%), Positives = 37/37 (100%), Gaps = 0/37 (0%)
+ Frame = +3/+3
+
+Query  3    VDGT*RAKGSLCGSTKGYG*SKNQGWTYACNERMGEL  113
+            VDGT*RAKGSLCGSTKGYG*SKNQGWTYACNERMGEL
+Sbjct  3    VDGT*RAKGSLCGSTKGYG*SKNQGWTYACNERMGEL  113
+
+
+ Score = 90.4 bits (191),  Expect = 5e-24
+ Identities = 37/37 (100%), Positives = 37/37 (100%), Gaps = 0/37 (0%)
+ Frame = -2/-2
+
+Query  113  *FSHPFITCIGPSLIFGSSITFRRTAKTAFSTLCSIH  3
+            *FSHPFITCIGPSLIFGSSITFRRTAKTAFSTLCSIH
+Sbjct  113  *FSHPFITCIGPSLIFGSSITFRRTAKTAFSTLCSIH  3
+
+
+ Score = 88.1 bits (186),  Expect = 2e-23
+ Identities = 37/37 (100%), Positives = 37/37 (100%), Gaps = 0/37 (0%)
+ Frame = -3/-3
+
+Query  112  SSPILSLHA*VHP*FLDHP*PFVEPQRLPLARYVPST  2
+            SSPILSLHA*VHP*FLDHP*PFVEPQRLPLARYVPST
+Sbjct  112  SSPILSLHA*VHP*FLDHP*PFVEPQRLPLARYVPST  2
+
+
+> b2 sp2 minus
+Length=105
+
+ Score = 54.2 bits (112),  Expect = 4e-13
+ Identities = 24/33 (73%), Positives = 25/33 (76%), Gaps = 0/33 (0%)
+ Frame = +1/-1
+
+Query  16   SVLKAVFAVRRKVMDDPKIRDGPMHVMKGWENY  114
+            SVLK      RKVMDDPKIRDGPM VMK WE+Y
+Sbjct  105  SVLKWDQLQLRKVMDDPKIRDGPMAVMKVWESY  7
+
+
+ Score = 39.6 bits (80),  Expect = 9e-09
+ Identities = 19/32 (59%), Positives = 20/32 (63%), Gaps = 0/32 (0%)
+ Frame = -2/+2
+
+Query  113  *FSHPFITCIGPSLIFGSSITFRRTAKTAFST  18
+            * SH FIT IGPS I GSSITF     + F T
+Sbjct  8    *LSHTFITAIGPSRILGSSITFLNCNWSHFRT  103
+
+
+ Score = 27.6 bits (54),  Expect = 4e-05
+ Identities = 9/23 (39%), Positives = 14/23 (61%), Gaps = 0/23 (0%)
+ Frame = -1/+1
+
+Query  114  IVLPSFHYMHRSIPDFWIIHNLS  46
+            I  P  H  H ++P+F ++H LS
+Sbjct  7    ITFPHLHNGHWAVPNFGVVHYLS  75
+
+
+ Score = 17.6 bits (32),  Expect = 0.039
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = -2/+3
+
+Query  101  PFITCIGPS  75
+            PF+  IGP+
+Sbjct  69   PFLIAIGPT  95
+
+
+> b3 no hits
+Length=90
+
+ Score = 10.2 bits (16),  Expect = 6.5
+ Identities = 3/6 (50%), Positives = 3/6 (50%), Gaps = 0/6 (0%)
+ Frame = -1/-1
+
+Query  18  AMFHPH  1
+           A   PH
+Sbjct  30  ASVFPH  13
+
+
+

@@ -4,8 +4,8 @@
 // unreadable input, and the page says it once with the remedy (application/availability.ts).
 import { describe, expect, it } from 'vitest';
 import { sha256Hex, UnavailableError } from 'losat';
-import type { ProgramDescription, StartResult } from 'losat/ports';
-import { Availability, failureText, unavailableOf, withRemedy } from '../../src/application/availability';
+import { isFileReadError, isUnavailable, type ProgramDescription, type StartResult } from 'losat/ports';
+import { Availability, failureSentence, SUPPORT_STATUS, unavailableOf, withRemedy } from '../../src/application/availability';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { SearchDraft, type DraftSource } from '../../src/application/draft';
 import { ExampleLoader } from '../../src/application/examples';
@@ -45,13 +45,12 @@ function setup(
 ) {
   let token = 0;
   const data = new DataService({
-    store: new MemoryBlockStore(),
+    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
   });
   const unavailable = () => Promise.reject(new UnavailableError(SERIAL));
   const calls = { index: 0 };
@@ -76,10 +75,10 @@ function setup(
       const failing = fail.validate === true;
       return gated(async () => {
         if (failing) throw new UnavailableError(SERIAL);
-        return { ok: true, start: { conffile: null, logFile: null, dryRun: false } };
+        return { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } };
       }, hold.start === true);
     },
-    validate: async () => ({ ok: true }) as const,
+    validate: async () => ({ ok: true, dataLoaders: true, parseDeflines: false }) as const,
     prepare: () => undefined,
   };
   const draft = new SearchDraft({
@@ -118,7 +117,8 @@ describe('a part of LOSAT that is unavailable, in the search form', () => {
 
   it('an input that the engine cannot read is still the input\'s', async () => {
     const { draft } = setup();
-    draft.setPaste('query', '>q\nACGT\n>?10\n');
+    // A record over 2147483647 letters, which LOSAT refuses.
+    draft.setPaste('query', '>q\n>?2147483647\nA\n');
     await draft.idle();
     expect(sourceOf(draft, 'query').status).toBe('failed');
     expect('unavailable' in sourceOf(draft, 'query')).toBe(false);
@@ -527,7 +527,51 @@ describe('the remedy', () => {
   it('is given only for a part of LOSAT that is unavailable, also after the error crossed a worker', () => {
     const crossed = new Error(SERIAL);
     crossed.name = 'UnavailableError';
-    expect(failureText(crossed)).toBe(`${SERIAL}. Reload the page.`);
-    expect(failureText(new Error('BLAST engine error: x'))).toBe('BLAST engine error: x');
+    expect(failureSentence(crossed)).toBe(`${SERIAL}. Reload the page.`);
+    expect(failureSentence(new Error('LOSAT engine error: x'))).toBe('LOSAT engine error: x');
+  });
+
+  it('never throws, for a reason whose name or message cannot be read (the words of a failed run)', () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const nameThrows = Object.defineProperty(new Error('kept words'), 'name', {
+      get: () => {
+        throw new Error('getter');
+      },
+    });
+    expect(failureSentence(proxy)).toBe('an error without a message');
+    expect(failureSentence(nameThrows)).toBe('kept words');
+    for (const reason of [proxy, nameThrows]) {
+      expect(isUnavailable(reason)).toBe(false);
+      expect(isFileReadError(reason)).toBe(false);
+    }
+  });
+});
+
+// The code of the Results tab, of the tool tabs and of the support status loads apart from the page's first code
+// (AppView, composition.ts): a part that could not be loaded is said on the page, and refuses nothing else.
+describe('a part of the page whose code could not be loaded', () => {
+  const never = new Promise<Error>(() => undefined);
+
+  it('is said once, until it loads, apart from what of LOSAT is unavailable', async () => {
+    const { draft } = setup({ index: true });
+    const availability = new Availability({ draft, dataWorkerEnded: never });
+    availability.partMissing({ name: 'The makeblastdb tab' });
+    availability.partMissing({ name: 'The Results tab' });
+    availability.partMissing({ name: 'The makeblastdb tab' });
+    expect(availability.state.get()).toEqual({ missingPart: 'The makeblastdb tab could not be loaded.' });
+    draft.setPaste('query', '>q\nACGT\n');
+    await draft.idle();
+    // An Example reads `problem` only: a missing tab does not refuse it.
+    expect(availability.state.get()).toEqual({ problem: SERIAL, missingPart: 'The makeblastdb tab could not be loaded.' });
+    draft.removeSource('query', 'paste');
+    availability.partLoaded({ name: 'The makeblastdb tab' });
+    expect(availability.state.get()).toEqual({ missingPart: 'The Results tab could not be loaded.' });
+    availability.partLoaded({ name: 'The Results tab' });
+    // A part that the rest works without says so: the support status, which the page loads with SUPPORT_STATUS (composition.ts).
+    availability.partMissing(SUPPORT_STATUS);
+    expect(availability.state.get()).toEqual({ missingPart: 'The support status of runs could not be loaded; results show without it.' });
+    availability.partLoaded(SUPPORT_STATUS);
+    expect(availability.state.get()).toEqual({});
   });
 });

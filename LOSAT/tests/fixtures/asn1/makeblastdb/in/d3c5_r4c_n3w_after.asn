@@ -1,0 +1,19 @@
+Bioseq-set ::= {
+  seq-set {
+    seq {
+      id { local str "C" },
+      descr { title "control protein" },
+      inst { repr raw, mol aa, length 8, seq-data iupacaa "MKVLAAGG" }
+    },
+    seq {
+      id { local str "A" },
+      descr { title "foo protein [Homo sapiens]", source { org { taxname "Homo sapiens" } } },
+      inst { repr seg, mol aa, length 7, ext seg { whole local str "X" } }
+    },
+    seq {
+      id { local str "D" },
+      descr { title "after protein" },
+      inst { repr raw, mol aa, length 6, seq-data iupacaa "MKVLAA" }
+    }
+  }
+}

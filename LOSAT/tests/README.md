@@ -13,7 +13,7 @@ From the repository root:
 ```bash
 cd LOSAT
 cargo build --release --bin losat
-cargo build --release --bin losat --target wasm32-wasip1-threads --features wasm-threads --target-dir target/threaded-command
+cargo build --release --bin losat --target wasm32-wasip1-threads --features wasm-threads,no-web-abi-v1 --target-dir target/threaded-command
 cd tests
 
 ./run_comparison.sh
@@ -24,7 +24,8 @@ cd tests
 
 Requirements: Bash 4+, a current Node.js release with WASI support (the current
 frozen snapshot used Node 26.8.2), NCBI BLAST+ (`blastn`, `blastp`,
-`tblastx`, `makeblastdb`), Python 3 with `matplotlib`, `pandas` and `seaborn>=0.12`.
+`tblastx`, `makeblastdb`), Python 3 with `matplotlib`, `pandas` and `seaborn>=0.12`
+(`requirements-wasm-threading.txt` holds the versions CI installs, with their hashes).
 `--bin losat` builds the command artifact with `_start`; library Wasm artifacts
 cannot run these CLI comparisons. Missing or incorrect artifacts fail explicitly.
 
@@ -316,6 +317,11 @@ Its `blastx-xml-fixtures/` section runs every blastx row of BLAST XML, XML2 and 
 (`check_losat.py`) and of `db_search_manifest/blastx*.tsv` (`db_search_fixtures.py check`)
 through each WASI command at `-num_threads 1`, exactly: in these formats blastx reads its
 query file before the search, on the open file itself.
+Its `rpstblastn-xml-fixtures/` section runs every rpstblastn row of the same formats
+(`-outfmt` 5 and 13 to 16) of `db_search_manifest/rpstblastn*.tsv`
+(`db_search_fixtures.py check`), including piped and regular-file standard-input queries
+(`rpstblastn.tsv` and `rpstblastn.kb7e.tsv`), through each WASI command at `-num_threads 1`,
+exactly: rpstblastn shares blastx's query pre-scan and seekable-copy path on WASI.
 
 Every supported explicit N > 1 uses N total compute threads: the caller plus
 N-1 child workers. Diagnostics report pool_threads=N and caller_participates=true;
@@ -410,7 +416,7 @@ give the runner of before).
   its own cache directory.
 
 The nightly workflow (`nightly.yml`, also `workflow_dispatch` and release
-readiness; its schedule tests `main` and starts a run of `dev`) runs `check_wasm_threading_regressions.py --jobs 3` against all frozen
+readiness; its schedule tests `main`, starts a run of `dev` and a full run of `platform-checks.yml` on `dev`) runs `check_wasm_threading_regressions.py --jobs 3` against all frozen
 manifest rows and `check_tblastx_thread_thresholds.py` for the LC738874/LC738875
 E-value 10/100/10000 sweep. The frozen runner executes every row and fails on
 any mismatch except the known ones in `frozen_mismatch_allowlist.json` (which
@@ -438,7 +444,20 @@ and 5 (BLAST XML, text) of BLASTN and BLASTP (OF4a: the ids ending `.5` and the 
 checks the layout of the frozen files);
 `run_oracle.py --freeze --only sa.` and `db_search_fixtures.py freeze --only db.sa.`
 freeze those rows alone (`--only` takes any id prefix, so `--only sa.multi.megablast.9` freezes
-one row). The fixture directories carry a `.gitattributes` with `-text` for the binary `.out` files. `--jobs` overlaps independent
+one row). A row that needs NCBI's settings of its process (the `-html` rows of a run directory's `.ncbirc`,
+FMTCFG, `$NCBI` or NCBI_DONT_USE_NCBIRC) is a row of `db_search_manifest/` with the tokens `cwd=DIR`
+and `NAME=VALUE` (its README.md), which `freeze` and `check` run alike and `check --library` skips;
+`outfmt0_manifest.tsv` has no such row (`run_oracle.py` refuses those variables). The readers of
+`outfmt0_manifest.tsv`, `check_losat.py` (with `--library` too) and the Web's checks
+(`web/adapter/tools/v_abi_cases.py`, `web/adapter/src/run.rs`, `run_local_blastx.rs`, web/app's
+`hsp-correspondence.test.ts` and verification table), run its `-html` rows as the others: LOSAT Web takes
+`-html` (line RG, decision T4a2-5). The bytes of formats 1 to 4 with `-html` are compared with NCBI's by
+`check_losat.py` (the `html.*` rows of `outfmt0_manifest.tsv`) and `db_search_fixtures.py check` (the
+`db.html.*` rows), each on the command line and through the library (`--library`, which LOSAT Web runs);
+the Web's checks above take only the rows of outfmt 0, 6 and 7, so they never reach those formats. The
+library's own tests (`src/api/run_tests.rs`) compare each `-html` format of a call of several formats with
+that format alone, and the Web's end-to-end test (`web/app/tests/e2e/results.spec.ts`) runs one search
+with `-html -outfmt 1` (line RG T4b). The fixture directories carry a `.gitattributes` with `-text` for the binary `.out` files. `--jobs` overlaps independent
 comparison processes; it does not change a search's requested thread count.
 The frozen runner uses a 3600-second per-search deadline, configurable with a
 positive `--timeout-seconds`; long genome cases can exceed a 900-second limit.
@@ -489,8 +508,8 @@ v0.1.0 certification and release contracts retain their historical target scope.
 The files `tests/*.rs` are built into eight test binaries: the suites `blastn`, `blastp`, `blastx`,
 `tblastn`, `tblastx` and `common` (`tests/suites/<suite>.rs`, one module per file) and the two files that
 change the process environment or process-wide state, `blastn_report_stream_api` and
-`thread_memory` (a counting global allocator). Unit tests are in the crate (`#[cfg(test)]` modules
-next to the code, `cargo test --lib`). A test
+`thread_memory` (a counting global allocator). Unit tests are in the crate (`#[cfg(test)] #[path = "<stem>_tests.rs"] mod tests;`,
+the module's file next to the code, `cargo test --lib`). A test
 is named `<file>::<test>`. Run one file with `cargo test --all-features --test blastn blastn_strand::`
 (keep `--test <suite>`, since the filter is a substring: `blastx_hitbf::` alone also runs
 `tblastx_hitbf::`), or with nextest `-E 'test(/^blastn_strand::/)'` (the binary id is `losat::blastn`). A
@@ -507,8 +526,9 @@ lcov files (`coverage_summary.py`, tested by `test_coverage_summary.py`) into th
 coverage of LOSAT's sources. The job summary has the totals and a table by module; the artifact
 `coverage` has the merged lcov file and a table per file. The jobs run in the nightly run of dev and in
 dispatched runs of other branches, not on `main`; they have no threshold and do not change the run's
-result. cargo-llvm-cov leaves out the test files (`tests/`, `examples/`, `tests.rs`, `*_tests.rs`), but
-inline `#[cfg(test)]` modules of `src` files are counted (about a third of the functions, 2026-11-07).
+result. cargo-llvm-cov leaves out the test files (`tests/`, `examples/`, `tests.rs`, `*_tests.rs`), so the
+unit tests of the `src` files, which live in sibling `*_tests.rs` files, are not counted (before 2026-11-21 their inline
+`#[cfg(test)]` modules were: about a third of the functions, 2026-11-07).
 Locally, `cargo llvm-cov nextest --all-features` (cargo-llvm-cov 0.9.1 and the `llvm-tools-preview`
 component) ran the tests 6.3 times as long as `cargo nextest run` (2026-11-07, 8 test threads on a loaded
 32-core machine); set `LLVM_PROFILE_FILE_NAME=LOSAT-%8m.profraw` as the jobs do, or its default writes

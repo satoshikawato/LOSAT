@@ -1,0 +1,8 @@
+# TBLASTN 2.17.0+
+# Query: q1
+# Database: tests/db_search/ids/nctg_a tests/db_search/ids/nctg_l
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+q1	contig_1	100.000	100	0	0	1	100	151	450	1.37e-75	210
+q1	contig_1	100.000	100	0	0	1	100	151	450	1.58e-66	187
+# BLAST processed 1 queries

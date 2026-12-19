@@ -1,0 +1,71 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: kd12d s blastp
+Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+           3 sequences; 480 total letters
+
+
+
+Query= KCW92103 q blastp.V.p
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW92103.1 kd12d blastp.V.p subject                                   199     5e-72
+
+
+>KCW92103.1 kd12d blastp.V.p subject
+Length=160
+
+ Score = 199 bits (506),  Expect = 5e-72, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  1    CAWCNKVQQPRFEECCKWLMIGGEYRWYHKCWQVQQQQQQQQQQQQQQQQQQQQENHQQV  60
+            CAWCNKVQQPRFEECCKWLMIGGEYRWYHKCWQVQQQQQQQQQQQQQQQQQQQQENHQQV
+Sbjct  21   CAWCNKVQQPRFEECCKWLMIGGEYRWYHKCWQVQQQQQQQQQQQQQQQQQQQQenhqqv  80
+
+Query  61   IFNPHGMLCTKISWASWFGNDTALQQIIMHGKEWYAESCI  100
+            IFNPHGMLCTKISWASWFGNDTALQQIIMHGKEWYAESCI
+Sbjct  81   ifnphgmlctkiswASWFGNDTALQQIIMHGKEWYAESCI  120
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.130    0.473    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 32943
+
+
+  Database: kd12d s blastp
+  Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+    Posted date:  Nov 29, 2026  9:50 PM
+  Number of letters in database: 480
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

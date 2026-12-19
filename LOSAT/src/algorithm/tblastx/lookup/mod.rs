@@ -1,7 +1,7 @@
 //! Lookup table construction for TBLASTX - EXACT NCBI BLAST port
 //!
-//! Reference: ncbi-blast/c++/src/algo/blast/core/blast_aalookup.c
-//!            ncbi-blast/c++/include/algo/blast/core/blast_aalookup.h
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c
+//!            c++/include/algo/blast/core/blast_aalookup.h
 //!
 //! # Module Structure
 //!
@@ -9,11 +9,7 @@
 //! - `compressed` - compressed amino-acid lookup primitives for `blastp-fast`
 
 mod backbone;
-// NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_aalookup.h:186-267
-// ```c
-// /* ------------ compressed alphabet protein blast defines ---------------*/
-// typedef struct BlastCompressedAaLookupTable { ... } BlastCompressedAaLookupTable;
-// ```
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:186-267
 pub mod compressed;
 
 // Re-export public types and functions
@@ -63,19 +59,12 @@ use crate::utils::matrix::BLASTAA_SIZE;
 /// - `blast_aalookup.c`: `BlastAaLookupTableNew`
 ///
 /// NCBI uses BLASTAA_SIZE = 28 for all amino acid lookup operations.
-// NCBI reference (NCBISTDAA alphabet includes stop codon):
-// ncbi-blast/c++/src/algo/blast/core/blast_encoding.c:115-118
-// ```c
-// const char NCBISTDAA_TO_AMINOACID[BLASTAA_SIZE] = {
-// '-','A','B','C','D','E','F','G','H','I','K','L','M',
-// 'N','P','Q','R','S','T','V','W','X','Y','Z','U','*',
-// 'O', 'J'};
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-118 (NCBISTDAA alphabet includes stop codon)
 pub const LOOKUP_WORD_LENGTH: usize = 3;
 pub const LOOKUP_ALPHABET_SIZE: usize = BLASTAA_SIZE; // 28 (NCBI standard)
 
 // Presence Vector - NCBI style (PV_ARRAY_TYPE = Uint4, 32-bit).
-// Reference: ncbi-blast/c++/include/algo/blast/core/blast_lookup.h:41-44
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:41-44
 pub(crate) const PV_ARRAY_BTS: usize = 5;
 pub(crate) const PV_ARRAY_MASK: usize = 31;
 
@@ -95,13 +84,37 @@ pub(crate) fn compute_backbone_size(
     alphabet_size: usize,
     charsize: usize,
 ) -> usize {
-    // NCBI: for (i=0;i<word_length;i++) backbone_size |= (alphabet_size-1) << (i*charsize);
-    //       backbone_size++;
+    // Pack the maximum residue code into each of `word_length` slots of width `charsize`, then add 1.
     let mut backbone_size: usize = 0;
     for i in 0..word_length {
         backbone_size |= (alphabet_size - 1) << (i * charsize);
     }
     backbone_size + 1
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:327-329 (NCBI's
+// `(backbone_size >> PV_ARRAY_BTS) + 1` entries)
+// No NCBI counterpart for the entries past NCBI's: NCBI reads the entry of a word without a check
+// (blast_lookup.h:55-57), and a letter code above 27 puts its high bits into the word's index.
+/// The presence-vector entries of a lookup table of `backbone_size` cells whose word indices are
+/// masked by `mask`: NCBI's `(backbone_size >> PV_ARRAY_BTS) + 1`, or one entry per 32 words the
+/// mask allows where that is more, so the reference scans read the entry of every masked word
+/// without a check (`blast_aascan.rs`, `XScanCells`). Every builder of a `BlastAaLookupTable`
+/// sizes its presence vector here. No bit past NCBI's entries is ever set, and no word of letters
+/// below 28 reads them.
+#[inline]
+pub(crate) fn x_pv_words(backbone_size: usize, mask: usize) -> usize {
+    x_pv_ncbi_words(backbone_size).max((mask >> PV_ARRAY_BTS) + 1)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:327-329
+/// NCBI's presence-vector entries of a table of `backbone_size` cells,
+/// `(backbone_size >> PV_ARRAY_BTS) + 1`: every bit a builder sets lies in them. The builders set
+/// their bits through these entries and the readers of the whole vector read only these, so the
+/// entries `x_pv_words` adds past them cost neither a bounds check nor a read.
+#[inline]
+pub(crate) fn x_pv_ncbi_words(backbone_size: usize) -> usize {
+    (backbone_size >> PV_ARRAY_BTS) + 1
 }
 
 #[cfg(test)]
@@ -119,17 +132,15 @@ pub(crate) fn compute_mask(word_length: usize, charsize: usize) -> usize {
 #[cfg(test)]
 #[inline(always)]
 pub fn pv_test(pv: &[u32], index: usize) -> bool {
-    // NCBI PV_TEST macro:
-    // lookup[(index) >> PV_ARRAY_BTS] & (1U << (index & PV_ARRAY_MASK))
-    // Reference: ncbi-blast/c++/include/algo/blast/core/blast_lookup.h:55-57
+    // NCBI `PV_TEST` macro: test the bit for `index` in the presence vector `pv`.
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57
     (pv[index >> PV_ARRAY_BTS] & (1u32 << (index & PV_ARRAY_MASK))) != 0
 }
 
 #[inline(always)]
 pub(crate) fn pv_set(pv: &mut [u32], index: usize) {
-    // NCBI PV_SET macro:
-    // lookup[(index) >> PV_ARRAY_BTS] |= (1U << (index & PV_ARRAY_MASK))
-    // Reference: ncbi-blast/c++/include/algo/blast/core/blast_lookup.h:49-50
+    // NCBI `PV_SET` macro: set the bit for `index` in the presence vector `pv`.
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:49-50
     pv[index >> PV_ARRAY_BTS] |= 1u32 << (index & PV_ARRAY_MASK);
 }
 
@@ -143,32 +154,50 @@ pub struct QueryContext {
     pub aa_len: usize,
     pub orig_len: usize,
     pub frame_base: i32,
-    // NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_query_info.h:60-69
-    // ```c
-    // typedef struct BlastContextInfo {
-    //     Int4 query_offset;
-    //     Int4 query_length;
-    //     ...
-    //     Boolean is_valid; /**< Determine if this context is valid or not. */
-    // } BlastContextInfo;
-    // ```
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_query_info.h:60-73
     pub is_valid: bool,
     /// NCBI: `kbp[context]` - Karlin parameters for this context
-    /// Reference: link_hsps.c line 750-752, 866-867
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c line 750-752, 866-867
     pub karlin_params: KarlinParams,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215
+/// The queries whose words a lookup table holds: every query of its lookup query, or those of the
+/// ranges `Of` (query indices, `QueryContext::q_idx`, in order and disjoint). NCBI builds no table
+/// for a query batch that it splits into chunks, each of which builds its own, so a BLASTP call
+/// leaves the words of such a batch's queries out of its table (`blastp::blast_engine`'s
+/// `CallTableWords`, the one producer of the ranges).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TableWords<'a> {
+    All,
+    Of(&'a [std::ops::Range<usize>]),
+}
+
+impl TableWords<'_> {
+    /// Keeps the lookup segments `locations` (inclusive offsets of the lookup query, in the order
+    /// of `contexts`, each inside its context) of the contexts whose query's words the table holds.
+    pub(crate) fn keep_segments(self, locations: &mut Vec<(i32, i32)>, contexts: &[QueryContext]) {
+        let TableWords::Of(queries) = self else {
+            return;
+        };
+        let (mut context, mut range) = (0usize, 0usize);
+        locations.retain(|&(left, _)| {
+            while contexts
+                .get(context + 1)
+                .is_some_and(|next| next.frame_base <= left)
+            {
+                context += 1;
+            }
+            let query = contexts[context].q_idx as usize;
+            while queries.get(range).is_some_and(|kept| kept.end <= query) {
+                range += 1;
+            }
+            queries.get(range).is_some_and(|kept| kept.start <= query)
+        });
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:446-453
-// ```c++
-//     /* create an empty backbone */
-//
-//     exact_backbone = (Int4 **) calloc(lookup->backbone_size, sizeof(Int4 *));
-//
-//     /* find all the exact matches, grouping together all offsets of identical
-//        query words. The query bias is not used here, since the next stage
-//        will need real offsets into the query sequence */
-//
-// ```
 pub(crate) use backbone::{build_ncbi_lookup_from_prepared, build_ncbi_lookup_from_prepared_of};
 // BLASTP's table built in place (lookup/x_lut_direct.rs); no NCBI counterpart for the re-export
 // itself.
@@ -201,11 +230,6 @@ pub(crate) use backbone::{x_tbx_build_ncbi_lookup, x_tbxlut_reach_stub};
 // path's group tables (lookup/x_pair_lut.rs); no NCBI counterpart for the re-export itself.
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:454-456
-// ```c
-//     BlastLookupIndexQueryExactMatches(exact_backbone, lookup->word_length,
-//                                       lookup->charsize, lookup->word_length,
-//                                       query, location);
-// ```
 pub(crate) use backbone::x_pair_lut;
 // The reference builder's table of a BLASTX lookup query, for blastx::seed's tests (item SC9 of line
 // NP, a test of threaded builds); no NCBI counterpart for the re-export itself.

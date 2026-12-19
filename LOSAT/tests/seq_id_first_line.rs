@@ -14,6 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+
 const N1: &str = "ATGCTGTGTCGCATATTTAAGGACCACTTGCATCAGGAGTGGCGCGCACCCAATATAATT";
 const N2: &str = "CTGCGGTGCCACGACGTCCTCCCCTCACGGCGTTGTGCCAACGACTCGGACATGTGGACA";
 const P1: &str = "MLCRIFKDHLHQEWRAPNIILRCHDVLPSRRCANDSDMWTYDMFNCDELHKGDKAHEATQ";
@@ -73,10 +76,9 @@ fn run(
             command.env_remove(&*name);
         }
     }
+    empty_home(&mut command, &home);
     let output = command
         .current_dir(dir)
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
         .envs(env.iter().copied())
         .arg(program)
         .arg("-query")
@@ -103,20 +105,6 @@ fn refusal(program: &str, role: &str, line: &str) -> String {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:130-151
-// ```c++
-//     virtual CRef<CSeq_entry> ReadOneSeq(ILineErrorListener * pMessageListener) {
-//
-//         const string line = NStr::TruncateSpaces_Unsafe(*++GetLineReader());
-//         if ( !line.empty() && isalnum(line.data()[0]&0xff) ) {
-//             try {
-//                 CRef<CSeq_id> id(new CSeq_id(line, (CSeq_id::fParse_AnyRaw |
-// 							CSeq_id::fParse_ValidLocal)));
-// ...
-//             } catch (const CSeqIdException& e) {
-//                 if (NStr::Find(e.GetMsg(), "Malformatted ID") != NPOS) {
-//                     // This is probably just plain fasta, so just
-//                     // defer to CFastaReader
-// ```
 // Every program refuses the line in the query and in the subject with the same text and exit
 // status, with and without `-parse_deflines`; the white space around the line is trimmed, as
 // NCBI trims it. The refusal comes when the reader reads the line: a subject's before any byte, a
@@ -161,7 +149,11 @@ fn the_five_programs_refuse_a_seq_id_first_line_with_one_text() {
                         assert_eq!(status, 1, "{what}: {stderr}");
                         let report = String::from_utf8_lossy(&stdout);
                         if outfmt == "0" && role == "query" {
-                            let prolog = format!("{} 2.17.0+\n", program.to_uppercase());
+                            let prolog = format!(
+                                "{} (LOSAT {})\n",
+                                program.to_uppercase(),
+                                env!("CARGO_PKG_VERSION")
+                            );
                             assert!(
                                 report.starts_with(&prolog) && !report.contains("Query="),
                                 "{what}: {report}"
@@ -179,27 +171,6 @@ fn the_five_programs_refuse_a_seq_id_first_line_with_one_text() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_scope_src.cpp:76-92
-// ```c++
-// SDataLoaderConfig::x_LoadDataLoadersConfig(const CMetaRegistry::SEntry& sentry)
-// {
-//     _ASSERT(sentry.registry);
-//
-//     static const string kDataLoadersConfig("DATA_LOADERS");
-//
-//     if (sentry.registry->HasEntry("BLAST", kDataLoadersConfig)) {
-//         const string& loaders = sentry.registry->Get("BLAST", kDataLoadersConfig);
-//         if (NStr::FindNoCase(loaders, "blastdb") == NPOS) {
-//             m_UseBlastDbs = false;
-//         }
-//         if (NStr::FindNoCase(loaders, "genbank") == NPOS) {
-//             m_UseGenbank = false;
-//         }
-//         if (NStr::FindNoCase(loaders, "none") != NPOS) {
-//             m_UseBlastDbs = false;
-//             m_UseGenbank = false;
-//         }
-//     }
-// ```
 // With the data loaders off, by the environment or by a registry file, BLASTX reads the line as
 // the letters of a first record without a defline (NCBI's bytes), and under `-parse_deflines` it
 // stops there with NCBI's error of the query or of the subjects; the other programs give the
@@ -209,10 +180,12 @@ fn with_the_data_loaders_off_the_line_is_read_as_ncbi_reads_it() {
     let dir = temp_dir("off");
     let rc_dir = dir.join("rc");
     std::fs::create_dir_all(&rc_dir).unwrap();
-    // The registry file NCBI (and LOSAT) reads in the current directory: `ncbi.ini` on Windows
-    // (ncbi_environment.rs `SYSTEM_WIDE_REGISTRY`).
-    let rc_name = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
-    std::fs::write(rc_dir.join(rc_name), "[BLAST]\nDATA_LOADERS = none\n").unwrap();
+    // The registry file NCBI (and LOSAT) reads in the current directory.
+    std::fs::write(
+        rc_dir.join(SYSTEM_WIDE_REGISTRY),
+        "[BLAST]\nDATA_LOADERS = none\n",
+    )
+    .unwrap();
     let off: [(&Path, &[(&str, &str)]); 2] = [
         (&dir, &[("NCBI_CONFIG__BLAST__DATA_LOADERS", "")]),
         (&rc_dir, &[]),
@@ -262,18 +235,23 @@ fn with_the_data_loaders_off_the_line_is_read_as_ncbi_reads_it() {
                     ("query", true) => (
                         1,
                         b"",
-                        "BLAST query error: CFastaReader: Input doesn't start with a defline or comment around line 1\n",
+                        "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment around line 1\n",
                     ),
                     _ => (
                         1,
                         b"",
-                        "BLAST query/options error: Query input doesn't start with a defline or comment, line 1\0\nPlease refer to the BLAST+ user manual.\n",
+                        "LOSAT query/options error: Query input doesn't start with a defline or comment, line 1\0\nPlease refer to the LOSAT user manual.\n",
                     ),
                 };
                 let (status, stdout, stderr) = &runs[0];
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert_eq!(
                     (*status, stdout.as_slice(), stderr.as_str()),
-                    expected,
+                    (
+                        expected.0,
+                        expected.1,
+                        &*losat::wording::losat_text(expected.2)
+                    ),
                     "{what}"
                 );
             }
@@ -330,14 +308,7 @@ fn only_a_first_line_that_ncbi_takes_as_a_seq_id_is_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// NCBI reference: ncbi-blast/c++/src/corelib/ncbiapp.cpp:1031-1044
-// ```c
-//     // Setup some debugging features from environment variables.
-//     if ( !m_Environ->Get(DIAG_TRACE).empty() ) {
-//         SetDiagTrace(eDT_Enable, eDT_Enable);
-//     }
-//     string post_level = m_Environ->Get(DIAG_POST_LEVEL);
-// ```
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
 // NCBI's application layer reads its environment and registry files (the data loaders among
 // them) before the program's own code: every program refuses the settings that LOSAT does not
 // reproduce with one text, before its run checks an option or opens a file (BLASTX reads them at
@@ -346,7 +317,7 @@ fn only_a_first_line_that_ncbi_takes_as_a_seq_id_is_refused() {
 fn the_settings_are_read_before_the_options_and_the_files() {
     let dir = temp_dir("settings");
     let missing = dir.join("missing.fa");
-    let env = [("DIAG_POST_LEVEL", "Trace")];
+    let env = [("NCBI_CONFIG__BLAST__LONG_SEQID", "1")];
     let mut texts = Vec::new();
     for (program, query_protein, _) in PROGRAMS {
         let query = dir.join(format!("{program}_q.fa"));
@@ -356,7 +327,8 @@ fn the_settings_are_read_before_the_options_and_the_files() {
             assert_eq!(status, 1, "{program} {extra:?}: {stderr}");
             assert!(stdout.is_empty(), "{program} {extra:?}");
             assert!(
-                stderr.starts_with("Error: the environment variable DIAG_POST_LEVEL")
+                stderr
+                    .starts_with("Error: the environment variable NCBI_CONFIG__BLAST__LONG_SEQID")
                     && stderr.contains("is not supported by LOSAT"),
                 "{program} {extra:?}: {stderr}"
             );

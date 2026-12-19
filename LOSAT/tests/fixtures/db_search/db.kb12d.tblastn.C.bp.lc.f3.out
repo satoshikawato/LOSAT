@@ -1,0 +1,53 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kd12d tblastn
+           24 sequences; 10,800 total letters
+
+
+
+Query= KCW92086 q tblastn.C.bp lc
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW92086.1 kd12d tblastn.C.bp subject                                 216     4e-77
+
+
+
+KCW92086    21   kmsvchdSTDAVFWLSAYGKYPPQITMRANGLMEDLPWLSHHAHFFTNAQTGGEQEEVQW  80
+KCW92086.1  1    ............................................................  180
+
+KCW92086    81   FCAWVGIQTERMILVLKPASRPTGKVDNPTDKPIVWVLFP  120
+KCW92086.1  181  ........................................  300
+
+
+Lambda      K        H        a         alpha
+   0.323    0.136    0.474    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 306456
+
+
+  Database: kd12d tblastn
+    Posted date:  Nov 29, 2026  9:50 PM
+  Number of letters in database: 10,800
+  Number of sequences in database:  24
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

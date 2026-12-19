@@ -9,11 +9,12 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-use super::alias::{test_read_values, test_split_quoted};
-use super::header::{decode_defline_set, decode_defline_taxids};
+use super::alias::{test_read_value, test_read_values, test_split_quoted};
+use super::header::{decode_defline_set, decode_defline_taxids, holds_a_seqid};
 use super::index::IndexFile;
 use super::*;
 use crate::core::blast_encoding::{encode_iupac_to_blastna, iupacna_to_ncbi4na};
+use crate::utils::test_dir::ncbi_dir;
 
 /// NCBIstdaa: the residue at position `i` has the code `i`
 /// (c++/src/algo/blast/core/blast_encoding.c:115-118, `NCBISTDAA_TO_AMINOACID`).
@@ -172,7 +173,7 @@ fn check_sequence(block: &SequenceBlock, i: usize, letters: &[u8], what: &str) {
                 }
             }
             let covered: u32 = block
-                .ambiguity_runs(i)
+                .ambiguity_runs(i, RebuildDna::Na8, upper.len())
                 .expect("ambiguity runs")
                 .iter()
                 .map(|run| run.length)
@@ -307,6 +308,12 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
         let block = db.read_sequence(entry.ordinal).expect("read sequence");
         assert_eq!(block.len(), 1);
         check_sequence(&block, 0, &entry.seq, &what);
+        // PS8a-3c: pooled single-sequence reads match `read_sequence`.
+        let pooled = db
+            .x_read_sequence_pooled(entry.ordinal)
+            .expect("read sequence into the pool");
+        assert_eq!(pooled.len(), 1);
+        check_sequence(&pooled, 0, &entry.seq, &format!("{what}, pooled read"));
     }
     assert!(matches!(
         db.deflines(db.num_seqs()),
@@ -318,6 +325,10 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
     ));
     assert!(matches!(
         db.read_sequence(db.num_seqs()),
+        Err(SeqDbError::Range(_))
+    ));
+    assert!(matches!(
+        db.x_read_sequence_pooled(db.num_seqs()),
         Err(SeqDbError::Range(_))
     ));
 }
@@ -351,14 +362,19 @@ fn check_nucleotide_ranges(db: &SeqDb, entries: &[Entry], name: &str) {
                 ranges.push((from, (from + step + 2).min(n)));
             }
         }
-        let ambiguity = db.nucleotide_ambiguity(entry.ordinal).unwrap();
+        let ambiguity = db
+            .nucleotide_ambiguity(entry.ordinal, RebuildDna::Na8)
+            .unwrap();
         assert_eq!(ambiguity.length(), n, "{what}: cached length");
         for (from, to) in ranges {
-            assert_eq!(
-                db.nucleotide_iupac_range(entry.ordinal, from, to).unwrap(),
-                entry.seq[from..to],
-                "{what}: letters {from}..{to}"
-            );
+            for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+                assert_eq!(
+                    db.nucleotide_iupac_range(entry.ordinal, from, to, rebuild)
+                        .unwrap(),
+                    entry.seq[from..to],
+                    "{what}: letters {from}..{to} ({rebuild:?})"
+                );
+            }
             assert_eq!(
                 db.nucleotide_iupac_range_with(entry.ordinal, from, to, &ambiguity)
                     .unwrap(),
@@ -369,8 +385,14 @@ fn check_nucleotide_ranges(db: &SeqDb, entries: &[Entry], name: &str) {
         assert!(db
             .nucleotide_iupac_range_with(entry.ordinal, 0, n + 1, &ambiguity)
             .is_err());
-        assert!(db.nucleotide_iupac_range(entry.ordinal, 0, n + 1).is_err());
-        assert!(db.nucleotide_iupac_range(entry.ordinal, 2, 1).is_err());
+        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+            assert!(db
+                .nucleotide_iupac_range(entry.ordinal, 0, n + 1, rebuild)
+                .is_err());
+            assert!(db
+                .nucleotide_iupac_range(entry.ordinal, 2, 1, rebuild)
+                .is_err());
+        }
     }
 }
 
@@ -388,7 +410,7 @@ fn check_info(db: &SeqDb, name: &str) {
         "{name}: letters"
     );
     assert_eq!(
-        db.max_length().to_string(),
+        db.max_length().unwrap().to_string(),
         info["longest"],
         "{name}: longest"
     );
@@ -561,7 +583,9 @@ fn both_ambiguity_formats_are_read() {
     let old = block.ambiguity_bytes(4);
     assert_eq!(old[0] & 0x80, 0, "old format");
     assert_eq!(
-        block.ambiguity_runs(4).unwrap(),
+        block
+            .ambiguity_runs(4, RebuildDna::Na8, block.nucleotide_len(4).unwrap())
+            .unwrap(),
         [
             AmbiguityRun {
                 offset: 30,
@@ -583,7 +607,9 @@ fn both_ambiguity_formats_are_read() {
     // n06: a run of 40 takes the new format (eight bytes per run).
     let new = block.ambiguity_bytes(5);
     assert_eq!(new[0] & 0x80, 0x80, "new format");
-    let runs = block.ambiguity_runs(5).unwrap();
+    let runs = block
+        .ambiguity_runs(5, RebuildDna::Na8, block.nucleotide_len(5).unwrap())
+        .unwrap();
     assert_eq!(runs.len() * 8 + 4, new.len());
     assert!(runs.contains(&AmbiguityRun {
         offset: 37,
@@ -592,11 +618,17 @@ fn both_ambiguity_formats_are_read() {
     }));
     // n01: no ambiguity data.
     assert!(block.ambiguity_bytes(0).is_empty());
-    assert!(block.ambiguity_runs(0).unwrap().is_empty());
+    assert!(block
+        .ambiguity_runs(0, RebuildDna::Na8, block.nucleotide_len(0).unwrap())
+        .unwrap()
+        .is_empty());
     // n07, the one base "G": makeblastdb 2.17.0 writes ambiguity data that
     // hold the count zero.
     assert_eq!(block.ambiguity_bytes(6), [0, 0, 0, 0]);
-    assert!(block.ambiguity_runs(6).unwrap().is_empty());
+    assert!(block
+        .ambiguity_runs(6, RebuildDna::Na8, 1)
+        .unwrap()
+        .is_empty());
     assert_eq!(block.nucleotide_blastna(6).unwrap(), [15, 2, 15]);
     assert_eq!(block.nucleotide_iupac(6).unwrap(), b"G");
 }
@@ -617,8 +649,8 @@ fn the_first_header_check_reads_the_stored_lines() {
     let rule = std::sync::Arc::new(super::filter::DeflineRule::Seqids(vec![
         b"NOSUCH_1".to_vec()
     ]));
-    for (volume, &start) in db.volumes.iter_mut().zip(&db.volume_starts) {
-        volume.set_defline_rule(rule.clone(), start);
+    for (volume, range) in db.volumes.iter_mut().zip(&db.volume_ranges) {
+        volume.set_defline_rule(rule.clone(), range.start());
     }
     assert!(db.deflines(0).is_err());
     assert!(!db.has_parsed_seqids().unwrap());
@@ -631,13 +663,13 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
     // so a list's `gnl|BL_ORD_ID|n` keeps the line of OID n, not that of the n-th sequence of a
     // later volume (prot_mv: six volumes, each record's stored tag its number in the volume).
     let mut db = SeqDb::open(&db_name("prot_mv"), SeqType::Protein).unwrap();
-    let later = db.volume_starts[1];
+    let later = db.volume_ranges[1].first();
     assert!(later > 0);
     let with_rule = |db: &mut SeqDb, id: String| {
         let rule = std::sync::Arc::new(super::filter::DeflineRule::Seqids(vec![id.into_bytes()]));
-        let starts = db.volume_starts.clone();
-        for (volume, start) in db.volumes.iter_mut().zip(starts) {
-            volume.set_defline_rule(rule.clone(), start);
+        let ranges = db.volume_ranges.clone();
+        for (volume, range) in db.volumes.iter_mut().zip(ranges) {
+            volume.set_defline_rule(rule.clone(), range.start());
         }
     };
     with_rule(&mut db, format!("BL_ORD_ID:{later}"));
@@ -651,9 +683,9 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
         let rule = std::sync::Arc::new(super::filter::DeflineRule::NegativeSeqids(vec![
             id.into_bytes()
         ]));
-        let starts = db.volume_starts.clone();
-        for (volume, start) in db.volumes.iter_mut().zip(starts) {
-            volume.set_defline_rule(rule.clone(), start);
+        let ranges = db.volume_ranges.clone();
+        for (volume, range) in db.volumes.iter_mut().zip(ranges) {
+            volume.set_defline_rule(rule.clone(), range.start());
         }
     };
     with_negative(&mut db, format!("BL_ORD_ID:{later}"));
@@ -662,6 +694,76 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
     with_negative(&mut db, "BL_ORD_ID:0".to_string());
     assert!(db.deflines(0).is_err());
     assert_eq!(db.deflines(later).unwrap()[0].bl_ord_id, later);
+}
+
+#[test]
+fn volume_ranges_are_ncbis_signed_starts_cut_to_the_iteration() {
+    // Line RG item T8m-MIX: NCBI's `int` counts (a stored count of 2^31 or more is negative)
+    // give each volume `[start, start + count)`, iterated `0..` the sum of the counts; LOSAT's
+    // ranges are those OIDs, and a volume whose OIDs meet those of a volume before it is named.
+    let range = |start: i32, first: u32, end: u32| VolumeRange {
+        start,
+        first,
+        end,
+        skip: if end > first {
+            (i64::from(first) - i64::from(start)) as u32
+        } else {
+            0
+        },
+    };
+    let locals_of =
+        |ranges: &[VolumeRange]| -> Vec<_> { ranges.iter().map(|range| range.locals()).collect() };
+    // -1 first: the next volume starts at OID -1, so that its first sequence has none.
+    let ranges = VolumeRange::partition(&[-1, 2, 2]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 0), range(-1, 0, 1), range(1, 1, 3)]);
+    assert_eq!(locals_of(&ranges), [0..0, 1..2, 0..2]);
+    assert_eq!((ranges[1].oid(1), ranges[1].local(0)), (0, 1));
+    assert_eq!((ranges[2].oid(0), ranges[2].local(2)), (1, 1));
+    assert_eq!(ranges[1].found_oid(0), None);
+    assert_eq!(ranges[1].found_oid(1), Some(0));
+    // -1 last: the sum ends the volume before it one sequence short.
+    let ranges = VolumeRange::partition(&[2, 2, -1]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 2), range(2, 2, 3), range(4, 3, 3)]);
+    assert_eq!(locals_of(&ranges), [0..2, 0..1, 0..0]);
+    assert_eq!(ranges[2].found_oid(0), Some(4));
+    // 2^31 first: the sum is negative and the database holds no OID.
+    let ranges = VolumeRange::partition(&[i32::MIN, 2, 2]).unwrap();
+    assert_eq!(
+        ranges,
+        [
+            range(0, 0, 0),
+            range(i32::MIN, 0, 0),
+            range(i32::MIN + 2, 0, 0)
+        ]
+    );
+    assert!(ranges.iter().all(|range| range.is_empty()));
+    // -1 in the middle: the third volume starts at the second OID of the first.
+    assert_eq!(VolumeRange::partition(&[2, -1, 2]), Err(2));
+    assert_eq!(VolumeRange::partition(&[5, -3, 5]), Err(2));
+    // Plain counts: one range after the other.
+    let ranges = VolumeRange::partition(&[3, 0, 1]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 3), range(3, 3, 3), range(3, 3, 4)]);
+    // `VolumeRange::locate` resolves every OID across single, empty, negative-adjacent, and
+    // multi-volume layouts, matching `local` and inverting `oid`.
+    for counts in [
+        &[4][..],
+        &[-1, 2, 2][..],
+        &[2, 2, -1][..],
+        &[3, 0, 1][..],
+        &[-2, 4, 0, 2, 1, 0, 3, 2, 1, 4, 2, -1][..],
+    ] {
+        let ranges = VolumeRange::partition(counts).unwrap();
+        let num_oids = ranges.last().map_or(0, |r| r.end());
+        for oid in 0..num_oids {
+            let (vol, local) = VolumeRange::locate(&ranges, oid);
+            assert!(
+                oid >= ranges[vol].first() && oid < ranges[vol].end(),
+                "counts={counts:?} oid={oid} vol={vol}"
+            );
+            assert_eq!(local, ranges[vol].local(oid), "counts={counts:?} oid={oid}");
+            assert_eq!(ranges[vol].oid(local), oid, "counts={counts:?} oid={oid}");
+        }
+    }
 }
 
 #[test]
@@ -690,10 +792,13 @@ fn databases_that_need_unread_data_are_rejected() {
     }
     let db = SeqDb::open(&db_name("prot_v4"), SeqType::Protein).unwrap();
     assert!(!db.has_parsed_seqids().unwrap());
-    let (name, key) = ("alias_gilist", "GILIST");
+    // A GILIST without NSEQ and LENGTH is read where the database opens (the scan of its
+    // totals): its missing file is NCBI's memory map error.
+    let name = "alias_gilist";
     let error = open_error(name, SeqType::Protein);
     assert!(
-        matches!(&error, SeqDbError::Unsupported { message, .. } if message.contains(key)),
+        matches!(&error, SeqDbError::MemoryMap(message)
+            if String::from_utf8_lossy(message).ends_with("some.gil'")),
         "{name}: {error}"
     );
     // NCBI counts prot_v4 twice here (30 sequences reported, 20 read): the volume is opened
@@ -701,7 +806,7 @@ fn databases_that_need_unread_data_are_rejected() {
     let db = SeqDb::open(&db_name("alias_twice"), SeqType::Protein).unwrap();
     assert_eq!((db.num_seqs(), db.num_oids()), (20, 20));
     assert_eq!((db.ncbi_num_seqs(), db.printed_num_seqs()), (30, 30));
-    assert_eq!(db.statistics_numbers(), (2403, 30));
+    assert_eq!(db.statistics_numbers().unwrap(), (2403, 30));
 }
 
 #[test]
@@ -734,7 +839,7 @@ fn alias_nseq_and_length_that_equal_the_sums_are_read() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1575-1595
-// (`WalkNodes`, quoted at `alias::walk_nodes`): a node with the key gives its value and is not
+// (`WalkNodes`, cited at `alias::walk_nodes`): a node with the key gives its value and is not
 // descended into; NCBI's `NStr` functions convert it, and a value that does not convert is the
 // `CStringException` of `Error: <what()>` (exit status 255).
 #[test]
@@ -763,7 +868,7 @@ fn alias_nseq_and_length_are_ncbis_walks() {
             "{name}: the reports' counts"
         );
         assert_eq!(
-            db.statistics_numbers(),
+            db.statistics_numbers().unwrap(),
             (counts.1 as i64, counts.0),
             "{name}"
         );
@@ -781,12 +886,10 @@ fn alias_nseq_and_length_are_ncbis_walks() {
         let exception = error
             .ncbi_exception()
             .unwrap_or_else(|| panic!("{name}: {error}"));
+        let what = String::from_utf8(exception.what()).unwrap();
         assert!(
-            exception
-                .what()
-                .contains(&format!("Cannot convert string '{value}' to {kind}")),
-            "{name}: {}",
-            exception.what()
+            what.contains(&format!("Cannot convert string '{value}' to {kind}")),
+            "{name}: {what}"
         );
     }
 }
@@ -827,20 +930,23 @@ fn alias_count_keys_follow_ncbis_walks() {
     both("DBLIST prot_v4\nSTATS_NSEQ 40\nSTATS_TOTLEN 4000\n");
     let db = open("DBLIST inner prot_v4\n").unwrap();
     assert_eq!((db.num_seqs_stats(), db.total_length_stats()), (40, 4000));
-    assert_eq!(db.statistics_numbers(), (4000, 40));
+    assert_eq!(db.statistics_numbers().unwrap(), (4000, 40));
     assert_eq!(
         (db.printed_num_seqs(), db.printed_total_length()),
         (20, 1602)
     );
     let db = open("DBLIST prot_v4\nSTATS_NSEQ 0\nSTATS_TOTLEN 0\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (801, 10));
+    assert_eq!(db.statistics_numbers().unwrap(), (801, 10));
     let db = open("DBLIST prot_v4\nSTATS_TOTLEN 5000\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (5000, 10));
+    assert_eq!(db.statistics_numbers().unwrap(), (5000, 10));
     // NSEQ 0: NCBI warns that the database is empty and searches its sequences; the statistics
     // count no sequence.
     let db = open("DBLIST prot_v4\nNSEQ 0\n").unwrap();
     assert!(db.filtered_empty());
-    assert_eq!((db.num_seqs(), db.statistics_numbers()), (10, (801, 0)));
+    assert_eq!(
+        (db.num_seqs(), db.statistics_numbers().unwrap()),
+        (10, (801, 0))
+    );
     // The average length reads no STATS_* key and divides by at least one.
     assert_eq!(db.average_length(), 801);
     // A repeated key takes the later value (seqdbalias.cpp:446-449).
@@ -850,23 +956,23 @@ fn alias_count_keys_follow_ncbis_walks() {
     // 2^31 (INT_MIN), a LENGTH of 2^63 or more (negative: the setup reads OID 0's length and one
     // sequence, the Gumbel block the negative total, and the results are not sorted).
     let db = open("DBLIST prot_v4\nNSEQ -1\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (801, -1));
+    assert_eq!(db.statistics_numbers().unwrap(), (801, -1));
     assert_eq!((db.printed_num_seqs(), db.average_length()), (-1, 801));
     let db = open("DBLIST prot_v4\nNSEQ 2147483648\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (801, i32::MIN));
+    assert_eq!(db.statistics_numbers().unwrap(), (801, i32::MIN));
     let db = open("DBLIST prot_v4\nLENGTH 9223372036854775809\n").unwrap();
-    let statistics = db.statistics();
+    let statistics = db.statistics().unwrap();
     assert_eq!(statistics.setup_count, 1);
     assert_eq!(statistics.gumbel_db_length, i64::MIN + 1);
     assert_eq!(statistics.engine_db_length, i64::MIN + 1);
     assert!(!statistics.per_subject() && !statistics.sorts_results());
     assert_eq!(db.printed_total_length(), 9_223_372_036_854_775_809);
     let db = open("DBLIST prot_v4\nLENGTH 4294967296000000000\n").unwrap();
-    assert!(db.statistics().sorts_results());
+    assert!(db.statistics().unwrap().sorts_results());
     // `LENGTH 0` over sequences: NCBI's statistics of each subject (line RG D1a-3 part 2), with the
     // setup's fallback to OID 0 and one sequence; no sort of the results.
     let db = open("DBLIST prot_v4\nLENGTH 0\n").unwrap();
-    let statistics = db.statistics();
+    let statistics = db.statistics().unwrap();
     assert!(statistics.per_subject() && !statistics.sorts_results());
     assert_eq!(
         (statistics.setup_count, statistics.gumbel_db_length),
@@ -877,11 +983,10 @@ fn alias_count_keys_follow_ncbis_walks() {
     // walks' counts.
     let db = open("DBLIST prot_v4\nFIRST_OID 2147483648\n").unwrap();
     assert_eq!((db.num_seqs(), db.ncbi_num_seqs()), (0, 10));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:110-139
-// (quoted at `SeqDb::read_alias_tree`): without a list the walks run in the order NSEQ, LENGTH,
+// (cited at `SeqDb::read_alias_tree`): without a list the walks run in the order NSEQ, LENGTH,
 // MIN_SEQ_LENGTH, STATS_NSEQ, STATS_TOTLEN after the ranges; with one NCBI scans the totals and
 // walks STATS_* only, and the reports' database, opened again without the list, meets the
 // others (probes p2_err_order and p3_q1 of remaining-gaps-20261112/D).
@@ -896,17 +1001,18 @@ fn alias_value_errors_come_in_ncbis_order() {
     .unwrap();
     let name = dir.join("o").to_str().unwrap().to_string();
     let what = |error: SeqDbError| {
-        error
+        let what = error
             .ncbi_exception()
             .unwrap_or_else(|| panic!("{error}"))
-            .what()
+            .what();
+        String::from_utf8(what).unwrap()
     };
     let error = SeqDb::open(&name, SeqType::Protein).unwrap_err();
     assert!(what(error).contains("'n1'"));
     let mut db = SeqDb::open_search_in(
-        &name,
+        name.as_bytes(),
         SeqType::Protein,
-        &SearchPath::new(&std::env::current_dir().unwrap(), None, None).unwrap(),
+        &SearchPath::new(&std::env::current_dir().unwrap(), None, None),
     )
     .unwrap();
     db.x_keep_oids(|oid| oid < 3);
@@ -918,9 +1024,9 @@ fn alias_value_errors_come_in_ncbis_order() {
     .unwrap();
     // The ranges come first, at the open.
     let error = SeqDb::open_search_in(
-        &name,
+        name.as_bytes(),
         SeqType::Protein,
-        &SearchPath::new(&std::env::current_dir().unwrap(), None, None).unwrap(),
+        &SearchPath::new(&std::env::current_dir().unwrap(), None, None),
     )
     .unwrap_err();
     assert!(what(error).contains("'f1'"));
@@ -930,19 +1036,18 @@ fn alias_value_errors_come_in_ncbis_order() {
     )
     .unwrap();
     let mut db = SeqDb::open_search_in(
-        &name,
+        name.as_bytes(),
         SeqType::Protein,
-        &SearchPath::new(&std::env::current_dir().unwrap(), None, None).unwrap(),
+        &SearchPath::new(&std::env::current_dir().unwrap(), None, None),
     )
     .unwrap();
     db.x_keep_oids(|oid| oid < 3);
     db.check_alias_values().unwrap();
-    assert!(what(db.read_name_records(&name, false).unwrap_err()).contains("'n1'"));
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(what(db.read_name_records(name.as_bytes(), false).unwrap_err()).contains("'n1'"));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:131-206
-// (quoted at `alias::range_mask`): a node's range is ANDed with its parent's, the paths to one
+// (cited at `alias::alias_oids`): a node's range is ANDed with its parent's, the paths to one
 // volume are ORed, and the OIDs count the whole volume set.
 #[test]
 fn alias_oid_ranges_select_ncbis_oids() {
@@ -1009,68 +1114,370 @@ fn alias_oid_ranges_select_ncbis_oids() {
     assert_eq!(oids(&db), [2, 3, 4, 5, 6]);
     assert_eq!(db.included_length().unwrap(), lengths(&db));
     assert_eq!((db.ncbi_num_seqs(), db.total_length()), (20, 1602));
-    assert_eq!(db.oid_walk().collect::<Vec<u32>>(), [0, 2, 3, 4, 5, 6]);
-    assert_eq!(db.oid_walk().collect::<Vec<u32>>(), [2, 3, 4, 5, 6]);
-    assert!(!db.check_oid(0) && db.check_oid(2) && !db.check_oid(7));
-    assert!((0..20).all(|oid| db.includes_oid(oid) == db.check_oid(oid)));
+    assert_eq!(
+        db.oid_walk().unwrap().collect::<Vec<u32>>(),
+        [0, 2, 3, 4, 5, 6]
+    );
+    assert_eq!(
+        db.oid_walk().unwrap().collect::<Vec<u32>>(),
+        [2, 3, 4, 5, 6]
+    );
+    assert!(!db.check_oid(0).unwrap() && db.check_oid(2).unwrap() && !db.check_oid(7).unwrap());
+    assert!((0..20).all(|oid| db.includes_oid(oid) == db.check_oid(oid).unwrap()));
     let db = SeqDb::open(&names("r", "prot_v4"), SeqType::Protein).unwrap();
-    assert!(db.check_oid(0) && !db.check_oid(0));
+    assert!(db.check_oid(0).unwrap() && !db.check_oid(0).unwrap());
     // With a list the constructor's scan of the totals follows that loop over the listed OIDs,
     // and the search reads every listed OID (the constructor sets the range back).
     let mut db = SeqDb::open_search_in(
-        &names("r", "prot_v4"),
+        names("r", "prot_v4").as_bytes(),
         SeqType::Protein,
-        &SearchPath::new(&std::env::current_dir().unwrap(), None, None).unwrap(),
+        &SearchPath::new(&std::env::current_dir().unwrap(), None, None),
     )
     .unwrap();
     db.x_keep_oids(|oid| [0, 4, 8].contains(&oid));
     assert_eq!(oids(&db), [0, 4, 8]);
     assert_eq!(db.ncbi_num_seqs(), 2);
     assert_eq!(db.included_length().unwrap(), lengths(&db));
-    assert_eq!(db.oid_walk().collect::<Vec<u32>>(), [0, 4, 8]);
+    assert_eq!(db.oid_walk().unwrap().collect::<Vec<u32>>(), [0, 4, 8]);
     // The loop passes the OID at the range's end when the list holds it and not the OID before
-    // it (`x_CheckOrFindOID` tests `next_oid > m_RestrictEnd`).
+    // it (`x_CheckOrFindOID` tests whether `next_oid` is above `m_RestrictEnd`).
     write("b.pal", "DBLIST prot_old\nFIRST_OID 1\nLAST_OID 5\n");
     write("t.pal", "DBLIST b\nFIRST_OID 1\nLAST_OID 10\n");
     let db = SeqDb::open(&names("t", "prot_v4"), SeqType::Protein).unwrap();
     assert_eq!(oids(&db), [0, 1, 2, 3, 4]);
     let walk = [0, 1, 2, 3, 4, 10];
-    assert_eq!(db.oid_walk().collect::<Vec<u32>>(), walk);
-    assert_eq!(db.oid_walk().collect::<Vec<u32>>(), walk);
+    assert_eq!(db.oid_walk().unwrap().collect::<Vec<u32>>(), walk);
+    assert_eq!(db.oid_walk().unwrap().collect::<Vec<u32>>(), walk);
     // FIRST_OID and LAST_OID of 2^31 or more are NCBI's negative ints: a negative first OID
     // keeps no OID, a negative last OID is no bound for the list and the end 0 of the range.
     write("l3g.pal", "DBLIST prot_v4\nLAST_OID 3000000000\n");
     let db = open("l3g").unwrap();
     assert_eq!((db.num_seqs(), db.ncbi_num_seqs()), (0, 10));
-    assert_eq!(db.oid_walk().collect::<Vec<u32>>(), [0]);
+    assert_eq!(db.oid_walk().unwrap().collect::<Vec<u32>>(), [0]);
     write("f3g.pal", "DBLIST prot_v4\nFIRST_OID 3000000000\n");
     let db = open("f3g").unwrap();
-    assert_eq!(db.oid_walk().count(), 0);
+    assert_eq!(db.oid_walk().unwrap().count(), 0);
     write(
         "f3l3g.pal",
         "DBLIST prot_v4\nFIRST_OID 3\nLAST_OID 3000000000\n",
     );
     let db = open("f3l3g").unwrap();
-    assert_eq!((db.num_seqs(), db.oid_walk().count()), (0, 0));
+    assert_eq!((db.num_seqs(), db.oid_walk().unwrap().count()), (0, 0));
     write("nest.pal", "DBLIST f3l3g\n");
     assert_eq!(oids(&open("nest").unwrap()), [2, 3, 4, 5, 6, 7, 8, 9]);
-    // FIRST_OID 2^31: NCBI's `INT_MIN--` gives INT_MAX, the range [N, N).
+    // FIRST_OID 2^31: NCBI's decrement of `INT_MIN` gives INT_MAX, the range [N, N).
     write("f31.pal", "DBLIST prot_old\nFIRST_OID 2147483648\n");
     let db = SeqDb::open(&names("f31", "prot_v4"), SeqType::Protein).unwrap();
     assert_eq!(oids(&db), Vec::<u32>::new());
-    assert_eq!(db.oid_walk().collect::<Vec<u32>>(), [10]);
+    assert_eq!(db.oid_walk().unwrap().collect::<Vec<u32>>(), [10]);
     write("f31p1.pal", "DBLIST prot_old\nFIRST_OID 2147483649\n");
     let db = SeqDb::open(&names("f31p1", "prot_v4"), SeqType::Protein).unwrap();
     assert_eq!(oids(&db), (10..20).collect::<Vec<u32>>());
-    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:191-234
+// (cited at `alias::alias_oids`): an OID list is ANDed after the node's range, relative to
+// each volume; with one the constructor scans the totals of the included OIDs
+// (`alias::needs_totals_scan`) and the counts are that scan's.
+#[test]
+fn alias_oid_lists_select_ncbis_oids() {
+    let dir = temp_dir("oidlist");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    copy_database("prot_old", &["pin", "psq", "phr"], &dir);
+    let write = |file: &str, bytes: &[u8]| std::fs::write(dir.join(file), bytes).unwrap();
+    let open = |name: &str| SeqDb::open(dir.join(name).to_str().unwrap(), SeqType::Protein);
+    let oids = |db: &SeqDb| {
+        (0..db.num_seqs())
+            .map(|at| db.oid(at).get())
+            .collect::<Vec<u32>>()
+    };
+    let lengths = |db: &SeqDb| {
+        (0..db.num_seqs())
+            .map(|at| u64::from(db.protein_length(at).unwrap()))
+            .sum::<u64>()
+    };
+    // OIDs 0, 2 and 9 of each volume.
+    write("m.msk", &[0, 0, 0, 9, 0b1010_0000, 0b0100_0000]);
+    write("o.pal", b"DBLIST prot_v4\nOIDLIST m.msk\n");
+    let db = open("o").unwrap();
+    assert_eq!(oids(&db), [0, 2, 9]);
+    assert_eq!(db.ncbi_num_seqs(), 3);
+    assert_eq!(db.total_length(), lengths(&db));
+    assert_eq!(db.included_length().unwrap(), lengths(&db));
+    // The scan's counts are printed; the walks of NSEQ and LENGTH are not made.
+    write("on.pal", b"DBLIST prot_v4\nOIDLIST m.msk\nNSEQ 5\n");
+    let db = open("on").unwrap();
+    assert_eq!((db.ncbi_num_seqs(), db.total_length()), (3, lengths(&db)));
+    // Relative to each volume.
+    write("v.pal", b"DBLIST prot_old prot_v4\nOIDLIST m.msk\n");
+    assert_eq!(oids(&open("v").unwrap()), [0, 2, 9, 10, 12, 19]);
+    // The node's range, then its list.
+    write("r.pal", b"DBLIST prot_v4\nOIDLIST m.msk\nFIRST_OID 2\n");
+    assert_eq!(oids(&open("r").unwrap()), [2, 9]);
+    // Two alias files over one volume: the union, with a range of another node.
+    write("g.pal", b"DBLIST prot_v4\nFIRST_OID 4\nLAST_OID 6\n");
+    write("u.pal", b"DBLIST o g\n");
+    let db = open("u").unwrap();
+    assert_eq!(oids(&db), [0, 2, 3, 4, 5, 9]);
+    assert_eq!(db.ncbi_num_seqs(), 6);
+    // A missing file is the constructor's error when it scans. Its path is the directory of the
+    // first volume, which NCBI names with its links followed (seqdbalias.cpp:851-862, 2001-2005).
+    write("x.pal", b"DBLIST prot_v4\nOIDLIST none.msk\n");
+    let missing = ncbi_dir(&dir)
+        .join("none.msk")
+        .to_str()
+        .unwrap()
+        .to_string();
+    let text = format!("To be memory mapped the file must exist: '{missing}'");
+    let error = open("x").unwrap_err();
+    assert!(
+        matches!(&error, SeqDbError::MemoryMap(message) if message == text.as_bytes()),
+        "{error}"
+    );
+    // NSEQ and LENGTH on the node end the scan: the error comes at the list's first use, and
+    // the first read of a sequence.
+    write(
+        "l.pal",
+        b"DBLIST prot_v4\nOIDLIST none.msk\nNSEQ 7\nLENGTH 70\n",
+    );
+    let mut db = open("l").unwrap();
+    assert_eq!((db.ncbi_num_seqs(), db.total_length()), (7, 70));
+    assert!(matches!(db.build_oid_list(), Err(SeqDbError::MemoryMap(_))));
+    assert!(matches!(db.oid_walk(), Err(SeqDbError::MemoryMap(_))));
+    // A sequence is read without the list (blastdbcmd `-ipg`), but not by a search.
+    assert!(db.volumes()[0].open_sequence_file().is_ok());
+    db.fail_search_reads_with_oid_list();
+    assert!(matches!(
+        db.volumes()[0].open_sequence_file(),
+        Err(SeqDbError::MemoryMap(_))
+    ));
+    // A node above them with NSEQ and LENGTH also ends it; one without does not.
+    write("ab.pal", b"DBLIST x\nNSEQ 1\nLENGTH 2\n");
+    assert_eq!(open("ab").unwrap().ncbi_num_seqs(), 1);
+    write("an.pal", b"DBLIST x\nNSEQ 1\n");
+    assert!(matches!(open("an"), Err(SeqDbError::MemoryMap(_))));
+    // The scan's error comes after a list (`restrict`), else before the walks of the counts.
+    let path = SearchPath::new(&dir, None, None);
+    let db = SeqDb::open_search_in(b"x", SeqType::Protein, &path).unwrap();
+    assert!(matches!(
+        db.check_alias_values(),
+        Err(SeqDbError::MemoryMap(_))
+    ));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:404-426
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-938
+/// A nucleotide alias file whose `OIDLIST` is missing, with `NSEQ` and a `LENGTH` of 0 (line RG
+/// T8n, review B1): a search's statistics read the length of OID 0 as NCBI's setup does
+/// (`GetSeqLength`, which builds no OID list), also after the open gave the search's reads the
+/// list's failure; the search's first read of a sequence meets that failure (NCBI BLAST+ 2.17.0:
+/// `BLAST engine error: Database memory map file error`, exit status 3, after the outfmt 0
+/// prolog; `tests/db_statistics_first_oid.rs` runs the programs).
+#[test]
+fn a_failing_oid_list_does_not_fail_the_statistics_read_of_oid_0() {
+    let dir = temp_dir("ol0");
+    copy_database("nucl_v4", &["nin", "nhr", "nsq"], &dir);
+    std::fs::write(
+        dir.join("ol0.nal"),
+        b"DBLIST nucl_v4\nOIDLIST missing.msk\nNSEQ 3\nLENGTH 0\n",
+    )
+    .unwrap();
+    let first = SeqDb::open(dir.join("nucl_v4").to_str().unwrap(), SeqType::Nucleotide)
+        .unwrap()
+        .nucleotide_length_i64(0)
+        .unwrap();
+    assert!(first > 0);
+    let path = SearchPath::new(&dir, None, None);
+    let mut db = SeqDb::open_search_in(b"ol0", SeqType::Nucleotide, &path).unwrap();
+    assert_eq!((db.ncbi_num_seqs(), db.total_length()), (3, 0));
+    db.fail_search_reads_with_oid_list();
+    assert_eq!(db.statistics_numbers().unwrap(), (first, 1));
+    let error = db.volumes()[0].open_sequence_file().unwrap_err();
+    assert_eq!(
+        error.ncbi_preliminary_message().as_deref(),
+        Some(b"Database memory map file error".as_slice()),
+        "{error}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:191-294
+// (cited at `alias::OidSet::intersect_with`): an OID list over sub-nodes whose union is a bit
+// array that starts at another OID or has other bytes than the list's keeps the union's OIDs up
+// to the list's last OID (NCBI 2.17.0, probes B1 of review A of line RG D1b-1); the same start
+// and bytes are ANDed.
+#[test]
+fn oid_lists_over_unions_of_ranges_keep_ncbis_oids() {
+    let dir = temp_dir("oidlist-union");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    let write = |file: &str, bytes: &[u8]| std::fs::write(dir.join(file), bytes).unwrap();
+    let oids = |name: &str| {
+        let db = SeqDb::open(dir.join(name).to_str().unwrap(), SeqType::Protein).unwrap();
+        (0..db.num_seqs())
+            .map(|at| db.oid(at).get())
+            .collect::<Vec<u32>>()
+    };
+    write("c1.pal", b"DBLIST prot_v4\nFIRST_OID 2\nLAST_OID 4\n");
+    write("c2.pal", b"DBLIST prot_v4\nFIRST_OID 8\nLAST_OID 10\n");
+    write("d1.pal", b"DBLIST prot_v4\nFIRST_OID 1\nLAST_OID 2\n");
+    write("d2.pal", b"DBLIST prot_v4\nFIRST_OID 5\nLAST_OID 6\n");
+    write("e2.pal", b"DBLIST prot_v4\nFIRST_OID 9\nLAST_OID 10\n");
+    // The union of OIDs 1-3 and 7-9 is a bit array over OIDs 1-9.
+    write("m2.msk", &[0, 0, 0, 9, 0b0010_0000, 0]);
+    write("m8.msk", &[0, 0, 0, 9, 0, 0b1000_0000]);
+    write("m29.msk", &[0, 0, 0, 9, 0b0010_0000, 0b0100_0000]);
+    write("m0.msk", &[0, 0, 0, 9, 0, 0]);
+    for (mask, kept) in [
+        ("m2", &[1, 2][..]),
+        ("m8", &[1, 2, 3, 7, 8]),
+        ("m29", &[1, 2, 3, 7, 8, 9]),
+        ("m0", &[]),
+    ] {
+        write(
+            &format!("p{mask}.pal"),
+            format!("DBLIST c1 c2\nOIDLIST {mask}.msk\n").as_bytes(),
+        );
+        assert_eq!(oids(&format!("p{mask}")), kept, "{mask}");
+    }
+    // OIDs 0-1 and 4-5: a bit array of 1 byte from OID 0, the list's has 2.
+    write("m4.msk", &[0, 0, 0, 9, 0b0000_1000, 0]);
+    write("q.pal", b"DBLIST d1 d2\nOIDLIST m4.msk\n");
+    assert_eq!(oids("q"), [0, 1, 4]);
+    // OIDs 0-1 and 8-9: the bit array of the list's start and bytes, ANDed.
+    write("m19.msk", &[0, 0, 0, 9, 0b0100_0000, 0b0100_0000]);
+    write("r.pal", b"DBLIST d1 e2\nOIDLIST m19.msk\n");
+    assert_eq!(oids("r"), [1, 9]);
+    // A range that ends before the union's bit array (OIDs 5 and 7): NCBI clears bits below the
+    // array and crashes where it builds the list (probes D1a_P, D1a_R); one that starts past the
+    // array inside its byte keeps no OID (D1a_Q).
+    write("c3.pal", b"DBLIST prot_v4\nFIRST_OID 6\nLAST_OID 6\n");
+    write("c4.pal", b"DBLIST prot_v4\nFIRST_OID 8\nLAST_OID 8\n");
+    write("pb.pal", b"DBLIST c3 c4\nFIRST_OID 1\nLAST_OID 3\n");
+    let db = SeqDb::open(dir.join("pb").to_str().unwrap(), SeqType::Protein).unwrap();
+    let error = db.build_oid_list().unwrap_err();
+    assert!(error.ncbi_crashes(), "{error}");
+    // The alias file under the name NCBI resolves it to, its links followed (`ncbi_dir`).
+    assert!(
+        error
+            .to_string()
+            .starts_with(&format!("{}:", ncbi_dir(&dir).join("pb.pal").display())),
+        "{error}"
+    );
+    write("pa.pal", b"DBLIST c3 c4\nFIRST_OID 10\nLAST_OID 10\n");
+    assert_eq!(oids("pa"), []);
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:709-719
+// (cited at `SeqDbError::memory_map_message`): an OID list file that cannot be opened is NCBI's
+// NCBI tests the whole message of a file it cannot map for "Too many open files", also a missing
+// file's, which names its path (review B of line RG D1b-1, N2).
+#[test]
+fn a_memory_map_message_naming_too_many_open_files_is_ncbis_emfile_text() {
+    let error = SeqDbError::MemoryMap(
+        b"To be memory mapped the file must exist: '/x/Too many open files.msk'".to_vec(),
+    );
+    assert_eq!(
+        error.ncbi_message().as_deref(),
+        Some(b"Too many open files, please raise the open file limit".as_slice())
+    );
+    let message = error.ncbi_request_message().unwrap();
+    assert!(throw_site(&message).is_none());
+}
+
+// A failed integrity check is a `CSeqDBException` that NCBI's guess of the type catches, and a
+// refusal of LOSAT's is not (review B of line RG D1b-1, S1).
+#[test]
+fn integrity_errors_are_ncbis_seqdb_exceptions_and_refusals_are_not() {
+    let integrity = SeqDbError::Integrity {
+        path: PathBuf::from("h4.msk"),
+        message: "header alone".to_string(),
+        assert: Some(super::SeqDbAssert {
+            cond: "start < end",
+            file: "include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp",
+            line: 128,
+        }),
+    };
+    assert!(integrity.is_seqdb_exception());
+    let exc = integrity.integrity_exception().unwrap();
+    let text = String::from_utf8(exc.ncbi_what()).unwrap();
+    assert!(text.contains("seqdbatlas.cpp\", line 77"), "{text}");
+    assert!(text.contains("Validation failed: [start < end]"), "{text}");
+    assert!(text.contains("seqdbfile.hpp:128"), "{text}");
+    // The check whose NCBI text a frozen file holds keeps NCBI's text, which the report writes in
+    // the word table's words; another check is `Validation failed: ` and its sentence.
+    let what = String::from_utf8(exc.what()).unwrap();
+    assert!(
+        what.contains("Validation failed: a range of bytes read from a database file is empty"),
+        "{what}"
+    );
+    assert!(!what.contains("[start < end]"), "{what}");
+    let other = SeqDbError::Integrity {
+        path: PathBuf::from("h4.msk"),
+        message: "header alone".to_string(),
+        assert: Some(super::SeqDbAssert {
+            cond: "m_Length >= end",
+            file: "include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp",
+            line: 129,
+        }),
+    };
+    let exc = other.integrity_exception().unwrap();
+    let text = String::from_utf8(exc.ncbi_what()).unwrap();
+    assert!(text.contains("Validation failed: header alone\n"), "{text}");
+    assert!(!text.contains("[m_Length"), "{text}");
+    assert!(!text.contains("seqdbfile.hpp"), "{text}");
+    let refusal = SeqDbError::NcbiCrashes {
+        path: PathBuf::from("e.msk"),
+        message: "empty".to_string(),
+    };
+    assert!(!refusal.is_seqdb_exception());
+    assert!(SeqDbError::MemoryMap(b"x".to_vec()).is_seqdb_exception());
+}
+
+// `CMemoryFile` text (probe S2 of review A of line RG D1b-1).
+#[cfg(unix)]
+#[test]
+fn an_unreadable_oid_list_file_is_ncbis_memory_map_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("oidlist-perm");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    let mask = dir.join("np.msk");
+    std::fs::write(&mask, [0, 0, 0, 9, 0xFF, 0xC0]).unwrap();
+    std::fs::set_permissions(&mask, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&mask).is_ok() {
+        // A user that reads any file (root) cannot see the error.
+        std::fs::set_permissions(&mask, std::fs::Permissions::from_mode(0o600)).unwrap();
+        return;
+    }
+    std::fs::write(dir.join("np.pal"), b"DBLIST prot_v4\nOIDLIST np.msk\n").unwrap();
+    let error = SeqDb::open(dir.join("np").to_str().unwrap(), SeqType::Protein).unwrap_err();
+    // The list beside the alias file, in the directory NCBI names with its links followed
+    // (seqdbalias.cpp:325-335, 2001-2005).
+    let text = format!(
+        "CMemoryFile: Cannot memory map file '{}':Permission denied",
+        ncbi_dir(&dir).join("np.msk").display()
+    );
+    assert_eq!(error.ncbi_request_message().unwrap(), text.as_bytes());
+    assert_eq!(
+        error.ncbi_message().unwrap(),
+        format!("Database memory map file error - {text}").as_bytes()
+    );
+    assert_eq!(
+        error.ncbi_search_message(),
+        Some("Database memory map file error")
+    );
+    let site = throw_site(text.as_bytes()).unwrap();
+    assert_eq!(
+        (site.line, site.function),
+        (718, Some("ncbi::CSeqDBFileMemMap::Init"))
+    );
+    std::fs::set_permissions(&mask, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 #[test]
 fn invalid_databases_give_ncbis_errors() {
     let error = open_error("alias_mixed", SeqType::Protein);
     assert!(
-        matches!(&error, SeqDbError::Format { message, .. }
-            if message == "DB list contains both Version 4 and Version 5 dbs"),
+        matches!(&error, SeqDbError::MixedVersions { .. })
+            && error.ncbi_message().as_deref() == Some(MIXED_VERSIONS.as_bytes()),
         "{error}"
     );
     let error = open_error("alias_loop_a", SeqType::Protein);
@@ -1081,27 +1488,27 @@ fn invalid_databases_give_ncbis_errors() {
     );
     let error = open_error("alias_empty", SeqType::Protein);
     assert!(
-        matches!(&error, SeqDbError::Format { message, .. }
-            if message.starts_with("No database names were found in alias file [")),
+        matches!(&error, SeqDbError::NotFound(message)
+            if message.starts_with(b"No database names were found in alias file [")),
         "{error}"
     );
     let error = open_error("alias_missing", SeqType::Protein);
     assert!(
         matches!(&error, SeqDbError::NotFound(message)
-            if message.starts_with("Could not find volume or alias file (no_such_volume) referenced in alias file (")),
+            if message.starts_with(b"Could not find volume or alias file (no_such_volume) referenced in alias file (")),
         "{error}"
     );
     let error = open_error("no_such_database", SeqType::Protein);
     assert!(
         matches!(&error, SeqDbError::NotFound(message)
-            if message.starts_with("No alias or index file found for protein database [")),
+            if message.starts_with(b"No alias or index file found for protein database [")),
         "{error}"
     );
     // A protein database asked for as nucleotide has no .nin file.
     let error = open_error("prot_v4", SeqType::Nucleotide);
     assert!(
         matches!(&error, SeqDbError::NotFound(message)
-            if message.starts_with("No alias or index file found for nucleotide database [")),
+            if message.starts_with(b"No alias or index file found for nucleotide database [")),
         "{error}"
     );
 }
@@ -1113,7 +1520,7 @@ fn index_file_errors() {
     let index = IndexFile::parse(&bytes, SeqType::Protein, &path).unwrap();
     assert_eq!(index.num_oids, 10);
     assert_eq!(index.volume_length, 801);
-    assert_eq!(index.max_length, 300);
+    assert_eq!(index.max_length().unwrap(), 300);
     assert_eq!(index.title, b"LOSAT seqdb fixture, protein, version 4");
     assert_eq!(index.sequence_range(0).unwrap(), (1, 63));
     assert_eq!(index.ambiguity_range(0).unwrap(), None);
@@ -1132,20 +1539,57 @@ fn index_file_errors() {
         message(IndexFile::parse(&version3, SeqType::Protein, &path)),
         "Error: Not a valid version 4 or 5 database."
     );
-    for cut in [0, 3, 20, bytes.len() - 1] {
-        assert!(
-            message(IndexFile::parse(&bytes[..cut], SeqType::Protein, &path))
-                .starts_with("index file ends inside a field")
-        );
-    }
-    // Offsets that go backwards.
+    // A 0-byte index has no page: NCBI maps it as a null pointer and crashes, LOSAT refuses it
+    // (`SeqDbError::NcbiCrashes`, the one refusal of every reader); a 3-byte index reads zeros
+    // from its first 4 KiB page and fails the version check; 20 bytes and len-1 read zero-filled
+    // fields inside the 4 KiB page.
+    assert!(matches!(
+        IndexFile::parse(&bytes[..0], SeqType::Protein, &path),
+        Err(SeqDbError::NcbiCrashes { message, .. })
+            if message == "the index file has no bytes, which NCBI maps as a null pointer"
+    ));
+    assert_eq!(
+        message(IndexFile::parse(&bytes[..3], SeqType::Protein, &path)),
+        "Error: Not a valid version 4 or 5 database."
+    );
+    let cut20 = IndexFile::parse(&bytes[..20], SeqType::Protein, &path).unwrap();
+    assert_eq!(cut20.num_oids, 0);
+    let cutm1 = IndexFile::parse(&bytes[..bytes.len() - 1], SeqType::Protein, &path).unwrap();
+    assert_eq!(cutm1.num_oids, 10);
+    // An index whose offset arrays pass the mapped 4 KiB page opens, as NCBI's constructor reads
+    // none of them (line RG item T8k); an entry past the page is refused where it is read.
+    let mut past_page = bytes.clone();
+    // num_oids is right after version (4), seqtype (4), title (4+39), date (4+25) -> offset 80.
+    let num_oids_at = 4 + 4 + (4 + index.title.len()) + (4 + index.date.len());
+    past_page[num_oids_at..num_oids_at + 4].copy_from_slice(&2000u32.to_be_bytes());
+    let past = IndexFile::parse(&past_page, SeqType::Protein, &path).unwrap();
+    assert_eq!(past.num_oids, 2000);
+    // The header array starts at 96: its entries up to 999 lie inside the page.
+    assert_eq!(
+        past.header_range(0).unwrap(),
+        index.header_range(0).unwrap()
+    );
+    let refused = |result: Result<(u64, u64), SeqDbError>, at: u64| match result {
+        Err(SeqDbError::Unsupported { message, .. }) => assert_eq!(
+            message,
+            format!(
+                "the index file ends inside its offset arrays (8 bytes wanted at offset {at}, \
+                 the file has 184 bytes) and NCBI BLAST+'s mapping of it ends at 4096: NCBI \
+                 reads memory past its mapping there, whose bytes, or whether NCBI faults, \
+                 depend on its memory map"
+            )
+        ),
+        other => panic!("{other:?}"),
+    };
+    refused(past.header_range(999), 4092);
+    refused(past.sequence_range(0), 8100);
+    // Offsets that go backwards are accepted by CSeqDBIdxFile and returned as stored.
     let mut backwards = bytes.clone();
     let last = backwards.len() - 4;
     backwards[last..].copy_from_slice(&0u32.to_be_bytes());
-    assert!(
-        message(IndexFile::parse(&backwards, SeqType::Protein, &path))
-            .contains("not in ascending order")
-    );
+    let backwards_idx = IndexFile::parse(&backwards, SeqType::Protein, &path).unwrap();
+    let (start, end) = backwards_idx.sequence_range(9).unwrap();
+    assert!(end < start, "expected end < start, got ({start}, {end})");
 
     let path = fixture_dir().join("db/nucl_v5.nin");
     let bytes = std::fs::read(&path).unwrap();
@@ -1156,15 +1600,8 @@ fn index_file_errors() {
     assert_eq!(index.ambiguity_range(0).unwrap(), Some((12, 12)));
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-seqdb-{tag}-{}-{}",
-        crate::utils::test_dir::process_id(),
-        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir(tag: &str) -> crate::utils::test_dir::TempDir {
+    crate::utils::test_dir::TempDir::unique(&format!("seqdb-{tag}"))
 }
 
 fn copy_database(name: &str, exts: &[&str], dir: &Path) {
@@ -1196,25 +1633,34 @@ fn column_files_and_missing_files() {
         let error = db.read_sequence(0).unwrap_err();
         assert!(
             matches!(&error, SeqDbError::NotFound(message)
-                if message.starts_with("Error: File (") && message.ends_with("prot_v4.psq) not found.")),
+                if message.starts_with(b"Error: File (") && message.ends_with(b"prot_v4.psq) not found.")),
             "{error}"
         );
     }
 
-    // A sequence file cut short: a format error, not a read past the end.
+    // A sequence file cut short inside its last 4 KiB page reads zero-filled bytes, matching
+    // NCBI's memory-mapped page; a range past the mapped 4 KiB page gives a format error.
     copy_database("prot_v4", &["psq"], &dir);
     let whole = std::fs::read(dir.join("prot_v4.psq")).unwrap();
     std::fs::write(dir.join("prot_v4.psq"), &whole[..whole.len() - 5]).unwrap();
     {
         let db = SeqDb::open(&name, SeqType::Protein).unwrap();
         assert!(db.read_sequence(0).is_ok());
+        let seq9 = db.read_sequence(9).unwrap();
+        assert!(seq9.protein(0).ends_with(&[0, 0, 0, 0]));
+    }
+    let mut pin = std::fs::read(dir.join("prot_v4.pin")).unwrap();
+    let last = pin.len() - 4;
+    pin[last..].copy_from_slice(&8192u32.to_be_bytes());
+    std::fs::write(dir.join("prot_v4.pin"), &pin).unwrap();
+    {
+        let db = SeqDb::open(&name, SeqType::Protein).unwrap();
         assert!(matches!(
             db.read_sequence(9),
             Err(SeqDbError::Format { message, .. }) if message.contains("passes the end of the file")
         ));
     }
     // The databases are closed before their files are removed (Windows).
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -1233,7 +1679,91 @@ fn an_alias_that_names_itself_reads_the_volume_beside_it() {
         assert_eq!(db.title(), b"through the alias");
         assert_eq!(db.num_seqs(), 10);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// NCBI keeps the values in a `map<string, string>` (`m_Values`, seqdbalias.hpp:938): the pairs
+// in the order of their keys' bytes.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:400-449
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:689-710
+// NCBI reads the bytes of an alias file as they are (`std::string`): a NUL byte or a byte that
+// is not UTF-8 stays in a name or a value, a carriage return ends a line as a newline does
+// (`SEQDB_ISEOL`, seqdbgeneral.hpp:192), and a line of one NUL byte is a key without a value.
+#[test]
+fn alias_lines_keep_the_bytes_that_are_not_text() {
+    let values = test_read_values(b"K\x00ey v\x00al\xff \rK\xfe\t1\n\x00\n\xffDBLIST x\r\r");
+    let pairs: Vec<(&[u8], &[u8])> = values
+        .iter()
+        .map(|(k, v)| (k.as_slice(), v.as_slice()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            (b"\x00".as_slice(), b"".as_slice()),
+            (b"K\x00ey".as_slice(), b"v\x00al\xff".as_slice()),
+            (b"K\xfe".as_slice(), b"1".as_slice()),
+            (b"\xffDBLIST".as_slice(), b"x".as_slice()),
+        ]
+    );
+}
+
+// RL4 s48 (2026-12-10): a large file that is not an alias file (a running program read as the
+// alias file of `blastdb_aliastool -logfile`) has many lines whose first words differ. A search
+// through the keys read so far for each line made the read take the square of the lines (a
+// debug build: 1 MiB of such lines 25.7 s, 16 MiB of random bytes 57.2 s); NCBI's map
+// (`m_Values`, seqdbalias.cpp:446-449) takes O(log n) a line, and LOSAT's match of each key with
+// the keys it reads one step a line. 400,000 distinct keys take well under a second this way in a
+// test build, and the square search 8e10 comparisons, minutes on any machine (100,000 took
+// 8.3 s): the bound is that far from both. The last `DBLIST` is the one kept.
+#[test]
+fn a_large_file_of_distinct_keys_is_read_without_a_search_per_line() {
+    let lines = 400_000u32;
+    let mut bytes = Vec::with_capacity(lines as usize * 11 + 18);
+    for i in 0..lines {
+        bytes.extend_from_slice(format!("K{i:09}\n").as_bytes());
+        if i == lines / 2 {
+            bytes.extend_from_slice(b"DBLIST a\n");
+        }
+    }
+    bytes.extend_from_slice(b"DBLIST b\n");
+    let start = std::time::Instant::now();
+    let dblist = test_read_value(&bytes, b"DBLIST");
+    let took = start.elapsed();
+    assert_eq!(dblist.as_deref(), Some(b"b".as_slice()));
+    assert_eq!(test_read_value(&bytes, b"K000123456"), None);
+    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:740-752
+// A file of random bytes given as an alias file names no database: NCBI's
+// `No database names were found in alias file [<path>].`
+#[test]
+fn a_file_of_random_bytes_as_an_alias_file_names_no_database() {
+    let dir = temp_dir("alias-random");
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let bytes: Vec<u8> = (0..65_536)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        })
+        .collect();
+    let bytes: Vec<u8> = [b"#\x00\r".as_slice(), &bytes].concat();
+    std::fs::write(dir.join("junk.nal"), &bytes).unwrap();
+    let name = dir.join("junk");
+    let name = name.to_str().unwrap();
+    let error = match SeqDb::open(name, SeqType::Nucleotide) {
+        Ok(_) => panic!("junk opened"),
+        Err(error) => error,
+    };
+    let expected = format!(
+        "No database names were found in alias file [{}].",
+        ncbi_dir(&dir).join("junk").display()
+    );
+    assert!(
+        matches!(&error, SeqDbError::NotFound(message) if message == expected.as_bytes()),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1248,9 +1778,9 @@ fn alias_lines_are_read_as_ncbi_reads_them() {
     assert_eq!(
         pairs,
         [
-            (b"TITLE".as_slice(), b"again".as_slice()),
             (b"DBLIST".as_slice(), b"\"a b\" c".as_slice()),
             (b"KEY".as_slice(), b"".as_slice()),
+            (b"TITLE".as_slice(), b"again".as_slice()),
         ]
     );
     assert_eq!(
@@ -1262,7 +1792,7 @@ fn alias_lines_are_read_as_ncbi_reads_them() {
         test_split_quoted(b"\"open quote", false),
         [b"open quote".as_slice()]
     );
-    // The reports keep the quotes (`SeqDB_SplitQuoted(..., true)`), and NCBI's `i++` past a
+    // The reports keep the quotes (`SeqDB_SplitQuoted` with true), and NCBI's step of `i` past a
     // closing quote also skips the byte after it.
     assert_eq!(
         test_split_quoted(b"\"a b\" \"c\"", true),
@@ -1279,14 +1809,17 @@ fn alias_lines_are_read_as_ncbi_reads_them() {
     // The names the reports open alone: white space at their ends dropped, empty ones left
     // out (probe DI-8f K01, K02: `<db>` of XML2).
     assert_eq!(
-        super::alias::report_names(" db/n5t  db/nc5 "),
-        ["db/n5t", "db/nc5"]
+        super::alias::report_names(b" db/n5t  db/nc5 "),
+        [b"db/n5t".to_vec(), b"db/nc5".to_vec()]
     );
     assert_eq!(
-        super::alias::report_names("\"db/n5t\" \"db/nc5\""),
-        ["\"db/n5t\"", "\"db/nc5\""]
+        super::alias::report_names(b"\"db/n5t\" \"db/nc5\""),
+        [b"\"db/n5t\"".to_vec(), b"\"db/nc5\"".to_vec()]
     );
-    assert_eq!(super::alias::report_names("a\t b"), ["a", "b"]);
+    assert_eq!(
+        super::alias::report_names(b"a\t b"),
+        [b"a".to_vec(), b"b".to_vec()]
+    );
 }
 
 /// BER bytes of one `Blast-def-line-set` with one definition line.
@@ -1348,6 +1881,58 @@ fn the_taxid_of_a_definition_line_is_read_apart() {
         .unwrap();
     record.drain(at..at + 7);
     assert_eq!(decode_defline_taxids(&record, path, 5).unwrap(), [0]);
+}
+
+/// NCBI's Seq-align builder takes the ids of every definition line and makes no Seq-align of a
+/// sequence whose lines hold none (`holds_a_seqid`, line RG D1c-1c-b): the walk stops at the
+/// first Seq-id, wherever its line is, and skips the other members by their lengths.
+#[test]
+fn a_record_holds_a_seqid_where_any_line_has_one() {
+    let path = Path::new("test.phr");
+    let with_id = defline_record(b"a title", &bl_ord_id(&[0x05]));
+    let without = defline_record(b"no id", &[]);
+    assert!(holds_a_seqid(&with_id, path).unwrap());
+    assert!(!holds_a_seqid(&without, path).unwrap());
+    // Two lines in one set: the inner `Blast-def-line` of each record, either order.
+    let line = |record: &[u8]| record[2..record.len() - 2].to_vec();
+    let set = |lines: &[&[u8]]| {
+        let mut record = vec![0x30, 0x80];
+        for one in lines {
+            record.extend_from_slice(&line(one));
+        }
+        record.extend_from_slice(&[0, 0]);
+        record
+    };
+    assert!(holds_a_seqid(&set(&[&without, &with_id]), path).unwrap());
+    assert!(holds_a_seqid(&set(&[&with_id, &without]), path).unwrap());
+    assert!(!holds_a_seqid(&set(&[&without, &without]), path).unwrap());
+    // A line without a title member; definite lengths (NCBI reads both forms).
+    assert!(!holds_a_seqid(&[0x30, 0x06, 0x30, 0x04, 0xa1, 0x02, 0x30, 0x00], path).unwrap());
+    assert!(holds_a_seqid(
+        &[0x30, 0x0b, 0x30, 0x09, 0xa1, 0x07, 0x30, 0x05, 0xab, 0x03, 0x02, 0x01, 0x07],
+        path
+    )
+    .unwrap());
+    // A line without its mandatory `seqid` member (a title only; a title and then a taxid; no
+    // member) or with a member out of order fails NCBI's read check: the full read reports it,
+    // so the walk counts it as holding one, even after a line whose list is empty.
+    let title_only = [
+        0x30, 0x80, 0x30, 0x80, 0xa0, 0x80, 0x1a, 0x01, b't', 0, 0, 0, 0, 0, 0,
+    ];
+    assert!(holds_a_seqid(&title_only, path).unwrap());
+    assert!(holds_a_seqid(&set(&[&without, &title_only]), path).unwrap());
+    let title_taxid = [
+        0x30, 0x0c, 0x30, 0x0a, 0xa0, 0x03, 0x1a, 0x01, b't', 0xa2, 0x03, 0x02, 0x01, 0x07,
+    ];
+    assert!(holds_a_seqid(&title_taxid, path).unwrap());
+    assert!(holds_a_seqid(&[0x30, 0x02, 0x30, 0x00], path).unwrap());
+    let taxid_then_ids = [
+        0x30, 0x0b, 0x30, 0x09, 0xa2, 0x03, 0x02, 0x01, 0x07, 0xa1, 0x02, 0x30, 0x00,
+    ];
+    assert!(holds_a_seqid(&taxid_then_ids, path).unwrap());
+    // An empty record is read as before; one cut short is the reader's error.
+    assert!(holds_a_seqid(&[], path).unwrap());
+    assert!(holds_a_seqid(&without[..without.len() - 4], path).is_err());
 }
 
 #[test]
@@ -1416,48 +2001,130 @@ fn header_records_are_decoded() {
             .unwrap_err()
             .is_parsed_seqids());
     }
-    // A damaged record with such an id is a parsed one here; its error comes from the decoder of
-    // every Seq-id (`decode_full`), when a report reads it, as for any other parsed Seq-id.
+    // A record with bytes after the set and such an id is a parsed one here; the bytes after the
+    // set are not read, as NCBI's `EndOfRead` does not (line RG item T5d).
     let mut trailing = defline_record(b"title", &bl_ord_id(&[5]));
     trailing.push(0);
     assert!(decode_defline_set(&trailing, path, 0)
         .unwrap_err()
         .is_parsed_seqids());
-    assert!(matches!(
-        decode_defline_set(&trailing, path, 5),
-        Err(SeqDbError::Format { .. })
-    ));
+    assert!(decode_defline_set(&trailing, path, 5).is_ok());
     // A negative ordinal id, a cut record, bytes after the record.
     assert!(matches!(
         decode(&defline_record(b"title", &bl_ord_id(&[0xff]))),
         Err(SeqDbError::Format { .. })
     ));
+    // A cut record is NCBI's error of its stream's end (`HandleEOF`, line RG item T5d).
     for cut in 1..first.len() {
         assert!(
-            matches!(decode(&first[..cut]), Err(SeqDbError::Format { .. })),
+            matches!(decode(&first[..cut]), Err(SeqDbError::Ncbi(_))),
             "record cut at {cut}"
         );
     }
     let mut trailing = first.clone();
     trailing.push(0);
-    assert!(matches!(decode(&trailing), Err(SeqDbError::Format { .. })));
+    assert_eq!(decode(&trailing).unwrap(), decode(&first).unwrap());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:117-139
+// (`alias::gi_mask_list`).
+/// `MASKLIST` in the alias file of a database given as one name makes its filtering algorithms
+/// the GI masks it names (ids 0 to N-1 in its order, no file read before one is asked for); over
+/// it in another alias file, or with the database named twice, it is passed over.
+#[test]
+fn masklist_names_the_gi_masks_of_a_database_of_one_name() {
+    let dir = temp_dir("masklist");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    std::fs::write(
+        dir.join("gm.pal"),
+        "TITLE t\nDBLIST prot_v4\nMASKLIST a b \n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("over.pal"), "TITLE o\nDBLIST gm\n").unwrap();
+    let name = dir.join("gm").to_str().unwrap().to_string();
+    let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+    let algorithms = db.mask_algorithms().unwrap();
+    assert_eq!(algorithms.ids(), vec![0, 1]);
+    assert_eq!(algorithms.id_of(b"b"), Ok(1));
+    let table = "\nAvailable filtering algorithm(s):\n\nAlgorithm ID  Algorithm name                          \n    0         a                                       \n    1         b                                       \n";
+    assert_eq!(
+        algorithms.id_of(b"dust"),
+        Err(format!("Filtering algorithm dust does not exist.\n{table}").into_bytes())
+    );
+    // The files are looked for along the search path (here the current directory), where
+    // there are none.
+    let error = algorithms.details(0).unwrap_err();
+    assert_eq!(
+        error.ncbi_message().as_deref(),
+        Some(b"Could not open gi-mask index files.".as_slice())
+    );
+    match algorithms.details(2).unwrap_err() {
+        SeqDbError::Range(text) => {
+            assert_eq!(
+                text,
+                format!("Filtering algorithm ID 2 does not exist.\n{table}")
+            )
+        }
+        other => panic!("{other}"),
+    }
+    let over = dir.join("over").to_str().unwrap().to_string();
+    let twice = format!("{name} {name}");
+    for passed_over in [over.as_str(), twice.as_str()] {
+        let db = SeqDb::open(passed_over, SeqType::Protein).unwrap();
+        assert!(
+            db.mask_algorithms().unwrap().ids().is_empty(),
+            "{passed_over}"
+        );
+    }
+}
+
+/// A `MASKLIST` name that is not UTF-8 is its bytes, as NCBI's `std::string` is: the name finds
+/// its id, and NCBI's names table keeps its bytes, padded to 40 bytes (item K10a of line RG; the
+/// files of such a name: `tests/non_utf8_names`, `K10_bd_gimask_*`).
+#[test]
+fn a_masklist_name_not_utf8_is_read_by_its_bytes() {
+    let dir = temp_dir("masklist-bytes");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    std::fs::write(
+        dir.join("gm.pal"),
+        b"TITLE t\nDBLIST prot_v4\nMASKLIST a \xff\n".as_slice(),
+    )
+    .unwrap();
+    let name = dir.join("gm").to_str().unwrap().to_string();
+    let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+    assert_eq!(db.num_seqs(), 10);
+    let algorithms = db.mask_algorithms().unwrap();
+    assert_eq!(algorithms.ids(), vec![0, 1]);
+    assert_eq!(algorithms.id_of(b"\xff"), Ok(1));
+    let table = [
+        b"\nAvailable filtering algorithm(s):\n\nAlgorithm ID  Algorithm name".as_slice(),
+        &[b' '; 26],
+        b"\n    0         a",
+        &[b' '; 39],
+        b"\n    1         \xff",
+        &[b' '; 39],
+        b"\n",
+    ]
+    .concat();
+    assert_eq!(
+        algorithms.id_of(b"dust"),
+        Err([
+            b"Filtering algorithm dust does not exist.\n".as_slice(),
+            &table
+        ]
+        .concat())
+    );
 }
 
 #[test]
-fn every_filtering_alias_key_is_rejected() {
+fn alias_filter_keys_open_or_refuse_as_ncbi() {
     let dir = temp_dir("keys");
     copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    copy_database("prot_v5", &["pin", "psq", "phr", "pdb"], &dir);
     let name = dir.join("keyed").to_str().unwrap().to_string();
-    for key in [
-        "GILIST",
-        "TILIST",
-        "SEQIDLIST",
-        "TAXIDLIST",
-        "OIDLIST",
-        "MEMB_BIT",
-        "MASKLIST",
-        "OID_MASK_TYPE",
-    ] {
+    // The id lists are read: a missing file is NCBI's memory map error, and a version 4
+    // database reads no TAXIDLIST (it still makes NCBI scan the totals).
+    for key in ["GILIST", "TILIST", "SEQIDLIST"] {
         std::fs::write(
             dir.join("keyed.pal"),
             format!("TITLE t\nDBLIST prot_v4\n{key} 1\n"),
@@ -1465,9 +2132,66 @@ fn every_filtering_alias_key_is_rejected() {
         .unwrap();
         let error = SeqDb::open(&name, SeqType::Protein).unwrap_err();
         assert!(
-            matches!(&error, SeqDbError::Unsupported { message, .. } if message.contains(key)),
+            matches!(&error, SeqDbError::MemoryMap(message)
+                if String::from_utf8_lossy(message)
+                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR))),
             "{key}: {error}"
         );
+    }
+    std::fs::write(
+        dir.join("keyed.pal"),
+        "TITLE t\nDBLIST prot_v4\nTAXIDLIST 1\n",
+    )
+    .unwrap();
+    assert_eq!(SeqDb::open(&name, SeqType::Protein).unwrap().num_seqs(), 10);
+    // On a version 5 database, GILIST, TILIST, SEQIDLIST and TAXIDLIST are all read (a missing
+    // file is NCBI's memory map error).
+    let name_v5 = dir.join("keyed_v5").to_str().unwrap().to_string();
+    for key in ["GILIST", "TILIST"] {
+        std::fs::write(
+            dir.join("keyed_v5.pal"),
+            format!("TITLE t\nDBLIST prot_v5\n{key} 1\n"),
+        )
+        .unwrap();
+        let error = SeqDb::open(&name_v5, SeqType::Protein).unwrap_err();
+        assert!(
+            matches!(&error, SeqDbError::MemoryMap(message)
+                if String::from_utf8_lossy(message)
+                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR))),
+            "v5 {key}: {error}"
+        );
+    }
+    for key in ["SEQIDLIST", "TAXIDLIST"] {
+        std::fs::write(
+            dir.join("keyed_v5.pal"),
+            format!("TITLE t\nDBLIST prot_v5\n{key} 1\n"),
+        )
+        .unwrap();
+        let error = SeqDb::open(&name_v5, SeqType::Protein).unwrap_err();
+        assert!(
+            matches!(&error, SeqDbError::Ncbi(_))
+                && error
+                    .to_string()
+                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR)),
+            "v5 {key}: {error}"
+        );
+    }
+    // MASKLIST is read (the GI-indexed masks, `gi_mask_list`); MEMB_BIT is read on both v4 and
+    // v5 and enables definition-line filtering (`drops_lineless_hits`) when non-zero.
+    for (alias_file, db_name, base) in [
+        ("keyed.pal", &name, "prot_v4"),
+        ("keyed_v5.pal", &name_v5, "prot_v5"),
+    ] {
+        for (bit, drops) in [(1, true), (0, false)] {
+            std::fs::write(
+                dir.join(alias_file),
+                format!("TITLE t\nDBLIST {base}\nMEMB_BIT {bit}\n"),
+            )
+            .unwrap();
+            let db = SeqDb::open(db_name, SeqType::Protein).unwrap();
+            assert_eq!(db.num_seqs(), 10);
+            assert_eq!(db.drops_lineless_hits(), drops);
+        }
     }
     // Keys NCBI's CSeqDB does not apply are ignored: an unknown key, MAX_SEQ_LENGTH and
     // VDBLIST.
@@ -1477,7 +2201,10 @@ fn every_filtering_alias_key_is_rejected() {
     )
     .unwrap();
     assert_eq!(
-        SeqDb::open(&name, SeqType::Protein).unwrap().max_length(),
+        SeqDb::open(&name, SeqType::Protein)
+            .unwrap()
+            .max_length()
+            .unwrap(),
         300
     );
 
@@ -1501,7 +2228,6 @@ fn every_filtering_alias_key_is_rejected() {
             "{database}: {error}"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -1518,7 +2244,7 @@ fn a_name_is_a_list_as_for_ncbi() {
     let prot_old = db_name("prot_old");
     let alone = |name: &str| {
         let mut db = SeqDb::open(name, SeqType::Protein).unwrap();
-        db.read_name_records(name, false).unwrap();
+        db.read_name_records(name.as_bytes(), false).unwrap();
         db
     };
     // What the reports show of a record (its table is read only with masks).
@@ -1563,11 +2289,11 @@ fn a_name_is_a_list_as_for_ncbi() {
     assert_eq!(shown(&twice.name_records()[1..]), shown(v4.name_records()));
     // A quoted name keeps its quotes in its record (`GetBlastDbInfo` splits with them).
     let quoted_db = alone(&quoted);
-    assert_eq!(quoted_db.name_records()[0].name, quoted);
+    assert_eq!(quoted_db.name_records()[0].name, quoted.as_bytes());
     let error = SeqDb::open("  ", SeqType::Protein).unwrap_err();
     assert!(
         matches!(&error, SeqDbError::NotFound(message)
-            if message == "No database names were passed to CSeqDB::CSeqDB()."),
+            if message == b"No database names were passed to CSeqDB::CSeqDB()."),
         "{error}"
     );
 }
@@ -1582,34 +2308,31 @@ fn one_name_is_not_a_list() {
         names.push("q\"d");
     }
     for name in names {
-        let dir = temp_dir("one-name").join(name);
+        let root = temp_dir("one-name");
+        let dir = root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         copy_database("prot_v4", &["pin", "phr", "psq"], &dir);
         let path = dir.join("prot_v4").to_str().unwrap().to_string();
         assert!(SeqDb::open(&path, SeqType::Protein).is_err(), "{name}");
         let db = SeqDb::open_one_name(&path, SeqType::Protein).unwrap();
         assert_eq!(db.num_seqs(), 10, "{name}");
-        let (volumes, alias_files) =
-            super::alias::find_volume_paths(&path, SeqType::Protein).unwrap();
-        assert_eq!((volumes, alias_files), (vec![path], Vec::new()), "{name}");
-        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+        let (_, listed) = super::alias::find_volume_paths(
+            path.as_bytes(),
+            SeqType::Protein,
+            &SearchPath::current_dir,
+            |_| (),
+        )
+        .expect("the database is there");
+        let (volumes, alias_files) = listed.unwrap();
+        assert_eq!(
+            (volumes, alias_files),
+            (vec![path.into_bytes()], Vec::new()),
+            "{name}"
+        );
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-841
-// ```c++
-//         // Always check local copy first unless full path is given
-//         if (!m_SkipLocal[i]) {
-//             // GCC 3.0.4 requires the extra parentheses below.
-//             CSeqDB_BasePath local_base((CSeqDB_DirName(CDir::GetCwd())),
-//                                    CSeqDB_BaseName(m_DBList[i].FindBaseName()));
-//             CSeqDB_Path new_local_vol_path(local_base, prot_nucl, 'i', 'n' );
-//             if (m_Atlas.DoesFileExist(new_local_vol_path)) {
-//                 bp = CSeqDB_BasePath(new_local_vol_path.FindBasePath());
-//                 found = true;
-//             }
-//         }
-// ```
 /// A volume that an alias file names is taken from the current directory
 /// when a volume of that name is there (NCBI's rule, for reading). The
 /// removal of a database before a build must not follow it: it lists the
@@ -1635,28 +2358,99 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     let name = path(&sub, "db");
 
     let read = super::alias::resolve_one_name(
-        &name,
+        name.as_bytes(),
         SeqType::Protein,
-        super::alias::LocalCopy::Dir(here.to_str().unwrap()),
-        &SearchPath::current_dir().unwrap(),
+        super::alias::LocalCopy::Dir(here.to_str().unwrap().as_bytes()),
+        &SearchPath::current_dir,
     )
     .unwrap();
-    assert_eq!(read.volumes, [path(&here, "db.00"), path(&sub, "db.01")]);
+    assert_eq!(
+        read.volumes,
+        [path(&here, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
+    );
 
-    let (volumes, alias_files) = super::alias::find_volume_paths(&name, SeqType::Protein).unwrap();
-    assert_eq!(volumes, [path(&sub, "db.00"), path(&sub, "db.01")]);
-    assert_eq!(alias_files, [path(&sub, "db.pal")]);
+    let (_, listed) = super::alias::find_volume_paths(
+        name.as_bytes(),
+        SeqType::Protein,
+        &SearchPath::current_dir,
+        |_| (),
+    )
+    .expect("the database is there");
+    let (volumes, alias_files) = listed.unwrap();
+    assert_eq!(
+        volumes,
+        [path(&sub, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
+    );
+    assert_eq!(alias_files, [path(&sub, "db.pal").into_bytes()]);
 
     // A volume that is missing beside the alias file is not looked for
     // elsewhere: the database cannot be listed, and nothing is removed.
     std::fs::remove_file(sub.join("db.00.pin")).unwrap();
-    let error = super::alias::find_volume_paths(&name, SeqType::Protein).unwrap_err();
+    let (_, listed) = super::alias::find_volume_paths(
+        name.as_bytes(),
+        SeqType::Protein,
+        &SearchPath::current_dir,
+        |_| (),
+    )
+    .expect("the alias file is there");
+    let error = listed.unwrap_err();
     assert!(
         matches!(&error, SeqDbError::NotFound(message) if message
-            == &format!("Could not find volume or alias file (db.00) referenced in alias file ({name}).")),
+            == format!("Could not find volume or alias file (db.00) referenced in alias file ({name}).").as_bytes()),
         "{error}"
     );
-    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
+    let dir = crate::utils::test_dir::TempDir::unique("resolve-one-name-as");
+    let host = dir.join("0");
+    std::fs::create_dir(&host).unwrap();
+    let host_db = host.join("db");
+    let host_db_bytes = host_db.to_str().unwrap().as_bytes();
+    let search = SearchPath::current_dir;
+
+    // Missing volume referenced by an alias file: reports NCBI's folder (both non-root and `/`).
+    std::fs::write(host.join("db.nal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();
+    for report in [b"/parent/dir/db".as_slice(), b"/db".as_slice()] {
+        let error = super::alias::resolve_one_name_as(
+            host_db_bytes,
+            report,
+            SeqType::Nucleotide,
+            super::alias::LocalCopy::No,
+            &search,
+        )
+        .unwrap_err();
+        // NCBI's names of the databases with its separator of the platform (`x_Tokenize`:
+        // `FixDelimiters`, seqdbalias.cpp:85-97), `\` on Windows.
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Could not find volume or alias file (db.00) referenced in alias file ({}).",
+                crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(report).unwrap())
+            )
+        );
+    }
+
+    // Empty DBLIST in alias file: reports NCBI's folder.
+    std::fs::write(host.join("db.nal"), b"TITLE t\n").unwrap();
+    for report in [b"/parent/dir/db".as_slice(), b"/db".as_slice()] {
+        let error = super::alias::resolve_one_name_as(
+            host_db_bytes,
+            report,
+            SeqType::Nucleotide,
+            super::alias::LocalCopy::No,
+            &search,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "No database names were found in alias file [{}].",
+                crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(report).unwrap())
+            )
+        );
+    }
 }
 
 #[test]
@@ -1667,7 +2461,10 @@ fn a_version_5_database_needs_its_lmdb_file() {
     let error = SeqDb::open(&name, SeqType::Nucleotide).unwrap_err();
     assert!(
         matches!(&error, SeqDbError::NotFound(message)
-            if message.starts_with("File ") && message.contains("nucl_v5.ndb not found. If you renamed")),
+            if message.starts_with(b"File ")
+                && message
+                    .windows(b"nucl_v5.ndb not found. If you renamed".len())
+                    .any(|window| window == b"nucl_v5.ndb not found. If you renamed")),
         "{error}"
     );
     copy_database("nucl_v5", &["ndb"], &dir);
@@ -1675,7 +2472,6 @@ fn a_version_5_database_needs_its_lmdb_file() {
         SeqDb::open(&name, SeqType::Nucleotide).unwrap().num_seqs(),
         12
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -1713,12 +2509,17 @@ fn ambiguity_data_that_do_not_fit_the_sequence() {
     assert_eq!(intact[1 + 30..1 + 35], [14; 5]);
     assert_eq!((intact[1 + 55], intact[1 + 59]), (4, 5));
 
-    // A run that starts past the end of the sequence ends the loop: the run
-    // after it is not applied either (seqdbvol.cpp:837-838, `break`).
+    // A run that starts past the end of the sequence ends NCBI's loop of the searches
+    // (`RebuildDna::Na8`): the run after it is not applied either. NCBI's rebuild of the
+    // Seq-data (`RebuildDna::Na4`, blastdbcmd's FASTA) writes it past its buffer.
     // Runs now: N x 5 at 30, R at 74 (the sequence has 74 bases), Y at 59.
     let mut past_end = original.clone();
     past_end[72..76].copy_from_slice(&[0x50, 0, 0, 74]);
     let clipped = read(&past_end).nucleotide_blastna(0).unwrap();
+    assert!(matches!(
+        read(&past_end).nucleotide_seq_data(0),
+        Err(SeqDbError::Format { message, .. }) if message.contains("outside NCBI's buffer")
+    ));
     assert_eq!(
         read(&past_end).nucleotide_iupac(0).unwrap(),
         letters_of(&clipped)
@@ -1730,13 +2531,22 @@ fn ambiguity_data_that_do_not_fit_the_sequence() {
         "the run after the break is not applied"
     );
 
-    // A run that crosses the end is applied up to the end.
+    // A run that crosses the end is applied up to the end by `Na8`; `Na4` writes past its
+    // buffer of 37 bytes.
     let mut crossing = original.clone();
     crossing[76..80].copy_from_slice(&[0xf4, 0, 0, 72]);
     let crossed = read(&crossing).nucleotide_blastna(0).unwrap();
+    assert!(read(&crossing).nucleotide_seq_data(0).is_err());
     assert_eq!(
         read(&crossing).nucleotide_iupac(0).unwrap(),
         letters_of(&crossed)
+    );
+    let mut inside = original.clone();
+    inside[76..80].copy_from_slice(&[0xf1, 0, 0, 72]);
+    assert!(read(&inside).nucleotide_seq_data(0).is_ok());
+    assert_eq!(
+        read(&inside).nucleotide_iupac(0).unwrap(),
+        letters_of(&read(&inside).nucleotide_blastna(0).unwrap())
     );
     assert_eq!(crossed.len(), 74 + 2);
     assert_eq!(crossed[1 + 72..1 + 74], [14, 14]);
@@ -1754,7 +2564,6 @@ fn ambiguity_data_that_do_not_fit_the_sequence() {
         block.nucleotide_iupac(0).unwrap_err().to_string(),
         block.nucleotide_blastna(0).unwrap_err().to_string()
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `SeqDb::x_nucleotide_check` of a block of one sequence and
@@ -1767,8 +2576,16 @@ fn check_as_read_block(db: &SeqDb, range: BlockRange, what: &str) -> bool {
     match (read, check) {
         (Ok(block), Ok((length, ambiguity))) => {
             assert_eq!(Ok(length), block.nucleotide_len(0).map_err(text), "{what}");
-            let runs = block.ambiguity_runs(0).map_err(text);
-            assert_eq!(ambiguity.ambiguity_runs(0).map_err(text), runs, "{what}");
+            let runs = block
+                .ambiguity_runs(0, RebuildDna::Na8, length)
+                .map_err(text);
+            assert_eq!(
+                ambiguity
+                    .ambiguity_runs(0, RebuildDna::Na8, length)
+                    .map_err(text),
+                runs,
+                "{what}"
+            );
             runs.is_err()
         }
         (read, check) => {
@@ -1806,12 +2623,14 @@ fn x_nucleotide_check_reads_what_read_block_gives_one_sequence() {
     long_count[64..68].copy_from_slice(&[0, 0, 0, 9]);
     let mut remainder = original.clone();
     remainder[63] ^= 1;
-    for (what, bytes) in [
-        ("count past the end", long_count),
-        ("remainder", remainder),
-        ("cut in the 2-bit data", original[..50].to_vec()),
-        ("cut in the ambiguity data", original[..70].to_vec()),
-        ("cut before the sequence", original[..40].to_vec()),
+    for (what, bytes, expect_fail) in [
+        ("count past the end", long_count, true),
+        ("remainder", remainder, false),
+        // All three cuts of the 100-byte `.nsq` remain within the first 4 KiB page, so both
+        // `read_block` and `x_nucleotide_check` read zero-filled trailing bytes as NCBI does.
+        ("cut in the 2-bit data", original[..50].to_vec(), false),
+        ("cut in the ambiguity data", original[..70].to_vec(), false),
+        ("cut before the sequence", original[..40].to_vec(), false),
     ] {
         std::fs::write(&path, bytes).unwrap();
         let db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
@@ -1819,11 +2638,136 @@ fn x_nucleotide_check_reads_what_read_block_gives_one_sequence() {
             let range = db.next_block(ordinal, 0).unwrap();
             let failed = check_as_read_block(&db, range, &format!("{what} {ordinal}"));
             if ordinal == 4 {
-                assert_eq!(failed, what != "remainder", "{what}");
+                assert_eq!(failed, expect_fail, "{what}");
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+    // A sequence whose stored offset passes the mapped 4 KiB page still fails identically in both.
+    std::fs::write(&path, &original).unwrap();
+    let nin_path = dir.join("nucl_v4.nin");
+    let mut nin = std::fs::read(&nin_path).unwrap();
+    let idx = IndexFile::parse(&nin, SeqType::Nucleotide, &nin_path).unwrap();
+    // Nucleotide `.nin` ends with 3 arrays of (num_oids + 1) u32s: header, sequence, ambiguity.
+    let stride = 4 * (idx.num_oids as usize + 1);
+    let seq_end_4 = nin.len() - 2 * stride + 5 * 4;
+    nin[seq_end_4..seq_end_4 + 4].copy_from_slice(&8192u32.to_be_bytes());
+    std::fs::write(&nin_path, &nin).unwrap();
+    let db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
+    let range = db.next_block(4, 0).unwrap();
+    assert!(check_as_read_block(&db, range, "past 4 KiB page 4"));
+}
+
+/// `SeqDb::x_nucleotide_search_check` of a block of one sequence gives what the search's read
+/// of the block (`read_nucleotide_search_block`) gives: the same length and ambiguity runs, or
+/// the same errors, and `None` where the search's scan stops at the sequence. With
+/// `mt_stop_at_negative` (NCBI's multithreaded scan) a negative length (the ambiguity offset at
+/// or below the start) stops the scan; without it the sequence has no bases. An ambiguity offset
+/// past the next sequence is NCBI's error of the ambiguity data, with or without the stop.
+#[test]
+fn x_nucleotide_search_check_reads_what_the_search_block_gives() {
+    let dir = temp_dir("x-search-check");
+    copy_database("nucl_v4", &["nin", "nsq", "nhr"], &dir);
+    let name = dir.join("nucl_v4").to_str().unwrap().to_string();
+    let nin_path = dir.join("nucl_v4.nin");
+    let original = std::fs::read(&nin_path).unwrap();
+    let count = SeqDb::open(&name, SeqType::Nucleotide).unwrap().num_seqs() as usize;
+    // Nucleotide `.nin` ends with 3 arrays of (num_oids + 1) u32s: header, sequence, ambiguity.
+    let stride = 4 * (count + 1);
+    let word = |at: usize| u32::from_be_bytes(original[at..at + 4].try_into().unwrap());
+    let seq_at = |ordinal: usize| original.len() - 2 * stride + 4 * ordinal;
+    let amb_at = |ordinal: usize| original.len() - stride + 4 * ordinal;
+    let text = |error: SeqDbError| error.to_string();
+    // Sequence 3 has no ambiguity data, the last one has some.
+    for ordinal in [3, count - 1] {
+        let start = word(seq_at(ordinal));
+        let next = word(seq_at(ordinal + 1));
+        for (what, amb) in [
+            ("intact", None),
+            ("amb = start", Some(start)),
+            ("amb < start", Some(start - 4)),
+            ("amb > next", Some(next + 4)),
+        ] {
+            let mut nin = original.clone();
+            if let Some(amb) = amb {
+                nin[amb_at(ordinal)..amb_at(ordinal) + 4].copy_from_slice(&amb.to_be_bytes());
+            }
+            std::fs::write(&nin_path, &nin).unwrap();
+            for stop in [false, true] {
+                let what = format!("{what} at {ordinal}, stop {stop}");
+                let mut db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
+                db.set_mt_stop_at_negative(stop);
+                let range = db.next_block(ordinal as u32, 0).unwrap();
+                assert_eq!(range.len(), 1, "{what}");
+                let search = db.read_nucleotide_search_block(range).unwrap();
+                let check = db.x_nucleotide_search_check(range).unwrap();
+                let negative = amb.is_some_and(|amb| amb <= start);
+                assert_eq!(check.is_none(), stop && negative, "{what}");
+                assert_eq!(search.stopped_at_negative(), check.is_none(), "{what}");
+                let Some((length, ambiguity)) = check else {
+                    continue;
+                };
+                assert_eq!(Ok(length), search.nucleotide_len(0).map_err(text), "{what}");
+                if negative {
+                    assert_eq!(length, 0, "{what}");
+                }
+                let runs = search
+                    .ambiguity_runs(0, RebuildDna::Na8, length)
+                    .map_err(text);
+                assert_eq!(
+                    ambiguity
+                        .ambiguity_runs(0, RebuildDna::Na8, length)
+                        .map_err(text),
+                    runs,
+                    "{what}"
+                );
+                assert_eq!(
+                    runs.is_err(),
+                    amb.is_some_and(|amb| amb > next),
+                    "{what}: {runs:?}"
+                );
+            }
+        }
+    }
+    // A sequence file of no bytes, whose first sequence starts at offset 0: the check is the
+    // search's read (NCBI's null pointer, the length -1: with `mt_stop_at_negative` the scan
+    // stops at offset 0, else it is a sequence of no bases; the read of any other offset fails
+    // with the read's error, `x_empty_file_nucleotide`).
+    let mut nin = original.clone();
+    nin[seq_at(0)..seq_at(0) + 4].copy_from_slice(&0u32.to_be_bytes());
+    std::fs::write(&nin_path, &nin).unwrap();
+    std::fs::write(dir.join("nucl_v4.nsq"), b"").unwrap();
+    for stop in [false, true] {
+        let mut db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
+        db.set_mt_stop_at_negative(stop);
+        for ordinal in [0, 1] {
+            let what = format!("empty file at {ordinal}, stop {stop}");
+            let range = db.next_block(ordinal, 0).unwrap();
+            let search = db.read_nucleotide_search_block(range).map_err(text);
+            let check = db.x_nucleotide_search_check(range).map_err(text);
+            assert_eq!(
+                check.is_ok(),
+                ordinal == 0,
+                "{what}: {:?}",
+                check.as_ref().err()
+            );
+            match (search, check) {
+                (Ok(block), Ok(check)) => {
+                    assert_eq!(block.stopped_at_negative(), stop, "{what}");
+                    assert_eq!(check.is_none(), stop, "{what}");
+                    if let Some((length, _)) = check {
+                        assert_eq!(
+                            (length, block.nucleotide_len(0).ok()),
+                            (0, Some(0)),
+                            "{what}"
+                        );
+                    }
+                }
+                (search, check) => {
+                    assert_eq!(search.map(|_| ()), check.map(|_| ()), "{what}")
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -1841,7 +2785,136 @@ fn x_check_range_gives_the_errors_of_read_range() {
             "{start}..{end}"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn with_range_lends_the_bytes_and_errors_of_read_range() {
+    let dir = temp_dir("with-range");
+    let path = dir.join("ten");
+    let bytes: Vec<u8> = (0..10).collect();
+    std::fs::write(&path, &bytes).unwrap();
+    let file = file::DbFile::open(&path).unwrap();
+    // The longest range first: a later, shorter range is lent its own bytes only.
+    for (start, end) in [
+        (0, 10),
+        (3, 2),
+        (0, 11),
+        (10, 11),
+        (10, 10),
+        (4, 6),
+        (9, 10),
+        (0, 3),
+    ] {
+        assert_eq!(
+            file.with_range(start, end, <[u8]>::to_vec)
+                .map_err(|e| e.to_string()),
+            file.read_range(start, end).map_err(|e| e.to_string()),
+            "{start}..{end}"
+        );
+    }
+    // A read inside the reader's read is lent a buffer of its own, and the outer bytes stay.
+    let nested = file
+        .with_range(2, 8, |outer| {
+            let inner = file.with_range(5, 7, <[u8]>::to_vec).unwrap();
+            (inner, outer.to_vec())
+        })
+        .unwrap();
+    assert_eq!(nested, (bytes[5..7].to_vec(), bytes[2..8].to_vec()));
+    assert_eq!(
+        file.with_range(1, 4, <[u8]>::to_vec).unwrap(),
+        bytes[1..4].to_vec()
+    );
+}
+
+/// Reads in OID order (`file::in_order_reads`) give every range the bytes and the errors of the
+/// file's own read, through a window of the file: ranges forward, back, across the end of a
+/// window, at the end of the file, longer than a window, and outside the file. The window serves
+/// a read inside it (a change of the file after the window was read is not seen), a file not
+/// opened `read_in_order` is read as before, and the windows go with the last guard.
+#[test]
+fn in_order_reads_give_the_files_bytes_and_errors_from_a_window() {
+    let dir = temp_dir("in-order");
+    let path = dir.join("long");
+    let bytes: Vec<u8> = (0..40_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    std::fs::write(&path, &bytes).unwrap();
+    let plain = file::DbFile::open(&path).unwrap();
+    let ordered = file::DbFile::open(&path).unwrap().read_in_order();
+    let ranges = [
+        (0, 345),
+        (345, 700),
+        (16_000, 16_500),
+        (100, 108),
+        (39_990, 40_000),
+        (40_000, 40_000),
+        (20_000, 20_000),
+        (1_000, 30_000),
+        (39_000, 40_001),
+        (9, 3),
+        (16_383, 16_385),
+    ];
+    {
+        let _in_order = file::in_order_reads();
+        let _nested = file::in_order_reads();
+        for (start, end) in ranges {
+            let read = |file: &file::DbFile| {
+                (
+                    file.read_range(start, end).map_err(|e| e.to_string()),
+                    file.with_range(start, end, <[u8]>::to_vec)
+                        .map_err(|e| e.to_string()),
+                )
+            };
+            assert_eq!(read(&ordered), read(&plain), "{start}..{end}");
+        }
+        let mut word = [0u8; 4];
+        ordered.read_exact_at(&mut word, 39_996).unwrap();
+        assert_eq!(word[..], bytes[39_996..]);
+    }
+    let changed = |at: usize| {
+        let mut now = bytes.clone();
+        now[at..at + 4].copy_from_slice(b"XXXX");
+        std::fs::write(&path, &now).unwrap();
+    };
+    {
+        let _in_order = file::in_order_reads();
+        assert_eq!(
+            ordered.read_range(2_000, 2_010).unwrap(),
+            bytes[2_000..2_010]
+        );
+        changed(2_100);
+        // Inside the window of the read before: the bytes the window took.
+        assert_eq!(
+            ordered.read_range(2_100, 2_104).unwrap(),
+            bytes[2_100..2_104]
+        );
+        // A file not opened `read_in_order`, and a range past the window, read the file.
+        assert_eq!(plain.read_range(2_100, 2_104).unwrap(), b"XXXX");
+        changed(30_000);
+        assert_eq!(ordered.read_range(30_000, 30_004).unwrap(), b"XXXX");
+    }
+    changed(2_100);
+    // The guard is gone: the read goes to the file.
+    assert_eq!(ordered.read_range(2_100, 2_104).unwrap(), b"XXXX");
+}
+
+/// A window that cannot be read (here the file is shorter than its length when it was opened, so
+/// the window passes its end) leaves the read to the file: a range the file still holds is read.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_in_order_window_that_cannot_be_read_leaves_the_read_to_the_file() {
+    let dir = temp_dir("in-order-short");
+    let path = dir.join("short");
+    let bytes: Vec<u8> = (0..1_000u32).map(|i| (i % 256) as u8).collect();
+    std::fs::write(&path, &bytes).unwrap();
+    let handle = std::fs::File::open(&path).unwrap();
+    let file = file::DbFile::with_handle(&path, handle, 30_000)
+        .unwrap()
+        .read_in_order();
+    let _in_order = file::in_order_reads();
+    assert_eq!(file.read_range(10, 20).unwrap(), bytes[10..20]);
+    assert!(matches!(
+        file.read_range(990, 1_010),
+        Err(SeqDbError::Read { .. })
+    ));
 }
 
 #[test]
@@ -1876,18 +2949,20 @@ fn header_members_lengths_and_bytes() {
     assert_eq!(deflines[0].title, b"t");
     assert_eq!(deflines[0].volume_ordinal, 3);
 
-    // Members out of order, and values nested too deeply in a skipped member.
+    // Members out of order, and values nested too deeply in a skipped member: NCBI's read of the
+    // record stops before them, at the taxid that follows no seqid (line RG item T5d).
     let mut out_of_order = vec![0x30, 0x80, 0x30, 0x80, 0xa2, 0x80, 0x02, 0x01, 0x00, 0, 0];
     out_of_order.extend_from_slice(&[0xa0, 0x80, 0x1a, 0x01, b't', 0, 0]);
     assert!(matches!(
         decode(&out_of_order),
-        Err(SeqDbError::Format { .. })
+        Err(SeqDbError::Ncbi(exception))
+            if exception.text() == b"byte 6: member seqid expected ( at Blast-def-line-set.[].[].taxid)"
     ));
     let mut deep = vec![0x30, 0x80, 0x30, 0x80, 0xa2, 0x80];
     deep.extend(std::iter::repeat_n([0x30u8, 0x80], 100_000).flatten());
     assert!(matches!(
         decode(&deep),
-        Err(SeqDbError::Format { message, .. }) if message.contains("nested too deeply")
+        Err(SeqDbError::Ncbi(exception)) if exception.get_msg() == b"byte 6: member seqid expected"
     ));
 
     // Bytes outside ' ' ..= '~' in a title are read as '#', as NCBI reads them.
@@ -1897,6 +2972,45 @@ fn header_members_lengths_and_bytes() {
     ))
     .unwrap();
     assert_eq!(deflines[0].title, b"p10#last ## protein#");
+}
+
+// A header record without its mandatory seqid fails with NCBI's "member seqid expected" error
+// (`read_header`, `defline_set`). The decoder of the ordinal ids takes such a record for one of
+// parsed Seq-ids, and its readers then read the whole set (`Volume::decode_header`).
+#[test]
+fn a_record_without_its_seqid_reports_expected_member() {
+    let dir = temp_dir("missing-seqid");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    let path = dir.join("prot_v4.phr");
+    let mut bytes = std::fs::read(&path).unwrap();
+    // The first record, rewritten at its length with a longer title in place of the Seq-ids.
+    let first = defline_record(b"p01 first protein [Test organism]", &bl_ord_id(&[0]));
+    assert_eq!(&bytes[..first.len()], first.as_slice());
+    let title = first.len() - 14;
+    let mut record = vec![0x30, 0x80, 0x30, 0x80, 0xa0, 0x80, 0x1a, title as u8];
+    record.extend(std::iter::repeat_n(b't', title));
+    record.extend_from_slice(&[0; 6]);
+    bytes[..first.len()].copy_from_slice(&record);
+    std::fs::write(&path, bytes).unwrap();
+    let name = dir.join("prot_v4").display().to_string();
+    let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+    let ordinal = db.deflines(0).unwrap_err();
+    assert!(ordinal.is_parsed_seqids(), "{ordinal}");
+    let errors = [
+        db.read_header(0).unwrap_err(),
+        db.defline_set(0).unwrap_err(),
+    ];
+    for error in &errors {
+        match error {
+            SeqDbError::Ncbi(exception) => {
+                assert!(exception.get_msg().ends_with(b"member seqid expected"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(db.read_header(1).is_ok());
+    assert_eq!(db.deflines(1).unwrap().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `expected/date_pairs.tsv`: the date NCBI's blastdbcmd reports for a database
@@ -1974,7 +3088,12 @@ fn full_databases_match_their_fasta() {
         }
         assert_eq!(next, db.num_seqs());
         assert_eq!(db.total_length(), letters, "{}: letters", parts[1]);
-        assert_eq!(db.max_length() as usize, longest, "{}: longest", parts[1]);
+        assert_eq!(
+            db.max_length().unwrap() as usize,
+            longest,
+            "{}: longest",
+            parts[1]
+        );
         println!(
             "{}: {} sequences, {} letters, longest {}, {} volumes, {} blocks, {} sequences with ambiguity data, title {:?}, date {:?}: all equal to {}",
             parts[1],
@@ -2038,12 +3157,13 @@ fn search_path_table(name: &str, header: bool) -> Vec<Vec<String>> {
 }
 
 /// Builds the directory tree of `expected/search_path/layout.tsv` under a new
-/// temporary directory and returns its path without symbolic links, as the
-/// operating system reports a current directory.
+/// temporary directory and returns its guard and its path without symbolic
+/// links, as the operating system reports a current directory.
 #[cfg(unix)]
-fn search_path_sandbox(tag: &str, layout: &str) -> PathBuf {
+fn search_path_sandbox(tag: &str, layout: &str) -> (crate::utils::test_dir::TempDir, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
-    let root = temp_dir(tag).canonicalize().unwrap();
+    let dir = temp_dir(tag);
+    let root = dir.canonicalize().unwrap();
     let root_str = root.to_str().expect("temporary directory is UTF-8");
     let source = fixture_dir().join("db");
     for op in search_path_table(layout, false) {
@@ -2082,7 +3202,7 @@ fn search_path_sandbox(tag: &str, layout: &str) -> PathBuf {
             other => panic!("unknown layout line {other:?}"),
         }
     }
-    root
+    (dir, root)
 }
 
 /// The search path of a table row: `<unset>` and `<none>` stand for a
@@ -2092,9 +3212,8 @@ fn row_search_path(cwd: &Path, blastdb: &str, registry: &str) -> SearchPath {
     SearchPath::new(
         cwd,
         (blastdb != "<unset>").then(|| std::ffi::OsStr::new(blastdb)),
-        (registry != "<none>").then_some(registry),
+        (registry != "<none>").then_some(registry.as_bytes()),
     )
-    .unwrap()
 }
 
 /// Compares what LOSAT does with one row with what NCBI did.
@@ -2114,7 +3233,7 @@ fn check_search_path_row(
     // search program reads the first header of each volume right after it opens the
     // database (`algorithm::common::database::check_seqids`).
     let name = db_argument_name(name);
-    let opened = SeqDb::open_in(name, SeqType::Protein, search)
+    let opened = SeqDb::open_in(name.as_bytes(), SeqType::Protein, search)
         .and_then(|db| db.has_parsed_seqids().map(|parsed| (db, parsed)));
     // A database with parsed Seq-ids, which the search programs read (line DBID); NCBI's
     // outcome is that of its formatters (an `other` row).
@@ -2146,8 +3265,19 @@ fn check_search_path_row(
         db.read_sequence(0)
             .unwrap_or_else(|e| panic!("{id}: the sequence file: {e:?}"));
         let read = db.deflines(0).expect_err("the first header read fails");
-        assert_eq!(read.ncbi_message(), Some(place(error)), "{id}: {read:?}");
+        assert_eq!(
+            read.ncbi_message(),
+            Some(place(error).into_bytes()),
+            "{id}: {read:?}"
+        );
         assert_eq!(status, "2", "{id}: exit status of a database error");
+        return;
+    }
+    // A cut index inside the first 4 KiB page that NCBI opens with 0 sequences (`blastp` then
+    // reports `BLAST engine error: Database memory map file error`, exit 3).
+    if losat == "zero_oids" {
+        let db = opened.unwrap_or_else(|e| panic!("{id}: LOSAT does not open it: {e:?}"));
+        assert_eq!(db.num_seqs(), 0, "{id}: expected 0 sequences");
         return;
     }
     // Databases LOSAT refuses on purpose, whatever NCBI does with them.
@@ -2158,6 +3288,7 @@ fn check_search_path_row(
         };
         let matches = match (kind, &error) {
             ("unsupported", SeqDbError::Unsupported { message, .. })
+            | ("ncbi_crashes", SeqDbError::NcbiCrashes { message, .. })
             | ("format", SeqDbError::Format { message, .. }) => message.contains(text),
             _ => false,
         };
@@ -2176,8 +3307,12 @@ fn check_search_path_row(
                 *sequences,
                 "{id}: sequences"
             );
-            let listed = super::alias::info_volumes(name, SeqType::Protein, search).unwrap();
-            let expected: Vec<String> = volumes.split(" | ").map(place).collect();
+            let listed =
+                super::alias::info_volumes(name.as_bytes(), SeqType::Protein, search).unwrap();
+            let expected: Vec<Vec<u8>> = volumes
+                .split(" | ")
+                .map(|v| place(v).into_bytes())
+                .collect();
             assert_eq!(listed, expected, "{id}: volumes");
         }
         "error" => {
@@ -2188,7 +3323,7 @@ fn check_search_path_row(
                     .ncbi_message()
                     .unwrap_or_else(|| panic!("{id}: not an NCBI error: {e:?}")),
             };
-            assert_eq!(error_text, place(error), "{id}: error text");
+            assert_eq!(error_text, place(error).into_bytes(), "{id}: error text");
         }
         other => panic!("{id}: outcome {other} needs a `losat` column"),
     }
@@ -2199,7 +3334,7 @@ fn check_search_path_row(
 #[cfg(unix)]
 #[test]
 fn a_name_is_found_where_ncbi_finds_it() {
-    let root = search_path_sandbox("search-path", "layout.tsv");
+    let (_dir, root) = search_path_sandbox("search-path", "layout.tsv");
     let root_str = root.to_str().unwrap().to_string();
     let place = |value: &str| value.replace("{R}", &root_str);
     let rows = search_path_table("cases.tsv", true);
@@ -2210,7 +3345,6 @@ fn a_name_is_found_where_ncbi_finds_it() {
         check_search_path_row(id, &place(name), &search, &row[5..11], &row[12], &place);
     }
     assert!(rows.len() > 100, "{} cases", rows.len());
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// `expected/search_path/relative.tsv`: relative directories in `BLASTDB` and
@@ -2238,7 +3372,7 @@ fn relative_directories_are_used_as_they_are_written() {
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5932-5946 and
-// c++/src/app/blast/blast_app_util.hpp:185-203 (quoted at `DbFile::open` and
+// c++/src/app/blast/blast_app_util.hpp:185-203 (cited at `DbFile::open` and
 // at `SeqDbError::ncbi_message`).
 /// `expected/search_path/open_cases.tsv`: files without read permission and a
 /// directory that cannot be searched. LOSAT opens a volume's files at other
@@ -2251,7 +3385,7 @@ fn relative_directories_are_used_as_they_are_written() {
 #[test]
 fn files_that_cannot_be_opened_give_ncbis_errors() {
     use std::os::unix::fs::PermissionsExt;
-    let root = search_path_sandbox("search-path-open", "open_layout.tsv");
+    let (_dir, root) = search_path_sandbox("search-path-open", "open_layout.tsv");
     let root_str = root.to_str().unwrap().to_string();
     let place = |value: &str| value.replace("{R}", &root_str);
     // The administrator reads files of any mode: nothing to compare then.
@@ -2266,10 +3400,11 @@ fn files_that_cannot_be_opened_give_ncbis_errors() {
             continue;
         }
         let search = row_search_path(&root.join(cwd), &place(blastdb), "<none>");
-        let first_error = SeqDb::open_in(&place(name), SeqType::Protein, &search).and_then(|db| {
-            db.read_sequence(0)?;
-            db.deflines(0).map(|_| db.num_seqs())
-        });
+        let first_error = SeqDb::open_in(place(name).as_bytes(), SeqType::Protein, &search)
+            .and_then(|db| {
+                db.read_sequence(0)?;
+                db.deflines(0).map(|_| db.num_seqs())
+            });
         if let Some(text) = losat.strip_prefix("search:") {
             // The sequence file: NCBI's search stage reports the failure in
             // its own words and with exit status 3.
@@ -2293,7 +3428,7 @@ fn files_that_cannot_be_opened_give_ncbis_errors() {
                 .err()
                 .and_then(|error| error.ncbi_message())
                 .unwrap_or_else(|| panic!("{id}: no NCBI error"));
-            assert_eq!(message, place(blastp_error), "{id}");
+            assert_eq!(message, place(blastp_error).into_bytes(), "{id}");
             assert_eq!(row[7], "2", "{id}: exit status of a database error");
         }
         compared += 1;
@@ -2302,7 +3437,6 @@ fn files_that_cannot_be_opened_give_ncbis_errors() {
     // Directories are opened again before the tree is removed.
     let closed = root.join("d/closed");
     std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// The string of the search path, and the errors of a search path that
@@ -2311,57 +3445,63 @@ fn files_that_cannot_be_opened_give_ncbis_errors() {
 fn the_search_path_string_and_its_errors() {
     let cwd = std::env::current_dir().unwrap();
     let cwd_str = cwd.to_str().unwrap();
-    let search = SearchPath::new(&cwd, None, None).unwrap();
+    let search = SearchPath::new(&cwd, None, None);
     // The directory is the one the operating system reports; its spelling
     // is compared on Unix only (the Windows rules of NCBI's path
     // normalisation are ported from the source and have no oracle run).
     if cfg!(unix) {
-        assert_eq!(search.as_str(), format!("{cwd_str}::"));
+        assert_eq!(search.as_bytes(), format!("{cwd_str}::").as_bytes());
     }
     // The path of the process starts with the same directory, whatever
     // `BLASTDB` holds.
     assert!(SearchPath::from_environment(None)
-        .unwrap()
-        .as_str()
-        .starts_with(cwd_str));
+        .as_bytes()
+        .starts_with(cwd_str.as_bytes()));
     // A registry entry adds its value and a separator, also when it is empty.
-    let with_entry = SearchPath::new(&cwd, None, Some("")).unwrap();
-    let separator = if cfg!(windows) { ';' } else { ':' };
+    let with_entry = SearchPath::new(&cwd, None, Some(b"".as_slice()));
+    let separator = if cfg!(windows) { b';' } else { b':' };
     assert_eq!(
-        with_entry.as_str(),
-        format!("{}{separator}", search.as_str())
+        with_entry.as_bytes(),
+        [search.as_bytes(), &[separator]].concat()
     );
 
     // `CSeqDB::CSeqDB` (seqdb.cpp:155-165) and `x_ExpandAliases` on an empty
     // list (seqdbalias.cpp:740-754).
     let message = |name: &str| {
-        SeqDb::open_in(name, SeqType::Protein, &search)
+        SeqDb::open_in(name.as_bytes(), SeqType::Protein, &search)
             .unwrap_err()
             .ncbi_message()
     };
-    assert_eq!(message("").as_deref(), Some("Database name is required."));
+    assert_eq!(
+        message("").as_deref(),
+        Some(b"Database name is required.".as_slice())
+    );
     assert_eq!(
         message("  ").as_deref(),
-        Some("No database names were passed to CSeqDB::CSeqDB().")
+        Some(b"No database names were passed to CSeqDB::CSeqDB().".as_slice())
     );
     // A program trims the value of `-db` before it opens the database
     // (blast_args.cpp:2472-2476).
     assert_eq!(db_argument_name(" \t db one\r\n\x0b\x0c "), "db one");
     assert_eq!(db_argument_name(" \t "), "");
     assert_eq!(db_argument_name("\u{a0}db"), "\u{a0}db");
-    let error = SeqDb::open_in("no_such_database", SeqType::Nucleotide, &search).unwrap_err();
+    let error = SeqDb::open_in(b"no_such_database", SeqType::Nucleotide, &search).unwrap_err();
     assert_eq!(
         error.ncbi_message(),
-        Some(format!(
-            "No alias or index file found for nucleotide database [no_such_database] in search \
-             path [{}]. Please verify the spelling of the BLAST database and its molecule type.",
-            search.as_str()
-        ))
+        Some(
+            format!(
+                "No alias or index file found for nucleotide database [no_such_database] in \
+                 search path [{}]. Please verify the spelling of the BLAST database and its \
+                 molecule type.",
+                String::from_utf8_lossy(search.as_bytes())
+            )
+            .into_bytes()
+        )
     );
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
-// (the texts of `eTooManyOpenFiles` and `eMemoryMappingFailure`, quoted at
+// (the texts of `eTooManyOpenFiles` and `eMemoryMappingFailure`, cited at
 // `SeqDbError::ncbi_message`).
 /// Which errors are NCBI's own, and their texts.
 #[test]
@@ -2374,19 +3514,21 @@ fn ncbis_errors_are_told_from_losats() {
     for message in [
         "Error: Not a valid version 4 or 5 database.",
         "Error: requested sequence type does not match DB.",
-        "DB list contains both Version 4 and Version 5 dbs",
         "Illegal configuration: DB alias files are mutually recursive.",
-        "No database names were found in alias file [/data/alias].",
     ] {
-        assert_eq!(format(message).ncbi_message().as_deref(), Some(message));
+        assert_eq!(
+            format(message).ncbi_message().as_deref(),
+            Some(message.as_bytes())
+        );
     }
     assert_eq!(
         format("index file ends inside a field").ncbi_message(),
         None
     );
     assert_eq!(
-        SeqDbError::NotFound("Error: File (/data/db.psq) not found.".to_string()).ncbi_message(),
-        Some("Error: File (/data/db.psq) not found.".to_string())
+        SeqDbError::NotFound("Error: File (/data/db.psq) not found.".to_string().into())
+            .ncbi_message(),
+        Some(b"Error: File (/data/db.psq) not found.".to_vec())
     );
     let unsupported = SeqDbError::Unsupported {
         path: path.clone(),
@@ -2397,7 +3539,7 @@ fn ncbis_errors_are_told_from_losats() {
     assert_eq!(SeqDbError::Range("x".to_string()).ncbi_message(), None);
     // Inside the search NCBI replaces the reader's text (local_blast.cpp:240-252).
     assert_eq!(
-        SeqDbError::NotFound("Error: File (/data/db.psq) not found.".to_string())
+        SeqDbError::NotFound("Error: File (/data/db.psq) not found.".to_string().into())
             .ncbi_search_message(),
         Some("Database memory map file error")
     );
@@ -2419,6 +3561,28 @@ fn ncbis_errors_are_told_from_losats() {
         .ncbi_message(),
         None
     );
+    // A read that ended early (the file became shorter after it was opened) is LOSAT's: NCBI ends
+    // by SIGBUS where its mapped bytes are gone (line WQA D18), in LOSAT's words of a file that
+    // cannot be read, not a refusal of the database (`is_unreadable`, review M1).
+    let short = SeqDbError::Read {
+        path: path.clone(),
+        source: std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
+    };
+    assert_eq!(short.ncbi_message(), None);
+    assert_eq!(short.ncbi_search_message(), None);
+    assert_eq!(short.ncbi_request_message(), None);
+    assert!(short.is_unreadable());
+    assert!(short
+        .to_string()
+        .starts_with("/data/db.pin cannot be read: "));
+    // The same at the first byte (no system code, so no NCBI text).
+    let first = SeqDbError::Map {
+        path: path.clone(),
+        len: 768,
+        source: std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
+    };
+    assert_eq!(first.ncbi_message(), None);
+    assert!(first.is_unreadable());
     #[cfg(unix)]
     {
         // EACCES (13), EMFILE (24) and ENFILE (23) on Linux and macOS.
@@ -2430,8 +3594,9 @@ fn ncbis_errors_are_told_from_losats() {
             .ncbi_message()
             .as_deref(),
             Some(
-                "Database memory map file error - CMemoryFile: Cannot memory map file \
-                 '/data/db.pin':Permission denied"
+                b"Database memory map file error - CMemoryFile: Cannot memory map file \
+                  '/data/db.pin':Permission denied"
+                    .as_slice()
             )
         );
         assert_eq!(
@@ -2448,10 +3613,197 @@ fn ncbis_errors_are_told_from_losats() {
                 source: io(code),
             };
             let text = "Too many open files, please raise the open file limit";
-            assert_eq!(error.ncbi_message().as_deref(), Some(text));
+            assert_eq!(error.ncbi_message().as_deref(), Some(text.as_bytes()));
             assert_eq!(error.ncbi_search_message(), Some(text));
         }
+        // blastdbcmd's request writes the exception's own message, without the search programs'
+        // words around it (NCBI BLAST+ 2.17.0, line WQA D18 probe 8).
+        for (code, strerror) in [(13, "Permission denied"), (24, "Too many open files")] {
+            let error = SeqDbError::Open {
+                path: path.clone(),
+                source: io(code),
+            };
+            assert_eq!(
+                error.ncbi_request_message(),
+                Some(
+                    format!("CMemoryFile: Cannot memory map file '/data/db.pin':{strerror}")
+                        .into_bytes()
+                )
+            );
+        }
+        assert_eq!(
+            SeqDbError::NotFound(b"LMDB runtime error: mdb_env_open: Permission denied".to_vec())
+                .ncbi_request_message()
+                .as_deref(),
+            Some(b"LMDB runtime error: mdb_env_open: Permission denied".as_slice())
+        );
+        // A first byte that the system refuses to read where the file is opened (EIO, 5) is
+        // NCBI's failed mapping of the whole file (NCBI BLAST+ 2.17.0 with `mmap()` failing with
+        // EIO, line WQA D18 probe 3).
+        let read = SeqDbError::Map {
+            path: path.clone(),
+            len: 768,
+            source: io(5),
+        };
+        assert_eq!(
+            read.ncbi_message().as_deref(),
+            Some(
+                b"Database memory map file error - Cannot map file '/data/db.pin' to memory \
+                  (offset=0, length=768): Input/output error"
+                    .as_slice()
+            )
+        );
+        assert_eq!(
+            read.ncbi_search_message(),
+            Some("Database memory map file error")
+        );
+        assert!(!read.is_unreadable());
+        // A later read that the system refuses: where NCBI's mapped bytes are not given (SIGBUS),
+        // LOSAT's own error (review M1 of D18).
+        let later = SeqDbError::Read {
+            path: path.clone(),
+            source: io(5),
+        };
+        assert_eq!(later.ncbi_message(), None);
+        assert_eq!(later.ncbi_search_message(), None);
+        assert_eq!(later.ncbi_request_message(), None);
+        assert!(later.is_unreadable());
+        assert_eq!(
+            later.to_string(),
+            "/data/db.pin cannot be read: Input/output error (os error 5)"
+        );
     }
+    // LOSAT Web: the WASI codes give the native CLI's texts on Linux (EACCES 2, EIO 29, EMFILE 33),
+    // not wasi-libc's (`I/O error`).
+    #[cfg(target_os = "wasi")]
+    {
+        let wasi = std::io::Error::from_raw_os_error;
+        let open = |code: i32| SeqDbError::Open {
+            path: path.clone(),
+            source: wasi(code),
+        };
+        assert_eq!(
+            open(2).ncbi_message().as_deref(),
+            Some(
+                b"Database memory map file error - CMemoryFile: Cannot memory map file \
+                  '/data/db.pin':Permission denied"
+                    .as_slice()
+            )
+        );
+        assert_eq!(
+            open(33).ncbi_message().as_deref(),
+            Some(b"Too many open files, please raise the open file limit".as_slice())
+        );
+        let read = SeqDbError::Map {
+            path: path.clone(),
+            len: 768,
+            source: wasi(29),
+        };
+        assert_eq!(
+            read.ncbi_message().as_deref(),
+            Some(
+                b"Database memory map file error - Cannot map file '/data/db.pin' to memory \
+                  (offset=0, length=768): Input/output error"
+                    .as_slice()
+            )
+        );
+    }
+}
+
+/// A database file whose first byte the system does not give where it is opened (a picked file
+/// of LOSAT Web that changed after the pick, a failing disk) is NCBI's error of a file it cannot
+/// map, not LOSAT's refusal of the database (line WQA D18, 2026-11-21): the read of the one
+/// constructor of `DbFile` (`with_handle`, `open`) through a handle that the system refuses to
+/// read (a directory's, EISDIR). A read that fails after the first byte is LOSAT's own error.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_bytes_cannot_be_read_gives_ncbis_mapping_error() {
+    let dir = temp_dir("read-refused");
+    let mapping = |path: &Path, len: u64| {
+        format!(
+            "Database memory map file error - Cannot map file '{}' to memory (offset=0, \
+             length={len}): Is a directory",
+            path.display()
+        )
+        .into_bytes()
+    };
+    let path = dir.join("db.phr");
+    let handle = std::fs::File::open(&dir).unwrap();
+    let error = file::DbFile::with_handle(&path, handle, 10849)
+        .expect_err("a directory's handle is not read");
+    assert!(
+        matches!(error, SeqDbError::Map { len: 10849, .. }),
+        "{error:?}"
+    );
+    assert_eq!(error.ncbi_message(), Some(mapping(&path, 10849)));
+    assert_eq!(
+        error.ncbi_search_message(),
+        Some("Database memory map file error")
+    );
+    // `DbFile::open` reads through the same constructor.
+    let path = dir.join("db.psq");
+    std::fs::write(&path, [7u8; 40]).unwrap();
+    file::refused_reads::refuse(&path, &dir);
+    let error = file::DbFile::open(&path).expect_err("the first byte is not read");
+    assert_eq!(error.ncbi_message(), Some(mapping(&path, 40)));
+    // A file whose first byte is read, and whose later bytes are not.
+    let path = dir.join("db.pin");
+    let short = dir.join("short");
+    std::fs::write(&path, [7u8; 40]).unwrap();
+    std::fs::write(&short, [7u8]).unwrap();
+    file::refused_reads::refuse(&path, &short);
+    let opened = file::DbFile::open(&path).expect("the first byte is read");
+    let error = opened
+        .read_exact_at(&mut [0u8; 4], 4)
+        .expect_err("not read");
+    assert!(matches!(error, SeqDbError::Read { .. }), "{error:?}");
+    assert_eq!(error.ncbi_message(), None);
+    assert!(error.is_unreadable());
+}
+
+/// `has_parsed_seqids` leaves a header file whose bytes cannot be read to the first read of a
+/// header, where NCBI maps the file (after the outfmt 0 prolog; line WQA D18 review M2): a first
+/// byte that the system refuses ([`SeqDbError::Map`], NCBI's text there) and a later read
+/// ([`SeqDbError::Read`], LOSAT's own error).
+#[cfg(target_os = "linux")]
+#[test]
+fn has_parsed_seqids_leaves_an_unreadable_header_file_to_its_first_read() {
+    let dir = temp_dir("parsed-unreadable");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    let name = dir.join("prot_v4").to_str().unwrap().to_string();
+    // The header file under the name the reader opens it by, its links followed (`ncbi_dir`).
+    let phr = ncbi_dir(&dir).join("prot_v4.phr");
+    let len = std::fs::metadata(&phr).unwrap().len();
+    file::refused_reads::refuse(&phr, &dir);
+    let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+    assert!(!db.has_parsed_seqids().unwrap());
+    let error = db.deflines(0).expect_err("the header file is not read");
+    assert_eq!(
+        error.ncbi_message(),
+        Some(
+            format!(
+                "Database memory map file error - Cannot map file '{}' to memory (offset=0, \
+                 length={len}): Is a directory",
+                phr.display()
+            )
+            .into_bytes()
+        )
+    );
+    let later = temp_dir("parsed-unreadable-later");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &later);
+    let name = later.join("prot_v4").to_str().unwrap().to_string();
+    let short = later.join("short");
+    std::fs::write(
+        &short,
+        &std::fs::read(later.join("prot_v4.phr")).unwrap()[..1],
+    )
+    .unwrap();
+    file::refused_reads::refuse(&ncbi_dir(&later).join("prot_v4.phr"), &short);
+    let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+    assert!(!db.has_parsed_seqids().unwrap());
+    let error = db.deflines(0).expect_err("the header is not read");
+    assert!(matches!(error, SeqDbError::Read { .. }), "{error:?}");
+    assert!(error.is_unreadable());
 }
 
 /// Opens a database as a search program would and prints what a program
@@ -2472,9 +3824,9 @@ fn open_probe() {
         other => panic!("unknown sequence type {other}"),
     };
     let registry = std::env::var("LOSAT_SEQDB_OPEN_PROBE_REGISTRY").ok();
-    let outcome = SearchPath::from_environment(registry.as_deref())
-        .and_then(|search| SeqDb::open_in(db_argument_name(name), seqtype, &search))
-        .and_then(|db| {
+    let search = SearchPath::from_environment(registry.as_deref().map(str::as_bytes));
+    let outcome =
+        SeqDb::open_in(db_argument_name(name).as_bytes(), seqtype, &search).and_then(|db| {
             for ordinal in 0..db.num_seqs() {
                 db.read_sequence(ordinal)?;
                 db.deflines(ordinal)?;
@@ -2489,7 +3841,10 @@ fn open_probe() {
             String::from_utf8_lossy(db.title())
         ),
         Err(error) => match error.ncbi_message() {
-            Some(text) => println!("probe: BLAST Database error: {text}"),
+            Some(text) => println!(
+                "probe: BLAST Database error: {}",
+                String::from_utf8_lossy(&text)
+            ),
             None => println!("probe: LOSAT: {error}"),
         },
     }
@@ -2505,7 +3860,8 @@ fn open_probe() {
 /// open input file` at the lookup, and the gate says so.
 #[test]
 fn a_directory_in_place_of_an_isam_file_is_no_isam() {
-    use super::damaged_files_tests::TempDir;
+    use super::damaged_files_tests::{copy_fixtures, name};
+    use crate::utils::test_dir::TempDir;
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blastdbcmd/db/m");
     let accession = super::seqidlist::parse_list_id(b"ref|XP_1001.1|").unwrap();
     // The lookups of `pmg` (XP_1001.1 and PIG 1001 at OID 0): the string ISAM's, then the PIG
@@ -2522,19 +3878,19 @@ fn a_directory_in_place_of_an_isam_file_is_no_isam() {
                 .map_err(|error| error.to_string()),
         )
     };
-    let intact = TempDir::new("isamdir");
-    intact.copy_fixtures(&source, &["pmg"]);
-    let db = SeqDb::open(&intact.name("pmg"), SeqType::Protein).unwrap();
+    let intact = TempDir::unique("damaged-isamdir");
+    copy_fixtures(&intact, &source, &["pmg"]);
+    let db = SeqDb::open(&name(&intact, "pmg"), SeqType::Protein).unwrap();
     assert!(!db.isams_may_fail_to_open());
     assert_eq!(lookups(&db), (Ok(vec![0]), Ok(Some(Some(0)))));
     for ext in ["psi", "psd", "ppi", "ppd"] {
-        let dir = TempDir::new("isamdir");
-        dir.copy_fixtures(&source, &["pmg"]);
-        let file = dir.0.join(format!("pmg.{ext}"));
+        let dir = TempDir::unique("damaged-isamdir");
+        copy_fixtures(&dir, &source, &["pmg"]);
+        let file = dir.join(format!("pmg.{ext}"));
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
         std::fs::write(file.join("placeholder"), b"").unwrap();
-        let db = SeqDb::open(&dir.name("pmg"), SeqType::Protein).unwrap();
+        let db = SeqDb::open(&name(&dir, "pmg"), SeqType::Protein).unwrap();
         assert!(!db.isams_may_fail_to_open(), "{ext}");
         let (string, pig) = lookups(&db);
         if ext.starts_with("ps") {
@@ -2547,15 +3903,15 @@ fn a_directory_in_place_of_an_isam_file_is_no_isam() {
     #[cfg(unix)]
     for ext in ["psi", "ppi"] {
         use std::os::unix::fs::PermissionsExt;
-        let dir = TempDir::new("isamdir");
-        dir.copy_fixtures(&source, &["pmg"]);
-        let file = dir.0.join(format!("pmg.{ext}"));
+        let dir = TempDir::unique("damaged-isamdir");
+        copy_fixtures(&dir, &source, &["pmg"]);
+        let file = dir.join(format!("pmg.{ext}"));
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::File::open(&file).is_ok() {
             // A user that reads every file (root): nothing fails to open.
             continue;
         }
-        let db = SeqDb::open(&dir.name("pmg"), SeqType::Protein).unwrap();
+        let db = SeqDb::open(&name(&dir, "pmg"), SeqType::Protein).unwrap();
         assert!(db.isams_may_fail_to_open(), "{ext}");
         let (string, pig) = lookups(&db);
         let failed = if ext == "psi" {
@@ -2581,11 +3937,11 @@ fn a_directory_in_place_of_an_isam_file_is_no_isam() {
 #[test]
 fn the_places_of_ncbis_throws_are_known_by_the_start_of_their_texts() {
     let place = |text: &str| {
-        let site = throw_site(text).unwrap_or_else(|| panic!("{text}"));
+        let site = throw_site(text.as_bytes()).unwrap_or_else(|| panic!("{text}"));
         assert_eq!(site.kind, "CSeqDBException::eInvalid", "{text}");
         (site.file, site.line, site.function.unwrap())
     };
-    let get_dbi = super::lookup_throw_site("DB contains no accession info.").unwrap();
+    let get_dbi = super::lookup_throw_site(b"DB contains no accession info.").unwrap();
     assert_eq!(get_dbi.kind, "CSeqDBException::eInvalid");
     assert_eq!(
         (get_dbi.file, get_dbi.line, get_dbi.function.unwrap()),
@@ -2600,7 +3956,7 @@ fn the_places_of_ncbis_throws_are_known_by_the_start_of_their_texts() {
         "DB contains no vol info.",
         "DB contains no tax id info",
     ] {
-        assert_eq!(throw_site(text), None, "{text}");
+        assert_eq!(throw_site(text.as_bytes()), None, "{text}");
     }
     for text in [
         "DB contains no vol info.",
@@ -2608,7 +3964,7 @@ fn the_places_of_ncbis_throws_are_known_by_the_start_of_their_texts() {
         "Database name is required.",
         "Error: File (x.pos) not found.",
     ] {
-        assert_eq!(super::lookup_throw_site(text), None, "{text}");
+        assert_eq!(super::lookup_throw_site(text.as_bytes()), None, "{text}");
     }
     assert_eq!(
         place("No alias or index file found for protein database [x] in search path [y]."),
@@ -2620,14 +3976,83 @@ fn the_places_of_ncbis_throws_are_known_by_the_start_of_their_texts() {
     );
     assert_eq!(place("Error: File (x.pin) not found.").1, 128);
     assert_eq!(place("Database name is required.").1, 162);
+    // The message of an OID list file that is not a file (`SeqDbError::MemoryMap`), as segmasker
+    // 2.17.0 names its place (probe mk of line RG D1b).
+    assert_eq!(
+        place("To be memory mapped the file must exist: '/x/none.msk'"),
+        (
+            "include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp",
+            718,
+            "ncbi::CSeqDBFileMemMap::Init"
+        )
+    );
     // The texts of `CATCH_ALL` for the codes `eTooManyOpenFiles` and `eMemoryMappingFailure`
     // (`SeqDbError::ncbi_message`), and every other text, have no known place.
     for text in [
         "Too many open files, please raise the open file limit",
         "Database memory map file error - CMemoryFile: Cannot memory map file 'x':No such file",
-        "Error: Not a valid version 4 or 5 database.",
+        "Illegal configuration: DB alias files are mutually recursive.",
         "Accessions to Oids lookup error in x",
     ] {
-        assert_eq!(throw_site(text), None, "{text}");
+        assert_eq!(throw_site(text.as_bytes()), None, "{text}");
     }
+    // The places that blastdbcheck 2.17.0 names (rows pp_p4_ver7, d_p4_pin_nucl_prot, a_gizero,
+    // pp_p5_pdb_cut and d_n5_no_ndb of row RG-D2b).
+    assert_eq!(place("Error: Not a valid version 4 or 5 database.").1, 182);
+    assert_eq!(
+        place("Error: requested sequence type does not match DB."),
+        (
+            "src/objtools/blast/seqdb_reader/seqdbfile.cpp",
+            223,
+            "BLASTDB::ncbi::CSeqDBIdxFile::CSeqDBIdxFile"
+        )
+    );
+    assert_eq!(place("Specified file is empty.").1, 864);
+    assert_eq!(place("LMDB runtime error: MDB_INVALID").1, 95);
+    let missing = missing_lmdb_file(Path::new("/x/p5.pdb"));
+    let text = missing.ncbi_request_message().unwrap();
+    assert_eq!(throw_site(&text).map(|site| site.line), Some(88));
+    // A list of volumes of both versions names one of two throws (rows mix45_v4 and mix45_v5).
+    for (version4_after_version5, line) in [(true, 225), (false, 232)] {
+        let error = SeqDbError::MixedVersions {
+            path: PathBuf::from("/x/p4"),
+            version4_after_version5,
+        };
+        assert_eq!(
+            error.ncbi_message().as_deref(),
+            Some(MIXED_VERSIONS.as_bytes())
+        );
+        let site = error.throw_site().unwrap();
+        assert_eq!(
+            (site.line, site.function),
+            (line, Some("BLASTDB::ncbi::CSeqDBLMDBSet::CSeqDBLMDBSet"))
+        );
+    }
+}
+
+// NCBI's cache of a volume's header records (`SeqDb::read_header_record`, cited there): a read
+// finds the record that its slot (the OID in the volume modulo 256, by volume) holds, else reads
+// it, and the record holds the slot after either.
+#[test]
+fn header_reads_go_through_256_slots_per_volume() {
+    let db = SeqDb::open(&db_name("prot_mv"), SeqType::Protein).unwrap();
+    assert!(!db.replaced_titles());
+    db.note_replaced_title();
+    assert!(db.replaced_titles());
+    let at = |volume, vol_oid| SeqLocation {
+        volume,
+        vol_oid,
+        id: vol_oid,
+    };
+    assert!(db.read_header_record(at(0, 1)));
+    assert!(!db.read_header_record(at(0, 1)));
+    // Another volume has its own slots.
+    assert!(db.read_header_record(at(1, 1)));
+    assert!(!db.read_header_record(at(0, 1)));
+    // OIDs 256 apart share a slot; the last read holds it.
+    assert!(db.read_header_record(at(0, 257)));
+    assert!(db.read_header_record(at(0, 1)));
+    assert!(!db.read_header_record(at(0, 1)));
+    assert!(!db.read_header_record(at(1, 1)));
+    assert!(db.read_header_record(at(0, 2)));
 }

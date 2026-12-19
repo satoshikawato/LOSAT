@@ -1,0 +1,47 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: in/s3gt.fa
+           4 sequences; 1,400 total letters
+
+
+
+Query= q1 letters of gb|AB000011.1|
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000011.1 s1 in gb                                                   739     0.0   
+AB000012.1 s2 in gb                                                   684     0.0   
+Error: SeqDB: Taxid metadata indicates (8) entries but file has room for (7).
+AB000011.2 s1 version 2                                               684     0.0   
+AB000013.2 s3 in gb                                                   370     2e-106
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 524576
+
+
+  Database: in/s3gt.fa
+    Posted date:  Nov 30, 2026  5:50 AM
+  Number of letters in database: 1,400
+  Number of sequences in database:  4
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

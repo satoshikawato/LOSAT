@@ -11,18 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// `fs::canonicalize` without the `\\?\` prefix that Windows puts on its result (as
-/// `blastdbcmd_retrieve.rs`).
-fn canonical(path: &Path) -> PathBuf {
-    let path = fs::canonicalize(path).unwrap();
-    #[cfg(windows)]
-    if let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-        if plain.as_bytes().get(1) == Some(&b':') {
-            return PathBuf::from(plain);
-        }
-    }
-    path
-}
+use crate::ncbi_windows_paths::canonical;
 
 fn run_dir() -> PathBuf {
     canonical(
@@ -77,6 +66,20 @@ fn blastdbcmd_input(
     config: &Path,
     stdin: Option<&str>,
 ) -> (Vec<u8>, Vec<u8>, i32) {
+    let output = blastdbcmd_command(words, cwd, blastdb, config, stdin)
+        .output()
+        .unwrap();
+    (output.stdout, output.stderr, output.status.code().unwrap())
+}
+
+/// The command of `blastdbcmd_input`, for a caller that sets its outputs.
+fn blastdbcmd_command(
+    words: &[&str],
+    cwd: &Path,
+    blastdb: Option<&str>,
+    config: &Path,
+    stdin: Option<&str>,
+) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -91,22 +94,22 @@ fn blastdbcmd_input(
         Some(name) => std::process::Stdio::from(fs::File::open(run_dir().join(name)).unwrap()),
         None => std::process::Stdio::null(),
     };
-    let output = command
+    command
         .env("NCBI_CONFIG_PATH", config)
         .stdin(input)
         .current_dir(cwd)
         .arg("blastdbcmd")
-        .args(words)
-        .output()
-        .unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
+        .args(words);
+    command
 }
 
 /// The frozen file `name` of `tests/blastdbcmd/expected`, with `{R}` placed.
 fn expected(name: &str) -> Vec<u8> {
     let text = fs::read(run_dir().join("expected").join(name)).unwrap();
     let text = String::from_utf8(text).unwrap();
-    text.replace("{R}", run_dir().to_str().unwrap())
+    // NCBI's footer in LOSAT's words (AGENTS.md rule 8).
+    losat::wording::losat_text(&text.replace("{R}", run_dir().to_str().unwrap()))
+        .into_owned()
         .into_bytes()
 }
 
@@ -279,14 +282,61 @@ const CASES: &[Case] = &[
     // NCBI BLAST+ 2.17.0 (local oracle), 2026-11-15, the T5b fix 3 subagent of ad-RG-T5-5.
     ("T5B609", Some("../db_search/t5b/taxdb/zero_kingdom_past_page"), false, &["-db", "../db_search/t5b/nmv", "-tax_info", "-outfmt", "%T|%K"], 0),
     ("T5B610", Some("../db_search/t5b/taxdb/zero_kingdom_past_page"), false, &["-db", "../db_search/t5b/nmv", "-tax_info", "-outfmt", "%f"], 0),
+    // Line RG item T5d: header records that NCBI's read fails on (`make_t5.py --taxid-only` and
+    // `--header-only`): `Error: [blastdbcmd] ` and the message of NCBI's exception (`GetMsg()`),
+    // exit 1, after the records before (frozen from NCBI BLAST+ 2.17.0 blastdbcmd, 2026-11-16;
+    // T541 and T542 were T525 and T526 before the merge with item T5c, whose cases took those
+    // numbers).
+    ("T523", None, false, &["-db", "../db_search/t5/ptx_big5", "-entry", "all", "-outfmt", "%o %T %t"], 1),
+    ("T524", None, false, &["-db", "../db_search/t5/ntx_big5", "-entry", "all", "-outfmt", "%o %T %t"], 1),
+    ("T527", None, false, &["-db", "../db_search/t5/phd_seqid", "-entry", "all", "-outfmt", "%o %t"], 1),
+    ("T528", None, false, &["-db", "../db_search/t5/nhd_cut", "-entry", "all", "-outfmt", "%o %t"], 1),
+    ("T541", None, false, &["-db", "../db_search/t5/phd_vstr", "-entry", "all", "-outfmt", "%o %t"], 1),
+    ("T542", None, false, &["-db", "../db_search/t5/phd_extra", "-entry", "all"], 1),
+    // Fix 1 of line RG item T5d: header records that NCBI reads (`make_t5.py --header-only utf8
+    // utf8id long longx`): a UTF8String where a VisibleString is expected, read as the
+    // VisibleString with `Warning: (803.10) [blastdbcmd] CObjectIStreamAsnBinary: UTF8String data
+    // for VisibleString member ...` once, before the record's text; a member tag in the long form,
+    // read with no message, or of no member (NCBI's `unexpected member: [32]`). Frozen from NCBI
+    // BLAST+ 2.17.0 blastdbcmd, 2026-11-17.
+    ("T529", None, false, &["-db", "../db_search/t5/phd_utf8", "-entry", "all", "-outfmt", "%o %t"], 0),
+    ("T530", None, false, &["-db", "../db_search/t5/nhd_utf8", "-entry", "all"], 0),
+    ("T531", None, false, &["-db", "../db_search/t5/phd_utf8id", "-entry", "all", "-outfmt", "%o %a %t"], 0),
+    ("T532", None, false, &["-db", "../db_search/t5/phd_long", "-entry", "all", "-outfmt", "%o %t"], 0),
+    ("T533", None, false, &["-db", "../db_search/t5/phd_longx", "-entry", "all", "-outfmt", "%o %t"], 1),
+    // RG-T5d fix 2 (review 2 D2): the version check of an accession reads each candidate's header
+    // (`x_CheckVersions`), and HDA1.1's UTF8String title writes NCBI's warning before the lookup's
+    // own message; the stored version reads the header only for the record's text.
+    ("T534", None, false, &["-db", "../db_search/t5/pva_utf8", "-entry", "HDA1.2", "-outfmt", "%a %t"], 1),
+    ("T535", None, false, &["-db", "../db_search/t5/pva_utf8", "-entry", "HDA1.2,HDA2.1", "-outfmt", "%a %t"], 1),
+    ("T536", None, false, &["-db", "../db_search/t5/pva_utf8", "-entry_batch", "../db_search/t5/pva_batch.txt", "-outfmt", "%a %t"], 1),
+    ("T537", None, false, &["-db", "../db_search/t5/pva_utf8", "-entry", "HDA1.1", "-outfmt", "%a %t"], 0),
+    // RG-T5d fix 3 (`make_t5.py --dup-only`): a list that holds `gb|DUP00001.1|` twice, the other
+    // sequence's title a UTF8String. `-entry` writes both, with NCBI's warning at the other's
+    // read; `-entry_batch` without `-get_dups` of a version 5 list writes the lookup's last
+    // (`AccessionsToOids`): the other one (`pda pdo_none`, with the warning) or the subject
+    // (`pdo_none pds`, none).
+    ("T538", None, false, &["-db", "../db_search/t5/pdo_none ../db_search/t5/pds", "-entry", "DUP00001.1", "-outfmt", "%o %a %t"], 0),
+    ("T539", None, false, &["-db", "../db_search/t5/pda ../db_search/t5/pdo_none", "-entry_batch", "../db_search/t5/dup_batch.txt", "-outfmt", "%o %a %t"], 0),
+    ("T540", None, false, &["-db", "../db_search/t5/pdo_none ../db_search/t5/pds", "-entry_batch", "../db_search/t5/dup_batch.txt", "-outfmt", "%o %a %t"], 0),
+    // Item O-4 of line RG-F3 (2026-12-01): an alias file's `SEQIDLIST` with a token NCBI's text
+    // reader drops (`../db_search/idlist/sq_ff.txt`; `j/aff/`: alias files over `idlist/g4` and
+    // `idlist/g`): NCBI's `cerr` line where the OID list is built, before the database's line of
+    // `-list` (none for `a4n`, whose `NSEQ` and `LENGTH` leave the list unbuilt), before
+    // `-tax_info`'s taxids (and its error over a version 4 database), and before `-metadata` of
+    // a version 5 database (its taxids); `-metadata` of a version 4 database reads no list.
+    ("AF01", None, true, &["-list", "j/aff", "-list_outfmt", "%f %t %n"], 0),
+    ("AF02", None, false, &["-db", "../db_search/idlist/g_sqffn", "-tax_info"], 0),
+    ("AF03", None, false, &["-db", "../db_search/idlist/g4_sqffn", "-tax_info"], 2),
+    ("AF04", None, true, &["-db", "../db_search/idlist/g_sqffn", "-metadata"], 0),
+    ("AF05", None, true, &["-db", "../db_search/idlist/g4_sqffn", "-metadata"], 0),
 ];
 
 /// The probe's cases that LOSAT refuses (one line naming LOSAT's BLASTDBCMD, exit status 1,
 /// nothing written): NCBI's exception that names its source files (`-taxids` with an empty id,
 /// a date `CTime` does not read), NCBI's protein letters written reversed (a taxid list on a
-/// protein database read with `-dbtype guess` and `-strand minus`), the OID that NCBI's
-/// `-ipg` never sets on a database without PIG files, and a first record whose taxid is outside
-/// an `int` (`make_t5.py --taxid-only`: NCBI's `error while reading taxid`, exit 1, at that record).
+/// protein database read with `-dbtype guess` and `-strand minus`), and the OID that NCBI's
+/// `-ipg` never sets on a database without PIG files.
 #[rustfmt::skip]
 const REFUSED: &[(&str, &[&str])] = &[
     ("J101", &["-db", "j/lst/p5", "-taxids", "4840,,4841", "-no_taxid_expansion", "-outfmt", "%a %T"]),
@@ -294,8 +344,6 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("J189", &["-db", "j/jd/feb30", "-metadata"]),
     ("J190", &["-db", "j/jd/bad", "-metadata"]),
     ("J204", &["-db", "j/lst/p5", "-ipg", "5"]),
-    ("T523", &["-db", "../db_search/t5/ptx_big5", "-entry", "all", "-outfmt", "%o %T %t"]),
-    ("T524", &["-db", "../db_search/t5/ntx_big5", "-entry", "all", "-outfmt", "%o %T %t"]),
 ];
 
 #[test]
@@ -320,6 +368,33 @@ fn taxonomy_metadata_and_lists_are_ncbi_s_bytes() {
     }
 }
 
+/// `AF01` with its standard output and error in one file (`2>&1`): NCBI writes each alias file's
+/// `WARNING:` line where the database's open builds its OID list, after the lines of `-list`
+/// before it and before the database's own line (`cout` is flushed before `cerr` writes), none
+/// for `a4n`. Frozen `AF01.merged`: NCBI BLAST+ 2.17.0 (the official Linux x64 release) twice
+/// identical, under `unshare -rn` (line RG-F3 item O-4, agent O4-25, 2026-12-01).
+#[test]
+fn list_lines_and_alias_warnings_keep_ncbi_s_order_in_one_file() {
+    if cfg!(windows) {
+        return;
+    }
+    let (config, out) = (TestDir::new("merged_config"), TestDir::new("merged_out"));
+    let path = out.0.join("merged.txt");
+    let file = fs::File::create(&path).unwrap();
+    let words = ["-list", "j/aff", "-list_outfmt", "%f %t %n"];
+    let status = blastdbcmd_command(&words, &run_dir(), None, &config.0, None)
+        .stdout(file.try_clone().unwrap())
+        .stderr(file)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0), "AF01 merged: exit status");
+    assert_eq!(
+        String::from_utf8_lossy(&fs::read(&path).unwrap()),
+        String::from_utf8_lossy(&expected("AF01.merged")),
+        "AF01 merged"
+    );
+}
+
 #[test]
 fn what_ncbi_does_not_answer_is_refused() {
     let config = TestDir::new("refused");
@@ -334,6 +409,26 @@ fn what_ncbi_does_not_answer_is_refused() {
         );
         assert_eq!(code, 1, "{id} {words:?}: exit status");
     }
+}
+
+/// `-ipg` on a database without PIG files over an alias whose `SEQIDLIST` holds a token NCBI
+/// drops (`AF06`): NCBI's `WARNING:` line of the OID list's build comes first, the first line of
+/// NCBI's frozen standard error, then LOSAT's refusal of `REFUSED` (item O-4 of line RG-F3).
+#[test]
+fn the_ipg_refusal_comes_after_the_alias_line() {
+    let config = TestDir::new("refused_aff");
+    let words = ["-db", "../db_search/idlist/g_sqffn", "-ipg", "1"];
+    let (stdout, stderr, code) = blastdbcmd(&words, &run_dir(), None, &config.0);
+    let stderr = String::from_utf8_lossy(&stderr);
+    let want = String::from_utf8(expected("AF06.stderr")).unwrap();
+    let first = want.split_inclusive('\n').next().unwrap();
+    assert!(stdout.is_empty(), "AF06: stdout");
+    let refusal = stderr
+        .strip_prefix(first)
+        .unwrap_or_else(|| panic!("AF06: {stderr}"));
+    assert_eq!(refusal.lines().count(), 1, "AF06: {stderr}");
+    assert!(refusal.contains("LOSAT's BLASTDBCMD"), "AF06: {stderr}");
+    assert_eq!(code, 1, "AF06: exit status");
 }
 
 /// The entries of the probe's `db/j/lsx`: files the walk counts without opening them, a
@@ -432,4 +527,34 @@ fn input_files_and_the_current_directory_are_read_as_ncbi_s() {
         let lst = run_dir().join("j").join("lst");
         check("K36", blastdbcmd(&["-list", ""], &lst, None, &config.0), 0);
     }
+}
+
+// Options of
+// the lists without `-list` exclude `-db`, which then has no value, not its default `nr`:
+// NCBI's `x_InitBlastDB` reads it and throws `eExcludedValue`, after the list of `-taxids`
+// (its warning first). `-info`, `-metadata`, `-tax_info`, `-entry` and `-outfmt` exclude these
+// options themselves (usage errors).
+#[test]
+fn an_excluded_db_is_ncbi_s_argument_error() {
+    let dir = TestDir::new("excluded");
+    let line = "Command line argument error: Argument \"db\". The value is excluded by other \
+                arguments.\n";
+    for words in [
+        &["-recursive"][..],
+        &["-remove_redundant_dbs"],
+        &["-list_outfmt", "%f %t"],
+        &["-remove_redundant_dbs", "-ipg", "5"],
+    ] {
+        let (stdout, stderr, code) = blastdbcmd(words, &dir.0, None, &dir.0);
+        assert!(stdout.is_empty(), "{words:?}: stdout");
+        assert_eq!(String::from_utf8_lossy(&stderr), line, "{words:?}: stderr");
+        assert_eq!(code, 1, "{words:?}: exit status");
+    }
+    let words = ["-recursive", "-taxids", "9606"];
+    let (stdout, stderr, code) = blastdbcmd(&words, &dir.0, None, &dir.0);
+    let stderr = String::from_utf8_lossy(&stderr);
+    assert!(stdout.is_empty(), "{words:?}: stdout");
+    assert_eq!(stderr.lines().count(), 2, "{words:?}: {stderr}");
+    assert!(stderr.ends_with(line), "{words:?}: {stderr}");
+    assert_eq!(code, 1, "{words:?}: exit status");
 }

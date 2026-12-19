@@ -1,0 +1,188 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "kcd8"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|kcd8 q disp pos2"
+                  }
+                }
+              },
+              title "q disp pos2"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 960,
+              seq-data ncbi2na '831F715A1F40C4104EBF15BDBE014E3BA6E77A0C453450
+4078EF616DB46087702BDE0F406F934138E01201244180E6DEDFD78EE91456BCE59BAE0812AD6B
+C1005381DD1DE046785EE60EA14711561459FD840E71860EB944082B34EF770200565B1E4DC517
+B717117958085258D8413B16CE05B6EF16B44D6D25A0471E41AEF03D0376E7EA71406D1AFA7B71
+7A8016D1C7146746049283103D83AC6747716FE71AF18165B7037DFDEA03AB879BFA9DBBC5EBAA
+C183705207900186F85E816860E40045140167152BC1F5149EAF944EE41AC045E01E1456EFAD63
+4DF51C4E7B13928419E13A7E61480801156F4D49BF6F'H
+            }
+          }
+        }
+      },
+      subject database "../db_search/kbx73/kcn",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 8788500
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 600
+          },
+          {
+            id str "blast_score",
+            value int 600
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 110911008563644, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 600
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 63, 10, 0 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcd8",
+            local str "kcb7"
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            600
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 360
+          },
+          {
+            id str "blast_score",
+            value int 360
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 665914169075352, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 360
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 38, 10, 0 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcd8",
+            gi 91008
+          },
+          starts {
+            600,
+            0
+          },
+          lens {
+            360
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 8788500",
+      "Effective search space used: 8788500",
+      "Length adjustment: 15"
+    }
+  }
+}

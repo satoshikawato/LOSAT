@@ -1,0 +1,400 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nucleotide slices of two shrimp viruses for TBLASTX
+           6 sequences; 13,293 total letters
+
+
+
+Query= u1 same title
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+v_slice LvMJNV 37001-39000 with ambiguity codes                       30.4    5e-04  1
+v_mut_8pct LvMJNV 28501-30700 with substitutions and indels           21.7    0.19   1
+m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block       19.9    0.70   1
+m_minus MelaMJNV 59301-61700 with ambiguity codes                     19.4    0.95   1
+v_far_22pct LvMJNV 28501-30700 diverged                               17.1    4.6    1
+
+
+>v_slice LvMJNV 37001-39000 with ambiguity codes
+Length=2000
+
+ Score = 30.4 bits (60),  Expect = 5e-04
+ Identities = 9/27 (33%), Positives = 19/27 (70%), Gaps = 0/27 (0%)
+ Frame = +1/-2
+
+Query  19    WLLLPIFIYVYVYVFINIHLTTFAGNI  99
+             ++ + I+IY+Y+Y++I I+    A N+
+Sbjct  1849  YIYIYIYIYIYIYIYIYIYHIRVASNL  1769
+
+
+ Score = 30.4 bits (60),  Expect = 5e-04
+ Identities = 9/37 (24%), Positives = 25/37 (68%), Gaps = 0/37 (0%)
+ Frame = +1/+3
+
+Query  19    WLLLPIFIYVYVYVFINIHLTTFAGNIILLTFQF*VF  129
+             ++ + I+IY+Y+Y++I I++  ++  I +  + + V+
+Sbjct  1812  YIYIYIYIYIYIYIYIYIYIYIYSIYIYIYIYIYHVY  1922
+
+
+>v_mut_8pct LvMJNV 28501-30700 with substitutions and indels
+Length=2185
+
+ Score = 21.7 bits (41),  Expect = 0.19
+ Identities = 10/38 (26%), Positives = 21/38 (55%), Gaps = 0/38 (0%)
+ Frame = +3/+3
+
+Query  12    FIMVIVTYIYLCLCICIH*HSLNYVCRKYHTTNLPILS  125
+             F+++ + + +LC  I I+   L +     +  N+P+LS
+Sbjct  2022  FVIIYLFHGFLCFSIKIYFEVLYFSQLFCYFRNIPMLS  2135
+
+
+>m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block
+Length=4500
+
+ Score = 19.9 bits (37),  Expect = 0.70
+ Identities = 4/11 (36%), Positives = 10/11 (91%), Gaps = 0/11 (0%)
+ Frame = +1/+2
+
+Query  34   IFIYVYVYVFI  66
+            + IY+Y++++I
+Sbjct  356  VVIYIYIFMYI  388
+
+
+ Score = 19.9 bits (37),  Expect = 0.70
+ Identities = 6/10 (60%), Positives = 8/10 (80%), Gaps = 0/10 (0%)
+ Frame = +3/+2
+
+Query  33    YIYLCLCICI  62
+             Y+Y  +CICI
+Sbjct  1418  YMYNFVCICI  1447
+
+
+>m_minus MelaMJNV 59301-61700 with ambiguity codes
+Length=2400
+
+ Score = 19.4 bits (36),  Expect = 0.95
+ Identities = 9/21 (43%), Positives = 12/21 (57%), Gaps = 0/21 (0%)
+ Frame = +3/+2
+
+Query  9    YFIMVIVTYIYLCLCICIH*H  71
+            YF+ + V YIY      IH*+
+Sbjct  44   YFVNINV*YIYKKNICIIH*Y  106
+
+
+ Score = 17.6 bits (32),  Expect = 3.4
+ Identities = 5/10 (50%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +2/+3
+
+Query  254  RWVFFFFFYH  283
+            R+  F+F YH
+Sbjct  264  RFCAFYFHYH  293
+
+
+>v_far_22pct LvMJNV 28501-30700 diverged
+Length=2200
+
+ Score = 17.1 bits (31),  Expect = 4.6
+ Identities = 6/19 (32%), Positives = 11/19 (58%), Gaps = 0/19 (0%)
+ Frame = +2/-1
+
+Query  203   NITVP*RHSLFGKWEIGRW  259
+             ++ VP +  +FG   +G W
+Sbjct  1312  DVEVPHQALIFGLSVLGPW  1256
+
+
+ Score = 17.1 bits (31),  Expect = 4.7
+ Identities = 8/19 (42%), Positives = 10/19 (53%), Gaps = 0/19 (0%)
+ Frame = +1/+3
+
+Query  229   FIRKVGNWSLGIFLLFLSL  285
+             F   VG+WS  +    LSL
+Sbjct  981   FTDTVGSWSTQLSSGLLSL  1037
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 330561
+
+
+Query= u2 another record
+
+Length=450
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+v_mut_8pct LvMJNV 28501-30700 with substitutions and indels           365     1e-104  1
+v_far_22pct LvMJNV 28501-30700 diverged                               76.2    1e-29   2
+m_minus MelaMJNV 59301-61700 with ambiguity codes                     20.8    0.60    1
+m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block       18.5    3.0     1
+v_slice LvMJNV 37001-39000 with ambiguity codes                       17.1    7.6     1
+
+
+>v_mut_8pct LvMJNV 28501-30700 with substitutions and indels
+Length=2185
+
+ Score = 365 bits (791),  Expect = 1e-104
+ Identities = 149/149 (100%), Positives = 149/149 (100%), Gaps = 0/149 (0%)
+ Frame = +2/+1
+
+Query  2    KDSSICATVDYLRIERRSDRGQDRYEEEYKTGYGNSRDAFADHKGHHRIVFYGGDFLRAP  181
+            KDSSICATVDYLRIERRSDRGQDRYEEEYKTGYGNSRDAFADHKGHHRIVFYGGDFLRAP
+Sbjct  502  KDSSICATVDYLRIERRSDRGQDRYEEEYKTGYGNSRDAFADHKGHHRIVFYGGDFLRAP  681
+
+Query  182  LLNTRVPKI*VREHRRNSRSPETLHRRGVRRDESSPLRAYKSRTQLLHQAVSKEGESRKH  361
+            LLNTRVPKI*VREHRRNSRSPETLHRRGVRRDESSPLRAYKSRTQLLHQAVSKEGESRKH
+Sbjct  682  LLNTRVPKI*VREHRRNSRSPETLHRRGVRRDESSPLRAYKSRTQLLHQAVSKEGESRKH  861
+
+Query  362  EWTSGRVCYHD*RNGPLDPI*KASGHHGR  448
+            EWTSGRVCYHD*RNGPLDPI*KASGHHGR
+Sbjct  862  EWTSGRVCYHD*RNGPLDPI*KASGHHGR  948
+
+
+ Score = 355 bits (769),  Expect = 1e-101
+ Identities = 149/149 (100%), Positives = 149/149 (100%), Gaps = 0/149 (0%)
+ Frame = +3/+2
+
+Query  3    KIPVSVQPWITYGSRGGLTVDRIGMKRNIRLVMEILETHSLTIKDIIE*YSTGETSYALL  182
+            KIPVSVQPWITYGSRGGLTVDRIGMKRNIRLVMEILETHSLTIKDIIE*YSTGETSYALL
+Sbjct  503  KIPVSVQPWITYGSRGGLTVDRIGMKRNIRLVMEILETHSLTIKDIIE*YSTGETSYALL  682
+
+Query  183  Y*TLEYRKYKYASIGVILGRLKRFIDGACVETNRPPCELTNREHNFYIKLSRKKGKVENM  362
+            Y*TLEYRKYKYASIGVILGRLKRFIDGACVETNRPPCELTNREHNFYIKLSRKKGKVENM
+Sbjct  683  Y*TLEYRKYKYASIGVILGRLKRFIDGACVETNRPPCELTNREHNFYIKLSRKKGKVENM  862
+
+Query  363  NGQAEEYVTTIDEMGPLILYRKHRDIMDG  449
+            NGQAEEYVTTIDEMGPLILYRKHRDIMDG
+Sbjct  863  NGQAEEYVTTIDEMGPLILYRKHRDIMDG  949
+
+
+>v_far_22pct LvMJNV 28501-30700 diverged
+Length=2200
+
+ Score = 76.2 bits (160),  Expect(2) = 1e-29
+ Identities = 47/100 (47%), Positives = 55/100 (55%), Gaps = 0/100 (0%)
+ Frame = +2/+1
+
+Query  143  RIVFYGGDFLRAPLLNTRVPKI*VREHRRNSRSPETLHRRGVRRDESSPLRAYKSRTQLL  322
+            R   Y   FLR PL   R P + +R  +R SRSPE  H   ++   SS +RAY+ RTQLL
+Sbjct  649  RTKLYCRAFLRTPLKQIRAP*VRLRGFQR*SRSPEPPHCIVLQPP*SSTVRAYQPRTQLL  828
+
+Query  323  HQAVSKEGESRKHEWTSGRVCYHD*RNGPLDPI*KASGHH  442
+             QAV+ E E R  E  SG V     R   LDPI KAS HH
+Sbjct  829  QQAVAIEAERRTLE*KSG*V*SR*WRKRRLDPIYKASVHH  948
+
+
+ Score = 76.2 bits (160),  Expect(2) = 2e-28
+ Identities = 40/99 (40%), Positives = 59/99 (60%), Gaps = 0/99 (0%)
+ Frame = -3/-2
+
+Query  445  SMMSRCFLYRIKGPISSIVVTYSSACPFMFSTFPFFRDSLM*KLCSRFVSSQGGRFVSTH  266
+            SM++RCF+Y IK P   +  ++S+A  F  ++F F+  SL+*KLCS  VSS   R     
+Sbjct  951  SMVNRCFVYWIKAPFPPLAGSHSTALLFKSTSFRFYGHSLL*KLCSWLVSSHSRRLGRLQ  772
+
+Query  265  APSMKRFRRPRITPMLAYLYFRYSSV**RSA*EVSPVEY  149
+              +M+RFR P +T   A  Y R + + *RS+*E   V++
+Sbjct  771  DDAMRRFR*PGLTLKAA*SYLRSTYLF*RSS*EGPTVKF  655
+
+
+>m_minus MelaMJNV 59301-61700 with ambiguity codes
+Length=2400
+
+ Score = 20.8 bits (39),  Expect = 0.60
+ Identities = 9/23 (39%), Positives = 12/23 (52%), Gaps = 0/23 (0%)
+ Frame = -3/+1
+
+Query  319   KLCSRFVSSQGGRFVSTHAPSMK  251
+             K+CS   + Q  RF+S    S K
+Sbjct  1996  KICSGXPTRQASRFISAGT*SPK  2064
+
+
+ Score = 17.1 bits (31),  Expect = 7.6
+ Identities = 7/26 (27%), Positives = 14/26 (54%), Gaps = 0/26 (0%)
+ Frame = -3/-1
+
+Query  151  YYSMMSFMVSECVSRISITSLIFLFI  74
+            YY+ M  +V++      I  + FL++
+Sbjct  147  YYNFM*KLVNDTCKY*CIIHIFFLYM  70
+
+
+>m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block
+Length=4500
+
+ Score = 18.5 bits (34),  Expect = 3.0
+ Identities = 5/12 (42%), Positives = 10/12 (83%), Gaps = 0/12 (0%)
+ Frame = +1/+2
+
+Query  310   NTTFTSSCLERR  345
+             +TT++ +CLE +
+Sbjct  3626  DTTYSITCLENK  3661
+
+
+ Score = 18.0 bits (33),  Expect = 4.0
+ Identities = 4/7 (57%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = -3/-2
+
+Query  430   CFLYRIK  410
+             C++YR+K
+Sbjct  4409  CYVYRVK  4389
+
+
+>v_slice LvMJNV 37001-39000 with ambiguity codes
+Length=2000
+
+ Score = 17.1 bits (31),  Expect = 7.6
+ Identities = 7/15 (47%), Positives = 10/15 (67%), Gaps = 0/15 (0%)
+ Frame = -3/+2
+
+Query  433   RCFLYRIKGPISSIV  389
+             R + YRIK  I +I+
+Sbjct  1619  RFYXYRIKNIIIAIL  1663
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 540162
+
+
+Query= u1 same title
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+v_slice LvMJNV 37001-39000 with ambiguity codes                       30.4    5e-04  1
+v_mut_8pct LvMJNV 28501-30700 with substitutions and indels           21.7    0.19   1
+m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block       19.9    0.70   1
+m_minus MelaMJNV 59301-61700 with ambiguity codes                     19.4    0.95   1
+v_far_22pct LvMJNV 28501-30700 diverged                               17.1    4.6    1
+
+
+>v_slice LvMJNV 37001-39000 with ambiguity codes
+Length=2000
+
+ Score = 30.4 bits (60),  Expect = 5e-04
+ Identities = 9/27 (33%), Positives = 19/27 (70%), Gaps = 0/27 (0%)
+ Frame = +1/-2
+
+Query  19    WLLLPIFIYVYVYVFINIHLTTFAGNI  99
+             ++ + I+IY+Y+Y++I I+    A N+
+Sbjct  1849  YIYIYIYIYIYIYIYIYIYHIRVASNL  1769
+
+
+ Score = 30.4 bits (60),  Expect = 5e-04
+ Identities = 9/37 (24%), Positives = 25/37 (68%), Gaps = 0/37 (0%)
+ Frame = +1/+3
+
+Query  19    WLLLPIFIYVYVYVFINIHLTTFAGNIILLTFQF*VF  129
+             ++ + I+IY+Y+Y++I I++  ++  I +  + + V+
+Sbjct  1812  YIYIYIYIYIYIYIYIYIYIYIYSIYIYIYIYIYHVY  1922
+
+
+>v_mut_8pct LvMJNV 28501-30700 with substitutions and indels
+Length=2185
+
+ Score = 21.7 bits (41),  Expect = 0.19
+ Identities = 10/38 (26%), Positives = 21/38 (55%), Gaps = 0/38 (0%)
+ Frame = +3/+3
+
+Query  12    FIMVIVTYIYLCLCICIH*HSLNYVCRKYHTTNLPILS  125
+             F+++ + + +LC  I I+   L +     +  N+P+LS
+Sbjct  2022  FVIIYLFHGFLCFSIKIYFEVLYFSQLFCYFRNIPMLS  2135
+
+
+>m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block
+Length=4500
+
+ Score = 19.9 bits (37),  Expect = 0.70
+ Identities = 4/11 (36%), Positives = 10/11 (91%), Gaps = 0/11 (0%)
+ Frame = +1/+2
+
+Query  34   IFIYVYVYVFI  66
+            + IY+Y++++I
+Sbjct  356  VVIYIYIFMYI  388
+
+
+ Score = 19.9 bits (37),  Expect = 0.70
+ Identities = 6/10 (60%), Positives = 8/10 (80%), Gaps = 0/10 (0%)
+ Frame = +3/+2
+
+Query  33    YIYLCLCICI  62
+             Y+Y  +CICI
+Sbjct  1418  YMYNFVCICI  1447
+
+
+>m_minus MelaMJNV 59301-61700 with ambiguity codes
+Length=2400
+
+ Score = 19.4 bits (36),  Expect = 0.95
+ Identities = 9/21 (43%), Positives = 12/21 (57%), Gaps = 0/21 (0%)
+ Frame = +3/+2
+
+Query  9    YFIMVIVTYIYLCLCICIH*H  71
+            YF+ + V YIY      IH*+
+Sbjct  44   YFVNINV*YIYKKNICIIH*Y  106
+
+
+ Score = 17.6 bits (32),  Expect = 3.4
+ Identities = 5/10 (50%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +2/+3
+
+Query  254  RWVFFFFFYH  283
+            R+  F+F YH
+Sbjct  264  RFCAFYFHYH  293
+
+
+>v_far_22pct LvMJNV 28501-30700 diverged
+Length=2200
+
+ Score = 17.1 bits (31),  Expect = 4.6
+ Identities = 6/19 (32%), Positives = 11/19 (58%), Gaps = 0/19 (0%)
+ Frame = +2/-1
+
+Query  203   NITVP*RHSLFGKWEIGRW  259
+             ++ VP +  +FG   +G W
+Sbjct  1312  DVEVPHQALIFGLSVLGPW  1256
+
+
+ Score = 17.1 bits (31),  Expect = 4.7
+ Identities = 8/19 (42%), Positives = 10/19 (53%), Gaps = 0/19 (0%)
+ Frame = +1/+3
+
+Query  229   FIRKVGNWSLGIFLLFLSL  285
+             F   VG+WS  +    LSL
+Sbjct  981   FTDTVGSWSTQLSSGLLSL  1037
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 330561
+
+
+  Database: nucleotide slices of two shrimp viruses for TBLASTX
+    Posted date:  Oct 16, 2026  12:55 PM
+  Number of letters in database: 13,293
+  Number of sequences in database:  6
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

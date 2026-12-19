@@ -32,14 +32,7 @@
 //! letters at one and four threads; `blastp_hsp_tie_order.rs` runs a four-thread search of one
 //! query against one subject (one match, no windows), whose list is expanded before the redo.
 //!
-//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1523-1539
-//! ```c
-//!          Blast_HSPListGetEvalues(program_number, query_info,
-//!                                  stat_length, hsp_list,
-//!                                  gapped_calculation, FALSE,
-//!                                  sbp, 0, 1.0);
-//!          status = s_Blast_HSPListReapByPrelimEvalue(hsp_list, hit_params);
-//! ```
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1522-1539
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -60,10 +53,10 @@ const BATCH: (&str, &str) = ("BATCH_SIZE", "500");
 /// Blocks of several batches of `queries` (a block takes batches while it holds fewer letters):
 /// {BDT62581.1 to BDT62583.1} (1,595 letters) and {BDT62584.1, BDT62553.1}.
 const TWO_BLOCKS: (&str, &str) = ("LOSAT_X_BPQBLOCK", "1000");
-/// A batch of `queries` is split into chunks when it holds at least twice `CHUNK_SIZE -
-/// OVERLAP_CHUNK_SIZE` letters (700): {BDT62582.1, BDT62583.1} (897 letters) into two, the first
-/// of which holds parts of both queries, and {BDT62584.1} (944) into two; {BDT62581.1} (698) and
-/// {BDT62553.1} are not split.
+/// A batch of `queries` is split into chunks when it holds at least twice the difference of
+/// `CHUNK_SIZE` and `OVERLAP_CHUNK_SIZE` in letters (700): {BDT62582.1, BDT62583.1} (897 letters)
+/// into two, the first of which holds parts of both queries, and {BDT62584.1} (944) into two;
+/// {BDT62581.1} (698) and {BDT62553.1} are not split.
 const CHUNKS: [(&str, &str); 2] = [("CHUNK_SIZE", "450"), ("OVERLAP_CHUNK_SIZE", "100")];
 /// Windows of the redo of one job per thread (`LOSAT_X_BPREDOPARWINDOW`, as in
 /// `blastp_redo_par.rs`; the default holds 64 jobs per thread).

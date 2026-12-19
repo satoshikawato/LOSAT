@@ -3,42 +3,7 @@
 //! runs of `QueryContextIndex`) or a table of four bytes per query letter (`direct_map`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219-242
-//! ```c
-//! Int4 BSearchContextInfo(Int4 n, const BlastQueryInfo * A)
-//! {
-//!     Int4 m=0, b=0, e=0, size=0;
-//!
-//!     size = A->last_context+1;
-//!
-//!     if (A->min_length > 0 && A->max_length > 0 && A->first_context == 0) {
-//!         b = MIN(n / (A->max_length + 1), size - 1);
-//!         e = MIN(n / (A->min_length + 1) + 1, size);
-//!         ASSERT(e <= size);
-//!     }
-//!     else {
-//!         b = 0;
-//!         e = size;
-//!     }
-//!
-//!     while (b < e - 1) {
-//! 	m = (b + e) / 2;
-//! 	if (A->contexts[m].query_offset > n)
-//! 	    e = m;
-//! 	else
-//! 	    b = m;
-//!     }
-//!     return b;
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:71-77
-//! ```c
-//!     if (index) {
-//!         Uint4 prev_loc = qinfo->contexts[index-1].query_offset;
-//!         Uint4 prev_len = qinfo->contexts[index-1].query_length;
-//!
-//!         Uint4 shift = prev_len ? prev_len + 1 : 0;
-//!
-//!         qinfo->contexts[index].query_offset = prev_loc + shift;
-//! ```
 //!
 //! The value answered is `direct_map[n]` of `QueryContextIndex` for every `n` below the
 //! concatenated length: the context whose letters hold offset `n`, and 0 for a sentinel. The
@@ -91,7 +56,8 @@ pub(super) enum CtxO1 {
         len: u64,
         total_len: usize,
     },
-    /// One entry per block of `2^shift` offsets.
+    /// One entry per block of `2^shift` offsets. Made only by `build_with`, whose assert on
+    /// `shift` and the length of `entries` makes `XBlocks::get`'s unchecked read sound.
     Blocks {
         shift: u32,
         entries: Vec<u32>,
@@ -117,11 +83,6 @@ fn x_force_blocks() -> bool {
 
 impl CtxO1 {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:71-77
-    /// ```c
-    ///         Uint4 shift = prev_len ? prev_len + 1 : 0;
-    ///
-    ///         qinfo->contexts[index].query_offset = prev_loc + shift;
-    /// ```
     /// The form for `contexts` (`total_len` = the end of the last context with letters), or
     /// `None` if they are not laid out as above, have no letters, or the table would be too big.
     pub(super) fn build(contexts: &[QueryContext], total_len: usize) -> Option<Self> {
@@ -217,6 +178,9 @@ impl CtxO1 {
         if !any_empty {
             rank_context = Vec::new();
         }
+        // Checked once at construction so `XBlocks::get`'s unchecked `entries` read is sound for
+        // every `n < total_len`, and the shift masks fit in 32 bits.
+        assert!(shift < 31 && entries.len() >= total_len.div_ceil(1usize << shift));
         Some(CtxO1::Blocks {
             shift,
             entries,
@@ -227,29 +191,35 @@ impl CtxO1 {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:225-227
-    /// ```c
-    ///     if (A->min_length > 0 && A->max_length > 0 && A->first_context == 0) {
-    ///         b = MIN(n / (A->max_length + 1), size - 1);
-    ///         e = MIN(n / (A->min_length + 1) + 1, size);
-    /// ```
     /// `direct_map[n]` for `n` below the concatenated length, `None` above it and in a crowded
     /// block.
     #[inline(always)]
     pub(super) fn get(&self, n: usize) -> Option<usize> {
+        match self.x_view() {
+            XView::Div(v) => v.get(n),
+            XView::Blocks(v) => v.get(n),
+            XView::BlocksRanks(v) => v.get(n),
+        }
+    }
+
+    /// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) the form as a value whose `get` has
+    /// its constants made once, for both `CtxO1::get` and a loop that keeps them in registers and
+    /// is compiled once per form (`x_pair_seed_disc.rs` `DcPairs`) instead of choosing the form
+    /// and reading its fields for every offset.
+    #[inline(always)]
+    pub(super) fn x_view(&self) -> XView<'_> {
         match self {
             CtxO1::Div {
                 magic,
                 room,
                 len,
                 total_len,
-            } => {
-                if n >= *total_len {
-                    return None;
-                }
-                let q = ((*magic as u128 * n as u128) >> 64) as u64;
-                let r = n as u64 - q * *room;
-                Some(if r == *len { 0 } else { q as usize })
-            }
+            } => XView::Div(XDiv {
+                magic: *magic,
+                room: *room,
+                len: *len,
+                total_len: *total_len,
+            }),
             CtxO1::Blocks {
                 shift,
                 entries,
@@ -257,23 +227,11 @@ impl CtxO1 {
                 total_len,
                 ..
             } => {
-                if n >= *total_len {
-                    return None;
-                }
-                let entry = entries[n >> *shift];
-                let low = (n as u32) & ((1u32 << *shift) - 1);
-                let crowded_place = (2u32 << *shift) - 1;
-                let place = entry & crowded_place;
-                if place == crowded_place {
-                    return None;
-                }
-                let rank = (entry >> (*shift + 1)) + u32::from(low > place);
-                let context = if rank_context.is_empty() {
-                    rank
+                if rank_context.is_empty() {
+                    XView::Blocks(XBlocks::new(*shift, entries, rank_context, *total_len))
                 } else {
-                    rank_context[rank as usize]
-                };
-                Some(if low == place { 0 } else { context as usize })
+                    XView::BlocksRanks(XBlocks::new(*shift, entries, rank_context, *total_len))
+                }
             }
         }
     }
@@ -299,224 +257,119 @@ impl CtxO1 {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) the answer of `CtxO1::get` for one form
+/// with its constants made once (`CtxO1::x_view`), or of no form (`XNone`: always `None`, so the
+/// caller asks its other forms, as `QueryContextIndex::context_for_offset` does without `x_o1`).
+pub(super) trait XCtxGet: Copy {
+    /// `CtxO1::get(n)` of the form the value was made from.
+    fn get(&self, n: usize) -> Option<usize>;
+}
 
-    fn contexts_of(lengths: &[usize]) -> (Vec<QueryContext>, usize) {
-        // the layout of run.rs: a context after the one before and its sentinel, none for no letters
-        let mut out = Vec::new();
-        let mut offset = 0usize;
-        for (i, &len) in lengths.iter().enumerate() {
-            out.push(QueryContext {
-                query_idx: (i / 2) as u32,
-                frame: if i % 2 == 0 { 1 } else { -1 },
-                query_offset: offset as i32,
-                len,
-                masks: Vec::new(),
-            });
-            offset += if len == 0 { 0 } else { len + 1 };
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) `CtxO1` as a value (`CtxO1::x_view`), one
+/// variant per loop its user compiles.
+#[derive(Clone, Copy)]
+pub(super) enum XView<'a> {
+    Div(XDiv),
+    /// `Blocks` where every context has letters (no `rank_context`).
+    Blocks(XBlocks<'a, false>),
+    /// `Blocks` with contexts without letters (ranks mapped through `rank_context`).
+    BlocksRanks(XBlocks<'a, true>),
+}
+
+/// `CtxO1::Div` as a value.
+#[derive(Clone, Copy)]
+pub(super) struct XDiv {
+    magic: u64,
+    room: u64,
+    len: u64,
+    total_len: usize,
+}
+
+impl XCtxGet for XDiv {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:225-227
+    /// `direct_map[n]` for a `Div` form (`CtxO1::get` and `DcPairs`).
+    #[inline(always)]
+    fn get(&self, n: usize) -> Option<usize> {
+        if n >= self.total_len {
+            return None;
         }
-        let total = out
-            .iter()
-            .map(|c| c.query_offset as usize + c.len)
-            .max()
-            .unwrap_or(0);
-        (out, total)
-    }
-
-    // the table of QueryContextIndex::new
-    fn direct_map(contexts: &[QueryContext], total: usize) -> Vec<u32> {
-        let mut map = vec![0u32; total];
-        for (idx, ctx) in contexts.iter().enumerate() {
-            let start = ctx.query_offset.max(0) as usize;
-            let end = start + ctx.len;
-            if start < end && end <= total {
-                map[start..end].fill(idx as u32);
-            }
-        }
-        map
-    }
-
-    // every offset: the table's value, or `None` in a block with two sentinels or more
-    fn check(lengths: &[usize], force_blocks: bool) -> &'static str {
-        let (contexts, total) = contexts_of(lengths);
-        let form = CtxO1::build_with(&contexts, total, force_blocks).expect("form");
-        let (name, _, shift) = form.describe();
-        let map = direct_map(&contexts, total);
-        let sentinels: Vec<usize> = contexts
-            .iter()
-            .filter(|c| c.len > 0)
-            .map(|c| c.query_offset as usize + c.len)
-            .collect();
-        let mut unanswered = 0usize;
-        for (n, &want) in map.iter().enumerate() {
-            match form.get(n) {
-                Some(got) => assert_eq!(
-                    got, want as usize,
-                    "offset {n} of lengths {lengths:?} (force_blocks {force_blocks})"
-                ),
-                None => {
-                    let block = n >> shift;
-                    let in_block = sentinels.iter().filter(|&&e| e >> shift == block).count();
-                    assert!(
-                        name == "blocks" && form.needs_runs() && in_block >= 2,
-                        "offset {n}"
-                    );
-                    unanswered += 1;
-                }
-            }
-        }
-        assert_eq!(form.needs_runs(), unanswered > 0);
-        assert_eq!(form.get(total), None);
-        assert_eq!(form.get(total + 1000), None);
-        name
-    }
-
-    fn lcg(state: &mut u64) -> u64 {
-        *state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        *state >> 33
-    }
-
-    #[test]
-    fn equal_lengths_divide_and_blocks_agree_with_the_table() {
-        for len in [1usize, 2, 3, 7, 15, 16, 17, 24, 31, 32, 33, 150, 1000] {
-            for queries in [1usize, 2, 3, 100] {
-                let lengths = vec![len; 2 * queries];
-                assert_eq!(check(&lengths, false), "div");
-                assert_eq!(check(&lengths, true), "blocks");
-            }
-        }
-    }
-
-    #[test]
-    fn mixed_lengths_and_empty_contexts_agree_with_the_table() {
-        let mut state = 0x5eed_u64;
-        for round in 0..400 {
-            let queries = 1 + (lcg(&mut state) % 40) as usize;
-            let (lo, span) = match round % 4 {
-                0 => (18usize, 13usize),
-                1 => (1, 4),
-                2 => (1, 300),
-                _ => (60, 2000),
-            };
-            let mut lengths = Vec::new();
-            for _ in 0..queries {
-                let len = if lcg(&mut state).is_multiple_of(10) {
-                    0
-                } else {
-                    lo + (lcg(&mut state) as usize % span)
-                };
-                lengths.push(len);
-                lengths.push(len);
-            }
-            if lengths.iter().all(|&l| l == 0) {
-                lengths[0] = 5;
-                lengths[1] = 5;
-            }
-            let form = check(&lengths, false);
-            let equal = lengths.iter().all(|&l| l == lengths[0]);
-            assert_eq!(form, if equal { "div" } else { "blocks" }, "{lengths:?}");
-        }
-    }
-
-    #[test]
-    fn tight_shortest_lengths_agree_with_the_table() {
-        // the shortest context sets the block: lengths 2^k - 1 and 2^k - 2 are the tight cases
-        for k in 1..12u32 {
-            let short = (1usize << k) - 1;
-            for lengths in [
-                vec![short, short + 5, short, 3 * short + 1],
-                vec![short + 1, short, short, short + 2, short + 9, short],
-                vec![0, 0, short, short + 1, 0, 0, short, short],
-            ] {
-                assert_eq!(check(&lengths, false), "blocks");
-            }
-        }
-    }
-
-    #[test]
-    fn a_short_context_among_long_ones_takes_the_long_ones_block_size() {
-        let mut state = 0x0b10c_u64;
-        let mut lengths = Vec::new();
-        for i in 0..200 {
-            let len = if i == 77 {
-                5
-            } else {
-                300 + (lcg(&mut state) as usize % 400)
-            };
-            lengths.push(len);
-            lengths.push(len);
-        }
-        assert_eq!(check(&lengths, false), "blocks");
-        let (contexts, total) = contexts_of(&lengths);
-        let form = CtxO1::build_with(&contexts, total, false).unwrap();
-        // the shortest context alone gives blocks of 4; 256 still holds every context but two
-        assert_eq!(form.describe().2, 8);
-        assert!(form.needs_runs());
-        // without the short one, the same blocks and none crowded
-        lengths[154] = 300;
-        lengths[155] = 300;
-        let (contexts, total) = contexts_of(&lengths);
-        let form = CtxO1::build_with(&contexts, total, false).unwrap();
-        assert_eq!(form.describe().2, 8);
-        assert!(!form.needs_runs());
-    }
-
-    #[test]
-    fn a_short_last_context_leaves_the_last_block_uncrowded() {
-        // the end of the last context is the table's length, not a sentinel inside it: the block
-        // that holds the sentinel before it and that end has one sentinel
-        let mut lengths = vec![400usize; 600];
-        lengths.push(20);
-        assert_eq!(check(&lengths, false), "blocks");
-        let (contexts, total) = contexts_of(&lengths);
-        let form = CtxO1::build_with(&contexts, total, false).unwrap();
-        assert_eq!(form.describe().2, 8);
-        assert!(!form.needs_runs());
-        // with contexts without letters after it, that end is a sentinel (0) inside the table
-        lengths.extend([0, 0]);
-        assert_eq!(check(&lengths, false), "blocks");
-    }
-
-    #[test]
-    fn contexts_without_letters_at_the_end_add_the_last_sentinel() {
-        for lengths in [
-            vec![7usize, 7, 0, 0],
-            vec![5, 9, 0, 0, 0, 0],
-            vec![0, 0, 30, 30, 0, 0],
-        ] {
-            let (contexts, total) = contexts_of(&lengths);
-            let ends = contexts
-                .iter()
-                .filter(|c| c.len > 0)
-                .map(|c| c.query_offset as usize + c.len)
-                .max()
-                .unwrap();
-            assert_eq!(total, ends + 1, "{lengths:?}");
-            assert_eq!(check(&lengths, false), "blocks");
-        }
-    }
-
-    #[test]
-    fn other_layouts_are_left_to_the_previous_form() {
-        // a gap of two letters between contexts
-        let (mut contexts, total) = contexts_of(&[10, 10, 12, 12]);
-        contexts[2].query_offset += 1;
-        contexts[3].query_offset += 1;
-        assert!(CtxO1::build_with(&contexts, total + 1, false).is_none());
-        // overlapping contexts
-        let (mut contexts, total) = contexts_of(&[10, 10]);
-        contexts[1].query_offset -= 3;
-        assert!(CtxO1::build_with(&contexts, total - 3, false).is_none());
-        // no letters at all
-        let (contexts, _) = contexts_of(&[0, 0]);
-        assert!(CtxO1::build_with(&contexts, 0, false).is_none());
-        // a length that does not end at the last context (or one past it, see the next test)
-        let (contexts, total) = contexts_of(&[10, 10]);
-        assert!(CtxO1::build_with(&contexts, total + 2, false).is_none());
-        assert!(CtxO1::build_with(&contexts, total - 1, false).is_none());
+        let q = ((self.magic as u128 * n as u128) >> 64) as u64;
+        let r = n as u64 - q * self.room;
+        Some(if r == self.len { 0 } else { q as usize })
     }
 }
+
+/// `CtxO1::Blocks` as a value, with the masks `get` makes from `shift` made once; `RANKS` whether
+/// ranks go through `rank_context` (some context has no letters).
+#[derive(Clone, Copy)]
+pub(super) struct XBlocks<'a, const RANKS: bool> {
+    entries: &'a [u32],
+    rank_context: &'a [u32],
+    total_len: usize,
+    shift: u32,
+    low_mask: u32,
+    crowded_place: u32,
+}
+
+impl<'a, const RANKS: bool> XBlocks<'a, RANKS> {
+    /// The value of a `Blocks` form built by `CtxO1::build_with`, which asserts once that
+    /// `shift < 31` and `entries` holds every block of `2^shift` offsets below `total_len`.
+    #[inline(always)]
+    fn new(shift: u32, entries: &'a [u32], rank_context: &'a [u32], total_len: usize) -> Self {
+        debug_assert!(shift < 31 && entries.len() >= total_len.div_ceil(1usize << shift));
+        debug_assert_eq!(RANKS, !rank_context.is_empty());
+        XBlocks {
+            entries,
+            rank_context,
+            total_len,
+            shift,
+            low_mask: (1u32 << shift) - 1,
+            crowded_place: (2u32 << shift) - 1,
+        }
+    }
+}
+
+impl<const RANKS: bool> XCtxGet for XBlocks<'_, RANKS> {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:225-227
+    /// `direct_map[n]` for a `Blocks` form (`CtxO1::get` and `DcPairs`), with the entry read
+    /// unchecked.
+    #[inline(always)]
+    fn get(&self, n: usize) -> Option<usize> {
+        if n >= self.total_len {
+            return None;
+        }
+        debug_assert!(n >> self.shift < self.entries.len());
+        // SAFETY: `n < total_len`. An `XBlocks` is made only by `CtxO1::x_view` from a
+        // `CtxO1::Blocks`, and only `CtxO1::build_with` makes one (nothing changes it after), after
+        // asserting that `shift < 31` and `entries` holds every block of `2^shift` offsets below
+        // `total_len`, so `n >> shift < entries.len()`.
+        let entry = unsafe { *self.entries.get_unchecked(n >> self.shift) };
+        let low = (n as u32) & self.low_mask;
+        let place = entry & self.crowded_place;
+        if place == self.crowded_place {
+            return None;
+        }
+        let rank = (entry >> (self.shift + 1)) + u32::from(low > place);
+        let context = if RANKS {
+            self.rank_context[rank as usize]
+        } else {
+            rank
+        };
+        Some(if low == place { 0 } else { context as usize })
+    }
+}
+
+/// No form (`QueryContextIndex` without `x_o1`): `get` answers `None` for every offset.
+#[derive(Clone, Copy)]
+pub(super) struct XNone;
+
+impl XCtxGet for XNone {
+    #[inline(always)]
+    fn get(&self, _n: usize) -> Option<usize> {
+        None
+    }
+}
+
+#[cfg(test)]
+#[path = "x_ctx_o1_tests.rs"]
+mod tests;

@@ -2,7 +2,7 @@
 //! and the refusal of what NCBI crashes on (DESIGN_OF4 1.5, 2.2, 2.3). NCBI's XML stream writes
 //! every other text itself, a byte >= 0x80 or a control byte included (`report::serial::xml`).
 
-use crate::report::defline::generate_defline;
+use crate::report::defline::{first_word, generate_defline};
 
 /// NCBI's `-outfmt 5` crashes making the text; LOSAT refuses the search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,12 +30,19 @@ impl Refusal {
     }
 }
 
-/// `CDeflineGenerator().GenerateDefline(bh)` of a record with the FASTA title `title` (no
+/// `GenerateDefline` of a `CDeflineGenerator` for a record with the FASTA title `title` (no
 /// flags): the definition line, or `None` where it throws (`NStr::HtmlDecode` cannot guess the
 /// title's encoding, `report::defline::UnknownEncoding`), which NCBI's XML writers catch
 /// (`QueryText::id`, `SubjectNames::of_unknown`).
 fn generated(title: &[u8], protein: bool) -> Result<Option<Vec<u8>>, Refusal> {
-    let Ok(defline) = generate_defline(title, protein, false) else {
+    generated_of(generate_defline(title, protein, false))
+}
+
+/// `generated` of a Bioseq whose `GenerateDefline` (no flags) gave `defline`.
+fn generated_of(
+    defline: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
+) -> Result<Option<Vec<u8>>, Refusal> {
+    let Ok(defline) = defline else {
         return Ok(None);
     };
     if defline.reads_past_end {
@@ -63,7 +70,7 @@ fn believed_query_title(
     protein: bool,
     believed: &crate::blastinput::fasta_reader::believed::BelievedIds,
 ) -> Result<Option<Vec<u8>>, Refusal> {
-    let ids = crate::report::db_subject::bioseq_facts(&believed.ids);
+    let ids = crate::report::defline::bioseq_facts(&believed.ids);
     let Ok(defline) = crate::report::defline::generate_bioseq_defline(title, protein, false, &ids)
     else {
         return Ok(None);
@@ -101,10 +108,19 @@ pub fn xml_subject_names(
     title: &[u8],
     protein: bool,
 ) -> Result<Option<(Vec<u8>, Vec<u8>)>, Refusal> {
-    let Some(text) = generated(title, protein)? else {
+    xml_subject_names_of(local_id, generate_defline(title, protein, false))
+}
+
+/// `xml_subject_names` of a Bioseq whose `GenerateDefline` (no flags) gave `defline` (a Bioseq
+/// of a blast_formatter request: `report::defline::BioseqTitles`).
+pub fn xml_subject_names_of(
+    local_id: &[u8],
+    defline: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
+) -> Result<Option<(Vec<u8>, Vec<u8>)>, Refusal> {
+    let Some(text) = generated_of(defline)? else {
         return Ok(None);
     };
-    let word = text.split(|&byte| byte == b' ').next().unwrap_or(&[]);
+    let word = first_word(&text);
     let id = if word.is_empty() {
         local_id.to_vec()
     } else {
@@ -119,31 +135,10 @@ pub fn xml_subject_names(
 /// them) and `has_hits` whether the query has Seq-aligns.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:156-169
-/// ```c++
-///                 string errors = results[i].GetErrorStrings();
-///                 if (results[i].HasWarnings()) {
-///                     if ( !errors.empty() ) {
-///                         errors += " ";
-///                     }
-///                     errors += results[i].GetWarningStrings();
-///                 }
-///                 if ( !results[i].HasAlignments() ) {
-///                     errors += (errors.empty() ? kEmptyStr : " ");
-///                     errors += CBlastFormatUtil::kNoHitsFound;
-///                 }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
-/// ```c++
-///     string retval(m_Errors.GetQueryId());
-///     if ( !retval.empty() ) {    // in case the query id is not known
-///         retval += ": ";
-///     }
-///     ITERATE(TQueryMessages, iter, m_Errors) {
-///         if ((**iter).GetSeverity() == eBlastSevWarning) {
-///             retval += (*iter)->GetMessage(false) + " ";
-/// ```
 /// (`GetErrorStrings` is the id and `: ` alone when the query has messages, all warnings in
-/// LOSAT.)
+/// LOSAT.) The one producer of the message of BLAST XML, XML2 and JSON (outfmt 5, 13, 14, 15 and
+/// 16); its warnings are in LOSAT's words (`wording::internal_names_bytes`).
 pub fn xml_message(query_id: &[u8], warnings: &[String], has_hits: bool) -> Option<Vec<u8>> {
     let mut message: Vec<u8> = Vec::new();
     if !warnings.is_empty() {
@@ -155,7 +150,9 @@ pub fn xml_message(query_id: &[u8], warnings: &[String], has_hits: bool) -> Opti
         message.extend_from_slice(query_id);
         message.extend_from_slice(b": ");
         for warning in crate::report::query_warnings::sorted_query_messages(warnings) {
-            message.extend_from_slice(warning.as_bytes());
+            // In LOSAT's words, as the stderr post of the same warning (the id stays as the
+            // input has it).
+            message.extend_from_slice(&crate::wording::internal_names_bytes(warning.as_bytes()));
             message.push(b' ');
         }
     }
@@ -177,19 +174,7 @@ pub struct QueryText {
     /// record's (`kSeqId.AsFastaString()`, `fasta_id`), with no title (outfmt 5: `No
     /// definition line`).
     ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-563
-    /// ```c++
-    ///     try {
-    ///         CBioseq_Handle bh = scope->GetBioseqHandle(kSeqId);
-    ///         ...
-    ///         query_def = sequence::CDeflineGenerator().GenerateDefline(bh);
-    ///     } catch (const CException&) {
-    ///         one_query_iter->SetQuery_ID(kSeqId.AsFastaString());
-    ///     };
-    ///
-    ///     if (query_def == NcbiEmptyString)
-    ///         query_def = "No definition line";
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-565
     /// (The header, blastxml_format.cpp:700-711, and XML2's `Search`, blastxml2_format.cpp:
     /// 585-595, catch it the same way.)
     pub id: Option<Vec<u8>>,
@@ -204,13 +189,16 @@ impl QueryText {
 
 /// The `QueryText` of one query (`program` names the program in a refusal): its record's
 /// `local_id`, `warning_id` (`FastaRecord::warning_id`: `Query_N` without `-parse_deflines`) and
-/// FASTA `title`, the query's warning messages and whether it has Seq-aligns.
+/// FASTA `title`, the query's warning messages and whether it has Seq-aligns. The title is
+/// generated from `believed` (the ids of the Bioseq that NCBI's scope finds); the catch names the
+/// query by the id of its Seq-loc (`seq_loc`, `FastaRecord::seq_loc_believed`).
 #[allow(clippy::too_many_arguments)]
 pub fn query_text(
     program: &str,
     local_id: &[u8],
     warning_id: &[u8],
     believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+    seq_loc: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     title: &[u8],
     protein: bool,
     warnings: &[String],
@@ -221,8 +209,7 @@ pub fn query_text(
         None => xml_query_title(title, protein),
     }
     .map_err(|refusal| refusal.error(program, "a query title"))?;
-    let message_id = crate::report::query_warnings::warning_query_id(warning_id, title);
-    let message = xml_message(&message_id, warnings, has_hits);
+    let message = own_message(warning_id, title, warnings, has_hits);
     Ok(match generated {
         Some(title) => QueryText {
             title,
@@ -232,9 +219,62 @@ pub fn query_text(
         None => QueryText {
             title: Vec::new(),
             message,
-            id: Some(fasta_id(local_id, believed)),
+            id: Some(fasta_id(local_id, seq_loc)),
         },
     })
+}
+
+/// The message of a query's result (`xml_message`), which names the query's own record.
+fn own_message(
+    warning_id: &[u8],
+    title: &[u8],
+    warnings: &[String],
+    has_hits: bool,
+) -> Option<Vec<u8>> {
+    let message_id = crate::report::query_warnings::warning_query_id(warning_id, title);
+    xml_message(&message_id, warnings, has_hits)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:584-595
+/// The `QueryText` of a query that NCBI's formatter has dropped from its scope when it makes the
+/// query's XML2 or JSON report (`blast_xml2::Xml2Run::query_dropped`): the handle of its Seq-loc's
+/// id is not found, so the catch names it by that id (`fasta_id`, the record's `local_id` or the
+/// best of the ids that `-parse_deflines` read of its own record,
+/// `FastaRecord::seq_loc_believed`) with no title; its message is its result's
+/// (`own_message`). NCBI generates no title of the record, so none is refused (`Refusal`).
+pub fn dropped_query_text(
+    record: &crate::blastinput::fasta_reader::FastaRecord,
+    warnings: &[String],
+    has_hits: bool,
+) -> QueryText {
+    QueryText {
+        title: Vec::new(),
+        message: own_message(record.warning_id(), &record.title, warnings, has_hits),
+        id: Some(fasta_id(
+            record.local_id.as_bytes(),
+            record.seq_loc_believed(),
+        )),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-719
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2413
+/// The `QueryText` of a query whose result NCBI's XML family formats show with the id, title and
+/// length of an earlier query (`query_batch::XmlShow::label`; the document reads that query's
+/// `QueryText` for them) and whose own no written result shows (`query_batch::names_unshown_in`):
+/// its message alone (`query_text`'s, from its record's `warning_id` and FASTA `title`). NCBI's
+/// formatter generates no title of the record, so none is refused (`Refusal`).
+pub fn labelled_query_text(
+    warning_id: &[u8],
+    title: &[u8],
+    warnings: &[String],
+    has_hits: bool,
+) -> QueryText {
+    QueryText {
+        title: Vec::new(),
+        message: own_message(warning_id, title, warnings, has_hits),
+        id: None,
+    }
 }
 
 /// Whether NCBI's XML stream throws in the outfmt 5 `Iteration` of a query before its first `Hit`
@@ -247,6 +287,7 @@ pub fn iteration_cut_before_hits(
     local_id: &[u8],
     warning_id: &[u8],
     believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+    seq_loc: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     title: &[u8],
     protein: bool,
 ) -> bool {
@@ -256,194 +297,142 @@ pub fn iteration_cut_before_hits(
         local_id,
         warning_id,
         believed,
+        seq_loc,
         title,
         protein,
         &[],
         true,
     )
     .is_ok_and(|text| {
-        us_ascii_stream_throws(text.query_id(local_id)) || us_ascii_stream_throws(&text.title)
+        let shown_id = crate::blastinput::fasta_reader::query_id_of(local_id, believed);
+        us_ascii_stream_throws(text.query_id(&shown_id)) || us_ascii_stream_throws(&text.title)
     })
 }
 
 /// The `QueryText` of every query of `records` (`program` names the program in a refusal):
-/// `warnings[q]` are the query's warning messages and `has_hits(q)` whether it has Seq-aligns.
+/// `warnings[q]` are the query's warning messages, `has_hits(q)` whether it has Seq-aligns and
+/// `labelled(q)` whether no result shows its names (`labelled_query_text`).
 pub fn query_texts(
     program: &str,
     records: &[crate::blastinput::fasta_reader::FastaRecord],
     protein: bool,
     warnings: &[Vec<String>],
     has_hits: impl Fn(usize) -> bool,
+    labelled: impl Fn(usize) -> bool,
 ) -> anyhow::Result<Vec<QueryText>> {
-    records
-        .iter()
-        .enumerate()
-        .map(|(q_idx, record)| {
-            query_text(
-                program,
-                record.local_id.as_bytes(),
+    query_texts_with_warning_title(
+        program, records, protein, warnings, None, has_hits, labelled,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-165
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
+/// [`query_texts`] with an optional `warning_title` override for `Iteration_message`'s query label
+/// (when a PSSM search's query Bioseq has a different title than the FASTA record, e.g.
+/// deltablast's CDD PSSM whose query Bioseq carries no title, `PsiSearch::warning_title`).
+pub fn query_texts_with_warning_title(
+    program: &str,
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    protein: bool,
+    warnings: &[Vec<String>],
+    warning_title: Option<&[u8]>,
+    has_hits: impl Fn(usize) -> bool,
+    labelled: impl Fn(usize) -> bool,
+) -> anyhow::Result<Vec<QueryText>> {
+    let texts = RecordTexts {
+        program,
+        records,
+        protein,
+        warnings,
+        warning_title,
+        has_hits,
+        labelled,
+    };
+    (0..records.len()).map(|q_idx| texts.of(q_idx)).collect()
+}
+
+/// The `QueryText` of query `q_idx` of `records` alone ([`query_texts`]): for a document that
+/// makes each report's texts where it makes the report (BLASTN's XML2 and JSON reports,
+/// `blast_xml::write_blastn_xml`). No NCBI counterpart: NCBI makes each report's texts from its
+/// own query, which this gives one query at a time.
+pub fn query_text_at(
+    program: &str,
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    protein: bool,
+    warnings: &[Vec<String>],
+    q_idx: usize,
+    has_hits: impl Fn(usize) -> bool,
+    labelled: impl Fn(usize) -> bool,
+) -> anyhow::Result<QueryText> {
+    RecordTexts {
+        program,
+        records,
+        protein,
+        warnings,
+        warning_title: None,
+        has_hits,
+        labelled,
+    }
+    .of(q_idx)
+}
+
+/// What every query's `QueryText` of `records` is made from ([`query_texts_with_warning_title`],
+/// [`query_text_at`]).
+struct RecordTexts<'a, H, L> {
+    program: &'a str,
+    records: &'a [crate::blastinput::fasta_reader::FastaRecord],
+    protein: bool,
+    warnings: &'a [Vec<String>],
+    warning_title: Option<&'a [u8]>,
+    has_hits: H,
+    labelled: L,
+}
+
+impl<H: Fn(usize) -> bool, L: Fn(usize) -> bool> RecordTexts<'_, H, L> {
+    /// The `QueryText` of query `q_idx`.
+    fn of(&self, q_idx: usize) -> anyhow::Result<QueryText> {
+        let Self {
+            program,
+            records,
+            protein,
+            warnings,
+            warning_title,
+            ref has_hits,
+            ref labelled,
+        } = *self;
+        let record = &records[q_idx];
+        let msg_title = warning_title.unwrap_or(&record.title);
+        if labelled(q_idx) {
+            return Ok(labelled_query_text(
                 record.warning_id(),
-                record.believed(),
-                &record.title,
-                protein,
+                msg_title,
                 &warnings[q_idx],
                 has_hits(q_idx),
-            )
-        })
-        .collect()
+            ));
+        }
+        let mut text = query_text(
+            program,
+            record.local_id.as_bytes(),
+            record.warning_id(),
+            record.believed(),
+            record.seq_loc_believed(),
+            &record.title,
+            protein,
+            &warnings[q_idx],
+            has_hits(q_idx),
+        )?;
+        if warning_title.is_some() {
+            text.message = own_message(
+                record.warning_id(),
+                msg_title,
+                &warnings[q_idx],
+                has_hits(q_idx),
+            );
+        }
+        Ok(text)
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const KA: &str = "Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options";
-
-    #[test]
-    fn messages_of_the_probes() {
-        // blastp_sub_invalid: two spaces at both joints
-        let message = xml_message(b"Query_1 inv all X", &[KA.to_string()], false).unwrap();
-        assert_eq!(
-            String::from_utf8(message).unwrap(),
-            format!("Query_1 inv all X:  Query_1 inv all X: {KA}  No hits found")
-        );
-        // with hits: the trailing space of the warning ends the message
-        let o = "One or more O characters replaced by X for alignment score calculations at positions 20";
-        let message = xml_message(b"Query_1 qp1 rare letters", &[o.to_string()], true).unwrap();
-        assert_eq!(
-            String::from_utf8(message).unwrap(),
-            format!("Query_1 qp1 rare letters:  Query_1 qp1 rare letters: {o} ")
-        );
-        // no message and hits: no element; no hits alone: "No hits found" without a space
-        assert_eq!(xml_message(b"Query_1", &[], true), None);
-        assert_eq!(
-            xml_message(b"Query_1", &[], false).unwrap(),
-            b"No hits found"
-        );
-        // messages are sorted and without repeats
-        let message = xml_message(b"Q", &["b".into(), "a".into(), "b".into()], true).unwrap();
-        assert_eq!(String::from_utf8(message).unwrap(), "Q:  Q: a b ");
-    }
-
-    #[test]
-    fn an_iteration_is_cut_before_its_hits_by_a_title_outside_us_ascii() {
-        // K4h review 3 H1 (E2): q1's two-byte UTF-8 title cuts its Iteration at the query-def,
-        // before any Hit; an ASCII title cuts nothing.
-        assert!(iteration_cut_before_hits(
-            b"Query_2",
-            b"Query_2",
-            None,
-            b"q1 a\xc3\xa9b z",
-            true
-        ));
-        assert!(!iteration_cut_before_hits(
-            b"Query_2", b"Query_2", None, b"q1 ab z", true
-        ));
-        // A title whose GenerateDefline throws (0x81, in no encoding NCBI guesses) is not written:
-        // the catch's id `lcl|Query_2` and no title come before the hits.
-        assert!(!iteration_cut_before_hits(
-            b"Query_2",
-            b"Query_2",
-            None,
-            b"q1 a\x81b",
-            true
-        ));
-    }
-
-    #[test]
-    fn query_and_subject_names_of_the_probe_titles() {
-        // blastp_sub_titles (DESIGN_OF4 2.2, 2.3)
-        assert_eq!(
-            xml_query_title(b"q1 title ending with periods...", true).unwrap(),
-            Some(b"q1 title ending with periods".to_vec())
-        );
-        assert_eq!(
-            xml_query_title(b"TPA: q3 prefixed", true).unwrap(),
-            Some(b"q3 prefixed".to_vec())
-        );
-        assert_eq!(
-            xml_query_title(b"q4  double  space ,  comma ;", true).unwrap(),
-            Some(b"q4 double space, comma".to_vec())
-        );
-        assert_eq!(
-            xml_query_title(b"", true).unwrap(),
-            Some(b"unnamed protein product".to_vec())
-        );
-        // an empty nucleotide title stays empty: outfmt 5 writes `No definition line` for it,
-        // XML2 omits the member
-        assert_eq!(xml_query_title(b"", false).unwrap(), Some(Vec::new()));
-        let (id, def) = xml_subject_names(b"Subject_1", b"s1 subj ending.", true)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            (id.as_slice(), def.as_slice()),
-            (&b"s1"[..], &b"s1 subj ending"[..])
-        );
-        let (id, def) = xml_subject_names(b"Subject_2", b"s2 &amp; <y> \"q\"", true)
-            .unwrap()
-            .unwrap();
-        assert_eq!(id, b"s2");
-        // decoded; the encoder escapes it again
-        assert_eq!(def, b"s2 & <y> \"q\"");
-        let (id, def) = xml_subject_names(b"Subject_4", b"TPA: s4 tpa", true)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            (id.as_slice(), def.as_slice()),
-            (&b"s4"[..], &b"s4 tpa"[..])
-        );
-        // an empty protein title: `unnamed`; an empty nucleotide title: the local ID
-        let (id, def) = xml_subject_names(b"Subject_5", b"", true).unwrap().unwrap();
-        assert_eq!(
-            (id.as_slice(), def.as_slice()),
-            (&b"unnamed"[..], &b"unnamed protein product"[..])
-        );
-        let (id, def) = xml_subject_names(b"Subject_1", b"", false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            (id.as_slice(), def.as_slice()),
-            (&b"Subject_1"[..], &b""[..])
-        );
-    }
-
-    #[test]
-    fn titles_ncbi_cannot_decode_are_its_catch_and_the_rest_reaches_the_stream() {
-        // K4h probe q.mq classes: valid UTF-8 and Latin-1 titles are written by the stream
-        // (which throws there), an undecidable encoding is NCBI's catch (`None`). A last byte
-        // >= 0x80 is dropped by `x_CleanAndCompress` (u2end: `q33 one\xc3`).
-        assert_eq!(
-            xml_query_title("caf\u{e9} x".as_bytes(), true).unwrap(),
-            Some("caf\u{e9} x".as_bytes().to_vec())
-        );
-        assert_eq!(
-            xml_query_title("caf\u{e9}".as_bytes(), true).unwrap(),
-            Some(b"caf\xc3".to_vec())
-        );
-        assert_eq!(
-            xml_query_title(b"q6 a\xe9b z", true).unwrap(),
-            Some(b"q6 a\xc3\xa9b z".to_vec())
-        );
-        assert_eq!(xml_query_title(b"q9 a\x81b z", true).unwrap(), None);
-        assert_eq!(
-            xml_subject_names(b"Subject_8", b"s8 a\x81b z", true),
-            Ok(None)
-        );
-        assert_eq!(fasta_id(b"Query_9", None), b"lcl|Query_9");
-        let text = query_text(
-            "BLASTP",
-            b"Query_9",
-            b"Query_9",
-            None,
-            b"q9 a\x81b z",
-            true,
-            &[],
-            true,
-        )
-        .unwrap();
-        assert_eq!(
-            (text.title.as_slice(), text.query_id(b"Query_9")),
-            (&b""[..], &b"lcl|Query_9"[..])
-        );
-    }
-}
+#[path = "names_tests.rs"]
+mod tests;

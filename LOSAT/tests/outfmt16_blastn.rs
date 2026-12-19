@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 mod temp_support;
-use temp_support::{home_and_worker_log, Finished, RunFiles};
+use temp_support::{
+    expected_losat_bytes, expected_losat_text, home_and_worker_log, Finished, RunFiles,
+};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outfmt16")
@@ -103,7 +105,7 @@ fn args<'a>(query: &'a str, mode: &str, threads: &'a str, format: &'a str) -> Ve
 }
 
 fn frozen(name: &str) -> String {
-    String::from_utf8(fs::read(fixtures().join(name)).unwrap()).unwrap()
+    expected_losat_text(String::from_utf8(fs::read(fixtures().join(name)).unwrap()).unwrap())
 }
 
 /// Design §5.2 row 22 for BLASTN (`badbatch_blastn_*`): with `BATCH_SIZE=100` every query is a
@@ -124,8 +126,11 @@ fn a_failed_batch_keeps_the_db_report_and_loses_the_held_subject_report() {
                 );
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(output.status.code(), Some(1), "{mode} {format}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    stderr.starts_with("BLAST query error: CFastaReader: Near line 13"),
+                    stderr.starts_with(&*losat::wording::losat_text(
+                        "LOSAT query error: CFastaReader: Near line 13"
+                    )),
                     "{mode} {format}: {stderr}"
                 );
                 assert_eq!(
@@ -166,8 +171,11 @@ fn a_first_batch_that_fails_to_read_leaves_the_prolog_alone() {
                 let output = run_in(&dir, &args("qnucl_bad.fna", mode, threads, format), &[]);
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(output.status.code(), Some(1), "{mode} {format}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    stderr.starts_with("BLAST query error: CFastaReader: Near line 13"),
+                    stderr.starts_with(&*losat::wording::losat_text(
+                        "LOSAT query error: CFastaReader: Near line 13"
+                    )),
                     "{mode} {format}: {stderr}"
                 );
                 assert_eq!(
@@ -316,9 +324,19 @@ const OTHER_DNA: &[u8] = b"TCATGCTATCTATGGCACAAATGGACATTATTTTTGGAAGGTCGTTAGTGTCC
 const PUNCTUATION: &[u8] = b", ,";
 
 fn refused(output: &Output, what: &str) {
+    refused_after(output, what, b"");
+}
+
+/// The refusal of `what`, after `written`: the bytes that NCBI flushed before it made the report.
+fn refused_after(output: &Output, what: &str, written: &[u8]) {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{what}: {stderr}");
-    assert!(output.stdout.is_empty(), "{what}: nothing is written");
+    assert!(
+        output.stdout == written,
+        "{what}: wrote {} bytes, not the {} before the report",
+        output.stdout.len(),
+        written.len()
+    );
     assert!(
         stderr.contains(&format!(
             "{what} with punctuation that NCBI BLAST+ 2.17.0 crashes on when it makes the definition line is not supported by LOSAT's BLASTN"
@@ -328,35 +346,52 @@ fn refused(output: &Output, what: &str) {
 }
 
 /// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone: `x_CleanAndCompress` reads past
-/// the end of it and NCBI crashes) is refused for 15 and 16 as for 5, before the first byte, at one,
-/// four, eight and sixteen threads, as a query's title (first or second) or the title of a subject
-/// that has a hit. (The titles NCBI does write are the rows `db.xb.*`, and the `-db` name
-/// `tests/xml_dbname.rs`.)
+/// the end of it and NCBI crashes) is refused for 15 and 16 where NCBI makes the report that shows
+/// it, after the reports before it, which NCBI wrote and flushed when it made them (remaining-gaps
+/// DECISIONS D-SO-6, Owner-delegated 2026-11-27), as a query's title (first or second) or the
+/// title of a subject that has a hit. A `-subject` report is made when the next query's result
+/// arrives, or in the epilog: a refused first report writes nothing, not even the document's
+/// start, which NCBI's stream holds until its first flush. (Outfmt 5 refuses before the first
+/// byte, `tests/outfmt5_refusals.rs`; the titles NCBI does write are the rows `db.xb.*`, and the
+/// `-db` name `tests/xml_dbname.rs`.)
 #[test]
 fn a_title_of_punctuation_is_refused_in_15_and_16() {
     let dir = temp_dir("q2");
     let (query, subject) = (dir.join("q.fna"), dir.join("s.fna"));
+    let search = |format: &str| {
+        run_in(
+            &dir,
+            &[
+                "blastn",
+                "-query",
+                query.to_str().unwrap(),
+                "-subject",
+                subject.to_str().unwrap(),
+                "-outfmt",
+                format,
+            ],
+            &[],
+        )
+    };
     for format in ["15", "16"] {
+        let tail: &[u8] = if format == "15" {
+            b"]\n}\n"
+        } else {
+            b"</BlastXML2>\n"
+        };
+        // q1's document without its end: what NCBI has written when it makes q2's report.
+        fasta(&query, &[(b"q1 ok", DNA)]);
+        fasta(&subject, &[(b"s1 subject", DNA)]);
+        let alone = search(format);
+        assert!(alone.status.success() && alone.stdout.ends_with(tail));
+        let before_q2 = &alone.stdout[..alone.stdout.len() - tail.len()];
         for title in [PUNCTUATION] {
             for position in 0..2 {
                 let mut records: Vec<(&[u8], &[u8])> = vec![(b"q1 ok", DNA), (b"q2 ok", DNA)];
                 records[position] = (title, DNA);
                 fasta(&query, &records);
-                fasta(&subject, &[(b"s1 subject", DNA)]);
-                let output = run_in(
-                    &dir,
-                    &[
-                        "blastn",
-                        "-query",
-                        query.to_str().unwrap(),
-                        "-subject",
-                        subject.to_str().unwrap(),
-                        "-outfmt",
-                        format,
-                    ],
-                    &[],
-                );
-                refused(&output, "a query title");
+                let written = if position == 0 { &b""[..] } else { before_q2 };
+                refused_after(&search(format), "a query title", written);
             }
         }
         // a subject title with a hit
@@ -389,12 +424,14 @@ fn a_file_sink_holds_the_document_of_standard_output() {
     let query = tests.join("fasta/outfmt0/x16n_q.fna");
     let subject = tests.join("fasta/outfmt0/x16n_s.fna");
     for format in ["15", "16"] {
-        let expected = fs::read(
-            tests
-                .join("fixtures/outfmt0")
-                .join(format!("sa.x16.blastn.minus.{format}.out")),
-        )
-        .unwrap();
+        let expected = expected_losat_bytes(
+            fs::read(
+                tests
+                    .join("fixtures/outfmt0")
+                    .join(format!("sa.x16.blastn.minus.{format}.out")),
+            )
+            .unwrap(),
+        );
         for threads in ["1", "4", "8", "16"] {
             let scratch = temp_dir("file_sink");
             let out = scratch.join("report.out");
@@ -436,8 +473,12 @@ fn equals_frozen(stem: &str, query: &str, extra: &[&str], env: &[(&str, &str)], 
     for format in ["15", "16"] {
         for mode in ["sub", "db"] {
             let name = format!("{stem}_{mode}_{format}");
-            let out = fs::read(dir.join(format!("{name}.out"))).unwrap();
-            let err = fs::read(dir.join(format!("{name}.err"))).unwrap_or_default();
+            let out = expected_losat_bytes(fs::read(dir.join(format!("{name}.out"))).unwrap());
+            // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            let err = losat::wording::losat_output_bytes(
+                &fs::read(dir.join(format!("{name}.err"))).unwrap_or_default(),
+            )
+            .into_owned();
             for threads in ["1", "4", "8", "16"] {
                 let mut args = args(query, mode, threads, format);
                 args.extend(extra);
@@ -505,7 +546,13 @@ fn a_karlin_error_in_the_first_batch_leaves_the_prolog_alone() {
 /// and adds no line to standard error, while the other formats refuse it (rc 1, DBID DECISIONS 13
 /// (3)) at 1, 4, 8 and 16 threads. BLASTN has written the outfmt 0 prolog by then, so outfmt 0
 /// keeps those first lines (the start of the bytes without the taxonomy database, no `Query=`);
-/// the other formats write nothing.
+/// outfmt 5, 6, 7 and 17 write nothing.
+/// Outfmt 15 and 16 keep their prologs (the first 20 or 275 bytes without the taxonomy database, up
+/// to the first report), which NCBI's `PrintProlog` writes before its first batch: the refusal
+/// comes at the batch whose loads make the lookup, after the prologs (line DBID item rf-1,
+/// PD-LOSAT-NCBI-DEFECTS 1.131). NCBI BLAST+ 2.17.0 on these arguments dies at that load (SIGSEGV)
+/// with the prolog still in its buffer; with `BLASTDB=tests/seqdb/taxdb/good` its output begins
+/// with the same 20 (outfmt 15) or 275 (outfmt 16) bytes.
 #[test]
 fn the_taxdb_is_read_by_the_prefetching_formats_only() {
     let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -558,13 +605,22 @@ fn the_taxdb_is_read_by_the_prefetching_formats_only() {
             }
         }
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:361-368
     for format in ["15", "16"] {
-        let output = run_in(
-            engine,
-            &["blastn", "-db", db, "-query", query, "-outfmt", format],
-            &[("BLASTDB", damaged)],
-        );
+        let args = &["blastn", "-db", db, "-query", query, "-outfmt", format];
+        let without = run_in(engine, args, &[]);
+        let output = run_in(engine, args, &[("BLASTDB", damaged)]);
+        assert_eq!(without.status.code(), Some(0), "outfmt {format}");
         assert_eq!(output.status.code(), Some(1), "outfmt {format}");
-        assert!(output.stdout.is_empty(), "outfmt {format}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(refusal),
+            "outfmt {format}"
+        );
+        let prolog = if format == "15" { 20 } else { 275 };
+        assert_eq!(
+            output.stdout,
+            without.stdout[..prolog],
+            "outfmt {format}: the prolog"
+        );
     }
 }

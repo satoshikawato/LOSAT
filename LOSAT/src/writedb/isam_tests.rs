@@ -85,7 +85,7 @@ fn records(list: &[&[u8]]) -> Vec<u8> {
 fn acc_isam(dir: &Dir) -> StringIsam {
     StringIsam::new(
         IsamType::Acc,
-        &dir.base(),
+        dir.base().as_bytes(),
         true,
         0,
         3_000_000_000,
@@ -153,8 +153,8 @@ fn a_high_byte_in_the_prefix_sorts_first() {
 #[test]
 fn gis_sort_as_int8_and_are_written_as_int4() {
     let dir = Dir::new("p24");
-    let mut gi = NumericIsam::new(IsamType::Gi, &dir.base(), true, 0, 3_000_000_000);
-    let mut pog = GiIndex::new(&dir.base(), true, 0, 3_000_000_000);
+    let mut gi = NumericIsam::new(IsamType::Gi, dir.base().as_bytes(), true, 0, 3_000_000_000);
+    let mut pog = GiIndex::new(dir.base().as_bytes(), true, 0, 3_000_000_000);
     let oids: [Vec<ParsedSeqId>; 4] = [
         vec![ParsedSeqId::Gi(0), refseq("NP_000010", 1)],
         vec![ParsedSeqId::Gi(2_147_483_648), refseq("NP_000011", 1)],
@@ -188,8 +188,8 @@ fn several_sample_pages_are_makeblastdb_s() {
     let dir = Dir::new("p14");
     let base = dir.base();
     let mut acc = acc_isam(&dir);
-    let mut gi = NumericIsam::new(IsamType::Gi, &base, true, 0, 3_000_000_000);
-    let mut pog = GiIndex::new(&base, true, 0, 3_000_000_000);
+    let mut gi = NumericIsam::new(IsamType::Gi, base.as_bytes(), true, 0, 3_000_000_000);
+    let mut pog = GiIndex::new(base.as_bytes(), true, 0, 3_000_000_000);
     let mut oid = 0u32;
     let mut add = |ids: Vec<ParsedSeqId>| {
         acc.add_ids(oid, &ids).unwrap();
@@ -230,31 +230,7 @@ fn several_sample_pages_are_makeblastdb_s() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/unit_test/writedb_unit_test.cpp:1500-1541
-// ```c++
-// BOOST_AUTO_TEST_CASE(PDBIdLowerCase)
-// {
-//     ...
-//         I1("pdb|3E3Q|b"), T1("Lower case chain b");
-//     ...
-//         CRef<CSeqDB> rd ...
-//         rd.AccessionToOids("3e3q_b", oids);
-//
-//         BOOST_REQUIRE(oids.size() == 1);
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/unit_test/writedb_unit_test.cpp:1318-1359
-// ```c++
-// BOOST_AUTO_TEST_CASE(UsPatId)
-// {
-//
-//     CRef<CSeq_id> seqid(new CSeq_id("pat|us|123|456"));
-//     ...
-//     CSeqDB seqdb("uspatid", CSeqDB::eProtein);
-//     int oid(-1);
-//     bool found = seqdb.SeqidToOid(*seqid, oid);
-//
-//     BOOST_REQUIRE_EQUAL(found, true);
-//     BOOST_REQUIRE_EQUAL(oid,   0);
-// ```
 // NCBI's cases read the database back with CSeqDB (the ISAM lookups the files allow). Here
 // the files are compared with makeblastdb's for the same two ids (s3b/probe/ncbiut, where
 // `blastdbcmd -entry '3e3q_b,pat|us|123|456'` finds OIDs 0 and 1); it checks the files, not
@@ -302,8 +278,8 @@ fn ncbi_s_pdb_lower_case_chain_and_us_patent_keys() {
     );
 }
 
-/// A key of 256 bytes is written; one of 257 bytes, which makeblastdb's `char buf[256]` cannot
-/// hold (it stops with a buffer overflow), is refused.
+/// A key of 256 bytes is written; one of 257 bytes, which makeblastdb's 256-byte `char` buffer
+/// `buf` cannot hold (it stops with a buffer overflow), is refused.
 #[test]
 fn keys_longer_than_256_bytes_are_refused() {
     let dir = Dir::new("long");
@@ -516,7 +492,7 @@ fn the_next_volume_reuses_the_chunks() {
     let second = Dir::new("reuse2");
     let mut reused = StringIsam::new(
         IsamType::Acc,
-        &second.base(),
+        second.base().as_bytes(),
         true,
         0,
         3_000_000_000,

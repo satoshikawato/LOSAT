@@ -1,0 +1,12 @@
+# BLASTP 2.17.0+
+# Query: x1
+# Database: User specified sequence set (Input: tests/db_search/taxfilter/tfp.faa)
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: P69905.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Homo sapiens] >P69906.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan paniscus] >P69907.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan troglodytes]
+# Database: User specified sequence set (Input: tests/db_search/taxfilter/tfp.faa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+P69905.2	sp|P69905.2|	100.000	142	0	0	1	142	1	142	4.38e-81	286
+P69905.2	sp|P01923.1|	99.291	141	1	0	2	142	1	141	9.29e-80	282
+# BLAST processed 2 queries

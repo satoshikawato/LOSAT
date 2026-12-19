@@ -1,0 +1,19 @@
+Bioseq-set ::= {
+  seq-set {
+    seq {
+      id { local str "C" },
+      descr { title "control dna" },
+      inst { repr raw, mol dna, length 8, seq-data iupacna "ACGTACGT" }
+    },
+    seq {
+      id { local str "A" },
+      descr { title "foo protein [Homo sapiens]", source { org { taxname "Homo sapiens" } } },
+      inst { repr seg, mol aa, length 7, ext seg { whole local str "X" } }
+    },
+    seq {
+      id { local str "D" },
+      descr { title "after dna" },
+      inst { repr raw, mol dna, length 6, seq-data iupacna "ACGTAC" }
+    }
+  }
+}

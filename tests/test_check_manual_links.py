@@ -64,6 +64,98 @@ class CheckManualLinks(unittest.TestCase):
         self.assertEqual(check_manual_links.heading_id("Coming from `NCBI` BLAST+ 2.17.0"), "coming-from-ncbi-blast-2170")
         self.assertEqual(check_manual_links.heading_id("What LOSAT refuses"), "what-losat-refuses")
 
+    def test_repo_markdown_checks_links_srcset_and_forbidden_words(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "docs" / "img").mkdir(parents=True)
+        (root / "docs" / "img" / "fig1.png").write_bytes(b"png")
+        (root / "docs" / "img" / "fig1_dark.png").write_bytes(b"png")
+        (root / "docs" / "guide.md").write_text("# Guide\n\n## Install\n\nReady.\n", encoding="utf-8")
+        readme = root / "README.md"
+        readme.write_text(
+            "# LOSAT\n\n"
+            "<picture>\n"
+            '<source media="(prefers-color-scheme: dark)" srcset="docs/img/fig1_dark.png">\n'
+            '<img src="docs/img/fig1.png" alt="Figure 1">\n'
+            "</picture>\n\n"
+            "[Install guide](docs/guide.md#install)\n"
+            "[Broken](docs/guide.md#missing)\n"
+            "[MissingImg](docs/img/missing.png)\n"
+            "All runs are verified here.\n",
+            encoding="utf-8",
+        )
+        problems = "\n".join(check_manual_links.check_repo_markdown(readme, repo_root=root))
+        self.assertIn("README.md:9: docs/guide.md#missing names no heading", problems)
+        self.assertIn("README.md:10: docs/img/missing.png does not exist", problems)
+        self.assertIn("README.md:11: says 'verified'", problems)
+
+    def test_package_readme_forbids_relative_links_and_forbidden_words(self):
+        root = Path(tempfile.mkdtemp())
+        pkg = root / "python" / "README.md"
+        pkg.parent.mkdir(parents=True)
+        pkg.write_text(
+            "# pylosat\n\n## Install\n\n"
+            "[Self](#install)\n"
+            "[Docs](https://satoshikawato.github.io/LOSAT/)\n"
+            "[BadRel](../docs/manual/src/installation.md)\n"
+            "[BadFile](bench.png)\n"
+            "Verified output.\n",
+            encoding="utf-8",
+        )
+        problems = check_manual_links.check_package_readme(pkg, display_name="python/README.md")
+        joined = "\n".join(problems)
+        self.assertEqual(len(problems), 3, problems)
+        self.assertIn("../docs/manual/src/installation.md", joined)
+        self.assertIn("bench.png", joined)
+        self.assertIn("says 'Verified'", joined)
+
+
+    def test_manual_checks_html_img_and_srcset(self):
+        src = book(
+            {
+                "SUMMARY.md": "- [Intro](intro.md)\n",
+                "intro.md": (
+                    "# Intro\n\n"
+                    '<source media="(prefers-color-scheme: dark)" srcset="images/fig_dark.png">\n'
+                    '<img src="images/fig.png" alt="ok">\n'
+                    '<img src="images/missing.png" alt="bad">\n'
+                ),
+            }
+        )
+        (src / "images").mkdir()
+        (src / "images" / "fig.png").write_bytes(b"a")
+        (src / "images" / "fig_dark.png").write_bytes(b"b")
+        problems = check_manual_links.check(src)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("intro.md:5: images/missing.png does not exist", problems[0])
+
+    def test_check_figure_sync(self):
+        root = Path(tempfile.mkdtemp())
+        figs = root / "benchmarks" / "v0.2.0" / "figures"
+        imgs = root / "docs" / "manual" / "src" / "images"
+        figs.mkdir(parents=True)
+        imgs.mkdir(parents=True)
+        (figs / "fig1.png").write_bytes(b"same-bytes")
+        (imgs / "fig1.png").write_bytes(b"same-bytes")
+        self.assertEqual(check_manual_links.check_figure_sync(root), [])
+
+        (imgs / "fig1.png").write_bytes(b"stale-bytes")
+        (figs / "fig2.png").write_bytes(b"only-in-bench")
+        (imgs / "fig9.png").write_bytes(b"orphan")
+        problems = "\n".join(check_manual_links.check_figure_sync(root))
+        self.assertIn("fig1.png: differs", problems)
+        self.assertIn("fig2.png: missing copy", problems)
+        self.assertIn("fig9.png: stale figure", problems)
+
+    def test_summary_rejects_duplicate_page(self):
+        src = book(
+            {
+                "SUMMARY.md": "- [Intro](intro.md)\n- [Intro again](intro.md)\n",
+                "intro.md": "# Intro\n",
+            }
+        )
+        problems = "\n".join(check_manual_links.check(src))
+        self.assertIn("SUMMARY.md:2: lists intro.md more than once", problems)
+
 
 if __name__ == "__main__":
     unittest.main()

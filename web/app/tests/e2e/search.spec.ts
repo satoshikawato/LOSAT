@@ -12,12 +12,16 @@ import { COMPOSITION_MODES, MATRICES, PROTEIN_GAP_COSTS, PROTEIN_WORD_SIZES } fr
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { accent, expectAccent, rgba } from './support/colour';
+import { focused } from './support/live';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
 import {
   chooseRun,
+  commandPattern,
   described,
   fasta,
+  madeName,
   openFiles,
   openParameters,
   openSearch,
@@ -219,7 +223,7 @@ test('the same subject, another query: the engine keeps the subject (R1)', async
   if (BUILD_HAS_ENGINE) {
     await chooseRun(page, 2);
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('run-record')).toContainText('kept from the previous search');
+    await expect(page.getByTestId('run-record')).toHaveAttribute('data-subject-retained', 'true');
     expect((await result(page, 2, 7)).output).toContain('# Query: qb');
   }
 });
@@ -254,8 +258,8 @@ test('several runs; the next search is edited while one runs; separate searches 
   // The page goes to the results of the first run of the group.
   await expect(page.getByTestId('tab-results')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('run-3-option')).toHaveCount(1);
-  await expect(page.getByTestId('run-2-option')).toContainText('query.fa vs a.fa');
-  await expect(page.getByTestId('run-3-option')).toContainText('query.fa vs b.fa');
+  await expect(page.getByTestId('run-2-option')).toContainText('pasted text vs a.fa');
+  await expect(page.getByTestId('run-3-option')).toContainText('pasted text vs b.fa');
   await expect(page.getByTestId('results-run-options')).toContainText('group run 1 of 2');
   await pickRun(page, 3);
   await expect(page.getByTestId('results-run-options')).toContainText('-evalue 1e-3');
@@ -300,7 +304,7 @@ test('several runs; the next search is edited while one runs; separate searches 
     await waitStatus(page, 3, 'completed');
   }
   const last = await result(page, BUILD_HAS_ENGINE ? 5 : 3, 6);
-  expect(last.command).toBe('losat tblastx -query query.fa -subject b.fa -evalue 1e-3 -outfmt 6');
+  expect(last.command).toMatch(commandPattern('losat tblastx -query ', { source: madeName(BUILD_HAS_ENGINE ? 5 : 3, 'tblastx', 'query') }, ' -subject b.fa -evalue 1e-3 -outfmt 6'));
 });
 
 test('cancel a running search; the next one runs', async ({ page }) => {
@@ -316,7 +320,55 @@ test('cancel a running search; the next one runs', async ({ page }) => {
   await waitStatus(page, 2, 'completed');
   await chooseRun(page, 2);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-record')).toContainText('read for this search');
+  await expect(page.getByTestId('run-record')).toHaveAttribute('data-subject-retained', 'false');
+});
+
+// Numbers shown in columns or that change in place keep the width of each figure (tabular figures):
+// the records' numbers line up, and the Example line's sizes do not shift.
+test("the records' numbers and the Example line use figures of one width", async ({ page }) => {
+  await openFiles(page, 'query', [{ name: 'q.fa', text: '>q1\nACGT\n>q2\nACGTACGTACGT\n' }]);
+  await showRecords(page, 'query');
+  for (const element of [page.getByTestId('example-line'), page.getByTestId('query-source-0').locator('.record-number').first()]) {
+    expect(await element.evaluate((node) => getComputedStyle(node).fontVariantNumeric)).toBe('tabular-nums');
+  }
+});
+
+// The bar has a 1 px frame and the selection is drawn inside it: the pointer is measured inside the
+// frame too, in the frame's exact width, so the selection starts and ends under the pointer. Measured on
+// the whole box, it began about 1 px to the right of the pointer; measured in the frame's width rounded to
+// whole pixels, on a bar whose width is not a whole number of pixels (as on a zoomed page), its far end
+// was off by up to 0.5 px, here 10 letters.
+test("a drag on the region bar selects the letters under the pointer, in the accent colour", async ({ page }) => {
+  await program(page, 'blastn');
+  await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTT\n');
+  const length = 10_000;
+  await paste(page, 'subject', `>s1\n${'ACGTACGTAC'.repeat(length / 10)}\n`);
+  const bar = page.getByTestId('subject-region-bar');
+  await bar.scrollIntoViewIfNeeded();
+  await bar.evaluate((element) => {
+    element.style.width = '400.4px';
+  });
+  const inner = await bar.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const border = parseFloat(style.borderLeftWidth);
+    return { left: box.left + border, width: box.width - border - parseFloat(style.borderRightWidth), y: box.top + box.height / 2 };
+  });
+  // Firefox and WebKit give the pointer whole pixels: the drag goes between whole pixels.
+  const from = Math.ceil(inner.left) + 3;
+  const to = Math.floor(inner.left + inner.width) - 3;
+  await page.mouse.move(from, inner.y);
+  await page.mouse.down();
+  await page.mouse.move(to, inner.y, { steps: 5 });
+  await page.mouse.up();
+  const selection = bar.locator('.region-selection');
+  const left = await selection.evaluate((element) => element.getBoundingClientRect().left);
+  expect(Math.abs(left - from)).toBeLessThanOrEqual(0.5);
+  const letter = Math.round(1 + ((to - inner.left) / inner.width) * (length - 1));
+  const stop = Number(await page.getByTestId('subject-region-stop').inputValue());
+  expect(Math.abs(stop - letter), `To ${stop}, the letter under the pointer ${letter}`).toBeLessThanOrEqual(1);
+  const fill = await selection.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expectAccent(await rgba(page, fill), await accent(page), 0.4, 'selection');
 });
 
 test('the region of a role with one record: the drag, the fields, the limits and the argv', async ({ page }) => {
@@ -386,8 +438,8 @@ test('the region of a role with one record: the drag, the fields, the limits and
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await expect(page.getByTestId('results-run-options')).toContainText('-subject_loc 5-60');
-  expect((await result(page, 1, 6)).command).toBe(
-    'losat blastn -query query.fa -subject subject.fa -query_loc 3-20 -subject_loc 5-60 -outfmt 6',
+  expect((await result(page, 1, 6)).command).toMatch(
+    commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -query_loc 3-20 -subject_loc 5-60 -outfmt 6'),
   );
 });
 
@@ -413,16 +465,22 @@ test("the options form: the engine's defaults are not written; tasks, templates 
   await paste(page, 'subject', '>s\nACGTACGTACGTACGTAC\n');
   await submit(page);
   await waitStatus(page, 1, 'completed');
-  expect((await result(page, 1, 7)).command).toBe('losat tblastx -query query.fa -subject subject.fa -db_gencode 11 -outfmt 7');
-  // The run's mark is one of its words; the approved exception is in the run's details and in
-  // the mark's title, not in the mark (the maintainer, 2026-11-04).
+  expect((await result(page, 1, 7)).command).toMatch(
+    commandPattern('losat tblastx -query ', { source: madeName(1, 'tblastx', 'query') }, ' -subject ', { source: madeName(1, 'tblastx', 'subject') }, ' -db_gencode 11 -outfmt 7'),
+  );
+  // Supported runs show no badge, while keeping approved-exception notices in Run details;
+  // FakeEngine marks runs "Development build".
   await chooseRun(page, 1);
   const badge = page.getByTestId('results-summary').getByTestId('verification-badge');
-  await expect(badge).toHaveText(BUILD_HAS_ENGINE ? /^(Supported|Not yet supported)$/ : 'Development build');
   if (BUILD_HAS_ENGINE) {
-    await expect(badge).toHaveAttribute('title', /Approved exception: LOSAT translates the local subjects with -db_gencode 11\./);
+    if ((await badge.count()) > 0) {
+      await expect(badge).toHaveText('Not yet supported');
+      await expect(badge).toHaveAttribute('title', /Approved exception: LOSAT translates the local subjects with -db_gencode 11\./);
+    }
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('verification-exception')).toContainText('-db_gencode 11');
+  } else {
+    await expect(badge).toHaveText('Development build');
   }
   await page.getByTestId('tab-search').click();
 
@@ -461,9 +519,8 @@ test("the options form: the engine's defaults are not written; tasks, templates 
     await task(page, 'blastn');
     await page.getByTestId('param-word_size').selectOption('other');
     await page.getByTestId('param-word_size-other').fill('3');
-    await expect(page.getByTestId('argv-validation')).toContainText(
-      "error: invalid value '3' for '-word_size <WORD_SIZE>': expected an integer >= 4",
-    );
+    // The engine's argument error: the usage, a line of 72 "=", and the posts.
+    await expect(page.getByTestId('argv-validation')).toContainText(/Error: Argument "word_size"\. Illegal value, expected >=4:\s+`3'/);
     await page.getByTestId('param-word_size-other').fill('');
     // Templates with the megablast task (the default, not written): the section stays, and the engine refuses them.
     // The type alone set writes the length shown with it (WA-FM-03).
@@ -472,31 +529,19 @@ test("the options form: the engine's defaults are not written; tasks, templates 
     await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
     await task(page, 'megablast');
     await expect(page.getByTestId('argv-validation')).toContainText(
-      'BLAST query/options error: Invalid discontiguous template parameters: word size must be either 11 or 12',
+      'LOSAT query/options error: Invalid discontiguous template parameters: word size must be either 11 or 12',
     );
   }
 });
 
 test("the engine's refusals of option values are shown as the engine writes them, and nothing is started", async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, "the engine's messages need the engine build");
-  await program(page, 'tblastx');
-  await openParameters(page);
-  // A toolkit word in a free-text value (S08+a, D14): the arguments of the Low complexity regions filter.
-  await page.getByTestId('param-seg-value').fill('-version');
-  await expect(page.getByTestId('argv-validation')).toHaveText(
-    "error: the NCBI C++ Toolkit option -version runs on the command line of LOSAT's TBLASTX only: the library API and the Web engine do not write NCBI's version text",
-  );
-  await paste(page, 'query', '>q\nACGTACGTACGTACGTAC\n');
-  await paste(page, 'subject', '>s\nACGTACGTACGTACGTAC\n');
-  await submit(page);
-  await expect(page.getByTestId('search-message')).toHaveText(
-    "error: the NCBI C++ Toolkit option -version runs on the command line of LOSAT's TBLASTX only: the library API and the Web engine do not write NCBI's version text",
-  );
-  await expect(page.getByTestId('run-1-option')).toHaveCount(0);
-  // IDENTITY (typed after "Other": NCBI's page does not list it) runs with its gap costs 15/2; a
-  // value that LOSAT does not support (IDENTITY with the compressed lookup table of word size 5,
-  // with which NCBI crashes), and one that NCBI refuses.
+  // A toolkit word in a free-text value (S08+a) prints the command line's version, as the CLI does: help-version.spec.ts
+  // (line WQA's D14, 2026-11-20). IDENTITY (typed after "Other": NCBI's page does not list it) runs with its gap costs
+  // 15/2; a value that LOSAT does not support (IDENTITY with the compressed lookup table of word size 5, with which NCBI
+  // crashes), and one that NCBI refuses.
   await program(page, 'blastp');
+  await openParameters(page);
   await page.getByTestId('param-matrix').selectOption('other');
   await page.getByTestId('param-matrix-other').fill('IDENTITY');
   await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
@@ -507,7 +552,7 @@ test("the engine's refusals of option values are shown as the engine writes them
   await page.getByTestId('param-word_size').selectOption('3');
   await page.getByTestId('param-matrix').selectOption('BLOSUM62');
   await page.getByTestId('param-evalue').fill('0');
-  await expect(page.getByTestId('argv-validation')).toContainText('BLAST query/options error:');
+  await expect(page.getByTestId('argv-validation')).toContainText('LOSAT query/options error:');
 });
 
 // WA-FM-01: scores without a Karlin-Altschul table row are not refused by the form's check. The CLI
@@ -582,6 +627,7 @@ test("the selects of the protein modes offer NCBI's values that the engine reads
       testInfo.annotations.push({ type: 'skip', description: `Compositional adjustments of ${id}: ${NO_NATIVE_REASON}` });
       return;
     }
+    // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
     const protein = 'MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQ';
     const nucleotide = 'ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATTAGCTTTGTGAAAAGCCAT';
     const query = testInfo.outputPath(`${id}-query.fa`);
@@ -666,10 +712,14 @@ test("a negative value is shown as the option's value in the run's options and c
   await expect(page.getByTestId('results-run-options')).toHaveText('-penalty -3');
   await expect(names('results-run-options')).toHaveText(['-penalty']);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-argv')).toHaveText('blastn -query query.fa -subject subject.fa -penalty -3');
+  await expect(page.getByTestId('run-argv')).toHaveText(
+    commandPattern('blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -penalty -3'),
+  );
   await expect(names('run-argv')).toHaveText(['-query', '-subject', '-penalty']);
-  await expect(page.getByTestId('run-command-6')).toHaveText('losat blastn -query query.fa -subject subject.fa -penalty -3 -outfmt 6');
-  await expect(names('run-command-6')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
+  await expect(page.getByTestId('run-command-0')).toHaveText(
+    commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -penalty -3 -outfmt 0'),
+  );
+  await expect(names('run-command-0')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
 });
 
 // The index scan reads with the program's reader (SURVEY #3): NCBI's nucleotide reader stores 19 of
@@ -704,11 +754,10 @@ test('empty inputs, every record excluded, a sequence without a defline, and the
   await program(page, 'blastn');
   await submit(page);
   await expect(page.getByTestId('search-message')).toHaveText('Add the query sequences: paste them or open FASTA files.');
-  // A gap line fails the index: NCBI's reader reads it as data of the record before it.
+  // A gap line is read as the CLI reads it: ten N of the record before it (line WQA's D13 (a), 2026-11-20; before,
+  // "gap lines are not supported in the browser").
   await paste(page, 'query', '>q\nACGT\n>?10\nACGT\n');
-  await expect(page.getByTestId('query-source-0-error')).toHaveText(
-    "This input cannot be read: line 3 is a gap line ('>?'), whose residues have no bytes in the input for LOSAT's index to locate; gap lines are not supported in the browser",
-  );
+  await expect(page.getByTestId('query-source-0-summary')).toHaveText('1 record · 18 nt');
   if (BUILD_HAS_ENGINE) {
     // A first line that NCBI's data loaders would fetch as a Seq-id fails; '>' can go before it (a defline line
     // would make it the first data line).
@@ -741,8 +790,9 @@ test('empty inputs, every record excluded, a sequence without a defline, and the
   await expect(page.getByTestId('run-losat')).toBeEnabled();
 });
 
-// A mode that reads a role with the other FASTA reader kind reads the source again; coming back to the mode that the
-// source was set up in shows its table as it was left (WA-IN-01).
+// A mode that reads a role with the other FASTA reader kind reads the source again while keeping
+// the records left out excluded (line WQA's D16, Owner Q2=B); coming back restores the subrange
+// of the original kind as well (WA-IN-01).
 test("records left out and a subrange stay through a mode that reads the role with the other kind", async ({ page }) => {
   await program(page, 'blastn');
   const records = '>q1\nACGTACGTACGTAAACCCGGGTTT\n>q2\nACGTACGTACGTAAACCCGGGTTA\n>q3\nACGTACGTACGTAAACCCGGGTTC\n';
@@ -755,10 +805,17 @@ test("records left out and a subrange stay through a mode that reads the role wi
   await page.getByTestId('query-region-start').fill('2');
   await page.getByTestId('query-region-stop').fill('12');
 
-  // BLASTP reads the query with the protein flags: another table, with nothing left out.
+  // BLASTP reads the query with the protein flags: the exclusions persist (D16), while the
+  // nucleotide subrange does not apply to the protein table.
   await program(page, 'blastp');
   await settled(page, 'query');
-  await expect(page.getByTestId('query-source-0-summary')).not.toContainText('included');
+  await expect(page.getByTestId('query-source-0-summary')).toContainText('(1 included)');
+  await showRecords(page, 'query');
+  await expect(page.getByTestId('query-source-0-record-0')).toBeChecked();
+  await expect(page.getByTestId('query-source-0-record-1')).not.toBeChecked();
+  await expect(page.getByTestId('query-source-0-record-2')).not.toBeChecked();
+  await expect(page.getByTestId('query-region-start')).toHaveValue('');
+  await expect(page.getByTestId('query-region-stop')).toHaveValue('');
   await program(page, 'blastn');
   await settled(page, 'query');
   await expect(page.getByTestId('query-source-0-summary')).toContainText('(1 included)');
@@ -773,7 +830,9 @@ test("records left out and a subrange stay through a mode that reads the role wi
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await expect(page.getByTestId('results-run-options')).toContainText('-query_loc 2-12');
-  expect((await result(page, 1, 6)).command).toBe('losat blastn -query query.fa -subject subject.fa -query_loc 2-12 -outfmt 6');
+  expect((await result(page, 1, 6)).command).toMatch(
+    commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -query_loc 2-12 -outfmt 6'),
+  );
 });
 
 // An input without a sequence is run as the command line runs it (rc 0 and a warning), and the results say
@@ -989,18 +1048,25 @@ test('a GenBank, EMBL or FASTQ file is read as FASTA text, as the command line d
 
 test('"Add the line" keeps the focus on the card, not the page\'s body (WA2-AX-04)', async ({ page }) => {
   await program(page, 'blastn');
-  // Not a defline, and the gap line fails it again after the defline: the card stays, with the button.
-  await paste(page, 'query', 'ACGTACGTACGT\n>?10\nACGT\n');
-  await expect(page.getByTestId('query-source-0-error')).toContainText('gap line');
+  // Not a defline, and a first line that is not plausible data: the reader's error comes before the first record, so the
+  // card offers the defline. After it, the same line ends the records in the record that the defline starts: the card
+  // stays, with the reader's error, and keeps the focus. (Until line WQA's D13, 2026-11-20, a `>?` gap line did this,
+  // and until D10 merged with D13, 2026-11-21, a line that is not plausible data after a defline failed the input; a run
+  // now ends at the reader's error, as the CLI's does.)
+  await paste(page, 'query', 'AB000001.1 MH011443.1 ACGT-1\n');
+  await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
   await page.getByTestId('query-source-0-add-defline').click();
-  await expect(page.getByTestId('query-input')).toHaveValue('>pasted_query\nACGTACGTACGT\n>?10\nACGT\n');
+  await expect(page.getByTestId('query-input')).toHaveValue('>pasted_query\nAB000001.1 MH011443.1 ACGT-1\n');
   await expect(page.getByTestId('query-source-0')).toBeFocused();
+  await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
 });
 
 test('an input that starts with a byte order mark says why it cannot be read (WA-IN-05)', async ({ page }) => {
   await program(page, 'blastn');
   await paste(page, 'query', '\uFEFF>q1\nACGTACGTACGTACGTACGTACGT\n');
-  await expect(page.getByTestId('query-source-0-error')).toContainText("doesn't look like plausible data");
+  // The reader's error before the first record: a run ends with it, as the command line does, so the
+  // check warns (line WQA's D10, 2026-11-19).
+  await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
   await expect(page.getByTestId('query-source-0-mark')).toContainText('The text starts with a byte order mark (U+FEFF).');
   await page.getByTestId('query-source-0-remove-mark').click();
   // The button goes with the old reading: the focus stays on the card (WA2-AX-04).
@@ -1112,6 +1178,9 @@ test.describe('leaving and returning', () => {
     await expect(page.getByTestId('keep-awake').locator('xpath=..')).not.toHaveAttribute('data-wake-lock', 'held');
     await page.getByTestId('resume-dismiss').click();
     await expect(page.getByTestId('resume-notice')).toHaveCount(0);
+    // A click on Dismiss, as Enter (announce.spec.ts), leaves the focus on the tab shown (WA2-AX-04): what the click
+    // does is not held as the press is (ui/press-hold.ts).
+    expect(await focused(page)).toMatch(/^tab-/);
     const log = await page.evaluate(() => (window as unknown as { __wakeLog: string[] }).__wakeLog);
     expect(log[0]).toBe('request');
     expect(log.at(-1)).toBe('release');
@@ -1131,7 +1200,7 @@ test('the header, and the "?" help that shows on hover or keyboard focus and sta
   await expect(help).toHaveCount(0);
   // Pointed at: shown; pointed away: gone (as NCBI's helpbox).
   await toggle.hover();
-  await expect(help).toHaveText('Task to execute: megablast, blastn, dc-megablast or blastn-short');
+  await expect(help).toHaveText('Task to execute');
   await expect(help).toHaveAttribute('data-pinned', 'false');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await page.mouse.move(0, 0);
@@ -1201,13 +1270,14 @@ test("the search screen in NCBI's order and words (W4b)", async ({ page }) => {
 
   // Task Selection: BLASTN's "Optimize for", the engine's default task checked.
   await expect(page.getByTestId('param-task-field')).toContainText('Optimize for');
-  await expect(page.getByTestId('param-task').getByRole('radio')).toHaveCount(4);
+  await expect(page.getByTestId('param-task').getByRole('radio')).toHaveCount(5);
   await expect(page.getByTestId('param-task')).toHaveAccessibleName(/^Optimize for -task/);
   for (const [value, label] of [
     ['megablast', 'Highly similar sequences (megablast)'],
     ['dc-megablast', 'More dissimilar sequences (discontiguous megablast)'],
     ['blastn', 'Somewhat similar sequences (blastn)'],
     ['blastn-short', 'Short sequences (blastn-short)'],
+    ['rmblastn', 'Scores from the matrix alone (rmblastn)'],
   ] as const) {
     await expect(page.getByTestId('param-task').locator('label', { has: page.getByTestId(`param-task-${value}`) })).toHaveText(label);
   }
@@ -1513,14 +1583,20 @@ test("Additional options: the command line's other options after the form's, mar
   await expect(extra).toHaveAccessibleName('Additional options');
   // The engine reads the words as the command line does, and says what it does not read.
   await extra.fill('-qcov_hsp_perc 50 -foo');
-  await expect(validation).toHaveText("error: unknown option or argument '-foo'; use -help for CLI v2 syntax");
+  // The fake engine and the engine both end with NCBI's two posts.
+  await expect(validation).toContainText('Error: Unknown argument: "foo"');
   await extra.fill('-num_threads 2');
   await expect(validation).toHaveText('-num_threads is set in the form: Threads');
-  // The CLI's help, and the CLI's options that a search in the browser cannot have (WA-FM-04, WA-FM-05).
-  await extra.fill('-help');
-  await expect(validation).toHaveText('-help is not available in the browser');
+  // The CLI's options that a search in the browser cannot have (WA-FM-04). The engine prints the CLI's help, as the CLI
+  // does (line WQA's D14, 2026-11-20: help-version.spec.ts), where WA-FM-05 refused it.
+  if (BUILD_HAS_ENGINE) {
+    await extra.fill('-help');
+    await expect(validation).toHaveAttribute('data-state', 'ok');
+  }
   await extra.fill('-db nt');
-  await expect(validation).toHaveText('-db (a database search) is not supported in the browser yet');
+  await expect(validation).toHaveText('-db is set in the form: Subject');
+  await extra.fill('-filtering_db repeats');
+  await expect(validation).toHaveText('-filtering_db is set in the form: Repeats database');
   await extra.fill('-mt_mode 1');
   await expect(validation).toHaveText('-mt_mode is managed by LOSAT');
   await extra.fill("-strand 'plus");

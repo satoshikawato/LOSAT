@@ -24,7 +24,7 @@
 //! reports do not change.
 //!
 //! No NCBI counterpart for the holding: NCBI reads each sequence and definition line from the
-//! mapped database files when it formats a hit (`CSeqDBVol::x_GetHdrAsn1Binary`, quoted above
+//! mapped database files when it formats a hit (`CSeqDBVol::x_GetHdrAsn1Binary`, cited above
 //! `read_titles`).
 //!
 //! `LOSAT_X_BPLISTEDLEAN` is a switch of the strict set: on unless it is `0`.
@@ -51,7 +51,7 @@ pub(in crate::algorithm::blastp::blast_engine) fn x_bp_listed_lean() -> bool {
 
 impl ListedSubjects {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582 and
-    // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2302-2310, quoted above `read_titles`:
+    // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2302-2310, cited above `read_titles`:
     // NCBI reads the definition lines of the final hit lists, query by query, in the order of each
     // hit list; these are the same reads.
     /// EXPERIMENT (LOSAT_X_BPLISTEDLEAN): `read_titles` without the records: the definition lines
@@ -61,6 +61,7 @@ impl ListedSubjects {
         &'a self,
         database: &'a BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
+        batch_starts: &[usize],
     ) -> Result<ListedTitles<'a>> {
         let ranks = self.ordinals.len();
         let mut titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..]); ranks];
@@ -68,7 +69,7 @@ impl ListedSubjects {
         let mut sources = Vec::new();
         let mut read = vec![false; ranks];
         let mut parsed = ParsedSubjects::default();
-        let headers = crate::algorithm::common::database::HeaderReader::new(&database.db);
+        let headers = self.header_reader(database, batch_starts);
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
@@ -99,6 +100,11 @@ impl ListedSubjects {
             sources,
             parsed: parsed.by_rank,
             program: database.program,
+            utf8: headers.first_utf8(),
+            seen: Default::default(),
+            seen_first: 0,
+            ordinal_taxonomy: Vec::new(),
+            prefetch_warning: Default::default(),
         })
     }
 }

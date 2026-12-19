@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "pdbnself",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pdbnself",
+  "number-of-letters": 1250,
+  "number-of-sequences": 6,
+  "last-updated": "2026-12-08T06:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 2092,
+  "bytes-to-cache": 1377,
+  "files": [
+    "pdbnself.phr",
+    "pdbnself.pin",
+    "pdbnself.pog",
+    "pdbnself.psd",
+    "pdbnself.psi",
+    "pdbnself.psq"
+  ]
+}

@@ -32,7 +32,7 @@ fn windows(
     hsps: &[BlastpPreliminaryHsp],
     subject_length: i32,
 ) -> Vec<((i32, i32, i32), Vec<usize>)> {
-    frame_windows(hsps, 20, subject_length)
+    frame_windows::<FrameRedo>(hsps, 20, subject_length)
         .into_iter()
         .map(|(w, order)| ((w.begin, w.end, w.frame), order))
         .collect()
@@ -53,9 +53,10 @@ fn run_of(consensus: &[u8]) -> RedoRun<'_> {
         0.041f64.glibc_ln(),
         (11, 1),
         (25.0, 0),
-        QueryPssm {
-            rows: vec![[0; crate::core::blast_util::BLASTAA_SIZE]; consensus.len()],
-        },
+        QueryPssm::new(vec![
+            [0; crate::core::blast_util::BLASTAA_SIZE];
+            consensus.len()
+        ]),
         PssmGapScratch::new(),
     )
 }
@@ -64,8 +65,8 @@ fn encode(text: &str) -> Vec<u8> {
     text.bytes().map(aa_char_to_ncbistdaa).collect()
 }
 
-// redo_alignment.c:644-765 (quoted at `windows_from_translated_aligns`): one window per alignment,
-// [MAX(0, matchStart - 200), MIN(translated length, matchEnd + 200)) in its frame, with the
+// redo_alignment.c:644-765 (cited at `windows_from_translated_aligns`): one window per alignment,
+// `[max(0, matchStart - 200), min(translated length, matchEnd + 200))` in its frame, with the
 // translated length of `GET_NUCL_LENGTH` of the buffer's length; sorted by query, frame, begin
 // and end (glibc's stable sort), a window joined into the next one of its frame that it reaches
 // (the next one's alignments first), each window's alignments by score, then the windows by
@@ -101,7 +102,7 @@ fn the_windows_are_ncbis() {
     );
 }
 
-// blast_kappa.c:1597-1643 (quoted at `frame_range`): the frame's letters as NCBI finds them in
+// blast_kappa.c:1597-1643 (cited at `frame_range`): the frame's letters as NCBI finds them in
 // the translation buffer, in a zeroed buffer of the buffer's length plus 2, the byte before the
 // window zeroed.
 #[test]
@@ -114,7 +115,7 @@ fn the_frame_copy_is_ncbis() {
     // 20 + 20 bytes).
     let subject = pattern(121);
     let frame = align_in(-1, (6, 12));
-    let buffer = frame_range(
+    let buffer = frame_range::<FrameRedo>(
         &run,
         &subject,
         window(5, 20, -1),
@@ -131,7 +132,8 @@ fn the_frame_copy_is_ncbis() {
     // arithmetic reads 30 nucleotides, frame -3 as the 9 bytes from byte 52, the buffer's end.
     let subject = pattern(61);
     let frame = align_in(-3, (0, 4));
-    let buffer = frame_range(&run, &subject, window(0, 9, -3), &frame, false, &mut biased);
+    let buffer =
+        frame_range::<FrameRedo>(&run, &subject, window(0, 9, -3), &frame, false, &mut biased);
     assert_eq!(buffer.len(), 63);
     assert_eq!(&buffer[1..10], &subject[52..61]);
     assert!(buffer[10..].iter().all(|&b| b == 0) && buffer[0] == 0);
@@ -140,7 +142,7 @@ fn the_frame_copy_is_ncbis() {
     let mut subject = encode(&format!("{}*{}", "ACDEFGHIKLMNPQRSTVWY", "A".repeat(19)));
     subject.resize(121, ncbistdaa::A);
     let mut biased = true;
-    let buffer = frame_range(
+    let buffer = frame_range::<FrameRedo>(
         &run,
         &subject,
         window(0, 19, 2),
@@ -151,7 +153,7 @@ fn the_frame_copy_is_ncbis() {
     assert!(biased);
     assert!(buffer[1..20].iter().all(|&b| b == ncbistdaa::X));
     assert_eq!(buffer[20], 0);
-    let buffer = frame_range(
+    let buffer = frame_range::<FrameRedo>(
         &run,
         &subject,
         window(0, 20, 1),
@@ -172,7 +174,7 @@ fn align_in(frame: i32, s: (i32, i32)) -> Align {
 }
 
 // redo_alignment.c:921-936 and composition_adjustment.c:1204-1248 (`Blast_GetCompositionRange`,
-// quoted at `blast_get_composition_range`): the letters between the stops around the alignment,
+// cited at `blast_get_composition_range`): the letters between the stops around the alignment,
 // 20 letters inside each stop unless that cuts into the alignment, within the window's letters;
 // where the window ends before it begins, the range ends at the alignment's end.
 #[test]
@@ -182,19 +184,22 @@ fn the_window_composition_is_ncbis() {
     // reads [71, 125).
     data[1 + 50] = ncbistdaa::STOP;
     data[1 + 145] = ncbistdaa::STOP;
-    let composition = window_composition(&data, window(0, 150, 1), &align_in(1, (100, 120)));
+    let composition =
+        window_composition::<FrameRedo>(&data, window(0, 150, 1), &align_in(1, (100, 120)));
     assert_eq!(composition.num_true_amino_acids, 54);
     // A stop 10 letters after the alignment: the range ends at the alignment's end.
-    let composition = window_composition(&data, window(0, 150, 1), &align_in(1, (100, 135)));
+    let composition =
+        window_composition::<FrameRedo>(&data, window(0, 150, 1), &align_in(1, (100, 135)));
     assert_eq!(composition.num_true_amino_acids, 135 - 71);
     // A window [50, 40) (`-strand plus`: the alignment [250, 260) past the frame's 40 letters):
     // its letters read from byte 1 + 50, a stop at letter 100 of the window: [121, 210).
     data[1 + 50 + 100] = ncbistdaa::STOP;
-    let composition = window_composition(&data, window(50, 40, 1), &align_in(1, (250, 260)));
+    let composition =
+        window_composition::<FrameRedo>(&data, window(50, 40, 1), &align_in(1, (250, 260)));
     assert_eq!(composition.num_true_amino_acids, 89);
 }
 
-// redo_alignment.c:1063-1094 (quoted at `preliminary_test_near_identical` and
+// redo_alignment.c:1063-1094 (cited at `preliminary_test_near_identical` and
 // `old_test_near_identical`): with the cutoff 0 (rpstblastn's query whose frame +1 is invalid,
 // `RedoRun::without_valid_context`) the window must hold one ungapped alignment as long as the
 // profile or 50, whatever its score; with a cutoff above 0 the score per position decides.

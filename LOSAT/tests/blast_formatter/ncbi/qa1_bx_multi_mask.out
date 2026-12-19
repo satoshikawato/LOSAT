@@ -1,0 +1,210 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 1,306 total letters
+
+
+
+Query= m_fam MelaMJNV 26001-31000
+
+Length=5000
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT61930.1 semaphorin-1A-like protein [Penaeus monodon majaniviru...  20.8    1.2  
+BDT61866.1 wsv220-like protein [Penaeus monodon majanivirus A]        18.1    8.5  
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1    1216  LNFIIMLQCLDQYIYIYKTNifyikllllyinlkyiki**V*PHN*YLFDKWDKTPRQEY  1395
+Subject_1  400   I.T.EL.E.MPM.LFDS.                                            417
+
+Query_1    1396  NPHKQSYVYTESTLHVLRYSYILYICDLHTCVHVIVLEM*TSRHSLLRVNRFLEM*RFPY  1575
+Subject_2  236      .DDSTK..NG.VLA.ATN..IR..MDV...IVDK.                        277
+                                 \          \                                
+                                 |          |                                
+                                 R     DDNDIF
+
+Query_1    1576  YLLRVQFLVM*EFPYYLLRVKFFEI*YCRYPLQ**MKMQTRL*IKVISFFHLLNV**LMV  1755
+
+Query_1    1756  VWE*F*QVSLISFGLCQVHMVLYLDMANRSQ*HVF*EYI*HH*WNTLYLLYI*QYPIPLI  1935
+
+Query_1    1936  NPSHQMIHIVCFLIFSVECYQ*NFYLF*DIDSCMLDNILHVHATVYHFSPSLKYHLHSRN  2115
+
+Query_1    2116  RQHGHLDHNNKIQLRRDLVVFVQDIQANL*RMLVFFQMYHV*TEQTKYYIQKYRYNLIKV  2295
+
+Query_1    2296  ILSVLEVYIHVTISRKCSSSRRGYYMFYP  2382
+Subject_2  370          .H.T..KEH..YVKDN.GS.E.  391
+
+For reading frame +3 of query sequence:
+
+Query_1    2736  DVLRVFTSIC  2765
+Subject_2  451   ....K.SNV.  460
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 1948896
+
+
+Query= m_mix MelaMJNV 56001-61600
+
+Length=5600
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT61866.1 wsv220-like protein [Penaeus monodon majanivirus A]        747     0.0  
+BDT61930.1 semaphorin-1A-like protein [Penaeus monodon majaniviru...  24.6    0.085
+
+
+
+For reading frame +1 of query sequence:
+
+Query_2    1348  QYGKESPISVN*W*YI*FNI*KTECLYLPTM*LCSTENPRSF*RHSRHVWLIRKLLCAS*  1527
+Subject_1  142   E..RLK.A...                                                   152
+
+Query_2    1528  RKAHKHCRSSIKRSTWISRVL*RYSLCGESL*SVYVWKARTI*RFS*R**FDERYHLGYI  1707
+
+Query_2    1708  *YT*RIYAYLSG*FVRDLSK*SC*HRYGCLSI*DRLRVSWWQLDTICRNDK*FC*QVYEI  1887
+
+Query_2    1888  EKY*PCNYS*KRL*SRKETKNYR*IGFL*F*LC*YH*LMS*WR*LRN*I*HIIALDWFST  2067
+
+Query_2    2068  IGIV*HFCDWFSTIGIV*HFWNYNNLNSCKYTI*NY*LSKIYNNHSDTLSL*IDQKNIY*  2247
+
+Query_2    2248  MSK*TSKHH*iifliiv*i*gfvveiPE*TLIQIILKDHFHSDQCNSCKEVS*SSNKILH  2427
+
+Query_2    2428  QLHYYA*LILRSSKM*I*PP*NRLNRF*IFLLQIQELCIKFYVKKKINIQLVNL*KRYVL  2607
+Subject_1  307                                                           ...V  310
+
+Query_2    2608  *WKVKDTFIIFFYLVLNLRC  2667
+Subject_1  311   --PLR.V.HVC.H.KAH.T.  328
+
+For reading frame -1 of query sequence:
+
+Query_2    5525  SISVFEEAVKNISIYLLEEAERGSWGDEQSVESKNGLNERPKASDREKDMENKNLGLYVP  5346
+Subject_1  19    ..AA.......................D.N-KL.DLYDGKSE.DGL.E.T..........  77
+
+Query_2    5345  AEINLDAWRVGDPLQIFKDAYTARLIVNITFHHNKIAEIIYMLISELLLILRTNINEGKK  5166
+Subject_1  78    .G.DMR...A..A.GDY.N..A.................L.T..A....L.ED...D..T  138
+                                                                          \  
+                                                                          |  
+                                                                          D
+Subject_2  183                                                         LSRN..  188
+
+Query_2    5165  QLQEYGRVEPMSINEIVKSLEGIIKEKKIEVDLQRFREIINQLETELINYDRESRLSDYF  4986
+Subject_1  139   .......LK.A.V..T.....NV.R..N.....K.....VLR..NDSR.F........WL  198
+Subject_2  189   NFND.YAGD.T..KS.SRRIKTSR.NER.KII.SKY.KK.KDDS.KTE.-----------  244
+                             \                                               
+                             |                                               
+                       VFFTADE
+
+Query_2    4985  LDNIQKSYSTNLSYNSDTTKLIPNDGCLHIIDDDIPFSIETISSIFPSTRRKRPLKNIIG  4806
+Subject_1  199   .....ER.PAGGG--TT..TTTS.NEY.CT...TT.L.TD..L.TL..A..E..VR..V.  256
+Subject_2  245   -GLVLRARA..ILIRC.DDND.FM.V.V..V.KESYVW.K..                    285
+
+Query_2    4805  nppdkndkddPWVKEREQTGYSIDSFHSIWMSEFADYPINLVNKIIEDILSKYIIPLKDV  4626
+Subject_1  257   ESSSAPPDRP-.ED.........F..R.V....YG........A...RL.LR.VV..R..  315
+
+Query_2    4625  FHICLHIKAHLKCARSIKSTWYDNVTCVYELPPIYSMQDTWLELENILNIYAYVAKVFLN  4446
+Subject_1  316   ..V.F.L....T...NVNA...E.A.FA.G...V...R........L..V..C...L...  375
+
+Query_2    4445  IYELFSSSNKLQDDWTHTKEIYINTMELLESIPVFLFDTKWMDEHIYSWPYTKRLIHQLP  4266
+Subject_1  376   M.D.L...SHG.S.L.R...A....I....CM.MY...S.....NF......R.GVR...  437
+                            \                                                
+                            |                                                
+                           FH
+
+Query_2    4265  IKDYLSENYLLKTALIVPPNTLNPITEIESKDGIIIRLKIKAIERIIQLRTTIHDIFDDG  4086
+Subject_1  438   VRN........R.V.VI...GIH...KRKNNS..LM...V..V.Y.TH...DMRE.....  497
+
+Query_2    4085  FVTVVNDTHKttrtsctsdstTKHDTDVndldiniliDGPLKNNPYIVHPLYNLKVIHQD  3906
+Subject_1  498   ...I.K.NLQ-KT.NT.PR.DSRNINGM..FEAR..C.STFE....V.....H..IA.RS  557
+                                                                            \
+                                                                            |
+                                                                            P
+
+Query_2    3905  NLSTPGLASLEEWDARYYLSSENGVLsssvtnknvnnnnnnnnntnSHSPWFWRslplfk  3726
+Subject_1  558   .W.GK....I.......H.A..S.T......KN.N.........N.NR.S......LFKP  619
+                                                \                        \   
+                                                |                        |   
+                                                N                        P
+
+Query_2    3725  psllknsssslpcKFWETALCQICNSQYDYNQRSYSKNTEILENMIMKIESTESLKEQNK  3546
+Subject_1  620   SL.KDS..D...Y....A..RH.HSH.F.RPMMN......A..I..KMV.V..AST.KK.  680
+                                            \                                
+                                            |                                
+                                            E
+
+Query_2    3545  IKDIETIVIQDKQLESYEKQEERRSRNVERSIFITILCKNLLTTL  3411
+Subject_1  681   KS...D.LV...............L........L......M....  725
+
+For reading frame -3 of query sequence:
+
+Query_2    5283  HCSVNSKHYFSP*QDC*NYIHVNIRIIINTENKY**G*KTVTGIWSSRTYVYQRNCKIIR  5104
+Subject_2  378   ...YVKDN..E.------FMNTILPLL..---------E.I.N..FN.LFL           415
+                          \                                                  
+                          |                                                  
+                         GS
+
+Query_2    5103  RYHQRKENRG*SSTL*RNNKSIGN*TDKLRQRVKII*LFSR*YSKKLFN*P*L***YD*T  4924
+
+Query_2    4923  HPQ*RMFTYN***YTIFN*NNFLDIpky*ekktpkkYHRESTR*K**RRPVGKRTRTDRV  4744
+
+Query_2    4743  FY*FISQYLDE*ICRLPHKSSKQNY*RYTLEIYYSFKRCIPHLSPYKSPFKMCKKY*IYL  4564
+
+Query_2    4563  V**CNMCLRITTHIFYARHLVRIGEHIEYIRLCRKSVFEYL*IIFIFK*ITR*LDSHKGN  4384
+
+Query_2    4383  IYQYNGTFRKHTSLFV*H*MDG*TYLFLALHQEIDSSATNQGLFI*KLSFKDSIDSST*Y  4204
+
+Query_2    4203  P*SYHRDRK*GWNNYTIKN*SYRtyntiennyt*YFR*WFCYCCE*YP*NNSYIMY*RQH  4024
+
+Query_2    4023  HQT*Y*CK*S*Y*HFN*RSIKE*SIYSTPLI*SQSNTSR*FEHPGACFTRRVGCTILPL*  3844
+
+Query_2    3843  REWCVIIFSN**ECK********YKQSLTVVLEKFALV*TISfkkffkfFTL*VLGNSIM  3664
+
+Query_2    3663  SDM*FTIRLQSKEL**KY*NS*KYDNENRKHRIVKRTK*NKRY*DYCDSr*tigkl*ktr  3484
+
+Query_2    3483  rtkikkc*ekyiyYNFM*KLVNDTCKY*CIIHIFFLYMYYTLMFTKYCNKFFFLFQNIPL  3304
+
+Query_2    3303  SMKRCIVYVYIFI*KRTYTNNTIPLRTKNLLVDIQYTINYHERFkektttktKGYISKNQ  3124
+
+Query_2    3123  IETLFHIWYGRIY  3085
+Subject_2  403    ..ITN..FN.LF  414
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 1948896
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,306
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

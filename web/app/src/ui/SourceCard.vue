@@ -5,8 +5,9 @@
 // block, which moves the focus on, and the buttons that rewrite the box keep it on the card (rewrite).
 import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
-import type { DraftSource, DraftState, SearchDraft } from '../application/draft';
-import { includedOf, noSequenceOf } from '../application/draft';
+import type { DraftSource, DraftState, SearchDraft, SubjectForDatabase } from '../application/draft';
+import type { SubjectDatabase } from '../application/subject-database';
+import { cannotFollow, cannotFollowText, includedOf, noSequenceOf, queryEndBefore } from '../application/draft';
 import { accessionsOnALine, isSeqIdReason, pointsToFetch } from '../domain/accession';
 import { duplicateIds } from '../domain/dataset';
 import { programById, residueUnit, sequenceKind } from '../domain/programs';
@@ -15,6 +16,7 @@ import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatBytes, formatCount } from './format';
 import LosatLoader from './LosatLoader.vue';
+import MakeDatabase from './MakeDatabase.vue';
 import RecordList from './RecordList.vue';
 import { vScrollFocus } from './scroll-focus';
 
@@ -24,6 +26,9 @@ const props = defineProps<{
   role: InputRole;
   source: DraftSource;
   index: number;
+  subjectDatabase: SubjectDatabase;
+  /** The subject of `Make database`, given to the card of the one Subject FASTA input that it is offered for (subjectForDatabase). */
+  databaseOffer?: SubjectForDatabase | undefined;
 }>();
 defineEmits<{ remove: []; splitAccessions: [] }>();
 
@@ -35,7 +40,11 @@ const totalLength = computed(() => included.value.reduce((sum, record) => sum + 
 const duplicates = computed(() => duplicateIds(records.value));
 const duplicateCount = computed(() => records.value.filter((record) => duplicates.value.has(record.id)).length);
 const otherKind = computed(
-  () => included.value.filter((record) => looksLikeOtherKind(record.residue_counts, kind.value)).length,
+  () => included.value.filter((record) => looksLikeOtherKind(record.kind, kind.value)).length,
+);
+/** The line while the source is read: the share of its bytes the scan has taken, once the first chunk is read (line WUX, 2026-12-01). */
+const readingText = computed(() =>
+  props.source.readPercent === undefined ? 'Reading the records…' : `Reading the records… ${props.source.readPercent}%`,
 );
 const otherKindName = computed(() => (kind.value === 'nucleotide' ? 'protein' : 'nucleotide'));
 const programLabel = computed(() => programById(props.state.program).label);
@@ -52,6 +61,83 @@ const NO_SEQUENCE_TEXT = {
     'Only records without a sequence are included, so this input adds nothing to the search, and the run may end with an error. Include a record that has a sequence, or remove this input.',
 } as const;
 const title = computed(() => (props.source.origin === 'paste' ? `Pasted sequences (${props.source.name})` : props.source.name));
+/** The role's sources when one Combined input reads them in turn (else none). */
+const combined = computed(() => (props.state[props.role].mode === 'combined' ? props.state[props.role].sources : undefined));
+const combinedQuery = computed(() => (props.role === 'query' ? combined.value : undefined));
+/**
+ * The input starts without a defline after another input of a Combined input, which no run takes: the card says only that
+ * (review L-c, 2026-11-20), whatever its reader says.
+ */
+const followsNot = computed(
+  () => props.source.check?.state === 'ok' && combined.value !== undefined && cannotFollow(combined.value, props.source),
+);
+/**
+ * The reader's error that ends the query's records (`SourceCheck`'s `readerError`, the command line's text): a run that reads
+ * that far fails with it, as the command line does, so the card warns and the run is not refused (line WQA's D10, 2026-11-19).
+ */
+const readerError = computed(() =>
+  props.source.check?.state === 'ok' && !followsNot.value ? props.source.check.readerError : undefined,
+);
+/**
+ * A source before this one whose reader's error ends the Combined query input: a run does not read this one, so its card
+ * does not say "Accepted" (review L2, 2026-11-20).
+ */
+const endedBy = computed(() => (combinedQuery.value === undefined ? undefined : queryEndBefore(combinedQuery.value, props.source)));
+/** A source's name in the card's sentences. */
+const sourceName = (source: DraftSource) => (source.origin === 'paste' ? 'the pasted sequences' : source.name);
+/**
+ * What the card of an input after a reader's error says. A run does not read past that error, but it may end before it, with
+ * an error of an earlier query batch (an ID repeated under -parse_deflines): correcting that error is needed to search this
+ * input, and may not be enough (line WQA's D28, review r1 M1, 2026-11-27).
+ */
+const notSearchedText = (before: DraftSource) =>
+  `Not searched: a run does not read past the error in ${sourceName(before)}, before this input. Correct that error, or choose Separate to search each input alone.`;
+/** A Combined query input has sources after this one, which a run does not read past this one's error. */
+const sourcesAfter = computed(() => {
+  const sources = combinedQuery.value;
+  return sources !== undefined && sources.findIndex((source) => source.key === props.source.key) < sources.length - 1;
+});
+/** The first line number that a reader's message names ("Near line 6, ..."), if any. */
+const lineOf = (message: string | undefined) => {
+  const found = message === undefined ? null : /\bline (\d+)/.exec(message);
+  return found === null ? undefined : Number(found[1]);
+};
+/**
+ * The warning of a reader's error, with what to do (review L2 and M-a, 2026-11-20): a run that reaches it fails there, and
+ * keeps only the outputs that the command line writes before it (line WQA's sweep, D15): the reports of the query batches
+ * before the error's. The records read together with the error, in its batch, have no results: a batch holds about 10000
+ * letters of BLASTP's queries and one record of PSI-BLAST's, which searches one query at a time, so the records before
+ * the error keep their results in PSI-BLAST and, in a query of 10000 letters or fewer, have none in BLASTP. With
+ * the error in the first batch outfmt 0 keeps only its prolog (-html its page's head, outfmt 15 the start of its JSON),
+ * while outfmt 5, 6 and 7 are empty. The sentence names no size, so it holds for each program (review r2 M1 and L1,
+ * 2026-11-27). It says neither that the run ends with this error nor that it gives no
+ * results (line WQA's D28, 2026-11-27): an error that comes before it (a query ID repeated under -parse_deflines in an
+ * earlier batch) ends the run first, and an error in a later batch comes after the hits of the batches before. A batch is
+ * the run's (in a Combined input, all of its inputs): the records of this input that close a batch of an earlier input's
+ * records keep their results (review r1 L1). The message is the run's:
+ * in a Combined input the line it names counts the inputs before this one, and with records excluded it counts the records
+ * included (`SearchDraft`'s check), so the card adds this input's own line where the two differ (review L-b, 2026-11-20).
+ */
+const readerErrorText = (message: string) => {
+  const own = lineOf(props.source.base?.readerError?.message);
+  const run = lineOf(message);
+  const where = own !== undefined && run !== undefined && own !== run ? ` (line ${own} of ${sourceName(props.source)})` : '';
+  return [
+    `A run that reaches this error fails there, as the command line does: ${message} The records searched before it keep their results; the records read together with it have none (PSI-BLAST reads one record at a time). Correct that line${where} to search this input.`,
+    ...(sourcesAfter.value ? ['The run does not read the inputs after this one.'] : []),
+  ].join(' ');
+};
+/** What the card says of an input that cannot follow another input (`followsNot`). */
+const followsNotText = computed(() => `This input ${cannotFollowText(props.source)}`);
+/**
+ * The input cannot be read from its start: the scan failed, or the reader's error comes before its first record. The hints that
+ * make its first line readable (a defline, the byte order mark) are for such an input, with the reader's message.
+ */
+const stopsAtStart = computed(
+  () =>
+    (props.source.status === 'failed' && !unread.value) ||
+    (props.source.status === 'ready' && props.source.base?.readerError !== undefined && records.value.length === 0),
+);
 /**
  * A pasted text of accessions only that are not one per line (WA2-OP-04): Fetch takes them one per line, so the card offers
  * to put each on its own line. It does not depend on the reader: a list with no versions (AB000001 MH011443) reads as a
@@ -70,37 +156,43 @@ const unread = computed(() => props.source.status === 'failed' && props.source.u
 const UNREAD = 'Not read.';
 const UNCHECKED = 'Not checked.';
 /**
+ * Why the engine does not take the input, in its words: its reader's refusal when the input was read, or its check's
+ * refusal of an input that was read before the reader changed (a `-conffile` taken away turns the data loaders on). The
+ * card's remedies for a Seq-id first line answer either (line WQA's D13 round 2, L2, 2026-11-20).
+ */
+const refusal = computed(() => {
+  const source = props.source;
+  if (source.status === 'failed') return unread.value ? undefined : source.error;
+  return source.status === 'ready' && source.check?.state === 'refused' ? source.check.message : undefined;
+});
+/**
  * The first line of a pasted text is an accession that the engine reads as a Seq-id: Fetch takes accessions only (WA2-OP-04).
  * Not when the box is a list of accessions, whose button puts them one per line, and so says the same.
  */
 const fetchHint = computed(
-  () =>
-    props.source.origin === 'paste' &&
-    props.source.status === 'failed' &&
-    !unread.value &&
-    !splitsAccessions.value &&
-    pointsToFetch(props.source.error, props.state[props.role].paste),
+  () => props.source.origin === 'paste' && !splitsAccessions.value && pointsToFetch(refusal.value, props.state[props.role].paste),
 );
 /**
- * A pasted text whose first line the engine reads as a Seq-id (which NCBI BLAST+ would fetch) and cannot read (WA2-OP-04): the
+ * A pasted text whose first line the engine reads as a Seq-id (which NCBI BLAST+ would fetch) and refuses (WA2-OP-04): the
  * line is not data, and "Add the line >pasted_..." would make it the first data line, so the card puts ">" before it instead.
  */
 const seqIdFirstLine = computed(
-  () =>
-    props.source.origin === 'paste' &&
-    props.source.status === 'failed' &&
-    !unread.value &&
-    !hasMark.value &&
-    !splitsAccessions.value &&
-    isSeqIdReason(props.source.error),
+  () => props.source.origin === 'paste' && !hasMark.value && !splitsAccessions.value && isSeqIdReason(refusal.value),
 );
+/**
+ * The other remedy of the engine's sentence on a Seq-id first line is the CLI's: `DATA_LOADERS=none` in `.ncbirc`, which
+ * the browser has not. The search reads the setting from the file of `-conffile`, so the card says where it goes there
+ * (line WQA's D13 round 2, L3, 2026-11-20). Not for a list of accessions, which its own press answers.
+ */
+const loadersHint = computed(() => !splitsAccessions.value && isSeqIdReason(refusal.value));
+const LOADERS_HINT =
+  'In the browser, LOSAT reads this setting from the file of -conffile, not from .ncbirc: add -conffile NAME to Additional options, and choose a file whose [BLAST] section has DATA_LOADERS=none.';
 /** A pasted text that does not start with a defline and cannot be read; a byte order mark, a Seq-id and accessions on a line have their own hints. */
 const needsDefline = computed(() => {
   const text = props.state[props.role].paste.trimStart();
   return (
     props.source.origin === 'paste' &&
-    props.source.status === 'failed' &&
-    !unread.value &&
+    stopsAtStart.value &&
     !hasMark.value &&
     !seqIdFirstLine.value &&
     !splitsAccessions.value &&
@@ -114,7 +206,7 @@ const refusedRecord = computed(() => (props.source.check?.state === 'refused' ? 
 /** Why a source that starts with a byte order mark cannot be read (WA-IN-05); the engine's message is NCBI's. */
 const markHint = computed(() => {
   const lead = props.source.lead;
-  if (props.source.status !== 'failed' || unread.value || lead === undefined || !('mark' in lead)) return undefined;
+  if (!stopsAtStart.value || lead === undefined || !('mark' in lead)) return undefined;
   if (props.source.origin === 'paste') return 'The text starts with a byte order mark (U+FEFF).';
   return lead.mark === 'UTF-16'
     ? 'The file is UTF-16 text. Save it as plain UTF-8 or ASCII text.'
@@ -154,25 +246,39 @@ const verdict = computed(() => {
     markHint.value,
     fetchHint.value,
     check?.state,
-    check === undefined ? undefined : check.state === 'ok' ? check.records : 'message' in check ? check.message : undefined,
+    check === undefined ? undefined : check.state === 'ok' ? [check.records, check.readerError] : 'message' in check ? check.message : undefined,
+    endedBy.value?.key,
+    sourcesAfter.value,
+    followsNot.value,
+    included.value.length === 0,
     noSequence.value,
     otherKind.value,
     otherKind.value > 0 ? kind.value : '',
     duplicateCount.value,
     formatName.value,
   ]);
+  // The hints that make the first line readable come with the card's first sentence whatever the check says, as on the
+  // screen (review L1, 2026-11-20): the engine's refusal of a Seq-id first line (`refusal`), and a byte order mark
+  // before the reader's first record (`stopsAtStart`).
+  const hints = [
+    ...(fetchHint.value ? [FETCH_HINT] : []),
+    ...(loadersHint.value ? [LOADERS_HINT] : []),
+    ...(markHint.value ? [markHint.value] : []),
+  ];
   if (unread.value) {
     parts.push(UNREAD);
   } else if (source.status === 'failed') {
-    parts.push(`This input cannot be read: ${source.error ?? ''}`);
-    if (fetchHint.value) parts.push(FETCH_HINT);
-    if (markHint.value) parts.push(markHint.value);
+    parts.push(`This input cannot be read: ${source.error ?? ''}`, ...hints);
   } else if (check !== undefined) {
-    if (check.state === 'ok') {
+    if (check.state === 'ok' && endedBy.value !== undefined) parts.push(notSearchedText(endedBy.value));
+    else if (followsNot.value) parts.push(followsNotText.value);
+    else if (check.state === 'ok' && check.readerError !== undefined) parts.push(readerErrorText(check.readerError));
+    else if (check.state === 'ok') {
       parts.push(noSequence.value ? NO_SEQUENCE_TEXT[noSequence.value] : `Accepted by the ${programLabel.value} engine: ${recordsText(check.records)}`);
     }
     else if (check.state === 'refused') parts.push(`The ${programLabel.value} engine refuses this input: ${check.message}`);
     else if (check.state === 'error') parts.push(check.unavailable === true ? UNCHECKED : `The input could not be checked here (${check.message}).`);
+    parts.push(...hints);
     if (otherKind.value > 0) {
       parts.push(
         `${formatCount(otherKind.value)} ${otherKind.value === 1 ? 'record looks' : 'records look'} like ${otherKindName.value} sequences, but ${programLabel.value} reads the ${props.role} as ${kind.value}.`,
@@ -214,10 +320,88 @@ watch(verdict, (now) => {
       </button>
     </div>
 
-    <p v-if="source.status === 'indexing'" class="muted"><LosatLoader />Reading the records…</p>
+    <p v-if="source.status === 'indexing'" class="muted" :data-testid="`${testid}-reading`">
+      <LosatLoader />{{ readingText }}
+    </p>
     <template v-else-if="source.status === 'failed'">
       <p v-if="unread" class="muted" :data-testid="`${testid}-unread`">{{ UNREAD }}</p>
       <p v-else class="error" :data-testid="`${testid}-error`">This input cannot be read: {{ source.error }}</p>
+    </template>
+    <template v-else>
+      <p class="summary" :data-testid="`${testid}-summary`">
+        {{ formatCount(records.length) }} {{ records.length === 1 ? 'record' : 'records' }}
+        <template v-if="included.length !== records.length">({{ formatCount(included.length) }} included)</template>
+        · {{ withUnit(formatCount(totalLength), unit) }}
+      </p>
+
+      <p
+        v-if="source.check?.state === 'pending'"
+        class="muted"
+        :data-testid="`${testid}-check`"
+        data-check="pending"
+      >
+        <LosatLoader />Checking…
+      </p>
+      <p
+        v-else-if="source.check?.state === 'ok' && endedBy !== undefined"
+        class="warning"
+        :data-testid="`${testid}-check`"
+        data-check="ok"
+        data-not-searched
+      >
+        {{ notSearchedText(endedBy) }}
+      </p>
+      <p
+        v-else-if="followsNot"
+        class="warning"
+        :data-testid="`${testid}-check`"
+        data-check="ok"
+        data-cannot-follow
+      >
+        {{ followsNotText }}
+      </p>
+      <p
+        v-else-if="readerError !== undefined"
+        class="warning"
+        :data-testid="`${testid}-check`"
+        data-check="ok"
+        data-reader-error
+      >
+        {{ readerErrorText(readerError) }}
+      </p>
+      <p
+        v-else-if="source.check?.state === 'ok' && noSequence"
+        class="warning"
+        :data-testid="`${testid}-check`"
+        data-check="ok"
+        :data-sequence="noSequence"
+      >
+        {{ NO_SEQUENCE_TEXT[noSequence] }}
+      </p>
+      <p v-else-if="source.check?.state === 'ok'" class="ok" :data-testid="`${testid}-check`" data-check="ok">
+        <!-- heroicons 1.0.6: outline/check.svg (MIT License: THIRD_PARTY_NOTICES, section 9 (Heroicons)). -->
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 13l4 4L19 7" /></svg>
+        <span class="visually-hidden">Accepted by the {{ programLabel }} engine: {{ formatCount(source.check.records) }} {{ source.check.records === 1 ? 'record' : 'records' }}</span>
+      </p>
+      <div v-else-if="source.check?.state === 'refused'" class="refused" :data-testid="`${testid}-check`" data-check="refused">
+        <p class="error">The {{ programLabel }} engine refuses this input: {{ source.check.message }}</p>
+        <button
+          v-if="refusedRecord !== undefined"
+          type="button"
+          :data-testid="`${testid}-exclude-refused`"
+          @click="draft.setIncluded(role, source.key, [refusedRecord], false)"
+        >
+          Exclude record #{{ refusedRecord + 1 }} ({{ records[refusedRecord]?.id }})
+        </button>
+      </div>
+      <p v-else-if="source.check?.state === 'error' && source.check.unavailable" class="muted" :data-testid="`${testid}-check`" data-check="error">
+        {{ UNCHECKED }}
+      </p>
+      <p v-else-if="source.check?.state === 'error'" class="error" :data-testid="`${testid}-check`" data-check="error">
+        The input could not be checked here ({{ source.check.message }}).
+      </p>
+    </template>
+    <template v-if="source.status !== 'indexing'">
       <p v-if="fetchHint" class="hint" :data-testid="`${testid}-fetch-hint`">{{ FETCH_HINT }}</p>
       <p v-if="splitsAccessions" class="hint">
         <button type="button" class="link" :data-testid="`${testid}-split-accessions`" @click="$emit('splitAccessions')">
@@ -229,6 +413,7 @@ watch(verdict, (now) => {
           Put '&gt;' before the first line
         </button>
       </p>
+      <p v-if="loadersHint" class="hint" :data-testid="`${testid}-loaders-hint`">{{ LOADERS_HINT }}</p>
       <p v-if="needsDefline" class="hint">
         <button type="button" class="link" :data-testid="`${testid}-add-defline`" @click="rewrite(() => draft.addDefline(role))">
           Add the line "&gt;pasted_{{ role }}" before the sequence
@@ -250,61 +435,7 @@ watch(verdict, (now) => {
         This looks like {{ formatName }}. LOSAT reads it as FASTA, so its text becomes sequence. Convert it to FASTA first.
       </p>
     </template>
-    <template v-else>
-      <p class="summary" :data-testid="`${testid}-summary`">
-        {{ formatCount(records.length) }} {{ records.length === 1 ? 'record' : 'records' }}
-        <template v-if="included.length !== records.length">({{ formatCount(included.length) }} included)</template>
-        · {{ withUnit(formatCount(totalLength), unit) }}
-      </p>
-
-      <p
-        v-if="source.check?.state === 'pending'"
-        class="muted"
-        :data-testid="`${testid}-check`"
-        data-check="pending"
-      >
-        <LosatLoader />Checking…
-      </p>
-      <p
-        v-else-if="source.check?.state === 'ok' && noSequence"
-        class="warning"
-        :data-testid="`${testid}-check`"
-        data-check="ok"
-        :data-sequence="noSequence"
-      >
-        {{ NO_SEQUENCE_TEXT[noSequence] }}
-      </p>
-      <p v-else-if="source.check?.state === 'ok'" class="ok" :data-testid="`${testid}-check`" data-check="ok">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 13l4 4L19 7" /></svg>
-        <span class="visually-hidden">Accepted by the {{ programLabel }} engine: {{ formatCount(source.check.records) }} {{ source.check.records === 1 ? 'record' : 'records' }}</span>
-      </p>
-      <div v-else-if="source.check?.state === 'refused'" class="refused" :data-testid="`${testid}-check`" data-check="refused">
-        <p class="error">The {{ programLabel }} engine refuses this input: {{ source.check.message }}</p>
-        <button
-          v-if="refusedRecord !== undefined"
-          type="button"
-          :data-testid="`${testid}-exclude-refused`"
-          @click="draft.setIncluded(role, source.key, [refusedRecord], false)"
-        >
-          Exclude record #{{ refusedRecord + 1 }} ({{ records[refusedRecord]?.id }})
-        </button>
-      </div>
-      <p v-else-if="source.check?.state === 'error' && source.check.unavailable" class="muted" :data-testid="`${testid}-check`" data-check="error">
-        {{ UNCHECKED }}
-      </p>
-      <p v-else-if="source.check?.state === 'error'" class="error" :data-testid="`${testid}-check`" data-check="error">
-        The input could not be checked here ({{ source.check.message }}).
-      </p>
-
-      <p v-if="splitsAccessions" class="hint">
-        <button type="button" class="link" :data-testid="`${testid}-split-accessions`" @click="$emit('splitAccessions')">
-          Put each accession on its own line
-        </button>
-      </p>
-
-      <p v-if="formatName" class="warning" :data-testid="`${testid}-format-warning`">
-        This looks like {{ formatName }}. LOSAT reads it as FASTA, so its text becomes sequence. Convert it to FASTA first.
-      </p>
+    <template v-if="source.status === 'ready'">
       <p v-if="otherKind > 0" class="warning" :data-testid="`${testid}-kind-warning`">
         {{ formatCount(otherKind) }} {{ otherKind === 1 ? 'record looks' : 'records look' }} like {{ otherKindName }}
         sequences, but {{ programLabel }} reads the {{ role }} as {{ kind }}.
@@ -312,6 +443,12 @@ watch(verdict, (now) => {
       <p v-if="duplicateCount > 0" class="warning" :data-testid="`${testid}-duplicates`">
         {{ formatCount(duplicateCount) }} records share an ID with another record.
       </p>
+      <MakeDatabase
+        v-if="databaseOffer !== undefined"
+        :subject-database="subjectDatabase"
+        :offer="databaseOffer"
+        :testid="`${testid}-make-db`"
+      />
 
       <details v-if="source.head" class="head">
         <summary>First lines</summary>

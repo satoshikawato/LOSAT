@@ -1,11 +1,12 @@
-import type { FastaParserKind, IndexedRecord, RecordKey } from 'losat/domain';
+import type { FastaParserKind, IndexedRecord, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
 // Datasets (plan §5.2, §5.4): the record table of one source FASTA, and immutable
 // revisions of it that say which records a run uses. The record fields are those of the
-// ABI v2 *scan* response (docs/web/abi_v2.md §9), so no mapping layer is needed.
+// ABI v2 *scan* response (docs/web/abi_v2.md §9), except its residue counts: the data layer
+// keeps of them only the kind that they suggest (DataService.indexSource).
 
-export interface DatasetRecord extends IndexedRecord {
-  /** Lower-case hex SHA-256 of the record's original bytes [header_offset, end_offset). */
-  readonly sha256: string;
+export interface DatasetRecord extends Omit<IndexedRecord, 'residue_counts'> {
+  /** The kind that the record's residues suggest (`estimateKind`); absent for a record without letters. */
+  readonly kind?: SequenceKind;
 }
 
 /**
@@ -19,6 +20,23 @@ export interface DatasetRevision {
   readonly records: readonly DatasetRecord[];
   /** Indices of the records that runs leave out, ascending and without duplicates. */
   readonly excluded: readonly number[];
+  /**
+   * The reader's error that ends the records (the *scan* response's `reader_error`): the bytes from
+   * `offset` on, the record that the reader fails on and what follows it, belong to no record, and
+   * a run of the source reads its records before them and ends with the error, as the command
+   * line's query batches do (line WQA's D10, 2026-11-19). `defline`: whether that record starts
+   * with a defline; one without cannot follow another input (review M2, 2026-11-20).
+   */
+  readonly readerError?: { readonly offset: number; readonly defline: boolean; readonly message: string };
+}
+
+/**
+ * Whether the reading of the revision ends with the reader's error (`DatasetRevision.readerError`): a run reads no record after
+ * it, and a Combined input reads no source after it (`DataService.assembleRunInput`, line WQA's D10, 2026-11-19). The one test of
+ * that: the draft's `readSources`, `sourcesBefore` and `queryEndBefore` use it.
+ */
+export function endsInput(revision: DatasetRevision | undefined): boolean {
+  return revision?.readerError !== undefined;
 }
 
 export function includedRecords(revision: DatasetRevision): readonly DatasetRecord[] {
@@ -27,15 +45,50 @@ export function includedRecords(revision: DatasetRevision): readonly DatasetReco
 }
 
 /**
- * The name of a run input's record in the results: its ID, or for a record without a title the
- * name of NCBI's tabular outputs, `Query_N` or `Subject_N` (N its number in the run input).
+ * The name of a run input's record in the results: the ID that the run's outputs show for it where
+ * the engine read the IDs of the deflines (`shown`, -parse_deflines: `AB000001.1` of
+ * `>gb|AB000001.1| ...`; line WQA's sweep, D7, 2026-11-19), else its ID, or for a record without a
+ * title the name of NCBI's tabular outputs, `Query_N` or `Subject_N` (N its number in the run input).
  */
-export function recordName(id: string, role: 'query' | 'subject', index: number): string {
+export function recordName(id: string, role: 'query' | 'subject', index: number, shown?: ShownIds): string {
+  const parsed = shown?.[role][index];
+  if (parsed !== undefined) return parsed;
   return id !== '' ? id : `${role === 'query' ? 'Query' : 'Subject'}_${index + 1}`;
+}
+
+/**
+ * The length of a run's subject record in the results: the letters that the run's outputs show for it where the run
+ * found it as a query (`shown.subjectLengths`, the found query's: outfmt 6 `slen`, outfmt 0 `Length=`; decision
+ * D-53-2, 2026-12-17), else the record's own `length`.
+ */
+export function subjectLength(length: number, index: number, shown?: ShownIds): number {
+  return shown?.subjectLengths?.[index] ?? length;
 }
 
 export function recordKey(record: RecordKey): RecordKey {
   return { id: record.id, length: record.length };
+}
+
+/**
+ * Identifies one record of a source across FASTA reader kinds (nucleotide vs protein): its byte
+ * offset in the file and its ID (line WQA's D16, Owner Q2=B, 2026-11-20). The offset distinguishes
+ * duplicate IDs and untitled records within the same source while staying stable between readers.
+ */
+export function recordExclusionKey(record: Pick<DatasetRecord, 'header_offset' | 'id'>): string {
+  return `${record.header_offset}\0${record.id}`;
+}
+
+/**
+ * Ascending indices of the records in `records` whose exclusion key is in `excludedKeys`.
+ * Records not in `excludedKeys` (including records newly parsed by another reader) enter as
+ * included (line WQA's D16, Owner Q2=B).
+ */
+export function excludedIndicesFor(
+  records: ReadonlyArray<Pick<DatasetRecord, 'index' | 'header_offset' | 'id'>>,
+  excludedKeys: ReadonlySet<string>,
+): readonly number[] {
+  if (excludedKeys.size === 0) return [];
+  return records.filter((record) => excludedKeys.has(recordExclusionKey(record))).map((record) => record.index);
 }
 
 /** Sorts and deduplicates record indices; rejects an index that is not in the table. */

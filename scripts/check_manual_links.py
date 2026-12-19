@@ -1,17 +1,31 @@
 #!/usr/bin/env python3
-"""Checks the user manual's Markdown sources (docs/manual/src) before mdBook builds them.
+"""Checks LOSAT user documentation sources before publishing.
 
+Manual sources (SRC_DIR, built by mdBook):
 - Every page that SUMMARY.md lists exists, and every page in the tree is listed.
-- Every relative link and image points at a file in the tree, and a `#fragment` names a
-  heading of that page (mdBook's heading ids: lower case, punctuation dropped, spaces as `-`).
+- Every relative link, image, and <source srcset> points at a file in the tree, and a
+  `#fragment` names a heading of that page (mdBook heading ids).
 - Text outside code says none of "verification", "verify", "verified", "certified",
-  "certification": the Owner's rule for text users read (2026-11-04), held by this check.
+  "certification": the Owner's rule for text users read (2026-11-04).
 
-Usage: check_manual_links.py SRC_DIR. Exit status 1 with one line per problem.
+Repository Markdown files (--repo-readme PATH):
+- Relative links, <img>, <source srcset>, and <a> targets stay inside --repo-root and
+  exist (with valid `#fragment` heading anchors on `.md` targets).
+- Text outside code contains none of the forbidden words above.
+
+Package READMEs (--package-readme PATH, for crates.io / PyPI / npm):
+- Same forbidden-word check outside code.
+- Only https:// URLs or same-page `#fragment` heading anchors are allowed; relative file
+  paths fail because package registries do not serve files outside the README.
+
+Usage: check_manual_links.py SRC_DIR [--repo-root DIR] [--repo-readme PATH]... [--package-readme PATH]... [--check-figure-sync]
+Exit status 1 with one line per problem.
 """
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import re
 import sys
 import unicodedata
@@ -19,9 +33,12 @@ from pathlib import Path
 
 LINK = re.compile(r"!?\[(?:[^\]\[]|\[[^\]]*\])*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 HTML_SRC = re.compile(r"""<img\s[^>]*src=["']([^"']+)["']""", re.IGNORECASE)
+HTML_SRCSET = re.compile(r"""<source\s[^>]*srcset=["']([^"']+)["']""", re.IGNORECASE)
+HTML_HREF = re.compile(r"""<a\s[^>]*href=["']([^"']+)["']""", re.IGNORECASE)
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 INLINE_CODE = re.compile(r"`+[^`]*`+")
+ATTR_URL = re.compile(r"""(?:src|srcset|href)=["'][^"']*["']""", re.IGNORECASE)
 FORBIDDEN = re.compile(r"\b(verif(?:y|ied|ies|ication|ying)|certif(?:ied|ication|y))\b", re.IGNORECASE)
 
 
@@ -64,6 +81,47 @@ def anchors(path: Path) -> set[str]:
     return found
 
 
+def _extract_srcset_urls(prose: str) -> list[str]:
+    urls: list[str] = []
+    for raw in HTML_SRCSET.findall(prose):
+        for candidate in raw.split(","):
+            part = candidate.strip().split()
+            if part:
+                urls.append(part[0])
+    return urls
+
+
+def _extract_targets(prose: str) -> list[str]:
+    return (
+        LINK.findall(prose)
+        + HTML_SRC.findall(prose)
+        + _extract_srcset_urls(prose)
+        + HTML_HREF.findall(prose)
+    )
+
+
+def _check_forbidden(label: str, number: int, prose: str, problems: list[str]) -> None:
+    cleaned = ATTR_URL.sub("", re.sub(r"\]\([^)]*\)", "]", prose))
+    for word in FORBIDDEN.findall(cleaned):
+        problems.append(f"{label}:{number}: says '{word}' (use 'check', 'Supported' or 'Not yet supported')")
+
+
+def _resolve_anchor_check(
+    label: str,
+    number: int,
+    target: str,
+    dest: Path,
+    anchor_cache: dict[Path, set[str]],
+    problems: list[str],
+) -> None:
+    _, _, fragment = target.partition("#")
+    if fragment and dest.suffix == ".md":
+        if dest not in anchor_cache:
+            anchor_cache[dest] = anchors(dest)
+        if fragment not in anchor_cache[dest]:
+            problems.append(f"{label}:{number}: {target} names no heading of {dest.name}")
+
+
 def check(src: Path) -> list[str]:
     problems: list[str] = []
     pages = {p.relative_to(src).as_posix() for p in src.rglob("*.md")}
@@ -73,6 +131,9 @@ def check(src: Path) -> list[str]:
     listed = set()
     for number, line in prose_lines(summary.read_text(encoding="utf-8")):
         for target in LINK.findall(line):
+            if target in listed:
+                problems.append(f"SUMMARY.md:{number}: lists {target} more than once")
+                continue
             listed.add(target)
             if target not in pages:
                 problems.append(f"SUMMARY.md:{number}: lists {target}, which does not exist")
@@ -80,38 +141,143 @@ def check(src: Path) -> list[str]:
         problems.append(f"{page}: not listed in SUMMARY.md")
 
     anchor_cache: dict[Path, set[str]] = {}
+    src_resolved = src.resolve()
     for page in sorted(pages - {"SUMMARY.md"}):
         path = src / page
         for number, line in prose_lines(path.read_text(encoding="utf-8")):
             prose = INLINE_CODE.sub("", line)
-            for word in FORBIDDEN.findall(re.sub(r"\]\([^)]*\)", "]", prose)):
-                problems.append(f"{page}:{number}: says '{word}' (use 'check', 'Supported' or 'Not yet supported')")
-            for target in LINK.findall(prose) + HTML_SRC.findall(prose):
+            _check_forbidden(page, number, prose, problems)
+            for target in _extract_targets(prose):
                 if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
                     continue
-                file_part, _, fragment = target.partition("#")
+                file_part, _, _ = target.partition("#")
                 dest = (path.parent / file_part).resolve() if file_part else path.resolve()
                 try:
-                    dest.relative_to(src.resolve())
+                    dest.relative_to(src_resolved)
                 except ValueError:
                     problems.append(f"{page}:{number}: {target} leaves the manual (use a full https:// link)")
                     continue
                 if not dest.exists():
                     problems.append(f"{page}:{number}: {target} does not exist")
                     continue
-                if fragment and dest.suffix == ".md":
-                    if dest not in anchor_cache:
-                        anchor_cache[dest] = anchors(dest)
-                    if fragment not in anchor_cache[dest]:
-                        problems.append(f"{page}:{number}: {target} names no heading of {dest.name}")
+                _resolve_anchor_check(page, number, target, dest, anchor_cache, problems)
     return problems
 
 
+def check_repo_markdown(path: Path, repo_root: Path | None = None) -> list[str]:
+    problems: list[str] = []
+    if not path.is_file():
+        return [f"{path}: missing"]
+    root_resolved = (repo_root or path.parent).resolve()
+    path_resolved = path.resolve()
+    try:
+        label = path_resolved.relative_to(root_resolved).as_posix()
+    except ValueError:
+        label = str(path)
+
+    anchor_cache: dict[Path, set[str]] = {}
+    for number, line in prose_lines(path_resolved.read_text(encoding="utf-8")):
+        prose = INLINE_CODE.sub("", line)
+        _check_forbidden(label, number, prose, problems)
+        for target in _extract_targets(prose):
+            if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
+                continue
+            file_part, _, _ = target.partition("#")
+            dest = (path_resolved.parent / file_part).resolve() if file_part else path_resolved
+            try:
+                dest.relative_to(root_resolved)
+            except ValueError:
+                problems.append(f"{label}:{number}: {target} leaves the repository root (use a full https:// link)")
+                continue
+            if not dest.exists():
+                problems.append(f"{label}:{number}: {target} does not exist")
+                continue
+            _resolve_anchor_check(label, number, target, dest, anchor_cache, problems)
+    return problems
+
+
+def check_package_readme(path: Path, display_name: str | None = None) -> list[str]:
+    problems: list[str] = []
+    if not path.is_file():
+        return [f"{path}: missing"]
+    label = display_name or str(path)
+    anchor_cache: dict[Path, set[str]] = {}
+    path_resolved = path.resolve()
+    for number, line in prose_lines(path_resolved.read_text(encoding="utf-8")):
+        prose = INLINE_CODE.sub("", line)
+        _check_forbidden(label, number, prose, problems)
+        for target in _extract_targets(prose):
+            if target.startswith("#"):
+                _resolve_anchor_check(label, number, target, path_resolved, anchor_cache, problems)
+                continue
+            if not re.match(r"^https?://", target, re.IGNORECASE):
+                problems.append(
+                    f"{label}:{number}: relative or non-HTTP target '{target}' in package README (must use full https:// URL)"
+                )
+    return problems
+
+
+def check_figure_sync(repo_root: Path) -> list[str]:
+    """Check that every benchmark PNG matches its copy in docs/manual/src/images byte for byte."""
+    problems: list[str] = []
+    bench_figs_dir = repo_root / "benchmarks" / "v0.2.0" / "figures"
+    manual_imgs_dir = repo_root / "docs" / "manual" / "src" / "images"
+    if not bench_figs_dir.is_dir():
+        return [f"{bench_figs_dir}: missing benchmark figures directory"]
+    if not manual_imgs_dir.is_dir():
+        return [f"{manual_imgs_dir}: missing manual images directory"]
+
+    bench_pngs = {p.name: p for p in sorted(bench_figs_dir.glob("fig*.png"))}
+    manual_pngs = {p.name: p for p in sorted(manual_imgs_dir.glob("fig*.png"))}
+    if not bench_pngs:
+        problems.append(f"{bench_figs_dir}: no fig*.png files found")
+        return problems
+
+    for name, src_path in bench_pngs.items():
+        dst_path = manual_pngs.get(name)
+        if dst_path is None:
+            problems.append(f"docs/manual/src/images/{name}: missing copy of benchmarks/v0.2.0/figures/{name}")
+            continue
+        if hashlib.sha256(src_path.read_bytes()).digest() != hashlib.sha256(dst_path.read_bytes()).digest():
+            problems.append(
+                f"docs/manual/src/images/{name}: differs from benchmarks/v0.2.0/figures/{name} "
+                "(run render_figures.py to synchronize)"
+            )
+    for name in sorted(set(manual_pngs) - set(bench_pngs)):
+        problems.append(f"docs/manual/src/images/{name}: stale figure without matching file in benchmarks/v0.2.0/figures")
+    return problems
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Checks LOSAT user manual, repository README/docs, and package READMEs.",
+    )
+    parser.add_argument("src_dir", nargs="?", type=Path, help="Manual source directory (docs/manual/src)")
+    parser.add_argument("--repo-root", type=Path, default=None, help="Repository root for --repo-readme checks")
+    parser.add_argument("--repo-readme", action="append", default=[], type=Path, help="Repo-scoped Markdown file to check")
+    parser.add_argument("--package-readme", action="append", default=[], type=Path, help="Package README (no relative links)")
+    parser.add_argument("--check-figure-sync", action="store_true", help="Check benchmarks/v0.2.0/figures matches docs/manual/src/images")
+    return parser
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+    parser = _build_parser()
+    args = parser.parse_args(argv[1:])
+    if args.src_dir is None and not args.repo_readme and not args.package_readme:
+        parser.print_usage(sys.stderr)
         return 2
-    problems = check(Path(argv[1]))
+
+    problems: list[str] = []
+    if args.src_dir is not None:
+        problems.extend(check(args.src_dir))
+    repo_root = args.repo_root or Path.cwd()
+    for readme in args.repo_readme:
+        problems.extend(check_repo_markdown(readme, repo_root=repo_root))
+    for pkg in args.package_readme:
+        problems.extend(check_package_readme(pkg))
+    if args.check_figure_sync:
+        problems.extend(check_figure_sync(repo_root))
+
     for problem in problems:
         print(problem)
     return 1 if problems else 0

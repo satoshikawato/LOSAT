@@ -4,31 +4,63 @@ name: Dev head
 # after the merge: the checks are not strict (a pull request merges on checks of an older dev), and
 # a merge made with the default token, as Auto-merge's are (118 of 119 merges, 2026-11-01 to
 # 11-04), starts no push run of ci.yml. Until this workflow, only nightly.yml's job `dev` looked at
-# dev, once a day. So every four hours this workflow starts ci.yml on dev (workflow_dispatch, which
-# the default token may start) when dev's head has no run of ci.yml that passed or is still
-# running, and fails when the last run of ci.yml on dev that ended did not pass: the scheduled
-# run's mail reports it, as nightly.yml's job `dev` does. A head whose run failed is not started
-# again: the job stays red until someone reruns that run or dev moves on.
+# dev, once a day. So this workflow looks at dev's head twice over:
 #
-# GitHub starts a schedule only from the file on the default branch, main. main and dev carry the
-# same file; the copy on main is the one that runs, and it starts dev's own copy of ci.yml.
+# - Every four hours (job `ci`) it starts ci.yml on dev (workflow_dispatch, which the default
+#   token may start) when dev's head has no run of ci.yml that passed or is still running, and
+#   fails when the last run of ci.yml on dev that ended did not pass: the scheduled run's mail
+#   reports it, as nightly.yml's job `dev` does. A head whose run failed is not started again: the
+#   job stays red until someone reruns that run or dev moves on.
+# - After each run of ci.yml that ends, on any branch (workflow_run), and every ten minutes as a
+#   backup (job `quick`), it starts dev-quick.yml on dev (the same way) when dev's head has no run
+#   of it, whatever that run's result, and fails for each run of dev-quick.yml on dev that ended
+#   without passing since the last look (the last look's end less 15 seconds, so that a run that
+#   ended in those seconds may be reported twice). The job runs after job `ci` of the same run
+#   (skipped on these two triggers) and is the last job of the run, so that the end of the run is
+#   about the time of its list; it does not run for a run of ci.yml that Dependabot started.
+#   dev-quick.yml is the light check (clippy, formatting, the ratchets, a build without the default
+#   features and the function-size limit), so that a dev that two green pull requests broke
+#   together is red sooner than ci.yml's four hours. How soon follows when ci.yml runs end and
+#   when GitHub starts the schedule, which it delays and drops under load (the four-hourly one ran
+#   in 44 % of its slots in 26 days): the gaps are to be measured for a week once main has this
+#   file. A head whose run failed is not started again, and its run is reported by the next look
+#   only (twice at most, see above); ci.yml's job above keeps reporting that head every four hours
+#   once ci.yml has failed on it.
+#
+# GitHub starts a schedule and a workflow_run only from the file on the default branch, main. main
+# and dev carry the same file; the copy on main is the one that runs, and it starts dev's own
+# copies of ci.yml and dev-quick.yml. The two new triggers therefore start when main has this file.
+# A run started by hand (workflow_dispatch) runs the file of the branch it is started on, so a run
+# on dev does both jobs before main has this file; its `quick` job reports only runs of
+# dev-quick.yml on dev's current head.
 on:
   schedule:
+    # Job `ci` runs on every schedule but the ten-minute one below: edit the text of that one only
+    # together with the `if:` of job `ci`.
     - cron: '41 */4 * * *'
+    # Minutes that are not the hour's: GitHub delays the runs of the start of an hour the most.
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
-
 jobs:
   ci:
     name: check the head of dev
+    # Not on a workflow_run, and not on the ten-minute schedule: a schedule whose text is edited
+    # without this line still runs the job, as the job starts a run only when dev's head has none.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.event.schedule != '3,13,23,33,43,53 * * * *')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    concurrency:
+      group: dev-head-ci
+      cancel-in-progress: false
     permissions:
       actions: write
       contents: read
@@ -76,3 +108,140 @@ jobs:
             exit 1
           fi
           echo "The last run of ci.yml on dev (${sha:0:9}) passed: $url"
+
+  quick:
+    name: check the head of dev, light
+    # The last job of the run: the end of the run is about the time of its list below. `ci` is
+    # skipped on a workflow_run and on the ten-minute tick, and may fail: `!cancelled()` runs
+    # this job in those cases. Not for a run of ci.yml that Dependabot started: GitHub may give
+    # such a workflow_run Dependabot's read-only token (not tested). A run whose jobs are all
+    # skipped ends `skipped` and is not a look, so the next look covers its window.
+    needs: ci
+    if: >-
+      ${{ !cancelled() &&
+      !(github.event_name == 'workflow_run' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One group for every event: runs that overlap queue (a pending one is replaced by a newer
+    # one, which does the same work), so that two do not start dev-quick.yml for one head.
+    concurrency:
+      group: dev-head-quick
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      EVENT: ${{ github.event_name }}
+    steps:
+      - name: Start dev-quick.yml on the head of dev and report runs that failed since the last look
+        run: |
+          set -euo pipefail
+          # The step ends with this code: an error that does not stop the report sets it to 1.
+          rc=0
+          # A call of the GitHub API that fails (a 5xx) is tried three times: a failed look must
+          # not move the start of the next look past a run it did not report.
+          try() {
+            local n
+            for n in 1 2 3; do
+              "$@" && return 0
+              sleep 5
+            done
+            return 1
+          }
+          # Where to see the runs of dev-quick.yml on dev when this look could not list them.
+          runs_url="$GITHUB_SERVER_URL/$GH_REPO/actions/workflows/dev-quick.yml?query=branch%3Adev"
+          head=$(try gh api "repos/$GH_REPO/commits/dev" --jq .sha) || {
+            echo "::error::The head of dev could not be read, so nothing was looked at; runs of dev-quick.yml on dev: $runs_url"
+            exit 1
+          }
+          # Runs of dev-quick.yml that were started here or by hand on dev, newest first (not the
+          # runs of a pull request that changes it). A run cancelled by hand or by a timeout counts
+          # as failed; a run that is still queued or running counts as running.
+          list() {
+            try gh run list --workflow dev-quick.yml --branch dev --event workflow_dispatch \
+              --limit 50 --json headSha,status,conclusion,updatedAt,url --jq "$1"
+          }
+          state=$(list "[.[] | select(.headSha == \"$head\")]
+            | if any(.status != \"completed\") then \"running\"
+              elif any(.conclusion == \"success\") then \"passed\"
+              elif length > 0 then \"failed\"
+              else \"none\" end") || {
+            echo "::error::The runs of dev-quick.yml on dev could not be listed, so nothing was looked at: $runs_url"
+            exit 1
+          }
+          # A dispatch that fails is an error of this run, and the report below still runs. By
+          # hand only, a 404 from GitHub means that GitHub does not know dev-quick.yml yet (it
+          # knows a workflow once the file has run on any branch, as the pull request that adds it
+          # runs it; main need not have it): that is a notice, not an error.
+          start() {
+            local err="$RUNNER_TEMP/dispatch.err"
+            if try gh workflow run dev-quick.yml --ref dev 2> "$err"; then
+              cat "$err" >&2
+              echo "Started dev-quick.yml on dev (${head:0:9})."
+              return 0
+            fi
+            cat "$err" >&2
+            if [ "$EVENT" = workflow_dispatch ] \
+              && grep -qE 'HTTP 404|could not find any workflows' "$err"; then
+              echo "::notice::GitHub does not know dev-quick.yml yet (404), so it was not started; it knows it once the file has run on any branch."
+            else
+              echo "::error::dev-quick.yml was not started on dev (${head:0:9}); the report below still runs."
+              rc=1
+            fi
+          }
+          case "$state" in
+            none) start ;;
+            running) echo "dev-quick.yml is running on dev (${head:0:9})." ;;
+            passed) echo "dev-quick.yml passed on dev (${head:0:9})." ;;
+            failed) echo "dev-quick.yml ran on dev (${head:0:9}) and did not pass; not started again." ;;
+          esac
+          ended='.status == "completed" and .conclusion != "success" and .conclusion != "skipped"'
+          if [ "$EVENT" = workflow_dispatch ]; then
+            # By hand: only the runs of dev's current head, so that a head that was fixed is green.
+            bad=$(list "[.[] | select($ended and .headSha == \"$head\")][]
+              | [.conclusion, .headSha, .url] | @tsv") || {
+              echo "::error::The runs of dev-quick.yml on dev (${head:0:9}) could not be listed: $runs_url"
+              bad=''
+              rc=1
+            }
+          else
+            # The end of the last run of this workflow that looked at all runs (a schedule or a
+            # workflow_run; a run by hand looks at one head), less 15 seconds: a run of
+            # dev-quick.yml that ended after it was not in its list. This job is the last job of
+            # its run, so the end of the run is about the time of its list. A run that ended in the
+            # 15 seconds before it may be reported twice; a run is missed only if GitHub records
+            # the end of the run more than 15 seconds after its list. Without such a run, look
+            # back half an hour.
+            prev=$(try gh run list --workflow dev-head.yml --status completed --limit 30 \
+              --json event,conclusion,updatedAt \
+              --jq '[.[] | select((.event == "schedule" or .event == "workflow_run")
+                    and (.conclusion == "success" or .conclusion == "failure"))]
+                    | max_by(.updatedAt).updatedAt // empty') || {
+              echo "::error::The runs of dev-head.yml could not be listed, so this look covers the last half hour only; older runs of dev-quick.yml on dev: $runs_url"
+              prev=''
+              rc=1
+            }
+            if [ -n "$prev" ]; then
+              since=$(date -u -d "$prev - 15 seconds" +%Y-%m-%dT%H:%M:%SZ)
+            else
+              since=$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+            fi
+            echo "Looking for runs of dev-quick.yml on dev that ended after $since."
+            bad=$(list "[.[] | select($ended and .updatedAt > \"$since\")][]
+              | [.conclusion, .headSha, .url] | @tsv") || {
+              echo "::error::The runs of dev-quick.yml on dev that ended after $since were not listed: $runs_url"
+              bad=''
+              rc=1
+            }
+          fi
+          if [ -z "$bad" ]; then
+            echo "No run of dev-quick.yml on dev to report."
+            exit "$rc"
+          fi
+          while read -r conclusion sha url; do
+            echo "::error::A run of dev-quick.yml on dev (${sha:0:9}) ended '$conclusion': $url"
+          done <<< "$bad"
+          exit 1

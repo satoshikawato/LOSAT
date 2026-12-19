@@ -1,0 +1,164 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: dbs.faa
+           492 sequences; 341,132 total letters
+
+Results from round 1
+
+
+Query= qserp mutated serpin consensus
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 serpin variant a                                                   393     5e-138
+s2 serpin variant b                                                   237     5e-77 
+BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogeno...  30.2    0.060 
+BDT63124.1 wsv343-like protein [Sicyonia whispovirus]                 27.1    0.72  
+BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]        24.4    3.5   
+BDT63101.1 wsv295-like protein [Sicyonia whispovirus]                 23.3    7.3   
+
+
+
+Query_1  1     ENNDFELDLY--------NQLAKWEPDERVVFSSLSIAWALALPYLGAKGE---TRH--Q  47
+0        3      ..I.AFI..--------KW.S.KS..QNIFL.P.A.STG..MR...GR..---CAE--.  48
+1        2            ..H--------KET..MS.LKNRF.DPVD.SD..IMLD..I..D---.AE--.  41
+138      2730  ..FNLVT..FVRNKLKAEKHVILSS-----L..PHLVSA..SMA---VE.T---.LA--.  2776
+375      173                                       .RTL..NLAKASREKALP.ASTLE  196
+
+Query_1  48    LRKALGL--PWLDDEGVHQAIKSLLWSLKDW-EKGVHLKLARRLFVTKGLT--AKEDFPD  102
+0        49    RLSVR.F--.K...KEI.KGFQA..SA.NKV-D..FT..P.N.R..DQ..K--R.P.LLQ  103
+1        42    ITEVT.FWLTMTSMADR..PFQQ..QL.WRP-LSQTE.ST.WA.N.DSS.S--L.LS.TE  98
+182      217                                                LQEK.K--IDRNDLR  229
+375      197   ..HG-.K--NNKKEKHHAP.F.NVGSDIVKVCLSQPVWA.VH.----RDFKRGFD.W.EN  249
+
+Query_1  103   ---LAKNYYDAHVESVGFA-NPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVN  158
+0        104   ---.R.K.FG.ED...I.S-DVAE.YKQ.TS.VKK..T...QD..VE.SR..DC...R..  159
+1        99    ---DR.KT.GIE.A..L.SLKAME.SKQR.DGV.S..A..R.DT..--L..DD.C..T..  153
+182      230   ---.IN.L..DEKKAIN.H-------RK..D.IDM.                          255
+375      250   SDN.IRLLNNGNA.NINA.-MKT.VTKQ..DAIK.R                          284
+
+Query_1  159   AIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDK  217
+0        160   .PY..M.W.C..DV...QEE.LH.DT.TTDK.PS.S.K.-T.YY..I.E.MCKVR...F.  218
+1        154   I.YN..SW.E..L..T.RMEDNH.L.TET.S.PV.SAT.CT.WYGQ..M.NK.VT..YY.  213
+
+Query_1  218   GSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKE  275
+0        219   .NR-...PI..I.GGM.EER.KSRT..RLEEE.SSR.PRQ.REKL..V..KP...F...K  277
+1        214   -PNAD..RI.-YDEP..MK.MKATTPMTLSKWVKSTTKCS.--ML.T..NK.MGTH..SD  269
+
+Query_1  276   ALQALKITDLISPSAGLS-SIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRP  334
+0        278   V.KQ.G.C.AFASK.IF.-GPS.SK.L.D..VD...L...TE..C.A.G..GDV..V.A.  336
+1        270   VTEKTG.E..N.N..DT.-GRSELKDTK.D.VT..IVLM..M..E.AI..EG.RA.--YR  326
+115      66           S.VYDE.GDFLEKVSHMT.TPLGR-F.A.V..MSE.                   100
+
+Query_1  335   SSPVEFNADRPILFLIVDDTTKTILFPGRV  364
+0        337   VP.PK.V.I..FR...Y.NSCGS.R.M.Y.  366
+1        327   .T.PM.KIN.YF.N..C.NS.GD..NM.S.  356
+
+
+Lambda      K        H        a         alpha
+   0.318    0.201    0.696    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0615    0.140     1.90     42.6     43.6 
+
+Effective search space used: 87032176
+Results from round 2
+
+
+Query= qserp mutated serpin consensus
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+s1 serpin variant a                                                   557     0.0   
+s2 serpin variant b                                                   477     3e-171
+
+Sequences not found previously or not previously below threshold:
+
+BDT63503.1 wsv514-like protein [Pasiphaea japonica whispovirus]       27.0    0.62 
+BDT63132.1 wsv161-like protein [Sicyonia whispovirus]                 24.7    3.7  
+
+
+
+Query_1  2     NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL--PWLDD  59
+0        3     ..I.AFI..KW.S.KS..QNIFL.P.A.STG..MR...GR..CAE.RLSVR.F--.K...  60
+1        2           ..HKET..MS.LKNRF.DPVD.SD..IMLD..I..D.AE.ITEVT.FWLTMTSM  55
+146      193                    .KSRRVRQ.PL.SS.VM.SIRGR.S..PPKGL.V.T--.LYIN  233
+
+Query_1  60    EG-------VHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHV  112
+0        61    KE-------I.KGFQA..SA.NKVD..FT..P.N.R..DQ..KR.P.LLQ.R.K.FG.ED  113
+1        56    AD-------R..PFQQ..QL.WRPLSQTE.ST.WA.N.DSS.SL.LS.TEDR.KT.GIE.  108
+146      234   A.ATIARVCLS.PYWA.ISRNDSRSGAAEWER.S.RLLAS                      273
+
+Query_1  113   ESVGFA-NPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFG  171
+0        114   ...I.S-DVAE.YKQ.TS.VKK..T...QD..VE.SR..DC...R...PY..M.W.C..D  172
+1        109   A..L.SLKAME.SKQR.DGV.S..A..R.DT..--L..DD.C..T..I.YN..SW.E..L  166
+
+Query_1  172   PELTVKRPFDVSEGHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDKGSDPSMLIMLPKE  230
+0        173   V...QEE.LH.DT.TTDK.PS.S.K.-T.YY..I.E.MCKVR...F..NR-...PI..I.  230
+1        167   ..T.RMEDNH.L.TET.S.PV.SAT.CT.WYGQ..M.NK.VT..YY.-PNAD..RI.-YD  224
+
+Query_1  231   ATGLAHLEEKPSAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKEALQALKITDLISP  288
+0        231   GGM.EER.KSRT..RLEEE.SSR.PRQ.REKL..V..KP...F...KV.KQ.G.C.AFAS  290
+1        225   EP..MK.MKATTPMTLSKWVKSTTKCS.--ML.T..NK.MGTH..SDVTEKTG.E..N.N  282
+7        1151                  EQT.NHYRPIDI--A.ESW.N.TN.PI.TTRLERK.G.NFTKNN  1192
+
+Query_1  289   SAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILF  348
+0        291   K.IF.GPS.SK.L.D..VD...L...TE..C.A.G..GDV..V.A.VP.PK.V.I..FR.  350
+1        283   ..DT.GRSELKDTK.D.VT..IVLM..M..E.AI..EG.RA.--YR.T.PM.KIN.YF.N  340
+7        1193  NC.SEDD..NNT.PNT.VT                                           1211
+
+Query_1  349   LIVDDTTKTILFPGRV  364
+0        351   ..Y.NSCGS.R.M.Y.  366
+1        341   ..C.NS.GD..NM.S.  356
+
+
+Lambda      K        H        a         alpha
+   0.317    0.123    0.309    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0378    0.140     1.90     42.6     43.6 
+
+Effective search space used: 87032176
+
+Search has CONVERGED!
+
+
+  Database: dbs.faa
+    Posted date:  Oct 25, 2026  12:08 AM
+  Number of letters in database: 341,132
+  Number of sequences in database:  492
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -3,31 +3,6 @@
 //! of x_pair_par.rs.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:575-605
-//! ```c
-//! score = s_BlastAaExtendTwoHit(matrix, subject, query,
-//!                               last_hit + wordsize,
-//!                               subject_offset, query_offset,
-//!                               cutoffs->x_dropoff,
-//!                               &hsp_q, &hsp_s,
-//!                               &hsp_len, use_pssm,
-//!                               wordsize, &right_extend,
-//!                               &s_last_off);
-//! ...
-//! if (score >= cutoffs->cutoff_score)
-//!     BlastSaveInitHsp(ungapped_hsps, hsp_q, hsp_s,
-//!                      query_offset, subject_offset, hsp_len,
-//!                      score);
-//! ...
-//! if (right_extend) {
-//!     diag_array[diag_coord].flag = 1;
-//!     diag_array[diag_coord].last_hit =
-//!         s_last_off - (wordsize - 1) + diag_offset;
-//! }
-//! else {
-//!     diag_array[diag_coord].last_hit =
-//!         subject_offset + diag_offset;
-//! }
-//! ```
 //! `x_hit` runs an extension as soon as a hit passes the two-hit test, and the extension starts
 //! with loads at the hit's query position, a random position of the query group. When the group's
 //! frames do not fit the core's caches, those loads wait on memory. Here a hit that passes the
@@ -274,8 +249,9 @@ unsafe fn apply<M: TbxScore>(
         usize,
     ),
 ) {
-    // [C] if (right_extend) { flag = 1; last_hit = s_last_off - (wordsize - 1) + diag_offset; }
-    // [C] else { last_hit = subject_offset + diag_offset; }  (flag stays 0)
+    // On a right extension, set `flag` to 1 and `last_hit` to the extension end `s_last_off`
+    // less `wordsize - 1`, biased by `diag_offset`; otherwise `last_hit` is the subject offset
+    // biased by `diag_offset` and `flag` stays 0.
     let raw = if right_extend {
         FLAG_BIT | ((s_last_off_u as i32 - (h.wordsize - 1) + h.diag_offset) as u32 & LAST_HIT_BITS)
     } else {
@@ -312,13 +288,7 @@ unsafe fn resolve_early<M: TbxScore, const SENT: usize>(
     unsafe { resolve::<_, SENT>(b.c.get_unchecked_mut(slot), diag_ptr, h) };
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:599-602
-// ```c
-// if (score >= cutoffs->cutoff_score)
-//     BlastSaveInitHsp(ungapped_hsps, hsp_q, hsp_s,
-//                      query_offset, subject_offset, hsp_len,
-//                      score);
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591
 // The batch, slot by slot: the candidates not resolved yet, then the init HSPs in slot order
 // (module doc, item 3), by the push statement of `x_hit`.
 /// Resolves every candidate of the batch, saves their init HSPs in slot order and empties it.
@@ -391,7 +361,7 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
     loop {
         // SAFETY: as above, for every read and write of `entry` below.
         let raw = unsafe { (*entry).raw_bits() };
-        // [C] if (diag_array[diag_coord].flag)
+        // Check whether the diagonal cell's `flag` bit is set.
         if raw & FLAG_BIT != 0 {
             let last_hit = raw & LAST_HIT_BITS;
             if last_hit < BATCH as u32 {
@@ -400,14 +370,14 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
                 unsafe { resolve_early::<_, SENT>(b, last_hit as usize, diag_ptr, h) };
                 continue;
             }
-            // [C] if ((Int4)(subject_offset + diag_offset) < diag_array[diag_coord].last_hit)
+            // Skip the hit if the offset-adjusted subject position precedes `last_hit`
+            // (signed `Int4` comparison in NCBI; Rust compares unsigned).
             let subject_plus_offset = subject_offset.wrapping_add(diag_offset as u32);
             // SAFETY: `entry` (cell `cell`) is in the table by this function's contract.
             if subject_plus_offset < unsafe { (*entry).last_hit() } as u32 {
                 return;
             }
-            // [C] diag_array[diag_coord].last_hit = subject_offset + diag_offset;
-            // [C] diag_array[diag_coord].flag = 0;
+            // Otherwise record the new offset-adjusted `last_hit` and clear `flag`.
             // SAFETY: `entry` (cell `cell`) is in the table by this function's contract.
             unsafe {
                 (*entry).set_last_hit(subject_plus_offset as i32);
@@ -415,12 +385,12 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
             }
             return;
         }
-        // [C] last_hit = diag_array[diag_coord].last_hit - diag_offset;
+        // Recover the previous hit's subject offset by subtracting `diag_offset`.
         // SAFETY: `entry` (cell `cell`) is in the table by this function's contract.
         let last_hit = unsafe { (*entry).last_hit() } - diag_offset;
-        // [C] diff = subject_offset - last_hit;
+        // Compute the subject distance from `last_hit` to `subject_offset`.
         let diff = subject_offset.wrapping_sub(last_hit as u32) as i32;
-        // [C] if (diff >= window)
+        // Outside the two-hit window: record this hit as the new `last_hit` and return.
         if diff >= window {
             // SAFETY: `entry` (cell `cell`) is in the table by this function's contract.
             unsafe {
@@ -428,15 +398,15 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
             };
             return;
         }
-        // [C] if (diff < wordsize)
+        // Overlapping word hit: ignore without updating `last_hit`.
         if diff < wordsize {
             return;
         }
-        // [C] curr_context = BSearchContextInfo(query_offset, query_info);
+        // Look up the query context containing `query_offset` (as `BSearchContextInfo`).
         let ctx_idx = h.context_of(query_offset);
         // SAFETY: context_of returns an index below num_contexts == contexts.len().
         let ctx = unsafe { h.contexts.get_unchecked(ctx_idx) };
-        // [C] if (query_offset - diff < query_info->contexts[curr_context].query_offset)
+        // Reject hits whose earlier partner lies before the start of the current query context.
         let q_minus_diff = query_offset.wrapping_sub(diff as u32);
         if q_minus_diff < ctx.frame_base as u32 {
             // SAFETY: `entry` (cell `cell`) is in the table by this function's contract.
@@ -446,7 +416,7 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
             return;
         }
         let q_raw = query_offset.wrapping_sub(ctx.frame_base as u32);
-        // [C] cutoffs = word_params->cutoffs + curr_context;
+        // Load the X-dropoff parameter for the current query context.
         // SAFETY: ctx_idx < contexts.len() == x_dropoff_per_context.len().
         let x_drop = unsafe { *h.x_dropoff_per_context.get_unchecked(ctx_idx) };
         // The extension's first reads: the word at the second hit and the residues before it in
@@ -541,7 +511,7 @@ impl<M: TbxScore> XPairPar<M> {
         init_hsps: &mut S,
         len: usize,
     ) -> (u64, u64) {
-        self.scan_unit_batched_hits::<S, PF, false, 0>(unit, inp, scratch, init_hsps, len)
+        self.scan_unit_batched_hits::<S, PF, false, false, 0>(unit, inp, scratch, init_hsps, len)
     }
 
     // EXPERIMENT (LOSAT_X_TBXHITBF, x_tbx_hitbf.rs): with `BF` the hits of a batch go through
@@ -556,6 +526,7 @@ impl<M: TbxScore> XPairPar<M> {
         S: XInitSink,
         const PF: bool,
         const BF: bool,
+        const STEP: bool,
         const SENT: usize,
     >(
         &self,
@@ -568,10 +539,10 @@ impl<M: TbxScore> XPairPar<M> {
         // EXPERIMENT (LOSAT_X_TBXUNITMASK): the masked table where the rule holds (x_pair_par.rs
         // module doc), as in `scan_unit_hits`.
         match self.x_unit_mask(unit, inp.window) {
-            None => self.scan_unit_batched_cells::<S, XUnmasked, PF, BF, SENT>(
+            None => self.scan_unit_batched_cells::<S, XUnmasked, PF, BF, STEP, SENT>(
                 unit, inp, scratch, init_hsps, len, 0,
             ),
-            Some(mask) => self.scan_unit_batched_masked::<S, PF, BF, SENT>(
+            Some(mask) => self.scan_unit_batched_masked::<S, PF, BF, STEP, SENT>(
                 unit, inp, scratch, init_hsps, len, mask,
             ),
         }
@@ -581,7 +552,13 @@ impl<M: TbxScore> XPairPar<M> {
     // `scan_unit_masked`.
     /// `scan_unit_batched_cells` with `XMasked`.
     #[inline(never)]
-    fn scan_unit_batched_masked<S: XInitSink, const PF: bool, const BF: bool, const SENT: usize>(
+    fn scan_unit_batched_masked<
+        S: XInitSink,
+        const PF: bool,
+        const BF: bool,
+        const STEP: bool,
+        const SENT: usize,
+    >(
         &self,
         unit: &XUnit,
         inp: &XSubject<'_>,
@@ -590,7 +567,7 @@ impl<M: TbxScore> XPairPar<M> {
         len: usize,
         mask: u32,
     ) -> (u64, u64) {
-        self.scan_unit_batched_cells::<S, XMasked, PF, BF, SENT>(
+        self.scan_unit_batched_cells::<S, XMasked, PF, BF, STEP, SENT>(
             unit, inp, scratch, init_hsps, len, mask,
         )
     }
@@ -605,6 +582,7 @@ impl<M: TbxScore> XPairPar<M> {
         C: XCells,
         const PF: bool,
         const BF: bool,
+        const STEP: bool,
         const SENT: usize,
     >(
         &self,
@@ -721,7 +699,7 @@ impl<M: TbxScore> XPairPar<M> {
                     // SAFETY: as in `scan_unit_hits`; every candidate's cell is a cell of this
                     // unit's table.
                     unsafe {
-                        x_tbx_hitbf::x_hits_bf::<C, PF>(
+                        x_tbx_hitbf::x_hits_bf::<C, PF, STEP>(
                             diag_ptr,
                             offset_pairs_ptr,
                             hits as usize,
@@ -788,373 +766,5 @@ impl<M: TbxScore> XPairPar<M> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
-    fn frame(frame: i8, residues: &[u8]) -> QueryFrame {
-        let mut aa_seq = Vec::with_capacity(residues.len() + 2);
-        aa_seq.push(0);
-        aa_seq.extend_from_slice(residues);
-        aa_seq.push(0);
-        QueryFrame {
-            frame,
-            aa_seq,
-            aa_seq_nomask: None,
-            aa_len: residues.len(),
-            orig_len: residues.len() * 3 + 2,
-            seg_masks: Vec::new(),
-        }
-    }
-
-    /// xorshift64*, for reproducible random residues.
-    struct Rng(u64);
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 >> 12;
-            self.0 ^= self.0 << 25;
-            self.0 ^= self.0 >> 27;
-            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-        }
-        fn below(&mut self, n: u64) -> u64 {
-            self.next() % n
-        }
-    }
-
-    /// Residues from `alphabet`, with stretches copied from `source` (shared diagonals: long
-    /// extensions, right extensions and later hits on their cells).
-    fn residues(rng: &mut Rng, len: usize, alphabet: &[u8], source: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(len);
-        while out.len() < len {
-            if !source.is_empty() && rng.below(3) == 0 {
-                let at = rng.below(source.len() as u64) as usize;
-                let take = (rng.below(60) as usize + 5).min(source.len() - at);
-                out.extend_from_slice(&source[at..at + take]);
-            } else {
-                out.push(alphabet[rng.below(alphabet.len() as u64) as usize]);
-            }
-        }
-        out.truncate(len);
-        out
-    }
-
-    // No NCBI counterpart: compares two LOSAT scans of the same units (module doc, items 1-3).
-    #[test]
-    fn batched_extensions_equal_scan_unit() {
-        let alphabet: Vec<u8> = "ACDEKLMNPQRSTVWY"
-            .bytes()
-            .map(crate::utils::matrix::aa_char_to_ncbistdaa)
-            .collect();
-        let narrow: Vec<u8> = "AKLE"
-            .bytes()
-            .map(crate::utils::matrix::aa_char_to_ncbistdaa)
-            .collect();
-        let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-        let mut rng = Rng(0x5eed_a5a5_0123_4567);
-        let mut total_cands = 0u64;
-        let mut total_early = 0u64;
-        for case in 0..16 {
-            let abc = if case % 3 == 2 { &narrow } else { &alphabet };
-            let q_len = 200 + rng.below(400) as usize;
-            let frames: Vec<QueryFrame> = [1i8, 2, 3, -1, -2, -3]
-                .iter()
-                .map(|&f| frame(f, &residues(&mut rng, q_len, abc, &[])))
-                .collect();
-            let source: Vec<u8> = frames
-                .iter()
-                .flat_map(|f| f.aa_seq[1..f.aa_len + 1].to_vec())
-                .collect();
-            let s_len = 300 + rng.below(500) as usize;
-            // Every fourth case scans the query against itself: long walks, walks that reach the
-            // ends of both sequences.
-            let s_frames: Vec<QueryFrame> = if case % 4 == 3 {
-                frames.clone()
-            } else {
-                [1i8, 2, 3, -1, -2, -3]
-                    .iter()
-                    .map(|&f| frame(f, &residues(&mut rng, s_len, abc, &source)))
-                    .collect()
-            };
-            let (lookup, contexts) =
-                build_ncbi_lookup(std::slice::from_ref(&frames), 11, &params, true);
-            let cutoff_scores: Vec<i32> = (0..contexts.len())
-                .map(|i| 10 + (i as i32 % 4) * 3)
-                .collect();
-            // X-drops inside and outside the 1..=127 of the two-hit table walks (their fallback).
-            let x_dropoff_per_context: Vec<i32> = (0..contexts.len())
-                .map(|i| [7, 16, 30, 200][i % 4])
-                .collect();
-            let pp = XPairPar {
-                groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
-                stub: false,
-                sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
-                sc: Blosum62Score,
-                sliced: None,
-                mask_rule: None,
-                extents: Vec::new(),
-                ctx_of: x_ctx_table(&lookup, true),
-            };
-            // Windows the module takes (`active`): from its smallest, wordsize + BATCH.
-            let window = [40, 3 + BATCH as i32, 64][case % 3];
-            let inp = XSubject {
-                s_frames_preliminary: &s_frames,
-                s_frames: &s_frames,
-                contexts: &contexts,
-                cutoff_scores: &cutoff_scores,
-                x_dropoff_per_context: &x_dropoff_per_context,
-                window,
-                wordsize: 3,
-                s_idx: 0,
-                s_len: 999,
-                failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
-                passed: None,
-            };
-            let mut scratch = XScratch::new(false);
-            for (f, s_frame) in s_frames.iter().enumerate() {
-                // Every other case scans a chunk that starts inside the frame (offset > 0).
-                let offset = if case % 2 == 1 { s_frame.aa_len / 3 } else { 0 };
-                let chunk = SubjectChunk {
-                    offset,
-                    length: s_frame.aa_len - offset,
-                    overlap: 0,
-                };
-                for (g, group) in pp.groups.iter().enumerate() {
-                    if group.lookup.longest_chain <= 0 {
-                        continue;
-                    }
-                    let unit = XUnit { f, k: 0, chunk, g };
-                    let mut reference: Vec<InitHSP> = Vec::new();
-                    pp.scan_unit::<_, _, false>(
-                        &unit,
-                        &inp,
-                        &mut scratch,
-                        &mut reference,
-                        &mut XNoProbe,
-                    );
-                    let reference_diag = scratch.diag.clone();
-                    for len in [1, 2, 3, 8, 16] {
-                        let mut batched: Vec<InitHSP> = Vec::new();
-                        let (cands, early) = if len == 8 {
-                            pp.scan_unit_batched::<_, true>(
-                                &unit,
-                                &inp,
-                                &mut scratch,
-                                &mut batched,
-                                len,
-                            )
-                        } else {
-                            pp.scan_unit_batched::<_, false>(
-                                &unit,
-                                &inp,
-                                &mut scratch,
-                                &mut batched,
-                                len,
-                            )
-                        };
-                        assert_eq!(
-                            batched, reference,
-                            "case {case} frame {f} group {g} batch {len}: records"
-                        );
-                        assert!(
-                            scratch.diag == reference_diag,
-                            "case {case} frame {f} group {g} batch {len}: table"
-                        );
-                        if len == 16 {
-                            total_cands += cands;
-                            total_early += early;
-                        }
-                    }
-                    let mut compact: Vec<XUnitHsp> = Vec::new();
-                    let mut compact_ref: Vec<XUnitHsp> = Vec::new();
-                    pp.scan_unit::<_, _, false>(
-                        &unit,
-                        &inp,
-                        &mut scratch,
-                        &mut compact_ref,
-                        &mut XNoProbe,
-                    );
-                    pp.scan_unit_batched::<_, false>(&unit, &inp, &mut scratch, &mut compact, 5);
-                    assert_eq!(
-                        compact, compact_ref,
-                        "case {case} frame {f} group {g}: compact records"
-                    );
-                }
-            }
-        }
-        // The cases reach both resolution paths: batches and hits on pending cells.
-        assert!(total_cands > 1000, "candidates {total_cands}");
-        assert!(
-            total_early > 10,
-            "early resolutions {total_early} of {total_cands}"
-        );
-    }
-
-    // No NCBI counterpart: the size rule of the switch (module doc).
-    #[test]
-    fn the_rule_takes_the_largest_span() {
-        let spans = [100 * 1024, 300 * 1024 - 1, 50];
-        assert!(!x_extbatch_units(None, spans.into_iter()));
-        assert!(x_extbatch_units(Some(256), spans.into_iter()));
-        assert!(x_extbatch_units(Some(299), spans.into_iter()));
-        assert!(!x_extbatch_units(Some(300), spans.into_iter()));
-        assert!(x_extbatch_units(Some(2), [2048].into_iter()));
-        assert!(!x_extbatch_units(Some(2), [2047].into_iter()));
-        assert!(!x_extbatch_units(Some(2), std::iter::empty()));
-    }
-
-    // No NCBI counterpart: the batch resolution against `extend_hit_two_hit_fitting` on every candidate,
-    // with the cell writes and the init HSPs of `x_hit`, some candidates resolved early.
-    #[test]
-    fn batch_resolution_equals_extend_hit_two_hit() {
-        let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-        let mut rng = Rng(0x0dd_ba11_cafe_f00d);
-        let mut cands = 0u64;
-        for round in 0..400 {
-            let q_len = 3 + rng.below(if round % 5 == 0 { 40 } else { 300 }) as usize;
-            // Codes 1..=24, a code 0 (BLAST_SCORE_MIN) now and then.
-            let pick = |rng: &mut Rng| {
-                if rng.below(97) == 0 {
-                    0u8
-                } else {
-                    1 + rng.below(24) as u8
-                }
-            };
-            let frames: Vec<QueryFrame> = [1i8, 2, 3, -1, -2, -3]
-                .iter()
-                .map(|&f| frame(f, &(0..q_len).map(|_| pick(&mut rng)).collect::<Vec<u8>>()))
-                .collect();
-            let (lookup, contexts) =
-                build_ncbi_lookup(std::slice::from_ref(&frames), 11, &params, true);
-            // The subject: pieces of the query frames with substitutions, and random residues.
-            let mut subject: Vec<u8> = Vec::new();
-            let s_len = 3 + rng.below(400) as usize;
-            while subject.len() < s_len {
-                if rng.below(2) == 0 {
-                    let f = &frames[rng.below(6) as usize].aa_seq[1..q_len + 1];
-                    let at = rng.below(q_len as u64) as usize;
-                    let take = (1 + rng.below(80) as usize).min(q_len - at);
-                    let rate = [3u64, 8, 30, 1_000_000][rng.below(4) as usize];
-                    subject.extend(f[at..at + take].iter().map(|&c| {
-                        if rng.below(rate) == 0 {
-                            pick(&mut rng)
-                        } else {
-                            c
-                        }
-                    }));
-                } else {
-                    subject.push(pick(&mut rng));
-                }
-            }
-            subject.truncate(s_len);
-            let cutoff_scores: Vec<i32> = (0..contexts.len()).map(|i| 8 + i as i32).collect();
-            let x_dropoff_per_context: Vec<i32> = (0..contexts.len()).map(|_| 0).collect();
-            let window = 40;
-            let failure = crate::algorithm::tblastx::subjects::XReadFailure::new();
-            let ctx_of = x_ctx_table(&lookup, true);
-            let h = XHitCtx {
-                diag_offset: window,
-                window,
-                wordsize: 3,
-                lookup: &lookup,
-                ctx_of: &ctx_of,
-                contexts: &contexts,
-                cutoff_scores: &cutoff_scores,
-                x_dropoff_per_context: &x_dropoff_per_context,
-                subject: &subject,
-                subject_sent: &[],
-                s_f_idx: 2,
-                s_frame: -1,
-                s_idx: 7,
-                s_len: 999,
-                sc: Blosum62Score,
-                query_batch: QueryBatch::new(&contexts, &failure),
-            };
-            let n = 1 + rng.below(BATCH as u64) as usize;
-            let mut b = XPendBatch {
-                c: [XCand::default(); BATCH],
-                n,
-                len: BATCH,
-                cands: 0,
-                early: 0,
-            };
-            let mut diag = vec![DiagStruct::default(); n];
-            let mut expect_cells = Vec::new();
-            let mut expect_hsps: Vec<InitHSP> = Vec::new();
-            for i in 0..n {
-                let ctx_idx = rng.below(contexts.len() as u64) as usize;
-                let ctx = &contexts[ctx_idx];
-                let q = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
-                // A word that fits (a lookup hit), as `two_hit.rs` reads it unchecked.
-                let q_raw = rng.below((q.len() - 2) as u64) as usize;
-                let s_right = rng.below((subject.len() - 2) as u64) as usize;
-                let diff = 3 + rng.below(37) as usize;
-                let s_left = (s_right + 3).saturating_sub(diff);
-                let x_drop = [1, 2, 7, 16, 30, 127, 128, 300][rng.below(8) as usize];
-                b.c[i] = XCand {
-                    query_offset: ctx.frame_base as u32 + q_raw as u32,
-                    s_right: s_right as u32,
-                    s_left: s_left as u32,
-                    q_raw: q_raw as u32,
-                    cell: i as u32,
-                    ctx_idx: ctx_idx as u32,
-                    x_drop,
-                    ..XCand::default()
-                };
-                diag[i].set_raw_bits(FLAG_BIT | i as u32);
-                let (q0, qe, s0, _se, score, right, s_last) = extend_hit_two_hit_fitting(
-                    q,
-                    crate::algorithm::tblastx::extension::InBatch::ALONE,
-                    &subject,
-                    s_left,
-                    s_right,
-                    q_raw,
-                    x_drop,
-                    false,
-                );
-                let mut cell = DiagStruct::default();
-                if right {
-                    cell.set_flag(1);
-                    cell.set_last_hit(s_last as i32 - 2 + window);
-                } else {
-                    cell.set_last_hit(s_right as i32 + window);
-                }
-                expect_cells.push(cell);
-                if score >= cutoff_scores[ctx_idx] {
-                    let (q0, qe, s0) = (q0 as i32, qe as i32, s0 as i32);
-                    expect_hsps.push(InitHSP {
-                        q_start_absolute: ctx.frame_base + q0,
-                        q_end_absolute: ctx.frame_base + qe,
-                        s_start: s0,
-                        s_end: s0 + (qe - q0),
-                        q_seed_absolute: ctx.frame_base + q_raw as i32,
-                        s_seed: s_right as i32,
-                        score,
-                        ctx_idx,
-                        s_f_idx: 2,
-                        q_idx: ctx.q_idx,
-                        s_idx: 7,
-                        q_frame: ctx.frame,
-                        s_frame: -1,
-                        q_orig_len: ctx.orig_len,
-                        s_orig_len: 999,
-                    });
-                }
-            }
-            // A few candidates resolved already, as a hit on their cell does.
-            for i in 0..n {
-                if rng.below(10) == 0 {
-                    // SAFETY: the cell is below n = diag.len().
-                    unsafe { resolve::<_, 0>(&mut b.c[i], diag.as_mut_ptr(), &h) };
-                }
-            }
-            let mut got: Vec<InitHSP> = Vec::new();
-            // SAFETY: every candidate's cell is below n = diag.len().
-            unsafe { flush::<_, _, 0>(&mut b, diag.as_mut_ptr(), &h, &mut got) };
-            assert_eq!(diag, expect_cells, "round {round}: cells");
-            assert_eq!(got, expect_hsps, "round {round}: init HSPs");
-            assert_eq!(b.n, 0);
-            cands += n as u64;
-        }
-        assert!(cands > 1000, "candidates {cands}");
-    }
-}
+#[path = "x_tbx_extbatch_tests.rs"]
+mod tests;

@@ -4,26 +4,14 @@ use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::app::ReportFormat;
-use crate::common::{GapEditOp, Hit};
+use crate::common::{evalue_comp, GapEditOp, Hit};
 use crate::report::outfmt6::write_hit_fields_bytes;
 use crate::report::OutputConfig;
 
 use super::tracing as blastn_trace;
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:770-782
-// ```c
-// if (m_FormatType == CFormattingArgs::eTabular ||
-//     m_FormatType == CFormattingArgs::eTabularWithComments) {
-//     CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec, kDelim);
-// }
-// ```
-// NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:1410-1414
-// ```c
-// void
-// CBlastFormat::PrintOneResultSet(const blast::CSearchResults& results,
-//                         CConstRef<blast::CBlastQueryVector> queries,
-//                         unsigned int itr_num
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-782
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1410-1414
 // The pairwise report (outfmt 0) is the non-tabular branch of the same formatter, as are the
 // query-anchored formats 1 to 4, which differ from it only in their alignment section
 // (`report::pairwise::PairwiseView`, `report::query_anchored`).
@@ -57,51 +45,23 @@ impl BlastnOutputFormat {
     /// (`Program::writes`; NCBI's `-outfmt` reading is `blastinput/app.rs`
     /// `parse_formatting_string`).
     ///
-    /// NCBI reference: ncbi-blast/c++/include/algo/blast/blastinput/blast_args.hpp:1025-1040
-    /// ```c
-    ///         /// Standard pairwise alignments
-    ///         ePairwise = 0,
-    /// ...
-    ///         /// Tabular output
-    ///         eTabular,
-    ///         /// Tabular output with comments
-    ///         eTabularWithComments,
-    /// ```
+    /// NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1025-1040
     /// NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1041-1050
-    /// ```c
-    ///         /// ASN.1 text output
-    ///         eAsnText,
-    ///         /// ASN.1 binary output
-    ///         eAsnBinary,
-    ///         /// Comma-separated values
-    ///         eCommaSeparatedValues,
-    ///         /// BLAST archive format
-    ///         eArchiveFormat,
-    ///         /// JSON seq-align
-    ///         eJsonSeqalign,
-    /// ```
     ///
     /// `choice` is the format choice: SAM reads its custom specification (`SQ`, `SR`), and the
     /// tabular formats with a field list or a delimiter, and outfmt 10 and 20, are the custom
-    /// tabular report (`report::tabular::TabularSpec::of`).
+    /// tabular report (`report::tabular::TabularSpec::of_app`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-786
-    /// ```c++
-    ///     if (m_FormatType == CFormattingArgs::eTabular ||
-    ///         m_FormatType == CFormattingArgs::eTabularWithComments ||
-    ///         m_FormatType == CFormattingArgs::eCommaSeparatedValues ||
-    ///         m_FormatType == CFormattingArgs::eCommaSeparatedValuesWithHeader) {
-    ///     ...
-    ///         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec, kDelim);
-    ///         if(!m_CustomDelim.empty()) {
-    ///             tabinfo.SetCustomDelim(m_CustomDelim);
-    ///         }
-    /// ```
     pub(crate) fn of(
         format: ReportFormat,
         choice: &crate::blastinput::app::FormatChoice,
     ) -> anyhow::Result<Self> {
-        if let Some(spec) = crate::report::tabular::TabularSpec::of(format, choice) {
+        if let Some(spec) = crate::report::tabular::TabularSpec::of_app(
+            format,
+            choice,
+            crate::report::archive::options::RequestKind::Blastn,
+        ) {
             return Ok(BlastnOutputFormat::CustomTabular(spec.intern()));
         }
         if let Some(view) = crate::report::pairwise::PairwiseView::of(format) {
@@ -164,54 +124,90 @@ impl BlastnOutputFormat {
         }
     }
 
-    /// What the format does with a subject whose lookup throws where its batch's prefetch is off
-    /// (`report::db_subject::FormatThrow::of`): the default tables write the row (their `saccver`
-    /// is a field of the subject block), a table with a field list as its fields say
-    /// (`TabularSpec::format_throw`), the XML2 and JSON documents as their form says; the
-    /// Seq-annots and the archive read nothing of the subject; LOSAT refuses it in the others.
-    pub(crate) fn format_throw(&self) -> crate::report::db_subject::FormatThrow {
-        use crate::report::db_subject::{AfterThrow, FormatThrow, RunThrow};
-        match *self {
-            BlastnOutputFormat::Tabular | BlastnOutputFormat::TabularWithComments => {
-                FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow))
+    /// The `-outfmt` format of the report (the inverse of `of`): a custom tabular report's is its
+    /// field list's kind (`TabularSpec::kind`).
+    pub(crate) fn report_format(self) -> ReportFormat {
+        use crate::report::tabular::TabularKind;
+        match self {
+            BlastnOutputFormat::Pairwise(view) => {
+                ReportFormat::from_number(view.outfmt()).expect("outfmt 0 to 4")
             }
-            BlastnOutputFormat::CustomTabular(spec) => {
-                spec.format_throw(crate::blastinput::app::Program::Blastn)
+            BlastnOutputFormat::Tabular => ReportFormat::Tabular,
+            BlastnOutputFormat::TabularWithComments => ReportFormat::TabularWithComments,
+            BlastnOutputFormat::CustomTabular(spec) => match spec.kind {
+                TabularKind::Tabular => ReportFormat::Tabular,
+                TabularKind::Commented => ReportFormat::TabularWithComments,
+                TabularKind::Csv => ReportFormat::CommaSeparatedValues,
+                TabularKind::CsvWithHeader => ReportFormat::CommaSeparatedValuesWithHeader,
+                TabularKind::TaxReport => ReportFormat::TaxFormat,
+            },
+            BlastnOutputFormat::Seqalign(serial) => {
+                ReportFormat::from_number(serial.outfmt()).expect("outfmt 8, 9 or 12")
             }
-            BlastnOutputFormat::Xml2(kind) => {
-                FormatThrow::Writes(RunThrow::every_row(kind.after_throw()))
-            }
-            BlastnOutputFormat::Seqalign(_) | BlastnOutputFormat::Archive => FormatThrow::Unread,
-            BlastnOutputFormat::Pairwise(_)
-            | BlastnOutputFormat::Xml
-            | BlastnOutputFormat::Sam(_) => FormatThrow::Refused,
+            BlastnOutputFormat::Xml => ReportFormat::Xml,
+            BlastnOutputFormat::Xml2(kind) => kind.report_format(),
+            BlastnOutputFormat::Archive => ReportFormat::ArchiveFormat,
+            BlastnOutputFormat::Sam(_) => ReportFormat::Sam,
         }
     }
 
+    /// What the format does with a subject whose lookup throws where its batch's prefetch is off,
+    /// with `-html` where `html`: `report::db_subject::FormatThrow::of` of its format and field
+    /// list, the one answer of every program.
+    pub(crate) fn format_throw(&self, html: bool) -> crate::report::db_subject::FormatThrow {
+        crate::report::db_subject::FormatThrow::of(
+            self.report_format(),
+            self.tabular_spec(),
+            crate::blastinput::app::Program::Blastn,
+            html,
+        )
+    }
+
+    /// Whether the format writes the same where every load of a subject with a positive taxid
+    /// throws: `report::db_subject::unchanged_by_load_throws` of its format and field list.
+    pub(crate) fn unchanged_by_load_throws(&self) -> bool {
+        crate::report::db_subject::unchanged_by_load_throws(
+            self.report_format(),
+            self.tabular_spec(),
+            crate::blastinput::app::Program::Blastn,
+        )
+    }
+
     /// Whether NCBI prefetches the subjects that each query batch reports before the batch's
-    /// reports and the report shows no taxonomy of them (outfmt 0, 5, 6, 7 and 17; with
-    /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, `database::prefetches_subjects`): as
-    /// the call's first report, the taxonomy database's messages of that prefetch go with the
-    /// query warnings.
+    /// reports (outfmt 0 to 7 and 13 to 18, 10 and 20 as 6 and 7; with
+    /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, `database::prefetches_subjects`): as the
+    /// call's first report, the posts of that prefetch go with the query warnings.
     pub(crate) fn prefetches_subjects(self) -> bool {
-        crate::algorithm::common::database::prefetches_subjects(match self {
-            BlastnOutputFormat::Pairwise(view) => Some(view.outfmt()),
-            BlastnOutputFormat::Xml => Some(5),
-            BlastnOutputFormat::Tabular => Some(6),
-            BlastnOutputFormat::TabularWithComments => Some(7),
-            // NCBI's `s_IsPrefetchFormat` prefetches for every tabular format (6, 7, 10 and 20):
-            // they read the subjects as 6 and 7 do; the rows' own lookups of the taxonomy names
-            // come with the rows (`report::tabular::TabularNames`).
-            BlastnOutputFormat::CustomTabular(spec) => Some(match spec.kind {
-                crate::report::tabular::TabularKind::Commented => 7,
-                _ => 6,
-            }),
-            BlastnOutputFormat::Sam(_) => Some(17),
-            BlastnOutputFormat::Seqalign(serial) => Some(serial.outfmt()),
-            // The archive fetches nothing; XML2 and JSON write the messages at each `Hit`
-            // (`TaxdbPrinter`).
-            BlastnOutputFormat::Archive | BlastnOutputFormat::Xml2(_) => None,
-        })
+        // The archive fetches nothing; the XML2 and JSON `Hit`s write only the texts of their own
+        // lookups (`database::RowLookups::Taxids`).
+        crate::algorithm::common::database::prefetches_subjects(Some(self.prefetch_format()))
+    }
+
+    /// The format as the first format of a BLASTN run that NCBI's prefetch of each query batch
+    /// asks (`common::database::PrefetchFormat`, the one owner of whether a batch prefetches).
+    pub(crate) fn prefetch_format(self) -> crate::algorithm::common::database::PrefetchFormat {
+        use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, JSON, SAM, XML};
+        crate::algorithm::common::database::PrefetchFormat::of(
+            match self {
+                BlastnOutputFormat::Pairwise(view) => view.outfmt(),
+                BlastnOutputFormat::Xml => XML,
+                BlastnOutputFormat::Tabular => 6,
+                BlastnOutputFormat::TabularWithComments => 7,
+                // NCBI's `s_IsPrefetchFormat` prefetches for every tabular format (6, 7, 10 and
+                // 20): they read the subjects as 6 and 7 do; the rows' own lookups of the
+                // taxonomy names come with the rows (`report::tabular::TabularNames`).
+                BlastnOutputFormat::CustomTabular(spec) => match spec.kind {
+                    crate::report::tabular::TabularKind::Commented => 7,
+                    _ => 6,
+                },
+                BlastnOutputFormat::Sam(_) => SAM,
+                BlastnOutputFormat::Seqalign(serial) => serial.outfmt(),
+                // The XML2 and JSON documents prefetch as each of 13 to 16 does.
+                BlastnOutputFormat::Xml2(_) => JSON,
+                BlastnOutputFormat::Archive => ARCHIVE_FORMAT,
+            },
+            false,
+        )
     }
 
     /// Whether the format is the pairwise report of outfmt 0 to 4 (`Pairwise`): the same prolog,
@@ -227,6 +223,32 @@ impl BlastnOutputFormat {
             BlastnOutputFormat::Tabular | BlastnOutputFormat::TabularWithComments => true,
             BlastnOutputFormat::CustomTabular(spec) => spec.writes_rows(),
             _ => false,
+        }
+    }
+
+    /// What the report shows of a reported sequence that NCBI's scope finds as a query
+    /// (`report::query_bioseq::FoundWriter`, line RG item X7).
+    pub(crate) fn found_writer(self) -> crate::report::query_bioseq::FoundWriter<'static> {
+        use crate::report::query_bioseq::FoundWriter;
+        match self {
+            BlastnOutputFormat::Pairwise(crate::report::pairwise::PairwiseView::Pairwise) => {
+                FoundWriter::Pairwise
+            }
+            BlastnOutputFormat::Pairwise(_) => FoundWriter::Anchored,
+            BlastnOutputFormat::Tabular | BlastnOutputFormat::TabularWithComments => {
+                FoundWriter::Table(None)
+            }
+            BlastnOutputFormat::CustomTabular(spec) => FoundWriter::Table(Some(spec)),
+            BlastnOutputFormat::Seqalign(_) | BlastnOutputFormat::Archive => FoundWriter::Annots,
+            BlastnOutputFormat::Xml => FoundWriter::Xml,
+            BlastnOutputFormat::Xml2(_) => FoundWriter::Structured,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:90-96
+            // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
+            // The scope's Bioseq of the subject gives `@SQ LN:` (`SR`) or the target's trailing
+            // hard clip and, with `SQ`, SEQ's letters (without `SR`).
+            BlastnOutputFormat::Sam(spec) => FoundWriter::Sam {
+                target_letters: spec.sequence && !spec.subject_as_reference,
+            },
         }
     }
 
@@ -266,40 +288,47 @@ impl BlastnOutputFormat {
             | BlastnOutputFormat::Archive => true,
         }
     }
+
+    /// Whether the report reads the letters of a query that NCBI's scope finds for a reported
+    /// sequence (by a generated id, or its own under `-parse_deflines`) beyond
+    /// `reads_query_letters`: SAM's SEQ of the target (`SQ` without `SR`), which NCBI reads from
+    /// that query's Bioseq, as LOSAT's SAM does (line RG item X7-2b, `sam::add_blastn_sam`).
+    /// Only a database with parsed Seq-ids (`x_query_drop::Rule::found_queries`; review 2 of X7-1,
+    /// S2), or `-subject` records read under `-parse_deflines` (line RG-XT item X7-6, whose batch
+    /// keeps the letters of the queries found alone: `x_query_drop::BatchQueries::Held`), can hold
+    /// such a sequence.
+    pub(crate) fn reads_found_letters(self) -> bool {
+        matches!(self, BlastnOutputFormat::Sam(spec) if spec.sequence && !spec.subject_as_reference)
+    }
+
+    /// Whether the report reads a query's letters after the search (`reads_query_letters`), or,
+    /// where the database or the `-subject` records can hold a sequence that NCBI's scope finds as
+    /// a query (`found_queries`), that query's letters (`reads_found_letters`): the one rule of the
+    /// letters that a run keeps for its reports, the query records' (`x_query_drop::Rule::acts`)
+    /// and the found queries' Bioseqs' (`report::shown_bioseq::FoundBioseq::letters`, which a run
+    /// whose reports read none makes without letters: X7-2b P4-2).
+    pub(crate) fn reads_letters(self, found_queries: bool) -> bool {
+        self.reads_query_letters() || (found_queries && self.reads_found_letters())
+    }
 }
 
-// NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1264-1284
-// ```c
-// x_PrintQueryAndDbNames(program_version, bioseq, dbname, rid, iteration,
-//                        subj_bioseq);
-// if (align_set) {
-//     int num_hits = align_set->Get().size();
-//     if (num_hits != 0) PrintFieldNames(is_csv);
-//     m_Ostream << "# " << num_hits << " hits found" << "\n";
-// }
-// ```
-// NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:762
-// ```c
-//     CConstRef<CSeq_align_set> aln_set = results.GetSeqAlign();
-// ```
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1264-1284
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:762
 // A query of a batch that NCBI did not search has no alignment set (`num_hits` is
 // `None`), so its header has no count (local_blast.cpp:177-207).
 fn write_blastn_outfmt7_header<W: Write>(
     writer: &mut W,
     query_title: &[u8],
-    subject_title: &str,
+    subject_title: &[u8],
     num_hits: Option<usize>,
 ) -> io::Result<()> {
-    writeln!(writer, "# BLASTN {}", crate::NCBI_BLAST_VERSION)?;
-    // NCBI reference: c++/src/objtools/align_format/tabular.cpp:1305-1308
-    // ```c
-    //     CAlignFormatUtil::AcknowledgeBlastQuery(bioseq, kLineLength, m_Ostream,
-    //                                             m_ParseLocalIds, kHtmlFormat,
-    //                                             kTabularFormat, rid);
-    // ```
+    writeln!(writer, "# BLASTN {}", crate::wording::REPORT_VERSION)?;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
     // The title's bytes (`write_outfmt7_query_line`).
     crate::report::outfmt6::write_outfmt7_query_line(writer, query_title)?;
-    writeln!(writer, "# Database: {subject_title}")?;
+    writer.write_all(b"# Database: ")?;
+    writer.write_all(subject_title)?;
+    writer.write_all(b"\n")?;
     let Some(num_hits) = num_hits else {
         return Ok(());
     };
@@ -324,19 +353,7 @@ pub(crate) fn blastn_hsp_count(hit_list: Option<&BlastnHitList>) -> usize {
 }
 
 #[derive(Debug, Clone)]
-// NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_hits.h:125-148
-// ```c
-// typedef struct BlastHSP {
-//    Int4 score;           /**< This HSP's raw score */
-//    Int4 num_ident;       /**< Number of identical base pairs in this HSP */
-//    double bit_score;     /**< Bit score, calculated from score */
-//    double evalue;        /**< This HSP's e-value */
-//    BlastSeg query;       /**< Query sequence info. */
-//    BlastSeg subject;     /**< Subject sequence info. */
-//    Int4     context;     /**< Context number of query */
-//    GapEditScript* gap_info;/**< ALL gapped alignment is here */
-// } BlastHSP;
-// ```
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
 pub struct BlastnHsp {
     pub identity: f64,
     pub length: usize,
@@ -348,17 +365,7 @@ pub struct BlastnHsp {
     pub s_end: usize,
     pub e_value: f64,
     pub bit_score: f64,
-    // NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_hits.h:125-143
-    // ```c
-    // typedef struct BlastHSP {
-    //    Int4 score;
-    //    Int4 num_ident;
-    //    double bit_score;
-    //    double evalue;
-    //    ...
-    //    Int4 num_positives;
-    // } BlastHSP;
-    // ```
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
     pub num_ident: usize,
     pub query_frame: i32,
     pub query_length: usize,
@@ -366,30 +373,18 @@ pub struct BlastnHsp {
     pub s_idx: u32,
     pub raw_score: i32,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:96-101
-    // ```c
-    // typedef struct BlastSeg {
-    //    Int2 frame;  /**< Translation frame */
-    //    Int4 offset; /**< Start of hsp */
-    //    Int4 end;    /**< End of hsp */
-    // ```
     /// NCBI's `Int4` `query.offset` and `query.end` in the HSP's context. They lie outside the
-    /// context (`internal_q_offset_0 < 0`, or `internal_q_end_0` past the context's length,
-    /// `BlastnHsp::outside_query_context`) for an HSP from a hit that passes an end of its
-    /// context, which LOSAT refuses where its report starts
-    /// (`blast_engine::run::post_process_hits_and_write`).
+    /// context (`internal_q_offset_0 < 0`, or `internal_q_end_0` past the context's length) for an
+    /// HSP from a hit that passes an end of its context (an ungapped X-drop of 2^30 raw or more,
+    /// remaining-gaps X1b-o): the reports show it where its Seq-align's query start is at least 0,
+    /// and the search stops or refuses where it is below 0 (`BlastnHsp::seqalign_query_start`).
     pub internal_q_offset_0: i32,
     pub internal_q_end_0: i32,
     pub internal_s_offset_0: usize,
     pub internal_s_end_0: usize,
     pub internal_query_context_offset: i32,
     pub gap_info: Option<Vec<GapEditOp>>,
-    // NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_hits.h:125-143
-    // ```c
-    // typedef struct BlastHSP {
-    //    ...
-    //    Int4 num_positives;
-    // } BlastHSP;
-    // ```
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
     pub num_positives: usize,
 }
 
@@ -398,47 +393,103 @@ pub struct BlastnHsp {
 const _: () = assert!(std::mem::size_of::<BlastnHsp>() == 176);
 
 impl BlastnHsp {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2390-2391
-    // ```c
-    //     ASSERT(init_hsp->ungapped_data == NULL ||
-    //            init_hsp->ungapped_data->q_start >= 0);
-    // ```
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1126-1127
-    // ```c
-    //          *q_end = query_length - hsp->query.offset;
-    //          *q_start = *q_end - hsp->query.end + hsp->query.offset + 1;
-    // ```
-    /// Whether the HSP lies outside its query context (`query.offset < 0`, which NCBI's debug
-    /// build asserts against, or `query.end` past the context's length `query_length`), where
-    /// NCBI's report coordinates (`Blast_HSPGetAdjustedOffsets`) leave the query: an HSP from a
-    /// hit whose ungapped extension passed an end of its context (an ungapped X-drop of 2^30
-    /// raw or more, remaining-gaps X1b-o).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1297-1301
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:121-137
+    /// The lowest query start of the HSP's Seq-align on the query's plus strand (the Dense-diag's
+    /// start, or the Dense-seg's lowest segment start: the first segment's on the plus strand, the
+    /// last one's, `query_length - query.end`, on the minus strand). It is below 0 only for an HSP
+    /// that NCBI keeps outside its query context, on the left of the plus strand or the right of
+    /// the minus strand (remaining-gaps X1b-o): the mapping of a subject set's Seq-align throws
+    /// and NCBI's `CAlnMap` takes such a segment for a gap (`run::left_of_query_refusal`). An
+    /// HSP outside its context on the other side has a start past the query's end, which the
+    /// reports show (X1b-p).
+    #[inline]
+    pub fn seqalign_query_start(&self) -> i64 {
+        if self.query_frame < 0 {
+            self.query_length as i64 - i64::from(self.internal_q_end_0)
+        } else {
+            i64::from(self.internal_q_offset_0)
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_diag.cpp:72-90
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:910-917
+    /// `seqalign_query_start` in the query's record, after `RemapToQueryLoc` has moved the query
+    /// row of the Seq-align by `offset` (the `-query_loc` interval's start; 0 without it,
+    /// blast_seqalign.cpp:1520-1534): an ungapped search's Dense-diag (`dense_diag`) moves its
+    /// start whatever it is, a gapped search's Dense-seg only its starts at 0 or past it, so a
+    /// start below 0 stays. Below 0 the subject set's mapping throws and `CAlnMap` takes the
+    /// segment for a gap (`run::left_of_query_refusal`); at 0 or past it the reports show the HSP
+    /// with the record's letters (`pairwise::context_letters`, remaining-gaps X1b-p).
+    #[inline]
+    pub fn record_query_start(&self, offset: usize, dense_diag: bool) -> i64 {
+        let start = self.seqalign_query_start();
+        if dense_diag || start >= 0 {
+            start + offset as i64
+        } else {
+            start
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
+    /// How far the HSP's subject range in the subject's record (its reported offsets, lowest
+    /// `min(s_start, s_end)`) lies past its searched offsets (`internal_s_offset_0`): the start of
+    /// the subject's `-subject_loc` interval once `run::shift_to_records` has moved the reported
+    /// offsets to the record, else 0 (`adjust_blastn_offsets` makes the reported offsets from the
+    /// searched ones), also 0 for a pair that `-subject_loc`'s remap keeps at the searched
+    /// coordinates (`Placements::remap_offset`, line WUX item D-59-3). A Bioseq that the rows read
+    /// whole in the subject's place (a found query's, `pairwise::found_rows_into`) is read at the
+    /// searched offsets plus this shift: at the Seq-align's coordinates (line WUX item D-59-1).
+    #[inline]
+    pub fn subject_record_shift(&self) -> usize {
+        let record_start = self.s_start.min(self.s_end);
+        debug_assert!(
+            record_start > self.internal_s_offset_0,
+            "a BLASTN HSP's reported subject start lies before its searched offset"
+        );
+        record_start.saturating_sub(1 + self.internal_s_offset_0)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1126-1129
+    /// Whether the HSP lies outside its query context (`query.offset < 0`, or `query.end` past the
+    /// context's length `query_length`): an HSP from a hit whose ungapped extension passed an end
+    /// of its context (an ungapped X-drop of 2^30 raw or more, remaining-gaps X1b-o).
     #[inline]
     pub fn outside_query_context(&self) -> bool {
         self.internal_q_offset_0 < 0 || self.internal_q_end_0 as i64 > self.query_length as i64
     }
+
+    /// Whether `record_query_start(offset, dense_diag)` is below 0, where the mapping of a subject
+    /// set's Seq-align throws (`run::left_of_query_refusal`). Only an HSP outside its query
+    /// context (`outside_query_context`) starts there: a start below 0 is a plus-strand
+    /// `query.offset` below 0 or a minus-strand `query.end` past the context's length, which the
+    /// interval's start does not lower. So each HSP of a batch is tested as X1b-o tested it, and
+    /// the start, which reads the strand and the interval, is made only for an HSP outside its
+    /// context (remaining-gaps X1b-p).
+    #[inline]
+    pub fn starts_left_of_record(&self, offset: usize, dense_diag: bool) -> bool {
+        self.outside_query_context() && self.record_start_below_zero(offset, dense_diag)
+    }
+
+    /// `record_query_start(offset, dense_diag) < 0` for an HSP outside its query context, out of
+    /// the loops that test each HSP of a batch (`starts_left_of_record`): only an ungapped X-drop
+    /// of 2^30 raw or more gives such an HSP, so the loops keep none of its fields in registers
+    /// for it.
+    #[cold]
+    #[inline(never)]
+    fn record_start_below_zero(&self, offset: usize, dense_diag: bool) -> bool {
+        self.record_query_start(offset, dense_diag) < 0
+    }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1122-1132
-// ```c
-//       if (hsp->query.frame != hsp->subject.frame) {
-//          *q_end = query_length - hsp->query.offset;
-//          *q_start = *q_end - hsp->query.end + hsp->query.offset + 1;
-//          *s_end = hsp->subject.offset + 1;
-//          *s_start = hsp->subject.end;
-//       } else {
-//          *q_start = hsp->query.offset + 1;
-//          *q_end = hsp->query.end;
-//          *s_start = hsp->subject.offset + 1;
-//          *s_end = hsp->subject.end;
-//       }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1122-1136
 /// NCBI's 1-based report offsets of a blastn HSP (`Blast_HSPGetAdjustedOffsets`) from its offsets
 /// in its context: `query_offset` and `query_end` are NCBI's `Int4` ones (`BlastnHsp::
 /// internal_q_offset_0`), `query_length` the context's length and `query_frame` its strand. The
-/// query offsets are computed in `i64`; for an HSP outside its query context
-/// (`BlastnHsp::outside_query_context`) one below 0 is kept as 0: such an HSP never reaches a
-/// report (`run::post_process_hits_and_write` refuses the search).
+/// query offsets are computed in `i64`; for an HSP outside its query context one below 0 is kept
+/// as 0 (its Seq-align's query start is below 0): such an HSP reaches a report only with
+/// `-query_loc`, whose interval's start moves it to 0 or past it, and the report's offsets are
+/// made again from its Seq-align's start there (`run::shift_to_records`).
 pub(crate) fn adjust_blastn_offsets(
     query_offset: i32,
     query_end: i32,
@@ -473,16 +524,7 @@ pub(crate) fn adjust_blastn_offsets(
 }
 
 #[derive(Debug, Clone)]
-// NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_hits.h:153-166
-// ```c
-// typedef struct BlastHSPList {
-//    Int4 oid;/**< The ordinal id of the subject sequence this HSP list is for */
-//    Int4 query_index; /**< Index of the query which this HSPList corresponds to. */
-//    BlastHSP** hsp_array;
-//    Int4 hspcnt;
-//    double best_evalue;
-// } BlastHSPList;
-// ```
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
 pub struct BlastnHspList {
     pub oid: u32,
     pub query_index: u32,
@@ -497,7 +539,7 @@ pub trait HitListEntry {
     fn oid(&self) -> u32;
     fn hsp_count(&self) -> usize;
     fn best_evalue(&self) -> f64;
-    /// `hsp_list->best_evalue = s_BlastGetBestEvalue(hsp_list)`.
+    /// Sets `hsp_list->best_evalue` from `s_BlastGetBestEvalue`.
     fn update_best_evalue(&mut self);
     /// `hsp_list->hsp_array[0]->score`.
     fn first_score(&self) -> Option<i32>;
@@ -532,19 +574,7 @@ impl HitListEntry for BlastnHspList {
 }
 
 #[derive(Debug, Clone)]
-// NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_hits.h:168-180
-// ```c
-// typedef struct BlastHitList {
-//    Int4 hsplist_count; /**< Filled size of the HSP lists array */
-//    Int4 hsplist_max; /**< Maximal allowed size of the HSP lists array */
-//    double worst_evalue; /**< Highest of the best e-values among the HSP lists */
-//    Int4 low_score; /**< The lowest of the best scores among the HSP lists */
-//    Boolean heapified; /**< Is this hit list already heapified? */
-//    BlastHSPList** hsplist_array; /**< Array of HSP lists for individual database hits */
-//    Int4 hsplist_current; /**< Number of allocated HSP list arrays. */
-//    Int4 num_hits; /**< Number of similar hits for the query (for mapping) */
-// } BlastHitList;
-// ```
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:168-180
 // `num_hits` (for mapping) is not stored: nothing reads it.
 pub struct HitList<L> {
     pub hsplist_count: usize,
@@ -575,13 +605,7 @@ fn x_bnhlgrow() -> bool {
 pub type BlastnHspCompare = fn(&BlastnHsp, &BlastnHsp) -> Ordering;
 
 impl BlastnHsp {
-    // NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_hits.h:153-166
-    // ```c
-    // typedef struct BlastHSPList {
-    //    Int4 oid;/**< The ordinal id of the subject sequence this HSP list is for */
-    //    Int4 query_index; /**< Index of the query which this HSPList corresponds to. */
-    // } BlastHSPList;
-    // ```
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
     pub fn into_hit(self) -> Hit {
         Hit {
             identity: self.identity,
@@ -600,13 +624,7 @@ impl BlastnHsp {
             q_idx: self.q_idx,
             s_idx: self.s_idx,
             raw_score: self.raw_score,
-            // NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_hits.h:125-143
-            // ```c
-            // typedef struct BlastHSP {
-            //    BlastSeg query;
-            //    BlastSeg subject;
-            // } BlastHSP;
-            // ```
+            // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
             sort_query_offset: 0,
             sort_query_end: 0,
             sort_subject_offset: 0,
@@ -618,147 +636,49 @@ impl BlastnHsp {
     }
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:43-70 (GetPrelimHitlistSize)
-// ```c
-// Int4
-// GetPrelimHitlistSize(Int4 hitlist_size, Int4 compositionBasedStats, Boolean gapped_calculation)
-// {
-//     Int4 prelim_hitlist_size = hitlist_size;
-//     char * ADAPTIVE_CBS_ENV = getenv("ADAPTIVE_CBS");
-//     if (compositionBasedStats) {
-//         if(ADAPTIVE_CBS_ENV != NULL) {
-//             if(hitlist_size < 1000) {
-//                 prelim_hitlist_size = MAX(prelim_hitlist_size + 1000, 1500);
-//             }
-//             else {
-//                 prelim_hitlist_size = prelim_hitlist_size*2 + 50;
-//             }
-//         }
-//         else {
-//             if(hitlist_size <= 500) {
-//                 prelim_hitlist_size = 1050;
-//             }
-//             else {
-//                 prelim_hitlist_size = prelim_hitlist_size*2 + 50;
-//             }
-//         }
-//     }
-//     else if (gapped_calculation) {
-//          prelim_hitlist_size = MIN(MAX(2 * prelim_hitlist_size, 10),
-//                                   prelim_hitlist_size + 50);
-//     }
-//     return prelim_hitlist_size;
-// }
-// ```
-/// NCBI computes the size in `Int4` (blast_hits.c:44-46), whose sums the compiled NCBI
-/// wraps: a hit list size from 2^30 to 2^31 - 51 gives 10 with gapped search, and a larger
-/// one a negative size, with which NCBI crashes (LOSAT rejects it before the search,
-/// `scoring.rs` `check_losat_limits`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:43-70 (GetPrelimHitlistSize)
+/// The preliminary hit list size, computed without overflow. NCBI computes it in `Int4`
+/// (c++/src/algo/blast/core/blast_hits.c:46-68), a signed overflow (undefined in C) from a hit
+/// list size of 2^30 on with gapped search and of 2^30 - 25 on with composition-based
+/// statistics, where NCBI BLAST+ 2.17.0's build gives 10, a size of 0 or less (NCBI crashes) or
+/// 2 to 48. LOSAT does not reproduce a signed `Int4` overflow (PD-LOSAT-NCBI-DEFECTS, the
+/// approved exception for hit list sizes past `Int4`): such a size keeps every hit, as NCBI's
+/// 2^30 - 26 does. On a 32-bit target a size past `usize` is `usize::MAX`, which no hit list
+/// reaches (NCBI's OIDs are `Int4`).
 pub fn get_prelim_hitlist_size(
     hitlist_size: usize,
     composition_based_stats: bool,
     gapped_calculation: bool,
-) -> i32 {
-    // The argument is an `int` (`CArg_Integer`); the default is 500.
-    let hitlist_size = i32::try_from(hitlist_size).unwrap_or(i32::MAX);
-    let mut prelim_hitlist_size = hitlist_size;
-    if composition_based_stats {
+) -> usize {
+    // The argument is an `int` (`CArg_Integer`, at most 2^31 - 1); the default is 500.
+    let hitlist_size = hitlist_size as u64;
+    let prelim_hitlist_size = if composition_based_stats {
         if crate::core::blast_hspstream::adaptive_cbs_environment() {
             if hitlist_size < 1000 {
-                prelim_hitlist_size = std::cmp::max(prelim_hitlist_size.wrapping_add(1000), 1500);
+                std::cmp::max(hitlist_size + 1000, 1500)
             } else {
-                prelim_hitlist_size = prelim_hitlist_size.wrapping_mul(2).wrapping_add(50);
+                hitlist_size.saturating_mul(2).saturating_add(50)
             }
         } else if hitlist_size <= 500 {
-            prelim_hitlist_size = 1050;
+            1050
         } else {
-            prelim_hitlist_size = prelim_hitlist_size.wrapping_mul(2).wrapping_add(50);
+            hitlist_size.saturating_mul(2).saturating_add(50)
         }
     } else if gapped_calculation {
-        prelim_hitlist_size = std::cmp::min(
-            std::cmp::max(prelim_hitlist_size.wrapping_mul(2), 10),
-            prelim_hitlist_size.wrapping_add(50),
-        );
-    }
-    prelim_hitlist_size
-}
-
-/// LOSAT's refusal of a hit list size whose preliminary size (`get_prelim_hitlist_size`, NCBI's
-/// `int`) is not positive, with which NCBI crashes (BLASTN, BLASTP, PSIBLAST, RPSBLAST, BLASTX
-/// and TBLASTN check it where NCBI would start the search). `max_target_seqs_given`: the size
-/// is `-max_target_seqs`, otherwise `-num_descriptions` / `-num_alignments` gave it.
-pub(crate) fn check_prelim_hitlist_size(
-    hitlist_size: usize,
-    max_target_seqs_given: bool,
-    composition_based_stats: bool,
-    gapped_calculation: bool,
-    program: &str,
-) -> anyhow::Result<()> {
-    if get_prelim_hitlist_size(hitlist_size, composition_based_stats, gapped_calculation) >= 1 {
-        return Ok(());
-    }
-    let what = if max_target_seqs_given {
-        format!("a -max_target_seqs of {hitlist_size}")
+        std::cmp::min(
+            std::cmp::max(hitlist_size.saturating_mul(2), 10),
+            hitlist_size.saturating_add(50),
+        )
     } else {
-        format!("a hit list size of {hitlist_size} (-num_descriptions / -num_alignments)")
+        hitlist_size
     };
-    anyhow::bail!(
-        "{what}, whose preliminary hit list size overflows NCBI BLAST+'s 32-bit int (NCBI crashes), is not supported by LOSAT's {program}"
-    )
+    usize::try_from(prelim_hitlist_size).unwrap_or(usize::MAX)
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1389-1403
-// ```c
-// static int s_EvalueComp(double evalue1, double evalue2)
-// {
-//     const double epsilon = 1.0e-180;
-//     if (evalue1 < epsilon && evalue2 < epsilon) { return 0; }
-//     if (evalue1 < evalue2) return -1;
-//     else if (evalue1 > evalue2) return 1;
-//     else return 0;
-// }
-// ```
-pub fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
-    const EPSILON: f64 = 1.0e-180;
-    if evalue1 < EPSILON && evalue2 < EPSILON {
-        Ordering::Equal
-    } else if evalue1 < evalue2 {
-        Ordering::Less
-    } else if evalue1 > evalue2 {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
-}
-
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1330-1353
-// ```c
-// int ScoreCompareHSPs(const void* h1, const void* h2) {
-//    if (0 == (result = BLAST_CMP(hsp2->score,          hsp1->score)) &&
-//        0 == (result = BLAST_CMP(hsp1->subject.offset, hsp2->subject.offset)) &&
-//        0 == (result = BLAST_CMP(hsp2->subject.end,    hsp1->subject.end)) &&
-//        0 == (result = BLAST_CMP(hsp1->query  .offset, hsp2->query  .offset))) {
-//        result = BLAST_CMP(hsp2->query.end, hsp1->query.end);
-//    }
-// }
-// ```
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1122-1132
-// ```c
-// if (hsp->query.frame != hsp->subject.frame) {
-//    *q_end = query_length - hsp->query.offset;
-//    *q_start = *q_end - hsp->query.end + hsp->query.offset + 1;
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1330-1353
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1122-1132
 pub fn score_compare_hsps(a: &BlastnHsp, b: &BlastnHsp) -> Ordering {
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1330-1353
-    // ```c
-    // if (0 == (result = BLAST_CMP(hsp2->score,          hsp1->score)) &&
-    //     0 == (result = BLAST_CMP(hsp1->subject.offset, hsp2->subject.offset)) &&
-    //     0 == (result = BLAST_CMP(hsp2->subject.end,    hsp1->subject.end)) &&
-    //     0 == (result = BLAST_CMP(hsp1->query  .offset, hsp2->query  .offset))) {
-    //     result = BLAST_CMP(hsp2->query.end, hsp1->query.end);
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1330-1353
     // ScoreCompareHSPs compares canonical internal offsets/endpoints directly (NCBI's `Int4`
     // offsets, which may lie outside the context: `BlastnHsp::internal_q_offset_0`).
     let (a_q_offset, a_q_end) = (a.internal_q_offset_0, a.internal_q_end_0);
@@ -785,19 +705,7 @@ pub fn score_compare_hsps(a: &BlastnHsp, b: &BlastnHsp) -> Ordering {
     b_q_end.cmp(&a_q_end)
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1414-1435
-// ```c
-// static int
-// s_EvalueCompareHSPs(const void* v1, const void* v2)
-// {
-//    BlastHSP* h1,* h2;
-//    int retval = 0;
-//    ...
-//    if ((retval = s_EvalueComp(h1->evalue, h2->evalue)) != 0)
-//       return retval;
-//    return ScoreCompareHSPs(v1, v2);
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1414-1435
 pub fn evalue_compare_hsps(a: &BlastnHsp, b: &BlastnHsp) -> Ordering {
     let cmp = evalue_comp(a.e_value, b.e_value);
     if cmp == Ordering::Equal {
@@ -807,16 +715,8 @@ pub fn evalue_compare_hsps(a: &BlastnHsp, b: &BlastnHsp) -> Ordering {
     }
 }
 
-// NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1379-1381
-// ```c
-// qsort(hsp_list->hsp_array, hsp_list->hspcnt, sizeof(BlastHSP*),
-//       ScoreCompareHSPs);
-// ```
-// NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1453-1454
-// ```c
-// qsort(hsp_list->hsp_array, hsp_list->hspcnt, sizeof(BlastHSP*),
-//       s_EvalueCompareHSPs);
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1379-1381
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1453-1454
 // Preserve NCBI's comparator and invocation timing while using one stable,
 // target-neutral Rust sort. Comparator-equal HSPs retain their incoming order.
 // NCBI sorts its array of HSP pointers; the HSPs are sorted through an order of
@@ -826,26 +726,11 @@ pub fn qsort_blastn_hsps_by(hsps: &mut [BlastnHsp], compare: BlastnHspCompare) {
         return;
     }
 
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1379-1381
-    // ```c
-    // qsort(hsp_list->hsp_array, hsp_list->hspcnt, sizeof(BlastHSP*),
-    //       ScoreCompareHSPs);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1379-1381
     crate::utils::x_order::x_sort_stable_by_order(hsps, compare);
 }
 
-// NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1374-1382
-// ```c
-// void Blast_HSPListSortByScore(BlastHSPList* hsp_list)
-// {
-//     if (!hsp_list || hsp_list->hspcnt <= 1)
-//         return;
-//     if (!Blast_HSPListIsSortedByScore(hsp_list)) {
-//         qsort(hsp_list->hsp_array, hsp_list->hspcnt, sizeof(BlastHSP*),
-//               ScoreCompareHSPs);
-//     }
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1374-1382
 pub fn sort_hsps_by_score(hsps: &mut [BlastnHsp]) {
     if hsps.len() <= 1 {
         return;
@@ -854,35 +739,12 @@ pub fn sort_hsps_by_score(hsps: &mut [BlastnHsp]) {
         .windows(2)
         .all(|pair| score_compare_hsps(&pair[0], &pair[1]) != Ordering::Greater);
     if !sorted {
-        // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1379-1381
-        // ```c
-        // qsort(hsp_list->hsp_array, hsp_list->hspcnt, sizeof(BlastHSP*),
-        //       ScoreCompareHSPs);
-        // ```
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1379-1381
         qsort_blastn_hsps_by(hsps, score_compare_hsps);
     }
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1437-1455
-// ```c
-// void Blast_HSPListSortByEvalue(BlastHSPList* hsp_list)
-// {
-//     if (hsp_list->hspcnt > 1) {
-//         Int4 index;
-//         BlastHSP** hsp_array = hsp_list->hsp_array;
-//         for (index = 0; index < hsp_list->hspcnt - 1; ++index) {
-//             if (s_EvalueCompareHSPs(&hsp_array[index],
-//                                     &hsp_array[index+1]) > 0) {
-//                 break;
-//             }
-//         }
-//         if (index < hsp_list->hspcnt - 1) {
-//             qsort(hsp_list->hsp_array, hsp_list->hspcnt,
-//                   sizeof(BlastHSP*), s_EvalueCompareHSPs);
-//         }
-//     }
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1437-1455
 pub fn sort_hsplist_by_evalue(list: &mut BlastnHspList) {
     if list.hsps.len() > 1 {
         let mut index = 0usize;
@@ -893,67 +755,24 @@ pub fn sort_hsplist_by_evalue(list: &mut BlastnHspList) {
             index += 1;
         }
         if index < list.hsps.len() - 1 {
-            // NCBI reference: /mnt/c/Users/genom/GitHub/ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1453-1454
-            // ```c
-            // qsort(hsp_list->hsp_array, hsp_list->hspcnt, sizeof(BlastHSP*),
-            //       s_EvalueCompareHSPs);
-            // ```
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1453-1454
             qsort_blastn_hsps_by(&mut list.hsps, evalue_compare_hsps);
         }
     }
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1739-1748
-// ```c
-// static double s_BlastGetBestEvalue(const BlastHSPList* hsp_list)
-// {
-//     double best_evalue = (double) INT4_MAX;
-//     for (index=0; index<hsp_list->hspcnt; index++)
-//         best_evalue = MIN(hsp_list->hsp_array[index]->evalue, best_evalue);
-//     return best_evalue;
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1739-1748
 pub fn update_best_evalue(list: &mut BlastnHspList) {
-    let mut best = i32::MAX as f64;
-    for hsp in &list.hsps {
-        if hsp.e_value < best {
-            best = hsp.e_value;
-        }
-    }
-    list.best_evalue = best;
+    list.best_evalue = crate::common::best_evalue(list.hsps.iter().map(|hsp| hsp.e_value));
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:2049-2067
-// ```c
-// Int2 Blast_TrimHSPListByMaxHsps(BlastHSPList* hsp_list,
-//                                const BlastHitSavingOptions* hit_options)
-// {
-//    if ((hsp_list == NULL) ||
-//        (hit_options->max_hsps_per_subject == 0) ||
-//        (hsp_list->hspcnt <= hit_options->max_hsps_per_subject))
-//       return 0;
-//    hsp_list->hspcnt = hsp_max;
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2049-2067
 // The filter of every program (`core::blast_hits::trim_by_max_hsps`).
 pub fn trim_by_max_hsps(list: &mut BlastnHspList, max_hsps_per_subject: usize) {
     crate::core::blast_hits::trim_by_max_hsps(&mut list.hsps, max_hsps_per_subject);
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3077-3106
-// ```c
-// static int s_EvalueCompareHSPLists(const void* v1, const void* v2)
-// {
-//    if (h1->hspcnt == 0 && h2->hspcnt == 0) return 0;
-//    else if (h1->hspcnt == 0) return 1;
-//    else if (h2->hspcnt == 0) return -1;
-//    if ((retval = s_EvalueComp(h1->best_evalue, h2->best_evalue)) != 0)
-//       return retval;
-//    if (h1->hsp_array[0]->score > h2->hsp_array[0]->score) return -1;
-//    if (h1->hsp_array[0]->score < h2->hsp_array[0]->score) return 1;
-//    return BLAST_CMP(h2->oid, h1->oid);
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3077-3106
 pub fn compare_hsp_lists<L: HitListEntry>(a: &L, b: &L) -> Ordering {
     if a.hsp_count() == 0 && b.hsp_count() == 0 {
         return Ordering::Equal;
@@ -976,25 +795,7 @@ pub fn compare_hsp_lists<L: HitListEntry>(a: &L, b: &L) -> Ordering {
     b.oid().cmp(&a.oid())
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1627-1650
-// ```c
-// static void
-// s_Heapify (char* base0, char* base, char* lim, char* last,
-//            size_t width, int (*compar )(const void*, const void* ))
-// {
-//    ...
-//    left_son = base0 + 2*(base-base0) + width;
-//    while (base <= lim) {
-//       ...
-//       large_son = (*compar)(left_son, left_son+width) >= 0 ?
-//          left_son : left_son+width;
-//       if ((*compar)(base, large_son) < 0) {
-//          ...
-//       } else
-//          break;
-//    }
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1626-1650
 fn heapify_hsplist_array<L: HitListEntry>(lists: &mut [L], start: usize, end: usize) {
     let mut root = start;
     loop {
@@ -1016,22 +817,7 @@ fn heapify_hsplist_array<L: HitListEntry>(lists: &mut [L], start: usize, end: us
     }
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1659-1676
-// ```c
-// static void
-// s_CreateHeap (void* b, size_t nel, size_t width,
-//    int (*compar )(const void*, const void* ))
-// {
-//    if (nel < 2)
-//       return;
-//    ...
-//    i = nel/2;
-//    for (base = &base0[(i - 1)*width]; i > 0; base = base - width) {
-//       s_Heapify(base0, base, lim, basef, width, compar);
-//       i--;
-//    }
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1659-1676
 fn create_hsplist_heap<L: HitListEntry>(lists: &mut [L]) {
     let nel = lists.len();
     if nel < 2 {
@@ -1045,18 +831,7 @@ fn create_hsplist_heap<L: HitListEntry>(lists: &mut [L]) {
 }
 
 impl<L: HitListEntry> HitList<L> {
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3125-3133
-    // ```c
-    // BlastHitList* Blast_HitListNew(Int4 hitlist_size)
-    // {
-    //    BlastHitList* new_hitlist = (BlastHitList*) calloc(1, sizeof(BlastHitList));
-    //    new_hitlist->hsplist_max = hitlist_size;
-    //    new_hitlist->low_score = INT4_MAX;
-    //    new_hitlist->hsplist_count = 0;
-    //    new_hitlist->hsplist_current = 0;
-    //    return new_hitlist;
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3125-3133
     pub fn new(hitlist_size: usize) -> Self {
         Self {
             hsplist_count: 0,
@@ -1069,26 +844,7 @@ impl<L: HitListEntry> HitList<L> {
         }
     }
 
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3219-3240
-    // ```c
-    // static Int2 s_Blast_HitListGrowHSPListArray(BlastHitList* hit_list)
-    // {
-    //     const int kStartValue = 100;
-    //     if (hit_list->hsplist_current >= hit_list->hsplist_max)
-    //        return 1;
-    //     if (hit_list->hsplist_current <= 0)
-    //        hit_list->hsplist_current = kStartValue;
-    //     else
-    //        hit_list->hsplist_current =
-    //           MIN(2*hit_list->hsplist_current, hit_list->hsplist_max);
-    //     hit_list->hsplist_array =
-    //        (BlastHSPList**) realloc(hit_list->hsplist_array,
-    //                                 hit_list->hsplist_current*sizeof(BlastHSPList*));
-    //     if (hit_list->hsplist_array == NULL)
-    //        return BLASTERR_MEMORY;
-    //     return 0;
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3219-3240
     fn grow_hsplist_array(&mut self) -> bool {
         const K_START_VALUE: usize = 100;
         if self.hsplist_current >= self.hsplist_max {
@@ -1123,24 +879,7 @@ impl<L: HitListEntry> HitList<L> {
         }
     }
 
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3196-3209
-    // ```c
-    // static void
-    // s_BlastHitListInsertHSPListInHeap(BlastHitList* hit_list,
-    //                                  BlastHSPList* hsp_list)
-    // {
-    //       Blast_HSPListFree(hit_list->hsplist_array[0]);
-    //       hit_list->hsplist_array[0] = hsp_list;
-    //       if (hit_list->hsplist_count >= 2) {
-    //          s_Heapify((char*)hit_list->hsplist_array, (char*)hit_list->hsplist_array,
-    //                  (char*)&hit_list->hsplist_array[hit_list->hsplist_count/2 - 1],
-    //                  (char*)&hit_list->hsplist_array[hit_list->hsplist_count-1],
-    //                  sizeof(BlastHSPList*), s_EvalueCompareHSPLists);
-    //       }
-    //       hit_list->worst_evalue = hit_list->hsplist_array[0]->best_evalue;
-    //       hit_list->low_score = hit_list->hsplist_array[0]->hsp_array[0]->score;
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3195-3209
     fn insert_hsplist_in_heap(&mut self, hsp_list: L) {
         if self.hsplist_array.is_empty() {
             self.hsplist_array.push(hsp_list);
@@ -1159,46 +898,7 @@ impl<L: HitListEntry> HitList<L> {
         }
     }
 
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3243-3297
-    // ```c
-    // Int2 Blast_HitListUpdate(BlastHitList* hit_list, BlastHSPList* hsp_list)
-    // {
-    //    hsp_list->best_evalue = s_BlastGetBestEvalue(hsp_list);
-    //    if (hit_list->hsplist_count < hit_list->hsplist_max) {
-    //       if (hit_list->hsplist_current == hit_list->hsplist_count)
-    //       {
-    //          Int2 status = s_Blast_HitListGrowHSPListArray(hit_list);
-    //          if (status)
-    //            return status;
-    //       }
-    //       hit_list->hsplist_array[hit_list->hsplist_count++] = hsp_list;
-    //       hit_list->worst_evalue =
-    //          MAX(hsp_list->best_evalue, hit_list->worst_evalue);
-    //       hit_list->low_score =
-    //          MIN(hsp_list->hsp_array[0]->score, hit_list->low_score);
-    //    } else {
-    //       if (!hit_list->heapified) {
-    //           for (index =0; index < hit_list->hsplist_count; index++) {
-    //               Blast_HSPListSortByEvalue(hit_list->hsplist_array[index]);
-    //               hit_list->hsplist_array[index]->best_evalue =
-    //                   s_BlastGetBestEvalue(hit_list->hsplist_array[index]);
-    //           }
-    //           s_CreateHeap(hit_list->hsplist_array, hit_list->hsplist_count,
-    //                        sizeof(BlastHSPList*), s_EvalueCompareHSPLists);
-    //           hit_list->heapified = TRUE;
-    //       }
-    //       Blast_HSPListSortByEvalue(hsp_list);
-    //       hsp_list->best_evalue = s_BlastGetBestEvalue(hsp_list);
-    //       evalue_order = s_EvalueCompareHSPLists(&(hit_list->hsplist_array[0]), &hsp_list);
-    //       if (evalue_order < 0) {
-    //          Blast_HSPListFree(hsp_list);
-    //       } else {
-    //          s_BlastHitListInsertHSPListInHeap(hit_list, hsp_list);
-    //       }
-    //    }
-    //    return 0;
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3243-3298
     pub fn update(&mut self, mut hsp_list: L) {
         hsp_list.update_best_evalue();
 
@@ -1209,9 +909,11 @@ impl<L: HitListEntry> HitList<L> {
             self.x_room_for_one();
             self.hsplist_array.push(hsp_list);
             self.hsplist_count += 1;
-            self.worst_evalue = self
-                .worst_evalue
-                .max(self.hsplist_array.last().unwrap().best_evalue());
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3263-3264
+            self.worst_evalue = crate::common::ncbi_max_evalue(
+                self.hsplist_array.last().unwrap().best_evalue(),
+                self.worst_evalue,
+            );
             if let Some(score) = self.hsplist_array.last().unwrap().first_score() {
                 self.low_score = self.low_score.min(score);
             }
@@ -1235,20 +937,29 @@ impl<L: HitListEntry> HitList<L> {
         }
     }
 
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3172-3187
-    // ```c
-    // static void s_BlastHitListPurge(BlastHitList* hit_list)
-    // {
-    //    if (!hit_list) return;
-    //    hsplist_count = hit_list->hsplist_count;
-    //    for (index = 0; index < hsplist_count &&
-    //            hit_list->hsplist_array[index]->hspcnt > 0; ++index);
-    //    hit_list->hsplist_count = index;
-    //    for ( ; index < hsplist_count; ++index) {
-    //       Blast_HSPListFree(hit_list->hsplist_array[index]);
-    //    }
-    // }
-    // ```
+    /// The hit list that the best hit filter's final step (`s_BlastHSPBestHitFinal`) makes of one
+    /// query's kept lists: the lists (with their best e-values) sorted by e-value, then saved into
+    /// a hit list of `prelim_hitlist_size` subjects, which keeps the lists of the best e-values
+    /// when there are more (`Blast_HitListUpdate`). The writer and the pipe of every program whose
+    /// lists are these hit lists (blastn, tblastx) end here.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_besthit.c:207-221
+    pub(crate) fn best_hit_final(mut lists: Vec<L>, prelim_hitlist_size: usize) -> Self {
+        for list in &mut lists {
+            list.update_best_evalue();
+        }
+        // `Blast_HitListSortByEvalue`: no list is empty.
+        if lists.len() > 1 {
+            lists.sort_by(compare_hsp_lists);
+        }
+        let mut hit_list = Self::new(prelim_hitlist_size);
+        for list in lists {
+            hit_list.update(list);
+        }
+        hit_list
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3172-3187
     fn purge(&mut self) {
         let mut index = 0usize;
         while index < self.hsplist_count {
@@ -1261,18 +972,7 @@ impl<L: HitListEntry> HitList<L> {
         self.hsplist_array.truncate(index);
     }
 
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3331-3337
-    // ```c
-    // Int2 Blast_HitListSortByEvalue(BlastHitList* hit_list)
-    // {
-    //    if (hit_list && hit_list->hsplist_count > 1) {
-    //       qsort(hit_list->hsplist_array, hit_list->hsplist_count,
-    //             sizeof(BlastHSPList*), s_EvalueCompareHSPLists);
-    //    }
-    //    s_BlastHitListPurge(hit_list);
-    //    return 0;
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3328-3337
     pub fn sort_by_evalue(&mut self) {
         if self.hsplist_count > 1 {
             self.hsplist_array.sort_by(compare_hsp_lists);
@@ -1280,34 +980,8 @@ impl<L: HitListEntry> HitList<L> {
         self.purge();
     }
 
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_traceback.c:877-892
-    // ```c
-    // static void s_BlastPruneExtraHits(BlastHSPResults* results, Int4 hitlist_size)
-    // {
-    //    for (subject_index = hitlist_size;
-    //         subject_index < hit_list->hsplist_count; ++subject_index) {
-    //       hit_list->hsplist_array[subject_index] =
-    //       Blast_HSPListFree(hit_list->hsplist_array[subject_index]);
-    //    }
-    //    hit_list->hsplist_count = MIN(hit_list->hsplist_count, hitlist_size);
-    // }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:877-892
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1700-1707, 1768-1772
-    // ```c
-    //                 if (hsp_list->hspcnt == 0) {
-    //                     hsp_list = Blast_HSPListFree(hsp_list);
-    //                 }
-    //                 else {
-    //                     Blast_HSPResultsInsertHSPList(thread_data->tld[tid]->results, hsp_list,
-    //                                   hit_params->options->hitlist_size);
-    //                 }
-    //     ...
-    //     /* Re-sort the hit lists according to their best e-values, because they
-    //        could have changed. Only do this for a database search. */
-    //     if (BlastSeqSrcGetTotLen(seq_src) > 0) {
-    //         Blast_HSPResultsSortByEvalue(results);
-    //     }
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:591-608 (the traceback
     // reads the preliminary lists by OID, `BlastHSPStreamBatchRead`) and
     // c++/src/algo/blast/core/blast_traceback_mt_priv.c:173-188 (one thread's hit list is moved
@@ -1347,21 +1021,12 @@ impl<L: HitListEntry> HitList<L> {
 /// Write BLASTN hit lists to an existing writer. `epilog` is `Some(n)` when NCBI's epilog
 /// (`PrintEpilog`) follows these reports, `n` being the number of queries that the search's
 /// reports formatted (outfmt 7's last line); `None` without it (an error in a later query batch).
+/// `Some` where a row stops where NCBI has no result (`write_query_rows`): the bytes before the
+/// stop are written, and the caller ends the run (`report::tabular::row_stop_end`).
 ///
-/// NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1100-1108
-/// ```c
-/// void CBlastTabularInfo::Print()
-/// {
-///     ITERATE(list<ETabularField>, iter, m_FieldsToShow) {
-///         if (iter != m_FieldsToShow.begin())
-///             m_Ostream << m_FieldDelimiter;
-///         x_PrintField(*iter);
-///     }
-///     m_Ostream << "\n";
-/// }
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
 #[allow(clippy::too_many_arguments)]
-pub fn write_output_blastn_hitlists_to_writer<W: Write>(
+pub fn write_output_blastn_hitlists_to_writer<W: crate::report::ostream::ReportWrite>(
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut W,
     query_ids: &[Arc<[u8]>],
@@ -1369,17 +1034,15 @@ pub fn write_output_blastn_hitlists_to_writer<W: Write>(
     loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
     query_titles: &[Arc<[u8]>],
-    subject_title: &str,
+    subject_title: &[u8],
     unsearched: &[bool],
     epilog: Option<usize>,
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
-) -> io::Result<()> {
+    left_of_record: Option<(&crate::blastinput::seq_range::Placements, bool)>,
+) -> io::Result<Option<crate::report::tabular::RowStop>> {
     let config = OutputConfig::ncbi_compat();
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:1411
-    // ```c
-    // CBlastFormat::PrintOneResultSet(const blast::CSearchResults& results,
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // The rows are printed in the order of the final HSP list, so a running count is
     // each row's HSP index.
     let mut hsp_index: HspIndex = 0;
@@ -1395,7 +1058,7 @@ pub fn write_output_blastn_hitlists_to_writer<W: Write>(
             Some(warnings) => warnings.subject_read(q_idx, s_idx, writer),
             None => Ok(()),
         };
-        write_query_rows(
+        let written = write_query_rows(
             writer,
             q_idx,
             hit_list_opt.as_ref(),
@@ -1410,25 +1073,43 @@ pub fn write_output_blastn_hitlists_to_writer<W: Write>(
             &mut hsp_index,
             probe.as_deref_mut(),
             &mut read,
-        )?;
+            left_of_record,
+        );
+        let stop = match written {
+            Ok(stop) => stop,
+            Err(error) => {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:124-127
+                // `~CBlastTabularInfo()` flushes the stream as the exception unwinds out of
+                // `CBlastFormat::PrintOneResultSet`, and no later subject is read.
+                if crate::ncbi_exception::NcbiException::of_io_error(&error).is_some() {
+                    writer.ncbi_flush()?;
+                    if let Some(warnings) = warnings.as_deref_mut() {
+                        warnings.end_run();
+                    }
+                }
+                return Err(error);
+            }
+        };
+        if let Some(stop) = stop {
+            return Ok(Some(stop));
+        }
+        // `~CBlastTabularInfo` of the query's report flushes the stream.
+        writer.ncbi_flush()?;
     }
-    write_tabular_epilog(writer, output_format, epilog)
+    write_tabular_epilog(writer, output_format, epilog)?;
+    Ok(None)
 }
 
 /// One query's lines of `write_output_blastn_hitlists_to_writer` (outfmt 7's header, then one row
 /// per HSP of its final hit list), without the warnings that come before them. `hsp_index` counts
 /// the rows written so far (the format observer's HSP index). The EXPERIMENT LOSAT_X_BNTABPAR
 /// (`x_tab_par.rs`) formats pieces of queries into buffers with `write_query_header` and
-/// `write_hsp_rows`, the two parts of this function, on the search's pool.
+/// `write_hsp_rows`, the two parts of this function, on the search's pool, where no row can stop.
+/// A row where NCBI has no result (`report::tabular::TabularRows::default_stop`: a subject whose
+/// id fails, or whose load throws at the query's first row) is written up to its stop, and its
+/// `RowStop` returned.
 ///
-/// NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:828-832
-/// ```c
-/// ITERATE(CSeq_align_set::Tdata, itr, copy_aln_set.Get()) {
-///         const CSeq_align& s = **itr;
-///         tabinfo.SetFields(s, *m_Scope, &m_ScoringMatrix);
-///         tabinfo.Print();
-/// }
-/// ```
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:828-832
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_query_rows<W: Write>(
     writer: &mut W,
@@ -1439,13 +1120,14 @@ pub(crate) fn write_query_rows<W: Write>(
     loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
     query_titles: &[Arc<[u8]>],
-    subject_title: &str,
+    subject_title: &[u8],
     unsearched: &[bool],
     config: &OutputConfig,
     hsp_index: &mut HspIndex,
     mut probe: Option<&mut FormatProbe<'_>>,
     read: crate::report::query_warnings::SubjectReadHook<'_, W>,
-) -> io::Result<()> {
+    left_of_record: Option<(&crate::blastinput::seq_range::Placements, bool)>,
+) -> io::Result<Option<crate::report::tabular::RowStop>> {
     write_query_header(
         writer,
         q_idx,
@@ -1457,7 +1139,7 @@ pub(crate) fn write_query_rows<W: Write>(
     )?;
     let hit_list = match hit_list_opt {
         Some(value) => value,
-        None => return Ok(()),
+        None => return Ok(None),
     };
     // The query's formatter is new: its rows keep no subject before the first one that loads
     // it (`TabularRows`).
@@ -1469,15 +1151,28 @@ pub(crate) fn write_query_rows<W: Write>(
         // The subject's load throws where the query's batch has its prefetch off
         // (`report::db_subject::HitLoads`): each row is written as the catch leaves it
         // (`TabularRows::write_thrown_default`).
-        if loads.thrown(first.s_idx as usize).is_some() {
+        let thrown = loads.thrown(first.s_idx as usize).is_some();
+        // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
+        let failure = crate::algorithm::common::tabular::default_failure(
+            subject_ids,
+            thrown,
+            first.s_idx as usize,
+        );
+        if thrown {
             for hsp in &hsp_list.hsps {
+                let query_id = query_ids
+                    .get(hsp.q_idx as usize)
+                    .map_or(&b"unknown"[..], |id| id.as_ref());
+                if let Some((written, stop)) =
+                    rows.default_stop(query_id, failure, hsp.s_idx as usize)
+                {
+                    writer.write_all(&written)?;
+                    return Ok(Some(stop));
+                }
                 if let Some(probe) = probe.as_mut() {
                     writer.flush()?;
                     probe.begin(*hsp_index);
                 }
-                let query_id = query_ids
-                    .get(hsp.q_idx as usize)
-                    .map_or(&b"unknown"[..], |id| id.as_ref());
                 rows.write_thrown_default(
                     writer,
                     query_id,
@@ -1495,12 +1190,16 @@ pub(crate) fn write_query_rows<W: Write>(
             continue;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
-        // ```c++
-        //        		const CBioseq_Handle& subject_bh =
-        //                 scope.GetBioseqHandle(align.GetSeq_id(1));
-        // ```
         // Every row of BLASTN's tables reads its subject: the first loads it.
         read(hsp_list.oid, writer)?;
+        // A subject whose id fails stops at its first row.
+        let query_id = query_ids
+            .get(first.q_idx as usize)
+            .map_or(&b"unknown"[..], |id| id.as_ref());
+        if let Some((written, stop)) = rows.default_stop(query_id, failure, first.s_idx as usize) {
+            writer.write_all(&written)?;
+            return Ok(Some(stop));
+        }
         rows.found(first.s_idx as usize);
         write_hsp_rows(
             writer,
@@ -1510,9 +1209,10 @@ pub(crate) fn write_query_rows<W: Write>(
             config,
             hsp_index,
             probe.as_deref_mut(),
+            left_of_record,
         )?;
     }
-    Ok(())
+    Ok(None)
 }
 
 /// outfmt 7's header lines of query `q_idx` (nothing for outfmt 6), the first lines of
@@ -1523,7 +1223,7 @@ pub(crate) fn write_query_header<W: Write>(
     hit_list_opt: Option<&BlastnHitList>,
     output_format: BlastnOutputFormat,
     query_titles: &[Arc<[u8]>],
-    subject_title: &str,
+    subject_title: &[u8],
     unsearched: &[bool],
 ) -> io::Result<()> {
     if output_format == BlastnOutputFormat::TabularWithComments {
@@ -1553,27 +1253,32 @@ pub(crate) fn write_hsp_rows<W: Write>(
     config: &OutputConfig,
     hsp_index: &mut HspIndex,
     mut probe: Option<&mut FormatProbe<'_>>,
+    left_of_record: Option<(&crate::blastinput::seq_range::Placements, bool)>,
 ) -> io::Result<()> {
     for hsp in hsps {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-1060
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:753-755
+        // Default `std` tabular fields include `pident`/`length`/`mismatch`/`gapopen`, so a `-db`
+        // HSP starting left of its query record throws `CAlnVec::x_GetSeqRightSeg()` here after
+        // earlier rows have been written.
+        if let Some((placements, ungapped)) = left_of_record {
+            if hsp.starts_left_of_record(placements.offset(hsp.q_idx as usize), ungapped) {
+                return Err(
+                    crate::report::serial::seqalign::aln_vec_row_gaps_only(0, false)
+                        .into_io_error(),
+                );
+            }
+        }
         let query_id = query_ids
             .get(hsp.q_idx as usize)
             .map(|id| id.as_ref())
             .unwrap_or(b"unknown");
-        // A failed lookup's rows are refused before (`check_failed_lookups`).
+        // A subject whose lookup fails stops at its first row (`write_query_rows`).
         let subject_id = subject_ids
             .get(hsp.s_idx as usize)
             .map(|id| id.as_deref().unwrap_or_default())
             .unwrap_or(b"unknown");
-        // NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1100-1108
-        // ```c
-        // ITERATE(list<ETabularField>, iter, m_FieldsToShow) {
-        //     // Add tab in front of field, except for the first field.
-        //     if (iter != m_FieldsToShow.begin())
-        //         m_Ostream << m_FieldDelimiter;
-        //     x_PrintField(*iter);
-        // }
-        // m_Ostream << "\n";
-        // ```
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
         if blastn_trace::should_trace_range(
             "hitlist",
             hsp.q_idx * 2 + if hsp.query_frame < 0 { 1 } else { 0 },
@@ -1606,18 +1311,7 @@ pub(crate) fn write_hsp_rows<W: Write>(
                 ),
             );
         }
-        // NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1100-1108
-        // ```c
-        // void CBlastTabularInfo::Print()
-        // {
-        //     ITERATE(list<ETabularField>, iter, m_FieldsToShow) {
-        //         if (iter != m_FieldsToShow.begin())
-        //             m_Ostream << m_FieldDelimiter;
-        //         x_PrintField(*iter);
-        //     }
-        //     m_Ostream << "\n";
-        // }
-        // ```
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
         // One printed row is one HSP; the probe marks it without changing it.
         if let Some(probe) = probe.as_mut() {
             writer.flush()?;
@@ -1650,464 +1344,25 @@ pub(crate) fn write_hsp_rows<W: Write>(
 }
 
 /// The line after the last query's lines (outfmt 7's count of queries, when `epilog`).
-pub(crate) fn write_tabular_epilog<W: Write>(
+pub(crate) fn write_tabular_epilog<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     output_format: BlastnOutputFormat,
     epilog: Option<usize>,
 ) -> io::Result<()> {
     // `PrintEpilog` writes the last line; an error in a later query batch skips it.
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:1429-1430
-    // ```c
-    //     // Used with tabular output to print number of searches formatted at end.
-    //     m_QueriesFormatted++;
-    // ```
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:2233-2235
-    // ```c
-    //     if (m_FormatType == CFormattingArgs::eTabularWithComments) {
-    //         CBlastTabularInfo tabinfo(m_Outfile, m_CustomOutputFormatSpec);
-    //         tabinfo.PrintNumProcessed(m_QueriesFormatted);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1429-1430
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2235
     // The count is that of every query the search's reports formatted (`epilog`).
     if let (BlastnOutputFormat::TabularWithComments, Some(num_queries)) = (output_format, epilog) {
-        // NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1324
-        // ```c
-        // m_Ostream << "# BLAST processed " << num_queries << " queries\n";
-        // ```
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1324
         writeln!(writer, "# BLAST processed {} queries", num_queries)?;
+        // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
+        writer.ncbi_flush()?;
     }
 
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // NCBI reference: ncbi-blast/c++/include/algo/blast/core/blast_hits.h:125-148
-    // ```c
-    // typedef struct BlastHSP {
-    //    Int4 score;
-    //    double evalue;
-    //    BlastSeg query;
-    //    BlastSeg subject;
-    //    Int4 context;
-    // } BlastHSP;
-    // ```
-    fn make_hsp(e_value: f64, raw_score: i32, s_idx: u32) -> BlastnHsp {
-        BlastnHsp {
-            identity: 0.0,
-            length: 0,
-            mismatch: 0,
-            gapopen: 0,
-            q_start: 1,
-            q_end: 1,
-            s_start: 1,
-            s_end: 1,
-            e_value,
-            bit_score: 0.0,
-            num_ident: 0,
-            query_frame: 1,
-            query_length: 1,
-            q_idx: 0,
-            s_idx,
-            raw_score,
-            internal_q_offset_0: 0,
-            internal_q_end_0: 1,
-            internal_s_offset_0: 0,
-            internal_s_end_0: 1,
-            internal_query_context_offset: 0,
-            gap_info: None,
-            num_positives: 0,
-        }
-    }
-
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1330-1353
-    // ```c
-    // if (0 == (result = BLAST_CMP(hsp2->score, hsp1->score)) && ...) {
-    //     result = BLAST_CMP(hsp2->query.end, hsp1->query.end);
-    // }
-    // return result;
-    // ```
-    #[test]
-    fn stable_hsp_sort_preserves_comparator_equal_input_order() {
-        let mut hsps = vec![
-            make_hsp(1.0, 100, 7),
-            make_hsp(1.0, 100, 3),
-            make_hsp(1.0, 100, 9),
-        ];
-
-        qsort_blastn_hsps_by(&mut hsps, |_, _| Ordering::Equal);
-
-        assert_eq!(
-            hsps.iter().map(|hsp| hsp.s_idx).collect::<Vec<_>>(),
-            vec![7, 3, 9]
-        );
-    }
-
-    #[test]
-    fn test_prelim_hitlist_size_gapped() {
-        // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:43-70
-        // ```c
-        // else if (gapped_calculation) {
-        //      prelim_hitlist_size = MIN(MAX(2 * prelim_hitlist_size, 10),
-        //                               prelim_hitlist_size + 50);
-        // }
-        // ```
-        assert_eq!(get_prelim_hitlist_size(1, false, true), 10);
-        // NCBI's Int4 arithmetic wraps (blast_hits.c:68).
-        assert_eq!(get_prelim_hitlist_size(1 << 30, false, true), 10);
-        assert_eq!(
-            get_prelim_hitlist_size((1 << 30) - 1, false, true),
-            (1 << 30) + 49
-        );
-        assert!(get_prelim_hitlist_size(i32::MAX as usize - 49, false, true) < 0);
-        assert_eq!(get_prelim_hitlist_size(30, false, true), 60);
-        assert_eq!(get_prelim_hitlist_size(1000, false, true), 1050);
-    }
-
-    // NCBI unit test (598d8ae6): c++/src/algo/blast/unit_tests/api/blasthits_unit_test.cpp:1258-1292 testSBlastHitsParamsUngapped
-    // NCBI's case is a blastp search with `gapped_calculation = FALSE` and the default hit list
-    // size; the function is the same one (`GetPrelimHitlistSize`), which keeps the hit list size
-    // for an ungapped search.
-    #[test]
-    fn ungapped_prelim_hitlist_size_is_the_hit_list_size() {
-        assert_eq!(get_prelim_hitlist_size(500, false, false), 500);
-        assert_eq!(get_prelim_hitlist_size(1, false, false), 1);
-        assert_eq!(
-            get_prelim_hitlist_size(i32::MAX as usize, false, false),
-            i32::MAX
-        );
-        // A gapped search adds 50 (testSBlastHitsParamsGapped).
-        assert_eq!(get_prelim_hitlist_size(500, false, true), 550);
-    }
-
-    #[test]
-    fn test_hitlist_update_keeps_best() {
-        // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3243-3297
-        // ```c
-        // if (hit_list->hsplist_count < hit_list->hsplist_max) { ... }
-        // else {
-        //    if (!hit_list->heapified) { ... }
-        //    evalue_order = s_EvalueCompareHSPLists(&(hit_list->hsplist_array[0]), &hsp_list);
-        //    if (evalue_order < 0) { Blast_HSPListFree(hsp_list); }
-        //    else { s_BlastHitListInsertHSPListInHeap(hit_list, hsp_list); }
-        // }
-        // ```
-        let mut hit_list = BlastnHitList::new(1);
-
-        let hsp_list_a = BlastnHspList {
-            oid: 10,
-            query_index: 0,
-            hsps: vec![make_hsp(5.0, 50, 10)],
-            best_evalue: i32::MAX as f64,
-        };
-        hit_list.update(hsp_list_a);
-        assert_eq!(hit_list.hsplist_count, 1);
-        assert_eq!(hit_list.hsplist_array[0].oid, 10);
-
-        let hsp_list_b = BlastnHspList {
-            oid: 20,
-            query_index: 0,
-            hsps: vec![make_hsp(1.0, 80, 20)],
-            best_evalue: i32::MAX as f64,
-        };
-        hit_list.update(hsp_list_b);
-        assert_eq!(hit_list.hsplist_count, 1);
-        assert_eq!(hit_list.hsplist_array[0].oid, 20);
-
-        let hsp_list_c = BlastnHspList {
-            oid: 30,
-            query_index: 0,
-            hsps: vec![make_hsp(10.0, 40, 30)],
-            best_evalue: i32::MAX as f64,
-        };
-        hit_list.update(hsp_list_c);
-        assert_eq!(hit_list.hsplist_count, 1);
-        assert_eq!(hit_list.hsplist_array[0].oid, 20);
-    }
-
-    fn make_list(oid: u32, hsps: &[(f64, i32)]) -> BlastnHspList {
-        BlastnHspList {
-            oid,
-            query_index: 0,
-            hsps: hsps
-                .iter()
-                .map(|&(e_value, score)| make_hsp(e_value, score, oid))
-                .collect(),
-            best_evalue: i32::MAX as f64,
-        }
-    }
-
-    fn list_oids(hit_list: &BlastnHitList) -> Vec<u32> {
-        hit_list.hsplist_array.iter().map(|list| list.oid).collect()
-    }
-
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3095-3106
-    // ```c
-    //    if ((retval = s_EvalueComp(h1->best_evalue,
-    //                                    h2->best_evalue)) != 0)
-    //       return retval;
-    //
-    //    if (h1->hsp_array[0]->score > h2->hsp_array[0]->score)
-    //       return -1;
-    //    if (h1->hsp_array[0]->score < h2->hsp_array[0]->score)
-    //       return 1;
-    //
-    //    /* In case of equal best E-values and scores, order will be determined
-    //       by ordinal ids of the subject sequences */
-    //    return BLAST_CMP(h2->oid, h1->oid);
-    // ```
-    // An equal list replaces the heap root (`evalue_order < 0` frees only a worse one,
-    // blast_hits.c:3285-3291), so equal lists keep the higher ordinal ids, first.
-    #[test]
-    fn hit_list_equal_evalue_and_score_keeps_higher_oids() {
-        let mut hit_list = BlastnHitList::new(3);
-        for oid in 0..10 {
-            hit_list.update(make_list(oid, &[(1e-10, 100)]));
-        }
-        assert!(hit_list.heapified);
-        hit_list.sort_by_evalue();
-        assert_eq!(list_oids(&hit_list), vec![9, 8, 7]);
-    }
-
-    // NCBI 2.17.0 blastp -comp_based_stats 0 over `LENGTH 0` (probe p5_L0#57 of line RG D1a-3):
-    // without the final sort, a full hit list keeps the heap's order of the lists inserted by OID.
-    // Here: lists come in any order; the traceback order inserts them by OID into a hit list of
-    // 3 (the fourth list heapifies it, worst first), and drops the lists without HSPs.
-    #[test]
-    fn traceback_order_inserts_by_oid_then_keeps_the_heap() {
-        let mut hit_list = BlastnHitList::new(10);
-        for (oid, score) in [(4, 40), (1, 10), (3, 30), (0, 50), (2, 20)] {
-            hit_list.update(make_list(oid, &[(10f64.powi(-score), score)]));
-        }
-        hit_list.update(BlastnHspList {
-            oid: 5,
-            query_index: 0,
-            hsps: Vec::new(),
-            best_evalue: 0.0,
-        });
-        let mut fits = hit_list.clone();
-        fits.put_in_traceback_order(10);
-        assert_eq!(list_oids(&fits), vec![0, 1, 2, 3, 4]);
-        hit_list.put_in_traceback_order(3);
-        assert!(hit_list.heapified);
-        // OIDs 0, 1, 2 come first; 3 replaces the root (OID 1, score 10), the heap of 0, 3, 2
-        // has 2 (score 20) at its root; 4 replaces it.
-        let mut reference = BlastnHitList::new(3);
-        for oid in 0..5 {
-            let score = [50, 10, 20, 30, 40][oid as usize];
-            reference.update(make_list(oid, &[(10f64.powi(-score), score)]));
-        }
-        assert_eq!(list_oids(&hit_list), list_oids(&reference));
-        assert_eq!(hit_list.hsplist_array[0].oid, 3);
-    }
-
-    // LOSAT_X_BNHLGROW (on unless `0`): the array doubles from 4 as lists come and never holds
-    // more room than NCBI's array (`hsplist_current`: 100, 200, then `hsplist_max`); without the
-    // switch it is reserved to that size when a list comes.
-    #[test]
-    fn hit_list_array_grows_as_lists_come_within_ncbi_array_size() {
-        let grows = x_bnhlgrow();
-        let mut hit_list = BlastnHitList::new(250);
-        let mut rooms = Vec::new();
-        for oid in 0..600 {
-            hit_list.update(make_list(oid, &[(1e-10, 100 + (oid % 13) as i32)]));
-            let room = hit_list.hsplist_array.capacity();
-            assert!(room >= hit_list.hsplist_count, "list {oid}");
-            if grows {
-                assert!(room <= hit_list.hsplist_current, "list {oid}: {room}");
-            }
-            rooms.push(room);
-        }
-        assert!(hit_list.heapified);
-        assert_eq!(hit_list.hsplist_count, 250);
-        if grows {
-            assert_eq!(
-                [rooms[0], rooms[3], rooms[4], rooms[64], rooms[99], rooms[100], rooms[200]],
-                [4, 4, 8, 100, 100, 200, 250]
-            );
-        } else {
-            assert_eq!([rooms[0], rooms[100]], [100, 200]);
-        }
-    }
-
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1392-1395
-    // ```c
-    //     const double epsilon = 1.0e-180;
-    //     if (evalue1 < epsilon && evalue2 < epsilon) {
-    //         return 0;
-    //     }
-    // ```
-    #[test]
-    fn hit_list_evalues_below_1e180_compare_equal() {
-        let mut hit_list = BlastnHitList::new(1);
-        hit_list.update(make_list(1, &[(1e-200, 50)]));
-        hit_list.update(make_list(2, &[(1e-190, 60)]));
-        assert_eq!(list_oids(&hit_list), vec![2]);
-        let mut hit_list = BlastnHitList::new(1);
-        hit_list.update(make_list(1, &[(1e-100, 50)]));
-        hit_list.update(make_list(2, &[(1e-90, 60)]));
-        assert_eq!(list_oids(&hit_list), vec![1]);
-    }
-
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3099-3102
-    // ```c
-    //    if (h1->hsp_array[0]->score > h2->hsp_array[0]->score)
-    //       return -1;
-    //    if (h1->hsp_array[0]->score < h2->hsp_array[0]->score)
-    //       return 1;
-    // ```
-    #[test]
-    fn hit_list_equal_evalue_higher_first_score_wins() {
-        let mut hit_list = BlastnHitList::new(1);
-        hit_list.update(make_list(5, &[(1e-5, 40)]));
-        hit_list.update(make_list(1, &[(1e-5, 41)]));
-        assert_eq!(list_oids(&hit_list), vec![1]);
-        hit_list.update(make_list(9, &[(1e-5, 40)]));
-        assert_eq!(list_oids(&hit_list), vec![1]);
-    }
-
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3276-3287
-    // ```c
-    //           s_CreateHeap(hit_list->hsplist_array, hit_list->hsplist_count,
-    //                        sizeof(BlastHSPList*), s_EvalueCompareHSPLists);
-    //           hit_list->heapified = TRUE;
-    //       }
-    //       ...
-    //       evalue_order = s_EvalueCompareHSPLists(&(hit_list->hsplist_array[0]), &hsp_list);
-    //       if (evalue_order < 0) {
-    // ```
-    #[test]
-    fn hit_list_heap_keeps_the_best_lists_in_comparator_order() {
-        let keys: Vec<(u32, f64, i32)> = (0..40u32)
-            .map(|oid| {
-                let e_value = [1e-30, 1e-10, 1e-3, 0.5, 2.0][(oid * 7 % 5) as usize];
-                (oid, e_value, 30 + (oid * 13 % 11) as i32)
-            })
-            .collect();
-        let mut hit_list = BlastnHitList::new(7);
-        for &(oid, e_value, score) in &keys {
-            hit_list.update(make_list(oid, &[(e_value, score)]));
-        }
-        hit_list.sort_by_evalue();
-        let mut all: Vec<BlastnHspList> = keys
-            .iter()
-            .map(|&(oid, e_value, score)| {
-                let mut list = make_list(oid, &[(e_value, score)]);
-                list.update_best_evalue();
-                list
-            })
-            .collect();
-        all.sort_by(compare_hsp_lists);
-        let best: Vec<u32> = all.iter().take(7).map(|list| list.oid).collect();
-        assert_eq!(list_oids(&hit_list), best);
-    }
-
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3267-3283
-    // ```c
-    // if (!hit_list->heapified) {
-    //     for (index =0; index < hit_list->hsplist_count; index++) {
-    //         Blast_HSPListSortByEvalue(hit_list->hsplist_array[index]);
-    //         hit_list->hsplist_array[index]->best_evalue =
-    //             s_BlastGetBestEvalue(hit_list->hsplist_array[index]);
-    //     }
-    // ```
-    #[test]
-    fn hit_list_heapify_sorts_each_list_by_evalue() {
-        let mut hit_list = BlastnHitList::new(1);
-        hit_list.update(make_list(3, &[(1e-3, 10), (1e-20, 50)]));
-        assert_eq!(hit_list.hsplist_array[0].hsps[0].raw_score, 10);
-        hit_list.update(make_list(4, &[(1e-2, 70)]));
-        assert!(hit_list.heapified);
-        assert_eq!(list_oids(&hit_list), vec![3]);
-        assert_eq!(hit_list.hsplist_array[0].hsps[0].raw_score, 50);
-    }
-
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_hits.c:3172-3187
-    // ```c
-    // for (index = 0; index < hsplist_count &&
-    //         hit_list->hsplist_array[index]->hspcnt > 0; ++index);
-    // hit_list->hsplist_count = index;
-    // ```
-    // NCBI reference: ncbi-blast/c++/src/algo/blast/core/blast_traceback.c:877-892
-    // ```c
-    // hit_list->hsplist_count = MIN(hit_list->hsplist_count, hitlist_size);
-    // ```
-    #[test]
-    fn hit_list_sort_purges_empty_lists_and_prune_caps_the_size() {
-        let mut hit_list = BlastnHitList::new(10);
-        hit_list.update(make_list(1, &[]));
-        hit_list.update(make_list(2, &[(1e-5, 50)]));
-        hit_list.update(make_list(3, &[]));
-        hit_list.update(make_list(4, &[(1e-6, 60)]));
-        for oid in 5..9 {
-            hit_list.update(make_list(oid, &[(1e-4 * f64::from(oid), 40)]));
-        }
-        hit_list.sort_by_evalue();
-        assert_eq!(list_oids(&hit_list), vec![4, 2, 5, 6, 7, 8]);
-        hit_list.prune_by_size(4);
-        assert_eq!(list_oids(&hit_list), vec![4, 2, 5, 6]);
-        assert_eq!(hit_list.hsplist_count, 4);
-    }
-
-    // NCBI reference: ncbi-blast/c++/src/objtools/align_format/tabular.cpp:1264-1284
-    // ```c
-    // x_PrintQueryAndDbNames(program_version, bioseq, dbname, rid, iteration,
-    //                        subj_bioseq);
-    // if (align_set) {
-    //     int num_hits = align_set->Get().size();
-    //     if (num_hits != 0) PrintFieldNames(is_csv);
-    //     m_Ostream << "# " << num_hits << " hits found" << "\n";
-    // }
-    // ```
-    #[test]
-    fn test_blastn_outfmt7_header_matches_ncbi_shape() {
-        let hit_lists = vec![None];
-        let query_ids = vec![Arc::<[u8]>::from(&b"query"[..])];
-        let subject_ids = vec![Some(Arc::<[u8]>::from(&b"subject"[..]))];
-        let query_titles = vec![Arc::<[u8]>::from(&b"query full description"[..])];
-        let mut output = Vec::new();
-
-        write_output_blastn_hitlists_to_writer(
-            &hit_lists,
-            &mut output,
-            &query_ids,
-            &subject_ids,
-            &crate::report::db_subject::HitLoads::default(),
-            BlastnOutputFormat::TabularWithComments,
-            &query_titles,
-            "User specified sequence set (Input: subject.fasta)",
-            &[],
-            Some(1),
-            None,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(
-            String::from_utf8(output).unwrap(),
-            "# BLASTN 2.17.0+\n# Query: query full description\n# Database: User specified sequence set (Input: subject.fasta)\n# 0 hits found\n# BLAST processed 1 queries\n"
-        );
-        // A query of a batch that NCBI did not search has no count.
-        let mut output = Vec::new();
-        write_output_blastn_hitlists_to_writer(
-            &hit_lists,
-            &mut output,
-            &query_ids,
-            &subject_ids,
-            &crate::report::db_subject::HitLoads::default(),
-            BlastnOutputFormat::TabularWithComments,
-            &query_titles,
-            "User specified sequence set (Input: subject.fasta)",
-            &[true],
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        let text = String::from_utf8(output).unwrap();
-        assert!(!text.contains("hits found"));
-        // Without NCBI's epilog (an error in a later query batch), no last line.
-        assert!(!text.contains("BLAST processed"));
-    }
-}
+#[path = "hsp_tests.rs"]
+mod tests;

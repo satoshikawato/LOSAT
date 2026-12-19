@@ -6,12 +6,13 @@
 //! taxids of a database (`taxonomy`: `-tax_info`), its metadata (`metadata`: `-metadata`,
 //! `-metadata_output_prefix`), the databases of a directory (`list`: `-list`,
 //! `-list_outfmt`, `-recursive`, `-remove_redundant_dbs`), `-show_blastdb_search_path`, `-h`,
-//! `-help` and `-version`. Its command line is NCBI's (`args`, NCBI's argument reader), not
-//! clap's: `main` hands it the words after `blastdbcmd`. The masks of `makeblastdb -mask_data`
+//! `-help` and `-version`. Its command line is NCBI's (`args`, NCBI's argument reader): `main`
+//! hands it the words after `blastdbcmd`. The masks of `makeblastdb -mask_data`
 //! are read (`-info`, `-mask_sequence_with`, `%m`). A `-db` of several names is read as NCBI's
 //! reader reads it, as one database (`SeqDb::open_in`).
 
 mod args;
+mod bioseq;
 mod fasta;
 mod format;
 mod letters;
@@ -21,44 +22,46 @@ mod range;
 mod retrieve;
 mod taxonomy;
 
+pub(crate) use list::list_outfmt_opens;
+pub(crate) use retrieve::{
+    bare_number_misses_gis, entry_batch_kinds, entry_kinds, EntryKinds, OutputReads,
+};
+
 use std::ffi::OsString;
 use std::io::{Read, Write};
 
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::ncbi_app::args::Args;
-use crate::ncbi_app::files::{Cin, Ostream};
-use crate::ncbi_app::{Diag, Tool};
+use crate::ncbi_app::files::Cin;
+use crate::ncbi_app::{database_error, Diag, Tool};
 use crate::ncbi_str::{int_with_commas, with_commas};
+use crate::report::ostream::CutBuffer;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType, TaxidList};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "BLASTDBCMD";
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:907-909
-// ```c++
-//     arg_desc->SetUsageContext(GetArguments().GetProgramBasename(),
-//                   "BLAST database client, version " + CBlastVersion().Print());
-// ```
 /// The text of `blastdbcmd -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage` of the
-/// descriptions in `args`). Its part before `OPTIONAL ARGUMENTS` is the usage that `-h` and the
-/// argument errors print.
+/// descriptions of `CBlastDBCmdApp::Init`). Its part before `OPTIONAL ARGUMENTS` is the usage
+/// that `-h` and the argument errors print.
 const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1175-1177
-// ```c++
-//     SetDiagPostLevel(eDiag_Warning);
-//     SetDiagPostPrefix("blastdbcmd");
-// ```
-/// blastdbcmd as NCBI's application runs it (`ncbi_app`): its `-version` is that of BLAST+
-/// (`CBlastDBCmdApp` sets `CBlastVersion`), its diagnostics carry the prefix `[blastdbcmd]`.
-static TOOL: Tool = Tool {
+/// blastdbcmd as NCBI's application runs it (`ncbi_app`): its `-version` states LOSAT's version
+/// where NCBI's states BLAST+'s (`CBlastDBCmdApp` sets `CBlastVersion`), its diagnostics carry the
+/// prefix `[blastdbcmd]`.
+pub(crate) static TOOL: Tool = Tool {
     program: "blastdbcmd",
     refusal_name: PROGRAM,
-    version: crate::NCBI_BLAST_VERSION,
     help: HELP,
-    descs: args::DESCS,
-    dependencies: args::dependencies,
     post_prefix: Some("blastdbcmd"),
+    ncbi_version: crate::wording::NCBI_VERSION,
+    components: &[],
+    help_full: None,
+    short_description: None,
+    dry_run: None,
+    closed_pipe_ends_run: true,
 };
 
 /// Runs `blastdbcmd` with `words` (the command line after `losat blastdbcmd`), after its
@@ -94,70 +97,91 @@ fn run_body(
     out: &mut dyn Write,
     diag: &mut Diag,
 ) -> i32 {
-    let registry = match &settings.blastdb {
-        Ok(value) => value.as_deref(),
-        Err(reason) => return diag.refuse(&refusal(reason)),
-    };
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1179-1180
-    // ```c++
-    //     try {
-    //         CNcbiOstream& out = args["out"].AsOutputFile();
-    // ```
-    let mut out = match args.output_file("out", out) {
-        Ok(out) => out,
-        Err(error) => {
-            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
-            // ```c++
-            //     catch (const CArgException& e) {                                        \
-            //         LOG_POST(Error << "Command line argument error: " << e.GetMsg());   \
-            //         exit_code = BLAST_INPUT_ERROR;                                      \
-            //     }                                                                       \
-            // ```
-            diag.post(&format!("Command line argument error: {}", error.message()));
-            return 1;
+    // `-metadata` (when no mode before it in NCBI's `Run` is given) writes through its own model
+    // of NCBI's serializer and stream (`metadata::metadata`); every other mode through NCBI's
+    // stream of `-out` (`files::OutputFile`).
+    let metadata_mode = args.given("metadata")
+        && !["show_blastdb_search_path", "list", "info"]
+            .into_iter()
+            .any(|mode| args.given(mode));
+    let arg_error = |diag: &mut Diag, error: crate::ncbi_app::args::ArgException| {
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
+        diag.post_arg_error(error.message());
+        1
+    };
+    if metadata_mode {
+        let device = match args.output_device("out", out) {
+            Ok(device) => device,
+            Err(error) => return arg_error(diag, error),
+        };
+        if let crate::ncbi_app::files::OutputDevice::Refused(reason) = &device {
+            return diag.refuse(&output_refusal(reason));
         }
+        let path = SearchPath::from_environment(settings.blastdb.as_deref());
+        let dbtype = args.value("dbtype").unwrap_or("guess");
+        let name = match args.as_bytes("db") {
+            Ok(name) => name,
+            Err(error) => return arg_error(diag, error),
+        };
+        let (db, _) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
+            Ok(opened) => opened,
+            Err(error) => return database_error(diag, error),
+        };
+        write_alias_cerr(&db, diag);
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1739-1745
+        // The metadata of a version 5 database read its OID list (`GetDBMetaData`'s
+        // `GetDBTaxIds`): a database whose constructor did not build it builds it here; a version
+        // 4 database's metadata read no list (probes O4-20 and O4-21, rows `-metadata` of lazy
+        // v5 and v4 aliases).
+        if db.is_version5() {
+            if let Err(error) = db.build_oid_list() {
+                return database_error(diag, error);
+            }
+            write_alias_cerr(&db, diag);
+        }
+        return metadata::metadata(&db, &name, args, &path, diag, device);
+    }
+    let mut out_file = match args.output_file("out", out) {
+        Ok(out) => out,
+        Err(error) => return arg_error(diag, error),
     };
-    // NCBI's `ostream` of `-out` for every mode: a failed write drops the later ones, and a
-    // closed pipe ends the program where SIGPIPE ends NCBI's (`files::Ostream`).
-    let mut out = Ostream::new(&mut out);
-    let path = match SearchPath::from_environment(registry) {
-        Ok(path) => path,
-        Err(error) => return database_error(diag, error),
-    };
+    // LOSAT Web's refusal of an output that it does not write (`OpenFiles::create`), as soon as
+    // `-out` is opened, before the database (windowmasker's and makeprofiledb's place and words).
+    if let Some(reason) = out_file.refusal() {
+        return diag.refuse(&output_refusal(reason));
+    }
+    // NCBI's `ostream` of `-out` (`files::OutputFile`): a failed write drops the later ones, and
+    // a closed pipe ends the program where SIGPIPE ends NCBI's; the texts on standard error come
+    // after NCBI's writes of it (`Diag`).
+    let out = &mut out_file;
+    let path = SearchPath::from_environment(settings.blastdb.as_deref());
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1181-1184
-    // ```c++
-    //         if (args["show_blastdb_search_path"]) {
-    //             out << CSeqDB::GenerateSearchPath() << NcbiEndl;
-    //             return status;
-    // ```
     if args.given("show_blastdb_search_path") {
-        let _ = writeln!(out, "{}", path.as_str());
-        let _ = out.flush();
+        // The path's insertion, then `NcbiEndl`.
+        let mut text = CutBuffer::default();
+        text.insertion(path.as_bytes());
+        text.endl();
+        let _ = text.write_to(out);
         return 0;
     }
     if args.given("list") {
-        return list::list(args, &path, diag, &mut out);
+        return list::list(args, &path, diag, out);
     }
-    let name = args.value("db").unwrap_or("nr");
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:524-530
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:360-370
+    // The database's name is the bytes of NCBI's `std::string` (its default `nr`), read where
+    // NCBI's `x_InitBlastDB` reads it: an option that excludes `-db` (`-recursive`,
+    // `-remove_redundant_dbs`, `-list_outfmt` without `-list`) is then NCBI's
+    // `eExcludedValue`.
+    let db_name = |diag: &mut Diag| args.as_bytes("db").map_err(|error| arg_error(diag, error));
     let dbtype = args.value("dbtype").unwrap_or("guess");
     let selected = ["info", "metadata", "tax_info"]
         .into_iter()
         .any(|selector| args.given(selector));
     if !selected && (args.given("taxids") || args.given("taxidlist")) {
         // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:358-369
-        // ```c++
-        //     CSeqDB::ESeqType seqtype = ParseMoleculeTypeString(args[kArgDbType].AsString());
-        //     m_DbIsProtein = static_cast<bool>(seqtype == CSeqDB::eProtein);
-        //     m_TargetOnly = args["target_only"];
-        //    	if(m_TargetOnly) {
-        //     	CRef<CSeqDBGiList> taxid_list(new CSeqDBGiList());
-        //     	taxid_list->AddTaxIds(m_TaxIdList);
-        //    		m_BlastDb.Reset(new CSeqDBExpert(args[kArgDb].AsString(), seqtype, taxid_list.GetPointer()));
-        //     }
-        //    	else {
-        //    		m_BlastDb.Reset(new CSeqDBExpert(args[kArgDb].AsString(), seqtype));
-        //    	}
-        // ```
         // With `-target_only` the list's errors are those of the open, inside NCBI's guess
         // of the type: a protein database the list fails on is then looked for as a
         // nucleotide one (probe J111 of line BDC: `No alias or index file found for
@@ -165,6 +189,10 @@ fn run_body(
         let tax_ids = match taxonomy::tax_id_list(args, &path, diag, stdin) {
             Ok(tax_ids) => tax_ids,
             Err(taxonomy::Ended(status)) => return status,
+        };
+        let name = match db_name(diag) {
+            Ok(name) => name,
+            Err(status) => return status,
         };
         let target_only = args.given("target_only");
         let list = TaxidList::Positive(tax_ids.clone());
@@ -174,64 +202,70 @@ fn run_body(
             }
             Ok(())
         };
-        let (db, _) = match open_database(name, dbtype, &path, &restrict) {
+        let (db, _) = match open_database(&name, dbtype, &path, &restrict) {
             Ok(opened) => opened,
             Err(error) => return database_error(diag, error),
         };
+        write_alias_cerr(&db, diag);
         let dbtype_protein = dbtype == "prot";
-        return retrieve::process(
-            &db,
-            args,
-            diag,
-            stdin,
-            &mut out,
-            Some(&tax_ids),
-            dbtype_protein,
-        );
+        return retrieve::process(&db, args, diag, stdin, out, Some(&tax_ids), dbtype_protein);
     }
-    let (db, volumes) = match open_database(name, dbtype, &path, &|_| Ok(())) {
+    let name = match db_name(diag) {
+        Ok(name) => name,
+        Err(status) => return status,
+    };
+    let (db, volumes) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
         Ok(opened) => opened,
         Err(error) => return database_error(diag, error),
     };
+    write_alias_cerr(&db, diag);
     if !args.given("info") {
-        if args.given("metadata") {
-            return metadata::metadata(&db, name, args, &path, diag, &mut out);
-        }
         if args.given("tax_info") {
-            return taxonomy::tax_info(&db, args, diag, &mut out);
+            return taxonomy::tax_info(&db, args, diag, out);
         }
         let protein = db.seqtype() == SeqType::Protein;
-        return retrieve::process(&db, args, diag, stdin, &mut out, None, protein);
+        return retrieve::process(&db, args, diag, stdin, out, None, protein);
     }
     // NCBI prints the date bytes of the index file; the reader keeps them as text
     // (`SeqDb::date`), with U+FFFD for bytes that are not UTF-8.
     if db.date().contains('\u{fffd}') {
         return diag.refuse(&refusal(&format!(
-            "{name}: the date of the database is not UTF-8 text"
+            "{}: the date of the database is not UTF-8 text",
+            String::from_utf8_lossy(&name)
         )));
     }
-    let mut text = Vec::new();
-    write_info_head(&mut text, &db);
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-558
+    // The longest length is printed after the title, but NCBI's open read it
+    // (seqdbfile.cpp:206): one past the mapping of an index file is refused before the
+    // first line, as the open of a database that needs it is.
+    let totals = if args.given("exact_length") {
+        db.exact_totals()
+    } else {
+        db.max_length()
+            .map(|longest| (db.printed_total_length(), longest))
+    };
+    let totals = match totals {
+        Ok(totals) => totals,
+        Err(error) => return database_error(diag, error),
+    };
+    let mut text = CutBuffer::default();
+    write_info_head(&mut text, &db, totals);
     let masks = db
         .mask_algorithms()
         .and_then(|algorithms| algorithms.descriptions());
     let tail = match &masks {
         Ok(masks) => {
-            text.extend_from_slice(masks.as_bytes());
+            text.insertion(masks.as_bytes());
             write_info_volumes(&mut text, &volumes);
             None
         }
         Err(error) => Some(error),
     };
     // NCBI's stream ignores a failed write (no exception is enabled on it), so does this.
-    // The lines before a bad mask column are written when the error is NCBI's own.
-    if tail.is_none_or(|error| error.ncbi_message().is_some()) {
-        let _ = out.write_all(&text);
-        let _ = out.flush();
-        // `cerr`'s tie flushed the output before the error: a closed pipe ends the program.
-        if out.closed() {
-            return 0;
-        }
+    // The lines before a bad mask column are written when the error is NCBI's own; its text
+    // comes after NCBI's writes of them (`Diag`), and a closed pipe ends the program there.
+    if tail.is_none_or(|error| error.ncbi_message().is_some()) && text.write_to(out).is_err() {
+        return 0;
     }
     match masks {
         Ok(_) => 0,
@@ -244,374 +278,114 @@ fn refusal(reason: &str) -> String {
     crate::algorithm::common::database::refusal(reason, PROGRAM).to_string()
 }
 
+/// LOSAT's refusal of a `-out` that LOSAT Web does not write (`OutputFile::Refused`), in the words
+/// of the other programs' refusal of it (`seqmasks_io::run::unsupported`), not a database's.
+fn output_refusal(reason: &str) -> String {
+    crate::seqmasks_io::run::unsupported(reason, PROGRAM)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:110-153
-// ```c++
-// static CSeqDBImpl *
-// s_SeqDBInit(const string       & dbname,
-//             char                 prot_nucl,
-//             ...
-// {
-//     CSeqDBImpl * impl = 0;
-//
-//     if (prot_nucl == '-') {
-//         try {
-//             prot_nucl = 'p';
-//             impl = new CSeqDBImpl(dbname,
-//                                   prot_nucl,
-//                                   ...
-//         }
-//         catch(CSeqDBException &) {
-//             prot_nucl = 'n';
-//         }
-//     }
-//
-//     if (! impl) {
-//         impl = new CSeqDBImpl(dbname,
-//                               prot_nucl,
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:524-531
-// ```c++
-//     CSeqDB::ESeqType seqtype = ParseMoleculeTypeString(args[kArgDbType].AsString());
-//     m_BlastDb.Reset(new CSeqDBExpert(args[kArgDb].AsString(), seqtype));
-// ```
 /// Opens the database `name` (the `-db` value as given, one name or several: blastdbcmd does not
 /// trim it) of the type `dbtype` (`prot`, `nucl`, or `guess`: protein first, then nucleotide),
 /// with the list of its volumes for `-info`, and `prepare`s it (the taxid list of `-target_only`, which NCBI's
-/// constructor applies). With `guess`, an error that NCBI raises too (`ncbi_message`) moves
-/// on to the nucleotide database, and the nucleotide error is the one reported; an error of
-/// LOSAT's is reported at once, since NCBI may open that protein database.
+/// constructor applies). `guess` is NCBI's guess of the type (`SeqDb::open_guessing`).
 fn open_database(
-    name: &str,
+    name: &[u8],
     dbtype: &str,
     path: &SearchPath,
     prepare: &dyn Fn(&mut SeqDb) -> Result<(), SeqDbError>,
-) -> Result<(SeqDb, Vec<String>), SeqDbError> {
+) -> Result<(SeqDb, Vec<Vec<u8>>), SeqDbError> {
     let types: &[SeqType] = match dbtype {
         "prot" => &[SeqType::Protein],
         "nucl" => &[SeqType::Nucleotide],
         _ => &[SeqType::Protein, SeqType::Nucleotide],
     };
-    let mut types = types.iter().peekable();
-    loop {
-        let Some(&seqtype) = types.next() else {
-            unreachable!("at least one sequence type is tried");
-        };
+    SeqDb::open_guessing(types, |seqtype| {
         // The alias files' counts fail where NCBI's constructor reaches them, which the list of
         // `-target_only` moves (`SeqDb::check_alias_values`).
-        let opened = SeqDb::open_search_in(name, seqtype, path).and_then(|mut db| {
-            let volumes = SeqDb::info_volumes(name, seqtype, path)?;
-            prepare(&mut db)?;
-            db.check_alias_values()?;
-            Ok((db, volumes))
-        });
-        match opened {
-            Err(error) if types.peek().is_some() && error.ncbi_message().is_some() => {}
-            opened => return opened,
-        }
-    }
+        let mut db = SeqDb::open_search_in(name, seqtype, path)?;
+        let volumes = SeqDb::info_volumes(name, seqtype, path)?;
+        prepare(&mut db)?;
+        db.check_alias_values()?;
+        Ok((db, volumes))
+    })
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
-// ```c++
-//     catch (const CSeqDBException& e) {                                      \
-//         ...
-//         else {                                                              \
-//         	LOG_POST(Error << "BLAST Database error: " << e.GetMsg());      \
-//         	exit_code = BLAST_DATABASE_ERROR;                               \
-//         }                                                                   \
-//     }                                                                       \
-// ```
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:247-250
-// ```c++
-//     catch (const CException& e) {                                           \
-//         LOG_POST(Error << "Error: " << e.what());                           \
-//         exit_code = BLAST_UNKNOWN_ERROR;                                    \
-//     }                                                                       \
-// ```
-/// A reader error: NCBI's own (`SeqDbError::ncbi_message`) as `BLAST Database error: <text>`
-/// with exit status 2, another exception of NCBI's (`SeqDbError::ncbi_exception`: an alias
-/// file's value that does not convert) as `Error: <what()>` with exit status 255, else LOSAT's
-/// refusal.
-fn database_error(diag: &mut Diag, error: SeqDbError) -> i32 {
-    if let Some(exception) = error.ncbi_exception() {
-        diag.post(&format!("Error: {}", exception.what()));
-        return 255;
-    }
-    match error.ncbi_message() {
-        Some(text) => {
-            diag.post(&format!("BLAST Database error: {text}"));
-            2
-        }
-        None => diag.refuse(&refusal(&error.to_string())),
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+// The build of NCBI's OID list writes these lines to its standard error stream: in the constructor where the
+// alias files make it scan the totals, else at the list's first use (an entry's lookup, the
+// walk of `-entry all`; `-info` none), before the retrieval's posts (probe O4 of line RG-F3:
+// `-entry X` writes the line before `Entry not found`).
+/// Writes the lines that NCBI's build of `db`'s OID list has inserted into `cerr` by now and that
+/// were not written yet (`SeqDb::take_cerr`: a token of an alias file's `SEQIDLIST` that is not a
+/// Seq-id): the opening (`run`) and the retrieval (`retrieve::process`) write them.
+pub(super) fn write_alias_cerr(db: &SeqDb, diag: &mut Diag) {
+    for line in db.take_cerr() {
+        diag.cerr(&line);
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-573
-// ```c++
-//     static const NStr::TNumToStringFlags kFlags = NStr::fWithCommas;
-//     const string kLetters = m_DbIsProtein ? "residues" : "bases";
-//     const string kVersion = (m_BlastDb->GetBlastDbVersion() == EBlastDbVersion::eBDB_Version5) ? "5":"4";
-//     ...
-//     // Print basic database information
-//     out << "Database: " << m_BlastDb->GetTitle() << endl
-//         << "\t" << NStr::IntToString(m_BlastDb->GetNumSeqs(), kFlags)
-//         << " sequences; ";
-//         if(args["exact_length"])
-//         	out << NStr::UInt8ToString(m_BlastDb->GetExactTotalLength(), kFlags);
-//         else
-//         	out << NStr::UInt8ToString(m_BlastDb->GetTotalLength(), kFlags);
-//     out << " total " << kLetters << endl << endl
-//         << "Date: " << m_BlastDb->GetDate()
-//         << "\tLongest sequence: "
-//         << NStr::IntToString(m_BlastDb->GetMaxLength(), kFlags) << " "
-//         << kLetters << endl << endl;
-//
-//     out << "BLASTDB Version: " << kVersion << endl;
-//     ...
-//     out << m_BlastDb->GetAvailableMaskAlgorithmDescriptions();
-//     ...
-//     out << endl << "Volumes:" << endl;
-//     ITERATE(vector<string>, file_name, volumes) {
-//         out << "\t" << *file_name << endl;
-//     }
-// ```
 /// The text of `-info` for `db` up to its filtering algorithms.
 ///
 /// The counts are `GetNumSeqs` and `GetTotalLength` of the database opened without a list:
-/// the walks of the alias tree (`SeqDb::printed_num_seqs`). `-exact_length` changes nothing
-/// here: NCBI's exact total differs from the total only when its totals are counted over a
-/// filtered list of sequences (an alias file with `GILIST`, `SEQIDLIST`, `OIDLIST`, ...,
-/// seqdbimpl.cpp:104-131), which LOSAT's reader refuses; the OID ranges (`FIRST_OID`,
-/// `LAST_OID`) do not make NCBI scan.
-fn write_info_head(out: &mut Vec<u8>, db: &SeqDb) {
-    let letters = match db.seqtype() {
-        SeqType::Protein => "residues",
-        SeqType::Nucleotide => "bases",
+/// the walks of the alias tree, or the scan of the included OIDs that an alias file's
+/// `OIDLIST` asks for (`SeqDb::printed_num_seqs`). `totals` are the total and the longest
+/// length: `SeqDb::printed_total_length` and `SeqDb::max_length`, or `-exact_length`'s exact
+/// total and the longest length after it (`SeqDb::exact_totals`), which differ from the others
+/// only where NCBI scanned the totals (the OID ranges `FIRST_OID`, `LAST_OID` do not make it
+/// scan).
+///
+/// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:545-558
+/// Each string and number is one of NCBI's insertions, each line end an `endl`.
+fn write_info_head(out: &mut CutBuffer, db: &SeqDb, (total, longest): (u64, u64)) {
+    let letters: &[u8] = match db.seqtype() {
+        SeqType::Protein => b"residues",
+        SeqType::Nucleotide => b"bases",
     };
-    out.extend_from_slice(b"Database: ");
-    out.extend_from_slice(db.title());
-    out.push(b'\n');
-    let _ = write!(
-        out,
-        "\t{} sequences; {} total {letters}\n\nDate: {}\tLongest sequence: {} {letters}\n\n\
-         BLASTDB Version: {}\n",
-        int_with_commas(db.printed_num_seqs()),
-        with_commas(db.printed_total_length()),
-        db.date(),
-        // `GetMaxLength` is NCBI's `int` of the index files' longest length.
-        int_with_commas(db.max_length() as i32),
-        if db.is_version5() { "5" } else { "4" },
-    );
+    out.insertion(b"Database: ");
+    out.insertion(db.title());
+    out.endl();
+    out.insertion(b"\t");
+    out.insertion(int_with_commas(db.printed_num_seqs()).as_bytes());
+    out.insertion(b" sequences; ");
+    out.insertion(with_commas(total).as_bytes());
+    out.insertion(b" total ");
+    out.insertion(letters);
+    out.endl();
+    out.endl();
+    out.insertion(b"Date: ");
+    out.insertion(db.date().as_bytes());
+    out.insertion(b"\tLongest sequence: ");
+    // `GetMaxLength` is NCBI's `int` of the index files' longest length (0 for one of 2^31 or
+    // more, `SeqDb::max_length`), or of the scan's, which a nucleotide of 2^31 bases or more
+    // passes (approved exception 40): its digits as NCBI's `IntToString` prints them.
+    out.insertion(with_commas(longest).as_bytes());
+    out.insertion(b" ");
+    out.insertion(letters);
+    out.endl();
+    out.endl();
+    out.insertion(b"BLASTDB Version: ");
+    out.insertion(if db.is_version5() { b"5" } else { b"4" });
+    out.endl();
 }
 
 /// The text of `-info` after the filtering algorithms: the `Volumes:` are `volumes`.
-fn write_info_volumes(out: &mut Vec<u8>, volumes: &[String]) {
-    out.extend_from_slice(b"\nVolumes:\n");
+///
+/// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:566-572
+fn write_info_volumes(out: &mut CutBuffer, volumes: &[Vec<u8>]) {
+    out.endl();
+    out.insertion(b"Volumes:");
+    out.endl();
     for volume in volumes {
-        let _ = writeln!(out, "\t{volume}");
+        out.insertion(b"\t");
+        out.insertion(volume);
+        out.endl();
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn commas_group_three_digits() {
-        assert_eq!(with_commas(0), "0");
-        assert_eq!(with_commas(999), "999");
-        assert_eq!(with_commas(1_000), "1,000");
-        assert_eq!(with_commas(186_063_409), "186,063,409");
-    }
-
-    // help.txt is NCBI's frozen `-help` text and is not edited or split: this keeps the version
-    // that it names and the version that LOSAT writes elsewhere from drifting apart.
-    #[test]
-    fn the_frozen_help_names_the_version_that_losat_writes() {
-        assert!(HELP.contains(&format!(
-            "   BLAST database client, version {}\n",
-            crate::NCBI_BLAST_VERSION
-        )));
-    }
-
-    #[test]
-    fn the_short_usage_is_the_head_of_the_help() {
-        let usage = crate::ncbi_app::short_usage(HELP);
-        assert_eq!(usage.len(), 780);
-        assert!(usage.starts_with("USAGE\n  blastdbcmd [-h] [-help] [-db dbname]"));
-        assert!(usage.ends_with(
-            "   BLAST database client, version 2.17.0+\n\nUse '-help' to print detailed \
-             descriptions of command line arguments\n"
-        ));
-        assert_eq!(HELP.len(), 9450);
-    }
-
-    /// An output whose every write fails (a full disk).
-    struct FullDisk;
-
-    impl Write for FullDisk {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::other("no space left"))
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Err(std::io::Error::other("no space left"))
-        }
-    }
-
-    /// A pipe whose reader has closed.
-    struct ClosedPipe;
-
-    impl Write for ClosedPipe {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// The exit status and the diagnostics of `words` run with `input` as the standard input
-    /// and `out` as the standard output.
-    fn run_on(words: &[&str], input: &str, out: &mut dyn Write) -> (i32, String) {
-        let words: Vec<OsString> = words.iter().map(OsString::from).collect();
-        let mut err = Vec::new();
-        let status = run_with(&words, &mut input.as_bytes(), out, &mut err);
-        (status, String::from_utf8(err).unwrap())
-    }
-
-    fn fixture_db(name: &str) -> String {
-        format!("{}/tests/{name}", env!("CARGO_MANIFEST_DIR"))
-    }
-
-    // NCBI 2.17.0 with `-out /dev/full` (review 2 of line RG item K1, F3): a failed write leaves
-    // the retrieval going on, so an id that is not found after it is reported as without the
-    // failure (`Skipped NOSUCHID`, exit status 1). The batch is the standard input (`-`).
-    #[test]
-    fn a_failed_write_leaves_the_later_entries_of_a_batch_and_their_errors() {
-        let db = fixture_db("blastdbcmd/db/p5");
-        let words = ["-db", db.as_str(), "-entry_batch", "-"];
-        let batch = "XP_000001.1\nnosuchid\nP99999.2\n";
-        let mut written = Vec::new();
-        let expected = run_on(&words, batch, &mut written);
-        assert_eq!(
-            expected,
-            (1, "Error: [blastdbcmd] Skipped NOSUCHID\n".to_string())
-        );
-        assert!(written.starts_with(b">"));
-        assert_eq!(run_on(&words, batch, &mut FullDisk), expected);
-        // A closed pipe ends NCBI's process by SIGPIPE (exit status 141) outside Windows before
-        // the `Skipped` line, as `cerr`'s tie flushes the output first: the retrieval ends with
-        // exit status 0 and no message (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). On
-        // Windows it is a failed write like the others.
-        let closed = if cfg!(windows) {
-            expected
-        } else {
-            (0, String::new())
-        };
-        assert_eq!(run_on(&words, batch, &mut ClosedPipe), closed);
-    }
-
-    /// Standard output and standard error into one file (`2>&1`).
-    #[derive(Clone)]
-    struct Merged(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
-
-    impl Write for Merged {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.borrow_mut().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    // `cerr` is tied to `cout`: NCBI flushes the output before each diagnostic, so with `2>&1`
-    // the sequences of the entries before a missing id come before its `Skipped` line, and an
-    // unfinished line before an `-outfmt` error (review of line RG item K1b, R2-F1).
-    #[test]
-    fn diagnostics_come_after_the_output_written_before_them() {
-        let db = fixture_db("blastdbcmd/db/p5");
-        for (words, batch, error) in [
-            (
-                vec!["-db", db.as_str(), "-entry_batch", "-", "-outfmt", "%a"],
-                "XP_000001.1\nnosuchid\n",
-                "Error: [blastdbcmd] Skipped NOSUCHID\n",
-            ),
-            (
-                vec![
-                    "-db",
-                    db.as_str(),
-                    "-entry",
-                    "XP_000001.1",
-                    "-outfmt",
-                    "%a %Z",
-                ],
-                "",
-                "Error: [blastdbcmd] Unrecognized format specification: '%Z'\n",
-            ),
-        ] {
-            let mut alone = Vec::new();
-            let (status, err) = run_on(&words, batch, &mut alone);
-            assert_eq!(err, error, "{words:?}");
-            let merged = Merged(Default::default());
-            let words: Vec<OsString> = words.iter().map(OsString::from).collect();
-            let status_merged = run_with(
-                &words,
-                &mut batch.as_bytes(),
-                &mut merged.clone(),
-                &mut merged.clone(),
-            );
-            assert_eq!(status_merged, status);
-            let mut expected = alone;
-            expected.extend_from_slice(error.as_bytes());
-            assert_eq!(*merged.0.borrow(), expected, "{words:?}");
-        }
-        // A bad mask algorithm id of a batch line, between the outputs of its neighbours
-        // (NCBI 2.17.0 `-ipg_batch - -outfmt "%a %g" 2>&1`, review of K1b, R3-F1).
-        let db = fixture_db("blastdbcmd/db/m/pmg");
-        let words: Vec<OsString> = ["-db", db.as_str(), "-ipg_batch", "-", "-outfmt", "%a %g"]
-            .iter()
-            .map(OsString::from)
-            .collect();
-        let merged = Merged(Default::default());
-        let status = run_with(
-            &words,
-            &mut &b"1001 21\n1002 99\n1003 21\n"[..],
-            &mut merged.clone(),
-            &mut merged.clone(),
-        );
-        assert_eq!(status, 1);
-        assert_eq!(
-            String::from_utf8(merged.0.borrow().clone()).unwrap(),
-            "XP_1001.1 1001\nError: [blastdbcmd] Invalid filtering algorithm ID: 99\nError: \
-             [blastdbcmd] Skipped IPG : 1002\nXP_1003.1 1003\n"
-        );
-    }
-
-    // NCBI 2.17.0 with `-out /dev/full` (F2): the serial stream of `-metadata` reports the
-    // failed write (five lines, exit status 6), which LOSAT refuses.
-    #[test]
-    fn a_failed_write_of_the_metadata_is_refused() {
-        let db = fixture_db("dustmasker/db/basic");
-        let words = ["-db", db.as_str(), "-metadata"];
-        let mut written = Vec::new();
-        assert_eq!(run_on(&words, "", &mut written), (0, String::new()));
-        assert!(written.ends_with(b"}\n"));
-        assert_eq!(
-            run_on(&words, "", &mut FullDisk),
-            (
-                1,
-                "Error: a failed write of the -metadata output (NCBI's serial stream reports it) \
-                 is not supported by LOSAT's BLASTDBCMD\n"
-                    .to_string()
-            )
-        );
-        // A closed pipe ends the program silently outside Windows, where SIGPIPE ends NCBI's.
-        if !cfg!(windows) {
-            assert_eq!(run_on(&words, "", &mut ClosedPipe), (0, String::new()));
-        }
-    }
-}
+#[path = "tests.rs"]
+mod tests;

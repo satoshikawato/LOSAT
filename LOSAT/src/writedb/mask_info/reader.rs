@@ -3,39 +3,40 @@
 //! in ASN.1 text or binary.
 //!
 //! NCBI reads an object with its serial library (`CObjectIStreamAsn`, `CObjectIStreamAsnBinary`,
-//! driven by the type information of the generated classes). The two encodings share their
-//! structure: this module is the part of `CObjectIStream` that is common to both
-//! (`ReadClassSequential`, `ReadChoiceSimple`, `ReadContainer`, the object frames); `text.rs`
-//! and `ber.rs` are the two encodings' primitives.
+//! driven by the type information of the generated classes). LOSAT reads it with the reader of
+//! the type table (`report::serial::asn_types`: the object stack of `asn_types::read`, NCBI's
+//! frames, members, pointer forms and errors, over the primitives of either encoding), whose
+//! typed calls (`asn_types::typed`) build makeblastdb's model of the object as it is read
+//! (`Build`; the Seq-id by `asn_types::seq_id`), object by object from the file's stream.
 //!
-//! Where an error is raised matters for one thing, the end of the file. NCBI's input buffer throws
-//! a `CEofException` when a read passes the end. Every object frame (`END_OBJECT_FRAME`) turns it
-//! into a `CSerialException` (an error) unless fewer than two frames remain after it, in which case
-//! the `CEofException` goes on to `x_ProcessMaskData`, which treats it as the end of the file and drops the
-//! object being read. That happens at the type name of a text object, at its opening brace, and at the tag, the
-//! length and the closing bytes of the outermost binary SEQUENCE; the `Fail::Eof` below is that exception.
+//! What NCBI's reader throws for a file it cannot read is what LOSAT reports (`ReadError`, then
+//! `MaskFileError::Ncbi`): the exception of the primitive at its place in NCBI's source, with
+//! what each object frame it leaves adds, as makeblastdb's `CATCH_ALL` prints it. What it posts
+//! while it reads (a byte of a VisibleString read as `#`, a UTF8String tag) is handed out in order
+//! (`MaskFileReader::take_posts`).
+//!
+//! The end of the file is NCBI's `CEofException` (`ReadError::Eof`). Every object frame turns it
+//! into a `CSerialException` (`HandleEOF`) unless fewer than two frames remain after it, in which
+//! case the `CEofException` goes on to `x_ProcessMaskData`, which treats it as the end of the file
+//! and drops the object being read. That happens at the type name of a text object, at its opening
+//! brace, and at the tag, the length and the closing bytes of the outermost binary SEQUENCE.
 
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::ber::BerIn;
 use super::guess::guess_format;
-use super::schema::{
-    ChoiceDef, ClassDef, EnumDef, Ty, BLAST_DB_MASK_INFO, BLAST_FILTER_PROGRAM, BLAST_MASK_LIST,
-    DATE, DATE_STD, DBTAG, GIIMPORT_ID, ID_PAT, ID_PAT_ID, NA_STRAND, OBJECT_ID_ID, PACKED_SEQPNT,
-    PATENT_SEQ_ID, PDB_SEQ_ID, SEQ_BOND, SEQ_ID, SEQ_INTERVAL, SEQ_INTERVAL_FROM, SEQ_INTERVAL_ID,
-    SEQ_INTERVAL_STRAND, SEQ_INTERVAL_TO, SEQ_LOC, SEQ_LOC_BOND, SEQ_LOC_EMPTY, SEQ_LOC_EQUIV,
-    SEQ_LOC_INT, SEQ_LOC_MIX, SEQ_LOC_NULL, SEQ_LOC_PACKED_INT, SEQ_LOC_PACKED_PNT, SEQ_LOC_PNT,
-    SEQ_LOC_WHOLE, SEQ_POINT, TEXTSEQ_ID, T_OBJECT_ID,
-};
-use super::text::{TextIn, TextSource};
-use super::{MaskInfo, MaskInterval, MaskList, MaskLoc, MaskPart};
+use super::{MaskInfo, MaskInterval, MaskList, MaskLoc, MaskPart, NullElement};
+use crate::report::serial::asn_ber_reader::BerReader;
+use crate::report::serial::asn_input::{Input, Names, TextInput, R};
 use crate::report::serial::asn_text_reader::StreamSource;
-use crate::seqid::model::{
-    Date, DateStd, Dbtag, GiimportId, IdPat, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId,
-    PdbSeqId, TextseqId,
-};
+use crate::report::serial::asn_types::read::{ObjectStream, Post, ReadError, TypedReader};
+#[cfg(test)]
+use crate::report::serial::asn_types::seq_id::read_seq_id;
+use crate::report::serial::asn_types::seq_id::{mandatory, read_seq_id_into};
+use crate::report::serial::asn_types::table::named;
+use crate::report::serial::asn_types::NestPart;
+use crate::seqid::model::ParsedSeqId;
 use crate::writedb::WriteDbError;
 
 /// The encoding of a mask file, as `CFormatGuess` finds it. Anything else is an error when the
@@ -51,13 +52,12 @@ pub(crate) enum MaskFileFormat {
 /// Why a mask file could not be read.
 #[derive(Debug)]
 pub(crate) enum MaskFileError {
-    /// An error whose text NCBI's own code writes (the "Unknown encoding ..."
-    /// `CInvalidDataException`); carries the `WriteDbError` makeblastdb would end with.
+    /// What makeblastdb ends with, as NCBI's code writes it: the "Unknown encoding ..."
+    /// `CInvalidDataException` of the format guess, and what NCBI's serial reader throws for a
+    /// file it cannot read: its `CSerialException` or `CUtilException` (`Exception`, "Error: "
+    /// and the report, status 255), `std::bad_alloc` of a string's length (`OutOfMemory`,
+    /// status 4) or `std::length_error` (`Std` with its `what()`, status 255).
     Ncbi(WriteDbError),
-    /// The file is not a valid object for NCBI's serial reader; NCBI's serial-library text is
-    /// not reproduced (makeblastdb ends with status 255 and a `CSerialException` or
-    /// `CUtilException` text that names the NCBI build directory).
-    Malformed { path: PathBuf, message: String },
     /// NCBI reads it; LOSAT does not.
     Unsupported(String),
     /// The file ends where `next_list` expected the continuation that `more TRUE` announces.
@@ -72,9 +72,6 @@ impl fmt::Display for MaskFileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MaskFileError::Ncbi(e) => write!(f, "{e}"),
-            MaskFileError::Malformed { path, message } => {
-                write!(f, "mask data in '{}': {message}", path.display())
-            }
             MaskFileError::Unsupported(what) => {
                 write!(f, "mask data that LOSAT does not read: {what}")
             }
@@ -89,1068 +86,483 @@ impl fmt::Display for MaskFileError {
 
 impl std::error::Error for MaskFileError {}
 
-/// What a primitive or a frame reports.
+/// How far `CSeq_loc::CheckId` walks one Seq-loc (`x_CheckId`, cited at `Build::seq_loc_parts`):
+/// each Seq-loc starts a walk of its own (`my_id`, NULL), takes the Seq-ids of its parts in
+/// order, and hands its own to the Seq-loc around it (`x_UpdateId` of `id` and `my_id`) once its
+/// walk is done. makeblastdb's `GetId` of a mask is this walk of the mask's Seq-loc.
 #[derive(Debug)]
-pub(super) enum Fail {
-    /// NCBI's `CEofException` (see the module comment).
-    Eof,
-    /// The serial reader throws: `CSerialException`, `CUtilException` (bad number, overflow).
-    Format(String),
-    /// NCBI reads it; LOSAT does not.
-    Unsupported(String),
+enum IdWalk {
+    /// Every Seq-id met so far is `Equals` to this one (`None`: none yet).
+    Same(Option<ParsedSeqId>),
+    /// `x_CheckId` returned false: two Seq-ids differ, or a `feat` came. Nothing after it is
+    /// walked, and `GetId` returns NULL.
+    Stopped,
+    /// The walk reached an element that is an empty `CRef<>`: `CCoreException` `eNullPtr`.
+    Null(NullElement),
 }
 
-pub(super) type R<T> = Result<T, Fail>;
+impl IdWalk {
+    /// `x_UpdateId` of `id` and the address of the Seq-id in `seq_id`, for a part: the first
+    /// one is taken from the slot, a later one is compared where it is.
+    fn update(&mut self, seq_id: &mut Option<ParsedSeqId>) {
+        match self {
+            IdWalk::Same(None) => *self = IdWalk::Same(seq_id.take()),
+            // `Equals` compares the values: the typed Seq-ids are equal exactly when it does.
+            IdWalk::Same(Some(first)) if seq_id.as_ref() != Some(first) => *self = IdWalk::Stopped,
+            _ => {}
+        }
+    }
 
-pub(super) fn format_err<T>(message: impl Into<String>) -> R<T> {
-    Err(Fail::Format(message.into()))
-}
+    /// `CheckId` of `id` and `may_throw`, called on an element of a `mix` or `equiv`:
+    /// the element's own walk `inner`, if this walk gets that far.
+    fn nested(&mut self, inner: IdWalk) {
+        if !matches!(self, IdWalk::Same(_)) {
+            return;
+        }
+        match inner {
+            IdWalk::Same(Some(seq_id)) => self.update(&mut Some(seq_id)),
+            // `x_UpdateId` of `id` and `NULL` keeps `id`.
+            IdWalk::Same(None) => {}
+            stopped_or_null => *self = stopped_or_null,
+        }
+    }
 
-/// The primitives of one encoding (`CObjectIStreamAsn`, `CObjectIStreamAsnBinary`).
-pub(super) trait Input {
-    /// `ReadFileHeader`: the type name that precedes an object in text; binary files have none.
-    fn read_file_header(&mut self) -> R<Option<Vec<u8>>>;
-    fn begin_class(&mut self) -> R<()>;
-    /// `BeginClassMember(classType, pos)`: the next member, searched from `pos` on, or `None`
-    /// at the end of the class.
-    fn begin_member(&mut self, def: &'static ClassDef, pos: usize) -> R<Option<usize>>;
-    fn end_member(&mut self) -> R<()>;
-    fn end_class(&mut self) -> R<()>;
-    fn begin_choice(&mut self) -> R<()>;
-    fn begin_variant(&mut self, def: &'static ChoiceDef) -> R<usize>;
-    fn end_variant(&mut self) -> R<()>;
-    fn end_choice(&mut self) -> R<()>;
-    fn begin_container(&mut self, set: bool) -> R<()>;
-    fn begin_element(&mut self) -> R<bool>;
-    fn end_container(&mut self) -> R<()>;
-    fn read_i32(&mut self) -> R<i32>;
-    fn read_i64(&mut self) -> R<i64>;
-    fn read_u32(&mut self) -> R<u32>;
-    fn read_bool(&mut self) -> R<bool>;
-    fn read_null(&mut self) -> R<()>;
-    /// A `VisibleString` as it is in the file (line breaks of a text string gone), and whether a
-    /// binary file gave it the tag of a UTF8String.
-    fn read_string(&mut self) -> R<(Vec<u8>, bool)>;
-    fn read_enum(&mut self, def: &'static EnumDef) -> R<i32>;
-}
-
-// NCBI reference (598d8ae6): c++/include/serial/objistr.hpp:1160-1163
-// ```c++
-// inline
-// bool GoodVisibleChar(char c);
-//
-// #define SERIAL_ALLOW_UTF8_IN_VISIBLESTRING_ON_READING 0
-// ```
-// NCBI reference (598d8ae6): c++/include/serial/impl/objistr.inl:455-459
-// ```c++
-// inline
-// bool GoodVisibleChar(char c)
-// {
-//     return c >= ' ' && c <= '~';
-// }
-// ```
-// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:307-311
-// ```c++
-// NCBI_PARAM_ENUM_DECL(EFixNonPrint, SERIAL, WRONG_CHARS_READ);
-// NCBI_PARAM_ENUM_DEF(EFixNonPrint, SERIAL, WRONG_CHARS_READ, eFNP_ReplaceAndWarn);
-// ```
-// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1855-1898
-// ```c++
-// char ReplaceVisibleChar(char c, EFixNonPrint fix_method,
-//     const CObjectStack* io, const CTempString& str, char subst)
-// {
-//     ...
-//     if ( fix_method != eFNP_Replace ) {
-//         ...
-//         case eFNP_ReplaceAndWarn:
-//             ERR_POST_X(7, message);
-//             break;
-//     ...
-//     return subst;
-// }
-// ```
-/// A `VisibleString` is read with the default `eFNP_ReplaceAndWarn`: every byte outside
-/// `' '..='~'` becomes `m_NonPrintSubst` (`'#'`, objistr.cpp:463), and NCBI posts a diagnostic
-/// per byte (`Error: (803.7) [makeblastdb] Blast-db-mask-info.algo-options` / `Bad char [0x9]
-/// in string at line 1` / the chunk); a UTF8String tag for a VisibleString posts a warning once
-/// (`Warning: (803.10) ... UTF8String data for VisibleString member`). Both leave the status
-/// at 0. LOSAT does not write those lines, so the reader refuses such a string
-/// ([`Rd::read_str`]); this function is the value NCBI stores, which the refusal does not need
-/// but the tests compare.
-pub(super) fn fix_visible_chars(s: &mut [u8]) {
-    for c in s {
-        if !(b' '..=b'~').contains(c) {
-            *c = b'#';
+    /// An element that is an empty `CRef<>`, dereferenced if this walk gets that far.
+    fn null(&mut self, null: NullElement) {
+        if matches!(self, IdWalk::Same(_)) {
+            *self = IdWalk::Null(null);
         }
     }
 }
 
-/// The deepest nesting of object frames that LOSAT follows (NCBI's stack is only limited by memory).
-const MAX_DEPTH: usize = 400;
+/// The walk of a Seq-loc of a `mix` or `equiv` (`Build::seq_loc_parts`): `None` until it meets a
+/// Seq-id or an element stated as `NULL` (`IdWalk::Same(None)`), so that a nest of any depth holds
+/// a word for each level whose walk has nothing yet.
+type InnerWalk = Option<Box<IdWalk>>;
 
-/// What `Seq-loc` reading found, besides the value.
-struct Collected {
-    /// The first variant of a `Seq-loc` that LOSAT does not model; it is raised after the whole
-    /// object has been read, so that an error NCBI raises later in the object comes first.
-    unsupported: Option<String>,
-}
+/// The lists of `CRef`s that a mask file holds, as `NullElement::list` names them.
+const LIST_MASKS: &str = "the masks of a Blast-mask-list";
+const LIST_MIX: &str = "a Seq-loc-mix (mix)";
+const LIST_EQUIV: &str = "a Seq-loc-equiv (equiv)";
+const LIST_PACKED_INT: &str = "a Packed-seqint (packed-int)";
 
-/// The state of one `CObjectIStream`: the primitives, and the number of object frames.
-pub(super) struct Rd<I: Input> {
-    pub(super) inp: I,
-    depth: usize,
-    collected: Collected,
-}
+/// The read of a mask file's object into makeblastdb's model, on the object stack of the table's
+/// reader (`asn_types::typed`): the members, variants and elements that makeblastdb uses are
+/// built here, the frames, members, pointer forms and errors are the reader's. The Seq-id of a
+/// part is read into a slot of its Seq-loc (`read_seq_id_into`), where the walk takes or compares
+/// it (`IdWalk::update`); a part's Seq-id is a mandatory member, so the slot holds it when the
+/// part's class was read. The closures of the parts that a mask file repeats (a Seq-loc, an
+/// interval or point, an element of `packed-int`) are inlined into the typed calls, as the
+/// functions of the reader before them were.
+struct Build;
 
-impl<I: Input> Rd<I> {
-    pub(super) fn new(inp: I) -> Self {
-        Rd {
-            inp,
-            depth: 0,
-            collected: Collected { unsupported: None },
-        }
+impl Build {
+    /// A `Seq-interval` (of the type `ty`), its Seq-id in `id`.
+    fn seq_interval<I: Input>(
+        r: &mut TypedReader<I>,
+        ty: u16,
+        id: &mut Option<ParsedSeqId>,
+    ) -> R<MaskInterval> {
+        let (mut from, mut to, mut strand) = (0u32, 0u32, None);
+        *id = None;
+        r.class(
+            ty,
+            #[inline(always)]
+            |r, index, ty| {
+                match index {
+                    0 => from = r.integer(ty)? as u32,
+                    1 => to = r.integer(ty)? as u32,
+                    // The values of Na-strand are 0..=4 and 255.
+                    2 => strand = Some(r.enumerated(ty)? as u8),
+                    3 => read_seq_id_into(r, id)?,
+                    // fuzz-from, fuzz-to: read, not used.
+                    _ => drop(r.value(ty)?),
+                }
+                Ok(())
+            },
+        )?;
+        debug_assert!(
+            id.is_some(),
+            "ReadClassSequential has read every mandatory member"
+        );
+        Ok(MaskInterval { from, to, strand })
     }
 
-    // NCBI reference (598d8ae6): c++/include/serial/impl/objstack.hpp:189-199
-    // ```c++
-    // #define BEGIN_OBJECT_FRAME_OFx(Stream, Args) \
-    //     (Stream).PushFrame Args; \
-    //     try {
-    //
-    // #define END_OBJECT_FRAME_OF(Stream) \
-    //     } catch (CSerialException& s_expt) { \
-    //     ...
-    //     } catch ( CEofException& e_expt ) { \
-    //         (Stream).HandleEOF(e_expt); \
-    // ```
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:599-608
-    // ```c++
-    // void CObjectIStream::HandleEOF(CEofException& expt)
-    // {
-    //     string msg(TopFrame().GetFrameInfo());
-    //     PopFrame();
-    //     if (GetStackDepth() < 2) {
-    //         NCBI_RETHROW_SAME(expt,msg);
-    //     } else {
-    //         ThrowError(fEOF, msg);
-    //     }
-    // }
-    // ```
-    /// One `BEGIN_OBJECT_FRAME` ... `END_OBJECT_FRAME`.
-    pub(super) fn frame<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        if self.depth >= MAX_DEPTH {
-            return Err(Fail::Unsupported(format!(
-                "objects nested more than {MAX_DEPTH} levels deep"
-            )));
-        }
-        self.depth += 1;
-        let result = f(self);
-        self.depth -= 1;
-        match result {
-            Err(Fail::Eof) if self.depth >= 2 => format_err("unexpected end of file"),
-            other => other,
-        }
+    /// A `Seq-point` (also the members `a` and `b` of a `Seq-bond`), its Seq-id in `id`.
+    fn seq_point<I: Input>(
+        r: &mut TypedReader<I>,
+        ty: u16,
+        id: &mut Option<ParsedSeqId>,
+    ) -> R<MaskInterval> {
+        let (mut point, mut strand) = (0u32, None);
+        *id = None;
+        r.class(
+            ty,
+            #[inline(always)]
+            |r, index, ty| {
+                match index {
+                    0 => point = r.integer(ty)? as u32,
+                    1 => strand = Some(r.enumerated(ty)? as u8),
+                    2 => read_seq_id_into(r, id)?,
+                    // fuzz: read, not used.
+                    _ => drop(r.value(ty)?),
+                }
+                Ok(())
+            },
+        )?;
+        debug_assert!(
+            id.is_some(),
+            "ReadClassSequential has read every mandatory member"
+        );
+        Ok(MaskInterval {
+            from: point,
+            to: point,
+            strand,
+        })
     }
 
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1398-1425
-    // ```c++
-    // void CObjectIStream::ReadClassSequential(const CClassTypeInfo* classType,
-    //                                          TObjectPtr classPtr)
-    // {
-    //     TMemberIndex prevIndex = kInvalidMember;
-    //     BEGIN_OBJECT_FRAME3(eFrameClass, classType, classPtr);
-    //     BeginClass(classType);
-    //
-    //     ReadClassSequentialContentsBegin(classType);
-    //
-    //     TMemberIndex index;
-    //     while ( (index = BeginClassMember(classType, *pos)) != kInvalidMember ) {
-    //         ...
-    //         ReadClassSequentialContentsMember(classPtr);
-    //
-    //         EndClassMember();
-    //     }
-    //
-    //     ReadClassSequentialContentsEnd(classPtr);
-    //
-    //     EndClass();
-    //     END_OBJECT_FRAME();
-    // }
-    // ```
-    // NCBI reference (598d8ae6): c++/include/serial/impl/objistrimpl.hpp:84-107
-    // ```c++
-    // #define ClassSequentialContentsBegin(classType) \
-    // { \
-    //     CClassTypeInfo::CIterator pos(classType); \
-    //     BEGIN_OBJECT_FRAME(eFrameClassMember); \
-    //     {
-    //
-    // #define ClassSequentialContentsMember(Func, Args) \
-    //     { \
-    //         const CMemberInfo* memberInfo = classType->GetMemberInfo(index); \
-    //         SetTopMemberId(memberInfo->GetId()); \
-    //         for ( TMemberIndex i = *pos; i < index; ++i ) { \
-    //             classType->GetMemberInfo(i)->NCBI_NAME2(Func,MissingMember)Args; \
-    //         } \
-    //         { \
-    //             memberInfo->NCBI_NAME2(Func,Member)Args; \
-    //         } \
-    //         pos.SetIndex(index + 1); \
-    //     }
-    //
-    // #define ClassSequentialContentsEnd(Func, Args) \
-    //     } \
-    //     END_OBJECT_FRAME(); \
-    //     for ( ; pos.Valid(); ++pos ) { \
-    //         classType->GetMemberInfo(pos)->NCBI_NAME2(Func,MissingMember)Args; \
-    //     } \
-    // }
-    // ```
-    // NCBI reference (598d8ae6): c++/src/serial/member.cpp:871-876
-    // ```c++
-    // void CMemberInfoFunctions::ReadMissingSimpleMember(CObjectIStream& in,
-    //                                                    const CMemberInfo* memberInfo,
-    //                                                    TObjectPtr classPtr)
-    // {
-    //     _ASSERT(!memberInfo->Optional());
-    //     in.ExpectedMember(memberInfo);
-    // ```
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1038
-    // ```c++
-    // bool CObjectIStream::ExpectedMember(const CMemberInfo* memberInfo)
-    // {
-    //     const CItemInfo* info = CItemsInfo::FindNextMandatory(memberInfo);
-    //     if (info) {
-    //         if (GetVerifyData() == eSerialVerifyData_Yes) {
-    //             ThrowError(fFormatError,
-    //                     "member "+info->GetId().ToString()+" expected");
-    // ```
-    /// A SEQUENCE read member by member, in declaration order (`ReadClassSequential`): a member
-    /// that is not in the file is an error unless it is `OPTIONAL` or has a `DEFAULT`. `read`
-    /// reads the value of member `index`.
-    pub(super) fn read_class(
-        &mut self,
-        def: &'static ClassDef,
-        mut read: impl FnMut(&mut Self, usize) -> R<()>,
+    /// A `Packed-seqpnt`: its points, its Seq-id in `seq_id`.
+    fn packed_seqpnt<I: Input>(
+        r: &mut TypedReader<I>,
+        ty: u16,
+        parts: &mut Vec<MaskPart>,
+        seq_id: &mut Option<ParsedSeqId>,
     ) -> R<()> {
-        self.frame(|s| {
-            s.inp.begin_class()?;
-            let mut pos = 0usize;
-            s.frame(|s| {
-                while let Some(index) = s.inp.begin_member(def, pos)? {
-                    for m in &def.members[pos..index] {
-                        if !m.optional {
-                            return format_err(format!("member {} expected", m.name));
+        let (mut strand, mut points) = (None, Vec::new());
+        *seq_id = None;
+        r.class(ty, |r, member, ty| {
+            match member {
+                0 => strand = Some(r.enumerated(ty)? as u8),
+                1 => read_seq_id_into(r, seq_id)?,
+                3 => r.list(ty, |r, element| {
+                    points.push(r.integer(element.expect("a list of numbers"))? as u32);
+                    Ok(())
+                })?,
+                // fuzz: read, not used.
+                _ => drop(r.value(ty)?),
+            }
+            Ok(())
+        })?;
+        parts.extend(points.into_iter().map(|p| {
+            MaskPart::Interval(MaskInterval {
+                from: p,
+                to: p,
+                strand,
+            })
+        }));
+        debug_assert!(
+            seq_id.is_some(),
+            "ReadClassSequential has read every mandatory member"
+        );
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3528-3620
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:403-422
+    // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_loc.hpp:926-945
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:1439-1555,1559-1600
+    /// One `Seq-loc` (any variant, nested `mix` and `equiv` included, to any depth: the reader's
+    /// `nest`, PD-LOSAT-NCBI-DEFECTS exception 28): appends the ranges `CSeq_loc_CI` visits to
+    /// `parts`, in its order (a `whole` Seq-loc is the interval 0 to 4294967294, whose `CRange` is
+    /// `TRange::GetWhole()`; a point the interval of one position), and walks it in `walk` (a new
+    /// [`IdWalk`]) as `CSeq_loc::CheckId` does: each Seq-loc of a `mix` or `equiv` in a walk of
+    /// its own (`inner`, those open inside `walk`'s Seq-loc, innermost last), handed to the
+    /// Seq-loc around it at its end (`IdWalk::nested`). An element of `packed-int`, `mix` or
+    /// `equiv` stated as `NULL` (an empty `CRef<>`) is where the walk dereferences it, if it gets
+    /// that far (through the element's reference, for its range or for its own `CheckId`).
+    fn seq_loc_parts<I: Input>(
+        r: &mut TypedReader<I>,
+        parts: &mut Vec<MaskPart>,
+        walk: &mut IdWalk,
+        inner: &mut Vec<InnerWalk>,
+    ) -> R<()> {
+        let mut seq_id = None;
+        inner.clear();
+        r.nest(
+            named::SEQ_LOC,
+            |index| matches!(index, SEQ_LOC_MIX | SEQ_LOC_EQUIV),
+            #[inline(always)]
+            |r, part| {
+                match part {
+                    NestPart::Value(index, ty) => {
+                        let walk = match inner.last_mut() {
+                            None => &mut *walk,
+                            Some(top) => {
+                                &mut **top.get_or_insert_with(|| Box::new(IdWalk::Same(None)))
+                            }
+                        };
+                        Self::seq_loc_value(r, index, ty, parts, walk, &mut seq_id)?;
+                    }
+                    NestPart::Enter => inner.push(None),
+                    NestPart::Leave => {
+                        let Some(done) = inner.pop().expect("a Seq-loc that began") else {
+                            // a walk that met no Seq-id leaves the walk around it as it is
+                            return Ok(());
+                        };
+                        match inner.last_mut() {
+                            None => walk.nested(*done),
+                            // `nested` on a walk that met no Seq-id makes it `done`
+                            Some(top @ None) => *top = Some(done),
+                            Some(Some(top)) => top.nested(*done),
                         }
                     }
-                    read(s, index)?;
-                    pos = index + 1;
-                    s.inp.end_member()?;
-                }
-                Ok(())
-            })?;
-            for m in &def.members[pos..] {
-                if !m.optional {
-                    return format_err(format!("member {} expected", m.name));
-                }
-            }
-            s.inp.end_class()
-        })
-    }
-
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1482-1500
-    // ```c++
-    // void CObjectIStream::ReadChoiceSimple(const CChoiceTypeInfo* choiceType,
-    //                                       TObjectPtr choicePtr)
-    // {
-    //     BEGIN_OBJECT_FRAME3(eFrameChoice, choiceType, choicePtr);
-    //     BeginChoice(choiceType);
-    //     BEGIN_OBJECT_FRAME(eFrameChoiceVariant);
-    //     TMemberIndex index = BeginChoiceVariant(choiceType);
-    //     if ( index == kInvalidMember ) {
-    //         ThrowError(fFormatError,"choice variant id expected");
-    //     }
-    //     ...
-    //     variantInfo->ReadVariant(*this, choicePtr);
-    //
-    //     EndChoiceVariant();
-    //     END_OBJECT_FRAME();
-    //     EndChoice();
-    //     END_OBJECT_FRAME();
-    // ```
-    /// A CHOICE: `read` reads the value of the variant.
-    pub(super) fn read_choice<T>(
-        &mut self,
-        def: &'static ChoiceDef,
-        read: impl FnOnce(&mut Self, usize) -> R<T>,
-    ) -> R<T> {
-        self.frame(|s| {
-            s.inp.begin_choice()?;
-            let value = s.frame(|s| {
-                let index = s.inp.begin_variant(def)?;
-                let value = read(s, index)?;
-                s.inp.end_variant()?;
-                Ok(value)
-            })?;
-            s.inp.end_choice()?;
-            Ok(value)
-        })
-    }
-
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1318-1346
-    // ```c++
-    // void CObjectIStream::ReadContainer(const CContainerTypeInfo* containerType,
-    //                                    TObjectPtr containerPtr)
-    // {
-    //     BEGIN_OBJECT_FRAME2(eFrameArray, containerType);
-    //     BeginContainer(containerType);
-    //
-    //     TTypeInfo elementType = containerType->GetElementType();
-    //     BEGIN_OBJECT_FRAME2(eFrameArrayElement, elementType);
-    //     ...
-    //     while ( BeginContainerElement(elementType) ) {
-    //         ...
-    //         EndContainerElement();
-    //     }
-    //
-    //     END_OBJECT_FRAME();
-    //
-    //     EndContainer();
-    //     END_OBJECT_FRAME();
-    // }
-    // ```
-    /// A `SEQUENCE OF` or `SET OF`: `read` reads one element.
-    pub(super) fn read_container(
-        &mut self,
-        set: bool,
-        mut read: impl FnMut(&mut Self) -> R<()>,
-    ) -> R<()> {
-        self.frame(|s| {
-            s.inp.begin_container(set)?;
-            s.frame(|s| {
-                while s.inp.begin_element()? {
-                    read(s)?;
-                }
-                Ok(())
-            })?;
-            s.inp.end_container()
-        })
-    }
-
-    /// A `VisibleString` member `name`. A byte outside `' '..='~'`, or the tag of a UTF8String
-    /// in a binary file, is read (NCBI stores `'#'` for the byte), but the object is then refused
-    /// as [`Fail::Unsupported`] once it has been read to its end, so that an error NCBI raises
-    /// later in the object comes first: NCBI's diagnostics for it are not reproduced.
-    fn read_str(&mut self, name: &'static str) -> R<Vec<u8>> {
-        let (mut s, utf8_tag) = self.inp.read_string()?;
-        if utf8_tag {
-            self.collected.unsupported.get_or_insert_with(|| {
-                format!("a UTF8String tag for the VisibleString member `{name}` (NCBI warns and reads it)")
-            });
-        }
-        if let Some(&byte) = s.iter().find(|c| !(b' '..=b'~').contains(c)) {
-            self.collected.unsupported.get_or_insert_with(|| {
-                format!(
-                    "byte 0x{byte:02x} in the VisibleString member `{name}` (NCBI replaces it with '#' and logs it)"
-                )
-            });
-        }
-        fix_visible_chars(&mut s);
-        Ok(s)
-    }
-
-    /// Reads a value of type `ty` and appends a canonical encoding of it to `out`: two values
-    /// give the same bytes exactly when they are equal as `CSerialObject::Equals` compares
-    /// them, apart from members that are left out in one and stated with their `DEFAULT` in the
-    /// other (those differ here). The encoding is self-delimiting (every item states its kind,
-    /// a string its length, a list its count).
-    pub(super) fn read_value(
-        &mut self,
-        ty: &'static Ty,
-        name: &'static str,
-        out: &mut Vec<u8>,
-    ) -> R<()> {
-        match ty {
-            Ty::Int32 => {
-                let v = self.inp.read_i32()?;
-                out.push(b'i');
-                out.extend_from_slice(&i64::from(v).to_le_bytes());
-            }
-            Ty::Int64 => {
-                let v = self.inp.read_i64()?;
-                out.push(b'i');
-                out.extend_from_slice(&v.to_le_bytes());
-            }
-            Ty::Uint32 => {
-                let v = self.inp.read_u32()?;
-                out.push(b'i');
-                out.extend_from_slice(&i64::from(v).to_le_bytes());
-            }
-            Ty::Bool => {
-                let v = self.inp.read_bool()?;
-                out.push(b'b');
-                out.push(u8::from(v));
-            }
-            Ty::Str => {
-                let v = self.read_str(name)?;
-                out.push(b's');
-                out.extend_from_slice(&(v.len() as u64).to_le_bytes());
-                out.extend_from_slice(&v);
-            }
-            Ty::Null => {
-                self.inp.read_null()?;
-                out.push(b'n');
-            }
-            Ty::Enum(def) => {
-                let v = self.inp.read_enum(def)?;
-                out.push(b'e');
-                out.extend_from_slice(&v.to_le_bytes());
-            }
-            Ty::Class(def) => {
-                out.push(b'S');
-                let mut next = 0usize;
-                self.read_class(def, |s, index| {
-                    for _ in next..index {
-                        out.push(0);
+                    NestPart::Null(index) => {
+                        let list = if index == SEQ_LOC_MIX {
+                            LIST_MIX
+                        } else {
+                            LIST_EQUIV
+                        };
+                        let null = null_element(r, list);
+                        match inner.last_mut() {
+                            None => walk.null(null),
+                            Some(top) => top
+                                .get_or_insert_with(|| Box::new(IdWalk::Same(None)))
+                                .null(null),
+                        }
                     }
-                    out.push(1);
-                    next = index + 1;
-                    s.read_value(def.members[index].ty, def.members[index].name, out)
-                })?;
-                for _ in next..def.members.len() {
-                    out.push(0);
                 }
+                Ok(())
+            },
+        )
+    }
+
+    /// The value of the variant `index` (of the type `ty`) of a `Seq-loc` that is not a `mix` or
+    /// `equiv` (`seq_loc_parts`): its ranges appended to `parts`, its Seq-ids walked in `walk`
+    /// (each read into the slot `seq_id`).
+    #[inline(always)]
+    fn seq_loc_value<I: Input>(
+        r: &mut TypedReader<I>,
+        index: usize,
+        ty: u16,
+        parts: &mut Vec<MaskPart>,
+        walk: &mut IdWalk,
+        seq_id: &mut Option<ParsedSeqId>,
+    ) -> R<()> {
+        match index {
+            SEQ_LOC_NULL => {
+                r.null()?;
+                parts.push(MaskPart::Null);
             }
-            Ty::Choice(def) => {
-                out.push(b'C');
-                self.read_choice(def, |s, index| {
-                    out.push(index as u8);
-                    s.read_value(def.variants[index].ty, def.variants[index].name, out)
+            SEQ_LOC_EMPTY => {
+                read_seq_id_into(r, seq_id)?;
+                walk.update(seq_id);
+                parts.push(MaskPart::Empty);
+            }
+            SEQ_LOC_WHOLE => {
+                read_seq_id_into(r, seq_id)?;
+                walk.update(seq_id);
+                parts.push(MaskPart::Interval(MaskInterval {
+                    from: 0,
+                    to: u32::MAX - 1,
+                    strand: None,
+                }));
+            }
+            SEQ_LOC_INT => {
+                let interval = Self::seq_interval(r, ty, seq_id)?;
+                walk.update(seq_id);
+                parts.push(MaskPart::Interval(interval));
+            }
+            SEQ_LOC_PACKED_INT => r.list(
+                ty,
+                #[inline(always)]
+                |r, element| {
+                    let Some(element) = element else {
+                        walk.null(null_element(r, LIST_PACKED_INT));
+                        return Ok(());
+                    };
+                    let interval = Self::seq_interval(r, element, seq_id)?;
+                    walk.update(seq_id);
+                    parts.push(MaskPart::Interval(interval));
+                    Ok(())
+                },
+            )?,
+            SEQ_LOC_PNT => {
+                let interval = Self::seq_point(r, ty, seq_id)?;
+                walk.update(seq_id);
+                parts.push(MaskPart::Interval(interval));
+            }
+            SEQ_LOC_PACKED_PNT => {
+                Self::packed_seqpnt(r, ty, parts, seq_id)?;
+                walk.update(seq_id);
+            }
+            SEQ_LOC_MIX | SEQ_LOC_EQUIV => {
+                unreachable!("the levels of a nest (`TypedReader::nest`)")
+            }
+            SEQ_LOC_BOND => {
+                // `b` is an OPTIONAL `CRef<>` (`TypedReader::class`): a `NULL` leaves it
+                // unset, which `x_CheckId` and `CSeq_loc_CI` skip (`CanGetB`, `IsSetB`).
+                r.class(ty, |r, _, ty| {
+                    let interval = Self::seq_point(r, ty, seq_id)?;
+                    walk.update(seq_id);
+                    parts.push(MaskPart::Interval(interval));
+                    Ok(())
                 })?;
             }
-            Ty::SeqOf(element) | Ty::SetOf(element) => {
-                out.push(b'L');
-                let count_at = out.len();
-                out.extend_from_slice(&[0u8; 8]);
-                let mut count = 0u64;
-                self.read_container(matches!(ty, Ty::SetOf(_)), |s| {
-                    count += 1;
-                    s.read_value(element, name, out)
-                })?;
-                out[count_at..count_at + 8].copy_from_slice(&count.to_le_bytes());
+            _ => {
+                // `feat`: read; `x_CheckId` fails, so the Seq-loc has no Seq-id.
+                drop(r.value(ty)?);
+                *walk = IdWalk::Stopped;
             }
         }
         Ok(())
     }
 
-    /// A `Seq-id` of any alternative, as the value that NCBI's `CSeq_id` holds (`ParsedSeqId`: the
-    /// one Seq-id type of LOSAT; its members at a DEFAULT or OPTIONAL are `None` when the file does
-    /// not state them, as NCBI keeps their set flags). Text and binary files take the same path:
-    /// the frames and members are the reader's, the primitives the encoding's.
-    fn read_seq_id(&mut self) -> R<ParsedSeqId> {
-        self.read_choice(&SEQ_ID, |s, index| {
-            Ok(match index {
-                0 => ParsedSeqId::Local(s.read_object_id("local")?),
-                1 => ParsedSeqId::Gibbsq(s.inp.read_i32()?),
-                2 => ParsedSeqId::Gibbmt(s.inp.read_i32()?),
-                3 => ParsedSeqId::Giim(s.read_giimport_id()?),
-                4 => ParsedSeqId::Genbank(s.read_textseq_id()?),
-                5 => ParsedSeqId::Embl(s.read_textseq_id()?),
-                6 => ParsedSeqId::Pir(s.read_textseq_id()?),
-                7 => ParsedSeqId::Swissprot(s.read_textseq_id()?),
-                8 => ParsedSeqId::Patent(s.read_patent_seq_id()?),
-                9 => ParsedSeqId::Other(s.read_textseq_id()?),
-                10 => ParsedSeqId::General(s.read_dbtag()?),
-                11 => ParsedSeqId::Gi(s.inp.read_i64()?),
-                12 => ParsedSeqId::Ddbj(s.read_textseq_id()?),
-                13 => ParsedSeqId::Prf(s.read_textseq_id()?),
-                14 => ParsedSeqId::Pdb(s.read_pdb_seq_id()?),
-                15 => ParsedSeqId::Tpg(s.read_textseq_id()?),
-                16 => ParsedSeqId::Tpe(s.read_textseq_id()?),
-                17 => ParsedSeqId::Tpd(s.read_textseq_id()?),
-                18 => ParsedSeqId::Gpipe(s.read_textseq_id()?),
-                _ => ParsedSeqId::NamedAnnotTrack(s.read_textseq_id()?),
-            })
-        })
-    }
-
-    /// An `Object-id` (`T_OBJECT_ID`).
-    fn read_object_id(&mut self, name: &'static str) -> R<ObjectId> {
-        let Ty::Choice(def) = &T_OBJECT_ID else {
-            unreachable!("Object-id is a CHOICE")
-        };
-        self.read_choice(def, |s, index| {
-            Ok(if index == OBJECT_ID_ID {
-                ObjectId::Id(s.inp.read_i32()?)
-            } else {
-                ObjectId::Str(s.read_str(name)?)
-            })
-        })
-    }
-
-    fn read_dbtag(&mut self) -> R<Dbtag> {
-        let (mut db, mut tag) = (None, None);
-        self.read_class(&DBTAG, |s, index| {
-            match index {
-                0 => db = Some(s.read_str("db")?),
-                _ => tag = Some(s.read_object_id("tag")?),
-            }
-            Ok(())
-        })?;
-        match (db, tag) {
-            (Some(db), Some(tag)) => Ok(Dbtag { db, tag }),
-            _ => format_err("member expected"),
-        }
-    }
-
-    fn read_textseq_id(&mut self) -> R<TextseqId> {
-        let mut id = TextseqId::default();
-        self.read_class(&TEXTSEQ_ID, |s, index| {
-            match index {
-                0 => id.name = Some(s.read_str("name")?),
-                1 => id.accession = Some(s.read_str("accession")?),
-                2 => id.release = Some(s.read_str("release")?),
-                _ => id.version = Some(s.inp.read_i32()?),
-            }
-            Ok(())
-        })?;
-        Ok(id)
-    }
-
-    fn read_giimport_id(&mut self) -> R<GiimportId> {
-        let (mut id, mut db, mut release) = (None, None, None);
-        self.read_class(&GIIMPORT_ID, |s, index| {
-            match index {
-                0 => id = Some(s.inp.read_i32()?),
-                1 => db = Some(s.read_str("db")?),
-                _ => release = Some(s.read_str("release")?),
-            }
-            Ok(())
-        })?;
-        match id {
-            Some(id) => Ok(GiimportId { id, db, release }),
-            None => format_err("member id expected"),
-        }
-    }
-
-    fn read_patent_seq_id(&mut self) -> R<PatentSeqId> {
-        let (mut seqid, mut cit) = (None, None);
-        self.read_class(&PATENT_SEQ_ID, |s, index| {
-            match index {
-                0 => seqid = Some(s.inp.read_i32()?),
-                _ => cit = Some(s.read_id_pat()?),
-            }
-            Ok(())
-        })?;
-        match (seqid, cit) {
-            (Some(seqid), Some(cit)) => Ok(PatentSeqId { seqid, cit }),
-            _ => format_err("member expected"),
-        }
-    }
-
-    fn read_id_pat(&mut self) -> R<IdPat> {
-        let (mut country, mut id, mut doc_type) = (None, None, None);
-        self.read_class(&ID_PAT, |s, index| {
-            match index {
-                0 => country = Some(s.read_str("country")?),
-                1 => {
-                    id = Some(s.read_choice(&ID_PAT_ID, |s, variant| {
-                        Ok(if variant == 0 {
-                            PatentNumber::Number(s.read_str("number")?)
-                        } else {
-                            PatentNumber::AppNumber(s.read_str("app-number")?)
-                        })
-                    })?);
-                }
-                _ => doc_type = Some(s.read_str("doc-type")?),
-            }
-            Ok(())
-        })?;
-        match (country, id) {
-            (Some(country), Some(id)) => Ok(IdPat {
-                country,
-                id,
-                doc_type,
-            }),
-            _ => format_err("member expected"),
-        }
-    }
-
-    fn read_pdb_seq_id(&mut self) -> R<PdbSeqId> {
-        let (mut mol, mut chain, mut rel, mut chain_id) = (None, None, None, None);
-        self.read_class(&PDB_SEQ_ID, |s, index| {
-            match index {
-                0 => mol = Some(s.read_str("mol")?),
-                1 => chain = Some(s.inp.read_i32()?),
-                2 => rel = Some(s.read_date()?),
-                _ => chain_id = Some(s.read_str("chain-id")?),
-            }
-            Ok(())
-        })?;
-        match mol {
-            Some(mol) => Ok(PdbSeqId {
-                mol,
-                chain,
-                rel,
-                chain_id,
-            }),
-            None => format_err("member mol expected"),
-        }
-    }
-
-    fn read_date(&mut self) -> R<Date> {
-        self.read_choice(&DATE, |s, variant| {
-            if variant == 0 {
-                return Ok(Date::Str(s.read_str("str")?));
-            }
-            let mut std = DateStd {
-                year: 0,
-                month: None,
-                day: None,
-                season: None,
-                hour: None,
-                minute: None,
-                second: None,
-            };
-            let mut year = None;
-            s.read_class(&DATE_STD, |s, index| {
-                match index {
-                    0 => year = Some(s.inp.read_i32()?),
-                    1 => std.month = Some(s.inp.read_i32()?),
-                    2 => std.day = Some(s.inp.read_i32()?),
-                    3 => std.season = Some(s.read_str("season")?),
-                    4 => std.hour = Some(s.inp.read_i32()?),
-                    5 => std.minute = Some(s.inp.read_i32()?),
-                    _ => std.second = Some(s.inp.read_i32()?),
-                }
-                Ok(())
-            })?;
-            match year {
-                Some(year) => {
-                    std.year = year;
-                    Ok(Date::Std(std))
-                }
-                None => format_err("member year expected"),
-            }
-        })
-    }
-
-    /// A `Seq-interval`, and its Seq-id.
-    fn read_seq_interval(&mut self) -> R<(MaskInterval, ParsedSeqId)> {
-        let (mut from, mut to, mut strand, mut id) = (0u32, 0u32, None, None);
-        let mut scratch = Vec::new();
-        self.read_class(&SEQ_INTERVAL, |s, index| {
-            match index {
-                SEQ_INTERVAL_FROM => from = s.inp.read_u32()?,
-                SEQ_INTERVAL_TO => to = s.inp.read_u32()?,
-                SEQ_INTERVAL_STRAND => {
-                    let v = s.inp.read_enum(&NA_STRAND)?;
-                    // The values of Na-strand are 0..=4 and 255.
-                    strand = Some(v as u8);
-                }
-                SEQ_INTERVAL_ID => id = Some(s.read_seq_id()?),
-                _ => {
-                    // fuzz-from, fuzz-to: read, not used.
-                    scratch.clear();
-                    s.read_value(
-                        SEQ_INTERVAL.members[index].ty,
-                        SEQ_INTERVAL.members[index].name,
-                        &mut scratch,
-                    )?;
-                }
-            }
-            Ok(())
-        })?;
-        let Some(id) = id else {
-            return format_err("member id expected");
-        };
-        Ok((MaskInterval { from, to, strand }, id))
-    }
-
-    /// A `Seq-point` (also the members `a` and `b` of a `Seq-bond`), and its Seq-id.
-    fn read_seq_point(&mut self) -> R<(MaskInterval, ParsedSeqId)> {
-        let (mut point, mut strand, mut id) = (0u32, None, None);
-        let mut scratch = Vec::new();
-        self.read_class(&SEQ_POINT, |s, index| {
-            match index {
-                0 => point = s.inp.read_u32()?,
-                1 => strand = Some(s.inp.read_enum(&NA_STRAND)? as u8),
-                2 => id = Some(s.read_seq_id()?),
-                _ => {
-                    // fuzz: read, not used.
-                    scratch.clear();
-                    s.read_value(
-                        SEQ_POINT.members[index].ty,
-                        SEQ_POINT.members[index].name,
-                        &mut scratch,
-                    )?;
-                }
-            }
-            Ok(())
-        })?;
-        let Some(id) = id else {
-            return format_err("member id expected");
-        };
-        let interval = MaskInterval {
-            from: point,
-            to: point,
-            strand,
-        };
-        Ok((interval, id))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3541-3620
-    // ```c++
-    // bool CSeq_loc::x_CheckId(const CSeq_id*& id, bool may_throw) const
-    // {
-    //     switch ( Which() ) {
-    //     case e_not_set:
-    //     case e_Null:
-    //         {
-    //             // no Seq-id
-    //             return true;
-    //         }
-    //     case e_Empty:
-    //         {
-    //             return x_UpdateId(id, &GetEmpty(), may_throw);
-    //         }
-    //     case e_Whole:
-    //         {
-    //             return x_UpdateId(id, &GetWhole(), may_throw);
-    //         }
-    //     case e_Int: ... x_UpdateId(id, &loc.GetId(), may_throw);
-    //     case e_Pnt: ... x_UpdateId(id, &pnt.GetId(), may_throw);
-    //     case e_Packed_int: ... (each interval) ...
-    //     case e_Packed_pnt: ... x_UpdateId(id, &pnts.GetId(), may_throw);
-    //     case e_Mix: ... (*li)->CheckId(id, may_throw) for each sub-location ...
-    //     case e_Bond: ... A, then B when it is set ...
-    //     case e_Equiv: ... (*li)->CheckId(id, may_throw) for each ...
-    //     case e_Feat:
-    //     default:
-    //         if (may_throw) { NCBI_THROW_FMT(CSeqLocException, eUnsupported, ...); }
-    //         return false;
-    //     }
-    // }
-    // ```
-    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:403-422
-    // ```c++
-    // bool CSeq_loc::x_UpdateId(const CSeq_id*& total_id, const CSeq_id* id,
-    //                           bool may_throw) const
-    // {
-    //     if ( total_id == id ) {
-    //         return true;
-    //     }
-    //
-    //     if ( !total_id ) {
-    //         total_id = id;
-    //     } else if ( (id  &&  !total_id->Equals(*id)) ) {
-    //         if (may_throw) {
-    //             ...
-    //         } else {
-    //             return false;
-    //         }
-    //     }
-    //     return true;
-    // }
-    // ```
-    // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_loc.hpp:939-945
-    // ```c++
-    // inline
-    // const CSeq_id* CSeq_loc::GetId(void) const
-    // {
-    //     const CSeq_id* sip = NULL;
-    //     return CheckId(sip, false) ? sip : NULL;
-    // }
-    // ```
-    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:1439-1555,1559-1600
-    // ```c++
-    // void CSeq_loc_CI_Impl::x_ProcessLocation(const CSeq_loc& loc)
-    // {
-    //     switch ( loc.Which() ) {
-    //     case CSeq_loc::e_not_set:
-    //     case CSeq_loc::e_Null:
-    //     case CSeq_loc::e_Empty:
-    //         ... (a range only with eEmpty_Allow: TRange::GetEmpty(), the Seq-id of `empty`) ...
-    //     case CSeq_loc::e_Whole:
-    //         ... info.m_Range = TRange::GetWhole(); ...
-    //     case CSeq_loc::e_Int:  x_ProcessInterval(loc.GetInt(), loc);
-    //     case CSeq_loc::e_Pnt:  x_ProcessPoint(loc.GetPnt(), loc);
-    //     case CSeq_loc::e_Packed_int: ... x_ProcessInterval(**ii, loc) for each ...
-    //     case CSeq_loc::e_Packed_pnt:
-    //         ... strand of the pack; for each point: info.m_Range.Set(*pi, *pi) ...
-    //     case CSeq_loc::e_Mix:   ... x_ProcessLocation(**li) for each ...
-    //     case CSeq_loc::e_Equiv: ... x_ProcessLocation(**li) for each part ...
-    //     case CSeq_loc::e_Bond:
-    //         x_ProcessPoint(bond.GetA(), loc);
-    //         if ( bond.IsSetB() ) { x_ProcessPoint(bond.GetB(), loc); }
-    //     default:
-    //         NCBI_THROW_FMT(CSeqLocException, eUnsupported, ...);
-    //     }
-    // }
-    // ```
-    /// One `Seq-loc` (any variant, nested `mix` and `equiv` included): appends the ranges
-    /// `CSeq_loc_CI` visits to `parts`, in its order (a `whole` Seq-loc is the interval 0 to
-    /// 4294967294, whose `CRange` is `TRange::GetWhole()`; a point the interval of one position),
-    /// and follows `CSeq_loc::GetId()` in `id` (`x_CheckId`: the first Seq-id, kept while the others
-    /// are `Equals` to it; `Err` once two differ or a `feat` comes, which has none).
-    fn read_seq_loc_parts(
-        &mut self,
-        parts: &mut Vec<MaskPart>,
-        id: &mut Result<Option<ParsedSeqId>, ()>,
-    ) -> R<()> {
-        fn update(total: &mut Result<Option<ParsedSeqId>, ()>, id: ParsedSeqId) {
-            match total {
-                Ok(None) => *total = Ok(Some(id)),
-                // `Equals` compares the values: the typed Seq-ids are equal exactly when it does.
-                Ok(Some(first)) if *first != id => *total = Err(()),
-                _ => {}
-            }
-        }
-        self.read_choice(&SEQ_LOC, |s, index| {
-            match index {
-                SEQ_LOC_NULL => {
-                    s.inp.read_null()?;
-                    parts.push(MaskPart::Null);
-                }
-                SEQ_LOC_EMPTY => {
-                    let seq_id = s.read_seq_id()?;
-                    update(id, seq_id);
-                    parts.push(MaskPart::Empty);
-                }
-                SEQ_LOC_WHOLE => {
-                    let seq_id = s.read_seq_id()?;
-                    update(id, seq_id);
-                    parts.push(MaskPart::Interval(MaskInterval {
-                        from: 0,
-                        to: u32::MAX - 1,
-                        strand: None,
-                    }));
-                }
-                SEQ_LOC_INT => {
-                    let (interval, seq_id) = s.read_seq_interval()?;
-                    update(id, seq_id);
-                    parts.push(MaskPart::Interval(interval));
-                }
-                SEQ_LOC_PACKED_INT => {
-                    s.read_container(false, |s| {
-                        let (interval, seq_id) = s.read_seq_interval()?;
-                        update(id, seq_id);
-                        parts.push(MaskPart::Interval(interval));
-                        Ok(())
-                    })?;
-                }
-                SEQ_LOC_PNT => {
-                    let (interval, seq_id) = s.read_seq_point()?;
-                    update(id, seq_id);
-                    parts.push(MaskPart::Interval(interval));
-                }
-                SEQ_LOC_PACKED_PNT => {
-                    let (mut strand, mut seq_id, mut points) = (None, None, Vec::new());
-                    let mut scratch = Vec::new();
-                    s.read_class(&PACKED_SEQPNT, |s, member| {
-                        match member {
-                            0 => strand = Some(s.inp.read_enum(&NA_STRAND)? as u8),
-                            1 => seq_id = Some(s.read_seq_id()?),
-                            3 => s.read_container(false, |s| {
-                                points.push(s.inp.read_u32()?);
-                                Ok(())
-                            })?,
-                            _ => {
-                                // fuzz: read, not used.
-                                scratch.clear();
-                                s.read_value(
-                                    PACKED_SEQPNT.members[member].ty,
-                                    PACKED_SEQPNT.members[member].name,
-                                    &mut scratch,
-                                )?;
-                            }
-                        }
-                        Ok(())
-                    })?;
-                    let Some(seq_id) = seq_id else {
-                        return format_err("member id expected");
-                    };
-                    update(id, seq_id);
-                    parts.extend(points.into_iter().map(|p| {
-                        MaskPart::Interval(MaskInterval {
-                            from: p,
-                            to: p,
-                            strand,
-                        })
-                    }));
-                }
-                SEQ_LOC_MIX | SEQ_LOC_EQUIV => {
-                    s.read_container(index == SEQ_LOC_EQUIV, |s| s.read_seq_loc_parts(parts, id))?;
-                }
-                SEQ_LOC_BOND => {
-                    s.read_class(&SEQ_BOND, |s, _| {
-                        let (interval, seq_id) = s.read_seq_point()?;
-                        update(id, seq_id);
-                        parts.push(MaskPart::Interval(interval));
-                        Ok(())
-                    })?;
-                }
-                _ => {
-                    // `feat`: read; `x_CheckId` fails, so the Seq-loc has no Seq-id.
-                    let mut scratch = Vec::new();
-                    s.read_value(
-                        SEQ_LOC.variants[index].ty,
-                        SEQ_LOC.variants[index].name,
-                        &mut scratch,
-                    )?;
-                    *id = Err(());
-                }
-            }
-            Ok(())
-        })
-    }
-
-    /// One `Seq-loc` of `masks`: the ranges `CSeq_loc_CI` visits and `CSeq_loc::GetId()`.
-    fn read_seq_loc(&mut self) -> R<MaskLoc> {
+    /// One `Seq-loc` of `masks`: the ranges `CSeq_loc_CI` visits and `CSeq_loc::GetId()`, or the
+    /// element stated as `NULL` that `GetId` dereferences (`inner`: the walks of a nest, kept
+    /// from one mask to the next).
+    fn seq_loc<I: Input>(
+        r: &mut TypedReader<I>,
+        inner: &mut Vec<InnerWalk>,
+    ) -> R<Result<MaskLoc, NullElement>> {
         let mut parts = Vec::new();
-        let mut id = Ok(None);
-        self.read_seq_loc_parts(&mut parts, &mut id)?;
-        Ok(MaskLoc {
-            id: id.ok().flatten(),
-            parts,
+        let mut walk = IdWalk::Same(None);
+        Self::seq_loc_parts(r, &mut parts, &mut walk, inner)?;
+        let id = match walk {
+            IdWalk::Same(id) => id,
+            IdWalk::Stopped => None,
+            IdWalk::Null(null) => return Ok(Err(null)),
+        };
+        Ok(Ok(MaskLoc { id, parts }))
+    }
+
+    /// A `Blast-mask-list` (of the type `ty`). Its masks are kept up to the first one whose
+    /// `GetId` dereferences an element stated as `NULL` (the mask itself, or one inside it), which
+    /// is `MaskList::null_element`; the rest is read and dropped.
+    fn mask_list<I: Input>(r: &mut TypedReader<I>, ty: u16) -> R<MaskList> {
+        let mut masks = Vec::new();
+        let mut null_element_at = None;
+        let mut more = None;
+        let mut inner = Vec::new();
+        r.class(ty, |r, index, ty| {
+            if index == 0 {
+                return r.list(ty, |r, element| {
+                    if element.is_none() {
+                        if null_element_at.is_none() {
+                            null_element_at = Some(null_element(r, LIST_MASKS));
+                        }
+                        return Ok(());
+                    }
+                    let loc = Self::seq_loc(r, &mut inner)?;
+                    if null_element_at.is_none() {
+                        match loc {
+                            Ok(loc) => masks.push(loc),
+                            Err(null) => null_element_at = Some(null),
+                        }
+                    }
+                    Ok(())
+                });
+            }
+            more = Some(r.boolean()?);
+            Ok(())
+        })?;
+        Ok(MaskList {
+            masks,
+            more: mandatory(more),
+            null_element: null_element_at,
         })
     }
 
-    /// A `Blast-mask-list`; the caller checks the end of the class frame.
-    fn read_mask_list_members(&mut self) -> R<MaskList> {
-        let mut masks = Vec::new();
-        let mut more = None;
-        self.read_class(&BLAST_MASK_LIST, |s, index| {
-            if index == 0 {
-                s.read_container(false, |s| {
-                    masks.push(s.read_seq_loc()?);
-                    Ok(())
-                })
-            } else {
-                more = Some(s.inp.read_bool()?);
-                Ok(())
-            }
-        })?;
-        let Some(more) = more else {
-            return format_err("member more expected");
-        };
-        Ok(MaskList { masks, more })
-    }
-
-    /// `file >> MSerial_Asn... >> *obj` for a `Blast-db-mask-info`.
-    fn read_info(&mut self) -> R<MaskInfo> {
+    /// A `Blast-db-mask-info`.
+    fn info<I: Input>(r: &mut TypedReader<I>) -> R<MaskInfo> {
         let mut algo_id = 0;
         let mut algo_program = 0;
         let mut algo_options = Vec::new();
         let mut masks = None;
-        self.read_top(BLAST_DB_MASK_INFO.name, |s| {
-            s.read_class(&BLAST_DB_MASK_INFO, |s, index| {
-                match index {
-                    0 => algo_id = s.inp.read_i32()?,
-                    1 => algo_program = s.inp.read_enum(&BLAST_FILTER_PROGRAM)?,
-                    2 => algo_options = s.read_str("algo-options")?,
-                    _ => masks = Some(s.read_mask_list_members()?),
-                }
-                Ok(())
-            })
+        r.class(named::BLAST_DB_MASK_INFO, |r, index, ty| {
+            match index {
+                0 => algo_id = r.integer(ty)? as i32,
+                1 => algo_program = r.enumerated(ty)?,
+                2 => algo_options = r.text(ty)?,
+                _ => masks = Some(Self::mask_list(r, ty)?),
+            }
+            Ok(())
         })?;
-        let Some(masks) = masks else {
-            return format_err("member masks expected");
-        };
         Ok(MaskInfo {
             algo_id,
             algo_program,
             algo_options,
-            masks,
+            masks: mandatory(masks),
         })
     }
 
-    /// `file >> MSerial_Asn... >> *obj` for a `Blast-mask-list` (the continuation).
-    fn read_list(&mut self) -> R<MaskList> {
-        let mut list = None;
-        self.read_top(BLAST_MASK_LIST.name, |s| {
-            list = Some(s.read_mask_list_members()?);
-            Ok(())
-        })?;
-        list.ok_or_else(|| Fail::Format("no Blast-mask-list".into()))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:883-901
-    // ```c++
-    // // root reader
-    // void CObjectIStream::SkipFileHeader(TTypeInfo typeInfo)
-    // {
-    //     ResetState();
-    //     ...
-    //     BEGIN_OBJECT_FRAME2(eFrameNamed, typeInfo);
-    //
-    //     string name = ReadFileHeader();
-    //     const string& tname = typeInfo->GetName();
-    //     if ( !name.empty() && !tname.empty() && name != tname ) {
-    //         ThrowError(fFormatError,
-    //                    "incompatible type "+name+"<>"+typeInfo->GetName());
-    //     }
-    //
-    //     END_OBJECT_FRAME();
-    // }
-    // ```
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:971-975
-    // ```c++
-    // void CObjectIStream::Read(TObjectPtr object, TTypeInfo typeInfo)
-    // {
-    //     // root object
-    //     SkipFileHeader(typeInfo);
-    //     Read(object, typeInfo, eNoFileHeader);
-    // }
-    // ```
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:959-969
-    // ```c++
-    // void CObjectIStream::Read(TObjectPtr object, TTypeInfo typeInfo, ENoFileHeader)
-    // {
-    //     // root object
-    //     BEGIN_OBJECT_FRAME2(eFrameNamed, typeInfo);
-    //
-    //     ReadObject(object, typeInfo);
-    //
-    //     EndOfRead();
-    //
-    //     END_OBJECT_FRAME();
-    // }
-    // ```
-    fn read_top(&mut self, type_name: &str, read: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
-        self.depth = 0;
-        self.collected.unsupported = None;
-        if let Some(name) = self.frame(|s| s.inp.read_file_header())? {
-            if !name.is_empty() && name != type_name.as_bytes() {
-                return format_err(format!(
-                    "incompatible type {}<>{type_name}",
-                    String::from_utf8_lossy(&name)
-                ));
-            }
-        }
-        self.frame(read)?;
-        match self.collected.unsupported.take() {
-            Some(what) => Err(Fail::Unsupported(what)),
-            None => Ok(()),
-        }
+    /// A `Blast-mask-list` read as the root (the continuation).
+    fn list<I: Input>(r: &mut TypedReader<I>) -> R<MaskList> {
+        Self::mask_list(r, named::BLAST_MASK_LIST)
     }
 }
 
-/// One `Seq-id` of an ASN.1 binary value, read by the mask reader's builder, for the test that
-/// compares it with `seqid::ber::decode_seq_id` (DECISIONS 35).
-#[cfg(test)]
-pub(super) fn seq_id_from_binary(data: &[u8]) -> R<ParsedSeqId> {
-    let mut rd = Rd::new(BerIn::new(data));
-    rd.frame(|s| s.read_seq_id())
+/// The element stated as `NULL` that the reader `r` just read, of the list `list`.
+fn null_element<I: Input>(r: &TypedReader<I>, list: &'static str) -> NullElement {
+    NullElement {
+        list,
+        position: r.position().to_string(),
+    }
 }
 
-/// [`seq_id_from_binary`] for ASN.1 text, for the test that compares the builder with
-/// `seqid::asn_text`.
+/// The variants of `Seq-loc` (seqloc.asn), checked against the table (`tests`).
+const SEQ_LOC_NULL: usize = 0;
+const SEQ_LOC_EMPTY: usize = 1;
+const SEQ_LOC_WHOLE: usize = 2;
+const SEQ_LOC_INT: usize = 3;
+const SEQ_LOC_PACKED_INT: usize = 4;
+const SEQ_LOC_PNT: usize = 5;
+const SEQ_LOC_PACKED_PNT: usize = 6;
+const SEQ_LOC_MIX: usize = 7;
+const SEQ_LOC_EQUIV: usize = 8;
+const SEQ_LOC_BOND: usize = 9;
+
+/// The member names of the mask types in the order `Build` takes them: the table's module order
+/// (`tests`).
 #[cfg(test)]
-pub(super) fn seq_id_from_text(data: &[u8]) -> R<ParsedSeqId> {
+pub(super) const MEMBER_ORDER: [(u16, &[&str]); 7] = [
+    (
+        named::SEQ_LOC,
+        &[
+            "null",
+            "empty",
+            "whole",
+            "int",
+            "packed-int",
+            "pnt",
+            "packed-pnt",
+            "mix",
+            "equiv",
+            "bond",
+            "feat",
+        ],
+    ),
+    (
+        named::SEQ_INTERVAL,
+        &["from", "to", "strand", "id", "fuzz-from", "fuzz-to"],
+    ),
+    (named::SEQ_POINT, &["point", "strand", "id", "fuzz"]),
+    (named::PACKED_SEQPNT, &["strand", "id", "fuzz", "points"]),
+    (named::SEQ_BOND, &["a", "b"]),
+    (named::BLAST_MASK_LIST, &["masks", "more"]),
+    (
+        named::BLAST_DB_MASK_INFO,
+        &["algo-id", "algo-program", "algo-options", "masks"],
+    ),
+];
+
+/// One `Seq-id` of an ASN.1 binary value, read by the reader of the mask files (`read_seq_id`
+/// on the object stack), for the test that compares it with `seqid::ber::decode_seq_id`
+/// (DECISIONS 35).
+#[cfg(test)]
+pub(super) fn seq_id_from_binary(data: &[u8]) -> Result<ParsedSeqId, ReadError> {
     use crate::report::serial::asn_text_reader::SliceSource;
-    let mut rd = Rd::new(TextIn::new(SliceSource::new(data)));
-    rd.frame(|s| s.read_seq_id())
+    let mut stream = ObjectStream::binary(SliceSource::new(data), Names::MASK);
+    stream.read_typed(named::SEQ_ID, read_seq_id).0
+}
+
+/// [`seq_id_from_binary`] for the value `data` in ASN.1 text, for the test that compares the
+/// reader with `seqid::asn_text`.
+#[cfg(test)]
+pub(super) fn seq_id_from_text(data: &[u8]) -> Result<ParsedSeqId, ReadError> {
+    use crate::report::serial::asn_text_reader::SliceSource;
+    let document = [b"Seq-id ::= ".as_slice(), data].concat();
+    let mut stream = ObjectStream::text(SliceSource::new(&document), Names::MASK);
+    stream.read_typed(named::SEQ_ID, read_seq_id).0
 }
 
 /// Where the reader is in its file.
@@ -1172,14 +584,17 @@ fn unknown_encoding(name: &Path) -> MaskFileError {
     )))
 }
 
-/// Where the objects of a mask file come from.
+/// The bytes of a mask file, read in blocks as its objects are read.
+type FileSource = StreamSource<Box<dyn Read>>;
+
+/// Where the objects of a mask file come from: one stream for all objects of the file (only the
+/// bytes of the object being read are kept), each object read by a new state of NCBI's stream
+/// (`ObjectStream`).
 enum Source {
-    /// ASN.1 text, read from the file in blocks by one reader for all objects (`text.rs`): only
-    /// the bytes of the object being read are kept.
-    Text(Box<Rd<TextIn<TextSource>>>),
-    /// ASN.1 binary: the bytes of the file and the offset of the next object (`ber.rs` reads a
-    /// slice).
-    Binary { data: Vec<u8>, offset: usize },
+    /// ASN.1 text.
+    Text(Box<ObjectStream<TextInput<FileSource>>>),
+    /// ASN.1 binary.
+    Binary(Box<ObjectStream<BerReader<FileSource>>>),
 }
 
 /// A mask file read from the disk.
@@ -1188,6 +603,8 @@ pub(crate) struct MaskFileReader {
     source: Source,
     /// Set by the first error or end of file (NCBI stops reading the file there).
     state: State,
+    /// What NCBI's reader posted while it read the objects, not yet taken (`take_posts`).
+    posts: Vec<Post>,
 }
 
 impl fmt::Debug for MaskFileReader {
@@ -1196,35 +613,17 @@ impl fmt::Debug for MaskFileReader {
         debug.field("path", &self.path);
         match &self.source {
             Source::Text(_) => debug.field("format", &MaskFileFormat::TextAsn),
-            Source::Binary { data, offset } => debug
+            Source::Binary(rd) => debug
                 .field("format", &MaskFileFormat::BinaryAsn)
-                .field("bytes", &data.len())
-                .field("offset", offset),
+                .field("offset", &rd.input().offset()),
         };
         debug.field("state", &self.state).finish()
     }
 }
 
 impl MaskFileReader {
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:933-943
-    // ```c++
-    //         CNcbiIfstream mask_file(file_list[i].c_str(), ios::binary);
-    //         CFormatGuess::EFormat mask_file_format = CFormatGuess::eUnknown;
-    //         {{
-    //              CFormatGuess fg(mask_file);
-    //              fg.GetFormatHints().AddPreferredFormat(CFormatGuess::eBinaryASN);
-    //              fg.GetFormatHints().AddPreferredFormat(CFormatGuess::eTextASN);
-    //              fg.GetFormatHints().DisableAllNonpreferred();
-    //              mask_file_format = fg.GuessFormat();
-    //          }}
-    // ```
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:160-176
-    // ```c++
-    //     switch (fmt) {
-    //     ...
-    //     default:
-    //         NCBI_THROW(CInvalidDataException, eInvalidInput, string("Unknown encoding for ") + msg);
-    // ```
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:933-947
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:160-181
     /// [`open_named`](Self::open_named) for a file that messages call by its path.
     #[cfg(test)]
     pub(crate) fn open(path: &Path) -> Result<Self, MaskFileError> {
@@ -1234,9 +633,9 @@ impl MaskFileReader {
     /// Opens the file and guesses its format from its first bytes; messages call the file
     /// `name` (the name on makeblastdb's command line). The text of the error for a file in
     /// neither format is NCBI's. A file that cannot be opened or read is a failed stream for the
-    /// format guess (`x_TestInput`), which answers `eUnknown`: the same error. A text file is
-    /// then read in blocks as its objects are read; a binary file is read whole (a read error
-    /// there is the same error).
+    /// format guess (`x_TestInput`), which answers `eUnknown`: the same error. The file is then
+    /// read in blocks as its objects are read (a read error ends the file, as the bad bit of
+    /// NCBI's stream does).
     pub(crate) fn open_named(path: &Path, name: &Path) -> Result<Self, MaskFileError> {
         match std::fs::File::open(path) {
             Ok(file) => Self::from_reader(name, Box::new(file)),
@@ -1250,37 +649,48 @@ impl MaskFileReader {
         Self::from_reader(path, Box::new(std::io::Cursor::new(data)))
     }
 
+    /// The reader of the bytes `input` gives, read one byte per fill after the format guess (the
+    /// bytes it keeps end at every byte); `path` is only used in messages.
+    #[cfg(test)]
+    pub(crate) fn from_read(path: &Path, input: Box<dyn Read>) -> Result<Self, MaskFileError> {
+        let mut reader = Self::from_reader(path, input)?;
+        match &mut reader.source {
+            Source::Text(rd) => rd.input_mut().r.src.fill_one_byte_at_a_time(),
+            Source::Binary(rd) => rd.input_mut().src.fill_one_byte_at_a_time(),
+        }
+        Ok(reader)
+    }
+
     /// The reader of the file `input`; `path` is only used in messages.
     fn from_reader(path: &Path, mut input: Box<dyn Read>) -> Result<Self, MaskFileError> {
         let Some((format, sample)) = guess_format(&mut input) else {
             return Err(unknown_encoding(path));
         };
+        let src = StreamSource::new(input, &sample);
         let source = match format {
-            MaskFileFormat::TextAsn => Source::Text(Box::new(Rd::new(TextIn::new(
-                StreamSource::new(input, &sample),
-            )))),
+            MaskFileFormat::TextAsn => {
+                let stream = ObjectStream::text(src, Names::MASK);
+                Source::Text(Box::new(stream))
+            }
             MaskFileFormat::BinaryAsn => {
-                let mut data = sample;
-                if input.read_to_end(&mut data).is_err() {
-                    return Err(unknown_encoding(path));
-                }
-                Source::Binary { data, offset: 0 }
+                let stream = ObjectStream::binary(src, Names::MASK);
+                Source::Binary(Box::new(stream))
             }
         };
         Ok(MaskFileReader {
             path: path.to_path_buf(),
             source,
             state: State::Open,
+            posts: Vec::new(),
         })
     }
 
-    /// The bytes of the file that the reader keeps: the stream's buffer of a text file, the
-    /// whole of a binary one.
+    /// The bytes of the file that the reader keeps (the stream's buffer).
     #[cfg(test)]
     pub(crate) fn buffered(&self) -> usize {
         match &self.source {
-            Source::Text(rd) => rd.inp.buffered(),
-            Source::Binary { data, .. } => data.len(),
+            Source::Text(rd) => rd.input().buffered(),
+            Source::Binary(rd) => rd.input().src.buffered(),
         }
     }
 
@@ -1288,74 +698,69 @@ impl MaskFileReader {
     pub(crate) fn format(&self) -> MaskFileFormat {
         match self.source {
             Source::Text(_) => MaskFileFormat::TextAsn,
-            Source::Binary { .. } => MaskFileFormat::BinaryAsn,
+            Source::Binary(_) => MaskFileFormat::BinaryAsn,
         }
     }
 
+    /// The next object of the file, as the root type `root`, read by `read` for either encoding;
+    /// what was posted while it was read waits for `take_posts`.
     fn run<T>(
         &mut self,
-        text: impl FnOnce(&mut Rd<TextIn<TextSource>>) -> R<T>,
-        binary: impl FnOnce(&mut Rd<BerIn<'_>>) -> R<T>,
-    ) -> R<T> {
-        match &mut self.source {
-            Source::Text(rd) => {
-                rd.inp.new_object();
-                text(rd)
-            }
-            Source::Binary { data, offset } => {
-                let start = (*offset).min(data.len());
-                let mut rd = Rd::new(BerIn::new(&data[start..]));
-                let result = binary(&mut rd);
-                *offset = start + rd.inp.offset();
-                result
-            }
-        }
+        root: u16,
+        text: impl FnOnce(&mut TypedReader<TextInput<FileSource>>) -> R<T>,
+        binary: impl FnOnce(&mut TypedReader<BerReader<FileSource>>) -> R<T>,
+    ) -> Result<T, ReadError> {
+        let (result, mut posts) = match &mut self.source {
+            Source::Text(stream) => stream.read_typed(root, text),
+            Source::Binary(stream) => stream.read_typed(root, binary),
+        };
+        self.posts.append(&mut posts);
+        result
     }
 
+    /// The messages that NCBI's reader posted while it read the objects returned so far (and the
+    /// one that failed), in the order posted: makeblastdb writes them as they come, before what
+    /// it then does with the object or the error.
+    pub(crate) fn take_posts(&mut self) -> Vec<Post> {
+        std::mem::take(&mut self.posts)
+    }
+
+    /// A call after the reader stopped (makeblastdb does not read on after an error).
     fn stopped(&self) -> MaskFileError {
         if self.state == State::FailedEof {
             return MaskFileError::EofInContinuation {
                 path: self.path.clone(),
             };
         }
-        MaskFileError::Malformed {
-            path: self.path.clone(),
-            message: "reader stopped after an earlier error".into(),
-        }
+        MaskFileError::Unsupported(format!(
+            "mask data in '{}' after the error that stopped its reader",
+            self.path.display()
+        ))
     }
 
-    fn fail(&mut self, fail: Fail) -> MaskFileError {
-        self.state = if matches!(fail, Fail::Eof) {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-263 (`CATCH_ALL`)
+    /// The error of the reader's `fail`: what makeblastdb's `CATCH_ALL` reports for what NCBI's
+    /// reader threw.
+    fn fail(&mut self, fail: ReadError) -> MaskFileError {
+        self.state = if matches!(fail, ReadError::Eof) {
             State::FailedEof
         } else {
             State::Failed
         };
         match fail {
-            Fail::Format(message) => MaskFileError::Malformed {
-                path: self.path.clone(),
-                message,
-            },
-            Fail::Unsupported(what) => MaskFileError::Unsupported(what),
-            Fail::Eof => MaskFileError::EofInContinuation {
+            ReadError::Serial(e) | ReadError::Exception(e) => {
+                MaskFileError::Ncbi(WriteDbError::Exception(e))
+            }
+            ReadError::OutOfMemory => MaskFileError::Ncbi(WriteDbError::OutOfMemory),
+            ReadError::Std(what) => MaskFileError::Ncbi(WriteDbError::Std(what.to_string())),
+            ReadError::Unsupported(what) => MaskFileError::Unsupported(what),
+            ReadError::Eof => MaskFileError::EofInContinuation {
                 path: self.path.clone(),
             },
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:947-960
-    // ```c++
-    //         int algo_id = -1;
-    //         while (true) {
-    //             CRef<CBlast_db_mask_info> first_obj;
-    //
-    //             try {
-    //                 s_ReadObject(mask_file, mask_file_format, first_obj, "mask data in '" + file_list[i] + "'");
-    //             }
-    //             catch (CEofException&) {
-    //                 // must be end of file
-    //                 break;
-    //             }
-    // ```
     /// The next `Blast-db-mask-info`; `None` at the end of the file. A `CEofException` of the
     /// serial reader (nothing left but white space and comments, or a file that ends inside the
     /// type name or the first bytes of an object) is the end, as in `x_ProcessMaskData`; a
@@ -1366,9 +771,9 @@ impl MaskFileReader {
             State::Ended => return Ok(None),
             State::Failed | State::FailedEof => return Err(self.stopped()),
         }
-        match self.run(|rd| rd.read_info(), |rd| rd.read_info()) {
+        match self.run(named::BLAST_DB_MASK_INFO, Build::info, Build::info) {
             Ok(info) => Ok(Some(info)),
-            Err(Fail::Eof) => {
+            Err(ReadError::Eof) => {
                 self.state = State::Ended;
                 Ok(None)
             }
@@ -1376,13 +781,7 @@ impl MaskFileReader {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:994-996
-    // ```c++
-    //                 if (! masks->GetMore())
-    //                     break;
-    //
-    //                 s_ReadObject(mask_file, mask_file_format, masks, "mask data (continuation)");
-    // ```
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:994-998
     /// The `Blast-mask-list` that follows an object with `more TRUE`. A file that ends there is
     /// [`MaskFileError::EofInContinuation`]. After an error every call is an error again.
     pub(crate) fn next_list(&mut self) -> Result<MaskList, MaskFileError> {
@@ -1395,7 +794,7 @@ impl MaskFileReader {
             }
             State::Failed | State::FailedEof => return Err(self.stopped()),
         }
-        match self.run(|rd| rd.read_list(), |rd| rd.read_list()) {
+        match self.run(named::BLAST_MASK_LIST, Build::list, Build::list) {
             Ok(list) => Ok(list),
             Err(fail) => Err(self.fail(fail)),
         }

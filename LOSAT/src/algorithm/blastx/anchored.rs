@@ -16,52 +16,25 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1548,1579-1584
 //! (`CBlastFormat::PrintOneResultSet`, formats 0 to 4)
-//! ```c++
-//!     TMaskedQueryRegions masklocs;
-//!     results.GetMaskedQueryRegions(masklocs);
-//!     ...
-//!     display.SetMasterGeneticCode(m_QueryGenCode);
-//!     display.SetSlaveGeneticCode(m_DbGenCode);
-//!     display.SetSeqLocChar(CDisplaySeqalign::eLowerCase);
-//!     TSeqLocInfoVector subj_masks;
-//!     results.GetSubjectMasks(subj_masks);
-//!     display.SetSubjectMasks(subj_masks);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2100-2101
-//! ```c++
-//!                 avRef->SetGenCode(m_SlaveGeneticCode);
-//!                 avRef->SetGenCode(m_MasterGeneticCode, 0);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1244-1251
-//! ```c++
-//!     // Mask locations for queries (first elem) and subjects (all other rows)
-//!     vector<TSAlnSeqlocInfoList> masked_regions(rowNum);
-//!     x_FillLocList(masked_regions[0], m_Seqloc);
-//!
-//!     for (int row = 1; row < rowNum; row++) {
-//!         const CSeq_id& id = m_AV->GetSeqId(row);
-//!         x_FillLocList(masked_regions[row], &m_SubjectMasks[id]);
-//!     }
-//! ```
-//! (`x_FillSeqid`, the labels: showalign.cpp:4545-4572, quoted at `query_anchored::fill_seqid`.)
+//! (`x_FillSeqid`, the labels: showalign.cpp:4545-4572, cited at `query_anchored::fill_seqid`.)
 
 use std::collections::HashMap;
 
-use std::sync::Arc;
-
 use super::input::FastaRecord;
 use super::runtime::BatchResults;
+use super::seqalign::SeqalignSubjects;
 use crate::algorithm::tblastx::report::DisplayCode;
-use crate::report::db_subject::ParsedSubject;
 use crate::report::query_anchored::{database_label, seq_id_label, Mask, ReportSequences};
 
 /// What the sections of a BLASTX report read (module doc).
 pub(super) struct AnchoredSequences<'a> {
     pub(super) queries: &'a [FastaRecord],
     pub(super) subjects: &'a [FastaRecord],
-    /// A database's reported sequences by rank: their parsed Seq-ids and OIDs (`None` for
-    /// `-subject` records).
-    pub(super) database: Option<(&'a [Option<Arc<ParsedSubject>>], &'a [crate::seqdb::Oid])>,
+    /// The subjects as the Seq-aligns name them (`seqalign::SeqalignSubjects`): the `-subject`
+    /// records, or a database's reported sequences by rank (their parsed Seq-ids and OIDs).
+    pub(super) names: SeqalignSubjects<'a>,
     pub(super) show_gis: bool,
     /// The masks of each query (`Mask`), by query index.
     pub(super) query_masks: Vec<Vec<Mask>>,
@@ -79,19 +52,31 @@ impl<'a> AnchoredSequences<'a> {
         for batch in batches {
             for qidx in 0..batch.queries.len() {
                 let absolute = batch.query_ordinal + qidx;
-                masks[absolute] = super::blast_xml::query_masks(batch, qidx, &queries[absolute])
-                    .into_iter()
-                    .map(|mask| (mask.from as u32, mask.to as u32, mask.frame as i8))
-                    .collect();
+                masks[absolute] = query_record_masks(batch, qidx, &queries[absolute]);
             }
         }
         masks
     }
 }
 
+/// The masks of query `qidx` of `batch` (its record `query`) as `Mask`s: its contexts' masks in
+/// their order, each with its context's frame, in record positions (`blast_xml::query_masks`,
+/// NCBI's `TMaskedQueryRegions`). The query-anchored reports (`AnchoredSequences::query_masks`)
+/// and outfmt 0's query rows (`report::pairwise_hits`) place them (`x_FillLocList`).
+pub(super) fn query_record_masks(
+    batch: &BatchResults,
+    qidx: usize,
+    query: &FastaRecord,
+) -> Vec<Mask> {
+    super::blast_xml::query_masks(batch, qidx, query)
+        .into_iter()
+        .map(|mask| (mask.from as u32, mask.to as u32, mask.frame as i8))
+        .collect()
+}
+
 /// Appends the letters `from..=to` (positions in `record`'s whole record) of `record`, whose
 /// searched letters start at its interval's start, upper case, as far as the record has them.
-fn record_letters(record: &FastaRecord, from: u32, to: u32, out: &mut Vec<u8>) {
+fn record_letters(record: &FastaRecord, from: u64, to: u64, out: &mut Vec<u8>) {
     let shift = record.placement().offset;
     for position in from as usize - shift..=to as usize - shift {
         let Some(&letter) = record.sequence.get(position) else {
@@ -107,11 +92,11 @@ impl ReportSequences for AnchoredSequences<'_> {
         false
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         record_letters(&self.queries[q_idx], from, to, out);
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         record_letters(&self.subjects[s_idx as usize], from, to, out);
     }
 
@@ -120,18 +105,26 @@ impl ReportSequences for AnchoredSequences<'_> {
         seq_id_label(query.believed(), query.seq_id(), self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
-        match self.database {
-            Some((parsed, oids)) => database_label(
-                parsed.get(s_idx as usize).and_then(Option::as_deref),
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+        match self.names {
+            SeqalignSubjects::Database { oids, .. } => database_label(
+                self.names.parsed_subject(s_idx as usize),
                 oids[s_idx as usize],
                 out,
             ),
-            None => {
+            SeqalignSubjects::Records => {
                 let subject = &self.subjects[s_idx as usize];
                 seq_id_label(subject.believed(), subject.seq_id(), self.show_gis, out);
             }
         }
+    }
+
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+        self.queries[q_idx].seq_id()
+    }
+
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+        self.names.seq_id(s_idx as usize, self.subjects)
     }
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {

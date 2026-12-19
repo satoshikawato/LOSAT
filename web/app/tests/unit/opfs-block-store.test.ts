@@ -12,6 +12,9 @@ import { OpfsBlockStore } from '../../src/infra/data/opfs-block-store';
 class FakeFile {
   readonly kind = 'file';
   bytes = new Uint8Array(0);
+  /** The calls of its handles' flush (the disk's fsync) and close. */
+  flushes = 0;
+  closes = 0;
   constructor(private readonly parent: FakeDirectory) {}
   async createSyncAccessHandle() {
     const failure = this.parent.handleFailures.shift();
@@ -25,8 +28,12 @@ class FakeFile {
         this.bytes = next;
         return buffer.length;
       },
-      flush: () => undefined,
-      close: () => undefined,
+      flush: () => {
+        this.flushes++;
+      },
+      close: () => {
+        this.closes++;
+      },
     };
   }
   async getFile() {
@@ -163,6 +170,20 @@ describe('OpfsBlockStore with a directory that is still there', () => {
     const writer = await store.create('runs/r1/out6');
     writer.append(new Uint8Array([9]));
     expect(await writer.seal()).toBe(1);
+  });
+
+  it("seals a block by closing its handle, without the disk's fsync (flush), and reads its bytes back", async () => {
+    // A session's blocks are removed with it (session.ts), so they need not reach the disk: on a busy disk the fsync
+    // of each block kept a run on "finalizing" for seconds (line WUX's dwfix notes, 2026-12-06).
+    const { store, session } = await setup();
+    const writer = await store.create('runs/r1/out6');
+    writer.append(new Uint8Array([1, 2, 3]));
+    expect(await writer.seal()).toBe(3);
+    const run = await (await session.getDirectoryHandle('runs')).getDirectoryHandle('r1');
+    const file = run.entries.get('out6') as FakeFile;
+    expect(file.flushes).toBe(0);
+    expect(file.closes).toBe(1);
+    expect([...(await store.read('runs/r1/out6', 0, 3))]).toEqual([1, 2, 3]);
   });
 });
 

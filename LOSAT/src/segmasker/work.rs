@@ -5,7 +5,7 @@ use std::io::Write;
 
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::ncbi_app::args::{ArgException, Args};
-use crate::ncbi_app::files::{file_exception, open_input_file, Cin, Ostream};
+use crate::ncbi_app::files::{file_exception, open_input_file, Cin};
 use crate::ncbi_app::Diag;
 use crate::ncbi_exception::{err_post_x, NcbiException};
 use crate::report::pairwise::cpp_default_double;
@@ -13,25 +13,31 @@ use crate::seqdb::mask::FilterProgram;
 use crate::seqdb::SeqType;
 use crate::seqid::ParsedSeqId;
 use crate::seqmasks_io::bdb_reader::{iupacaa_letters, prints_title, BdbError, MaskBdbReader};
-use crate::seqmasks_io::fasta_reader::{MaskFastaReader, MaskReadError};
+use crate::seqmasks_io::fasta_reader::{
+    seq_map_exception, seq_vector_exception, MaskFastaReader, MaskReadError,
+};
 use crate::seqmasks_io::run::{
     finish, post_read_texts, serial_write_failure, write_failure, RunFailure,
 };
 use crate::seqmasks_io::writer::{MaskWriter, MaskedBioseq, Serial, WriteError};
+use crate::utils::dust::MaskedInterval;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 use crate::utils::seg::{SegMasker, SegParams};
 
 /// How a run stops early.
 enum Failure {
-    /// An NCBI exception that `Run` catches: `cerr << e.what() << endl`, exit status 1.
+    /// An NCBI exception that `Run` catches: `Run` writes `e.what()` and a line end to `cerr`, exit
+    /// status 1.
     Caught(NcbiException),
-    /// A `std::exception` that leaves `Run`: `ERR_POST_X(7, "Application's execution failed: "
-    /// << e.what())`, exit status 3 (ncbiapp.cpp:675-679, quoted at dustmasker's `report`).
+    /// A `std::exception` that leaves `Run`: an error posted (`ERR_POST_X`, subcode 7) with
+    /// "Application's execution failed: " and `e.what()`, exit status 3 (ncbiapp.cpp:675-679, cited
+    /// at dustmasker's `report`).
     Std(String),
     /// A case LOSAT does not reproduce: a whole message.
     Refused(String),
-    /// A write found the pipe closed where SIGPIPE ends NCBI's process (`Ostream::closed`): the
-    /// run ends at once, exit status 0, no message.
+    /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`): the
+    /// run ends at once; the stop's status is 0, and the run's end makes it `BLAST failed to write
+    /// output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04).
     ClosedPipe,
 }
 
@@ -70,7 +76,7 @@ fn file_failure(error: ArgException) -> Failure {
         Some(exception) => Failure::Caught(exception),
         None => Failure::Refused(unsupported(&format!(
             "the argument error '{}' inside the run",
-            error.message()
+            error.message_text()
         ))),
     }
 }
@@ -83,7 +89,7 @@ fn database_failure(error: BdbError) -> Failure {
             Failure::Refused(unsupported(&format!(
                 "the report of the database error '{}', which names the place in NCBI's source \
                  that throws it,",
-                exception.get_msg()
+                crate::wording::quoted_ncbi_message(exception.get_msg())
             )))
         }
         BdbError::Ncbi(exception) => Failure::Caught(exception),
@@ -94,50 +100,7 @@ fn database_failure(error: BdbError) -> Failure {
 
 /// `SegMaskerApplication::Run` on `args`; the exit status.
 ///
-/// NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:206-249
-/// ```c++
-/// int SegMaskerApplication::Run(void)
-/// {
-///     int retval = 0;
-///     const CArgs& args = GetArgs();
-///
-///     try {
-///
-///         CRef<CObjectManager> objmgr(CObjectManager::GetInstance());
-///
-///         CSegMasker masker(args["window"].AsInteger(),
-///                           args["locut"].AsDouble(),
-///                           args["hicut"].AsDouble());
-///
-///         CRef<CSeq_entry> seq_entry;
-///         unique_ptr<CMaskReader> reader(x_GetReader());
-///         unique_ptr<CMaskWriter> writer(x_GetWriter());
-///
-///         while ( (seq_entry = reader->GetNextSequence()).NotEmpty() ) {
-///
-///         	// Allow skipping of oid
-///         	if(seq_entry->Which() == CSeq_entry::e_not_set)
-///         		continue;
-///
-///             CScope scope(*objmgr);
-///             CSeq_entry_Handle seh = scope.AddTopLevelSeqEntry(*seq_entry);
-///             CBioseq_Handle bioseq_handle = seh.GetSeq();
-///             CSeqVector sequence_data =
-///                 bioseq_handle.GetSeqVector(CBioseq_Handle::eCoding_Ncbi);
-///             unique_ptr<CSegMasker::TMaskList> masks(masker(sequence_data));
-///             writer->Print(bioseq_handle, *masks, GetArgs()["parse_seqids"]);
-///             // writer->Print(bioseq_handle, *masks);
-///
-///         }
-///
-///     } catch (const CException& e) {
-///         cerr << e.what() << endl;
-///         retval = 1;
-///     }
-///
-///     return retval;
-/// }
-/// ```
+/// NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:206-250
 /// The writer (`unique_ptr`) is destroyed as an exception leaves the `try` block, before the
 /// `catch` writes: a `maskinfo_*` writer writes its object first (`run_masks`). `cerr` is tied
 /// to `cout`, so the output is flushed before `e.what()`.
@@ -148,10 +111,31 @@ pub(super) fn run(
     out: &mut dyn Write,
     diag: &mut Diag,
 ) -> i32 {
-    match run_masks(args, settings, stdin, out, diag) {
+    report(run_masks(args, settings, stdin, out, diag), diag)
+}
+
+// No NCBI counterpart: LOSAT Web's check of the words (line NP WW4c; line NP WW4f, 2026-11-28).
+/// `Run` up to where it reads the input past its start (LOSAT Web's check, `super::check_in`): its
+/// first steps (`opened`: `-in` opened and its reader made, then `-out` opened), whose failure is
+/// the check's, as `run` reports it; 0 where they pass, as the run then goes on to read the input.
+/// The check's files are LOSAT Web's check's (`web_adapter::check_tool_in`), which make no file.
+pub(super) fn check(
+    args: &Args,
+    settings: &ApplicationSettings,
+    stdin: &mut Cin<'_>,
+    out: &mut dyn Write,
+    diag: &mut Diag,
+) -> i32 {
+    report(opened(args, settings, stdin, out, diag).map(drop), diag)
+}
+
+/// The exit status of `run_masks`'s `result`, with what `Run`'s `catch` and the application write
+/// for its failure (`run`).
+fn report(result: Result<(), Failure>, diag: &mut Diag) -> i32 {
+    match result {
         Ok(()) => 0,
         Err(Failure::Caught(exception)) => {
-            diag.cerr(format!("{}\n", exception.what()).as_bytes());
+            diag.cerr(&[exception.what().as_slice(), b"\n"].concat());
             1
         }
         Err(Failure::Std(what)) => {
@@ -174,40 +158,34 @@ fn run_masks(
     diag: &mut Diag,
 ) -> Result<(), Failure> {
     let value = |name| args.value(name).expect("a key with a default");
-    // `CSegMasker masker(args["window"].AsInteger(), args["locut"].AsDouble(), ...)`.
+    // A `CSegMasker` made from the `window` argument as an integer, the `locut` argument as a
+    // double, and the other values.
     let double = |name| args.double(name).expect("an eDouble key with a default");
     let window = args.integer("window").expect("-window has a default");
     let (locut, hicut) = (double("locut"), double("hicut"));
     let outfmt = value("outfmt");
     let parse_seqids = args.flag("parse_seqids");
     let masker = seg_masker(window, locut, hicut);
-    let registry = match &settings.blastdb {
-        Ok(value) => Ok(value.as_deref()),
-        Err(reason) => Err(reason.as_str()),
-    };
-    let mut source = reader(
-        value("infmt"),
-        value("in"),
-        parse_seqids,
-        prints_title(outfmt),
-        registry,
-        stdin,
-    )?;
-    let mut output = args.output_file("out", out).map_err(file_failure)?;
-    let mut writer = writer(outfmt, window, locut, hicut);
     // A failed write leaves NCBI's stream bad, and the text writers go on silently (exit 0):
     // `out` drops the bytes after the first failed write.
-    let mut out = Ostream::new(&mut output);
+    let (mut source, mut out) = opened(args, settings, stdin, out, diag)?;
+    let mut writer = writer(outfmt, window, locut, hicut);
     let result = (|| {
-        while let Some(record) = source.next_record()? {
-            post_read_texts::<Failure>(&record.texts, &mut out, diag)?;
-            let masks = masker.seq_buffer_seg::<false>(&record.stdaa);
+        loop {
+            let next = source.next_record();
+            diag.cerr_lines(source.take_cerr());
+            let Some(record) = next? else {
+                break;
+            };
+            post_read_texts::<Failure>(&record.texts, diag)?;
+            let masks = seg_masks(&masker, &record.stdaa);
             let mask: Vec<(u32, u32)> = masks
                 .iter()
                 .map(|interval| (interval.start as u32, (interval.end - 1) as u32))
                 .collect();
             let seq = MaskedBioseq {
                 ids: &record.ids,
+                handle_seq_id: None,
                 title: record.title.as_deref(),
                 taxname: record.taxname.as_ref(),
                 has_source: record.has_source,
@@ -222,22 +200,22 @@ fn run_masks(
     finish(writer, &mut out, diag, result, outfmt, super::PROGRAM)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/segmask/segmask.cpp:73-77
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seg.c:1763-1766
+/// `CSegMasker::operator()`: `SeqBufferSeg` of the record's residues, whose count it passes as
+/// an `Int4`. From 2^31 letters (the reader keeps fewer than 2^32) the count is negative, below
+/// the window, so `s_SeqEntropy` finds no segments and NCBI prints the record without intervals.
+fn seg_masks(masker: &SegMasker, stdaa: &[u8]) -> Vec<MaskedInterval> {
+    if i32::try_from(stdaa.len()).is_err() {
+        return Vec::new();
+    }
+    masker.seq_buffer_seg::<false>(stdaa)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/segmask/segmask.cpp:40-52
-// ```c++
-// CSegMasker::CSegMasker(int window /* = kSegWindow */,
-//                        double locut /* = kSegLocut */,
-//                        double hicut /* = kSegHicut */)
-// : m_SegParameters(SegParametersNewAa())
-// {
-//     ...
-//     m_SegParameters->window = window;
-//     m_SegParameters->locut = locut;
-//     m_SegParameters->hicut = hicut;
-// }
-// ```
-/// `CSegMasker(window, locut, hicut)`: `SegParametersNewAa` with the three values as given;
-/// `SeqBufferSeg` checks them (`s_SegParametersCheck`: `SegParams::new`, a window not above 0
-/// is 12) and keeps `overlaps` `FALSE` (`SegMasker::seq_buffer_seg::<false>`). The `maxbogus`
+/// `CSegMasker` of `window`, `locut` and `hicut`: `SegParametersNewAa` with the three values as
+/// given; `SeqBufferSeg` checks them (`s_SegParametersCheck`: `SegParams::new`, a window not above
+/// 0 is 12) and keeps `overlaps` `FALSE` (`SegMasker::seq_buffer_seg::<false>`). The `maxbogus`
 /// of 2 is not lowered to a window of 1 as NCBI's check does: a window of one letter has at most
 /// one, so no window has more than either.
 fn seg_masker(window: i32, locut: f64, hicut: f64) -> SegMasker {
@@ -246,42 +224,9 @@ fn seg_masker(window: i32, locut: f64, hicut: f64) -> SegMasker {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_writer_blastdb_maskinfo.cpp:181-190
-// ```c++
-// string BuildAlgorithmParametersString(const CArgs& args)
-// {
-//     CNcbiOstrstream os;
-//     if (args.Exist("locut") &&
-//         args.Exist("hicut") &&
-//         args.Exist("window")) {
-//         // SEG
-//         os << "window=" << args["window"].AsInteger() << "; "
-//            << "locut=" << args["locut"].AsDouble() << "; "
-//            << "hicut=" << args["hicut"].AsDouble();
-// ```
 /// `x_GetWriter`: the writer of `-outfmt` (whose constraint leaves no other value).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:170-200
-/// ```c++
-///     if (format == "interval") {
-///         CNcbiOstream& output = args[kOutput].AsOutputFile();
-///         retval = new CMaskWriterInt(output);
-///     } else if (format == "fasta") {
-///         CNcbiOstream& output = args[kOutput].AsOutputFile();
-///         retval = new CMaskWriterFasta(output);
-///     } else if (NStr::StartsWith(format, "seqloc_asn1_binary")) {
-///         ...
-///     } else if (NStr::StartsWith(format, "seqloc_")) {
-///         CNcbiOstream& output = args[kOutput].AsOutputFile();
-///         retval = new CMaskWriterSeqLoc(output, format);
-///     } else if (NStr::StartsWith(format, "maskinfo_asn1_bin")) {
-///         CNcbiOstream& output = args[kOutput].AsOutputFile(CArgValue::fBinary);
-///         retval =
-///             new CMaskWriterBlastDbMaskInfo(output, format, 1,
-///                                eBlast_filter_program_seg,
-///                                BuildAlgorithmParametersString(args));
-///     } else if (NStr::StartsWith(format, "maskinfo_")) {
-///         ... (the same)
-/// ```
 /// (`AsOutputFile` opens `-out` in each branch: `run_masks` opens it before this.)
 fn writer(outfmt: &str, window: i32, locut: f64, hicut: f64) -> MaskWriter {
     let mask_info = |serial| {
@@ -294,9 +239,7 @@ fn writer(outfmt: &str, window: i32, locut: f64, hicut: f64) -> MaskWriter {
     };
     match outfmt {
         "interval" => MaskWriter::Interval,
-        "fasta" => MaskWriter::Fasta {
-            hard_masking: false,
-        },
+        "fasta" => MaskWriter::fasta(false),
         "seqloc_asn1_bin" => MaskWriter::SeqLoc(Serial::AsnBinary),
         "seqloc_asn1_text" => MaskWriter::SeqLoc(Serial::AsnText),
         "seqloc_xml" => MaskWriter::SeqLoc(Serial::Xml),
@@ -331,27 +274,47 @@ enum Source<'a> {
     Database(Box<MaskBdbReader>),
 }
 
+// NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:152-196
+/// The first steps of `run_masks`, which LOSAT Web's check takes too (`check`; review of WW4c, F1;
+/// line NP WW4f): `-in` opened and its reader made (`reader`; the lines its database reader wrote
+/// to `cerr` go to `diag`), then `-out` opened (`AsOutputFile`, whose `CArgException` `Run`
+/// catches: `file_failure`), and LOSAT Web's refusal of an output that it does not write
+/// (`OpenFiles::create`), as soon as `-out` is opened (windowmasker's place and words).
+fn opened<'a, 'o>(
+    args: &Args,
+    settings: &ApplicationSettings,
+    stdin: &'a mut Cin<'_>,
+    out: &'o mut dyn Write,
+    diag: &mut Diag,
+) -> Result<(Source<'a>, crate::ncbi_app::files::OutputFile<'o>), Failure> {
+    let value = |name| args.value(name).expect("a key with a default");
+    let source = reader(
+        value("infmt"),
+        args.os_value("in").expect("-in has a default"),
+        args.flag("parse_seqids"),
+        prints_title(value("outfmt")),
+        settings.database(),
+        stdin,
+    )?;
+    diag.cerr_lines(source.take_cerr());
+    let out = args.output_file("out", out).map_err(file_failure)?;
+    if let Some(reason) = out.refusal() {
+        return Err(Failure::Refused(unsupported(reason)));
+    }
+    Ok((source, out))
+}
+
 /// `x_GetReader`: `CMaskFastaReader` of `-in` (a protein reader), or `CMaskBDBReader` of the
 /// protein database `-in`.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:152-168
-/// ```c++
-///     if (format == "fasta") {
-///         CNcbiIstream& input = args[kInput].AsInputFile();
-///         retval = new CMaskFastaReader(input, false, args["parse_seqids"]);
-///     } else if (format == "blastdb") {
-///         retval = new CMaskBDBReader(args[kInput].AsString(), false);
-///     } else {
-///         _ASSERT("Unknown input format" == 0);
-///     }
-/// ```
 /// (`-infmt` takes only the two values of its constraint.)
 fn reader<'a>(
     infmt: &str,
-    input: &str,
+    input: &std::ffi::OsStr,
     parse_seqids: bool,
     title_printed: bool,
-    registry: Result<Option<&str>, &str>,
+    database: crate::blastinput::ncbi_environment::DatabaseSettings<'_>,
     stdin: &'a mut Cin<'_>,
 ) -> Result<Source<'a>, Failure> {
     match infmt {
@@ -363,9 +326,9 @@ fn reader<'a>(
                 .map_err(read_failure)
         }
         "blastdb" => MaskBdbReader::open(
-            input,
+            &crate::utils::os_bytes::os_str_bytes(input),
             SeqType::Protein,
-            registry,
+            database,
             title_printed,
             super::PROGRAM,
         )
@@ -381,24 +344,20 @@ fn read_failure(error: std::io::Error) -> Failure {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seg.c:1480-1503 (`s_CompOn`)
-// ```c
-// 	Int4 letter;
-// 	char* seq,* seqmax;
-// ...
-// 	while (seq < seqmax) {
-// 		letter = *seq++;
-// 		if (!alphaflag[letter])
-// ```
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seg.c:1683-1685 (`s_ShiftWin1`)
-// ```c
-//     if ((Uint1) win->seq[length] == FENCE_SENTRY) {
-//         return FALSE;
-//     }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seg.c:1683-1686 (`s_ShiftWin1`)
 // (`FENCE_SENTRY` is 201, blast_util.h:364.) A database byte of 128 or more indexes NCBI's table
 // before its start (undefined); makeblastdb writes 0 to 27, and 28 to 127 are bogus letters to
 // SEG in both. Review of line RG item K2, M1.
 impl Source<'_> {
+    /// The lines that the database reader wrote to `cerr` and that were not written yet
+    /// (`MaskBdbReader::take_cerr`); none for FASTA.
+    fn take_cerr(&self) -> Vec<Vec<u8>> {
+        match self {
+            Source::Fasta(_) => Vec::new(),
+            Source::Database(reader) => reader.take_cerr(),
+        }
+    }
+
     fn next_record(&mut self) -> Result<Option<Record>, Failure> {
         match self {
             Source::Fasta(reader) => {
@@ -411,7 +370,18 @@ impl Source<'_> {
                         MaskReadError::Ncbi(exception) => Failure::Caught(exception),
                         MaskReadError::Read(error) => read_failure(error),
                         MaskReadError::OutOfMemory => Failure::Std("std::bad_alloc".to_string()),
+                        MaskReadError::Std(what) => Failure::Std(what),
                         MaskReadError::Refused(what) => Failure::Refused(unsupported(&what)),
+                        // The lookup of the first segment throws as it is; `CanGetRange`
+                        // catches what the walk over the range throws.
+                        MaskReadError::SeqMap {
+                            error,
+                            first_segment: true,
+                            ..
+                        } => Failure::Caught(seq_map_exception(error)),
+                        MaskReadError::SeqMap { length, .. } => {
+                            Failure::Caught(seq_vector_exception(length))
+                        }
                     })?;
                 Ok(record.map(|record| Record {
                     ids: record.ids,
@@ -430,9 +400,17 @@ impl Source<'_> {
                     iupacaa: record.letters,
                 }))
             }
+            // NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:228-232
+            // An OID whose `GetBioseq` gives no Bioseq (no letters, or every definition line erased
+            // by the alias files' `OID_MASK_TYPE`) is an empty Seq-entry, which the loop skips.
             Source::Database(reader) => {
-                let Some(record) = reader.next_record().map_err(database_failure)? else {
-                    return Ok(None);
+                let record = loop {
+                    let Some(record) = reader.next_record().map_err(database_failure)? else {
+                        return Ok(None);
+                    };
+                    if !record.residues.is_empty() {
+                        break record;
+                    }
                 };
                 if let Some(&code) = record.residues.iter().find(|&&code| code >= 128) {
                     return Err(Failure::Refused(unsupported(&format!(

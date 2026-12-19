@@ -28,9 +28,15 @@ mod blastx_range;
 mod blastx_scan_byte;
 #[path = "../blastx_subject_flow.rs"]
 mod blastx_subject_flow;
+#[path = "../blastx_sw_tback.rs"]
+mod blastx_sw_tback;
 #[path = "../blastx_ungap_sent.rs"]
 mod blastx_ungap_sent;
+#[path = "../blastx_ungapped_short_link.rs"]
+mod blastx_ungapped_short_link;
 #[path = "../blastx_unit_cap.rs"]
 mod blastx_unit_cap;
+#[path = "../blastx_wait_points.rs"]
+mod blastx_wait_points;
 #[path = "../run_local_blastx.rs"]
 mod run_local_blastx;

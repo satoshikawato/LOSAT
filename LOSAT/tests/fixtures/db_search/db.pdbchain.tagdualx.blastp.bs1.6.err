@@ -1,0 +1,2 @@
+Warning: [blastp] Error pre-fetching sequence data
+BLAST Database error: Error: oid headers do not contain target gi/seq_id.

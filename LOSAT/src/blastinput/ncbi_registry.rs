@@ -6,6 +6,9 @@
 //! entries before it stay in the registry, as in NCBI's. What a program does with them is
 //! `ncbi_environment`'s.
 
+use std::borrow::Cow;
+use std::cmp::Ordering;
+
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::{is_space, parse_escapes, truncate_spaces};
 
@@ -19,8 +22,9 @@ pub(crate) struct RegistryEntry {
     pub(crate) value: Vec<u8>,
 }
 
-/// What one read of a registry file gives.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What one read of a registry file gives (`Default`: the read of a stream that gives no line and
+/// reaches its end, an empty file).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RegistryRead {
     /// The entries, in the order of the file (a later entry of the same section and name
     /// replaces an earlier one).
@@ -29,8 +33,8 @@ pub(crate) struct RegistryRead {
     /// its position), or `None`.
     pub(crate) error: Option<NcbiException>,
     /// The stream failed before the first line without reaching its end (a file of one byte that
-    /// starts a byte order mark, `text_encoding_form`): NCBI then posts
-    /// `ERROR_READING_THE_REGISTRY` (`error_reading_post`).
+    /// starts a byte order mark, `text_encoding_form`; a file whose first read fails,
+    /// `read_failed_stream`): NCBI then posts `ERROR_READING_THE_REGISTRY` (`error_reading_post`).
     pub(crate) stream_failed: bool,
     /// The entries that set a `[section] name` again while its value is not empty, in the order
     /// of the file, which NCBI warns of as it reads them (`RepeatedEntry`).
@@ -44,30 +48,8 @@ pub(crate) struct RegistryRead {
 /// entry's last line. `[NCBI] .Inherits` joins its values instead.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:783-799
-/// ```c++
-///                 if (NStr::EqualNocase(section, "NCBI")
-///                     &&  NStr::EqualNocase(name, ".Inherits")
-///                     &&  HasEntry(section, name, flags)) {
-///                     ...
-///                 } else if (was_empty  &&  HasEntry(section, name, flags)) {
-///                     ERR_POST_X(8, Warning
-///                                << "Found multiple [" << section << "] "
-///                                << name << " settings" << in_path
-///                                << "; using the one from line " << line);
-///                 }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:983-990 (`HasEntry` without
 /// `fCountCleared` counts an entry whose value is not empty)
-/// ```c++
-///     TEntries::const_iterator eit = entries.find(name);
-///     if (eit == entries.end()) {
-///         return false;
-///     } else if ((flags & fCountCleared) != 0) {
-///         return true;
-///     } else {
-///         return !eit->second.value.empty();
-///     }
-/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RepeatedEntry {
     pub(crate) section: String,
@@ -76,13 +58,15 @@ pub(crate) struct RepeatedEntry {
 }
 
 /// NCBI's warning of a `RepeatedEntry`, posted while `program` runs (its diagnostics' prefix,
-/// `running_syntax_error_notice`). NCBI BLAST+ 2.17.0 on 2026-11-12 (line NP M3c review, `d1`):
+/// `running_syntax_error_notice`; `None`: blast_formatter, which sets none, `Warning: (110.8) Found
+/// multiple [FOO] a settings; using the one from line 3`, NCBI BLAST+ 2.17.0 on 2026-12-01). NCBI BLAST+ 2.17.0 on 2026-11-12 (line NP M3c review, `d1`):
 /// `Warning: (110.8) [blastn] Found multiple [WINDOW_MASKER] WINDOW_MASKER_PATH settings; using
 /// the one from line 3`. `CMetaRegistry` reads a file without its path (`in_path` empty,
 /// `error_reading_post`).
-pub(crate) fn repeated_entry_post(entry: &RepeatedEntry, program: &str) -> String {
+pub(crate) fn repeated_entry_post(entry: &RepeatedEntry, program: Option<&str>) -> String {
+    let prefix = program.map_or_else(String::new, |program| format!("[{program}] "));
     format!(
-        "Warning: (110.8) [{program}] Found multiple [{}] {} settings; using the one from line {}\n",
+        "Warning: (110.8) {prefix}Found multiple [{}] {} settings; using the one from line {}\n",
         entry.section, entry.name, entry.line
     )
 }
@@ -93,15 +77,6 @@ impl RegistryRead {
     /// case), as NCBI stores it.
     ///
     /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:794-800
-    /// ```c++
-    ///                 } else if (was_empty  &&  HasEntry(section, name, flags)) {
-    ///                     ERR_POST_X(8, Warning
-    ///                                << "Found multiple [" << section << "] "
-    ///                                << name << " settings" << in_path
-    ///                                << "; using the one from line " << line);
-    ///                 }
-    ///                 Set(section, name, value, set_flags, comment);
-    /// ```
     pub(crate) fn last_value(&self, section: &str, name: &str) -> Option<&[u8]> {
         last_value(&self.entries, section, name)
     }
@@ -117,6 +92,8 @@ pub(crate) fn last_value<'a>(
         .iter()
         .rev()
         .find(|entry| {
+            #[cfg(test)]
+            count_name_comparison();
             entry.section.eq_ignore_ascii_case(section) && entry.name.eq_ignore_ascii_case(name)
         })
         .map(|entry| entry.value.as_slice())
@@ -126,19 +103,6 @@ pub(crate) fn last_value<'a>(
 /// (`.ncbirc`), the whole text of one load, ending with its line end.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:1650-1663
-/// ```c++
-///     try {
-///         CMetaRegistry::SEntry entry
-///             = CMetaRegistry::Load("ncbi", CMetaRegistry::eName_RcOrIni,
-///                                   0, flags, m_SysRegistry.GetPointer());
-///         ...
-///     } catch (CRegistryException& e) {
-///         ERR_POST_X(6, Critical << "CNcbiRegistry: "
-///                       "Syntax error in system-wide configuration file: "
-///                       << e.what());
-///         return false;
-///     }
-/// ```
 /// `<< e.what()` writes a C string, which ends at the first NUL byte (NCBI BLAST+ 2.17.0, g_reg
 /// probe `nul`: the line ends there, and no empty line follows). The post is a `Critical` of
 /// `Corelib_Reg` (110, error_codes.hpp:53), which the old post format writes as
@@ -161,58 +125,36 @@ pub(crate) fn running_syntax_error_notice(error: &NcbiException, program: &str) 
 /// The post of `syntax_error_notice` of `program` with the diagnostics' `prefix`.
 fn syntax_error_post(error: &NcbiException, program: &str, prefix: &str) -> String {
     let what = error.what_in(crate::ncbi_exception::build_root(program));
-    let what = what.split('\0').next().unwrap_or_default();
-    format!(
-        "Critical: (110.6) {prefix}CNcbiRegistry: Syntax error in system-wide configuration file: {what}\n"
+    let what = what.split(|&byte| byte == 0).next().unwrap_or_default();
+    // The post's own words in LOSAT's words (`crate::wording::internal_names_text`,
+    // `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), as `what` is: every load that posts it
+    // (the start, blastn's `-window_masker_taxid`, rpsbproc) writes LOSAT's words.
+    let head = format!(
+        "Critical: (110.6) {prefix}CNcbiRegistry: Syntax error in system-wide configuration file: "
+    );
+    registry_text(
+        [
+            crate::wording::internal_names_text(&head).as_bytes(),
+            what,
+            b"\n",
+        ]
+        .concat(),
     )
+}
+
+/// The report of an exception of a registry read as text: such an exception holds only UTF-8
+/// (`registry_exception` refuses a line that is not), so nothing is lost.
+pub(crate) fn registry_text(report: Vec<u8>) -> String {
+    String::from_utf8_lossy(&report).into_owned()
 }
 
 /// The registry that NCBI reads a file into, which decides how often the byte order mark is
 /// checked before the lines.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:605-627
-/// ```c++
-/// IRWRegistry* IRWRegistry::Read(CNcbiIstream& is, TFlags flags,
-///                                const string& path)
-/// {
-///     ...
-///     if ( !is ) {
-///         return NULL;
-///     }
-///
-///     // Ensure that x_Read gets a stream it can handle.
-///     EEncodingForm ef = GetTextEncodingForm(is, eBOM_Discard);
-///     if (ef == eEncodingForm_Utf16Native  ||  ef == eEncodingForm_Utf16Foreign) {
-///         CStringUTF8 s;
-///         ReadIntoUtf8(is, &s, ef);
-///         CNcbiIstrstream iss(s);
-///         return x_Read(iss, flags, path);
-///     } else {
-///         return x_Read(is, flags, path);
-///     }
-/// }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:1687-1692 (`CNcbiRegistry::x_Read`, the
 /// first read of an application's registry)
-/// ```c++
-///     CConstRef<IRegistry> main_reg(FindByName(sm_MainRegName));
-///     if (main_reg->Empty()  &&  m_FileRegistry->Empty()) {
-///         m_FileRegistry->Read(is, flags & ~fWithNcbirc);
-///         LoadBaseRegistries(flags, 0, path);
-///         IncludeNcbircIfAllowed(flags);
-///         return NULL;
-/// ```
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:2080-2091 (`m_SysRegistry`'s class)
-/// ```c++
-/// IRWRegistry* CCompoundRWRegistry::x_Read(CNcbiIstream& in, TFlags flags,
-///                                          const string& path)
-/// {
-///     ...
-///     IRWRegistry::x_Read(in, flags, path);
-///     LoadBaseRegistries(lbr_flags, 0, path);
-///     return NULL;
-/// }
-/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Layer {
     /// `.ncbirc`, read into `m_SysRegistry` (a `CCompoundRWRegistry`): `Read` checks the mark
@@ -246,17 +188,11 @@ impl LineEnds {
     };
 }
 
-/// The message of the post `ERR_POST_X(4, ...)` after a read whose stream failed before its
+/// The message of the post (`ERR_POST_X`, subcode 4) after a read whose stream failed before its
 /// end; LOSAT's reads fail so only before the first line, with an empty line read.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:813-816
-/// ```c++
-///     if ( !is.eof() ) {
-///         ERR_POST_X(4, "Error reading the registry after line " << line
-///                    << in_path << ": " << str);
-///     }
-/// ```
-/// `in_path` is empty: `CMetaRegistry` reads a file with `Read(ifs, flags)`, without a path
+/// `in_path` is empty: `CMetaRegistry` reads a file with `Read` of the stream and the flags, without a path
 /// (metareg.cpp:90). The post is an `Error` of `Corelib_Reg` (110, error_codes.hpp:53), which the
 /// old post format writes as `Error: (110.4) ` before the text (`SDiagMessage::x_OldWrite`,
 /// ncbidiag.cpp:5612-5700).
@@ -271,7 +207,7 @@ pub(crate) fn running_error_reading_post(program: &str) -> String {
     error_reading_post().replacen("(110.4) ", &format!("(110.4) [{program}] "), 1)
 }
 
-/// What one `GetTextEncodingForm(is, eBOM_Discard)` leaves of the stream.
+/// What one `GetTextEncodingForm` with `eBOM_Discard` leaves of the stream.
 #[derive(Debug, PartialEq, Eq)]
 enum Encoding<'a> {
     /// The bytes that the next read starts at (a UTF-8 byte order mark dropped).
@@ -283,62 +219,15 @@ enum Encoding<'a> {
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:782-826
-// ```c++
-// EEncodingForm GetTextEncodingForm(CNcbiIstream& input,
-//                                   EBOMDiscard   discard_bom)
-// {
-//     EEncodingForm ef = eEncodingForm_Unknown;
-//     if (input.good()) {
-//         const int bom_max = 4;
-//         char tmp[bom_max];
-//         memset(tmp, 0, bom_max);
-//         Uint2* us = reinterpret_cast<Uint2*>(tmp);
-//         Uchar* uc = reinterpret_cast<Uchar*>(tmp);
-//         input.get(tmp[0]);
-//         int n = (int) input.gcount();
-//         if (n == 1  &&  (uc[0] == 0xEF  ||  uc[0] == 0xFE  ||  uc[0] == 0xFF)){
-//             input.get(tmp[1]);
-//             if (input.gcount() == 1) {
-//                 ++n;
-//                 if (us[0] == 0xFEFF) {
-//                     ef = eEncodingForm_Utf16Native;
-//                 } else if (us[0] == 0xFFFE) {
-//                     ef = eEncodingForm_Utf16Foreign;
-//                 } else if (uc[1] == 0xBB) {
-//                     input.get(tmp[2]);
-//                     if (input.gcount() == 1) {
-//                         ++n;
-//                         if (uc[2] == 0xBF) {
-//                             ef = eEncodingForm_Utf8;
-//                         }
-//                     }
-//                 }
-//             }
-//         }
-//         if (ef == eEncodingForm_Unknown) {
-//             if (n > 1) {
-//                 CStreamUtils::Pushback(input, tmp, n);
-//             } else if (n == 1) {
-//                 input.unget();
-//             }
-//         } else {
-//             if (discard_bom == eBOM_Keep) {
-//                 CStreamUtils::Pushback(input, tmp, n);
-//             }
-//         }
-//     }
-//     return ef;
-// }
-// ```
 // `us[0]` is 0xFEFF or 0xFFFE for the bytes FF FE and FE FF on either byte order. The second
-// `get` of a one-byte file fails at the end (`eofbit | failbit`), and `unget` of that stream
+// `get` of a one-byte file fails at the end (`eofbit` and `failbit`), and `unget` of that stream
 // clears `eofbit` and fails again: the stream has failed and is not at its end. NCBI 2.17.0 reads
 // such a `.ncbirc` with the post "Error reading the registry after line 1" (g_reg probe, files
 // `\xEF` and `\xFE`) and a `blastn.ini` of the byte `\xFF` with none (its second `Read` returns at
 // the failed stream); a file of the two bytes EF BB is read as a line of them (the push-back
 // leaves a stream that reads them). Any first byte followed by BB BF is taken for the UTF-8 mark,
-// as the code reads (`uc[1] == 0xBB` alone).
-/// One `GetTextEncodingForm(is, eBOM_Discard)` at the start of `data`.
+// as the code reads (it tests the second byte for 0xBB, not the first for 0xEF).
+/// One `GetTextEncodingForm` with `eBOM_Discard` at the start of `data`.
 fn text_encoding_form(data: &[u8]) -> Encoding<'_> {
     let [first, rest @ ..] = data else {
         return Encoding::Text(data);
@@ -361,58 +250,10 @@ fn text_encoding_form(data: &[u8]) -> Encoding<'_> {
 /// The lines of a stream as `NcbiGetlineEOL` reads them.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:196-208
-/// ```c++
-/// CNcbiIstream& NcbiGetlineEOL(CNcbiIstream& is, string& str, SIZE_TYPE* count)
-/// {
-/// #if   defined(NCBI_OS_MSWIN)
-///     NcbiGetline(is, str, '\n', count);
-///     if (!str.empty()  &&  str[str.length() - 1] == '\r')
-///         str.resize(str.length() - 1);
-/// #elif defined(NCBI_OS_DARWIN)
-///     NcbiGetline(is, str, "\r\n", count);
-/// #else /* assume UNIX-like EOLs */
-///     NcbiGetline(is, str, '\n', count);
-/// #endif //NCBI_OS_...
-///     return is;
-/// }
-/// ```
-/// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:90-103 (the delimiters of a string:
+/// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:88-103 (the delimiters of a string:
 /// `\r\n` back to back is one end)
-/// ```c++
-///         SIZE_TYPE delim_pos = delims.find(CT_TO_CHAR_TYPE(ch));
-///         if (delim_pos != NPOS) {
-///             // Special case -- if two different delimiters are back to
-///             // back and in the same order as in delims, treat them as
-///             // a single delimiter (necessary for correct handling of
-///             // DOS/MAC-style CR/LF endings).
-///             ch = is.rdbuf()->sgetc();
-///             if (!CT_EQ_INT_TYPE(ch, CT_EOF)
-///                 &&  delims.find(CT_TO_CHAR_TYPE(ch), delim_pos + 1) != NPOS) {
-///                 is.rdbuf()->sbumpc();
-///                 delim_count = 2;
-///             } else {
-///                 delim_count = 1;
-///             }
-///             break;
-///         }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:153-176 (one delimiter: a read at the
 /// end with nothing read fails, which ends the reading)
-/// ```c++
-///     do {
-///         CT_INT_TYPE nextc = is.get();
-///         if (CT_EQ_INT_TYPE(nextc, CT_EOF)
-///             ||  CT_EQ_INT_TYPE(nextc, CT_TO_INT_TYPE(delim))) {
-///             ++size;
-///             break;
-///         }
-///         ...
-///     } while ( is.good() );
-/// #endif
-///
-///     if (is.rdstate() == NcbiEofbit  &&  str.empty())
-///         is.setstate(NcbiFailbit);
-/// ```
 /// A last line without an end is read (its read reaches the end with text); the read after it,
 /// like the read after a last end, fails. A NUL byte is part of a line.
 struct Lines<'a> {
@@ -459,30 +300,6 @@ impl<'a> Lines<'a> {
 /// application's file with `fWithNcbirc`).
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:59-81
-/// ```c++
-/// inline bool s_IsNameSectionSymbol(char ch, IRegistry::TFlags flags)
-/// {
-///     return (isalnum((unsigned char) ch)
-///             ||  ch == '_'  ||  ch == '-' ||  ch == '.'  ||  ch == '/'
-///             ||  ((flags & IRegistry::fInternalSpaces)  &&  ch == ' '));
-/// }
-///
-///
-/// bool IRegistry::IsNameSection(const string& str, TFlags flags)
-/// {
-///     // Allow empty section name in case of fSectionlessEntries set
-///     if (str.empty() && !(flags & IRegistry::fSectionlessEntries) ) {
-///         return false;
-///     }
-///
-///     ITERATE (string, it, str) {
-///         if (!s_IsNameSectionSymbol(*it, flags)) {
-///             return false;
-///         }
-///     }
-///     return true;
-/// }
-/// ```
 fn is_name(name: &[u8]) -> bool {
     !name.is_empty()
         && name
@@ -490,21 +307,10 @@ fn is_name(name: &[u8]) -> bool {
             .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'/'))
 }
 
-/// `s_Backslashed(s, pos)`: an odd number of backslashes ends just before `pos`.
+/// `s_Backslashed` of `s` at `pos`: an odd number of backslashes ends just before `pos`.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:140-148
-/// ```c++
-/// // Does pos follow an odd number of backslashes?
-/// inline bool s_Backslashed(const string& s, SIZE_TYPE pos)
-/// {
-///     if (pos == 0) {
-///         return false;
-///     }
-///     SIZE_TYPE last_non_bs = s.find_last_not_of("\\", pos - 1);
-///     return (pos - last_non_bs) % 2 == 0;
-/// }
-/// ```
-/// (With backslashes only before `pos`, `last_non_bs` is `NPOS`, and `pos - NPOS` is `pos + 1`.)
+/// (With backslashes only before `pos`, `last_non_bs` is `NPOS`, and `pos` less `NPOS` is `pos` plus 1.)
 fn backslashed(s: &[u8], pos: usize) -> bool {
     s[..pos].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1
 }
@@ -549,10 +355,7 @@ pub(crate) fn read_registry(bytes: &[u8], layer: Layer) -> Result<RegistryRead, 
 
 /// `read_registry` with the line ends of `ends`.
 fn read_registry_with(bytes: &[u8], layer: Layer, ends: LineEnds) -> Result<RegistryRead, String> {
-    let checks = match layer {
-        Layer::SystemWide => 1,
-        Layer::Application => 2,
-    };
+    let checks = checks_of(layer);
     let mut data = bytes;
     for check in 1..=checks {
         match text_encoding_form(data) {
@@ -563,142 +366,45 @@ fn read_registry_with(bytes: &[u8], layer: Layer, ends: LineEnds) -> Result<Regi
                         .to_string(),
                 );
             }
-            // Only the last check is followed by `x_Read`; an earlier one by a `Read` that
-            // returns at the failed stream.
-            Encoding::Failed => {
-                return Ok(RegistryRead {
-                    entries: Vec::new(),
-                    error: None,
-                    stream_failed: check == checks,
-                    repeated: Vec::new(),
-                });
-            }
+            Encoding::Failed => return Ok(failed_at_check(check, checks)),
         }
     }
     read_lines(data, ends)
 }
 
+/// The read into `layer` of a stream that fails at its first read: a file that opens and cannot
+/// be read (a directory, whose read fails with `EISDIR`), which the first check of a byte order
+/// mark finds failed as it finds a one-byte mark (`Encoding::Failed`). NCBI BLAST+ 2.17.0 with a
+/// directory `./.ncbirc` (line RG T4a2 fix round 2, `T/t4/fix2` probes `c1.dir.*`): `Error reading
+/// the registry after line 1` at each read of NCBI's formatter.
+pub(crate) fn read_failed_stream(layer: Layer) -> RegistryRead {
+    failed_at_check(1, checks_of(layer))
+}
+
+/// The number of byte order mark checks of a read into `layer`.
+fn checks_of(layer: Layer) -> usize {
+    match layer {
+        Layer::SystemWide => 1,
+        Layer::Application => 2,
+    }
+}
+
+/// The read of a stream that the check `check` of `checks` finds failed: only the last check is
+/// followed by `x_Read`, which posts the failed stream; an earlier one by a `Read` that returns
+/// at the failed stream.
+fn failed_at_check(check: usize, checks: usize) -> RegistryRead {
+    RegistryRead {
+        stream_failed: check == checks,
+        ..RegistryRead::default()
+    }
+}
+
 /// `IRWRegistry::x_Read` of the lines of `data`.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:652-680
-/// ```c++
-///     for (line = 1;  NcbiGetlineEOL(is, str);  ++line) {
-///         try {
-///             SIZE_TYPE len = str.length();
-///             SIZE_TYPE beg = 0;
-///
-///             while (beg < len  &&  isspace((unsigned char) str[beg])) {
-///                 ++beg;
-///             }
-///             // If this line is empty, all comments
-///             // that have just been read go to the current section.
-///             if (beg == len) {
-///                 ...
-///                 continue;
-///             }
-///
-///             switch (str[beg]) {
-///
-///             case '#':  { // file comment
-///                 SetComment(GetComment() + str + '\n');
-///                 break;
-///             }
-///
-///             case ';':  { // section or entry comment
-/// ```
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:694-711
-/// ```c++
-///             case '[':  { // section name
-///                 ++beg;
-///                 SIZE_TYPE end = str.find_first_of(']', beg + 1);
-///                 if (end == NPOS) {
-///                     NCBI_THROW2(CRegistryException, eSection,
-///                                 "Invalid registry section" + in_path
-///                                 + " (']' is missing): `" + str + "'", line);
-///                 }
-///                 section = NStr::TruncateSpaces(str.substr(beg, end - beg));
-///                 if (section.empty()) {
-///                     NCBI_THROW2(CRegistryException, eSection,
-///                                 "Unnamed registry section" + in_path + ": `"
-///                                 + str + "'", line);
-///                 } else if ( !IsNameSection(section, flags) ) {
-///                     NCBI_THROW2(CRegistryException, eSection,
-///                                 "Invalid registry section name" + in_path
-///                                 + ": `" + str + "'", line);
-///                 }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:719-751
-/// ```c++
-///             default:  { // regular entry
-///                 string name, value;
-///                 if ( !NStr::SplitInTwo(str, "=", name, value) ) {
-///                     NCBI_THROW2(CRegistryException, eEntry,
-///                                 "Invalid registry entry format" + in_path
-///                                 + ": '" + str + "'", line);
-///                 }
-///                 NStr::TruncateSpacesInPlace(name);
-///                 if ( !IsNameEntry(name, flags) ) {
-///                     NCBI_THROW2(CRegistryException, eEntry,
-///                                 "Invalid registry entry name" + in_path + ": '"
-///                                 + str + "'", line);
-///                 }
-///
-///                 NStr::TruncateSpacesInPlace(value);
-///                 ...
-///                 // read continuation lines, if any
-///                 string cont;
-///                 while (s_Backslashed(value, value.size())
-///                        &&  NcbiGetlineEOL(is, cont)) {
-///                     ++line;
-///                     value[value.size() - 1] = '\n';
-///                     value += NStr::TruncateSpaces(cont);
-///                     str   += 'n' + cont; // for presentation in exceptions
-///                 }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:753-801
-/// ```c++
-///                 // Historically, " may appear unescaped at the beginning,
-///                 // end, both, or neither.
-///                 beg = 0;
-///                 SIZE_TYPE end = value.size();
-///                 for (SIZE_TYPE pos = value.find('\"');
-///                      pos < end  &&  pos != NPOS;
-///                      pos = value.find('\"', pos + 1)) {
-///                     if (s_Backslashed(value, pos)) {
-///                         continue;
-///                     } else if (pos == beg) {
-///                         ++beg;
-///                     } else if (pos == end - 1) {
-///                         --end;
-///                     } else {
-///                         NCBI_THROW2(CRegistryException, eValue,
-///                                     "Single(unescaped) '\"' in the middle "
-///                                     "of registry value" + in_path + ": '"
-///                                     + str + "'", line);
-///                     }
-///                 }
-///
-///                 try {
-///                     value = NStr::ParseEscapes(value.substr(beg, end - beg));
-///                 } catch (CStringException&) {
-///                     NCBI_THROW2(CRegistryException, eValue,
-///                                 "Badly placed '\\' in the registry value"
-///                                 + in_path + ": '" + str + "'", line);
-///
-///                 }
-///                 TFlags set_flags = flags & ~fJustCore;
-///                 if (NStr::EqualNocase(section, "NCBI")
-///                     &&  NStr::EqualNocase(name, ".Inherits")
-///                     &&  HasEntry(section, name, flags)) {
-///                     ...
-///                 } else if (was_empty  &&  HasEntry(section, name, flags)) {
-///                     ERR_POST_X(8, Warning
-///                                << "Found multiple [" << section << "] "
-///                                << name << " settings" << in_path
-///                                << "; using the one from line " << line);
-///                 }
-///                 Set(section, name, value, set_flags, comment);
-/// ```
 /// `in_path` is empty (`error_reading_post`). `SplitInTwo` with no flag cuts at the first `=`. A
 /// comment changes no entry. `Set` keeps no entry before the first section (`IRWRegistry::Set`,
 /// ncbireg.cpp:833-837: the section "" is not a name). The read records each repeated entry
@@ -712,14 +418,18 @@ fn read_registry_with(bytes: &[u8], layer: Layer, ends: LineEnds) -> Result<Regi
 fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
     let mut lines = Lines { data, pos: 0, ends };
     let mut entries: Vec<RegistryEntry> = Vec::new();
-    let mut repeated = Vec::new();
+    // The index and the last line of each entry, for `repeated_entries`.
+    let mut entry_lines: Vec<(usize, usize)> = Vec::new();
     let mut section = String::new();
     let mut line = 0usize;
-    let done = |entries: Vec<RegistryEntry>, repeated, error: NcbiException| RegistryRead {
-        entries,
-        error: Some(error),
-        stream_failed: false,
-        repeated,
+    let done = |entries: Vec<RegistryEntry>, mut entry_lines: Vec<(usize, usize)>, error| {
+        let repeated = repeated_entries(&entries, &mut entry_lines);
+        RegistryRead {
+            entries,
+            error: Some(error),
+            stream_failed: false,
+            repeated,
+        }
     };
     while let Some(str) = lines.next_line() {
         line += 1;
@@ -742,7 +452,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 };
                 let name = truncate_spaces(&str[beg..end]);
                 if name.is_empty() {
@@ -753,7 +463,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 }
                 if !is_name(name) {
                     let error = registry_exception(
@@ -763,7 +473,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 }
                 section = String::from_utf8_lossy(name).into_owned();
             }
@@ -776,7 +486,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 };
                 let name = truncate_spaces(&str[..equals]);
                 if !is_name(name) {
@@ -787,18 +497,22 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 }
-                let mut value = truncate_spaces(&str[equals + 1..]).to_vec();
-                let mut text = str.to_vec();
+                // The value and the text of the entry are the bytes of its line until a
+                // continuation line joins them.
+                let mut value = Cow::Borrowed(truncate_spaces(&str[equals + 1..]));
+                let mut text = Cow::Borrowed(str);
                 while backslashed(&value, value.len()) {
                     let Some(cont) = lines.next_line() else {
                         break;
                     };
                     line += 1;
+                    let value = value.to_mut();
                     let last = value.len() - 1;
                     value[last] = b'\n';
                     value.extend_from_slice(truncate_spaces(cont));
+                    let text = text.to_mut();
                     text.push(b'n');
                     text.extend_from_slice(cont);
                 }
@@ -819,7 +533,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                             "'",
                             line,
                         )?;
-                        return Ok(done(entries, repeated, error));
+                        return Ok(done(entries, entry_lines, error));
                     }
                     pos = value[at + 1..]
                         .iter()
@@ -834,36 +548,104 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 };
                 if !section.is_empty() {
-                    let name = String::from_utf8_lossy(name).into_owned();
-                    let inherits = section.eq_ignore_ascii_case("NCBI")
-                        && name.eq_ignore_ascii_case(".Inherits");
-                    if !inherits
-                        && last_value(&entries, &section, &name).is_some_and(|old| !old.is_empty())
-                    {
-                        repeated.push(RepeatedEntry {
-                            section: section.clone(),
-                            name: name.clone(),
-                            line,
-                        });
-                    }
+                    entry_lines.push((entries.len(), line));
                     entries.push(RegistryEntry {
                         section: section.clone(),
-                        name,
+                        name: String::from_utf8_lossy(name).into_owned(),
                         value,
                     });
                 }
             }
         }
     }
+    let repeated = repeated_entries(&entries, &mut entry_lines);
     Ok(RegistryRead {
         entries,
         error: None,
         stream_failed: false,
         repeated,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:783-799
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:983-990
+// NCBI's registry keeps its sections and each section's entries in maps that compare names
+// without case (`PNocase`); as it sets each entry, `HasEntry` looks the entry up there and finds
+// it when its value is not empty. The entries that repeat are found here once all are read: in
+// the order of their sections and names without case, then of the file, an entry repeats the
+// one before it when both have the same section and name, and that one is the entry that set the
+// value it replaces. One sort of the entries, not a search through the entries read so far for
+// each entry, which made a large file take the square of its lines, and no copy of a name.
+/// The `RepeatedEntry`s of `entries`, in the order of the file, with `lines` the index and the
+/// last line of each entry (sorted here).
+fn repeated_entries(entries: &[RegistryEntry], lines: &mut [(usize, usize)]) -> Vec<RepeatedEntry> {
+    lines
+        .sort_unstable_by(|&(a, _), &(b, _)| entry_order(&entries[a], &entries[b]).then(a.cmp(&b)));
+    let mut repeated: Vec<(usize, usize)> = lines
+        .windows(2)
+        .filter(|pair| {
+            let (set, again) = (&entries[pair[0].0], &entries[pair[1].0]);
+            entry_order(set, again).is_eq()
+                && !set.value.is_empty()
+                && !(again.section.eq_ignore_ascii_case("NCBI")
+                    && again.name.eq_ignore_ascii_case(".Inherits"))
+        })
+        .map(|pair| pair[1])
+        .collect();
+    repeated.sort_unstable();
+    repeated
+        .into_iter()
+        .map(|(at, line)| RepeatedEntry {
+            section: entries[at].section.clone(),
+            name: entries[at].name.clone(),
+            line,
+        })
+        .collect()
+}
+
+/// An order of entries in which those of one section and name without case (one entry of NCBI's
+/// registry) are together: by name and then section, each by length and then by its bytes
+/// without case (names are ASCII). Its lengths decide most pairs at once.
+fn entry_order(a: &RegistryEntry, b: &RegistryEntry) -> Ordering {
+    #[cfg(test)]
+    count_name_comparison();
+    let without_case = |a: &str, b: &str| {
+        a.len().cmp(&b.len()).then_with(|| {
+            a.bytes()
+                .map(|c| c.to_ascii_lowercase())
+                .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+        })
+    };
+    without_case(&a.name, &b.name).then_with(|| without_case(&a.section, &b.section))
+}
+
+// Test builds only: the comparisons of an entry's section and name, with another entry's
+// (`entry_order`) or with those looked up (`last_value`), on this thread, and the most of them that
+// a test allows there. A test sets the most to see that reading a registry compares each entry
+// with a bounded number of others; the comparison past it panics, so a search per entry fails at
+// once, not after the minutes it takes. (The test for `[NCBI] .Inherits` in `repeated_entries`,
+// once per entry at most, is not counted.)
+#[cfg(test)]
+thread_local! {
+    static NAME_COMPARISONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static NAME_COMPARISONS_ALLOWED: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+}
+
+/// Test builds only: counts one comparison of an entry's section and name (`NAME_COMPARISONS`).
+#[cfg(test)]
+fn count_name_comparison() {
+    let count = NAME_COMPARISONS.with(|count| {
+        count.set(count.get() + 1);
+        count.get()
+    });
+    let allowed = NAME_COMPARISONS_ALLOWED.with(std::cell::Cell::get);
+    assert!(
+        count <= allowed,
+        "{count} comparisons of a section and a name, more than the {allowed} allowed"
+    );
 }
 
 #[cfg(test)]

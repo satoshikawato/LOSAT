@@ -4,26 +4,29 @@
 
 use super::matrix::FormattingMatrix;
 use super::*;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::serial::encoder::Encoder;
 use crate::report::serial::xml::XmlEncoder;
 
 fn run<'a>(matrix: &'a FormattingMatrix) -> XmlRun<'a> {
     XmlRun {
         program: "blastp",
+        app: "blastp",
         version: "BLASTP 2.17.0+",
         reference: REFERENCE_GAPPED_BLAST,
-        db_name: "",
+        db_name: b"",
         matrix: Some("BLOSUM62"),
         expect: 10.0,
         gap_open: 11,
         gap_extend: 1,
         reward_penalty: None,
         filter: b"F",
+        pattern: None,
         db_num: 0,
         db_len: 0,
         db_len_overflow: false,
+        db_lines: &[],
         positives: Some(matrix),
-        mask_char: b'X',
     }
 }
 
@@ -162,8 +165,10 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
         len: 32,
         stats: STATS,
         message: Some(b"No hits found"),
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
+        joins_held: false,
+        found: false,
     };
     writer.query(&run, &first, out, |_| Ok(())).unwrap();
     let second = XmlQuery {
@@ -172,8 +177,10 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
         len: 45,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
+        joins_held: false,
+        found: false,
     };
     writer
         .query(&run, &second, out, |sink| {
@@ -187,6 +194,8 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
                     taxonomy: crate::report::blast_xml::records::UNNAMED,
                     descriptions: &[],
                     defline_thrown: false,
+                    unloaded: false,
+                    lookup_throws: None,
                 },
                 |hsps| {
                     hsps.hsp(&XmlHsp {
@@ -199,11 +208,14 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
                         hit_to: 40,
                         query_frame: 0,
                         hit_frame: 0,
+                        framed: [false, false],
                         qrow: b"WCNYFW",
                         srow: b"WENYCW",
                         ops: None,
                         query_first: 32,
                         query_step: 1,
+                        blastn: false,
+                        alignment_identities: 0,
                     })?;
                     hsps.hsp(&XmlHsp {
                         score: 20,
@@ -215,11 +227,14 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
                         hit_to: 9,
                         query_frame: 0,
                         hit_frame: 0,
+                        framed: [false, false],
                         qrow: b"LWKEHLTFQ",
                         srow: b"MWMEHSVLK",
                         ops: None,
                         query_first: 23,
                         query_step: 1,
+                        blastn: false,
+                        alignment_identities: 0,
                     })
                 },
             )
@@ -252,8 +267,10 @@ fn a_later_call_continues_the_document() {
         len: 45,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
+        joins_held: false,
+        found: false,
     };
     writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
     let text = String::from_utf8(out.clone()).unwrap();
@@ -282,8 +299,10 @@ fn blastn_parameters_and_the_statistics_without_a_valid_context() {
         len: 0,
         stats: XmlStats::NONE,
         message: Some(b"x"),
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
+        joins_held: false,
+        found: false,
     };
     writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
     let text = String::from_utf8(out).unwrap();
@@ -292,23 +311,56 @@ fn blastn_parameters_and_the_statistics_without_a_valid_context() {
     assert!(text.contains("<Statistics_db-num>3</Statistics_db-num>\n      <Statistics_db-len>10000000000</Statistics_db-len>\n      <Statistics_hsp-len>0</Statistics_hsp-len>\n      <Statistics_eff-space>0</Statistics_eff-space>\n      <Statistics_kappa>-1</Statistics_kappa>\n      <Statistics_lambda>-1</Statistics_lambda>\n      <Statistics_entropy>-1</Statistics_entropy>"));
 }
 
+// PD-LOSAT-NCBI-DEFECTS approved exception 17, Int8 -2^63 written as digits (review C of line RG
+// D1a-4, SF1): a summed
+// `LENGTH` of exactly -2^63 (an alias file's `LENGTH` 2^63), which NCBI's serial XML writes as
+// `-0` (probe q13 of review C), is written as its digits.
+#[test]
+fn a_db_len_of_minus_two_to_the_63_is_written_as_its_digits() {
+    let mut run = run_blastn();
+    run.db_num = 3;
+    run.db_len = i64::MIN;
+    let mut out = Vec::new();
+    let query = XmlQuery {
+        id: b"Query_1",
+        title: b"",
+        len: 0,
+        stats: XmlStats::NONE,
+        message: Some(b"x"),
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    BlastXmlWriter::new(0)
+        .query(&run, &query, &mut out, |_| Ok(()))
+        .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.contains("<Statistics_db-len>-9223372036854775808</Statistics_db-len>"),
+        "{text}"
+    );
+}
+
 fn run_blastn() -> XmlRun<'static> {
     XmlRun {
         program: "blastn",
+        app: "blastn",
         version: "BLASTN 2.17.0+",
         reference: REFERENCE_MEGABLAST,
-        db_name: "db/snucl",
+        db_name: b"db/snucl",
         matrix: None,
         expect: 0.001,
         gap_open: 0,
         gap_extend: 0,
         reward_penalty: Some((1, -2)),
         filter: b"L;m;",
+        pattern: None,
         db_num: 0,
         db_len: 0,
         db_len_overflow: false,
+        db_lines: &[],
         positives: None,
-        mask_char: b'N',
     }
 }
 
@@ -375,12 +427,19 @@ fn strings_are_written_as_ncbis_us_ascii_stream_writes_them() {
     }
     // The trace of an object written with `WriteObject` has no named frame.
     let (_, _, _, thrown) = def(b"a\xe9");
-    let what = thrown.expect("thrown").exception().what();
-    let lines: Vec<&str> = what.lines().collect();
-    assert_eq!(lines.len(), 4, "{what}");
-    assert!(lines[1].ends_with("line 7202: Error: (CStringException::eBadArgs) ncbi::CUtf8::DecodeNext() - Source string is not in UTF8 format (m_Pos = 0)"));
-    assert!(lines[2].ends_with("/src/serial/objostrxml.cpp\", line 1538: Error: (CStringException::eBadArgs) ncbi::CObjectOStreamXml::WriteClassMember() -  Frame type= eFrameClassMember, Member name= def (m_Pos = 0)"));
-    assert!(lines[3].ends_with("/src/serial/objostrxml.cpp\", line 1519: Error: (CStringException::eBadArgs) ncbi::CObjectOStreamXml::WriteClass() -  Frame type= eFrameClass, Object type= Hit (m_Pos = 0)"));
+    let what = String::from_utf8(thrown.expect("thrown").exception().what()).unwrap();
+    // NCBI's report (its header, then the three exceptions of the chain) in LOSAT's words
+    // (`crate::wording::losat_text`).
+    assert_eq!(what.lines().count(), 3, "{what}");
+    assert_eq!(
+        what,
+        crate::wording::losat_text(
+            "NCBI C++ Exception:\n\
+             \x20   T0 \"/src/corelib/ncbistr.cpp\", line 7202: Error: (CStringException::eBadArgs) ncbi::CUtf8::DecodeNext() - Source string is not in UTF8 format (m_Pos = 0)\n\
+             \x20   T0 \"/src/serial/objostrxml.cpp\", line 1538: Error: (CStringException::eBadArgs) ncbi::CObjectOStreamXml::WriteClassMember() -  Frame type= eFrameClassMember, Member name= def (m_Pos = 0)\n\
+             \x20   T0 \"/src/serial/objostrxml.cpp\", line 1519: Error: (CStringException::eBadArgs) ncbi::CObjectOStreamXml::WriteClass() -  Frame type= eFrameClass, Object type= Hit (m_Pos = 0)\n"
+        )
+    );
 }
 
 #[test]
@@ -411,14 +470,12 @@ fn a_standard_xml_trace_names_the_choice_frames() {
     let exception = enc.take_thrown().expect("thrown").exception();
     assert_eq!(
         exception.get_msg(),
-        " Frame type= eFrameNamed, Object type= BlastOutput2"
+        b" Frame type= eFrameNamed, Object type= BlastOutput2"
     );
-    let frames: Vec<String> = exception
-        .what()
-        .lines()
-        .skip(2)
-        .map(|line| line.split(" -  ").nth(1).unwrap_or("").to_string())
-        .collect();
+    // The frames of NCBI's report, in LOSAT's words (`crate::wording::losat_text`): the lines
+    // after the first exception's, each with the indentation of a further exception.
+    let what = String::from_utf8(exception.what()).unwrap();
+    let frames: Vec<&str> = what.lines().skip(1).map(str::trim_start).collect();
     assert_eq!(
         frames,
         [
@@ -432,6 +489,7 @@ fn a_standard_xml_trace_names_the_choice_frames() {
             "Frame type= eFrameClass, Object type= BlastOutput2 (m_Pos = 0)",
             "Frame type= eFrameNamed, Object type= BlastOutput2 (m_Pos = 0)",
         ]
+        .map(|frame| crate::wording::losat_text(frame).into_owned())
     );
 }
 
@@ -501,8 +559,10 @@ fn a_header_exception_comes_back_after_its_posts() {
         len: 32,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
+        joins_held: false,
+        found: false,
     };
     let mut writer = BlastXmlWriter::new(0);
     let mut out = Vec::new();
@@ -528,10 +588,13 @@ fn a_header_exception_comes_back_after_its_posts() {
     .unwrap_err();
     let native = error.downcast_ref::<crate::cli::NativeError>().unwrap();
     assert_eq!(native.exit, 255);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert!(
-        native.message.starts_with("Error: NCBI C++ Exception:\n"),
+        native.message.starts_with(crate::wording::losat_text(
+            "Error: NCBI C++ Exception:\n    T0 \"/src/corelib/ncbistr.cpp\", line 7190: Error: (CStringException::eBadArgs) ncbi::CUtf8::DecodeFirst() - Source string is not in UTF8 format (m_Pos = 0)\n"
+        ).as_bytes()),
         "{}",
-        native.message
+        String::from_utf8_lossy(&native.message)
     );
     let diagnostics = String::from_utf8_lossy(&diagnostics);
     assert!(
@@ -552,4 +615,494 @@ fn a_header_exception_comes_back_after_its_posts() {
         .unwrap();
     let posts = writer.take_posts();
     assert!(posts.cut && posts.ends_run.is_none() && posts.posts.len() == 1);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:126
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:100
+/// A run of another program's search strategy writes the program of the strategy into its
+/// document (`BlastOutput_program`) and the running application's name into its posts: the
+/// 803.7 post of a header string and the post of an exception that a report raised
+/// (`caught_post`), both written by the application's process.
+#[test]
+fn the_posts_of_a_cross_program_run_name_the_running_application() {
+    use crate::ncbi_exception::{NcbiException, ThrowSite};
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = XmlRun {
+        program: "tblastx",
+        app: "blastn",
+        ..run(&matrix)
+    };
+    let query = XmlQuery {
+        id: b"Query_1",
+        title: b"q\x01 caf\xe9",
+        len: 32,
+        stats: STATS,
+        message: None,
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    let mut writer = BlastXmlWriter::new(0);
+    let mut out = Vec::new();
+    writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
+    let mut posts = crate::report::query_warnings::HitPosts::default();
+    posts.document(writer.take_posts());
+    let mut diagnostics = Vec::new();
+    crate::report::query_warnings::write_posts_to(
+        &out,
+        &posts,
+        0,
+        &mut Vec::new(),
+        &mut diagnostics,
+        None,
+    )
+    .unwrap_err();
+    let diagnostics = String::from_utf8_lossy(&diagnostics);
+    assert!(
+        diagnostics.starts_with("Error: (803.7) [blastn] BlastOutput.query-def\n"),
+        "{diagnostics}"
+    );
+    let exception = NcbiException::new(
+        ThrowSite {
+            file: "src/objects/seq/../seqalign/Seq_align.cpp",
+            line: 227,
+            kind: "CSeqalignException::eInvalidAlignment",
+            function: None,
+        },
+        "CSeq_align::GetSeqRange(): Row is empty",
+    );
+    let post = super::writer::caught_post(Err(CaughtException(exception).into()), &writer, run.app)
+        .unwrap()
+        .expect("the post of a caught exception");
+    assert!(post.starts_with(b"Error: [blastn] "), "{post:?}");
+    // Without an exception that the report function catches there is no post, and another error
+    // goes back to the caller.
+    assert!(super::writer::caught_post(Ok(()), &writer, run.app)
+        .unwrap()
+        .is_none());
+    assert!(super::writer::caught_post(Err(anyhow::anyhow!("other")), &writer, run.app).is_err());
+}
+
+// Line DBID pfoff-4 (DECISIONS 62 (15); NCBI 2.17.0, probe `R/pfoff/p4`, `bp.U2.b1.dflt.5`): the
+// `Hit` of a database sequence whose lookup throws where its batch's prefetch is off is NCBI's
+// `catch`: the Seq-align id's FASTA form, `Unknown`, `Hit_len` 0, and each HSP with its number, the
+// Seq-align's scores, the four coordinates 0, its `num_ident` (-1 without one) and empty rows; the
+// writer reads no alignment of its HSPs, and the next `Hit` is written as usual. The XML2 and JSON
+// documents raise the exception there instead (`CaughtException`), before anything of the `Hit`.
+#[test]
+fn a_hit_whose_lookup_throws_is_ncbis_catch() {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let exception =
+        crate::report::db_subject::LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO)
+            .exception()
+            .unwrap();
+    let thrown = XmlHit {
+        id: b"ref|NP_100001.1|",
+        title: b"Unknown",
+        accession: b"Unknown",
+        len: 140,
+        taxid: 0,
+        taxonomy: crate::report::blast_xml::records::UNNAMED,
+        descriptions: &[],
+        defline_thrown: false,
+        unloaded: false,
+        lookup_throws: Some(&exception),
+    };
+    let query = XmlQuery {
+        id: b"Query_2",
+        title: b"qp2",
+        len: 150,
+        stats: STATS,
+        message: None,
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    let mut writer = BlastXmlWriter::new(1);
+    let mut out = Vec::new();
+    writer
+        .query(&run, &query, &mut out, |sink| {
+            sink.hit(&thrown, |hsps| {
+                assert!(!hsps.reads_alignment());
+                hsps.hsp(&XmlHsp::unaligned(351, 139.8134567, 1.145634e-47, 66))?;
+                hsps.hsp(&XmlHsp::unaligned(26, 14.62344, 2.880961, -1))
+            })
+        })
+        .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let hit = concat!(
+        "<Hit>\n",
+        "  <Hit_num>1</Hit_num>\n",
+        "  <Hit_id>ref|NP_100001.1|</Hit_id>\n",
+        "  <Hit_def>Unknown</Hit_def>\n",
+        "  <Hit_accession>Unknown</Hit_accession>\n",
+        "  <Hit_len>0</Hit_len>\n",
+        "  <Hit_hsps>\n",
+        "    <Hsp>\n",
+        "      <Hsp_num>1</Hsp_num>\n",
+        "      <Hsp_bit-score>139.813</Hsp_bit-score>\n",
+        "      <Hsp_score>351</Hsp_score>\n",
+        "      <Hsp_evalue>1.14563e-47</Hsp_evalue>\n",
+        "      <Hsp_query-from>0</Hsp_query-from>\n",
+        "      <Hsp_query-to>0</Hsp_query-to>\n",
+        "      <Hsp_hit-from>0</Hsp_hit-from>\n",
+        "      <Hsp_hit-to>0</Hsp_hit-to>\n",
+        "      <Hsp_identity>66</Hsp_identity>\n",
+        "      <Hsp_qseq></Hsp_qseq>\n",
+        "      <Hsp_hseq></Hsp_hseq>\n",
+        "    </Hsp>\n",
+        "    <Hsp>\n",
+        "      <Hsp_num>2</Hsp_num>\n",
+        "      <Hsp_bit-score>14.6234</Hsp_bit-score>\n",
+        "      <Hsp_score>26</Hsp_score>\n",
+        "      <Hsp_evalue>2.88096</Hsp_evalue>\n",
+        "      <Hsp_query-from>0</Hsp_query-from>\n",
+        "      <Hsp_query-to>0</Hsp_query-to>\n",
+        "      <Hsp_hit-from>0</Hsp_hit-from>\n",
+        "      <Hsp_hit-to>0</Hsp_hit-to>\n",
+        "      <Hsp_identity>-1</Hsp_identity>\n",
+        "      <Hsp_qseq></Hsp_qseq>\n",
+        "      <Hsp_hseq></Hsp_hseq>\n",
+        "    </Hsp>\n",
+        "  </Hit_hsps>\n",
+        "</Hit>\n",
+        "</Iteration_hits>",
+    );
+    assert!(text.contains(hit), "{text}");
+    // The run goes on: no cut of the query's loads, nothing posted.
+    let posts = writer.take_posts();
+    assert!(!posts.cut && posts.ends_run.is_none() && posts.posts.is_empty());
+    // A `Hit` that loads its subject reads its HSPs' alignments.
+    let mut out = Vec::new();
+    let loaded = XmlHit {
+        lookup_throws: None,
+        ..thrown
+    };
+    writer
+        .query(&run, &query, &mut out, |sink| {
+            sink.hit(&loaded, |hsps| {
+                assert!(hsps.reads_alignment());
+                Ok(())
+            })
+        })
+        .unwrap();
+    // XML2 and JSON raise the exception at the `Hit`.
+    for kind in [
+        crate::report::blast_xml2::Xml2Kind::Single16,
+        crate::report::blast_xml2::Xml2Kind::Single15,
+    ] {
+        let mut document = crate::report::blast_xml2::Xml2Writer::new(
+            kind,
+            crate::report::blast_xml2::Xml2Run {
+                target: crate::report::blast_xml2::Xml2Target::Database,
+                subject_names: None,
+                gapped: true,
+                cbs: 2,
+                query_gencode: None,
+                db_gencode: None,
+                program_type: None,
+                query_dropped: false,
+            },
+        );
+        let error = document
+            .query(&run, &query, &mut Vec::new(), |sink| {
+                sink.hit(&thrown, |_| panic!("no HSP of a `Hit` that raises"))
+            })
+            .unwrap_err();
+        let caught = error.downcast::<CaughtException>().unwrap();
+        assert_eq!(caught.0, exception);
+    }
+}
+
+/// The outfmt 5 document of one hit of `len` letters with one HSP at `hit_from..=hit_from + 5`.
+fn long_hit_document(len: SubjectPos, hit_from: SubjectPos) -> String {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let query = XmlQuery {
+        id: b"Query_2",
+        title: b"qp2",
+        len: 45,
+        stats: STATS,
+        message: None,
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    let mut out = Vec::new();
+    let mut writer = BlastXmlWriter::new(0);
+    writer
+        .query(&run, &query, &mut out, |sink| {
+            sink.hit(
+                &XmlHit {
+                    id: b"sp1",
+                    title: b"sp1",
+                    accession: b"Subject_1",
+                    len,
+                    taxid: 0,
+                    taxonomy: crate::report::blast_xml::records::UNNAMED,
+                    descriptions: &[],
+                    defline_thrown: false,
+                    unloaded: false,
+                    lookup_throws: None,
+                },
+                |hsps| {
+                    hsps.hsp(&XmlHsp {
+                        score: 21,
+                        bit_score: 12.697412345,
+                        evalue: 1.515236,
+                        query_from: 33,
+                        query_to: 38,
+                        hit_from,
+                        hit_to: hit_from + 5,
+                        query_frame: 0,
+                        hit_frame: 0,
+                        framed: [false, false],
+                        qrow: b"WCNYFW",
+                        srow: b"WENYCW",
+                        ops: None,
+                        query_first: 32,
+                        query_step: 1,
+                        blastn: false,
+                        alignment_identities: 0,
+                    })
+                },
+            )
+        })
+        .unwrap();
+    writer.finish(&mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+/// Owner 2026-11-30 Q-LS-OUT=A: `Hit_len`, `Hsp_hit-from` and `Hsp_hit-to` of a subject of 2^31
+/// letters or more are written as their values (NCBI's `Int4` members): the document is the one
+/// of a short subject with those numbers' digits replaced.
+#[test]
+fn a_hit_past_int4_is_written_with_its_values() {
+    let short = long_hit_document(7_654_321, 1_234_560);
+    for text in ["<Hit_len>7654321<", ">1234560<", ">1234565<"] {
+        assert_eq!(short.matches(text).count(), 1, "{text}");
+    }
+    for len in [1 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+        let from = len - 6;
+        let expected = short
+            .replace("<Hit_len>7654321<", &format!("<Hit_len>{len}<"))
+            .replace(">1234560<", &format!(">{from}<"))
+            .replace(">1234565<", &format!(">{}<", from + 5));
+        assert_eq!(long_hit_document(len, from), expected);
+    }
+}
+
+// Line PS, PS15b-4: PHI-BLAST's pattern as read is `Parameters_pattern`, after `Parameters_filter`
+// (blastxml.asn's order; blastxml_format.cpp:617-618).
+#[test]
+fn a_phi_pattern_follows_the_filter_in_the_parameters() {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = XmlRun {
+        pattern: Some(b"[AG]-x(4)-G-K-[ST]"),
+        ..run(&matrix)
+    };
+    let query = XmlQuery {
+        id: b"Query_1",
+        title: b"noh first query",
+        len: 32,
+        stats: STATS,
+        message: Some(b"No hits found"),
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    let mut out = Vec::new();
+    let mut writer = BlastXmlWriter::new(0);
+    writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
+    let filter = "      <Parameters_filter>F</Parameters_filter>\n";
+    let header = HEADER.replacen(
+        filter,
+        &format!("{filter}      <Parameters_pattern>[AG]-x(4)-G-K-[ST]</Parameters_pattern>\n"),
+        1,
+    );
+    assert_ne!(header, HEADER);
+    assert!(
+        String::from_utf8(out).unwrap().starts_with(&header),
+        "the header with the pattern"
+    );
+}
+
+/// A document of outfmt 5 put together from its parts (`HitSink::drain`) and the posts taken
+/// after each query: the bytes, the posts and NCBI's cuts (insertions, regions) at offsets of the
+/// document, and whether a query made no `Hit` after a thrown one (`DocumentPosts::cut`).
+#[derive(Debug, Default, PartialEq)]
+struct PartsDocument {
+    bytes: Vec<u8>,
+    posts: Vec<writer::DocumentPost>,
+    cuts: Vec<(usize, crate::report::ostream::Cut)>,
+    cut: bool,
+}
+
+impl PartsDocument {
+    fn append(&mut self, bytes: &[u8], made: DocumentPosts) {
+        let base = self.bytes.len();
+        self.posts
+            .extend(made.posts.into_iter().map(|post| writer::DocumentPost {
+                at: base + post.at,
+                ..post
+            }));
+        self.cuts.extend(
+            made.cuts
+                .cut_list()
+                .iter()
+                .map(|&(at, cut)| (base + at, cut)),
+        );
+        self.cut |= made.cut;
+        self.bytes.extend_from_slice(bytes);
+    }
+}
+
+/// The document of two queries (`q\x01 first`, its header's and `Iteration`'s posts before its
+/// first `Hit`, with `hits` `Hit`s titled `title(n)`; then one of 30 plain `Hit`s), each query's
+/// `Iteration` handed on after each `Hit` (`HitSink::drain`, `Xml5Hits::drain`) where `drain`,
+/// else taken whole after the query; and the number of parts handed on.
+fn hits_document5(
+    hits: usize,
+    title: &dyn Fn(usize) -> &'static [u8],
+    drain: bool,
+) -> (PartsDocument, usize) {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let mut writer = BlastXmlWriter::new(0);
+    let mut document = PartsDocument::default();
+    let mut out = Vec::new();
+    let mut parts = 0;
+    let plain: &dyn Fn(usize) -> &'static [u8] = &|_| b"s1 title";
+    for (n, (query_title, hits, title)) in [(&b"q\x01 first"[..], hits, title), (b"q2", 30, plain)]
+        .into_iter()
+        .enumerate()
+    {
+        let id = format!("Query_{}", n + 1).into_bytes();
+        let query = XmlQuery {
+            id: &id,
+            title: query_title,
+            len: 32,
+            stats: STATS,
+            message: None,
+            result: ResultSet::Searched,
+            masks: &[],
+            joins_held: false,
+            found: false,
+        };
+        writer
+            .query(&run, &query, &mut out, |sink| {
+                for n in 0..hits {
+                    sink.hit(
+                        &XmlHit {
+                            id: b"gnl|BL_ORD_ID|3",
+                            title: title(n),
+                            accession: b"3",
+                            len: 137,
+                            taxid: 0,
+                            taxonomy: crate::report::blast_xml::records::UNNAMED,
+                            descriptions: &[],
+                            defline_thrown: false,
+                            unloaded: false,
+                            lookup_throws: None,
+                        },
+                        |hsps| {
+                            hsps.hsp(&XmlHsp {
+                                score: 21,
+                                bit_score: 12.697412345,
+                                evalue: 1.515236,
+                                query_from: 3,
+                                query_to: 8,
+                                hit_from: 5,
+                                hit_to: 10,
+                                query_frame: 0,
+                                hit_frame: 0,
+                                framed: [false, false],
+                                qrow: b"WCNYFW",
+                                srow: b"WENYCW",
+                                ops: None,
+                                query_first: 2,
+                                query_step: 1,
+                                blastn: false,
+                                alignment_identities: 0,
+                            })
+                        },
+                    )?;
+                    if drain {
+                        sink.drain(|part, made| {
+                            document.append(part, made);
+                            parts += 1;
+                            Ok(())
+                        })?;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        document.append(&out, writer.take_posts());
+        out.clear();
+    }
+    writer.finish(&mut out).unwrap();
+    document.append(&out, writer.take_posts());
+    (document, parts)
+}
+
+#[test]
+fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_written_at_its_end() {
+    // M-F3b (R-MF3B-S7a L2): the bytes an outfmt 5 `Iteration` collects before it hands a part on
+    // (`REPORT_PART`) choose no path and change no byte: a part at each `Hit`, parts of about one
+    // `Hit`, of several, of `REPORT_PART` and of more than the document (taken whole after each
+    // query) give the document written whole, its posts (control characters in the query's title
+    // and in many `Hit`s) and its throw (a `Hit` that US-ASCII cannot write ends the `Iteration`)
+    // at the same bytes, its insertions and regions at the same places.
+    use crate::report::blast_xml::writer::{with_report_part, REPORT_PART};
+    const PLAIN: &[u8] = b"s1 title";
+    let posts: &dyn Fn(usize) -> &'static [u8] = &|n| {
+        if n % 7 == 3 {
+            b"s1 \x02title"
+        } else {
+            PLAIN
+        }
+    };
+    let throw: &dyn Fn(usize) -> &'static [u8] = &|n| {
+        if n == 190 {
+            b"s1 a\xc3\xa9b"
+        } else {
+            PLAIN
+        }
+    };
+    for (case, title) in [("posts", posts), ("throw", throw)] {
+        let (whole, none) = hits_document5(200, title, false);
+        assert_eq!(none, 0);
+        assert!(whole.bytes.len() > 2 * REPORT_PART, "{case}");
+        assert_eq!(whole.cut, case == "throw", "{case}");
+        assert!(whole.posts.len() > 2, "{case}: {:?}", whole.posts);
+        let mut handed = Vec::new();
+        for bytes in [0, 1_000, 20_000, REPORT_PART, 1 << 30] {
+            let (parts, count) = with_report_part(bytes, || hits_document5(200, title, true));
+            assert_eq!(
+                String::from_utf8_lossy(&parts.bytes),
+                String::from_utf8_lossy(&whole.bytes),
+                "{case} {bytes}"
+            );
+            assert_eq!(parts, whole, "{case} {bytes}");
+            handed.push(count);
+        }
+        // A part at each `Hit` (of both queries, the thrown one's none), then fewer as the size
+        // grows, none above the document's size.
+        let made = if case == "throw" { 190 + 30 } else { 200 + 30 };
+        assert!(
+            handed[0] == made
+                && handed[1] < handed[0]
+                && handed[2] < handed[1]
+                && handed[3] < handed[2]
+                && handed[3] > 0
+                && handed[4] == 0,
+            "{case} {handed:?}"
+        );
+    }
 }

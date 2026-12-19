@@ -12,13 +12,12 @@ rustflags = ["-C", "target-feature=+simd128"]
 # less than wasm32's 4 GiB, so that the byte size of the memory always fits 32 bits.
 # A host may create the shared memory with a smaller maximum (docs/web/abi_v2.md §3).
 [target.wasm32-wasip1-threads]
-rustflags = ["-C", "target-feature=+simd128", "-C", "link-arg=--max-memory=4294901760"]
+rustflags = ["-C", "target-feature=+simd128", "-C", "link-arg=--max-memory=4294901760", "-C", "link-arg=--export-if-defined=__losat_wasm_guard_cells"]
 
 [target.wasm32-unknown-unknown]
 rustflags = ["-C", "target-feature=+simd128"]
 
-# NCBI reference: c++/src/algo/blast/core/link_hsps.c:827-861
-# for (H2_index=H_index-1; H2_index>1;) { ... }
+# NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:827-861
 # Align native x86_64 loop heads so unrelated function-size changes do not
 # displace the repeated helper scan from its measured fast alignment. This
 # changes instruction padding, preserving the same search operations/order.

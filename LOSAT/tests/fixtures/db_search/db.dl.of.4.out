@@ -1,0 +1,100 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: dbs.faa
+           492 sequences; 341,132 total letters
+
+
+
+Query= qserp mutated serpin consensus
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 serpin variant a                                                   393     5e-138
+s2 serpin variant b                                                   237     5e-77 
+BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogeno...  30.2    0.060 
+BDT63124.1 wsv343-like protein [Sicyonia whispovirus]                 27.1    0.72  
+BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]        24.4    3.5   
+BDT63101.1 wsv295-like protein [Sicyonia whispovirus]                 23.3    7.3   
+
+
+
+Query_1  1     ENNDFELDLY--------NQLAKWEPDERVVFSSLSIAWALALPYLGAKGE---TRH--Q  47
+0        3      NNIFAFILY--------KWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGE---CAE--Q  48
+1        2            DLH--------KETAKMSPLKNRFFDPVDISDALIMLDLGIKGD---TAE--Q  41
+138      2730  ENFNLVTDLFVRNKLKAEKHVILSS-----LFSPHLVSAALSMA---VEGT---TLA--Q  2776
+375      173                                       IRTLLANLAKASREKALPTASTLE  196
+
+Query_1  48    LRKALGL--PWLDDEGVHQAIKSLLWSLKDW-EKGVHLKLARRLFVTKGLT--AKEDFPD  102
+0        49    RLSVRGF--PKLDDKEIHKGFQALLSALNKV-DKGFTLKPANRRFVDQGLK--RKPDLLQ  103
+1        42    ITEVTGFWLTMTSMADRHQPFQQLLQLLWRP-LSQTELSTAWALNVDSSLS--LKLSFTE  98
+182      217                                                LQEKLK--IDRNDLR  229
+375      197   LRHG-GK--NNKKEKHHAPAFKNVGSDIVKVCLSQPVWALVHR----RDFKRGFDEWFEN  249
+
+Query_1  103   ---LAKNYYDAHVESVGFA-NPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVN  158
+0        104   ---LRKKYFGAEDESVIFS-DVAEAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVN  159
+1        99    ---DRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVN  153
+182      230   ---LINNLYDDEKKAINFH-------RKINDWIDMK                          255
+375      250   SDNLIRLLNNGNAENINAA-MKTAVTKQINDAIKER                          284
+
+Query_1  159   AIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDK  217
+0        160   APYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKG-TFYYAEIEELMCKVRELPFK  218
+1        154   IIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK  213
+
+Query_1  218   GSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKE  275
+0        219   GNR-SMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKK  277
+1        214   -PNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKSTTKCSV--MLYTPKNKIMGTHDLSD  269
+
+Query_1  276   ALQALKITDLISPSAGLS-SIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRP  334
+0        278   VLKQLGICDAFASKAIFS-GPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAP  336
+1        270   VTEKTGIEDLNSNSADTS-GRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YR  326
+115      66           SDVYDESGDFLEKVSHMTPTPLGR-FHAAVIEMSEE                   100
+
+Query_1  335   SSPVEFNADRPILFLIVDDTTKTILFPGRV  364
+0        337   VPPPKFVAIRPFRFLIYDNSCGSIRFMGYV  366
+1        327   STPPMFKINRYFLNLICDNSTGDILNMGSV  356
+
+
+Lambda      K        H        a         alpha
+   0.318    0.201    0.696    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0615    0.140     1.90     42.6     43.6 
+
+Effective search space used: 87032176
+
+
+  Database: dbs.faa
+    Posted date:  Oct 25, 2026  12:08 AM
+  Number of letters in database: 341,132
+  Number of sequences in database:  492
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

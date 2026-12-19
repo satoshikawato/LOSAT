@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "lkH",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "lkH",
+  "number-of-letters": 160,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-05T10:48:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49636,
+  "bytes-to-cache": 250,
+  "files": [
+    "lkH.pdb",
+    "lkH.phr",
+    "lkH.pin",
+    "lkH.pnd",
+    "lkH.pni",
+    "lkH.pog",
+    "lkH.pos",
+    "lkH.pot",
+    "lkH.psq",
+    "lkH.ptf",
+    "lkH.pto"
+  ]
+}

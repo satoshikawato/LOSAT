@@ -16,11 +16,11 @@ without changing BLAST behavior. Line numbers below describe `BASE_SHA`; the
 checker identity is the exact rule/path/symbol tuple and therefore does not
 depend on line numbers.
 
-## Status on 2026-11-05
+## Status on 2026-11-05 and 2026-11-30
 
 This file is the record of the 2026-08-30 audit and is kept as it was written.
 Two of its statements no longer describe `dev` (checked at `8a5656f7f`,
-2026-11-05); the sections below are not rewritten.
+2026-11-05), and a third since 2026-11-30; the sections below are not rewritten.
 
 - The `qsort` adapters are gone. The four groups that the inventory lists were
   replaced by stable Rust sorts: both BLASTN groups in `0a3cf9ad7`
@@ -38,13 +38,23 @@ Two of its statements no longer describe `dev` (checked at `8a5656f7f`,
   it adds no native algorithm or NCBI code. The checker accepts that file only with its reviewed
   SHA-256 (`_is_reviewed_wasi_crt` in
   `LOSAT/tests/check_pure_rust_runtime_boundary.py`).
+- `LOSAT/src` has one direct libc call since 2026-11-30, against the
+  "Production subprocess/dynamic load" row below: on Unix,
+  `cleanup-blastdb-volumes.py` calls `libc::signal(libc::SIGXFSZ, libc::SIG_IGN)`
+  once at its start (`ignore_file_size_signal` in
+  `LOSAT/src/cleanup_blastdb_volumes/mod.rs`), as Python does when it starts,
+  so a write past the file size limit fails as in NCBI's script.
+  `PD-PURE-RUST-RUNTIME-AUTHORITY` 1.2 approves it as exception 1 (Owner
+  2026-11-30, `Q-D2-XFSZ=A`); `libc` is a direct dependency for `cfg(unix)` for
+  that call only, and the checker admits only that call in that function
+  (`REVIEWED_LIBC_CALL`) and reports every other `libc` token.
 
 A design document of the engine as a whole does not exist yet; it is planned
 for this directory.
 
 ## Pinned source
 
-The NCBI source quoted throughout the repository (`AGENTS.md`, source comments, and these
+The NCBI source cited throughout the repository (`AGENTS.md`, source comments, and these
 documents) is commit `598d8ae6a72b923127ba2fbfaffd48e4c83bfbf4` of
 `https://github.com/satoshikawato/ncbi-blast` (commit subject `ncbi-blast-2.17.0+-src`,
 2025-12-21). That commit is an import of NCBI's official BLAST+ 2.17.0 source tarball
@@ -74,8 +84,8 @@ The source scan classified imported and implemented `extern "C"`/`extern
 "system"` functions, `#[link]`/`link_name`, direct `libc` and dynamic-loader
 tokens, production `Command` use for NCBI executable names, `c_void`/raw C
 types, native build tools, `qsort` declarations/calls, and production callers.
-Rust comments are removed before matching so embedded NCBI snippets are not
-mistaken for LOSAT implementation.
+Rust comments are removed before matching so the NCBI names that comments cite
+are not mistaken for LOSAT implementation.
 
 ## Classification summary
 
@@ -87,7 +97,7 @@ mistaken for LOSAT implementation.
 | Cargo `links` review signal | Two resolved normal-dependency findings, `rayon-core 1.13.0` and `wasm-bindgen-shared 0.2.121`; both reviewed as non-algorithm integration below. |
 | Production subprocess/dynamic load | None. `LOSAT/src` contains no `Command` launch of `blastn`, `blastp`, `tblastx`, or `makeblastdb`, and no `libloading`, `dlopen`, `LoadLibrary`, or direct `libc::` call. |
 | Test/diagnostic/certification oracle | NCBI executable use is outside production. The release-readiness workflow's package-manager NCBI jobs are explicitly named diagnostics and are not frozen release certification. |
-| Documentation/comment/false positive | Program-name strings, NCBI C snippets, internal `NonNull<c_void>` storage, and Rust `extern "C" fn` exports/callbacks do not import native behavior. |
+| Documentation/comment/false positive | Program-name strings, NCBI names in comments, internal `NonNull<c_void>` storage, and Rust `extern "C" fn` exports/callbacks do not import native behavior. |
 
 The live audit matches the revised authoritative inventory: four production
 delegation groups, four imported C `qsort` declarations, five direct C calls,

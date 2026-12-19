@@ -4,7 +4,7 @@
 // FakeEngine runs it in Vitest; S09 runs it against the real EngineGateway and Engine worker
 // with real FASTA inputs.
 import type { RecordKey } from 'losat/domain';
-import type { EngineGateway, EngineRunRequest, RunOutputMessage } from 'losat/ports';
+import type { EngineGateway, EngineRunRequest, RunOutputMessage, RunOutputSink } from 'losat/ports';
 import { check, rejects, same, type ContractCase } from './contract';
 
 export interface EngineInputEnv {
@@ -22,17 +22,14 @@ export interface EngineInputEnv {
 }
 
 interface Observed {
-  readonly port: MessagePort;
+  readonly sink: RunOutputSink;
   readonly messages: RunOutputMessage[];
-  close(): void;
 }
 
-/** A port whose messages the case can see, in place of the data layer. */
-function observedPort(): Observed {
-  const channel = new MessageChannel();
+/** A sink whose messages the case can see, in place of the data layer. */
+function observedSink(): Observed {
   const messages: RunOutputMessage[] = [];
-  channel.port2.onmessage = (event: MessageEvent<RunOutputMessage>) => messages.push(event.data);
-  return { port: channel.port1, messages, close: () => channel.port2.close() };
+  return { sink: { postMessage: (message) => void messages.push(message) }, messages };
 }
 
 async function waitFor(condition: () => boolean, ms: number): Promise<boolean> {
@@ -74,32 +71,24 @@ async function expectMismatch(
   change: Partial<Record<'query' | 'subject', readonly RecordKey[]>>,
   role: 'query' | 'subject',
 ): Promise<void> {
-  const observed = observedPort();
-  try {
-    const error = await rejects(
-      env.engine.run(await request(env, runId, change), observed.port, () => undefined),
-      new RegExp(`^InputMismatchError: The ${role} records`),
-      'run',
-    );
-    check(error.message.includes('record table'), 'the message names the record table');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    same(observed.messages.length, 0, 'messages sent by a run stopped at register');
-  } finally {
-    observed.close();
-  }
+  const observed = observedSink();
+  const error = await rejects(
+    env.engine.run(await request(env, runId, change), observed.sink, () => undefined),
+    new RegExp(`^InputMismatchError: The ${role} records`),
+    'run',
+  );
+  check(error.message.includes('record table'), 'the message names the record table');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  same(observed.messages.length, 0, 'messages sent by a run stopped at register');
 }
 
 export const ENGINE_INPUT_CASES: readonly ContractCase<EngineInputEnv>[] = [
   {
     name: 'register: the run proceeds when the record tables agree',
     async run(env) {
-      const observed = observedPort();
-      try {
-        await env.engine.run(await request(env, 'input-ok', {}), observed.port, () => undefined);
-        check(await waitFor(() => observed.messages.some((m) => m.type === 'end'), 2000), 'the output ends');
-      } finally {
-        observed.close();
-      }
+      const observed = observedSink();
+      await env.engine.run(await request(env, 'input-ok', {}), observed.sink, () => undefined);
+      check(await waitFor(() => observed.messages.some((m) => m.type === 'end'), 2000), 'the output ends');
     },
   },
   {

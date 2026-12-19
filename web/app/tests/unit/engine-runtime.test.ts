@@ -16,9 +16,10 @@ import {
   reopening,
   toProgramDescription,
 } from 'losat';
-import type { FastaParserKind } from 'losat/domain';
-import { INFLATED_TOO_LARGE } from 'losat/ports';
+import { INFLATED_TOO_LARGE, InputMismatchError } from 'losat/ports';
+import { parseToolDescription } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
+import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
 import { ABI_EXPORTS, inspectReactor } from '../../../packages/losat/src/infra/reactor/artifact';
 import { inflateFile } from '../../src/infra/data/inflate';
@@ -42,15 +43,6 @@ vi.mock('../../../packages/losat/src/infra/engine-worker/warm-up', async (import
   return { ...actual, warmUp: vi.fn(actual.warmUp) };
 });
 import { RECORD_SCANNER_CASES } from '../contract/record-scanner.contract';
-import type { MainLinks } from '../../../packages/losat/src/infra/engine-worker/link';
-
-/** The runtime's links to the main thread (link.ts): these tests start no threaded instance. */
-const NO_LINKS: MainLinks = {
-  link: () => {
-    throw new Error('unused');
-  },
-  fault: () => undefined,
-};
 
 describe('chooseThreads', () => {
   it('keeps an explicit request', () => {
@@ -118,6 +110,10 @@ interface ModuleSpec {
   /** env.memory: [flags, initial, maximum?] with flag bit 0 = has maximum, bit 1 = shared. */
   readonly importedMemory?: readonly number[];
   readonly ownMemory?: readonly number[];
+  /** Raw global entries for section 6, e.g. [0x7f, 0, 0x41, ...sleb, 0x0b]. */
+  readonly globals?: readonly (readonly number[])[];
+  /** Extra raw export entries [nameBytes..., kind, indexBytes...]. */
+  readonly extraExports?: readonly (readonly number[])[];
   /** What every function returns (0 to 63); 0 by default. */
   readonly returns?: number;
 }
@@ -133,16 +129,18 @@ function moduleBytes(spec: ModuleSpec): Uint8Array {
   });
   if (spec.importedMemory !== undefined) imports.push([...name('env'), ...name('memory'), 2, ...spec.importedMemory.flatMap(uleb)]);
   const offset = functionImports.length;
+  const exportEntries = [
+    ...exports.map((e) => (e === 'memory' ? [...name(e), 2, 0] : [...name(e), 0, ...uleb(offset + functions.indexOf(e))])),
+    ...(spec.extraExports ?? []).map((entry) => [...entry]),
+  ];
   return new Uint8Array([
     0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
     ...section(1, [1, 0x60, 0, 1, 0x7f]),
     ...(imports.length > 0 ? section(2, vector(imports)) : []),
     ...section(3, vector(functions.map(() => [0]))),
     ...(spec.ownMemory !== undefined ? section(5, [1, ...spec.ownMemory.flatMap(uleb)]) : []),
-    ...section(
-      7,
-      vector(exports.map((e) => (e === 'memory' ? [...name(e), 2, 0] : [...name(e), 0, ...uleb(offset + functions.indexOf(e))]))),
-    ),
+    ...(spec.globals !== undefined ? section(6, vector(spec.globals.map((g) => [...g]))) : []),
+    ...section(7, vector(exportEntries)),
     ...section(10, vector(functions.map(() => [4, 0, 0x41, spec.returns ?? 0, 0x0b]))),
   ]);
 }
@@ -179,6 +177,37 @@ describe('inspectReactor', () => {
 
   it('rejects bytes that are not a WebAssembly module', () => {
     expect(() => inspectReactor(new TextEncoder().encode('<!doctype html>'))).toThrow('the engine file is not a WebAssembly module');
+  });
+
+  it('reads __losat_wasm_guard_cells on a threaded reactor and leaves serial globals untouched', () => {
+    // Extended-const (i32.const 1; i32.const 2; i32.add; end) in a serial reactor is accepted.
+    const serialExtended = moduleBytes({ ...SERIAL, globals: [[0x7f, 0, 0x41, 1, 0x41, 2, 0x6a, 0x0b]] });
+    expect(WebAssembly.validate(serialExtended as BufferSource)).toBe(true);
+    expect(inspectReactor(serialExtended)).toEqual({ kind: 'serial-reactor', memory: { initial: 17, maximum: 16384, shared: false } });
+    // 1,048,576 (2^20) in signed LEB128 = [0x80, 0x80, 0xc0, 0x00].
+    const guardExport = [...name('__losat_wasm_guard_cells'), 3, 0];
+    const withGuard = moduleBytes({
+      ...THREADED,
+      importedMemory: [3, 20, 16384],
+      globals: [[0x7f, 0, 0x41, 0x80, 0x80, 0xc0, 0x00, 0x0b]],
+      extraExports: [guardExport],
+    });
+    expect(WebAssembly.validate(withGuard as BufferSource)).toBe(true);
+    expect(inspectReactor(withGuard)).toEqual({
+      kind: 'threaded-reactor',
+      memory: { initial: 20, maximum: 16384, shared: true },
+      guardCellsBase: 1_048_576,
+    });
+    // Misaligned (1028 = [0x84, 0x08]) or non-global export is rejected.
+    const misaligned = moduleBytes({
+      ...THREADED,
+      importedMemory: [3, 20, 16384],
+      globals: [[0x7f, 0, 0x41, 0x84, 0x08, 0x0b]],
+      extraExports: [guardExport],
+    });
+    expect(() => inspectReactor(misaligned)).toThrow('the threaded engine module has an invalid __losat_wasm_guard_cells export');
+    const wrongKind = moduleBytes({ ...THREADED, extraExports: [[...name('__losat_wasm_guard_cells'), 0, 0]] });
+    expect(() => inspectReactor(wrongKind)).toThrow('the threaded engine module has an invalid __losat_wasm_guard_cells export');
   });
 });
 
@@ -249,6 +278,27 @@ describe('loadReactor', () => {
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error)',
     });
   });
+
+  // The body is read into a buffer of the release's file size (instance.ts, bodyBytes): a longer or shorter file is
+  // refused with the SHA-256 of what came, not of the buffer.
+  it.each([
+    ['longer', [bytes, bytes.subarray(0, 5), Uint8Array.of(1, 2, 3)]],
+    ['shorter', [bytes.subarray(0, 7)]],
+  ])('refuses a %s file with the SHA-256 of what came', async (_, chunks) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk.slice());
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/wasm' } }));
+    const came = createHash('sha256');
+    for (const chunk of chunks) came.update(chunk);
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: `LOSAT could not load its engine file /engine/serial.wasm: it is not the one of this release (SHA-256 ${came.digest('hex')})`,
+    });
+  });
 });
 
 describe('EngineRuntime.prepare', () => {
@@ -265,7 +315,6 @@ describe('EngineRuntime.prepare', () => {
         throw new Error('unused');
       },
       builds: { serial: 'serial', threads: 'threads' },
-      main: NO_LINKS,
       use,
     });
     return { runtime, calls };
@@ -315,6 +364,26 @@ describe('EngineRuntime.prepare', () => {
     await expect(runtime.prepare(4)).rejects.toThrow(/cross-origin isolated/);
     await runtime.prepare(4);
     expect(calls).toEqual({ serial: 1, threads: 0 });
+  });
+
+  // Line WQA, D49b: such a browser (Firefox before 145) was told "this page cannot share memory with the engine worker".
+  it('gives a browser without Atomics.waitAsync its own reason, and then prepares the serial engine', async () => {
+    const { runtime, calls } = setup();
+    const atomics = Atomics as { waitAsync?: unknown };
+    const waitAsync = atomics.waitAsync;
+    vi.stubGlobal('crossOriginIsolated', true);
+    vi.stubGlobal('Worker', class {});
+    atomics.waitAsync = undefined;
+    try {
+      await expect(runtime.prepare(4)).rejects.toThrow(
+        'this browser version cannot run a search on several threads; a newer version can',
+      );
+      await runtime.prepare(4);
+      expect(calls).toEqual({ serial: 1, threads: 0 });
+    } finally {
+      atomics.waitAsync = waitAsync;
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -397,7 +466,7 @@ describe('ReactorAbi', () => {
 
   it('releases a registered handle whose response cannot be read', () => {
     const { abi, released } = fakeReactor('{"handle": 7, "records": [', 4);
-    expect(() => abi.register('blastn', 1, new Uint8Array([62, 115]))).toThrow(SyntaxError);
+    expect(() => abi.register('blastn', 1, true, false, new Uint8Array([62, 115]))).toThrow(SyntaxError);
     expect(released).toEqual([7]);
   });
 
@@ -530,6 +599,7 @@ describe.skipIf(reactors === undefined)('the built reactors', () => {
     expect(inspectReactor(reactors!.serial.bytes).kind).toBe('serial-reactor');
     const threaded = inspectReactor(reactors!.threads.bytes);
     expect(threaded).toMatchObject({ kind: 'threaded-reactor', memory: { shared: true } });
+    expect(threaded.guardCellsBase).toBeGreaterThanOrEqual(1_048_576);
     // The maximum that build_reactors.py recorded: 65,535 pages, or 16,384 in a build from
     // before the 1 GiB limit was lifted (plan DW-28).
     const recorded = JSON.parse(readFileSync(`${reactors!.dir}/artifacts.json`, 'utf8')) as {
@@ -555,15 +625,59 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
   it('scans and registers thousands of records', async () => {
     const instance = await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource));
     const scanner = new ReactorScanner(async () => instance.abi);
-    const scan = await scanner.scan(1, (async function* () {
+    const scan = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, (async function* () {
       yield fasta;
     })());
     expect(scan.records).toHaveLength(25_000);
     expect(scan.records[24_999]).toMatchObject({ id: 'record_24999', length: 32 });
-    const registered = instance.abi.register('blastn', 1, fasta);
+    const registered = instance.abi.register('blastn', 1, true, false, fasta);
     expect(registered.records).toHaveLength(25_000);
     expect(registered.records[24_999]).toEqual({ id: 'record_24999', length: 32 });
     instance.abi.release(registered.handle);
+  }, 60_000);
+
+  it('accepts register records for assembled inputs and returns readRecords, while rejecting non-assembled mismatches (D17)', async () => {
+    const mod = new WebAssembly.Module(reactors!.serial.bytes as BufferSource);
+    const runtime = new EngineRuntime({
+      serial: async () => mod,
+      threads: async () => {
+        throw new Error('unused');
+      },
+      builds: { serial: 'serial', threads: 'threads' },
+      use: undefined,
+    });
+    const encoder = new TextEncoder();
+    const queryBytes = encoder.encode('>q1\nACGTTGCAACGTACGTACGT\n>q2\nTTTTTTTTCCCCCCCCGGGG\n');
+    const subjectBytes = encoder.encode('>s1\nACGTTGCAACGTACGTACGT\n');
+    const staleTable = [
+      { id: 'q1', length: 20 },
+      { id: 'q2', length: 99 },
+    ];
+    const runWith = async (assembled: boolean) => {
+      const sink = { postMessage: () => undefined };
+      return await runtime.run(
+        {
+          type: 'run',
+          generation: 1,
+          runId: assembled ? 'r-assembled' : 'r-plain',
+          program: 'blastn',
+          argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'],
+          threads: 1,
+          query: { bytes: queryBytes, records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
+          subject: { bytes: subjectBytes, records: [{ id: 's1', length: 20 }], key: 's' },
+        },
+        sink,
+        () => undefined,
+      );
+    };
+    await expect(runWith(false)).rejects.toBeInstanceOf(InputMismatchError);
+    const result = await runWith(true);
+    expect(result.readRecords).toEqual({
+      query: [
+        { id: 'q1', length: 20 },
+        { id: 'q2', length: 20 },
+      ],
+    });
   }, 60_000);
 });
 
@@ -583,13 +697,35 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
     yield new TextEncoder().encode('>a desc\nACGT\n>b\nACGTAC\n');
   })();
 
-  // Kinds 1 (nucleotide flags) and 2 (protein flags) are real since S9 (abi_v2.md §4, §9).
-  it.each([1, 2])('scans a small input with parser kind %i', async (kind) => {
-    const scan = await scanner.scan(kind as FastaParserKind, bytes());
+  // Kinds 1 (nucleotide flags) and 2 (protein flags) are real since S9 (abi_v2.md §4, §9); the scan takes the
+  // engine's reader of a program's input since ABI version 8 (line WQA's D13, 2026-11-20).
+  it.each([
+    ['blastn', 'query'],
+    ['blastp', 'subject'],
+  ] as const)("scans a small input with the reader of %s's %s", async (program, role) => {
+    const scan = await scanner.scan({ program, role, dataLoaders: true, parseDeflines: false }, bytes());
     expect(scan.records.map(({ id, length }) => ({ id, length }))).toEqual([
       { id: 'a', length: 4 },
       { id: 'b', length: 6 },
     ]);
+  });
+
+  it('scans opposite-molecule -parse_deflines records with NCBI lengths only when parseDeflines is on', async () => {
+    const repo = new URL('../../../../LOSAT/tests/fasta/outfmt0/pd_mol/', import.meta.url);
+    const sp = readFileSync(new URL('s_sp_nucx_bn.fa', repo));
+    const ti = readFileSync(new URL('s_ti_prot.fa', repo));
+    const chunksOf = (data: Uint8Array) =>
+      (async function* () {
+        yield data;
+      })();
+    const spOff = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(sp));
+    const spOn = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(sp));
+    expect(spOff.records.map((r) => r.length)).toEqual([287]);
+    expect(spOn.records.map((r) => r.length)).toEqual([300]);
+    const tiOff = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(ti));
+    const tiOn = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(ti));
+    expect(tiOff.records.map((r) => r.length)).toEqual([150, 110]);
+    expect(tiOn.records.map((r) => r.length)).toEqual([107, 110]);
   });
 });
 
@@ -605,6 +741,71 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     await expect(`${JSON.stringify(described, null, 1)}\n`).toMatchFileSnapshot('../../src/infra/fake/describe.json');
   });
 
+  it("FakeEngine's windowmasker-xmlhelp.json is the reactor's windowmasker -xmlhelp", async () => {
+    const abi = await open();
+    const chunks: Uint8Array[] = [];
+    const status = abi.tool(['windowmasker', '-xmlhelp'], {
+      stdout: (bytes) => chunks.push(bytes.slice()),
+      stderr: () => undefined,
+      file: () => undefined,
+    });
+    expect(status).toBe(0);
+    const xml = Buffer.concat(chunks).toString('utf8');
+    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/windowmasker-xmlhelp.json');
+    const parsed = parseToolDescription(xml);
+    const flags = new Set(parsed.parameters.map((param) => param.flag));
+    for (const flag of WINDOWMASKER_USAGE_ORDER) expect(flags, flag).toContain(flag);
+  });
+
+  it("FakeEngine's blast_formatter-xmlhelp.json is the reactor's blast_formatter -xmlhelp", async () => {
+    const abi = await open();
+    const chunks: Uint8Array[] = [];
+    const status = abi.tool(['blast_formatter', '-xmlhelp'], {
+      stdout: (bytes) => chunks.push(bytes.slice()),
+      stderr: () => undefined,
+      file: () => undefined,
+    });
+    expect(status).toBe(0);
+    const xml = Buffer.concat(chunks).toString('utf8');
+    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/blast_formatter-xmlhelp.json');
+    const parsed = parseToolDescription(xml);
+    const flags = new Set(parsed.parameters.map((param) => param.flag));
+    for (const flag of BLAST_FORMATTER_USAGE_ORDER) expect(flags, flag).toContain(flag);
+  });
+
+  for (const tool of ['dustmasker', 'segmasker', 'convert2blastmask'] as const) {
+    it(`FakeEngine's ${tool}-xmlhelp.json is the reactor's ${tool} -xmlhelp`, async () => {
+      const abi = await open();
+      const chunks: Uint8Array[] = [];
+      const status = abi.tool([tool, '-xmlhelp'], {
+        stdout: (bytes) => chunks.push(bytes.slice()),
+        stderr: () => undefined,
+        file: () => undefined,
+      });
+      expect(status).toBe(0);
+      const xml = Buffer.concat(chunks).toString('utf8');
+      await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot(`../../src/infra/fake/${tool}-xmlhelp.json`);
+      const flags = new Set(parseToolDescription(xml).parameters.map((param) => param.flag));
+      for (const flag of MASKING_USAGE_ORDER[tool]) expect(flags, flag).toContain(flag);
+    });
+  }
+
+  it("FakeEngine's makeblastdb-xmlhelp.json is the reactor's makeblastdb -xmlhelp", async () => {
+    const abi = await open();
+    const chunks: Uint8Array[] = [];
+    const status = abi.tool(['makeblastdb', '-xmlhelp'], {
+      stdout: (bytes) => chunks.push(bytes.slice()),
+      stderr: () => undefined,
+      file: () => undefined,
+    });
+    expect(status).toBe(0);
+    const xml = Buffer.concat(chunks).toString('utf8');
+    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/makeblastdb-xmlhelp.json');
+    const parsed = parseToolDescription(xml);
+    const flags = new Set(parsed.parameters.map((param) => param.flag));
+    for (const flag of MAKEBLASTDB_USAGE_ORDER) expect(flags, flag).toContain(flag);
+  });
+
   it('every field of the search form is an option that the engine describes', async () => {
     const abi = await open();
     for (const program of PROGRAMS) {
@@ -617,7 +818,13 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
 
   it("checks an input with the engine's register: the verdict and the message", async () => {
     const checker = new ReactorInputChecker(reopening(open));
-    expect(await checker.check('blastn', 'query', new TextEncoder().encode('>a\nACGT\n>b\nACGT\n'))).toEqual({
+    const reader = (program: 'blastn' | 'blastp' | 'tblastx', role: 'query' | 'subject', dataLoaders = true, parseDeflines = false) => ({
+      program,
+      role,
+      dataLoaders,
+      parseDeflines,
+    });
+    expect(await checker.check(reader('blastn', 'query'), new TextEncoder().encode('>a\nACGT\n>b\nACGT\n'))).toEqual({
       ok: true,
       records: [
         { id: 'a', length: 4 },
@@ -627,24 +834,34 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     // The engine's register reads with NCBI's reader (abi_v2.md §4), which accepts what the
     // bio reader of ABI v1 refused: its records and lengths are the reader's (it stores
     // the four residues of ACLGT in a nucleotide query and of MK-LV in a protein subject).
-    expect(await checker.check('blastn', 'query', new TextEncoder().encode('>a\nACGT\n>b\nACLGT\n'))).toEqual({
+    expect(await checker.check(reader('blastn', 'query'), new TextEncoder().encode('>a\nACGT\n>b\nACLGT\n'))).toEqual({
       ok: true,
       records: [
         { id: 'a', length: 4 },
         { id: 'b', length: 4 },
       ],
     });
-    expect(await checker.check('blastp', 'subject', new TextEncoder().encode('>p\nMK-LV\n'))).toEqual({
+    expect(await checker.check(reader('blastp', 'subject'), new TextEncoder().encode('>p\nMK-LV\n'))).toEqual({
       ok: true,
       records: [{ id: 'p', length: 4 }],
     });
-    // What register still refuses: a first line that NCBI may read as a Seq-id and a gap line.
-    const seqId = await checker.check('blastn', 'query', new TextEncoder().encode('AB123456\nACGT\n'));
-    expect(seqId.ok).toBe(false);
-    expect(!seqId.ok && seqId.message).toMatch(/not supported in the browser/);
-    const gap = await checker.check('blastp', 'subject', new TextEncoder().encode('>p\nMK\n>?10\nMK\n'));
-    expect(gap.ok).toBe(false);
-    expect(!gap.ok && gap.message).toMatch(/not supported in the browser/);
+    // A gap line's letters are the record's, as the CLI reads them (line WQA's D13 (a), 2026-11-20).
+    expect(await checker.check(reader('blastp', 'subject'), new TextEncoder().encode('>p\nMK\n>?10\nMK\n'))).toEqual({
+      ok: true,
+      records: [{ id: 'p', length: 14 }],
+    });
+    // A first line that NCBI may read as a Seq-id is refused in the CLI's words with the data loaders on (D13 (c)),
+    // and read as data with them off (`DATA_LOADERS=none`, D16).
+    const seqId = await checker.check(reader('tblastx', 'query'), new TextEncoder().encode('AB123456\nACGT\n'));
+    expect(seqId).toEqual({
+      ok: false,
+      message:
+        'the first line of the query ("AB123456") is not a defline and may be a sequence identifier that NCBI BLAST+ fetches through a data loader (from GenBank or a BLAST database), which is not supported by LOSAT\'s TBLASTX (start the query with a \'>\' defline, or set DATA_LOADERS=none in the [BLAST] section of .ncbirc)',
+    });
+    expect(await checker.check(reader('blastp', 'query', false), new TextEncoder().encode('2HHB\nMKLV\n'))).toEqual({
+      ok: true,
+      records: [{ id: '', length: 7 }],
+    });
   });
 });
 
@@ -652,8 +869,8 @@ describe.skipIf(reactors === undefined)('the warm-up on the serial reactor', () 
   const open = async () => (await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource))).abi;
   // Streams 0, 6 and 7 (the three output formats) of one search on an instance.
   const search = (abi: ReactorAbi, argv: readonly string[], query: Uint8Array, subject: Uint8Array) => {
-    const q = abi.register(argv[0]!, 0, query).handle;
-    const s = abi.register(argv[0]!, 1, subject).handle;
+    const q = abi.register(argv[0]!, 0, true, false, query).handle;
+    const s = abi.register(argv[0]!, 1, true, false, subject).handle;
     const out: Record<number, string> = { 0: '', 6: '', 7: '' };
     const decoder = new TextDecoder();
     abi.run(argv, q, s, (stream, bytes) => {
@@ -677,6 +894,16 @@ describe.skipIf(reactors === undefined)('the warm-up on the serial reactor', () 
       expect(search(abi, [...argv, '-num_threads', '1'], inputs.query, inputs.subject)).toEqual(fresh);
     });
   }
+
+  // line WQA's sweep, D7, 2026-11-19: the warm-up of a -parse_deflines search reads its inputs together, as the search
+  // does; the built-in query and subject have IDs of their own, so no record is both.
+  it('warms up a -parse_deflines search of every program', async () => {
+    const abi = await open();
+    for (const program of PROGRAMS) {
+      expect(warmUp(abi, [program.id, '-query', 'query.fa', '-subject', 'subject.fa', '-parse_deflines']), program.id).toBe(true);
+    }
+    expect(abi.stoppedBy).toBeUndefined();
+  });
 
   it('reports an argv that the engine refuses, and the instance still runs searches', async () => {
     const abi = await open();

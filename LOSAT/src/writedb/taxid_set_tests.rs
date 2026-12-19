@@ -64,11 +64,14 @@ fn a_gi_key_past_int8_is_an_exception() {
     let error = accession_to_key(b"99999999999999999999", &mut |_| {})
         .unwrap_err()
         .what();
+    let error = String::from_utf8(error).unwrap();
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert!(
-        error.ends_with(
-            "line 852: Error: (CStringException::eConvert) ncbi::NStr::StringToInt8() - Cannot \
+        error.ends_with(&*crate::wording::losat_text(
+            "NCBI C++ Exception:\n    T0 \"/src/corelib/ncbistr.cpp\", line 852: Error: \
+             (CStringException::eConvert) ncbi::NStr::StringToInt8() - Cannot \
              convert string '99999999999999999999' to Int8, overflow (m_Pos = 18)\n"
-        ),
+        )),
         "{error}"
     );
 }
@@ -88,6 +91,7 @@ fn map_lines_follow_ncbi_s_split() {
             defline(vec![refseq("NP_000003", 1)]),
             defline(vec![refseq("NP_000004", 2)]),
         ],
+        utf8: false,
     };
     set.fix_tax_id(&mut deflines);
     let taxids: Vec<Option<i32>> = deflines.deflines.iter().map(|d| d.taxid).collect();
@@ -117,6 +121,7 @@ fn deflines_take_the_taxid_of_their_first_matching_id() {
             defline(vec![ParsedSeqId::Local(ObjectId::Str(b"seq.5".to_vec()))]),
             defline(vec![ParsedSeqId::Gi(777)]),
         ],
+        utf8: false,
     };
     set.fix_tax_id(&mut deflines);
     let taxids: Vec<Option<i32>> = deflines.deflines.iter().map(|d| d.taxid).collect();
@@ -126,6 +131,7 @@ fn deflines_take_the_taxid_of_their_first_matching_id() {
     let mut none = map("unknown_id 5555\n").unwrap();
     let mut deflines = DeflineSet {
         deflines: vec![defline(vec![refseq("NP_9", 1)])],
+        utf8: false,
     };
     none.fix_tax_id(&mut deflines);
     assert_eq!(deflines.deflines[0].taxid, Some(0));
@@ -156,10 +162,10 @@ impl std::io::Read for FailingReader {
     }
 }
 
-/// A read error ends the reading (`while (f && !f.eof())`, taxid_set.cpp:47): the entries read
-/// so far stay, the line read up to the error is taken, no error is reported; an error at the
-/// start is an empty map (makeblastdb 2.17.0 with a directory as `-taxid_map`: exit status 0,
-/// no message; review B S2).
+/// A read error ends the reading (the loop that runs while the stream is good and not at its end,
+/// taxid_set.cpp:47): the entries read so far stay, the line read up to the error is taken, no
+/// error is reported; an error at the start is an empty map (makeblastdb 2.17.0 with a directory as
+/// `-taxid_map`: exit status 0, no message; review B S2).
 #[test]
 fn a_read_error_keeps_the_map_read_so_far() {
     let read = |data: &'static [u8]| {
@@ -213,4 +219,54 @@ fn the_map_keeps_the_last_taxid_of_a_key_in_little_memory() {
     // 19-byte keys: the bytes, one length byte, the 4-byte value and the slots.
     let per_entry = set.map.heap_bytes() as f64 / f64::from(n);
     assert!(per_entry < 50.0, "{per_entry} bytes per entry");
+}
+
+#[test]
+fn fix_tax_id_checked_dereferences_null_seqid_only_when_map_is_active() {
+    let make_deflines = || DeflineSet {
+        deflines: vec![
+            BlastDefline {
+                ids: vec![ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(
+                    b"id1".to_vec(),
+                ))],
+                taxid: Some(7),
+                ..BlastDefline::default()
+            },
+            BlastDefline {
+                ids: Vec::new(),
+                taxid: None,
+                ..BlastDefline::default()
+            },
+        ],
+        utf8: false,
+    };
+    let nulls = [(1, 0)];
+
+    // Empty map and no global taxid: GetDeflineKeys is not called.
+    let mut empty = TaxIdSet::default();
+    let mut deflines = make_deflines();
+    assert_eq!(empty.fix_tax_id_checked(&mut deflines, &nulls), Ok(()));
+    assert_eq!(deflines.deflines[0].taxid, Some(7));
+    assert_eq!(deflines.deflines[1].taxid, Some(0));
+
+    // Global taxid: GetDeflineKeys is not called.
+    let mut global = TaxIdSet::with_global(9606);
+    let mut deflines = make_deflines();
+    assert_eq!(global.fix_tax_id_checked(&mut deflines, &nulls), Ok(()));
+    assert_eq!(deflines.deflines[0].taxid, Some(9606));
+    assert_eq!(deflines.deflines[1].taxid, Some(9606));
+
+    // Non-empty map: GetDeflineKeys runs and stops at the NULL Seq-id (even when an earlier
+    // Seq-id on the same line would match the map).
+    let mut mapped = map("lcl|id1 10090\n").unwrap();
+    let mut deflines = make_deflines();
+    assert_eq!(mapped.fix_tax_id_checked(&mut deflines, &nulls), Err(()));
+    assert_eq!(deflines.deflines[0].taxid, Some(10090));
+
+    let mut mapped_same_line = map("lcl|id1 10090\n").unwrap();
+    let mut deflines = make_deflines();
+    assert_eq!(
+        mapped_same_line.fix_tax_id_checked(&mut deflines, &[(0, 1)]),
+        Err(())
+    );
 }

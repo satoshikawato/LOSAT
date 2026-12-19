@@ -1,0 +1,7 @@
+Error: (802.5) CObjectOStream: error at byte 627: stack is empty: cannot close output stream
+Error: (CIOException::eFlush) COStreamBuffer::Flush: failed
+Error: (CSerialException::eIoError) byte 627: cannot close output stream
+Error: (802.4) Cannot close serializing output stream (CSerialException::eIoError) byte 627: cannot close output stream
+Error: (Exception::open failed) could not open nonexistent.counts
+Error: (Exception::creation failure) could not create a unit counts container
+Error: (106.16) Application's execution failed (Exception::creation failure) could not create a unit counts container

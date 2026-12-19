@@ -1,18 +1,21 @@
-//! NCBI's `CFastaReader` with the flags of `CFastaBioseqSource` (makeblastdb) or of
-//! `CMaskFastaReader` (dustmasker, segmasker, windowmasker): [`ReaderFlags`].
+//! NCBI's `CFastaReader` with the flags of `CFastaBioseqSource` (makeblastdb), of
+//! `CMaskFastaReader` (dustmasker, segmasker, windowmasker), of convert2blastmask's
+//! `CMaskFromFasta` or of makembindex's `CSequenceIStreamFasta`: [`ReaderFlags`].
 //!
 //! What differs from the reader of the BLAST programs (`blastinput::fasta_reader`, with
-//! `fDLOptional | fNoSplit | fHyphensIgnoreAndWarn`): a definition line is required; a
+//! `fDLOptional`, `fNoSplit` and `fHyphensIgnoreAndWarn`): a definition line is required; a
 //! hyphen is a residue, or a gap in a nucleotide sequence with `fParseGaps`; the residues
 //! are split and packed into a delta sequence (`pack`); the definition line is kept in a
-//! user object for the database's title (`title`); no lowercase mask is recorded
-//! (`m_CurrentMask` is empty: `SaveMask` is never called).
+//! user object for the database's title (`title`); lowercase masks are recorded only for
+//! convert2blastmask and makembindex (`ReaderFlags::lower_case_masks`: the others never call
+//! `SaveMask`, so `m_CurrentMask` stays empty). The residues are kept as NCBI's letters, or by
+//! makeblastdb's nucleotide reader as their NCBI4na codes (`ResidueStore`).
 
 use std::io::Read;
 
 use super::defline_ids;
 use super::line_reader::BufferedLineReader;
-use super::pack::{self, Coding, Segment};
+use super::pack::{self, Coding, Ncbi4naBuilder, Segment};
 use crate::blastinput::fasta_reader::reader::{
     canonicalize_string, convert_bad_indexes_to_string, gap_type_info, linkage_evidence_value,
     seq_data_in_title_warning, GapType, LinkEvid, Problem, LINKAGE_UNSPECIFIED,
@@ -24,6 +27,7 @@ use crate::ncbi_str::{
 use crate::seqid::accguide::{identify_seq_id, parse_flags, SeqIdWarning, F_NUC, F_PROT};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 use crate::seqid::rank::{best_rank_score, find_best};
+use crate::utils::byte_search::find_first;
 use crate::writedb::bioseq::SeqData;
 
 /// A warning of the reader, as NCBI posts it for a reader without a listener (neither
@@ -31,13 +35,13 @@ use crate::writedb::bioseq::SeqData;
 /// is written is the application's: its diagnostic post level and prefix.
 #[derive(Debug)]
 pub(crate) enum ReaderWarning<'a> {
-    /// `LOG_POST_X(1, Warning << pLineExpt->Message())` of `CFastaReader::PostWarning`
-    /// (quoted at `post_warning`) and of `s_PostWarning` (`defline_ids::process_ids`): the
-    /// message, which NCBI writes on a line of its own.
+    /// The warning logged with `LOG_POST_X` (subcode 1) from `pLineExpt->Message()` in
+    /// `CFastaReader::PostWarning` (cited at `post_warning`) and in `s_PostWarning`
+    /// (`defline_ids::process_ids`): the message, which NCBI writes on a line of its own.
     Line(&'a [u8]),
-    /// `ERR_POST_X(7, Warning << e.what())` and the other warnings of `CSeq_id::ParseIDs`
-    /// (Seq_id.cpp, `NCBI_ERRCODE_X` 1306), written with the application's prefix
-    /// (`defline_ids::post_seq_id_warning`).
+    /// The warning posted with `ERR_POST_X` (subcode 7) from `e.what()` and the other warnings of
+    /// `CSeq_id::ParseIDs` (Seq_id.cpp, `NCBI_ERRCODE_X` 1306), written with the application's
+    /// prefix (`defline_ids::post_seq_id_warning`).
     SeqId(SeqIdWarning),
 }
 
@@ -47,11 +51,6 @@ pub(crate) type ReaderWarn<'a> = &'a mut dyn FnMut(ReaderWarning<'_>);
 /// The problems that `CFastaBioseqSource` tells the reader to ignore.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:735-737
-/// ```c++
-///     m_FastaReader->IgnoreProblem(ILineError::eProblem_ModifierFoundButNoneExpected);
-///     m_FastaReader->IgnoreProblem(ILineError::eProblem_TooManyAmbiguousResidues);
-///     m_FastaReader->IgnoreProblem(ILineError::eProblem_TooLong);
-/// ```
 const FASTA_BIOSEQ_SOURCE_IGNORED_PROBLEMS: [Problem; 3] = [
     Problem::ModifierFoundButNoneExpected,
     Problem::TooManyAmbiguousResidues,
@@ -82,10 +81,13 @@ pub(crate) struct ReaderFlags {
     /// `fParseRawID`: an id without a `|` is parsed as an accession (`fParse_RawText`), not as
     /// a local id.
     pub(crate) parse_raw_id: bool,
-    /// The reader of convert2blastmask (`CMaskFromFasta`, a subclass): it keeps the masked
-    /// intervals of each record (`SaveMask` before each record makes `m_CurrentMask`, so lower
-    /// case letters open intervals) and reads a data line that starts with a digit as an
-    /// interval (`FastaReader::take_masks`).
+    /// `SaveMask` before each record (`m_CurrentMask` is set, so lower case letters open
+    /// intervals): the reader keeps the masked intervals of each record
+    /// (`FastaReader::take_masks`). convert2blastmask's reader and makembindex's FASTA input
+    /// (`dbindex::stream`).
+    pub(crate) lower_case_masks: bool,
+    /// The reader of convert2blastmask (`CMaskFromFasta`, a subclass, with
+    /// `lower_case_masks`): it also reads a data line that starts with a digit as an interval.
     pub(crate) mask_from_fasta: bool,
     /// `fParseGaps`: a hyphen of a nucleotide sequence is a gap, and `>?` lines stay gaps.
     pub(crate) parse_gaps: bool,
@@ -103,49 +105,10 @@ pub(crate) struct ReaderFlags {
 }
 
 impl ReaderFlags {
-    /// The flags of `CFastaBioseqSource(fasta_file, is_protein, parse_ids, long_ids =
-    /// false)`.
+    /// The flags of `CFastaBioseqSource` of the file, `is_protein` and `parse_ids`, with `long_ids`
+    /// false.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:701-737
-    /// ```c++
-    /// CFastaBioseqSource::CFastaBioseqSource(CNcbiIstream & fasta_file,
-    ///                                        bool is_protein,
-    ///                                        bool parse_ids,
-    ///                                        bool long_ids)
-    ///     : m_FastaReader(NULL)
-    /// {
-    ///     m_LineReader.Reset(new CBufferedLineReader(fasta_file));
-    ///     typedef CFastaReader::EFlags TFlags;
-    ///
-    ///     int iflags = CFastaReader::fForceType;
-    ///
-    ///     if (is_protein) {
-    ///         iflags |= CFastaReader::fAssumeProt;
-    ///     } else {
-    ///         iflags |= CFastaReader::fAssumeNuc;
-    ///         iflags |=  CFastaReader::fParseGaps;
-    ///     }
-    ///
-    ///     if (parse_ids) {
-    ///         iflags |= CFastaReader::fRequireID;
-    ///         // parse bare accessions
-    ///         if (!long_ids) {
-    ///             iflags |= CFastaReader::fParseRawID;
-    ///         }
-    ///     } else {
-    ///         iflags |= CFastaReader::fNoParseID;
-    ///     }
-    ///
-    ///     iflags |= CFastaReader::fQuickIDCheck;
-    ///     iflags |= CFastaReader::fDisableNoResidues;
-    ///
-    ///     TFlags flags = (TFlags) iflags;
-    ///
-    ///     m_FastaReader = new CFastaReader(*m_LineReader, flags);
-    ///     m_FastaReader->IgnoreProblem(ILineError::eProblem_ModifierFoundButNoneExpected);
-    ///     m_FastaReader->IgnoreProblem(ILineError::eProblem_TooManyAmbiguousResidues);
-    ///     m_FastaReader->IgnoreProblem(ILineError::eProblem_TooLong);
-    /// ```
     pub(crate) const fn fasta_bioseq_source(protein: bool, parse_ids: bool) -> Self {
         Self {
             molecule: if protein {
@@ -155,6 +118,7 @@ impl ReaderFlags {
             },
             parse_ids,
             parse_raw_id: parse_ids,
+            lower_case_masks: false,
             mask_from_fasta: false,
             parse_gaps: !protein,
             require_id: parse_ids,
@@ -165,34 +129,12 @@ impl ReaderFlags {
         }
     }
 
-    /// The flags of `CMaskFastaReader(input, is_nucl, parse_seqids)`: no `fParseGaps`, no
-    /// `fRequireID`, no `fQuickIDCheck`, no `fDisableNoResidues`, and no ignored problem.
+    /// The flags of `CMaskFastaReader` of the input, `is_nucl` and `parse_seqids`: no `fParseGaps`,
+    /// no `fRequireID`, no `fQuickIDCheck`, no `fDisableNoResidues`, and no ignored problem.
     /// `fOneSeq` makes `ReadSet` read one record, which is the caller's loop
     /// (`seqmasks_io::fasta_reader`).
     ///
-    /// NCBI reference (598d8ae6): c++/include/objtools/seqmasks_io/mask_fasta_reader.hpp:65-76,89-92
-    /// ```c++
-    ///     CMaskFastaReader( CNcbiIstream & newInputStream, bool is_nucl = true,
-    ///                       bool parse_seqids = false )
-    ///         : CMaskReader( newInputStream ), is_nucleotide_(is_nucl),
-    ///           fasta_reader_( newInputStream,
-    ///                          CONST_FLAGS |
-    ///                          (is_nucl ? objects::CFastaReader::fAssumeNuc
-    ///                                   : objects::CFastaReader::fAssumeProt) |
-    ///                          (parse_seqids ? 0
-    ///                                        : objects::CFastaReader::fNoParseID) )
-    ///     {
-    ///         if( !newInputStream && !newInputStream.eof() ) {
-    ///             NCBI_THROW( Exception, eBadStream,
-    ///                     "bad stream state at fasta mask reader initialization" );
-    ///         }
-    ///     }
-    /// ...
-    ///     static const objects::CFastaReader::TFlags CONST_FLAGS =
-    ///         objects::CFastaReader::fForceType |
-    ///         objects::CFastaReader::fOneSeq    |
-    ///         objects::CFastaReader::fParseRawID;
-    /// ```
+    /// NCBI reference (598d8ae6): c++/include/objtools/seqmasks_io/mask_fasta_reader.hpp:57-94
     /// No length limit applies: the masking programs read a record of any length.
     pub(crate) const fn mask_fasta_reader(protein: bool, parse_seqids: bool) -> Self {
         Self {
@@ -203,6 +145,7 @@ impl ReaderFlags {
             },
             parse_ids: parse_seqids,
             parse_raw_id: parse_seqids,
+            lower_case_masks: false,
             mask_from_fasta: false,
             parse_gaps: false,
             require_id: false,
@@ -213,20 +156,17 @@ impl ReaderFlags {
         }
     }
 
-    /// The flags of `CMaskFromFasta(input, parse_seqids)` (convert2blastmask): `fNoParseID`
-    /// without `-parse_seqids`, else none: no `fForceType`, no `fAssumeNuc` or `fAssumeProt`
-    /// and no `fParseRawID`.
+    /// The flags of `CMaskFromFasta` of the input and `parse_seqids` (convert2blastmask):
+    /// `fNoParseID` without `-parse_seqids`, else none: no `fForceType`, no `fAssumeNuc` or
+    /// `fAssumeProt` and no `fParseRawID`.
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:56-57
-    /// ```c++
-    ///     CMaskFromFasta(CNcbiIstream & input, bool parse_seqids)
-    ///         : CFastaReader(input, (parse_seqids ? 0 : CFastaReader::fNoParseID)) {}
-    /// ```
     pub(crate) const fn mask_from_fasta(parse_seqids: bool) -> Self {
         Self {
             molecule: Molecule::Guessed,
             parse_ids: parse_seqids,
             parse_raw_id: false,
+            lower_case_masks: true,
             mask_from_fasta: true,
             parse_gaps: false,
             require_id: false,
@@ -234,6 +174,21 @@ impl ReaderFlags {
             disable_no_residues: false,
             ignored_problems: &[],
             build_db_length_limit: false,
+        }
+    }
+
+    /// The flags of makembindex's FASTA input (`CSequenceIStreamFasta`): `fForceType`,
+    /// `fAssumeNuc`, `fNoParseID` and `fAllSeqIds` (no longer used by `CFastaReader`), with
+    /// `SaveMask` before each record (`lower_case_masks`). They read as dustmasker's
+    /// nucleotide reader without `-parse_seqids` (`mask_fasta_reader`: its `fOneSeq` acts on
+    /// `ReadSet` only, and `fParseRawID` on ids that are not parsed).
+    // NCBI reference (598d8ae6): c++/include/objtools/readers/fasta.hpp:90-93
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/sequence_istream_fasta.cpp:47-52
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/sequence_istream_fasta.cpp:107-113
+    pub(crate) const fn dbindex_fasta() -> Self {
+        Self {
+            lower_case_masks: true,
+            ..Self::mask_fasta_reader(false, false)
         }
     }
 }
@@ -255,23 +210,6 @@ impl ErrCode {
     /// `GetType()::GetErrCodeString()`.
     ///
     /// NCBI reference (598d8ae6): c++/include/objtools/readers/reader_exception.hpp:64-80
-    /// ```c++
-    ///     virtual const char* GetErrCodeString(void) const override
-    ///     {
-    ///         switch (GetErrCode()) {
-    ///         case eFormat:      return "eFormat";
-    ///         case eEOF:         return "eEOF";
-    ///         case eNoDefline:   return "eNoDefline";
-    ///         case eNoIDs:       return "eNoIDs";
-    ///         case eAmbiguous:   return "eAmbiguous";
-    ///         case eBadSegSet:   return "eBadSegSet";
-    ///         case eDuplicateID: return "eDuplicateID";
-    ///         case eUnusedMods:  return "eUnusedMods";
-    ///         case eIDTooLong:   return "eIDTooLong";
-    ///         case eNoResidues:  return "eNoResidues";
-    ///         case eWrongGap:    return "eWrongGap";
-    ///         case eInvalidID:   return "eInvalidID";
-    /// ```
     const fn kind(self) -> &'static str {
         match self {
             ErrCode::Format => "CObjReaderParseException::eFormat",
@@ -296,32 +234,18 @@ pub(crate) enum Thrower {
     /// report names no function.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:2215-2218
-    /// ```c++
-    ///     } else if ( ! pMessageListener || ! pMessageListener->PutError( *pLineExpt ) )
-    ///     {
-    ///         throw CObjReaderParseException(DIAG_COMPILE_INFO, 0, _eErrCode, _MessageStrmOps, _uLineNum, _eSeverity);
-    ///     }
-    /// ```
     PostWarning,
-    /// `NCBI_THROW2` of `CFastaReader::ReadOneSeq` (fasta.cpp:393, quoted at
+    /// `NCBI_THROW2` of `CFastaReader::ReadOneSeq` (fasta.cpp:393, cited at
     /// `FastaReader::read_one_seq`).
     ReadOneSeq,
     /// `NCBI_THROW2` of `CFastaDeflineReader::ParseDefline` (fasta_reader_utils.cpp:195,
-    /// quoted at `RecordState::parse_def_line`).
+    /// cited at `RecordState::parse_def_line`).
     ParseDefline,
     /// `s_PostError` without a listener (`defline_ids`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:77-82
-    /// ```c++
-    ///     throw CObjReaderParseException(DIAG_COMPILE_INFO,
-    ///             0,
-    ///             errCode,
-    ///             errMessage,
-    ///             lineNumber,
-    ///             eDiag_Error);
-    /// ```
     PostError,
-    /// `NCBI_THROW2` of `CFastaReader::AssignMolType` (fasta.cpp:1606, quoted at
+    /// `NCBI_THROW2` of `CFastaReader::AssignMolType` (fasta.cpp:1606, cited at
     /// `RecordState::assign_mol_type`).
     AssignMolType,
 }
@@ -347,8 +271,8 @@ impl ParseError {
         }
     }
 
-    /// `FASTA_ERROR(line, message, code)` of a reader without a listener: `PostWarning`
-    /// throws, with the line as the position.
+    /// `FASTA_ERROR` with the line, the message and the code, of a reader without a listener:
+    /// `PostWarning` throws, with the line as the position.
     pub(crate) fn fasta_error(code: ErrCode, message: String, line: u64) -> Self {
         Self::new(Thrower::PostWarning, code, message, line)
     }
@@ -400,6 +324,26 @@ pub(crate) enum ReadError {
     /// An allocation whose size the input states could not be made
     /// (`std::bad_alloc` in NCBI, which no reader catches).
     OutOfMemory,
+    /// The `std::out_of_range` of `basic_string::append` from position `pos` of a string of
+    /// `size` (`RecordState::substituted`), which no reader catches either.
+    OutOfRange { pos: u64, size: u64 },
+    /// A nucleotide piece that NCBI's reader packs into a segment whose byte count wraps its
+    /// `TSeqPos` to 0: `CDelta_ext_PackTarget::NewSegment` sizes an NCBI2na segment of `length`
+    /// bases as `(length + 3) / 4` bytes and an NCBI4na one as `(length + 1) / 2`, so one of
+    /// 4294967293 to 4294967295 bases (NCBI2na) or of 4294967295 (NCBI4na) gets 0 bytes, and
+    /// the conversion writes past them (SIGSEGV in every program; survey 11d dm4, probe 2 s3n
+    /// and s7n, probe 3 b4n and b5n). LOSAT's programs refuse it (`pack_overflow_what`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1456-1458,1504
+    /// NCBI reference (598d8ae6): c++/src/objects/seq/Delta_ext.cpp:141-164,201-205
+    PackOverflow,
+}
+
+/// What LOSAT refuses for `ReadError::PackOverflow` (before "is not supported by LOSAT's ...").
+pub(crate) fn pack_overflow_what() -> String {
+    "a nucleotide FASTA record with a stretch of 4,294,967,293 letters or more that NCBI packs \
+     as one piece (NCBI counts the piece's bytes in 32 bits, gets 0 and crashes)"
+        .to_string()
 }
 
 impl From<ParseError> for ReadError {
@@ -412,11 +356,15 @@ impl From<ParseError> for ReadError {
 /// length; length 0 is a gap of unknown length (a lone hyphen at the end of a line).
 /// The gap type and the linkage evidence of a `>?` line only decide whether the delta
 /// literal of the gap gets a `Seq-data.gap`, which the database is built from like a
-/// literal without data (`SeqInst`), so they are not kept; nor is the size's fuzz.
+/// literal without data (`SeqInst`), and whether a gap that becomes N's or X's warns
+/// (`mods`), so only that is kept; nor is the size's fuzz.
 #[derive(Clone, Copy)]
 struct Gap {
     position: usize,
     length: u64,
+    /// A gap type other than `unknown`, or a linkage evidence other than `unspecified`
+    /// alone (`gap_mod_warnings`): `AssembleSeq` warns of it when the gap becomes N's or X's.
+    mods: bool,
 }
 
 /// One piece of a delta sequence (`CDelta_seq`).
@@ -430,69 +378,41 @@ pub(crate) enum DeltaSeq {
     Literal(Segment),
 }
 
-/// `Seq-inst` of a record as `CFastaReader::AssembleSeq` leaves it.
+/// `Seq-inst` of a record as `CFastaReader::AssembleSeq` leaves it; a delta carries the residues
+/// in the form of the reader's store (`D`, `ResidueStore::Delta`: the IUPACna or NCBIeaa
+/// letters, or makeblastdb's nucleotide residues as NCBI4na).
 #[derive(PartialEq, Eq, Debug)]
-pub(crate) enum SeqInst {
+pub(crate) enum SeqInst<D = Vec<u8>> {
     /// `repr virtual`: no residues and no gaps; length 0, no `seq-data`.
     Virtual,
     /// `repr raw`: a delta of one piece, whose `Seq-data` became the sequence's.
     Raw { length: u64, seq_data: SeqData },
-    /// `repr delta` of more than one piece over the IUPACna `residues`.
+    /// `repr delta` of more than one piece over the `residues` (a literal's start and length
+    /// count residues). Past 2^32 letters (`assemble_seq`) gaps that stay pieces can make the
+    /// pieces longer than `length`, and their residues repeat or skip residues where the gaps'
+    /// wrapped positions do.
     Delta {
         length: u64,
-        residues: Vec<u8>,
+        residues: D,
         pieces: Vec<DeltaSeq>,
     },
     /// A record longer than 2,147,483,647 residues, which `CBuildDatabase::AddSequences`
     /// rejects by its length before it reads the sequence data: LOSAT does not build it.
-    /// `length` is NCBI's (`TSeqPos`, see `PastSeqPos`).
+    /// `length` is NCBI's, the record's count modulo 2^32 (`assemble_seq`).
     TooLong { length: u64 },
-    /// A record of 4,294,967,296 residues or more, counting the letters of its gaps, that
-    /// makeblastdb's length check does not stop. NCBI counts a record's length in a `TSeqPos`
-    /// (`GetCurrentPos`, `m_TotalGapLength`, `SGap::m_uLen`, `m_CurrentGapLength`), which wraps
-    /// there, and goes on with a `Seq-inst` of the wrapped length, `seq_pos_length`, whose data
-    /// is longer (`form`). LOSAT does not build it (no allocation for the gaps).
-    /// convert2blastmask, which reads only the masks, writes them (their positions wrap as
-    /// NCBI's, `RecordState::current_pos_with_gaps`); makeblastdb follows NCBI where NCBI
-    /// skips the record or stops before it builds the data (`fasta_source::next_bioseq`) and
-    /// refuses it where NCBI builds it; dustmasker and segmasker refuse it (NCBI's object
-    /// manager reads the first `seq_pos_length` letters, the gaps as `N` or `X`, after
-    /// allocating the substituted run when the gaps are not kept; a kept gap of 4294967295,
-    /// `kInvalidSeqPos`, is its error instead: not ported yet, line RG series K). `length` is the
-    /// record's, counted on.
-    PastSeqPos {
-        length: u64,
-        seq_pos_length: u64,
-        form: PastSeqPosForm,
-    },
 }
 
-/// The `Seq-inst` that NCBI's `AssembleSeq` makes of a `SeqInst::PastSeqPos` record.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum PastSeqPosForm {
-    /// No gap is kept (no gaps, or runs of `N` or `X` substituted for them): `repr raw`, or
-    /// a delta of literals only, over the residues.
-    Residues,
-    /// The gaps are kept (`fParseGaps`, or `>?` lines whose lengths sum to a multiple of 2^32,
-    /// so that `m_TotalGapLength` is 0): `repr delta`, whose first piece is a literal.
-    Delta,
-    /// As `Delta`, with a gap of unknown length (`Seq-loc null`, a lone hyphen) first.
-    DeltaFromNull,
+// The text is observed, not taken from a library's source: NCBI's 2.17.0 binaries write this
+// `what()` for the `std::out_of_range` of `basic_string::append` (probe of line RG item KC-11d,
+// remaining-gaps-20261112/K/kc/p11d/p2).
+/// The `what()` of `ReadError::OutOfRange`.
+pub(crate) fn out_of_range_what(pos: u64, size: u64) -> String {
+    format!("basic_string::append: __pos (which is {pos}) > this->size() (which is {size})")
 }
 
-/// What LOSAT refuses in a program that reads the residues of a `SeqInst::PastSeqPos` record
-/// `id` of `length` letters (the text before `is not supported by LOSAT's <program>`).
-pub(crate) fn past_seq_pos_refusal(id: &str, length: u64) -> String {
-    format!(
-        "a FASTA record of 4,294,967,296 letters or more, counting the letters of its gaps \
-         ({id}: {} letters; NCBI counts the length of a record in 32 bits, which wrap there),",
-        crate::ncbi_str::with_commas(length)
-    )
-}
-
-/// A record as `CFastaReader::ReadOneSeq` returns it.
+/// A record as `CFastaReader::ReadOneSeq` returns it (`D`: what a delta carries, `SeqInst`).
 #[derive(Debug)]
-pub(crate) struct Record {
+pub(crate) struct Record<D = Vec<u8>> {
     /// `Seq-id local id`, the number that `CSeqIdGenerator` gave the record (without
     /// `-parse_seqids`).
     pub(crate) local_id: u64,
@@ -507,7 +427,7 @@ pub(crate) struct Record {
     /// `CBioseq::IsAa()`: the molecule of the input (`fForceType`), or the one
     /// `AssignMolType` found.
     pub(crate) is_aa: bool,
-    pub(crate) inst: SeqInst,
+    pub(crate) inst: SeqInst<D>,
 }
 
 /// The title of a definition line (`SLineTextAndLoc`; its line number is used for the
@@ -522,110 +442,14 @@ const BAD: u8 = 0;
 const SPACE: u8 = 1;
 const COMMENT: u8 = 2;
 const GAP: u8 = 3;
+/// The least residue value of the switch; short-run scans check the action table against it
+/// directly and longer runs use `Alphabet::is_residue` (tested against it for every byte).
 const RESIDUE_MIN: u8 = b'*';
 
 /// The character switch of `ParseDataLine` for protein (`fAssumeProt`) or nucleotide
-/// (`fAssumeNuc | fParseGaps`) input.
+/// (`fAssumeNuc` with `fParseGaps`) input.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:807-814,822-826,856-936
-/// ```c++
-///     // we're stricter with nucs, so try to determine if we should
-///     // assume this is a nuc
-///     const bool bIsNuc = (
-///         (! TestFlag(fForceType) &&
-///             FIELD_CHAIN_OF_2_IS_SET(*m_CurrentSeq, Inst, Mol))
-///         ? m_CurrentSeq->IsNa()
-///         : TestFlag(fAssumeNuc)
-///     );
-/// ...
-///     const bool bHyphensIgnoreAndWarn = TestFlag(fHyphensIgnoreAndWarn);
-///     const bool bHyphensAreGaps =
-///         ( TestFlag(fParseGaps) && ! bHyphensIgnoreAndWarn );
-///     const bool bAllowLetterGaps =
-///         ( TestFlag(fParseGaps) && TestFlag(fLetterGaps) );
-/// ...
-///         case 'A': case 'B': case 'C': case 'D':
-///         case 'G': case 'H':
-///         case 'K':
-///         case 'M':
-///         case 'R': case 'S': case 'T': case 'U': case 'V': case 'W':
-///         case 'Y':
-///             CloseGap(pos == 0);
-///             m_SeqData[m_CurrentPos] = c;
-///             CloseMask();
-///             ++m_CurrentPos;
-///             continue;
-///         case 'a': case 'b': case 'c': case 'd':
-///         case 'g': case 'h':
-///         case 'k':
-///         case 'm':
-///         case 'r': case 's': case 't': case 'u': case 'v': case 'w':
-///         case 'y':
-///             char_type = eCharType_MaskedNonGap;
-///             break;
-///
-///         case 'E': case 'F':
-///         case 'I': case 'J':
-///         case 'L':
-///         case 'O': case 'P': case 'Q':
-///         case 'Z':
-///         case '*':
-///             if( bIsNuc ) {
-///                 char_type = eCharType_Bad;
-///             } else {
-///                 CloseGap(pos == 0);
-///                 m_SeqData[m_CurrentPos] = c;
-///                 CloseMask();
-///                 ++m_CurrentPos;
-///                 continue;
-///             }
-///             break;
-///         case 'e': case 'f':
-///         case 'i': case 'j':
-///         case 'l':
-///         case 'o': case 'p': case 'q':
-///         case 'z':
-///             char_type = (bIsNuc ? eCharType_Bad : eCharType_MaskedNonGap );
-///             break;
-///
-///         case 'N':
-///             char_type = ( bIsNuc && bAllowLetterGaps ?
-///                      eCharType_Gap : eCharType_NormalNonGap );
-///             break;
-///         case 'n':
-///             char_type = ( bIsNuc && bAllowLetterGaps ?
-///                      eCharType_Gap : eCharType_MaskedNonGap );
-///             break;
-///
-///         case 'X':
-///             char_type = ( bIsNuc ? eCharType_Bad :
-///                      bAllowLetterGaps ? eCharType_Gap :
-///                      eCharType_NormalNonGap);
-///             break;
-///         case 'x':
-///             char_type = ( bIsNuc ? eCharType_Bad :
-///                      bAllowLetterGaps ? eCharType_Gap :
-///                      eCharType_MaskedNonGap);
-///             break;
-///
-///         case '-':
-///             char_type = (
-///                 bHyphensAreGaps ? eCharType_Gap :
-///                 bHyphensIgnoreAndWarn ? eCharType_HyphenToIgnoreAndWarn :
-///                 eCharType_NormalNonGap );
-///             break;
-///         case ';':
-///             char_type = eCharType_Comment;
-///             break;
-///
-///         case '\t': case '\n': case '\v': case '\f': case '\r': case ' ':
-///             continue;
-///
-///         default:
-///             char_type = eCharType_Bad;
-///             break;
-///         }
-/// ```
 /// `bIsNuc` is `fAssumeNuc` (`fForceType`), or without `fForceType` the nucleotide that the
 /// ids named (`RecordState::is_nuc`). No caller sets `fLetterGaps` or
 /// `fHyphensIgnoreAndWarn`: `bAllowLetterGaps` is false, and `bHyphensAreGaps` is
@@ -664,11 +488,391 @@ const NUCLEOTIDE_GAP_ACTIONS: [u8; 256] = char_actions(false, true);
 const NUCLEOTIDE_ACTIONS: [u8; 256] = char_actions(false, false);
 const PROTEIN_ACTIONS: [u8; 256] = char_actions(true, false);
 
+/// The residues of a data line, following the protein, nucleotide-with-gaps, and
+/// nucleotide-without-gaps cases of `CFastaReader::ParseDataLine`'s character switch.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:807-826
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Alphabet {
+    Protein,
+    NucleotideGaps,
+    Nucleotide,
+}
+
+/// Whether `byte` is a letter accepted by protein input in either case, following the letter
+/// cases of `CFastaReader::ParseDataLine`.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-918
+const fn is_protein_letter(byte: u8) -> bool {
+    (byte & 0xdf).wrapping_sub(b'A') < 26
+}
+
+/// Whether `byte` is a nucleotide letter in either case (`ABCDGHKMNRSTUVWY`), following the
+/// nucleotide branch of `CFastaReader::ParseDataLine` by the ranges of their offsets from `A`:
+/// A–D, G–H, K, M–N, R–W and Y. Clearing bit 5 folds lower case to upper case without mapping
+/// any non-letter into `A`–`Z`.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874,900-907
+const fn is_nucleotide_letter(byte: u8) -> bool {
+    let offset = (byte & 0xdf).wrapping_sub(b'A');
+    (offset <= 3)
+        | (offset.wrapping_sub(6) <= 1)
+        | (offset == 10)
+        | (offset.wrapping_sub(12) <= 1)
+        | (offset.wrapping_sub(17) <= 5)
+        | (offset == 24)
+}
+
+impl Alphabet {
+    /// The character switch of the alphabet.
+    const fn actions(self) -> &'static [u8; 256] {
+        match self {
+            Alphabet::Protein => &PROTEIN_ACTIONS,
+            Alphabet::NucleotideGaps => &NUCLEOTIDE_GAP_ACTIONS,
+            Alphabet::Nucleotide => &NUCLEOTIDE_ACTIONS,
+        }
+    }
+
+    /// Whether `CFastaReader::ParseDataLine`'s character switch stores `byte` as a residue
+    /// (`actions()[byte] >= RESIDUE_MIN`), computed by arithmetic so `find_first` can test a
+    /// block of bytes at once (`tests::residue_tests_match_the_tables` checks every byte).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-925
+    const fn is_residue(self, byte: u8) -> bool {
+        match self {
+            Alphabet::Protein => is_protein_letter(byte) | (byte == b'*') | (byte == b'-'),
+            Alphabet::NucleotideGaps => is_nucleotide_letter(byte),
+            Alphabet::Nucleotide => is_nucleotide_letter(byte) | (byte == b'-'),
+        }
+    }
+
+    /// The number of consecutive residues that `s` starts with, matching the residue cases of
+    /// `CFastaReader::ParseDataLine`. Short slices and the first 11 bytes use the action table
+    /// directly so spaced or digit-broken lines exit without extra arithmetic per byte; longer
+    /// runs use [`find_first`].
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:841-936
+    fn residue_run(self, s: &[u8]) -> usize {
+        let actions = self.actions();
+        if s.len() < 28 {
+            return s
+                .iter()
+                .position(|&byte| actions[byte as usize] < RESIDUE_MIN)
+                .unwrap_or(s.len());
+        }
+        for (i, &byte) in s[..11].iter().enumerate() {
+            if actions[byte as usize] < RESIDUE_MIN {
+                return i;
+            }
+        }
+        let rest = &s[11..];
+        let end = match self {
+            Alphabet::Protein => find_first(rest, |byte| !Alphabet::Protein.is_residue(byte)),
+            Alphabet::NucleotideGaps => {
+                find_first(rest, |byte| !Alphabet::NucleotideGaps.is_residue(byte))
+            }
+            Alphabet::Nucleotide => find_first(rest, |byte| !Alphabet::Nucleotide.is_residue(byte)),
+        };
+        11 + end.unwrap_or(rest.len())
+    }
+}
+
+/// The bytes that `extend_upper` converts at once.
+const UPPER_BLOCK: usize = 32;
+
+/// Appends `run` to `out` in upper case (`to_ascii_uppercase` of every byte), matching the
+/// upper-case storage of accepted residues in `CFastaReader::ParseDataLine`. Short runs convert
+/// in a single pass; runs of at least `UPPER_BLOCK` bytes are copied whole and converted in
+/// blocks of `UPPER_BLOCK`, with the final block overlapping the previous one (converting a byte
+/// twice leaves it upper case).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:939-950
+fn extend_upper(out: &mut Vec<u8>, run: &[u8]) {
+    let len = run.len();
+    if len < UPPER_BLOCK {
+        out.extend(run.iter().map(u8::to_ascii_uppercase));
+        return;
+    }
+    let start = out.len();
+    out.extend_from_slice(run);
+    let added = &mut out[start..];
+    for block in added.as_chunks_mut::<UPPER_BLOCK>().0 {
+        block.make_ascii_uppercase();
+    }
+    added[len - UPPER_BLOCK..].as_chunks_mut::<UPPER_BLOCK>().0[0].make_ascii_uppercase();
+}
+
+/// What the reader keeps of the residues of the record being read (`m_SeqData` up to
+/// `m_CurrentPos`), and what it makes of them in `AssembleSeq`. Each program's reader has one
+/// form, fixed by what its consumer reads: [`Letters`] (NCBI's IUPACna or NCBIeaa string), or for
+/// makeblastdb's nucleotide input [`Ncbi4naResidues`] (the codes that the database is written
+/// from). No record, size or option chooses between them.
+pub(crate) trait ResidueStore {
+    /// What a delta (`SeqInst::Delta`) carries of the residues.
+    type Delta: std::fmt::Debug + PartialEq + Eq;
+    /// The store of no residues.
+    fn new() -> Self;
+    /// The count of residues stored (`m_SeqData.size()` after a data line).
+    fn len(&self) -> usize;
+    /// No residues are stored.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// No residues (`ReadOneSeq`'s reset of `m_SeqData`); what was allocated is kept.
+    fn clear(&mut self);
+    /// Stores `residue`, the residue that the character switch gives a byte of a data line
+    /// (`ParseDataLine`, cited at `RecordState::parse_data_line`), alone between other bytes.
+    fn push_one(&mut self, residue: u8);
+    /// Stores the residues `run` of a data line (two or more), each a byte for which the
+    /// character switch `actions` gives a residue, as NCBI's switch stores each.
+    fn push_run(&mut self, run: &[u8], actions: &[u8; 256]);
+    /// Keeps the last `kept` residues (the residues since the record's count last wrapped
+    /// NCBI's `TSeqPos`, `RecordState::wrap_seq_data`).
+    fn keep_last(&mut self, kept: usize);
+    /// Completes the store before `AssembleSeq` reads it ([`Ncbi4naResidues`] converts what it
+    /// holds as letters).
+    fn finish(&mut self);
+    /// `CSeqConvert::Pack` of the nucleotide residues `start..end`: the segments of
+    /// `pack::pack_iupacna` for their letters, starts counted from `start`, to `emit` in order.
+    fn pack(&self, start: usize, end: usize, emit: impl FnMut(Segment));
+    /// The `Seq-data` of the one literal of all residues in `coding` (a raw sequence).
+    fn literal_data(&mut self, coding: Coding) -> SeqData;
+    /// The residues, which a delta takes along; the store is left with none.
+    fn take_delta(&mut self) -> Self::Delta;
+    /// The residues as letters, for what reads NCBI's letters: `AssignMolType` and the
+    /// substitution of gaps without `fParseGaps`. Only [`Letters`] has them: the store of
+    /// NCBI4na codes is made only with makeblastdb's nucleotide flags
+    /// (`FastaReader::nucleotide_db`), with which neither runs (`Molecule::Nucleotide`,
+    /// `parse_gaps`).
+    fn letters(&self) -> &[u8];
+    /// Replaces the residues by `letters` (the substituted string; [`Self::letters`]).
+    fn set_letters(&mut self, letters: Vec<u8>);
+}
+
+/// The residues as NCBI's reader keeps them (`m_SeqData`): IUPACna or NCBIeaa letters in upper
+/// case, one byte a residue. Every reader but makeblastdb's nucleotide one: makeblastdb's protein
+/// input, the masking programs, convert2blastmask and makembindex, whose letters are their
+/// output.
+#[derive(Debug)]
+pub(crate) struct Letters(Vec<u8>);
+
+impl ResidueStore for Letters {
+    type Delta = Vec<u8>;
+
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    #[inline(always)]
+    fn push_one(&mut self, residue: u8) {
+        self.0.push(residue);
+    }
+
+    /// The switch stores a residue in upper case (`tests::residue_tests_match_the_tables`); the
+    /// residues of a run are stored at once (LOSAT's speed).
+    #[inline(always)]
+    fn push_run(&mut self, run: &[u8], actions: &[u8; 256]) {
+        if run.len() < UPPER_BLOCK {
+            self.0
+                .extend(run.iter().map(|&byte| actions[byte as usize]));
+        } else {
+            extend_upper(&mut self.0, run);
+        }
+    }
+
+    fn keep_last(&mut self, kept: usize) {
+        self.0.drain(..self.0.len() - kept);
+    }
+
+    fn finish(&mut self) {}
+
+    fn pack(&self, start: usize, end: usize, emit: impl FnMut(Segment)) {
+        pack::pack_iupacna(&self.0[start..end], emit);
+    }
+
+    /// NCBI's `Convert` of the letters into the segment's coding; a protein's NCBIeaa is the
+    /// letters themselves (`CSeqConvert::Pack` copies them).
+    fn literal_data(&mut self, coding: Coding) -> SeqData {
+        match coding {
+            Coding::Ncbi2na => SeqData::Ncbi2na(pack::iupacna_to_ncbi2na(&self.0)),
+            Coding::Ncbi4na => SeqData::Ncbi4na(pack::iupacna_to_ncbi4na(&self.0)),
+            Coding::Ncbieaa => SeqData::Ncbieaa(std::mem::take(&mut self.0)),
+        }
+    }
+
+    fn take_delta(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0)
+    }
+
+    fn letters(&self) -> &[u8] {
+        &self.0
+    }
+
+    fn set_letters(&mut self, letters: Vec<u8>) {
+        self.0 = letters;
+    }
+}
+
+/// The letters that [`Ncbi4naResidues`] holds before it converts them.
+const STAGING: usize = 4096;
+
+/// makeblastdb's nucleotide residues as NCBI4na codes, two to a byte (`pack::Ncbi4naBuilder`):
+/// the codes that NCBI's packing reads of its IUPACna letters (`CSeqConvert::Pack` and
+/// `s_FixBioseqDeltas` give each residue the NCBI4na code of its letter, cited at
+/// `pack::pack_ncbi4na` and `fix_bioseq_deltas`), so the reader holds half a byte a residue and
+/// no copy of the record's letters. The residues of each run are copied to a buffer of
+/// [`STAGING`] letters, which is converted whole when the next run does not fit
+/// (`Ncbi4naBuilder::push_letters`, in blocks of 64 letters for runs of any length; the rest of a
+/// long run is converted where it is), and at the end of the record (`finish`).
+///
+/// A record whose data is NCBI4na takes the codes along (a raw NCBI4na sequence, and every
+/// delta), and the next record's codes start a new store; a raw NCBI2na sequence's data is made of
+/// them, and the store is kept for the next record.
+pub(crate) struct Ncbi4naResidues {
+    codes: Ncbi4naBuilder,
+    /// Allocated once, with the reader.
+    staging: Box<[u8; STAGING]>,
+    /// The letters at the start of `staging`, after those of `codes`.
+    staged: usize,
+    /// The letters of `codes` (`Ncbi4naBuilder::letters`), so that the count of residues, read for
+    /// every data line, is a sum of two fields.
+    converted: usize,
+}
+
+impl ResidueStore for Ncbi4naResidues {
+    type Delta = Ncbi4naBuilder;
+
+    fn new() -> Self {
+        Self {
+            codes: Ncbi4naBuilder::default(),
+            staging: Box::new([0; STAGING]),
+            staged: 0,
+            converted: 0,
+        }
+    }
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        debug_assert_eq!(self.converted, self.codes.letters());
+        self.converted + self.staged
+    }
+
+    fn clear(&mut self) {
+        self.codes.clear();
+        self.staged = 0;
+        self.converted = 0;
+    }
+
+    /// The residue is copied to the buffer (in upper case; the code folds the case); with the
+    /// buffer full it is [`Self::push_past_staging`]'s.
+    #[inline(always)]
+    fn push_one(&mut self, residue: u8) {
+        match self.staging.get_mut(self.staged) {
+            Some(slot) => {
+                *slot = residue;
+                self.staged += 1;
+            }
+            None => self.push_past_staging(&[residue]),
+        }
+    }
+
+    /// The letters of `run` (residues in either case: the code folds the case, as the switch's
+    /// upper case does) are copied to the buffer; a run that does not fit is
+    /// [`Self::push_past_staging`]'s.
+    #[inline(always)]
+    fn push_run(&mut self, run: &[u8], _actions: &[u8; 256]) {
+        let staged = self.staged;
+        match self.staging.get_mut(staged..staged + run.len()) {
+            Some(room) => {
+                room.copy_from_slice(run);
+                self.staged = staged + run.len();
+            }
+            None => self.push_past_staging(run),
+        }
+    }
+
+    #[cold]
+    fn keep_last(&mut self, kept: usize) {
+        self.finish();
+        self.codes.drop_front(self.converted - kept);
+        self.converted = kept;
+    }
+
+    fn finish(&mut self) {
+        if self.staged > 0 {
+            self.codes.push_letters(&self.staging[..self.staged]);
+            self.converted += self.staged;
+            self.staged = 0;
+        }
+    }
+
+    fn pack(&self, start: usize, end: usize, emit: impl FnMut(Segment)) {
+        debug_assert_eq!(self.staged, 0, "packed after finish");
+        pack::pack_ncbi4na(self.codes.bytes(), start, end, emit);
+    }
+
+    /// The NCBI2na of the codes (`pack::ncbi4na_to_ncbi2na`), the store kept; or the codes
+    /// themselves, which leave the store.
+    fn literal_data(&mut self, coding: Coding) -> SeqData {
+        match coding {
+            Coding::Ncbi2na => SeqData::Ncbi2na(pack::ncbi4na_to_ncbi2na(
+                self.codes.bytes(),
+                self.codes.letters(),
+            )),
+            Coding::Ncbi4na => SeqData::Ncbi4na(self.take_delta().into_bytes()),
+            Coding::Ncbieaa => unreachable!("makeblastdb's nucleotide reader packs no NCBIeaa"),
+        }
+    }
+
+    fn take_delta(&mut self) -> Ncbi4naBuilder {
+        self.converted = 0;
+        std::mem::take(&mut self.codes)
+    }
+
+    fn letters(&self) -> &[u8] {
+        unreachable!(
+            "makeblastdb's nucleotide reader neither guesses the molecule nor substitutes gaps"
+        )
+    }
+
+    fn set_letters(&mut self, _letters: Vec<u8>) {
+        unreachable!(
+            "makeblastdb's nucleotide reader neither guesses the molecule nor substitutes gaps"
+        )
+    }
+}
+
+impl Ncbi4naResidues {
+    /// A run longer than the room left in the buffer: the buffer filled up and converted, then
+    /// the whole buffers' worth of the run converted where it is, and the rest copied to the
+    /// buffer.
+    #[inline(never)]
+    fn push_past_staging(&mut self, run: &[u8]) {
+        let (head, run) = run.split_at(STAGING - self.staged);
+        self.staging[self.staged..].copy_from_slice(head);
+        self.codes.push_letters(&self.staging[..]);
+        let (whole, rest) = run.split_at(run.len() - run.len() % STAGING);
+        self.codes.push_letters(whole);
+        self.converted += STAGING + whole.len();
+        self.staging[..rest.len()].copy_from_slice(rest);
+        self.staged = rest.len();
+    }
+}
+
 /// The state of the record being read (`ReadOneSeq` resets it).
-struct RecordState {
+struct RecordState<S: ResidueStore> {
     flags: ReaderFlags,
-    /// `m_SeqData` up to `m_CurrentPos`: the raw residues, in upper case.
-    seq_data: Vec<u8>,
+    /// `m_SeqData` up to `m_CurrentPos`: the raw residues (`ResidueStore`).
+    residues: S,
     /// `m_Gaps`.
     gaps: Vec<Gap>,
     /// `m_CurrentGapLength`: the hyphens read since the last residue (their character,
@@ -699,68 +903,82 @@ struct RecordState {
     mask_start: Option<u32>,
     /// `CMaskFromFasta::m_mask`.
     masks: Vec<(u32, u32)>,
+    /// 2^32, the range of NCBI's `TSeqPos`, in which `assemble_seq` and `close_gap` count the
+    /// positions of a record (a smaller power of two in the tests of the wrap:
+    /// `FastaReader::with_seq_pos_modulus`).
+    seq_pos_modulus: u64,
 }
 
-/// NCBI's `CFastaReader` over a `CBufferedLineReader`.
-pub(crate) struct FastaReader<R: Read> {
+/// The range of NCBI's `TSeqPos` (32 bits).
+const SEQ_POS_MODULUS: u64 = 1 << 32;
+
+/// NCBI's `CFastaReader` over a `CBufferedLineReader`, which keeps the residues in the store
+/// `S` (`ResidueStore`).
+pub(crate) struct FastaReader<R: Read, S: ResidueStore = Letters> {
     lines: BufferedLineReader<R>,
     /// `CSeqIdGenerator::m_Counter`.
     id_counter: u64,
-    state: RecordState,
+    state: RecordState<S>,
 }
 
 /// `PostWarning` for a warning: nothing for an ignored problem, else the message.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:2196-2214
-/// ```c++
-/// void CFastaReader::PostWarning(
-///             ILineErrorListener * pMessageListener,
-///             EDiagSev _eSeverity, size_t _uLineNum, CTempString _MessageStrmOps, CObjReaderParseException::EErrCode _eErrCode, ILineError::EProblem _eProblem, CTempString _sFeature, CTempString _sQualName, CTempString _sQualValue) const
-/// {
-///     if (find(m_ignorable.begin(), m_ignorable.end(), _eProblem) != m_ignorable.end())
-///         // this is a problem that should be ignored
-///         return;
-///
-///     string sSeqId = ( m_BestID ? m_BestID->AsFastaString() : kEmptyStr);
-///     AutoPtr<CObjReaderLineException> pLineExpt(
-///         CObjReaderLineException::Create(
-///         (_eSeverity), static_cast<unsigned>(_uLineNum),
-///         _MessageStrmOps,
-///         (_eProblem),
-///         sSeqId, (_sFeature),
-///         (_sQualName), (_sQualValue),
-///         _eErrCode) );
-///     if ( ! pMessageListener && (_eSeverity) <= eDiag_Warning ) {
-///         LOG_POST_X(1, Warning << pLineExpt->Message());
-/// ```
 /// Neither `CFastaBioseqSource::GetNext` nor `CMaskFastaReader::GetNextSequence` gives the
 /// reader a listener, so a warning is the message on a line of its own (`LOG_POST` writes
-/// no severity) where the application's post level lets it through.
+/// no severity) where the application's post level lets it through. NCBI's texts that name NCBI's
+/// C++ Toolkit are posted in LOSAT's words (`crate::wording::internal_names_bytes`,
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), whichever program writes the post; the gap
+/// modifier's value or name that a warning quotes from the input stays as it is (the table's kept
+/// pieces).
 fn post_warning(ignored: &[Problem], problem: Problem, message: &[u8], warn: ReaderWarn<'_>) {
     if !ignored.contains(&problem) {
-        warn(ReaderWarning::Line(message));
+        warn(ReaderWarning::Line(&crate::wording::internal_names_bytes(
+            message,
+        )));
     }
 }
 
 impl<R: Read> FastaReader<R> {
-    /// `CFastaReader(*m_LineReader, flags)` (`CFastaBioseqSource`) or `CFastaReader(stream,
-    /// flags)` (`CMaskFastaReader`; `ILineReader::New` makes the same line reader, quoted at
-    /// `seqmasks_io::fasta_reader`) with the caller's `flags`; the IDs come from the reader's
-    /// own `CSeqIdGenerator`, which counts from 1 and has no prefix.
+    /// `CFastaReader` of `*m_LineReader` and the flags (`CFastaBioseqSource`) or of a stream and
+    /// the flags (`CMaskFastaReader`; `ILineReader::New` makes the same line reader, cited at
+    /// `seqmasks_io::fasta_reader`) with the caller's `flags`, keeping the residues as letters
+    /// (`Letters`); the IDs come from the reader's own `CSeqIdGenerator`, which counts from 1
+    /// and has no prefix.
     ///
     /// NCBI reference (598d8ae6): c++/include/objtools/readers/fasta_reader_utils.hpp:160-165
-    /// ```c++
-    ///     CSeqIdGenerator(TCount count = 1,
-    ///                     const string& prefix = kEmptyStr,
-    ///                     const string& suffix = kEmptyStr) :
-    ///         m_Prefix(prefix),
-    ///         m_Suffix(suffix),
-    ///         m_Counter(count)
-    /// ```
     /// The registry value `BLAST/MAX_SEQID_LENGTH` (build_db.cpp:738-747, makeblastdb's
     /// `SetMaxIDLength`) is not read: LOSAT has no `.ncbirc`, and makeblastdb refuses the
     /// setting (`check_registry_settings`). The mask reader never sets a maximum.
     pub(crate) fn new(input: R, flags: ReaderFlags) -> Self {
+        Self::with_store(input, flags)
+    }
+
+    /// The residues (IUPACna, upper case) that the record `read_one_seq` returned last was
+    /// packed from when it is a `SeqInst::Raw` of NCBI2na or NCBI4na data, which the reader
+    /// keeps until it reads the next record (a delta takes them along as its `residues`).
+    /// They are handed over with their buffer, so that a masking program holds its letters
+    /// without a second copy of the sequence; the next record is read into a buffer of the
+    /// same capacity, as before.
+    pub(crate) fn take_raw_residues(&mut self) -> Vec<u8> {
+        let capacity = self.state.residues.0.len();
+        std::mem::replace(&mut self.state.residues.0, Vec::with_capacity(capacity))
+    }
+}
+
+impl<R: Read> FastaReader<R, Ncbi4naResidues> {
+    /// The `CFastaReader` of makeblastdb's nucleotide input (`CFastaBioseqSource` of the file,
+    /// `is_protein` false and `parse_ids`; its flags are cited at
+    /// `ReaderFlags::fasta_bioseq_source`), as [`FastaReader::new`], keeping the residues as
+    /// NCBI4na codes (`Ncbi4naResidues`).
+    pub(crate) fn nucleotide_db(input: R, parse_ids: bool) -> Self {
+        Self::with_store(input, ReaderFlags::fasta_bioseq_source(false, parse_ids))
+    }
+}
+
+impl<R: Read, S: ResidueStore> FastaReader<R, S> {
+    /// The reader of `FastaReader::new` with the store `S`.
+    fn with_store(input: R, flags: ReaderFlags) -> Self {
         Self {
             lines: BufferedLineReader::new(input),
             id_counter: 1,
@@ -768,7 +986,7 @@ impl<R: Read> FastaReader<R> {
                 flags,
                 ids: Vec::new(),
                 hist_old_id: None,
-                seq_data: Vec::new(),
+                residues: S::new(),
                 gaps: Vec::new(),
                 current_gap_length: 0,
                 total_gap_length: 0,
@@ -780,8 +998,23 @@ impl<R: Read> FastaReader<R> {
                 mol: None,
                 mask_start: None,
                 masks: Vec::new(),
+                seq_pos_modulus: SEQ_POS_MODULUS,
             },
         }
+    }
+
+    /// The reader with the positions of a record counted modulo `modulus`, a power of two
+    /// below 2^32, so that a test shows the wrap at 2^32 on a short record.
+    #[cfg(test)]
+    pub(crate) fn with_seq_pos_modulus(mut self, modulus: u64) -> Self {
+        assert!(modulus.is_power_of_two() && modulus <= SEQ_POS_MODULUS);
+        self.state.seq_pos_modulus = modulus;
+        self
+    }
+
+    /// The reader's molecule is protein (`fAssumeProt` with `fForceType`).
+    pub(crate) fn is_protein(&self) -> bool {
+        self.state.flags.molecule == Molecule::Protein
     }
 
     /// The ids of each definition line are parsed (`-parse_seqids`).
@@ -789,11 +1022,13 @@ impl<R: Read> FastaReader<R> {
         self.state.flags.parse_ids
     }
 
-    /// With `ReaderFlags::mask_from_fasta`, `CMaskFromFasta::GetMask()` of the record that
-    /// `read_one_seq` read last (after an error, what it had read of that record): the
-    /// intervals of its lower case letters and of its interval lines (0-based, inclusive), in
-    /// the order in which they were closed or read; empty otherwise. The intervals stay with the reader (not in `Record`) so that the
-    /// records of the other programs, which never have any, are not made larger.
+    /// With `ReaderFlags::lower_case_masks`, the masks of the record that `read_one_seq` read
+    /// last (after an error, what it had read of that record): the intervals of its lower case
+    /// letters and, with `ReaderFlags::mask_from_fasta`, of its interval lines (0-based,
+    /// inclusive), in the order in which they were closed or read (convert2blastmask's
+    /// `CMaskFromFasta::GetMask()`, makembindex's `SaveMask` location); empty otherwise. The
+    /// intervals stay with the reader (not in `Record`) so that the records of the other
+    /// programs, which never have any, are not made larger.
     pub(crate) fn take_masks(&mut self) -> Vec<(u32, u32)> {
         std::mem::take(&mut self.state.masks)
     }
@@ -812,158 +1047,38 @@ impl<R: Read> FastaReader<R> {
     /// One record.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:312-440
-    /// ```c++
-    /// CRef<CSeq_entry> CFastaReader::ReadOneSeq(ILineErrorListener * pMessageListener)
-    /// {
-    ///     m_CurrentSeq.Reset(new CBioseq);
-    ///     // m_CurrentMask.Reset();
-    ///     m_SeqData.erase();
-    ///     m_Gaps.clear();
-    ///     m_CurrentPos = 0;
-    ///     m_BestID.Reset();
-    ///     m_MaskRangeStart = kInvalidSeqPos;
-    ///     if ( !TestFlag(fInSegSet) ) {
-    ///         if (m_MaskVec  &&  m_NextMask.IsNull()) {
-    ///             m_MaskVec->push_back(SaveMask());
-    ///         }
-    ///         m_CurrentMask.Reset(m_NextMask);
-    ///         if (m_CurrentMask) {
-    ///             m_CurrentMask->SetNull();
-    ///         }
-    ///         m_NextMask.Reset();
-    ///         m_SegmentBase = 0;
-    ///         m_Offset = 0;
-    ///     }
-    ///     m_CurrentGapLength = m_TotalGapLength = 0;
-    ///     m_CurrentGapChar = '\0';
-    ///     m_CurrentSeqTitles.clear();
-    ///
-    ///     bool need_defline = true;
-    ///     CBadResiduesException::SBadResiduePositions bad_residue_positions;
-    ///     while ( !GetLineReader().AtEOF() ) {
-    ///         char c = GetLineReader().PeekChar();
-    ///         if( LineNumber() % 10000 == 0 && LineNumber() != 0 ) {
-    ///             FASTA_PROGRESS("Processing line " << LineNumber());
-    ///         }
-    ///         if (GetLineReader().AtEOF()) {
-    ///             FASTA_ERROR(LineNumber(),
-    ///                         "CFastaReader: Unexpected end-of-file around line " << LineNumber(),
-    ///                         CObjReaderParseException::eEOF );
-    ///             break;
-    ///         }
-    ///         if (c == '>' ) {
-    ///             CTempString next_line = *++GetLineReader();
-    ///             string strmodified;
-    ///             if( NStr::StartsWith(next_line, ">?_") ) {
-    ///                 CTempString tmp = next_line.substr(3);
-    ///                 strmodified = ">";
-    ///                 strmodified.append(tmp.data(), tmp.length());
-    ///                 next_line = strmodified;
-    ///             }
-    ///             if( NStr::StartsWith(next_line, ">?") ) {
-    ///                 // This is actually a data line. an assembly gap, in particular, which
-    ///                 // we handle farther below
-    ///                 GetLineReader().UngetLine();
-    ///             } else {
-    ///                 if(need_defline) {
-    ///                     ParseDefLine(next_line, pMessageListener);
-    ///                     need_defline = false;
-    ///                     continue;
-    ///                 } else {
-    ///                     GetLineReader().UngetLine();
-    ///                     // start of the next sequence
-    ///                     break;
-    ///                 }
-    ///             }
-    ///         }
-    ///
-    ///         CTempString line = NStr::TruncateSpaces_Unsafe(*++GetLineReader());
-    ///
-    ///         if (line.empty()) {
-    ///             continue; // ignore lines containing only whitespace
-    ///         }
-    ///         c = line[0];
-    ///
-    ///         if (c == '!'  ||  c == '#' || c == ';') {
-    ///             // no content, just a comment or blank line
-    ///             continue;
-    ///         } else if (need_defline) {
-    ///             if (TestFlag(fDLOptional)) {
-    ///                 ParseDefLine(">", pMessageListener);
-    ///                 need_defline = false;
-    ///             } else {
-    ///                 const auto lineNum = LineNumber();
-    ///                 GetLineReader().UngetLine();
-    ///                 NCBI_THROW2(CObjReaderParseException, eNoDefline,
-    ///                             "CFastaReader: Input doesn't start with"
-    ///                             " a defline or comment around line " + NStr::NumericToString(lineNum),
-    ///                              lineNum);
-    ///             }
-    ///         }
-    ///
-    ///         if ( !TestFlag(fNoSeqData) ) {
-    ///             try {
-    ///                 string strmodified;
-    ///                 if( NStr::StartsWith(line, ">?_") ) {
-    ///                     CTempString tmp = line.substr(3);
-    ///                     strmodified = ">";
-    ///                     strmodified.append(tmp.data(), tmp.length());
-    ///                     line = strmodified;
-    ///                 }
-    ///                 ParseDataLine(line, pMessageListener);
-    ///             } catch(const CBadResiduesException & e) {
-    ///                 // we have to catch this exception so we can build up
-    ///                 // information on all lines, not just the first line
-    ///                 // with a bad residue
-    ///                 bad_residue_positions.m_SeqId = e.GetBadResiduePositions().m_SeqId;
-    ///                 bad_residue_positions.AddBadIndexMap(e.GetBadResiduePositions().m_BadIndexMap);
-    ///             }
-    ///         }
-    ///     }
-    ///
-    ///     if( ! bad_residue_positions.m_BadIndexMap.empty() ) {
-    ///         // bad residues unconditionally throws, for now.
-    ///         // (not worth the refactoring at this time)
-    ///         NCBI_THROW2(CBadResiduesException, eBadResidues,
-    ///             "CFastaReader: There are invalid " + x_NucOrProt() + "residue(s) in input sequence",
-    ///             bad_residue_positions );
-    ///     }
-    ///
-    ///     if (need_defline  &&  GetLineReader().AtEOF()) {
-    ///         FASTA_ERROR(LineNumber(),
-    ///             "CFastaReader: Expected defline around line " << LineNumber(),
-    ///             CObjReaderParseException::eEOF);
-    ///     }
-    ///
-    ///     AssembleSeq(pMessageListener);
-    ///     CRef<CSeq_entry> entry(new CSeq_entry);
-    ///     entry->SetSeq(*m_CurrentSeq);
-    ///
-    ///     entry->Parentize();
-    ///     return entry;
-    /// }
-    /// ```
     /// `PeekChar` of `CBufferedLineReader` does not read, so the reader is not at the end
     /// of the input after it. `FASTA_PROGRESS` posts to a listener only, and there is
     /// none. Without `fDLOptional` data before a definition line is the `eNoDefline`
     /// error. `CBadResiduesException` comes only with `fValidate`, which is not set.
-    pub(crate) fn read_one_seq(&mut self, warn: ReaderWarn<'_>) -> Result<Record, ReadError> {
-        if self.state.flags.mask_from_fasta {
-            self.read_one_seq_of::<true>(warn)
-        } else {
-            self.read_one_seq_of::<false>(warn)
+    pub(crate) fn read_one_seq(
+        &mut self,
+        warn: ReaderWarn<'_>,
+    ) -> Result<Record<S::Delta>, ReadError> {
+        debug_assert!(
+            self.state.flags.lower_case_masks || !self.state.flags.mask_from_fasta,
+            "convert2blastmask's reader keeps the lower case masks"
+        );
+        match (
+            self.state.flags.lower_case_masks,
+            self.state.flags.mask_from_fasta,
+        ) {
+            (false, _) => self.read_one_seq_of::<false, false>(warn),
+            (true, false) => self.read_one_seq_of::<true, false>(warn),
+            (true, true) => self.read_one_seq_of::<true, true>(warn),
         }
     }
 
-    /// `read_one_seq` with `ReaderFlags::mask_from_fasta` as `MASK_FROM_FASTA`: the records of
-    /// the other readers take no step of convert2blastmask's masks but `close_mask`, which has
-    /// nothing open to close for them (one choice per record).
-    fn read_one_seq_of<const MASK_FROM_FASTA: bool>(
+    /// `read_one_seq` with `ReaderFlags::lower_case_masks` as `MASKS` and
+    /// `ReaderFlags::mask_from_fasta` as `MASK_FROM_FASTA`: the records of the other readers
+    /// take no step of the masks but `close_mask`, which has nothing open to close for them (one
+    /// choice per record).
+    fn read_one_seq_of<const MASKS: bool, const MASK_FROM_FASTA: bool>(
         &mut self,
         warn: ReaderWarn<'_>,
-    ) -> Result<Record, ReadError> {
+    ) -> Result<Record<S::Delta>, ReadError> {
         let state = &mut self.state;
-        state.seq_data.clear();
+        state.residues.clear();
         state.gaps.clear();
         state.current_gap_length = 0;
         state.total_gap_length = 0;
@@ -971,8 +1086,8 @@ impl<R: Read> FastaReader<R> {
         state.defline_field.clear();
         state.title_descr = None;
         state.mol = None;
-        // `m_MaskRangeStart = kInvalidSeqPos`; `CMaskFromFasta::GetNextSequence` clears its
-        // intervals (`m_mask.clear()`) before `ReadOneSeq`.
+        // `m_MaskRangeStart` is set to `kInvalidSeqPos`; `CMaskFromFasta::GetNextSequence` clears
+        // its intervals (`m_mask.clear()`) before `ReadOneSeq`.
         state.mask_start = None;
         state.masks.clear();
 
@@ -1008,7 +1123,7 @@ impl<R: Read> FastaReader<R> {
             self.lines.next_line();
             let line_number = self.lines.line_number();
             let raw = self.lines.line();
-            // `NStr::TruncateSpaces_Unsafe(line)` (`eTrunc_Both`, fasta.cpp:376).
+            // `NStr::TruncateSpaces_Unsafe` of the line (`eTrunc_Both`, fasta.cpp:376).
             let line = truncate_spaces(raw);
             if line.is_empty() || matches!(line[0], b'!' | b'#' | b';') {
                 continue;
@@ -1026,15 +1141,18 @@ impl<R: Read> FastaReader<R> {
             }
             let raw_length = raw.len();
             match line.strip_prefix(b">?_") {
-                Some(rest) => state.parse_data_line::<MASK_FROM_FASTA>(
+                Some(rest) => state.parse_data_line::<MASKS, MASK_FROM_FASTA>(
                     &[b">".as_slice(), rest].concat(),
                     raw_length,
                     line_number,
                     warn,
                 )?,
-                None => {
-                    state.parse_data_line::<MASK_FROM_FASTA>(line, raw_length, line_number, warn)?
-                }
+                None => state.parse_data_line::<MASKS, MASK_FROM_FASTA>(
+                    line,
+                    raw_length,
+                    line_number,
+                    warn,
+                )?,
             }
         }
 
@@ -1061,127 +1179,91 @@ impl<R: Read> FastaReader<R> {
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:189-207
-/// ```c++
-/// inline bool s_ASCII_IsAmbigNuc(unsigned char c)
-/// {
-///     switch(c) {
-///     case 'U': case 'u':
-///     case 'R': case 'r':
-///     case 'Y': case 'y':
-///     case 'S': case 's':
-///     case 'W': case 'w':
-///     case 'K': case 'k':
-///     case 'M': case 'm':
-///     case 'B': case 'b':
-///     case 'D': case 'd':
-///     case 'H': case 'h':
-///     case 'V': case 'v':
-///     case 'N': case 'n':
-///         return true;
-///     default:
-///         return false;
-///     }
-/// }
-/// ```
 fn is_ambig_nuc(c: u8) -> bool {
     b"URYSWKMBDHVN".contains(&c.to_ascii_uppercase())
 }
 
-impl RecordState {
+/// General counting fallback for [`data_line_counts`] when `checked` contains a non-`ACGT`
+/// nucleotide byte or a non-residue protein byte, following `CFastaReader::CheckDataLine`'s
+/// classification loop and `;` comment stop.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:730-750
+#[cold]
+#[inline(never)]
+fn data_line_counts_slow(checked: &[u8], is_nuc: bool) -> (usize, usize, usize) {
+    if checked.len() < 32 {
+        let (mut good, mut bad, mut ambig_nuc) = (0usize, 0usize, 0usize);
+        for &c in checked {
+            if c.is_ascii_alphabetic() || c == b'*' {
+                good += 1;
+                if is_nuc && is_ambig_nuc(c) {
+                    ambig_nuc += 1;
+                }
+            } else if c == b'-' {
+                good += 1;
+            } else if is_space(c) || c.is_ascii_digit() {
+            } else if c == b';' {
+                break;
+            } else {
+                bad += 1;
+            }
+        }
+        return (good, bad, ambig_nuc);
+    }
+    fn count(bytes: &[u8], test: impl Fn(u8) -> bool) -> usize {
+        // At most 70 bytes: the count fits a byte.
+        usize::from(
+            bytes
+                .iter()
+                .fold(0u8, |count, &c| count + u8::from(test(c))),
+        )
+    }
+    let checked = &checked[..find_first(checked, |c| c == b';').unwrap_or(checked.len())];
+    let good = |c: u8| c.is_ascii_alphabetic() | (c == b'*') | (c == b'-');
+    let goods = count(checked, good);
+    let bads = count(checked, |c| !(good(c) | is_space(c) | c.is_ascii_digit()));
+    let ambiguous = if is_nuc {
+        count(checked, |c| c.is_ascii_alphabetic() && is_ambig_nuc(c))
+    } else {
+        0
+    };
+    (goods, bads, ambiguous)
+}
+
+/// Counts good bytes (letters, `*`, `-`), bad bytes (neither good, white space, nor digit), and
+/// for nucleotide input ambiguous nucleotide letters over `checked` (at most 70 bytes) up to the
+/// first `;`, following `CFastaReader::CheckDataLine`. A line consisting solely of `A`/`C`/`G`/`T`
+/// (nucleotide, either case) or accepted protein residues returns `(checked.len(), 0, 0)` after
+/// one [`find_first`] scan; any other line uses [`data_line_counts_slow`]
+/// (`tests::data_line_counts_match_the_loop` compares against the byte-by-byte loop).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:719-750
+fn data_line_counts(checked: &[u8], is_nuc: bool) -> (usize, usize, usize) {
+    debug_assert!(checked.len() <= 70);
+    if is_nuc {
+        let is_acgt = |c: u8| {
+            let u = c & 0xdf;
+            (u == b'A') | (u == b'C') | (u == b'G') | (u == b'T')
+        };
+        if find_first(checked, |c| !is_acgt(c)).is_none() {
+            return (checked.len(), 0, 0);
+        }
+    } else if find_first(checked, |c| !Alphabet::Protein.is_residue(c)).is_none() {
+        return (checked.len(), 0, 0);
+    }
+    data_line_counts_slow(checked, is_nuc)
+}
+
+impl<S: ResidueStore> RecordState<S> {
     /// `ParseDefLine`: the title for the reader's checks
     /// (`CFastaDeflineReader::ParseDefline`), the ids (with `-parse_seqids`) or the
     /// generated local ID (`PostProcessIDs` without IDs), and the user object with the
     /// definition line.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:157-180,210-226
-    /// ```c++
-    ///     const size_t len = defline.length();
-    ///     if (len <= 1 ||
-    ///         NStr::IsBlank(defline.substr(1))) {
-    ///         return;
-    ///     }
-    ///
-    ///     if (defline[0] != '>') {
-    ///         NCBI_THROW2(CObjReaderParseException, eFormat,
-    ///             "Invalid defline. First character is not '>'", 0);
-    ///     }
-    ///
-    ///     // ignore spaces between '>' and the sequence ID
-    ///     size_t start;
-    ///     for(start = 1 ; start < len; ++start ) {
-    ///         if( ! isspace(defline[start]) ) {
-    ///             break;
-    ///         }
-    ///     }
-    ///
-    ///     size_t pos;
-    ///     size_t title_start = NPOS;
-    ///     if ((fFastaFlags & CFastaReader::fNoParseID)) {
-    ///         title_start = start;
-    ///     }
-    /// ...
-    ///     while (title_start < len
-    ///         &&  isspace((unsigned char)defline[title_start])) {
-    ///         ++title_start;
-    ///     }
-    ///
-    ///     if (title_start < len) {
-    ///         for (pos = title_start + 1;  pos < len;  ++pos) {
-    ///             if ((unsigned char)defline[pos] < ' ') {
-    ///             break;
-    ///             }
-    ///         }
-    ///         // Parse the title elsewhere - after the molecule has been deduced
-    ///         data.titles.push_back(
-    ///             SLineTextAndLoc(
-    ///                 defline.substr(title_start, pos - title_start), lineNumber));
-    ///     }
-    /// }
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:566-574,591-603
-    /// ```c++
-    /// void CFastaReader::ParseDefLine(const TStr& s, ILineErrorListener * pMessageListener)
-    /// {
-    ///     SDefLineParseInfo parseInfo;
-    ///     x_SetDeflineParseInfo(parseInfo);
-    ///
-    ///     CFastaDeflineReader::SDeflineData data;
-    ///     CFastaDeflineReader::ParseDefline(s, parseInfo, data, pMessageListener, m_fIdCheck);
-    ///
-    ///     m_CurrentSeqTitles = std::move(data.titles);
-    /// ...
-    ///     PostProcessIDs(data.ids, s, data.has_range, data.range_start, data.range_end);
-    ///
-    ///     m_BestID = FindBestChoice(GetIDs(), CSeq_id::BestRank);
-    ///     FASTA_PROGRESS("Processing Seq-id: " <<
-    ///         ( m_BestID ? m_BestID->AsFastaString() : string("UNKNOWN") ) );
-    ///
-    ///     if ( !TestFlag(fNoUserObjs) ) {
-    ///         // store the raw defline in a User-object for reference
-    ///         CRef<CSeqdesc> desc(new CSeqdesc);
-    ///         desc->SetUser().SetType().SetStr("CFastaReader");
-    ///         desc->SetUser().AddField("DefLine", NStr::PrintableString(s));
-    ///         m_CurrentSeq->SetDescr().Set().push_back(desc);
-    ///     }
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:626-628
-    /// ```c++
-    ///     if (defline_ids.empty()) {
-    ///         GenerateID();
-    ///     }
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:466-474
-    /// ```c++
-    /// CRef<CSeq_id> CSeqIdGenerator::GenerateID(const string& defline, const bool advance)
-    /// {
-    ///     CRef<CSeq_id> seq_id(new CSeq_id);
-    ///     auto n = m_Counter.load();
-    ///     if (advance)
-    ///         m_Counter++;
-    ///
-    ///     if (m_Prefix.empty()  &&  m_Suffix.empty()) {
-    ///         seq_id->SetLocal().SetId(n);
-    /// ```
     /// `defline` starts with `>` except for an empty line (`BufferedLineReader`'s module
     /// comment), which returns before the test of its first character. With `fForceType`
     /// the molecule is not set here; without it (`Molecule::Guessed`) the ids set it
@@ -1207,35 +1289,6 @@ impl RecordState {
             let mut title_start = start;
             if self.flags.parse_ids {
                 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:181-207
-                // ```c++
-                //     else
-                //     {
-                //         pos = start;
-                //         while (pos < len && defline[pos] > ' ') {
-                //             pos++;
-                //         }
-                //
-                //         if ( ! (fFastaFlags & CFastaReader::fDisableParseRange) ) {
-                //             range_len = ParseRange(defline.substr(start, pos - start),
-                //                     data.range_start, data.range_end, pMessageListener);
-                //         }
-                //
-                //         auto id_string = defline.substr(start, pos - start - range_len);
-                //         if (NStr::IsBlank(id_string)) {
-                //             NCBI_THROW2(CObjReaderParseException, eFormat,
-                //                 "Unable to locate sequence id in definition line", 0);
-                //         }
-                //
-                //         title_start = pos;
-                //         x_ProcessIDs(id_string,
-                //                 info,
-                //                 data.ids,
-                //                 pMessageListener,
-                //                 fn_idcheck);
-                //
-                //         data.has_range = (range_len>0);
-                //     }
-                // ```
                 // `defline[pos]` is a `char`, signed on the platforms makeblastdb is
                 // compared with (x86-64): a byte from 0x80 up is below ' ' and ends the id.
                 let mut pos = start;
@@ -1269,9 +1322,7 @@ impl RecordState {
             if title_start < len {
                 let end = title_start
                     + 1
-                    + defline[title_start + 1..]
-                        .iter()
-                        .position(|&byte| byte < b' ')
+                    + find_first(&defline[title_start + 1..], |byte| byte < b' ')
                         .unwrap_or(len - title_start - 1);
                 self.titles.push(LineText {
                     text: defline[title_start..end].to_vec(),
@@ -1280,29 +1331,11 @@ impl RecordState {
         }
         if self.flags.parse_ids {
             // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:576-583
-            // ```c++
-            //     if (data.ids.empty()) {
-            //         if (TestFlag(fRequireID)) {
-            //             // No [usable] IDs
-            //             FASTA_ERROR(LineNumber(),
-            //                 "CFastaReader: Defline lacks a proper ID around line " << LineNumber(),
-            //                 CObjReaderParseException::eNoIDs );
-            //         }
-            //     }
-            // ```
             // The ids are empty only for a definition line that is blank after its `>`
             // (`ParseDefline` returns before it reads ids); without `fRequireID` (the mask
             // reader) `PostProcessIDs` generates the record's id.
             //
             // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:584-589
-            // ```c++
-            //     else if (!TestFlag(fForceType)) {
-            //         CSeq_inst::EMol mol;
-            //         if (xSetSeqMol(data.ids, mol)) {
-            //             m_CurrentSeq->SetInst().SetMol(mol);
-            //         }
-            //     }
-            // ```
             if !self.ids.is_empty() && self.flags.molecule == Molecule::Guessed {
                 self.mol = mol_of_ids(&self.ids, warn);
             }
@@ -1321,34 +1354,6 @@ impl RecordState {
                 *id_counter += 1;
             }
             // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-644
-            // ```c++
-            // void CFastaReader::PostProcessIDs(
-            //     const CBioseq::TId& defline_ids,
-            //     const string& /*defline*/,
-            //     const bool has_range,
-            //     const TSeqPos range_start,
-            //     const TSeqPos range_end)
-            // {
-            //     if (defline_ids.empty()) {
-            //         GenerateID();
-            //     }
-            //     else {
-            //         SetIDs() = defline_ids;
-            //     }
-            //
-            //     if (has_range) {
-            //         auto old_id = FindBestChoice(GetIDs(), CSeq_id::BestRank);
-            //         // generate a new ID, and record its relation to the given one(s).
-            //         SetIDs().clear();
-            //         GenerateID();
-            //
-            //         CRef<CSeq_align> align = xCreateAlignment(old_id,
-            //             GetIDs().front(), range_start, range_end);
-            //
-            //         m_CurrentSeq->SetInst().SetHist().SetAssembly().push_back(align);
-            //     }
-            // }
-            // ```
             // The alignment is kept as its other id (`CBioseq::GetNonLocalId` reads it).
             if has_range {
                 let old_id = find_best(&self.ids, best_rank_score).cloned();
@@ -1367,72 +1372,8 @@ impl RecordState {
     }
 
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:710-771
-    /// ```c++
-    /// void CFastaReader::CheckDataLine(
-    ///     const TStr& s, ILineErrorListener * pMessageListener)
-    /// {
-    ///     // make sure the first data line has at least SOME resemblance to
-    ///     // actual sequence data.
-    ///     if (TestFlag(fSkipCheck)  ||  ! m_SeqData.empty() ) {
-    ///         return;
-    ///     }
-    ///     const bool bIgnoreHyphens = TestFlag(fHyphensIgnoreAndWarn);
-    ///     size_t good = 0, bad = 0;
-    ///     // in case the data has huge sequences all on the first line we do need
-    ///     // a cutoff and "70" seems reasonable since it's the default width of
-    ///     // CFastaOstream (as of 2017-03-09)
-    ///     size_t len_to_check = min(s.length(),
-    ///                               static_cast<size_t>(70));
-    ///     const bool bIsNuc = (
-    ///         ( TestFlag(fAssumeNuc) && TestFlag(fForceType) ) ||
-    ///         ( m_CurrentSeq && m_CurrentSeq->IsSetInst() &&
-    ///           m_CurrentSeq->GetInst().IsSetMol() &&  m_CurrentSeq->IsNa() ) );
-    ///     size_t ambig_nuc = 0;
-    ///     for (size_t pos = 0;  pos < len_to_check;  ++pos) {
-    ///         unsigned char c = s[pos];
-    ///         if (s_ASCII_IsAlpha(c) ||  c == '*') {
-    ///             ++good;
-    ///             if( bIsNuc && s_ASCII_IsAmbigNuc(c) ) {
-    ///                 ++ambig_nuc;
-    ///             }
-    ///         } else if( c == '-' ) {
-    ///             if( ! bIgnoreHyphens ) {
-    ///                 ++good;
-    ///             }
-    ///             // if bIgnoreHyphens == true, the "hyphens are ignored" warning
-    ///             // will be triggered elsewhere
-    ///         } else if (isspace(c)  ||  (c >= '0' && c <= '9')) {
-    ///             // treat whitespace and digits as neutral
-    ///         } else if (c == ';') {
-    ///             break; // comment -- ignore rest of line
-    ///         } else {
-    ///             ++bad;
-    ///         }
-    ///     }
-    ///     if (bad >= good / 3  &&
-    ///         (len_to_check > 3  ||  good == 0  ||  bad > good))
-    ///     {
-    ///         FASTA_ERROR( LineNumber(),
-    ///             "CFastaReader: Near line " << LineNumber()
-    ///             << ", there's a line that doesn't look like plausible data, "
-    ///             "but it's not marked as defline or comment.",
-    ///             CObjReaderParseException::eFormat);
-    ///     }
-    ///     // warn if more than a certain percentage is ambiguous nucleotides
-    ///     const static size_t kWarnPercentAmbiguous = 40; // e.g. "40" means "40%"
-    ///     const size_t percent_ambig = (good == 0)?100:((ambig_nuc * 100) / good);
-    ///     if( len_to_check > 3 && percent_ambig > kWarnPercentAmbiguous ) {
-    ///         FASTA_WARNING(LineNumber(),
-    ///             "FASTA-Reader: Start of first data line in seq is about "
-    ///             << percent_ambig << "% ambiguous nucleotides (shouldn't be over "
-    ///             << kWarnPercentAmbiguous << "%)",
-    ///             ILineError::eProblem_TooManyAmbiguousResidues,
-    ///             "first data line");
-    ///     }
-    /// }
-    /// ```
     /// `bIgnoreHyphens` is false: a hyphen counts as good. `bIsNuc` is true for nucleotide
-    /// input (`fAssumeNuc | fForceType`). The warning about ambiguous nucleotides is an
+    /// input (`fAssumeNuc` with `fForceType`). The warning about ambiguous nucleotides is an
     /// ignored problem of makeblastdb.
     #[inline(always)]
     fn check_data_line(
@@ -1441,28 +1382,11 @@ impl RecordState {
         line_number: u64,
         warn: ReaderWarn<'_>,
     ) -> Result<(), ParseError> {
-        if !self.seq_data.is_empty() {
+        if !self.residues.is_empty() {
             return Ok(());
         }
-        let is_nuc = self.is_nuc();
-        let (mut good, mut bad, mut ambig_nuc) = (0usize, 0usize, 0usize);
         let len_to_check = s.len().min(70);
-        for &c in &s[..len_to_check] {
-            if c.is_ascii_alphabetic() || c == b'*' {
-                good += 1;
-                if is_nuc && is_ambig_nuc(c) {
-                    ambig_nuc += 1;
-                }
-            } else if c == b'-' {
-                good += 1;
-            } else if is_space(c) || c.is_ascii_digit() {
-                // White space and digits are neutral.
-            } else if c == b';' {
-                break;
-            } else {
-                bad += 1;
-            }
-        }
+        let (good, bad, ambig_nuc) = data_line_counts(&s[..len_to_check], self.is_nuc());
         if bad >= good / 3 && (len_to_check > 3 || good == 0 || bad > good) {
             return Err(ParseError::fasta_error(
                 ErrCode::Format,
@@ -1496,105 +1420,12 @@ impl RecordState {
     /// line as read (`(*GetLineReader()).length()`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:774-782,816-816,938-1016
-    /// ```c++
-    /// void CFastaReader::ParseDataLine(
-    ///     const TStr& s, ILineErrorListener * pMessageListener)
-    /// {
-    ///     if( NStr::StartsWith(s, ">?") ) {
-    ///         ParseGapLine(s, pMessageListener);
-    ///         return;
-    ///     }
-    ///
-    ///     CheckDataLine(s, pMessageListener);
-    /// ...
-    ///     m_SeqData.resize(m_CurrentPos + s_len);
-    /// ...
-    ///         switch(char_type) {
-    ///         case eCharType_NormalNonGap:
-    ///             CloseGap(pos == 0);
-    ///             m_SeqData[m_CurrentPos] = c;
-    ///             CloseMask();
-    ///             ++m_CurrentPos;
-    ///             break;
-    ///         case eCharType_MaskedNonGap:
-    ///             CloseGap(pos == 0);
-    ///             m_SeqData[m_CurrentPos] = s_ASCII_MustBeLowerToUpper(c);
-    ///             OpenMask();
-    ///             ++m_CurrentPos;
-    ///             break;
-    ///         case eCharType_Gap: {
-    ///             CloseMask();
-    ///             // open a gap
-    ///
-    ///             size_t pos2 = pos + 1;
-    ///             while( pos2 < s_len && s[pos2] == c ) {
-    ///                 ++pos2;
-    ///             }
-    ///             _ASSERT(pos2 <= s_len);
-    ///             m_CurrentGapLength += pos2 - pos;
-    ///             m_CurrentGapChar = toupper(c);
-    ///             pos = pos2 - 1; // `- 1` compensates for the `++pos` in the `for`
-    ///             break;
-    ///         }
-    ///         case eCharType_JustIgnore:
-    ///             break;
-    ///         case eCharType_HyphenToIgnoreAndWarn:
-    ///             bIgnorableHyphenSeen = true;
-    ///             break;
-    ///         case eCharType_Comment:
-    ///             // artificially advance pos to the end to break the pos loop
-    ///             pos = s_len;
-    ///             break;
-    ///         case eCharType_Bad:
-    ///             if( bad_pos_line_num < 0 ) {
-    ///                 bad_pos_line_num = LineNumber();
-    ///             }
-    ///             bad_pos_vec.push_back(pos);
-    ///             break;
-    ///         default:
-    ///             _TROUBLE;
-    ///         }
-    ///     }
-    ///
-    ///     m_SeqData.resize(m_CurrentPos);
-    ///
-    ///     if( bIgnorableHyphenSeen ) {
-    ///         _ASSERT( bHyphensIgnoreAndWarn );
-    ///         FASTA_WARNING_EX(LineNumber(),
-    ///             "CFastaReader: Hyphens are invalid and will be ignored around line " << LineNumber(),
-    ///             ILineError::eProblem_IgnoredResidue,
-    ///             kEmptyStr, kEmptyStr, "-" );
-    ///     }
-    ///
-    ///     // before throwing, be sure that we're in a valid state so that callers can
-    ///     // parse multiple lines and get the invalid residues in all of them.
-    ///
-    ///     if( ! bad_pos_vec.empty() ) {
-    ///         if (TestFlag(fValidate)) {
-    ///                         NCBI_THROW2(CBadResiduesException, eBadResidues,
-    ///                 "CFastaReader: There are invalid " + x_NucOrProt() + "residue(s) in input sequence",
-    ///                 CBadResiduesException::SBadResiduePositions( m_BestID, bad_pos_vec, bad_pos_line_num ) );
-    ///         } else {
-    ///             stringstream warn_strm;
-    ///             warn_strm << "FASTA-Reader: Ignoring invalid " << x_NucOrProt()
-    ///                 << "residues at position(s): ";
-    ///             CBadResiduesException::SBadResiduePositions(
-    ///                 m_BestID, bad_pos_vec, bad_pos_line_num ).ConvertBadIndexesToString(warn_strm);
-    ///
-    ///             FASTA_WARNING(0,
-    ///                 warn_strm.str(),
-    ///                 ILineError::eProblem_InvalidResidue,
-    ///                 kEmptyStr );
-    ///         }
-    ///     }
-    /// }
-    /// ```
-    /// The character switch is quoted at `char_actions`. `m_SeqData.resize(m_CurrentPos +
-    /// s_len)` makes the string's length the residues before the line plus the line's
-    /// length while the line is read; `x_CloseGap` reads that length (`close_gap`). The
-    /// fast copy of `fSkipCheck` is not taken (no `fSkipCheck`). `x_NucOrProt()` is empty:
-    /// the molecule is set only in `AssembleSeq`.
-    fn parse_data_line<const MASK_FROM_FASTA: bool>(
+    /// The character switch is cited at `char_actions`. `m_SeqData` is resized to
+    /// `m_CurrentPos` plus `s_len`, which makes the string's length the residues before the line
+    /// plus the line's length while the line is read; `x_CloseGap` reads that length (`close_gap`).
+    /// The fast copy of `fSkipCheck` is not taken (no `fSkipCheck`). `x_NucOrProt()` is empty: the
+    /// molecule is set only in `AssembleSeq`.
+    fn parse_data_line<const MASKS: bool, const MASK_FROM_FASTA: bool>(
         &mut self,
         s: &[u8],
         raw_length: usize,
@@ -1615,14 +1446,15 @@ impl RecordState {
         self.check_data_line(s, line_number, warn)?;
 
         // `fParseGaps` is set only for nucleotide input (`ReaderFlags`).
-        let actions = if !self.is_nuc() {
-            &PROTEIN_ACTIONS
+        let alphabet = if !self.is_nuc() {
+            Alphabet::Protein
         } else if self.flags.parse_gaps {
-            &NUCLEOTIDE_GAP_ACTIONS
+            Alphabet::NucleotideGaps
         } else {
-            &NUCLEOTIDE_ACTIONS
+            Alphabet::Nucleotide
         };
-        let seq_data_length = self.seq_data.len() + s.len();
+        let actions = alphabet.actions();
+        let seq_data_length = self.residues.len() + s.len();
         self.bad_positions.clear();
         let mut pos = 0;
         while pos < s.len() {
@@ -1631,35 +1463,41 @@ impl RecordState {
                 SPACE => {}
                 COMMENT => break,
                 GAP => {
-                    if MASK_FROM_FASTA {
+                    if MASKS {
                         self.close_mask();
                     }
                     let run = 1 + s[pos + 1..]
                         .iter()
                         .position(|&byte| byte != c)
                         .unwrap_or(s.len() - pos - 1);
-                    // `m_CurrentGapLength += pos2 - pos`, a `TSeqPos`.
+                    // `m_CurrentGapLength` grows by `pos2` minus `pos`, a `TSeqPos`.
                     self.current_gap_length = self.current_gap_length.wrapping_add(run as u32);
                     pos += run - 1;
                 }
                 BAD => self.bad_positions.push(pos as u32),
-                _ => {
+                residue => {
                     self.close_gap(pos == 0, seq_data_length, raw_length);
                     // The residues that follow are stored at once (LOSAT's speed: no gap
                     // is open after the first one).
-                    let run = 1 + s[pos + 1..]
-                        .iter()
-                        .position(|&byte| actions[byte as usize] < RESIDUE_MIN)
-                        .unwrap_or(s.len() - pos - 1);
-                    if MASK_FROM_FASTA {
+                    let run = 1 + alphabet.residue_run(&s[pos + 1..]);
+                    debug_assert!(run >= 1);
+                    if MASKS {
                         self.mask_run(&s[pos..pos + run]);
                     }
-                    self.seq_data
-                        .extend(s[pos..pos + run].iter().map(|&byte| actions[byte as usize]));
+                    if run == 1 {
+                        self.residues.push_one(residue);
+                    } else {
+                        self.residues.push_run(&s[pos..pos + run], actions);
+                    }
                     pos += run - 1;
                 }
             }
             pos += 1;
+        }
+        // NCBI resizes `m_SeqData` to the `TSeqPos` position `m_CurrentPos` (fasta.cpp:985): past
+        // 2^32 residues the string keeps those written since the position last wrapped.
+        if self.residues.len() as u64 >= self.seq_pos_modulus {
+            self.wrap_seq_data();
         }
 
         if !self.bad_positions.is_empty() {
@@ -1675,9 +1513,19 @@ impl RecordState {
         Ok(())
     }
 
+    /// The residues of a record past `seq_pos_modulus` (2^32) of them: those since the count
+    /// last wrapped, the last (count modulo 2^32), as NCBI's `m_SeqData` after a data line.
+    /// `CheckDataLine` then tests the next line again where none are left, as NCBI's does
+    /// for an empty `m_SeqData`.
+    #[cold]
+    fn wrap_seq_data(&mut self) {
+        let kept = (self.residues.len() as u64 % self.seq_pos_modulus) as usize;
+        self.residues.keep_last(kept);
+    }
+
     /// `bIsNuc` of `ParseDataLine` and of `CheckDataLine`: `fAssumeNuc` (with `fForceType`),
     /// or, without `fForceType`, a `Seq-inst.mol` of `na` that the ids set (`ParseDefLine`).
-    /// The two tests agree for every caller's flags (quoted at `check_data_line` and at the
+    /// The two tests agree for every caller's flags (cited at `check_data_line` and at the
     /// action tables).
     fn is_nuc(&self) -> bool {
         match self.flags.molecule {
@@ -1687,44 +1535,22 @@ impl RecordState {
         }
     }
 
-    /// `GetCurrentPos(ePosWithGapsAndSegs)` (no `fInSegSet`, so `m_SegmentBase` is 0), a
+    /// `GetCurrentPos` with `ePosWithGapsAndSegs` (no `fInSegSet`, so `m_SegmentBase` is 0), a
     /// `TSeqPos`.
     fn current_pos_with_gaps(&self) -> u32 {
-        (self.seq_data.len() as u64 + self.total_gap_length) as u32
+        (self.residues.len() as u64 + self.total_gap_length) as u32
     }
 
     /// `OpenMask` and `CloseMask` of the residues of `run`, which are about to be stored: a
     /// lower case letter is `eCharType_MaskedNonGap` (`OpenMask`), any other residue
     /// `eCharType_NormalNonGap` (`CloseMask`, before the position moves past it).
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:944-955
-    /// ```c++
-    ///         case eCharType_NormalNonGap:
-    ///             CloseGap(pos == 0);
-    ///             m_SeqData[m_CurrentPos] = c;
-    ///             CloseMask();
-    ///             ++m_CurrentPos;
-    ///             break;
-    ///         case eCharType_MaskedNonGap:
-    ///             CloseGap(pos == 0);
-    ///             m_SeqData[m_CurrentPos] = s_ASCII_MustBeLowerToUpper(c);
-    ///             OpenMask();
-    ///             ++m_CurrentPos;
-    ///             break;
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:939-955
     /// NCBI reference (598d8ae6): c++/include/objtools/readers/fasta.hpp:494-500
-    /// ```c++
-    /// inline
-    /// void CFastaReader::OpenMask()
-    /// {
-    ///     if (m_MaskRangeStart == kInvalidSeqPos  &&  m_CurrentMask.NotEmpty()) {
-    ///         x_OpenMask();
-    ///     }
-    /// }
-    /// ```
     /// `CMaskFromFasta` keeps its own copy of each interval (`x_OpenMask`, `x_CloseMask`,
-    /// quoted at `close_mask`). Only `parse_data_line::<true>` (convert2blastmask) calls it,
-    /// once for each run of residues, so it is not cold: the other readers' instance has no call.
+    /// cited at `close_mask`). Only `parse_data_line` with `MASKS` (convert2blastmask,
+    /// makembindex) calls it, once for each run of residues, so it is not cold: the other
+    /// readers' instance has no call.
     fn mask_run(&mut self, run: &[u8]) {
         let base = self.current_pos_with_gaps();
         for (i, byte) in run.iter().enumerate() {
@@ -1744,22 +1570,10 @@ impl RecordState {
     /// `CloseMask()`: the open interval ends before the current position.
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:94-105
-    /// ```c++
-    ///     // hack to deal with fasta format
-    ///     virtual void x_OpenMask(void) {
-    ///         CFastaReader::x_OpenMask();
-    ///         m_from = GetCurrentPos(ePosWithGapsAndSegs);
-    ///     }
-    ///
-    ///     virtual void x_CloseMask(void) {
-    ///         CFastaReader::x_CloseMask();
-    ///         m_hasMask = true;
-    ///         m_mask.push_back(CMaskWriter::TMaskedInterval(m_from,
-    ///                                  GetCurrentPos(ePosWithGapsAndSegs)-1));
-    ///     }
-    /// ```
-    /// (`CFastaReader::x_CloseMask` adds the same interval to `m_CurrentMask`, which
-    /// convert2blastmask does not read.)
+    /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1079-1092
+    /// (convert2blastmask keeps its own copy of the interval; `CFastaReader::x_CloseMask` adds
+    /// the same interval to `m_CurrentMask`, the location of `SaveMask` that makembindex
+    /// reads.)
     fn close_mask(&mut self) {
         if let Some(start) = self.mask_start.take() {
             let end = self.current_pos_with_gaps().wrapping_sub(1);
@@ -1771,31 +1585,11 @@ impl RecordState {
     /// `from - to` (`parse_data_line` then reads a residue `A` in its place).
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:76-92
-    /// ```c++
-    ///     // hack to deal with interval format
-    ///     virtual void ParseDataLine(const TStr &s,
-    ///         ILineErrorListener * pMessageListener)
-    ///     {
-    ///         if (s[0] >= '0' && s[0] <= '9' && s.find('-') > 0) {
-    ///             string s1, s2;
-    ///             NStr::SplitInTwo(s,"-",s1,s2);
-    ///             m_hasMask = true;
-    ///             m_mask.push_back(CMaskWriter::TMaskedInterval(
-    ///                                  NStr::StringToUInt(NStr::TruncateSpaces(s1)),
-    ///                                  NStr::StringToUInt(NStr::TruncateSpaces(s2))));
-    ///             // fake a sequence data to make CFastaReader happy
-    ///             CFastaReader::ParseDataLine("A", pMessageListener);
-    ///         } else {
-    ///             CFastaReader::ParseDataLine(s, pMessageListener);
-    ///         }
-    ///     }
-    /// ```
-    /// `s.find('-')` is never 0 after a digit (`npos` without one), so every such line is an
-    /// interval: without `-` the second number is the empty string, an error. GCC evaluates
-    /// the two conversions from the right: the second number's error is the one reported
-    /// (convert2blastmask 2.17.0: `1abc` reports `''`, `0x10 - 5` reports `'0x10'`). `s` is
-    /// the line without its spaces at both ends (`ReadOneSeq`, quoted at
-    /// `FastaReader::read_one_seq`).
+    /// The `find` of a hyphen in `s` is never 0 after a digit (`npos` without one), so every such
+    /// line is an interval: without `-` the second number is the empty string, an error. GCC
+    /// evaluates the two conversions from the right: the second number's error is the one reported
+    /// (convert2blastmask 2.17.0: `1abc` reports `''`, `0x10 - 5` reports `'0x10'`). `s` is the
+    /// line without its spaces at both ends (`ReadOneSeq`, cited at `FastaReader::read_one_seq`).
     #[cold]
     fn parse_interval(&mut self, s: &[u8]) -> Result<(), ReadError> {
         let (s1, s2) = match s.iter().position(|&byte| byte == b'-') {
@@ -1814,53 +1608,18 @@ impl RecordState {
     /// is a protein (`IsAa()`; a `mol` of `not-set`, for a record without residues, is not).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1575-1610
-    /// ```c++
-    ///     if (inst.IsSetMol()) {
-    ///         if (inst.GetMol() == CSeq_inst::eMol_na && !m_SeqData.empty()) {
-    ///             sRefineNaMol(m_SeqData.data(),
-    ///                     m_SeqData.data() + min(m_SeqData.length(), SIZE_TYPE(4096)),
-    ///                     *m_CurrentSeq);
-    ///         }
-    ///         return;
-    ///     }
-    ///
-    ///     if (m_SeqData.empty()) {
-    ///         // Nothing else to go on, but that's OK (no sequence to worry
-    ///         // about encoding); however, Seq-inst.mol is still mandatory.
-    ///         inst.SetMol(CSeq_inst::eMol_not_set);
-    ///         return;
-    ///     }
-    ///
-    ///
-    ///     // Do the residue frequencies suggest a specific type?
-    ///     SIZE_TYPE length = min(m_SeqData.length(), SIZE_TYPE(4096));
-    ///     const auto& data = m_SeqData.data();
-    ///     switch (CFormatGuess::SequenceType(data, length, strictness)) {
-    ///     case CFormatGuess::eNucleotide:
-    ///     {
-    ///         if (!sRefineNaMol(data, data+length, *m_CurrentSeq)) {
-    ///             inst.SetMol(CSeq_inst::eMol_na);
-    ///         }
-    ///         return;
-    ///     }
-    ///     case CFormatGuess::eProtein:     inst.SetMol(CSeq_inst::eMol_aa);  return;
-    ///     default:
-    ///         if (default_mol == CSeq_inst::eMol_not_set) {
-    ///             NCBI_THROW2(CObjReaderParseException, eAmbiguous,
-    ///                         "CFastaReader: Unable to determine sequence type (is it nucleotide? protein?) around line " + NStr::NumericToString(LineNumber()),
-    ///                         LineNumber());
-    /// ```
     /// (`sRefineNaMol` makes an `na` a `dna` or an `rna`, which is not a protein either; no
     /// caller sets `fStrictGuess` or `fLaxGuess`.)
     fn assign_mol_type(&self, line_number: u64) -> Result<bool, ParseError> {
         if let Some(is_aa) = self.mol {
             return Ok(is_aa);
         }
-        if self.seq_data.is_empty() {
+        let letters = self.residues.letters();
+        if letters.is_empty() {
             return Ok(false);
         }
-        let length = self.seq_data.len().min(4096);
-        match sequence_type(&self.seq_data[..length]) {
+        let length = letters.len().min(4096);
+        match sequence_type(&letters[..length]) {
             Some(is_aa) => Ok(is_aa),
             None => Err(ParseError::new(
                 Thrower::AssignMolType,
@@ -1873,83 +1632,13 @@ impl RecordState {
         }
     }
 
-    /// `CloseGap(atStartOfLine)`: ends the run of hyphens, if one is open.
+    /// `CloseGap` with `atStartOfLine`: ends the run of hyphens, if one is open.
     /// `seq_data_length` is `m_SeqData.length()` (see `parse_data_line`; outside a data
     /// line it is the number of residues), `line_length` the length of the reader's
     /// current line.
     ///
     /// NCBI reference (598d8ae6): c++/include/objtools/readers/fasta.hpp:284-289
-    /// ```c++
-    ///     void CloseGap(bool atStartOfLine=false, ILineErrorListener* pMessageListener = nullptr) {
-    ///         if (m_CurrentGapLength > 0) {
-    ///             x_CloseGap(m_CurrentGapLength, atStartOfLine, pMessageListener);
-    ///             m_CurrentGapLength = 0;
-    ///         }
-    ///     }
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1018-1077
-    /// ```c++
-    /// void CFastaReader::x_CloseGap(
-    ///     TSeqPos len, bool atStartOfLine, ILineErrorListener * /*pMessageListener*/)
-    /// {
-    ///     _ASSERT(len > 0  &&  TestFlag(fParseGaps));
-    ///
-    ///     if (m_CurrentGapLength < m_gapNmin)
-    ///     {
-    ///         // the run of N is too short to be assumed as a gap, put N as is.
-    ///         m_SeqData.resize(m_SeqData.size() + m_CurrentGapLength, 'X');
-    ///         memset(&m_SeqData.at(m_CurrentPos), m_CurrentGapChar, m_CurrentGapLength);
-    ///         m_CurrentPos += m_CurrentGapLength;
-    ///         return;
-    ///     }
-    ///
-    ///     if (TestFlag(fAligning)) {
-    ///         TSeqPos pos = GetCurrentPos(ePosWithGapsAndSegs);
-    ///         m_Starts[pos + m_Offset][m_Row] = CFastaAlignmentBuilder::kNoPos;
-    ///         m_Offset += len;
-    ///         m_Starts[pos + m_Offset][m_Row] = pos;
-    ///     } else {
-    ///         TSeqPos pos = GetCurrentPos(eRawPos);
-    ///         SGap::EKnownSize eKnownSize = SGap::eKnownSize_Yes;
-    ///         if (len == m_gap_Unknown_length)
-    ///         {
-    ///             eKnownSize = SGap::eKnownSize_No;
-    ///             //len = 0;
-    ///         }
-    ///         else
-    ///         {
-    ///             // Special case -- treat a lone hyphen at the end of a line as
-    ///             // a gap of unknown length.
-    ///             // (do NOT treat a lone 'N' or 'X' as unknown length)
-    ///             if (len == 1 && m_CurrentGapChar == '-' ) {
-    ///                 TSeqPos l = m_SeqData.length();
-    ///                 if ((l == pos) || (l == pos + (*GetLineReader()).length() && atStartOfLine)) {
-    ///                     //and it's not the first col of the line
-    ///                     len = 0;
-    ///                     eKnownSize = SGap::eKnownSize_No;
-    ///                 }
-    ///             }
-    ///         }
-    ///
-    ///         const auto cit = m_GapsizeToLinkageEvidence.find(len);
-    ///         const auto& gap_linkage_evidence =
-    ///             (cit != m_GapsizeToLinkageEvidence.end()) ?
-    ///             cit->second :
-    ///             m_DefaultLinkageEvidence;
-    ///
-    ///         TGapRef pGap( new SGap(
-    ///             pos, len,
-    ///             eKnownSize,
-    ///             LineNumber(),
-    ///             m_gap_type,
-    ///             gap_linkage_evidence));
-    ///
-    ///         m_Gaps.push_back(pGap);
-    ///         m_TotalGapLength += len;
-    ///         m_CurrentGapLength = 0;
-    ///     }
-    /// }
-    /// ```
     /// `m_gapNmin` and `m_gap_Unknown_length` are 0 (`SetMinGaps` is not called), the
     /// reader is not aligning, and the gap character is always `-`. So a lone hyphen is a
     /// gap of unknown length (length 0) when it is closed by the end of the record or by
@@ -1961,132 +1650,34 @@ impl RecordState {
             return;
         }
         let mut len = u64::from(self.current_gap_length);
-        let pos = self.seq_data.len();
+        let pos = self.residues.len();
+        // `l` is the `TSeqPos` of `m_SeqData.length()` and `pos` the wrapped `m_CurrentPos`;
+        // `pos + length()` is a `size_t` sum.
+        let l = seq_data_length as u64 % self.seq_pos_modulus;
+        let pos_wrapped = pos as u64 % self.seq_pos_modulus;
         if len == 1
-            && (seq_data_length == pos
-                || (seq_data_length == pos + line_length && at_start_of_line))
+            && (l == pos_wrapped || (l == pos_wrapped + line_length as u64 && at_start_of_line))
         {
             len = 0;
         }
         self.gaps.push(Gap {
             position: pos,
             length: len,
+            mods: false,
         });
         self.total_gap_length += len;
         self.current_gap_length = 0;
     }
 
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1094-1184,1342-1349
-    /// ```c++
-    /// bool CFastaReader::ParseGapLine(
-    ///     const TStr& line, ILineErrorListener * pMessageListener)
-    /// {
-    ///     _ASSERT( NStr::StartsWith(line, ">?") );
-    ///
-    ///     // just in case there's a gap before this one,
-    ///     // even though somewhat unusual
-    ///     CloseGap();
-    ///
-    ///     // sRemainingLine will hold the part of the line left to parse
-    ///     TStr sRemainingLine = line.substr(2);
-    ///     NStr::TruncateSpacesInPlace(sRemainingLine);
-    ///
-    ///     const TSeqPos uPos = GetCurrentPos(eRawPos);
-    ///
-    ///     // check if size is unknown
-    ///     SGap::EKnownSize eIsKnown = SGap::eKnownSize_Yes;
-    ///     if( NStr::StartsWith(sRemainingLine, "unk") ) {
-    ///         eIsKnown = SGap::eKnownSize_No;
-    ///         sRemainingLine = sRemainingLine.substr(3);
-    ///         NStr::TruncateSpacesInPlace(sRemainingLine, NStr::eTrunc_Begin);
-    ///     }
-    ///
-    ///     // extract the gap size
-    ///     TSeqPos uGapSize = 0;
-    ///     {
-    ///         // find how many digits in number
-    ///         TStr::size_type uNumDigits = 0;
-    ///         while( uNumDigits != sRemainingLine.size() &&
-    ///                ::isdigit(sRemainingLine[uNumDigits]) )
-    ///         {
-    ///             ++uNumDigits;
-    ///         }
-    ///         TStr sDigits = sRemainingLine.substr(
-    ///             0, uNumDigits);
-    ///         uGapSize = NStr::StringToUInt(sDigits, NStr::fConvErr_NoThrow);
-    ///         if( uGapSize <= 0 ) {
-    ///             FASTA_WARNING(LineNumber(),
-    ///                 "CFastaReader: Bad gap size at line " << LineNumber(),
-    ///                 ILineError::eProblem_NonPositiveLength,
-    ///                 "gapline" );
-    ///             // try to continue the best we can
-    ///             uGapSize = 1;
-    ///         }
-    ///         sRemainingLine = sRemainingLine.substr(sDigits.length());
-    ///         NStr::TruncateSpacesInPlace(sRemainingLine, NStr::eTrunc_Begin);
-    ///     }
-    ///
-    ///     // extract the raw key-value pairs for the gap
-    ///     typedef multimap<TStr, TStr> TModKeyValueMultiMap;
-    ///     TModKeyValueMultiMap modKeyValueMultiMap;
-    ///     while( ! sRemainingLine.empty() ) {
-    ///         TStr::size_type uOpenBracketPos = TStr::npos;
-    ///         if ( NStr::StartsWith(sRemainingLine, "[") ) {
-    ///             uOpenBracketPos = 0;
-    ///         }
-    ///         TStr::size_type uPosOfEqualSign = TStr::npos;
-    ///         if( uOpenBracketPos != TStr::npos ) {
-    ///             // uses "1" to skip the '['
-    ///             uPosOfEqualSign = sRemainingLine.find('=', uOpenBracketPos + 1);
-    ///         }
-    ///         TStr::size_type uCloseBracketPos = TStr::npos;
-    ///         if( uPosOfEqualSign != TStr::npos ) {
-    ///             uCloseBracketPos = sRemainingLine.find(']', uPosOfEqualSign + 1);
-    ///         }
-    ///         if( uCloseBracketPos == TStr::npos )
-    ///         {
-    ///             FASTA_WARNING(LineNumber(),
-    ///                 "CFastaReader: Problem parsing gap mods at line "
-    ///                 << LineNumber(),
-    ///                 ILineError::eProblem_ParsingModifiers,
-    ///                 "gapline" );
-    ///             break; // give up on mod-parsing
-    ///         }
-    ///
-    ///         // extract the key and the value
-    ///         TStr sKey = NStr::TruncateSpaces_Unsafe(
-    ///             sRemainingLine.substr(uOpenBracketPos + 1,
-    ///                 (uPosOfEqualSign - uOpenBracketPos - 1) ) );
-    ///         TStr sValue = NStr::TruncateSpaces_Unsafe(
-    ///             sRemainingLine.substr(uPosOfEqualSign + 1,
-    ///                 uCloseBracketPos - uPosOfEqualSign - 1) );
-    ///
-    ///         // remember what we saw
-    ///         modKeyValueMultiMap.insert(
-    ///             TModKeyValueMultiMap::value_type(sKey, sValue) );
-    ///
-    ///         // prepare for the next loop around
-    ///         sRemainingLine = sRemainingLine.substr(uCloseBracketPos + 1);
-    ///         NStr::TruncateSpacesInPlace(sRemainingLine, NStr::eTrunc_Begin);
-    ///     }
-    /// ...
-    ///     TGapRef pGap( new SGap(
-    ///         uPos, uGapSize, eIsKnown, LineNumber(), pGapType,
-    ///         setOfLinkageEvidence ) );
-    ///
-    ///     m_Gaps.push_back(pGap);
-    ///     m_TotalGapLength += pGap->m_uLen;
-    ///     return true;
-    /// }
-    /// ```
-    /// The modifiers (quoted at `gap_mod_warnings`) only warn here (`Gap`). The caller's
+    /// The modifiers (cited at `gap_mod_warnings`) only warn here (`Gap`). The caller's
     /// default gap type (`m_gap_type`) is set neither by `CFastaBioseqSource` nor by
     /// `CMaskFastaReader`.
     fn parse_gap_line(&mut self, line: &[u8], line_number: u64, warn: ReaderWarn<'_>) {
-        self.close_gap(false, self.seq_data.len(), 0);
+        self.close_gap(false, self.residues.len(), 0);
 
         let mut remaining = truncate_spaces(&line[2..]);
-        let position = self.seq_data.len();
+        let position = self.residues.len();
         if let Some(rest) = remaining.strip_prefix(b"unk") {
             remaining = truncate_spaces_begin(rest);
         }
@@ -2094,8 +1685,8 @@ impl RecordState {
             .iter()
             .position(|byte| !byte.is_ascii_digit())
             .unwrap_or(remaining.len());
-        // `NStr::StringToUInt(sDigits, NStr::fConvErr_NoThrow)`: 0 for an empty string and for
-        // a value above 4,294,967,295.
+        // `NStr::StringToUInt` of `sDigits` with `NStr::fConvErr_NoThrow`: 0 for an empty string
+        // and for a value above 4,294,967,295.
         let mut gap_size = string_to_uint(&remaining[..digits]).unwrap_or(0);
         if gap_size == 0 {
             post_warning(
@@ -2141,11 +1732,12 @@ impl RecordState {
         }
         // `multimap` iterates in key order (the order of insertion for equal keys).
         mods.sort_by(|left, right| left.0.cmp(&right.0));
-        gap_mod_warnings(&mods, line_number, self.flags.ignored_problems, warn);
+        let specified = gap_mod_warnings(&mods, line_number, self.flags.ignored_problems, warn);
 
         self.gaps.push(Gap {
             position,
             length: u64::from(gap_size),
+            mods: specified,
         });
         self.total_gap_length += u64::from(gap_size);
     }
@@ -2153,154 +1745,17 @@ impl RecordState {
     /// `AssembleSeq`: the sequence of the record.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1351-1373,1386-1391,1411-1461
-    /// ```c++
-    /// void CFastaReader::AssembleSeq(ILineErrorListener * pMessageListener)
-    /// {
-    ///     CSeq_inst& inst = m_CurrentSeq->SetInst();
-    ///
-    ///     CloseGap();
-    ///     CloseMask();
-    ///     if (TestFlag(fInSegSet)) {
-    ///         m_SegmentBase += GetCurrentPos(ePosWithGaps);
-    ///     }
-    ///     AssignMolType(pMessageListener);
-    ///
-    ///     // apply source mods *after* figuring out mol type
-    ///     ITERATE(vector<SLineTextAndLoc>, title_ci, m_CurrentSeqTitles) {
-    ///         ParseTitle(*title_ci, pMessageListener);
-    ///     }
-    ///     m_CurrentSeqTitles.clear();
-    ///
-    ///     CSeq_data::E_Choice format
-    ///         = ( inst.IsAa() ?
-    ///             ( TestFlag(fUseIupacaa) ?
-    ///               CSeq_data::e_Iupacaa :
-    ///               CSeq_data::e_Ncbieaa ) :
-    ///             CSeq_data::e_Iupacna);
-    /// ...
-    ///     if ( !TestFlag(fParseGaps)  &&  m_TotalGapLength > 0 ) {
-    ///         // Encountered >? lines; substitute runs of Ns or Xs as appropriate.
-    ///         string    new_data;
-    ///         char      gap_char(inst.IsAa() ? 'X' : 'N');
-    ///         SIZE_TYPE pos = 0;
-    ///         new_data.reserve(GetCurrentPos(ePosWithGaps));
-    /// ...
-    ///             if ((*it)->m_uPos > pos) {
-    ///                 new_data.append(m_SeqData, pos, (*it)->m_uPos - pos);
-    ///                 pos = (*it)->m_uPos;
-    ///             }
-    ///             new_data.append((*it)->m_uLen, gap_char);
-    ///         }
-    ///         if (m_CurrentPos > pos) {
-    ///             new_data.append(m_SeqData, pos, m_CurrentPos - pos);
-    ///         }
-    ///         swap(m_SeqData, new_data);
-    ///         m_Gaps.clear();
-    ///         m_CurrentPos += m_TotalGapLength;
-    ///         m_TotalGapLength = 0;
-    ///         m_CurrentGapChar = '\0';
-    ///     }
-    ///
-    ///     if (m_Gaps.empty() && m_SeqData.empty()) {
-    ///
-    ///         _ASSERT(m_TotalGapLength == 0);
-    ///             inst.SetLength(0);
-    ///             inst.SetRepr(CSeq_inst::eRepr_virtual);
-    ///             // empty sequence triggers warning if seq data was expected
-    ///             if( ! TestFlag(fDisableNoResidues) &&
-    ///                 ! TestFlag(fNoSeqData) ) {
-    ///                 FASTA_ERROR(LineNumber(),
-    ///                     "FASTA-Reader: No residues given",
-    ///                     CObjReaderParseException::eNoResidues);
-    ///             }
-    ///     }
-    ///     else
-    ///     if (m_Gaps.empty() && TestFlag(fNoSplit)) {
-    ///         inst.SetLength(GetCurrentPos(eRawPos));
-    ///         inst.SetRepr(CSeq_inst::eRepr_raw);
-    ///         CRef<CSeq_data> data(new CSeq_data(m_SeqData, format));
-    ///         if ( !TestFlag(fLeaveAsText) ) {
-    ///             CSeqportUtil::Pack(data, inst.GetLength());
-    ///         }
-    ///         inst.SetSeq_data(*data);
-    ///     } else {
-    ///         CDelta_ext& delta_ext = inst.SetExt().SetDelta();
-    ///         inst.SetRepr(CSeq_inst::eRepr_delta);
-    ///         inst.SetLength(GetCurrentPos(ePosWithGaps));
-    ///         SIZE_TYPE n = m_Gaps.size();
-    ///
-    ///         if (n==0 || m_Gaps[0]->m_uPos > 0)
-    ///         {
-    ///             TStr chunk(m_SeqData, 0, (n>0 && m_Gaps[0]->m_uPos > 0)?m_Gaps[0]->m_uPos : inst.GetLength());
-    ///             delta_ext.AddAndSplit(chunk, format, chunk.length(), false, !TestFlag(fLeaveAsText));
-    ///         }
-    ///
-    ///         for (SIZE_TYPE i = 0;  i < n;  ++i) {
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1463-1471,1497-1516
-    /// ```c++
-    ///             // add delta-seq
-    ///             CRef<CDelta_seq> gap_ds(new CDelta_seq);
-    ///             if (m_Gaps[i]->m_uLen == 0) { // totally unknown
-    ///                 gap_ds->SetLoc().SetNull();
-    ///             } else { // has a nominal length (normally 100)
-    ///                 gap_ds->SetLiteral().SetLength(m_Gaps[i]->m_uLen);
-    ///                 if( m_Gaps[i]->m_eKnownSize == SGap::eKnownSize_No ) {
-    ///                     gap_ds->SetLiteral().SetFuzz().SetLim(CInt_fuzz::eLim_unk);
-    ///                 }
-    /// ...
-    ///             }
-    ///             delta_ext.Set().push_back(std::move(gap_ds));
-    ///
-    ///             TSeqPos next_start = (i == n-1) ? m_CurrentPos : m_Gaps[i+1]->m_uPos;
-    ///             if (next_start != m_Gaps[i]->m_uPos) {
-    ///                 TSeqPos seq_len = next_start - m_Gaps[i]->m_uPos;
-    ///                 TStr chunk(m_SeqData, m_Gaps[i]->m_uPos, seq_len);
-    ///                 delta_ext.AddAndSplit(chunk, format, chunk.length(), false, !TestFlag(fLeaveAsText));
-    ///             }
-    ///         }
-    ///         if (delta_ext.Get().size() == 1) {
-    ///             // simplify -- just one piece
-    ///             inst.SetRepr(CSeq_inst::eRepr_raw);
-    ///             inst.SetSeq_data(delta_ext.Set().front()
-    ///                                 ->SetLiteral().SetSeq_data());
-    ///             inst.ResetExt();
-    ///         }
-    ///
-    ///     }
-    /// }
-    /// ```
     /// The molecule is the input's (`AssignMolType` with `fForceType`), or without it the
     /// one that the ids named or the letters show (`assign_mol_type`):
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1569-1573
-    /// ```c++
-    ///     if (TestFlag(fForceType)) {
-    ///         _ASSERT(default_mol != CSeq_inst::eMol_not_set);
-    ///         inst.SetMol(default_mol);
-    ///         return;
-    ///     }
-    /// ```
     /// Input without `fParseGaps` (protein input, and every input of the mask reader) turns
     /// its `>?` gaps into runs of `X` (protein) or `N` (nucleotide), so it has no gaps left.
     /// The residues of a protein are one NCBIeaa literal, because `CSeqConvert::Pack` copies
     /// NCBIeaa when the target takes no gaps, and that one piece becomes the sequence:
     ///
     /// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:1087-1092,1108-1112
-    /// ```c++
-    ///     case CSeqUtil::e_Iupacaa:
-    ///     case CSeqUtil::e_Ncbieaa:
-    ///         if (gaps_ok) { // no point otherwise
-    ///             best_coding = best_codings.ncbieaa;
-    ///         }
-    ///         break;
-    /// ...
-    ///     } else {
-    ///         memcpy(dst.NewSegment(src_coding, length), src,
-    ///                GetBytesNeeded(src_coding, length));
-    ///         return length;
-    ///     }
-    /// ```
     /// Nucleotide input keeps its gaps as delta pieces (a gap of length 0 as `Seq-loc
     /// null`), and each run of residues between them is packed into NCBI2na and NCBI4na
     /// literals (`pack::pack_iupacna`). A delta of one piece becomes a raw sequence with
@@ -2309,8 +1764,8 @@ impl RecordState {
     /// `Seq-data` that the database writer cannot read (`SeqData::Other`).
     ///
     /// The run of `X` or `N` is as long as the `>?` lines say, up to 2,147,483,647 residues
-    /// for a few bytes of input (makeblastdb's limit; the mask reader's is 4,294,967,295,
-    /// past which the record is `SeqInst::PastSeqPos` and nothing is allocated). NCBI
+    /// for a few bytes of input (makeblastdb's limit; the mask reader's is 4,294,967,295, the
+    /// most a wrapped length can be: `substituted`). NCBI
     /// reserves the whole string at once and a failure is a `std::bad_alloc` (makeblastdb:
     /// "BLAST ran out of memory"); here it is the error of this function
     /// (`ReadError::OutOfMemory`), where an allocation that aborts the process would lose
@@ -2321,19 +1776,21 @@ impl RecordState {
     /// record is virtual (makeblastdb).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1388-1391
-    /// ```c++
-    ///         string    new_data;
-    ///         char      gap_char(inst.IsAa() ? 'X' : 'N');
-    ///         SIZE_TYPE pos = 0;
-    ///         new_data.reserve(GetCurrentPos(ePosWithGaps));
-    /// ```
     fn assemble_seq(
         &mut self,
         line_number: u64,
         warn: ReaderWarn<'_>,
-    ) -> Result<(SeqInst, bool), ReadError> {
-        self.close_gap(false, self.seq_data.len(), 0);
+    ) -> Result<(SeqInst<S::Delta>, bool), ReadError> {
+        self.residues.finish();
+        self.close_gap(false, self.residues.len(), 0);
         self.close_mask();
+        // NCBI keeps the positions of a record in `TSeqPos` (`m_CurrentPos`, `SGap::m_uPos`,
+        // `m_TotalGapLength`), which wrap at 2^32 (`RecordState::seq_pos_modulus`); past 2^32
+        // residues `m_SeqData` holds the last (count modulo 2^32), which all that follows
+        // reads (`wrap_seq_data`, after each data line).
+        //
+        // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:816,863-865,985
+        let modulus = self.seq_pos_modulus;
         let is_aa = match self.flags.molecule {
             Molecule::Protein => true,
             Molecule::Nucleotide => false,
@@ -2345,64 +1802,38 @@ impl RecordState {
             self.parse_title(&title.text, warn);
         }
 
-        // `GetCurrentPos(ePosWithGaps)` is a `TSeqPos`: NCBI's length of the record is
-        // `length` modulo 2^32, and makeblastdb tests that one (`SeqInst::PastSeqPos`).
-        let length = self.seq_data.len() as u64 + self.total_gap_length;
-        let seq_pos_length = u64::from(length as u32);
-        if self.flags.build_db_length_limit && seq_pos_length > i32::MAX as u64 {
-            return Ok((
-                SeqInst::TooLong {
-                    length: seq_pos_length,
-                },
-                is_aa,
-            ));
-        }
-        if length != seq_pos_length {
-            // The gaps stay a delta when they are parsed, or when their sum wraps to 0 (the
-            // `m_TotalGapLength > 0` test of the substitution below).
-            let form = match self.gaps.first() {
-                Some(first) if self.flags.parse_gaps || self.total_gap_length as u32 == 0 => {
-                    if first.position == 0 && first.length == 0 {
-                        PastSeqPosForm::DeltaFromNull
-                    } else {
-                        PastSeqPosForm::Delta
-                    }
-                }
-                _ => PastSeqPosForm::Residues,
-            };
-            return Ok((
-                SeqInst::PastSeqPos {
-                    length,
-                    seq_pos_length,
-                    form,
-                },
-                is_aa,
-            ));
-        }
+        // `GetCurrentPos` with `ePosWithGaps`, `m_CurrentPos` plus `m_TotalGapLength`: the record's
+        // length modulo 2^32, which makeblastdb tests and the `Seq-inst` takes.
+        let current = self.residues.len() as u64 % modulus;
+        let total_gap_length = self.total_gap_length % modulus;
+        let length = (current + total_gap_length) % modulus;
 
-        if !self.flags.parse_gaps && self.total_gap_length > 0 {
-            let gap_char = if is_aa { b'X' } else { b'N' };
-            let mut new_data = Vec::new();
-            new_data
-                .try_reserve_exact(length as usize)
-                .map_err(|_| ReadError::OutOfMemory)?;
-            let mut pos = 0;
-            for gap in &self.gaps {
-                if gap.position > pos {
-                    new_data.extend_from_slice(&self.seq_data[pos..gap.position]);
-                    pos = gap.position;
-                }
-                new_data.resize(new_data.len() + gap.length as usize, gap_char);
-            }
-            if self.seq_data.len() > pos {
-                new_data.extend_from_slice(&self.seq_data[pos..]);
-            }
-            self.seq_data = new_data;
+        // The substituted string holds the residues and the runs, never empty; its pieces are
+        // those of its first `length` letters, and none for a length that wrapped to 0. NCBI
+        // substitutes before it packs the data and before makeblastdb tests the length, so the
+        // substitution's warnings and `std::out_of_range` come first, then the packing's crash
+        // (`ReadError::PackOverflow`), which only a nucleotide piece of `modulus - 3` letters
+        // or more can meet. A record that ends at the length keeps no letters here unless its
+        // packing is to be checked.
+        let substituted = !self.flags.parse_gaps && total_gap_length > 0;
+        let packed = if substituted { length } else { current };
+        let check_packing = !is_aa && packed + 3 >= modulus;
+        let too_long = self.flags.build_db_length_limit && length > i32::MAX as u64;
+        if substituted {
+            let keep = if too_long && !check_packing {
+                0
+            } else {
+                length
+            };
+            let letters = self.substituted(keep, is_aa, warn)?;
+            self.residues.set_letters(letters);
             self.gaps.clear();
             self.total_gap_length = 0;
         }
-
-        if self.gaps.is_empty() && self.seq_data.is_empty() {
+        if too_long && !check_packing {
+            return Ok((SeqInst::TooLong { length }, is_aa));
+        }
+        if !substituted && self.gaps.is_empty() && self.residues.is_empty() {
             if !self.flags.disable_no_residues {
                 return Err(ReadError::Parse(ParseError::fasta_error(
                     ErrCode::NoResidues,
@@ -2412,20 +1843,53 @@ impl RecordState {
             }
             return Ok((SeqInst::Virtual, is_aa));
         }
-        if is_aa {
-            let seq_data = SeqData::Ncbieaa(std::mem::take(&mut self.seq_data));
+        if is_aa && self.gaps.is_empty() && !self.residues.is_empty() {
+            let seq_data = self.residues.literal_data(Coding::Ncbieaa);
             return Ok((SeqInst::Raw { length, seq_data }, is_aa));
         }
 
-        let mut pieces = Vec::new();
-        let n = self.gaps.len();
-        if n == 0 || self.gaps[0].position > 0 {
-            let end = if n > 0 {
-                self.gaps[0].position
+        // The pieces between the gaps, at the gaps' wrapped positions; a piece is a `TStr` of
+        // `m_SeqData` from its position for its length, which `CTempString` cuts to the residues (empty from a position at or past
+        // their end), and the length after the last gap is a `TSeqPos` difference. The residues
+        // of a protein are one NCBIeaa literal each (gaps stay a protein's only when their sum
+        // wraps to 0).
+        //
+        // NCBI reference (598d8ae6): c++/include/corelib/tempstr.hpp:377-387
+        let size = self.residues.len() as u64;
+        let span = |pos: u64, len: u64| -> (usize, usize) {
+            if pos >= size {
+                (0, 0)
             } else {
-                self.seq_data.len()
+                (pos as usize, (pos + len.min(size - pos)) as usize)
+            }
+        };
+        let mut pieces = Vec::new();
+        let add = |pieces: &mut Vec<DeltaSeq>,
+                   residues: &S,
+                   (start, end): (usize, usize)|
+         -> Result<(), ReadError> {
+            if is_aa {
+                if end > start {
+                    pieces.push(DeltaSeq::Literal(Segment {
+                        coding: Coding::Ncbieaa,
+                        start: start as u32,
+                        length: (end - start) as u32,
+                    }));
+                }
+                Ok(())
+            } else {
+                add_and_split(pieces, residues, start, end, modulus)
+            }
+        };
+        let gap_pos = |gap: &Gap| gap.position as u64 % modulus;
+        let n = self.gaps.len();
+        if n == 0 || gap_pos(&self.gaps[0]) > 0 {
+            let len = if n > 0 {
+                gap_pos(&self.gaps[0])
+            } else {
+                length
             };
-            add_and_split(&mut pieces, &self.seq_data, 0, end);
+            add(&mut pieces, &self.residues, span(0, len))?;
         }
         for i in 0..n {
             let gap = self.gaps[i];
@@ -2435,26 +1899,33 @@ impl RecordState {
                 DeltaSeq::Gap { length: gap.length }
             });
             let next_start = if i == n - 1 {
-                self.seq_data.len()
+                current
             } else {
-                self.gaps[i + 1].position
+                gap_pos(&self.gaps[i + 1])
             };
-            if next_start != gap.position {
-                add_and_split(&mut pieces, &self.seq_data, gap.position, next_start);
+            if next_start != gap_pos(&gap) {
+                let seq_len = (next_start + modulus - gap_pos(&gap)) % modulus;
+                add(&mut pieces, &self.residues, span(gap_pos(&gap), seq_len))?;
             }
         }
 
+        if too_long {
+            return Ok((SeqInst::TooLong { length }, is_aa));
+        }
         if let [piece] = pieces[..] {
             let seq_data = match piece {
-                DeltaSeq::Literal(segment) => match segment.coding {
-                    Coding::Ncbi2na => SeqData::Ncbi2na(pack::iupacna_to_ncbi2na(&self.seq_data)),
-                    Coding::Ncbi4na => SeqData::Ncbi4na(pack::iupacna_to_ncbi4na(&self.seq_data)),
-                },
+                DeltaSeq::Literal(segment) => {
+                    debug_assert_eq!(segment.length as usize, self.residues.len());
+                    if segment.coding == Coding::Ncbieaa {
+                        unreachable!("a protein of one literal has no gaps")
+                    }
+                    self.residues.literal_data(segment.coding)
+                }
                 DeltaSeq::LocNull | DeltaSeq::Gap { .. } => SeqData::Other,
             };
             return Ok((SeqInst::Raw { length, seq_data }, is_aa));
         }
-        let residues = std::mem::take(&mut self.seq_data);
+        let residues = self.residues.take_delta();
         Ok((
             SeqInst::Delta {
                 length,
@@ -2465,58 +1936,68 @@ impl RecordState {
         ))
     }
 
+    /// `AssembleSeq` without `fParseGaps` (protein input, and every input of the mask readers):
+    /// the `>?` gaps become runs of `X` (protein) or `N` (nucleotide), and the record's residues
+    /// are the first `length` letters (`GetCurrentPos` with `ePosWithGaps`) of the string that this
+    /// builds, of which `keep` are stored (`length`, or 0 for a record that ends before its data
+    /// are used). Its letters before a gap are appended where the gap's (wrapped) position is past
+    /// the last one, cut to the residues; an append from a position past them throws
+    /// `std::out_of_range` (`ReadError::OutOfRange`; only past 2^32 residues, two gaps before
+    /// the wrap beyond the residues kept). Only the first `length` letters are stored: NCBI
+    /// reserves `length` and grows the string to all of them, here they are not made (a record
+    /// whose gaps wrap past 2^32 is shorter than its runs).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1386-1424
+    fn substituted(
+        &self,
+        keep: u64,
+        is_aa: bool,
+        warn: ReaderWarn<'_>,
+    ) -> Result<Vec<u8>, ReadError> {
+        let gap_char = if is_aa { b'X' } else { b'N' };
+        let residues = self.residues.letters();
+        let size = residues.len() as u64;
+        let mut new_data = Vec::new();
+        new_data
+            .try_reserve_exact(keep as usize)
+            .map_err(|_| ReadError::OutOfMemory)?;
+        let room = |new_data: &Vec<u8>| keep as usize - new_data.len();
+        let mut pos = 0u64;
+        for gap in &self.gaps {
+            // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1393-1410
+            if gap.mods {
+                post_warning(
+                    self.flags.ignored_problems,
+                    Problem::ModifierFoundButNoneExpected,
+                    b"CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case.",
+                    warn,
+                );
+            }
+            let gap_pos = gap.position as u64 % self.seq_pos_modulus;
+            if gap_pos > pos {
+                if pos > size {
+                    return Err(ReadError::OutOfRange { pos, size });
+                }
+                let end = gap_pos.min(size) as usize;
+                let take = (end - pos as usize).min(room(&new_data));
+                new_data.extend_from_slice(&residues[pos as usize..pos as usize + take]);
+                pos = gap_pos;
+            }
+            let run = (gap.length as usize).min(room(&new_data));
+            new_data.resize(new_data.len() + run, gap_char);
+        }
+        if size > pos {
+            let take = ((size - pos) as usize).min(room(&new_data));
+            new_data.extend_from_slice(&residues[pos as usize..pos as usize + take]);
+        }
+        Ok(new_data)
+    }
+
     /// `ParseTitle`: the reader's warning about residues at the end of a title, and the
     /// title descriptor.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:670-685
-    /// ```c++
-    /// void CFastaReader::ParseTitle(
-    ///     const SLineTextAndLoc & lineInfo, ILineErrorListener * pMessageListener)
-    /// {
-    ///     const static size_t kWarnTitleLength = 1000;
-    ///     if( lineInfo.m_sLineText.length() > kWarnTitleLength ) {
-    ///         FASTA_WARNING(lineInfo.m_iLineNum,
-    ///             "FASTA-Reader: Title is very long: " << lineInfo.m_sLineText.length()
-    ///             << " characters (max is " << kWarnTitleLength << ")",
-    ///             ILineError::eProblem_TooLong, "defline");
-    ///     }
-    ///
-    ///     CreateWarningsForSeqDataInTitle(lineInfo.m_sLineText,lineInfo.m_iLineNum, pMessageListener);
-    ///
-    ///     CTempString title(lineInfo.m_sLineText.data(), lineInfo.m_sLineText.length());
-    ///     x_ApplyMods(title, lineInfo.m_iLineNum, *m_CurrentSeq, pMessageListener);
-    /// }
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:2018-2044
-    /// ```c++
-    /// void CFastaReader::x_ApplyMods(
-    ///      const string& title,
-    ///      TSeqPos line_number,
-    ///      CBioseq& bioseq,
-    ///      ILineErrorListener* pMessageListener )
-    /// {
-    ///     string processed_title = title;
-    ///     if (TestFlag(fAddMods)) {
-    ///         x_AddMods(line_number, bioseq, processed_title, pMessageListener);
-    ///     }
-    ///     else
-    ///     if (!TestFlag(fIgnoreMods) &&
-    ///         CTitleParser::HasMods(title)) {
-    ///         FASTA_WARNING(line_number,
-    ///         "FASTA-Reader: Ignoring FASTA modifier(s) found because "
-    ///         "the input was not expected to have any.",
-    ///         ILineError::eProblem_ModifierFoundButNoneExpected,
-    ///         "defline");
-    ///     }
-    ///
-    ///     NStr::TruncateSpacesInPlace(processed_title);
-    ///     if (!processed_title.empty()) {
-    ///         auto pDesc = Ref(new CSeqdesc());
-    ///         pDesc->SetTitle() = processed_title;
-    ///         bioseq.SetDescr().Set().push_back(std::move(pDesc));
-    ///     }
-    /// }
-    /// ```
     /// The long-title and modifier warnings are ignored problems of makeblastdb; the test
     /// for residues at the end of the title is `fasta_reader`'s (`seq_data_in_title_warning`,
     /// one of its two tests runs because exactly one of `fAssumeNuc` and `fAssumeProt` is
@@ -2549,7 +2030,7 @@ impl RecordState {
             };
             post_warning(ignored, problem, message, warn);
         }
-        if title_has_mods(text) {
+        if crate::blastinput::title_parser::has_mods(text) {
             post_warning(
                 ignored,
                 Problem::ModifierFoundButNoneExpected,
@@ -2557,7 +2038,7 @@ impl RecordState {
                 warn,
             );
         }
-        // `NStr::TruncateSpacesInPlace(processed_title)` (`eTrunc_Both`, fasta.cpp:2038).
+        // `NStr::TruncateSpacesInPlace` of `processed_title` (`eTrunc_Both`, fasta.cpp:2038).
         let processed_title = truncate_spaces(text);
         if !processed_title.is_empty() {
             self.title_descr = Some(processed_title.to_vec());
@@ -2569,24 +2050,6 @@ impl RecordState {
 /// `Some(true)` for a protein, `Some(false)` for a nucleotide.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:548-563
-/// ```c++
-/// bool CFastaReader::xSetSeqMol(const list<CRef<CSeq_id>>& ids, CSeq_inst_Base::EMol& mol) {
-///
-///     for (auto pId : ids) {
-///         const CSeq_id::EAccessionInfo acc_info = pId->IdentifyAccession();
-///         if (acc_info & CSeq_id::fAcc_nuc) {
-///             mol = CSeq_inst::eMol_na;
-///             return true;
-///         }
-///
-///         if (acc_info & CSeq_id::fAcc_prot) {
-///             mol = CSeq_inst::eMol_aa;
-///             return true;
-///         }
-///     }
-///     return false;
-/// }
-/// ```
 fn mol_of_ids(ids: &[ParsedSeqId], warn: ReaderWarn<'_>) -> Option<bool> {
     ids.iter().find_map(|id| {
         let info = identify_seq_id(
@@ -2604,71 +2067,13 @@ fn mol_of_ids(ids: &[ParsedSeqId], warn: ReaderWarn<'_>) -> Option<bool> {
     })
 }
 
-/// `CFormatGuess::SequenceType(data, length, eST_Default)` of the stored residues (upper case
-/// letters, `*` and `-`): `Some(false)` for `eNucleotide`, `Some(true)` for `eProtein`, `None`
-/// for `eUndefined`.
+/// `CFormatGuess::SequenceType` of the data and its length with `eST_Default`, for the stored
+/// residues (upper case letters, `*` and `-`): `Some(false)` for `eNucleotide`, `Some(true)` for
+/// `eProtein`, `None` for `eUndefined`.
 ///
-/// NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:250-268,318-374
-/// ```c++
-///         for ( const char* s = "ACGNTU"; *s; ++s ) {
-///             ... symbol_type_table[c] |= fDNA_Main_Alphabet; (and lower case)
-///         }
-///         for ( const char* s = "BDHKMRSVWY"; *s; ++s ) {
-///             ... symbol_type_table[c] |= fDNA_Ambig_Alphabet;
-///         }
-///         for ( const char* s = "ACDEFGHIKLMNPQRSTVWYBZX"; *s; ++s ) {
-///             ... symbol_type_table[c] |= fProtein_Alphabet;
-///         }
-///         symbol_type_table[(int)'-'] |= fDNA_Main_Alphabet | fProtein_Alphabet;
-///         symbol_type_table[(int)'*'] |= fProtein_Alphabet;
-/// ...
-///     for (unsigned i = 0; i < length; ++i) {
-///         unsigned char c = str[i];
-///         unsigned char type = symbol_type_table[c];
-///         if ( type & fDNA_Main_Alphabet ) {
-///             ++main_nuc_content;
-///         } else if ( type & fDNA_Ambig_Alphabet ) {
-///             ++ambig_content;
-///         } else if ( !(type & (fSpace | fDigit)) ) {
-///             ++bad_nuc_content;
-///         }
-///
-///         if ( type & fProtein_Alphabet ) {
-///             ++amino_acid_content;
-///         } else if ( type & fAlpha ) {
-///             ++exotic_aa_content;
-///         } else if ( !(type & (fSpace | fDigit)) ) {
-///             ++bad_aa_content;
-///         }
-///     }
-///
-///     switch (strictness) {
-///     ...
-///     case eST_Default:
-///         if (bad_nuc_content + ambig_content <= main_nuc_content / 9
-///             ||  (bad_nuc_content + ambig_content <= main_nuc_content / 3  &&
-///                  bad_nuc_content <= (main_nuc_content + ambig_content) / 19)) {
-///             // >=90% main alph. (ACGTUN-) or >=75% main and >=95% 4na-encodable
-///             return eNucleotide;
-///         } else if (bad_aa_content + exotic_aa_content
-///                    <= amino_acid_content / 9) {
-///             // >=90% relatively standard protein residues.  (JOU don't count.)
-///             return eProtein;
-///         }
-///
-///     case eST_Strict: // Must be 100% encodable
-///         if (bad_nuc_content == 0  &&  ambig_content <= main_nuc_content / 3) {
-///             return eNucleotide;
-///         } else if (bad_aa_content == 0
-///                    &&  exotic_aa_content <= amino_acid_content / 9) {
-///             return eProtein;
-///         }
-///     }
-///
-///     return eUndefined;
-/// ```
+/// NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:250-374
 /// The stored residues have no space or digit.
-fn sequence_type(data: &[u8]) -> Option<bool> {
+pub(crate) fn sequence_type(data: &[u8]) -> Option<bool> {
     let (mut main_nuc, mut ambig, mut bad_nuc) = (0usize, 0usize, 0usize);
     let (mut amino_acid, mut exotic_aa, mut bad_aa) = (0usize, 0usize, 0usize);
     for &c in data {
@@ -2703,299 +2108,54 @@ fn sequence_type(data: &[u8]) -> Option<bool> {
     }
 }
 
-/// `CTitleParser::HasMods(title)`: whether the title has a modifier, `[name=value]`.
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/readers/mod_reader.cpp:793-850
-/// ```c++
-/// bool CTitleParser::HasMods(const CTempString& title)
-/// {
-///     size_t start_pos = 0;
-///     while (start_pos < title.size()) {
-///         size_t lb_pos, end_pos, eq_pos;
-///         lb_pos = start_pos;
-///         if (x_FindBrackets(title, lb_pos, end_pos, eq_pos)) {
-///             if (eq_pos < end_pos) {
-///                 return true;
-///             }
-///             start_pos = end_pos+1;
-///         }
-///         else {
-///             return false;
-///         }
-///     }
-///     return false;
-/// }
-///
-///
-/// bool CTitleParser::x_FindBrackets(const CTempString& line, size_t& start, size_t& stop, size_t& eq_pos)
-/// { // Copied from CSourceModParser
-///     size_t i = start;
-///
-///     eq_pos = CTempString::npos;
-///     const char* s = line.data() + start;
-///
-///     int num_unmatched_left_brackets = 0;
-///     while (i < line.size())
-///     {
-///         switch (*s)
-///         {
-///         case '[':
-///             num_unmatched_left_brackets++;
-///             if (num_unmatched_left_brackets == 1)
-///             {
-///                 start = i;
-///             }
-///             break;
-///         case '=':
-///             if (num_unmatched_left_brackets > 0 && eq_pos == CTempString::npos) {
-///                 eq_pos = i;
-///             }
-///             break;
-///         case ']':
-///             if (num_unmatched_left_brackets == 1)
-///             {
-///                 stop = i;
-///                 return (eq_pos<stop);
-///             }
-///             else
-///             if (num_unmatched_left_brackets == 0) {
-///                 return false;
-///             }
-///             else
-///             {
-///                 num_unmatched_left_brackets--;
-///             }
-///         }
-///         i++; s++;
-///     }
-///     return false;
-/// };
-/// ```
-/// `x_FindBrackets` returns true only with `eq_pos < stop`, so `HasMods` is true at the
-/// first bracket pair that it finds: the first `]` that closes the outermost `[`, with an
-/// `=` after that `[`.
-fn title_has_mods(title: &[u8]) -> bool {
-    let mut eq_pos = None;
-    let mut unmatched = 0u32;
-    for (i, &c) in title.iter().enumerate() {
-        match c {
-            b'[' => unmatched += 1,
-            b'=' if unmatched > 0 && eq_pos.is_none() => eq_pos = Some(i),
-            b']' => match unmatched {
-                0 => return false,
-                1 => return eq_pos.is_some_and(|eq| eq < i),
-                _ => unmatched -= 1,
-            },
-            _ => {}
-        }
-    }
-    false
-}
-
-/// `CDelta_ext::AddAndSplit` of the IUPACna residues `residues[start..end]`: one literal
-/// for each segment of `CSeqConvert::Pack`.
+/// `CDelta_ext::AddAndSplit` of the nucleotide residues `start..end` of `residues`: one literal
+/// for each segment of `CSeqConvert::Pack` (`ResidueStore::pack`), or `ReadError::PackOverflow`
+/// at a segment whose byte count (`(length + 3) / 4` for NCBI2na, `(length + 1) / 2` for
+/// NCBI4na) wraps the `TSeqPos` (2^32, `modulus`) to 0.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/Delta_ext.cpp:141-147,163-164,183-185,201-205
-/// ```c++
-/// char* CDelta_ext_PackTarget::NewSegment(CSeqUtil::TCoding coding,
-///                                         TSeqPos length)
-/// {
-///     CRef<CDelta_seq> ds(new CDelta_seq);
-///     CSeq_literal&    lit = ds->SetLiteral();
-///     lit.SetLength(length);
-///     m_Obj.Set().push_back(ds);
-/// ...
-///     CODING_CASE_EX(e_Ncbi2na, CNCBI2na, SetNcbi2na, (length + 3) / 4)
-///     CODING_CASE_EX(e_Ncbi4na, CNCBI4na, SetNcbi4na, (length + 1) / 2)
-/// ...
-/// void CDelta_ext::AddAndSplit(const CTempString& src, CSeq_data::E_Choice in_format,
-///                              TSeqPos length /* in residues */,
-///                              bool gaps_ok, bool allow_packing)
-/// ...
-///     if (allow_packing)
-///     {
-///         CDelta_ext_PackTarget dst(*this, gaps_ok);
-///         CSeqConvert::Pack(src.data(), length, coding, dst);
-///     }
-/// ```
-fn add_and_split(pieces: &mut Vec<DeltaSeq>, residues: &[u8], start: usize, end: usize) {
-    pieces.extend(
-        pack::pack_iupacna(&residues[start..end])
-            .into_iter()
-            .map(|segment| {
-                DeltaSeq::Literal(Segment {
-                    start: segment.start + start as u32,
-                    ..segment
-                })
-            }),
-    );
+fn add_and_split<S: ResidueStore>(
+    pieces: &mut Vec<DeltaSeq>,
+    residues: &S,
+    start: usize,
+    end: usize,
+    modulus: u64,
+) -> Result<(), ReadError> {
+    let mut overflow = false;
+    residues.pack(start, end, |segment| {
+        let rounding = match segment.coding {
+            Coding::Ncbi2na => 3,
+            Coding::Ncbi4na => 1,
+            Coding::Ncbieaa => 0,
+        };
+        overflow |= u64::from(segment.length) + rounding >= modulus;
+        pieces.push(DeltaSeq::Literal(Segment {
+            start: segment.start + start as u32,
+            ..segment
+        }));
+    });
+    if overflow {
+        return Err(ReadError::PackOverflow);
+    }
+    Ok(())
 }
 
 /// The warnings of `ParseGapLine` about the modifiers of a `>?` line.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1190-1340
-/// ```c++
-///     // remember if there is a gap-type conflict
-///     bool bConflictingGapTypes = false;
-///     // extract the mods, if any
-///     SGap::TNullableGapType pGapType;
-///     CSeq_gap::ELinkEvid eLinkEvid = CSeq_gap::eLinkEvid_UnspecifiedOnly;
-///     set<CLinkage_evidence::EType> setOfLinkageEvidence;
+/// `NStr::Split` with the flags `fSplit_MergeDelimiters` and `fSplit_Truncate` drops empty pieces.
+/// The names are looked up by `fasta_reader`'s tables (`gap_type_info`, `linkage_evidence_value`).
 ///
-///     if (m_gap_type && modKeyValueMultiMap.empty()) // fall back to default values coming from caller
-///     {
-///         pGapType = m_gap_type;
-///         if (!m_GapsizeToLinkageEvidence.empty()) {
-///             setOfLinkageEvidence = m_GapsizeToLinkageEvidence.begin()->second;
-///         }
-///         for (const auto& rec : CSeq_gap::GetNameToGapTypeInfoMap())
-///         {
-///             if (rec.second.m_eType == *pGapType)
-///             {
-///                 eLinkEvid = rec.second.m_eLinkEvid;
-///             }
-///         }
-///     }
-///
-///     ITERATE(TModKeyValueMultiMap, modKeyValue_it, modKeyValueMultiMap) {
-///         const TStr & sKey   = modKeyValue_it->first;
-///         const TStr & sValue = modKeyValue_it->second;
-///
-///         string canonicalKey = CanonicalizeString(sKey);
-///         if(  canonicalKey == "gap-type") {
-///
-///             const CSeq_gap::SGapTypeInfo *pGapTypeInfo = CSeq_gap::NameToGapTypeInfo(sValue);
-///             if( pGapTypeInfo ) {
-///                  CSeq_gap::EType eGapType = pGapTypeInfo->m_eType;
-///
-///                 if( ! pGapType ) {
-///                     pGapType.Reset( new SGap::TGapTypeObj(eGapType) );
-///                     eLinkEvid = pGapTypeInfo->m_eLinkEvid;
-///                 } else if( eGapType != *pGapType ) {
-///                     // check if pGapType already set and different
-///                     bConflictingGapTypes = true;
-///                 }
-///             } else {
-///                 FASTA_WARNING_EX(
-///                     LineNumber(),
-///                     "Unknown gap-type: " << sValue,
-///                     ILineError::eProblem_ParsingModifiers,
-///                     "gapline",
-///                     "gap-type",
-///                     sValue );
-///             }
-///             continue;
-///
-///         }
-///
-///         if( canonicalKey == "linkage-evidence") {
-///             // could be semi-colon separated
-///             vector<CTempString> arrLinkageEvidences;
-///             NStr::Split(sValue, ";", arrLinkageEvidences,
-///                         NStr::fSplit_MergeDelimiters | NStr::fSplit_Truncate);
-///
-///             ITERATE(vector<CTempString>, link_evid_it, arrLinkageEvidences) {
-///                 CTempString sLinkEvid = *link_evid_it;
-///                 CEnumeratedTypeValues::TNameToValue::const_iterator find_iter =
-///                     linkage_evidence_to_value_map.find(CanonicalizeString(sLinkEvid));
-///                 if( find_iter != linkage_evidence_to_value_map.end() ) {
-///                     setOfLinkageEvidence.insert(
-///                         static_cast<CLinkage_evidence::EType>(
-///                         find_iter->second));
-///                 } else {
-///                     FASTA_WARNING_EX(
-///                         LineNumber(),
-///                         "Unknown linkage-evidence: " << sValue,
-///                         ILineError::eProblem_ParsingModifiers,
-///                         "gapline",
-///                         "linkage-evidence",
-///                         sValue );
-///                 }
-///             }
-///             continue;
-///         }
-///
-///         // unknown mod.
-///         FASTA_WARNING_EX(
-///             LineNumber(),
-///             "Unknown gap modifier name(s): " << sKey,
-///             ILineError::eProblem_UnrecognizedQualifierName,
-///             "gapline", sKey, kEmptyStr );
-///     }
-///
-///     if( bConflictingGapTypes ) {
-///         FASTA_WARNING_EX(LineNumber(),
-///             "There were conflicting gap-types around line " << LineNumber(),
-///             ILineError::eProblem_ContradictoryModifiers,
-///             "gapline", "gap-type", kEmptyStr );
-///     }
-///
-///     // check validation beyond basic parsing problems
-///
-///     // if no gap-type set (but linkage-evidence explicitly set, use "unknown")
-///     if( ! pGapType && ! setOfLinkageEvidence.empty() ) {
-///         pGapType.Reset( new SGap::TGapTypeObj(CSeq_gap::eType_unknown) );
-///     }
-///
-///     // check if linkage-evidence(s) compatible with gap-type
-///     switch( eLinkEvid ) {
-///     case CSeq_gap::eLinkEvid_UnspecifiedOnly:
-///         if( setOfLinkageEvidence.empty() ) {
-///             if( pGapType ) {
-///                 // silently add the required "unspecified"
-///                 setOfLinkageEvidence.insert(CLinkage_evidence::eType_unspecified);
-///             }
-///         } else if( setOfLinkageEvidence.size() > 1 ||
-///             *setOfLinkageEvidence.begin() != CLinkage_evidence::eType_unspecified )
-///         {
-///             // only "unspecified" is allowed
-///             FASTA_WARNING(
-///                 LineNumber(),
-///                 "FASTA-Reader: Unknown gap-type can have linkage-evidence "
-///                     "of type 'unspecified' only.",
-///                 ILineError::eProblem_ExtraModifierFound,
-///                 "gapline");
-///             setOfLinkageEvidence.clear();
-///             setOfLinkageEvidence.insert(CLinkage_evidence::eType_unspecified);
-///         }
-///         break;
-///     case CSeq_gap::eLinkEvid_Forbidden:
-///         if( ! setOfLinkageEvidence.empty() ) {
-///             FASTA_WARNING(LineNumber(),
-///                 "FASTA-Reader: This gap-type cannot have any "
-///                 "linkage-evidence specified, so any will be ignored.",
-///                 ILineError::eProblem_ModifierFoundButNoneExpected,
-///                 "gapline" );
-///             setOfLinkageEvidence.clear();
-///         }
-///         break;
-///     case CSeq_gap::eLinkEvid_Required:
-///         if( setOfLinkageEvidence.empty() ) {
-///             setOfLinkageEvidence.insert(CLinkage_evidence::eType_unspecified);
-///         }
-///         if( setOfLinkageEvidence.size() == 1 &&
-///             *setOfLinkageEvidence.begin() == CLinkage_evidence::eType_unspecified)
-///         {
-///             FASTA_WARNING(LineNumber(),
-///                 "CFastaReader: This gap-type should have at least one "
-///                 "specified linkage-evidence.",
-///                 ILineError::eProblem_ExpectedModifierMissing,
-///                 "gapline" );
-///         }
-///         break;
-///         // intentionally omitted "default:" so a compiler warning will
-///         // hopefully let us know if we've forgotten a case
-///     }
-/// ```
-/// `NStr::Split` with `fSplit_MergeDelimiters | fSplit_Truncate` drops empty pieces. The
-/// names are looked up by `fasta_reader`'s tables (`gap_type_info`,
-/// `linkage_evidence_value`).
+/// Whether the gap has a specified gap type or linkage evidence, as `AssembleSeq` asks of
+/// the `SGap` (quoted at its use): the first known gap type (`unknown` when only evidence is
+/// given), and the evidence the switch leaves (cleared to `unspecified` for a type that allows
+/// only that, cleared for one that forbids any).
 fn gap_mod_warnings(
     mods: &[(Vec<u8>, Vec<u8>)],
     line_number: u64,
     ignored: &[Problem],
     warn: ReaderWarn<'_>,
-) {
+) -> bool {
     let mut conflicting = false;
     let mut gap_type: Option<GapType> = None;
     let mut link_evid = LinkEvid::UnspecifiedOnly;
@@ -3087,4 +2247,12 @@ fn gap_mod_warnings(
             }
         }
     }
+    let specified_type = gap_type.is_some_and(|value_type| value_type != GapType::Unknown);
+    let specified_evidence = matches!(link_evid, LinkEvid::Required)
+        && !(evidence.len() == 1 && evidence.contains(&LINKAGE_UNSPECIFIED));
+    specified_type || specified_evidence
 }
+
+#[cfg(test)]
+#[path = "reader_tests.rs"]
+mod tests;

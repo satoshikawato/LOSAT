@@ -1,0 +1,1 @@
+Error: output format 11 of a BLAST archive whose queries are a list of sequence locations (seq-loc-list), when the id of a location is not in the local database or the subjects (NCBI BLAST+ then asks NCBI's servers for its sequence), is not supported by LOSAT's BLAST_FORMATTER

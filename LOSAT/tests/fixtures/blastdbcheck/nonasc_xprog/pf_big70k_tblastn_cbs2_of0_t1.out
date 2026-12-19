@@ -1,0 +1,112 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s.fna
+           1 sequences; 70,000 total letters
+
+
+
+Query= qp
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              88.6    9e-26
+
+
+>s1 probe
+Length=70000
+
+ Score = 88.6 bits (218),  Expect = 9e-26, Method: Compositional matrix adjust.
+ Identities = 39/40 (98%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+ Frame = +2
+
+Query  1     MKWLYHFCEDQNRPGIWTSVAKLMYHWFCEDLQNRPKWHY  40
+             MKWLYHFCEDQNRPGIWTSVAK+MYHWFCEDLQNRPKWHY
+Sbjct  935   MKWLYHFCEDQNRPGIWTSVAKVMYHWFCEDLQNRPKWHY  1054
+
+
+ Score = 18.9 bits (37),  Expect = 0.55, Method: Compositional matrix adjust.
+ Identities = 6/10 (60%), Positives = 6/10 (60%), Gaps = 0/10 (0%)
+ Frame = -3
+
+Query  29     CEDLQNRPKW  38
+              C D  NRP W
+Sbjct  57971  CSDHSNRPAW  57942
+
+
+ Score = 17.3 bits (33),  Expect = 1.7, Method: Composition-based stats.
+ Identities = 5/6 (83%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +3
+
+Query  32     LQNRPK  37
+              +QNRPK
+Sbjct  37161  MQNRPK  37178
+
+
+ Score = 15.8 bits (29),  Expect = 6.7, Method: Composition-based stats.
+ Identities = 5/6 (83%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +2
+
+Query  28     FCEDLQ  33
+              FC DLQ
+Sbjct  41126  FCPDLQ  41143
+
+
+ Score = 15.8 bits (29),  Expect = 6.8, Method: Compositional matrix adjust.
+ Identities = 4/14 (29%), Positives = 7/14 (50%), Gaps = 0/14 (0%)
+ Frame = -2
+
+Query  17     WTSVAKLMYHWFCE  30
+              W S+ + +YH    
+Sbjct  28359  WVSLPRRLYHLLAS  28318
+
+
+ Score = 15.8 bits (29),  Expect = 7.6, Method: Composition-based stats.
+ Identities = 5/7 (71%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = -3
+
+Query  12     NRPGIWT  18
+              +RPG+WT
+Sbjct  14822  SRPGLWT  14802
+
+
+ Score = 15.4 bits (28),  Expect = 9.0, Method: Compositional matrix adjust.
+ Identities = 5/11 (45%), Positives = 8/11 (73%), Gaps = 0/11 (0%)
+ Frame = -2
+
+Query  3      WLYHFCEDQNR  13
+              WL H C+++ R
+Sbjct  53118  WLSHRCKERLR  53086
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.141    0.580    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 582950
+
+
+  Database: s.fna
+    Posted date:  Nov 30, 2026  6:05 AM
+  Number of letters in database: 70,000
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

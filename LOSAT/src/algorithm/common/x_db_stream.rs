@@ -9,10 +9,18 @@
 //! The stream:
 //!
 //! - `XDbStream::new` reads the database once in blocks of `STORE_BLOCK_BYTES`, with the checks
-//!   of the copy in its order (`common::database::x_check_nucleotide_stores`). A block of one
-//!   sequence (a long one) is checked without its 2-bit data: its last 2-bit byte and its
-//!   ambiguity data only (`SeqDb::x_nucleotide_check`). Its error is the error that the copy
-//!   gave, which fails the same query batch with the same text. The check keeps the number of
+//!   of the copy in its order (`common::database::x_check_nucleotide_stores`), as the search
+//!   reads them: where NCBI's multithreaded scan stops at a sequence of negative length
+//!   (`SeqDb::mt_stop_at_negative`, which each program sets from NCBI's choice of the split),
+//!   the check stops there and the search reads the sequences before it only; else a sequence of
+//!   negative length is one of no bases, which the search skips. A block of one
+//!   sequence (a long one) is checked without its 2-bit data: its last 2-bit byte only
+//!   (`SeqDb::x_nucleotide_search_check`). Its error is the error that the copy gave, which fails
+//!   the same query batch with the same text. The check decodes no ambiguity data: NCBI reads them
+//!   only where it fetches the letters of a sequence with hits (`common::database::AmbiguityFetch`),
+//!   so a read keeps the error of data that cannot be read (`XDbStream::fetched`) for that
+//!   fetch, its store and views holding no runs, and a damaged sequence without hits is searched
+//!   by its 2-bit data as NCBI searches it. The check keeps the number of
 //!   sequences, the longest, the sum of the lengths and the first length (`XChecked`), not a
 //!   length per sequence (a `u32` each was 529 MB on core_nt, held through the search; NCBI maps
 //!   the index): a search reads the length of a sequence where it reads the sequence
@@ -59,22 +67,19 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:374-376 (the sequence of
 //! the search is the mapped volume's bytes, not a copy)
-//! ```c++
-//!     else {
-//!         len = seqdb.GetSequence(oid, &buf);
-//!     }
-//! ```
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-#[cfg(any(feature = "parallel", test))]
-use std::sync::OnceLock;
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
 use anyhow::Result;
 
 use crate::algorithm::common::database as shared;
-use crate::seqdb::{AmbiguityRun, SeqDb, SequenceBlock};
+use crate::algorithm::common::database::{AmbiguityFault, AmbiguityFetch, StoredRuns};
+use crate::algorithm::common::db_mask_search::{SearchMask, SubjectMasks};
+use crate::algorithm::common::hard_chunk_walk::{HardStarts, NcbiStart, NcbiWalk};
+use crate::seqdb::{AmbiguityRun, SeqDb, SeqDbError, SequenceBlock};
 use crate::sequence::packed_subject::{x_stored_runs, PackedNucleotide, PackedRef};
 
 /// A read of the database that failed during the search, with
@@ -167,6 +172,26 @@ impl<T> XSharedReads<T> {
     }
 }
 
+/// A failure of [`XDbStream::lead_start`]'s one-thread walk, kept in the stream's `OnceLock` so
+/// that every caller sees the same read error (`XReadError` via `search_read_error_of`) or
+/// internal error.
+enum XLeadWalkError {
+    Read(SeqDbError),
+    Other(String),
+}
+
+impl From<SeqDbError> for XLeadWalkError {
+    fn from(error: SeqDbError) -> Self {
+        Self::Read(error)
+    }
+}
+
+impl From<anyhow::Error> for XLeadWalkError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Other(error.to_string())
+    }
+}
+
 /// The database of a `-db` search, read where it is searched.
 pub(crate) struct XDbStream<'a> {
     db: &'a SeqDb,
@@ -187,9 +212,41 @@ pub(crate) struct XDbStream<'a> {
     stores: XSharedReads<PackedNucleotide>,
     /// The blocks that something holds or a thread reads, by their number in `grid` (`with_block`).
     blocks: XSharedReads<SequenceBlock>,
+    /// The database masking of the search (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b PR 2),
+    /// `None` without the options (`with_mask`).
+    mask: Option<SearchMask>,
+    /// With `-db_soft_mask`, NCBI's one-thread diagonal-table start of every lead sequence
+    /// (`lead_start`, series NP, M4b-T3), computed once at the first lead sequence of the run
+    /// (`word`, `window`, recorded starts or walk error). Never populated for searches without a
+    /// lead sequence.
+    lead_starts: OnceLock<(usize, i32, std::result::Result<HardStarts, XLeadWalkError>)>,
+    /// With `-db_hard_mask` (series NP, M4b-3c part 2), the diagonal-table starts computed by
+    /// `ResolvedMask::check_losat_limits` when the database contains overlapping masks (`None`
+    /// when no walk ran).
+    hard_starts: Option<HardStarts>,
+    /// With `-db_hard_mask`, the sequences as the stages after the preliminary one read them
+    /// (`read_stage`), by ordinal id, while something holds them.
+    masked_stores: XSharedReads<PackedNucleotide>,
     /// The cuts made of the sequences, by their key (`x_kept_cut`).
     #[cfg(any(feature = "parallel", test))]
     cuts: Mutex<Vec<(u64, Arc<[u32]>)>>,
+    /// The sequences read whose ambiguity data cannot be read (`StoredRuns`), by ordinal id, with
+    /// the error: their stores and views hold no runs (every entry the data hold where only NCBI's
+    /// reads past them fail, `AmbiguityFault::reach`), the search reads their 2-bit data, and a
+    /// fetch of their letters fails (`fetched`; of the bases before an end, `fetched_to`).
+    faults: Mutex<HashMap<usize, AmbiguityFault>>,
+    /// Whether `faults` holds one (read before its lock).
+    any_fault: AtomicBool,
+    /// The sequences read whose ambiguity runs' offsets decrease (`seqdb::na8_runs_descend`, only
+    /// a damaged database) or whose data NCBI's whole rebuild reads past (`AmbiguityFault::reach`),
+    /// by ordinal id, with their runs as stored: the slices of NCBI's partial fetch (`slices`) and
+    /// of its data loader (`shown`) can have other letters than their stores.
+    descending: Mutex<HashMap<usize, Arc<[AmbiguityRun]>>>,
+    /// Whether `descending` holds one (read before its lock).
+    any_descending: AtomicBool,
+    /// NCBI's number of threads of the search (`common::database::ncbi_effective_threads`), which
+    /// decides the error of the traceback's fetch (`traceback_fetch`).
+    ncbi_threads: usize,
     /// The blocks read (`with_block`).
     #[cfg(test)]
     block_reads: AtomicUsize,
@@ -215,8 +272,17 @@ impl<'a> XDbStream<'a> {
             mapped: threads > 1,
             stores: XSharedReads::new(),
             blocks: XSharedReads::new(),
+            mask: None,
+            lead_starts: OnceLock::new(),
+            hard_starts: None,
+            masked_stores: XSharedReads::new(),
             #[cfg(any(feature = "parallel", test))]
             cuts: Mutex::new(Vec::new()),
+            faults: Mutex::new(HashMap::new()),
+            any_fault: AtomicBool::new(false),
+            descending: Mutex::new(HashMap::new()),
+            any_descending: AtomicBool::new(false),
+            ncbi_threads: shared::ncbi_effective_threads(threads),
             #[cfg(test)]
             block_reads: AtomicUsize::new(0),
             #[cfg(test)]
@@ -224,7 +290,222 @@ impl<'a> XDbStream<'a> {
         })
     }
 
-    /// The number of sequences.
+    /// The stream of a search masked with `mask` (`-db_soft_mask`, `-db_hard_mask`; `None`: not
+    /// masked), whose algorithm the database's volumes know (`SeqDb::check_search_masks`, before
+    /// the search).
+    pub(crate) fn with_mask(mut self, mask: Option<SearchMask>) -> Self {
+        self.mask = mask;
+        self
+    }
+
+    /// The database masking of the search (`with_mask`).
+    pub(crate) fn mask(&self) -> Option<SearchMask> {
+        self.mask
+    }
+
+    /// Attaches the `-db_hard_mask` diagonal-table starts from `ResolvedMask::translated_starts`
+    /// (`None` when the database has no overlapping masks).
+    pub(crate) fn with_hard_starts(mut self, hard_starts: Option<HardStarts>) -> Self {
+        self.hard_starts = hard_starts;
+        self
+    }
+
+    /// The `-db_hard_mask` diagonal-table start for sequence `ordinal`, if this sequence runs in
+    /// order on its own table (a walked sequence or a sequence that meets unwritten entries or
+    /// clears inside it in NCBI's one-thread search; `None` for all other sequences).
+    pub(crate) fn hard_start(&self, ordinal: usize) -> Option<NcbiStart> {
+        let starts = self.hard_starts.as_ref()?;
+        let ordinal = u32::try_from(ordinal).ok()?;
+        starts.of(ordinal)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483,804-855,
+    // 1318-1331,1368-1369,1377,1407-1432
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107,162-173
+    // Each search thread makes one diagonal table for the database (`s_BlastSetUpAuxStructures`),
+    // and every query batch starts from a fresh table walking the same searched sequences in
+    // database order, so a lead sequence's one-thread start (`NcbiStart`) is fixed for the run.
+    /// NCBI's one-thread diagonal-table start ([`NcbiStart`]) of lead sequence `ordinal` in a
+    /// `-db_soft_mask` translated search of word size `word` and two-hit window `window` (0 for
+    /// one-hit). On the first call of the run, walks every searched sequence in database order
+    /// with its own mask reader (`SeqDb::searched_sequences`, never `X_MASK_READERS`) and records
+    /// the start of every lead sequence; later calls across threads and query batches read that
+    /// table. Requesting an ordinal that the walk did not record is an internal error; read
+    /// failures use the preliminary stage's errors (`search_read_error_of`, `XReadError`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn lead_start(&self, ordinal: usize, word: usize, window: i32) -> Result<NcbiStart> {
+        let Some(mask) = self.mask.filter(|mask| !mask.hard()) else {
+            anyhow::bail!(
+                "LOSAT internal error: lead_start requested on a stream without database soft masking"
+            );
+        };
+        let (walk_word, walk_window, result) = self.lead_starts.get_or_init(|| {
+            (
+                word,
+                window,
+                self.walk_lead_starts(mask.algo_id, word, window),
+            )
+        });
+        debug_assert_eq!(
+            (*walk_word, *walk_window),
+            (word, window),
+            "word and window are fixed for a run"
+        );
+        let starts = match result {
+            Ok(starts) => starts,
+            Err(XLeadWalkError::Read(error)) => {
+                return Err(XReadError(shared::search_read_error_of(error, self.program)).into());
+            }
+            Err(XLeadWalkError::Other(message)) => anyhow::bail!("{message}"),
+        };
+        let ordinal = u32::try_from(ordinal).expect("a database ordinal id fits Uint4");
+        starts.of(ordinal).ok_or_else(|| {
+            anyhow::anyhow!(
+                "LOSAT internal error: database sequence {} was not recorded as a soft-mask lead sequence",
+                self.db.oid(ordinal)
+            )
+        })
+    }
+
+    /// Walks every searched sequence in database order with [`NcbiWalk`] and records the
+    /// [`NcbiStart`] of each `-db_soft_mask` lead sequence (`lead_start`).
+    fn walk_lead_starts(
+        &self,
+        algo_id: i32,
+        word: usize,
+        window: i32,
+    ) -> std::result::Result<HardStarts, XLeadWalkError> {
+        let mut walk = NcbiWalk::new(i32::try_from(word).unwrap_or(i32::MAX), window);
+        let mut starts = HardStarts::default();
+        let mut exits = Vec::new();
+        let mut ranges = Vec::new();
+        let mut split = crate::core::subject_split::HardSplitState::default();
+        let mut walk_error: Option<XLeadWalkError> = None;
+        let walked = self
+            .db
+            .searched_sequences(algo_id, |ordinal, length, masks| {
+                let lead =
+                    match crate::algorithm::common::translated_chunks::translated_soft_mask_exits(
+                        length,
+                        word,
+                        &mut exits,
+                        &mut split,
+                        || -> std::result::Result<Cow<'_, [(i32, i32)]>, XLeadWalkError> {
+                            let stored = masks.read()?;
+                            crate::core::subject_split::complement_masks(
+                                stored,
+                                length,
+                                &mut ranges,
+                            );
+                            Ok(Cow::Borrowed(ranges.as_slice()))
+                        },
+                    ) {
+                        Ok(lead) => lead,
+                        Err(XLeadWalkError::Read(error)) => return Err(error),
+                        Err(error @ XLeadWalkError::Other(_)) => {
+                            walk_error = Some(error);
+                            return Ok(Some(()));
+                        }
+                    };
+                let start = walk.translated(exits.iter().copied());
+                if lead {
+                    starts.push(ordinal, start);
+                }
+                Ok(None::<()>)
+            });
+        if let Some(error) = walk_error {
+            return Err(error);
+        }
+        walked?;
+        Ok(starts)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:315-320, 393-402 and
+    // c++/src/algo/blast/core/blast_util.c:182-217
+    // In a masked search every fetched sequence carries the complement of its masks as its
+    // ranges (one range, the whole sequence, for a sequence without masks), and the masking kind.
+    /// The ranges in bases of sequence `ordinal` of `length` bases in a masked search (`with_mask`):
+    /// the complement of its stored masks of the search's algorithm, in the order stored
+    /// (`complement_masks`; `[0, length)` for a sequence without masks); `None` in a search
+    /// without the options. The preliminary stage's read of the masks: an error is an
+    /// `XReadError` with the error of the search's reads (`search_read_error_of`).
+    pub(crate) fn mask_ranges(
+        &self,
+        ordinal: usize,
+        length: usize,
+    ) -> Result<Option<Vec<(i32, i32)>>> {
+        let Some(mask) = self.mask else {
+            return Ok(None);
+        };
+        let mut ranges = Vec::new();
+        self.with_stored_masks(ordinal, mask, true, |masks| {
+            crate::core::subject_split::complement_masks(masks, length, &mut ranges);
+        })?;
+        Ok(Some(ranges))
+    }
+
+    /// `f` of the stored masks of sequence `ordinal` for the algorithm of `mask`, read by the
+    /// thread's reader of the preliminary stage (`preliminary`: a window of blocks, with the
+    /// search's read errors) or of the later stages (one sequence at a time, with the
+    /// database's errors), each kept by the thread for this stream.
+    fn with_stored_masks<R>(
+        &self,
+        ordinal: usize,
+        mask: SearchMask,
+        preliminary: bool,
+        f: impl FnOnce(&[(u32, u32)]) -> R,
+    ) -> Result<R> {
+        let ordinal = u32::try_from(ordinal).expect("a database ordinal id fits Uint4");
+        X_MASK_READERS.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot
+                .as_ref()
+                .is_none_or(|readers| readers.stream != self.id)
+            {
+                *slot = Some(XMaskReaders {
+                    stream: self.id,
+                    preliminary: SubjectMasks::default(),
+                    later: SubjectMasks::with_window(1),
+                });
+            }
+            let readers = slot.as_mut().expect("the thread's readers were set");
+            let (reader, error): (_, fn(&crate::seqdb::SeqDbError, &str) -> anyhow::Error) =
+                if preliminary {
+                    (&mut readers.preliminary, shared::search_read_error_of)
+                } else {
+                    (&mut readers.later, shared::database_error_of)
+                };
+            let masks = reader
+                .of(self.db, ordinal, mask.algo_id, error, self.program)
+                .map_err(|error| anyhow::Error::from(XReadError(error)))?;
+            Ok(f(masks))
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:322-370 and
+    // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1518-1539, 1580-1589
+    // With hard masks, every fetch after the preliminary stage (the traceback's, the composition
+    // statistics', the ungapped re-evaluation's) is a copied ncbi4na fetch whose masked bases are
+    // B, over the ambiguities; a partial fetch masks each slice it reads the same way.
+    /// Sequence `ordinal` as the stages after the preliminary one read it: with `-db_hard_mask`, its
+    /// store with `B` over its stored masks (`db_mask_search::mask_nucleotide_store`), shared
+    /// as `read_shared` shares the store; otherwise `read_shared`.
+    pub(crate) fn read_stage(&self, ordinal: usize) -> Result<Arc<PackedNucleotide>> {
+        let Some(mask) = self.mask.filter(|mask| mask.hard()) else {
+            return self.read_shared(ordinal);
+        };
+        self.masked_stores.read_once(ordinal, || {
+            let store = self.read_shared(ordinal)?;
+            self.with_stored_masks(ordinal, mask, false, |masks| {
+                crate::algorithm::common::db_mask_search::mask_nucleotide_store(&store, masks)
+            })
+        })
+    }
+
+    /// The number of sequences that the search reads: those before the stop of NCBI's
+    /// multithreaded scan at a negative length (`common::database::x_check_nucleotide_stores`),
+    /// every sequence without it.
     pub(crate) fn count(&self) -> usize {
         self.checked.count
     }
@@ -259,8 +540,9 @@ impl<'a> XDbStream<'a> {
     }
 
     /// The number of bases of sequence `ordinal` read from the index and the last byte of its 2-bit
-    /// data (`common::database::x_nucleotide_length`, NCBI's `GetSeqLength`), without a block or
-    /// the sequence: the length of the sequence's store, for the reports that read no letters.
+    /// data (`common::database::x_nucleotide_length`, the length NCBI's `x_GetSequence` gives),
+    /// without a block or the sequence: the length of the sequence's store, for the search's
+    /// sequence of a block of its own and the reports that read no letters.
     /// A read that fails is an `XReadError`.
     pub(crate) fn read_length(&self, ordinal: usize) -> Result<usize> {
         #[cfg(test)]
@@ -278,7 +560,7 @@ impl<'a> XDbStream<'a> {
     /// and the others with none. For a cut of the sequences that is scheduling only
     /// (`x_kept_cut`).
     #[cfg(any(feature = "parallel", test))]
-    pub(crate) fn x_approx_lengths(&self, mut visit: impl FnMut(u32)) {
+    pub(crate) fn x_approx_lengths(&self, mut visit: impl FnMut(u64)) {
         let count = u32::try_from(self.count()).expect("a database ordinal id fits Uint4");
         let mut visited = 0u32;
         let _ = self.db.x_approx_lengths(|length| {
@@ -294,9 +576,9 @@ impl<'a> XDbStream<'a> {
     /// a block of the grid as its first sequence with the bases of a whole block and the others
     /// with none.
     #[cfg(any(feature = "parallel", test))]
-    fn x_grid_lengths(&self, from: u32, mut visit: impl FnMut(u32)) {
+    fn x_grid_lengths(&self, from: u32, mut visit: impl FnMut(u64)) {
         let count = u32::try_from(self.count()).expect("a database ordinal id fits Uint4");
-        let whole = u32::try_from(PLAN_BLOCK_BYTES * 4).unwrap_or(u32::MAX);
+        let whole = PLAN_BLOCK_BYTES * 4;
         let mut next = self.grid.partition_point(|&first| first < from);
         for ordinal in from..count {
             let starts = self.grid.get(next) == Some(&ordinal);
@@ -323,13 +605,213 @@ impl<'a> XDbStream<'a> {
         cut
     }
 
-    /// Sequence `ordinal`, packed as the copy of the database packed it, with one read (`XReadError` if it fails).
+    /// Sequence `ordinal`, packed as the copy of the database packed it, with one read (`XReadError`
+    /// if it fails). A sequence whose ambiguity data cannot be read is stored without runs, and the
+    /// error is kept for the fetch of its letters (`fetched`).
     pub(crate) fn read(&self, ordinal: usize) -> Result<PackedNucleotide> {
         #[cfg(test)]
         self.x_failed(ordinal..ordinal + 1)?;
-        let ordinal = u32::try_from(ordinal).expect("a database ordinal id fits Uint4");
-        shared::x_read_nucleotide_store(self.db, ordinal, self.program, self.mapped)
-            .map_err(|error| XReadError(error).into())
+        let oid = u32::try_from(ordinal).expect("a database ordinal id fits Uint4");
+        let (store, fault, descending) =
+            shared::x_read_nucleotide_store(self.db, oid, self.program, self.mapped)
+                .map_err(XReadError)?;
+        if let Some(fault) = fault {
+            self.keep_fault(ordinal, fault);
+        }
+        if let Some(runs) = descending {
+            self.descending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(ordinal, runs.into());
+            self.any_descending.store(true, Ordering::Release);
+        }
+        Ok(store)
+    }
+
+    /// The stored runs of sequence `ordinal`, read before, when their offsets decrease
+    /// (`descending`), else `None`.
+    fn descending_runs(&self, ordinal: usize) -> Option<Arc<[AmbiguityRun]>> {
+        if !self.any_descending.load(Ordering::Acquire) {
+            return None;
+        }
+        self.descending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&ordinal)
+            .cloned()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538
+    /// Whether NCBI fetches parts of a sequence after the preliminary stage
+    /// (`SeqDb::supports_partial_fetching`): only then are the slices of `descending` read
+    /// (`slices`). NCBI reads it for each batch of its traceback, so it is read here where a
+    /// sequence is traced, not before the search (its error: a longest length past NCBI's
+    /// mapping of an index file).
+    fn partial(&self) -> Result<bool> {
+        self.db
+            .supports_partial_fetching()
+            .map_err(|error| shared::database_error(error, self.program))
+    }
+
+    /// Whether the slices of NCBI's partial fetch of sequence `ordinal`, read before, can have
+    /// other letters than its store (`slices`). The error is that of `partial`.
+    pub(crate) fn x_descending(&self, ordinal: usize) -> Result<bool> {
+        Ok(self.partial()? && self.descending_runs(ordinal).is_some())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    /// Sequence `ordinal`, read before as `store`, as NCBI's formatters read it through its data
+    /// loader (`PackedNucleotide::loader` of its stored runs): `None` where those are the store's
+    /// letters (no stored runs whose offsets decrease, `descending`, or at most one slice).
+    pub(crate) fn loader_of(
+        &self,
+        ordinal: usize,
+        store: &PackedNucleotide,
+    ) -> Option<PackedNucleotide> {
+        store.loader(&self.descending_runs(ordinal)?)
+    }
+
+    /// Sequence `ordinal` with the letters that the reports show (`read_shared`, or where NCBI's
+    /// data loader gives other letters, `loader_of`).
+    pub(crate) fn read_shown(&self, ordinal: usize) -> Result<Arc<PackedNucleotide>> {
+        let store = self.read_shared(ordinal)?;
+        Ok(match self.loader_of(ordinal, &store) {
+            Some(shown) => Arc::new(shown),
+            None => store,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:322-370 and
+    // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1518-1539, 1565-1595
+    /// Sequence `ordinal` as NCBI's partial fetch of `ranges` (`common::database::x_partial_ranges`)
+    /// reads it after the preliminary stage (`read_stage`'s whole sequence otherwise): each slice
+    /// with its own region tests of the stored runs (`PackedNucleotide::x_slices`), with
+    /// `-db_hard_mask` `B` over its stored masks after them. `None` where the slices have the
+    /// store's letters: NCBI fetches it whole (`SeqDb::supports_partial_fetching` false) or its
+    /// runs' offsets do not decrease (`x_descending`). Slices that read its ambiguity data past
+    /// their end give the error of the traceback's fetch (`fetched_to`).
+    pub(crate) fn slices(
+        &self,
+        ordinal: usize,
+        ranges: &[(usize, usize)],
+    ) -> Result<Option<PackedNucleotide>> {
+        if !self.partial()? {
+            return Ok(None);
+        }
+        let store = self.read_shared(ordinal)?;
+        let Some(runs) = self.descending_runs(ordinal) else {
+            return Ok(None);
+        };
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
+        // The slices read the ambiguity data up to the last one's end
+        // (`SequenceBlock::x_nucleotide_blastna_ranges`).
+        let end = ranges
+            .iter()
+            .map(|&(_, to)| to.min(store.len()))
+            .max()
+            .unwrap_or(0);
+        self.fetched_to(ordinal, end, self.traceback_fetch())?;
+        let sliced = store.x_slices(&runs, ranges);
+        drop(store);
+        let Some(mask) = self.mask.filter(|mask| mask.hard()) else {
+            return Ok(Some(sliced));
+        };
+        self.with_stored_masks(ordinal, mask, false, |masks| {
+            crate::algorithm::common::db_mask_search::mask_nucleotide_store(&sliced, masks)
+        })
+        .map(Some)
+    }
+
+    /// The runs of sequence `ordinal` for its store or its view: none where its ambiguity data
+    /// cannot be read (every entry they hold where only NCBI's reads past them fail,
+    /// `AmbiguityFault::reach`), whose error is kept for the fetch of its letters (`fetched`).
+    fn kept_runs(&self, ordinal: usize, stored: StoredRuns) -> Vec<AmbiguityRun> {
+        match stored.fault {
+            None => stored.runs,
+            Some(fault) => {
+                let runs = match fault.reach {
+                    Some(_) => stored.runs,
+                    None => Vec::new(),
+                };
+                self.keep_fault(ordinal, fault);
+                runs
+            }
+        }
+    }
+
+    fn keep_fault(&self, ordinal: usize, fault: AmbiguityFault) {
+        self.faults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(ordinal, fault);
+        self.any_fault.store(true, Ordering::Release);
+    }
+
+    /// The error of the ambiguity data of sequence `ordinal`, read before, that cannot be read
+    /// (`kept_runs`), or `None`.
+    fn fault(&self, ordinal: usize) -> Option<AmbiguityFault> {
+        if !self.any_fault.load(Ordering::Acquire) {
+            return None;
+        }
+        self.faults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&ordinal)
+            .cloned()
+    }
+
+    /// Whether the ambiguity data of sequence `ordinal`, read before, cannot be read: its store and
+    /// its views hold no runs or runs that NCBI's whole rebuild reads past, so its letters are not
+    /// those of its bases (`fetched` reads them).
+    pub(crate) fn ambiguity_unread(&self, ordinal: usize) -> bool {
+        self.fault(ordinal).is_some()
+    }
+
+    /// The fetch of the letters of sequence `ordinal`, read before, by `fetch`, where NCBI reads
+    /// its ambiguity data: the error of data that cannot be read
+    /// (`common::database::ambiguity_fetch_error`), as an `XReadError`.
+    pub(crate) fn fetched(&self, ordinal: usize, fetch: AmbiguityFetch) -> Result<()> {
+        match self.fault(ordinal) {
+            None => Ok(()),
+            Some(fault) => Err(self.fetch_error(ordinal, &fault, fetch)),
+        }
+    }
+
+    /// The fetch by `fetch` of the letters of sequence `ordinal`, read before, as a region that ends
+    /// at base `end` (a partial fetch's slices, the slices of NCBI's data loader): the error of
+    /// `fetched` where the region's read meets it (`AmbiguityFault::meets`).
+    pub(crate) fn fetched_to(
+        &self,
+        ordinal: usize,
+        end: usize,
+        fetch: AmbiguityFetch,
+    ) -> Result<()> {
+        match self.fault(ordinal) {
+            Some(fault) if fault.meets(end) => Err(self.fetch_error(ordinal, &fault, fetch)),
+            _ => Ok(()),
+        }
+    }
+
+    fn fetch_error(
+        &self,
+        ordinal: usize,
+        fault: &AmbiguityFault,
+        fetch: AmbiguityFetch,
+    ) -> anyhow::Error {
+        XReadError(shared::ambiguity_fetch_error(
+            &fault.error,
+            self.db.oid(ordinal as u32),
+            fetch,
+            self.program,
+        ))
+        .into()
+    }
+
+    /// The traceback's fetch of a subject's letters by NCBI's threads of the search.
+    pub(crate) fn traceback_fetch(&self) -> AmbiguityFetch {
+        AmbiguityFetch::Traceback {
+            mt_threads: self.ncbi_threads,
+        }
     }
 
     /// Sequence `ordinal` (`read`), shared with whatever holds it already: a stage or a query batch
@@ -440,12 +922,19 @@ impl<'a> XDbStream<'a> {
                 ),
                 self.program,
             ),
-            Some(_) => shared::PreliminaryReadError("Database memory map file error").into(),
+            Some(_) => {
+                shared::PreliminaryReadError::from_static("Database memory map file error").into()
+            }
         };
         Err(XReadError(error).into())
     }
 
-    /// The block of the sequences `first..end` of the grid (`XReadError` if it cannot be read).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
+    /// The block of the sequences `first..end` of the grid (`XReadError` if it cannot be read), as
+    /// the search reads it (`SeqDb::x_read_nucleotide_scanned_block`: a sequence of negative
+    /// length is one of no bases, and the block ends at it where NCBI's multithreaded scan stops
+    /// there; the check, `XDbStream::new`, made the scan's checks of the excluded OIDs once).
     fn read_grid_block(&self, first: u32, end: u32) -> Result<SequenceBlock> {
         #[cfg(test)]
         self.block_reads.fetch_add(1, Ordering::Relaxed);
@@ -456,20 +945,22 @@ impl<'a> XDbStream<'a> {
             .x_block_range(first, end)
             .expect("a block of the grid is a range of the database");
         self.db
-            .read_block(range)
+            .x_read_nucleotide_scanned_block(range)
             .map_err(|error| XReadError(shared::search_read_error(error, self.program)).into())
     }
 
     /// The length and the ambiguity runs of sequence `ordinal`, sequence `i` of `block`, with the
-    /// errors of its store (`XReadError`).
+    /// errors of its store (`XReadError`): none where its ambiguity data cannot be read
+    /// (`kept_runs`).
     pub(crate) fn parts_in(
         &self,
         block: &SequenceBlock,
         i: usize,
         ordinal: usize,
     ) -> Result<(usize, Vec<AmbiguityRun>)> {
-        shared::x_nucleotide_parts_in(block, i, || self.db.oid(ordinal as u32), self.program)
-            .map_err(|error| XReadError(error).into())
+        let (length, runs) =
+            shared::x_nucleotide_parts_in(block, i, self.program).map_err(XReadError)?;
+        Ok((length, self.kept_runs(ordinal, runs)))
     }
 }
 
@@ -535,6 +1026,23 @@ impl Drop for XDbStream<'_> {
 
 /// The streams open in the process (`XDbStream::new` to its drop).
 static X_OPEN_STREAMS: AtomicUsize = AtomicUsize::new(0);
+
+/// A thread's readers of the stored masks of one stream (`XDbStream::with_stored_masks`).
+#[derive(Debug)]
+struct XMaskReaders {
+    /// The stream's number (`XDbStream::id`).
+    stream: u64,
+    /// The reader of the preliminary stage (a window of sequences).
+    preliminary: SubjectMasks,
+    /// The reader of the later stages (one sequence).
+    later: SubjectMasks,
+}
+
+thread_local! {
+    /// The thread's readers of masks, for the last masked stream it read.
+    static X_MASK_READERS: std::cell::RefCell<Option<XMaskReaders>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// Whether a `-db` stream is open in the process: then TBLASTN's large frames of a dropped subject
 /// plan go to `utils::x_mapped::X_BYTES`, from which the next frames and reads take them
@@ -621,674 +1129,5 @@ pub(crate) fn x_plan_chunk() -> Option<XPlanChunk> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::seqdb::{DbList, SeqType, SeqidList, TaxidList};
-    use std::path::Path;
-    use std::sync::Barrier;
-
-    fn fixture(path: &str, seqtype: SeqType) -> SeqDb {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join(path);
-        SeqDb::open(path.to_str().unwrap(), seqtype).unwrap()
-    }
-
-    fn nucleotides(name: &str) -> SeqDb {
-        fixture(&format!("seqdb/db/{name}"), SeqType::Nucleotide)
-    }
-
-    /// The nucleotide fixture of parsed ids without the sequence `mynuc6`, in the middle of it: a
-    /// block is cut there as a volume ends (`SeqDb::included_end`).
-    fn listed() -> SeqDb {
-        let mut db = fixture("db_search/ids/nucl_v5", SeqType::Nucleotide);
-        let mut warnings = Vec::new();
-        let list = SeqidList {
-            negative: true,
-            file: crate::seqdb::seqidlist::read_si_list(b"mynuc6\n", &mut warnings).unwrap(),
-        };
-        db.restrict(&DbList::Seqids(list), &mut Vec::new()).unwrap();
-        db
-    }
-
-    /// The fixture with NCBI's OIDs of a taxid list (`tests/seqdb/lmdb/expected/tx_oracle.txt`:
-    /// 0 1 2, 4 5 6, 9, 11 12 13), which the grid reads as it reads any other list (proteins here:
-    /// the grid does not read the sequences).
-    fn taxids() -> SeqDb {
-        let mut db = fixture("seqdb/lmdb/tx", SeqType::Protein);
-        db.restrict_taxids(&TaxidList::Positive([100, 200].into_iter().collect()))
-            .unwrap();
-        db
-    }
-
-    /// The database of several volumes without every third OID: runs of two OIDs, some across
-    /// the end of a volume.
-    fn volumes_and_list() -> SeqDb {
-        let mut db = nucleotides("nucl_mv");
-        db.x_keep_oids(|oid| oid % 3 != 2);
-        db
-    }
-
-    /// `db`'s stream with the blocks of `max_bytes`: the fixtures are smaller than a block of the
-    /// search.
-    fn stream_of(db: &SeqDb, threads: usize, max_bytes: u64) -> XDbStream<'_> {
-        let mut stream = XDbStream::new(db, threads, "TBLASTN").unwrap();
-        stream.grid = x_block_grid(db, max_bytes);
-        stream
-    }
-
-    /// The bytes and the length of sequence `oid` that a store gives.
-    fn stored(stream: &XDbStream<'_>, oid: usize) -> (Vec<u8>, usize) {
-        let store = stream.read(oid).unwrap();
-        (store.packed().to_vec(), store.len())
-    }
-
-    /// The blocks of more than one sequence, which `with_block` reads as blocks.
-    fn read_blocks(stream: &XDbStream<'_>) -> usize {
-        stream.grid.windows(2).filter(|b| b[1] - b[0] > 1).count()
-    }
-
-    /// The grid is the chain of `next_block` from the first sequence, whatever cuts its blocks,
-    /// and each of its blocks is found again from its two ends, without the index: both give one
-    /// read of the same bytes. The check's blocks are such a chain too.
-    fn check_grid(db: &SeqDb, max_bytes: u64, what: &str) -> Vec<u32> {
-        let grid = x_block_grid(db, max_bytes);
-        assert_eq!(grid[0], 0, "{what}");
-        assert_eq!(*grid.last().unwrap(), db.num_seqs(), "{what}");
-        for block in grid.windows(2) {
-            let range = db.next_block(block[0], max_bytes).unwrap();
-            assert_eq!(range.first_ordinal, block[0], "{what}");
-            assert_eq!(range.end_ordinal(), block[1], "{what}");
-            assert_eq!(db.x_block_range(block[0], block[1]), Some(range), "{what}");
-        }
-        grid
-    }
-
-    #[test]
-    fn the_grid_is_the_chain_of_the_blocks_from_the_first_sequence() {
-        for max_bytes in [0, 16, 64, 128, 256, 1024, PLAN_BLOCK_BYTES] {
-            for name in ["nucl_v4", "nucl_v5", "nucl_mv"] {
-                check_grid(&nucleotides(name), max_bytes, name);
-            }
-            check_grid(&listed(), max_bytes, "listed");
-            check_grid(&taxids(), max_bytes, "taxids");
-            check_grid(&volumes_and_list(), max_bytes, "volumes and list");
-            // A volume without sequences, first in the order.
-            check_grid(
-                &fixture("seqdb/db/alias_emptyvol", SeqType::Protein),
-                max_bytes,
-                "empty volume",
-            );
-        }
-        // Every volume of several starts a block, and with no limit on the bytes its last sequence
-        // is in the block of its volume; with a tight one that sequence is alone.
-        let db = nucleotides("nucl_mv");
-        let grid = check_grid(&db, u64::MAX, "nucl_mv");
-        assert!(grid.len() > 2, "several volumes: {grid:?}");
-        assert!(grid.windows(2).any(|block| block[1] - block[0] > 1));
-        let tight = check_grid(&db, 0, "nucl_mv");
-        assert_eq!(tight, (0..=db.num_seqs()).collect::<Vec<u32>>());
-        // A sequence that a list excludes cuts the block.
-        let whole = check_grid(
-            &fixture("db_search/ids/nucl_v5", SeqType::Nucleotide),
-            u64::MAX,
-            "whole",
-        );
-        assert_eq!(whole.len(), 2);
-        assert_eq!(check_grid(&listed(), u64::MAX, "listed").len(), 3);
-        // With several volumes and a list, a block ends where its run of OIDs or its volume does.
-        let db = volumes_and_list();
-        let mut starts = Vec::new();
-        let mut volume_start = 0;
-        for volume in db.volumes() {
-            starts.push(volume_start);
-            volume_start += volume.num_oids();
-        }
-        let oids: Vec<u32> = (0..db.num_seqs())
-            .map(|ordinal| db.oid(ordinal).get())
-            .collect();
-        let want: Vec<u32> = (0..db.num_seqs())
-            .filter(|&ordinal| {
-                let oid = oids[ordinal as usize];
-                ordinal == 0 || oids[ordinal as usize - 1] + 1 != oid || starts.contains(&oid)
-            })
-            .chain([db.num_seqs()])
-            .collect();
-        assert!(want.len() > 2);
-        assert_eq!(check_grid(&db, u64::MAX, "volumes and list"), want);
-        // The empty volume adds no block.
-        let empty = fixture("seqdb/db/alias_emptyvol", SeqType::Protein);
-        assert_eq!(
-            check_grid(&empty, u64::MAX, "empty volume"),
-            [0, empty.num_seqs()]
-        );
-        // The stream's blocks are the search's.
-        let db = nucleotides("nucl_mv");
-        assert_eq!(
-            XDbStream::new(&db, 1, "TBLASTN").unwrap().grid,
-            x_block_grid(&db, PLAN_BLOCK_BYTES)
-        );
-        assert_eq!(check_grid(&taxids(), u64::MAX, "taxids"), [0, 3, 6, 7, 10]);
-    }
-
-    /// The bytes and the length of `with_block` are those of the sequence's store, for a thread
-    /// that goes up, comes down, or starts anywhere; a long sequence (a block of its own) too.
-    #[test]
-    fn a_block_gives_the_bytes_of_the_stores() {
-        for db in [
-            nucleotides("nucl_v4"),
-            nucleotides("nucl_v5"),
-            nucleotides("nucl_mv"),
-            listed(),
-            volumes_and_list(),
-        ] {
-            for max_bytes in [0, 64, 256, u64::MAX] {
-                let stream = stream_of(&db, 1, max_bytes);
-                let count = stream.count();
-                let oids = (0..count)
-                    .chain((0..count).rev())
-                    .chain((0..count).step_by(3));
-                for oid in oids {
-                    let (packed, length) = stored(&stream, oid);
-                    assert_eq!(length, stream.length(oid).unwrap(), "{oid}");
-                    assert_eq!(length, stream.read_length(oid).unwrap(), "{oid}");
-                    stream
-                        .with_block(oid, |sequence| {
-                            assert_eq!(sequence.len(), length, "{oid}");
-                            assert_eq!(sequence.packed(), packed, "{oid}");
-                            Ok(())
-                        })
-                        .unwrap();
-                }
-            }
-        }
-    }
-
-    /// A nested call replaces the thread's block; the outer call's bytes are its own, and what
-    /// the outer call puts back is the block of its sequence.
-    #[test]
-    fn a_nested_call_does_not_disturb_the_block_of_the_outer_one() {
-        let db = nucleotides("nucl_mv");
-        let stream = stream_of(&db, 1, u64::MAX);
-        let blocks: Vec<&[u32]> = stream.grid.windows(2).filter(|b| b[1] - b[0] > 1).collect();
-        assert!(blocks.len() > 1, "two blocks of several sequences");
-        let (first, other) = (blocks[0][0] as usize, blocks[1][0] as usize);
-        let (packed, _) = stored(&stream, first);
-        let (inner, _) = stored(&stream, other);
-        stream
-            .with_block(first, |sequence| {
-                stream.with_block(other, |nested| {
-                    assert_eq!(nested.packed(), inner);
-                    Ok(())
-                })?;
-                assert_eq!(sequence.packed(), packed);
-                Ok(())
-            })
-            .unwrap();
-        let reads = stream.block_reads.load(Ordering::Relaxed);
-        stream.with_block(first, |_| Ok(())).unwrap();
-        assert_eq!(stream.block_reads.load(Ordering::Relaxed), reads);
-    }
-
-    /// A thread that searches a chunk of subjects lets its block go with the chunk, and so does an
-    /// inner chunk; the block is the grid's whole block wherever the chunk ends, and while another
-    /// thread holds it a chunk takes it again without a read.
-    #[test]
-    fn a_block_goes_with_the_chunk_of_its_thread() {
-        let db = nucleotides("nucl_v4");
-        let stream = stream_of(&db, 2, u64::MAX);
-        let block = stream
-            .grid
-            .windows(2)
-            .find(|block| block[1] - block[0] > 2)
-            .expect("a block of three sequences or more");
-        let (first, end) = (block[0], block[1]);
-        let ask = |ordinal: u32| stream.with_block(ordinal as usize, |_| Ok(())).unwrap();
-        let held = || {
-            let kept = X_PLAN_BLOCK.with(std::cell::Cell::take);
-            let seen = kept.as_ref().map(|kept| {
-                assert_eq!(
-                    (kept.first, kept.block.len() as u32),
-                    (first, end - first),
-                    "the grid's block"
-                );
-                Arc::clone(&kept.block)
-            });
-            X_PLAN_BLOCK.with(|cell| cell.set(kept));
-            seen
-        };
-        let reads = || stream.block_reads.load(Ordering::Relaxed);
-        // Outside a chunk the block stays.
-        ask(first);
-        assert!(held().is_some());
-        X_PLAN_BLOCK.with(std::cell::Cell::take);
-        // `None` with LOSAT_X_TBNPLANCUT=0, as in the gate's arm of the switches off.
-        let Some(chunk) = x_plan_chunk() else {
-            return;
-        };
-        let before = reads();
-        ask(first);
-        let other = held().expect("the chunk's block");
-        {
-            let _inner = x_plan_chunk();
-            ask(first + 1);
-            assert!(held().is_some());
-        }
-        assert!(held().is_none(), "the inner chunk's end lets the block go");
-        ask(first + 2);
-        assert!(Arc::ptr_eq(&held().unwrap(), &other));
-        drop(chunk);
-        assert!(held().is_none());
-        assert_eq!(X_PLAN_CHUNKS.with(std::cell::Cell::get), 0);
-        assert_eq!(reads(), before + 1, "taken from the thread that holds it");
-        drop(other);
-        ask(first);
-        assert_eq!(reads(), before + 2, "read again once nothing holds it");
-        X_PLAN_BLOCK.with(std::cell::Cell::take);
-    }
-
-    /// Threads that ask for the same sequences at once read each block once: the one that comes
-    /// first reads it, and the others wait for that read or take what it holds.
-    #[test]
-    #[cfg_attr(
-        all(target_os = "wasi", not(target_feature = "atomics")),
-        ignore = "needs threads: wasm32-wasip1 has none"
-    )]
-    fn threads_that_ask_together_read_each_block_once() {
-        let db = nucleotides("nucl_v5");
-        let stream = stream_of(&db, 4, 256);
-        assert!(read_blocks(&stream) > 1);
-        let together = Barrier::new(4);
-        std::thread::scope(|scope| {
-            for _ in 0..4 {
-                scope.spawn(|| {
-                    for oid in 0..stream.count() {
-                        together.wait();
-                        stream.with_block(oid, |_| Ok(())).unwrap();
-                    }
-                });
-            }
-        });
-        assert_eq!(
-            stream.block_reads.load(Ordering::Relaxed),
-            read_blocks(&stream)
-        );
-    }
-
-    /// Threads that take the next sequence of one counter (TBLASTX's hand-out) get the same bytes
-    /// and read about one block each per pass. It is a limit, not the number: a thread held up
-    /// after it took its sequence reads a block again when the others have let it go.
-    #[test]
-    #[cfg_attr(
-        all(target_os = "wasi", not(target_feature = "atomics")),
-        ignore = "needs threads: wasm32-wasip1 has none"
-    )]
-    fn threads_that_take_the_next_sequence_read_each_block_about_once() {
-        let db = nucleotides("nucl_v5");
-        let stream = stream_of(&db, 4, 256);
-        let stores: Vec<_> = (0..stream.count())
-            .map(|oid| stored(&stream, oid))
-            .collect();
-        const PASSES: usize = 16;
-        for _ in 0..PASSES {
-            let next = AtomicUsize::new(0);
-            std::thread::scope(|scope| {
-                for _ in 0..4 {
-                    scope.spawn(|| {
-                        loop {
-                            let oid = next.fetch_add(1, Ordering::Relaxed);
-                            if oid >= stream.count() {
-                                break;
-                            }
-                            stream
-                                .with_block(oid, |sequence| {
-                                    assert_eq!(
-                                        (sequence.packed(), sequence.len()),
-                                        (&*stores[oid].0, stores[oid].1)
-                                    );
-                                    Ok(())
-                                })
-                                .unwrap();
-                        }
-                        // `scope` can return before the destructors of its threads' locals run: the
-                        // block goes now, so that no thread's block serves the next pass.
-                        drop(X_PLAN_BLOCK.with(std::cell::Cell::take));
-                    });
-                }
-            });
-        }
-        let reads = stream.block_reads.load(Ordering::Relaxed);
-        assert!(reads >= PASSES * read_blocks(&stream), "{reads}");
-        assert!(reads <= 2 * PASSES * read_blocks(&stream), "{reads}");
-    }
-
-    #[test]
-    fn the_stream_holds_the_longest_length_and_their_sum() {
-        for db in [
-            nucleotides("nucl_v4"),
-            nucleotides("nucl_v5"),
-            nucleotides("nucl_mv"),
-            listed(),
-            volumes_and_list(),
-        ] {
-            let stream = XDbStream::new(&db, 1, "TBLASTN").unwrap();
-            let lengths: Vec<usize> = shared::read_nucleotide_stores(&db, "TBLASTN")
-                .unwrap()
-                .iter()
-                .map(PackedNucleotide::len)
-                .collect();
-            assert_eq!(stream.count(), lengths.len());
-            assert_eq!(stream.first_length(), lengths[0]);
-            assert_eq!(
-                stream.longest_and_total(),
-                (
-                    lengths.iter().copied().max().unwrap(),
-                    lengths.iter().map(|&length| length as u64).sum()
-                )
-            );
-        }
-    }
-
-    /// The index's lengths (`x_approx_lengths`) are those of NCBI's scan: one per sequence in
-    /// ordinal order (a list's included ones: a seqid list and OIDs kept as a taxid list keeps
-    /// them, `SeqDb::x_keep_oids`), at most 3 bases off the stored length, exact in the bits
-    /// above the last byte's. When the index cannot be read, the sequences from there on
-    /// are given by the blocks of the grid.
-    #[test]
-    fn the_index_gives_a_length_near_the_stored_one_for_every_sequence() {
-        for db in [
-            nucleotides("nucl_v4"),
-            nucleotides("nucl_v5"),
-            nucleotides("nucl_mv"),
-            listed(),
-            volumes_and_list(),
-        ] {
-            let stream = XDbStream::new(&db, 1, "TBLASTN").unwrap();
-            let mut approx = Vec::new();
-            stream.x_approx_lengths(|length| approx.push(length as usize));
-            assert_eq!(approx.len(), stream.count());
-            for (oid, &length) in approx.iter().enumerate() {
-                let stored = stream.read_length(oid).unwrap();
-                assert_eq!(length / 4, stored / 4, "{oid}: {length} for {stored}");
-            }
-            let mut given = Vec::new();
-            db.x_approx_lengths(|length| given.push(length as usize))
-                .unwrap();
-            assert_eq!(approx, given);
-        }
-        // An index read that fails after `visited` sequences: the grid's blocks give the rest,
-        // a whole block's bases at the first sequence of each.
-        let db = nucleotides("nucl_mv");
-        let whole = (PLAN_BLOCK_BYTES * 4) as u32;
-        for max_bytes in [0, 64, u64::MAX] {
-            let stream = stream_of(&db, 1, max_bytes);
-            let count = stream.count() as u32;
-            for visited in 0..=count {
-                let mut lengths = Vec::new();
-                stream.x_grid_lengths(visited, |length| lengths.push(length));
-                assert_eq!(lengths.len() as u32, count - visited, "{visited}");
-                assert!(lengths.iter().all(|&length| length == whole || length == 0));
-                let starts: Vec<u32> = stream.grid[..stream.grid.len() - 1]
-                    .iter()
-                    .copied()
-                    .filter(|&first| first >= visited)
-                    .collect();
-                let given: Vec<u32> = (visited..count)
-                    .filter(|ordinal| lengths[(ordinal - visited) as usize] == whole)
-                    .collect();
-                assert_eq!(given, starts, "{max_bytes} {visited}");
-            }
-        }
-    }
-
-    /// A cut is made once for its key and kept; another key makes its own.
-    #[test]
-    fn a_cut_is_made_once_for_its_key() {
-        let db = nucleotides("nucl_v4");
-        let stream = XDbStream::new(&db, 1, "TBLASTN").unwrap();
-        let first = stream.x_kept_cut(7, || vec![1, 2]);
-        let again = stream.x_kept_cut(7, || panic!("made again"));
-        assert!(Arc::ptr_eq(&first, &again));
-        assert_eq!(&*stream.x_kept_cut(8, || vec![3]), [3]);
-        assert_eq!(&*stream.x_kept_cut(7, || panic!("made again")), [1, 2]);
-    }
-
-    /// A short sequence's length is read with its block, which the `with_block` that follows
-    /// uses: the lengths add no read of a block; a long one's is read from the index.
-    #[test]
-    fn a_length_reads_the_block_that_its_sequence_reads() {
-        for db in [
-            nucleotides("nucl_v4"),
-            nucleotides("nucl_mv"),
-            volumes_and_list(),
-        ] {
-            for max_bytes in [64, 256, u64::MAX] {
-                let stream = stream_of(&db, 1, max_bytes);
-                for oid in 0..stream.count() {
-                    stream.length(oid).unwrap();
-                    stream.with_block(oid, |_| Ok(())).unwrap();
-                }
-                assert_eq!(
-                    stream.block_reads.load(Ordering::Relaxed),
-                    read_blocks(&stream),
-                    "{max_bytes}"
-                );
-            }
-        }
-    }
-
-    /// A value is read once while something holds it and again when nothing does.
-    #[test]
-    fn a_shared_read_lives_as_long_as_what_holds_it() {
-        let reads = XSharedReads::<u32>::new();
-        let held = reads.read_once(7, || Ok(1)).unwrap();
-        let again = reads
-            .read_once(7, || panic!("read while it is held"))
-            .unwrap();
-        assert!(Arc::ptr_eq(&held, &again));
-        assert_eq!(*reads.read_once(8, || Ok(2)).unwrap(), 2);
-        drop((held, again));
-        assert_eq!(*reads.read_once(7, || Ok(3)).unwrap(), 3);
-    }
-
-    /// A thread that asks while another reads waits for that read, and takes its value.
-    #[test]
-    #[cfg_attr(
-        all(target_os = "wasi", not(target_feature = "atomics")),
-        ignore = "needs threads: wasm32-wasip1 has none"
-    )]
-    fn a_shared_read_is_waited_for() {
-        let reads = XSharedReads::<u32>::new();
-        let (started, asked) = (Barrier::new(2), Barrier::new(2));
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                let value = reads
-                    .read_once(1, || {
-                        started.wait();
-                        Ok(5)
-                    })
-                    .unwrap();
-                asked.wait();
-                drop(value);
-            });
-            started.wait();
-            let value = reads.read_once(1, || panic!("read twice")).unwrap();
-            assert_eq!(*value, 5);
-            asked.wait();
-        });
-    }
-
-    /// A read that fails or unwinds frees its key: the next thread reads, and nobody is left
-    /// waiting.
-    #[test]
-    #[cfg_attr(panic = "abort", ignore = "catches a panic: the build aborts on panic")]
-    fn a_failed_read_leaves_the_next_thread_to_read() {
-        let reads = XSharedReads::<u32>::new();
-        let error = reads.read_once(1, || anyhow::bail!("no")).unwrap_err();
-        assert_eq!(error.to_string(), "no");
-        assert_eq!(*reads.read_once(1, || Ok(1)).unwrap(), 1);
-        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = reads.read_once(2, || panic!("unwound"));
-        }));
-        assert!(unwound.is_err());
-        assert_eq!(*reads.read_once(2, || Ok(2)).unwrap(), 2);
-    }
-
-    /// A thread that waits for a read that fails makes the read itself, whenever it comes.
-    #[test]
-    #[cfg_attr(
-        all(target_os = "wasi", not(target_feature = "atomics")),
-        ignore = "needs threads: wasm32-wasip1 has none"
-    )]
-    fn a_failed_read_wakes_the_thread_that_waits_for_it() {
-        let reads = XSharedReads::<u32>::new();
-        let started = Barrier::new(2);
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                let error = reads
-                    .read_once(1, || {
-                        started.wait();
-                        std::thread::sleep(std::time::Duration::from_millis(20));
-                        anyhow::bail!("no")
-                    })
-                    .unwrap_err();
-                assert_eq!(error.to_string(), "no");
-            });
-            started.wait();
-            assert_eq!(*reads.read_once(1, || Ok(9)).unwrap(), 9);
-        });
-    }
-
-    /// Dead entries do not pile up in the table of a long pass over a database.
-    #[test]
-    fn a_table_lets_go_of_what_nothing_holds() {
-        let reads = XSharedReads::<u32>::new();
-        for key in 0..10_000 {
-            reads.read_once(key, || Ok(0)).unwrap();
-        }
-        assert!(reads.table.lock().unwrap().held.len() <= 64);
-    }
-
-    /// The files of the fixture `seqdb/db/{name}` copied into a directory of their own (`tag`), for
-    /// a test that damages them.
-    fn copied(name: &str, tag: &str) -> std::path::PathBuf {
-        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
-        let dir = crate::utils::test_dir::temp_dir().join(format!(
-            "losat-x-db-stream-{tag}-{}",
-            crate::utils::test_dir::process_id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        for entry in std::fs::read_dir(&from).unwrap() {
-            let path = entry.unwrap().path();
-            let file = path.file_name().unwrap().to_str().unwrap();
-            if file.starts_with(&format!("{name}.")) {
-                std::fs::copy(&path, dir.join(file)).unwrap();
-            }
-        }
-        dir
-    }
-
-    /// The check of a stream fails where the copy of the database
-    /// (`common::database::read_nucleotide_stores`) fails, with its error: a sequence file
-    /// missing, cut at every length or with any byte changed, and an index with any byte changed,
-    /// in one volume and in several.
-    #[test]
-    fn the_check_fails_where_the_copy_fails_with_its_error() {
-        let mut failed = 0;
-        for (name, files) in [
-            ("nucl_v4", &["nucl_v4.nsq", "nucl_v4.nin"][..]),
-            ("nucl_mv", &["nucl_mv.01.nsq", "nucl_mv.05.nsq"][..]),
-        ] {
-            let dir = copied(name, &format!("check-{name}"));
-            let path = dir.join(name);
-            for file in files {
-                let file = dir.join(file);
-                let original = std::fs::read(&file).unwrap();
-                let mut damaged = vec![None];
-                damaged.extend((0..original.len()).map(|cut| Some(original[..cut].to_vec())));
-                damaged.extend((0..original.len()).map(|at| {
-                    let mut bytes = original.clone();
-                    bytes[at] ^= 0xFF;
-                    Some(bytes)
-                }));
-                for (number, bytes) in damaged.iter().enumerate() {
-                    match bytes {
-                        None => std::fs::remove_file(&file).unwrap(),
-                        Some(bytes) => std::fs::write(&file, bytes).unwrap(),
-                    }
-                    let Ok(db) = SeqDb::open(path.to_str().unwrap(), SeqType::Nucleotide) else {
-                        continue;
-                    };
-                    let what = format!("{} damage {number}", file.display());
-                    let check = XDbStream::new(&db, 1, "TBLASTX").map(|_| ());
-                    let copy = shared::read_nucleotide_stores(&db, "TBLASTX").map(|_| ());
-                    match (check, copy) {
-                        (Ok(()), Ok(())) => {}
-                        (Err(check), Err(copy)) => {
-                            assert_eq!(format!("{check:#}"), format!("{copy:#}"), "{what}");
-                            assert_eq!(
-                                check.is::<shared::PreliminaryReadError>(),
-                                copy.is::<shared::PreliminaryReadError>(),
-                                "{what}"
-                            );
-                            failed += 1;
-                        }
-                        (check, copy) => panic!("{what}: check {check:?}, copy {copy:?}"),
-                    }
-                }
-                std::fs::write(&file, &original).unwrap();
-            }
-            std::fs::remove_dir_all(&dir).unwrap();
-        }
-        assert!(failed > 100, "{failed} damaged databases fail");
-    }
-
-    /// A read that fails after the check (`x_failing`) is the error of every thread that asks for
-    /// it, the one that reads and those that wait for its read, for a block of several sequences
-    /// and for a sequence alone, with NCBI's read error and with LOSAT's refusal; the other blocks
-    /// are read.
-    #[test]
-    #[cfg_attr(
-        all(target_os = "wasi", not(target_feature = "atomics")),
-        ignore = "needs threads: wasm32-wasip1 has none"
-    )]
-    fn a_read_that_fails_fails_the_reader_and_the_threads_that_wait() {
-        let db = nucleotides("nucl_v4");
-        for max_bytes in [0, 64] {
-            let grid = x_block_grid(&db, max_bytes);
-            let block = grid
-                .windows(2)
-                .find(|block| block[1] - block[0] > 1 || max_bytes == 0)
-                .expect("a block of several sequences");
-            let (first, failing) = (block[0] as usize, block[1] as usize - 1);
-            for refusal in [false, true] {
-                let what = format!("blocks of {max_bytes} refusal {refusal}");
-                let stream = stream_of(&db, 4, max_bytes).x_failing(&[failing], refusal);
-                let together = Barrier::new(4);
-                let errors: Vec<String> = std::thread::scope(|scope| {
-                    let threads: Vec<_> = (0..4)
-                        .map(|_| {
-                            scope.spawn(|| {
-                                together.wait();
-                                let error = stream.with_block(first, |_| Ok(())).unwrap_err();
-                                let XReadError(error) = error.downcast::<XReadError>().unwrap();
-                                assert_eq!(
-                                    error.is::<shared::PreliminaryReadError>(),
-                                    !refusal,
-                                    "{what}"
-                                );
-                                error.to_string()
-                            })
-                        })
-                        .collect();
-                    threads.into_iter().map(|t| t.join().unwrap()).collect()
-                });
-                assert!(errors.iter().all(|error| *error == errors[0]), "{what}");
-                assert!(stream.read_shared(failing).is_err(), "{what}");
-                for oid in block[1] as usize..stream.count() {
-                    stream.with_block(oid, |_| Ok(())).unwrap();
-                }
-            }
-        }
-    }
-}
+#[path = "x_db_stream_tests.rs"]
+mod tests;

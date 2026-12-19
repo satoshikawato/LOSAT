@@ -1,0 +1,223 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/delta/dbs"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "qserp",
+              "query_title": "mutated serpin consensus",
+              "query_len": 364,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|0",
+                      "accession": "0",
+                      "title": "s1 serpin variant a"
+                    }
+                  ],
+                  "len": 369,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 393.071,
+                      "score": 1010,
+                      "evalue": 4.72324e-138,
+                      "identity": 157,
+                      "positive": 204,
+                      "query_from": 2,
+                      "query_to": 364,
+                      "hit_from": 3,
+                      "hit_to": 366,
+                      "align_len": 365,
+                      "gaps": 3,
+                      "qseq": "NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "hseq": "NNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAEAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNR-SMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGYV",
+                      "midline": "NN F   LY  L+K  PD+ +  S L+I+  LA+ YLG +GE   Q     G P LDD+ +H+  ++LL +L   +KG  LK A R FV +GL  K D   L K Y+ A  ESV F++   A   I +W ++KT GKI+ LL  G+ DP  RLV VNA  FK K K PF  ELT + P  V  G + +V  M Q G F  AE E L  +  ELP KG+  SML +LP E   L   E+  +AE+ ++ L + K  +V  ++YL KF  ESS DLK+ L+ L I D  +  A  S   S +P Y SK  HKA+IEV  EG E A AT   IV R P  P +F A RP  FLI D++  +I F G V"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|1",
+                      "accession": "1",
+                      "title": "s2 serpin variant b"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 237.065,
+                      "score": 605,
+                      "evalue": 5.05281e-77,
+                      "identity": 120,
+                      "positive": 158,
+                      "query_from": 8,
+                      "query_to": 364,
+                      "hit_from": 2,
+                      "hit_to": 356,
+                      "align_len": 361,
+                      "gaps": 10,
+                      "qseq": "DLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL--PWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFA-NPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "hseq": "DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK-PNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSV",
+                      "midline": "DL+ + AK  P +   F  + I+ AL +  LG KG+T  Q+ +  G           HQ  + LL  L        L  A  L V   L+ K  F +  K  Y   V SV F+     A+   N+  E KT GK K  LS   LD  T LV VN I  KG  K PF PE T      V E  +V V +M   G  F   +DE L+ Q  EL  K  +  ML +L  +  GL  L +  +       + +  +  V +Y PK  I  + DL +  +   I DL S SA  S     +   V K  HK ++ VN EG E  AA  V  V    S+P  F  +R  L LI D++T  IL  G V"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|182",
+                      "accession": "182",
+                      "title": "BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous nimavirus]"
+                    }
+                  ],
+                  "len": 534,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 30.2129,
+                      "score": 68,
+                      "evalue": 0.0599688,
+                      "identity": 10,
+                      "positive": 18,
+                      "query_from": 90,
+                      "query_to": 134,
+                      "hit_from": 217,
+                      "hit_to": 255,
+                      "align_len": 45,
+                      "gaps": 6,
+                      "qseq": "VTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEK",
+                      "hseq": "LQEKLKIDRNDLRLINNLYDDEKKAINFH------RKINDWIDMK",
+                      "midline": "+ + L    +   L  N YD   +++ F         IN+W + K"
+                    }
+                  ]
+                },
+                {
+                  "num": 4,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|138",
+                      "accession": "138",
+                      "title": "BDT63124.1 wsv343-like protein [Sicyonia whispovirus]"
+                    }
+                  ],
+                  "len": 4245,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 27.1313,
+                      "score": 60,
+                      "evalue": 0.722125,
+                      "identity": 11,
+                      "positive": 20,
+                      "query_from": 1,
+                      "query_to": 47,
+                      "hit_from": 2730,
+                      "hit_to": 2776,
+                      "align_len": 55,
+                      "gaps": 16,
+                      "qseq": "ENNDFELDLY--------NQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQ",
+                      "hseq": "ENFNLVTDLFVRNKLKAEKHVILSS-----LFSPHLVSAALSMA---VEGTTLAQ",
+                      "midline": "EN +   DL+          +         +FS   ++ AL++     +G T  Q"
+                    }
+                  ]
+                },
+                {
+                  "num": 5,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|375",
+                      "accession": "375",
+                      "title": "BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]"
+                    }
+                  ],
+                  "len": 718,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 24.4349,
+                      "score": 53,
+                      "evalue": 3.52142,
+                      "identity": 20,
+                      "positive": 39,
+                      "query_from": 29,
+                      "query_to": 134,
+                      "hit_from": 173,
+                      "hit_to": 284,
+                      "align_len": 117,
+                      "gaps": 16,
+                      "qseq": "IAWALALPYLGAKGE---TRH--QLRKALGLPWLDDEGVHQAIKSLLWSLKDW-EKGVHLKLARRLFVTKGLT--AKEDFPD---LAKNYYDAHVESVGFANPHAAAATINNWAEEK",
+                      "hseq": "IRTLLANLAKASREKALPTASTLELRHG-GKNNKKEKHHAPAFKNVGSDIVKVCLSQPVWALVHR----RDFKRGFDEWFENSDNLIRLLNNGNAENINAAMKTAVTKQINDAIKER",
+                      "midline": "I   LA     ++ +   T    +LR   G     ++    A K++   +           L  R    +       E F +   L +   + + E++  A   A    IN+  +E+"
+                    }
+                  ]
+                },
+                {
+                  "num": 6,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|115",
+                      "accession": "115",
+                      "title": "BDT63101.1 wsv295-like protein [Sicyonia whispovirus]"
+                    }
+                  ],
+                  "len": 287,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 23.2793,
+                      "score": 50,
+                      "evalue": 7.29612,
+                      "identity": 8,
+                      "positive": 16,
+                      "query_from": 283,
+                      "query_to": 317,
+                      "hit_from": 66,
+                      "hit_to": 100,
+                      "align_len": 36,
+                      "gaps": 2,
+                      "qseq": "TDLISPSAGLS-SIWSDEPPYVSKAIHKAIIEVNHE",
+                      "hseq": "SDVYDESGDFLEKVSHMTPTPLGR-FHAAVIEMSEE",
+                      "midline": "+D+   S      +    P  + +  H A+IE++ E"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 492,
+                "db_len": 341132,
+                "hsp_len": 77,
+                "eff_space": 87032176,
+                "kappa": 0.0614651420748347,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

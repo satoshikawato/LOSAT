@@ -41,7 +41,7 @@ pub fn trace_hsp_target() -> Option<TraceHspTarget> {
             .filter(|p| !p.is_empty())
             .collect();
         if parts.len() != 4 {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TRACE_HSP] invalid LOSAT_TRACE_HSP (expected 4 integers): {:?}",
                 raw
             );
@@ -77,14 +77,6 @@ pub fn trace_match_target(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1095-1101
 // (`s_BlastSegGetTranslatedOffsets`, `Int4` arithmetic)
-// ```c
-//    if (segment->frame < 0)	{
-//       *start = seq_length - CODON_LENGTH*segment->offset + segment->frame;
-//       *end = seq_length - CODON_LENGTH*segment->end + segment->frame + 1;
-//    } else if (segment->frame > 0)	{
-//       *start = CODON_LENGTH*(segment->offset) + segment->frame - 1;
-//       *end = CODON_LENGTH*segment->end + segment->frame - 2;
-// ```
 // Diagnostics: the 1-based nucleotide coordinates that `convert_coords`
 // (extension/mod.rs) gives the reports for an HSP, with its ends read as NCBI's `Int4`
 // (`UngappedHit::q_end_int4`) and computed in `i64`: an HSP of the one-hit word finder of length 0
@@ -123,7 +115,7 @@ pub fn trace_ungapped_hit_if_match(stage: &str, h: &UngappedHit) {
             i64::from(target.s_end),
         )
     {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TRACE_HSP] stage={} raw_score={} e={} ctx_idx={} s_f_idx={} q_frame={} s_frame={} linked_set={} start_of_chain={} q={}-{} s={}-{}",
             stage,
             h.raw_score,
@@ -149,9 +141,16 @@ pub fn trace_final_hit_if_match(stage: &str, h: &Hit) {
         return;
     };
     if trace_match_target(target, h.q_start, h.q_end, h.s_start, h.s_end) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TRACE_HSP] stage={} raw_score={} bit={:.1} e={} q={}-{} s={}-{}",
-            stage, h.raw_score, h.bit_score, h.e_value, h.q_start, h.q_end, h.s_start, h.s_end
+            stage,
+            h.raw_score,
+            h.bit_score,
+            h.e_value,
+            h.q_start,
+            h.q_end,
+            h.s_start,
+            h.s_end
         );
     }
 }

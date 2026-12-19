@@ -8,9 +8,11 @@ import { siteHeaders } from '../../../build/headers';
 import { findReactors, losatEngine, type Reactors } from '../../../build/reactors';
 import { losatVerification } from '../../../build/verification';
 import { SESSION_LOCK_PREFIX, TMP_DIRECTORY } from '../../../src/infra/data/session';
+import { BUILD_TIMEOUT } from './build-timeout';
 import { navigate } from './navigate';
 import { E2E_ORIGIN } from './origin';
 import { described, paste, showOutput, submit } from './search';
+import { test } from './test';
 
 export const ORIGIN = E2E_ORIGIN;
 
@@ -22,7 +24,7 @@ export const BUILD_HAS_ENGINE = REACTORS !== undefined;
  * Text in the stored outfmt 7 of the BLASTN search of startSearch: the engine's header, or
  * the FakeEngine's marker.
  */
-export const OUTFMT7_MARK = BUILD_HAS_ENGINE ? '# BLASTN 2.17.0+' : 'FAKE ENGINE OUTPUT';
+export const OUTFMT7_MARK = BUILD_HAS_ENGINE ? '# BLASTN (LOSAT ' : 'FAKE ENGINE OUTPUT';
 
 /** Opens a page of the site's origin that does not run the application. */
 export async function openProbe(context: BrowserContext): Promise<Page> {
@@ -159,9 +161,12 @@ const TYPES: Readonly<Record<string, string>> = {
  * harness build has the engine modules of LOSAT_WEB_REACTORS and the verification table (the
  * composition root imports both), as the application build does, and the test hooks of the
  * Engine worker (`__LOSAT_TEST_HOOKS__`). `reactors` replaces the modules of
- * LOSAT_WEB_REACTORS (a measurement of another form of the same modules).
+ * LOSAT_WEB_REACTORS (a measurement of another form of the same modules). The hook or test
+ * that calls it gets at least `BUILD_TIMEOUT`, or the test's own limit if longer.
  */
 export async function buildHarness(reactors: Reactors | undefined = REACTORS): Promise<HarnessFiles> {
+  const limit = test.info().timeout;
+  test.setTimeout(limit === 0 ? 0 : Math.max(limit, BUILD_TIMEOUT));
   const result = await build({
     root: fileURLToPath(new URL('../harness/', import.meta.url)),
     base: '/__harness/',

@@ -28,31 +28,7 @@
 //! evaluates later indexes itself.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046,4087-4088
-//! ```c
-//!    for (index=0; index<init_hitlist->total; index++)
-//! ...
-//!       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-//!                                         hit_options->min_diag_separation))
-//! ...
-//!          status = s_BlastDynProgNtGappedAlignment(&query_tmp, subject,
-//!                       gap_align, score_params, init_hsp);
-//! ...
-//!             status = BlastIntervalTreeAddHSP(new_hsp, tree, query_info,
-//!                                     eQueryAndSubject);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
-//! ```c
-//!    for (index=0; index < num_initial_hsps; index++) {
-//! ...
-//!          !BlastIntervalTreeContainsHSP(tree, hsp, query_info,
-//!                               hit_options->min_diag_separation)) {
-//! ...
-//!           BLAST_GappedAlignmentWithTraceback(program_number, query,
-//!                 adjusted_subject, gap_align, score_params, q_start, s_start,
-//! ...
-//!              status = BlastIntervalTreeAddHSP(hsp, tree, query_info,
-//!                                         eQueryAndSubject);
-//! ```
 //! These are the two ordered loops of NCBI (`BLAST_GetGappedScore`, the preliminary
 //! gapped extension, and `Blast_TracebackFromHSPList`). Each iteration tests the tree,
 //! aligns, and adds to the tree. This module does not change that order. The owner thread
@@ -65,15 +41,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046
-/// ```c
-///    for (index=0; index<init_hitlist->total; index++)
-/// ...
-///       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-///                                         hit_options->min_diag_separation))
-/// ...
-///          status = s_BlastDynProgNtGappedAlignment(&query_tmp, subject,
-///                       gap_align, score_params, init_hsp);
-/// ```
 /// The number of upcoming indexes of the loop above that may be evaluated ahead (the built-in
 /// value of the former `LOSAT_X_AHEAD`, which graduated on 2026-10-22). Placement of work only.
 pub(crate) const WINDOW: usize = 16;
@@ -102,15 +69,6 @@ struct Cell<R> {
 struct Padded<T>(T);
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046
-// ```c
-//    for (index=0; index<init_hitlist->total; index++)
-// ...
-//       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-//                                         hit_options->min_diag_separation))
-// ...
-//          status = s_BlastDynProgNtGappedAlignment(&query_tmp, subject,
-//                       gap_align, score_params, init_hsp);
-// ```
 // One slot per upcoming index of this loop (and of the loop of `Blast_TracebackFromHSPList`).
 // A slot holds the value of the alignment call for that index. The loop itself and its tree
 // operations stay on the owner thread.
@@ -124,6 +82,8 @@ pub(crate) struct Ahead<R> {
     /// Whether a helper leaves once every index of the loop is claimed (`x_new_leaving`), instead
     /// of waiting for the owner to finish.
     leave: bool,
+    /// Whether a wait with nothing to do sleeps after spinning and yielding (`x_new_napping`).
+    naps: bool,
     /// The next index a helper looks at.
     cursor: Padded<AtomicUsize>,
     finished: AtomicBool,
@@ -165,7 +125,7 @@ impl<R> Ahead<R> {
     // No NCBI counterpart: makes an empty ring of `window` slots; it does not change any value
     // NCBI computes.
     pub(crate) fn new(window: usize) -> Self {
-        Self::x_with(window, false)
+        Self::x_with(window, false, false)
     }
 
     // No NCBI counterpart: scheduling only. A helper that leaves frees its thread for other work
@@ -176,11 +136,26 @@ impl<R> Ahead<R> {
         expect(dead_code, reason = "used only with the parallel feature")
     )]
     pub(crate) fn x_new_leaving(window: usize) -> Self {
-        Self::x_with(window, true)
+        Self::x_with(window, true, false)
     }
 
-    // No NCBI counterpart: the constructor of both (scheduling only).
-    fn x_with(window: usize, leave: bool) -> Self {
+    // No NCBI counterpart: scheduling only. For a loop whose values take milliseconds (BLASTX's
+    // composition redo, `blastx/runtime/kappa_batch.rs`): a helper or the owner that waits sleeps
+    // 50 us at a time once it has spun and yielded (`x_idle`), so that a long wait does not keep
+    // a core in `sched_yield` (6 to 13 s of system time in 13 to 18 s of wall time, q200k
+    // `-use_sw_tback` at BATCH_SIZE 40000 and 32 threads), while a value is ready again within
+    // 50 us, little beside one value's time.
+    /// `x_new_leaving(window)` whose waits nap.
+    #[cfg_attr(
+        not(feature = "parallel"),
+        expect(dead_code, reason = "used only with the parallel feature")
+    )]
+    pub(crate) fn x_new_napping(window: usize) -> Self {
+        Self::x_with(window, true, true)
+    }
+
+    // No NCBI counterpart: the constructor of the three (scheduling only).
+    fn x_with(window: usize, leave: bool, naps: bool) -> Self {
         let window = window.max(2);
         Self {
             cells: (0..window)
@@ -194,6 +169,7 @@ impl<R> Ahead<R> {
             announced: Padded(AtomicUsize::new(0)),
             total: Padded(AtomicUsize::new(usize::MAX)),
             leave,
+            naps,
             cursor: Padded(AtomicUsize::new(0)),
             finished: AtomicBool::new(false),
             evaluated: AtomicU64::new(0),
@@ -206,25 +182,24 @@ impl<R> Ahead<R> {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3878
-    /// ```c
-    ///    for (index=0; index<init_hitlist->total; index++)
-    /// ...
-    ///      if (index < redo_index && query_index != redo_query) {
-    /// ```
     /// The owner offers the indexes after the one it is at, in the order of the NCBI loop.
     /// `wanted` is the owner's guess whether an index will reach the alignment call; a wrong
     /// guess costs time only, because the owner decides for each index itself.
     /// Owner, at index `at`: offer the indexes of `[at, at + window)` below
     /// `len` that have not been offered yet. `wanted(j)` is the owner's guess,
     /// with what it knows now, whether index `j` will need its value.
-    pub(crate) fn announce(&self, at: usize, len: usize, wanted: impl FnMut(usize) -> bool) {
-        self.x_announce_until(at, len, len, wanted);
+    pub(crate) fn announce(&self, at: usize, len: usize, mut wanted: impl FnMut(usize) -> bool) {
+        self.x_announce_while(at, len, |next| Some(wanted(next)));
     }
 
     // No NCBI counterpart (scheduling only): `announce` of a loop of `len` indexes that offers none
     // at or past `until` yet (the flow across BLASTX chunks offers the tasks of the loop's chunk and
     // the next one only, `blastx/x_subject_flow.rs` `run_chunks`). Helpers that leave do so once
     // every index below `len` is claimed, as with `announce`.
+    #[cfg_attr(
+        not(any(feature = "parallel", test)),
+        expect(dead_code, reason = "used only with the parallel feature or tests")
+    )]
     pub(crate) fn x_announce_until(
         &self,
         at: usize,
@@ -232,25 +207,64 @@ impl<R> Ahead<R> {
         len: usize,
         mut wanted: impl FnMut(usize) -> bool,
     ) {
+        self.x_announce_while(at, len, |next| (next < until).then(|| wanted(next)));
+    }
+
+    // No NCBI counterpart (scheduling only): `announce` whose guess may also say "not yet"
+    // (`guess(j)` = `None`): the offers stop at that index, which with the later ones stays
+    // unoffered until a later call, made when the owner knows more, offers or closes it (the
+    // composition redo's matches redone ahead, `blastx/runtime/kappa_batch.rs`, which stops where
+    // only its matches still on offer would end the redo early). The loop's length stays `len`, so
+    // helpers that leave wait while the offers are stopped. `announce` and `x_announce_until` are
+    // this loop with a guess that says "not yet" never or from `until` on. Returns whether at least
+    // one new index was opened.
+    pub(crate) fn x_announce_while(
+        &self,
+        at: usize,
+        len: usize,
+        mut guess: impl FnMut(usize) -> Option<bool>,
+    ) -> bool {
         self.total.0.store(len, Ordering::Release);
-        let end = at.saturating_add(self.cells.len()).min(len).min(until);
+        let end = at.saturating_add(self.cells.len()).min(len);
         let mut next = self.announced.0.load(Ordering::Relaxed);
+        let mut opened = false;
         while next < end {
-            let state = if wanted(next) {
-                State::Open
-            } else {
-                State::Closed
+            let state = match guess(next) {
+                Some(true) => {
+                    opened = true;
+                    State::Open
+                }
+                Some(false) => State::Closed,
+                None => return opened,
             };
             // The cell's previous index is below `at`: the owner is done with it.
             *lock(self.cell(next)) = Cell { index: next, state };
             next += 1;
             self.announced.0.store(next, Ordering::Release);
         }
+        opened
+    }
+
+    // No NCBI counterpart (scheduling only): number of announced indexes not yet claimed.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn open_count(&self) -> usize {
+        let cursor = self.cursor.0.load(Ordering::SeqCst);
+        let announced = self.announced.0.load(Ordering::SeqCst);
+        announced.saturating_sub(cursor)
+    }
+
+    // No NCBI counterpart (scheduling only): indexes of the loop not yet claimed.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn remaining(&self) -> usize {
+        self.total
+            .0
+            .load(Ordering::Acquire)
+            .saturating_sub(self.cursor.0.load(Ordering::Acquire))
     }
 
     // No NCBI counterpart: a helper takes the next offered index; which thread evaluates an
     // index does not change its value.
-    fn claim(&self) -> Option<usize> {
+    pub(crate) fn claim(&self) -> Option<usize> {
         let mut next = self.cursor.0.load(Ordering::Relaxed);
         loop {
             if next >= self.announced.0.load(Ordering::Acquire) {
@@ -271,7 +285,12 @@ impl<R> Ahead<R> {
     /// No NCBI counterpart: runs the alignment call of the NCBI loop for an index ahead of the
     /// owner. The call depends on the index alone, so the value is the one the owner would get.
     /// Evaluates `index` if it is still on offer.
-    fn evaluate<S>(&self, index: usize, scratch: &mut S, compute: &impl Fn(usize, &mut S) -> R) {
+    pub(crate) fn evaluate<S>(
+        &self,
+        index: usize,
+        scratch: &mut S,
+        compute: &impl Fn(usize, &mut S) -> R,
+    ) {
         let cell = self.cell(index);
         {
             let mut cell = lock(cell);
@@ -324,22 +343,13 @@ impl<R> Ahead<R> {
                     {
                         return;
                     }
-                    idle = idle.saturating_add(1);
-                    if idle < 128 {
-                        std::hint::spin_loop();
-                    } else {
-                        std::thread::yield_now();
-                    }
+                    self.x_idle(&mut idle);
                 }
             }
         }
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3918-3919
-    /// ```c
-    ///       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-    ///                                         hit_options->min_diag_separation))
-    /// ```
     /// The tree test said "contained", so NCBI does not call the aligner for this index. The
     /// owner withdraws the index from the helpers.
     /// Owner: index `index` does not need its value.
@@ -351,14 +361,6 @@ impl<R> Ahead<R> {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3918-3921,4045-4046
-    /// ```c
-    ///       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-    ///                                         hit_options->min_diag_separation))
-    ///       {
-    /// ...
-    ///          status = s_BlastDynProgNtGappedAlignment(&query_tmp, subject,
-    ///                       gap_align, score_params, init_hsp);
-    /// ```
     /// Called by the owner at the point where NCBI calls the aligner, after the tree test has
     /// said "not contained". The owner uses a helper's value for this index, or computes it
     /// itself.
@@ -369,6 +371,19 @@ impl<R> Ahead<R> {
         index: usize,
         scratch: &mut S,
         compute: &impl Fn(usize, &mut S) -> R,
+    ) -> Option<R> {
+        self.take_or(index, scratch, compute, || false)
+    }
+
+    /// No NCBI counterpart (scheduling only): `take`, except that while a helper is producing
+    /// `index` and no index of this loop is left to claim, the owner calls `help_other` to run one
+    /// unit of another active loop instead of idling.
+    pub(crate) fn take_or<S>(
+        &self,
+        index: usize,
+        scratch: &mut S,
+        compute: &impl Fn(usize, &mut S) -> R,
+        mut help_other: impl FnMut() -> bool,
     ) -> Option<R> {
         let cell = self.cell(index);
         let mut idle = 0u32;
@@ -393,15 +408,26 @@ impl<R> Ahead<R> {
                     idle = 0;
                     self.evaluate(other, scratch, compute);
                 }
-                None => {
-                    idle = idle.saturating_add(1);
-                    if idle < 128 {
-                        std::hint::spin_loop();
-                    } else {
-                        std::thread::yield_now();
-                    }
+                None if help_other() => {
+                    idle = 0;
                 }
+                None => self.x_idle(&mut idle),
             }
+        }
+    }
+
+    // No NCBI counterpart (scheduling only): one step of a wait with nothing to claim, of a helper
+    // (`work`) or of the owner (`take`): spin, then yield; with `naps` (`x_new_napping`), after 64
+    // yields, sleep 50 us at a time. A wasm thread keeps yielding: `std::thread::sleep` panics
+    // under the browser's WASI shim (`blastn/blast_engine/x_bnstream.rs`, `pause`).
+    fn x_idle(&self, idle: &mut u32) {
+        *idle = idle.saturating_add(1);
+        if *idle < 128 {
+            std::hint::spin_loop();
+        } else if !self.naps || *idle < 128 + 64 || cfg!(target_arch = "wasm32") {
+            std::thread::yield_now();
+        } else {
+            std::thread::sleep(std::time::Duration::from_micros(50));
         }
     }
 
@@ -444,15 +470,6 @@ impl<R> Drop for Finish<'_, R> {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4087-4088
-/// ```c
-///    for (index=0; index<init_hitlist->total; index++)
-/// ...
-///       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-///                                         hit_options->min_diag_separation))
-/// ...
-///             status = BlastIntervalTreeAddHSP(new_hsp, tree, query_info,
-///                                     eQueryAndSubject);
-/// ```
 /// `body` is this loop, run in the NCBI order on the calling thread. The other threads of
 /// the pool only evaluate values ahead; they never touch the tree or the result list.
 /// Runs `body` (the ordered loop) on this thread while one helper per scratch
@@ -479,8 +496,13 @@ where
                 // Set when the loop is over, also when it unwinds: the scope
                 // waits for the helpers.
                 let _finish = Finish(ahead);
+                let mut spawned = false;
                 for mut scratch in scratches {
                     scope.spawn(move |_| ahead.work(&mut scratch, compute));
+                    spawned = true;
+                }
+                if spawned {
+                    crate::utils::threading::x_flow_wake();
                 }
                 body()
             });
@@ -491,111 +513,5 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919
-    // ```c
-    //    for (index=0; index<init_hitlist->total; index++)
-    // ...
-    //       if (!BlastIntervalTreeContainsHSP(tree, &tmp_hsp, query_info,
-    // ```
-    // The tests below run a stand-in for this ordered loop: a value that depends on the
-    // index alone, consumed in order.
-    // The owner's result must not depend on what the helpers do.
-    #[cfg(feature = "parallel")]
-    fn value_of(index: usize) -> u64 {
-        let mut x = index as u64 ^ 0x9E37_79B9_7F4A_7C15;
-        for _ in 0..(index % 7) * 3000 {
-            x = x
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-        }
-        x
-    }
-
-    #[cfg(feature = "parallel")]
-    fn ordered_sum(n: usize, window: usize, helpers: usize, leave: bool) -> (u64, Vec<usize>) {
-        let compute = |index: usize, scratch: &mut u64| -> u64 {
-            *scratch += 1;
-            value_of(index)
-        };
-        let ahead = if leave {
-            Ahead::x_new_leaving(window)
-        } else {
-            Ahead::new(window)
-        };
-        let mut kept: Vec<usize> = Vec::new();
-        let mut sum = 0u64;
-        let mut owner_scratch = 0u64;
-        let scratches: Vec<u64> = vec![0; helpers];
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(helpers + 1)
-            .build()
-            .unwrap();
-        pool.install(|| {
-            with_helpers(Some(&ahead), scratches, &compute, || {
-                for index in 0..n {
-                    // What the owner knows changes with every value it keeps.
-                    let live = |j: usize, sum: u64| !(j as u64).wrapping_add(sum).is_multiple_of(3);
-                    ahead.announce(index, n, |j| live(j, sum));
-                    if !live(index, sum) {
-                        ahead.skip(index);
-                        continue;
-                    }
-                    let value = ahead
-                        .take(index, &mut owner_scratch, &compute)
-                        .unwrap_or_else(|| compute(index, &mut owner_scratch));
-                    sum = sum.wrapping_mul(31).wrapping_add(value);
-                    kept.push(index);
-                }
-            })
-        });
-        let (evaluated, taken) = ahead.counts();
-        assert!(taken <= evaluated);
-        eprintln!("window {window} helpers {helpers} leave {leave}: evaluated ahead {evaluated}, taken {taken}, kept {}", kept.len());
-        (sum, kept)
-    }
-
-    #[cfg(feature = "parallel")]
-    #[test]
-    fn x_ahead_owner_result_is_independent_of_helpers() {
-        let serial = {
-            let mut kept = Vec::new();
-            let mut sum = 0u64;
-            for index in 0..5000usize {
-                if (index as u64).wrapping_add(sum).is_multiple_of(3) {
-                    continue;
-                }
-                sum = sum.wrapping_mul(31).wrapping_add(value_of(index));
-                kept.push(index);
-            }
-            (sum, kept)
-        };
-        for &(window, helpers) in &[(2, 1), (8, 1), (64, 1), (64, 3), (5, 2), (256, 7)] {
-            for _ in 0..3 {
-                assert_eq!(ordered_sum(5000, window, helpers, false), serial);
-                // Helpers that leave once every index is claimed (the owner takes the rest).
-                assert_eq!(ordered_sum(5000, window, helpers, true), serial);
-            }
-        }
-    }
-
-    #[test]
-    fn x_ahead_without_pool_is_the_plain_loop() {
-        let compute = |index: usize, _: &mut ()| index * 2;
-        let ahead = Ahead::new(8);
-        let total = with_helpers(Some(&ahead), vec![(), ()], &compute, || {
-            let mut total = 0;
-            for index in 0..100 {
-                ahead.announce(index, 100, |_| true);
-                total += ahead
-                    .take(index, &mut (), &compute)
-                    .unwrap_or_else(|| compute(index, &mut ()));
-            }
-            total
-        });
-        assert_eq!(total, 9900);
-        assert_eq!(ahead.counts(), (0, 0));
-    }
-}
+#[path = "xahead_tests.rs"]
+mod tests;

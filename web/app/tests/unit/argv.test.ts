@@ -2,20 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { toProgramDescription } from 'losat';
-import { CUSTOM_OUTPUT, type ProgramId } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type ProgramId } from 'losat/domain';
 import {
-  BLASTN_DATABASE_MASK_FLAGS,
   buildArgv,
   commandWords,
-  DATABASE_FLAGS,
+  madeCommandWords,
   optionNames,
   optionValue,
   refusedFields,
+  runTask,
   RESERVED_FLAGS,
   shellWords,
   splitOptions,
+  userArgv,
   toShellCommand,
 } from '../../src/domain/argv';
+import { ALL_DB_FILTER_FLAGS, FILTERING_DB_FLAG } from '../../src/domain/blast-db';
+import { writtenValue } from '../../src/domain/parameters';
 import { PROGRAMS } from '../../src/domain/programs';
 
 describe('buildArgv', () => {
@@ -97,44 +100,90 @@ describe('buildArgv', () => {
     ).toThrow(message);
   });
 
-  // WA-FM-04 and WA-FM-05: the CLI prints its help for these words, and its message for the
-  // others names -subject or -num_threads, which the browser sets itself.
+  // WA-FM-04: the CLI's message for these words names -subject or -num_threads, which the browser sets itself.
   const extra = (program: ProgramId, words: readonly string[]) => () =>
     buildArgv({ program, queryName: 'q.fa', subjectName: 's.fa', parameters: [], extra: words });
-  it.each(['-h', '-help', '-help-full', '-xmlhelp', '--help'])('refuses %s, which asks the CLI for its help, in a few words', (word) => {
-    for (const program of PROGRAMS) expect(extra(program.id, ['-evalue', '1', word]), program.id).toThrow(`${word} is not available in the browser`);
+  // Line WQA's D14, 2026-11-20: the engine prints the command line's help or version for these words, as the CLI does
+  // (WA-FM-05 refused the help words).
+  it.each(['-h', '-help', '-help-full', '-xmlhelp', '-version', '-version-full', '-version-full-xml', '-version-full-json'])(
+    'passes %s, which asks the CLI for its help or version, to the engine',
+    (word) => {
+      for (const program of PROGRAMS) expect(extra(program.id, ['-evalue', '1', word])(), program.id).toContain(word);
+    },
+  );
+
+  it('builds a database search argv with -db when databaseName is given', () => {
+    const argv = buildArgv({
+      program: 'blastn',
+      queryName: 'q.fa',
+      databaseName: 'mydb/nt_small',
+      parameters: [
+        ['-seqidlist', 'ids.txt'],
+        ['-filtering_db', 'repeats/rep'],
+      ],
+    });
+    expect(argv).toEqual(['blastn', '-query', 'q.fa', '-db', 'mydb/nt_small', '-seqidlist', 'ids.txt', '-filtering_db', 'repeats/rep']);
+    expect(userArgv({ argv })).toEqual(argv);
+    expect(userArgv({ argv, prints: 'version' })).toEqual(['blastn', '-seqidlist', 'ids.txt', '-filtering_db', 'repeats/rep']);
   });
 
-  it('refuses the database options, also written -flag=value, as the browser build cannot search a database', () => {
+  it('writes -db as the command line reads it: a database whose path holds a space between double quotes, shown so that it pastes (line WW, WW4d)', () => {
+    // The repeats database as the form writes it (`writtenValue` of the Repeats database field), from its real name.
+    const repeatsField = PROGRAMS.find((program) => program.id === 'blastn')!
+      .sections.flatMap((section) => section.fields)
+      .find((field) => field.flag === FILTERING_DB_FLAG)!;
+    const repeats = writtenValue(repeatsField, 'rep dbs/rep', undefined);
+    expect(repeats).toBe('"rep dbs/rep"');
+    const argv = buildArgv({ program: 'blastn', queryName: 'q.fa', databaseName: 'my dbs/ndb', parameters: [[FILTERING_DB_FLAG, repeats!]] });
+    expect(argv).toEqual(['blastn', '-query', 'q.fa', '-db', '"my dbs/ndb"', '-filtering_db', '"rep dbs/rep"']);
+    // The shell gives the engine the word "my dbs/ndb" with its quotes, as native `losat blastn -db '"my dbs/ndb"'` reads it.
+    expect(toShellCommand(argv, 0)).toBe(`losat blastn -query q.fa -db '"my dbs/ndb"' -filtering_db '"rep dbs/rep"' -outfmt 0`);
+    expect(splitOptions(shellWords(argv.slice(1)))).toEqual(argv.slice(1));
+    expect(commandWords(argv, 6, { blastdb: 'my dbs' })).toEqual(['BLASTDB=my dbs', 'losat', ...argv, '-outfmt', '6']);
+    expect(optionNames(commandWords(argv, 6), () => true).filter((part) => part.name).map((part) => part.text)).toEqual(['-query', '-db', '-filtering_db', '-outfmt']);
+    expect(userArgv({ argv, prints: 'version' })).toEqual(['blastn', '-filtering_db', '"rep dbs/rep"']);
+    // A name that the list cannot carry is no argv, with the reason.
+    expect(() => buildArgv({ program: 'blastp', queryName: 'q.fa', databaseName: 'q"d/pdb', parameters: [] })).toThrow(
+      'A database named "q"d/pdb" cannot be in -db: a double quote there starts or ends a name.',
+    );
+  });
+
+  it('directs -db typed in Additional options to the Subject control, and lets database filter options pass through to the engine (WQA D12b + RG-D4 W2)', () => {
     for (const program of PROGRAMS) {
-      expect(extra(program.id, ['-db', 'nt']), program.id).toThrow(/^-db \(a database search\) is not supported in the browser yet$/);
-      for (const flag of DATABASE_FLAGS.slice(1)) {
-        expect(extra(program.id, [`${flag}=x`]), `${program.id} ${flag}`).toThrow(`${flag} (a database search filter) is not supported in the browser yet`);
+      expect(extra(program.id, ['-db', 'nt']), program.id).toThrow(/^-db is set in the form: Subject$/);
+      expect(extra(program.id, ['-db=nt']), program.id).toThrow(/^-db is set in the form: Subject$/);
+      for (const flag of ALL_DB_FILTER_FLAGS) {
+        expect(extra(program.id, [flag, 'x'])(), `${program.id} ${flag}`).toEqual([program.id, '-query', 'q.fa', '-subject', 's.fa', flag, 'x']);
       }
     }
+    expect(extra('blastn', [FILTERING_DB_FLAG, 'repeats'])()).toEqual(['blastn', '-query', 'q.fa', '-subject', 's.fa', FILTERING_DB_FLAG, 'repeats']);
   });
 
-  // The BLASTN CLI's database masks: its parser would name -subject, which the browser sets
-  // itself (WA-FM-04); the other modes' engines refuse them by name.
-  it('refuses the database masks of BLASTN, also written -flag=value', () => {
-    for (const flag of BLASTN_DATABASE_MASK_FLAGS) {
-      expect(extra('blastn', [flag, '11']), flag).toThrow(`${flag} (a database search filter) is not supported in the browser yet`);
-      expect(extra('blastn', [`${flag}=dust`]), flag).toThrow(`${flag} (a database search filter) is not supported in the browser yet`);
-    }
-    expect(extra('blastp', ['-db_soft_mask', '21'])()).toEqual(['blastp', '-query', 'q.fa', '-subject', 's.fa', '-db_soft_mask', '21']);
-  });
-
-  it("lists BLASTN's database masks in its engine's options (describe)", () => {
+  it("lists the database options in each mode's engine description (describe)", () => {
     const described = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../src/infra/fake/describe.json'), 'utf8')) as Record<string, unknown>;
-    const flags = toProgramDescription(described['blastn']).parameters.map((option) => option.flag);
-    expect(flags).toEqual(expect.arrayContaining([...BLASTN_DATABASE_MASK_FLAGS]));
-  });
-
-  it("lists the database options of every mode's engine (describe)", () => {
-    const described = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../src/infra/fake/describe.json'), 'utf8')) as Record<string, unknown>;
+    const commonDbFlags = [
+      '-db',
+      '-gilist',
+      '-negative_gilist',
+      '-seqidlist',
+      '-negative_seqidlist',
+      '-taxids',
+      '-taxidlist',
+      '-negative_taxids',
+      '-negative_taxidlist',
+      '-no_taxid_expansion',
+    ];
     for (const program of PROGRAMS) {
       const flags = toProgramDescription(described[program.id]).parameters.map((option) => option.flag);
-      expect(flags, program.id).toEqual(expect.arrayContaining([...DATABASE_FLAGS]));
+      expect(flags, program.id).toEqual(expect.arrayContaining(commonDbFlags));
+      if (program.id !== 'psiblast') {
+        expect(flags, program.id).toEqual(expect.arrayContaining(['-db_soft_mask', '-db_hard_mask']));
+      }
+      const ipg = ['-ipglist', '-negative_ipglist'].filter((flag) => flags.includes(flag));
+      expect(ipg, program.id).toEqual(
+        program.id === 'blastp' || program.id === 'blastx' || program.id === 'psiblast' ? ['-ipglist', '-negative_ipglist'] : [],
+      );
+      if (program.id === 'blastn') expect(flags).toContain(FILTERING_DB_FLAG);
     }
   });
 
@@ -233,6 +282,65 @@ describe('toShellCommand', () => {
     expect(toShellCommand(['blastp', '-outfmt=+014 x'], CUSTOM_OUTPUT)).toBe("losat blastp '-outfmt=+014 x' -out results");
     expect(toShellCommand(['blastp', '-outfmt', '14'], 6)).toBe('losat blastp -outfmt 6');
   });
+
+  it('prepends BLASTDB=<dir> when a folder-picked database mounted taxonomy files at root (F1)', () => {
+    const argv = ['blastp', '-query', 'q.faa', '-db', 'protdb/tfp', '-taxids', '40674'];
+    expect(commandWords(argv, 6, { blastdb: 'protdb' })).toEqual([
+      'BLASTDB=protdb',
+      'losat',
+      'blastp',
+      '-query',
+      'q.faa',
+      '-db',
+      'protdb/tfp',
+      '-taxids',
+      '40674',
+      '-outfmt',
+      '6',
+    ]);
+    expect(toShellCommand(argv, 6, { blastdb: 'protdb' })).toBe(
+      'BLASTDB=protdb losat blastp -query q.faa -db protdb/tfp -taxids 40674 -outfmt 6',
+    );
+    const spaced = toShellCommand(['blastp', '-query', 'q.faa', '-db', 'my db/tfp'], 6, { blastdb: 'my db' });
+    expect(spaced).toBe("BLASTDB='my db' losat blastp -query q.faa -db 'my db/tfp' -outfmt 6");
+    expect(splitOptions(spaced)).toEqual(['BLASTDB=my db', 'losat', 'blastp', '-query', 'q.faa', '-db', 'my db/tfp', '-outfmt', '6']);
+    expect(
+      optionNames(commandWords(argv, 6, { blastdb: 'protdb' }), (flag) => flag === '-taxids')
+        .filter((part) => part.name)
+        .map((part) => part.text),
+    ).toEqual(['-query', '-db', '-taxids', '-outfmt']);
+  });
+});
+
+// WUX-3 design §5.4: the command of the run's archive (stream 13) is the run's with -outfmt 11, and a format made from it
+// is that command writing the archive under its name, then blast_formatter's.
+describe('madeCommandWords', () => {
+  const archive = 'losat-run2-blastp-20251104T111640Z.outfmt11.asn';
+  const formatter = ['blast_formatter', '-archive', archive, '-outfmt', '5'];
+
+  it("writes the archive with the run's argv and -outfmt 11 in place of its own, then runs blast_formatter on it", () => {
+    expect(commandWords(['blastp', '-query', 'q.faa', '-outfmt', '6 qseqid', '-subject', 's.faa'], ARCHIVE_STREAM)).toEqual([
+      'losat', 'blastp', '-query', 'q.faa', '-subject', 's.faa', '-outfmt', '11',
+    ]);
+    const steps = madeCommandWords(['blastp', '-query', 'q.faa', '-subject', 's.faa', '-outfmt=7'], archive, formatter);
+    expect(steps.map((step) => shellWords(step))).toEqual([
+      `losat blastp -query q.faa -subject s.faa -outfmt 11 -out ${archive}`,
+      `losat blast_formatter -archive ${archive} -outfmt 5`,
+    ]);
+    // An own -outfmt 11 is the archive's own command.
+    expect(madeCommandWords(['blastp', '-query', 'q.faa', '-subject', 's.faa', '-outfmt=11'], archive, formatter)[0]).toEqual([
+      'losat', 'blastp', '-query', 'q.faa', '-subject', 's.faa', '-outfmt', '11', '-out', archive,
+    ]);
+  });
+
+  it("puts the run's BLASTDB= before both steps", () => {
+    const steps = madeCommandWords(['blastp', '-query', 'q.faa', '-db', 'protdb/tfp'], archive, formatter, { blastdb: 'my db' });
+    expect(steps.map((step) => shellWords(step))).toEqual([
+      `BLASTDB='my db' losat blastp -query q.faa -db protdb/tfp -outfmt 11 -out ${archive}`,
+      `BLASTDB='my db' losat blast_formatter -archive ${archive} -outfmt 5`,
+    ]);
+    expect(madeCommandWords(['blastp', '-query', 'q.faa', '-db', 'd'], archive, formatter, { blastdb: '' })[1]![0]).toBe('losat');
+  });
 });
 
 describe('optionValue', () => {
@@ -243,6 +351,27 @@ describe('optionValue', () => {
     expect(optionValue(argv, '-word_size')).toBeUndefined();
     expect(optionValue(['blastn', '-task'], '-task')).toBeUndefined();
   });
+
+  it('reads -flag=value as the engine does', () => {
+    expect(optionValue(['blastp', '-task=blastp-short'], '-task')).toBe('blastp-short');
+    expect(optionValue(['blastp', '-task', 'blastp', '-task=blastp-short'], '-task')).toBe('blastp-short');
+    expect(optionValue(['blastp', '-task=blastp-short', '-task', 'blastp-fast'], '-task')).toBe('blastp-fast');
+    expect(optionValue(['blastp', '-task_x=1'], '-task')).toBeUndefined();
+  });
+});
+
+describe('runTask', () => {
+  const options = [{ flag: '-task', defaultValue: 'blastp' }, { flag: '-evalue' }];
+
+  it('is the task that the engine runs: the argv\'s -task in either form, else the default task', () => {
+    expect(runTask(['blastp', '-task', 'blastp-short'], options)).toBe('blastp-short');
+    // The engine reads -task=blastp-short as -task blastp-short (NCBI's reader).
+    expect(runTask(['blastp', '-task=blastp-short'], options)).toBe('blastp-short');
+    expect(runTask(['blastp', '-evalue', '1'], options)).toBe('blastp');
+    // TBLASTX has no -task; without the engine's description only the argv's -task is known.
+    expect(runTask(['tblastx'], [{ flag: '-evalue' }])).toBeUndefined();
+    expect(runTask(['blastp', '-task=blastp-short'], [])).toBe('blastp-short');
+  });
 });
 
 describe('refusedFields', () => {
@@ -250,55 +379,123 @@ describe('refusedFields', () => {
     const { extra: inExtra, flags } = refusedFields(message, extra);
     return { extra: inExtra, flags: [...flags].sort() };
   };
+  // The engine's argument error: a usage that lists every option of the program, a line of 72 "=",
+  // an empty line, and two posts (the second with two spaces after "Error:").
+  const USAGE = [
+    'USAGE',
+    '  blastn [-h] [-help] [-query input_file] [-subject subject_input_file]',
+    '    [-evalue evalue] [-word_size int_value] [-culling_limit int_value]',
+    '    [-best_hit_overhang float_value] [-ungapped] [-num_threads int_value]',
+    '',
+    'DESCRIPTION',
+    '   Nucleotide-Nucleotide BLAST (LOSAT)',
+    '',
+    "Use '-help' to print detailed descriptions of command line arguments",
+    '='.repeat(72),
+    '',
+  ];
+  const ncbi = (post: string) => [...USAGE, `Error: ${post}`, `Error:  ${post}`, ''].join('\n');
   it("names the form's fields of the options that a message names, and no words of its sentences", () => {
-    expect(fields("error: invalid value '3' for '-word_size <WORD_SIZE>': expected an integer >= 4\n\nFor more information, try '--help'.")).toEqual({
-      extra: false,
-      flags: ['-word_size'],
-    });
-    expect(fields('BLAST query/options error: Invalid discontiguous template parameters: word size must be either 11 or 12')).toEqual({
+    expect(fields('LOSAT query/options error: Invalid discontiguous template parameters: word size must be either 11 or 12')).toEqual({
       extra: false,
       flags: [],
     });
     expect(fields('the e-value of -penalty -3 and -2')).toEqual({ extra: false, flags: ['-penalty'] });
   });
+  it("names the options of NCBI's argument error posts, and not those of its usage", () => {
+    // Both options of "Incompatible with" (the first by its name, the second in backquotes).
+    expect(fields(ncbi('Argument "culling_limit". Incompatible with argument:  `best_hit_overhang\''))).toEqual({
+      extra: false,
+      flags: ['-best_hit_overhang', '-culling_limit'],
+    });
+    expect(fields(ncbi('Argument "mask_data". Must be specified, as it is required by argument:  `mask_id\''))).toEqual({
+      extra: false,
+      flags: ['-mask_data', '-mask_id'],
+    });
+    // The value in backquotes is not an option.
+    expect(fields(ncbi('Argument "word_size". Illegal value, expected >=4:  `3\''))).toEqual({ extra: false, flags: ['-word_size'] });
+    expect(fields(ncbi('Argument "evalue". Argument cannot be converted:  `abc\''))).toEqual({ extra: false, flags: ['-evalue'] });
+    // Only "Value is missing" writes the dash.
+    expect(fields(ncbi('Argument "-evalue". Value is missing'))).toEqual({ extra: false, flags: ['-evalue'] });
+    expect(fields(ncbi('Argument "dbtype". Mandatory value is missing:  `String, `nucl\', `prot\''))).toEqual({ extra: false, flags: ['-dbtype'] });
+    expect(fields(ncbi('Argument with this name is defined already: evalue'))).toEqual({ extra: false, flags: ['-evalue'] });
+  });
+  it("names \"Additional options\" for the words that NCBI's posts name there, also those of the form", () => {
+    expect(fields(ncbi('Argument "culling_limit". Incompatible with argument:  `best_hit_overhang\''), '-culling_limit 1 -best_hit_overhang 0.1')).toEqual({
+      extra: true,
+      flags: [],
+    });
+    // Only one of the two typed there: the other is the form's field.
+    expect(fields(ncbi('Argument "culling_limit". Incompatible with argument:  `best_hit_overhang\''), '-best_hit_overhang 0.1')).toEqual({
+      extra: true,
+      flags: ['-culling_limit'],
+    });
+    expect(fields(ncbi('Argument "-evalue". Value is missing'), '-evalue')).toEqual({ extra: true, flags: [] });
+    expect(fields(ncbi('Argument with this name is defined already: evalue'), '-evalue 1 -evalue 2')).toEqual({ extra: true, flags: [] });
+    // The usage lists -word_size and -ungapped, which the extra box types: not named.
+    expect(fields(ncbi('Argument "evalue". Argument cannot be converted:  `abc\''), '-word_size 11 -ungapped')).toEqual({
+      extra: false,
+      flags: ['-evalue'],
+    });
+  });
+  it('reads the typed word that Unknown argument, Invalid argument and the offending value name', () => {
+    // `-foo` is "foo": the word without its first dash; `--foo` is "-foo".
+    expect(fields(ncbi('Unknown argument: "foo"'), '-qcov_hsp_perc 50 -foo')).toEqual({ extra: true, flags: [] });
+    expect(fields(ncbi('Unknown argument: "foo"'), '-foo=3')).toEqual({ extra: true, flags: [] });
+    expect(fields(ncbi('Unknown argument: "-foo"'), '--foo')).toEqual({ extra: true, flags: [] });
+    expect(fields(ncbi('Unknown argument: "foo"'), '-strand plus')).toEqual({ extra: false, flags: [] });
+    // The whole typed word.
+    expect(fields(ncbi('Invalid argument: -ungapped=1'), '-ungapped=1')).toEqual({ extra: true, flags: [] });
+    expect(fields(ncbi('Invalid argument: -ungapped=1'), '-strand plus')).toEqual({ extra: false, flags: [] });
+    expect(fields(ncbi('Too many positional arguments (1), the offending value: evalue'), 'evalue 1e-5')).toEqual({ extra: true, flags: [] });
+    expect(fields(ncbi('Too many positional arguments (1), the offending value: evalue'), '-strand plus')).toEqual({ extra: false, flags: [] });
+    // CRLF line ends are read alike.
+    expect(fields(ncbi('Unknown argument: "foo"').replaceAll('\n', '\r\n'), '-foo')).toEqual({ extra: true, flags: [] });
+  });
+  it("reads LOSAT's one-line refusals whole, with the dash of their names", () => {
+    expect(fields("the NCBI BLAST+ option -remote is not supported by LOSAT's BLASTN", '-remote')).toEqual({ extra: true, flags: [] });
+    expect(fields("the NCBI BLAST+ option -remote is not supported by LOSAT's BLASTN", '-strand plus')).toEqual({
+      extra: false,
+      flags: ['-remote'],
+    });
+    expect(fields("the option -dryrun runs on the command line of LOSAT's BLASTN only: use it there")).toEqual({ extra: false, flags: ['-dryrun'] });
+  });
   it('names "Additional options" for the options typed there, also those of the form', () => {
     expect(fields('-evalue is set in the form: Expect threshold', '-evalue abc')).toEqual({ extra: true, flags: [] });
-    expect(fields("error: unknown option or argument '-foo'; use -help for CLI v2 syntax", '-qcov_hsp_perc 50 -foo')).toEqual({
-      extra: true,
-      flags: ['-help'],
-    });
     expect(fields('-num_threads is set in the form: Threads', '-num_threads=2')).toEqual({ extra: true, flags: [] });
-    expect(fields("error: invalid value 'x' for '-qcov_hsp_perc <QCOV_HSP_PERC>'", '-qcov_hsp_perc x')).toEqual({ extra: true, flags: [] });
-  });
-  it('does not read the options of clap\'s Usage line, which the argv lists, as named by the sentence', () => {
-    const message = [
-      "error: the argument '-max_target_seqs <MAX_TARGET_SEQS>' cannot be used with '-num_alignments <int_value>'",
-      '',
-      'Usage: losat blastn -query <PATH> -subject <PATH> -evalue <EVALUE> -max_target_seqs <MAX_TARGET_SEQS>',
-      '',
-      "For more information, try '--help'.",
-    ].join('\n');
-    expect(fields(message)).toEqual({ extra: false, flags: ['-max_target_seqs', '-num_alignments'] });
-    // --help of the closing line is not the option typed in Additional options.
-    expect(fields(message, '--help')).toEqual({ extra: false, flags: ['-max_target_seqs', '-num_alignments'] });
   });
   it('names "Additional options" for a word typed there that is not an option name', () => {
     expect(fields('--help is not available in the browser', '--help')).toEqual({ extra: true, flags: [] });
     expect(fields('--help is not available in the browser', '-strand plus')).toEqual({ extra: false, flags: [] });
-    expect(fields("error: unknown option or argument 'evalue'; use -help for CLI v2 syntax", 'evalue 1e-5')).toEqual({
-      extra: true,
-      flags: ['-help'],
-    });
-    expect(fields("error: unknown option or argument 'evalue'", '-strand plus')).toEqual({ extra: false, flags: [] });
-    // The engine quotes the whole word, with its =value.
-    expect(fields("error: unknown option or argument '--evalue=1e-5'; use -help for CLI v2 syntax", '--evalue=1e-5')).toEqual({
-      extra: true,
-      flags: ['-help'],
-    });
-    expect(fields("error: unknown option or argument 'evalue=10'", '-strand plus evalue=10')).toEqual({ extra: true, flags: [] });
+    // A word that a message quotes, with its =value.
+    expect(fields("the word 'evalue' is not read", 'evalue 1e-5')).toEqual({ extra: true, flags: [] });
+    expect(fields("the word 'evalue' is not read", '-strand plus')).toEqual({ extra: false, flags: [] });
+    expect(fields("the word '--evalue=1e-5' is not read", '--evalue=1e-5')).toEqual({ extra: true, flags: [] });
   });
   it('names "Additional options" for the messages about its text', () => {
     expect(fields("Additional options: a quote (') is not closed", "-strand 'plus")).toEqual({ extra: true, flags: [] });
     expect(fields("Additional options: '' is not accepted", "''")).toEqual({ extra: true, flags: [] });
+  });
+});
+
+// Line WQA's D20, 2026-11-23: a run that printed the command line's help or version is shown as the command the user typed.
+describe('userArgv', () => {
+  const argv = ['blastn', '-query', 'query.fa', '-subject', 'subject.fa', '-version-full', '-num_threads', '2'];
+  it('leaves out the placeholder inputs of a printed run, which read none', () => {
+    expect(userArgv({ argv, prints: 'version' })).toEqual(['blastn', '-version-full', '-num_threads', '2']);
+    expect(userArgv({ argv: ['blastp', '-query', 'q.fa', '-subject', 's.fa', '-h'], prints: 'help' })).toEqual(['blastp', '-h']);
+  });
+  it('keeps the options and the words of Additional options, such as -conffile and -outfmt', () => {
+    expect(userArgv({ argv: ['blastn', '-query', 'query.fa', '-subject', 'subject.fa', '-help', '-conffile', 's.ini', '-outfmt', '17'], prints: 'help' })).toEqual([
+      'blastn',
+      '-help',
+      '-conffile',
+      's.ini',
+      '-outfmt',
+      '17',
+    ]);
+  });
+  it('is the argv itself for a search', () => {
+    expect(userArgv({ argv })).toBe(argv);
   });
 });

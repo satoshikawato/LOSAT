@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "xy2pP",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "xy2pP.fa",
+  "number-of-letters": 150,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T00:23:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49729,
+  "bytes-to-cache": 248,
+  "files": [
+    "xy2pP.pdb",
+    "xy2pP.phr",
+    "xy2pP.pin",
+    "xy2pP.pnd",
+    "xy2pP.pni",
+    "xy2pP.pog",
+    "xy2pP.pos",
+    "xy2pP.pot",
+    "xy2pP.psq",
+    "xy2pP.ptf",
+    "xy2pP.pto"
+  ]
+}

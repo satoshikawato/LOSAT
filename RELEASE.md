@@ -1,7 +1,8 @@
 # Release Procedure
 
-This file is the short entry point for publishing LOSAT releases. The detailed
-v0.1.0 gate lives in:
+> **Active release (v0.2.0):** Release criteria, platform scope, and execution order for v0.2.0 live in [docs/release/v0.2.0.md](docs/release/v0.2.0.md) and the [v0.2.0 release test plan](docs/release/v0.2.0_certification_plan.md). The v0.1.0 gate and tag instructions below are retained as historical v0.1.0 reference only.
+
+This file is the short entry point for publishing LOSAT releases. Historical v0.1.0 gate references:
 
 - [docs/archive/v0.1.0_release_readiness_plan.md](docs/archive/v0.1.0_release_readiness_plan.md)
 - [docs/release/v0.1.0.md](docs/release/v0.1.0.md)
@@ -131,12 +132,43 @@ git push origin release/v0.1.0
 git push origin v0.1.0
 ```
 
-If publishing to crates.io:
+From v0.2.0 the release is also published on PyPI (`pylosat`, the Python package, under LOSAT's
+version number) and on crates.io (`losat`). Both uploads are the maintainer's act, started by hand
+after the GitHub release exists, on the tag `v<version>` ("Run workflow", "Use workflow from", tab
+"Tags"; or `gh workflow run <file> --ref v<version>`), in this order (the environments `pypi` and
+`crates-io` accept runs on `main` and on tags `v*`). A run publishes the commit it was started on,
+and an upload requires that commit to be the source of the tag: the same tree, `.github/` aside
+(`.github/scripts/release_tag_source.sh`). The crate run also compares its package byte for byte
+with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names the tagged commit,
+so it passes only on that commit; a run started on the tag packages that commit whatever merges into
+`main` later. `main` is frozen from the promotion's merge until the tag: nothing merges into `main`
+then but the release-documents pull request, so that the tag goes on the commit the release was
+certified on. `.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
+from a branch of this repository that is not a draft, except Dependabot's, so during that time
+disable auto-merge on any other pull request into `main`, and on a Dependabot pull request armed
+before that rule reached `main` with the promotion ("Disable auto-merge" on its page, or
+`gh pr merge --disable-auto <number>`).
 
-```bash
-cd LOSAT
-cargo publish
-```
+A run on the tag runs the workflow files as they are at the tag. A defect in `publish-crate.yml`
+found after the tag cannot be fixed by a run on the tag: the fixed file runs only from a later
+commit, whose crate names that commit and so differs from the release's. Publishing that version
+then needs a change of the byte comparison (for example leaving `.cargo_vcs_info.json` out of it),
+which is the maintainer's decision. A defect in `python-wheels.yml` can be fixed by a pull request
+into `main` that changes `.github/` only; the PyPI run then starts on `main`, which passes while
+`main`'s tree outside `.github/` is still the tag's.
+
+1. PyPI: workflow `Python wheels` (`.github/workflows/python-wheels.yml`) with `publish` = `pypi`
+   (`testpypi` rehearses the same upload on TestPyPI from any commit). It builds the five wheels and
+   the sdist, runs the frozen search through each, and uploads them from the environment `pypi` by
+   Trusted Publishing: no token is stored. PyPI never takes a file name twice, so a wrong upload
+   cannot be replaced, only yanked.
+2. crates.io, last: workflow `Publish crate` (`.github/workflows/publish-crate.yml`). With `publish`
+   off it packages the crate, holds it to the 10 MiB limit, compares it byte for byte with the GitHub
+   release's `losat-<version>.crate` and runs `cargo publish --dry-run`; with `publish` on it then
+   uploads with the token of the environment `crates-io`. A version on crates.io can be yanked but
+   never deleted.
+
+Both environments have the maintainer as required reviewer; the upload job waits for that approval.
 
 
 Threading remediation builds use separate `serial-command`, `threaded-command`,

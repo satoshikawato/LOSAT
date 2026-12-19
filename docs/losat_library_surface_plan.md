@@ -1,6 +1,10 @@
 # LOSAT ライブラリ化計画（公開面の設計メモ）
 
-状態：**LIB-1 は `dev` に入った（#845）。段階 1（公開面を固める）は `dev` に入った（#846）。段階 2（結果と実行制御）と段階 3（`pylosat`）は `dev` に入った（#851）。§13（全機能をライブラリに）も `dev` に入り（#852、#859、#860、#861）、今の段は §14（公開の準備）で、公開はその後（保守者の決定、2026-11-05、2026-11-06）。** 設計メモは LIB-0（2026-10-31、保守者「OK」）。v0.2.0 自体は crates.io に出さない（release の決定 5、2026-10-25）。LIB-1 で決めたことは §9、順番の変更と段階 1 で決めたことは §10、段階 2 は §11、段階 3 は §12、全機能の段は §13、公開の準備は §14。
+> ユーザー向けの利用手順は [ユーザーマニュアル（Using LOSAT as a library）](manual/src/library.md) を参照してください。
+>
+> **現行ステータス（`v0.2.0`）：** §14・§15 の公開準備（crate 名 `losat` への改名、内部モジュールの `pub(crate)` 化、公開面検査、npm パッケージ `losat`）は `dev` に統合済みであり、`losat` `v0.2.0` は `crates.io` 公開ワークフロー（[`.github/workflows/publish-crate.yml`](../.github/workflows/publish-crate.yml)、[`RELEASE.md`](../RELEASE.md) §Publish、[`docs/release/v0.2.0.md`](release/v0.2.0.md)）向けにパッケージ化済みです（§0・§1 の初期調査メモおよび当初の crates.io 非公開方針を更新）。現在の `losat::api` 公開面の権威（authoritative surface）は [`LOSAT/tests/public_api.txt`](../LOSAT/tests/public_api.txt) です。
+
+状態：**LIB-1 は `dev` に入った（#845）。段階 1（公開面を固める）は `dev` に入った（#846）。段階 2（結果と実行制御）と段階 3（`pylosat`）は `dev` に入った（#851）。§13（全機能をライブラリに）も `dev` に入り（#852、#859、#860、#861）、今の段は §14（公開の準備）で、公開はその後（保守者の決定、2026-11-05、2026-11-06）。** 設計メモは LIB-0（2026-10-31、保守者「OK」）。v0.2.0 自体は crates.io に出さない（release の決定 5、2026-10-25；その後 `v0.2.0` から `crates.io` 公開対象に変更（保守者の決定、2026-11-20、[`OWNER_DECISIONS.md`](decisions/OWNER_DECISIONS.md)）、上掲ステータス注記参照）。LIB-1 で決めたことは §9、順番の変更と段階 1 で決めたことは §10、段階 2 は §11、段階 3 は §12、全機能の段は §13、公開の準備は §14。
 
 | 項目 | 内容 |
 |---|---|
@@ -40,7 +44,7 @@
 - 検索の入口は program ごとの `run_local(args, query_records, subject_records, outputs)` で、blastn（`blast_engine/run.rs`）、blastp（`blast_engine.rs`。query / subject のラベルが 2 つ余分）、tblastn（`tblastn_app.rs`。`-db` を断る: Web のホストにはファイルが無い）、tblastx（`blast_engine/run_impl.rs`）の 4 つにある。**blastx には無い**: 入口は `native::run`（CLI）と ABI v1 用の `web::run_pair`（`pub(crate)`）だけで、ABI v2 も blastx を断っている（`abi_v2.md` の冒頭、adapter `run.rs`）。（2026-11-05 注: これは `4b2588e01` の時点の記録。dev では `fcbde1359`（2026-11-02）から blastx にも `run_local` がある（`algorithm/blastx/local.rs`）。§9）
 - `args` は clap 派生の `BlastnArgs` 等。`records` は **LOSAT 自前の** `blastinput::fasta_reader::FastaRecord`（`local_id`、`title: Vec<u8>`、`sequence`、`warnings`、`source`）で、reader は `FastaInputSource::from_bytes(bytes, ReaderConfig::query / subject(...))`。CLI と adapter（`store.rs`）が同じ reader を使う。rust-bio（`bio`）は 2026-11-05 に依存から外した（計画の DW-48）。
 - 結果は返り値ではなく、`ReportOutputs` の writer（outfmt ごと）と `FormatObserver`（HSP の位置）と `hits` callback（`PairwiseHit`）に流れる。1 回の `run_local` の outfmt は同じ検索条件でなければならず（blastp は違うと断る）、adapter は hit list の大きさが違う outfmt を `search_groups`（`run.rs`）で別の検索に分けている。
-- `cli` モジュール: `Cli` / `Commands`（blastx、blastn、blastp、tblastx、tblastn、psiblast、makedb の 7 つ。`blastdbcmd` は `Commands` の外で `main.rs` が扱う）、`try_parse_from`、`render_message`、`ncbi_version_request`、`exit_on_native_error`（`main.rs` 以外で `process::exit` を呼ぶ唯一の場所）、`report_standard_output`、`ReportStream`、`NativeError`、`inaccessible`、`command_line_bytes`。
+- `cli` モジュール: `Cli` / `Commands`（blastx、blastn、blastp、tblastx、tblastn、psiblast、makedb の 7 つ。`blastdbcmd` は `Commands` の外で `main.rs` が扱う）、`try_parse_from`、`ncbi_version_request`、`exit_on_native_error`（`main.rs` 以外で `process::exit` を呼ぶ唯一の場所）、`report_standard_output`、`ReportStream`、`NativeError`、`inaccessible`、`command_line_bytes`。
 
 ### 1.3 利用者
 
@@ -64,7 +68,7 @@
 
 ## 2. 方針
 
-- **P1 検索条件は argv 1 本。** CLI と同じ clap の定義で parse する（`cli::try_parse_from`）。NCBI のオプション互換の実装を 1 か所に保つ。ABI v2 §7 と同じ。
+- **P1 検索条件は argv 1 本。** CLI と同じ NCBI の引数の読み手で読み（2026-11-23、線 RG の K4i-2b から。それまでは clap）、読んだ引数を各 program の option の型が自分で読む（`from_args`、`cli::try_parse_from`。2026-11-24、線 RG の K4i-3c から。それまでは clap が型にしていた）。NCBI のオプション互換の実装を 1 か所に保つ。ABI v2 §7 と同じ。
 - **P2 入力はメモリ上の FASTA か、`-db` の path。** メモリ入力は LOSAT 自前の `FastaRecord` を公開して受け、CLI / adapter と同じ reader（`FastaInputSource` と `ReaderConfig`）で読む。`-db` はファイルシステムのあるホストだけ（ネイティブ）。
 - **P3 出力は、要求した outfmt ごとのバイト列 + HSP レコード + 診断。** HSP レコードの項目は ABI v2 §8 と同じ。バイト列は CLI の出力と一致する（§6）。
 - **P4 公開面は `api` だけ（§10.2）。** 他のモジュールは `#[doc(hidden)]` を付け、semver の保証外と README に書く。`pub(crate)` 化は別の線（dead-code 警告が今は `allow(warnings)` で隠れていて、一斉に出る）。（2026-11-07 注: 保守者の決定で、段 P-V1〜P-V5 として段ごとに `pub(crate)` にする。§14）
@@ -88,10 +92,10 @@ pub mod api {
 
     /// API で使える program。blastx は LIB-1b から（§5）。psiblast と makedb は CLI のみ（§8）。
     pub enum Program { Blastn, Blastp, Tblastn, Tblastx, Blastx }
-    /// program の option と outfmt の一覧（adapter の describe.rs を移す。clap の定義から生成）。
+    /// program の option と outfmt の一覧（adapter の describe.rs を移す。choices は NCBI の引数の表、既定値は NCBI の XML の `<default>`、2026-11-23。2026-11-24 の線 RG K4i-3a から、option の一覧・順（`-help` の usage 行の順）・種類・takes_value・help（NCBI の option の説明文を LOSAT の言葉で）も NCBI の引数の表から。clap は読まない）。
     pub fn describe(program: Program) -> Description;
 
-    /// argv を CLI と同じ parser で検証した結果。失敗の文言は cli::render_message と同じ。
+    /// argv を CLI と同じ読み手で検証した結果。失敗は `Error::Argv`、文言は CLI が標準エラーに書くものそのまま（2026-11-23。NCBI の短い usage、`=` 72 個の行、空行、NCBI の 2 つの post。LOSAT が走らせない NCBI の option の断りは `Error: ` を除いた文）。
     pub fn validate(program: Program, argv: &[&str]) -> Result<Search, Error>;
     pub struct Search { /* 検証済みの Commands。-out / -outfmt / -query / -subject は §3.3 */ }
 
@@ -141,7 +145,7 @@ ABI v2 §7 を基にするが、入力の渡し方が違う。
 
 - `lib.rs` の `api` 以外の `pub mod` に `#[doc(hidden)]` を付ける。項目は今までどおり使えるが、docs.rs に出ず、semver の保証外（README と crate の doc に書く）。`api` が再 export する `FastaRecord` 等は `blastinput` の中にあるので、再 export の側だけを文書化する（これは rustdoc に出なかった。`FastaRecord` は §14.1 の P-D1 で crate 直下の private module に移した）。
 - 進捗バーは `ReportOutputs` に `progress: Option<...>` を足して CLI（`main.rs`）だけが渡すか、indicatif を optional dependency にして CLI の feature だけで有効にする（LIB-1 で決める）。
-- `anyhow::Error` は `api::Error` に包む。`clap` は argv が API なので必須 dependency のまま。
+- `anyhow::Error` は `api::Error` に包む。argv が API だが、2026-11-24（線 RG の K4i-3c）から argv は NCBI の引数の読み手と各 option の型の `from_args` が読み、native の build（CLI・library・pylosat）は `clap` を link しない。`clap` が残るのは LOSAT Web の凍結した ABI v1（wasm32、`web_v1_argv`）とその test だけ（derive feature 無し）。
 
 ## 4. 配布の 3 チャネル
 
@@ -396,10 +400,14 @@ engine の変更は 2 つで、どちらも CLI の出力に触れない：統�
 
 | 不足 | 足したもの | 根拠 |
 |---|---|---|
-| 行に id が無い。表が `qaccver` を持てない | `HspRecord::query_id`、`subject_id`（`Arc<str>`、record ごとに 1 回作る） | engine の `shown_id`、`subject_tabular_id`。列との一致は `check_columns` と `-parse_deflines` のテスト |
+| 行に id が無い。表が `qaccver` を持てない | `HspRecord::query_id`、`subject_id`（`api::Id`：報告の byte。record ごとに 1 回作る） | engine の `shown_id`、`subject_tabular_id`。列との一致は `check_columns` と `-parse_deflines` のテスト |
 | `pident` は binding が計算できない | `HspRecord::percent_identity()`。式は `report/outfmt6.rs` の 1 か所 | `x_PrintPercentIdentical`（`tabular.hpp:437-442`） |
 | ファイルは bytes にしてからで、`.gz` は呼び出し側が開けない | `read_input_file(role, path)`。CLI の開き方と文言 | `open_file_input`、`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` の例外 8 |
 | エンジンの版が取れない（gbdraw の runtime 記録） | `api::VERSION` | `CBlastVersion`（`version.hpp`） |
+
+→ 2026-11-20（branch `fix/lib-hsp-id-bytes`、最初の公開の前）：`query_id`、`subject_id` の型を `Arc<str>` から `api::Id` に変えた。`Arc<str>` は `String::from_utf8_lossy` で作るので、題の最初の語の UTF-8 でない byte（Latin-1 の file など）が U+FFFD になり、報告の byte と違っていた（2026-11-16 の報告）。`Id` は表形式の報告が `qaccver`、`saccver` に書く byte をそのまま持つ（`as_bytes`。NCBI の id は `std::string` で、byte のまま書かれる）。text は `to_str`（UTF-8 のときだけ）と `to_string_lossy`（maximal ill-formed subpart ごとに U+FFFD 1 個）。`Display` は持たない（U+FFFD の text は id ではないので、名前で頼む。std の `Path`・`OsStr`・`CStr` と同じ。後から足すのは壊さないが、消すのは壊す）。等しさ・順序・hash は byte のもので手で書き、`Borrow<[u8]>` を持つ（id を key にした map を `&[u8]` で引ける。`Borrow<str>` は `str` と `[u8]` の hash が違うので持たない）。比較は `str`・`&str`・`String`・`[u8]`・`&[u8]`・`[u8; N]`・`&[u8; N]`・`Vec<u8>` と byte で（`str`・`&str`・`[u8]` とは逆向きも）。clone は byte を写さない。名前は `AccVer` から `Id` に変えた（review 2026-11-20：値は accession.version とは限らない（`Query_1`、`BL_ORD_ID:5`、題の最初の語）、後の `sseqid`・`sacc`・`sallseqid` も同じ型で持てる）。NCBI が subject の `saccver` を書けない（lookup が失敗する）とき、`subject_id` は query と同じ規則の id（database の配列では題の最初の語）。database の `saccver`（`ReportedSubject::id`）も同じ型にした。pylosat の列と `Hsp` の id は text のまま（U+FFFD、README・manual・stub・getter の docstring に書いた）。
+
+→ 2026-11-20（branch `fix/lib-api-message-bytes`、最初の公開の前）：`Error` の文言も CLI が書く byte にした。`Argv`・`Input`・`Search` は `Vec<u8>` を持ち、`message()` は `&[u8]`、text は `to_string_lossy()` と `Display`（U+FFFD）、`Debug` は種類と `Id` と同じ escape の文言（`Search("...'%\xC3'")`）、作るのは `"...".into()`。NCBI の blastdbcmd は書式の誤りで指定子の 1 byte を書く（`-outfmt '%é'` は `é` の最初の byte 0xC3 だけ。`seq_formatter.cpp:254-258`）ので、それまでの `String` の文言は CLI の標準エラーと違っていた。engine と CLI・報告の byte、Web の JSON は変えない。pylosat は text が既定のまま、byte を例外の `message_bytes`、`Outcome`・`Batch`・`ToolOutput` の `diagnostics_bytes` に足した（`run_to_file` は text の `str` から、同じ 2 つを持つ `FileOutcome` を返すようにした。ad-LIB-7 の判断、Owner-delegated 2026-11-20）。
 
 足さなかったもの：
 
@@ -434,16 +442,16 @@ engine の変更は 2 つで、どちらも CLI の出力に触れない：統�
 |---|---|---|
 | 入力 | `Inputs::database(&query, name)`。`name` は `-db` の値（空白区切りの複数名も同じ）で、CLI と同じく `BLASTDB` の探索で開く | 開く処理は engine の中にあり、順番（リスト → オプション → 開く → `Query is Empty!`）が NCBI の順である。開いたものを渡す形は順番を呼び出し側に出す |
 | `validate` | `-subject` で解析し、失敗したら `-db` で解析する。`Search::command(inputs)` が入力の種類で解析し直す | argv は入力より先に検査する。`-subject_loc` と `-taxids` は片方の種類でしか解析を通らない |
-| 入口 | 各 program の `run_local_database(args, query, settings, outputs)`。`run_local` はブラウザの入口のままで、`-db` を拒否する | `settings` は呼び出しの application start のもの（`api::start::CallStart`、線 RG の E1w-2: argv に `-logfile`・`-conffile`・`-dryrun` があれば呼び出しの始めに、なければ設定を初めて読む所で走らせ、NCBI の文を diagnostics と `-logfile` の file に書く。CLI は起動の `ApplicationStart::settings`）。レコードの検索はこの 3 語が無ければ NCBI の設定を読まない（§9）が、データベースは `BLASTDB` と `.ncbirc` で見つかる |
+| 入口 | 各 program の `run_local_database(args, query, settings, outputs)`。`run_local` はブラウザの入口のままで、`-db` を拒否する | `settings` は呼び出しの application start のもの（`api::start::CallStart`、線 RG の E1w-2: 検索の呼び出しの始めに必ず走らせ（2026-11-21 の線 LIB E1 から。それまでは argv に `-logfile`・`-conffile`・`-dryrun` があれば始めに、なければ設定を初めて読む所だった）、NCBI の文を diagnostics と `-logfile` の file に書く。CLI は起動の `ApplicationStart::settings`）。レコードの検索も CLI と同じく始めに NCBI の設定を読み、CLI が断る設定（usage report の `maybe` など）で止まる（線 LIB E1。それまでは 3 語が無ければ読まなかった、§9）。データベースは `BLASTDB` と `.ncbirc` で見つかる |
 | 共有 | データベースを開く塊を `open_search_database` に切り出し、`search_cli` と共有する。BLASTX は `reported_batch`、`database_search_error`、`ReportedAsks` を `native.rs` に切り出す | 重ねて書くと CLI との差が生まれる |
 | BLASTX の複数形式 | `report_batches`：`-subject` と `-db` が同じ batch loop を通る。1 回の検索で全形式を書き、`for_batch` の引数は全形式の和（`ReportedAsks::or`） | CLI の `run_inner` は 1 形式で、ライブラリは 1 回の検索で全形式を書く |
 | HSP の subject | `FormatObserver::database_subjects`（`ReportedSubject`：OID、`saccver`、長さ）。`HspRecord::s_idx` は database の順序 ID（`gnl\|BL_ORD_ID\|n` の n） | engine の `Hit::s_idx` は報告の rank で、バッチごとに意味が変わる。ID は表形式の報告が拒否するときも検索を失敗させない（`library_subject`） |
 | `-parse_deflines` | `read_inputs(&search, query, b"")`。query の id のスコープは各 program が batch を切る所で作る（`query_batch::QueryScopes`、線 RG の Q1c） | NCBI は batch ごとにスコープを空にする（outfmt 5 と `-subject` は空にしない）。データベースの配列は報告する batch のスコープに query の id を尋ねるだけ |
-| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。範囲の拒否は outfmt 11 を求める検索で行う（`check_archive_inputs`） | 読むときに形式が分からない。archive は defline をそのまま書く |
+| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。範囲の拒否は outfmt 11 を求める検索で行う（`check_archive_inputs`）。弱い id の family（version の有無、accession の有無）の 2 つの subject record は archive の読み手と同じく読み、outfmt 11 以外を求める検索で拒否する（`check_subject_id_families`）。どちらも記録を検索する全入口（`run`、`run_to_file`、`run_collect`、`run_batches`）が `api::run::check_inputs` で形式とともに行う。後の reader error（後の subject、`read_inputs` では query）があるとそちらを先に返す（CLI は形式の読み手がこの拒否を先に出す。どちらも exit 1、文が違う） | 読むときに形式が分からない。archive は defline をそのまま書く |
 | BLASTN のバッチ | `QueryBatchSizes::of_database`：全体の文字数（リストがあっても全体）で `CBatchSizeMixer` を始める | `run_in_pool` と同じ値 |
 | archive | `ReportOutputs::finish_archive`：失敗と、どの archive にも載らなかったメッセージの error archive を CLI と同じく書く | `PrintErrorArchive` |
 
-BLASTX の `-parse_deflines` は `-subject` でも使えるようにした（`blastx_record` が `RecordSource` を持ち越す）。LOSAT Web の records は id を持たないので、ブラウザの拒否は残る。
+BLASTX の `-parse_deflines` は `-subject` でも使えるようにした（`blastx_record` が `RecordSource` を持ち越す）。LOSAT Web の records は id を持たないので、ブラウザの拒否は残る。2026-11-19（線 WQA の D7）：この拒否は外した。CLI は id の無い record も `-parse_deflines` で走らせ（それは option 無しで読んだ records だけ）、LOSAT Web は `losat_web2_register_inputs` で id を持った records を読む。5 program とも `-parse_deflines` の records は `api::input::read_search_inputs` のもの。
 
 ### 13.2 検証
 
@@ -492,7 +500,7 @@ BLASTX の `-parse_deflines` は `-subject` でも使えるようにした（`bl
 | `run_dustmasker(argv, input, output, diagnostics)` | blastdbcmd と同じ殻（`ncbi_app`）の `dustmasker::run_with`。`input` は CLI の標準入力（`-in -` と `-in` なし）、`output` は CLI の標準出力。呼び出しごとに CLI と同じ application start を走らせる（`-logfile`・`-conffile`・`-dryrun`・版の語、線 RG の E1w-2） |
 | `run_segmasker(argv, input, output, diagnostics)` | `run_dustmasker` と同じ殻の `segmasker::run_with`（線 RG の K2）。標準入力・出力・`-conffile`・`-dryrun` の扱いは `run_dustmasker` と同じ |
 | `run_convert2blastmask(argv, input, output, diagnostics)` | `run_dustmasker` と同じ殻の `convert2blastmask::run_with`（線 RG の K3）。標準入力・出力・`-conffile`・`-dryrun` の扱いは `run_dustmasker` と同じ |
-| 失敗 | `Error::Search` で、文言は CLI が標準エラーに書いたものそのまま（`diagnostics` にも書く）。`run_makeblastdb` の clap の parser の拒否は `Error::Argv`。`run_blastdbcmd`・`run_dustmasker`・`run_segmasker`・`run_convert2blastmask` は NCBI の引数読みの拒否も CLI と同じ usage と報告を書くので `Error::Search` |
+| 失敗 | `Error::Search` で、文言は CLI が標準エラーに書いたものそのまま（`diagnostics` にも書く）。`run_makeblastdb` の引数の誤りと断り（2026-11-23 から NCBI の読み手の誤り。それまでは clap の parser の拒否）は `Error::Argv`。`run_blastdbcmd`・`run_dustmasker`・`run_segmasker`・`run_convert2blastmask` は NCBI の引数読みの拒否も CLI と同じ usage と報告を書くので `Error::Search` |
 
 CLI の `run_with` はもとから writer を取っていたので、`run_makeblastdb` と `run_blastdbcmd` を足した時は engine の変更は無かった。標準入力は 2026-11-13（線 RG の K1b）に共有の殻 `ncbi_app` の 1 か所（`files::Cin`）にし、CLI は process の stdin を、library は呼び手の reader を渡す。
 
@@ -555,3 +563,28 @@ binding は API が持つものを Python の形にするだけで、engine の�
 | 入口 | `losat`（すべて）、`losat/domain`、`losat/ports`。内部（instance-use、protocol、thread host、memory keeper、runtime、warm-up）は出さない |
 | build（P-N1 の PR b） | `npm run build -w losat`（`LOSAT_WEB_REACTORS` が要る）が `dist/` を作る: tsc の JS と型（相対 import は `.js`、worker の URL も `.js`）、Engine worker の試験用の旗 `__LOSAT_TEST_HOOKS__` を `false` に（アプリの build の define と同じ。識別子だけを構文木で置き換える）、2 つの reactor（読み込みとガードは `build/reactors.ts`、アプリの build と同じ関数）と同一性の記録 `reactors/artifacts.json`、URL と digest の `losat/reactors`（`ENGINE_ASSETS`）、`abi.json`（package・engine の版と、serial reactor が返す `losat_web2_abi_version`）、公開用の `package.json`、README、LICENSE。版は `LOSAT/Cargo.toml` と同じでなければ build が止まる |
 | 関門 | web.yml の `v-abi` job: package を build して試験（`npm pack --dry-run` の中身が src の module ごとの JS と型・reactor・記録・README・LICENSE だけ、公開用の manifest、試験用の旗が残らない、ABI の表、reactor の digest、README の例が NCBI の凍結 bytes と同じ）、その `dist/reactors` で V-ABI quick、`npm pack` の tarball を artifact `npm-package`（7 日）に。`npm publish` は保守者（`dist/` で、または artifact の tarball で） |
+
+## 16. query の reader の誤りは、その record の batch で（線 WQA の D10、2026-11-19）
+
+CLI は query を batch ごとに読む（`CBlastInput::GetNextSeqBatch`、`blast_input.cpp:140-152`）。reader が読めない query record は、その前の batch の報告を書いたあと、その record を読む batch で run を終える。`read_inputs` は全部を先に読み、最初の報告の前に失敗していた。LOSAT Web も同じで、入力のカードが run の前に断っていた（DECISIONS 15：CLI と同じに始まり、同じに終わる）。
+
+| 項目 | 形 |
+|---|---|
+| 読む | `read_input_records(search, query, subject)` が `InputRecords { query, query_end, subject }` を返す。`query_end: QueryEnd` は `Input`（入力の終わり）、`BlankLines`（空行と comment 行だけ。NCBI の eEOF で batch が終わり、何も無ければ最初の batch に query が無く `Empty CBlastQueryVector`）、`Error(QueryError)`（reader の誤り。CLI の文言と、その record について reader がそれまでに書いた警告）。subject の誤りはここで失敗する（CLI は最初の query の前に subject を全部読む）。`read_inputs` は形を変えず、`Error` のときは従来どおり `Error::Input` |
+| 検索 | `Inputs::query_end(&end)`（`InputRecords::inputs`、`database`）。`run` と `run_batches` は records の後にその終わりを置き、CLI の batch と同じ所で誤りを返す。各 program の `run_local` は query の次に `query_end` を取り（`run_local(args, query, query_end, subject, outputs)`、blastp は subject の後にラベル 2 つ）、`QueryReading` に渡す。BLASTX の batch の繰り返しは、その batch で誤りを上げる |
+| CLI | CLI の読み方（`fasta_reader::read_queries`、`QueryReading`）は変えない。確認（2026-11-20）：`check_losat.py --only pd.` の 131 行と、`fasta_input_fixtures.py check` の読み手の誤りの行（`_bad`、`title_`、`after_error`、`hyphen_first_only`、`semicolon_short`）395 行が NCBI の凍結出力と同じ |
+| 例 | `examples/library_command_line` は `read_input_records` で読み、query の読み手の誤りで CLI と同じ所で終わる |
+| LOSAT Web | adapter の `register` と `register_inputs` が `read_query_records` で読み、終わりを handle に持たせて run に渡す。scan は reader の誤りで止まり、`reader_error`（offset と文言）を返す（docs/web/abi_v2.md §4、§9） |
+| Seq-id の scope（review M3、2026-11-20） | `-parse_deflines` の `QueryScopes` は reader が渡した batch だけから作る。誤りで終わる batch は渡されないので、その batch の同じ id は数えず、run は reader の誤りで終わる（CLI と同じ）。BLASTX の `run_local` は outfmt 5、13 から 16 のときだけ事前の読み（`scan_xml_titles`、CLI の `scan_query_stream` と同じ形）で scope を作り、それ以外は batch ごとに足す（以前は `-subject` で全 record から作り、outfmt 6 でも最初の batch の前に断っていた。CLI は最初の batch の行を書いてから断る）。`run_batches` は各 batch をその呼び出しの前に run の scope（`QueryScopeSpan::Run`）に足し、前の batch の query と同じ id があれば断り（`ScopeRefusal`）を呼び出しの引数（`scope_refusal`）で渡す。呼び出しの program はその batch を足すところで、CLI がその batch を足すところと同じ形でそれを出す（line WQA D10 round 5、2026-11-20。round 4 は BLASTN と BLASTX では検索の後に足し、BLASTP、TBLASTN、PSIBLAST、TBLASTX では CLI の batch の読みで先に断りの batch を知っていた）。失敗した batch で `run_batches` は終わるので、NCBI が失敗させる batch の後の batch は足されない（review M-b、2026-11-20）。同じ id の断りは、どの program でも NCBI の batch の誤りと同じ形でその batch で run を止める：前の batch の report を書いてから断る（最初の batch なら prolog だけ。TBLASTX の断りについての Owner の決定 Q-X2c、2026-11-16 と同じ形）。そのため前の batch の検索での NCBI の誤り（psiblast の Karlin-Altschul parameter の無い query、`-searchsp` に対して短すぎる subject の平均長）が先に出る（line WQA D10 round 4、2026-11-20。以前は BLASTP、TBLASTN、PSIBLAST と BLASTX の XML の事前の読みが最初の batch の前に断り、TBLASTX と BLASTN の XML と JSON は前の batch の report を書かなかった）。`run_batches` は断りの batch の前の batch を順に返し、その batch で止まる。断りの batch は 6 program、CLI と library で一つの形で止まる（`query_batch::refused_batch_error`、line WQA D10 round 5、review 3 の M1）：その batch の reader の message の後、set-up の前の検査（query splitter の環境、文字の無い query の batch など）の後で、`-export_search_strategy` ならその batch の request を書かずに断る（NCBI の request は繰り返しの id に前の record の文字を持つ。batch が一つならファイルは空）。そうでなければ、その batch で scope に初めて出る id の record だけを set-up し、その set-up が NCBI の誤り（`-searchsp` に対する subject の平均長、database の最初の読み）を出せばその誤り、そうでなければ断る（検索の前）。batch は NCBI の batch と同じ（line WQA D10 round 6、2026-11-20、review 4 の M1）：NCBI の reader は record を scope のその id の長さで batch に数える（`CBlastInput::GetNextSeqBatch` の `sequence::GetLength`）ので、繰り返しの record は最初の record の長さで数えられる。LOSAT も batch を切るすべての所（`read_batches`、BLASTN と TBLASTX の loop、TBLASTX の pipe の plan、`api::Batches`、BLASTX の stream と library の reader）で一つの数え方（`query_batch::BatchCount`、scope は batch ごとに空になるが `-subject` と outfmt 5 では run のもの。`-query_loc` が飛ばす record も scope に入り何も足さない）を使う（NCBI BLAST+ 2.17.0 の probe `r6/probe`：`chainB50`、`chainB5`、`run55`、`skip2`）。そのため set-up は NCBI の batch のもので、scope に初めて出る id の record（`Meets::New`）は自分の文字で、繰り返し（`Meets::Repeat`）は前の record の文字で読まれる。LOSAT は前者だけを set-up し、それに valid な context があれば NCBI の set-up も valid で同じ誤りを出す（round 5 の条件、断る record が batch の最後、batch が入力とともに終わる、前に valid な record、は要らない）。断るのは NCBI に従えない batch だけ：他の形で scope に会う record（`Meets::Other`：NCBI は `FindBestChoice` で選ぶ。review 4 の `oth1` では自分の長さで数えた）、二つの record に会う繰り返し（`Repeat{first: None}`）、BLASTN の前の record より長い繰り返し（NCBI は `CSeqVector_CI: cannot locate segment`）、自分の文字の record に valid な context の無い batch（NCBI は前の record の文字で set-up するが LOSAT はそれを持たない。`X` だけの最初の `q1` では NCBI はその batch を検索せず exit 0）。set-up の誤りは subject の平均長と、database の最初の読み（空の database、開けない配列ファイル。`common::database::sequence_file_read_error`、検索の最初の読みと同じ volume の open。review 4 の M2：`arch_sprot_nopsq`、`arch_tbn_snucl_nonsq` で blastp、blastx、blastn も NCBI の `Database memory map file error`）。BLASTX の scope も `-query_loc` が飛ばす record を読んだ順に持つ（`input::scope_records`。以前は検索する record だけで、飛ばされた `q1` の後の `q1` を自分の文字で検索していた。NCBI は exit 3）。NCBI が分ける batch（BLASTP、BLASTN の chunk）と rpsblast、RPSTBLASTN、PSIBLAST も断る。BLASTX の XML の事前の読み（`blast_xml::scan_queries`、CLI と `run_local` の一つの道）は断りの batch で読みを止め、断りをその batch まで `QueryScopes` に持つ。どれも各 program の CLI の outfmt 6 と同じ |
+| 試験 | `api/reader_end_tests.rs`：5 program で、2 番目の batch にある誤りの報告と誤りが CLI と一致すること（そのままと、`-parse_deflines`、`-query_loc 10-200` で。`run_batches` の行数と誤りも）、`run_batches` の終わり、comment 行だけの query。`-parse_deflines` の同じ id（同じ batch と最初の batch）を、誤りなしと誤りの batch の中とで、outfmt 6 と 5 の `run` と `run_batches` が CLI と一致すること。NCBI が失敗させる batch の同じ id（BLASTP、TBLASTN、TBLASTX の文字の無い 2 番目の `q1`、TBLASTX の短い query だけの batch、PSIBLAST の 2 つの query の batch）と、TBLASTX の断りの batch までの検索（subject の平均長の誤りが先）も（review M-b）。前の batch の検索での NCBI の誤りが後の batch の断りより先に出ること（PSIBLAST の `X` だけの query、BLASTP と BLASTX の XML の subject の平均長。NCBI BLAST+ 2.17.0 の出力と、`run`、`run_batches`）と、断りの前の batch の report（PSIBLAST、TBLASTX）も（line WQA D10 round 4）。CLI の行：`db.pd.q1c.*.dup2.b1.5` などの断りの行の stdout は、断りの batch で NCBI の reader が止まる近い入力の NCBI の出力（`ncbi-near:`、`db.pd.q1c.*.dup2stop.*`）、`db.ps.q1c.kastop.subj.6`、`db.pd.q1c.bp.avgstop.subj.6`、`db.pd.q1c.bx.avgstop.subj.5`。断りの batch の一つの形（line WQA D10 round 5）：`the_batch_of_a_repeated_id_stops_at_one_point_in_every_program`（5 program で同じ batch の `q1`、`q2`、`q1` と `-searchsp 1000` に短すぎる subject で、CLI、`run`、`run_batches` が NCBI の誤り。BLASTX の `N` だけの最初の `q1` は断り）、`query_batch` の単体試験（`Meets`、`ScopeRefusal::setup_records`、`refused_batch_error`、`with_refusal`）、CLI と library の行 `db.pd.q1c.*.avgdup.*`、`.avglong.*`、`.kadup.*`、`db.pd.q1c.bp.avgdup2.subj.6`、NCBI の batch の数え方の行 `db.pd.q1c.{bp,tn,bx,tx,bn}.avgearly.subj.6` と `db.pd.q1c.{bp,bn}.avgearly.b500.subj.6`（NCBI の誤り）、`db.pd.q1c.bp.avgmid.subj.6`（断り）、round 6 の行 `db.pd.q1c.{bp,tn,bx,bn,tx}.g2a.subj.6`（NCBI の最初の batch の断り）、`.g2b.subj.6`（NCBI の reader の誤り）、`.avgmid.one.subj.6`（NCBI の set-up の誤り）、`.nosq.{6,11}`（配列ファイルの無い database：NCBI の誤り）、`query_batch` の単体試験 `ncbis_reader_counts_a_repeat_by_its_first_records_letters`、BLASTX の `scope_records` の順、`tests/fixtures/strategy/cases.tsv` の `*.sub.pd.dup.*` と `*.sub.order.xmlmatrix.dupid.b3.f16`（`near:` の行：断りの batch の request を書かず、strategy ファイルと stdout が NCBI の近い入力のもの） |
+
+## 17. 引数の誤りは NCBI の読み手のもの（線 RG の K4i-2b、2026-11-23）
+
+10 の program（blastn、blastp、blastx、tblastn、tblastx、psiblast、rpsblast、rpstblastn、makeblastdb、rpsbproc）の引数を、CLI・library・LOSAT Web（ABI v2）が同じ NCBI の引数の読み手で読む（RG DECISIONS K4i-2、K4i-2b-1、K4i-2b-2。Owner-delegated、常設の指示 2026-09-29、2026-10-07 に再掲）。
+
+| 項目 | 形 |
+|---|---|
+| 引数の誤り | `Error::Argv`（Python は `ArgumentError`）。`message()` は CLI が標準エラーに書くものそのまま（`cli.stderr == [error.message(), b"\n"]`）：NCBI の短い usage、`=` 72 個の行、空行、`Error: <message>` と `Error:  <message>`（2 つ目は NCBI の `(CArgException::eX) ` を除く。PD-LOSAT-CLI-NONSEARCH-DIFFERENCES 例外 12）。`-logfile` のある呼び出しでは CLI と同じく usage、`Error in command-line arguments. See error logs for more details.`、`=` の行が誤りで、2 つの post は `-logfile` の file に書く。`validate` は file を開かないので、`-logfile` の無い CLI の形（post を含む）を返す（K4i-2b round 2）。CLI の終了状態は 1（clap の時は 2） |
+| 断り | LOSAT が走らせない NCBI の option は、NCBI の読み手が命令行を受け取った後で `the NCBI BLAST+ option -NAME is not supported by LOSAT's PROGRAM`（理由があれば ` (why)`）。`Error::Argv` で、文は `Error: ` を除いたもの |
+| `describe` | choices は NCBI の引数の表（flag に choices は無い）、既定値は NCBI の XML の `<default>`（`-evalue` は既定なし。NCBI の説明文が `Default = 10` と書く）、`-template_type`・`-template_length` の choices は describe から。help・takes_value・引数の一覧と順も NCBI の引数の表から（K4i-3a、2026-11-24。help は NCBI の説明文、順は `-help` の usage 行の順） |
+| Web | ABI v2 の検証の文は CLI の標準エラーの bytes（usage、`=` 72 個の行、post）か断りの文。form は post が挙げる欄に印を付ける。ABI v1（凍結）は自分の parser と文言のまま |

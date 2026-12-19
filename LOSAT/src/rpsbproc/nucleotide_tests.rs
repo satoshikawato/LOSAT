@@ -1,7 +1,7 @@
-//! The refusals of a nucleotide query's SITES and MOTIFS lines (NCBI's `TranslateAll` of fewer
-//! than 3 bases or reverse-complement letters, a site residue outside its frame's translation),
-//! and the codon and motif positions whose `int` arithmetic overflows (computed as their values,
-//! PD-LOSAT-NCBI-DEFECTS exception 12).
+//! The refusals of a nucleotide query's SITES and MOTIFS lines (NCBI's `TranslateAll` of 1 or 2
+//! bases or of fewer than 3 reverse-complement letters, a site residue outside its frame's
+//! translation), and the codon and motif positions whose `int` arithmetic overflows (computed as
+//! their values, PD-LOSAT-NCBI-DEFECTS exception 12).
 
 use super::*;
 use crate::rpsbproc::archive::{Align, Segs, StdLoc, StdPair};
@@ -43,7 +43,7 @@ fn hit(from: u32, to: u32, strand: i32) -> DomAlign {
         e_value: Some(1e-5),
         bit_score: Some(40.5),
         num_ident: None,
-        score_of_other_type: None,
+        score_problem: None,
     };
     let seg = StdPair {
         query: StdLoc::Int {
@@ -60,27 +60,29 @@ fn hit(from: u32, to: u32, strand: i32) -> DomAlign {
     parse_std_align(&[seg], &align, 7).unwrap()
 }
 
-// biodata_core.cpp:113-145 (quoted at `frames::translate_all`): NCBI's `TranslateAll` erases
-// the first byte of a translation made from fewer than 3 bases, or from fewer than 3 letters of
-// the reverse complement (which drops what is not an IUPACna letter): an empty string, which
-// crashes NCBI (PS16c oracle `short2`, 2 bases: segmentation fault). Refused.
+// biodata_core.cpp:113-145 (cited at `frames::translate_all`): NCBI's `TranslateAll` erases
+// the first byte of a translation made from 1 or 2 bases, or from fewer than 3 letters of
+// the reverse complement of bases (which drops what is not an IUPACna letter): an empty string,
+// which crashes NCBI (PS16c oracle `short2`, 2 bases: segmentation fault). Refused. Without bases
+// NCBI translates nothing: six empty translations, no refusal.
 #[test]
 fn translations_of_fewer_than_3_bases_or_letters() {
     assert_eq!(
         refusal(translations(b"AC")),
-        "a nucleotide query of 2 bases whose reverse complement has 2 IUPACna letters, fewer than 3 in either (NCBI's TranslateAll erases from an empty string, undefined), is not supported by LOSAT's rpsbproc"
+        "a nucleotide query of 2 bases whose reverse complement has 2 IUPACna letters, fewer than 3 in either (NCBI's translation of the six frames erases from an empty string, undefined), is not supported by LOSAT's rpsbproc"
     );
     assert_eq!(
         refusal(translations(b"AC-")),
-        "a nucleotide query of 3 bases whose reverse complement has 2 IUPACna letters, fewer than 3 in either (NCBI's TranslateAll erases from an empty string, undefined), is not supported by LOSAT's rpsbproc"
+        "a nucleotide query of 3 bases whose reverse complement has 2 IUPACna letters, fewer than 3 in either (NCBI's translation of the six frames erases from an empty string, undefined), is not supported by LOSAT's rpsbproc"
     );
     assert_eq!(value(translations(b"ATGAAA"))[0], b"MK");
+    assert!(value(translations(b"")).iter().all(Vec::is_empty));
 }
 
-// rpsbproc_main.cpp:1457 (quoted at `codon`): `(char)toupper(dimTranslated[rfidx][iterRP->curr])`.
-// At the end of the translation `operator[]` gives its terminating 0; elsewhere outside it NCBI
-// reads outside the string (PS16c oracle `natoprot`, whose two 0.5.1 builds print different
-// bytes): refused, the residue numbered from 1.
+// rpsbproc_main.cpp:1457 (cited at `codon`): `toupper` of `dimTranslated[rfidx][iterRP->curr]`,
+// cast to `char`. At the end of the translation `operator[]` gives its terminating 0; elsewhere
+// outside it NCBI reads outside the string (PS16c oracle `natoprot`, whose two 0.5.1 builds print
+// different bytes): refused, the residue numbered from 1.
 #[test]
 fn residues_outside_the_translation() {
     let translation = frame(4, b"mKx");
@@ -97,7 +99,7 @@ fn residues_outside_the_translation() {
     );
 }
 
-// rpsbproc_main.cpp:949,1456-1457,1631-1633 (quoted at `codon`): the plus-strand codon of a
+// rpsbproc_main.cpp:949,1456-1457,1631-1633 (cited at `codon`): the plus-strand codon of a
 // residue, `xres + 1` in `int` and `xres +/- 2 + 1` in `unsigned int` (wraps). `xres + 1` at
 // `INT_MAX` and `MinusPr2PlusNA`'s `pr - 1` at `INT_MIN` overflow `int` (undefined): computed as
 // their values (PD-LOSAT-NCBI-DEFECTS exception 12), which equal the codon of the residue next to
@@ -130,11 +132,11 @@ fn codons_and_their_overflow() {
     );
 }
 
-// rpsbproc_main.cpp:1746-1747,1788-1789 (quoted at `motif_ends`): `GetLeft() + 1` in `int` and
-// `GetRight() +/- 2 + 1` in `unsigned int` after `Pr2NaConvert`. A set past `int`'s range, a
-// minus-strand residue at `INT_MIN` (`domains::pr2na_ends`) and `GetLeft() + 1` at `INT_MAX`
-// overflow `int` (undefined): computed as their values (PD-LOSAT-NCBI-DEFECTS exception 12;
-// PS16-Q1 oracle `ntmotifmax` and its nearby input, the motif one residue lower).
+// rpsbproc_main.cpp:1746-1747,1788-1789 (cited at `motif_ends`): `GetLeft()` plus 1 in `int` and
+// `GetRight()` plus or minus 2, plus 1, in `unsigned int` after `Pr2NaConvert`. A set past `int`'s
+// range, a minus-strand residue at `INT_MIN` (`domains::pr2na_ends`) and `GetLeft()` plus 1 at
+// `INT_MAX` overflow `int` (undefined): computed as their values (PD-LOSAT-NCBI-DEFECTS exception
+// 12; PS16-Q1 oracle `ntmotifmax` and its nearby input, the motif one residue lower).
 #[test]
 fn motif_ends_and_their_overflow() {
     let set = |from: i64, to: i64| SegSet::from_segs(vec![Seg::new(from, to)]);

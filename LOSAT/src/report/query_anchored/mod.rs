@@ -9,25 +9,6 @@
 //! module writes only what `DisplaySeqalign` writes in place of outfmt 0's alignments.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:633-649 (`s_SetFlags`)
-//! ```c++
-//!     if (format_type >= CFormattingArgs::eQueryAnchoredIdentities &&
-//!         format_type <= CFormattingArgs::eFlatQueryAnchoredNoIdentities) {
-//!         flags |= CDisplaySeqalign::eMergeAlign;
-//!     }
-//!     else {
-//!         flags |= CDisplaySeqalign::eShowBlastStyleId |
-//!                  CDisplaySeqalign::eShowMiddleLine;
-//!     }
-//!
-//!     if (format_type == CFormattingArgs::eQueryAnchoredIdentities ||
-//!         format_type == CFormattingArgs::eFlatQueryAnchoredIdentities) {
-//!         flags |= CDisplaySeqalign::eShowIdentity;
-//!     }
-//!     if (format_type == CFormattingArgs::eQueryAnchoredIdentities ||
-//!         format_type == CFormattingArgs::eQueryAnchoredNoIdentities) {
-//!         flags |= CDisplaySeqalign::eMasterAnchored;
-//!     }
-//! ```
 //!
 //! What the programs' Seq-aligns reach (lines RG T3a, T3b and T3c): Dense-segs of two rows
 //! (BLASTN's minus-strand HSPs with the query on the minus strand; the Dense-diag of an ungapped
@@ -43,12 +24,14 @@
 //! minus frame with `fNegativeStrand`, which `Add` reads as `fForceTranslation` (`AddFlags`).
 
 mod aln_mix;
-mod aln_vec;
+pub(crate) mod aln_vec;
 
-use std::collections::VecDeque;
 use std::io::{self, Write};
 
 use aln_vec::AlnMap;
+use rustc_hash::FxHashMap;
+
+use crate::core::subject_pos::{AlignRow, StoredStarts, SubjectPos, WidePositions, NARROW_NONE};
 
 /// A sequence of a query's section, as NCBI's `CAlnMix` tells sequences apart (by their Bioseq
 /// handle, `x_IdentifyAlnMixSeq`): the query, or a subject by the caller's key. The caller gives
@@ -57,10 +40,16 @@ use aln_vec::AlnMap;
 pub(crate) enum SeqKey {
     Query,
     Subject(u32),
+    /// The query row of an HSP whose Bioseq is neither the section's query nor a subject's, by
+    /// the caller's key (`Hsp::query`: blast_formatter's Seq-aligns whose query ids find other
+    /// sequences than their query block's); the search programs have none.
+    Row(u32),
 }
 
-/// One segment of an HSP's Dense-seg (two rows: the query, then the subject): the query's and
-/// the subject's first position (0-based, in the records; `None` for a gap) and its length.
+/// One segment of an HSP's Dense-seg (two rows: the query, then the subject): the query's first
+/// position (0-based, in the record, NCBI's `TSeqPos`), the subject's first position as
+/// `subject_pos::narrow` stores it (escaped ones in `Hsps::wide_subjects`; `None` for a gap), and
+/// its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Segment {
     pub(crate) query: Option<u32>,
@@ -88,51 +77,127 @@ pub(crate) struct HspStrands {
 }
 
 impl HspStrands {
-    /// `m_StrandsDiffer` of the HSP's matches (alnmatch.cpp:241-251, quoted at `aln_mix::Mix::add`):
+    /// `m_StrandsDiffer` of the HSP's matches (alnmatch.cpp:241-251, cited at `aln_mix::Mix::add`):
     /// one row on the minus strand and the other not (a protein row has no strand, read as plus).
     pub(crate) fn differ(self) -> bool {
         self.query_minus != self.subject_minus
     }
+
+    /// The frame that `s_GetStdsegMasterFrame` reads of a translated query's first Std-seg
+    /// (`query_frame`): the HSP's frame in the query's record (`frame`), or, where the query's row
+    /// starts with a gap (`leading_gap`: the first segment's query interval is empty, so neither
+    /// plus nor a stop), the minus frame that the record's length in nucleotides (`length`) alone
+    /// gives, -(length % 3 + 1): NCBI BLAST+ 2.17.0 shows queries of 570, 571 and 572
+    /// nucleotides under -1, -2 and -3.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-438
+    pub(crate) fn master_frame(frame: i8, leading_gap: bool, length: usize) -> i8 {
+        if leading_gap {
+            -((length % 3) as i8 + 1)
+        } else {
+            frame
+        }
+    }
 }
 
-/// One HSP of a section (`Hsps::iter`): its subject's key, its Dense-seg's segments and its rows'
-/// strands.
+/// One HSP of a section (`Hsps::iter`): the key of its query row's sequence (`Query` but for
+/// `Hsps::push_dense_seg`), its subject's key, its Dense-seg's segments (the first at `seg_base`
+/// in the section's) and its rows' strands.
 #[derive(Clone, Copy)]
 pub(crate) struct Hsp<'a> {
+    pub(crate) query: SeqKey,
     pub(crate) subject: u32,
+    pub(crate) seg_base: usize,
     pub(crate) segments: &'a [Segment],
+    pub(crate) wide_subjects: &'a WidePositions,
     pub(crate) strands: HspStrands,
+    /// Whether the Bioseq of the query row (`query`) is a protein: its own where it is of the
+    /// other molecule (`Hsps::set_query_not_protein`, `Hsps::set_other_query_row`), else the
+    /// query's (another query's, `SeqKey::Row`, is of the query's molecule) or the subject's
+    /// whose Bioseq it is (`Hsps::set_subject_proteins`).
+    pub(crate) query_protein: bool,
+    /// Whether the subject's Bioseq is a protein (`Hsps::set_subject_proteins`).
+    pub(crate) subject_protein: bool,
+}
+
+impl Hsp<'_> {
+    /// The subject start of segment `seg_offset` (in `self.segments`) stored as `stored`.
+    #[inline(always)]
+    pub(super) fn subject_abs(&self, seg_offset: usize, stored: u32) -> u64 {
+        self.wide_subjects
+            .decode(self.seg_base + seg_offset, stored)
+    }
+}
+
+/// Per-HSP header stored in [`Hsps::hsps`]: its subject key, end index in `segments` and its
+/// strands (16 bytes; a subject's molecule is the section's, `Hsps::subject_proteins`).
+#[derive(Clone, Copy)]
+struct HspMeta {
+    subject: u32,
+    end: usize,
+    strands: HspStrands,
 }
 
 /// The HSPs of one query's section in the order of its Seq-align set after the sort and the
 /// prune of the report (`PruneSeqalign`): each with its subject's key and its segments.
 pub(crate) struct Hsps {
     segments: Vec<Segment>,
+    /// The subject starts of `segments` that 32 bits do not hold, by segment index (empty for
+    /// every ordinary input).
+    wide_subjects: WidePositions,
     /// Each HSP's subject, the end of its segments in `segments` and `Hsp::strands`.
-    hsps: Vec<(u32, usize, HspStrands)>,
+    hsps: Vec<HspMeta>,
+    /// Each HSP's `Hsp::query` once one is not `SeqKey::Query` (`push_dense_seg`); empty while
+    /// every HSP's query row is the section's query (the search programs').
+    query_rows: Vec<SeqKey>,
     /// The subject that is the query's own Bioseq (one record read as the query and as a subject
     /// with `-parse_deflines`), which `CAlnMix::Add` keeps on its own row (`fPreserveRows`).
     query_bioseq: Option<u32>,
-    /// The width of the query's row and of the subjects' rows: 3 for a nucleotide sequence
-    /// translated against proteins (BLASTX's query, TBLASTN's subjects, TBLASTX's both), whose
-    /// starts are nucleotides and whose segments' lengths are residues; else 1.
+    /// The width of the query's row and of the subjects' rows in the HSPs' Dense-segs: 3 for a
+    /// nucleotide sequence translated against proteins (BLASTX's query, TBLASTN's subjects,
+    /// TBLASTX's both), whose starts are nucleotides and whose segments' lengths are residues;
+    /// else 1 (the program's, whatever Bioseqs NCBI's scope finds).
     query_width: u32,
     subject_width: u32,
     /// TBLASTX (`eTranslateNucToNucAlignment`, blast_format.cpp:651): the HSPs go into the groups of
     /// their query frames and are added with `fForceTranslation`.
     translate_nuc_to_nuc: bool,
+    /// Whether the query's Bioseq is a protein (`IsProtein`, `CAlnMixSeq::m_IsAA`): the
+    /// program's query's. A query row of `other_queries` has its own (`Hsps::hsp`).
+    query_protein: bool,
+    /// Whether the subjects' Bioseqs are proteins as the program's are: each HSP's
+    /// `Hsp::subject_protein` unless NCBI's scope finds another's (`subject_proteins`).
+    subject_protein: bool,
+    /// Whether NCBI's scope finds each subject's Bioseq a protein, by subject index
+    /// (`set_subject_proteins`; empty where none was read, and a subject past it has
+    /// `subject_protein`): its HSPs' `Hsp::subject_protein`, and the `Hsp::query_protein` of a
+    /// query row that is a subject's Bioseq (`query_rows`).
+    subject_proteins: Vec<bool>,
+    /// The query rows (by `Hsp::query`) whose Bioseqs are not of the molecule of the program's
+    /// query rows, each with whether it is a protein: a PSSM query of the molecule `other`
+    /// (`pairwise::UnreadableQuery`, `set_query_not_protein`), a protein query Bioseq that a
+    /// BLASTN archive's Seq-align id finds, a nucleotide one that a BLASTP archive's finds
+    /// (`set_other_query_row`). Each gives its rows' `Hsp::query_protein` (`Hsps::hsp`), by which
+    /// the merge sets the rows' widths (`aln_mix::merge`).
+    other_queries: Vec<(SeqKey, bool)>,
 }
 
 impl Default for Hsps {
-    /// The HSPs of a section of untranslated rows (BLASTP, BLASTN).
+    /// The HSPs of a section of untranslated protein rows (BLASTP).
     fn default() -> Self {
         Self {
             segments: Vec::new(),
+            wide_subjects: WidePositions::default(),
             hsps: Vec::new(),
+            query_rows: Vec::new(),
             query_bioseq: None,
             query_width: 1,
             subject_width: 1,
             translate_nuc_to_nuc: false,
+            query_protein: true,
+            subject_protein: true,
+            subject_proteins: Vec::new(),
+            other_queries: Vec::new(),
         }
     }
 }
@@ -143,6 +208,7 @@ impl Hsps {
     pub(crate) fn of_translated_subjects() -> Self {
         Self {
             subject_width: 3,
+            subject_protein: false,
             ..Self::default()
         }
     }
@@ -152,6 +218,7 @@ impl Hsps {
     pub(crate) fn of_translated_query() -> Self {
         Self {
             query_width: 3,
+            query_protein: false,
             ..Self::default()
         }
     }
@@ -163,6 +230,15 @@ impl Hsps {
             query_width: 3,
             subject_width: 3,
             translate_nuc_to_nuc: true,
+            ..Self::of_nucleotides()
+        }
+    }
+
+    /// The HSPs of a section of untranslated nucleotide rows (BLASTN).
+    pub(crate) fn of_nucleotides() -> Self {
+        Self {
+            query_protein: false,
+            subject_protein: false,
             ..Self::default()
         }
     }
@@ -171,31 +247,49 @@ impl Hsps {
         self.hsps.is_empty()
     }
 
-    /// Adds an HSP of subject `subject`, its Dense-seg's `starts` (two per segment, the query's
-    /// then the subject's, `-1` for a gap, `report::serial::seqalign::Segments::starts`) and
-    /// `lens`, each start moved by `query_offset` and `subject_offset` (the remaps of the
-    /// ranges, `RemapToQueryLoc` and `s_RemapToSubjectLoc`), and its rows' `strands`.
+    /// Adds an HSP whose query row is the sequence `query` (`Hsp::query`; `SeqKey::Query` in the
+    /// search programs) and of subject `subject`, its Dense-seg's `starts` (two per segment, the
+    /// query's then the subject's, `-1` for a gap: the stored cells of
+    /// `report::serial::seqalign::Segments::stored_starts`) and `lens`, each start moved by
+    /// `query_offset` and `subject_offset` (the remaps of the ranges, `RemapToQueryLoc` and
+    /// `s_RemapToSubjectLoc`), and its rows' `strands`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_dense_seg(
         &mut self,
+        query: SeqKey,
         subject: u32,
-        starts: &[i32],
+        starts: StoredStarts<'_>,
         lens: &[i32],
         query_offset: u32,
-        subject_offset: u32,
+        subject_offset: u64,
         strands: HspStrands,
     ) {
-        let position = |start: i32, offset: u32| (start >= 0).then(|| start as u32 + offset);
-        self.segments.extend(
-            starts
-                .chunks_exact(2)
-                .zip(lens)
-                .map(|(pair, &len)| Segment {
-                    query: position(pair[0], query_offset),
-                    subject: position(pair[1], subject_offset),
+        if query != SeqKey::Query || !self.query_rows.is_empty() {
+            self.query_rows.resize(self.hsps.len(), SeqKey::Query);
+            self.query_rows.push(query);
+        }
+        // A query start is NCBI's `TSeqPos`: its low 32 bits (as `seqalign_read::row_pos`), moved
+        // in `TSeqPos` arithmetic. A subject start is its value, stored by `narrow` (so `Segment`
+        // stays 20 bytes; one that 32 bits do not hold in `wide_subjects`).
+        let query_pos =
+            |start: SubjectPos| (start >= 0).then(|| (start as u32).wrapping_add(query_offset));
+        let seg_base = self.segments.len();
+        let wide_subjects = &mut self.wide_subjects;
+        self.segments
+            .extend(starts.pairs().zip(lens).enumerate().map(
+                |(idx, ([query_start, subject_start], &len))| Segment {
+                    query: query_pos(query_start),
+                    subject: (subject_start >= 0).then(|| {
+                        wide_subjects.encode(seg_base + idx, subject_start as u64 + subject_offset)
+                    }),
                     len: len as u32,
-                }),
-        );
-        self.hsps.push((subject, self.segments.len(), strands));
+                },
+            ));
+        self.hsps.push(HspMeta {
+            subject,
+            end: self.segments.len(),
+            strands,
+        });
     }
 
     /// Marks subject `subject` as the query's own Bioseq (`query_bioseq`).
@@ -203,14 +297,109 @@ impl Hsps {
         self.query_bioseq = Some(subject);
     }
 
+    /// Marks the query's Bioseq as not a protein (`other_queries`): a PSSM query of the molecule
+    /// `other` (`pairwise::UnreadableQuery`), whose Dense-seg rows are those of a protein query.
+    pub(crate) fn set_query_not_protein(&mut self) {
+        self.other_queries.push((SeqKey::Query, false));
+    }
+
+    /// Marks the Bioseq of the query rows `query` (`Hsp::query`) as of the other molecule than
+    /// the section's rows (`other_queries`), a protein if `protein`: blast_formatter's
+    /// untranslated Seq-aligns whose query id finds a query Bioseq of the molecule that the
+    /// subjects or the section's rows are not (`ReportSequences::other_query_row`).
+    pub(crate) fn set_other_query_row(&mut self, query: SeqKey, protein: bool) {
+        if !self.other_queries.contains(&(query, protein)) {
+            self.other_queries.push((query, protein));
+        }
+    }
+
+    /// Marks each query row of the HSPs (`query_rows`) for which `other` tells that its Bioseq
+    /// is of the other molecule, a protein or not (`set_other_query_row`).
+    /// The search programs' sections (one query row, `query_rows` empty) ask `other` once and
+    /// collect nothing.
+    pub(crate) fn set_other_query_rows(&mut self, other: impl Fn(SeqKey) -> Option<bool>) {
+        if self.query_rows.is_empty() {
+            if self.hsps.is_empty() {
+                return;
+            }
+            if let Some(protein) = other(SeqKey::Query) {
+                self.set_other_query_row(SeqKey::Query, protein);
+            }
+            return;
+        }
+        for query in self.query_rows() {
+            if let Some(protein) = other(query) {
+                self.set_other_query_row(query, protein);
+            }
+        }
+    }
+
+    /// The query rows of the HSPs, each once, in their order (`Hsp::query`; the query's alone
+    /// while `query_rows` is empty, as in the search programs).
+    pub(crate) fn query_rows(&self) -> Vec<SeqKey> {
+        if self.query_rows.is_empty() {
+            return if self.hsps.is_empty() {
+                Vec::new()
+            } else {
+                vec![SeqKey::Query]
+            };
+        }
+        let mut keys = Vec::new();
+        for index in 0..self.hsps.len() {
+            let key = self.hsp(index).query;
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        keys
+    }
+
+    /// Sets each HSP's `Hsp::subject_protein` (and the `Hsp::query_protein` of a query row that is
+    /// a subject's Bioseq) to whether NCBI's scope finds its subject's Bioseq a protein (`found`,
+    /// by subject index: `ReportSequences::subject_proteins`; a subject past it keeps the
+    /// program's). A Bioseq the scope finds for a subject's id (`blast_formatter`'s
+    /// archive: a database's or a Bioseq record's of another molecule than the program's) gives
+    /// its own molecule to `CAlnMixSeq::m_IsAA`.
+    pub(crate) fn set_subject_proteins(&mut self, found: &[bool]) {
+        self.subject_proteins.clear();
+        self.subject_proteins.extend_from_slice(found);
+    }
+
+    /// Whether NCBI's scope finds subject `subject`'s Bioseq a protein (`subject_proteins`).
+    #[inline]
+    fn subject_is_protein(&self, subject: u32) -> bool {
+        self.subject_proteins
+            .get(subject as usize)
+            .copied()
+            .unwrap_or(self.subject_protein)
+    }
+
     /// HSP `index`.
     fn hsp(&self, index: usize) -> Hsp<'_> {
-        let (subject, end, strands) = self.hsps[index];
-        let start = index.checked_sub(1).map_or(0, |before| self.hsps[before].1);
+        let meta = self.hsps[index];
+        let start = index
+            .checked_sub(1)
+            .map_or(0, |before| self.hsps[before].end);
+        let query = self.query_rows.get(index).copied().unwrap_or(SeqKey::Query);
+        let other = self
+            .other_queries
+            .iter()
+            .find(|&&(other, _)| other == query)
+            .map(|&(_, protein)| protein);
+        let query_protein = match (other, query) {
+            (Some(protein), _) => protein,
+            (None, SeqKey::Query | SeqKey::Row(_)) => self.query_protein,
+            (None, SeqKey::Subject(run)) => self.subject_is_protein(run),
+        };
         Hsp {
-            subject,
-            segments: &self.segments[start..end],
-            strands,
+            query,
+            query_protein,
+            subject: meta.subject,
+            seg_base: start,
+            segments: &self.segments[start..meta.end],
+            wide_subjects: &self.wide_subjects,
+            strands: meta.strands,
+            subject_protein: self.subject_is_protein(meta.subject),
         }
     }
 
@@ -218,61 +407,8 @@ impl Hsps {
     /// group of the query's frame when the query is translated (BLASTX: the Dense-seg's first
     /// width is 3; TBLASTX: `eTranslateNucToNucAlignment`), else the first group.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2010-2041
-    /// ```c++
-    ///                 if((*alnIter)->GetSegs().Which() == CSeq_align::C_Segs::e_Std) {
-    ///                     CTypeConstIterator<CStd_seg> ss = ConstBegin(**alnIter);
-    ///                     CRef<CSeq_align> convertedDs =
-    ///                         (*alnIter)->CreateDensegFromStdseg();
-    ///                     if((convertedDs->GetSegs().GetDenseg().IsSetWidths()
-    ///                         && convertedDs->GetSegs().GetDenseg().GetWidths()[0] == 3)
-    ///                        || m_AlignOption & eTranslateNucToNucAlignment){
-    ///                         //only do this for translated master
-    ///                         int frame = s_GetStdsegMasterFrame(*ss, m_Scope);
-    ///                         switch(frame){
-    ///                         case 1:
-    ///                             alnVector[0]->Set().push_back(convertedDs);
-    ///                             break;
-    ///                         ...
-    ///                         case -3:
-    ///                             alnVector[5]->Set().push_back(convertedDs);
-    ///                             break;
-    ///                         default:
-    ///                             break;
-    ///                         }
-    ///                     }
-    ///                     else {
-    ///                         alnVector[0]->Set().push_back(convertedDs);
-    ///                     }
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2006-2041
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-450
-    /// ```c++
-    /// static int s_GetFrame (int start, ENa_strand strand, const CSeq_id& id,
-    ///                        CScope& sp)
-    /// {
-    ///     int frame = 0;
-    ///     if (strand == eNa_strand_plus) {
-    ///         frame = (start % 3) + 1;
-    ///     } else if (strand == eNa_strand_minus) {
-    ///         frame = -(((int)sp.GetBioseqHandle(id).GetBioseqLength() - start - 1)
-    ///                   % 3 + 1);
-    ///
-    ///     }
-    ///     return frame;
-    /// }
-    /// ...
-    /// static int s_GetStdsegMasterFrame(const CStd_seg& ss, CScope& scope)
-    /// {
-    ///     const CRef<CSeq_loc> slc = ss.GetLoc().front();
-    ///     ENa_strand strand = GetStrand(*slc);
-    ///     int frame = s_GetFrame(strand ==  eNa_strand_plus ?
-    ///                            GetStart(*slc, &scope) : GetStop(*slc, &scope),
-    ///                            strand ==  eNa_strand_plus ?
-    ///                            eNa_strand_plus : eNa_strand_minus,
-    ///                            *(ss.GetIds().front()), scope);
-    ///     return frame;
-    /// }
-    /// ```
     /// The query's first Std-seg holds the HSP's first letter on the query's strand: its frame is
     /// that of the HSP in the query's record (`HspStrands::query_frame`, which the program gives).
     /// A BLASTX Dense-seg without widths (`HspStrands::no_widths`, an HSP of length 0) is in the
@@ -280,7 +416,8 @@ impl Hsps {
     fn groups(&self) -> [Vec<usize>; K_NUM_FRAME] {
         let mut groups: [Vec<usize>; K_NUM_FRAME] = Default::default();
         let by_frame = self.query_width == 3 || self.translate_nuc_to_nuc;
-        for (index, &(_, _, strands)) in self.hsps.iter().enumerate() {
+        for (index, meta) in self.hsps.iter().enumerate() {
+            let strands = meta.strands;
             let group = if !by_frame || (strands.no_widths && !self.translate_nuc_to_nuc) {
                 Some(0)
             } else {
@@ -303,41 +440,8 @@ impl Hsps {
 
     /// The flag that `DisplaySeqalign` adds HSP `strands`' Dense-seg with.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2062-2072
-    /// ```c++
-    ///                     if (m_AlignOption & eTranslateNucToNucAlignment) {
-    ///                         mix[i]->Add(*ds, CAlnMix::fForceTranslation);
-    ///                     } else {
-    ///                         if (ds->IsSetWidths() &&
-    ///                             ds->GetWidths()[0] == 3 &&
-    ///                             ds->IsSetStrands() &&
-    ///                             ds->GetStrands().front()==eNa_strand_minus){
-    ///                             mix[i]->Add(*ds, CAlnMix::fNegativeStrand);
-    ///                         } else {
-    ///                             mix[i]->Add(*ds, CAlnMix::fPreserveRows);
-    ///                         }
-    ///                     }
-    /// ```
-    /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmix.hpp:74-103
-    /// ```c++
-    ///     enum EAddFlags {
-    ///         // Determine score of each aligned segment in the process of mixing
-    ///         // (only makes sense if scope was provided at construction time)
-    ///         fCalcScore            = 0x01,
-    ///
-    ///         // Force translation of nucleotide rows
-    ///         // This will result in an output Dense-seg that has Widths,
-    ///         // no matter if the whole alignment consists of nucleotides only.
-    ///         fForceTranslation     = 0x02,
-    ///
-    ///         // Used for mapping sequence to itself
-    ///         fPreserveRows         = 0x04
-    ///     };
-    ///     ...
-    ///     enum EMergeFlags {
-    ///         fGen2EST              = 0x0001, // otherwise Nucl2Nucl
-    ///         fNegativeStrand       = 0x0002,
-    /// ```
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmix.hpp:69-103
     /// `fNegativeStrand` is a merge flag: as the add flag of a BLASTX HSP in a minus query frame
     /// (the Dense-seg's first width is 3 and its first strand minus) it is `fForceTranslation`. A
     /// Dense-seg without widths (`HspStrands::no_widths`) is added with `fPreserveRows`.
@@ -356,9 +460,6 @@ impl Hsps {
 const K_NUM_FRAME: usize = 6;
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:86
-/// ```c++
-/// static const char* k_FrameConversion[k_NumFrame] = {"+1", "+2", "+3", "-1", "-2", "-3"};
-/// ```
 const K_FRAME_CONVERSION: [&str; K_NUM_FRAME] = ["+1", "+2", "+3", "-1", "-2", "-3"];
 
 /// The add flags that `DisplaySeqalign` gives `CAlnMix::Add` (`Hsps::add_flags`): `fPreserveRows`
@@ -369,14 +470,20 @@ pub(crate) enum AddFlags {
     ForceTranslation,
 }
 
+/// A gap's start in [`Denseg::starts`] (NCBI's -1).
+pub(super) const DENSEG_GAP: u32 = NARROW_NONE;
+
 /// The merged Dense-seg of a section (`x_CreateDenseg`): the sequence of each row (the query
-/// first), each segment's length and each segment's starts (`starts[segment * rows + row]`, `-1`
-/// where the row has no letters), each row's strand (`plus`) and, in a section of translated
+/// first), each segment's length and each segment's starts (`starts[segment * rows + row]`, as
+/// `subject_pos::narrow` stores them: `DENSEG_GAP` where the row has no letters, a start that
+/// 32 bits do not hold in `wide`), each row's strand (`plus`) and, in a section of translated
 /// subjects, each row's width (`widths`, empty otherwise: 1).
 pub(crate) struct Denseg {
     ids: Vec<SeqKey>,
     lens: Vec<u32>,
-    starts: Vec<i32>,
+    starts: Vec<u32>,
+    /// The starts that 32 bits do not hold, by cell (empty for every ordinary input).
+    wide: WidePositions,
     plus: Vec<bool>,
     widths: Vec<u32>,
 }
@@ -389,57 +496,12 @@ pub(crate) struct Denseg {
 /// Kept from HSP to HSP to reuse its vectors (`report::pairwise` keeps one per thread).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1823-1861
-/// ```c++
-///     if (align.GetSegs().Which() == CSeq_align::C_Segs::e_Std) {
-///         CRef<CSeq_align> densegAln = align.CreateDensegFromStdseg();
-///         if (m_AlignOption & eTranslateNucToNucAlignment) {
-///             finalAln = densegAln->CreateTranslatedDensegFromNADenseg();
-///         } else {
-///             finalAln = densegAln;
-///         }
-///     } else if(align.GetSegs().Which() ==
-///               CSeq_align::C_Segs::e_Denseg){
-///         if (m_AlignOption & eTranslateNucToNucAlignment) {
-///             finalAln = align.CreateTranslatedDensegFromNADenseg();
-///         } else {
-///             finalAln = &align;
-///         }
-///     } else if(align.GetSegs().Which() ==
-///               CSeq_align::C_Segs::e_Dendiag){
-///         CRef<CSeq_align> densegAln =
-///             CAlignFormatUtil::CreateDensegFromDendiag(align);
-///     ...
-///     CRef<CDense_seg> finalDenseg(new CDense_seg);
-///     const CTypeConstIterator<CDense_seg> ds = ConstBegin(*finalAln);
-///     if((ds->IsSetStrands()
-///         && ds->GetStrands().front()==eNa_strand_minus)
-///        && !(ds->IsSetWidths() && ds->GetWidths()[0] == 3)){
-///         //show plus strand if master is minus for non-translated case
-///         finalDenseg->Assign(*ds);
-///         finalDenseg->Reverse();
-///         avRef = new CAlnVec(*finalDenseg, m_Scope);
-///     } else {
-///         avRef = new CAlnVec(*ds, m_Scope);
-///     }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:979-992
 /// (`CreateTranslatedDensegFromNADenseg`)
-/// ```c++
-///     for (CDense_seg::TNumseg numseg = 0; numseg < ds.GetNumseg(); numseg++) {
-///         if (orig_lens[numseg] % 3) {
-///     ...
-///         } else {
-///             lens[numseg] = orig_lens[numseg] / 3;
-///         }
-///     }
-///
-///     // add the widths
-///     ds.SetWidths().resize(ds.GetDim(), 3);
-/// ```
 /// The HSP's segments are those of its Seq-align (`report::serial::seqalign`: the starts in the
 /// records, the lengths in residues, `CreateDensegFromStdseg`'s for a Std-seg) with the strands
 /// that `s_CollectSeqAlignData` gives them, the Dense-seg's (`CAlnMap::IsPositiveStrand` reads a
-/// row's strand of the first segment, alnmap.hpp:599-603, quoted at `AlnMap::width`). TBLASTX's
+/// row's strand of the first segment, alnmap.hpp:599-603, cited at `AlnMap::width`). TBLASTX's
 /// Std-seg of two nucleotide rows becomes one of widths 3 with the lengths in residues
 /// (`CreateTranslatedDensegFromNADenseg`), which the segments already have. The Dense-diag of an
 /// ungapped BLASTN HSP (`CreateDensegFromDendiag`) is the Dense-seg of its one segment.
@@ -455,21 +517,22 @@ pub(crate) struct HspAlnVec {
 /// as pairs, and `GetSeqAlnRange`.
 #[derive(Default)]
 struct HspRow {
-    screens: Vec<(u32, u32)>,
+    /// Line `k`'s left and right, cells `2 * k` and `2 * k + 1`, each in 4 bytes as dev's `u32`
+    /// pairs by the one owner [`subject_pos::narrow`](crate::core::subject_pos::narrow) (a
+    /// position of 2^32 - 2 or more, but NCBI's -1, in `wide`): a reused scratch keeps the
+    /// capacity of the longest HSP it held, 8 bytes a line.
+    screens: Vec<[u32; 2]>,
+    /// The positions of `screens` that 32 bits do not hold, by cell: empty for every ordinary
+    /// input, cleared with the cells.
+    wide: WidePositions,
     range: (i64, i64),
 }
 
 impl Default for HspAlnVec {
     fn default() -> Self {
         Self {
-            ds: Denseg {
-                // The rows' sequences, which `set` keeps.
-                ids: vec![SeqKey::Query, SeqKey::Subject(0)],
-                lens: Vec::new(),
-                starts: Vec::new(),
-                plus: Vec::new(),
-                widths: Vec::new(),
-            },
+            // The rows' sequences, which `set` keeps.
+            ds: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
             map: aln_vec::MapBuffers::default(),
             rows: Default::default(),
             aln_stop: 0,
@@ -490,66 +553,93 @@ impl HspAlnVec {
     /// `strands` (two per segment, `report::serial::seqalign::Segments`), its rows of widths
     /// `widths` (the query's and the subject's: 3 for a row of nucleotides translated against
     /// proteins, `CreateDensegFromStdseg`; `[1, 1]` for a Dense-seg without widths), and its rows'
-    /// per-line coordinates for lines of `line_length` columns (`(int)m_LineLen`).
+    /// per-line coordinates for lines of `line_length` columns (`m_LineLen` cast to `int`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1281-1283
-    /// ```c++
-    ///         m_AV->GetWholeAlnSeqString(row, sequence[row], &insertAlnStart[row],
-    ///                                    &insertStart[row], &insertLength[row],
-    ///                                    (int)m_LineLen, &seqStarts[row], &seqStops[row]);
-    /// ```
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1272
-    /// ```c++
-    ///         rowRng[row] = m_AV->GetSeqAlnRange(row);
-    /// ```
     pub(crate) fn set(
         &mut self,
-        starts: &[i32],
+        starts: StoredStarts<'_>,
         lens: &[i32],
         strands: &[crate::report::serial::seqalign::Strand],
         widths: [u32; 2],
         line_length: usize,
     ) -> io::Result<()> {
         use crate::report::serial::seqalign::Strand;
-        if starts.len() != 2 * lens.len() || strands.len() != starts.len() || lens.is_empty() {
+        let count = starts.cells.len();
+        if count != 2 * lens.len() || strands.len() != count || lens.is_empty() {
             return Err(pairwise_internal(
                 "an HSP's segments are not a Dense-seg of two rows",
             ));
         }
-        let ds = &mut self.ds;
-        ds.lens.clear();
-        ds.lens.extend(lens.iter().map(|&len| len as u32));
-        ds.starts.clear();
-        ds.starts.extend_from_slice(starts);
-        ds.widths.clear();
-        if widths != [1, 1] {
-            ds.widths.extend(widths);
-        }
-        let (mut query, mut subject) = (strands[0], strands[1]);
-        if query == Strand::Minus && widths[0] != 3 {
-            ds.reverse();
-            (query, subject) = (query.reversed(), subject.reversed());
-        }
-        ds.plus.clear();
-        ds.plus
-            .extend([query != Strand::Minus, subject != Strand::Minus]);
+        let first = [strands[0], strands[1]];
+        let reverse = first[0] == Strand::Minus && widths[0] != 3;
+        self.ds.set_pair(
+            starts,
+            lens.iter().map(|&len| len as u32),
+            first,
+            widths,
+            reverse,
+        );
         let map = AlnMap::new_in(&self.ds, &mut self.map).map_err(pairwise_internal)?;
         for (row, data) in self.rows.iter_mut().enumerate() {
-            let screens = &mut data.screens;
+            let HspRow {
+                screens,
+                wide,
+                range,
+            } = data;
             screens.clear();
+            wide.clear();
             map.screen_coords(row, line_length as u32, |left, right| {
-                screens.push((left, right));
+                let cell = 2 * screens.len();
+                screens.push([wide.encode(cell, left), wide.encode(cell + 1, right)]);
             })?;
-            data.range = map.seq_aln_range(row);
+            *range = map.seq_aln_range(row);
         }
         self.aln_stop = map.aln_stop();
         Ok(())
     }
 
     /// `GetAlnStop()` of the HSP (`x_DisplayRowData`'s `aln_stop`): `u32::MAX` for an HSP of
-    /// length 0 (BLASTX's empty rows), whose lines `j <= (int)aln_stop` are none.
+    /// length 0 (BLASTX's empty rows), whose lines up to `aln_stop` cast to `int` are none.
     pub(crate) fn aln_stop(&self) -> u32 {
         self.aln_stop
+    }
+
+    /// The alignment columns of the query's positions `from..=to` (0-based) where they meet the
+    /// query row's range (`x_GetQueryFeatureList` of row 0, plus strand; `GetAlnPosFromSeqPos`
+    /// without a direction): `None` where the clipped range has no columns. A feature that starts
+    /// right of the row's range (NCBI's column -1) is none here: PHI-BLAST's occurrence lies
+    /// within its HSPs' query range, or left of it under `-query_loc` (offsets in the range).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-541
+    pub(crate) fn query_columns(&self, from: u32, to: u32) -> Option<(usize, usize)> {
+        let ds = &self.ds;
+        if !ds.plus.first().copied().unwrap_or(true) {
+            return None;
+        }
+        // The query row's segments: (start, length, first column).
+        let mut column = 0u32;
+        let mut segments = Vec::with_capacity(ds.lens.len());
+        for (seg, &len) in ds.lens.iter().enumerate() {
+            let start = ds.raw_start(0, seg);
+            if start >= 0 {
+                segments.push((start as u32, len, column));
+            }
+            column += len;
+        }
+        let (&(first, _, _), &(last_start, last_len, _)) = (segments.first()?, segments.last()?);
+        let (seq_start, seq_stop) = (first, last_start + last_len - 1);
+        let aln_pos = |pos: u32| {
+            segments
+                .iter()
+                .find(|&&(start, len, _)| start <= pos && pos < start + len)
+                .map(|&(start, _, column)| column + pos - start)
+        };
+        let aln_from = aln_pos(from.max(seq_start))?;
+        let aln_to = aln_pos(to.min(seq_stop))?;
+        (aln_from <= aln_to).then_some((aln_from as usize, aln_to as usize))
     }
 
     /// Row `row` on line `line` (0 for the first), of columns `from..=to`: its first and last
@@ -558,23 +648,6 @@ impl HspAlnVec {
     /// (`pop_front`), so the fronts of line `line` are the row's `line`-th entries.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1497-1504,1544-1549
-    /// ```c++
-    ///     for (int row=0; row<rowNum; row++) {
-    ///         bool hasSequence = true;
-    ///         if (!(m_AlignOption & eShowGapOnlyLines)) {
-    ///             hasSequence = curRange.IntersectingWith(alnRoInfo->rowRng[row]);
-    ///         }
-    ///         //only output rows that have sequence
-    ///         if (hasSequence){
-    ///             int end = alnRoInfo->seqStops[row].front() + 1;
-    ///     ...
-    ///         if(!alnRoInfo->seqStarts[row].empty()){ //shouldn't need this check
-    ///                 alnRoInfo->seqStarts[row].pop_front();
-    ///         }
-    ///         if(!alnRoInfo->seqStops[row].empty()){
-    ///                 alnRoInfo->seqStops[row].pop_front();
-    ///         }
-    /// ```
     /// (A row has an entry for each line: its screens are at most as wide as the lines.)
     #[inline(always)]
     pub(crate) fn line(
@@ -583,46 +656,114 @@ impl HspAlnVec {
         line: usize,
         from: i64,
         to: i64,
-    ) -> io::Result<Option<(u32, u32)>> {
+    ) -> io::Result<Option<(u64, u64)>> {
         let data = &self.rows[row];
         let (row_from, row_to) = data.range;
         if !(from <= row_to && row_from <= to) {
             return Ok(None);
         }
         match data.screens.get(line) {
-            Some(&screen) => Ok(Some(screen)),
+            Some(&[left, right]) => Ok(Some((
+                data.wide.decode(2 * line, left),
+                data.wide.decode(2 * line + 1, right),
+            ))),
             None => Err(pairwise_internal("a row has no coordinates for a line")),
         }
     }
 }
 
 impl Denseg {
+    /// The start of `row` in segment `seg` (`-1` for a gap).
+    #[inline(always)]
+    pub(super) fn raw_start(&self, row: usize, seg: usize) -> i64 {
+        let cell = seg * self.ids.len() + row;
+        self.wide.decode(cell, self.starts[cell]) as i64
+    }
+
+    /// Full 64-bit starts (`starts[seg * rows + row]`, `-1` for a gap), for tests.
+    #[cfg(test)]
+    pub(super) fn full_starts(&self) -> Vec<SubjectPos> {
+        let num_rows = self.ids.len();
+        let mut out = Vec::with_capacity(self.starts.len());
+        for seg in 0..self.lens.len() {
+            for row in 0..num_rows {
+                out.push(self.raw_start(row, seg));
+            }
+        }
+        out
+    }
+
+    /// Sets this Dense-seg of two rows (its ids kept, its vectors reused) to the segments'
+    /// `starts` (two per segment, row 0's then row 1's, -1 for a gap; the cells and side list of
+    /// the table that holds them, a Dense-seg's or an HSP's segments', which this copies) and
+    /// `lens`, the rows' widths `widths` (none where `[1, 1]`) and each row's strand (`strands`,
+    /// the segment's that `CAlnMap` reads: `IsPositiveStrand` is any strand but minus), reversed
+    /// by `CDense_seg::Reverse` where `reverse` (the caller's rule: the pairwise report reverses
+    /// an HSP whose query strand is minus and is not translated, `HspAlnVec::set`; the tabular
+    /// formats a Dense-seg that is not translated and whose first strand is minus,
+    /// tabular.cpp:943-952, `pair`). The one builder of both paths' Dense-segs.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:643-680
+    pub(crate) fn set_pair(
+        &mut self,
+        starts: StoredStarts<'_>,
+        lens: impl IntoIterator<Item = u32>,
+        strands: [crate::report::serial::seqalign::Strand; 2],
+        widths: [u32; 2],
+        reverse: bool,
+    ) {
+        self.lens.clear();
+        self.lens.extend(lens);
+        // The starts' cells as their table stores them (`subject_pos::narrow`: -1 is
+        // `DENSEG_GAP`); a start below -1, held in the side list, is a gap here too.
+        starts.copy_into(&mut self.starts, &mut self.wide);
+        if !self.wide.is_empty() {
+            self.wide.negatives_to_none(&mut self.starts);
+        }
+        self.widths.clear();
+        if widths != [1, 1] {
+            self.widths.extend(widths);
+        }
+        if reverse {
+            self.reverse();
+        }
+        self.plus.clear();
+        self.plus.extend(pair_plus(strands, reverse));
+    }
+
+    /// The Dense-seg of two rows, the sequences `keys`, of the rows' widths `widths`
+    /// (`set_pair`): the archive path's (`report::tabular_seqalign`).
+    pub(crate) fn pair(
+        keys: [SeqKey; 2],
+        starts: StoredStarts<'_>,
+        lens: &[u32],
+        strands: [crate::report::serial::seqalign::Strand; 2],
+        widths: [u32; 2],
+        reverse: bool,
+    ) -> Self {
+        let mut ds = Denseg::new_pair(keys);
+        ds.set_pair(starts, lens.iter().copied(), strands, widths, reverse);
+        ds
+    }
+
+    /// An empty Dense-seg of two rows, the sequences `keys`, which `set_pair` fills: the one that
+    /// a report keeps from HSP to HSP to reuse its vectors (`HspAlnVec`, the tabular formats'
+    /// `report::tabular_seqalign::RowBuffers`, blast_formatter's pairwise and structured HSPs).
+    pub(crate) fn new_pair(keys: [SeqKey; 2]) -> Self {
+        Denseg {
+            ids: keys.to_vec(),
+            lens: Vec::new(),
+            starts: Vec::new(),
+            wide: WidePositions::default(),
+            plus: Vec::new(),
+            widths: Vec::new(),
+        }
+    }
+
     /// `CDense_seg::Reverse`: the segments in the other order, each row on the other strand
-    /// (here the rows' strands are the caller's, `HspAlnVec::set`).
+    /// (here the rows' strands are the caller's, `set_pair`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:661-680
-    /// ```c++
-    ///     //reverse list o' lengths
-    ///     {
-    ///         CDense_seg::TLens::iterator f = SetLens().begin();
-    ///         CDense_seg::TLens::iterator r = SetLens().end();
-    ///         while (f < r) {
-    ///             swap(*(f++), *(--r));
-    ///         }
-    ///     }
-    ///
-    ///     //reverse list o' starts
-    ///     CDense_seg::TStarts &starts = SetStarts();
-    ///     int f = 0;
-    ///     int r = (GetNumseg() - 1) * GetDim();
-    ///     while (f < r) {
-    ///         for (int i = 0;  i < GetDim();  ++i) {
-    ///             swap(starts[f+i], starts[r+i]);
-    ///         }
-    ///         f += GetDim();
-    ///         r -= GetDim();
-    ///     }
-    /// ```
     fn reverse(&mut self) {
         let dim = self.ids.len();
         self.lens.reverse();
@@ -633,7 +774,23 @@ impl Denseg {
                     .swap(seg * dim + row, (num_segs - 1 - seg) * dim + row);
             }
         }
+        self.wide
+            .move_cells(|cell| (num_segs - 1 - cell / dim) * dim + cell % dim);
     }
+}
+
+/// Whether each row of a Dense-seg of two rows whose first segment's strands are `strands` is on
+/// the plus strand (not minus), the Dense-seg reversed where `reverse` (`CDense_seg::Reverse`
+/// flips each strand: `Denseg::set_pair`).
+pub(crate) fn pair_plus(
+    strands: [crate::report::serial::seqalign::Strand; 2],
+    reverse: bool,
+) -> [bool; 2] {
+    use crate::report::serial::seqalign::Strand;
+    strands.map(|strand| {
+        let strand = if reverse { strand.reversed() } else { strand };
+        strand != Strand::Minus
+    })
 }
 
 /// What a program gives the section about its sequences.
@@ -642,7 +799,26 @@ pub(crate) trait Sequences {
     /// report reads them (the IUPAC letters of the Bioseq's sequence vector, upper case,
     /// `CAlnVec::x_GetSeqVector`): residues of a protein, nucleotides of a nucleotide sequence,
     /// which `aln_vec::AlnMap::seq_string` reverse-complements or translates for a row.
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>);
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>);
+
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+    /// The size of `seq`'s sequence vector where a row can read past its end, which
+    /// `aln_vec::AlnMap::seq_string` then reads as `GetSeqString` does
+    /// (`row_letters::seq_string_range`): a database subject whose rows show another sequence's
+    /// letters (a holder shorter than the subject, line DBID hr-2), `blast_formatter`'s subjects
+    /// (the Bioseq that NCBI's scope finds for a subject's Seq-id, which can be shorter than its
+    /// rows; its query-anchored subjects, `ReportSequences::subject_size`), the tabular formats'
+    /// rows. `None` where every row lies in its sequence.
+    fn size(&self, _seq: SeqKey) -> Option<u64> {
+        None
+    }
+
+    /// Whether `seq` is a protein sequence: on a minus-strand row NCBI's `CSeqVector` reverses
+    /// protein letters without nucleotide complementing (`seq_vector_ci.cpp`).
+    // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:318-335
+    fn is_protein(&self, _seq: SeqKey) -> bool {
+        false
+    }
 
     /// The genetic code of a translated row (`CAlnVec::SetGenCode`, showalign.cpp:2100-2101): the
     /// query's `m_MasterGeneticCode` for row 0 (`master`), the database's `m_SlaveGeneticCode` for
@@ -664,6 +840,11 @@ pub(crate) trait Sequences {
     /// Appends the masks of `seq`: the query's `TMaskedQueryRegions`, a subject's of
     /// `GetSubjectMasks` (inclusive, 0-based, in the records), each with its frame (`Mask`).
     fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>);
+
+    /// Whether the Seq-ids of `a`'s and `b`'s rows match (`CSeq_id::Match`,
+    /// `seqid::relation::row_matches`), as `x_FillLocList` compares a mask's id (its sequence's) with
+    /// a row's (`fill_loc_list`); true for one sequence.
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool;
 }
 
 /// A mask (`CSeqLocInfo`): its first and last position (inclusive, 0-based, in the record) and its
@@ -680,12 +861,72 @@ pub(crate) type Mask = (u32, u32, i8);
 pub(crate) trait ReportSequences: Sync {
     /// Whether subject `s_idx` is query `q_idx`'s own Bioseq (`Hsps::set_query_bioseq`).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool;
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>);
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>);
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>);
+
+    /// The letters `from..=to` of subject `s_idx` in query `q_idx`'s section: the Bioseq that
+    /// NCBI's scope of that query gives for the subject's Seq-align id (a query's where it finds
+    /// one, line RG item X7-3).
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>);
+
+    /// The size of subject `s_idx`'s sequence vector in query `q_idx`'s section where its rows
+    /// can read past its end (`Sequences::size`): blast_formatter's sections give it for every
+    /// subject (a section of an archive that mixes the widths 1 and 3 reads a subject's rows at
+    /// the other width).
+    fn subject_size(&self, _q_idx: usize, _s_idx: u32) -> Option<u64> {
+        None
+    }
+
+    /// Whether the Bioseq that NCBI's scope finds for each subject's Seq-id is a protein, by
+    /// subject index (`IsProtein`, `Hsps::set_subject_proteins`, `Sequences::is_protein`), where
+    /// it can be of another kind than the program's subjects (`blast_formatter`'s archive: a
+    /// database's or a query's Bioseq), read once per section; `None` where every subject is the
+    /// program's (the searches: their HSPs and rows keep the program's molecule without a read).
+    fn subject_proteins(&self) -> Option<&[bool]> {
+        None
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>);
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>);
+
+    /// The label of subject `s_idx`'s rows in query `q_idx`'s section (`x_FillSeqid` of the
+    /// Bioseq that the scope of that query gives for its Seq-align id, as `subject_letters`).
+    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>);
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
     fn subject_masks(&self, q_idx: usize, s_idx: u32, out: &mut Vec<Mask>);
+
+    /// The sequence of the query row of query `q_idx`'s HSP `hsp` (its index in the report's
+    /// hits, `Hsp::query`): the query's in the search programs.
+    fn hsp_query(&self, _q_idx: usize, _hsp: crate::api::local_blast::HspIndex) -> SeqKey {
+        SeqKey::Query
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+    /// Whether the Bioseq of query `q_idx`'s HSPs' query row `query` (`hsp_query`) is of the
+    /// other molecule than the subjects' or the section's rows' (`Hsps::set_other_query_row`),
+    /// and then whether it is a protein: blast_formatter's BLASTN Seq-aligns whose query id finds a protein query Bioseq,
+    /// and BLASTP's that find a nucleotide one. `None` in the search programs.
+    fn other_query_row(&self, _q_idx: usize, _query: SeqKey) -> Option<bool> {
+        None
+    }
+
+    /// The letters, label and masks of a query row of another sequence (`SeqKey::Row`), which
+    /// only `hsp_query` gives.
+    fn row_letters(&self, _row: u32, _from: u64, _to: u64, _out: &mut Vec<u8>) {}
+    fn row_label(&self, _row: u32, _out: &mut Vec<u8>) {}
+    fn row_masks(&self, _q_idx: usize, _row: u32, _out: &mut Vec<Mask>) {}
+    /// The Seq-id of such a row in the Seq-aligns (the query id of its first Seq-align, which
+    /// `CAlnMix` keeps for the sequence), which `Sequences::rows_match` compares.
+    fn row_seq_id(&self, _row: u32) -> crate::report::seqid::SeqId<'_> {
+        unreachable!("no query row of another sequence")
+    }
+
+    /// The Seq-id of query `q_idx` in the Seq-aligns (`FastaRecord::seq_id`), which its masks and
+    /// its rows have (`Sequences::rows_match`).
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_>;
+
+    /// The Seq-id of subject `s_idx` in the Seq-aligns: a `-subject` record's
+    /// (`FastaRecord::seq_id`), a database sequence's Seq-align id (`ParsedSubject::alignment_id`),
+    /// or `gnl|BL_ORD_ID|n` without parsed Seq-ids (`subject_seq_id`).
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_>;
 
     /// The genetic code of the query's translated row 0 (`Sequences::genetic_code`).
     fn query_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
@@ -701,22 +942,64 @@ pub(crate) trait ReportSequences: Sync {
 
 /// The [`Sequences`] of query `q_idx`'s section, a subject's key being its index.
 pub(crate) struct OfQuery<'a> {
-    pub(crate) sequences: &'a dyn ReportSequences,
-    pub(crate) q_idx: usize,
+    sequences: &'a dyn ReportSequences,
+    q_idx: usize,
+    /// `ReportSequences::subject_proteins`, read once for the section.
+    subject_proteins: Option<&'a [bool]>,
+}
+
+impl<'a> OfQuery<'a> {
+    pub(crate) fn new(sequences: &'a dyn ReportSequences, q_idx: usize) -> Self {
+        Self {
+            sequences,
+            q_idx,
+            subject_proteins: sequences.subject_proteins(),
+        }
+    }
+
+    /// Whether NCBI's scope finds each subject's Bioseq a protein, where the report's sequences
+    /// tell (`ReportSequences::subject_proteins`).
+    pub(crate) fn subject_proteins(&self) -> Option<&'a [bool]> {
+        self.subject_proteins
+    }
 }
 
 impl Sequences for OfQuery<'_> {
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         match seq {
             SeqKey::Query => self.sequences.query_letters(self.q_idx, from, to, out),
-            SeqKey::Subject(s_idx) => self.sequences.subject_letters(s_idx, from, to, out),
+            SeqKey::Subject(s_idx) => self
+                .sequences
+                .subject_letters(self.q_idx, s_idx, from, to, out),
+            SeqKey::Row(row) => self.sequences.row_letters(row, from, to, out),
+        }
+    }
+
+    fn size(&self, seq: SeqKey) -> Option<u64> {
+        match seq {
+            SeqKey::Query | SeqKey::Row(_) => None,
+            SeqKey::Subject(s_idx) => self.sequences.subject_size(self.q_idx, s_idx),
+        }
+    }
+
+    /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_proteins`); the
+    /// query's (and a query row's of another Bioseq, `SeqKey::Row`) and the program's subjects'
+    /// rows keep the reading they have without it.
+    fn is_protein(&self, seq: SeqKey) -> bool {
+        match seq {
+            SeqKey::Query | SeqKey::Row(_) => false,
+            SeqKey::Subject(s_idx) => self
+                .subject_proteins
+                .and_then(|found| found.get(s_idx as usize).copied())
+                .unwrap_or(false),
         }
     }
 
     fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
         match seq {
             SeqKey::Query => self.sequences.query_label(self.q_idx, out),
-            SeqKey::Subject(s_idx) => self.sequences.subject_label(s_idx, out),
+            SeqKey::Subject(s_idx) => self.sequences.subject_label(self.q_idx, s_idx, out),
+            SeqKey::Row(row) => self.sequences.row_label(row, out),
         }
     }
 
@@ -724,6 +1007,7 @@ impl Sequences for OfQuery<'_> {
         match seq {
             SeqKey::Query => self.sequences.query_masks(self.q_idx, out),
             SeqKey::Subject(s_idx) => self.sequences.subject_masks(self.q_idx, s_idx, out),
+            SeqKey::Row(row) => self.sequences.row_masks(self.q_idx, row, out),
         }
     }
 
@@ -734,6 +1018,28 @@ impl Sequences for OfQuery<'_> {
             self.sequences.subject_genetic_code()
         }
     }
+
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        let id = |seq: SeqKey| match seq {
+            SeqKey::Query => self.sequences.query_seq_id(self.q_idx),
+            SeqKey::Subject(s_idx) => self.sequences.subject_seq_id(s_idx),
+            SeqKey::Row(row) => self.sequences.row_seq_id(row),
+        };
+        a == b || crate::seqid::relation::row_matches(id(a), id(b))
+    }
+}
+
+/// The Seq-align id of a reported database sequence: its parsed Seq-align id (`parsed`,
+/// `ParsedSubject::alignment_id`), else `gnl|BL_ORD_ID|n` of its OID `oid`
+/// (`ReportSequences::subject_seq_id`, as `database_label` labels it).
+pub(crate) fn database_seq_id(
+    parsed: Option<&crate::report::db_subject::ParsedSubject>,
+    oid: crate::seqdb::Oid,
+) -> crate::report::seqid::SeqId<'_> {
+    match parsed {
+        Some(parsed) => crate::report::seqid::SeqId::Db(parsed.alignment_id()),
+        None => crate::report::seqid::SeqId::BlOrdId(oid),
+    }
 }
 
 /// The label of the rows of a Bioseq whose Seq-ids are `ids` (`x_FillSeqid` without
@@ -743,50 +1049,7 @@ impl Sequences for OfQuery<'_> {
 /// its ordinal id `n` (the tag of a `general` id): the callers write those.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4545-4572
-/// ```c++
-///     } else {
-///         if(m_AlignOption&eShowGi){
-///             TGi gi = ZERO_GI;
-///             if(m_AV->GetSeqId(row).Which() == CSeq_id::e_Gi){
-///                 gi = m_AV->GetSeqId(row).GetGi();
-///             }
-///             if(!(gi > ZERO_GI)){
-///                 gi = CAlignFormatUtil::GetGiForSeqIdList(m_AV->GetBioseqHandle(row).\
-///                                          GetBioseqCore()->GetId());
-///             }
-///             if(gi > ZERO_GI){
-///                 id=NStr::NumericToString(gi);
-///             } else {
-///                 const CRef<CSeq_id> wid
-///                     = FindBestChoice(m_AV->GetBioseqHandle(row).\
-///                                      GetBioseqCore()->GetId(),
-///                                      CSeq_id::WorstRank);
-///                 id = CAlignFormatUtil::GetLabel(wid,CSeq_id::eContent).c_str();
-///             }
-///         } else {
-///             const CRef<CSeq_id> wid
-///                 = FindBestChoice(m_AV->GetBioseqHandle(row).\
-///                                  GetBioseqCore()->GetId(),
-///                                  CSeq_id::WorstRank);
-///             id = CAlignFormatUtil::GetLabel(wid,CSeq_id::eContent).c_str();
-///         }
-///     }
-/// ```
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:919-930
-/// ```c++
-/// string CAlignFormatUtil::GetLabel(CConstRef<CSeq_id> id,bool with_version)
-/// {
-///     string retval = "";
-///     if (id->Which() == CSeq_id::e_General){
-///         const CDbtag& dtg = id->GetGeneral();
-///         retval = dtg.GetTag().GetStr();
-///     }
-///     if(retval == "")
-///       retval = id->GetSeqIdString(with_version);
-///
-///     return retval;
-/// }
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:914-930
 /// (`CSeq_id::eContent` is 1, passed as `with_version` true; `seqid::label::format_label`.)
 pub(crate) fn fill_seqid(ids: &[crate::seqid::ParsedSeqId], show_gis: bool, out: &mut Vec<u8>) {
     if show_gis {
@@ -801,23 +1064,24 @@ pub(crate) fn fill_seqid(ids: &[crate::seqid::ParsedSeqId], show_gis: bool, out:
     }
 }
 
-/// Appends the searched letters `from..=to` (positions in the records, upper case) of the query
-/// `record`, whose searched letters start at the record position `shift` (the `-query_loc`
-/// interval's start; `Placements::offset`): the letters that the sections of BLASTN's and
-/// TBLASTN's reports read (`ReportSequences::query_letters`), as far as the record has them.
+/// Appends the letters `from..=to` (positions in the records) of a query whose letters are
+/// `letters` (a record's in upper case, a PSSM query's Bioseq letters as they are:
+/// `row_letters::QueryLetters::get`) and start at the record position `shift` (the searched
+/// letters of TBLASTN and TBLASTX: the `-query_loc` interval's start, `Placements::offset`;
+/// BLASTN's whole record: 0, `algorithm::blastn::pairwise::QueryRecords`): the letters that the
+/// sections of the reports read (`ReportSequences::query_letters`), as far as the letters go.
 pub(crate) fn query_record_letters(
-    record: &crate::blastinput::fasta_reader::FastaRecord,
+    letters: crate::report::row_letters::QueryLetters<'_>,
     shift: usize,
-    from: u32,
-    to: u32,
+    from: u64,
+    to: u64,
     out: &mut Vec<u8>,
 ) {
-    let letters = record.seq();
     for position in from as usize - shift..=to as usize - shift {
-        let Some(&letter) = letters.get(position) else {
+        let Some(letter) = letters.get(position) else {
             break;
         };
-        out.push(letter.to_ascii_uppercase());
+        out.push(letter);
     }
 }
 
@@ -852,14 +1116,6 @@ pub(crate) fn seq_id_label(
 /// `report::record::SubjectNames::Database`; review 3 of line RG T3a, D2).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2231-2236
-/// ```c++
-///                 if (seqid.Which() == CSeq_id::e_General) {
-///                     CDbtag & dbt = seqid.SetGeneral();
-///
-///                     if (dbt.GetDb() == "BL_ORD_ID") {
-///                         int vol_oid = dbt.GetTag().GetId();
-///                         dbt.SetTag().SetId(m_VolStart + vol_oid);
-/// ```
 pub(crate) fn database_label(
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
     oid: crate::seqdb::Oid,
@@ -871,29 +1127,53 @@ pub(crate) fn database_label(
     }
 }
 
-/// Whether the `-subject` record `subject` is query `query`'s own record: the query is one record
-/// with a subject (the same definition line and letters, `BelievedIds::shared`), and the subject
-/// has its id (any other subject with the query's id is refused before the reports).
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+/// Whether the `-subject` record `subject` is query `query`'s own Bioseq in the query's section,
+/// whose rows `CAlnMix` tells apart by their Bioseq handles: where NCBI's scope finds a query's
+/// Bioseq for the record (`found`: `FoundShown::of_with_own` of the call's query and the record's
+/// subject index, line RG-XT item X7-6; the callers without a find give `None`), whether that is
+/// the query's own; else whether the query is one record with the subject (the same definition
+/// line and letters, `BelievedIds::shared`) and the subject has its id.
 pub(crate) fn subject_is_query_record(
     query: &crate::blastinput::fasta_reader::FastaRecord,
     subject: &crate::blastinput::fasta_reader::FastaRecord,
+    found: Option<(&crate::report::shown_bioseq::FoundBioseq, bool)>,
 ) -> bool {
+    if let Some((_, own)) = found {
+        return own;
+    }
     match (query.believed(), subject.believed()) {
         (Some(query), Some(subject)) => query.shared.is_some() && subject.best == query.best,
         _ => false,
     }
 }
 
+/// Whether the reports ask if NCBI BLAST+ aborts on a query-anchored section of the `-subject`
+/// search's query `query` ([`aborted_section`]; `pairwise::section_aborts` decides): where the
+/// query is one record with a subject (`BelievedIds::shared`), or where NCBI's scope finds the
+/// query's own Bioseq for a subject that the query reports (`reports_own`, of
+/// [`subject_is_query_record`] with `FoundShown::of_with_own`, line RG-XT item X7-6), asked only
+/// where the scope finds a query for some record (`finds`, as a database search's
+/// `finds_queries`; false for the callers without a find).
+pub(crate) fn subject_section_asked(
+    query: &crate::blastinput::fasta_reader::FastaRecord,
+    finds: bool,
+    reports_own: impl FnOnce() -> bool,
+) -> bool {
+    query.believed().is_some_and(|ids| ids.shared.is_some()) || (finds && reports_own())
+}
+
 /// The refusal of a run whose query `record` (one record as a query and as a subject under
-/// `-parse_deflines`) has a query-anchored section that NCBI BLAST+ aborts on (`ncbi_aborts`,
-/// asked by `pairwise::section_aborts`), named as the refusal of its masks in outfmt 0 names it
-/// (`believed::refuse_shared_masks`).
+/// `-parse_deflines`, or a query whose own Bioseq NCBI's scope finds for a reported sequence or
+/// `-subject` record: `subject_section_asked`) has a query-anchored section that NCBI BLAST+
+/// aborts on (`merge_stop`, asked by `pairwise::section_aborts`), named by its Seq-align id
+/// (`label::fasta`; `FastaRecord::seq_loc_believed`).
 pub(crate) fn aborted_section(
     record: &crate::blastinput::fasta_reader::FastaRecord,
     program: &str,
 ) -> anyhow::Error {
     let mut fasta = Vec::new();
-    if let Some(ids) = record.believed() {
+    if let Some(ids) = record.seq_loc_believed() {
         crate::seqid::label::fasta(&ids.best, &mut fasta);
     }
     anyhow::anyhow!(
@@ -904,12 +1184,19 @@ pub(crate) fn aborted_section(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-658
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1694-1770
 /// Formats 1 to 4: `eShowIdentity` (`.` for a letter equal to the query's: 1 and 3) and
-/// `eMasterAnchored` (only the query's columns, with the rows' insertions below them: 1 and 2).
+/// `eMasterAnchored` (only the query's columns, with the rows' insertions below them: 1 and 2);
+/// `html`, `eHtml` (`-html`): the rows' masks in NCBI's spans (`output_seq`). Of the HTML of
+/// NCBI's query-anchored rows, only the spans reach the bytes: the rows' id links and anchors need
+/// `eHyperLinkMasterSeqid`, `eHyperLinkSlaveSeqid`, `eShowCheckBox` or `eSequenceRetrieval`, and
+/// the colours `eColorDifferentBases`, none of which a BLAST program sets (`s_SetFlags`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct View {
     pub(crate) identity: bool,
     pub(crate) anchored: bool,
+    pub(crate) html: bool,
 }
 
 /// An error that NCBI's code reaches only with input that a BLAST search does not make.
@@ -919,89 +1206,107 @@ fn internal(what: &str) -> io::Error {
     ))
 }
 
-/// Writes the section of one query whose HSPs are `hsps` (none: nothing, as `DisplaySeqalign`
-/// returns before its first byte for an empty Seq-align set; `-num_alignments 0`).
+/// The merged Dense-seg of each frame group of `hsps` with HSPs and a merge, in the groups' order
+/// (`aln_mix::merge`; a group whose `Add`s all threw has none), and `numDistinctFrames`, the count
+/// of the groups with HSPs (also one whose HSPs all threw: none can, a sequence's first match never
+/// meets another strand). NCBI merges every group before the section's first byte; the first error
+/// ends it.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2054-2093
+fn merge_groups(hsps: &Hsps) -> Result<(Vec<(usize, Denseg)>, usize), aln_mix::MixError> {
+    let groups = hsps.groups();
+    let mut merged = Vec::new();
+    for (group, indices) in groups.iter().enumerate() {
+        if indices.is_empty() {
+            continue;
+        }
+        if let Some(denseg) = aln_mix::merge(hsps, indices)? {
+            merged.push((group, denseg));
+        }
+    }
+    let num_distinct_frames = groups.iter().filter(|indices| !indices.is_empty()).count();
+    Ok((merged, num_distinct_frames))
+}
+
+/// The error of the merge of `hsps` (`write_decorated_section`): LOSAT's refusal
+/// (`UnreadableMergeRefusal`) where a query row of the other molecule than the subjects' or the
+/// section's rows' (`Hsps::set_other_query_row`) makes NCBI's merge fail without a checkable
+/// result (`MergeFailure`), else `unasked_merge_stop`.
+fn merge_error(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
+    let other = hsps.other_queries.first().map(|&(_, protein)| protein);
+    match (MergeFailure::of(&error), other) {
+        (Some(failure), Some(protein)) => UnreadableMergeRefusal {
+            of: MergeOf::QueryRow { protein },
+            failure,
+        }
+        .error(),
+        _ => unasked_merge_stop(error),
+    }
+}
+
+/// The refusal of a section with a query row of the other molecule than the subjects' or the
+/// section's rows' (`Hsps::set_other_query_row`) whose merge NCBI cannot finish (`merge_error`),
+/// asked before the object's first byte as the aborts of `merge_stop` are (blast_formatter's
+/// `validate_object_hits`): NCBI's output before its crash is what its stream had flushed, which
+/// depends on its buffer, so no prefix of it is NCBI's. `Ok` for a section without such a row
+/// and for a merge that ends otherwise (the writer meets the same merge).
+pub(crate) fn refuse_other_row_merge(hsps: &Hsps) -> io::Result<()> {
+    if hsps.other_queries.is_empty() {
+        return Ok(());
+    }
+    match merge_groups(hsps) {
+        Err(error) if MergeFailure::of(&error).is_some() => Err(merge_error(hsps, error)),
+        _ => Ok(()),
+    }
+}
+
+/// The error of a merge that stops in a way that the program's report asked before the query's
+/// first byte, or that NCBI's code reaches only with input that a BLAST search does not make.
+fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
+    match error {
+        aln_mix::MixError::Internal(what) => internal(what),
+        // `merge_stop`, which the program's report asks before the query's first byte.
+        aln_mix::MixError::NcbiAborts => internal("a section that NCBI BLAST+ aborts on"),
+        // `section_frees`, asked as `merge_stop` is.
+        aln_mix::MixError::NcbiFreesSegment => {
+            internal("a section whose merge NCBI BLAST+ frees a segment in")
+        }
+        // `merge_stop` maps it to `MergeStop::Aborts` (NCBI's SIGSEGV) or, in a section with a
+        // query row of the other molecule, to the writer's refusal (`merge_error`), and
+        // `write_unreadable_section` and `refuse_other_row_merge` refuse it, so this arm is
+        // reached only by input that none of them asks: a translated row's segments have their
+        // HSP's frame, or an untranslated section of an edited archive whose subjects' found
+        // molecules (`Hsps::set_subject_proteins`) mix with its query rows' while no query row
+        // is marked (`other_queries` empty), which the writer meets after the section's earlier
+        // bytes, where NCBI crashes (SIGSEGV; refused there, a non-zero exit, so that no
+        // section's path pays a check for an input that no search writes).
+        aln_mix::MixError::NcbiNullSecondRow => {
+            internal("a section whose merge NCBI BLAST+ writes through a null row in")
+        }
+        // As `NcbiNullSecondRow` (the text of the internal error that it was before).
+        aln_mix::MixError::NcbiReadsPastEnd => internal("a row's segments ended early"),
+        aln_mix::MixError::NcbiWrapsLength => {
+            internal("a section whose merge NCBI BLAST+ takes a length below zero in")
+        }
+        aln_mix::MixError::NcbiThrows(exception) => exception.into_io_error(),
+    }
+}
+
+/// Writes the section of one query whose HSPs are `hsps`. The caller writes none for an empty
+/// Seq-align set (`-num_alignments 0`: `DisplaySeqalign` returns before its first byte); a set
+/// whose every aligned subject has no Bioseq (`pairwise::section_hsps` leaves them out of the
+/// merge) gives no HSP here: the line feed alone, as each frame's empty mix throws in the loop's
+/// `try`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1911-1918
-/// ```c++
-/// void CDisplaySeqalign::DisplaySeqalign(CNcbiOstream& out)
-/// {
-///     CSeq_align_set actual_aln_list;
-///     CAlignFormatUtil::ExtractSeqalignSetFromDiscSegs(actual_aln_list,
-///                                                      *m_SeqalignSetRef);
-///     if (actual_aln_list.Get().empty()){
-///         return;
-///     }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2055-2111
-/// ```c++
-///         for(int i = 0; i < (int)alnVector.size(); i ++){
-///             bool hasAln = false;
-///             for(CTypeConstIterator<CSeq_align>
-///                     alnRef = ConstBegin(*alnVector[i]); alnRef; ++alnRef){
-///                 CTypeConstIterator<CDense_seg> ds = ConstBegin(*alnRef);
-///                 //*out2 << *ds;
-///                 try{
-///                     if (m_AlignOption & eTranslateNucToNucAlignment) {
-///                         mix[i]->Add(*ds, CAlnMix::fForceTranslation);
-///                     } else {
-///                         if (ds->IsSetWidths() &&
-///                             ds->GetWidths()[0] == 3 &&
-///                             ds->IsSetStrands() &&
-///                             ds->GetStrands().front()==eNa_strand_minus){
-///                             mix[i]->Add(*ds, CAlnMix::fNegativeStrand);
-///                         } else {
-///                             mix[i]->Add(*ds, CAlnMix::fPreserveRows);
-///                         }
-///                     }
-///                 } catch (const CException& e){
-///                     _TRACE("Warning: " << e.what());
-///                     continue;
-///                 }
-///                 hasAln = true;
-///             }
-///             if(hasAln){
-///                 //    *out2<<*alnVector[i];
-///                 mix[i]->Merge(CAlnMix::fMinGap
-///                               | CAlnMix::fQuerySeqMergeOnly
-///                               | CAlnMix::fFillUnalignedRegions);
-///                 //*out2<<mix[i]->GetDenseg();
-///             }
-///         }
-///
-///         int numDistinctFrames = 0;
-///         for(int i = 0; i < (int)alnVector.size(); i ++){
-///             if(!alnVector[i]->Get().empty()){
-///                 numDistinctFrames ++;
-///             }
-///         }
-///         out<<"\n";
-///         for(int i = 0; i < k_NumFrame; i ++){
-///             try{
-///                 CRef<CAlnVec> avRef (new CAlnVec (mix[i]->GetDenseg(),
-///                                                   m_Scope));
-///                 avRef->SetAaCoding(CSeq_data::e_Ncbieaa);
-///                 avRef->SetGenCode(m_SlaveGeneticCode);
-///                 avRef->SetGenCode(m_MasterGeneticCode, 0);
-///                 m_AV = avRef;
-///
-///                 if(numDistinctFrames > 1){
-///                     out << "For reading frame " << k_FrameConversion[i]
-///                         << " of query sequence:\n\n";
-///                 }
-///                 x_DisplayAlnvec(out);
-///             } catch (CException e){
-///                 continue;
-///             }
-///         }
-/// ```
 /// Each group's HSPs are added in order (`aln_mix::merge`; an HSP whose `Add` throws is left
-/// out) and merged; `numDistinctFrames` counts the groups with HSPs, also one whose HSPs all
-/// threw (none can: a sequence's first match never meets another strand). A group without a
-/// merged Dense-seg is skipped (`GetDenseg` throws). A merge that throws (`Merge` is outside the
-/// `try`: TBLASTX's query record that is also a subject, `aln_mix::MixError::NcbiThrows`) fails
-/// the section with NCBI's exception before its first byte, as NCBI's leaves `DisplaySeqalign`
-/// there (`NcbiException::into_io_error`).
+/// out) and merged (`merge_groups`). A group without a merged Dense-seg is skipped (`GetDenseg`
+/// throws). A merge that throws (`Merge` is outside the `try`: TBLASTX's query record that is
+/// also a subject, `aln_mix::MixError::NcbiThrows`) fails the section with NCBI's exception before
+/// its first byte, as NCBI's leaves `DisplaySeqalign` there (`NcbiException::into_io_error`; the
+/// program's report ends with it, `cli::NativeError::of_writer`).
+#[inline(always)]
 pub(crate) fn write_section<W: Write + ?Sized>(
     writer: &mut W,
     view: View,
@@ -1009,32 +1314,38 @@ pub(crate) fn write_section<W: Write + ?Sized>(
     hsps: &Hsps,
     sequences: &dyn Sequences,
 ) -> io::Result<()> {
+    write_decorated_section(
+        writer,
+        view,
+        line_length,
+        hsps,
+        sequences,
+        &super::pairwise::PlainRows,
+    )
+}
+
+/// `write_section` with the query feature of `decoration` (PHI-BLAST's `pattern` row,
+/// `phi_round::PatternRow`) over the query's row of each line that it meets
+/// (`display_row_data_set`); `pairwise::PlainRows` has none.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2142-2162
+pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::RowDecoration>(
+    writer: &mut W,
+    view: View,
+    line_length: usize,
+    hsps: &Hsps,
+    sequences: &dyn Sequences,
+    decoration: &D,
+) -> io::Result<()> {
     if hsps.is_empty() {
-        return Ok(());
+        return writer.write_all(b"\n");
     }
-    let groups = hsps.groups();
-    let mut merged = Vec::new();
-    for (group, indices) in groups.iter().enumerate() {
-        if indices.is_empty() {
-            continue;
-        }
-        let denseg = aln_mix::merge(hsps, indices).map_err(|error| match error {
-            aln_mix::MixError::Internal(what) => internal(what),
-            // `ncbi_aborts`, which the program's report asks before the query's first byte.
-            aln_mix::MixError::NcbiAborts => internal("a section that NCBI BLAST+ aborts on"),
-            // `section_frees`, asked as `ncbi_aborts` is.
-            aln_mix::MixError::NcbiFreesSegment => {
-                internal("a section whose merge NCBI BLAST+ frees a segment in")
-            }
-            // NCBI's exception, before the section's first byte (`Merge` comes before `out <<
-            // "\n"`): the program's report ends with it (`cli::NativeError::of_writer`).
-            aln_mix::MixError::NcbiThrows(exception) => exception.into_io_error(),
-        })?;
-        if let Some(denseg) = denseg {
-            merged.push((group, denseg));
-        }
-    }
-    let num_distinct_frames = groups.iter().filter(|indices| !indices.is_empty()).count();
+    // A merge of a query row of the other molecule than the subjects' or the section's rows'
+    // (`Hsps::set_other_query_row`) can fail as that of a PSSM query of the molecule `other` does
+    // (`write_unreadable_section`): LOSAT refuses where NCBI's merge has no checkable result,
+    // which blast_formatter asks before the object's first byte (`refuse_other_row_merge`).
+    let (merged, num_distinct_frames) =
+        merge_groups(hsps).map_err(|error| merge_error(hsps, error))?;
     writer.write_all(b"\n")?;
     let mut buffers = aln_vec::MapBuffers::default();
     for (group, denseg) in &merged {
@@ -1045,87 +1356,293 @@ pub(crate) fn write_section<W: Write + ?Sized>(
             writer.write_all(b" of query sequence:\n\n")?;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1206-1208
-        // ```c++
-        //     if(m_AlignOption & eMasterAnchored){
-        //         m_AV->SetAnchor(0);
-        //     }
-        // ```
         if view.anchored {
             map.set_anchor(0).map_err(internal)?;
         }
-        // The query's row (row 0) has the frame of its group (`frame[row]`, `prepare_rows`).
-        let query_frame = if hsps.query_width == 3 {
-            K_GROUP_FRAMES[*group]
-        } else {
-            0
-        };
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2092-2109
-        // (quoted at this function)
+        // (cited at this function)
         // A row that `x_PrepareRowData` cannot translate (`aln_vec::UnknownGeneticCode`) throws
         // inside the `try` of the group, after its heading and before any line of it: NCBI
-        // writes nothing more of the group.
-        let rows = match prepare_rows(&map, line_length, hsps.query_bioseq, query_frame, sequences)
-        {
-            Err(error) if aln_vec::UnknownGeneticCode::is(&error) => continue,
+        // writes nothing more of the group. The query's row of width 3 in the merged map takes
+        // the frame of its positions, the group's on the minus strand (`prepare_rows`).
+        let rows = match prepare_rows(&map, line_length, K_GROUP_FRAMES[*group], sequences) {
+            Err(error)
+                if aln_vec::UnknownGeneticCode::is(&error)
+                    || aln_vec::TranslateNaToAa::is(&error) =>
+            {
+                continue
+            }
             rows => rows?,
         };
-        display_rows(writer, &map, view, line_length, rows, sequences)?;
+        display_rows(writer, &map, view, line_length, rows, sequences, decoration)?;
     }
     Ok(())
 }
 
+/// Writes the section of one query whose letters NCBI's display cannot read (`pairwise::
+/// UnreadableQuery`, a PSSM query of the molecule `other`), whose HSPs are `hsps` with the query's
+/// Bioseq marked as not a protein (`Hsps::set_query_not_protein`), in the report of `program`
+/// (its name in LOSAT's words, as `PSIBLAST`). The caller writes none for an empty Seq-align set
+/// (`-num_alignments 0`); an empty `hsps` here means every aligned subject had no Bioseq
+/// (`pairwise::blastp_section_hsps` / `section_hsps` left them out), for which NCBI writes the
+/// line feed alone (`showalign.cpp:2000-2095`), as `write_section` does.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2054-2112 (cited at
+/// `merge_groups` and `write_section`)
+/// NCBI adds and merges the HSPs as `write_section` does: no `Add` throws (each Seq-id resolves,
+/// and the width check of `CAlnMixSequences::Add` is in debug builds only), so each group with
+/// HSPs is merged, its rows with the widths `x_Merge` gives a query that is not a protein
+/// (`aln_mix::Mix::merge`). Where every merge returns, NCBI writes the line feed, then each merged
+/// group's heading `For reading frame` (where more than one group has HSPs) and its display,
+/// whose `x_PrepareRowData` reads the query's letters as the alignment's first step and throws
+/// (`pairwise::UnreadableQuery`), caught by the group's `try`: the section is that line feed.
+/// Where a merge fails (`Merge` is outside the `try`), NCBI's run ends there, before the section's
+/// first byte:
+/// - With the merge's own `CAlnException` (`aln_mix::MixError::NcbiThrows`, exit status 255),
+///   which is deterministic from the HSP coordinates (`X_MERGE_START_ITERATOR`,
+///   `X_MERGE_PROPER_ROW`, `BUILD_INFINITE_LOOP`). LOSAT reproduces it through
+///   `NcbiException::into_io_error` as `write_section` does (`cli::NativeError::of_writer`), after
+///   the bytes of the report before the section.
+/// - With `CObjectException` where `Build` reads past the end of a row's starts
+///   (`aln_mix::MixError::NcbiReadsPastEnd`, exit status 255, undefined behavior), with SIGSEGV
+///   where it writes through a null row (`aln_mix::MixError::NcbiNullSecondRow`; its output then
+///   stops where its stream last flushed), with a read of freed memory where
+///   `FillUnalignedRegions` replaces the last reference to a segment that `x_CreateDenseg` then
+///   reads (`aln_mix::MixError::NcbiFreesSegment`: the rows of the widths 3 and 1 can leave a
+///   fill's start on a start of the row), or with a segment length below zero where a match's walk
+///   finds the next start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then
+///   runs forever or goes on with lengths near 2^32). Those four are NCBI failures without a
+///   checkable valid result (AGENTS.md rule 3), so LOSAT refuses there (`UnreadableMergeRefusal`),
+///   after the bytes of the report before the section, which NCBI writes before its failure.
+///
+/// The merge reads the HSPs' positions and lengths only (no
+/// `fCalcScore`), so the encoding of the PSSM's sequence plays no part. A PSSM query is never one
+/// of the subjects' Bioseqs (only a FASTA query record is, `subject_is_query_record`), so
+/// `MixError::NcbiAborts` stays an internal error.
+pub(crate) fn write_unreadable_section<W: Write + ?Sized>(
+    writer: &mut W,
+    hsps: &Hsps,
+    program: &str,
+) -> io::Result<()> {
+    if hsps.is_empty() {
+        return writer.write_all(b"\n");
+    }
+    let (merged, num_distinct_frames) = match merge_groups(hsps) {
+        Ok(merged) => merged,
+        Err(aln_mix::MixError::NcbiThrows(exception)) => return Err(exception.into_io_error()),
+        Err(error) => {
+            return Err(match MergeFailure::of(&error) {
+                Some(failure) => UnreadableMergeRefusal {
+                    of: MergeOf::PssmOther(program.to_string()),
+                    failure,
+                }
+                .error(),
+                None => unasked_merge_stop(error),
+            })
+        }
+    };
+    writer.write_all(b"\n")?;
+    if num_distinct_frames > 1 {
+        for (group, _) in &merged {
+            writer.write_all(b"For reading frame ")?;
+            writer.write_all(K_FRAME_CONVERSION[*group].as_bytes())?;
+            writer.write_all(b" of query sequence:\n\n")?;
+        }
+    }
+    Ok(())
+}
+
+/// How NCBI BLAST+ 2.17.0 ends where its merge of the HSPs of a query that its display cannot
+/// read hits undefined behavior, crashes, or wraps a segment length (`write_unreadable_section`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MergeFailure {
+    /// `CObjectException` where `Build` reads past the end of a row's starts
+    /// (`aln_mix::MixError::NcbiReadsPastEnd`, undefined behavior; exit status 255).
+    ReadsPastEnd,
+    /// SIGSEGV (`aln_mix::MixError::NcbiNullSecondRow`).
+    Crash,
+    /// A read of memory that NCBI has freed (`aln_mix::MixError::NcbiFreesSegment`), whose result
+    /// is undefined.
+    Freed,
+    /// A segment length below zero (`aln_mix::MixError::NcbiWrapsLength`), after which NCBI runs
+    /// forever or goes on with lengths near 2^32.
+    Wraps,
+}
+
+impl MergeFailure {
+    /// The failure of the merge's `error`; `None` for an exception or an error of LOSAT's.
+    fn of(error: &aln_mix::MixError) -> Option<Self> {
+        match error {
+            aln_mix::MixError::NcbiReadsPastEnd => Some(Self::ReadsPastEnd),
+            aln_mix::MixError::NcbiNullSecondRow => Some(Self::Crash),
+            aln_mix::MixError::NcbiFreesSegment => Some(Self::Freed),
+            aln_mix::MixError::NcbiWrapsLength => Some(Self::Wraps),
+            _ => None,
+        }
+    }
+}
+
+/// LOSAT's refusal of the query-anchored section (outfmt 1 to 4) of a query that NCBI's display
+/// cannot read, where NCBI's merge of its HSPs fails without a checkable result
+/// (`write_unreadable_section`): NCBI BLAST+ 2.17.0 stops there (`failure`). It travels as the
+/// `io::Error` of the report's writes (`error`), which the programs pass on as LOSAT's error, not
+/// as NCBI's exception or a failed write (`cli::NativeError::of_writer`,
+/// `cli::ReportStream::finish`), so the run stops with this text and exit status 1.
+#[derive(Debug)]
+pub(crate) struct UnreadableMergeRefusal {
+    /// Whose merge fails.
+    of: MergeOf,
+    /// How NCBI's run ends there.
+    failure: MergeFailure,
+}
+
+/// The section whose merge NCBI cannot finish (`UnreadableMergeRefusal`).
+#[derive(Debug)]
+enum MergeOf {
+    /// A PSSM query of the molecule `other` in the report of the program, in LOSAT's words
+    /// (`PSIBLAST`, `write_unreadable_section`).
+    PssmOther(String),
+    /// An archive's query row of the other molecule than the subjects' or the section's rows', a
+    /// protein if `protein` (`Hsps::set_other_query_row`, `write_section`).
+    QueryRow { protein: bool },
+}
+
+impl UnreadableMergeRefusal {
+    /// The refusal as the error of the report's writes.
+    fn error(self) -> io::Error {
+        io::Error::new(io::ErrorKind::Unsupported, self)
+    }
+}
+
+impl std::fmt::Display for UnreadableMergeRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let end = match self.failure {
+            MergeFailure::ReadsPastEnd => {
+                "reads past the end of a row's starts and stops with a C++ exception"
+            }
+            MergeFailure::Crash => "crashes",
+            MergeFailure::Freed => "reads memory that it has freed",
+            MergeFailure::Wraps => "computes a segment length below zero",
+        };
+        match &self.of {
+            MergeOf::PssmOther(program) => write!(
+                f,
+                "-outfmt 1 to 4 with a PSSM query of the molecule other is not supported by \
+                 LOSAT's {program} where NCBI BLAST+ 2.17.0 cannot merge the query's alignments \
+                 (it reads such a query as a nucleotide sequence there, and {end})"
+            ),
+            MergeOf::QueryRow { protein: true } => write!(
+                f,
+                "-outfmt 1 to 4 with a blastn alignment whose query id names a protein query \
+                 sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the \
+                 query's alignments (it mixes the protein's rows with nucleotide rows there, and \
+                 {end})"
+            ),
+            MergeOf::QueryRow { protein: false } => write!(
+                f,
+                "-outfmt 1 to 4 with a protein alignment whose query id names a nucleotide query \
+                 sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the \
+                 query's alignments (it mixes the nucleotide sequence's rows with protein rows \
+                 there, and {end})"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UnreadableMergeRefusal {}
+
 /// The query's frame of each frame group (`k_FrameConversion` as numbers).
 const K_GROUP_FRAMES: [i8; K_NUM_FRAME] = [1, 2, 3, -1, -2, -3];
 
-/// Whether NCBI BLAST+ aborts on the section of `hsps` (`aln_mix::MixError::NcbiAborts`): its
-/// merge leaves out the rows of the query's own Bioseq while segments hold them. A program asks
-/// it before any format of the search's call is written and refuses the run there
+/// How NCBI BLAST+'s merge of a query-anchored section stops before the section's first byte,
+/// where the report ends (`merge_stop`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MergeStop {
+    /// `aln_mix::MixError::NcbiAborts`: the merge leaves out the rows of the query's own Bioseq
+    /// while segments hold them.
+    Aborts,
+    /// `aln_mix::MixError::NcbiThrows`: the report ends with NCBI's exception (`write_section`).
+    Throws,
+}
+
+/// Where NCBI BLAST+'s merge of the section of `hsps` stops, its groups merged in order (`None`:
+/// a section that it writes). On an abort (`MergeStop::Aborts`) a program asks it before any
+/// format of the search's call is written and refuses the run there
 /// (`pairwise::blastp_section_aborts`; in a block search, after the reports of the blocks
 /// before): NCBI's output before the abort is what its stream had flushed, which depends on its
 /// buffer (to a file or a pipe, the version line and the two `NcbiEndl` of `PrintProlog`,
 /// blast_format.cpp:387-395, plus each full buffer; more on a terminal), so no prefix of it is
 /// NCBI's and LOSAT writes none of the call's. Only a section with the query's own Bioseq can get
 /// there (an ordinary subject's row takes its first match, `x_SecondRowFits`), so the others are
-/// not merged here. A merge that throws first (`aln_mix::MixError::NcbiThrows`, TBLASTX's) is not
-/// an abort: the application catches NCBI's exception and exits, its stream flushed, and
-/// `write_section` writes what NCBI writes before it and fails with it.
-pub(crate) fn ncbi_aborts(hsps: &Hsps) -> io::Result<bool> {
-    if hsps.query_bioseq.is_none() || hsps.is_empty() {
-        return Ok(false);
+/// not merged here. A merge that throws first (`MergeStop::Throws`: TBLASTX's, and BLASTX's with
+/// a database sequence whose Seq-id names the query's record) is not an abort: the application
+/// catches NCBI's exception and exits, its stream flushed, and `write_section` writes what NCBI
+/// writes before it and fails with it.
+pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
+    // (A query row of a subject's Bioseq, `Hsp::query`, puts that Bioseq on both rows too.)
+    let shared = hsps.query_bioseq.is_some()
+        || hsps
+            .query_rows
+            .iter()
+            .any(|query| matches!(query, SeqKey::Subject(_)));
+    if !shared || hsps.is_empty() {
+        return Ok(None);
     }
     for indices in hsps.groups().iter().filter(|indices| !indices.is_empty()) {
         match aln_mix::merge(hsps, indices) {
             Ok(_) => {}
-            Err(aln_mix::MixError::NcbiAborts) => return Ok(true),
-            Err(aln_mix::MixError::NcbiThrows(_)) => return Ok(false),
+            // A section with query rows of the other molecule than the subjects' or the section's
+            // rows' (blast_formatter's `Hsps::set_other_query_row`; a search marks none): the
+            // writer's refusal of its merge (`merge_error`), one text for this check and the
+            // writer (also for its null row below).
+            Err(error) if !hsps.other_queries.is_empty() && MergeFailure::of(&error).is_some() => {
+                return Err(merge_error(hsps, error))
+            }
+            // Else a match of the query's own Bioseq's row alone that comes to a row the merge left
+            // without a start has NCBI write through a null row (SIGSEGV; blast_formatter row
+            // kb12h_tn_a700_db_1): as the abort, NCBI does not survive the section.
+            Err(aln_mix::MixError::NcbiAborts | aln_mix::MixError::NcbiNullSecondRow) => {
+                return Ok(Some(MergeStop::Aborts))
+            }
+            Err(aln_mix::MixError::NcbiThrows(_)) => return Ok(Some(MergeStop::Throws)),
             Err(aln_mix::MixError::NcbiFreesSegment) => {
                 return Err(internal(
                     "a match of length 0 in a section with the query's own Bioseq",
                 ))
             }
+            // Past the arm above, the section's rows are of the programs' molecules, whose merge
+            // never fails so (a translated row's segments have their HSP's frame; a PSSM query of
+            // the other molecule, `write_unreadable_section`, is never a subject's Bioseq): input
+            // that a search does not make.
+            Err(
+                error @ (aln_mix::MixError::NcbiReadsPastEnd | aln_mix::MixError::NcbiWrapsLength),
+            ) => return Err(unasked_merge_stop(error)),
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// Whether NCBI BLAST+'s merge of the section of `hsps` frees a segment that it still reads
 /// (`aln_mix::MixError::NcbiFreesSegment`): with a BLASTX HSP of length 0
-/// (`HspStrands::no_widths`, in the first group), the merge's split of a segment of letters of
+/// (`HspStrands::no_widths`, in the first group) or a BLASTP one (a segment of length 0), the merge's split of a segment of letters of
 /// its query row at a length of 0 (`aln_mix::Mix::place`), or `FillUnalignedRegions` replacing
 /// the last reference to a segment of length 0 that `m_Segments` lists
 /// (`aln_mix::Mix::fill_unaligned_regions`). The groups are merged in order, all before the
 /// section's first byte (`write_section`), so the first group's merge comes first; only a group
 /// with such an HSP is merged here (only such HSPs make segments of length 0). The program asks
-/// it before any byte of the call's reports, as `ncbi_aborts`, and refuses the report there
+/// it before any byte of the call's reports, as `merge_stop`, and refuses the report there
 /// (PD-LOSAT-NCBI-DEFECTS rule 3): what NCBI writes before its crash is what its stream had
 /// flushed.
 pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {
     for indices in hsps.groups().iter() {
-        if !indices
-            .iter()
-            .any(|&index| hsps.hsp(index).strands.no_widths)
-        {
+        // Only an HSP with a segment of length 0 makes the merge free one: BLASTX's of length 0
+        // (`no_widths`) and BLASTP's `-ungapped` one (`Hsps::push_dense_seg` of a Dense-seg of
+        // one segment of length 0).
+        if !indices.iter().any(|&index| {
+            let hsp = hsps.hsp(index);
+            hsp.strands.no_widths || hsp.segments.iter().any(|segment| segment.len == 0)
+        }) {
             continue;
         }
         match aln_mix::merge(hsps, indices) {
@@ -1136,6 +1653,14 @@ pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {
                     "a section of length 0 matches that NCBI BLAST+ aborts on",
                 ))
             }
+            // Only a section that mixes the widths gets there: psiblast's makes no segment of
+            // length 0 (`write_unreadable_section`), and blast_formatter refuses an archive's
+            // before the object's first byte (`refuse_other_row_merge`).
+            Err(
+                error @ (aln_mix::MixError::NcbiNullSecondRow
+                | aln_mix::MixError::NcbiReadsPastEnd
+                | aln_mix::MixError::NcbiWrapsLength),
+            ) => return Err(unasked_merge_stop(error)),
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }
     }
@@ -1146,6 +1671,8 @@ pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {
 struct RowData {
     sequence: Vec<Vec<u8>>,
     strings: Vec<aln_vec::RowString>,
+    /// The rows' positions that their `strings` hold escaped (empty for every ordinary input).
+    wide: aln_vec::WideRows,
     labels: Vec<Vec<u8>>,
     row_rng: Vec<(i64, i64)>,
     /// `masked_regions` and `frame`: each row's masks as alignment ranges with their frames, by
@@ -1161,66 +1688,45 @@ struct RowData {
 /// `x_PrepareRowData` for these formats: no features, no statistics, no sequence labels.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1242-1250
-/// ```c++
-///     // Mask locations for queries (first elem) and subjects (all other rows)
-///     vector<TSAlnSeqlocInfoList> masked_regions(rowNum);
-///     x_FillLocList(masked_regions[0], m_Seqloc);
-///
-///     for (int row = 1; row < rowNum; row++) {
-///         const CSeq_id& id = m_AV->GetSeqId(row);
-///         x_FillLocList(masked_regions[row], &m_SubjectMasks[id]);
-///     }
-/// ```
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1269-1280
-/// ```c++
-///         rowRng[row] = m_AV->GetSeqAlnRange(row);
-///         frame[row] = (m_AV->GetWidth(row) == 3 ?
-///                       ...
-///                                  m_AV->GetSeqId(row), m_Scope) : 0);
-///         //make sequence
-///         m_AV->GetWholeAlnSeqString(row, sequence[row], &insertAlnStart[row],
-///                                    &insertStart[row], &insertLength[row],
-///                                    (int)m_LineLen, &seqStarts[row], &seqStops[row]);
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1269-1283
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422 (`s_GetFrame`)
-/// ```c++
-///     int frame = 0;
-///     if (strand == eNa_strand_plus) {
-///         frame = (start % 3) + 1;
-///     } else if (strand == eNa_strand_minus) {
-///         frame = -(((int)sp.GetBioseqHandle(id).GetBioseqLength() - start - 1)
-///                   % 3 + 1);
+/// A row whose width in the merged map is 3 (`GetWidth`) has a frame of 1 to 3 or -1 to -3, every
+/// other row 0, whatever the program: the query's row of a BLASTX section whose merge sets no
+/// widths (its only subject the query's own nucleotide Bioseq, `aln_mix`) has the frame 0 and shows
+/// none of the query's masks of a frame. The query's row of width 3 (a translated query's with
+/// protein subjects, TBLASTX's, a nucleotide query row of a BLASTP section in `blast_formatter`,
+/// `Hsps::set_other_query_row`) has `s_GetFrame`'s frame of its positions and shows the query's
+/// masks of that frame. On the plus strand it is the frame of its first position (`GetSeqStart`;
+/// the frame +1 for a position divisible by 3): in a group of a plus frame the group's (every HSP
+/// of the group starts in it), and in the first group also where that position is a BLASTX HSP's of
+/// length 0 of another frame (`HspStrands::no_widths`) or the BLASTP section's. A merge with
+/// `fPreserveRows` puts its first row on the plus strand; only one with `fForceTranslation`
+/// (BLASTX's minus frames, TBLASTX) can put it on the minus strand, whose frame `s_GetFrame` takes
+/// of its last position and the record's length: there the row takes the group's frame
+/// (`group_frame`), which is that one wherever the row's HSPs are of the group's frame (every HSP
+/// but one whose query row starts with a gap, `HspStrands::master_frame`). The subjects' masks have
+/// none (`Mask`), so `x_OutputSeq` (where `locFrame` equals `frame`) shows none on a subject's row
+/// of width 3 (TBLASTN's, TBLASTX's).
 ///
-///     }
-///     return frame;
-/// ```
-/// A row of width 3 has a frame of 1 to 3 or -1 to -3, every other row 0. The query's row of a
-/// translated query (BLASTX, TBLASTX) has the frame of its group (`query_frame`: its first and
-/// last positions are those of the group's HSPs, all in that frame of the record), and shows the
-/// query's masks of that frame. The subjects' masks have none (`Mask`), so `x_OutputSeq`
-/// (`locFrame == frame`) shows none on a subject's row of width 3 (TBLASTN's, TBLASTX's).
+/// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:483-489
+/// (`m_PositiveStrand` of the first row: `aln_mix::Mix::place`.)
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1366-1370
-/// ```c++
-///         //make id
-///         x_FillSeqid(seqidArray[row], row);
-///         maxIdLen=max<size_t>(seqidArray[row].size(), maxIdLen);
-///         size_t maxCood=max<size_t>(m_AV->GetSeqStart(row), m_AV->GetSeqStop(row));
-///         maxStartLen = max<size_t>(NStr::SizetToString(maxCood).size(), maxStartLen);
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2496-2503
+/// (`x_OutputSeq` lowers a mask's columns on a row of its id whose frame is the mask's.)
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1363-1370
 /// (`maxStartLen` is the width of the largest 0-based position, which the 1-based numbers
 /// printed can exceed by one digit.)
 fn prepare_rows(
     map: &AlnMap<'_>,
     line_length: usize,
-    query_bioseq: Option<u32>,
-    query_frame: i8,
+    group_frame: i8,
     sequences: &dyn Sequences,
 ) -> io::Result<RowData> {
     let num_rows = map.num_rows();
     let mut data = RowData {
         sequence: Vec::with_capacity(num_rows),
         strings: Vec::with_capacity(num_rows),
+        wide: aln_vec::WideRows::default(),
         labels: Vec::with_capacity(num_rows),
         row_rng: Vec::with_capacity(num_rows),
         masked: Vec::with_capacity(num_rows),
@@ -1228,13 +1734,15 @@ fn prepare_rows(
         max_id_len: 0,
         max_start_len: 0,
     };
-    // The index of each sequence's list in `data.masks`, made once for the section.
-    let mut lists: std::collections::HashMap<SeqKey, usize> = std::collections::HashMap::new();
+    // The index of each sequence's list in `data.masks`, made once for the section. (Fx: a row's
+    // key is hashed once per row of every report of these formats; nothing iterates the map.)
+    let mut lists: FxHashMap<SeqKey, usize> = FxHashMap::default();
     let mut intervals = Vec::new();
     for row in 0..num_rows {
         let key = map.seq_key(row);
         data.row_rng.push(map.seq_aln_range(row));
-        let mut string = map.whole_aln_seq_string(row, line_length as u32, sequences)?;
+        let mut string =
+            map.whole_aln_seq_string(row, line_length as u32, sequences, &mut data.wide)?;
         data.sequence.push(std::mem::take(&mut string.buffer));
         data.strings.push(string);
         let mut label = Vec::new();
@@ -1242,20 +1750,31 @@ fn prepare_rows(
         data.max_id_len = data.max_id_len.max(label.len());
         data.labels.push(label);
         let max_cood = map.seq_start(row).max(map.seq_stop(row));
-        data.max_start_len = data.max_start_len.max(max_cood.to_string().len());
+        let max_cood_len = max_cood.checked_ilog10().map_or(1, |d| d as usize + 1);
+        data.max_start_len = data.max_start_len.max(max_cood_len);
         // The rows of one sequence have one list (`x_FillLocList` of its masks), whose masks of
         // the row's frame a row shows.
         let index = *lists.entry(key).or_insert_with(|| {
             intervals.clear();
             sequences.masks(key, &mut intervals);
-            data.masks
-                .push(fill_loc_list(map, key, query_bioseq, &intervals));
+            data.masks.push(fill_loc_list(
+                map,
+                key,
+                |a, b| sequences.rows_match(a, b),
+                &intervals,
+            ));
             data.masks.len() - 1
         });
-        let frame = if row == 0 {
-            Some(query_frame)
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1273-1279
+        // (`frame[row]`: of the row's width in the merged map, not the program's.)
+        let frame = if map.width(row) != 3 {
+            Some(0)
+        } else if row != 0 {
+            None
+        } else if map.is_positive_strand(0) {
+            Some((map.seq_start(0) % 3) as i8 + 1)
         } else {
-            (map.width(row) == 1).then_some(0)
+            Some(group_frame)
         };
         data.masked.push(frame.map(|frame| (index, frame)));
     }
@@ -1263,78 +1782,35 @@ fn prepare_rows(
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4291-4338
-/// ```c++
-/// void
-/// CDisplaySeqalign::x_FillLocList(TSAlnSeqlocInfoList& loc_list,
-///                         const list< CRef<CSeqLocInfo> >* masks) const
-/// {
-///     if ( !masks ) {
-///         return;
-///     }
-///
-///     ITERATE(TMaskedQueryRegions, iter, *masks) {
-///         CRef<SAlnSeqlocInfo> alnloc(new SAlnSeqlocInfo);
-///         bool has_valid_loc = false;
-///         for (int i=0; i<m_AV->GetNumRows(); i++){
-///         	const CSeq_interval& interval = (*iter)->GetInterval();
-///             TSeqRange loc_range(interval.GetFrom(), interval.GetTo());
-///             if(interval.GetId().Match(m_AV->GetSeqId(i)) &&
-///                m_AV->GetSeqRange(i).IntersectingWith(loc_range)){
-///                 int actualAlnStart = 0, actualAlnStop = 0;
-///                 if(m_AV->IsPositiveStrand(i)){
-///                     actualAlnStart =
-///                         m_AV->GetAlnPosFromSeqPos(i,
-///                                                   interval.GetFrom(),
-///                                                           CAlnMap::eBackwards, true);
-///                     actualAlnStop =
-///                         m_AV->GetAlnPosFromSeqPos(i,
-///                                                   interval.GetTo(),
-///                                                   CAlnMap::eBackwards, true);
-///                 } else {
-///                     actualAlnStart =
-///                         m_AV->GetAlnPosFromSeqPos(i,
-///                                                   interval.GetTo(),
-///                                                   CAlnMap::eBackwards, true);
-///                     actualAlnStop =
-///                         m_AV->GetAlnPosFromSeqPos(i,
-///                                                   interval.GetFrom(),
-///                                                   CAlnMap::eBackwards, true);
-///                 }
-///                 alnloc->aln_range.Set(actualAlnStart, actualAlnStop);
-///                 has_valid_loc = true;
-///                 break;
-///             }
-///         }
-///         if (has_valid_loc) {
-///             alnloc->seqloc = *iter;
-///             loc_list.push_back(alnloc);
-///         }
-///     }
-/// }
-/// ```
-/// A mask goes to the columns of the first row of its sequence whose letters it meets (on a
-/// minus-strand row its end is the first column), and `x_OutputSeq` puts those columns in lower
-/// case in every row of that sequence of frame 0: a subject's mask spreads to the same columns of
-/// its other HSPs' rows, also of the other strand (PD-LOSAT-NCBI-DEFECTS rule 2, DECISIONS
-/// T3-6). The rows of a subject that is the query's own Bioseq (`query_bioseq`) have the query's
-/// id, so the query's row, the first, takes its masks.
+/// A mask goes to the columns of the first row whose Seq-id matches the mask's (its sequence
+/// `key`'s: `rows_match`, `CSeq_id::Match`) and whose letters it meets (on a minus-strand row its
+/// end is the first column), and `x_OutputSeq` puts those columns in lower case in every row of
+/// that sequence of frame 0: a subject's mask spreads to the same columns of its other HSPs' rows,
+/// also of the other strand (PD-LOSAT-NCBI-DEFECTS rule 2, DECISIONS T3-6). A row of another
+/// sequence whose id matches takes the masks that it meets first: the query's row, the first, a
+/// subject's whose id matches the query's (the rows of a record read as the query and as a
+/// subject too), and a row of a subject whose id matches the query's takes the query's masks that
+/// miss the rows before it (line RG-KB item 12d).
 fn fill_loc_list(
     map: &AlnMap<'_>,
     key: SeqKey,
-    query_bioseq: Option<u32>,
+    rows_match: impl Fn(SeqKey, SeqKey) -> bool,
     masks: &[Mask],
 ) -> Vec<(i64, i64, i8)> {
-    let own = |row_key: SeqKey| match query_bioseq {
-        Some(subject) => {
-            let one = |key: SeqKey| key == SeqKey::Query || key == SeqKey::Subject(subject);
-            row_key == key || (one(row_key) && one(key))
-        }
-        None => row_key == key,
-    };
     let mut list = Vec::new();
+    // Whether the id of another sequence's rows matches the mask's, asked once for each sequence
+    // whose rows a mask meets before its own.
+    let mut asked: FxHashMap<SeqKey, bool> = FxHashMap::default();
+    let mut matches = |row_key: SeqKey| {
+        row_key == key
+            || *asked
+                .entry(row_key)
+                .or_insert_with(|| rows_match(key, row_key))
+    };
     for &(from, to, frame) in masks {
+        let (from, to) = (u64::from(from), u64::from(to));
         for row in 0..map.num_rows() {
-            if own(map.seq_key(row)) && map.seq_start(row) <= to && from <= map.seq_stop(row) {
+            if map.seq_start(row) <= to && from <= map.seq_stop(row) && matches(map.seq_key(row)) {
                 let (first, last) = if map.is_positive_strand(row) {
                     (from, to)
                 } else {
@@ -1352,35 +1828,397 @@ fn fill_loc_list(
     list
 }
 
+/// The masks of an outfmt 0 HSP's two rows, the query's and the subject's
+/// (`alnRoInfo->masked_regions[row]`): each row's `x_FillLocList` list (`fill_row_loc_list`, in
+/// the masks' order, not merged, each with its frame) and the row's frame (`x_OutputSeq`'s
+/// `frame`), which `output_seq` reads. A translated query's row (BLASTX, TBLASTX) holds only the
+/// masks of its frame: `x_OutputSeq` passes over a mask of another frame, so the list without
+/// them writes the same row. The rows' builder keeps one for all its rows (a loop's, a worker's)
+/// and, for each row, sets the row's list, puts the row's masked letters in lower case
+/// (`lower_row`) and leaves the list to the next row: no `PairwiseHit` holds one (`output_seq`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HspMasks {
+    lists: [Vec<(i64, i64, i8)>; 2],
+    frames: [i8; 2],
+    // No NCBI counterpart: the buffers of the rows' work, kept from row to row with the lists, so
+    // that a masked row allocates nothing once they have grown (callgrind of TBLASTX with
+    // `-lcase_masking`, line RG item T4a1 F1): the masks that `add_meeting` found for the next
+    // `set_row_met`, each with its place in its list, and the gap runs of the row that
+    // `fill_row_loc_list` places masks on.
+    met: Vec<(u32, Mask)>,
+    gaps: [Vec<(u32, u32)>; 2],
+}
+
+impl HspMasks {
+    /// Row `row`'s list and frame for `output_seq`; `None` when no mask meets the row.
+    #[inline(always)]
+    pub(crate) fn row(&self, row: usize) -> Option<(&[(i64, i64, i8)], i8)> {
+        let list = &self.lists[row];
+        (!list.is_empty()).then_some((&list[..], self.frames[row]))
+    }
+
+    /// The rows' lists and frames alone, without the buffers: the entry of the HSP in the table
+    /// of `-html`'s spans (`report::pairwise::HtmlRowMasks`), which the rows' builder copies once
+    /// it has set the HSP's rows (after `clear`, so that a row it does not set has no list).
+    pub(crate) fn copy_rows(&self) -> HspMasks {
+        HspMasks {
+            lists: self.lists.clone(),
+            frames: self.frames,
+            ..HspMasks::default()
+        }
+    }
+
+    /// Sets row `row`'s list and frame to those of `other`'s row `row`: the entry of the HSP in
+    /// the table of `-html`'s spans (`copy_rows`) for a row that a later pass of the builder sets
+    /// (BLASTX's subject rows, `x_soft_subject::x_set_subject_row_masks`).
+    pub(crate) fn copy_row_from(&mut self, row: usize, other: &HspMasks) {
+        self.lists[row].clone_from(&other.lists[row]);
+        self.frames[row] = other.frames[row];
+    }
+
+    /// Empties both rows' lists (and the masks of `add_meeting`), for an HSP whose rows may not
+    /// both be set (`set_row`).
+    pub(crate) fn clear(&mut self) {
+        for list in &mut self.lists {
+            list.clear();
+        }
+        self.met.clear();
+    }
+
+    /// Sets row `row`'s list to the masks `masks` of its sequence, each at the columns of the first
+    /// row of the HSP that it meets among the row itself (`own`) and the other row (`other`, given
+    /// where the two rows' Seq-ids match: `seqid::relation::RowPairs`), in the rows' order
+    /// (`fill_row_loc_list`), and its frame to `frame`.
+    pub(crate) fn set_row<O: Fn(usize) -> bool, T: Fn(usize) -> bool>(
+        &mut self,
+        row: usize,
+        frame: i8,
+        own: LocRow<'_, O>,
+        other: Option<LocRow<'_, T>>,
+        masks: impl IntoIterator<Item = Mask>,
+    ) {
+        let list = &mut self.lists[row];
+        list.clear();
+        if row == 0 {
+            fill_row_loc_list(Some(&own), other.as_ref(), masks, &mut self.gaps, list);
+        } else {
+            fill_row_loc_list(other.as_ref(), Some(&own), masks, &mut self.gaps, list);
+        }
+        self.frames[row] = frame;
+    }
+
+    /// Adds the masks of `seek` that meet `low..=high`, or the range `also` (the other row's,
+    /// `set_row`), as `mask(from, to)`, to the masks of the next `set_row_met`, after those added
+    /// before, in the order of `seek`'s list, each once.
+    pub(crate) fn add_meeting<P: Copy + Ord>(
+        &mut self,
+        seek: &MaskSeek<P>,
+        low: P,
+        high: P,
+        also: Option<(P, P)>,
+        mask: impl Fn(P, P) -> Mask,
+    ) {
+        let start = self.met.len();
+        seek.for_each_meeting(low, high, |from, to, index| {
+            self.met.push((index, mask(from, to)));
+        });
+        let Some((low, high)) = also else {
+            self.met[start..].sort_unstable_by_key(|&(index, _)| index);
+            return;
+        };
+        seek.for_each_meeting(low, high, |from, to, index| {
+            self.met.push((index, mask(from, to)));
+        });
+        self.met[start..].sort_unstable_by_key(|&(index, _)| index);
+        // A mask that meets both ranges was added twice.
+        let mut kept = start;
+        for at in start..self.met.len() {
+            if at == start || self.met[at].0 != self.met[kept - 1].0 {
+                self.met[kept] = self.met[at];
+                kept += 1;
+            }
+        }
+        self.met.truncate(kept);
+    }
+
+    /// `set_row` of the masks added by `add_meeting` since the last `set_row_met`.
+    pub(crate) fn set_row_met<O: Fn(usize) -> bool, T: Fn(usize) -> bool>(
+        &mut self,
+        row: usize,
+        frame: i8,
+        own: LocRow<'_, O>,
+        other: Option<LocRow<'_, T>>,
+    ) {
+        let list = &mut self.lists[row];
+        list.clear();
+        let masks = self.met.iter().map(|&(_, mask)| mask);
+        if row == 0 {
+            fill_row_loc_list(Some(&own), other.as_ref(), masks, &mut self.gaps, list);
+        } else {
+            fill_row_loc_list(other.as_ref(), Some(&own), masks, &mut self.gaps, list);
+        }
+        self.met.clear();
+        self.frames[row] = frame;
+    }
+
+    /// Puts row `row`'s masked letters of the whole row `letters` in lower case (`output_seq`
+    /// of every column, without `html`): the rows of the hit records that the library API and
+    /// the Web adapter hand out show their masks so.
+    pub(crate) fn lower_row(&self, row: usize, letters: &mut [u8]) {
+        if let Some((list, frame)) = self.row(row) {
+            lower_masked(letters, 0, list, frame);
+        }
+    }
+}
+
+// No NCBI counterpart: the masks of one list (a frame of a query, a subject's shown masks)
+// arranged for the scans of outfmt 0's rows. The masks are sorted by start, and the running
+// maximum of their ends lets a row's scan start at the first mask that can reach the row and stop
+// at the first that starts after it. A scan of the whole list for every row costs masks × HSPs:
+// in TBLASTX of two ~650 kb genomes it was most of the rows' time (`LOSAT_X_TBXMASKSEEK`,
+// graduated 2026-10-27). Each mask keeps its place in the list, the order of the masks a row
+// hands to `x_FillLocList` (`HspMasks::set_row`).
+/// The masks of one list, sorted by start, for the rows that take the masks that meet them.
+#[derive(Debug, Clone)]
+pub(crate) struct MaskSeek<P> {
+    /// The masks `(from, to, index)` (`from..=to`), `index` the mask's place in the list.
+    ranges: Vec<(P, P, u32)>,
+    /// `ends_max[i]`: the largest end of `ranges[..=i]` (non-decreasing).
+    ends_max: Vec<P>,
+}
+
+impl<P: Copy + Ord> MaskSeek<P> {
+    /// The masks `masks` (`from..=to` each), in the list's order.
+    pub(crate) fn new(masks: impl IntoIterator<Item = (P, P)>) -> Self {
+        let mut ranges: Vec<(P, P, u32)> = masks
+            .into_iter()
+            .zip(0..)
+            .map(|((from, to), index)| (from, to, index))
+            .collect();
+        ranges.sort_unstable();
+        let mut ends_max: Vec<P> = Vec::with_capacity(ranges.len());
+        for &(_, to, _) in &ranges {
+            let max = ends_max.last().map_or(to, |&last| last.max(to));
+            ends_max.push(max);
+        }
+        Self { ranges, ends_max }
+    }
+
+    /// Calls `found(from, to, index)` for each mask that meets `low..=high`, by start: the masks
+    /// a scan of the whole list keeps (unit test `tests_t4a1::mask_seek_keeps_the_full_scan`).
+    /// The caller puts them back into the list's order (by `index`).
+    #[inline(always)]
+    pub(crate) fn for_each_meeting(&self, low: P, high: P, mut found: impl FnMut(P, P, u32)) {
+        let first = self.ends_max.partition_point(|&end| end < low);
+        for &(from, to, index) in &self.ranges[first..] {
+            if from > high {
+                break;
+            }
+            if to < low {
+                continue;
+            }
+            found(from, to, index);
+        }
+    }
+
+    /// The masks `(from, to, index)`, by start.
+    #[cfg(test)]
+    pub(crate) fn ranges(&self) -> &[(P, P, u32)] {
+        &self.ranges
+    }
+}
+
+/// One row of an HSP's own alignment of two rows (outfmt 0, `HspAlnVec`) as `x_FillLocList` reads
+/// it (`fill_row_loc_list`): `letters` are its columns, `residue(column)` says whether a column
+/// holds a residue (not a gap), `seq_range` is its first and last position (`GetSeqStart`,
+/// `GetSeqStop`: 0-based, in its sequence's coordinates, which `x_FillLocList` compares with the
+/// masks' as they are; nucleotides for a row of width 3, three a residue), `plus` its strand and
+/// `width` its width.
+#[derive(Clone, Copy)]
+pub(crate) struct LocRow<'a, R> {
+    pub(crate) letters: &'a [u8],
+    pub(crate) residue: R,
+    pub(crate) seq_range: (u64, u64),
+    pub(crate) plus: bool,
+    pub(crate) width: u32,
+}
+
+/// The `other` row of `HspMasks::set_row` of a pair whose rows' Seq-ids do not match, in the tests: none.
+#[cfg(test)]
+pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;
+
+impl<R: Fn(usize) -> bool> LocRow<'_, R> {
+    /// Whether the mask `from..=to` meets the row's range (`IntersectingWith`).
+    #[inline(always)]
+    fn meets(&self, from: u64, to: u64) -> bool {
+        !(to < self.seq_range.0 || from > self.seq_range.1)
+    }
+
+    /// The columns of the mask `from..=to`'s two ends on the row (`GetAlnPosFromSeqPos` with
+    /// `eBackwards` and `try_reverse_dir`: the column of the residue that holds the position, or
+    /// of the row's first or last residue for a position outside the row; on a minus-strand row
+    /// its end is the first column). `last` is the index of the row's last residue and `gaps`
+    /// its gap runs (`gap_runs`), found when the first mask lands on the row; `None` for a row
+    /// without residues. Inlined in each arm of `fill_row_loc_list`: out of line, BLASTN `-db`
+    /// outfmt 0 with DUST masks ran 0.2 % more instructions (RG-KB 12d A/B).
+    #[inline(always)]
+    fn columns(
+        &self,
+        from: u64,
+        to: u64,
+        last: &mut Option<Option<u32>>,
+        gaps: &mut Vec<(u32, u32)>,
+    ) -> Option<(i64, i64)> {
+        let last = *last.get_or_insert_with(|| {
+            gap_runs(self.letters.len(), &self.residue, gaps).checked_sub(1)
+        });
+        let last = last?;
+        let (lo, hi) = self.seq_range;
+        let (plus, width) = (self.plus, self.width);
+        let column = |pos: u64| -> i64 {
+            // The residues before the position's in the row's direction: none before the row,
+            // the row's last residue past it.
+            let span = if plus {
+                pos.saturating_sub(lo)
+            } else {
+                hi.saturating_sub(pos)
+            };
+            let index = if width == 1 {
+                span.min(u64::from(last)) as u32
+            } else {
+                let limit = u64::from(last) * u64::from(width);
+                if span >= limit {
+                    last
+                } else {
+                    (span as u32) / width
+                }
+            };
+            // The gap columns before the residue: those of the runs after `index` residues or
+            // fewer.
+            let runs = gaps.partition_point(|&(residues, _)| residues <= index);
+            let gap_columns = runs.checked_sub(1).map_or(0, |run| gaps[run].1);
+            i64::from(index + gap_columns)
+        };
+        let (first, end) = if plus { (from, to) } else { (to, from) };
+        Some((column(first), column(end)))
+    }
+}
+
+/// `x_FillLocList` (`fill_loc_list`) of one row's list of an HSP's own alignment of two rows
+/// (outfmt 0, `HspAlnVec`), from the rows' letters: each mask of `masks` goes to the columns of
+/// the first row of `first` and `second` (the rows whose Seq-ids match the mask's, in the rows'
+/// order: the row itself, and the other row where the two rows' ids match) whose range it meets
+/// (`LocRow::columns`); masks that miss them are left out. The same columns as `fill_loc_list`
+/// gives over the HSP's `CAlnMap` (unit tests `tests_t4a1::row_loc_list_matches_fill_loc_list` and
+/// `pair_loc_list_matches_fill_loc_list`), without making the map: a row of a pairwise alignment
+/// holds its positions without a break, so a position's residue is its count from the row's first
+/// position, and the residue's column that count plus the gap columns before it (`gap_runs`, in
+/// `gaps`, one buffer for each of the two rows).
+pub(crate) fn fill_row_loc_list<A: Fn(usize) -> bool, B: Fn(usize) -> bool>(
+    first: Option<&LocRow<'_, A>>,
+    second: Option<&LocRow<'_, B>>,
+    masks: impl IntoIterator<Item = Mask>,
+    gaps: &mut [Vec<(u32, u32)>; 2],
+    out: &mut Vec<(i64, i64, i8)>,
+) {
+    let [first_gaps, second_gaps] = gaps;
+    // Each row's last residue, found when the first mask lands on it.
+    let (mut first_last, mut second_last) = (None, None);
+    for (from, to, frame) in masks {
+        let (from, to) = (u64::from(from), u64::from(to));
+        let columns = match (first, second) {
+            (Some(row), _) if row.meets(from, to) => {
+                row.columns(from, to, &mut first_last, first_gaps)
+            }
+            (_, Some(row)) if row.meets(from, to) => {
+                row.columns(from, to, &mut second_last, second_gaps)
+            }
+            _ => continue,
+        };
+        if let Some((start, end)) = columns {
+            out.push((start, end, frame));
+        }
+    }
+}
+
+// No NCBI counterpart: the gap runs of a row (`fill_row_loc_list`), which place a residue at its
+// column without a column for every residue. A row without gaps has none, and a builder whose
+// rows hold none (`residue` always true: TBLASTX) compiles to no scan.
+/// The runs of the columns `0..columns` that hold no residue (`residue(column)` false) in
+/// `gaps`, which it empties first: each as the count of the residues before the run and the
+/// count of the gap columns up to the run's end. Returns the count of the residues.
+fn gap_runs(columns: usize, residue: impl Fn(usize) -> bool, gaps: &mut Vec<(u32, u32)>) -> u32 {
+    gaps.clear();
+    let mut gap_columns = 0u32;
+    let mut in_run = false;
+    for column in 0..columns {
+        if residue(column) {
+            in_run = false;
+            continue;
+        }
+        gap_columns += 1;
+        match gaps.last_mut() {
+            Some(run) if in_run => run.1 = gap_columns,
+            _ => gaps.push((column as u32 + 1 - gap_columns, gap_columns)),
+        }
+        in_run = true;
+    }
+    columns as u32 - gap_columns
+}
+
+/// `x_OutputSeq`'s lower case (cited at `output_seq`) of the letters `letters` of the columns
+/// from `start` on: the columns of the masks of `masks` with the row's frame `row_frame`.
+#[inline]
+fn lower_masked(letters: &mut [u8], start: i64, masks: &[(i64, i64, i8)], row_frame: i8) {
+    let end = start + letters.len() as i64 - 1;
+    for &(from, to, _) in masks.iter().filter(|&&(_, _, frame)| frame == row_frame) {
+        let (lo, hi) = (from.max(start), to.min(end));
+        if lo <= hi {
+            letters[(lo - start) as usize..=(hi - start) as usize].make_ascii_lowercase();
+        }
+    }
+}
+
+/// `x_OutputSeq` of an outfmt 0 row's line (`report::pairwise::write_hsp_rows`) written to
+/// `writer`: `output_seq` in `buffer`, or, without masks (`masks` `None`: a row that no mask
+/// meets, or one that holds its masks in lower case), its letters as they are, what
+/// `output_seq` makes of them.
+#[inline(always)]
+pub(crate) fn write_output_seq<W: io::Write + ?Sized>(
+    writer: &mut W,
+    buffer: &mut Vec<u8>,
+    sequence: &[u8],
+    start: usize,
+    len: usize,
+    masks: Option<(&[(i64, i64, i8)], i8)>,
+    html: bool,
+) -> io::Result<()> {
+    if masks.is_none() {
+        let end = (start + len).min(sequence.len());
+        return writer.write_all(&sequence[start.min(end)..end]);
+    }
+    buffer.clear();
+    output_seq(buffer, sequence, start, len, masks, html);
+    writer.write_all(buffer)
+}
+
 /// `x_DisplayRowData`: the lines of `line_length` columns.
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1435-1451
-/// ```c++
-/// void CDisplaySeqalign::x_DisplayRowData(SAlnRowInfo *alnRoInfo,CNcbiOstream& out)
-/// {
-///     size_t aln_stop=m_AV->GetAlnStop();
-///     int rowNum = alnRoInfo->rowNum;
-///     vector<int> prev_stop(rowNum);
-///     ...
-///     for(int j=0; j<=(int)aln_stop; j+=(int)m_LineLen){
-///         ...
-///             string rowdata = x_DisplayRowDataSet(alnRoInfo,j, prev_stop);
-///             ...
-///             out << rowdata;
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1428-1468
 /// (`j` stays below 2^31: an alignment of more than 2^30 columns would make NCBI's `int` wrap.
 /// An alignment of no columns, the merge of BLASTX HSPs of length 0 alone, ends at `TSeqPos`
 /// 4294967295, which `(int)` makes -1: no line.)
-fn display_rows<W: Write + ?Sized>(
+fn display_rows<W: Write + ?Sized, D: super::pairwise::RowDecoration>(
     writer: &mut W,
     map: &AlnMap<'_>,
     view: View,
     line_length: usize,
     mut rows: RowData,
     sequences: &dyn Sequences,
+    decoration: &D,
 ) -> io::Result<()> {
     let aln_stop = i64::from(map.aln_stop() as i32);
-    let mut prev_stop = vec![0i32; map.num_rows()];
+    let mut prev_stop = vec![0i64; map.num_rows()];
     let mut out = Vec::new();
     let mut j = 0i64;
     while j <= aln_stop {
@@ -1394,6 +2232,7 @@ fn display_rows<W: Write + ?Sized>(
             j,
             &mut prev_stop,
             sequences,
+            decoration,
         )?;
         writer.write_all(&out)?;
         j += line_length as i64;
@@ -1409,81 +2248,22 @@ fn add_space(out: &mut Vec<u8>, n: usize) {
 /// `x_DisplayRowDataSet`: one line of every row that has letters on it, then a blank line.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1477-1554
-/// ```c++
-///     //output according to aln coordinates
-///     if(aln_stop-aln_start+1<m_LineLen) {
-///         actualLineLen=aln_stop-aln_start+1;
-///     } else {
-///         actualLineLen=m_LineLen;
-///     }
-///     CAlnMap::TSignedRange curRange(aln_start, aln_start+(int)actualLineLen-1);
-///     alnRoInfo->currPrintSegment = aln_start;
-///     alnRoInfo->currActualLineLen = actualLineLen;
-///     alnRoInfo->currRange = curRange;
-///     //here is each row
-///     for (int row=0; row<rowNum; row++) {
-///         bool hasSequence = true;
-///         if (!(m_AlignOption & eShowGapOnlyLines)) {
-///             hasSequence = curRange.IntersectingWith(alnRoInfo->rowRng[row]);
-///         }
-///         //only output rows that have sequence
-///         if (hasSequence){
-///             int end = alnRoInfo->seqStops[row].front() + 1;
-///             bool has_mismatch = false;
-///             //change the alignment line to identity style
-///             if (row>0 && m_AlignOption & eShowIdentity){//check usage - pairwise - only
-///                 for (int index = aln_start; index < aln_start + (int)actualLineLen &&
-///                          index < (int)alnRoInfo->sequence[row].size(); index ++){
-///                     if (alnRoInfo->sequence[row][index] == alnRoInfo->sequence[0][index] &&
-///                         isalpha((unsigned char) alnRoInfo->sequence[row][index])) {
-///                         alnRoInfo->sequence[row][index] = k_IdentityChar;
-///                     } else if (!has_mismatch) {
-///                         has_mismatch = true;
-///                     }
-///                 }
-///             }
-///             //feature for query
-///             if(row == 0){
-///                 x_PrintFeatures(alnRoInfo, row, master_feat_str, out);
-///             }
-///             if((m_AlignOption & eMergeAlign) || (m_AlignOption & eHyperLinkMasterSeqid) || (m_AlignOption & eHyperLinkSlaveSeqid)) {
-///                 x_DisplaySequenceIDForQueryAnchored(alnRoInfo,row,out);
-///             }
-///             else {
-///                 ...
-///             }
-///             //print out sequence line
-///             x_DisplaySequenceLine(alnRoInfo, row, prev_stop[row], out);
-///             if(m_AlignOption & eMasterAnchored){
-///                 //inserts for anchored view
-///                 x_DisplayInsertsForQueryAnchored(alnRoInfo,row,out);
-///             }
-///             ...
-///             prev_stop[row] = end;
-///         }
-///         if(!alnRoInfo->seqStarts[row].empty()){ //shouldn't need this check
-///                 alnRoInfo->seqStarts[row].pop_front();
-///         }
-///         if(!alnRoInfo->seqStops[row].empty()){
-///                 alnRoInfo->seqStops[row].pop_front();
-///         }
-///     }//end of displaying rows
-///     out<<"\n";
-/// ```
 /// The identity test reads the letters before any mask puts them in lower case (`x_OutputSeq`
 /// masks a copy), so a masked identical letter is a `.`. The label is the whole id
 /// (`x_DisplaySequenceIDForQueryAnchored` without HTML, alignment statistics or sequence
-/// property labels).
+/// property labels). The query's row (row 0) has the feature row of `decoration` above it where
+/// the feature meets the line (`write_feature_line`).
 #[allow(clippy::too_many_arguments)]
-fn display_row_data_set(
+fn display_row_data_set<D: super::pairwise::RowDecoration>(
     out: &mut Vec<u8>,
     map: &AlnMap<'_>,
     view: View,
     line_length: usize,
     rows: &mut RowData,
     aln_start: i64,
-    prev_stop: &mut [i32],
+    prev_stop: &mut [i64],
     sequences: &dyn Sequences,
+    decoration: &D,
 ) -> io::Result<()> {
     let aln_stop = i64::from(map.aln_stop());
     let actual_line_len = if aln_stop - aln_start + 1 < line_length as i64 {
@@ -1496,13 +2276,14 @@ fn display_row_data_set(
         let (from, to) = rows.row_rng[row];
         let has_sequence = cur_range.0 <= to && from <= cur_range.1;
         if has_sequence {
-            let front = |list: &VecDeque<u32>| -> io::Result<i32> {
-                list.front()
-                    .map(|&value| value.wrapping_add(1) as i32)
-                    .ok_or_else(|| internal("a row has no coordinates for a line"))
-            };
-            let end = front(&rows.strings[row].rights)?;
-            let start = front(&rows.strings[row].lefts)?;
+            let end = rows.strings[row]
+                .front_right(row, &rows.wide)
+                .map(|value| AlignRow::of(row).one_based(value))
+                .ok_or_else(|| internal("a row has no coordinates for a line"))?;
+            let start = rows.strings[row]
+                .front_left(row, &rows.wide)
+                .map(|value| AlignRow::of(row).one_based(value))
+                .ok_or_else(|| internal("a row has no coordinates for a line"))?;
             if row > 0 && view.identity {
                 let (query, others) = rows.sequence.split_at_mut(1);
                 let letters = &mut others[row - 1];
@@ -1511,6 +2292,11 @@ fn display_row_data_set(
                     if letters[index] == query[0][index] && letters[index].is_ascii_alphabetic() {
                         letters[index] = b'.';
                     }
+                }
+            }
+            if row == 0 {
+                if let Some(positions) = decoration.query_positions() {
+                    write_feature_line::<D>(out, map, rows, cur_range, positions);
                 }
             }
             out.extend_from_slice(&rows.labels[row]);
@@ -1523,6 +2309,7 @@ fn display_row_data_set(
                 aln_start,
                 actual_line_len,
                 prev_stop[row],
+                view.html,
             );
             if view.anchored {
                 display_inserts(
@@ -1538,69 +2325,81 @@ fn display_row_data_set(
             }
             prev_stop[row] = end;
         }
-        rows.strings[row].lefts.pop_front();
-        rows.strings[row].rights.pop_front();
+        rows.strings[row].pop_line(row, &mut rows.wide);
     }
     out.push(b'\n');
     Ok(())
 }
 
+/// The feature row of the query positions `from..=to` (0-based) on the line of columns
+/// `line` (`x_PrintFeatures` of row 0), where the feature meets it: the positions clipped to the
+/// query row's (`GetSeqStart`, `GetSeqStop`) and taken to the alignment's columns
+/// (`GetAlnPosFromSeqPos`), `x_SetFeatureInfo`'s string of the alignment's width with the feature's
+/// letter over them, and of it the line's columns after the id and the margin of the rows' starts
+/// (no start is shown). A minus-strand query row has no feature here: PHI-BLAST's queries are
+/// proteins.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2945-2969
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:900-916
+#[cold]
+fn write_feature_line<D: super::pairwise::RowDecoration>(
+    out: &mut Vec<u8>,
+    map: &AlnMap<'_>,
+    rows: &RowData,
+    line: (i64, i64),
+    (from, to): (u32, u32),
+) {
+    if !map.is_positive_strand(0) {
+        return;
+    }
+    let aln_from = i64::from(map.aln_pos_from_seq_pos(0, u64::from(from).max(map.seq_start(0))));
+    let aln_to = i64::from(map.aln_pos_from_seq_pos(0, u64::from(to).min(map.seq_stop(0))));
+    if aln_to < aln_from || !(line.0 <= aln_to && aln_from <= line.1) {
+        return;
+    }
+    out.extend_from_slice(D::FEATURE_ID.as_bytes());
+    add_space(
+        out,
+        (rows.max_id_len + 2 + rows.max_start_len + 2).saturating_sub(D::FEATURE_ID.len()),
+    );
+    out.extend((line.0..=line.1).map(|column| {
+        if (aln_from..=aln_to).contains(&column) {
+            D::FEATURE_CHAR
+        } else {
+            b' '
+        }
+    }));
+    out.push(b'\n');
+}
+
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1594-1627
-/// ```c++
-/// void CDisplaySeqalign::x_DisplaySequenceLine(SAlnRowInfo *alnRoInfo, int row, int prev_stop, CNcbiOstrstream &out)
-/// {
-///     size_t startLen=0;
-///     int start = alnRoInfo->seqStarts[row].front() + 1;  //+1 for 1 based
-///     int end = alnRoInfo->seqStops[row].front() + 1;
-///     int j = alnRoInfo->currPrintSegment;
-///     int actualLineLen = alnRoInfo->currActualLineLen;
-///     //print out sequence line
-///     //adjust space between id and start
-///     CAlignFormatUtil::AddSpace(out, alnRoInfo->maxIdLen-alnRoInfo->seqidArray[row].size() + k_IdStartMargin);
-///     //not to display start and stop number for empty row
-///     if ((j > 0 && end == prev_stop)
-///         || (j == 0 && start == 1 && end == 1)) {
-///         startLen = 0;
-///     } else {
-///         out << start;
-///         startLen=NStr::IntToString(start).size();
-///     }
-///
-///     CAlignFormatUtil::AddSpace(out, alnRoInfo->maxStartLen-startLen + k_StartSequenceMargin);
-///     x_OutputSeq(alnRoInfo->sequence[row], m_AV->GetSeqId(row), j,
-///                 (int)actualLineLen, alnRoInfo->frame[row], row,
-///                 (row > 0 && alnRoInfo->colorMismatch)?true:false,
-///                 alnRoInfo->masked_regions[row], out);
-///     CAlignFormatUtil::AddSpace(out, k_SeqStopMargin);
-///
-///      //not to display stop number for empty row in the middle
-///     if (!(j > 0 && end == prev_stop)
-///         && !(j == 0 && start == 1 && end == 1)) {
-///         out << end;
-///     }
-///     out<<"\n";
-/// }
-/// ```
 /// (`k_IdStartMargin`, `k_StartSequenceMargin` and `k_SeqStopMargin` are 2, showalign.cpp:96-98;
-/// the `size_t` sum `maxStartLen - startLen + 2` is at least 1.)
+/// the `size_t` sum of `maxStartLen` less `startLen`, plus 2, is at least 1.) `html`: the view's
+/// `eHtml` (`View::html`), which `x_OutputSeq` reads for the row's masks only. Inlined into each
+/// instance of its one caller (`display_row_data_set`), as the compiler inlines it into a caller
+/// of one instance: the row lines of every program's outfmt 1 to 4 make no call.
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 fn display_sequence_line(
     out: &mut Vec<u8>,
     rows: &RowData,
     row: usize,
-    start: i32,
-    end: i32,
+    start: i64,
+    end: i64,
     j: i64,
     actual_line_len: usize,
-    prev_stop: i32,
+    prev_stop: i64,
+    html: bool,
 ) {
     add_space(out, rows.max_id_len - rows.labels[row].len() + 2);
     let empty = (j > 0 && end == prev_stop) || (j == 0 && start == 1 && end == 1);
     let start_len = if empty {
         0
     } else {
-        let text = start.to_string();
-        out.extend_from_slice(text.as_bytes());
+        let mut buf = [0u8; 20];
+        let text = crate::report::serial::asn_text::format_i64(start, &mut buf);
+        out.extend_from_slice(text);
         text.len()
     };
     add_space(out, (rows.max_start_len + 2).wrapping_sub(start_len));
@@ -1610,11 +2409,12 @@ fn display_sequence_line(
         j as usize,
         actual_line_len,
         rows.masked[row].map(|(index, frame)| (&rows.masks[index][..], frame)),
-        false,
+        html,
     );
     add_space(out, 2);
     if !empty {
-        out.extend_from_slice(end.to_string().as_bytes());
+        let mut buf = [0u8; 20];
+        out.extend_from_slice(crate::report::serial::asn_text::format_i64(end, &mut buf));
     }
     out.push(b'\n');
 }
@@ -1624,57 +2424,15 @@ fn display_sequence_line(
 /// (`eHtml`) the columns of each mask on the line in a `<font>` span (`mask_spans`,
 /// `write_styled`).
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2486-2541
-/// ```c++
-///     _ASSERT((int)sequence.size() > start);
-///     list<CRange<int> > actualSeqloc;
-///     string actualSeq = sequence.substr(start, len);
-///
-///     if(id.Which() != CSeq_id::e_not_set){
-///         /*only do this for sequence but not for others like middle line,
-///           features*/
-///         ITERATE(TSAlnSeqlocInfoList, iter, loc_list) {
-///             int from=(*iter)->aln_range.GetFrom();
-///             int to=(*iter)->aln_range.GetTo();
-///             int locFrame = (*iter)->seqloc->GetFrame();
-///             if(id.Match((*iter)->seqloc->GetInterval().GetId())
-///                && locFrame == frame){
-///                 bool isFirstChar = true;
-///                 CRange<int> eachSeqloc(0, 0);
-///                 //go through each residule and mask it
-///                 for (int i=max<int>(from, start);
-///                      i<=min<int>(to, start+len -1); i++){
-///                     //store seqloc start for font tag below
-///                     if ((m_AlignOption & eHtml) && isFirstChar){
-///                         isFirstChar = false;
-///                         eachSeqloc.Set(i, eachSeqloc.GetTo());
-///                     }
-///                     ...
-///                     } else if (m_SeqLocChar==eLowerCase){
-///                         actualSeq[i-start]=tolower((unsigned char) actualSeq[i-start]);
-///                     }
-///                     //store seqloc start for font tag below
-///                     if ((m_AlignOption & eHtml)
-///                         && i == min<int>(to, start+len)){
-///                         eachSeqloc.Set(eachSeqloc.GetFrom(), i);
-///                     }
-///                 }
-///                 if(!(eachSeqloc.GetFrom()==0&&eachSeqloc.GetTo()==0)){
-///                     actualSeqloc.push_back(eachSeqloc);
-///                 }
-///             }
-///         }
-///     }
-///
-///     if(actualSeqloc.empty()){//no need to add font tag
-///         ...
-///             out<<actualSeq;
-///         }
-///     } else {//now deal with font tag for mask for html display
-/// ```
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2486-2545
 /// (The row's masks are those of its own sequence with its frame, `prepare_rows`. The
 /// mismatch colours of the first branch need `eColorDifferentBases`, which no BLAST program
 /// sets: blast_format.cpp, survey T4 §1.1.)
+///
+/// Outfmt 0 rows come without masks (their builders lowercase the letters, `HspMasks::lower_row`);
+/// `-html` (T4a2) keeps the lists in a side table indexed like the hits, only under `-html`. The
+/// query-anchored rows (outfmt 1 to 4) come with their masks (`prepare_rows`), under `-html` with
+/// `html` (`View::html`, item T4b of line RG).
 fn output_seq(
     out: &mut Vec<u8>,
     sequence: &[u8],
@@ -1689,18 +2447,10 @@ fn output_seq(
     let Some((masks, row_frame)) = masks else {
         return;
     };
+    lower_masked(&mut out[first..], start as i64, masks, row_frame);
     let mut spans = Vec::new();
-    for &(from, to, _) in masks.iter().filter(|&&(_, _, frame)| frame == row_frame) {
-        let lo = from.max(start as i64);
-        let hi = to.min(start as i64 + len as i64 - 1);
-        let mut column = lo;
-        while column <= hi {
-            if let Some(letter) = out.get_mut(first + (column - start as i64) as usize) {
-                letter.make_ascii_lowercase();
-            }
-            column += 1;
-        }
-        if html {
+    if html {
+        for &(from, to, _) in masks.iter().filter(|&&(_, _, frame)| frame == row_frame) {
             if let Some(span) = mask_span(from, to, start as i64, len as i64) {
                 spans.push(span);
             }
@@ -1713,9 +2463,9 @@ fn output_seq(
 }
 
 /// `eachSeqloc` of a mask of the columns `from..=to` on the line of columns `start..start + len`
-/// (`x_OutputSeq` under `eHtml`, quoted at `output_seq`): its first column on the line, and its
-/// last where the mask ends on the line, else 0 (the `GetTo()` of `CRange<int>(0, 0)`); `None` for
-/// a mask that does not meet the line and for the range `(0, 0)` that NCBI drops: a mask that
+/// (`x_OutputSeq` under `eHtml`, cited at `output_seq`): its first column on the line, and its last
+/// where the mask ends on the line, else 0 (the `GetTo()` of a `CRange<int>` of 0 and 0); `None`
+/// for a mask that does not meet the line and for the range `(0, 0)` that NCBI drops: a mask that
 /// starts at the alignment's first column and does not end on the first line (its letters are in
 /// lower case, without a span), or that covers that column alone.
 fn mask_span(from: i64, to: i64, start: i64, len: i64) -> Option<(i64, i64)> {
@@ -1724,8 +2474,8 @@ fn mask_span(from: i64, to: i64, start: i64, len: i64) -> Option<(i64, i64)> {
     if lo > hi {
         return None;
     }
-    // `i == min<int>(to, start+len)`: only the mask's own last column, `to`, when it lies on the
-    // line (`hi` is below `start + len`).
+    // NCBI's test that `i` equals the smaller (as `int`) of `to` and `start` plus `len`: only the
+    // mask's own last column, `to`, when it lies on the line (`hi` is below `start + len`).
     let last = if to <= hi { to } else { 0 };
     (!(lo == 0 && last == 0)).then_some((lo, last))
 }
@@ -1737,62 +2487,8 @@ fn mask_span(from: i64, to: i64, start: i64, len: i64) -> Option<(i64, i64)> {
 /// at the last letter).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2541-2573
-/// ```c++
-///     } else {//now deal with font tag for mask for html display
-///         bool endTag = false;
-///         bool frontTag = false;
-///         string refStr;
-///         string styledSqLocTmpl = CAlignFormatUtil::MapTemplate(k_DefaultMaskSeqLocTempl,"color",color[m_SeqLocColor]);
-///         for (int i = 0; i < (int)actualSeq.size(); i ++){
-///             bool startStyledOutput = false,stopStyledOutput = false;
-///             for (list<CRange<int> >::iterator iter=actualSeqloc.begin();
-///                  iter!=actualSeqloc.end(); iter++){
-///                 int from = (*iter).GetFrom() - start;
-///                 int to = (*iter).GetTo() - start;
-///                 //start tag
-///                 if(from == i){
-///                     frontTag = true;
-///                 }
-///                 if(to == i && to > 0){
-///                     endTag = true;
-///                 }
-///             }
-///             startStyledOutput = frontTag;
-///             stopStyledOutput = endTag && frontTag;
-///             bool isStyled = s_ProcessStyledContent(actualSeq,i,startStyledOutput,stopStyledOutput,styledSqLocTmpl ,refStr,out);
-///             if(!isStyled) out<<actualSeq[i];
-///             if(endTag && frontTag){
-///                 endTag = false;
-///                 frontTag = false;
-///             }
-///         }
-///     }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:374-387
-/// ```c++
-/// static bool s_ProcessStyledContent(string& seq, int currIndex, bool startStyledOutput, bool stopStyledOutput, string tmpl,string &styledSeqStr,CNcbiOstream& out)
-/// {
-///     bool isStyled = false;
-///     if(startStyledOutput || (!styledSeqStr.empty() && !stopStyledOutput)){
-/// 	    styledSeqStr += seq[currIndex];
-///         isStyled = true;
-///     }
-///     if(!styledSeqStr.empty() && (stopStyledOutput || currIndex == (int)seq.size() - 1) ) {
-///         styledSeqStr = CAlignFormatUtil::MapTemplate(tmpl,"alndata",styledSeqStr);
-///         out << styledSeqStr;
-///         styledSeqStr = "";
-///     }
-///     return isStyled;
-/// }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:93,111,163
-/// ```c++
-/// static const char* color[]={"#000000", "#808080", "#FF0000"};
-/// ...
-/// static const char* k_DefaultMaskSeqLocTempl = "<font color=\"<@color@>\"><@alndata@></font>";
-/// ...
-///     m_SeqLocColor = eBlack;
-/// ```
 /// (The letters hold no `<@`, so the template's one replacement is the letters.)
 fn write_styled(out: &mut Vec<u8>, letters: &[u8], start: i64, spans: &[(i64, i64)]) {
     const OPEN: &[u8] = b"<font color=\"#000000\">";
@@ -1835,7 +2531,7 @@ fn write_styled(out: &mut Vec<u8>, letters: &[u8], start: i64, spans: &[(i64, i6
 #[derive(Clone, Copy)]
 struct Insert {
     aln_start: i64,
-    seq_start: u32,
+    seq_start: u64,
     insert_len: u32,
 }
 
@@ -1843,64 +2539,12 @@ struct Insert {
 /// this line, then for each round of `x_DoFills` a line of bars and a line of letters.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1629-1677
-/// ```c++
-///     list<string> inserts;
-///     string insertPosString;  //the one with "\" to indicate insert
-///     TSInsertInformationList insertList;
-///     int j = alnRoInfo->currPrintSegment;
-///     CAlnMap::TSignedRange curRange = alnRoInfo->currRange;
-///     x_GetInserts(insertList, alnRoInfo->insertAlnStart[row],
-///                                  alnRoInfo->insertStart[row], alnRoInfo->insertLength[row],
-///                                  j + (int)m_LineLen);
-///     x_FillInserts(row, curRange, j, inserts, insertPosString, insertList);
-///     bool insertAlready = false;
-///     for(list<string>::iterator iter = inserts.begin();
-///         iter != inserts.end(); iter ++){
-///         if(!insertAlready){
-///             ...
-///             int base_margin = alnRoInfo->maxIdLen + k_IdStartMargin + alnRoInfo->maxStartLen + k_StartSequenceMargin;
-///             ...
-///             CAlignFormatUtil::AddSpace(out, base_margin);
-///             out << insertPosString<<"\n";
-///         }
-///         ...
-///         int base_margin = alnRoInfo->maxIdLen + k_IdStartMargin + alnRoInfo->maxStartLen + k_StartSequenceMargin;
-///         ...
-///         CAlignFormatUtil::AddSpace(out, base_margin);
-///         out<<*iter<<"\n";
-///         insertAlready = true;
-///     }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3099-3120
-/// ```c++
-///     while(!insert_aln_start.empty()
-///           && (int)insert_aln_start.front() < line_aln_stop){
-///         CRef<SInsertInformation> insert(new SInsertInformation);
-///         insert->aln_start = insert_aln_start.front() - 1;
-///         //Need to minus one as we are inserting after this position
-///         insert->seq_start = insert_seq_start.front();
-///         insert->insert_len = insert_length.front();
-///         insert_list.push_back(insert);
-///         insert_aln_start.pop_front();
-///         insert_seq_start.pop_front();
-///         insert_length.pop_front();
-///     }
-/// ```
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3076-3096
-/// ```c++
-///     string line(aln_range.GetLength(), ' ');
-///
-///     ITERATE(TSInsertInformationList, iter, insert_list){
-///         int from = (*iter)->aln_start;
-///         line[from - aln_start + 1] = '\\';
-///     }
-///     insert_pos_string = line;
-///     //this is the line with "\" right after each insert position
-///
-///     //here fills the insert sequence
-///     x_DoFills(row, aln_range, aln_start, insert_list, inserts);
-/// ```
+/// Inlined into each instance of its one caller (`display_row_data_set`), as
+/// `display_sequence_line`.
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 fn display_inserts(
     out: &mut Vec<u8>,
     map: &AlnMap<'_>,
@@ -1913,17 +2557,14 @@ fn display_inserts(
 ) -> io::Result<()> {
     let line_aln_stop = aln_start + line_length as i64;
     let mut insert_list = Vec::new();
-    let queue = &mut rows.strings[row].inserts;
-    while let Some(&(aln, seq_start, insert_len)) = queue.front() {
-        if i64::from(aln as i32) >= line_aln_stop {
-            break;
-        }
+    while let Some((aln, seq_start, insert_len)) =
+        rows.strings[row].pop_insert_before(row, line_aln_stop, &mut rows.wide)
+    {
         insert_list.push(Insert {
             aln_start: i64::from(aln.wrapping_sub(1) as i32),
             seq_start,
             insert_len,
         });
-        queue.pop_front();
     }
     let mut line = vec![b' '; actual_line_len];
     for insert in &insert_list {
@@ -1959,14 +2600,8 @@ fn display_inserts(
 /// at `index == line.len()`, where NCBI's write changes no byte of the line.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3089 (`x_FillInserts`)
-/// ```c++
-///         line[from - aln_start + 1] = '\\';
-/// ```
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3050 and 3060
 /// (`x_DoFills`, both branches)
-/// ```c++
-///                 bar[curInsertAlnStart-aln_start+1] = '|';
-/// ```
 /// Both strings hold `aln_range.GetLength()` bytes, and `x_GetInserts` takes an insertion whose
 /// alignment start is below the line's end, so the index is at most the length. It is the length
 /// for an insertion after the last column of the alignment's last line: a row that ends with an
@@ -1989,57 +2624,11 @@ fn column(line: &mut [u8], index: i64) -> io::Result<Option<&mut u8>> {
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3031-3073
-/// ```c++
-/// void CDisplaySeqalign::x_DoFills(int row, CAlnMap::TSignedRange& aln_range,
-///                                  int  aln_start,
-///                                  TSInsertInformationList& insert_list,
-///                                  list<string>& inserts) const {
-///     if(!insert_list.empty()){
-///         string bar(aln_range.GetLength(), ' ');
-///
-///         string seq;
-///         TSInsertInformationList leftOverInsertList;
-///         bool isFirstInsert = true;
-///         int curInsertAlnStart = 0;
-///         int prvsInsertAlnEnd = 0;
-///
-///         //go through each insert and fills the seq if it can
-///         //be filled on the same line.  If not, go to the next line
-///         NON_CONST_ITERATE(TSInsertInformationList, iter, insert_list) {
-///             curInsertAlnStart = (*iter)->aln_start;
-///             //always fill the first insert.  Also fill if there is enough space
-///             if(isFirstInsert || curInsertAlnStart - prvsInsertAlnEnd >= 1){
-///                 bar[curInsertAlnStart-aln_start+1] = '|';
-///                 int seqStart = (*iter)->seq_start;
-///                 int seqEnd = seqStart + (*iter)->insert_len - 1;
-///                 string newInsert;
-///                 newInsert = m_AV->GetSeqString(newInsert, row, seqStart,
-///                                                seqEnd);
-///                 prvsInsertAlnEnd = s_AdjustInsert(seq, newInsert,
-///                                                   curInsertAlnStart, aln_start);
-///                 isFirstInsert = false;
-///             } else { //if no space, save the chunk and go to next line
-///                 bar[curInsertAlnStart-aln_start+1] = '|';
-///                 //indicate insert goes to the next line
-///                 prvsInsertAlnEnd += x_AddBar(seq, curInsertAlnStart, aln_start);
-///                 //May need to add a bar after the current insert sequence
-///                 //to indicate insert goes to the next line.
-///                 leftOverInsertList.push_back(*iter);
-///             }
-///         }
-///         //save current insert.  Note that each insert has a bar and sequence
-///         //below it
-///         inserts.push_back(bar);
-///         inserts.push_back(seq);
-///         //here recursively fill the chunk that don't have enough space
-///         x_DoFills(row, aln_range, aln_start, leftOverInsertList, inserts);
-///     }
-///
-/// }
-/// ```
 /// (The recursion as a loop.) The letters of an insertion are not masked; they are the row's
 /// (`GetSeqString`: reverse-complemented on a minus-strand row, translated on a row of width 3,
-/// whose insertion's length is in nucleotides).
+/// whose insertion's length is in nucleotides). Inlined into `display_inserts` (and thus into
+/// each instance of `display_row_data_set`), matching the compiler's single-instance inlining.
+#[inline(always)]
 fn do_fills(
     map: &AlnMap<'_>,
     row: usize,
@@ -2063,7 +2652,7 @@ fn do_fills(
             }
             if is_first_insert || cur_insert_aln_start - prvs_insert_aln_end >= 1 {
                 new_insert.clear();
-                let seq_end = insert.seq_start + insert.insert_len - 1;
+                let seq_end = insert.seq_start + u64::from(insert.insert_len) - 1;
                 map.seq_string(row, insert.seq_start, seq_end, sequences, &mut new_insert)?;
                 prvs_insert_aln_end =
                     adjust_insert(&mut seq, &new_insert, cur_insert_aln_start, aln_start);
@@ -2081,21 +2670,6 @@ fn do_fills(
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2980-2992
-/// ```c++
-/// static int x_AddBar(string& seq, int insert_alnpos, int aln_start){
-///     int end = (int)seq.size() -1 ;
-///     int barPos = insert_alnpos - aln_start + 1;
-///     string addOn;
-///     if(barPos - end > 1){
-///         string spacer(barPos - end - 1, ' ');
-///         addOn += spacer + "|";
-///     } else if (barPos - end == 1){
-///         addOn += "|";
-///     }
-///     seq += addOn;
-///     return max<int>((barPos - end), 0);
-/// }
-/// ```
 fn add_bar(seq: &mut Vec<u8>, insert_alnpos: i64, aln_start: i64) -> i64 {
     let end = seq.len() as i64 - 1;
     let bar_pos = insert_alnpos - aln_start + 1;
@@ -2109,34 +2683,6 @@ fn add_bar(seq: &mut Vec<u8>, insert_alnpos: i64, aln_start: i64) -> i64 {
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3003-3029
-/// ```c++
-/// static int s_AdjustInsert(string& cur_insert, string& new_insert,
-///                           int insert_alnpos, int aln_start)
-/// {
-///     int insertEnd = 0;
-///     int curInsertSize = (int)cur_insert.size();
-///     int insertLeftSpace = insert_alnpos - aln_start - curInsertSize + 2;
-///     //plus2 because insert is put after the position
-///     if(curInsertSize > 0){
-///         _ASSERT(insertLeftSpace >= 2);
-///     }
-///     int newInsertSize = (int)new_insert.size();
-///     if(insertLeftSpace - newInsertSize >= 1){
-///         //can insert with the end position right below the bar
-///         string spacer(insertLeftSpace - newInsertSize, ' ');
-///         cur_insert += spacer + new_insert;
-///
-///     } else { //Need to insert beyond the insert postion
-///         if(curInsertSize > 0){
-///             cur_insert += " " + new_insert;
-///         } else {  //can insert right at the firt position
-///             cur_insert += new_insert;
-///         }
-///     }
-///     insertEnd = aln_start + (int)cur_insert.size() -1 ; //-1 back to string position
-///     return insertEnd;
-/// }
-/// ```
 fn adjust_insert(
     cur_insert: &mut Vec<u8>,
     new_insert: &[u8],
@@ -2161,6 +2707,12 @@ fn adjust_insert(
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_hr2dl;
+#[cfg(test)]
+mod tests_kb12h;
+#[cfg(test)]
+mod tests_ps15b2;
+#[cfg(test)]
 mod tests_t3b;
 #[cfg(test)]
 mod tests_t3c;
@@ -2168,5 +2720,7 @@ mod tests_t3c;
 mod tests_t3c_self;
 #[cfg(test)]
 mod tests_t4a0;
+#[cfg(test)]
+mod tests_t4a1;
 #[cfg(test)]
 mod tests_x2g;

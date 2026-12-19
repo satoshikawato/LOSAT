@@ -17,37 +17,12 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1548,1579-1584
 //! (`CBlastFormat::PrintOneResultSet`, formats 0 to 4)
-//! ```c++
-//!     TMaskedQueryRegions masklocs;
-//!     results.GetMaskedQueryRegions(masklocs);
-//!     ...
-//!     display.SetMasterGeneticCode(m_QueryGenCode);
-//!     display.SetSlaveGeneticCode(m_DbGenCode);
-//!     display.SetSeqLocChar(CDisplaySeqalign::eLowerCase);
-//!     TSeqLocInfoVector subj_masks;
-//!     results.GetSubjectMasks(subj_masks);
-//!     display.SetSubjectMasks(subj_masks);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2100-2101
-//! ```c++
-//!                 avRef->SetGenCode(m_SlaveGeneticCode);
-//!                 avRef->SetGenCode(m_MasterGeneticCode, 0);
-//! ```
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1244-1251
-//! ```c++
-//!     // Mask locations for queries (first elem) and subjects (all other rows)
-//!     vector<TSAlnSeqlocInfoList> masked_regions(rowNum);
-//!     x_FillLocList(masked_regions[0], m_Seqloc);
-//!
-//!     for (int row = 1; row < rowNum; row++) {
-//!         const CSeq_id& id = m_AV->GetSeqId(row);
-//!         x_FillLocList(masked_regions[row], &m_SubjectMasks[id]);
-//!     }
-//! ```
-//! (`x_FillSeqid`, the labels: showalign.cpp:4545-4572, quoted at `query_anchored::fill_seqid`.)
+//! (`x_FillSeqid`, the labels: showalign.cpp:4545-4572, cited at `query_anchored::fill_seqid`.)
 
-use super::blast_engine::ReportDatabase;
 use super::report::{DisplayCode, SubjectLetters};
+use super::seqalign::SeqalignSubjects;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::report::query_anchored::{
@@ -61,10 +36,10 @@ pub(crate) struct AnchoredSequences<'a> {
     pub(crate) query_placements: &'a Placements,
     pub(crate) subjects: &'a [FastaRecord],
     pub(crate) subject_letters: SubjectLetters<'a>,
-    pub(crate) subject_placements: &'a Placements,
-    /// `-db`: the reported sequences (their parsed Seq-ids and OIDs, by rank); `None` for
-    /// `-subject` records.
-    pub(crate) database: Option<ReportDatabase<'a>>,
+    /// The subjects as the Seq-aligns name them (`seqalign::SeqalignSubjects`): the `-subject`
+    /// records with their placements (`SeqalignSubjects::record_offset`), or `-db`'s reported
+    /// sequences (their parsed Seq-ids and OIDs, by rank).
+    pub(crate) names: SeqalignSubjects<'a>,
     pub(crate) show_gis: bool,
     /// The masks of each query (`Mask`), by query index.
     pub(crate) query_masks: Vec<Vec<Mask>>,
@@ -76,18 +51,18 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// A `-subject` record read with `-parse_deflines` that is the query's record
     /// (`subject_is_query_record`, as BLASTN's): its HSPs with the query are one `CAlnMixSeq` of
     /// both rows (`query_anchored::aln_mix`, `fForceTranslation`). A database sequence with the
-    /// query's id is refused before the reports (`refuse_anchored_reports`).
+    /// query's id is refused before the reports (`refuse_pairwise_reports`).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        self.database.is_none()
+        matches!(self.names, SeqalignSubjects::Records { .. })
             && match (self.queries.get(q_idx), self.subjects.get(s_idx as usize)) {
-                (Some(query), Some(subject)) => subject_is_query_record(query, subject),
+                (Some(query), Some(subject)) => subject_is_query_record(query, subject, None),
                 _ => false,
             }
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         query_record_letters(
-            &self.queries[q_idx],
+            crate::report::row_letters::QueryLetters::new(self.queries[q_idx].seq(), None),
             self.query_placements.offset(q_idx),
             from,
             to,
@@ -95,9 +70,9 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
-        let shift = self.subject_placements.offset(s_idx);
+        let shift = self.names.record_offset(q_idx, s_idx);
         let length = self.subject_letters.length(s_idx);
         let end = (to as usize + 1 - shift).min(length);
         let start = (from as usize - shift).min(end);
@@ -108,20 +83,31 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
-        match self.database {
-            Some(database) => database_label(
-                database
-                    .reported
-                    .parsed
-                    .get(rank)
-                    .and_then(Option::as_deref),
-                database.oids.oid(database.reported.ordinals[rank]),
+        match self.names {
+            SeqalignSubjects::Database {
+                ordinals,
+                oids,
+                parsed,
+                ..
+            } => database_label(
+                parsed.get(rank).and_then(Option::as_deref),
+                oids.oid(ordinals[rank]),
                 out,
             ),
-            None => record_label(&self.subjects[rank], self.show_gis, out),
+            SeqalignSubjects::Records { .. } => {
+                record_label(&self.subjects[rank], self.show_gis, out)
+            }
         }
+    }
+
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+        self.queries[q_idx].seq_id()
+    }
+
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+        self.names.seq_id(s_idx as usize)
     }
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {
@@ -141,89 +127,125 @@ impl ReportSequences for AnchoredSequences<'_> {
     }
 }
 
-/// The refusal of the query-anchored formats (outfmt 1 to 4) of a TBLASTX report call, before
-/// its first byte (`run`, its final hits `hits` in report order with record coordinates and their
-/// Seq-aligns' identities `seqalign_identities`, `-sorthits` and `-sorthsps` `sort`): with `-db`, a
-/// reported sequence that NCBI's scope finds as a query of its batch, by its Seq-align id (a
-/// generated `lcl|Query_N`) or, in a description line, by its display id
-/// (`common::database::refuse_query_ids_of_anchored_reports`, as BLASTN's, TBLASTN's and
-/// BLASTX's): NCBI shows the query in its place. With the stream of `report_stream` a call is one
-/// query batch (NCBI's scope is the batch's), so the refusal of a generated id comes after the
-/// reports of the batches before. Under `-parse_deflines` a database sequence with the id of a
-/// query of the run turns that stream off (`TblastxDatabase::reports_may_refuse`), so its refusal
-/// (`common::database::refuse_reported_ids_of_queries`, in the batch loop) comes before the first
-/// batch's reports, as outfmt 0's.
+/// The refusals of a pairwise format of a TBLASTX report call (outfmt 0 to 4), before
+/// any byte of it that is not NCBI's own prefix (the prolog, and with the stream of
+/// `report_stream` the earlier batches) (`run`, its final hits `hits` in report order with record coordinates and their
+/// Seq-aligns' identities `seqalign_identities`, `-sorthits` and `-sorthsps` `sort`): a
+/// description line that shows what LOSAT does not write as NCBI
+/// (`common::database::refuse_described_lines`, line RG-KB item 12 review 1; of the `-subject`
+/// records whose ids `-parse_deflines` read, `records`, `refuse_described_records`, review 2),
+/// and with `-db` a reported sequence whose display id NCBI's scope finds as a query of its batch
+/// (`common::database::refuse_display_ids_of_queries`, as BLASTN's, TBLASTN's and BLASTX's;
+/// line RG item X7-1; the Seq-align ids are checked per batch, `report::query_bioseq::check`):
+/// NCBI shows the query's title in its description line. With the stream of `report_stream` a call is
+/// one query batch (NCBI's scope is the batch's), so the refusal of a generated id comes after the
+/// reports of the batches before, and so does that of a description line that LOSAT refuses and,
+/// under `-parse_deflines`, of a database sequence with the id of a query of the run
+/// (`common::database::refuse_reported_ids_of_queries`, in the batch loop), as outfmt 0's (line RG
+/// series D, D-SO-5).
 ///
 /// A query whose own record is one of its `-subject` records (`-parse_deflines`) has no refusal
 /// here: its section is NCBI's (`query_anchored::aln_mix`), also where NCBI's merge throws, which
 /// ends the report after the query's description table with NCBI's exception
 /// (`query_anchored::write_section`, `cli::NativeError::of_writer`).
-pub(crate) fn refuse_anchored_reports(
+pub(crate) fn refuse_pairwise_reports(
     run: &super::blast_engine::TblastxReportRun<'_>,
     hits: &[super::blast_engine::TblastxHsp],
     seqalign_identities: Option<&[u32]>,
     sort: crate::report::hit_sort::ReportSort,
     num_descriptions: usize,
+    records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> anyhow::Result<()> {
-    let Some(database) = run.database else {
+    if run.database.is_none() && records.is_empty() {
         return Ok(());
-    };
-    let reported = database.reported;
-    let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::new(
-        run.queries,
-        run.archive_spans.to_vec(),
-    );
+    }
+    // The subjects that the report shows in one hit (`db_subject::joins_in_hit`): the reported
+    // database sequences', or the `-subject` records'.
+    let joined: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>] =
+        match run.database {
+            Some(database) => &database.reported.parsed,
+            None => records,
+        };
     let query_hits = |q_idx: usize| {
         let from = hits.partition_point(|hsp| (hsp.hit.q_idx as usize) < q_idx);
         let to = hits.partition_point(|hsp| (hsp.hit.q_idx as usize) <= q_idx);
         from..to.max(from)
     };
-    crate::algorithm::common::database::refuse_query_ids_of_anchored_reports(
-        run.queries.len(),
-        |q_idx| {
-            let mut ranks: Vec<u32> = Vec::new();
-            for hsp in &hits[query_hits(q_idx)] {
-                if !ranks.contains(&hsp.hit.s_idx) {
-                    ranks.push(hsp.hit.s_idx);
-                }
+    let reported_ranks = |q_idx: usize| {
+        let mut ranks: Vec<u32> = Vec::new();
+        for hsp in &hits[query_hits(q_idx)] {
+            if !ranks.contains(&hsp.hit.s_idx) {
+                ranks.push(hsp.hit.s_idx);
             }
-            ranks
-        },
-        |q_idx| {
-            // The rows of the query's hits as the report sorts them (`QueryGroup::sorted`, with
-            // TBLASTX's alignment lengths in nucleotides), each with its Seq-align's identities.
-            let range = query_hits(q_idx);
-            let rows: Vec<crate::report::pairwise::PairwiseHit> = hits[range.clone()]
-                .iter()
-                .zip(range)
-                .map(|(hsp, index)| {
-                    let mut row = crate::report::pairwise::PairwiseHit::from(hsp.hit.clone());
-                    if let Some(identities) = seqalign_identities {
-                        row.seqalign_num_ident = identities[index] as usize;
-                    }
-                    row
-                })
-                .collect();
-            let indexed: Vec<_> = rows.iter().enumerate().collect();
-            Ok(crate::report::x_pairwise_par::QueryGroup::sorted(
-                &indexed,
-                &[],
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(
-                        &reported.parsed,
-                        previous as usize,
-                        s_idx as usize,
-                    )
-                },
-                sort,
-                true,
-            )
-            .map_or_else(Vec::new, |group| group.described(num_descriptions).to_vec()))
-        },
+        }
+        ranks
+    };
+    let described = |q_idx: usize| {
+        // The rows of the query's hits as the report sorts them (`QueryGroup::sorted`, with
+        // TBLASTX's alignment lengths in nucleotides), each with its Seq-align's identities.
+        let range = query_hits(q_idx);
+        let rows: Vec<crate::report::pairwise::PairwiseHit> = hits[range.clone()]
+            .iter()
+            .zip(range)
+            .map(|(hsp, index)| {
+                let mut row = crate::report::pairwise::PairwiseHit::from(hsp.hit.clone());
+                if let Some(identities) = seqalign_identities {
+                    row.seqalign_num_ident = identities[index] as i64;
+                }
+                row
+            })
+            .collect();
+        let indexed: Vec<_> = rows.iter().enumerate().collect();
+        Ok(crate::report::x_pairwise_par::QueryGroup::sorted(
+            &indexed,
+            &[],
+            |previous, s_idx| {
+                crate::report::db_subject::rank_joins_in_hit(
+                    joined,
+                    previous as usize,
+                    s_idx as usize,
+                )
+            },
+            sort,
+            (true, &[]),
+        )
+        .map_or_else(Vec::new, |group| group.described(num_descriptions).to_vec()))
+    };
+    // TBLASTX's subjects are nucleotide sequences; the refusals name the running application.
+    let program = run.args.app().name();
+    let Some(database) = run.database else {
+        return crate::algorithm::common::database::refuse_described_records(
+            run.queries.len(),
+            reported_ranks,
+            described,
+            records,
+            false,
+            program,
+        );
+    };
+    let reported = database.reported;
+    let oid_of = |rank: u32| database.oids.oid(reported.ordinals[rank as usize]);
+    crate::algorithm::common::database::refuse_described_lines(
+        run.queries.len(),
+        reported_ranks,
+        described,
         &reported.parsed,
-        |rank| database.oids.oid(reported.ordinals[rank as usize]),
-        |q_idx| scopes.of_query(q_idx),
-        scopes.generated(),
-        "TBLASTX",
+        |rank| reported.loads.load(rank as usize),
+        oid_of,
+        false,
+        program,
+    )?;
+    let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::new(
+        run.queries,
+        run.archive_spans.to_vec(),
+    );
+    crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
+        0..run.queries.len(),
+        reported_ranks,
+        described,
+        &reported.parsed,
+        oid_of,
+        (run.query_scopes, &scopes),
+        program,
     )
 }

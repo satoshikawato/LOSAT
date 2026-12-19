@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Focused tests for the pure-Rust runtime boundary checker.
 
-NCBI references:
-- ncbi-blast/c++/src/algo/blast/core/blast_hits.c:1379-1381
-  qsort(..., ScoreCompareHSPs);
-- ncbi-blast/c++/src/algo/blast/core/link_hsps.c:483-486
-  qsort(..., s_RevCompareHSPsTbx);
+NCBI references (598d8ae6):
+- c++/src/algo/blast/core/blast_hits.c:1379-1381
+  Sorts the HSP array with `qsort` using `ScoreCompareHSPs`.
+- c++/src/algo/blast/core/link_hsps.c:483-486
+  Sorts the TBLASTX HSP list with `qsort` using `s_RevCompareHSPsTbx`.
 
 The tests freeze LOSAT's ownership boundary around those external calls; they
 do not reproduce or alter NCBI sorting behavior.
@@ -107,6 +107,28 @@ pub fn program_name() -> &'static str { "blastn" }
 
         self.assertEqual(report.findings, [])
 
+    def test_clap_command_builder_is_not_a_subprocess(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_fixture(
+                root,
+                """
+fn parser() -> clap::Command {
+    let _ = clap::builder::Command::new("alone");
+    clap::Command::new("losat")
+}
+fn launch() {
+    let _ = std::process::Command::new("blastn");
+}
+""",
+            )
+            report = boundary.audit_repository(root, metadata=empty_metadata())
+
+        keys = {finding.key for finding in report.findings}
+        self.assertEqual(
+            keys, {("rust.production_subprocess", "LOSAT/src/lib.rs", "Command::new@launch")}
+        )
+
     def test_removed_qsort_adapter_names_and_paths_are_zero_state_findings(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -158,8 +180,7 @@ pub fn program_name() -> &'static str { "blastn" }
             {finding.key for finding in report.findings},
         )
 
-    # NCBI reference: c++/src/algo/blast/api/prelim_stage.cpp:145-188
-    # (*thread)->Run(); (*thread)->Join(&result);
+    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
     # Only the reviewed Rust CRT startup is accepted; an added native route fails.
     def test_reviewed_wasi_crt_is_exact_and_cannot_hide_added_code(self) -> None:
         source = (Path(__file__).resolve().parents[1] / "build.rs").read_text()
@@ -209,6 +230,81 @@ host_c = { package = "libc", version = "0.2" }
             ),
             {finding.key for finding in report.findings},
         )
+
+    def test_reviewed_libc_call_admits_only_its_call_file_and_dependency(self) -> None:
+        path, function, call, dependency = boundary.REVIEWED_LIBC_CALL
+        manifest = """[package]
+name = "losat"
+version = "0.1.0"
+edition = "2021"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
+"""
+        native = ("cargo.native_dependency", "LOSAT/Cargo.toml", dependency)
+
+        def audit(sources: dict[str, str]) -> boundary.AuditReport:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write_fixture(root, "")
+                (root / "LOSAT" / "Cargo.toml").write_text(manifest, encoding="utf-8")
+                for rel, source in sources.items():
+                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (root / rel).write_text(source, encoding="utf-8")
+                return boundary.audit_repository(root, metadata=empty_metadata())
+
+        reviewed = f"fn {function}() {{\n    unsafe {{\n        {call};\n    }}\n}}\n"
+        report = audit({path: reviewed})
+        self.assertEqual([], report.findings)
+        self.assertIn(
+            ("rust.reviewed_libc_call", path, call),
+            {(o.kind, o.path, o.symbol) for o in report.observations},
+        )
+        # Another libc call in the reviewed file, the call twice, the call in another file, or
+        # the dependency without the call stays a finding.
+        extra = audit({path: reviewed + "fn more() { unsafe { libc::raise(libc::SIGXFSZ); } }\n"})
+        self.assertEqual(
+            {("rust.libc_call", path, "raise"), ("rust.libc_call", path, "SIGXFSZ")},
+            {finding.key for finding in extra.findings},
+        )
+        with self.assertRaisesRegex(RuntimeError, "not exact"):
+            audit({path: reviewed + reviewed.replace(function, "again")})
+        moved = audit({"LOSAT/src/other.rs": reviewed})
+        self.assertIn(native, {finding.key for finding in moved.findings})
+        self.assertIn(("rust.libc_call", "LOSAT/src/other.rs", "signal"), {f.key for f in moved.findings})
+        self.assertEqual([native], [finding.key for finding in audit({}).findings])
+
+        def keys(report: boundary.AuditReport) -> set[tuple[str, str, str]]:
+            return {finding.key for finding in report.findings}
+
+        # Every other form of libc use stays a finding while the reviewed call is present: an
+        # import (braced, glob or renamed), `extern crate`, a spaced path, in another file or in
+        # the reviewed file itself.
+        other = "LOSAT/src/other.rs"
+        bypasses = {
+            "use libc::{getpid};\nfn f() { unsafe { getpid(); } }\n": "libc",
+            "use libc::*;\nfn f() { unsafe { kill(0, 9); } }\n": "libc",
+            "use libc as c;\nfn f() { unsafe { c::getpid(); } }\n": "libc",
+            "extern crate libc as c;\nfn f() { unsafe { c::getpid(); } }\n": "libc",
+            "fn f() { unsafe { libc :: getpid(); } }\n": "getpid",
+            "fn f() { unsafe { ::libc::getpid(); } }\n": "getpid",
+        }
+        for source, symbol in bypasses.items():
+            with self.subTest(source=source):
+                self.assertEqual({("rust.libc_call", other, symbol)}, keys(audit({path: reviewed, other: source})))
+                self.assertEqual({("rust.libc_call", path, symbol)}, keys(audit({path: reviewed + source})))
+        # The call outside its function's body (in another function, after it at module scope,
+        # or in the function after a bodiless declaration of its name) or only inside a string
+        # literal is not the reviewed call.
+        elsewhere = f"fn {function}() {{}}\nfn later() {{\n    for _ in 0..2 {{\n        unsafe {{ {call}; }}\n    }}\n}}\n"
+        in_string = f'fn {function}() {{\n    let _ = "{call}";\n}}\n'
+        declared = f"trait T {{ fn {function}(); }}\nfn other() {{ unsafe {{ {call}; }} }}\n"
+        for source in (reviewed.replace(function, "other"), elsewhere, in_string, declared):
+            with self.subTest(source=source):
+                report = audit({path: source})
+                self.assertIn(native, keys(report))
+                self.assertNotIn("rust.reviewed_libc_call", {o.kind for o in report.observations})
+                self.assertIn(("rust.libc_call", path, "signal"), keys(report))
 
     def test_unknown_and_stale_entries_fail_exact_production_inventory(self) -> None:
         finding = boundary.Finding(

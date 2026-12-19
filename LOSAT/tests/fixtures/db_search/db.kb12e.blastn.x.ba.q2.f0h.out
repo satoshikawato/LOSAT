@@ -1,0 +1,181 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: x_b.fa; x_a.fa
+Masked using: 'dust', options: 'window=64; level=20; linker=1'
+           2 sequences; 1,660 total letters
+
+
+
+<b>Query=</b> q1 query
+
+Length=730
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB111111.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB111111.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB111111.1 </a>a                                                          <a href=#1234>665</a>     0.0  
+
+
+><a title="Show report for AB111111.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB111111.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB111111.1</a><a name=1234></a> a
+Length=830
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  371  TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  430
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  60
+
+Query  431  TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAG<font color="#000000">aaaaaaaaaaaaaaaaaaaa</font>  490
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAG<font color="#000000">aaaaaaaaaaaaaaaaaaaa</font>  120
+
+Query  491  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>GATCCTCGCCGAAGTTAGGA  550
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>GATCCTCGCCGAAGTTAGGA  180
+
+Query  551  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  610
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  240
+
+Query  611  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  670
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  300
+
+Query  671  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  730
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  360
+
+
+ Score = 592 bits (320),  Expect = 7e-173
+ Identities = 320/320 (100%), Gaps = 0/320 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGCTGTAATGCGATGCTCTTGACAGGGCACTCGACTACGTCGATAAGTTTTGGCTTCTGA  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  511  CGCTGTAATGCGATGCTCTTGACAGGGCACTCGACTACGTCGATAAGTTTTGGCTTCTGA  570
+
+Query  61   TACTTGAGCCTTAGCGCCTCGACATATCCTTCCAAACTTATCCGTGTAAGTTTGAGG<font color="#000000">aaa</font>  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  571  TACTTGAGCCTTAGCGCCTCGACATATCCTTCCAAACTTATCCGTGTAAGTTTGAGG<font color="#000000">aaa</font>  630
+
+Query  121  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  631  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>  690
+
+Query  181  GGGACATCGGACAACTCGAGATATTCATTTCGAACAGGCCTGTAGACCGAAAGAATTCTT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  691  GGGACATCGGACAACTCGAGATATTCATTTCGAACAGGCCTGTAGACCGAAAGAATTCTT  750
+
+Query  241  CTAAGTCTTCCAAACTGGGCGAGGATAAACTCCCCGCGTACGTTTCCCACTGGTCTAAAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  751  CTAAGTCTTCCAAACTGGGCGAGGATAAACTCCCCGCGTACGTTTCCCACTGGTCTAAAT  810
+
+Query  301  ACAGGACGTGAACGTAGTTC  320
+            ||||||||||||||||||||
+Sbjct  811  ACAGGACGTGAACGTAGTTC  830
+
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  371  TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  430
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  60
+
+Query  431  TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAG<font color="#000000">aaaaaaaaaaaaaaaaaaaa</font>  490
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAG<font color="#000000">aaaaaaaaaaaaaaaaaaaa</font>  120
+
+Query  491  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>GATCCTCGCCGAAGTTAGGA  550
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>GATCCTCGCCGAAGTTAGGA  180
+
+Query  551  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  610
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  240
+
+Query  611  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  670
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  300
+
+Query  671  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  730
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  360
+
+
+ Score = 592 bits (320),  Expect = 7e-173
+ Identities = 320/320 (100%), Gaps = 0/320 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGCTGTAATGCGATGCTCTTGACAGGGCACTCGACTACGTCGATAAGTTTTGGCTTCTGA  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  511  CGCTGTAATGCGATGCTCTTGACAGGGCACTCGACTACGTCGATAAGTTTTGGCTTCTGA  570
+
+Query  61   TACTTGAGCCTTAGCGCCTCGACATATCCTTCCAAACTTATCCGTGTAAGTTTGAGG<font color="#000000">aaa</font>  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  571  TACTTGAGCCTTAGCGCCTCGACATATCCTTCCAAACTTATCCGTGTAAGTTTGAGG<font color="#000000">aaa</font>  630
+
+Query  121  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  631  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>  690
+
+Query  181  GGGACATCGGACAACTCGAGATATTCATTTCGAACAGGCCTGTAGACCGAAAGAATTCTT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  691  GGGACATCGGACAACTCGAGATATTCATTTCGAACAGGCCTGTAGACCGAAAGAATTCTT  750
+
+Query  241  CTAAGTCTTCCAAACTGGGCGAGGATAAACTCCCCGCGTACGTTTCCCACTGGTCTAAAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  751  CTAAGTCTTCCAAACTGGGCGAGGATAAACTCCCCGCGTACGTTTCCCACTGGTCTAAAT  810
+
+Query  301  ACAGGACGTGAACGTAGTTC  320
+            ||||||||||||||||||||
+Sbjct  811  ACAGGACGTGAACGTAGTTC  830
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1171578
+
+
+  Database: x_b.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Dec 1, 2026  3:13 PM
+  Number of letters in database: 830
+  Number of sequences in database:  1
+
+  Database: x_a.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Dec 1, 2026  3:13 PM
+  Number of letters in database: 830
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

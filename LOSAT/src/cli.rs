@@ -1,55 +1,40 @@
-//! Public CLI v2 boundary. Clap's double-dash representation is internal only.
+//! Public CLI v2 boundary: LOSAT's command line, `losat <program> <words>`, whose programs read
+//! their arguments with NCBI's argument reader (`reader`) into their own options (`Commands`).
 
+use crate::blastinput::ncbi_environment::DiagTarget;
+use crate::ncbi_app::args::Refusal;
+use crate::wording::{DATABASE_ERROR, ENGINE_ERROR, OPTIONS_ERROR, QUERY_OPTIONS_ERROR};
 use std::{ffi::OsString, fmt};
 
-use clap::{error::ErrorKind, CommandFactory, Parser, Subcommand};
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
-// ```c++
-//     static const string kProgram("blastx");
-//     arg.Reset(new CProgramDescriptionArgs(kProgram,
-//                                   "Translated Query-Protein Subject BLAST"));
-// ```
-use crate::algorithm::{blastn, blastp, blastx, psiblast, rpsblast, rpstblastn, tblastn, tblastx};
+use crate::algorithm::{
+    blastn, blastp, blastx, deltablast, psiblast, rpsblast, rpstblastn, tblastn, tblastx,
+};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46,51,75
-// ```c++
-// const string kArgQuery("query");
-// const string kArgSubject("subject");
-// const string kArgNumThreads("num_threads");
-// ```
 // LOSAT retains its program subcommand; search parameter names are NCBI names.
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3815-3826
-// ```c++
-// string& CArgDescriptions::PrintUsage(string& str, bool detailed) const
-// {
-//     CPrintUsage x(*this);
-//     list<string> arr;
-//
-//     // SYNOPSIS
-//     arr.push_back("USAGE");
-//     x.AddSynopsis(arr, m_UsageName, "    ");
-//
-//     // DESCRIPTION
-//     arr.push_back(kEmptyStr);
-//     x.AddDescription(arr, detailed);
-// ```
-// `-help` and `-h` open with NCBI's two headings, `USAGE` and `DESCRIPTION`: tools that call
-// BLAST+ look for them (BRIG takes a `blastn -help` that prints `USAGE` as BLAST+ found).
-// The options follow in clap's layout.
-const NCBI_HELP_TEMPLATE: &str = "USAGE\n  {usage}\n\nDESCRIPTION\n   {about}\n\n{all-args}";
-
-/// The top level's `-help`: NCBI's headings, and what the entry names need.
-const LOSAT_HELP_TEMPLATE: &str =
-    "USAGE\n  {usage}\n\nDESCRIPTION\n   {about}\n\n{all-args}\n\n{after-help}";
-
 pub use crate::utils::entry_names::{entry_argv, ENTRY_NAMES};
 
 // What the `losat` binary runs; the crate's root re-exports `main_entry` for it.
 pub(crate) mod main_entry;
 
+// NCBI's argument reader of the programs that read their arguments into their options.
+pub(crate) mod reader;
+pub use reader::ArgvError;
+
+// NCBI's buffers of a report stream (`NcbiStdio`, `NcbiBuffer`).
+mod stdio_buffer;
+pub use stdio_buffer::{largest_block, NcbiBuffer, NcbiStdio, Written, NCBI_BUFSIZ};
+
+// The process's standard output and standard error with no buffer of Rust's, under the command
+// line's writers.
+mod standard_output;
+pub(crate) use standard_output::{
+    closed_at_start, first_directory, standard_error, standard_output,
+};
+
 /// The words that ask for `install_shims`: `-install-shims` is how the top level's `-help` shows
-/// it (`render_message` writes long options with one dash).
+/// it.
 pub const INSTALL_SHIMS_WORDS: [&str; 2] = ["--install-shims", "-install-shims"];
 
 /// `losat --install-shims [DIR]`: makes the `ENTRY_NAMES` in `DIR` (default: the directory of
@@ -153,44 +138,39 @@ fn make_shim(_: &std::path::Path, _: bool, _: &std::path::Path) -> std::io::Resu
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-/// The `-outfmt` help that every search program shows (`blastn`, `blastp`, `blastx`, `tblastn`,
-/// `tblastx`, `psiblast`, `rpsblast`): the formats the program writes (`written`, from the
-/// README's "Output formats" tables), the ones that take a field list (`fields`), and the
-/// default fields. `note` closes the sentence with what differs for `-in_pssm`, or is empty.
-/// `rpstblastn` shows NCBI's frozen text instead.
-pub(crate) fn outfmt_help(written: &str, fields: &str, note: &str) -> String {
-    format!(
-        "Output format. Written: {written}{note}. Formats {fields} take a field list, for example \
-         -outfmt \"6 qseqid sseqid evalue\"; without one they write qaccver saccver pident length \
-         mismatch gapopen qstart qend sstart send evalue bitscore"
-    )
-}
-
-/// What a program that `main_entry` runs before clap reads the command line (the programs of
-/// `ENTRY_NAMES` that are not a `Commands` variant: they read their words with NCBI's argument
-/// reader, `ncbi_app`) says about itself in the top level's `-help`: NCBI's DESCRIPTION line of
-/// the program (its first line; `convert2blastmask`'s continues in NCBI's text).
-fn entry_program_description(name: &str) -> &'static str {
-    match name {
+/// What a program that `main_entry` runs before `cli::reader` reads the command line (the
+/// programs of `ENTRY_NAMES` that are not a `Commands` variant: they read their words with NCBI's
+/// argument reader, `ncbi_app`) says about itself in the top level's `-help`: NCBI's DESCRIPTION
+/// line of the program (its first line; `convert2blastmask`'s continues in NCBI's text), in LOSAT's
+/// words (`blast_formatter`'s names its version, `wording::losat_text`).
+fn entry_program_description(name: &str) -> std::borrow::Cow<'static, str> {
+    std::borrow::Cow::Borrowed(match name {
+        "blast_formatter" => return crate::wording::losat_text(crate::blast_formatter::description()),
         "blastdbcmd" => "BLAST database client",
         "dustmasker" => "Low complexity region masker based on Symmetric DUST algorithm",
         "segmasker" => "Low complexity region masker based on the SEG algorithm",
+        "windowmasker" => "Window based sequence masker",
         "convert2blastmask" => {
             "Convert masking information in lower-case masked FASTA input to file formats suitable for makeblastdb"
         }
+        "makembindex" => "Create a BLAST database index.",
+        "makeprofiledb" => "Application to create databases for rpsblast, cobalt and deltablast",
+        "blastdb_aliastool" => "Application to create BLAST database aliases",
+        "blastdbcheck" => "BLAST database integrity and validity checking application",
+        "cleanup-blastdb-volumes.py" => "Remove needless BLAST database volumes.",
         _ => "",
-    }
+    })
 }
 
 /// The `after_help` of the top level: the programs that `losat NAME` runs and `Commands` does not
-/// list (derived from `ENTRY_NAMES` and the subcommands of `Commands`, so that a new name shows
-/// up), and the shims. No NCBI counterpart.
+/// list (derived from `ENTRY_NAMES` and `is_program`, so that a new name shows up), and the shims.
+/// No NCBI counterpart.
 fn top_level_after_help() -> &'static str {
     static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     TEXT.get_or_init(|| {
         let others: Vec<&str> = ENTRY_NAMES
             .into_iter()
-            .filter(|name| !<Commands as clap::Subcommand>::has_subcommand(name))
+            .filter(|name| !is_program(name))
             .collect();
         let width = others.iter().map(|name| name.len()).max().unwrap_or(0);
         let mut text = String::new();
@@ -209,899 +189,299 @@ fn top_level_after_help() -> &'static str {
     })
 }
 
-#[derive(Parser, Debug)]
-#[command(
-    name = "losat",
-    version,
-    about = "Pure-Rust pairwise alignment that matches NCBI BLAST+ on LOSAT's test fixtures, with genetic-code exceptions",
-    help_template = LOSAT_HELP_TEMPLATE,
-    after_help = top_level_after_help()
-)]
+// No NCBI counterpart: `losat <program>` names the program (NCBI has one executable per program).
+/// LOSAT's command line, `losat <program> <words>`: the options of its program.
+#[derive(Debug)]
 pub struct Cli {
-    #[command(subcommand)]
     pub command: Commands,
 }
 
-#[derive(Subcommand, Debug)]
+#[cfg(test)]
+impl Cli {
+    /// BLASTN's arguments of a command line that names blastn (the tests' argv).
+    pub(crate) fn blastn(self) -> blastn::BlastnArgs {
+        match self.command {
+            Commands::Blastn(args) => args,
+            command => panic!("not blastn: {command:?}"),
+        }
+    }
+}
+
+/// The options of the program that a command line runs, one variant for each program on the
+/// reader's table (`reader::tool`), in its order: each read from NCBI's arguments by its type's
+/// `from_args` (`reader::options`, line RG DECISIONS K4i-3-1).
+#[derive(Debug, Clone)]
 pub enum Commands {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
-    // ```c++
-    //     static const string kProgram("blastx");
-    //     arg.Reset(new CProgramDescriptionArgs(kProgram,
-    //                                   "Translated Query-Protein Subject BLAST"));
-    // ```
-    /// Translated nucleotide query vs protein subject (blastx)
-    #[command(help_template = NCBI_HELP_TEMPLATE)]
     Blastx(blastx::BlastxArgs),
-    /// Pairwise nucleotide alignment (megablast [default], blastn, dc-megablast, blastn-short)
-    #[allow(rustdoc::broken_intra_doc_links, reason = "clap prints it as help")]
-    #[command(help_template = NCBI_HELP_TEMPLATE)]
     Blastn(blastn::BlastnArgs),
-    /// Pairwise protein alignment (blastp)
-    #[command(help_template = NCBI_HELP_TEMPLATE)]
     Blastp(blastp::BlastpArgs),
-    /// Pairwise 6-frame translated nucleotide alignment (tblastx)
-    #[command(help_template = NCBI_HELP_TEMPLATE)]
     Tblastx(tblastx::TblastxArgs),
-    // NCBI c++/src/algo/blast/blastinput/tblastn_args.cpp:47-52:
-    // static const string kProgram("tblastn"); SetTask("tblastn");
-    /// Protein query vs translated nucleotide subject (tblastn)
-    #[command(help_template = NCBI_HELP_TEMPLATE)]
     Tblastn(tblastn::TblastnArgs),
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:47-51
-    // ```c++
-    //     static const string kProgram("psiblast");
-    //     CRef<IBlastCmdLineArgs> arg;
-    //     arg.Reset(new CProgramDescriptionArgs(kProgram,
-    //                                           "Position-Specific Iterated BLAST"));
-    // ```
-    /// Position-Specific Iterated BLAST (psiblast)
-    #[command(help_template = NCBI_HELP_TEMPLATE)]
     Psiblast(psiblast::PsiblastArgs),
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:77-79
-    // ```c++
-    //     static const string kProgram("rpsblast");
-    //     arg.Reset(new CProgramDescriptionArgs(kProgram,
-    //                                           "Reverse Position Specific BLAST"));
-    // ```
-    /// Reverse Position Specific BLAST (rpsblast)
-    #[command(help_template = NCBI_HELP_TEMPLATE)]
+    Deltablast(deltablast::DeltablastArgs),
     Rpsblast(rpsblast::RpsblastArgs),
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpstblastn_args.cpp:48-50
-    // ```c++
-    //     static const string kProgram("rpstblastn");
-    //     arg.Reset(new CProgramDescriptionArgs(kProgram,
-    //                                "Translated Reverse Position Specific BLAST"));
-    // ```
-    // `-h`, `-help` and `-help-full` write NCBI's frozen texts (`RpstblastnArgs::ncbi_help`; the
-    // reader stops at them, `try_parse_from_command`).
-    /// Translated Reverse Position Specific BLAST (rpstblastn)
-    #[command(help_template = NCBI_HELP_TEMPLATE)]
     Rpstblastn(rpstblastn::RpstblastnArgs),
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:217-219
-    // ```c++
-    //     arg_desc->SetUsageContext(GetArguments().GetProgramBasename(),
-    //                   "Application to create BLAST databases, version "
-    //                   + CBlastVersion().Print());
-    // ```
-    /// makeblastdb: create a BLAST database from a FASTA file (format version 5 by default, 4 with -blastdb_version 4)
-    #[command(name = "makeblastdb", help_template = NCBI_HELP_TEMPLATE)]
     Makedb(crate::writedb::makeblastdb::MakedbArgs),
-    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:64-65
-    // ```c++
-    // static const char *PROGRAM_USAGE =	//multiline
-    // "Process output from offline rpsblast to annotate sequence with conserved domain information";
-    // ```
-    /// Process output from offline rpsblast to annotate sequence with conserved domain information (rpsbproc; its domain hits, sites and motifs of protein and nucleotide queries)
-    #[command(name = "rpsbproc", help_template = NCBI_HELP_TEMPLATE)]
     Rpsbproc(crate::rpsbproc::RpsbprocArgs),
 }
 
-// NCBI reference: c++/src/algo/blast/blastinput/blast_args.cpp:166-170,203-207,332-349
-// ```c++
-// arg_desc.AddOptionalKey(kArgWordSize, "int_value", description, CArgDescriptions::eInteger);
-// arg_desc.AddOptionalKey(kArgMaxHSPsPerSubject, "int_value", ...);
-// arg_desc.AddDefaultKey(kArgSegFiltering, "SEG_options", ..., CArgDescriptions::eString, ...);
-// ```
-// Translate registered canonical keys only. Consume each value once so a path
-// or a quoted filtering specification can never be interpreted as another key.
-/// Parses `argv` (`losat <program> <words>`) for a caller that runs no NCBI application start
-/// (LOSAT Web's ABI v1, and the engine's own parses of an argv): the toolkit's words that the
-/// start reads (`-logfile`, `-conffile`, `-dryrun`) are refused (`toolkit_file_word_error`;
-/// makeblastdb keeps its own `-logfile` argument), and so are the versions (`version_word_error`)
-/// and `-xmlhelp` (`xml_help_refusal`).
-pub fn try_parse_from<T, I, S>(argv: I) -> Result<T, clap::Error>
+/// Reads `argv` (`losat <program> <words>`) into the program's arguments for a caller that runs no
+/// NCBI application start (the engine's own argv: BLASTN's repeat search; the tests): NCBI's
+/// reader of the program, LOSAT's refusals, the program's options (`reader::read_argv`). The
+/// toolkit's words that the start reads (`-logfile`, `-conffile`, `-dryrun`) are refused
+/// (`toolkit_file_word_refusal`; makeblastdb keeps its own `-logfile` argument), and so are the
+/// versions (`version_word_refusal`) and `-xmlhelp` (`xml_help_refusal`).
+pub fn try_parse_from<I, S>(argv: I) -> Result<Cli, ArgvError>
 where
-    T: Parser + CommandFactory,
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    try_parse_from_command(T::command(), argv)
+    read_cli(argv, reader::Caller::NoStart, &DiagTarget::Stderr, None)
 }
 
-/// `try_parse_from` for a caller whose calls run an NCBI application start of their own: the
-/// library API (`api::start`) and LOSAT Web's ABI v2 (`web_adapter::start_run`). `-logfile`,
-/// `-conffile` and `-dryrun` are taken; the versions and `-xmlhelp`, whose texts only the command
-/// line writes, are refused (`version_word_error`, `xml_help_refusal`).
-pub(crate) fn try_parse_with_own_start<T, I, S>(argv: I) -> Result<T, clap::Error>
-where
-    T: Parser + CommandFactory,
-    I: IntoIterator<Item = S>,
-    S: Into<OsString>,
-{
-    parse_command(T::command(), argv, Reader::OwnStart)
-}
-
-/// `try_parse_from` after the command line's application start `start` of the program that
-/// `argv` names (`cli::main_entry`): the start has read `-logfile` and `-conffile`, the entry
-/// ends a `-dryrun` after the arguments, and `-xmlhelp` stops the reader with the request whose
-/// XML the entry prints (`xml_help_program`).
-pub(crate) fn try_parse_from_start<T, I, S>(
+/// `try_parse_from` for a caller whose calls run an NCBI application start of their own and return
+/// reports: the library API (`api::search`). `-logfile`, `-conffile` and `-dryrun` are the
+/// start's, whose `-logfile` target (`target`) takes the posts of an argument error, as the
+/// command line's; the versions and `-xmlhelp`, whose texts the library has no place for, are
+/// refused (`version_word_refusal`, `xml_help_refusal`). The reader takes `checked`, the start's
+/// reading of the same words (`api::start::Started::reading`), as the command line's takes its own
+/// (`reader::read_argv`).
+pub(crate) fn try_parse_with_own_start<I, S>(
     argv: I,
-    start: &crate::blastinput::ncbi_environment::ApplicationStart,
-) -> Result<T, clap::Error>
+    target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
+) -> Result<Cli, ArgvError>
 where
-    T: Parser + CommandFactory,
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    parse_command(T::command(), argv, Reader::CommandLine(start))
+    read_cli(argv, reader::Caller::OwnStart, target, checked)
 }
 
-/// `try_parse_from` with `command`, one of `T`'s commands whose arguments a caller changed
-/// (Web ABI v1's BLASTX keeps its own `-outfmt` values, `blastx/web.rs`), read as clap's
-/// `Parser::try_parse_from` reads `T::command()`.
-pub(crate) fn try_parse_from_command<T, I, S>(
-    command: clap::Command,
+/// `try_parse_from` for LOSAT Web's ABI v2, whose runs make their own NCBI application start
+/// (`web_adapter::start_run`) and give the host the text that the command line prints in place of
+/// a run (stream 11; line WQA's D14, 2026-11-20): `-logfile`, `-conffile` and `-dryrun` are the
+/// start's, whose `-logfile` target (`target`) takes the posts of an argument error, as the
+/// command line's, and `-xmlhelp` prints the XML, as on the command line (`ArgvError::Printed`).
+/// The versions are printed before the arguments are read (`ncbi_version_request`,
+/// `api::start::CallerStart::version`), so a version word that reaches this reader is refused
+/// (`version_word_refusal`). The reader takes `checked`, the start's reading of the same words
+/// (`api::start::CallerStart`), as the command line's takes its own (`reader::read_argv`).
+pub(crate) fn try_parse_with_printing_start<I, S>(
     argv: I,
-) -> Result<T, clap::Error>
+    target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
+) -> Result<Cli, ArgvError>
 where
-    T: clap::FromArgMatches,
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    parse_command(command, argv, Reader::NoStart)
+    read_cli(argv, reader::Caller::PrintingStart, target, checked)
 }
 
-/// Who reads an argv (`parse_command`), which decides what NCBI's toolkit words do there.
-#[derive(Clone, Copy)]
-enum Reader<'a> {
-    /// A caller that runs no NCBI application start (LOSAT Web's ABI v1): the toolkit's words,
-    /// the versions and `-xmlhelp` are refused.
-    NoStart,
-    /// The library API and LOSAT Web's ABI v2, whose calls run a start of their own
-    /// (`api::start`, `web_adapter::start_run`): `-logfile`, `-conffile` and `-dryrun` are taken;
-    /// the versions and `-xmlhelp` are refused.
-    OwnStart,
-    /// The command line's entry with its application start: `-xmlhelp` is the request whose XML
-    /// the entry prints.
-    CommandLine(&'a crate::blastinput::ncbi_environment::ApplicationStart),
-}
-
-/// The reader of `try_parse_from`, `try_parse_with_own_start`, `try_parse_from_start` and
-/// `try_parse_from_command`.
-fn parse_command<T, I, S>(
-    command: clap::Command,
+/// `reader::read_argv` of `argv` for `caller`, with the posts of an argument error going to
+/// `target` and the start's reading `checked`, as `Cli`.
+fn read_cli<I, S>(
     argv: I,
-    reader: Reader<'_>,
-) -> Result<T, clap::Error>
+    caller: reader::Caller,
+    target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
+) -> Result<Cli, ArgvError>
 where
-    T: clap::FromArgMatches,
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    let mut tokens: Vec<OsString> = argv.into_iter().map(Into::into).collect();
-    if let Reader::CommandLine(start) = reader {
-        debug_assert_eq!(
-            tokens.get(1).and_then(|token| token.to_str()),
-            Some(start.program()),
-            "the start of another program"
-        );
-    }
-    let command = with_toolkit_file_args(command);
-    // NCBI's application reads its own toolkit words before the program's arguments; the
-    // argument reader gets the words that are left (`ncbi_environment::preparse`).
-    if let Some(program) = tokens
-        .get(1)
-        .and_then(|token| token.to_str())
-        .and_then(|text| command.find_subcommand(text))
-        .filter(|program| TOOLKIT_PROGRAMS.contains(&program.get_name()))
-    {
-        if let Some(word) = ncbi_version_word(&tokens[2..]) {
-            return Err(version_word_error(program.get_name(), word));
-        }
-        if matches!(reader, Reader::NoStart) {
-            if let Some(word) = toolkit_file_word(&tokens[2..]) {
-                return Err(toolkit_file_word_error(program.get_name(), word));
-            }
-        }
-        use crate::blastinput::ncbi_environment::{preparse, Preparsed};
-        if let Preparsed::Words { words, .. } = preparse(&tokens[2..]) {
-            tokens.truncate(2);
-            tokens.extend(words);
-        }
-    } else if tokens.get(1).is_some_and(|token| token == "makeblastdb") {
-        // makeblastdb's application reads the same words (its own refusals of the others come
-        // with its arguments): a last `-logfile` or `-conffile` without a value is dropped,
-        // `-dryrun` goes to the entry (`main_entry`) or the library's call
-        // (`api::run_makeblastdb`), and a caller without a start refuses `-conffile` and
-        // `-dryrun` (NCBI BLAST+ 2.17.0, probes `makeblastdb.log_noval`,
-        // `makeblastdb.conf_noval`: rc 0).
-        use crate::blastinput::ncbi_environment::{preparse, Preparsed};
-        if let Some(word) = ncbi_version_word(&tokens[2..]) {
-            return Err(version_word_error("makeblastdb", word));
-        }
-        if let Preparsed::Words {
-            words,
-            conffile,
-            dryrun,
-        } = preparse(&tokens[2..])
-        {
-            if matches!(reader, Reader::NoStart) && (conffile.is_some() || dryrun) {
-                // makeblastdb takes `-logfile` (its own argument): the word named is the one
-                // refused.
-                let name = if conffile.is_some() {
-                    "-conffile"
-                } else {
-                    "-dryrun"
-                };
-                let word = toolkit_word_as_written(&tokens[2..], name).unwrap_or(name);
-                return Err(toolkit_file_word_error("makeblastdb", word));
-            }
-            tokens.truncate(2);
-            tokens.extend(words);
-        }
-    }
-    let mut input = tokens.into_iter();
-    let mut translated = vec![input.next().unwrap_or_else(|| "losat".into())];
-    let mut scope = &command;
-    // rpstblastn's help flag: the words up to its program name and the value of its
-    // `RpstblastnArgs::ncbi_help`.
-    let mut ncbi_help: Option<(usize, &str)> = None;
-    // The first option of the NCBI search programs whose value is not UTF-8, rejected once the
-    // command line parses (`non_utf8_value_error`).
-    let mut non_utf8_value: Option<(&clap::Command, String)> = None;
-    // The program whose `-xmlhelp` stopped the reader.
-    let mut xml_help: Option<String> = None;
-    while let Some(token) = input.next() {
-        // In the NCBI search programs a word that is not UTF-8 keeps its key readable
-        // (`-name=value` with a value that is not UTF-8 is read below).
-        let lossy = token.to_string_lossy();
-        let text: &str = if is_ncbi_search_program(scope) {
-            &lossy
-        } else {
-            token.to_str().unwrap_or("")
+    let argv: Vec<OsString> = argv.into_iter().map(Into::into).collect();
+    reader::read_argv(&argv, caller, target, checked).map(|command| Cli { command })
+}
+
+/// What LOSAT's top level writes for `argv` (`losat <words>`, whose first word names no program on
+/// a reader, `ENTRY_NAMES`): its help or version on the standard output (exit status 0), or its
+/// error on the standard error (exit status 2). The command line's entry (`main_entry`) writes it,
+/// and the readers of an argv give it (`reader::read_argv`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TopLevel {
+    /// The text, which ends with a line end.
+    pub(crate) text: String,
+    /// Whether it is an error, for the standard error.
+    pub(crate) error: bool,
+    /// The exit status.
+    pub(crate) status: i32,
+}
+
+// No NCBI counterpart: NCBI has one executable per program. LOSAT's top level has no option of its
+// own: its first word is its help (`-h`, `-help`, `--help`), its version (`--version`), or an
+// error; the words after it are not read. Its texts are those of LOSAT 0.2.0, frozen
+// (`top_level_tests`, line RG DECISIONS K4i-3-1 Q5).
+/// What the top level writes for `argv` (`TopLevel`): without a word, its help as an error.
+pub(crate) fn top_level(argv: &[OsString]) -> TopLevel {
+    let Some(first) = argv.get(1) else {
+        return TopLevel {
+            text: top_level_help(usage_name(argv)),
+            error: true,
+            status: 2,
         };
-        if let Some(subcommand) = scope.find_subcommand(text) {
-            scope = subcommand;
-            translated.push(token);
-            if scope.get_name() == "rpstblastn" {
-                ncbi_help = Some((translated.len(), ""));
-            }
-            continue;
-        }
-        // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3020-3023, 2840-2852
-        // ```c++
-        //     const CArgDesc& arg = **it;
-        //
-        //     if ( s_IsFlag(arg) ) {
-        //         x_CheckAutoHelp(arg1);
-        // ...
-        // void CArgDescriptions::x_CheckAutoHelp(const string& arg) const
-        // {
-        //     if (arg.compare(string("-") + s_AutoHelp) == 0) {
-        //         if (m_AutoHelp) {
-        //             NCBI_THROW(CArgHelpException,eHelp,kEmptyStr);
-        //         }
-        //     } else if (arg.compare(string("-") + s_AutoHelpFull) == 0) {
-        //         NCBI_THROW(CArgHelpException,eHelpFull,kEmptyStr);
-        //     } else if (arg.compare(string("-") + s_AutoHelpXml) == 0) {
-        //         NCBI_THROW(CArgHelpException,eHelpXml,kEmptyStr);
-        //     } else if (arg.compare(string("-") + s_AutoHelpShowAll) == 0) {
-        //         NCBI_THROW(CArgHelpException,eHelpShowAll,kEmptyStr);
-        //     }
-        // ```
-        // NCBI's reader stops at its help flags, the words before them read first: a word after
-        // one is never read (NCBI BLAST+ 2.17.0: `-help -bogus`, `-help ... -out` with no value
-        // and `-h -xmlhelp` print the help, exit status 0; line RG item E2). Every program of
-        // this parser follows NCBI's reader; rpstblastn writes NCBI's texts
-        // (`RpstblastnArgs::ncbi_help`). An option's value is not a flag (`-out -help` names a
-        // file). `--help` is LOSAT's spelling of `-help` (clap's) and stops the reader too.
-        // `-help-full` (`s_AutoHelpShowAll`) is `-help` with the arguments defined `fHidden`
-        // (`ShowAllArguments`). Of NCBI's programs only makeblastdb has one, `-randomize`, which
-        // LOSAT refuses; LOSAT's help lists the arguments LOSAT runs (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-        // exception 1), so its text is `-help`'s, as NCBI's other programs write the bytes of
-        // `-help` (in every place: line RG, `E/SURVEY_E2.md`).
-        let stops_at_help = !std::ptr::eq(scope, &command);
-        // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:685-690 (quoted at
-        // `ncbi_xmlhelp`)
-        // `-xmlhelp` (`s_AutoHelpXml`) stops the reader as `-help` does, the words before it
-        // read: the command line's entry prints the program's arguments in NCBI's XML
-        // (`xml_help_program`, `ncbi_xmlhelp::print`; line RG item E2x). The library API and the
-        // Web engine, which write no help of NCBI's, refuse it there, after the words before it
-        // (`xml_help_refusal`).
-        if stops_at_help && text == "-xmlhelp" {
-            translated.push("--help".into());
-            xml_help = Some(scope.get_name().to_string());
-            break;
-        }
-        if matches!(text, "-help" | "--help") || (stops_at_help && text == "-help-full") {
-            translated.push("--help".into());
-            if stops_at_help {
-                ncbi_help = ncbi_help.map(|(start, _)| (start, "full"));
-                break;
-            }
-            continue;
-        }
-        // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:76-77
-        // ```c++
-        // static const char* s_AutoHelp     = "h";
-        // static const char* s_AutoHelpFull = "help";
-        // ```
-        // `-h` is the short usage of every NCBI program (rc 0); clap's `-h` is its short help.
-        if text == "-h" {
-            translated.push("-h".into());
-            if stops_at_help {
-                ncbi_help = ncbi_help.map(|(start, _)| (start, "short"));
-                break;
-            }
-            continue;
-        }
-        if text == "--version" && std::ptr::eq(scope, &command) {
-            translated.push(token);
-            continue;
-        }
-        // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2866-2872
-        // ```c++
-        //     if (*n_plain == kMax_UInt || m_PositionalMode == ePositionalMode_Loose) {
-        //         // Check for the s_ArgDelimiter delimiter
-        //         if (arg1.compare(s_ArgDelimiter) == 0) {
-        //             if (*n_plain == kMax_UInt) {
-        //                 *n_plain = 0;  // pos.args started
-        //             }
-        //             return false;
-        // ```
-        // `--` starts NCBI's positional arguments, which the BLAST programs do not have:
-        // a last `--` changes nothing, and a word after it is an extra positional
-        // argument (NCBI's USAGE error; LOSAT's parser error, exception 1).
-        // makeblastdb reads its arguments with the same parser.
-        if text == "--"
-            && input.len() == 0
-            && matches!(
-                scope.get_name(),
-                "blastn"
-                    | "blastp"
-                    | "tblastn"
-                    | "tblastx"
-                    | "psiblast"
-                    | "rpsblast"
-                    | "rpstblastn"
-                    | "makeblastdb"
-                    | "rpsbproc"
-            )
-        {
-            continue;
-        }
-        // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/argwrapper.cpp:42-43
-        // ```c++
-        // 				if (TArgDefinition::EMPTYSTR != argdef.alias)
-        // 					pMyArgs->AddAlias(argdef.alias, argdef.name);
-        // ```
-        // rpsbproc's aliases (`-infile` of `i`, ...) are its `--infile`, ... (`rpsbproc::args`).
-        let alias = (scope.get_name() == "rpsbproc")
-            .then(|| crate::rpsbproc::alias_word(text))
-            .flatten();
-        let text: &str = alias.as_deref().unwrap_or(text);
-        let key = text.strip_prefix('-').filter(|key| !key.starts_with('-'));
-        let (name, inline) = key
-            .unwrap_or("")
-            .split_once('=')
-            .map_or((key.unwrap_or(""), None), |(k, v)| (k, Some(v)));
-        // rpstblastn's `RpstblastnArgs::ncbi_help` is the reader's own, named by no word; the
-        // other hidden arguments (the toolkit's `-logfile`, `-conffile`) are the user's.
-        let Some(arg) = scope
-            .get_arguments()
-            .find(|arg| arg.get_long() == Some(name))
-            .filter(|_| name != rpstblastn::args::NCBI_HELP_ARG)
-        else {
-            return Err(unknown_option_error(scope, name, text));
-        };
-        if arg.get_action().takes_values() {
-            let value = match inline {
-                Some(value) if token.to_str().is_some() => OsString::from(value),
-                Some(_) => inline_value(&token),
-                None => input.next().ok_or_else(|| {
-                    clap::Error::raw(
-                        ErrorKind::InvalidValue,
-                        format!("-{name} requires one value"),
-                    )
-                })?,
-            };
-            // NCBI reference: c++/src/corelib/ncbiargs.cpp:266-270
-            // ```c++
-            // inline CArg_String::CArg_String(const string& name, const string& value)
-            //     : CArgValue(name)
-            // {
-            //     m_StringList.push_back(value);
-            // }
-            // ```
-            // NCBI keeps the bytes of an option's value. LOSAT's options are UTF-8 strings,
-            // so a value that is not UTF-8 is rejected explicitly, after the parser: NCBI's
-            // USAGE errors and `-help` come first, as for any value. The parser reads the
-            // value with U+FFFD in place of the bytes. The file names keep their bytes and
-            // have their own check where the files are opened (`check_utf8_file_name`).
-            let value = if value.to_str().is_none()
-                && !matches!(name, "query" | "subject" | "out")
-                && is_ncbi_search_program(scope)
-            {
-                non_utf8_value.get_or_insert_with(|| (scope, name.to_string()));
-                OsString::from(value.to_string_lossy().into_owned())
-            } else {
-                value
-            };
-            let mut internal = OsString::from(format!("--{name}="));
-            internal.push(value);
-            translated.push(internal);
-        } else {
-            if inline.is_some() {
-                return Err(clap::Error::raw(
-                    ErrorKind::TooManyValues,
-                    format!("-{name} is a flag and does not take a value"),
-                ));
-            }
-            translated.push(format!("--{name}").into());
-        }
-    }
-    let mut matches = match command.clone().try_get_matches_from(&translated) {
-        // The words before `-xmlhelp` read, as before `-help`: the entry prints the XML.
-        Err(error) if error.kind() == ErrorKind::DisplayHelp && xml_help.is_some() => {
-            let program = xml_help.unwrap_or_default();
-            return Err(match reader {
-                Reader::CommandLine(_) => xml_help_request(program),
-                Reader::NoStart | Reader::OwnStart => clap::Error::raw(
-                    ErrorKind::InvalidValue,
-                    xml_help_refusal(&refusal_program_name(&program)),
-                ),
-            });
-        }
-        // The parser stopped at rpstblastn's help flag, the words before it read (NCBI's
-        // order): the program writes NCBI's text (`RpstblastnArgs::ncbi_help_text`), and the
-        // words before the flag, read, are not used (NCBI checks their dependencies after).
-        Err(error) if error.kind() == ErrorKind::DisplayHelp => match ncbi_help {
-            Some((start, value)) if !value.is_empty() => {
-                translated.truncate(start);
-                translated.push(format!("--ncbi_help={value}").into());
-                let mut matches = command.clone().try_get_matches_from(translated)?;
-                return T::from_arg_matches_mut(&mut matches)
-                    .map_err(|error| error.format(&mut command.clone()));
-            }
-            _ => return Err(error),
-        },
-        matches => matches?,
     };
-    let parsed = T::from_arg_matches_mut(&mut matches)
-        .map_err(|error| error.format(&mut command.clone()))?;
-    match non_utf8_value {
-        Some((scope, name)) => Err(non_utf8_value_error(scope, &name)),
-        None => Ok(parsed),
-    }
-}
-
-/// The value of a word `-name=value` that is not UTF-8: its bytes after the first `=`
-/// (`try_parse_from`, which found the name before the first `=` of the word's lossy text; a
-/// replaced byte is never `=`, so the first `=` of the bytes is that one, whatever the name's
-/// letters are).
-fn inline_value(token: &std::ffi::OsStr) -> OsString {
-    let bytes = token.as_encoded_bytes();
-    let start = bytes
-        .iter()
-        .position(|&b| b == b'=')
-        .map_or(bytes.len(), |at| at + 1);
-    // SAFETY: `start` is just after an ASCII `=` or at the end, split points that
-    // `OsStr::from_encoded_bytes_unchecked` allows (after a valid non-empty UTF-8 substring).
-    unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(&bytes[start..]) }.to_os_string()
-}
-
-/// Whether `scope` is one of the programs whose command lines follow NCBI's.
-fn is_ncbi_search_program(scope: &clap::Command) -> bool {
-    matches!(
-        scope.get_name(),
-        "blastn"
-            | "blastp"
-            | "blastx"
-            | "tblastn"
-            | "tblastx"
-            | "psiblast"
-            | "rpsblast"
-            | "rpstblastn"
-    )
-}
-
-/// The explicit rejection of an option's value that is not UTF-8 (`try_parse_from`).
-///
-/// NCBI reference: c++/src/corelib/ncbiargs.cpp:266-270
-/// ```c++
-/// inline CArg_String::CArg_String(const string& name, const string& value)
-///     : CArgValue(name)
-/// {
-///     m_StringList.push_back(value);
-/// }
-/// ```
-fn non_utf8_value_error(scope: &clap::Command, name: &str) -> clap::Error {
-    clap::Error::raw(
-        ErrorKind::InvalidUtf8,
-        format!(
-            "the value of -{name} is not UTF-8; NCBI BLAST+ reads the bytes of an option's value, which is not supported by LOSAT's {}",
-            scope.get_name().to_uppercase()
+    let (text, error) = match first.to_str() {
+        Some("-h" | "-help" | "--help") => (top_level_help(usage_name(argv)), false),
+        Some("--version") => (format!("losat {}\n", env!("CARGO_PKG_VERSION")), false),
+        _ => (
+            format!(
+                "error: unknown option or argument '{}'; use -help to list the options\n",
+                first.to_string_lossy()
+            ),
+            true,
         ),
-    )
-}
-
-// NCBI reference: c++/src/algo/blast/blastinput/cmdline_flags.cpp:107,143
-// ```c++
-// const string kArgWordSize("word_size");
-// const string kArgCompBasedStats("comp_based_stats");
-// ```
-// Render the same canonical names in help, usage and parser diagnostics.
-/// `text` with each `--{name}` that is a whole word (not followed by a letter, a digit, `-` or `_`)
-/// written `-{name}` (`render_rpsbproc_message`).
-fn replace_whole_option(text: &str, name: &str) -> String {
-    let pattern = format!("--{name}");
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(&pattern) {
-        let after = &rest[at + pattern.len()..];
-        let whole = !after
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_');
-        out.push_str(&rest[..at]);
-        out.push_str(if whole { &pattern[1..] } else { &pattern });
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
-
-pub fn render_message(error: &clap::Error) -> String {
-    let mut message = error
-        .to_string()
-        .replace("-h, --help", "-help")
-        .replace("-V, --version", "--version");
-    let command = with_toolkit_file_args(Cli::command());
-    for scope in std::iter::once(&command).chain(command.get_subcommands()) {
-        for arg in scope.get_arguments() {
-            // rpsbproc's one-letter arguments are left to `render_rpsbproc_message`: replacing
-            // `--i` here would change other words (`--infile`) in every program's messages.
-            if let Some(name) = arg
-                .get_long()
-                .filter(|name| !matches!(*name, "help" | "version") && name.len() > 1)
-            {
-                message = message.replace(&format!("--{name}"), &format!("-{name}"));
-            }
-        }
-    }
-    // clap's hints at the foot of the help name the other form: `-h` prints the summary and
-    // `-help` the full text, as in NCBI, so the hint of the full text points back to `-h` and
-    // that of the summary to `-help`.
-    message
-        .replace("'-h'", "'-help'")
-        .replace("-h, --help", "-help")
-        .replace("-V, --version", "--version")
-        .replace("see a summary with '-help'", "see a summary with '-h'")
-        .replace("see more with '--help'", "see more with '-help'")
-}
-
-/// `render_message` for `losat rpsbproc`, whose arguments are NCBI's one-letter keys (`-i`)
-/// with long forms of two dashes (`--infile`, rpsbproc's `AddAlias`): only the one-letter
-/// arguments are written with one dash, and the long forms keep their two.
-pub fn render_rpsbproc_message(error: &clap::Error) -> String {
-    let text = error.to_string();
-    // The word that `unknown_option_error` quotes is the one on the command line (`--i` stays
-    // `--i`); the rest is rendered.
-    const UNKNOWN: &str = "unknown option or argument '";
-    if let Some(start) = text.find(UNKNOWN).map(|at| at + UNKNOWN.len()) {
-        if let Some(len) = text[start..].find('\'') {
-            return format!(
-                "{}{}{}",
-                render_rpsbproc_text(&text[..start]),
-                &text[start..start + len],
-                render_rpsbproc_text(&text[start + len..])
-            );
-        }
-    }
-    render_rpsbproc_text(&text)
-}
-
-/// The text of a parser error as the command line writes it, which LOSAT Web's ABI v2 returns as
-/// it is (`web/adapter/tests/v_abi.js` compares the two): `render_message`, or
-/// `render_rpsbproc_message` for `losat rpsbproc`, ending with a line end. clap's own errors have
-/// one; LOSAT's own refusals and syntax errors (`clap::Error::raw`: an option LOSAT refuses by
-/// name, an unknown option, a missing value) are made without one, and the shell prompt would
-/// follow on the message's line. ABI v1 (frozen) and the library return `render_message`.
-pub fn command_line_message(error: &clap::Error, rpsbproc: bool) -> String {
-    let mut message = if rpsbproc {
-        render_rpsbproc_message(error)
-    } else {
-        render_message(error)
     };
-    if error.use_stderr() && !message.ends_with('\n') {
-        message.push('\n');
+    TopLevel {
+        text,
+        error,
+        status: if error { 2 } else { 0 },
     }
-    message
 }
 
-/// `render_rpsbproc_message` of a part of a message.
-fn render_rpsbproc_text(text: &str) -> String {
-    let mut message = text
-        .replace("-h, --help", "-help")
-        .replace("-V, --version", "--version");
-    let command = Cli::command();
-    if let Some(scope) = command.find_subcommand("rpsbproc") {
-        for name in scope.get_arguments().filter_map(clap::Arg::get_long) {
-            if name.len() == 1 {
-                message = replace_whole_option(&message, name);
-            }
+/// The arguments that a program's command line gave, by NCBI's names, each with the text of its
+/// value (empty for a flag), in the order of the command line: what the import of a search
+/// strategy compares with NCBI's defaults (`report::archive::read::import::NcbiArguments`, which
+/// keeps them by name, as NCBI's `CArgs` holds them). Read from NCBI's argument reader
+/// (`ncbi_app::args::Args::given_values`) only for a command line that gives
+/// `-import_search_strategy`: the only reader. Every read of an argv makes its own (a default
+/// argument list read later does not replace them).
+#[derive(Debug, Clone, Default)]
+pub struct GivenArguments {
+    list: Vec<(String, String)>,
+}
+
+impl GivenArguments {
+    /// The arguments that `args` gave, when they give `-import_search_strategy`; else none.
+    pub(crate) fn from_args(args: &crate::ncbi_app::args::Args) -> Self {
+        if !args.given("import_search_strategy") {
+            return Self::default();
         }
+        let list = args
+            .given_values()
+            .map(|(name, value)| {
+                let text = value.map(|value| value.to_string_lossy().into_owned());
+                (name.to_string(), text.unwrap_or_default())
+            })
+            .collect();
+        Self { list }
     }
-    message.replace("'-h'", "'-help'")
+
+    /// The arguments given, as `(name, text)`.
+    pub(crate) fn list(&self) -> &[(String, String)] {
+        &self.list
+    }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastn_args.cpp:63-125
-// ```c++
-// m_BlastDbArgs.Reset(new CBlastDatabaseArgs);
-// arg.Reset(new CGenericSearchArgs(kQueryIsProtein));
-// m_HspFilteringArgs.Reset(new CHspFilteringArgs);
-// m_FormattingArgs.Reset(new CFormattingArgs);
-// m_PsiBlastArgs.Reset(new CPsiBlastArgs(CPsiBlastArgs::eNucleotideDb));
-// ```
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastn_args.cpp:63-70
-// ```c++
-//     m_BlastDbArgs.Reset(new CBlastDatabaseArgs);
-//     m_BlastDbArgs->SetDatabaseMaskingSupport(true);
-//     arg.Reset(m_BlastDbArgs);
-//     m_Args.push_back(arg);
-//
-//     m_StdCmdLineArgs.Reset(new CStdCmdLineArgs);
-//     arg.Reset(m_StdCmdLineArgs);
-//     m_Args.push_back(arg);
-// ```
-// The options of NCBI blastn 2.17.0+ (-help) that LOSAT's BLASTN does not implement
-// (AGENTS.md rule 2: explicit unsupported errors). `-db` and `-dbsize` are implemented
-// (`blastn/args.rs`), as are the X-drops, `-window_size`, `-off_diagonal_range`, `-no_greedy`
-// (DI-6), `-min_raw_gapped_score` (DI-6b) and the database masks (`blastinput::db_mask`, series
-// NP M4a-2).
-const UNPORTED_BLASTN_ARGS: &[&str] = &[
-    "best_hit_overhang",
-    "best_hit_score_edge",
-    "entrez_query",
-    "filtering_db",
-    "gilist",
-    "html",
-    "import_search_strategy",
-    "index_name",
-    "negative_gilist",
-    "remote",
-];
-
-fn is_unported_blastn_arg(name: &str) -> bool {
-    UNPORTED_BLASTN_ARGS.contains(&name)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastp_args.cpp:44-50
-// ```c++
-// CBlastpAppArgs::CBlastpAppArgs()
-// {
-//     CRef<IBlastCmdLineArgs> arg;
-//     static const string kProgram("blastp");
-//     arg.Reset(new CProgramDescriptionArgs(kProgram, "Protein-Protein BLAST"));
-//     const bool kQueryIsProtein = true;
-//     bool const kFilterByDefault = false;
-// ```
-// The options of NCBI blastp 2.17.0+ (-help) that LOSAT's BLASTP does not implement
-// (AGENTS.md rule 2: explicit unsupported errors).
-const UNPORTED_BLASTP_ARGS: &[&str] = &[
-    "best_hit_overhang",
-    "best_hit_score_edge",
-    "db_hard_mask",
-    "db_soft_mask",
-    "entrez_query",
-    "gilist",
-    "html",
-    "import_search_strategy",
-    "ipglist",
-    "negative_gilist",
-    "negative_ipglist",
-    "remote",
-    "subject_besthit",
-];
-
-fn is_unported_blastp_arg(name: &str) -> bool {
-    UNPORTED_BLASTP_ARGS.contains(&name)
-}
-
-// The rejection of an option that a program does not have: NCBI's options that LOSAT
-// has not ported, the NCBI C++ Toolkit options, and the rest (unknown to NCBI too).
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1156-1164
-// ```c++
-//         // checkpoint file
-//         arg_desc.AddOptionalKey(kArgPSIOutputChkPntFile, "checkpoint_file",
-//
-//                                 "File name to store checkpoint file",
-//                                 CArgDescriptions::eOutputFile);
-//         // ASCII matrix file
-//         arg_desc.AddOptionalKey(kArgAsciiPssmOutputFile, "ascii_mtx_file",
-//                                 "File name to store ASCII version of PSSM",
-//                                 CArgDescriptions::eOutputFile);
-// ```
-/// psiblast's NCBI arguments that LOSAT does not run: the MSA inputs (series PS6; the ASCII and
-/// ASN.1 PSSM files are PS2's and PS3's, `algorithm::psiblast::pssm`, `-in_pssm` PS4's,
-/// `algorithm::psiblast::in_pssm`), PHI-BLAST (PS8), and the arguments that blastp's engine does
-/// not run either (`is_unported_blastp_arg`; psiblast has no database masks and no `-mt_mode`).
-/// The search strategy file is written, of a FASTA query and of `-in_pssm` (items F1b-1 and F1b-2
-/// of line RG).
-const UNPORTED_PSIBLAST_OWN_ARGS: &[&str] = &[
-    "ignore_msa_master",
-    "in_msa",
-    "msa_master_idx",
-    "phi_pattern",
-];
-
-fn is_unported_psiblast_arg(name: &str) -> bool {
-    UNPORTED_PSIBLAST_OWN_ARGS.contains(&name)
-        || (is_unported_blastp_arg(name) && !matches!(name, "db_hard_mask" | "db_soft_mask"))
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:85-127 (quoted at
-// `algorithm::rpsblast::args`)
-/// rpsblast's NCBI arguments that LOSAT does not run: `-html` (PS15a) and the remote options and
-/// `-import_search_strategy` of every program.
-const UNPORTED_RPSBLAST_ARGS: &[&str] =
-    &["entrez_query", "html", "import_search_strategy", "remote"];
-
-fn is_unported_rpsblast_arg(name: &str) -> bool {
-    UNPORTED_RPSBLAST_ARGS.contains(&name)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpstblastn_args.cpp:44-110 (quoted at
-// `algorithm::rpstblastn::args`)
-/// rpstblastn's NCBI arguments that LOSAT does not run: `-html` (PS15a) and the remote options
-/// and `-import_search_strategy` of every program. The composition-based statistics of a later
-/// item are refused once per run (`rpstblastn::search::TranslatedRpsSearch::check_options`).
-fn is_unported_rpstblastn_arg(name: &str) -> bool {
-    matches!(
-        name,
-        "entrez_query" | "html" | "import_search_strategy" | "remote"
-    )
-}
-
-fn unknown_option_error(scope: &clap::Command, name: &str, text: &str) -> clap::Error {
-    named_refusal(scope.get_name(), name).unwrap_or_else(|| {
-        clap::Error::raw(
-            ErrorKind::UnknownArgument,
-            format!("unknown option or argument '{text}'; use -help for CLI v2 syntax"),
-        )
-    })
-}
-
-/// Whether the reader of the program `scope` (of `with_toolkit_file_args(Cli::command())`)
-/// refuses NCBI's argument `-name` by name (`named_refusal`, for a name the program does not
-/// define): the arguments that its `-xmlhelp` leaves out of NCBI's XML (`xml_help_text`).
-fn refuses_option(scope: &clap::Command, name: &str) -> bool {
-    let program = scope.get_name();
-    (!scope
-        .get_arguments()
-        .any(|arg| arg.get_long() == Some(name))
-        && named_refusal(program, name).is_some())
-        || RUN_REFUSALS
-            .iter()
-            .any(|refusal| refusal.0 == program && refusal.1 == name)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:917-918 (quoted at
-// blastp's check, `validate_requested_blastp_support`)
-// ```c++
-//     arg_desc.AddFlag(kArgUngapped, "Perform ungapped alignment only?", true);
-// ```
-/// NCBI's arguments that a program's parser reads, so that NCBI's own errors about them and the
-/// other arguments come first (blastp's `-ungapped` with composition-based statistics:
-/// `Composition-adjusted searched are not supported with an ungapped search`), and whose run LOSAT
-/// refuses whatever their value, by name, where NCBI starts the search: the program, the name and
-/// what the refusal says the argument is (`run_refusal`). `-xmlhelp` leaves them out of NCBI's XML
-/// as it leaves the parser's refusals (`refuses_option`).
-pub(crate) const RUN_REFUSALS: &[(&str, &str, &str)] = &[
-    ("blastp", "ungapped", "an ungapped search"),
-    ("blastp", "use_sw_tback", "the Smith-Waterman traceback"),
-    ("psiblast", "use_sw_tback", "the Smith-Waterman traceback"),
-    ("tblastn", "ungapped", "an ungapped search"),
+/// What the top level's help says of each program whose options are LOSAT's types: the programs on
+/// the reader's table (`reader::tool`), in its order
+/// (`reader::options_tests::one_list_of_programs`).
+const PROGRAMS: [(&str, &str); 11] = [
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
+    (
+        "blastx",
+        "Translated nucleotide query vs protein subject (blastx)",
+    ),
+    (
+        "blastn",
+        "Pairwise nucleotide alignment (megablast [default], blastn, dc-megablast, blastn-short)",
+    ),
+    ("blastp", "Pairwise protein alignment (blastp)"),
+    (
+        "tblastx",
+        "Pairwise 6-frame translated nucleotide alignment (tblastx)",
+    ),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastn_args.cpp:47-52
+    (
+        "tblastn",
+        "Protein query vs translated nucleotide subject (tblastn)",
+    ),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:47-51
+    ("psiblast", "Position-Specific Iterated BLAST (psiblast)"),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/deltablast_args.cpp:44-52
+    (
+        "deltablast",
+        "Domain Enhanced Lookup Time Accelerated BLAST (deltablast)",
+    ),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:77-79
+    ("rpsblast", "Reverse Position Specific BLAST (rpsblast)"),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpstblastn_args.cpp:48-51
     (
         "rpstblastn",
-        "ungapped",
-        "NCBI BLAST+ 2.17.0's rpstblastn crashes after an ungapped search",
+        "Translated Reverse Position Specific BLAST (rpstblastn)",
+    ),
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:217-219
+    (
+        "makeblastdb",
+        "makeblastdb: create a BLAST database from a FASTA file (format version 5 by default, 4 \
+         with -blastdb_version 4)",
+    ),
+    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:64-65
+    (
+        "rpsbproc",
+        "Process output from offline rpsblast to annotate sequence with conserved domain \
+         information (rpsbproc; its domain hits, sites and motifs of protein and nucleotide \
+         queries)",
     ),
 ];
 
-/// LOSAT's refusal of the run of `-name` in `program` (its name in LOSAT's refusals, `BLASTP`):
-/// the entry of `RUN_REFUSALS`.
-pub(crate) fn run_refusal(program: &str, name: &str) -> String {
-    let entry = RUN_REFUSALS
-        .iter()
-        .find(|refusal| refusal.0.eq_ignore_ascii_case(program) && refusal.1 == name);
-    debug_assert!(entry.is_some(), "{program} -{name} is not in RUN_REFUSALS");
-    match entry {
-        Some((_, _, what)) => {
-            format!("-{name} ({what}) is not supported by LOSAT's {program}")
-        }
-        None => format!("-{name} is not supported by LOSAT's {program}"),
-    }
+/// Whether `name` is a program whose options are LOSAT's types (`Commands`): one on the reader's
+/// table (`reader::tool`).
+pub(crate) fn is_program(name: &str) -> bool {
+    reader::tool(name).is_some()
 }
 
-/// LOSAT's refusal of NCBI's argument `-name`, which `program` does not define, by name; `None`
-/// for a name that LOSAT does not refuse by name (an unknown option, as NCBI's).
-fn named_refusal(program: &str, name: &str) -> Option<clap::Error> {
-    let refusal = |shown: &str| {
-        Some(clap::Error::raw(
-            ErrorKind::InvalidValue,
-            format!("the NCBI BLAST+ option -{name} is not supported by LOSAT's {shown}"),
-        ))
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3815-3826
+// The help opens with NCBI's two headings, `USAGE` and `DESCRIPTION`: tools that call BLAST+ look
+// for them (BRIG takes a `blastn -help` that prints `USAGE` as BLAST+ found).
+/// The top level's help, whose usage names the executable `executable` (`usage_name`): its usage,
+/// its description, the programs (`PROGRAMS`, and a `help` that the top level of LOSAT 0.2.0
+/// listed), its two flags, and the other programs and the shims (`top_level_after_help`).
+fn top_level_help(executable: &str) -> String {
+    const HELP: (&str, &str) = (
+        "help",
+        "Print this message or the help of the given subcommand(s)",
+    );
+    let listed = || PROGRAMS.iter().chain([&HELP]);
+    let width = listed().map(|(name, _)| name.len()).max().unwrap_or(0);
+    let mut text = format!(
+        "USAGE\n  {executable} <COMMAND>\n\nDESCRIPTION\n   Pure-Rust pairwise alignment that \
+         matches NCBI BLAST+ on LOSAT's test fixtures, with genetic-code exceptions\n\nCommands:\n",
+    );
+    for (name, about) in listed() {
+        text += &format!("  {name:<width$}  {about}\n");
+    }
+    text += "\nOptions:\n  -help     Print help\n  --version  Print version\n\n\n\n";
+    text += top_level_after_help();
+    text.push('\n');
+    text
+}
+
+// No NCBI counterpart: the name that the top level of LOSAT 0.2.0 wrote, frozen in
+// `top_level_tests` for each form of `argv[0]`.
+/// The name that the top level's usage gives the executable: the file name of `argv[0]`, as it was
+/// called (`losat.exe`, the name of a link), when `argv[0]` has one that is UTF-8; else `losat`
+/// (no `argv[0]`, an empty one, `/`, a file name that is not UTF-8).
+fn usage_name(argv: &[OsString]) -> &str {
+    argv.first()
+        .and_then(|argv0| std::path::Path::new(argv0).file_name())
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("losat")
+}
+
+/// LOSAT's refusal of the run of `-name` in `program` (its name in LOSAT's refusals, `BLASTP`):
+/// what the argument is, from its row of the refusals (`ncbi_app::args::refusal`, `Refusal::Run`).
+pub(crate) fn run_refusal(program: &str, name: &str) -> String {
+    let what = match crate::ncbi_app::args::refusal(&program.to_ascii_lowercase(), name) {
+        Some(Refusal::Run(what)) => Some(what),
+        _ => None,
     };
-    // NCBI c++/src/algo/blast/blastinput/tblastn_args.cpp:64-129:
-    // m_Args.push_back(arg) registers shared, formatting, DB, and PSI groups.
-    // The named NCBI options below have no Stage B Rust behavior.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:62-66
-    // ```c++
-    //     m_BlastDbArgs.Reset(new CBlastDatabaseArgs);
-    //     m_BlastDbArgs->SetDatabaseMaskingSupport(true);
-    //     m_BlastDbArgs->SetIPGFilteringSupport(true);
-    //     arg.Reset(m_BlastDbArgs);
-    //     m_Args.push_back(arg);
-    // ```
-    // Product scope explicitly refuses unported NCBI capabilities.
-    if program == "blastx" && is_unported_blastx_arg(name) {
-        return refusal("BLASTX");
+    debug_assert!(what.is_some(), "{program} -{name} is no run refusal");
+    match what {
+        Some(what) => format!("-{name} ({what}) is not supported by LOSAT's {program}"),
+        None => format!("-{name} is not supported by LOSAT's {program}"),
     }
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:246-250
-    // ```c++
-    //     arg_desc->AddFlag("parse_seqids",
-    //                       "Option to parse seqid for FASTA input if set, for all other input types seqids are parsed automatically", true);
-    //     arg_desc->AddFlag("hash_index",
-    //                       "Create index of sequence hash values.",
-    // ```
-    // makeblastdb's options that LOSAT's makeblastdb does not serve are named in
-    // its refusal (AGENTS.md rule 2: explicit unsupported errors).
-    if program == "makeblastdb" && crate::writedb::makeblastdb::UNSUPPORTED_OPTIONS.contains(&name)
-    {
-        // `-gi_mask` and `-gi_mask_name` make GI-indexed mask files (makeblastdb.cpp:279-288),
-        // which LOSAT's writer does not write yet (line NP, item M4c); `-mask_data` itself works.
-        if matches!(name, "gi_mask" | "gi_mask_name") {
-            return refusal(
-                "makeblastdb (it writes GI-indexed mask files, which LOSAT does not write yet; -mask_data, -mask_id and -mask_desc work)",
-            );
-        }
-        return refusal("makeblastdb");
-    }
-    if program == "blastn" && is_unported_blastn_arg(name) {
-        return refusal("BLASTN");
-    }
-    if program == "blastp" && is_unported_blastp_arg(name) {
-        return refusal("BLASTP");
-    }
-    if program == "psiblast" && is_unported_psiblast_arg(name) {
-        return refusal("PSIBLAST");
-    }
-    if program == "rpsblast" && is_unported_rpsblast_arg(name) {
-        return refusal("RPSBLAST");
-    }
-    if program == "rpstblastn" && is_unported_rpstblastn_arg(name) {
-        return refusal("RPSTBLASTN");
-    }
-    if program == "tblastx" && is_unported_tblastx_arg(name) {
-        return refusal("TBLASTX");
-    }
-    if program == "tblastn" && is_unported_tblastn_arg(name) {
-        return refusal("TBLASTN");
-    }
-    None
 }
 
 /// The text that `-version` or a full version (`-version-full`, `-version-full-xml`,
@@ -1112,101 +492,61 @@ fn named_refusal(program: &str, name: &str) -> Option<clap::Error> {
 /// ncbiapp.cpp:926-1001): anywhere before `--`, in an option's value place too
 /// (`blastn -out -version` prints the version) but not as the value of `-logfile` or
 /// `-conffile`, and also when other arguments are invalid; the first one is printed.
-/// `-version` prints the two lines of `fVersionInfo | fPackageShort`: the program name and
-/// version, then the package. NCBI's second line names its own package and build date; LOSAT's
-/// names LOSAT and the BLAST+ release its output follows. The full versions are NCBI's forms
-/// with LOSAT's values (`ncbi_version::print`, line RG item E3).
-/// `makeblastdb` prints `makeblastdb`, as NCBI's program does. `main` prints the
-/// text on stdout and exits 0, before any argument is parsed. The top level `losat --version`
-/// is clap's and is not read here.
+/// `-version` prints the two lines that the flags `fVersionInfo` and `fPackageShort` select: the
+/// program name and version, then the package. LOSAT's first line is NCBI's, then LOSAT's name
+/// and version (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`). NCBI's second line names its own
+/// package and build date; LOSAT's names LOSAT and the BLAST+ release its output follows. The
+/// full versions are NCBI's forms with LOSAT's values (`ncbi_version::print`, line RG item E3).
+/// `makeblastdb` prints `makeblastdb`, as NCBI's program does. `main` prints the text on stdout
+/// and exits 0, before any argument is parsed. The top level's `losat --version` is not read here
+/// (`top_level`).
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977
-/// ```c++
-///             } else if ( NStr::strcmp(argv[i], s_ArgVersion) == 0 ) {
-///                 delete[] v;
-///                 // Print VERSION
-///                 cout << GetFullVersion().Print( appname, CVersionAPI::fVersionInfo | CVersionAPI::fPackageShort );
-///                 diag_context.DiscardMessages();
-///                 return 0;
-/// ```
 pub fn ncbi_version_request<I, S>(argv: I) -> Option<String>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
     let tokens: Vec<OsString> = argv.into_iter().map(Into::into).collect();
-    let command = Cli::command();
-    let program = command.find_subcommand(tokens.get(1)?.to_str()?)?;
-    let name = match program.get_name() {
-        "blastn" => "blastn",
-        "blastp" => "blastp",
-        "blastx" => "blastx",
-        "tblastn" => "tblastn",
-        "tblastx" => "tblastx",
-        "psiblast" => "psiblast",
-        "rpsblast" => "rpsblast",
-        "rpstblastn" => "rpstblastn",
-        "makeblastdb" => "makeblastdb",
-        "rpsbproc" => "rpsbproc",
-        _ => return None,
-    };
+    // A program's name (`is_program`).
+    let tool = tokens.get(1)?.to_str().and_then(reader::tool)?;
     // NCBI's reading of the words before the arguments (`ncbi_environment::preparse`): not
     // after `--`, nor as the value of `-logfile` or `-conffile` (`blastn -logfile -version`
     // logs to the file `-version`).
     match crate::blastinput::ncbi_environment::preparse(&tokens[2..]) {
         crate::blastinput::ncbi_environment::Preparsed::Version(request) => {
-            // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:388
-            // ```c++
-            // 	SetVersion(CVersionInfo(VER.major, VER.minor, VER.patch_level));
-            // ```
-            // rpsbproc's own version (0.5.1), not BLAST's; the second line names the BLAST+
-            // toolkit that bioconda builds it on (orchestrator's choice, Owner-delegated
-            // 2026-11-11).
-            let version = if name == "rpsbproc" {
-                crate::rpsbproc::VERSION
-            } else {
-                crate::NCBI_BLAST_VERSION
-            };
-            Some(crate::ncbi_version::print(request, name, version))
+            // NCBI's first line, then LOSAT's name and version (`blastn: 2.17.0+ compatible
+            // (LOSAT 0.2.0)`, `rpsbproc: 0.5.1 compatible (LOSAT 0.2.0)`; `Tool::ncbi_version`,
+            // the Owner 2026-12-10 「Q-VERLINE=A」).
+            Some(crate::ncbi_version::print(request, tool))
         }
         _ => None,
     }
 }
 
-/// The NCBI applications whose words before the arguments the parser reads (`parse_command`,
-/// `ncbi_environment::preparse`).
-const TOOLKIT_PROGRAMS: &[&str] = &[
-    "blastn",
-    "blastp",
-    "blastx",
-    "tblastn",
-    "tblastx",
-    "psiblast",
-    "rpsblast",
-    "rpstblastn",
-    "rpsbproc",
-];
-
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1001 (quoted at
-// `ncbi_environment::preparse`: `-version` and the full versions are read before the
-// arguments, anywhere before `--`, also where another option expects its value, but not as the
-// value of `-logfile` or `-conffile`)
-/// The version word (`-version` or a full version) that NCBI's application prints for `tokens`
-/// (`ncbi_environment::preparse`), in an option's value too. The command line never brings one
-/// here: `main` prints the version before parsing (`ncbi_version_request`). The library API of
-/// the search programs and the Web engine, which parse their options here, refuse it
-/// (`version_word_error`).
-fn ncbi_version_word(tokens: &[OsString]) -> Option<&'static str> {
-    use crate::blastinput::ncbi_environment::{preparse, Preparsed};
-    match preparse(tokens) {
-        Preparsed::Version(request) => Some(request.word()),
-        Preparsed::Words { .. } => None,
-    }
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977 (cited at `ncbi_version::print`:
+// NCBI writes the version to `cout` and never checks the write)
+/// Writes `text`, which a program prints in place of its run (`-version` and the full versions,
+/// `-help`, `-help-full`, `-h`, `-xmlhelp`; the top level's help and version), on `out` and
+/// flushes it. Where the write or the flush fails (a full device, a pipe whose reader has closed
+/// it), the run ends as a failed write of its output ends: `NativeError::write_failure` ("BLAST
+/// failed to write output", exit status 6), which the caller writes where it writes its errors
+/// (`ncbi_app::Diag::write_failure`, `exit_on_native_error`). NCBI's programs end such a run with
+/// exit status 0, or by SIGPIPE at a closed pipe (NCBI BLAST+ 2.17.0 `blastn -version > /dev/full`:
+/// exit status 0, no message); LOSAT's end differs on purpose (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A: a failed run never ends with 0; a closed pipe too, Owner 2026-12-04 Q-RGT-PIPE=A;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+pub(crate) fn print(out: &mut dyn std::io::Write, text: &[u8]) -> Result<(), NativeError> {
+    out.write_all(text)
+        .and_then(|()| out.flush())
+        .map_err(|_| NativeError::write_failure())
 }
 
 /// The first `-logfile`, `-conffile` or `-dryrun` that NCBI's application reads in `tokens` (with
-/// its value; `ncbi_environment::preparse`), as written.
-fn toolkit_file_word(tokens: &[OsString]) -> Option<&str> {
+/// its value; `ncbi_environment::preparse`), as written: the words that a caller without an
+/// application start refuses (`reader::Caller::NoStart`). makeblastdb's `-logfile` is its own
+/// argument (`MakedbArgs::logfile`), which its run opens.
+pub(crate) fn toolkit_file_word<'a>(tokens: &'a [OsString], program: &str) -> Option<&'a str> {
     use crate::blastinput::ncbi_environment::{log_file, preparse, Preparsed};
     let (conffile, dryrun) = match preparse(tokens) {
         Preparsed::Words {
@@ -1214,7 +554,7 @@ fn toolkit_file_word(tokens: &[OsString]) -> Option<&str> {
         } => (conffile.is_some(), dryrun),
         _ => (false, false),
     };
-    if log_file(tokens).is_some() {
+    if program != "makeblastdb" && log_file(tokens).is_some() {
         return toolkit_word_as_written(tokens, "-logfile");
     }
     if conffile {
@@ -1243,19 +583,12 @@ fn toolkit_word_as_written<'a>(tokens: &'a [OsString], name: &str) -> Option<&'a
 // (`api::start`) and of each run of LOSAT Web's ABI v2 (`web_adapter::start_run`) reads `-logfile`
 // and `-conffile` before the arguments, and each ends a `-dryrun` after them; ABI v1 runs none, so
 // it does not take them (line RG items E1w, E1w-3a).
-/// LOSAT's refusal of the toolkit option `word` (`-logfile`, `-conffile`, `-dryrun`) in
-/// `program` when the parser's caller runs no application start: LOSAT Web's ABI v1.
-fn toolkit_file_word_error(program: &str, word: &str) -> clap::Error {
-    clap::Error::raw(
-        ErrorKind::InvalidValue,
-        toolkit_file_word_refusal(program, word),
-    )
-}
-
-/// The text of `toolkit_file_word_error`.
-pub(crate) fn toolkit_file_word_refusal(program: &str, word: &str) -> String {
+/// LOSAT's refusal of the toolkit option `word` (`-logfile`, `-conffile`, `-dryrun`) in the
+/// program of `tool` (named as its other refusals name it, `Tool::refusal_name`) when the reader's
+/// caller runs no application start (`reader::Caller::NoStart`).
+pub(crate) fn toolkit_file_word_refusal(tool: &crate::ncbi_app::Tool, word: &str) -> String {
     let name = toolkit_option_name(word);
-    let shown = refusal_program_name(program);
+    let (program, shown) = (tool.program, tool.refusal_name);
     let places = match library_part(program) {
         LibraryPart::Search if WEB_V2_PROGRAMS.contains(&program) => {
             "the command line, in the library API and in the Web engine's ABI v2"
@@ -1264,13 +597,15 @@ pub(crate) fn toolkit_file_word_refusal(program: &str, word: &str) -> String {
         LibraryPart::Absent => "the command line",
     };
     format!(
-        "the NCBI C++ Toolkit option -{name} runs on {places} of LOSAT's {shown} only: the Web engine's ABI v1 runs no NCBI application start, which reads it"
+        "the option -{name} runs on {places} of LOSAT's {shown} only: the Web engine's ABI v1 runs no NCBI application start, which reads it"
     )
 }
 
 /// The programs that LOSAT Web's ABI v2 runs (`web/adapter/src/run.rs` `Program`, whose tests
 /// check this list), whose runs take the toolkit's words (`toolkit_file_word_refusal`).
-pub const WEB_V2_PROGRAMS: &[&str] = &["blastn", "blastp", "blastx", "tblastn", "tblastx"];
+pub const WEB_V2_PROGRAMS: &[&str] = &[
+    "blastn", "blastp", "blastx", "psiblast", "tblastn", "tblastx",
+];
 
 /// What LOSAT's library API runs of the command line's `program`.
 enum LibraryPart {
@@ -1301,22 +636,22 @@ fn toolkit_option_name(word: &str) -> &str {
 }
 
 // No NCBI counterpart: NCBI's application prints the versions before its arguments
-// (ncbiapp.cpp:926-1001, quoted at `ncbi_environment::preparse`). The library API of the search
-// programs returns reports, and the Web engine shows them: neither has a place for the text
-// (line RG DECISIONS E3-2; the library's tools print it to their output, `ncbi_app::run_with`,
-// `api::run_makeblastdb`, so their refusal names the Web engine alone).
-/// LOSAT's refusal of the version word `word` (`-version` or a full version) in `program` where
-/// the parser's caller prints no version: the library API of the search programs and the Web
-/// engine.
-fn version_word_error(program: &str, word: &str) -> clap::Error {
-    clap::Error::raw(ErrorKind::InvalidValue, version_word_refusal(program, word))
-}
-
-/// The text of `version_word_error`.
-pub(crate) fn version_word_refusal(program: &str, word: &str) -> String {
+// (ncbiapp.cpp:926-1001, cited at `ncbi_environment::preparse`). The library API of the search
+// programs returns reports and has no place for the text (line RG DECISIONS E3-2; the library's
+// tools print it to their output, `ncbi_app::run_with`, `api::run_makeblastdb`), nor has the Web
+// engine's ABI v1. A run of the Web engine's ABI v2 prints it on its stream of the command line's
+// standard output (`api::start::CallerStart::version`; line WQA's D14, 2026-11-20).
+/// LOSAT's refusal of the version word `word` (`-version` or a full version) in the program of
+/// `tool` (named as its other refusals name it, `Tool::refusal_name`) where the reader's caller
+/// prints no version: the library API of the search programs and the Web engine's ABI v1
+/// (`reader::read_argv`).
+pub(crate) fn version_word_refusal(tool: &crate::ncbi_app::Tool, word: &str) -> String {
     let name = toolkit_option_name(word);
-    let shown = refusal_program_name(program);
+    let (program, shown) = (tool.program, tool.refusal_name);
     let (places, refusers) = match library_part(program) {
+        LibraryPart::Search if WEB_V2_PROGRAMS.contains(&program) => {
+            ("the command line and in LOSAT Web", "the library API does")
+        }
         LibraryPart::Search => ("the command line", "the library API and the Web engine do"),
         LibraryPart::Tool => (
             "the command line and in the library API",
@@ -1325,1307 +660,443 @@ pub(crate) fn version_word_refusal(program: &str, word: &str) -> String {
         LibraryPart::Absent => ("the command line", "the Web engine does"),
     };
     format!(
-        "the NCBI C++ Toolkit option -{name} runs on {places} of LOSAT's {shown} only: {refusers} not write NCBI's version text"
+        "the option -{name} runs on {places} of LOSAT's {shown} only: {refusers} not write NCBI's version text"
     )
-}
-
-/// `program` as the refusals of the toolkit's words name it: the BLAST programs in capitals,
-/// makeblastdb as its other refusals do.
-fn refusal_program_name(program: &str) -> String {
-    match program {
-        "makeblastdb" => program.to_string(),
-        _ => program.to_ascii_uppercase(),
-    }
 }
 
 // No NCBI counterpart: NCBI has no library API. NCBI's application prints the XML of `-xmlhelp`
-// (ncbiapp.cpp:685-690, quoted at `ncbi_xmlhelp`); LOSAT's library and the Web engine refuse it
-// (line RG DECISIONS E2x-1, the Owner's choice of 2026-11-13). Only the command line's entries
-// reach the XML (`xml_help_text`, `ncbi_app::run`), so the library and the Web engine do not carry
-// it (E2x-2).
+// (ncbiapp.cpp:685-690, cited at `ncbi_xmlhelp`); LOSAT's library refuses it (line RG DECISIONS
+// E2x-1, the Owner's choice of 2026-11-13). The command line's entries reach the XML
+// (`xml_help_text`, `ncbi_app::run`), and so does a run of the Web engine's ABI v2, which prints it
+// on its stream of the command line's standard output (`try_parse_with_printing_start`; line WQA's D14 and Q-XML=A,
+// the Owner's choice of 2026-11-20, which takes the XML into the Web engine where E2x-1 and E2x-2
+// left it out); the library and the Web engine's ABI v1 refuse it.
 /// LOSAT's refusal of `-xmlhelp` where no command line's entry prints it: the library API and the
-/// Web engine of `shown` (`refusal_program_name`, `ncbi_app::Tool::refusal_name`).
+/// Web engine's ABI v1 of `shown` (`ncbi_app::Tool::refusal_name`).
 pub(crate) fn xml_help_refusal(shown: &str) -> String {
-    format!(
-        "the NCBI C++ Toolkit option -xmlhelp runs on the command line of LOSAT's {shown} only: the library API and the Web engine do not write NCBI's XML description of the arguments"
-    )
-}
-
-/// The help request that `try_parse_from_start` returns where `-xmlhelp` stopped the reader of
-/// `program`: a `DisplayHelp` error that names the program (`xml_help_program`).
-fn xml_help_request(program: String) -> clap::Error {
-    use clap::error::{ContextKind, ContextValue};
-    let mut error = clap::Error::new(ErrorKind::DisplayHelp);
-    error.insert(ContextKind::Custom, ContextValue::String(program));
-    error
-}
-
-/// The program whose `-xmlhelp` the parser's `error` is (`try_parse_from_start`): the command
-/// line's entry prints its XML (`xml_help_text`) in place of the error, exit status 0.
-pub(crate) fn xml_help_program(error: &clap::Error) -> Option<&str> {
-    use clap::error::{ContextKind, ContextValue};
-    match error.get(ContextKind::Custom) {
-        Some(ContextValue::String(program)) if error.kind() == ErrorKind::DisplayHelp => {
-            Some(program)
-        }
-        _ => None,
+    let web = WEB_V2_PROGRAMS
+        .iter()
+        .any(|program| program.eq_ignore_ascii_case(shown));
+    match web {
+        true => format!(
+            "the option -xmlhelp runs on the command line and in LOSAT Web of LOSAT's {shown} only: the library API does not write NCBI's XML description of the arguments"
+        ),
+        false => format!(
+            "the option -xmlhelp runs on the command line of LOSAT's {shown} only: the library API and the Web engine do not write NCBI's XML description of the arguments"
+        ),
     }
 }
 
-/// What `losat <program> -xmlhelp` prints: NCBI's XML of `program` without the arguments that its
-/// reader refuses by name (`refuses_option`, `ncbi_xmlhelp::print`).
+/// What `losat <program> -xmlhelp` prints: NCBI's XML of `program` without the arguments that
+/// LOSAT refuses (`ncbi_app::args::refusal`, by name or at the run; `ncbi_xmlhelp::print`).
 pub(crate) fn xml_help_text(program: &str) -> Option<String> {
-    let command = with_toolkit_file_args(Cli::command());
-    let scope = command.find_subcommand(program)?;
-    crate::ncbi_xmlhelp::print(program, |name| refuses_option(scope, name))
-}
-
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2337-2357 (`AddDefaultFileArguments`:
-// every NCBI application's arguments have `-logfile` and `-conffile`; the BLAST programs hide
-// them from their `-help`, `HideStdArgs(fHideLogfile | fHideConffile | ...)`, blastn_app.cpp:92)
-// ```c++
-// void CArgDescriptions::AddDefaultFileArguments(const string& default_config)
-// {
-//     if (!Exist(s_ArgLogFile + 1) ) {
-//         AddOptionalKey
-//             (s_ArgLogFile+1, "File_Name",
-//                 "File to which the program log should be redirected",
-//                 CArgDescriptions::eOutputFile);
-//     }
-//     if (!Exist(s_ArgCfgFile + 1) ) {
-//         if (default_config.empty()) {
-//             AddOptionalKey
-//                 (s_ArgCfgFile + 1, "File_Name",
-//                     "Program's configuration (registry) data file",
-//                     CArgDescriptions::eInputFile);
-// ```
-/// `command` with NCBI's two toolkit file arguments, `-logfile` and `-conffile`, in each NCBI
-/// application that runs them (the BLAST programs and makeblastdb), hidden as NCBI hides them.
-/// Their values are read by the application start (`ncbi_environment::log_file` and
-/// `ApplicationStart::of_process`), before the arguments: the argument reader only checks them
-/// (one of each, as NCBI's `Argument with this name is defined already`).
-fn with_toolkit_file_args(mut command: clap::Command) -> clap::Command {
-    let names: Vec<String> = command
-        .get_subcommands()
-        .map(|sub| sub.get_name().to_string())
-        .filter(|name| TOOLKIT_PROGRAMS.contains(&name.as_str()) || name == "makeblastdb")
-        .collect();
-    for name in names {
-        command = command.mut_subcommand(name, |mut sub| {
-            for (key, id) in [
-                ("logfile", "ncbi_toolkit_logfile"),
-                ("conffile", "ncbi_toolkit_conffile"),
-            ] {
-                if !sub.get_arguments().any(|arg| arg.get_long() == Some(key)) {
-                    sub = sub.arg(
-                        clap::Arg::new(id)
-                            .long(key)
-                            .value_name("File_Name")
-                            .value_parser(clap::value_parser!(OsString))
-                            .action(clap::ArgAction::Set)
-                            .hide(true),
-                    );
-                }
-            }
-            sub
-        });
-    }
-    command
+    let refused = |name: &str| crate::ncbi_app::args::refusal(program, name).is_some();
+    crate::ncbi_xmlhelp::print(program, refused)
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:78-88
-// ```c++
-// static const char* s_AutoHelpShowAll  = "help-full";
-// static const char* s_AutoHelpXml  = "xmlhelp";
-// static const char* s_ExtraName    = "....";
-//
-// const char* s_ArgLogFile         = "-logfile";
-// const char* s_ArgCfgFile         = "-conffile";
-// const char* s_ArgVersion         = "-version";
-// const char* s_ArgFullVersion     = "-version-full";
-// const char* s_ArgFullVersionXml  = "-version-full-xml";
-// const char* s_ArgFullVersionJson = "-version-full-json";
-// const char* s_ArgDryRun          = "-dryrun";
-// ```
 // The standard options of an NCBI C++ Toolkit application, which NCBI's BLAST+ programs
 // accept without listing them in -help. `-logfile` and `-conffile` run in the BLAST programs and
 // makeblastdb (line RG item E1), `-dryrun` in them and blastdbcmd (item E1b), the three in
 // rpsbproc (item E1c, its own `DryRun`: `rpsbproc::dry_run`), `-help-full` in every program (item
-// E2, `try_parse_from`), the full versions in every program (item E3, `ncbi_version_request`),
-// `-xmlhelp` in every program on the command line (item E2x, `xml_help_program`).
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastn_args.cpp:44-50
-// ```c++
-// CTblastnAppArgs::CTblastnAppArgs()
-// {
-//     CRef<IBlastCmdLineArgs> arg;
-//     static const string kProgram("tblastn");
-//     arg.Reset(new CProgramDescriptionArgs(kProgram,
-//                                   "Protein Query-Translated Subject BLAST"));
-// ```
-// The options of NCBI tblastn 2.17.0+ (-help) that LOSAT's TBLASTN does not implement
-// (AGENTS.md rule 2: explicit unsupported errors).
-const UNPORTED_TBLASTN_ARGS: &[&str] = &[
-    "best_hit_overhang",
-    "best_hit_score_edge",
-    "db_hard_mask",
-    "db_soft_mask",
-    "entrez_query",
-    "gilist",
-    "html",
-    "import_search_strategy",
-    "negative_gilist",
-    "remote",
-    "subject_besthit",
-    "use_sw_tback",
-];
-
-fn is_unported_tblastn_arg(name: &str) -> bool {
-    UNPORTED_TBLASTN_ARGS.contains(&name)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastx_args.cpp:44-50
-// ```c++
-// CTblastxAppArgs::CTblastxAppArgs()
-// {
-//     CRef<IBlastCmdLineArgs> arg;
-//     static const string kProgram("tblastx");
-//     arg.Reset(new CProgramDescriptionArgs(kProgram,
-//                                   "Translated Query-Translated Subject BLAST"));
-//     const bool kQueryIsProtein = false;
-// ```
-// The options of NCBI tblastx 2.17.0+ (-help) that LOSAT's TBLASTX does not implement
-// (AGENTS.md rule 2: explicit unsupported errors).
-const UNPORTED_TBLASTX_ARGS: &[&str] = &[
-    "best_hit_overhang",
-    "best_hit_score_edge",
-    "db_hard_mask",
-    "db_soft_mask",
-    "entrez_query",
-    "gilist",
-    "html",
-    "import_search_strategy",
-    "max_intron_length",
-    "negative_gilist",
-    "remote",
-    "strand",
-    "subject_besthit",
-    "sum_stats",
-];
-
-fn is_unported_tblastx_arg(name: &str) -> bool {
-    UNPORTED_TBLASTX_ARGS.contains(&name)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:62-66
-// ```c++
-//     m_BlastDbArgs.Reset(new CBlastDatabaseArgs);
-//     m_BlastDbArgs->SetDatabaseMaskingSupport(true);
-//     m_BlastDbArgs->SetIPGFilteringSupport(true);
-//     arg.Reset(m_BlastDbArgs);
-//     m_Args.push_back(arg);
-// ```
-// Named capabilities exist in NCBI but are explicitly outside the BLASTX product scope.
-const UNPORTED_BLASTX_ARGS: &[&str] = &[
-    "html",
-    "gilist",
-    "negative_gilist",
-    "entrez_query",
-    "db_soft_mask",
-    "db_hard_mask",
-    "ipglist",
-    "negative_ipglist",
-    "best_hit_overhang",
-    "best_hit_score_edge",
-    "import_search_strategy",
-    "remote",
-    "use_sw_tback",
-];
-
-fn is_unported_blastx_arg(name: &str) -> bool {
-    UNPORTED_BLASTX_ARGS.contains(&name)
-}
+// E2, NCBI's reader: `reader`), the full versions in every program (item E3,
+// `ncbi_version_request`), `-xmlhelp` in every program on the command line (item E2x,
+// `xml_help_text`).
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-184
-// ```c++
-//     catch (const CArgException& e) {                                        \
-//         LOG_POST(Error << "Command line argument error: " << e.GetMsg());   \
-//         exit_code = BLAST_INPUT_ERROR;                                      \
-//     }                                                                       \
-//     catch (const CObjReaderParseException& e) {                             \
-//         LOG_POST(Error << "BLAST query error: " << e.GetMsg());             \
-//         exit_code = BLAST_INPUT_ERROR;                                      \
-//     }                                                                       \
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-230
-// ```c++
-//     catch (const blast::CBlastException& e) {                               \
-//         const string& msg = e.GetMsg();                                     \
-//         if (e.GetErrCode() == CBlastException::eInvalidOptions) {           \
-//             LOG_POST(Error << "BLAST options error: " << e.GetMsg());       \
-//             exit_code = BLAST_INPUT_ERROR;                                  \
-//         } else if ((NStr::Find(msg, "Out of memory") != NPOS) ||            \
-//             (NStr::Find(msg, "Failed to allocate") != NPOS)) {              \
-//             LOG_POST(Error << "BLAST ran out of memory: " << e.GetMsg());   \
-//             exit_code = BLAST_OUT_OF_MEMORY;                                \
-//         } else {                                                            \
-//             LOG_POST(Error << "BLAST engine error: " << e.GetMsg());        \
-//             exit_code = BLAST_ENGINE_ERROR;                                 \
-//         }                                                                   \
-//     }                                                                       \
-//     catch (const blast::CBlastSystemException& e) {                         \
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:251-255
-// ```c++
-//     }                                                                       \
-//     catch (const std::ios::failure&) {                                      \
-//         LOG_POST(Error << "BLAST failed to write output");                  \
-//         exit_code = BLAST_OUTPUT_ERROR;                                     \
-//     }                                                                       \
-// ```
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct NativeError {
     pub exit: i32,
-    pub message: String,
+    /// The text NCBI's `CATCH_ALL` writes, as bytes: a name of the command line or of a file
+    /// keeps the bytes NCBI's `std::string` keeps (a name that is not UTF-8: probes R1, R3 and R8
+    /// of line LIB-B).
+    pub message: Vec<u8>,
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:178-180
-// ```c++
-//         LOG_POST(Error << "Command line argument error: " << e.GetMsg());   \
-//         exit_code = BLAST_INPUT_ERROR;                                      \
-//     }                                                                       \
-// ```
+/// The text of `message` in LOSAT's words (`NativeError::text`); a byte that is not UTF-8 reads as
+/// U+FFFD (`message` keeps it).
 impl fmt::Display for NativeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        f.write_str(&String::from_utf8_lossy(&self.text()))
     }
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-184
-// ```c++
-//     catch (const CArgException& e) {                                        \
-//         LOG_POST(Error << "Command line argument error: " << e.GetMsg());   \
-//         exit_code = BLAST_INPUT_ERROR;                                      \
-//     }                                                                       \
-//     catch (const CObjReaderParseException& e) {                             \
-//         LOG_POST(Error << "BLAST query error: " << e.GetMsg());             \
-//         exit_code = BLAST_INPUT_ERROR;                                      \
-//     }                                                                       \
-// ```
 impl std::error::Error for NativeError {}
 
 /// Whether `error` is `NativeError::silent_end`.
 pub(crate) fn is_silent_end(error: &anyhow::Error) -> bool {
+    NativeError::caught(error).is_some_and(|native| native.exit == 0 && native.message.is_empty())
+}
+
+/// Whether `error` carries a failed piece write of `-export_search_strategy`
+/// (`report::ostream::StrategyWriteFault`), which ends the run (`NativeError::of_writer_exception`).
+pub(crate) fn is_strategy_write_fault(error: &anyhow::Error) -> bool {
     error
-        .downcast_ref::<NativeError>()
-        .is_some_and(|native| native.exit == 0 && native.message.is_empty())
+        .find::<std::io::Error>()
+        .is_some_and(crate::report::ostream::is_strategy_write_fault)
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:946
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp:342
+/// The C-string prefix of `bytes` up to its first NUL byte (`const char *` output of
+/// `CException::what()`).
+pub(crate) fn c_string(bytes: &[u8]) -> &[u8] {
+    bytes.split(|&byte| byte == 0).next().unwrap_or_default()
 }
 
 impl NativeError {
+    /// The text that leaves LOSAT for `message`, as every writer of it writes it (the command line,
+    /// the library, the Web): NCBI's texts that name NCBI's C++ Toolkit in LOSAT's words
+    /// (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+    /// `message` keeps NCBI's text, which code compares.
+    pub fn text(&self) -> std::borrow::Cow<'_, [u8]> {
+        crate::wording::internal_names_bytes(&self.message)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
-    // ```c++
-    //     catch (const CIOException& e) {                                         \
-    //         if (e.GetErrCode() == CIOException::eFlush) {                       \
-    //             LOG_POST(Error << "BLAST failed to write output: " << e.GetMsg());\
-    //             exit_code = BLAST_OUTPUT_ERROR;                                 \
-    //         }                                                                   \
-    //     }                                                                       \
-    // ```
     /// The end of a run by a `CIOException` other than `eFlush`, which `CATCH_ALL` ends without a
     /// post and with the run's status, 0 (a `CEofException` of a PSSM file that ends after its
-    /// header; the failed write of the object manager's message after the diagnostic stream
-    /// failed). The programs that write an error archive write it of the messages saved before
-    /// (`is_silent_end`).
+    /// header). The programs that write an error archive write it of the messages saved before
+    /// (`is_silent_end`). NCBI's other such ends are failed writes, which end LOSAT's run with
+    /// `write_failure` (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A): a piece write of the
+    /// search strategy file (`of_writer_exception`), of an outfmt 13 or 14 side file
+    /// (`report::ostream::write_side_file`), and of the object manager's message after the
+    /// diagnostic stream failed (`objmgr::annot_index::End::FailedWrite`).
     pub(crate) fn silent_end() -> Self {
         Self {
             exit: 0,
-            message: String::new(),
+            message: Vec::new(),
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
-    // ```c++
-    //     catch (const CException& e) {                                           \
-    //         LOG_POST(Error << "Error: " << e.what());                           \
-    //         exit_code = BLAST_UNKNOWN_ERROR;                                    \
-    //     }                                                                       \
-    // ```
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
-    // ```c++
-    //     catch (const CSeqDBException& e) {                                      \
-    // 		if (e.GetErrCode() == CSeqDBException::eTooManyOpenFiles) {         \
-    // 			string err_msg =                                                \
-    //                 "Too many open files, please raise the open file limit";    \
-    //         	LOG_POST(Error << "BLAST Database error: " << err_msg);         \
-    //             exit_code = BLAST_DATABASE_ERROR;                               \
-    // 		}                                                                   \
-    // 		else if (e.GetErrCode() == CSeqDBException::eMemoryMappingFailure){ \
-    // 			string err_msg = "Database memory map file error";              \
-    //             if (!e.GetMsg().empty())                                        \
-    //                 err_msg += " - " + e.GetMsg();                              \
-    //         	LOG_POST(Error << "BLAST Database error: " << err_msg);         \
-    //             exit_code = BLAST_DATABASE_ERROR;                               \
-    // 		}                                                                   \
-    //         else {                                                              \
-    //         	LOG_POST(Error << "BLAST Database error: " << e.GetMsg());      \
-    //         	exit_code = BLAST_DATABASE_ERROR;                               \
-    //         }                                                                   \
-    //     }                                                                       \
-    // ```
+    // NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:946
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp:342
     /// `CATCH_ALL`'s report of an exception of NCBI's C++ Toolkit (`CException`) that ends a
-    /// BLAST program: `Error: `, the exception's `what()` (which ends with a line feed) and the
-    /// post's line feed, exit status 255 (`BLAST_UNKNOWN_ERROR`); a `CSeqDBException`, which
-    /// `CATCH_ALL` catches before (its branch comes first), `BLAST Database error: ` and its
-    /// message, exit status 2 (`BLAST_DATABASE_ERROR`). Every place of a `CSeqDBException` that
-    /// LOSAT raises reports the code `eInvalid` (`seqdb::throw_site`), so the texts of that
-    /// branch for `eTooManyOpenFiles` and `eMemoryMappingFailure` do not arise here (the reader's
-    /// errors of those codes are `common::database::database_error`'s). The one producer of these
-    /// reports: an exception of NCBI's that LOSAT raises where NCBI throws it becomes this error.
+    /// BLAST program: a `CBlastException` (`CRemoteBlastException` too) is LOSAT's options error
+    /// of `eInvalidOptions` (exit status 1), `BLAST ran out of memory: ` of a message that names
+    /// memory (`Out of memory`, `Failed to allocate`; exit status 4) and LOSAT's engine error
+    /// otherwise (exit status 3); a `CSeqDBException`, which `CATCH_ALL` catches before (its
+    /// branch comes first), is LOSAT's database error and its message, exit status 2
+    /// (`BLAST_DATABASE_ERROR`); any other is `Error: `, the exception's `what()` as a C string
+    /// (ending at the first NUL byte, dropping any bytes and trailing line feed after it; without
+    /// a NUL, `what()` ends with a line feed) and the post's line feed, exit status 255
+    /// (`BLAST_UNKNOWN_ERROR`). Every place of a `CSeqDBException` that LOSAT raises reports the
+    /// code `eInvalid` (`seqdb::throw_site`), so the texts of that branch for `eTooManyOpenFiles`
+    /// and `eMemoryMappingFailure` do not arise here (the reader's errors of those codes are
+    /// `common::database::database_error`'s). The one producer of these reports: an exception of
+    /// NCBI's that LOSAT raises where NCBI throws it becomes this error.
     pub(crate) fn exception(e: &crate::ncbi_exception::NcbiException) -> NativeError {
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-229
+        // NCBI reference (598d8ae6): c++/include/algo/blast/api/remote_blast.hpp:63-64
+        // `CATCH_ALL`'s clause of `CBlastException`, which also catches its subclass
+        // `CRemoteBlastException`.
+        if e.kind().starts_with("CBlastException::")
+            || e.kind().starts_with("CRemoteBlastException::")
+        {
+            let msg = e.get_msg();
+            let has = |text: &[u8]| msg.windows(text.len()).any(|part| part == text);
+            return if e.kind() == "CBlastException::eInvalidOptions" {
+                NativeError {
+                    exit: 1,
+                    message: [OPTIONS_ERROR.as_bytes(), b" ", msg, b"\n"].concat(),
+                }
+            } else if has(b"Out of memory") || has(b"Failed to allocate") {
+                // The message names an allocation that failed: exit status 4
+                // (`BLAST_OUT_OF_MEMORY`), the report of `out_of_memory` with the message.
+                NativeError {
+                    exit: 4,
+                    message: [crate::wording::OUT_OF_MEMORY.as_bytes(), b": ", msg, b"\n"].concat(),
+                }
+            } else {
+                NativeError {
+                    exit: 3,
+                    message: [ENGINE_ERROR.as_bytes(), b" ", msg, b"\n"].concat(),
+                }
+            };
+        }
         if e.kind().starts_with("CSeqDBException::") {
             return NativeError {
                 exit: 2,
-                message: format!("BLAST Database error: {}\n", e.get_msg()),
+                message: [DATABASE_ERROR.as_bytes(), b" ", e.get_msg(), b"\n"].concat(),
             };
         }
+        let what = e.what();
+        let what = c_string(&what);
         NativeError {
             exit: 255,
-            message: format!("Error: {}\n", e.what()),
+            message: [b"Error: ".as_slice(), what, b"\n"].concat(),
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:373-384 (cited at
+    // `report::serial::encoder::NullElement`)
+    /// The end of a run whose object stream threw (`encoder::Thrown`, the application
+    /// `application`): at an element that holds no object the stream's post of its first failure
+    /// (none at a delay buffer whose read failed), then `CATCH_ALL`'s report of the exception
+    /// (`exception`, exit status 255).
+    pub(crate) fn thrown(
+        application: &str,
+        thrown: &crate::report::serial::encoder::Thrown,
+    ) -> NativeError {
+        let mut error = Self::exception(&thrown.exception());
+        let mut message = thrown.post(Some(application));
+        message.append(&mut error.message);
+        error.message = message;
+        error
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-263
-    // ```c++
-    //     catch (const std::exception& e) {                                       \
-    //         LOG_POST(Error << "Error: " << e.what());                           \
-    //         exit_code = BLAST_UNKNOWN_ERROR;                                    \
-    //     }                                                                       \
-    // ```
     /// `CATCH_ALL`'s report of a `std::exception` (one that is neither a `CException` nor
     /// `bad_alloc` nor `ios::failure`) whose `what()` is `what`: exit status 255.
     pub(crate) fn std_exception(what: &str) -> NativeError {
         NativeError {
             exit: 255,
-            message: format!("Error: {what}\n"),
+            message: format!("Error: {what}\n").into(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255
+    /// `CATCH_ALL`'s report of an `ios::failure` (a stream that throws on `badbit`, as the
+    /// formatters set theirs, blast_format.cpp:118-119): "BLAST failed to write output", exit
+    /// status 6. The one producer of the text.
+    pub(crate) fn write_failure() -> NativeError {
+        NativeError {
+            exit: 6,
+            message: b"BLAST failed to write output\n".to_vec(),
+        }
+    }
+
+    /// `write_failure` after `posts`, the posts that NCBI made where the write failed and that
+    /// the run writes with the error (the report stream's region, `ostream::Core::finish`; a side
+    /// file's write fault, `ostream::write_side_file`): their text, then "BLAST failed to write
+    /// output", exit status 6.
+    pub(crate) fn write_failure_after(posts: &[u8]) -> NativeError {
+        let failure = NativeError::write_failure();
+        NativeError {
+            exit: failure.exit,
+            message: [posts, &failure.message].concat(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:256-259
+    /// `CATCH_ALL`'s report of a `std::bad_alloc` (a string or byte block of a PSSM file in ASN.1
+    /// binary whose length passes every allocation, `report::serial::asn_input::reserve`): exit
+    /// status 4 (`BLAST_OUT_OF_MEMORY`).
+    pub(crate) fn out_of_memory() -> NativeError {
+        NativeError {
+            exit: 4,
+            message: [crate::wording::OUT_OF_MEMORY.as_bytes(), b"\n"].concat(),
         }
     }
 
     /// The error of a report's writer as the run ends with it: an exception of NCBI's that the
-    /// writer raised mid-report (`NcbiException::of_io_error`: TBLASTX's query-anchored section,
-    /// `report::query_anchored::write_section`) is `CATCH_ALL`'s report of it (`exception`), after
-    /// what the report wrote before it; any other error is the writer's.
+    /// writer raised mid-report is `CATCH_ALL`'s report of it (`of_writer_exception`), after what
+    /// the report wrote before it; any other error is the writer's.
     pub(crate) fn of_writer(error: std::io::Error) -> anyhow::Error {
-        match crate::ncbi_exception::NcbiException::of_io_error(&error) {
-            Some(exception) => NativeError::exception(exception).into(),
+        match NativeError::of_writer_exception::<dyn std::error::Error>(&error) {
+            Some(native) => native.into(),
             None => error.into(),
         }
     }
-}
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/format/blast_format.cpp:118-119
-// ```c
-// {
-//     m_Outfile.exceptions(NcbiBadbit);
-// ```
-/// The report's output stream (the `-out` file or standard output), which records whether
-/// a write to it failed: NCBI's outfmt 0 stream throws there, which the application
-/// reports as "BLAST failed to write output" (blast_app_util.hpp:252-255).
-pub struct ReportStream {
-    pub inner: Box<dyn std::io::Write + Send>,
-    pub failed: bool,
-}
+    /// `CATCH_ALL`'s report (`exception`) of the exception of NCBI's that the error `error` of a
+    /// report's writer carries, where it carries one (`NcbiException::of_io_error`: raised
+    /// mid-report by the `-html` registries, `report::formatter_registry`, by a subject's load
+    /// that ends the run, `report::x_pairwise_par::end_here`, or by the merge of a query-anchored
+    /// section, `report::query_anchored::write_section` and
+    /// `report::query_anchored::write_unreadable_section`), whichever program wrote the report. The
+    /// one mapping of such an error: at the programs' report boundaries (`of_writer`, BLASTX's
+    /// `native::report_error`) and, through `caught`, at the command line's end
+    /// (`exit_on_native_error`) and in the library's message (`api::error::chain_bytes`), so the
+    /// library's bytes are the command line's. A failed piece write of the search strategy file
+    /// (`report::ostream::StrategyWriteFault`), which NCBI's `CATCH_ALL` swallows (exit status 0),
+    /// ends LOSAT's run as a failed write (`write_failure`, after the write fault's post that the
+    /// stream made; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
+    pub(crate) fn of_writer_exception<E: CaughtError + ?Sized>(error: &E) -> Option<NativeError> {
+        let io = error.find::<std::io::Error>()?;
+        if crate::report::ostream::is_strategy_write_fault(io) {
+            return Some(NativeError::write_failure());
+        }
+        // A save among the posts that ended the run (psiblast's PSSM file, `Posts::save`).
+        if let Some(end) = crate::report::diag_log::save_end(io) {
+            return NativeError::caught(end).map(std::borrow::Cow::into_owned);
+        }
+        crate::ncbi_exception::NcbiException::of_io_error(io).map(NativeError::exception)
+    }
 
-impl ReportStream {
-    /// The command line's report stream: the `-out` file `out_file` (`None`: standard output),
-    /// behind NCBI's buffer for the organism report (`tax_report`, `report_destination`).
-    pub fn of_cli(out_file: Option<std::io::BufWriter<std::fs::File>>, tax_report: bool) -> Self {
-        ReportStream {
-            inner: report_destination(
-                out_file.map(|file| Box::new(file) as Box<dyn std::io::Write + Send>),
-                tax_report,
-            ),
-            failed: false,
+    /// The report with which `CATCH_ALL` ends a run whose error (or one error of whose chain) is
+    /// `error`, where it has one: the report of an exception of NCBI's that a report's writer
+    /// raised (`of_writer_exception`), or the `NativeError` itself.
+    pub(crate) fn caught<E: CaughtError + ?Sized>(
+        error: &E,
+    ) -> Option<std::borrow::Cow<'_, NativeError>> {
+        match NativeError::of_writer_exception(error) {
+            Some(native) => Some(std::borrow::Cow::Owned(native)),
+            None => error.find::<NativeError>().map(std::borrow::Cow::Borrowed),
         }
     }
 }
 
-impl std::io::Write for ReportStream {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let written = self.inner.write(buf);
-        self.failed |= written.is_err();
-        written
-    }
+/// An error that `NativeError::caught` reads: a run's error (anyhow's `downcast_ref`, which also
+/// finds the error under a context) or one error of a chain (`dyn Error`'s).
+pub(crate) trait CaughtError {
+    /// The error as a `T`, where it is one.
+    fn find<T: std::error::Error + Send + Sync + 'static>(&self) -> Option<&T>;
+}
 
-    fn flush(&mut self) -> std::io::Result<()> {
-        let flushed = self.inner.flush();
-        self.failed |= flushed.is_err();
-        flushed
+impl CaughtError for anyhow::Error {
+    fn find<T: std::error::Error + Send + Sync + 'static>(&self) -> Option<&T> {
+        self.downcast_ref()
     }
 }
 
-// NCBI reference (GCC 13 libstdc++): include/c++/13/bits/basic_ios.tcc:39-49
-// ```c++
-//   template<typename _CharT, typename _Traits>
-//     void
-//     basic_ios<_CharT, _Traits>::clear(iostate __state)
-//     {
-//       if (this->rdbuf())
-// 	_M_streambuf_state = __state;
-//       else
-// 	_M_streambuf_state = __state | badbit;
-//       if (this->exceptions() & this->rdstate())
-// 	__throw_ios_failure(__N("basic_ios::clear"));
-//     }
-// ```
-/// NCBI's `ios::failure` of the outfmt 0 to 4 formatter's stream that an insertion of the report
-/// raises itself, not a write that the file or device refused (`ReportStream::failed`): an
-/// insertion that sets `badbit` (`setstate`, which calls `clear`) throws on a stream with
-/// `exceptions(NcbiBadbit)` (blast_format.cpp:118-119), and the application reports it as "BLAST
-/// failed to write output", exit status 6 (blast_app_util.hpp:252-255), after the bytes the report
-/// wrote before it. It travels as the `io::Error` of the report's writes (`error`), which a
-/// program reports as a failed write of the stream (`is`); the epilog's null matrix name raises it
-/// (`report::pairwise::write_matrix_line`).
-#[derive(Debug)]
-pub(crate) struct BadbitInsertion;
-
-impl BadbitInsertion {
-    /// The failure as the error of the report's writes.
-    pub(crate) fn error() -> std::io::Error {
-        std::io::Error::other(BadbitInsertion)
-    }
-
-    /// Whether `error` is this failure (an `io::Error` that holds it).
-    pub(crate) fn is(error: &anyhow::Error) -> bool {
-        error
-            .downcast_ref::<std::io::Error>()
-            .and_then(std::io::Error::get_ref)
-            .is_some_and(|inner| inner.is::<BadbitInsertion>())
+impl CaughtError for dyn std::error::Error + 'static {
+    fn find<T: std::error::Error + Send + Sync + 'static>(&self) -> Option<&T> {
+        self.downcast_ref()
     }
 }
 
-impl std::fmt::Display for BadbitInsertion {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("BLAST failed to write output")
-    }
-}
-
-impl std::error::Error for BadbitInsertion {}
-
-// NCBI reference (glibc 2.17 to 2.39): libio/filedoalloc.c `_IO_file_doallocate`
-// ```c
-//   size = BUFSIZ;
-//   if (fp->_fileno >= 0 && __builtin_expect (_IO_SYSSTAT (fp, &st), 0) >= 0)
-//     {
-//       if (S_ISCHR (st.st_mode))
-// 	{
-// 	  /* Possibly a tty.  */
-// 	  if (
-// #ifdef DEV_TTY_P
-// 	      DEV_TTY_P (&st) ||
-// #endif
-// 	      local_isatty (fp->_fileno))
-// 	    fp->_flags |= _IO_LINE_BUF;
-// 	}
-// #if defined _STATBUF_ST_BLKSIZE
-//       if (st.st_blksize > 0 && st.st_blksize < BUFSIZ)
-// 	size = st.st_blksize;
-// #endif
-//     }
-// ```
-/// The size of glibc's buffer of standard output (`cout` writes into it, synchronized with C's
-/// `stdout`): `st_blksize` of the standard output where it is below `BUFSIZ`, else `BUFSIZ` (4096
-/// for a pipe and for most files, 1024 for a terminal); 4096 where LOSAT cannot ask.
-pub fn stdio_buffer_size() -> usize {
-    #[cfg(unix)]
-    let block = rustix::fs::fstat(std::io::stdout())
-        .ok()
-        .and_then(|stat| usize::try_from(stat.st_blksize).ok())
-        .filter(|&size| size > 0 && size < NCBI_BUFSIZ)
-        .unwrap_or(NCBI_BUFSIZ);
-    #[cfg(not(unix))]
-    let block = 4096;
-    block
-}
-
-/// glibc's and libstdc++'s `BUFSIZ`.
-pub const NCBI_BUFSIZ: usize = 8192;
-
-/// NCBI's buffer of a report stream, which decides when the bytes inserted into the stream reach
-/// the file or device (`NcbiBuffer`). The buffers are those of NCBI's builds of BLAST+ and
-/// rpsbproc, which are Linux builds (glibc, GCC 13's libstdc++); LOSAT keeps their counts on every
-/// platform.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NcbiStdio {
-    /// `cout`, synchronized with C's `stdout` (NCBI does not call `sync_with_stdio(false)`):
-    /// each insertion is an `fwrite` into glibc's buffer of `block` bytes (`stdio_buffer_size`),
-    /// which writes at each newline too where `lines` is set (a terminal: `_IO_LINE_BUF`).
-    Cout { block: usize, lines: bool },
-    /// An `ofstream` (`-out`, rpsbproc's `-o`): libstdc++'s `basic_filebuf` with a buffer of
-    /// `BUFSIZ` bytes, of which an insertion that does not fit in what is left is written
-    /// directly with it.
-    File,
-}
-
-impl NcbiStdio {
-    /// The stream of a report on standard output: glibc's buffer of it, line-buffered on a
-    /// terminal (`_IO_file_doallocate`, quoted at `stdio_buffer_size`: `local_isatty`, as
-    /// `is_terminal`).
-    pub fn cout() -> Self {
-        use std::io::IsTerminal;
-        NcbiStdio::Cout {
-            block: stdio_buffer_size(),
-            lines: std::io::stdout().is_terminal(),
-        }
-    }
-}
-
-/// What NCBI's buffer of a report stream (`NcbiStdio`) holds of the bytes inserted into it: the
-/// last `held` bytes; the others are written to the file or device. One model for the organism
-/// report's streams (`NcbiReportBuffer`) and rpsbproc's report (`rpsbproc::Report`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NcbiBuffer {
-    stream: NcbiStdio,
-    held: usize,
-    /// Whether glibc has made `stdout`'s buffer (at the first insertion of a byte).
-    allocated: bool,
-}
-
-impl NcbiBuffer {
-    /// The empty buffer of `stream`.
-    pub fn new(stream: NcbiStdio) -> Self {
-        NcbiBuffer {
-            stream,
-            held: 0,
-            allocated: false,
-        }
-    }
-
-    /// The buffer's stream.
-    pub fn stream(&self) -> NcbiStdio {
-        self.stream
-    }
-
-    /// How many of the bytes inserted the buffer holds (the last ones).
-    pub fn held(&self) -> usize {
-        self.held
-    }
-
-    /// An insertion of `n` bytes (`sputn`: a string or a number), the last `n` bytes of `stream`
-    /// (the stream's bytes up to the insertion's end; a line-buffered `cout` reads the insertion's
-    /// newlines).
-    // NCBI reference (glibc 2.17 to 2.39): libio/fileops.c `_IO_new_file_xsputn`
-    // ```c
-    //   /* First figure out how much space is available in the buffer. */
-    //   ...
-    //   else if (f->_IO_write_end > f->_IO_write_ptr)
-    //     count = f->_IO_write_end - f->_IO_write_ptr; /* Space available. */
-    //   ...
-    //   if (to_do + must_flush > 0)
-    //     {
-    //       size_t block_size, do_write;
-    //       /* Next flush the (full) buffer. */
-    //       if (_IO_OVERFLOW (f, EOF) == EOF)
-    //     ...
-    //       block_size = f->_IO_buf_end - f->_IO_buf_base;
-    //       do_write = to_do - (block_size >= 128 ? to_do % block_size : 0);
-    // ```
-    // Before the first insertion `stdout` has no buffer (no space available): `_IO_OVERFLOW`
-    // makes it, and the first insertion keeps `n % block` (glibc 2.39, `T/t2/fix2/
-    // glibc_first_write.c` on a file of `st_blksize` 4096: an `fwrite` of 4,096 bytes is written at
-    // once, 4,095 and then 1 are held, and 10 more write 4,096).
-    // NCBI reference (GCC 13 libstdc++): include/c++/13/bits/fstream.tcc:766-778
-    // (`basic_filebuf::xsputn`)
-    // ```c++
-    // 	  streamsize __bufavail = this->epptr() - this->pptr();
-    //
-    // 	  // Don't mistake 'uncommitted' mode buffered with unbuffered.
-    // 	  if (!_M_writing && _M_buf_size > 1)
-    // 	    __bufavail = _M_buf_size - 1;
-    //
-    // 	  if (__n >= __bufavail)
-    // 	    {
-    // 	      const streamsize __buffill = this->pptr() - this->pbase();
-    // 	      const char* __buf = reinterpret_cast<const char*>(this->pbase());
-    // 	      __ret = _M_file.xsputn_2(__buf, __buffill,
-    // 				       reinterpret_cast<const char*>(__s),
-    // 				       __n);
-    // ```
-    // A line-buffered `stdout` (a terminal, `_IO_LINE_BUF` from `_IO_file_doallocate`): the same
-    // function's branch for it copies, of an insertion that fits, up to its last newline and then
-    // writes the buffer (`must_flush`); what follows is written with it where the buffer is under
-    // 128 bytes (`do_write` is all of it), else put byte by byte (`_IO_default_xsputn`), where
-    // `_IO_new_file_overflow` writes at each newline, as the rest of an insertion that does not
-    // fit; so the buffer keeps what follows the last newline of what it keeps (glibc 2.39,
-    // `T/t2/fix3/glibc_tty_lines.c` on a pty of `st_blksize` 1024: 100 then 50 ending in a newline
-    // write 150; 1000 then 30 with a newline at 27 write 1,028; 500 then 2,000 with newlines at 100
-    // and 1,900 write 2,401; line RG T2 review 5's `T/t2/review5/glibc/line_small.c`, three
-    // `fwrite`s of `xxxxx\nyyy` with a line buffer of 64 bytes write 9, 18 and 27 bytes, of 1,024
-    // bytes 6, 15 and 24).
-    // NCBI reference (glibc 2.17 to 2.39): libio/fileops.c `_IO_new_file_xsputn`
-    // ```c
-    //   if ((f->_flags & _IO_LINE_BUF) && (f->_flags & _IO_CURRENTLY_PUTTING))
-    //     {
-    //       count = f->_IO_buf_end - f->_IO_write_ptr;
-    //       if (count >= n)
-    //         {
-    //           const char *p;
-    //           for (p = s + n; p > s; )
-    //             {
-    //               if (*--p == '\n')
-    //                 {
-    //                   count = p - s + 1;
-    //                   must_flush = 1;
-    //                   break;
-    //                 }
-    //             }
-    //         }
-    //     }
-    //   ...
-    //   /* Then fill the buffer. */
-    //   if (count > 0)
-    //     {
-    //       if (count > to_do)
-    // 	count = to_do;
-    //       f->_IO_write_ptr = __mempcpy (f->_IO_write_ptr, s, count);
-    //       s += count;
-    //       to_do -= count;
-    //     }
-    //   ...
-    //       /* Now write out the remainder.  Normally, this will fit in the
-    // 	 buffer, but it's somewhat messier for line-buffered files,
-    // 	 so we let _IO_default_xsputn handle the general case. */
-    //       if (to_do)
-    // 	to_do -= _IO_default_xsputn (f, s+do_write, to_do);
-    // ```
-    // NCBI reference (glibc 2.17 to 2.39): libio/fileops.c `_IO_new_file_overflow`
-    // ```c
-    //   if ((f->_flags & _IO_UNBUFFERED)
-    //       || ((f->_flags & _IO_LINE_BUF) && ch == '\n'))
-    //     if (_IO_do_write (f, f->_IO_write_base,
-    // 		      f->_IO_write_ptr - f->_IO_write_base) == EOF)
-    // ```
-    pub fn sputn(&mut self, n: usize, stream: &[u8]) {
-        if n == 0 {
-            return;
-        }
-        self.held = match self.stream {
-            NcbiStdio::Cout { block, lines } => {
-                let insertion = &stream[stream.len() - n..];
-                // `count`: the bytes of the insertion copied into the buffer, up to its last
-                // newline where a line-buffered stream's insertion fits (`must_flush`).
-                let room = if self.allocated { block - self.held } else { 0 };
-                // glibc looks for the newline only in its line-buffered branch, when the
-                // insertion fits; a fully buffered stream never scans the bytes.
-                let last_newline = || insertion.iter().rposition(|&byte| byte == b'\n');
-                let (count, must_flush) = match (lines && n <= room).then(last_newline).flatten() {
-                    Some(at) => (at + 1, true),
-                    None => (n.min(room), false),
-                };
-                let to_do = n - count;
-                if to_do == 0 && !must_flush {
-                    self.held + n
-                } else {
-                    // The buffer is written (`_IO_OVERFLOW`, which makes it before the first
-                    // insertion), then `do_write` bytes of the rest; the buffer keeps the others,
-                    // a line-buffered one what follows their last newline.
-                    let do_write = if block >= 128 {
-                        to_do - to_do % block
-                    } else {
-                        to_do
-                    };
-                    let kept = &insertion[n - (to_do - do_write)..];
-                    match lines
-                        .then(|| kept.iter().rposition(|&byte| byte == b'\n'))
-                        .flatten()
-                    {
-                        Some(at) => kept.len() - at - 1,
-                        None => kept.len(),
-                    }
-                }
-            }
-            NcbiStdio::File => {
-                if n >= NCBI_BUFSIZ - 1 - self.held {
-                    0
-                } else {
-                    self.held + n
-                }
-            }
-        };
-        self.allocated = true;
-    }
-
-    /// An insertion of one `char` (`put`, `sputc`), the last byte of `stream` (as `sputn`'s): the
-    /// buffer takes it while it has room; a full buffer is written with it
-    /// (`basic_filebuf::overflow`). NCBI rpsbproc 0.5.1, both builds, with 8,190 bytes held
-    /// before a tab of the `SESSION` line (line RG E1c review 2, `s_same_mat8165`,
-    /// `s_same_ev8156`). On `cout` the `char` is glibc's `putc` (`stdio_sync_filebuf::overflow`),
-    /// which a full or unallocated buffer passes to `__overflow`: the buffer is made or written,
-    /// then it keeps the byte (an `fwrite` of one byte keeps none where the buffer is under 128
-    /// bytes, `sputn`), and a line-buffered `stdout` writes it with what it holds at a newline.
-    // NCBI reference (GCC 13 libstdc++): include/c++/13/ostream:570-576 (a `char` is put, not
-    // written with `sputn`)
-    // ```c++
-    //   template<typename _Traits>
-    //     inline basic_ostream<char, _Traits>&
-    //     operator<<(basic_ostream<char, _Traits>& __out, char __c)
-    //     {
-    //       if (__out.width() != 0)
-    // 	return __ostream_insert(__out, &__c, 1);
-    //       __out.put(__c);
-    //       return __out;
-    //     }
-    // ```
-    // NCBI reference (GCC 13 libstdc++): include/ext/stdio_sync_filebuf.h `overflow`
-    // ```c++
-    //       virtual int_type
-    //       overflow(int_type __c = traits_type::eof())
-    //       {
-    // 	int_type __ret;
-    // 	if (traits_type::eq_int_type(__c, traits_type::eof()))
-    // 	  {
-    // 	    if (std::fflush(_M_file))
-    // 	      __ret = traits_type::eof();
-    // 	    else
-    // 	      __ret = traits_type::not_eof(__c);
-    // 	  }
-    // 	else
-    // 	  __ret = std::putc(__c, _M_file);
-    // 	return __ret;
-    //       }
-    // ```
-    // NCBI reference (glibc 2.17 to 2.39): libio/fileops.c `_IO_new_file_overflow` (`putc` calls it
-    // when `_IO_write_ptr >= _IO_write_end`: a full or unallocated buffer, and every `char` of a
-    // line-buffered stream, whose `_IO_write_end` stays at `_IO_write_base`)
-    // ```c
-    //   if ((f->_flags & _IO_CURRENTLY_PUTTING) == 0 || f->_IO_write_base == NULL)
-    //     {
-    //       /* Allocate a buffer if needed. */
-    //       if (f->_IO_write_base == NULL)
-    // 	{
-    // 	  _IO_doallocbuf (f);
-    //     ...
-    //       if (f->_mode <= 0 && f->_flags & (_IO_LINE_BUF | _IO_UNBUFFERED))
-    // 	f->_IO_write_end = f->_IO_write_ptr;
-    //     }
-    //   ...
-    //   if (f->_IO_write_ptr == f->_IO_buf_end ) /* Buffer is really full */
-    //     if (_IO_do_flush (f) == EOF)
-    //       return EOF;
-    //   *f->_IO_write_ptr++ = ch;
-    //   if ((f->_flags & _IO_UNBUFFERED)
-    //       || ((f->_flags & _IO_LINE_BUF) && ch == '\n'))
-    //     if (_IO_do_write (f, f->_IO_write_base,
-    // 		      f->_IO_write_ptr - f->_IO_write_base) == EOF)
-    //       return EOF;
-    // ```
-    pub fn sputc(&mut self, stream: &[u8]) {
-        match self.stream {
-            NcbiStdio::Cout { block, lines } => {
-                self.held = if lines && stream.last() == Some(&b'\n') {
-                    0
-                } else if !self.allocated || self.held == block {
-                    1
-                } else {
-                    self.held + 1
-                };
-                self.allocated = true;
-            }
-            NcbiStdio::File => {
-                self.held = if self.held < NCBI_BUFSIZ - 1 {
-                    self.held + 1
-                } else {
-                    0
-                };
-            }
-        }
-    }
-
-    /// The stream flushed (`flush`, `endl`, a write to `cerr`, which is tied to `cout`): the
-    /// buffer writes what it holds.
-    pub fn flush(&mut self) {
-        self.held = 0;
-    }
-}
-
-/// The stream of the organism report (outfmt 18) as NCBI's buffer writes it: NCBI's formatter
-/// never flushes it, a write to the file or device comes only where the buffer writes
-/// (`NcbiBuffer`), and `~CBlastFormat` turns the stream's exceptions off before its last flush
-/// (the exit flushes C's `stdout` without a check). So a write that fails where NCBI's buffer
-/// writes is "BLAST failed to write output" (`ReportStream::failed`; a reader that closed the
-/// pipe: NCBI is ended by SIGPIPE there), and the bytes still held are written when the run ends,
-/// a failure then unreported (NCBI BLAST+ 2.17.0, probe `T/t2/fix1` `f1.d5.*`: `-out /dev/full`
-/// exit 0 for 2 KB, 6 for 90 KB). One type for both streams: the `-out` file's `basic_filebuf`
-/// (`file`) and standard output's glibc buffer (`standard_output`, line-buffered on a terminal),
-/// and `cerr` is tied to `cout`: a write to standard error writes what standard output holds first
-/// (`tie_standard_output`, `CliStderr`), where NCBI aborts if that write fails (LOSAT: its error,
-/// non-zero exit). LOSAT's flushes of the report hold. Each `write` is one insertion of NCBI's
-/// (`insert`, `insert_streamed`: the writer of the report makes NCBI's insertions, into the
-/// `NcbiOstream` that the run opened, `sink`'s, `standard_output`'s or `file`'s, with nothing
-/// between).
-pub struct NcbiReportBuffer(std::sync::Arc<std::sync::Mutex<HeldReport>>);
-
-/// What `NcbiReportBuffer` holds.
-struct HeldReport {
-    inner: Box<dyn std::io::Write + Send>,
-    /// The bytes that NCBI's buffer holds.
-    held: Vec<u8>,
-    /// NCBI's buffer of the stream.
-    buffer: NcbiBuffer,
-}
-
-impl HeldReport {
-    /// NCBI's buffer writes what it holds (a flush).
-    fn write_held(&mut self) -> std::io::Result<()> {
-        self.buffer.flush();
-        let held = std::mem::take(&mut self.held);
-        self.inner.write_all(&held)?;
-        self.inner.flush()
-    }
-}
-
-impl Drop for HeldReport {
-    fn drop(&mut self) {
-        let _ = self.inner.write_all(&self.held);
-        let _ = self.inner.flush();
-    }
-}
-
-/// The organism report's standard output of the run, which a write to standard error writes
-/// first (`tie_standard_output`): standard output is the process's.
-static TIED_STANDARD_OUTPUT: std::sync::Mutex<
-    Option<std::sync::Weak<std::sync::Mutex<HeldReport>>>,
-> = std::sync::Mutex::new(None);
-
-fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:317-323
-// ```c++
-// CBlastFormat::~CBlastFormat()
-// {
-//     try {
-//         m_Outfile.exceptions(m_OrigExceptionMask);
-//     } catch (...) {/*ignore exceptions*/}
-//     m_Outfile.flush();
-// }
-// ```
-impl NcbiReportBuffer {
-    fn new(inner: Box<dyn std::io::Write + Send>, buffer: NcbiBuffer) -> Self {
-        NcbiReportBuffer(std::sync::Arc::new(std::sync::Mutex::new(HeldReport {
-            inner,
-            held: Vec::new(),
-            buffer,
-        })))
-    }
-
-    /// The `-out` file `inner` (`NcbiStdio::File`: `BUFSIZ - 2` bytes held, the 8191st written
-    /// with them).
-    pub fn file(inner: Box<dyn std::io::Write + Send>) -> Self {
-        Self::new(inner, NcbiBuffer::new(NcbiStdio::File))
-    }
-
-    /// Standard output, glibc's buffer (`NcbiStdio::cout`, line-buffered on a terminal), tied to
-    /// standard error (`tie_standard_output`), writing to `inner` (the process's standard output).
-    pub fn standard_output(inner: Box<dyn std::io::Write + Send>) -> Self {
-        // NCBI's Windows (MSVC) and macOS (libc++, BSD stdio) builds buffer otherwise: there
-        // the exit status of a failing write is unverified (this model is their Linux builds').
-        let report = Self::new(inner, NcbiBuffer::new(NcbiStdio::cout()));
-        *lock(&TIED_STANDARD_OUTPUT) = Some(std::sync::Arc::downgrade(&report.0));
-        report
-    }
-}
-
-impl std::io::Write for NcbiReportBuffer {
-    /// One insertion of NCBI's (`NcbiBuffer::sputn`), whose stream is the bytes held and `buf`:
-    /// what NCBI's buffer writes of them is written, the first of them (all that it held, or
-    /// none), and it holds the rest.
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let mut report = lock(&self.0);
-        let report = &mut *report;
-        report.held.extend_from_slice(buf);
-        report.buffer.sputn(buf.len(), &report.held);
-        let written = report.held.len() - report.buffer.held();
-        if written > 0 {
-            report.inner.write_all(&report.held[..written])?;
-            report.inner.flush()?;
-            report.held.drain(..written);
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// `out << value` in NCBI's report: one insertion (a string or a number) of `bytes`, one write
-/// call, which the organism report's stream takes as one (`NcbiReportBuffer`); other writers just
-/// take the bytes. A string that LOSAT streams is `insert_streamed`.
-pub fn insert(out: &mut (impl std::io::Write + ?Sized), bytes: &[u8]) -> std::io::Result<()> {
-    out.write_all(bytes)
-}
-
-/// One insertion of NCBI's of `len` bytes that LOSAT streams instead of holding (the organism
-/// report, whose runs of about 4 GiB of spaces `tax_report` keeps as counts): `fill` gives the bytes to
-/// the `Insertion`, which writes them in pieces that NCBI's buffers (`NcbiBuffer`) write as they
-/// write the whole. Each piece is longer than a buffer (`basic_filebuf` writes it with what it
-/// holds and keeps nothing; glibc keeps `(held + n) % block`, which adds up over the pieces as
-/// over the whole), and each but the last ends in `NCBI_BUFSIZ` bytes without a newline (so a
-/// line-buffered `cout` keeps its whole remainder there, as within the whole); the last is the
-/// rest. A string without such a place is written in one piece.
-pub fn insert_streamed<W: std::io::Write + ?Sized>(
-    out: &mut W,
-    len: u64,
-    fill: impl FnOnce(&mut Insertion<'_, W>) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let mut insertion = Insertion {
-        out,
-        piece: Vec::new(),
-        left: len,
-        since_newline: 0,
-    };
-    fill(&mut insertion)?;
-    debug_assert_eq!(insertion.left, insertion.piece.len() as u64);
-    insertion.out.write_all(&insertion.piece)
-}
-
-/// The bytes of one insertion that LOSAT streams (`insert_streamed`).
-pub struct Insertion<'w, W: std::io::Write + ?Sized> {
-    out: &'w mut W,
-    /// The piece being made.
-    piece: Vec<u8>,
-    /// The bytes of the insertion not written yet, `piece`'s among them.
-    left: u64,
-    /// How many bytes follow the last newline.
-    since_newline: u64,
-}
-
-impl<W: std::io::Write + ?Sized> Insertion<'_, W> {
-    /// The length from which a piece is written where it may end.
-    const PIECE: usize = 1 << 16;
-
-    /// The next bytes of the insertion.
-    pub fn bytes(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        self.piece.extend_from_slice(bytes);
-        self.since_newline = match bytes.iter().rposition(|&byte| byte == b'\n') {
-            Some(at) => (bytes.len() - at - 1) as u64,
-            None => self.since_newline + bytes.len() as u64,
-        };
-        self.end_piece()
-    }
-
-    /// The next `count` bytes of the insertion, spaces.
-    pub fn spaces(&mut self, mut count: u64) -> std::io::Result<()> {
-        while count > 0 {
-            let n = count.min(Self::PIECE as u64);
-            self.piece.resize(self.piece.len() + n as usize, b' ');
-            self.since_newline += n;
-            count -= n;
-            self.end_piece()?;
-        }
-        Ok(())
-    }
-
-    /// Writes the piece where it may end (`insert_streamed`) once it is `PIECE` bytes long.
-    fn end_piece(&mut self) -> std::io::Result<()> {
-        let n = self.piece.len() as u64;
-        if n >= Self::PIECE as u64
-            && self.since_newline >= NCBI_BUFSIZ as u64
-            && self.left - n > NCBI_BUFSIZ as u64
-        {
-            self.out.write_all(&self.piece)?;
-            self.left -= n;
-            self.piece.clear();
-        }
-        Ok(())
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
-// ```c
-// CBlastFormat::CBlastFormat(..., CNcbiOstream& outfile, ...)
-//     : m_FormatType(format_type), ..., m_Outfile(outfile),
-// ```
-/// The stream of a report as NCBI's formatter writes to it (`CBlastFormat::m_Outfile`), with
-/// nothing of a program's before it: each write is one insertion of NCBI's (`out << value`,
-/// `insert`, `insert_streamed`), passed on as one write. The organism report (`tax_report`)
-/// writes only to this type, and a writer becomes one only through the constructors below, one per
-/// destination, each saying what comes after it: they are the only places where a buffer or hold
-/// could come between the report's insertions and NCBI's buffer (`NcbiReportBuffer`, which counts
-/// each write as one insertion). A format's sink (`sink`: the command line's `ReportStream` of
-/// blastn, blastp, tblastn and tblastx, the library's and LOSAT Web's writers), blastx's command
-/// line (`standard_output` and `file` for the organism report, `buffered` for every other format),
-/// and the hold of a library call (`held`).
-pub struct NcbiOstream<'a>(Box<dyn std::io::Write + 'a>);
-
-impl<'a> NcbiOstream<'a> {
-    fn new(stream: Box<dyn std::io::Write + 'a>) -> Self {
-        NcbiOstream(stream)
-    }
-
-    /// A format's sink opened as its report's stream (`OutputSink::open`): the caller's writer as
-    /// it is, which the command line of blastn, blastp, tblastn and tblastx makes its
-    /// `ReportStream` (the organism report's is NCBI's buffer, `report_destination`) and which a
-    /// library caller or LOSAT Web gives (no stream of NCBI's to model); or, for a library call's
-    /// `Stdout` and `File` sinks, LOSAT's buffered standard output or file (no stream of NCBI's
-    /// either: the report's bytes are NCBI's, the times at which they reach the device are not).
-    pub(crate) fn sink(
-        sink: &'a mut crate::api::local_blast::OutputSink<'_>,
-    ) -> std::io::Result<Self> {
-        sink.open().map(Self::new)
-    }
-
-    /// The organism report's standard output on blastx's command line: NCBI's buffer of `cout`
-    /// (`NcbiReportBuffer::standard_output`) before the process's standard output
-    /// (`report_standard_output`). Nothing comes before the buffer or between it and the device.
-    pub(crate) fn standard_output() -> Self {
-        Self::new(report_destination(None, true))
-    }
-
-    /// The organism report's `-out` file `file` on blastx's command line: NCBI's `basic_filebuf`
-    /// (`NcbiReportBuffer::file`) before the file, as `standard_output`'s.
-    pub(crate) fn file(file: std::fs::File) -> Self {
-        Self::new(report_destination(Some(Box::new(file)), true))
-    }
-
-    /// The stream of a format other than the organism report on blastx's command line
-    /// (`native::run_inner`): LOSAT's buffer of 8 KiB (`BufWriter`) before `destination` (the file
-    /// or standard output, behind the held document, `blast_xml::HeldOutput`). NCBI's buffers of these formats
-    /// are not modelled (the order of their texts against the report is item T8 of line RG); the
-    /// organism report never gets this stream (`run_inner` chooses by the format).
-    pub(crate) fn buffered(destination: Box<dyn std::io::Write + 'a>) -> Self {
-        Self::new(Box::new(std::io::BufWriter::new(destination)))
-    }
-
-    /// A format's stream (`sink`'s) behind the hold of a library call (`local::report_batches`,
-    /// `blast_xml::HeldFormats`), which passes the writes and flushes on in their order (at the
-    /// release, while it holds). The caller's writer has no stream of NCBI's (`sink`), so no buffer
-    /// of NCBI's comes after the hold.
-    pub(crate) fn held(
-        stream: crate::algorithm::blastx::HeldFormatWriter<NcbiOstream<'a>>,
-    ) -> Self {
-        Self::new(Box::new(stream))
-    }
-}
-
-impl std::io::Write for NcbiOstream<'_> {
-    /// One insertion, written with one write of the stream.
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.write_all(buf)?;
-        Ok(buf.len())
-    }
-
-    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        self.0.write_all(buf)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
-    }
-}
-
-/// `cerr.tie()`: before a write to standard error, the organism report's standard output writes
-/// what it holds (`NcbiReportBuffer::standard_output`); nothing for every other report.
-pub fn tie_standard_output() -> std::io::Result<()> {
-    let tied = lock(&TIED_STANDARD_OUTPUT)
-        .as_ref()
-        .and_then(std::sync::Weak::upgrade);
-    match tied {
-        Some(report) => lock(&report).write_held(),
-        None => Ok(()),
-    }
-}
-
-/// The command line's standard error, tied to the organism report's standard output
-/// (`tie_standard_output`): the process's (`process`), so that what standard output writes before
-/// a text is written before it where the text is made. A whole message is written with one
-/// `write_all` of the stream, which `std::io::Stderr` writes under one lock of standard error, so
-/// that no other thread's message comes inside it. An empty write is no write of NCBI's to `cerr`
-/// (a query without warnings, whose `ERR_POST` NCBI does not make): it writes nothing of the
-/// report.
-pub struct CliStderr(std::io::Stderr);
-
-impl CliStderr {
-    /// The process's standard error.
-    pub fn process() -> Self {
-        CliStderr(std::io::stderr())
-    }
-}
-
-impl std::io::Write for CliStderr {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        tie_standard_output()?;
-        self.0.write(buf)
-    }
-
-    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        if buf.is_empty() {
-            return Ok(());
-        }
-        tie_standard_output()?;
-        self.0.write_all(buf)
-    }
-
-    fn write_fmt(&mut self, args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
-        self.write_all(args.to_string().as_bytes())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
-    }
-}
-
-/// The report stream's writer of a run: the `-out` file `file` (`None`: standard output), behind
-/// NCBI's buffer for the organism report (`tax_report`, `NcbiReportBuffer`).
-pub fn report_destination(
-    file: Option<Box<dyn std::io::Write + Send>>,
-    tax_report: bool,
-) -> Box<dyn std::io::Write + Send> {
-    match (file, tax_report) {
-        (Some(file), true) => Box::new(NcbiReportBuffer::file(file)),
-        (Some(file), false) => file,
-        (None, true) => Box::new(NcbiReportBuffer::standard_output(report_standard_output())),
-        (None, false) => report_standard_output(),
-    }
-}
-
-/// Standard output as the report's stream (`ReportStream::inner`).
-///
-/// NCBI writes the report to `cout`; when the process starts with its standard output
-/// closed (`>&-`), its first write fails (outfmt 0: "BLAST failed to write output", exit
-/// 6; outfmt 6 and 7 abort). Rust's runtime opens `/dev/null` on a closed standard
-/// descriptor before `main`, which LOSAT cannot tell from a `/dev/null` that the caller
-/// opened (read and write, as Python's `subprocess.DEVNULL`), so the report is written
-/// there and the run succeeds (approved exception 6 of
-/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`, accepted by the maintainer in session S08b).
-pub fn report_standard_output() -> Box<dyn std::io::Write + Send> {
-    Box::new(std::io::BufWriter::new(std::io::stdout()))
-}
+pub use crate::report::ostream::{insert, insert_streamed, CliStderr, NcbiOstream, ReportStream};
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:95-99
-// ```c++
-// string s_ArgExptMsg(const string& name, const string& what, const string& attr)
-// {
-//     return string("Argument \"") + (name.empty() ? s_ExtraName : name) +
-//         "\". " + what + (attr.empty() ? attr : ":  `" + attr + "'");
-// }
-// ```
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:615-619
-// ```c++
-// void CArg_Ios::x_Open(CArgValue::TFileFlags /*flags*/) const
-// {
-//     if ( !m_Ios ) {
-//         NCBI_THROW(CArgException,eNoFile, s_ArgExptMsg(GetName(),
-//             "File is not accessible",AsString()));
-// ```
 pub fn inaccessible(name: &str, path: &std::path::Path) -> anyhow::Error {
-    let value = if path.as_os_str().is_empty() {
-        String::new()
-    } else {
-        format!(":  `{}'", path.display())
-    };
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:95-99 (`s_ArgExptMsg`, cited in
+    // `utils::os_bytes`): the name's bytes (probe R1 of line LIB-B: BLASTX's `-query`,
+    // `-subject` and `-out` of a name that is not UTF-8).
+    let mut message = format!("Argument \"{name}\". File is not accessible").into_bytes();
+    if !path.as_os_str().is_empty() {
+        message.extend_from_slice(b":  `");
+        message.extend_from_slice(&crate::utils::os_bytes::path_bytes(path));
+        message.push(b'\'');
+    }
+    command_line_argument_error(message)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
+/// `CATCH_ALL`'s report of a `CArgException` whose message (`GetMsg()`) is the bytes `message`,
+/// thrown by a program's `Run`: the message after `Command line argument error: `, exit status 1.
+pub(crate) fn command_line_argument_error(message: impl AsRef<[u8]>) -> anyhow::Error {
+    let mut bytes = b"Command line argument error: ".to_vec();
+    bytes.extend_from_slice(message.as_ref());
+    bytes.push(b'\n');
     NativeError {
         exit: 1,
-        message: format!(
-            "Command line argument error: Argument \"{name}\". File is not accessible{value}\n"
-        ),
+        message: bytes,
     }
     .into()
 }
 
-// NCBI reference: ncbi-blast/c++/src/algo/blast/blastinput/blast_args.cpp:3478-3480
-// ```c
-// else {
-//     m_OutputStream = &args[kArgOutput].AsOutputFile();
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3478-3480
 /// The `-out` file `path` of a search, created where NCBI's argument handling opens it (after the
 /// subjects are read and the query is opened, before the options are processed): `inaccessible`
-/// when it cannot be made. `program` names the program whose file names must be UTF-8
-/// (`input_files::check_utf8_file_name`); `None` for BLASTX, which has no such check. The command
-/// line's programs (`open_out_file`) and the library's `run_to_file` (`api::local_blast::OutFile`)
-/// make the file here.
-pub(crate) fn create_out_file(
-    path: &std::path::Path,
-    program: Option<&str>,
-) -> anyhow::Result<std::fs::File> {
-    if let Some(program) = program {
-        crate::blastinput::input_files::check_utf8_file_name(path, "out", program)?;
-    }
+/// when it cannot be made. The command line's programs (`open_out_file`) and the library's
+/// `run_to_file` (`api::local_blast::OutFile`) make the file here.
+pub(crate) fn create_out_file(path: &std::path::Path) -> anyhow::Result<std::fs::File> {
     std::fs::File::create(path).map_err(|_| inaccessible("out", path))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
-// ```c++
-//     catch (const CArgException& e) {                                        \
-//         LOG_POST(Error << "Command line argument error: " << e.GetMsg());   \
-//         exit_code = BLAST_INPUT_ERROR;                                      \
-//     }                                                                       \
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:225-227
-// ```c++
-//         } else {                                                            \
-//             LOG_POST(Error << "BLAST engine error: " << e.GetMsg());        \
-//             exit_code = BLAST_ENGINE_ERROR;                                 \
-// ```
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:251-255
-// ```c++
-//     }                                                                       \
-//     catch (const std::ios::failure&) {                                      \
-//         LOG_POST(Error << "BLAST failed to write output");                  \
-//         exit_code = BLAST_OUTPUT_ERROR;                                     \
-//     }                                                                       \
-// ```
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
-// ```c++
-// CBlastTabularInfo::~CBlastTabularInfo()
-// {
-//     m_Ostream.flush();
-// }
-// ```
 /// Writes the text of the run's `NativeError` to standard error and exits with its code; a text
-/// that the run already wrote (`post_native_error`) is not written again.
+/// that the run already wrote (`post_native_error`) is not written again. A failed write is
+/// dropped, as NCBI's post drops it (`eprint!` would abort: tblastx `-evalue 0 -logfile /dev/full`
+/// exits with 1 and writes nothing in NCBI BLAST+ 2.17.0; line WQA's D11 round 2, 2026-11-20). An
+/// error of a report's writer that carries an exception of NCBI's is that exception's report
+/// (`NativeError::caught`), whichever program wrote it.
+///
+/// The text of `CATCH_ALL` is a post on `cerr`, which a failed standard error does not take
+/// (`report::ostream::cerr_post`); the C++ runtime's text before an abort (exit -6, `std::terminate`)
+/// is written to C's `stderr` whatever `cerr`'s state.
 pub fn exit_on_native_error(error: &anyhow::Error) {
-    if let Some(e) = error.downcast_ref::<NativeError>() {
-        if !posted(&e.message) {
-            eprint!("{}", catch_all_text(&e.message));
+    exit_on_native_error_deleting(error, ());
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:118 and :572-585
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:105 and :454-461, :598-601
+/// `exit_on_native_error` of an application whose argument object writes at its deletion,
+/// `app_object` (psiblast's and deltablast's `-out_ascii_pssm` stream, `pssm::PssmVersions`):
+/// NCBI's `CATCH_ALL` posts in `Run`, and the application object, its arguments with it, is
+/// deleted after `AppMain` returns, before the process exits; `std::terminate` (a negative exit)
+/// deletes nothing. A run that did not end with a `NativeError` deletes `app_object` here.
+pub fn exit_on_native_error_deleting<T>(error: &anyhow::Error, app_object: T) {
+    if let Some(e) = NativeError::caught(error) {
+        if posted(&e.message) {
+        } else if e.exit < 0 {
+            let mut stderr = std::io::stderr();
+            let _ = std::io::Write::write_all(&mut stderr, catch_all_text(&e.text()));
+            let _ = std::io::Write::flush(&mut stderr);
+        } else {
+            let _ = crate::report::ostream::cerr_post(catch_all_text(&e.text()));
         }
         if e.exit < 0 {
             std::process::abort();
         }
-        std::process::exit(e.exit);
+        drop(app_object);
+        // An end without a post (`NativeError::silent_end`, exit status 0) ends as a run that
+        // ends well, after its posts to the file of `-logfile` (`log_end`).
+        std::process::exit(log_end(e.exit));
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6683-6697 (cited at
+// `ncbi_app::Diag::write_log_file`: the file's handler ignores what a write returns)
+/// The exit status of the command line's run that ends with `status` after its posts to the file
+/// of `-logfile` (`ncbi_environment::log_write_failed`): where one failed and the run ends with
+/// exit status 0, LOSAT's text of a failed write, "BLAST failed to write output", on the
+/// terminal's standard error (where the run's messages went to the file,
+/// `ncbi_environment::terminal_stderr`), not in the file, as `ncbi_app::Diag::write_failure`
+/// writes it, else on standard error as `exit_on_native_error` posts a run's error
+/// (`report::ostream::cerr_post`), and exit status 6 (`NativeError::write_failure`), where
+/// NCBI's is 0 (a closed pipe there ends NCBI's process by SIGPIPE): a failed run never ends with
+/// 0 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; a closed pipe too, Owner 2026-12-04
+/// Q-RGT-PIPE=A; line RG-T item W2i). A run that ends with an error keeps it. Every end of a
+/// command line's run with exit status 0 comes here: the run that returns (`main_entry`), a help
+/// text after the load's post, and an end without a post (`exit_on_native_error` of
+/// `NativeError::silent_end`, the end of a `-in_pssm` file after its header).
+pub(crate) fn log_end(status: i32) -> i32 {
+    if status != 0 || !crate::blastinput::ncbi_environment::log_write_failed() {
+        return status;
+    }
+    let failure = NativeError::write_failure();
+    match crate::blastinput::ncbi_environment::terminal_stderr() {
+        Some(mut terminal) => {
+            let _ = std::io::Write::write_all(&mut terminal, &failure.text());
+        }
+        None => {
+            let _ = crate::report::ostream::cerr_post(catch_all_text(&failure.text()));
+        }
+    }
+    failure.exit
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176 (`CATCH_ALL`'s one clause
 // of two posts; every other clause posts once)
-// ```c++
-//     catch (const blast::CInputException& e) {                               \
-//         LOG_POST(Error << "BLAST query/options error: " << e.GetMsg());     \
-//         LOG_POST(Error << "Please refer to the BLAST+ user manual.");       \
-//         exit_code = BLAST_INPUT_ERROR;                                      \
-//     }                                                                       \
-// ```
 /// The text that `CATCH_ALL` writes for the `NativeError` text `message`: the text, or, after the
 /// main thread's diagnostic stream failed (`ncbi_exception::main_diag_failbit`), the line feed of
 /// each of its `LOG_POST`s (two for the query/options error of
 /// `blastinput::app::options_error`, one for the others; NCBI BLAST+ 2.17.0, line RG D3-1 `om/`
 /// cases k02, k03, k06 and `om/mute/` e05, e11). A text without a post (the end of the PSSM file
 /// directly in its root object, exit status 0) stays empty.
-pub(crate) fn catch_all_text(message: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn catch_all_text(message: &[u8]) -> &[u8] {
     if message.is_empty() || !crate::ncbi_exception::main_diag_failbit() {
-        return std::borrow::Cow::Borrowed(message);
+        return message;
     }
-    if message.starts_with("BLAST query/options error: ")
-        && message.ends_with("\nPlease refer to the BLAST+ user manual.\n")
+    if message.starts_with(QUERY_OPTIONS_ERROR.as_bytes())
+        && message
+            .strip_suffix(b"\n")
+            .and_then(|s| s.strip_suffix(crate::wording::USER_MANUAL_FOOTER.as_bytes()))
+            .is_some_and(|s| s.ends_with(b"\n"))
     {
-        std::borrow::Cow::Borrowed("\n\n")
+        b"\n\n"
     } else {
-        std::borrow::Cow::Borrowed("\n")
+        b"\n"
     }
 }
 
@@ -2638,10 +1109,10 @@ static POST_ERRORS_IN_RUN: std::sync::atomic::AtomicBool =
 
 /// The text that the run wrote (`post_native_error`), which `exit_on_native_error` does not write
 /// again.
-static POSTED_TEXT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static POSTED_TEXT: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
 
 /// Whether the run already wrote `text` (`post_native_error`).
-fn posted(text: &str) -> bool {
+fn posted(text: &[u8]) -> bool {
     POSTED_TEXT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2650,29 +1121,22 @@ fn posted(text: &str) -> bool {
 }
 
 /// Makes the command line's run write an error's text before its error archive
-/// (`post_native_error`); called by `main_entry` only.
+/// (`post_native_error`), and marks the process as the command line's (`is_command_line_run`);
+/// called by `main_entry` only (for the programs after the options are read, for makeprofiledb
+/// and blastdb_aliastool, whose files end at a closed pipe as the command line's process, and for
+/// blast_formatter, whose side files are written as the command line's).
 pub fn post_errors_in_run() {
     POST_ERRORS_IN_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether this is the command line's process (`post_errors_in_run`, which `main_entry` alone
+/// calls): its streams post NCBI's texts themselves (`report::ostream::write_side_file`).
+pub fn is_command_line_run() -> bool {
+    POST_ERRORS_IN_RUN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
-// ```c++
-//     } CATCH_ALL(status)
-//
-//     if(!m_Bah.GetMessages().empty()) {
-//     	const CArgs & a = GetArgs();
-//     	PrintErrorArchive(a, m_Bah.GetMessages());
-//     }
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1160
-// ```c++
-// void CBlastAppDiagHandler::Post(const SDiagMessage & mess)
-// {
-// 	if(m_handler != NULL) {
-// 		m_handler->Post(mess);
-// 	}
-// 	if(m_save) {
-// ```
 /// Writes the text of `error` (a `NativeError`) to standard error now. NCBI's `CATCH_ALL` posts
 /// the error inside `Run` (its handler writes the post at once and saves it for the archive)
 /// before `PrintErrorArchive` writes the error archive; LOSAT's `main` writes the text after the
@@ -2686,10 +1150,7 @@ pub fn post_native_error(error: &anyhow::Error) {
         return;
     }
     if let Some(native) = error.downcast_ref::<NativeError>() {
-        let _ = std::io::Write::write_all(
-            &mut std::io::stderr(),
-            catch_all_text(&native.message).as_bytes(),
-        );
+        let _ = crate::report::ostream::cerr_post(catch_all_text(&native.text()));
         *POSTED_TEXT
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(native.message.clone());
@@ -2697,530 +1158,27 @@ pub fn post_native_error(error: &anyhow::Error) {
 }
 
 #[cfg(test)]
-mod readme_refusals_tests;
+mod manual_refusals_tests;
+
+#[cfg(test)]
+mod top_level_tests;
+
+#[cfg(test)]
+mod syntax_cases_tests;
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::os::unix::ffi::OsStringExt;
-
-    /// A device that takes nothing (`/dev/full`), counting the bytes offered to it.
-    struct Full(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-
-    impl std::io::Write for Full {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .fetch_add(buf.len(), std::sync::atomic::Ordering::Relaxed);
-            Err(std::io::Error::other("full"))
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    // Line DBID pfoff-1 (DECISIONS 62): `CATCH_ALL` reports a `CSeqDBException` (blastp 2.17.0,
-    // outfmt 13 of `pP pU` with the prefetch off: `BLAST Database error: DB contains no accession
-    // info.`, exit 2) before any other `CException` (`Error: ` and `what()`, exit 255).
-    #[test]
-    fn catch_all_reports_a_seqdb_exception_as_a_database_error() {
-        use crate::ncbi_exception::{NcbiException, ThrowSite};
-        let site = crate::seqdb::lookup_throw_site("DB contains no accession info.").unwrap();
-        let error =
-            NativeError::exception(&NcbiException::new(site, "DB contains no accession info."));
-        assert_eq!(error.exit, 2);
-        assert_eq!(
-            error.message,
-            "BLAST Database error: DB contains no accession info.\n"
-        );
-        let other = NcbiException::new(
-            ThrowSite {
-                file: "src/corelib/ncbistr.cpp",
-                line: 852,
-                kind: "CStringException::eConvert",
-                function: Some("ncbi::NStr::StringToInt8"),
-            },
-            "x",
-        );
-        let error = NativeError::exception(&other);
-        assert_eq!(error.exit, 255);
-        assert_eq!(error.message, format!("Error: {}\n", other.what()));
-    }
-
-    #[test]
-    fn the_organism_reports_file_buffer_writes_at_its_8191st_byte() {
-        // probe `T/t2/fix1` `f1.d5.*` and `stdout_probe.sh`: NCBI exits 0 for a report that its
-        // buffer holds to the end, 6 where the buffer writes.
-        use std::io::Write;
-        let offered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let mut buffer = NcbiReportBuffer::file(Box::new(Full(offered.clone())));
-        buffer.write_all(&[b'x'; 8190]).unwrap();
-        buffer.flush().unwrap();
-        assert_eq!(offered.load(std::sync::atomic::Ordering::Relaxed), 0);
-        assert!(buffer.write_all(b"x").is_err());
-        assert_eq!(offered.load(std::sync::atomic::Ordering::Relaxed), 8191);
-        // What a buffer holds at the end is written, a failure unreported.
-        let quiet = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let mut buffer = NcbiReportBuffer::file(Box::new(Full(quiet.clone())));
-        buffer.write_all(b"held").unwrap();
-        drop(buffer);
-        assert_eq!(quiet.load(std::sync::atomic::Ordering::Relaxed), 4);
-    }
-
-    /// A device that takes everything, keeping the size of each write.
-    struct Writes(std::sync::Arc<std::sync::Mutex<Vec<usize>>>);
-
-    impl std::io::Write for Writes {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            lock(&self.0).push(buf.len());
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn the_organism_reports_standard_output_writes_where_glibc_writes() {
-        // glibc 2.39 `_IO_new_file_xsputn` on a file of `st_blksize` 4096
-        // (`T/t2/fix2/glibc_first_write.log`): the writes end at multiples of the block and the
-        // rest stays held; the first `fwrite` has no buffer yet; a flush empties the buffer.
-        use std::io::Write;
-        let run = |pieces: &[usize]| {
-            let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-            let mut after = Vec::new();
-            let mut buffer = NcbiReportBuffer::new(
-                Box::new(Writes(writes.clone())),
-                NcbiBuffer::new(NcbiStdio::Cout {
-                    block: 4096,
-                    lines: false,
-                }),
-            );
-            for &piece in pieces {
-                match piece {
-                    0 => lock(&buffer.0).write_held().unwrap(),
-                    n => buffer.write_all(&vec![b'x'; n]).unwrap(),
-                }
-                after.push(lock(&writes).iter().sum::<usize>());
-            }
-            drop(buffer);
-            let total = lock(&writes).iter().sum::<usize>();
-            (after, total)
-        };
-        // `4000 200 4000`: 4,096 written at the second, 8,192 at the third, 8 held to the end.
-        assert_eq!(run(&[4000, 200, 4000]), (vec![0, 4096, 8192], 8200));
-        assert_eq!(run(&[4096, 10]), (vec![4096, 4096], 4106));
-        assert_eq!(run(&[4095, 1, 10]), (vec![0, 0, 4096], 4106));
-        assert_eq!(run(&[8192, 1]), (vec![8192, 8192], 8193));
-        assert_eq!(run(&[100, 4096]), (vec![0, 4096], 4196));
-        // `100 f 4096 1` (0: the flush of a write to `cerr`, which is tied to `cout`).
-        assert_eq!(run(&[100, 0, 4096, 1]), (vec![0, 100, 100, 4196], 4197));
-        assert_eq!(run(&[8000, 300]), (vec![4096, 8192], 8300));
-    }
-
-    /// The bytes that `buffer` has written to its device after each step of `steps`
-    /// (`Ok(bytes)`: one insertion; `Err(())`: a flush, as before a write to `cerr`), and in all.
-    fn written_after(
-        stream: NcbiStdio,
-        steps: &[Result<Vec<u8>, ()>],
-    ) -> (Vec<usize>, usize, usize) {
-        use std::io::Write;
-        let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut after = Vec::new();
-        let mut buffer =
-            NcbiReportBuffer::new(Box::new(Writes(writes.clone())), NcbiBuffer::new(stream));
-        for step in steps {
-            match step {
-                Ok(bytes) => buffer.write_all(bytes).unwrap(),
-                Err(()) => lock(&buffer.0).write_held().unwrap(),
-            }
-            after.push(lock(&writes).iter().sum::<usize>());
-        }
-        drop(buffer);
-        let writes = lock(&writes);
-        (after, writes.iter().sum(), writes.len())
-    }
-
-    #[test]
-    fn a_terminals_standard_output_writes_at_its_newlines_as_glibc_does() {
-        // glibc 2.39 on a pty of `st_blksize` 1024 (`T/t2/fix3/glibc_tty_lines.log`): `N` is an
-        // `fwrite` of N bytes, `N:K` with a newline at K, `f` a flush.
-        let tty = NcbiStdio::Cout {
-            block: 1024,
-            lines: true,
-        };
-        let run = |steps: &str| {
-            let steps = steps
-                .split(' ')
-                .map(|step| match step {
-                    "f" => Err(()),
-                    _ => {
-                        let mut parts = step.split(':').map(|n| n.parse::<usize>().unwrap());
-                        let mut bytes = vec![b'x'; parts.next().unwrap()];
-                        parts.for_each(|at| bytes[at] = b'\n');
-                        Ok(bytes)
-                    }
-                })
-                .collect::<Vec<_>>();
-            written_after(tty, &steps).0
-        };
-        assert_eq!(run("100"), [0]);
-        assert_eq!(run("100 50:49"), [0, 150]);
-        assert_eq!(run("100 50:10"), [0, 111]);
-        assert_eq!(run("3000"), [2048]);
-        assert_eq!(run("3000:2500"), [2501]);
-        assert_eq!(run("1000 30"), [0, 1024]);
-        assert_eq!(run("1000 24 1"), [0, 0, 1024]);
-        assert_eq!(run("1000 30:5"), [0, 1024]);
-        assert_eq!(run("1000 30:27"), [0, 1028]);
-        assert_eq!(run("500 2000:100"), [0, 2048]);
-        assert_eq!(run("500 2000:100:1900"), [0, 2401]);
-        assert_eq!(run("f 100 f 50"), [0, 0, 100, 100]);
-    }
-
-    #[test]
-    fn a_char_on_standard_output_is_kept_as_glibcs_putc_keeps_it() {
-        // glibc 2.39 (`T/t2/fix4/glibc_putc.log`, and line RG T2 review 5's
-        // `T/t2/review5/glibc/line_small.log`): `stdout` with a buffer of `block` bytes (`setvbuf`,
-        // full or line buffering) on a file; `cN` is N `putc` of 'x', `n` a `putc` of a newline,
-        // `wN` an `fwrite` of N bytes (`wN:K`: with a newline at K), `W` an `fwrite` of a newline;
-        // the file's size after each step. `putc` keeps its byte after a full or unallocated
-        // buffer, where an `fwrite` of one byte into a buffer under 128 bytes keeps none; a line
-        // buffer under 128 bytes keeps none of an `fwrite` that fits with a newline either.
-        let run = |lines: bool, block: usize, steps: &str| -> Vec<usize> {
-            let mut buffer = NcbiBuffer::new(NcbiStdio::Cout { block, lines });
-            let mut stream = Vec::new();
-            steps
-                .split(' ')
-                .map(|step| {
-                    let mut numbers = step[1..].split(':').map(|n| n.parse::<usize>());
-                    let count = numbers.next().and_then(Result::ok).unwrap_or(1);
-                    match step.as_bytes()[0] {
-                        b'c' => (0..count).for_each(|_| {
-                            stream.push(b'x');
-                            buffer.sputc(&stream);
-                        }),
-                        b'n' => {
-                            stream.push(b'\n');
-                            buffer.sputc(&stream);
-                        }
-                        b'w' => {
-                            let start = stream.len();
-                            stream.resize(start + count, b'x');
-                            numbers.for_each(|at| stream[start + at.unwrap()] = b'\n');
-                            buffer.sputn(count, &stream);
-                        }
-                        _ => {
-                            stream.push(b'\n');
-                            buffer.sputn(1, &stream);
-                        }
-                    }
-                    stream.len() - buffer.held()
-                })
-                .collect()
-        };
-        assert_eq!(run(false, 64, "c1"), [0]);
-        assert_eq!(run(false, 64, "w1"), [1]);
-        assert_eq!(run(false, 64, "w63 c64 c1 w1"), [63, 63, 127, 127]);
-        assert_eq!(run(false, 64, "w63 c64 w1"), [63, 63, 128]);
-        assert_eq!(run(false, 64, "w64 c1"), [64, 64]);
-        assert_eq!(run(false, 64, "w64 w1"), [64, 64]);
-        assert_eq!(run(false, 4096, "w4096 c1"), [4096, 4096]);
-        assert_eq!(run(false, 4096, "w4096 w1"), [4096, 4096]);
-        assert_eq!(run(false, 4096, "w4095 c1 c1"), [0, 0, 4096]);
-        assert_eq!(run(false, 4096, "w4095 w1 w1"), [0, 0, 4096]);
-        assert_eq!(run(true, 64, "c1"), [0]);
-        assert_eq!(run(true, 64, "n"), [1]);
-        assert_eq!(run(true, 64, "W"), [1]);
-        assert_eq!(run(true, 64, "c10 n"), [0, 11]);
-        assert_eq!(run(true, 64, "w63 c1 c1"), [63, 63, 63]);
-        assert_eq!(run(true, 64, "w63 w1 w1"), [63, 63, 63]);
-        assert_eq!(run(true, 64, "c64 c1"), [0, 64]);
-        assert_eq!(run(true, 64, "c63 n"), [0, 64]);
-        assert_eq!(run(true, 64, "c64 n"), [0, 65]);
-        assert_eq!(run(true, 1024, "c100 n c5"), [0, 101, 101]);
-        assert_eq!(run(true, 64, "w9:5 w9:5 w9:5"), [9, 18, 27]);
-        assert_eq!(run(true, 1024, "w9:5 w9:5 w9:5"), [6, 15, 24]);
-    }
-
-    #[test]
-    fn a_streamed_insertion_is_written_as_the_whole_insertion() {
-        // `insert_streamed` writes pieces; every model of NCBI's buffers must write what it writes
-        // for the whole insertion as one write, before it and after it. A row of 70,000 bytes
-        // ends 99 bytes after a newline: no piece may end there (a terminal would keep only 99).
-        let row = [&[b'r'; 69_900][..], b"\n", &[b'r'; 99]].concat();
-        let segments: &[(&[u8], u64)] = &[
-            (b"\n  Organism Report\nrow\n", 200_000),
-            (&row, 3_000),
-            (b"|x\ny", 5_000),
-            (b"z", 70_000),
-            (b"tail\nend", 0),
-        ];
-        let mut whole = Vec::new();
-        for (bytes, spaces) in segments {
-            whole.extend_from_slice(bytes);
-            whole.resize(whole.len() + *spaces as usize, b' ');
-        }
-        let streamed = |out: &mut dyn std::io::Write| {
-            insert_streamed(out, whole.len() as u64, |insertion| {
-                for (bytes, spaces) in segments {
-                    insertion.bytes(bytes)?;
-                    insertion.spaces(*spaces)?;
-                }
-                Ok(())
-            })
-            .unwrap()
-        };
-        let mut flat = Vec::new();
-        streamed(&mut flat);
-        assert_eq!(flat, whole);
-        for stream in [
-            NcbiStdio::File,
-            NcbiStdio::Cout {
-                block: 4096,
-                lines: false,
-            },
-            NcbiStdio::Cout {
-                block: 1024,
-                lines: true,
-            },
-            NcbiStdio::Cout {
-                block: 100,
-                lines: false,
-            },
-        ] {
-            for before in [0, 1, 1000, 4095, 4096, 8000] {
-                for after in [&b"ab"[..], b"ab\ncd", &[b'y'; 9000]] {
-                    let lead = vec![b'w'; before];
-                    // The whole as one insertion, between the same insertions.
-                    let one = written_after(
-                        stream,
-                        &[Ok(lead.clone()), Ok(whole.clone()), Ok(after.to_vec())],
-                    );
-                    // The whole streamed.
-                    let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-                    let mut buffer = NcbiReportBuffer::new(
-                        Box::new(Writes(writes.clone())),
-                        NcbiBuffer::new(stream),
-                    );
-                    let mut pieces = Vec::new();
-                    std::io::Write::write_all(&mut buffer, &lead).unwrap();
-                    pieces.push(lock(&writes).iter().sum::<usize>());
-                    streamed(&mut buffer);
-                    pieces.push(lock(&writes).iter().sum::<usize>());
-                    std::io::Write::write_all(&mut buffer, after).unwrap();
-                    pieces.push(lock(&writes).iter().sum::<usize>());
-                    drop(buffer);
-                    let total = lock(&writes).iter().sum::<usize>();
-                    assert_eq!((pieces, total), (one.0, one.1), "{stream:?} {before}");
-                }
-            }
-        }
-        // In pieces: the run of 200,000 spaces ends three, the rest is the last.
-        let pieces = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        streamed(&mut Writes(pieces.clone()));
-        assert_eq!(*lock(&pieces), [65_559, 65_536, 65_536, 151_405]);
-    }
-
-    fn blastn_argv(words: Vec<OsString>) -> Vec<OsString> {
-        let mut argv = vec![
-            OsString::from("losat"),
-            OsString::from("blastn"),
-            OsString::from("-query"),
-            OsString::from("q.fa"),
-            OsString::from("-subject"),
-            OsString::from("s.fa"),
-        ];
-        argv.extend(words);
-        argv
-    }
-
-    // Without `main`'s `post_errors_in_run` (a library caller of the command line entries such as
-    // `api::run_blastn`), the run writes no error text of its own: the text stays in the error.
-    // No unit test calls `post_errors_in_run`.
-    #[test]
-    fn a_run_outside_main_posts_no_error_text() {
-        let text = "BLAST query error: Could not construct seq-id from 'gi|abc'\n";
-        let error: anyhow::Error = NativeError {
-            exit: 1,
-            message: text.to_string(),
-        }
-        .into();
-        post_native_error(&error);
-        assert!(!posted(text));
-    }
-
-    // NCBI c++/src/corelib/ncbiargs.cpp:266-270 keeps the bytes of a string value; LOSAT
-    // rejects a value that is not UTF-8 explicitly, in both spellings of an option.
-    #[test]
-    fn option_values_that_are_not_utf8_are_rejected_explicitly() {
-        for (option, value) in [
-            ("-query_loc", vec![0xff]),
-            ("-subject_loc", b"1-\xff".to_vec()),
-            ("-dust", vec![0xfe]),
-        ] {
-            let separate = blastn_argv(vec![
-                OsString::from(option),
-                OsString::from_vec(value.clone()),
-            ]);
-            let mut inline = format!("{option}=").into_bytes();
-            inline.extend(&value);
-            let joined = blastn_argv(vec![OsString::from_vec(inline)]);
-            for argv in [separate, joined] {
-                let error = try_parse_from::<Cli, _, _>(argv).unwrap_err();
-                let message = render_message(&error);
-                assert!(
-                    message.contains(&format!("the value of {option} is not UTF-8"))
-                        && message.contains("not supported by LOSAT's BLASTN"),
-                    "{message}"
-                );
-            }
-        }
-    }
-
-    // BLASTX reads both ranges (line SX, SXd1), excludes `-subject_loc` with `-db` as the other
-    // programs do, and rejects an option's value that is not UTF-8 with their text (DECISIONS 10
-    // (c) of line SX).
-    #[test]
-    fn blastx_reads_the_ranges_and_rejects_values_that_are_not_utf8() {
-        let parsed = try_parse_from::<Cli, _, _>([
-            "losat",
-            "blastx",
-            "-query",
-            "q.fa",
-            "-subject",
-            "s.faa",
-            "-query_loc",
-            "1-10",
-            "-subject_loc",
-            "2-5",
-        ])
-        .unwrap();
-        let Commands::Blastx(args) = parsed.command else {
-            panic!("a BLASTX command line");
-        };
-        assert_eq!(args.query_loc.as_deref(), Some("1-10"));
-        assert_eq!(args.subject_loc.as_deref(), Some("2-5"));
-        let error = try_parse_from::<Cli, _, _>([
-            "losat",
-            "blastx",
-            "-query",
-            "q.fa",
-            "-db",
-            "d",
-            "-subject_loc",
-            "2-5",
-        ])
-        .unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
-        for (option, value) in [
-            ("-query_loc", vec![0xff]),
-            ("-subject_loc", b"1-\xff".to_vec()),
-            ("-outfmt", vec![0xfe]),
-        ] {
-            let mut argv = blastn_argv(vec![OsString::from(option), OsString::from_vec(value)]);
-            argv[1] = OsString::from("blastx");
-            let message = render_message(&try_parse_from::<Cli, _, _>(argv).unwrap_err());
-            assert!(
-                message.contains(&format!("the value of {option} is not UTF-8"))
-                    && message.contains("not supported by LOSAT's BLASTX"),
-                "{message}"
-            );
-        }
-    }
-
-    // The rejection comes after the parser, as NCBI reads the value only after its
-    // arguments parse: `-help` and the parser's errors come first.
-    #[test]
-    fn help_and_parser_errors_come_before_a_value_that_is_not_utf8() {
-        let mut argv = vec![OsString::from("losat"), OsString::from("blastn")];
-        argv.push(OsString::from("-help"));
-        argv.push(OsString::from("-query_loc"));
-        argv.push(OsString::from_vec(vec![0xff]));
-        let error = try_parse_from::<Cli, _, _>(argv).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::DisplayHelp);
-        let argv = blastn_argv(vec![
-            OsString::from("-query_loc"),
-            OsString::from_vec(vec![0xff]),
-            OsString::from("-no_such_option"),
-        ]);
-        let message = render_message(&try_parse_from::<Cli, _, _>(argv).unwrap_err());
-        assert!(!message.contains("not UTF-8"), "{message}");
-    }
-
-    // `try_parse_from` is generic: a caller's own type can name an option with letters that are
-    // not ASCII, here U+FFFD (3 bytes), which a byte that is not UTF-8 also reads as in the
-    // word's lossy text. The value of `-name=value` starts after the first `=` of the bytes,
-    // not `name.len()` bytes on (which skipped `\xfe\xfd` and read `abc`).
-    #[test]
-    fn inline_value_starts_after_the_first_equals_sign() {
-        #[derive(clap::Parser)]
-        enum Own {
-            Blastn(OwnArgs),
-        }
-        #[derive(clap::Args)]
-        struct OwnArgs {
-            #[arg(long = "q\u{fffd}")]
-            q: Option<String>,
-        }
-        let argv = vec![
-            OsString::from("losat"),
-            OsString::from("blastn"),
-            OsString::from_vec(b"-q\xff=\xfe\xfdabc".to_vec()),
-        ];
-        let error = try_parse_from::<Own, _, _>(argv)
-            .err()
-            .expect("a value that is not UTF-8");
-        assert_eq!(error.kind(), ErrorKind::InvalidUtf8);
-    }
-
-    // A file name keeps its bytes in both spellings (`check_utf8_file_name` reads it).
-    #[test]
-    fn file_names_keep_their_bytes_in_both_spellings() {
-        let name = b"q\xff.fa".to_vec();
-        let mut inline = b"-query=".to_vec();
-        inline.extend(&name);
-        let argv = vec![
-            OsString::from("losat"),
-            OsString::from("blastn"),
-            OsString::from_vec(inline),
-            OsString::from("-subject"),
-            OsString::from("s.fa"),
-        ];
-        let Commands::Blastn(args) = try_parse_from::<Cli, _, _>(argv).unwrap().command else {
-            panic!("not blastn");
-        };
-        assert_eq!(args.query.into_os_string(), OsString::from_vec(name));
-    }
-}
+#[path = "cli_tests.rs"]
+mod tests;
 
 /// The process's arguments as NCBI's `GetCmdlineArgs` joins them for the `@PG` line of a SAM
 /// report: every argument (the program name first) followed by one space, as raw bytes where
 /// the system keeps them (Unix), else lossily decoded.
 ///
-/// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:878-885
-/// ```c++
-/// string
-/// GetCmdlineArgs(const CNcbiArguments & a)
-/// {
-/// 	string cmd = kEmptyStr;
-/// 	for(unsigned int i=0; i < a.Size(); i++) {
-/// 		cmd += a[i] + " ";
-/// 	}
-/// 	return cmd;
-/// }
-/// ```
+/// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
 pub fn command_line_bytes() -> Vec<u8> {
     let mut line = Vec::new();
     for argument in std::env::args_os() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            line.extend_from_slice(argument.as_bytes());
-        }
-        #[cfg(not(unix))]
-        line.extend_from_slice(argument.to_string_lossy().as_bytes());
+        line.extend_from_slice(&crate::utils::os_bytes::os_str_bytes(&argument));
         line.push(b' ');
     }
     line

@@ -1,49 +1,29 @@
-//! NCBI-ScoreMat's `PssmWithParameters` (objects/scoremat/scoremat.asn): the value that psiblast
+//! NCBI-ScoreMat's `PssmWithParameters` (c++/src/objects/scoremat/scoremat.asn): the value that psiblast
 //! writes with `-out_pssm` (`MSerial_AsnText`), and its writer over an `Encoder`, in the member
 //! order of the ASN.1 module, so that the ASN.1 binary and the archive can write the same value.
 //! The reader of the ASN.1 text is `blastinput::pssm_text`.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-396
-//! ```c++
-//! CPsiBlastApp::SavePssmToFile(CRef<CPssmWithParameters> pssm,
-//!                              const CPsiBlastIterationState* itr)
-//! {
-//!     if (pssm.Empty()) {
-//!         return;
-//!     }
-//!
-//!     if (m_CmdLineArgs->SaveCheckpoint() &&
-//!         (itr == NULL || // this is true in the case of remote PSI-BLAST
-//!          itr->GetIterationNumber() >= 1)) {
-//!         *m_CmdLineArgs->GetCheckpointStream() << MSerial_AsnText << *pssm;
-//!     }
-//! ```
 //!
 //! A member is written when it is set: an OPTIONAL member that is `None` is not, and neither is a
 //! member with a DEFAULT that was not set (`is_protein` and `by_row` hold whether and how they were
 //! set). The reader keeps every member NCBI's object keeps (`blastinput::pssm_text`, line RG item
 //! D3-1), and the writer writes them all: the members that the search does not read (the
 //! descriptors of the query other than its titles, its `annot`, the members of its `Seq-inst` other
-//! than `repr`, `mol`, `length` and `seq-data`, a query Seq-entry `set`, Seq-data of another
-//! alphabet, and the `constraints` and `annotatedSites` of the parameters) are values of the
+//! than `repr`, `mol`, `length` and `seq-data`, a query Seq-entry `set`, Seq-data in a coding
+//! other than the six that `SeqData` types, and the `constraints` and `annotatedSites` of the
+//! parameters) are values of the
 //! generic reader (`report::serial::asn_types::Value`), written by the generic writer
 //! (`asn_types::write`, line RG item D3-2).
 
 use super::asn_types::table::named;
-use super::asn_types::write::write_value as write_generic;
+use super::asn_types::write::ValueWriter;
 use super::asn_types::Value;
 use super::encoder::Encoder;
+use crate::report::archive::writer::FLUSH_BYTES;
 
 /// `PssmWithParameters`.
 // NCBI reference (598d8ae6): c++/src/objects/scoremat/scoremat.asn:345-366
-// ```asn
-// PssmWithParameters ::= SEQUENCE {
-//     ...
-//     pssm        Pssm,
-//     ...
-//     params      PssmParameters OPTIONAL
-// }
-// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct PssmWithParameters {
     pub pssm: Pssm,
@@ -52,27 +32,6 @@ pub struct PssmWithParameters {
 
 /// `Pssm`.
 // NCBI reference (598d8ae6): c++/src/objects/scoremat/scoremat.asn:259-297
-// ```asn
-// Pssm ::= SEQUENCE {
-//     ...
-//     isProtein       BOOLEAN DEFAULT TRUE,
-//     ...
-//     identifier      Object-id OPTIONAL,
-//     ...
-//     numRows         INTEGER,    -- number of rows
-//     numColumns      INTEGER,    -- number of columns
-//     ...
-//     rowLabels       SEQUENCE OF VisibleString OPTIONAL,
-//     ...
-//     byRow           BOOLEAN DEFAULT FALSE,
-//     ...
-//     query           Seq-entry OPTIONAL,
-//     ...
-//     intermediateData    PssmIntermediateData OPTIONAL,
-//     ...
-//     finalData           PssmFinalData OPTIONAL
-// }
-// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pssm {
     /// `isProtein`: `Some` when set (written), `None` for the default TRUE (not written).
@@ -94,19 +53,12 @@ pub use crate::seqid::model::ObjectId;
 /// The PSSM's query: the `Seq-entry` `seq` variant, a Bioseq with its ids, its descriptors, its
 /// `Seq-inst` and its `annot`.
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:36-40
-// ```asn
-// Bioseq ::= SEQUENCE {
-//     id SET OF Seq-id ,            -- equivalent identifiers
-//     descr Seq-descr OPTIONAL , -- descriptors
-//     inst Seq-inst ,            -- the sequence data
-//     annot SET OF Seq-annot OPTIONAL }
-// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct PssmQuery {
-    /// The ids, read and written as every Seq-id of NCBI's ASN.1 text (`seqid::asn_text`,
-    /// `report::seqid::SeqId::Db`).
+    /// The ids, read by the table-driven reader's Seq-id model (`asn_types::seq_id`) and written
+    /// as every Seq-id of NCBI's ASN.1 text (`report::seqid::SeqId::Db`).
     pub ids: Vec<crate::seqid::ParsedSeqId>,
-    /// `descr` (`Seq-descr ::= SET OF Seqdesc`) in the order read; `None` without the member.
+    /// `descr` (a `Seq-descr`, a set of `Seqdesc`) in the order read; `None` without the member.
     pub descr: Option<Vec<Seqdesc>>,
     pub inst: SeqInst,
     /// `annot SET OF Seq-annot`, each a value of the generic reader.
@@ -115,14 +67,9 @@ pub struct PssmQuery {
 
 /// The PSSM's `query Seq-entry`: its `seq` variant, the Bioseq that the search reads, or its `set`
 /// variant, a Bioseq-set as the generic reader read it, which NCBI's object manager takes with its
-/// annotations (`pssm_search::annot_index::index_entry`) and NCBI's application then stops at
+/// annotations (`objmgr::annot_index::index_entry`) and NCBI's application then stops at
 /// (`CSeq_entry::GetSeq()`, `pssm_search::in_pssm::psi_search_and_object`).
-// NCBI reference (598d8ae6): c++/src/objects/seqset/seqset.asn:63-66
-// ```asn
-// Seq-entry ::= CHOICE {
-//         seq Bioseq ,
-//         set Bioseq-set }
-// ```
+// NCBI reference (598d8ae6): c++/src/objects/seqset/seqset.asn:58-60,63
 #[derive(Debug, Clone, PartialEq)]
 pub enum SeqEntry {
     Seq(Box<PssmQuery>),
@@ -155,34 +102,31 @@ impl SeqEntry {
     }
 }
 
-/// One `Seqdesc` of the query: a `title`, or another variant as the generic reader read it (the
-/// `Seqdesc` CHOICE value).
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:73-79
-// ```asn
-// Seqdesc ::= CHOICE {
-//     mol-type GIBB-mol ,           -- type of molecule
-//     modif SET OF GIBB-mod ,       -- modifiers
-//     method GIBB-method ,          -- sequencing method
-//     name VisibleString ,          -- a name for this sequence
-//     title VisibleString ,         -- a title for this sequence
-// ```
+/// One `Seqdesc` of the query: a `title`, another variant as the generic reader read it (the
+/// `Seqdesc` CHOICE value), or an element of the list stated as `NULL` (`Empty`: the empty
+/// `CRef<CSeqdesc>` that NCBI's reader leaves for it, `asn_types::Value::Null`).
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:47-52
 #[derive(Debug, Clone, PartialEq)]
 pub enum Seqdesc {
     Title(Vec<u8>),
     Other(Value),
+    /// An empty reference: NCBI's query set-up dereferences it (`has_empty`), its writers throw
+    /// where they would write it (`Encoder::null_element`).
+    Empty,
 }
 
 impl Seqdesc {
-    /// The name of the descriptor's variant (`title`, `molinfo`, ...).
-    pub fn variant_name(&self) -> &'static str {
+    /// The name of the descriptor's variant (`title`, `molinfo`, ...); `None` for an empty one.
+    pub fn variant_name(&self) -> Option<&'static str> {
         match self {
-            Seqdesc::Title(_) => "title",
-            Seqdesc::Other(Value::Choice(index, _)) => {
+            Seqdesc::Title(_) => Some("title"),
+            Seqdesc::Other(Value::Choice(index, _)) => Some(
                 super::asn_types::members(super::asn_types::table::named::SEQDESC)
                     [usize::from(*index)]
-                .name()
-            }
+                .name(),
+            ),
             Seqdesc::Other(_) => unreachable!("a Seqdesc is a CHOICE"),
+            Seqdesc::Empty => None,
         }
     }
 }
@@ -195,7 +139,7 @@ impl PssmQuery {
             .flatten()
             .filter_map(|descriptor| match descriptor {
                 Seqdesc::Title(title) => Some(title.as_slice()),
-                Seqdesc::Other(_) => None,
+                Seqdesc::Other(_) | Seqdesc::Empty => None,
             })
             .collect()
     }
@@ -205,30 +149,20 @@ impl PssmQuery {
         self.descr
             .iter()
             .flatten()
-            .any(|descriptor| descriptor.variant_name() == "molinfo")
+            .any(|descriptor| descriptor.variant_name() == Some("molinfo"))
+    }
+
+    /// Whether a descriptor is empty (`Seqdesc::Empty`).
+    pub fn has_empty(&self) -> bool {
+        self.descr
+            .iter()
+            .flatten()
+            .any(|descriptor| *descriptor == Seqdesc::Empty)
     }
 }
 
 /// `Seq-inst`.
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:262-297
-// ```asn
-// Seq-inst ::= SEQUENCE {            -- the sequence data itself
-//     repr ENUMERATED {              -- representation class
-//         ...
-//     mol ENUMERATED {               -- molecule class in living organism
-//         ...
-//     length INTEGER OPTIONAL ,      -- length of sequence in residues
-//     fuzz Int-fuzz OPTIONAL ,       -- length uncertainty
-//     topology ENUMERATED {          -- topology of molecule
-//         ...
-//         other (255) } DEFAULT linear ,
-//     strand ENUMERATED {            -- strandedness in living organism
-//         ...
-//         other (255) } OPTIONAL ,   -- default ds for DNA, ss for RNA, pept
-//     seq-data Seq-data OPTIONAL ,   -- the sequence
-//     ext Seq-ext OPTIONAL ,         -- extensions for special types
-//     hist Seq-hist OPTIONAL }       -- sequence history
-// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeqInst {
     /// `repr`: the value's name and number (`raw`, 2).
@@ -293,56 +227,72 @@ pub const SEQ_INST_MOL: [(&str, i32); 6] = [
     ("other", 255),
 ];
 
-/// The protein `Seq-data` variants that the reader types, and the others as it read them.
+/// The `Seq-data` variants that the reader types (the three protein codings that the searches
+/// read, and the three nucleotide codings that makeprofiledb's database writer converts), and
+/// the others as it read them.
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:346-358
-// ```asn
-// Seq-data ::= CHOICE {              -- sequence representations
-//     iupacna IUPACna ,              -- IUPAC 1 letter nuc acid code
-//     iupacaa IUPACaa ,              -- IUPAC 1 letter amino acid code
-//     ...
-//     ncbieaa NCBIeaa ,              -- extended ASCII 1 letter aa codes
-//     ncbipaa NCBIpaa ,              -- amino acid probabilities
-//     ncbistdaa NCBIstdaa,           -- consecutive codes for std aas
-//     gap Seq-gap                    -- gap types
-// }
-// ```
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:400-405 (`IUPACna` a StringStore,
+// `NCBI2na` and `NCBI4na` OCTET STRINGs)
 #[derive(Debug, Clone, PartialEq)]
 pub enum SeqData {
-    /// `iupacaa` (`IUPACaa ::= StringStore`).
+    /// `iupacna`: IUPACna letters, a StringStore.
+    Iupacna(Vec<u8>),
+    /// `iupacaa`: IUPACaa letters, a StringStore.
     Iupacaa(Vec<u8>),
-    /// `ncbieaa` (`NCBIeaa ::= StringStore`).
+    /// `ncbi2na`: NCBI2na bytes, an OCTET STRING.
+    Ncbi2na(Vec<u8>),
+    /// `ncbi4na`: NCBI4na bytes, an OCTET STRING.
+    Ncbi4na(Vec<u8>),
+    /// `ncbieaa`: NCBIeaa letters, a StringStore.
     Ncbieaa(Vec<u8>),
-    /// `ncbistdaa` (`NCBIstdaa ::= OCTET STRING`).
+    /// `ncbistdaa`: NCBIstdaa codes, an OCTET STRING.
     Ncbistdaa(Vec<u8>),
     /// Another variant, the `Seq-data` CHOICE value of the generic reader: NCBI's object manager
     /// does not read it, LOSAT's search refuses it (`in_pssm::psi_search_and_object`).
     Other(Value),
 }
 
+impl SeqData {
+    /// The variant's name and its number in the `Seq-data` CHOICE (`iupacna` 0, ...), and the
+    /// name of its type; the number of `Other` is the one it was read with.
+    pub fn variant(&self) -> (&'static str, u8, &'static str) {
+        match self {
+            SeqData::Iupacna(_) => ("iupacna", 0, "IUPACna"),
+            SeqData::Iupacaa(_) => ("iupacaa", 1, "IUPACaa"),
+            SeqData::Ncbi2na(_) => ("ncbi2na", 2, "NCBI2na"),
+            SeqData::Ncbi4na(_) => ("ncbi4na", 3, "NCBI4na"),
+            SeqData::Ncbieaa(_) => ("ncbieaa", 7, "NCBIeaa"),
+            SeqData::Ncbistdaa(_) => ("ncbistdaa", 9, "NCBIstdaa"),
+            SeqData::Other(Value::Choice(index, _)) => {
+                let member = &super::asn_types::members(named::SEQ_DATA)[usize::from(*index)];
+                let tag = u8::try_from(*index).expect("one of the 11 variants");
+                (member.name(), tag, "")
+            }
+            SeqData::Other(_) => unreachable!("a Seq-data is a CHOICE"),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/scoremat/Pssm.cpp:88-93
+    // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:204-215
+    /// The codes of an `ncbi8aa` `Seq-data` (`Other`, an OCTET STRING), which NCBI's conversion to
+    /// NCBIstdaa (`CPssm::GetQuerySequenceData`, `CSeqConvert`) copies as they are: psiblast's
+    /// ASCII PSSM reads them (NCBI BLAST+ 2.17.0, line WQA D48 probe I-D48w6b1 `wa.8aa`).
+    pub fn ncbi8aa(&self) -> Option<&[u8]> {
+        use super::asn_types::table::member::seq_data::NCBI8AA;
+        match self {
+            SeqData::Other(Value::Choice(index, value)) if *index == NCBI8AA.at => {
+                match value.as_ref() {
+                    Value::Octets(codes) => Some(codes.as_slice()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 /// `PssmIntermediateData`.
 // NCBI reference (598d8ae6): c++/src/objects/scoremat/scoremat.asn:197-243
-// ```asn
-// PssmIntermediateData ::= SEQUENCE {
-//     ...
-//     resFreqsPerPos              SEQUENCE OF INTEGER OPTIONAL,
-//     ...
-//     weightedResFreqsPerPos      SEQUENCE OF REAL OPTIONAL,
-//     ...
-//     freqRatios                  SEQUENCE OF REAL,
-//     ...
-//     informationContent          SEQUENCE OF REAL OPTIONAL,
-//     ...
-//     gaplessColumnWeights        SEQUENCE OF REAL OPTIONAL,
-//     ...
-//     sigma                       SEQUENCE OF REAL OPTIONAL,
-//     ...
-//     intervalSizes               SEQUENCE OF INTEGER OPTIONAL,
-//     ...
-//     numMatchingSeqs             SEQUENCE OF INTEGER OPTIONAL,
-//     ...
-//     numIndeptObsr               SEQUENCE OF REAL OPTIONAL
-// }
-// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PssmIntermediateData {
     pub res_freqs_per_pos: Option<Vec<i32>>,
@@ -358,28 +308,6 @@ pub struct PssmIntermediateData {
 
 /// `PssmFinalData`.
 // NCBI reference (598d8ae6): c++/src/objects/scoremat/scoremat.asn:154-191
-// ```asn
-// PssmFinalData ::= SEQUENCE {
-//     ...
-//     scores              SEQUENCE OF INTEGER,
-//     ...
-//     lambda              REAL,
-//     ...
-//     kappa               REAL,
-//     ...
-//     h                   REAL,
-//     ...
-//     scalingFactor       INTEGER DEFAULT 1,
-//     ...
-//     lambdaUngapped      REAL OPTIONAL,
-//     ...
-//     kappaUngapped       REAL OPTIONAL,
-//     ...
-//     hUngapped           REAL OPTIONAL,
-//     ...
-//     wordScoreThreshold    REAL OPTIONAL
-// }
-// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct PssmFinalData {
     pub scores: Vec<i32>,
@@ -396,22 +324,6 @@ pub struct PssmFinalData {
 
 /// `PssmParameters`.
 // NCBI reference (598d8ae6): c++/src/objects/scoremat/scoremat.asn:319-341
-// ```asn
-// PssmParameters ::= SEQUENCE {
-//     ...
-//     pseudocount INTEGER OPTIONAL,
-//     ...
-//     rpsdbparams     FormatRpsDbParameters OPTIONAL,
-//     ...
-//     constraints     CoreDef OPTIONAL,
-//     ...
-//     bitScoreThresh  REAL OPTIONAL,
-//     ...
-//     bitScoreReportingThresh  REAL OPTIONAL,
-//     ...
-//     annotatedSites  Site-annot-set OPTIONAL
-// }
-// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PssmParameters {
     pub pseudocount: Option<i32>,
@@ -426,17 +338,6 @@ pub struct PssmParameters {
 
 /// `FormatRpsDbParameters`.
 // NCBI reference (598d8ae6): c++/src/objects/scoremat/scoremat.asn:303-315
-// ```asn
-// FormatRpsDbParameters ::= SEQUENCE {
-//     ...
-//     matrixName   VisibleString,
-//     ...
-//     gapOpen      INTEGER OPTIONAL,
-//     ...
-//     gapExtend    INTEGER OPTIONAL
-//     ...
-// }
-// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormatRpsDbParameters {
     pub matrix_name: Vec<u8>,
@@ -445,7 +346,7 @@ pub struct FormatRpsDbParameters {
 }
 
 /// The six Karlin-Altschul values of a `finalData`, written in place of the object's: psiblast's
-/// K/A write-back into the PSSM it searched (`psiblast_impl.cpp:150-168`, quoted at
+/// K/A write-back into the PSSM it searched (`psiblast_impl.cpp:150-168`, cited at
 /// `algorithm::psiblast::in_pssm_files::InPssmRounds::written_back`), which sets all six.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FinalKarlin {
@@ -457,6 +358,69 @@ pub struct FinalKarlin {
     pub h_ungapped: f64,
 }
 
+impl PssmWithParameters {
+    /// A copy of the object with `karlin` written back into its `finalData` (what the writers'
+    /// `karlin` writes in place of the six values; an object without `finalData` stays without):
+    /// the PSSM that psiblast's archive of a round holds (`algorithm::blastp::archive::PsiArchive`).
+    pub fn with_final_karlin(&self, karlin: FinalKarlin) -> Self {
+        let mut value = self.clone();
+        if let Some(data) = value.pssm.final_data.as_mut() {
+            data.lambda = karlin.lambda;
+            data.kappa = karlin.kappa;
+            data.h = karlin.h;
+            data.lambda_ungapped = Some(karlin.lambda_ungapped);
+            data.kappa_ungapped = Some(karlin.kappa_ungapped);
+            data.h_ungapped = Some(karlin.h_ungapped);
+        }
+        value
+    }
+
+    /// The object after a stream of the format `written` wrote it: each member that the reader
+    /// kept in a delay buffer of another format holds the value read from it, which every later
+    /// write writes (`asn_types::write::update_delayed`). The members that a delay buffer can
+    /// hold are among the values of the generic reader, which this walks.
+    pub(crate) fn update_delayed(&mut self, written: super::asn_types::Encoding) {
+        use super::asn_types::write::update_delayed;
+        let update = |ty: u16, value: &mut Value| update_delayed(ty, value, written);
+        if let Some(query) = self.pssm.query.as_mut() {
+            match query {
+                SeqEntry::Seq(query) => {
+                    for descriptor in query.descr.iter_mut().flatten() {
+                        if let Seqdesc::Other(value) = descriptor {
+                            update(named::SEQDESC, value);
+                        }
+                    }
+                    let inst = &mut query.inst;
+                    if let Some(fuzz) = inst.fuzz.as_mut() {
+                        update(named::INT_FUZZ, fuzz);
+                    }
+                    if let Some(SeqData::Other(value)) = inst.seq_data.as_mut() {
+                        update(named::SEQ_DATA, value);
+                    }
+                    if let Some(ext) = inst.ext.as_mut() {
+                        update(named::SEQ_EXT, ext);
+                    }
+                    if let Some(hist) = inst.hist.as_mut() {
+                        update(named::SEQ_HIST, hist);
+                    }
+                    for annot in query.annot.iter_mut().flatten() {
+                        update(named::SEQ_ANNOT, annot);
+                    }
+                }
+                SeqEntry::Set(set) => update(named::BIOSEQ_SET, set),
+            }
+        }
+        if let Some(params) = self.params.as_mut() {
+            if let Some(constraints) = params.constraints.as_mut() {
+                update(named::COREDEF, constraints);
+            }
+            if let Some(sites) = params.annotated_sites.as_mut() {
+                update(named::SITE_ANNOT_SET, sites);
+            }
+        }
+    }
+}
+
 /// The document of a PSSM (`WriteFileHeader`, the object, `EndOfWrite` and the separator), with
 /// `karlin` in place of the six values of `finalData`.
 fn write_document<E: Encoder>(
@@ -465,7 +429,7 @@ fn write_document<E: Encoder>(
     karlin: Option<FinalKarlin>,
 ) {
     enc.begin_document("PssmWithParameters");
-    write_sequence(enc, value, karlin);
+    write_sequence(enc, value, karlin, &mut |_| {});
     enc.end_document();
 }
 
@@ -474,14 +438,15 @@ fn write_sequence<E: Encoder>(
     enc: &mut E,
     value: &PssmWithParameters,
     karlin: Option<FinalKarlin>,
+    hand_on: &mut dyn FnMut(&mut E),
 ) {
     enc.begin_sequence("PssmWithParameters");
     enc.member("pssm", 0);
-    write_pssm(enc, &value.pssm, karlin);
+    write_pssm(enc, &value.pssm, karlin, hand_on);
     enc.end_member();
     if let Some(params) = &value.params {
         enc.member("params", 1);
-        write_params(enc, params);
+        write_params(enc, params, hand_on);
         enc.end_member();
     }
     enc.end_sequence();
@@ -489,19 +454,25 @@ fn write_sequence<E: Encoder>(
 
 // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:138-142 (the `pssm` variant of the
 // request's queries; line RG F1b-2)
-// ```asn
-// Blast4-queries ::= CHOICE {
-//     pssm                    PssmWithParameters,
-//     seq-loc-list            SEQUENCE OF Seq-loc,
-//     bioseq-set              Bioseq-set
-// }
-// ```
 /// Writes `value` as the value of a member or variant of an enclosing document, with the
 /// enclosing document's encoder: the search strategy's request writes a PSSM query so
 /// (`report::archive::writer`, `queries pssm`), and its strings and octets wrap at the depth where
 /// they stand, as NCBI's object stream writes them.
-pub fn write_value<E: Encoder>(enc: &mut E, value: &PssmWithParameters) {
-    write_sequence(enc, value, None);
+pub fn write_value<E: Encoder>(
+    enc: &mut E,
+    value: &PssmWithParameters,
+    hand_on: &mut dyn FnMut(&mut E),
+) {
+    write_sequence(enc, value, None, hand_on);
+}
+
+/// A value of the type table (`asn_types::write`) inside the PSSM: a description, a set, an
+/// annotation or the parameters' constraints and sites as read, which nest to any depth. It is
+/// written by the writer that calls `hand_on` before a step once the encoder holds `FLUSH_BYTES`
+/// (the request's `flush`, `writer::write_request_body`), so that such a value is handed on while
+/// it is written, as the archive's Seq-aligns are; the PSSM file's writers hand nothing on.
+fn write_generic<E: Encoder>(enc: &mut E, ty: u16, value: &Value, hand_on: &mut dyn FnMut(&mut E)) {
+    ValueWriter::new().write(enc, ty, value, FLUSH_BYTES, hand_on);
 }
 
 fn write_ints<E: Encoder>(enc: &mut E, values: &[i32]) {
@@ -522,7 +493,12 @@ fn write_reals<E: Encoder>(enc: &mut E, values: &[f64]) {
     enc.end_list();
 }
 
-fn write_pssm<E: Encoder>(enc: &mut E, pssm: &Pssm, karlin: Option<FinalKarlin>) {
+fn write_pssm<E: Encoder>(
+    enc: &mut E,
+    pssm: &Pssm,
+    karlin: Option<FinalKarlin>,
+    hand_on: &mut dyn FnMut(&mut E),
+) {
     enc.begin_sequence("Pssm");
     if let Some(is_protein) = pssm.is_protein {
         enc.member("isProtein", 0);
@@ -560,13 +536,13 @@ fn write_pssm<E: Encoder>(enc: &mut E, pssm: &Pssm, karlin: Option<FinalKarlin>)
         match query {
             SeqEntry::Seq(query) => {
                 enc.variant("Seq-entry", "seq", 0);
-                write_query(enc, query);
+                write_query(enc, query, hand_on);
             }
             // NCBI stops a search of such a query (`in_pssm::psi_search_and_object`) before it
             // writes a PSSM file or a request; the writer writes it as read.
             SeqEntry::Set(set) => {
                 enc.variant("Seq-entry", "set", 1);
-                write_generic(enc, named::BIOSEQ_SET, set);
+                write_generic(enc, named::BIOSEQ_SET, set, hand_on);
             }
         }
         enc.end_variant();
@@ -587,27 +563,7 @@ fn write_pssm<E: Encoder>(enc: &mut E, pssm: &Pssm, karlin: Option<FinalKarlin>)
 
 /// The query's Bioseq (`CPsiBlastInputData::x_ExtractQueryForPssm` makes psiblast's).
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:144-175
-// ```c++
-//     m_QueryBioseq.Reset(new CBioseq);
-//     // set the sequence id
-//     CRef<CSeq_align> aln =
-//         const_cast<CSeq_align_set*>(&*m_SeqAlignSet)->Set().front();
-//     CRef<CSeq_id> query_id(const_cast<CSeq_id*>(&aln->GetSeq_id(0)));
-//     m_QueryBioseq->SetId().push_back(query_id);
-//
-//     CRef<CSeqdesc> desc(new CSeqdesc);
-//     desc->SetTitle(m_QueryTitle);
-//     m_QueryBioseq->SetDescr().Set().push_back(desc);
-//
-//     // set required Seq-inst fields
-//     m_QueryBioseq->SetInst().SetRepr(CSeq_inst::eRepr_raw);
-//     m_QueryBioseq->SetInst().SetMol(CSeq_inst::eMol_aa);
-//     m_QueryBioseq->SetInst().SetLength(GetQueryLength());
-//
-//     // set the sequence data in ncbistdaa format
-//     CNCBIstdaa& seq = m_QueryBioseq->SetInst().SetSeq_data().SetNcbistdaa();
-// ```
-fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
+fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery, hand_on: &mut dyn FnMut(&mut E)) {
     enc.begin_sequence("Bioseq");
     enc.member("id", 0);
     enc.begin_list(true);
@@ -622,14 +578,19 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
         enc.begin_named("Seq-descr");
         enc.begin_list(true);
         for descriptor in descr {
-            enc.element();
             match descriptor {
                 Seqdesc::Title(title) => {
+                    enc.element();
                     enc.variant("Seqdesc", "title", 4);
                     enc.visible_str(title);
                     enc.end_variant();
                 }
-                Seqdesc::Other(value) => write_generic(enc, named::SEQDESC, value),
+                Seqdesc::Other(value) => {
+                    enc.element();
+                    write_generic(enc, named::SEQDESC, value, hand_on);
+                }
+                // NCBI's throw (`encoder::NullElement`), before the element's separator.
+                Seqdesc::Empty => enc.null_element("Seqdesc"),
             }
         }
         enc.end_list();
@@ -655,7 +616,7 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
     }
     if let Some(fuzz) = &query.inst.fuzz {
         enc.member("fuzz", 3);
-        write_generic(enc, named::INT_FUZZ, fuzz);
+        write_generic(enc, named::INT_FUZZ, fuzz, hand_on);
         enc.end_member();
     }
     for (name, tag, value) in [
@@ -668,33 +629,36 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
                 enc,
                 super::asn_types::members(named::SEQ_INST)[usize::from(tag)].ty,
                 &Value::Enum(value),
+                hand_on,
             );
             enc.end_member();
         }
     }
     if let Some(data) = &query.inst.seq_data {
         enc.member("seq-data", 6);
-        let (variant, tag, named_type) = match data {
-            SeqData::Iupacaa(_) => ("iupacaa", 1, "IUPACaa"),
-            SeqData::Ncbieaa(_) => ("ncbieaa", 7, "NCBIeaa"),
-            SeqData::Ncbistdaa(_) => ("ncbistdaa", 9, "NCBIstdaa"),
+        match data {
             // NCBI stops a search of such a query (`in_pssm::psi_search_and_object`) before it
-            // writes a PSSM file or a request; the writer writes it as read.
-            SeqData::Other(value) => {
-                write_generic(enc, named::SEQ_DATA, value);
-                ("", 0, "")
+            // writes a PSSM file or a request; the writer writes it as read. (So does it for a
+            // nucleotide coding, which only makeprofiledb reads.)
+            SeqData::Other(value) => write_generic(enc, named::SEQ_DATA, value, hand_on),
+            SeqData::Iupacna(letters)
+            | SeqData::Iupacaa(letters)
+            | SeqData::Ncbieaa(letters)
+            | SeqData::Ncbi2na(letters)
+            | SeqData::Ncbi4na(letters)
+            | SeqData::Ncbistdaa(letters) => {
+                let (variant, tag, named_type) = data.variant();
+                enc.variant("Seq-data", variant, tag);
+                enc.begin_named(named_type);
+                match data {
+                    SeqData::Iupacna(_) | SeqData::Iupacaa(_) | SeqData::Ncbieaa(_) => {
+                        enc.string_store(letters)
+                    }
+                    _ => enc.octets(letters),
+                }
+                enc.end_named();
+                enc.end_variant();
             }
-        };
-        if !variant.is_empty() {
-            enc.variant("Seq-data", variant, tag);
-            enc.begin_named(named_type);
-            match data {
-                SeqData::Iupacaa(letters) | SeqData::Ncbieaa(letters) => enc.string_store(letters),
-                SeqData::Ncbistdaa(codes) => enc.octets(codes),
-                SeqData::Other(_) => {}
-            }
-            enc.end_named();
-            enc.end_variant();
         }
         enc.end_member();
     }
@@ -704,7 +668,7 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
     ] {
         if let (ty, Some(value)) = value {
             enc.member(name, tag);
-            write_generic(enc, ty, value);
+            write_generic(enc, ty, value, hand_on);
             enc.end_member();
         }
     }
@@ -715,7 +679,7 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
         enc.begin_list(true);
         for annot in annots {
             enc.element();
-            write_generic(enc, named::SEQ_ANNOT, annot);
+            write_generic(enc, named::SEQ_ANNOT, annot, hand_on);
         }
         enc.end_list();
         enc.end_member();
@@ -815,7 +779,7 @@ fn write_final_data<E: Encoder>(enc: &mut E, data: &PssmFinalData, karlin: Optio
     enc.end_sequence();
 }
 
-fn write_params<E: Encoder>(enc: &mut E, params: &PssmParameters) {
+fn write_params<E: Encoder>(enc: &mut E, params: &PssmParameters, hand_on: &mut dyn FnMut(&mut E)) {
     enc.begin_sequence("PssmParameters");
     if let Some(pseudocount) = params.pseudocount {
         enc.member("pseudocount", 0);
@@ -843,7 +807,7 @@ fn write_params<E: Encoder>(enc: &mut E, params: &PssmParameters) {
     }
     if let Some(constraints) = &params.constraints {
         enc.member("constraints", 2);
-        write_generic(enc, named::COREDEF, constraints);
+        write_generic(enc, named::COREDEF, constraints, hand_on);
         enc.end_member();
     }
     for (name, tag, value) in [
@@ -862,7 +826,7 @@ fn write_params<E: Encoder>(enc: &mut E, params: &PssmParameters) {
     }
     if let Some(sites) = &params.annotated_sites {
         enc.member("annotatedSites", 5);
-        write_generic(enc, named::SITE_ANNOT_SET, sites);
+        write_generic(enc, named::SITE_ANNOT_SET, sites, hand_on);
         enc.end_member();
     }
     enc.end_sequence();
@@ -871,6 +835,7 @@ fn write_params<E: Encoder>(enc: &mut E, params: &PssmParameters) {
 /// `value` in ASN.1 text (`MSerial_AsnText`), as one document; `Err` when the encoder refuses a
 /// value (a byte outside the visible ASCII range in a VisibleString: `asn_text_posting` writes it
 /// as NCBI does).
+#[cfg(test)]
 pub fn asn_text(value: &PssmWithParameters) -> Result<Vec<u8>, super::encoder::SerialError> {
     asn_text_with_karlin(value, None)
 }
@@ -878,36 +843,115 @@ pub fn asn_text(value: &PssmWithParameters) -> Result<Vec<u8>, super::encoder::S
 /// `asn_text` of a PSSM that psiblast writes to its file: the document with `#` for each byte of a
 /// VisibleString that NCBI's ASN.1 text stream replaces (a query title outside 0x20..0x7E), and
 /// NCBI's post of each such byte (`encoder::ReplacedChar`, positions from the document's start),
-/// which psiblast makes while it writes the file (`SavePssmToFile`, quoted at the module). A PSSM
+/// which psiblast makes while it writes the file (`SavePssmToFile`, cited at the module). A PSSM
 /// without such a byte is written by `asn_text` alone; one with it again through `Traced`.
 ///
-/// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444 (quoted at
+/// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444 (cited at
 /// `seqalign::write_query_posting`: `ReplaceVisibleChar` for each byte that is not
 /// `GoodVisibleChar`)
 pub fn asn_text_posting(
     value: &PssmWithParameters,
 ) -> Result<(Vec<u8>, Vec<super::encoder::ReplacedChar>), super::encoder::SerialError> {
-    match asn_text(value) {
-        Err(super::encoder::SerialError::NonVisibleChar(_)) => asn_text_traced(value),
-        written => written.map(|bytes| (bytes, Vec::new())),
+    asn_text_posting_with_karlin(value, None)
+}
+
+/// `asn_text_posting` of `value` with `karlin`, when given, in place of the six values of its
+/// `finalData` (`asn_text_with_karlin`), for a PSSM that LOSAT made (where NCBI's stream throws,
+/// at an element stated as `NULL` or a delay buffer whose read fails, which only an `-in_pssm`
+/// file holds, is the error `SerialError::NullElement` or `SerialError::DelayedRead` here:
+/// `asn_text_written`).
+pub fn asn_text_posting_with_karlin(
+    value: &PssmWithParameters,
+    karlin: Option<FinalKarlin>,
+) -> Result<(Vec<u8>, Vec<super::encoder::ReplacedChar>), super::encoder::SerialError> {
+    let written = asn_text_written(value, karlin)?;
+    match written.thrown.as_deref() {
+        Some(super::encoder::Thrown::NullElement(_)) => {
+            Err(super::encoder::SerialError::NullElement)
+        }
+        Some(super::encoder::Thrown::DelayedRead(_)) => {
+            Err(super::encoder::SerialError::DelayedRead)
+        }
+        None => Ok((written.bytes, written.replaced)),
     }
 }
 
-/// `asn_text_posting` through `Traced`.
+/// What psiblast's write of a PSSM to its file gives (`asn_text_written`).
+#[derive(Debug)]
+pub struct WrittenPssm {
+    /// The file's bytes: the document, or those that NCBI's stream wrote before it threw.
+    pub bytes: Vec<u8>,
+    /// NCBI's post of each byte that its stream replaced (`encoder::ReplacedChar`).
+    pub replaced: Vec<super::encoder::ReplacedChar>,
+    /// NCBI's throw (`encoder::Thrown`) at an element stated as `NULL` (an empty descriptor,
+    /// `Seqdesc::Empty`, or the reader's `Value::Null` in another list: `encoder::NullElement`) or
+    /// at a delay buffer of another format whose read fails, after the bytes and the posts.
+    pub thrown: Option<Box<super::encoder::Thrown>>,
+}
+
+/// `asn_text_posting_with_karlin` of a PSSM that may hold an element stated as `NULL`, as psiblast
+/// writes the PSSM of `-in_pssm` (`SavePssmToFile`): a document that `asn_text_with_karlin` does
+/// not write as it is (a byte that the stream replaces, an element stated as `NULL`, a delay
+/// buffer of another format whose read fails) is written again through
+/// `Traced`, which gives NCBI's posts and NCBI's throw.
+pub fn asn_text_written(
+    value: &PssmWithParameters,
+    karlin: Option<FinalKarlin>,
+) -> Result<WrittenPssm, super::encoder::SerialError> {
+    match asn_text_with_karlin(value, karlin) {
+        Err(
+            super::encoder::SerialError::NonVisibleChar(_)
+            | super::encoder::SerialError::NullElement
+            | super::encoder::SerialError::DelayedRead,
+        ) => asn_text_traced(value, karlin),
+        written => written.map(|bytes| WrittenPssm {
+            bytes,
+            replaced: Vec::new(),
+            thrown: None,
+        }),
+    }
+}
+
+/// NCBI's object stream's writes of its buffer of the ASN.1 text of `value` with `karlin`
+/// (`asn_text_written`; `Traced`'s `OutBuffer`), in order, the last `EndOfWrite`'s: where a PSSM
+/// file fails, they give NCBI's position of the failure (`report::ostream::write_object_file`).
+#[cold]
+#[inline(never)]
+pub fn asn_text_pieces(
+    value: &PssmWithParameters,
+    karlin: Option<FinalKarlin>,
+) -> Vec<super::out_buffer::BufferPiece> {
+    let mut out = Vec::new();
+    let mut enc = super::encoder::Traced::new(super::asn_text::AsnTextEncoder::new(&mut out), 0);
+    write_document(&mut enc, value, karlin);
+    enc.pieces().to_vec()
+}
+
+/// `asn_text_written` through `Traced`.
 #[cold]
 #[inline(never)]
 fn asn_text_traced(
     value: &PssmWithParameters,
-) -> Result<(Vec<u8>, Vec<super::encoder::ReplacedChar>), super::encoder::SerialError> {
+    karlin: Option<FinalKarlin>,
+) -> Result<WrittenPssm, super::encoder::SerialError> {
     let mut out = Vec::new();
     let mut enc = super::encoder::Traced::new(super::asn_text::AsnTextEncoder::new(&mut out), 0);
-    write_document(&mut enc, value, None);
-    if let Some(error) = enc.error() {
-        return Err(error);
+    write_document(&mut enc, value, karlin);
+    let thrown = enc.take_thrown();
+    match enc.error() {
+        Some(
+            super::encoder::SerialError::NullElement | super::encoder::SerialError::DelayedRead,
+        ) if thrown.is_some() => {}
+        Some(error) => return Err(error),
+        None => {}
     }
     let replaced = enc.take_replaced_chars();
     drop(enc);
-    Ok((out, replaced))
+    Ok(WrittenPssm {
+        bytes: out,
+        replaced,
+        thrown,
+    })
 }
 
 /// `asn_text` of `value` with `karlin`, when given, in place of the six values of its `finalData`
@@ -924,3 +968,7 @@ pub fn asn_text_with_karlin(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "pssm_tests.rs"]
+mod tests;

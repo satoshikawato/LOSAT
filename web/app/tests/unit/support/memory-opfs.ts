@@ -4,6 +4,9 @@ import type { SessionLocks } from '../../../src/infra/data/session';
 
 class MemoryFile {
   bytes: Uint8Array<ArrayBuffer> = new Uint8Array(0);
+  /** Synchronous access handles opened on the file, and whether one is open (one at a time, as in the browsers). */
+  opens = 0;
+  open = false;
 }
 
 function notFound(): DOMException {
@@ -23,6 +26,10 @@ class FileHandle {
 
   async createSyncAccessHandle() {
     const file = this.file;
+    if (file.open) throw new DOMException('the file has an open access handle', 'NoModificationAllowedError');
+    file.open = true;
+    file.opens++;
+    let closed = false;
     return {
       write(buffer: Uint8Array, options?: { at?: number }): number {
         const at = options?.at ?? 0;
@@ -38,7 +45,11 @@ class FileHandle {
         file.bytes = next;
       },
       flush(): void {},
-      close(): void {},
+      close(): void {
+        if (closed) return;
+        closed = true;
+        file.open = false;
+      },
     };
   }
 }
@@ -72,12 +83,19 @@ class DirectoryHandle {
   async removeEntry(name: string): Promise<void> {
     if (!this.children.delete(name)) throw notFound();
   }
+
+  async *entries(): AsyncIterableIterator<[string, FileHandle | DirectoryHandle]> {
+    for (const [name, child] of this.children.entries()) {
+      yield [name, child instanceof DirectoryHandle ? child : new FileHandle(name, child)];
+    }
+  }
 }
 
-/** The tree (`root`) and the locks of one origin. */
+/** The tree (`root`) and the locks of one origin (Web Locks: exclusive and shared modes, `ifAvailable`, `query`). */
 export class MemoryOpfs implements SessionLocks {
   readonly root = new DirectoryHandle();
-  private readonly held = new Set<string>();
+  /** The held locks: the mode of each name and how many hold it (shared locks are held by several). */
+  private readonly held = new Map<string, { mode: 'exclusive' | 'shared'; count: number }>();
   private readonly waiting = new Map<string, Array<() => void>>();
 
   private find(path: readonly string[]): MemoryFile | DirectoryHandle | undefined {
@@ -99,23 +117,51 @@ export class MemoryOpfs implements SessionLocks {
     return file.bytes;
   }
 
+  /** How many synchronous access handles were opened on the file, and whether one is open now. */
+  handles(path: readonly string[]): { readonly opens: number; readonly open: boolean } {
+    const file = this.find(path);
+    if (!(file instanceof MemoryFile)) throw new Error(`no file ${path.join('/')}`);
+    return { opens: file.opens, open: file.open };
+  }
+
   write(path: readonly string[], bytes: Uint8Array<ArrayBuffer>): void {
     const file = this.find(path);
     if (!(file instanceof MemoryFile)) throw new Error(`no file ${path.join('/')}`);
     file.bytes = bytes;
   }
 
-  async request(name: string, options: { readonly ifAvailable?: boolean }, callback: (lock: object | null) => Promise<void>): Promise<unknown> {
-    if (this.held.has(name)) {
+  async request(
+    name: string,
+    options: { readonly ifAvailable?: boolean; readonly mode?: 'exclusive' | 'shared' },
+    callback: (lock: object | null) => Promise<void>,
+  ): Promise<unknown> {
+    const mode = options.mode ?? 'exclusive';
+    const grantable = () => {
+      const now = this.held.get(name);
+      return now === undefined || (mode === 'shared' && now.mode === 'shared' && (this.waiting.get(name)?.length ?? 0) === 0);
+    };
+    if (!grantable()) {
       if (options.ifAvailable === true) return callback(null);
-      await new Promise<void>((resolve) => this.waiting.set(name, [...(this.waiting.get(name) ?? []), resolve]));
+      while (!grantable()) {
+        await new Promise<void>((resolve) => this.waiting.set(name, [...(this.waiting.get(name) ?? []), resolve]));
+      }
     }
-    this.held.add(name);
+    const now = this.held.get(name);
+    if (now === undefined) this.held.set(name, { mode, count: 1 });
+    else now.count += 1;
     try {
       return await callback({});
     } finally {
-      this.held.delete(name);
-      this.waiting.get(name)?.shift()?.();
+      const after = this.held.get(name)!;
+      after.count -= 1;
+      if (after.count === 0) {
+        this.held.delete(name);
+        this.waiting.get(name)?.shift()?.();
+      }
     }
+  }
+
+  async query(): Promise<{ readonly held: ReadonlyArray<{ readonly name: string; readonly mode: 'exclusive' | 'shared' }> }> {
+    return { held: [...this.held].flatMap(([name, { mode, count }]) => Array.from({ length: count }, () => ({ name, mode }))) };
   }
 }

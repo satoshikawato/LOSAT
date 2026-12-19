@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::report::serial::pssm::{asn_text, PssmWithParameters, SeqEntry};
-use crate::utils::glibc_fma_libm::GlibcLibm;
 
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -56,7 +55,7 @@ fn real_of(text: &str) -> f64 {
         .lambda
 }
 
-// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:801-857 (quoted at `Reader::real`):
+// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:801-857 (cited at `Reader::real`):
 // `mantissa * pow(10.0, exp)` with glibc's `pow`, 0 as read, the clamps to DBL_MIN and DBL_MAX
 // of the magnitude, the sign put back after them, and the word forms. The expected bits are the
 // products computed with glibc 2.39's `pow` (Python's `math.pow`).
@@ -117,12 +116,13 @@ fn reals_are_read_with_ncbis_arithmetic() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:845-846 (quoted at `Reader::real`):
-// `pow((double)10.0, exp)`, which the table of `libm_pow10` stands for.
+// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:845-846 (cited at `Reader::real`):
+// `pow` of 10.0 as a `double` to `exp`, which the table of `libm_pow10` stands for.
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn libm_pow10_is_glibcs_pow() {
     use crate::report::serial::asn_text_reader::libm_pow10;
+    use crate::utils::glibc_fma_libm::GlibcLibm;
 
     for exp in -400..=400 {
         let pow = 10f64.glibc_pow(f64::from(exp));
@@ -259,7 +259,7 @@ const SMALL_PSSM: &str = r#"PssmWithParameters ::= {
 }
 "#;
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:632-778 (quoted at
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:632-778 (cited at
 // `algorithm::psiblast::pssm::pssm_with_parameters`) and c++/src/objects/scoremat/scoremat.asn
 // (the member order): the members that psiblast sets, in the module's order, the defaults that
 // it sets written, and a quote of the title doubled.
@@ -272,7 +272,7 @@ fn a_pssm_is_written_in_the_modules_order_and_read_back() {
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:938-986, 1477-1538 and 207-274
-// (quoted at `Reader::string`, `Reader::octets` and `Reader::skip_white_space`): a string joins
+// (cited at `Reader::string`, `Reader::octets` and `Reader::skip_white_space`): a string joins
 // its lines, an OCTET STRING its hex digits across lines, and comments and white space between
 // the values are skipped.
 #[test]
@@ -332,6 +332,50 @@ fn errors_are_ncbis_classes_and_what_the_search_does_not_take_is_kept() {
         Some(SeqEntry::Set(_)) => {}
         other => panic!("{other:?}"),
     }
+    // An element of the query's `id` stated as `NULL` is refused (NCBI's object manager
+    // dereferences it); one of its `descr` is kept (`Seqdesc::Empty`), and one of another list
+    // is the reader's `Value::Null` (probe D3c-3b probe4, probe6, probe7).
+    let null_id = SMALL_PSSM.replace(
+        "        local str \"Query_7\"\n",
+        "        local str \"Query_7\",\n        NULL\n",
+    );
+    match read_pssm_with_parameters(null_id.as_bytes()) {
+        Err(PssmReadError::Refused(what)) => assert!(
+            what.starts_with("an element of PssmWithParameters.pssm.query.seq.id stated as NULL"),
+            "{what}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    let null_descr = SMALL_PSSM.replace(
+        "        title \"a \"\"quoted\"\" title\"\n",
+        "        NULL,\n        title \"a\"\n",
+    );
+    let query = read_pssm_with_parameters(null_descr.as_bytes())
+        .unwrap()
+        .pssm
+        .query
+        .and_then(SeqEntry::into_seq)
+        .unwrap();
+    assert_eq!(
+        query.descr,
+        Some(vec![
+            crate::report::serial::pssm::Seqdesc::Empty,
+            crate::report::serial::pssm::Seqdesc::Title(b"a".to_vec())
+        ])
+    );
+    let null_hist = SMALL_PSSM.replace(
+        "        seq-data ncbistdaa '0C'H\n",
+        "        seq-data ncbistdaa '0C'H,\n        hist {\n          replaces {\n            ids {\n              NULL\n            }\n          }\n        }\n",
+    );
+    assert!(read_pssm_with_parameters(null_hist.as_bytes())
+        .unwrap()
+        .pssm
+        .query
+        .and_then(SeqEntry::into_seq)
+        .unwrap()
+        .inst
+        .hist
+        .is_some());
     let ncbi8aa = SMALL_PSSM.replace("seq-data ncbistdaa", "seq-data ncbi8aa");
     let query = read_pssm_with_parameters(ncbi8aa.as_bytes())
         .unwrap()
@@ -343,6 +387,68 @@ fn errors_are_ncbis_classes_and_what_the_search_does_not_take_is_kept() {
         query.inst.seq_data,
         Some(crate::report::serial::pssm::SeqData::Other(_))
     ));
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:346-358,400-405
+// The nucleotide codings that makeprofiledb's database writer converts (row PS10d: IUPACna, a
+// StringStore; NCBI2na and NCBI4na, OCTET STRINGs) are typed: read from ASN.1 text and from ASN.1
+// binary, and written by the typed writer as the generic writer writes the value it read before
+// (the same bytes in text and in binary).
+#[test]
+fn nucleotide_seq_data_is_typed_and_written_as_the_generic_writer_writes_it() {
+    use crate::report::serial::asn_ber::AsnBinaryEncoder;
+    use crate::report::serial::encoder::Encoder;
+    use crate::report::serial::pssm::{write_value, SeqData};
+    let binary = |value: &PssmWithParameters| {
+        let mut out = Vec::new();
+        let mut enc = AsnBinaryEncoder::new(&mut out);
+        write_value(&mut enc, value, &mut |_| {});
+        assert_eq!(enc.error(), None);
+        drop(enc);
+        out
+    };
+    fn data_of(value: &mut PssmWithParameters) -> &mut Option<SeqData> {
+        &mut value
+            .pssm
+            .query
+            .as_mut()
+            .and_then(SeqEntry::seq_mut)
+            .unwrap()
+            .inst
+            .seq_data
+    }
+    for (data, typed, generic) in [
+        (
+            "seq-data iupacna \"ACGTn\"",
+            SeqData::Iupacna(b"ACGTn".to_vec()),
+            Value::Str(b"ACGTn".to_vec()),
+        ),
+        (
+            "seq-data ncbi2na '1B'H",
+            SeqData::Ncbi2na(vec![0x1b]),
+            Value::Octets(vec![0x1b]),
+        ),
+        (
+            "seq-data ncbi4na '1248F0'H",
+            SeqData::Ncbi4na(vec![0x12, 0x48, 0xf0]),
+            Value::Octets(vec![0x12, 0x48, 0xf0]),
+        ),
+    ] {
+        let text = SMALL_PSSM.replace("seq-data ncbistdaa '0C'H", data);
+        let mut read = read_pssm_with_parameters(text.as_bytes()).unwrap();
+        assert_eq!(data_of(&mut read).as_ref(), Some(&typed), "{data}");
+        assert_eq!(asn_text(&read).unwrap(), text.as_bytes(), "{data}");
+        let mut as_generic = read.clone();
+        let (_, tag, _) = typed.variant();
+        *data_of(&mut as_generic) = Some(SeqData::Other(Value::Choice(
+            u16::from(tag),
+            Box::new(generic),
+        )));
+        assert_eq!(asn_text(&as_generic).unwrap(), text.as_bytes(), "{data}");
+        let ber = binary(&read);
+        assert_eq!(ber, binary(&as_generic), "{data}");
+        assert_eq!(read_pssm_binary(&ber).result.unwrap(), read, "{data}");
+    }
 }
 
 // Every member NCBI's object keeps is kept and written back (psiblast `-in_pssm` with
@@ -393,9 +499,11 @@ fn kept_members_are_written_back_and_an_empty_descr_is_an_error() {
         .unwrap()
         .has_molinfo());
     let empty = SMALL_PSSM.replace("        title \"a \"\"quoted\"\" title\"\n", "");
-    assert_eq!(
-        read_pssm_with_parameters(empty.as_bytes()).unwrap_err(),
-        PssmReadError::Ncbi(ReadError::Serial("empty Seq-descr is not allowed".into()))
+    let error = read_pssm_with_parameters(empty.as_bytes()).unwrap_err();
+    assert!(
+        matches!(&error, PssmReadError::Ncbi(ReadError::Serial(e))
+            if e.get_msg() == b"empty Seq-descr is not allowed"),
+        "{error:?}"
     );
 }
 
@@ -476,7 +584,7 @@ fn ncbis_pssm_with_zero_frequency_ratios_reads_and_writes_back() {
     );
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-396 (quoted at
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-396 (cited at
 // `report::serial::pssm`): psiblast's `-out_pssm` files from NCBI 2.17.0 (`db.ps.asn.*` rows of
 // LOSAT/tests/db_search_manifest/psiblast.tsv, frozen when 64 KB or less), without the diagnostics of
 // `-out_ascii_pssm` (`rnd`) and with them (`tkrnd`: the second query's), read and written again.
@@ -542,4 +650,196 @@ fn pssm_files_of_a_directory_read_and_write_back() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
     assert!(!paths.is_empty());
+}
+
+/// Each post's text apart from where it was posted (`line N` in text, `byte N` in binary).
+fn post_texts(posts: &[Post]) -> Vec<String> {
+    posts
+        .iter()
+        .map(|post| match post {
+            Post::BadChar(replaced) => {
+                format!("BadChar({}, {:#x})", replaced.trace, replaced.byte)
+            }
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+/// `debug` (a value's `{:?}`) with each REAL in it written to 15 significant digits, the digits
+/// that datatool writes of a REAL in ASN.1 binary (`DBL_DIG`).
+fn reals_to_15_digits(debug: &str) -> String {
+    let mut out = String::with_capacity(debug.len());
+    let mut rest = debug;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit() || c == '-') {
+        out.push_str(&rest[..start]);
+        let token_end = rest[start..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+            .map_or(rest.len(), |end| start + end);
+        let token = &rest[start..token_end];
+        match token.parse::<f64>() {
+            Ok(real) if token.contains(['.', 'e']) => out.push_str(&format!("{real:.14e}")),
+            _ => out.push_str(token),
+        }
+        rest = &rest[token_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A fixture, inflated when its name ends with `.gz`.
+fn bytes_of(name: &str) -> Vec<u8> {
+    if name.ends_with(".gz") {
+        gunzip(name)
+    } else {
+        std::fs::read(fixture(name)).unwrap()
+    }
+}
+
+// Line RG D3c-3a: every PSSM file in ASN.1 text that has a binary twin (`ps9_<name>.asnb`, written
+// by NCBI's datatool; `tests/fixtures/pssm/README.md` names each source) is read from its twin as
+// from its text: the same PSSM, the same posts. NCBI's two readers make two differences. A REAL
+// of the text, `{ mantissa, 10, exponent }`, is the mantissa times a power of ten
+// (`asn_text_reader::real_of_parts`); one of the binary stream is its decimal text converted as
+// strtod converts it (`NStr::StringToDoublePosix`, objistrasnb.cpp:641), and datatool writes 15
+// significant digits: the two can be one unit in the last place apart (`tk_paja`:
+// 0.012178206669185499 from the text, 0.0121782066691855 from the twin), so REALs are compared to
+// those 15 digits here (the frozen rows `db.ps.inpssm.bin.*` hold NCBI's own results of the
+// twins). And a StringStore is read by the text reader as a VisibleString (`#` and a post for a
+// byte outside 0x20..0x7E), by the binary reader as its bytes (`bad_iupacaa`: the letter E9).
+#[test]
+fn every_binary_twin_reads_as_its_text() {
+    let ps4 = |name: &str| format!("pssm/ps4_{name}.asn.gz");
+    let ps7 = |name: &str| format!("pssm/ps7_{name}.asn.gz");
+    let mut twins: Vec<(&str, String)> = [
+        "tk_paja",
+        "tkxbz_paja",
+        "rnd26",
+        "two",
+        "rnd_scaled",
+        "rnd_notprot",
+        "rnd_noscores",
+        "rnd_idO",
+        "rnd_localidO",
+        "rnd_noungap",
+        "rnd_byrow",
+        "rnd_gi",
+        "rnd_ctrl",
+        "tk_ratios",
+        "tk_zr",
+    ]
+    .into_iter()
+    .map(|name| (name, ps4(name)))
+    .collect();
+    twins.extend(
+        ["ts1_tslice", "ts4_tslice", "tf1_hba", "idq", "one"]
+            .into_iter()
+            .map(|name| (name, ps7(name))),
+    );
+    twins.extend([
+        ("rnd", "db_search/db.ps.asn.rnd.6.asn".to_string()),
+        ("tkrnd", "db_search/db.ps.asn.tkrnd.6.asn".to_string()),
+        (
+            "rnd_ident_utf8",
+            "pssm/ps5_rnd_ident_utf8.asn.gz".to_string(),
+        ),
+        ("rnd_kungneg", "pssm/ps5c_rnd_kungneg.asn.gz".to_string()),
+        ("lower_iupacaa", "pssm/ps_lower_iupacaa.asn.gz".to_string()),
+    ]);
+    let gzipped = [
+        "tk_paja",
+        "tkxbz_paja",
+        "tk_ratios",
+        "tk_zr",
+        "ts1_tslice",
+        "ts4_tslice",
+        "tf1_hba",
+        "idq",
+    ];
+    let binary_of = |name: &str| {
+        let gz = if gzipped.contains(&name) { ".gz" } else { "" };
+        bytes_of(&format!("pssm/ps9_{name}.asnb{gz}"))
+    };
+    assert_eq!(twins.len(), 25);
+    for (name, source) in &twins {
+        let text = read_pssm(&bytes_of(source));
+        let binary = read_pssm_binary(&binary_of(name));
+        assert!(text.result.is_ok(), "{name}: {:?}", text.result);
+        assert!(binary.result.is_ok(), "{name}: {:?}", binary.result);
+        assert_eq!(
+            reals_to_15_digits(&format!("{:?}", text.result)),
+            reals_to_15_digits(&format!("{:?}", binary.result)),
+            "{name}"
+        );
+        assert_eq!(post_texts(&text.posts), post_texts(&binary.posts), "{name}");
+    }
+    let text = read_pssm(&gunzip("pssm/ps_bad_iupacaa.asn.gz"));
+    let binary = read_pssm_binary(&binary_of("bad_iupacaa"));
+    assert_eq!(post_texts(&text.posts).len(), 1);
+    assert!(binary.posts.is_empty(), "{:?}", binary.posts);
+    let letters = |read: PssmRead| {
+        let query = read.result.unwrap().pssm.query.and_then(SeqEntry::into_seq);
+        match query.unwrap().inst.seq_data {
+            Some(SeqData::Iupacaa(letters)) => letters,
+            other => panic!("{other:?}"),
+        }
+    };
+    let (text, binary) = (letters(text), letters(binary));
+    let differ: Vec<(u8, u8)> = text
+        .iter()
+        .zip(&binary)
+        .filter(|(a, b)| a != b)
+        .map(|(&a, &b)| (a, b))
+        .collect();
+    assert_eq!((text.len(), differ), (binary.len(), vec![(b'#', 0xe9)]));
+}
+
+// Probe D3c-3b probe4 (`-out_pssm` of a descriptor stated as `NULL`) and probe6
+// `f_dbxref_null.opssm` (psiblast 2.17.0, rc 255): the writer throws at the element of any list
+// that holds the reader's empty reference, after the bytes before it; the post names the
+// element's stack trace, the exception its frames.
+#[test]
+fn an_element_stated_as_null_is_where_the_writer_throws() {
+    let annot = SMALL_PSSM.replace(
+        "        seq-data ncbistdaa '0C'H\n      }\n",
+        "        seq-data ncbistdaa '0C'H\n      },\n      annot {\n        {\n          data ftable {\n            {\n              data comment NULL,\n              location whole local str \"Query_7\",\n              dbxref {\n                NULL\n              }\n            }\n          }\n        }\n      }\n",
+    );
+    let descr = SMALL_PSSM.replace(
+        "        title \"a \"\"quoted\"\" title\"\n",
+        "        title \"a\",\n        NULL\n",
+    );
+    for (text, trace, frames) in [
+        (
+            annot,
+            "PssmWithParameters.pssm.query.seq.annot.E.data.ftable.E.dbxref.E",
+            "( at PssmWithParameters.pssm.query.seq.annot.[].[].data.ftable.[].[].dbxref.[].[])",
+        ),
+        (
+            descr,
+            "PssmWithParameters.pssm.query.seq.descr.E",
+            "( at PssmWithParameters.pssm.query.seq.descr.[].[])",
+        ),
+    ] {
+        let value = read_pssm_with_parameters(text.as_bytes()).unwrap();
+        let written = crate::report::serial::pssm::asn_text_written(&value, None).unwrap();
+        let thrown = written.thrown.expect("the writer throws");
+        // NCBI's line is that of the last byte written: the line break before the element is
+        // not written yet (probe4 t_dn1.opssm: line 11 after ten line breaks).
+        let element = text.find("NULL\n").unwrap();
+        let line = text[..element].matches('\n').count();
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+        assert_eq!(
+            String::from_utf8(thrown.post(Some("psiblast"))).unwrap(),
+            crate::wording::losat_text(&format!("Error: (802.5) [psiblast] CObjectOStream: error at line {line}: {trace}: cannot write unassigned member NULL element while writing container \n"))
+        );
+        let what = String::from_utf8(thrown.exception().what()).unwrap();
+        // `what()` ends with a line feed (`NcbiException::what`).
+        assert!(what.ends_with(&format!("{frames}\n")), "{what}");
+        assert!(text.as_bytes().starts_with(&written.bytes));
+        let rest = &text[written.bytes.len()..];
+        assert!(
+            rest.trim_start_matches([',', ' ', '\n'])
+                .starts_with("NULL"),
+            "{rest}"
+        );
+    }
 }

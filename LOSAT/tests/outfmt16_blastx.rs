@@ -24,7 +24,9 @@ use std::process::Stdio;
 use std::process::{Command, Output};
 
 mod temp_support;
-use temp_support::{home_and_worker_log, Finished, RunFiles};
+use temp_support::{
+    expected_losat_bytes, expected_losat_text, home_and_worker_log, Finished, RunFiles,
+};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outfmt16")
@@ -135,7 +137,7 @@ fn fasta(path: &Path, records: &[(&[u8], &[u8])]) {
 }
 
 /// Standard error of the failed batches (`qnx_bad.fna`, `qnx_firstbad.fna`).
-const READER_ERROR: &str = "BLAST query error: CFastaReader: Near line";
+const READER_ERROR: &str = "LOSAT query error: CFastaReader: Near line";
 
 /// `blastx -query QUERY (-subject sprot.faa | -db db/sprot | -db db/sprot_tax with the `good` taxdb in
 /// BLASTDB)` in `tests/fixtures/outfmt16`: what NCBI BLAST+ 2.17.0 wrote in `<stem>_{sub,db,dbtax}_{15,16}`
@@ -147,8 +149,12 @@ fn equals_frozen(stem: &str, query: &str, modes: &[&str], rc: i32, stderr_start:
     for format in ["15", "16"] {
         for &mode in modes {
             let name = format!("{stem}_{mode}_{format}");
-            let out = fs::read(dir.join(format!("{name}.out"))).unwrap();
-            let err = fs::read(dir.join(format!("{name}.err"))).unwrap_or_default();
+            let out = expected_losat_bytes(fs::read(dir.join(format!("{name}.out"))).unwrap());
+            // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            let err = losat::wording::losat_output_bytes(
+                &fs::read(dir.join(format!("{name}.err"))).unwrap_or_default(),
+            )
+            .into_owned();
             for threads in ["1", "4", "8", "16"] {
                 let mut args = vec!["blastx", "-query", query];
                 args.extend(match mode {
@@ -175,8 +181,10 @@ fn equals_frozen(stem: &str, query: &str, modes: &[&str], rc: i32, stderr_start:
                     String::from_utf8_lossy(&err),
                     "{case}: stderr"
                 );
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    String::from_utf8_lossy(&output.stderr).starts_with(stderr_start),
+                    String::from_utf8_lossy(&output.stderr)
+                        .starts_with(&*losat::wording::losat_text(stderr_start)),
                     "{case}"
                 );
             }
@@ -195,7 +203,7 @@ fn a_query_of_an_unsearched_batch_lists_no_masks() {
     for format in ["15", "16"] {
         for mode in ["sub", "db"] {
             let name = format!("unsearchedmask_blastx_{mode}_{format}");
-            let expected = fs::read(dir.join(format!("{name}.out"))).unwrap();
+            let expected = expected_losat_bytes(fs::read(dir.join(format!("{name}.out"))).unwrap());
             for threads in ["1", "4", "8", "16"] {
                 let mut args = vec!["blastx", "-query", "qnx_unsearched_lc.fna"];
                 args.extend(if mode == "sub" {
@@ -216,7 +224,9 @@ fn a_query_of_an_unsearched_batch_lists_no_masks() {
             }
         }
     }
-    let out = fs::read_to_string(fixtures().join("unsearchedmask_blastx_sub_16.out")).unwrap();
+    let out = expected_losat_text(
+        fs::read_to_string(fixtures().join("unsearchedmask_blastx_sub_16.out")).unwrap(),
+    );
     assert_eq!(out.matches("<query-masking>").count(), 1, "{out}");
     assert_eq!(out.matches(" &#xa;No hits found").count(), 2, "{out}");
 }
@@ -236,7 +246,9 @@ fn a_failed_batch_keeps_the_db_report_and_loses_the_held_subject_report() {
         1,
         READER_ERROR,
     );
-    let dbtax = fs::read_to_string(fixtures().join("badbatch_blastx_dbtax_16.out")).unwrap();
+    let dbtax = expected_losat_text(
+        fs::read_to_string(fixtures().join("badbatch_blastx_dbtax_16.out")).unwrap(),
+    );
     assert!(dbtax.contains("<sciname>Homo sapiens</sciname>"), "{dbtax}");
 }
 
@@ -262,7 +274,7 @@ fn a_query_without_a_sequence_leaves_the_prolog_alone() {
         "qnx_empty.fna",
         &["sub", "db"],
         3,
-        "BLAST engine error: Warning: Sequence contains no data",
+        "LOSAT engine error: Warning: Sequence contains no data",
     );
 }
 
@@ -354,18 +366,36 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
     fs::remove_dir_all(dir).ok();
 }
 
-/// DECISIONS 22 for 15 and 16: a query that is not a regular file cannot be read twice (the pre-scan of the
-/// titles, DECISIONS 21), so it is refused before the search with nothing written; the other formats read
-/// it once.
+/// DECISIONS 22 (superseded 2026-12-01) for 15 and 16: a query that is not a regular file cannot be read
+/// twice (the pre-scan of the titles, DECISIONS 21), so the run copies it into an unnamed temporary file
+/// first and writes the bytes of the same query as a regular file, as NCBI does.
 #[cfg(unix)]
 #[test]
-fn a_query_that_is_not_a_regular_file_is_refused_in_15_and_16() {
+fn a_query_that_is_not_a_regular_file_gives_the_regular_files_bytes_in_15_and_16() {
     use std::io::Write;
     let dir = temp_dir("pipe");
     let subject = dir.join("s.fa");
     fasta(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
     let text = format!(">q1 plain\n{}\n", back_translate(PROTEIN)).into_bytes();
-    for (format, expected) in [("15", true), ("16", true), ("6", false)] {
+    let query = dir.join("q.fa");
+    fs::write(&query, &text).unwrap();
+    for format in ["15", "16", "6"] {
+        let reference = run_in(
+            &dir,
+            &[
+                "blastx",
+                "-query",
+                query.to_str().unwrap(),
+                "-subject",
+                subject.to_str().unwrap(),
+                "-outfmt",
+                format,
+                "-evalue",
+                "1e-10",
+            ],
+            &[],
+        );
+        assert_eq!(reference.status.code(), Some(0), "{format}");
         let (mut command, _files) = command(&[]);
         let mut child = command
             .args([
@@ -392,19 +422,9 @@ fn a_query_that_is_not_a_regular_file_is_refused_in_15_and_16() {
         let output = child.wait_with_output().expect("wait");
         writer.join().expect("writer thread");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if expected {
-            assert_eq!(output.status.code(), Some(1), "{format}: {stderr}");
-            assert!(output.stdout.is_empty(), "{format}: nothing is written");
-            assert!(
-                stderr.contains(&format!(
-                    "unsupported BLASTX query input for -outfmt {format}: use a regular file"
-                )),
-                "{format}: {stderr}"
-            );
-        } else {
-            assert_eq!(output.status.code(), Some(0), "{format}: {stderr}");
-            assert!(String::from_utf8_lossy(&output.stdout).starts_with("q1\ts1\t"));
-        }
+        assert_eq!(output.status.code(), Some(0), "{format}: {stderr}");
+        assert_eq!(output.stdout, reference.stdout, "{format}");
+        assert_eq!(output.stderr, reference.stderr, "{format}");
     }
     fs::remove_dir_all(dir).ok();
 }
@@ -423,8 +443,12 @@ fn a_taxdb_name_outside_us_ascii_in_a_later_batch_is_written_as_ncbi_writes_it()
     let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/high_bytes_utf8");
     for format in ["15", "16"] {
         let name = format!("taxbad_blastx_db_{format}");
-        let out = fs::read(dir.join(format!("{name}.out"))).unwrap();
-        let err = fs::read(dir.join(format!("{name}.err"))).unwrap_or_default();
+        let out = expected_losat_bytes(fs::read(dir.join(format!("{name}.out"))).unwrap());
+        // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+        let err = losat::wording::losat_output_bytes(
+            &fs::read(dir.join(format!("{name}.err"))).unwrap_or_default(),
+        )
+        .into_owned();
         for threads in ["1", "4", "8", "16"] {
             let args = [
                 "blastx",
@@ -475,8 +499,12 @@ fn a_taxid_that_is_in_the_database_but_never_reported_writes_no_name() {
     for format in ["15", "16"] {
         for (case, taxdb) in [("good", "good"), ("badname", "high_bytes_utf8")] {
             let name = format!("mixtax_blastx_{case}_{format}");
-            let out = fs::read(dir.join(format!("{name}.out"))).unwrap();
-            let err = fs::read(dir.join(format!("{name}.err"))).unwrap_or_default();
+            let out = expected_losat_bytes(fs::read(dir.join(format!("{name}.out"))).unwrap());
+            // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            let err = losat::wording::losat_output_bytes(
+                &fs::read(dir.join(format!("{name}.err"))).unwrap_or_default(),
+            )
+            .into_owned();
             let taxdb = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/seqdb/taxdb")
                 .join(taxdb);
@@ -565,8 +593,12 @@ fn the_taxdb_rows_match_the_frozen_ncbi_bytes_at_1_4_8_and_16_threads() {
                 continue;
             }
             let frozen = engine.join("tests/fixtures/db_search");
-            let out = fs::read(frozen.join(format!("{id}.out"))).unwrap();
-            let err = fs::read(frozen.join(format!("{id}.err"))).unwrap_or_default();
+            let out = expected_losat_bytes(fs::read(frozen.join(format!("{id}.out"))).unwrap());
+            // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            let err = losat::wording::losat_output_bytes(
+                &fs::read(frozen.join(format!("{id}.err"))).unwrap_or_default(),
+            )
+            .into_owned();
             assert!(
                 output.stdout == out,
                 "{id} threads {threads}: stdout differs"
@@ -588,8 +620,14 @@ fn the_taxdb_rows_match_the_frozen_ncbi_bytes_at_1_4_8_and_16_threads() {
 /// reads from unmapped memory (`btd_empty`, NCBI BLAST+ crashes) changes no byte of outfmt 8 and
 /// adds no line to standard error, while the other formats refuse it (rc 1, DBID DECISIONS 13 (3))
 /// at 1, 4, 8 and 16 threads. BLASTX has written the outfmt 0 prolog by then, so outfmt 0 keeps
-/// those first lines (the start of the bytes without the taxonomy database, no `Query=`); the
-/// other formats write nothing.
+/// those first lines (the start of the bytes without the taxonomy database, no `Query=`); outfmt
+/// 5, 6 and 7 write nothing.
+/// Outfmt 15 and 16 keep their prologs (the first 20 or 275 bytes without the taxonomy database, up
+/// to the first report), which NCBI's `PrintProlog` writes before its first batch: the refusal
+/// comes at the batch whose loads make the lookup, after the prologs (line DBID item rf-1,
+/// PD-LOSAT-NCBI-DEFECTS 1.131). NCBI BLAST+ 2.17.0 on these arguments dies at that load (SIGSEGV)
+/// with the prolog still in its buffer; with `BLASTDB=tests/seqdb/taxdb/good` its output begins
+/// with the same 20 (outfmt 15) or 275 (outfmt 16) bytes.
 #[test]
 fn the_taxdb_is_read_by_the_prefetching_formats_only() {
     let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -642,13 +680,22 @@ fn the_taxdb_is_read_by_the_prefetching_formats_only() {
             }
         }
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:361-368
     for format in ["15", "16"] {
-        let output = run_in(
-            engine,
-            &["blastx", "-db", db, "-query", query, "-outfmt", format],
-            &[("BLASTDB", damaged)],
-        );
+        let args = &["blastx", "-db", db, "-query", query, "-outfmt", format];
+        let without = run_in(engine, args, &[]);
+        let output = run_in(engine, args, &[("BLASTDB", damaged)]);
+        assert_eq!(without.status.code(), Some(0), "outfmt {format}");
         assert_eq!(output.status.code(), Some(1), "outfmt {format}");
-        assert!(output.stdout.is_empty(), "outfmt {format}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(refusal),
+            "outfmt {format}"
+        );
+        let prolog = if format == "15" { 20 } else { 275 };
+        assert_eq!(
+            output.stdout,
+            without.stdout[..prolog],
+            "outfmt {format}: the prolog"
+        );
     }
 }

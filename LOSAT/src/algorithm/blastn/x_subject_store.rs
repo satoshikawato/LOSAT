@@ -26,14 +26,6 @@ pub(crate) fn x_bnstore() -> bool {
 /// gives the bytes the records' letters give (the comparison tests of `packed_subject.rs`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:515-520
-/// ```c
-///     virtual SBlastSequence GetCompressedPlusStrand() {
-///         SBlastSequence retval(size());
-///         string ncbi4na = kEmptyStr;
-///         m_SeqVector.GetSeqData(m_SeqVector.begin(), m_SeqVector.end(), ncbi4na);
-///         s_Ncbi4naToNcbi2na(ncbi4na, size(), retval.data.get());
-///         return retval;
-/// ```
 /// NCBI keeps the subjects in its scope and makes each form a stage reads from it: the packed
 /// bases of the preliminary stage, the blastna letters of the traceback, the IUPAC letters of the
 /// report.
@@ -43,6 +35,10 @@ pub(crate) struct SubjectLetters<'a> {
     /// The letters of every record, packed (the records keep none): EXPERIMENT (LOSAT_X_BNSTORE)
     /// for a subject set, and a database's reported sequences.
     stores: Option<&'a [PackedNucleotide]>,
+    /// The records whose letters are another sequence's, whose record the writers write for a
+    /// reported database sequence (`database::ReportedSubjects::held`, ascending; line DBID
+    /// hr-2): its ranges may pass that sequence's end (`pairwise::context_rows_into`).
+    held: &'a [u32],
 }
 
 impl<'a> SubjectLetters<'a> {
@@ -52,7 +48,21 @@ impl<'a> SubjectLetters<'a> {
         if let Some(stores) = stores {
             assert_eq!(records.len(), stores.len(), "one packed subject per record");
         }
-        Self { records, stores }
+        Self {
+            records,
+            stores,
+            held: &[],
+        }
+    }
+
+    /// These letters, where those of the records `held` (ascending) are another sequence's.
+    pub(crate) fn with_held(self, held: &'a [u32]) -> Self {
+        Self { held, ..self }
+    }
+
+    /// Whether the letters of subject `index` are another sequence's (`with_held`).
+    pub(crate) fn held(&self, index: usize) -> bool {
+        u32::try_from(index).is_ok_and(|index| self.held.binary_search(&index).is_ok())
     }
 
     /// The records.
@@ -184,7 +194,7 @@ static ROWS_MADE: AtomicU64 = AtomicU64::new(0);
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub fn print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_some() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] BNSTORE subjects={} stored_bytes={} blastna_made={} rows_made={}",
             STORED_SUBJECTS.load(Ordering::Relaxed),
             STORED_BYTES.load(Ordering::Relaxed),

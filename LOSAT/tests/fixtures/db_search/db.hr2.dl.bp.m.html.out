@@ -1,0 +1,92 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: fa/dlmpA.fa; fa/dlmpC.fa
+Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+           2 sequences; 192 total letters
+
+
+
+<b>Query=</b> qXm
+
+Length=96
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for XX_000001.1" href="https://www.ncbi.nlm.nih.gov/protein/XX_000001.1?report=genbank&log$=prottop&blast_rank=1&RID=" >XX_000001.1 </a>X copy in Y                                               <a href=#9001>198</a>     6e-73
+
+
+><a title="Show report for YA_000001.1" href="https://www.ncbi.nlm.nih.gov/protein/YA_000001.1?report=genbank&log$=protalign&blast_rank=1&RID=0" >YA_000001.1</a><a name=9101></a> Y protein
+ <a title="Show report for XX_000001.1" href="https://www.ncbi.nlm.nih.gov/protein/XX_000001.1?report=genbank&log$=protalign&blast_rank=1&RID=0" >XX_000001.1</a><a name=9001></a> X copy in Y
+Length=96
+
+ Score = 198 bits (504),  Expect = 6e-73, Method: Compositional matrix adjust.
+ Identities = 4/96 (4%), Positives = 12/96 (13%), Gaps = 0/96 (0%)
+
+Query  1   RVRRTWHGTSYGERLFDVCYPRYGYATDCCQQQQQQQQQQQQQQQQHIYARMRWHTILSA  60
+                   +      +        + T        Q++Q                     
+Sbjct  1   SKTNFPANSKRYIVAYFRNGMHCWHDTMPD<font color="#000000">actidqreqfvmyvgc</font>VGTDPPPPPPPPPP  60
+
+Query  61  DRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL  96
+                      +    +  +          W     
+Sbjct  61  PPPPPPPYQYSSYPVADHKNNPLEKIMNNTWTGAPQ  96
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.132    0.456    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13448
+
+
+  Database: fa/dlmpA.fa
+  Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+    Posted date:  Nov 30, 2026  8:31 PM
+  Number of letters in database: 96
+  Number of sequences in database:  1
+
+  Database: fa/dlmpC.fa
+  Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+    Posted date:  Nov 30, 2026  8:31 PM
+  Number of letters in database: 96
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

@@ -1,0 +1,6 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:s1	LN:400
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/loc_subjl_dup_s1.asn -outfmt 17 	PN:blastn
+s1	0	s1	1	255	400M	*	0	0	*	*	AS:i:400	EV:f:0	NM:i:0	PI:f:100.00	BS:f:739.78
+s2	0	s1	1	255	400M	*	0	0	*	*	AS:i:370	EV:f:0	NM:i:0	PI:f:97.50	BS:f:684.381
+s3	0	s1	201	255	200M	*	0	0	*	*	AS:i:200	EV:f:1.13836e-106	NM:i:0	PI:f:100.00	BS:f:370.45

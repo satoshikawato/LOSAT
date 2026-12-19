@@ -1,0 +1,242 @@
+# name<TAB>arguments (bash words; run in a directory holding in/). NCBI BLAST+ 2.17.0 makeprofiledb (bioconda build), frozen 2026-11-21 by the PS10 survey oracle (rows R*: 2026-11-22; row PS10a; clock frozen at 2026-11-21 05:07:00 UTC, TZ=UTC); written by freeze_fixtures.py (README.md).
+O00	-in in/l_p3.lst -out db
+O00c	-in in/l_c3.lst -out db
+O00c4	-blastdb_version 4 -in in/l_c3.lst -out db
+O00p4	-blastdb_version 4 -in in/l_p3.lst -out db
+O08b	-max_smp_vol 2 -in in/l_p3.lst -out db
+O08c	-max_smp_vol 3 -in in/l_p3.lst -out db
+O08a	-max_smp_vol 1 -in in/l_p3.lst -out db
+O08k	-max_smp_vol 2 -in in/l_missing.lst -out db
+S_f2	-in in/l_f2.lst -out db
+S_f2v4	-blastdb_version 4 -in in/l_f2.lst -out db
+S_pf	-in in/l_pf.lst -out db
+S_fp	-in in/l_fp.lst -out db
+V06	-max_smp_vol -1 -in in/l_p3.lst -out db
+V08f	-scale 0 -in in/l_f2.lst -out db
+V09f	-scale 1.5 -in in/l_f2.lst -out db
+V10g	-scale 1 -in in/l_f2.lst -out db
+V14	-index false -in in/l_p3.lst -out db
+V14b	-index false -blastdb_version 4 -in in/l_p3.lst -out db
+V17	-gapopen 10 -gapextend 2 -in in/l_p3.lst -out db
+V17c	-gapopen 10 -gapextend 2 -in in/l_c3.lst -out db
+V18	-matrix BLOSUM80 -in in/l_c3.lst -out db
+V20	-threshold 0 -in in/l_p3.lst -out db
+V21	-threshold -5 -in in/l_p3.lst -out db
+V22c	-threshold 9.825 -force -in in/l_c3.lst -out db
+V24	-threshold 11 -in in/l_c3.lst -out db
+V29	-title '' -in in/l_p3.lst -out db
+V31	-obsr_threshold 3 -exclude_invalid false -in in/l_p3.lst -out db
+L01	-in in/l_space.lst -out db
+L06	-in in/l_empty.lst -out db
+L07	-in in/l_missing.lst -out db
+L09	-in in/l_dup.lst -out db
+H04	-dryrun -in in/l_p3.lst -out db
+H07	-logfile mp.log -in in/l_p3.lst -out db
+H07b	-logfile mp.log -in in/l_missing.lst -out db
+H10	-in in/nonexistent.lst -out db
+H16	-out db
+O01	-in in/l_p3.lst -out newdir/sub/db
+O03	-title 'My title' -in in/l_p3.lst -out db
+O13	-in in/l_p3.lst -out outdir/
+O08n	-max_smp_vol 2 -in in/l_dup.lst -out db
+I05s	-in in/l_taxnoorg.lst -out db
+S_notpssm	-in in/l_e_notpssm.lst -out db
+S_empty	-in in/l_e_empty.lst -out db
+S_trunc	-in in/l_e_trunc.lst -out db
+S_unknownfield	-in in/l_e_unknownfield.lst -out db
+RZ03	-out '' -in in/l_zone.lst
+RZ04	-out '' -in in/l_zmiss.lst
+RZ09	-out '' -blastdb_version 4 -in in/l_zlater.lst
+RZ10	-out '' -max_smp_vol 1 -in in/l_zsmall.lst
+RZ11	-out '' -blastdb_version 4 -in in/l_zsmall.lst
+RZ12	-out '' -max_smp_vol 2 -in in/l_zsmall.lst
+RB02	-in in/l_bh2.lst -out db
+RB03v4	-blastdb_version 4 -in in/l_bh0.lst -out db
+RB05	-in in/l_bhorg.lst -out db
+RB06x	-index false -in in/l_bhnoid.lst -out db
+RB07	-in in/l_bh1.lst -out db
+RB07x	-index false -in in/l_bh1.lst -out db
+RI01	-in in/l_noid_d.lst -out db
+RI02	-blastdb_version 4 -in in/l_noid_n.lst -out db
+RL01	-in in/l_l2p31.lst -out db
+RL02	-in in/l_lneg1.lst -out db
+RL03	-in in/l_lneg3.lst -out db
+RL04	-in in/l_lneg1r.lst -out db
+RL06	-in in/l_lneg1f.lst -out db
+RL07	-in in/l_lneg_later.lst -out db
+QC01	-in in/l_q_il.lst -out db
+QC02	-in in/l_q_mp.lst -out db
+QC03	-in in/l_q_ml.lst -out db
+QC04	-in in/l_q_ms30.lst -out db
+QC05	-in in/l_q_xp.lst -out db
+QC06	-in in/l_q_ng.lst -out db
+QC07	-in in/l_q_ngi.lst -out db
+QD01	-in in/l_QD01.lst -out db
+QD02	-in in/l_QD02.lst -out db
+QD03	-in in/l_QD03.lst -out db
+QD04	-in in/l_QD04.lst -out db
+QD05	-in in/l_QD05.lst -out db
+QD06	-in in/l_QD06.lst -out db
+QD07	-in in/l_QD07.lst -out db
+QD08	-in in/l_QD08.lst -out db
+QD09	-in in/l_QD09.lst -out db
+QD10	-in in/l_QD10.lst -out db
+QD11	-in in/l_QD11.lst -out db
+QD12	-in in/l_QD12.lst -out db
+QD13	-in in/l_QD13.lst -out db
+QD14	-in in/l_QD14.lst -out db
+QD15	-in in/l_QD15.lst -out db
+QD16	-in in/l_QD16.lst -out db
+QD17	-in in/l_QD17.lst -out db
+QD18	-in in/l_QD18.lst -out db
+QD19	-in in/l_QD19.lst -out db
+QD20	-in in/l_QD20.lst -out db
+QD21	-in in/l_QD21.lst -out db
+QD22	-in in/l_QD22.lst -out db
+QD23	-in in/l_QD23.lst -out db
+QD24	-in in/l_QD24.lst -out db
+QD25	-max_smp_vol 2 -in in/l_QD25.lst -out db
+QD26	-max_smp_vol 2 -in in/l_QD26.lst -out db
+QD27	-max_smp_vol 2 -in in/l_QD27.lst -out db
+QD28	-in in/l_QD28.lst -out db
+QD29	-logfile mp.log -in in/l_QD29.lst -out db
+QD30	-in in/l_QD30.lst -out db
+QD31	-in in/l_QD31.lst -out db
+QD32	-in in/l_QD32.lst -out db
+QD33	-in in/l_QD33.lst -out db
+QD34	-in in/l_QD34.lst -out db
+QD35	-in in/l_QD35.lst -out db
+QD36	-in in/l_QD36.lst -out db
+QD37	-in in/l_QD37.lst -out db
+QD38	-in in/l_QD38.lst -out db
+QD39	-in in/l_QD39.lst -out db
+QD40	-max_smp_vol 2 -in in/l_QD40.lst -out db
+QD41	-in in/l_QD41.lst -out db
+QD42	-in in/l_QD42.lst -out db
+QD43	-in in/l_QD43.lst -out db
+QD44	-in in/l_QD44.lst -out db
+QD45	-in in/l_QD45.lst -out db
+QD46	-in in/l_QD46.lst -out db
+NE00	-in in/l_zs.lst -out db
+NE01	-in in/l_zs_d1.lst -out db
+NE02	-in in/l_zs_d2.lst -out db
+NE03	-in in/l_zs_d0.lst -out db
+NE04	-in in/l_zs_zs_d1.lst -out db
+NE05	-in in/l_zs_d1_zs.lst -out db
+NE06	-taxid 5 -in in/l_zs_d1.lst -out db
+NE07	-blastdb_version 4 -in in/l_zs_d1.lst -out db
+NE08	-index false -in in/l_zs_d1.lst -out db
+NE09	-max_smp_vol 1 -in in/l_zs_zs_d1.lst -out db
+NE10	-in in/l_n_bh.lst -out db
+NE11	-taxid 5 -in in/l_n_bh.lst -out db
+NE12	-in in/l_n_bh0.lst -out db
+NE13	-in in/l_e_oss_empty_null.lst -out db
+NE14	-taxid 5 -in in/l_e_oss_empty_null.lst -out db
+NE15	-in in/l_e_bh_org_null.lst -out db
+NE16	-in in/l_e_bh_null_org.lst -out db
+NE17	-in in/l_zs_hist_ids.lst -out db
+NE18	-in in/l_zs_hist_asm.lst -out db
+NE19	-in in/l_zs_ext_seg.lst -out db
+NE20	-in in/l_zs_ext_delta.lst -out db
+NE21	-in in/l_zs_subtype.lst -out db
+NE22	-in in/l_zs_dbxref.lst -out db
+NE23	-in in/l_zs_qual.lst -out db
+NE24	-in in/l_zs_varset.lst -out db
+NE25	-in in/l_zs_pop.lst -out db
+NE26	-in in/l_zs_clin.lst -out db
+NE27	-in in/l_e_noid_oss_null.lst -out db
+B01	-binary -in in/l_bp3.lst -out db
+B02	-binary -in in/l_bc3.lst -out db
+B03	-binary -in in/l_bf2.lst -out db
+B04	-binary -in in/l_bp3.lst -out db -max_smp_vol 2
+B05	-binary -in in/l_bp3.lst -out db -index false
+B06	-binary -in in/l_bp3.lst -out db -blastdb_version 4
+B07	-binary -in in/l_bp3.lst -out db -scale 200 -threshold 10.5 -gapopen 10 -gapextend 2
+B08	-binary -in in/l_bp3.lst -out db -logfile mpdb.log
+B09	-binary -in in/l_bp3.lst -out db -dryrun
+B10	-binary -in in/l_bsdef.lst -out db
+B11	-binary -in in/l_bldef.lst -out db
+B12	-binary -in in/l_bbyrow.lst -out db
+B13	-binary -in in/l_bbh1.lst -out db
+B14	-binary -in in/l_butf8.lst -out db
+B15	-binary -in in/l_bbadvis.lst -out db
+B16	-binary -in in/l_bstorehi.lst -out db
+B17	-binary -in in/l_biupacaa_hi.lst -out db
+B18	-binary -in in/l_bna_ovh.lst -out db
+B19	-binary -in in/l_bna_ctrl.lst -out db
+B20	-binary -in in/l_bna_molna_hi.lst -out db
+B21	-binary -in in/l_bnullp.lst -out db
+B22	-binary -in in/l_breal0.lst -out db
+BE01	-binary -in in/l_p3.lst -out db
+BE02	-in in/l_bp3.lst -out db
+BE03	-binary -in in/l_bmix.lst -out db
+BE04	-binary -in in/l_bempty.lst -out db
+BE05	-binary -in in/l_b3080.lst -out db
+BE06	-binary -in in/l_b30800000.lst -out db
+BE07	-binary -in in/l_btrunc_mid.lst -out db
+BE08	-binary -in in/l_bunk.lst -out db
+BE09	-binary -in in/l_bbadtag.lst -out db
+BE10	-binary -in in/l_bstr2p63.lst -out db
+BE11	-binary -in in/l_boct2p62.lst -out db
+BE12	-binary -in in/l_bpat.lst -out db
+RB04	-in in/l_bhbad.lst -out db
+RB04m	-in in/l_bhbad_mid.lst -out db
+RB04b	-binary -in in/l_bbhbad.lst -out db
+RB08	-in in/l_bheof30.lst -out db
+RB09	-in in/l_bhmissid.lst -out db
+RB10	-in in/l_bhovftax.lst -out db
+RB11	-in in/l_bhbadvis.lst -out db
+RB12	-in in/l_bhbaderr.lst -out db
+RB13	-in in/l_bhnull.lst -out db
+RB14	-in in/l_bhutf8.lst -out db
+RB15	-in in/l_bhhuge.lst -out db
+RB16	-in in/l_bhptr.lst -out db
+RB17	-blastdb_version 4 -in in/l_QR12.lst -out db
+RB18	-blastdb_version 4 -taxid 9606 -in in/l_QR12.lst -out db
+RB19	-blastdb_version 4 -taxid_map in/tmap_nullid.txt -in in/l_QR12.lst -out db
+RB20	-taxid_map in/tmap_nullid.txt -in in/l_QR12.lst -out db
+RB21	-blastdb_version 4 -in in/l_bhnullid_s2.lst -out db
+RB22	-blastdb_version 4 -in in/l_bhnullid_d2.lst -out db
+RB23	-blastdb_version 4 -in in/l_bhnullid_d2s2.lst -out db
+RB24	-blastdb_version 4 -index false -in in/l_QR12.lst -out db
+RB25	-index false -in in/l_QR12.lst -out db
+RB26	-blastdb_version 4 -index false -in in/l_bhnullid_s2.lst -out db
+RB27	-in in/l_bhnullid_org.lst -out db
+RB28	-in in/l_bhnullid_after.lst -out db
+RB29	-blastdb_version 4 -in in/l_bhnullid_badvis.lst -out db
+D01	-dbtype delta -in in/l_D01.lst -out db
+D02	-dbtype delta -blastdb_version 4 -in in/l_D01.lst -out db
+D03	-dbtype delta -index false -in in/l_D01.lst -out db
+D04	-dbtype delta -binary -title T -in in/l_D04.lst -out db
+D05	-dbtype delta -max_smp_vol 2 -in in/l_D01.lst -out db
+D06	-dbtype delta -taxid 9606 -in in/l_D01.lst -out db
+D07	-dbtype delta -taxid_map in/d_tax.map -in in/l_D01.lst -out db
+D08	-dbtype delta -in in/l_D08.lst -out db
+D09	-dbtype delta -in in/l_D09.lst -out db
+D10	-dbtype delta -in in/l_D10.lst -out db
+D11	-dbtype delta -exclude_invalid false -in in/l_D10.lst -out db
+D12	-dbtype delta -in in/l_D12.lst -out db
+D13	-dbtype delta -exclude_invalid false -in in/l_D12.lst -out db
+D14	-dbtype delta -obsr_threshold 0 -in in/l_D14.lst -out db
+D15	-dbtype delta -obsr_threshold 0 -exclude_invalid false -in in/l_D14.lst -out db
+D16	-dbtype delta -obsr_threshold -10 -exclude_invalid false -in in/l_D16.lst -out db
+D17	-dbtype delta -in in/l_D17.lst -out db
+D18	-dbtype delta -obsr_threshold 10000 -in in/l_D01.lst -out db
+D19	-dbtype delta -blastdb_version 4 -obsr_threshold 10000 -in in/l_D01.lst -out db
+D20	-dbtype delta -max_smp_vol -1 -obsr_threshold 10000 -in in/l_D01.lst -out db
+D21	-dbtype delta -in in/l_D21.lst -out db
+D22	-dbtype delta -exclude_invalid false -in in/l_D21.lst -out db
+D23	-dbtype delta -obsr_threshold 100 -in in/l_D23.lst -out db
+D24	-dbtype delta -in in/l_D24.lst -out db
+D25	-dbtype delta -in in/l_D25.lst -out db
+D26	-dbtype delta -in in/l_D26.lst -out db
+D27	-dbtype delta -in in/l_D27.lst -out db
+D28	-dbtype delta -logfile run.log -in in/l_D28.lst -out db
+D29	-dbtype delta -logfile run.log -max_smp_vol 2 -in in/l_D29.lst -out db
+D30	-dbtype delta -logfile run.log -in in/l_D27.lst -out db
+D31	-dbtype delta -max_smp_vol 2 -in in/l_D29.lst -out db
+D32	-dbtype delta -in in/l_D32.lst -out db
+D33	-dbtype delta -in in/l_D33.lst -out db
+D34	-dbtype delta -exclude_invalid false -in in/l_D33.lst -out db
+D35	-dbtype delta -in in/l_D35.lst -out db
+D36	-dbtype delta -blastdb_version 4 -in in/l_D36.lst -out out/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn

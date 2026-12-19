@@ -1,5 +1,6 @@
 //! The values that NCBI computes over a whole query batch (LOSAT's reader batch, `BATCH_SIZE`
-//! letters) and LOSAT's search units of at most 10002 letters must share.
+//! letters) and LOSAT's search units (which end at the first query that brings them to 10002
+//! letters) must share.
 use super::{
     args::ResolvedOptions,
     input::FastaRecord,
@@ -18,9 +19,9 @@ use std::{ops::Range, sync::Arc};
 pub(crate) struct ReaderBatchShape {
     /// NCBI's `num_queries` of the batch: with more than one the batch is not split.
     pub(crate) query_count: usize,
-    /// `contexts[last_context].query_offset + query_length` of the concatenated batch.
+    /// `contexts[last_context].query_offset` plus `query_length`, of the concatenated batch.
     pub(crate) concatenated_length: usize,
-    /// `last_context + 1` of the batch.
+    /// One more than `last_context`, of the batch.
     pub(crate) contexts: usize,
     /// Whether a context of the batch has residues, and the batch's empty queries: the setup of
     /// a batch without a valid context fails with one message per empty query
@@ -58,12 +59,6 @@ pub(crate) struct UnitPrep {
 
 impl PreparedQueryBatch {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:954-957
-    // ```c
-    //          Int4 concat_qlen =
-    //              query_info->contexts[query_info->last_context].query_offset +
-    //              query_info->contexts[query_info->last_context].query_length;
-    //          Int4 avg_qlen = concat_qlen / (query_info->last_context + 1);
-    // ```
     // The query info is the query batch's, not a part of it: `concat_qlen` and the number of
     // contexts are those of the reader batch when this unit is a part of one.
     /// `last.query_offset + last.query_length` of the batch NCBI searches.
@@ -77,7 +72,7 @@ impl PreparedQueryBatch {
         }
     }
 
-    /// `last_context + 1` of the batch NCBI searches.
+    /// One more than `last_context`, of the batch NCBI searches.
     pub(crate) fn batch_context_count(&self) -> usize {
         match &self.reader_shape {
             Some(shape) => shape.contexts,
@@ -87,48 +82,9 @@ impl PreparedQueryBatch {
 }
 
 impl ReaderBatchShape {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:92-117
-    // ```c
-    // static double
-    // s_BlastFindSmallestLambda(Blast_KarlinBlk** kbp_in,
-    //                           const BlastQueryInfo* query_info,
-    //                           Blast_KarlinBlk** kbp_out)
-    // {
-    //     Int4 i;
-    //     double min_lambda = (double) INT4_MAX;
-    //
-    //     ASSERT(kbp_in && query_info);
-    //
-    //     for (i=query_info->first_context; i<=query_info->last_context; i++) {
-    //         ASSERT(s_BlastKarlinBlkIsValid(kbp_in[i]) ==
-    //                query_info->contexts[i].is_valid);
-    //         if (s_BlastKarlinBlkIsValid(kbp_in[i])) {
-    //             if (min_lambda > kbp_in[i]->Lambda)
-    //             {
-    //                 min_lambda = kbp_in[i]->Lambda;
-    //                 if (kbp_out)
-    //                   *kbp_out = kbp_in[i];
-    //             }
-    //         }
-    //     }
-    // ```
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:91-117
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:954-957
-    // ```c
-    //          Int4 concat_qlen =
-    //              query_info->contexts[query_info->last_context].query_offset +
-    //              query_info->contexts[query_info->last_context].query_length;
-    //          Int4 avg_qlen = concat_qlen / (query_info->last_context + 1);
-    // ```
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:71-88
-    // ```c++
-    //     if (index) {
-    //         Uint4 prev_loc = qinfo->contexts[index-1].query_offset;
-    //         Uint4 prev_len = qinfo->contexts[index-1].query_length;
-    //
-    //         Uint4 shift = prev_len ? prev_len + 1 : 0;
-    //
-    //         qinfo->contexts[index].query_offset = prev_loc + shift;
-    // ```
     // The reader batch is one query info: its contexts follow one another through the units, a
     // context of positive length taking its length and a separator. The layout of the contexts
     // follows from the records alone (`context_frame`, as `prepare_queries` lays them out), so
@@ -220,32 +176,89 @@ impl ReaderBatchShape {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980 (`BLAST_GapAlignSetUp`,
+// cited at `parameters::subject_parameters`)
+/// The set-up of the records `queries` of a reader batch alone (`native::add_batch_scope`): the
+/// error of the set-up of the subjects where a context of theirs is valid (a database whose
+/// sequences could not be read, `UnreadableSubjects`, as the search fails its first batch with a
+/// valid context; the average subject length, the hit-saving parameters: `subject_parameters`),
+/// then of the search's first read of the database (a sequence file that cannot be opened,
+/// `Subjects::sequence_file_read_error`; line WQA D10 round 6, review 4 M2), for the caller's
+/// `search_error` (`BatchSetUp::Fails`); `Searched` where the set-up passes with a valid context,
+/// `Unknown` where no context is valid (or the queries or the subjects' numbers cannot be read).
+/// NCBI splits no batch of two queries or more (`split::calculate_num_chunks`), and a refused
+/// batch that is set up holds two (line WQA D10 round 5, 2026-11-20).
+pub(crate) fn set_up_error(
+    queries: &[FastaRecord],
+    batch_query_count: usize,
+    first_query_len: usize,
+    options: &ResolvedOptions,
+    subjects: Subjects<'_>,
+) -> crate::blastinput::query_batch::BatchSetUp {
+    use crate::blastinput::query_batch::BatchSetUp;
+    let Ok(prepared) = prepare_unit_queries(queries, None, options) else {
+        return BatchSetUp::Unknown;
+    };
+    let mut params = score_block_for(&prepared, options.scoring);
+    if !params.iter().any(|p| p.valid) {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:105-145
+        // A single-query batch that NCBI splits into chunks stays `Unknown`.
+        if batch_query_count == 1 && options.gapped {
+            let Ok(sizes) = super::split::split_sizes(1) else {
+                return BatchSetUp::Unknown;
+            };
+            let mut chunk_size = sizes.chunk_size;
+            if super::split::calculate_num_chunks(
+                &mut chunk_size,
+                sizes.overlap,
+                first_query_len,
+                1,
+            ) > 1
+            {
+                return BatchSetUp::Unknown;
+            }
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
+        if subjects.is_unreadable() {
+            return BatchSetUp::NoValidContext {
+                subjects_pass: false,
+            };
+        }
+        let Ok(numbers) = subjects.numbers() else {
+            return BatchSetUp::Unknown;
+        };
+        // The subjects' failures of a batch with a valid context (`subject_checks`, then the
+        // search's first read), which read the subjects alone: where there is none, NCBI's batch
+        // fails the same whatever the letters that NCBI reads for its repeats.
+        let subjects_pass = super::parameters::subject_checks(options, numbers).is_ok()
+            && subjects.sequence_file_read_error().is_none();
+        return BatchSetUp::NoValidContext { subjects_pass };
+    }
+    if subjects.is_unreadable() {
+        return BatchSetUp::Fails(super::subjects::UnreadableSubjects.into());
+    }
+    let Ok(numbers) = subjects.numbers() else {
+        return BatchSetUp::Unknown;
+    };
+    match subject_parameters(&prepared, &mut params, options, numbers, None)
+        .err()
+        .or_else(|| subjects.sequence_file_read_error())
+    {
+        Some(error) => BatchSetUp::Fails(error),
+        None => BatchSetUp::Searched,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:416-416,990-990
-// ```c
-//    parameters->cutoff_score_min = cutoff_min;
-// ...
-//       params->cutoff_score_min = cutoff_min;
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2450-2453
-// ```c
-//     if (do_link_hsps) {
-//         ASSERT(hitParams->link_hsp_params != NULL);
-//         cutoff_s =
-//             (int) (hitParams->cutoff_score_min * context->localScalingFactor);
-// ```
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:954-957
-// ```c
-//          Int4 concat_qlen =
-//              query_info->contexts[query_info->last_context].query_offset +
-//              query_info->contexts[query_info->last_context].query_length;
-//          Int4 avg_qlen = concat_qlen / (query_info->last_context + 1);
-// ```
 // NCBI sets up and searches a reader batch (one `BATCH_SIZE` query batch) as a whole, so these
-// values are taken over all its contexts. LOSAT searches the batch in units of at most 10002
-// letters. Phase 1 prepares every unit (translation, filtering, the statistical blocks of the
-// contexts, and the unit's cutoff minima with the batch's average length, which the layout of the
-// records gives), reduces the batch's values, and hands each unit its preparation with the shape
-// attached; phase 2 searches the units as before, from these. A batch with no valid context is
+// values are taken over all its contexts. LOSAT searches the batch in units that end at the first
+// query that brings them to 10002 letters. Phase 1 prepares every unit (translation, filtering,
+// the statistical blocks of the contexts, and the unit's cutoff minima with the batch's average
+// length, which the layout of the records gives), reduces the batch's values, and hands each unit
+// its preparation with the shape attached; phase 2 searches the units as before, from these. A batch with no valid context is
 // not searched, and a database refused before its sequences are read (`Subjects::Unreadable`)
 // ends the search before they are used, so the minima are not taken then.
 /// Phase 1 for one unit (`queries`) of a reader batch of `layout`. The unit's preparation has
@@ -273,6 +286,9 @@ pub(crate) fn prepare_unit(
         let mut word_minima = None;
         let computed = (|| {
             let numbers = subjects.numbers()?;
+            // Without the sum statistics' carry (`batch_valid_before` is false here): exact for
+            // the minimum, as the first valid context's cutoff is the batch's smallest while all
+            // contexts share one block (`PreparedQueryBatch::batch_valid_before`).
             subject_parameters(&prepared, &mut minima, options, numbers, None)?;
             if ungapped_link {
                 if let Some(spaces) = super::parameters::preliminary_spaces(
@@ -329,13 +345,16 @@ pub(crate) fn prepare_unit(
 /// A reader batch of one unit prepared: its queries translated and filtered, and the statistical
 /// blocks of its contexts. `search::search_core` prepares such a batch with it when it is searched,
 /// and the capped batch flow (`LOSAT_X_BXCAPFILL`, `x_bx_mem.rs`) ahead of its search. Such a batch
-/// has no shape (its unit's values are the batch's) and no cutoff minima to reduce.
+/// has no shape (its unit's values are the batch's) and no cutoff minima to reduce. `on_pool`: a
+/// reader batch searched whole or prepared ahead on the flow's pool, whose contexts' blocks are
+/// computed on idle pool threads (`parameters::score_block_for_in`).
 pub(crate) fn prepare_lone_unit(
     queries: &[FastaRecord],
     options: &ResolvedOptions,
+    on_pool: bool,
 ) -> Result<UnitPrep> {
     let prepared = prepare_queries(queries, options)?;
-    let params = score_block_for(&prepared, options.scoring);
+    let params = super::parameters::score_block_for_in(&prepared, options.scoring, on_pool);
     Ok(UnitPrep {
         prepared,
         params,
@@ -344,14 +363,22 @@ pub(crate) fn prepare_lone_unit(
     })
 }
 
-/// The end of phase 1 for the units of a reader batch: the batch's shape replaces the layout.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:949-976 (cited at
+// `stats::cutoffs::SumStatsCutoffs`)
+/// The end of phase 1 for the units `units` of a reader batch, in order: the batch's shape
+/// replaces the layout, and each unit learns whether a context of the batch before it is valid
+/// (`PreparedQueryBatch::batch_valid_before`), as NCBI's sum statistics carry their e-value from
+/// one valid context of the query batch to the next.
 pub(crate) fn attach<'u>(
     units: impl IntoIterator<Item = &'u mut UnitPrep>,
     shape: ReaderBatchShape,
 ) {
     let shape = Arc::new(shape);
+    let mut valid_before = false;
     for unit in units {
         unit.prepared.reader_shape = Some(Arc::clone(&shape));
+        unit.prepared.batch_valid_before = valid_before;
+        valid_before |= unit.params.iter().any(|p| p.valid);
     }
 }
 
@@ -395,140 +422,5 @@ pub(crate) fn prepare_reader_batch(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn record(letters: usize) -> FastaRecord {
-        // Deterministic pseudo-random nucleotides: the contexts have valid Karlin blocks.
-        let mut state = letters as u64 + 12345;
-        let sequence = (0..letters)
-            .map(|_| {
-                state = state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                b"ACGT"[(state >> 60) as usize & 3]
-            })
-            .collect();
-        FastaRecord {
-            internal_id: String::new(),
-            title: Vec::new(),
-            sequence,
-            lowercase_masks: Vec::new(),
-            warnings: Vec::new(),
-            source: None,
-            around: None,
-            skipped: None,
-        }
-    }
-
-    /// The shape of a reader batch of several units is the shape of the batch prepared as one
-    /// unit: the concatenation and the context count (from the records' layout), the smallest
-    /// lambda and the composition redo's minimum cutoff do not depend on where the batch is cut,
-    /// with either strand or both.
-    #[test]
-    fn the_shape_of_the_units_is_the_shape_of_the_batch_as_one_unit() {
-        let records: Vec<_> = [3000, 301, 7000, 2, 5000, 1, 4999, 90].map(record).to_vec();
-        let ranges = super::super::query_setup::batch_ranges(&records, 6000);
-        assert!(ranges.len() > 2);
-        let pool = crate::utils::threading::SearchPool::x_serial();
-        for strand in ["both", "plus", "minus"] {
-            let mut options = super::super::stage_c_tests::options();
-            options.strand = strand.into();
-            options.composition = 2;
-            let subjects: Subjects<'_> = (&records[..1]).into();
-            let units = prepare_reader_batch(&records, &ranges, &options, subjects, &pool).unwrap();
-            let layout = Arc::new(ReaderBatchShape::layout(&records, &options));
-            let whole = prepare_unit(&records, &layout, &options, subjects).unwrap();
-            let shape = units[0].prepared.reader_shape.as_ref().unwrap();
-            assert_eq!(shape.query_count, records.len());
-            assert_eq!(shape.contexts, whole.prepared.contexts.len());
-            let last = whole.prepared.contexts.last().unwrap();
-            assert_eq!(shape.concatenated_length, last.offset + last.length);
-            let smallest = whole
-                .params
-                .iter()
-                .filter(|p| p.valid)
-                .map(|p| p.ungapped.lambda)
-                .fold(f64::INFINITY, f64::min);
-            assert_eq!(shape.smallest_lambda.unwrap().lambda, smallest);
-            assert!(shape.redo_cutoff_min.is_some());
-            assert_eq!(shape.redo_cutoff_min, whole.redo_cutoff_min);
-            // Every unit sees the one shape.
-            for unit in &units {
-                assert_eq!(
-                    unit.prepared.batch_concatenated_length(),
-                    shape.concatenated_length
-                );
-                assert_eq!(unit.prepared.batch_context_count(), shape.contexts);
-            }
-        }
-    }
-
-    /// NCBI validates the query batch as a whole: a unit of only empty records is prepared when
-    /// another unit of its reader batch has a valid context, and in a reader batch without one
-    /// every unit fails with one message per empty record of the batch.
-    #[test]
-    fn whether_a_unit_has_no_data_is_its_reader_batchs() {
-        let options = super::super::stage_c_tests::options();
-        let pool = crate::utils::threading::SearchPool::x_serial();
-        let valid: Vec<_> = [12000, 0, 0].map(record).to_vec();
-        let ranges = super::super::query_setup::batch_ranges(&valid, 10002);
-        assert_eq!(ranges, [0..1, 1..3]);
-        let subjects: Subjects<'_> = (&valid[..1]).into();
-        let units = prepare_reader_batch(&valid, &ranges, &options, subjects, &pool).unwrap();
-        assert!(!units[1].params.iter().any(|p| p.valid));
-        assert!(prepare_queries(&valid[1..], &options).is_err());
-        let none: Vec<_> = [0]
-            .into_iter()
-            .chain([2; 5001])
-            .chain([0])
-            .map(record)
-            .collect();
-        let ranges = super::super::query_setup::batch_ranges(&none, 10002);
-        assert_eq!(ranges, [0..5002, 5002..5003]);
-        let layout = Arc::new(ReaderBatchShape::layout(&none, &options));
-        for range in ranges {
-            let error = prepare_unit(&none[range], &layout, &options, subjects)
-                .err()
-                .expect("a reader batch without a valid context");
-            assert_eq!(
-                error.to_string(),
-                "Warning: Sequence contains no data ".repeat(2)
-            );
-        }
-    }
-
-    /// A unit of 19,410 nucleotides or more that is alone in its search is split into chunks;
-    /// the same unit as a part of a reader batch of several queries is not (NCBI splits no
-    /// batch of several queries).
-    #[test]
-    fn a_unit_of_a_reader_batch_of_several_queries_is_not_split() {
-        use super::super::split::{split_queries, DEFAULT_SIZES};
-        let (records, mut full, options) =
-            super::super::stage_c_tests::fixture("S12_split19411.fna");
-        assert_eq!(
-            split_queries(&records, &full, &options, DEFAULT_SIZES)
-                .unwrap()
-                .len(),
-            2
-        );
-        full.reader_shape = Some(Arc::new(ReaderBatchShape {
-            query_count: 2,
-            concatenated_length: 2 * full.batch_concatenated_length(),
-            contexts: 2 * full.contexts.len(),
-            valid: true,
-            empty_queries: 0,
-            smallest_lambda: None,
-            word_cutoff_min: None,
-            redo_cutoff_min: None,
-            batch_contexts: Vec::new(),
-            matrix_error: None,
-        }));
-        assert_eq!(
-            split_queries(&records, &full, &options, DEFAULT_SIZES)
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-}
+#[path = "reader_batch_tests.rs"]
+mod tests;

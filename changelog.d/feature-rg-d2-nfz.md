@@ -1,0 +1,1 @@
+- Test harness: `db_search_fixtures.py freeze` and `freeze --threads N` read the Bioconda build's source paths (`/opt/conda/conda-bld/blast_<n>/work/c++/src/...`) in NCBI's stdout and stderr as the release tree's, so a freeze on ws no longer writes `n<N>` files that differ from the 1-thread freeze only by that prefix.

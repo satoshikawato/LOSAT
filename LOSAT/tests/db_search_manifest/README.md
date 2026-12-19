@@ -5,9 +5,12 @@ column decides the file), but those of a row family with its own file: `<program
 `db.<family>.*` (the second word of the row id; for example `blastp.ldo.tsv`, the BLASTP rows `db.ldo.*`). Each row has
 one file, decided by its `program` cell and its id. `LOSAT/tests/db_search_fixtures.py` is the one loader: `read_manifest`
 reads the files in that program order, each program's file before its family files (by name), each in its own row order,
-and refuses a row in another file than its own; `freeze` writes a row back to its file. Every file starts with the same
-header line, after its `# Rows ...` comment lines (a comment that describes rows of several programs is repeated in each
-of their files); `read_manifest` refuses a comment line after the header line, where a freeze would move it.
+and refuses a row in another file than its own; `freeze` writes a row back to its file, and writes only the files
+whose text it changed (`write_manifest`): freezes of rows of other files in one checkout keep each other's rows, and
+where another run wrote such a file after the freeze read it, the freeze stops with an error and writes no manifest file.
+Every file starts with the same header line, after its `# Rows ...` comment lines (a comment that describes rows of
+several programs is repeated in each of their files); `read_manifest` refuses a comment line after the header line,
+where a freeze would move it.
 `LOSAT/tests/check_manifest_sizes.py` fails CI when a file passes 512 KiB: move a row family of it, its rows and their
 `# Rows` comment lines, to its own file (the loader needs no change).
 

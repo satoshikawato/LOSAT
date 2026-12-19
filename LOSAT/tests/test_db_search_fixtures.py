@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Tests for db_search_fixtures.py's limits on the runs it starts, its expectation of a run that fails a write and
-its reader's rule on comment lines (no LOSAT binary is run).
+"""Tests for db_search_fixtures.py's limits on the runs it starts, its expectation of a run that fails a write,
+its reader's rule on comment lines and its writer's rule on the manifest files that another run wrote (no LOSAT
+binary is run).
 
 No NCBI counterpart: the harness's process settings, not ported behavior."""
 from __future__ import annotations
 
 import argparse
+import contextlib
+import importlib.util
+import io
 import os
 import resource
 import subprocess
@@ -86,14 +90,18 @@ class ValgrindLimitTests(unittest.TestCase):
 
     def test_each_run_under_the_valgrind_command_has_the_valgrind_limit(self):
         d = db_search_fixtures
-        # One row of each kind of run, frozen under valgrind or natively, from the committed manifest.
+        # One row of each kind of run, frozen under valgrind or natively, from the committed manifest. A kind of run
+        # that no committed row has under valgrind (PSSM files: row db.ps.inmsa.r.lower.q is native, 2026-12-19)
+        # runs its native row marked ` | ncbi-valgrind`.
         picked = {}
         for row in d.read_manifest()[1]:
             if row["kind"] == "ncbi" and not d.near_row_id(row) and d.copies_cell(row) is None \
                     and not d.thread_counts(row["row_id"]):
                 picked.setdefault((d.under_valgrind(row), self.branch(row)), dict(row))
-        self.assertLessEqual({"search", "pssm", "rps", "fsize", "out-full"},
-                             {branch for valgrind, branch in picked if valgrind})
+        for branch in ("search", "pssm", "rps", "fsize", "out-full"):
+            if (True, branch) not in picked:
+                native = picked[(False, branch)]
+                picked[(True, branch)] = dict(native, covers=native["covers"] + " | ncbi-valgrind")
         runs = []
 
         def run(command, **kw):
@@ -177,6 +185,93 @@ class ManifestCommentTests(unittest.TestCase):
         comments, rows = db_search_fixtures.read_manifest()
         self.assertTrue(rows)
         self.assertTrue(any(comments.values()))
+
+
+class ManifestWriteTests(unittest.TestCase):
+    """Two freezes of one checkout, the second inside the first (it reads the manifest after the first and writes it
+    before the first, as two processes side by side): each writes only the manifest files whose text it changed
+    (`write_manifest`). Until 2026-12-19 the first wrote back every file whose text was not its own, so a row of
+    another file that the second froze went back to the text the first had read (db.ps.inmsa.r.lower.q,
+    2026-12-17)."""
+
+    @staticmethod
+    def manifest(directory: Path, files: dict[str, list[str]]) -> None:
+        """A manifest of a comment line, the header and the rows `files[program]`, each frozen with the hash a*64."""
+        header = "\t".join(db_search_fixtures.COLUMNS)
+        for program in db_search_fixtures.PROGRAMS:
+            rows = ["\t".join([row_id, program, "ncbi", "tests/db_search/paja", "tests/fasta/psiblast/tk.faa", "", "6",
+                               "0", "a" * 64, "10", "", "a row of the test"]) for row_id in files.get(program, [])]
+            (directory / f"{program}.tsv").write_text("\n".join(["# Rows db.wm.*: a comment", header, *rows]) + "\n")
+
+    def process(self, name: str):
+        """db_search_fixtures loaded once more, as a process of its own (its own `READ_TEXTS`)."""
+        spec = importlib.util.spec_from_file_location(name, TESTS / "db_search_fixtures.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        self.addCleanup(sys.modules.pop, name, None)
+        spec.loader.exec_module(module)
+        return module
+
+    @staticmethod
+    def freeze(module, root: Path, only: str, inside=None) -> None:
+        """`freeze --only ONLY` by `module` of the manifest in root/db_search_manifest: NCBI is not run, a selected
+        row's new hash is b*64, and `inside` runs after the read and before the write."""
+        def write_freeze(row, got):
+            row.update(stdout_sha256="b" * 64)
+            if inside:
+                inside()
+        with mock.patch.object(module, "MANIFEST", root / "db_search_manifest"), \
+                mock.patch.object(module, "FROZEN", root / "frozen"), mock.patch.object(module, "ncbi_row_run"), \
+                mock.patch.object(module, "write_freeze", write_freeze), contextlib.redirect_stdout(io.StringIO()):
+            module.freeze(argparse.Namespace(ncbi_bin="/ncbi/bin", program="", only=only, valgrind=""))
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="db_search_write_")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / "db_search_manifest").mkdir()
+        # The names of the manifest files written, in order.
+        self.written = []
+        write_text = Path.write_text
+
+        def record(path, *args, **kw):
+            self.written.append(path.name)
+            return write_text(path, *args, **kw)
+        patch = mock.patch.object(Path, "write_text", record)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def hashes(self) -> dict[str, str]:
+        """The first letter of each row's stdout hash in the manifest on disk."""
+        with mock.patch.object(db_search_fixtures, "MANIFEST", self.root / "db_search_manifest"):
+            return {row["row_id"]: row["stdout_sha256"][0] for row in db_search_fixtures.read_manifest()[1]}
+
+    def freeze_inside(self, files: dict[str, list[str]], first: str, second: str) -> None:
+        """The manifest `files`, then the freeze of the rows `second` inside that of the rows `first`."""
+        self.manifest(self.root / "db_search_manifest", files)
+        self.written.clear()
+        outer, inner = self.process("db_search_fixtures_outer"), self.process("db_search_fixtures_inner")
+        self.freeze(outer, self.root, first, inside=lambda: self.freeze(inner, self.root, second))
+
+    def test_freezes_of_rows_of_two_files_keep_both(self):
+        self.freeze_inside({"blastp": ["db.wm.bp.6"], "psiblast": ["db.wm.ps.6"]}, "db.wm.bp", "db.wm.ps")
+        self.assertEqual(self.hashes(), {"db.wm.bp.6": "b", "db.wm.ps.6": "b"})
+        # Each writes only its own file, and a freeze that changes no row writes none.
+        self.assertEqual(self.written, ["psiblast.tsv", "blastp.tsv"])
+        self.freeze(self.process("db_search_fixtures_none"), self.root, "db.none")
+        self.assertEqual(self.written, ["psiblast.tsv", "blastp.tsv"])
+
+    def test_a_file_that_another_freeze_wrote_after_the_read_stops_the_freeze_and_is_kept(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.freeze_inside({"blastp": ["db.wm.bp.a.6", "db.wm.bp.b.6"], "psiblast": ["db.wm.ps.6"]},
+                               "db.wm.bp.a", "db.wm.bp.b")
+        self.assertEqual(str(caught.exception),
+                         "db_search_manifest/blastp.tsv: written after this freeze read the manifest (by another "
+                         "freeze of rows of the same file in this checkout, or by hand); this freeze wrote no manifest "
+                         "file, only the frozen files of its rows: freeze them again when that write is done")
+        # The second freeze's row stays as it wrote it; the first wrote nothing.
+        self.assertEqual(self.hashes(), {"db.wm.bp.a.6": "a", "db.wm.bp.b.6": "b", "db.wm.ps.6": "a"})
+        self.assertEqual(self.written, ["blastp.tsv"])
 
 
 if __name__ == "__main__":

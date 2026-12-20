@@ -48,27 +48,14 @@ LIST_ITEM = re.compile(r"^([ ]*)([-*+]|[0-9]{1,9}[.)])([ \t]+|$)")
 HEADING_LINE = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]|$)")
 THEMATIC_BREAK = re.compile(r"^[ ]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 SETEXT_UNDERLINE = re.compile(r"^[ ]{0,3}-+[ \t]*$")
-HTML_TYPE_6 = re.compile(
-    r"^[ ]{0,3}</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details"
+HTML_BLOCK_START = re.compile(
+    r"^[ ]{0,3}(?:<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\["
+    r"|</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details"
     r"|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr"
     r"|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search"
-    r"|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|/?>|$)",
+    r"|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|/?>|$))",
     re.IGNORECASE,
 )
-HTML_TYPE_7 = re.compile(
-    r"^[ ]{0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*"
-    r"\s*/?>|</[A-Za-z][A-Za-z0-9-]*\s*>)[ \t]*$"
-)
-# CommonMark HTML block types 1 to 5: the line that opens one and the text that closes it.
-HTML_TYPES_1_TO_5 = (
-    (re.compile(r"^[ ]{0,3}<(?:script|pre|style|textarea)(?:[\s>]|$)", re.IGNORECASE),
-     re.compile(r"</(?:script|pre|style|textarea)>", re.IGNORECASE)),
-    (re.compile(r"^[ ]{0,3}<!--"), re.compile(r"-->")),
-    (re.compile(r"^[ ]{0,3}<\?"), re.compile(r"\?>")),
-    (re.compile(r"^[ ]{0,3}<![A-Za-z]"), re.compile(r">")),
-    (re.compile(r"^[ ]{0,3}<!\[CDATA\["), re.compile(r"\]\]>")),
-)
-BLANK_LINE_ENDS = re.compile(r"^[ \t]*$")
 DELIMITER_ROW = re.compile(r"^[ ]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 ATTR_URL = re.compile(r"""(?:src|srcset|href)=["'][^"']*["']""", re.IGNORECASE)
@@ -173,131 +160,59 @@ def _cell_count(row: str) -> int:
     return len(UNESCAPED_PIPE.split(row))
 
 
-def _list_item(body: str) -> tuple[int, str] | None:
-    """(content column, text after the marker) of a list item line, else None. With 5 or
-    more spaces after the marker the text keeps 4 or more of them (indented code)."""
-    match = LIST_ITEM.match(body)
-    if not match or THEMATIC_BREAK.match(body):
-        return None
-    marker_end = match.end(2)
-    spaces = len(match.group(3).expandtabs(4))
-    if 1 <= spaces <= 4:
-        return marker_end + spaces, body[match.end():]
-    return marker_end + 1, body[marker_end + 1 :]
-
-
-def _html_block(text: str, in_paragraph: bool) -> re.Pattern[str] | None:
-    """The pattern that closes the HTML block this line opens (BLANK_LINE_ENDS for types 6
-    and 7), or None. Type 7 cannot interrupt a paragraph."""
-    for opens, closes in HTML_TYPES_1_TO_5:
-        if opens.match(text):
-            return closes
-    if HTML_TYPE_6.match(text) or (not in_paragraph and HTML_TYPE_7.match(text)):
-        return BLANK_LINE_ENDS
-    return None
+def _after_list_markers(body: str) -> str:
+    """The text of a line after its list markers (none, one, or nested ones on one line)."""
+    while match := LIST_ITEM.match(body):
+        body = body[match.end() :]
+    return body
 
 
 def _starts_block(text: str) -> bool:
-    """A line that starts a heading, thematic break, list item or HTML block of CommonMark
-    types 1 to 6: any of these ends a table body."""
+    """A line that starts a heading, thematic break, list item or HTML block (CommonMark
+    types 1 to 6) at an indent of 3 or less: any of these ends a table body."""
+    item = LIST_ITEM.match(text)
     return bool(
         HEADING_LINE.match(text)
         or THEMATIC_BREAK.match(text)
-        or LIST_ITEM.match(text)
-        or HTML_TYPE_6.match(text)
-        or any(opens.match(text) for opens, _ in HTML_TYPES_1_TO_5)
+        or (item and len(item.group(1)) <= 3)
+        or HTML_BLOCK_START.match(text)
     )
 
 
-def _indent(text: str) -> int:
-    return len(text) - len(text.lstrip(" "))
-
-
 def table_rows(text: str) -> set[int]:
-    """Line numbers of the rows of GFM tables (header and body rows), outside fenced code
-    and HTML blocks.
+    """Line numbers of the rows of GFM tables (header and body rows), outside fenced code.
 
     A table starts where a line is followed by a delimiter row with the same number of
-    cells, one of the two holding a `|`, both at the same block-quote depth; a delimiter of
-    `-` only with no `|` is a setext underline, and a heading is not a header. Open list
-    items are kept as a stack of content columns; a line indented less than the innermost
-    one closes it unless the line continues a paragraph lazily. In a list item (the header
-    may sit on the marker's line) the delimiter and body rows are indented at least to its
-    content column; a header indented 4 or more spaces past that column (past the margin
-    outside a list) is indented code. The body runs to a blank line, a fence, a change of
-    block-quote depth, a line indented less than the item's content column, or a line that
-    starts a heading, thematic break, list item or HTML block of types 1 to 6 (a type-7
-    line stays a row: mdBook keeps it as one, GitHub ends the table there). An HTML
-    block holds no table: types 1 to 5 run to their closing text, 6 and 7 to a blank line,
-    and each ends with its container; type 7 cannot interrupt a paragraph."""
+    cells, both at the same block-quote depth. The header may follow list markers on its
+    line; a heading or thematic break is not a header, and a delimiter of `-` only with no
+    `|` is a setext underline. The body runs to a blank line, a fence, a change of
+    block-quote depth, or a line that starts a heading, thematic break, list item or HTML
+    block of types 1 to 6 at an indent of 3 or less.
+
+    Where GFM's container rules would refuse a table or end it, the finder keeps checking:
+    it does not follow list item content columns, lazy continuation lines, indented code
+    or HTML blocks. So a table-shaped block that a renderer shows as indented code, raw
+    HTML or paragraph text is checked too, and so is a line after a table that a renderer
+    reads as indented code, a type-7 HTML block or a block nested deeper than an indent of
+    3. Not followed: a block quote that opens after a list marker on the same line, and a
+    fence line inside an HTML block (prose_lines takes it as a fence)."""
     lines = list(prose_lines(text))
     found: set[int] = set()
-    columns: list[int] = []
-    html_end: re.Pattern[str] | None = None
-    html_container = (0, 0)
-    paragraph: int | None = None  # block-quote depth of the open paragraph
-    previous = None
     k = 0
     while k < len(lines):
         number, line = lines[k]
-        if previous is not None and number != previous + 1:
-            paragraph = None
-        previous = number
         quote = QUOTE_MARKERS.match(line).group(0)
         depth = quote.count(">")
-        body = line[len(quote) :]
-        indent = _indent(body)
-        if html_end is not None:
-            if depth >= html_container[0] and (not body.strip() or indent >= html_container[1]):
-                if html_end.search(body):
-                    html_end = None
-                k += 1
-                continue
-            html_end = None
-        if not body.strip():
-            paragraph = None
-            k += 1
-            continue
-        item = _list_item(body)
-        if item is not None:
-            while columns and columns[-1] > indent:
-                columns.pop()
-            columns.append(item[0])
-            header = item[1]
-            relative = _indent(header)
-            interrupts = False
-        else:
-            outside = bool(columns) and indent < columns[-1]
-            opener = body.lstrip(" ")
-            if outside and (
-                paragraph is None or depth > paragraph or _starts_block(opener) or HTML_TYPE_7.match(opener)
-            ):
-                while columns and columns[-1] > indent:
-                    columns.pop()
-            header = body
-            relative = indent - (columns[-1] if columns else 0)
-            interrupts = paragraph == depth and not outside
-        base = columns[-1] if columns else 0
-        lead = header.lstrip(" ")
-        if relative < 4:
-            closes = _html_block(lead, interrupts)
-            if closes is not None:
-                html_end = None if closes is not BLANK_LINE_ENDS and closes.search(lead, 2) else closes
-                html_container = (depth, base)
-                paragraph = None
-                k += 1
-                continue
-        if k + 1 < len(lines) and lines[k + 1][0] == number + 1 and relative < 4:
+        header = _after_list_markers(line[len(quote) :])
+        if header.strip() and k + 1 < len(lines) and lines[k + 1][0] == number + 1:
             next_line = lines[k + 1][1]
             next_quote = QUOTE_MARKERS.match(next_line).group(0)
             delimiter = next_line[len(next_quote) :]
             if (
                 next_quote.count(">") == depth
-                and _indent(delimiter) >= base
                 and DELIMITER_ROW.match(delimiter)
                 and not ("|" not in delimiter and SETEXT_UNDERLINE.match(delimiter))
-                and (UNESCAPED_PIPE.search(header) or "|" in delimiter)
-                and not _starts_block(lead)
+                and not (HEADING_LINE.match(header) or THEMATIC_BREAK.match(header))
                 and _cell_count(header) == _cell_count(delimiter)
             ):
                 found.update((number, lines[k + 1][0]))
@@ -307,25 +222,12 @@ def table_rows(text: str) -> set[int]:
                     row_number, row = lines[k]
                     row_quote = QUOTE_MARKERS.match(row).group(0)
                     row_body = row[len(row_quote) :]
-                    if (
-                        row_quote.count(">") != depth
-                        or not row_body.strip()
-                        or _indent(row_body) < base
-                        or _starts_block(row_body.lstrip(" "))
-                    ):
+                    if row_quote.count(">") != depth or not row_body.strip() or _starts_block(row_body):
                         break
                     found.add(row_number)
                     last = row_number
                     k += 1
-                paragraph = None
-                previous = last
                 continue
-        if relative >= 4:
-            paragraph = paragraph if item is None else None
-        elif not lead or HEADING_LINE.match(lead) or THEMATIC_BREAK.match(lead):
-            paragraph = None
-        elif paragraph is None or item is not None or depth > paragraph:
-            paragraph = depth
         k += 1
     return found
 

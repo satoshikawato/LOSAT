@@ -33,7 +33,8 @@ contains.
    covers, the gate record paths and results, the evidence hashes, the residuals, and
    Owner-delegated choices. Then `gh pr create --base dev --head <branch> --body-file <file>`.
 4. Open the PR as a draft (`--draft`) while its content may still change: marking it ready turns
-   on auto-merge into `dev`.
+   on auto-merge into `dev` (not for a PR that changes `.github/`: `auto-merge.yml` leaves that one
+   to a maintainer, who merges it or dispatches Auto-merge).
 
 ## A switch that joins the strict set
 
@@ -78,8 +79,9 @@ without `--base` it checks only the fragments' names and form.
 
 ## Watch CI
 
-- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs when `web/**`,
-  `LOSAT/src/**`, `LOSAT/Cargo.*`, or the WASI test files changed. `rust` takes 10-12 minutes
+- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs when a path in
+  its `paths:` filter changed (`web/**`, the engine's sources and build inputs, and the Web tests'
+  inputs). `rust` takes 10-12 minutes
   (it waits for `rust lint`, `cargo test (build lib)`, `cargo test (build rest)` and the six shards
   `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` 12-14, `fast output regressions`
   up to about 13 with all programs, the others less. A push to a branch without a PR starts no `web.yml`
@@ -90,11 +92,11 @@ without `--base` it checks only the fragments' names and form.
   conditional switches that `switch_reach_expected.tsv` requires.
 - `platform-checks.yml` (`platform checks result`) runs its platform jobs only on a PR into `main`
   (the promotion PR), when `LOSAT/src/**`, `LOSAT/Cargo.*`, `LOSAT/build.rs`, `LOSAT/build/**`,
-  `LOSAT/.cargo/**` or its own files changed and the PR is not a draft: outputs on Linux x64, Linux
-  arm64, Windows x64 and macOS arm64 and `cargo test` on Linux arm64 and Windows. Expect 1-2 hours,
-  most of it the one macOS job waiting for a runner (GitHub runs five macOS jobs at a time for the
-  whole account; the full five-platform set runs on `main` and weekly). On a PR into `dev` it passes
-  without jobs.
+  `LOSAT/.cargo/**`, `rust-toolchain.toml` or its own files changed and the PR is not a draft:
+  outputs on Linux x64, Linux arm64, Windows x64 and macOS arm64 and `cargo test` on Linux arm64 and
+  Windows. Expect 1-2 hours, most of it the one macOS job waiting for a runner (GitHub runs five
+  macOS jobs at a time for the whole account; the full five-platform set runs on `main` and weekly).
+  On a PR into `dev` it passes without jobs.
 - A PR into `dev` that another merge made `DIRTY` merges `origin/dev`, runs its gates again and
   pushes (no force); its checks take minutes, so several PRs of one program may be ready at once.
   Do not merge `origin/dev` into a PR that has no conflict.
@@ -116,7 +118,8 @@ without `--base` it checks only the fragments' names and form.
 ## Merge
 
 - A PR into `dev` merges by auto-merge when its checks pass (`auto-merge.yml` turns it on when the
-  PR is opened as ready or marked ready). A session merges by hand only when its instruction says
+  PR is opened as ready or marked ready; not for a PR that changes `.github/`, which a maintainer
+  merges or dispatches Auto-merge for). A session merges by hand only when its instruction says
   so, with CI green: `gh pr merge <n> --merge --match-head-commit <full sha>`.
 - The promotion PR (`promote/<date>` to `main`) is opened only on the Owner's request; it merges
   by auto-merge unless the Owner turns that off.

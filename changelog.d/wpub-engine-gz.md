@@ -7,5 +7,7 @@
 - Web engine (npm package `losat`): the package carries the two engine modules compressed with gzip
   (`losat/reactors/losat-web-<serial|threads>.wasm.gzip`, which `ENGINE_ASSETS` names), and
   `loadReactor` unpacks them while they download. Serve the files as stored, without
-  `Content-Encoding`; a file that a server sent with it fails with a message that names that header.
+  `Content-Encoding`: a file that arrives already unpacked, because a server marked the stored file
+  `Content-Encoding`, fails with a message that names that header; a server that compresses it again
+  for the transfer does no harm.
   In Node, unpack a file with `gunzipSync` (`node:zlib`) before `compileReactor`.

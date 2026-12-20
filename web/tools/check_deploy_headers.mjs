@@ -2,6 +2,11 @@
 // Post-deploy HTTP header and 304 revalidation checks for LOSAT Web on Cloudflare Workers Static Assets.
 //
 // Reads `web/app/public/_headers` as the single source of truth for expected response headers and checks:
+//   0. With `--dist` (web-deploy.yml always passes it), the checks wait until the live `/` is the build of that
+//      dist: until it loads the module script(s) of the dist's `index.html` (Vite's `/assets/index-<hash>.js`,
+//      which the host never rewrites). For a few seconds after a deploy the host may still serve the previous
+//      version, whose engine files have other names; a site that still serves it after every attempt fails with
+//      a message that names the expected script.
 //   1. `GET /` returns 200 with every `/*` security/isolation header and `<div id="app">`.
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
 //   3. The main `/assets/*.js` bundle returns 200 with every header `_headers` gives it (immutable
@@ -46,6 +51,13 @@ const ENGINE_PATH_RE = /^\/engine\/losat-web-(?:serial|threads)-([0-9a-f]{16})\.
 /** What a browser sends: it would take a response compressed with any of these. */
 const BROWSER_ACCEPT_ENCODING = 'gzip, deflate, br, zstd';
 const SCRIPT_SRC_RE = /<script\b[^>]*\bsrc=["']([^"']+\.js)["']/gi;
+/**
+ * Attempts at `GET /` and the base of their linear backoff: waits of 2, 4, ..., 18 s, 90 s in all, so a new
+ * version that takes a minute or more to reach the host's edge is still checked, and a site that never shows it
+ * fails within about two minutes. A site that already serves it passes at the first attempt.
+ */
+const DEFAULT_RETRIES = 10;
+const DEFAULT_RETRY_DELAY_MS = 2000;
 
 function firstHttpsUrl(value) {
   if (typeof value === 'string') {
@@ -190,19 +202,44 @@ async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
   }
 }
 
-async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs) {
+/** The live site still served an older build than the dist at the last attempt. */
+class OlderBuildError extends Error {}
+
+/**
+ * Waits until `GET /` returns 200 and, when `build` (`{ indexPath, scripts }`) is given, until the page loads
+ * every module script of the dist's `index.html`, so that the checks see the build being deployed, not the version
+ * the host served before it. Returns the response and its HTML.
+ */
+async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, build) {
+  const started = Date.now();
   let lastError;
+  let olderBuild;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
+    olderBuild = undefined;
     try {
       const response = await fetchWithTimeout(fetchImpl, `${baseUrl}/`, { method: 'GET' }, timeoutMs);
-      if (response.status === 200) return response;
-      lastError = new Error(`GET / returned HTTP ${response.status}`);
+      if (response.status === 200) {
+        const html = await response.text();
+        const live = discoverScriptPathsFromHtml(html);
+        const missing = (build?.scripts ?? []).filter((path) => !live.includes(path));
+        if (missing.length === 0) return { response, html };
+        olderBuild = { missing, live };
+      } else {
+        lastError = new Error(`GET / returned HTTP ${response.status}`);
+      }
     } catch (error) {
       lastError = error;
     }
     if (attempt < retries) {
       await new Promise((done) => setTimeout(done, retryDelayMs * attempt));
     }
+  }
+  if (olderBuild) {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    const loads = olderBuild.live.length > 0 ? `loads ${olderBuild.live.join(', ')}` : 'loads no module script';
+    throw new OlderBuildError(
+      `the live site still serves an older build after ${retries} attempts over ${seconds} s: GET / ${loads}, not ${olderBuild.missing.join(', ')}, the module script of ${build.indexPath}`,
+    );
   }
   throw lastError ?? new Error(`GET ${baseUrl}/ failed after ${retries} attempts`);
 }
@@ -236,8 +273,8 @@ async function checkRevalidation304(fetchImpl, baseUrl, sitePath, etag, expected
 export async function checkDeployedSite(baseUrl, options = {}) {
   const normalizedBase = baseUrl.replace(/\/+$/, '');
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const retries = options.retries ?? 6;
-  const retryDelayMs = options.retryDelayMs ?? 2000;
+  const retries = options.retries ?? DEFAULT_RETRIES;
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const timeoutMs = options.timeoutMs ?? 15_000;
   const expectNoindex = Boolean(options.expectNoindex);
   const headersPath = options.headersPath ?? resolve('web/app/public/_headers');
@@ -247,18 +284,36 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   const errors = [];
   const checkedPaths = [];
 
-  // 1. Root document `/` (200 + headers + optional noindex + 304).
-  let rootResponse;
+  // 0. The build to check: the module script(s) of the dist's `index.html` name it.
+  let build;
+  if (distDir) {
+    const indexPath = join(distDir, 'index.html');
+    const scripts = existsSync(indexPath) ? discoverScriptPathsFromHtml(readFileSync(indexPath, 'utf8')) : [];
+    if (scripts.length === 0) {
+      return {
+        ok: false,
+        url: normalizedBase,
+        errors: [`${indexPath}: no module <script src="..."> names the build to check`],
+        checkedPaths,
+      };
+    }
+    build = { indexPath, scripts };
+  }
+
+  // 1. Root document `/` of that build (200 + headers + optional noindex + 304).
+  let root;
   try {
-    rootResponse = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs);
+    root = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs, build);
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
       url: normalizedBase,
-      errors: [`root reachability failed: ${error instanceof Error ? error.message : String(error)}`],
+      errors: [error instanceof OlderBuildError ? message : `root reachability failed: ${message}`],
       checkedPaths,
     };
   }
+  const { response: rootResponse, html: rootHtml } = root;
 
   checkedPaths.push('/');
   const rootExpected = pathHeaders('/', rules);
@@ -269,7 +324,6 @@ export async function checkDeployedSite(baseUrl, options = {}) {
       errors.push(`/: expected X-Robots-Tag containing "noindex" on preview URL, got ${JSON.stringify(robots)}`);
     }
   }
-  const rootHtml = await rootResponse.text();
   if (!rootHtml.includes('<div id="app">')) {
     errors.push('/: HTML body does not contain <div id="app">');
   }
@@ -398,7 +452,7 @@ function parseCliArgs(argv) {
     dist: undefined,
     headers: 'web/app/public/_headers',
     expectNoindex: false,
-    retries: 6,
+    retries: DEFAULT_RETRIES,
     timeoutMs: 15_000,
     writeUrlFile: undefined,
   };

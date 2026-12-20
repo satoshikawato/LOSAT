@@ -275,8 +275,8 @@ describe('loadReactor', () => {
     expect(streaming).toHaveBeenCalledTimes(1);
   });
 
-  // A server that marks the file `Content-Encoding: gzip` (as some servers mark every `.gz`) makes the browser decompress
-  // it: the page gets the plain module, and the message names the header.
+  // A server that marks the file `Content-Encoding: gzip` (a server or a header rule that labels the stored file so)
+  // makes the browser decompress it: the page gets the plain module, and the message names the header.
   it.each(['gzip', 'br'])('names the cause when the file came with Content-Encoding: %s', async (encoding) => {
     serve('application/wasm', 200, bytes, { 'Content-Encoding': encoding });
     await expect(loadReactor(asset)).rejects.toMatchObject({

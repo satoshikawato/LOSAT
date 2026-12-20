@@ -528,10 +528,23 @@ async function withMockSite(options, fn) {
     ['/THIRD_PARTY_LICENSES.txt', { body: 'licenses', contentType: 'text/plain', etag: '"tpl-v1"' }],
     ['/THIRD_PARTY_LICENSES_NPM.txt', { body: 'npm', contentType: 'text/plain', etag: '"npm-v1"' }],
   ]);
+  // As a host serves for a few seconds after a deploy: the previous version, whose root loads another bundle and
+  // which has none of the new engine files, for the first `options.olderRoots` requests of `/` (Infinity: always).
+  const site = { rootRequests: 0, requests: [] };
+  const olderRoot = {
+    body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-0ldBu1ld.js"></script></body></html>',
+    contentType: 'text/html; charset=utf-8',
+    etag: '"root-v0"',
+  };
 
   const server = createServer((req, res) => {
     const reqPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
-    const entry = routes.get(reqPath);
+    site.requests.push(reqPath);
+    const older = site.rootRequests < (options.olderRoots ?? 0);
+    if (reqPath === '/' && req.headers['if-none-match'] === undefined) site.rootRequests += 1;
+    let entry = routes.get(reqPath);
+    if (older && reqPath === '/') entry = olderRoot;
+    else if (older && reqPath.startsWith('/engine/')) entry = undefined;
     if (!entry) {
       res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
       res.end('Not found');
@@ -567,7 +580,7 @@ async function withMockSite(options, fn) {
   const addr = server.address();
   const baseUrl = `http://127.0.0.1:${addr.port}`;
   try {
-    return await fn(baseUrl);
+    return await fn(baseUrl, site);
   } finally {
     await new Promise((done) => server.close(done));
   }
@@ -665,6 +678,59 @@ test('checkDeployedSite wants each engine file as built: its module, gzip withou
       `/engine/${THREADS_GZ}: missing ETag header on 200 response (cannot test 304 revalidation)`,
     ]);
   });
+});
+
+test('checkDeployedSite waits until the live site serves the build of --dist, then checks that build', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const { REQUIRED_DIST_FILES } = await distToolPromise;
+  const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-dist-'));
+  try {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const check = (url, retries) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, distDir, retries, retryDelayMs: 1 });
+    const enginePaths = [`/engine/${SERIAL_GZ}`, `/engine/${THREADS_GZ}`];
+
+    // The previous version for the first three requests of `/`: its engine files are not there yet (404).
+    await withMockSite({ olderRoots: 3 }, async (url, site) => {
+      const result = await check(url, 5);
+      assert.equal(result.ok, true, result.errors.join('\n'));
+      assert.equal(site.rootRequests, 4);
+      for (const path of enginePaths) {
+        assert.ok(result.checkedPaths.includes(path), path);
+        // Every request of the engine file came after the fourth `/`, the first of the new build.
+        assert.ok(site.requests.indexOf(path) > site.requests.lastIndexOf('/'), site.requests.join(' '));
+      }
+    });
+
+    // A site that never serves the new build: no header check runs, and the message names the expected script.
+    await withMockSite({ olderRoots: Infinity }, async (url, site) => {
+      const result = await check(url, 3);
+      assert.equal(result.ok, false);
+      assert.equal(result.errors.length, 1, result.errors.join('\n'));
+      assert.match(
+        result.errors[0],
+        /^the live site still serves an older build after 3 attempts over \d+ s: GET \/ loads \/assets\/index-0ldBu1ld\.js, not \/assets\/index-B2QqZQDy\.js, the module script of .*index\.html$/,
+      );
+      assert.deepEqual(result.checkedPaths, []);
+      assert.deepEqual(site.requests, ['/', '/', '/']);
+    });
+
+    // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose
+    // bundle the site no longer has.
+    await withMockSite({ olderRoots: Infinity }, async (url) => {
+      const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+      assert.ok(result.errors.includes('/assets/index-0ldBu1ld.js: expected HTTP 200, got 404'), result.errors.join('\n'));
+    });
+
+    // A dist whose index.html loads no module script cannot name the build to wait for.
+    writeFileSync(join(distDir, 'index.html'), '<!doctype html><html><body><div id="app"></div></body></html>\n');
+    await withMockSite({}, async (url, site) => {
+      const result = await check(url, 3);
+      assert.deepEqual(result.errors, [`${join(distDir, 'index.html')}: no module <script src="..."> names the build to check`]);
+      assert.deepEqual(site.requests, []);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('checkDeployedSite catches missing COEP on 304, missing noindex, missing immutable, and non-404 fallback', async () => {

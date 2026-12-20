@@ -42,7 +42,7 @@ LOSAT reads these alias keys as NCBI BLAST+ does:
 
 | Alias key | Effect |
 | --- | --- |
-| `TITLE`, `DBLIST`, `NSEQ`, `LENGTH`, `STATS_NSEQ`, `STATS_TOTLEN`, `MIN_SEQ_LENGTH`, `FIRST_OID`, `LAST_OID` | Name other databases (`DBLIST`) or select part of a database. |
+| `TITLE`, `DBLIST`, `NSEQ`, `LENGTH`, `STATS_NSEQ`, `STATS_TOTLEN`, `MIN_SEQ_LENGTH`, `FIRST_OID`, `LAST_OID` | The title (`TITLE`), other databases (`DBLIST`), counts and lengths (`NSEQ`, `LENGTH`, `STATS_NSEQ`, `STATS_TOTLEN`, `MIN_SEQ_LENGTH`), and a range of OIDs that selects part of a database (`FIRST_OID`, `LAST_OID`). |
 | `OIDLIST` | Applies OID mask file (`.pxm`/`.nxm` of `makeblastdb -oid_masks`) to child volumes. |
 | `OID_MASK_TYPE` | `1` (`blastdb_aliastool -oid_masks 1`) hides predicted RefSeq deflines (`XP_`, `XM_`); defline-free sequences stay searchable without reporting (refused on hit for multi-volume RPS profiles; [What LOSAT refuses](refusals.md)). |
 | `GILIST`, `TILIST`, `SEQIDLIST`, `TAXIDLIST` | List files (GIs, TIs, sequence ids, taxids; such as `blastdb_aliastool` writes) relative to the alias (`TAXIDLIST`: v5 only, ignored on v4); restricts searched sequences and hides unlisted deflines (defline-free sequences stay searchable without reporting); skipped if an ancestor alias also lists the volume directly. `TILIST` matches nothing (as in NCBI 2.17.0); form-feed/vertical-tab-only `SEQIDLIST` tokens are dropped with `WARNING:  <token> is not a valid seqid string.` on stderr, as often as NCBI writes it with `-num_threads 1`, at every thread count and `-mt_mode`. |

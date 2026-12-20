@@ -14,9 +14,11 @@ on:
       - 'web/**'
       - 'LOSAT/src/**'
       - 'LOSAT/build.rs'
+      - 'LOSAT/build/**'
       - 'LOSAT/Cargo.toml'
       - 'LOSAT/Cargo.lock'
       - 'LOSAT/.cargo/**'
+      - 'rust-toolchain.toml'
       - 'LOSAT/tests/wasi_*.js'
       - 'LOSAT/tests/outfmt0_manifest.tsv'
       - 'docs/assets/losat-logo*.svg'
@@ -74,15 +76,17 @@ jobs:
           #   web/**
           #   LOSAT/src/**
           #   LOSAT/build.rs
+          #   LOSAT/build/**
           #   LOSAT/Cargo.toml
           #   LOSAT/Cargo.lock
           #   LOSAT/.cargo/**
+          #   rust-toolchain.toml
           #   LOSAT/tests/wasi_*.js
           #   LOSAT/tests/outfmt0_manifest.tsv
           #   LOSAT/tests/fixtures/web_v1_*/** (the vectors of the Web API v1 tests)
           #   docs/assets/losat-logo*.svg (the README's logos; tests/unit/logo.test.ts reads them)
           #   .github/workflows/web.yml
-          pattern='^(web/.*|LOSAT/src/.*|LOSAT/build\.rs|LOSAT/Cargo\.toml|LOSAT/Cargo\.lock|LOSAT/\.cargo/.*|LOSAT/tests/wasi_[^/]*\.js|LOSAT/tests/outfmt0_manifest\.tsv|LOSAT/tests/fixtures/web_v1_[^/]*/.*|docs/assets/losat-logo[^/]*\.svg|\.github/workflows/web\.yml)$'
+          pattern='^(web/.*|LOSAT/src/.*|LOSAT/build\.rs|LOSAT/build/.*|LOSAT/Cargo\.toml|LOSAT/Cargo\.lock|LOSAT/\.cargo/.*|rust-toolchain\.toml|LOSAT/tests/wasi_[^/]*\.js|LOSAT/tests/outfmt0_manifest\.tsv|LOSAT/tests/fixtures/web_v1_[^/]*/.*|docs/assets/losat-logo[^/]*\.svg|\.github/workflows/web\.yml)$'
           # The adapter job (`adapter`) runs on `pattern` and on LOSAT/tests/**: its tests (web/adapter
           # src and tests) read files all over LOSAT/tests, from LOSAT/ (strategy_batches.rs,
           # subject_archive_finds.rs: the rows of tests/fixtures/strategy/cases.tsv and of

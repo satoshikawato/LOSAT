@@ -13,6 +13,10 @@ on:
     paths:
       - 'python/**'
       - 'LOSAT/src/**'
+      - 'LOSAT/build.rs'
+      - 'LOSAT/build/**'
+      - 'LOSAT/.cargo/**'
+      - 'rust-toolchain.toml'
       - 'LOSAT/Cargo.toml'
       - 'LOSAT/Cargo.lock'
       - '.github/workflows/python.yml'
@@ -20,6 +24,10 @@ on:
     paths:
       - 'python/**'
       - 'LOSAT/src/**'
+      - 'LOSAT/build.rs'
+      - 'LOSAT/build/**'
+      - 'LOSAT/.cargo/**'
+      - 'rust-toolchain.toml'
       - 'LOSAT/Cargo.toml'
       - 'LOSAT/Cargo.lock'
       - '.github/workflows/python.yml'

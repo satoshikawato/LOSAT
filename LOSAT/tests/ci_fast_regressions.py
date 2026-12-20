@@ -126,7 +126,7 @@ def select_programs(paths: list[str]) -> set[str]:
             return set(PROGRAMS)
         elif path.startswith(("LOSAT/", "docs/evidence/losat_web_e1a/", "docs/evidence/losat_web_e2a/",
                               "docs/evidence/tlosan_stage_g/", "docs/evidence/tlosan_stage_d/")) \
-                or path == ".github/workflows/ci.yml":
+                or path in (".github/workflows/ci.yml", "rust-toolchain.toml"):
             return set(PROGRAMS)
     return selected
 

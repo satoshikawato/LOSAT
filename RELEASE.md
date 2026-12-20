@@ -152,8 +152,8 @@ last of them and the tag goes on that commit, with the certified runtime inputs 
 `.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
 from a branch of this repository that is not a draft, except Dependabot's and, on automatic runs,
 one that changes `.github/` or has 3,000 or more changed files, so during that time disable
-auto-merge on any other pull request into `main`, and on a Dependabot pull request armed before
-that rule reached `main` with the promotion ("Disable auto-merge" on its page, or
+auto-merge on any pull request into `main` that changes a runtime input, and on a Dependabot pull
+request armed before the promotion ("Disable auto-merge" on its page, or
 `gh pr merge --disable-auto <number>`).
 
 A run on the tag runs the workflow files as they are at the tag. A defect in `publish-crate.yml`

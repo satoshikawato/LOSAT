@@ -7,10 +7,10 @@ Manual sources (SRC_DIR, built by mdBook):
   `#fragment` names a heading of that page (mdBook heading ids).
 - Text outside code says none of "verification", "verify", "verified", "certified",
   "certification": the Owner's rule for text users read (2026-11-04).
-- A row of a table (found as GFM finds tables: a header line and a delimiter row, then
-  rows up to a blank line; in a list item or a block quote too) has no unescaped `|` inside
-  a code span: GFM ends the cell there even inside backticks, so write `\\|` (mdBook shows
-  `|`).
+- A row of a table (a header line and a delimiter row, then rows up to a blank line or the
+  start of another block; in a list item or a block quote too; `table_rows` lists its
+  rules and limits) has no unescaped `|` inside a code span: GFM ends the cell there even
+  inside backticks, so write `\\|` (mdBook shows `|`).
 
 Repository Markdown files (--repo-readme PATH):
 - Relative links, <img>, <source srcset>, and <a> targets stay inside --repo-root and
@@ -44,7 +44,18 @@ HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 INLINE_CODE = re.compile(r"`+[^`]*`+")
 QUOTE_MARKERS = re.compile(r"^(?:[ ]{0,3}>[ ]?)*")
-LIST_ITEM = re.compile(r"^[ ]*(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)")
+LIST_ITEM = re.compile(r"^([ ]*)([-*+]|[0-9]{1,9}[.)])([ \t]+|$)")
+HEADING_LINE = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]|$)")
+THEMATIC_BREAK = re.compile(r"^[ ]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+SETEXT_UNDERLINE = re.compile(r"^[ ]{0,3}-+[ \t]*$")
+HTML_BLOCK_START = re.compile(
+    r"^[ ]{0,3}(?:<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\["
+    r"|</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details"
+    r"|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr"
+    r"|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search"
+    r"|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|/?>|$))",
+    re.IGNORECASE,
+)
 DELIMITER_ROW = re.compile(r"^[ ]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 ATTR_URL = re.compile(r"""(?:src|srcset|href)=["'][^"']*["']""", re.IGNORECASE)
@@ -149,41 +160,72 @@ def _cell_count(row: str) -> int:
     return len(UNESCAPED_PIPE.split(row))
 
 
+def _list_item(body: str) -> tuple[int, str] | None:
+    """(content column, text after the marker) of a list item line, else None."""
+    match = LIST_ITEM.match(body)
+    if not match or THEMATIC_BREAK.match(body):
+        return None
+    marker_end = match.end(2)
+    spaces = len(match.group(3).expandtabs(4))
+    if 1 <= spaces <= 4:
+        return marker_end + spaces, body[match.end():]
+    return marker_end + 1, body[marker_end + 1 :]
+
+
+def _starts_block(text: str) -> bool:
+    """A line that starts a heading, thematic break, list item or HTML block (CommonMark
+    types 1 to 6): any of these ends a table body."""
+    return bool(
+        HEADING_LINE.match(text) or THEMATIC_BREAK.match(text) or LIST_ITEM.match(text) or HTML_BLOCK_START.match(text)
+    )
+
+
 def table_rows(text: str) -> set[int]:
     """Line numbers of the rows of GFM tables (header and body rows), outside fenced code.
 
     A table starts where a line is followed by a delimiter row with the same number of
-    cells, one of the two holding a `|`, both at the same block-quote depth; its rows run
-    to a blank line, a fence, a heading or a change of block-quote depth. A header indented
-    4 or more spaces outside a list item is an indented code block, not a table."""
+    cells, one of the two holding a `|`, both at the same block-quote depth; a delimiter of
+    `-` only and no `|` is a setext underline instead. The header may sit on a list marker's
+    line. Its rows run to a blank line, a fence, a change of block-quote depth, or a line
+    that starts a heading, thematic break, list item or HTML block. A header indented 4 or
+    more spaces past the enclosing list item's content column (the margin outside a list)
+    is an indented code block, not a table. Limits: nested lists are measured from the last
+    list item seen, and HTML blocks of CommonMark type 7 are not tracked."""
     lines = list(prose_lines(text))
     found: set[int] = set()
     in_list = False
+    list_content = 0
     after_blank = True
     k = 0
     while k < len(lines):
         number, line = lines[k]
         quote = QUOTE_MARKERS.match(line).group(0)
-        body = line[len(quote):]
+        body = line[len(quote) :]
         if not body.strip():
             after_blank = True
             k += 1
             continue
-        if LIST_ITEM.match(body):
-            in_list = True
-        elif after_blank and not body.startswith(" "):
-            in_list = False
-        after_blank = False
         indent = len(body) - len(body.lstrip(" "))
-        if k + 1 < len(lines) and lines[k + 1][0] == number + 1 and (indent < 4 or in_list):
+        item = _list_item(body)
+        if item is not None:
+            in_list, list_content = True, item[0]
+            header, relative = item[1], 0
+        else:
+            if in_list and after_blank and indent < list_content:
+                in_list = False
+            header, relative = body, indent - (list_content if in_list else 0)
+        after_blank = False
+        if k + 1 < len(lines) and lines[k + 1][0] == number + 1 and relative < 4:
             next_line = lines[k + 1][1]
             next_quote = QUOTE_MARKERS.match(next_line).group(0)
-            delimiter = next_line[len(next_quote):]
+            delimiter = next_line[len(next_quote) :]
             if (
                 next_quote.count(">") == quote.count(">")
                 and DELIMITER_ROW.match(delimiter)
-                and (UNESCAPED_PIPE.search(body) or "|" in delimiter)
-                and _cell_count(body) == _cell_count(delimiter)
+                and not ("|" not in delimiter and SETEXT_UNDERLINE.match(delimiter))
+                and (UNESCAPED_PIPE.search(header) or "|" in delimiter)
+                and not _starts_block(header.lstrip(" "))
+                and _cell_count(header) == _cell_count(delimiter)
             ):
                 found.update((number, lines[k + 1][0]))
                 last = lines[k + 1][0]
@@ -191,8 +233,14 @@ def table_rows(text: str) -> set[int]:
                 while k < len(lines) and lines[k][0] == last + 1:
                     row_number, row = lines[k]
                     row_quote = QUOTE_MARKERS.match(row).group(0)
-                    row_body = row[len(row_quote):]
-                    if row_quote.count(">") != quote.count(">") or not row_body.strip() or row_body.lstrip().startswith("#"):
+                    row_body = row[len(row_quote) :]
+                    row_indent = len(row_body) - len(row_body.lstrip(" "))
+                    row_relative = row_indent - (list_content if in_list else 0)
+                    if (
+                        row_quote.count(">") != quote.count(">")
+                        or not row_body.strip()
+                        or (row_relative < 4 and _starts_block(row_body.lstrip(" ")))
+                    ):
                         break
                     found.add(row_number)
                     last = row_number

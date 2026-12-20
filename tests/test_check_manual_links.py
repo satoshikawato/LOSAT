@@ -200,6 +200,26 @@ class CheckManualLinks(unittest.TestCase):
         self.assertEqual(rows("| A |\n|---|\n> | x |\n"), {1, 2})
         # Header and delimiter row in different block-quote depths are not a table.
         self.assertEqual(rows("| A |\n> |---|\n> | x |\n"), set())
+        # Only a real heading ends a body: `#1` is a row.
+        self.assertEqual(rows("| A | B |\n|---|---|\n#1 | x\n| `a|b` | y |\n"), {1, 2, 3, 4})
+        # A list item, a thematic break or an HTML block ends a body; inline HTML does not.
+        for end in ("- item `a|b`", "1. item `a|b`", "* x | `a|b`", "***", "---", "<div>", "<!-- note -->"):
+            self.assertEqual(rows(f"| A | B |\n|---|---|\n| x | y |\n{end}\n| `a|b` | z |\n"), {1, 2, 3}, end)
+        self.assertEqual(rows("| A | B |\n|---|---|\n<b>x</b> `a|b` | y\n"), {1, 2, 3})
+        # A header on the list marker's line.
+        self.assertEqual(rows("- | A | B |\n  |---|---|\n  | `a|b` | x |\n"), {1, 2, 3})
+        # A setext underline under a header with a pipe; `:---` stays a delimiter row.
+        self.assertEqual(rows("| A |\n---\n| `a|b` |\n"), set())
+        self.assertEqual(rows("| A |\n:---\n| `a|b` |\n"), {1, 2, 3})
+        # Indented code inside a list item (6 spaces, content column 2), and after a list ended.
+        self.assertEqual(rows("- item\n\n      | A | B |\n      |---|---|\n      | `a|b` | x |\n"), set())
+        self.assertEqual(rows("- item\n\nPara.\n\n    | A | B |\n    |---|---|\n    | `a|b` | x |\n"), set())
+        # A table in a list item is measured from the item's content column (4 for "10. ").
+        self.assertEqual(rows("10. item\n\n    | A | B |\n    |---|---|\n    | `a|b` | x |\n"), {3, 4, 5})
+        # A heading is not a table header.
+        self.assertEqual(rows("# A | B\n|---|---|\n| `a|b` | x |\n"), set())
+        # Header and delimiter row must be adjacent (a fence between them breaks the table).
+        self.assertEqual(rows("| A | B |\n```\nx\n```\n|---|---|\n| `a|b` | x |\n"), set())
 
     def test_table_row_pipe_check_in_repo_and_package_readmes(self):
         root = Path(tempfile.mkdtemp())

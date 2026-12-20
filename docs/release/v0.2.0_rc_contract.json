@@ -35,6 +35,7 @@
       "LOSAT/Cargo.toml",
       "LOSAT/Cargo.lock",
       "LOSAT/build.rs",
+      "LOSAT/build",
       "LOSAT/.cargo",
       "LOSAT/tests",
       "docs/product_decisions"

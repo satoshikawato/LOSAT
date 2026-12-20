@@ -85,7 +85,7 @@ Two kinds of rows are not equal, by documented refusals of LOSAT and not by dept
 - `ss_set_rpsblast`, `ss_set_rpstblastn`: LOSAT does not import a strategy of rpsblast and rpstblastn
   (`docs/manual/src/refusals.md:53`), at every depth, 0 included; exit status 1, nothing on stdout.
 - `rpsbproc_align_text`: LOSAT refuses a Seq-align with `disc` segments in an rpsbproc archive
-  (`docs/manual/src/refusals-edge-cases.md:290`), from depth 1; exit status 1. Only NCBI's rows are evidence here.
+  (`docs/manual/src/refusals-edge-cases.md#rpsbproc`), from depth 1; exit status 1. Only NCBI's rows are evidence here.
 
 The rows `rpsbproc_user_text` are the next section.
 

@@ -1,6 +1,6 @@
 # rpstblastn
 
-`losat rpstblastn` searches nucleotide queries against a database of protein profiles, such as NCBI's Conserved Domain Database (CDD). It translates each query in six frames, so you can find conserved domains in a genome, contig or transcript without first predicting its proteins.
+`losat rpstblastn` translates nucleotide queries in six frames to find conserved domains in genomes, contigs, or transcripts against a protein profile database such as CDD.
 
 ## Synopsis
 
@@ -8,92 +8,47 @@
 losat rpstblastn -query QUERY.fna -db PROFILE_DB [options]
 ```
 
-With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.md)): `rpstblastn -query QUERY.fna -db PROFILE_DB [options]`.
-
-`rpstblastn` has no `-subject`, as in NCBI BLAST+. The database is always a profile database.
+With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.md)): `rpstblastn -query QUERY.fna -db PROFILE_DB [options]`. `rpstblastn` has no `-subject` option.
 
 ## Input
 
-- **Query.** A nucleotide FASTA file with `-query` (`-query -` reads the standard input). Several queries are searched in one run. `-query_loc START-STOP` searches part of the query. Queries are translated as in [blastx](blastx.md), with the genetic code of `-query_gencode` (default 1).
-- **Strand.** `-strand both` (the default), `plus` or `minus` selects which strands of the query are translated.
-- **Database.** `-db` names a profile database made by `makeprofiledb` (NCBI's or [LOSAT's](makeprofiledb.md)), given without file extension, in one volume or in several volumes listed by an alias file (`.pal`). It is the kind of database that [rpsblast](rpsblast.md) reads, and CDD is the usual choice. NCBI publishes CDD at ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/. Download the prebuilt RPS-BLAST database there (at the time of writing, the archive `Cdd_LE.tar.gz`), unpack it, and give the path of its `Cdd` database as `-db`.
+- **Query.** `-query FILE` reads one or more nucleotide FASTA queries (default `-` for stdin), translated as in [blastx](blastx.md) using `-query_gencode N` (default `1`) and `-strand` (`both` default, `plus`, or `minus`). `-query_loc START-STOP` searches a subrange.
+- **Database.** `-db NAME` (without extension) names a single-volume or `.pal` multi-volume profile database from [makeprofiledb](makeprofiledb.md), such as `Cdd` (`Cdd_LE.tar.gz` at `ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/`; see [rpsblast](rpsblast.md#input)).
 
 ## Common options
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `-query FILE` | `-` | Nucleotide FASTA query |
-| `-db NAME` | | Profile database |
-| `-strand STRAND` | both | Query strand(s) to translate: `both`, `plus` or `minus` |
-| `-query_gencode N` | 1 | Genetic code used to translate the query |
-| `-evalue E` | 10 | Report hits with an E-value up to this |
-| `-comp_based_stats MODE` | 1 | Composition-based statistics (see below) |
-| `-use_sw_tback` | off | Align each profile's matches again with Smith-Waterman (with `-comp_based_stats` 1 to 3) |
-| `-outfmt FORMAT` | 0 | Output format |
-| `-out FILE` | standard output | Output file |
-| `-max_target_seqs N` | 500 | Number of profiles to keep per query |
-| `-max_hsps N` | | Largest number of alignments per profile |
-| `-qcov_hsp_perc P` | | Minimum percent of the query covered by an alignment |
-| `-seg yes\|no\|"W L H"` | no | Filter low-complexity regions of the translated query |
-| `-lcase_masking` | off | Treat lower-case query letters as masked |
-| `-window_size N` | 40 | Two-hit window; 0 selects the one-hit method |
-| `-dbsize N`, `-searchsp N` | | Set the effective database length or search space |
-| `-num_threads N` | 1 | Number of threads; 0 means one per volume |
-| `-mt_mode N` | 0 | Split by volume (0) or by query (1); the output does not depend on it |
+| `-query FILE`, `-query_loc START-STOP` | `-`, whole | Nucleotide FASTA query and subrange |
+| `-strand STRAND`, `-query_gencode N` | `both`, `1` | Translated strand(s) (`both`, `plus`, `minus`) and genetic code |
+| `-comp_based_stats MODE` | `1` | `0`/`F`/`f`/`D`/`d` off (`D`/`d` run as `0`); `1`/`T`/`t` per-frame adjustment; `2`/`3` run as `1` with larger preliminary cutoff. Needs `.freq` (missing file gives NCBI's error naming it) |
+| `-use_sw_tback` | off | Smith-Waterman traceback on profile matches (with CBS `1`–`3`) |
+| `-seg yes\|no\|"W L H"`, `-lcase_masking` | `no`, off | SEG filter on translated query; mask lower-case bases |
 
-For every option: `losat rpstblastn -help`.
-
-### Composition-based statistics
-
-`-comp_based_stats` takes 0, 1, 2 and 3. The default is 1.
-
-| Value | Meaning |
-| --- | --- |
-| `0`, `F`, `f`, `D`, `d` | No composition-based statistics (NCBI's `-help` calls 0 "simplified"; NCBI BLAST+ 2.17.0 and LOSAT run `D` and `d` as 0) |
-| `1`, `T`, `t` | Composition-based statistics, adjusting the scores of each profile's matches in each frame (the default) |
-| `2`, `3` | Run as 1, with a larger preliminary E-value cutoff |
-
-Composition-based statistics need the database's `.freq` files. NCBI's error names the file when it is missing.
-
-### Threads
-
-The output is the same at every `-num_threads` value. It is the output of NCBI's `rpstblastn -num_threads 1`.
+`-db NAME`, `-evalue E` (`10`), `-max_target_seqs N` (`500`), `-max_hsps N`, `-qcov_hsp_perc P`, `-window_size N` (`40`; `0` one-hit), `-dbsize N`, `-searchsp N`, `-num_threads N` (`1`; `0` = one per volume), `-mt_mode N` (`0` volume, `1` query), `-outfmt FORMAT` (`0`), and `-out FILE` (stdout) work as in [rpsblast](rpsblast.md#common-options). Full list: `losat rpstblastn -help`.
 
 ## Output
 
-Supported `-outfmt` values: 0 to 16, 18 and 20, every format that NCBI's `rpstblastn` writes. Formats 6, 7, 10 and 20 take a custom field list, including the frame fields such as `qframe`. As in NCBI's `rpstblastn`, `delim=` is read and checked but the columns keep their tab or comma. The reports are those of [blastx](blastx.md), with frames, nucleotide coordinates and NCBI's `RPSTBLASTN` header lines (`RPSTBLASTN (LOSAT 0.2.0)` where NCBI writes `RPSTBLASTN 2.17.0+`). As in NCBI's `rpstblastn`, `positive` and `ppos` count the identities. See [Output formats](../output-formats.md).
-
-Every format is the bytes of NCBI BLAST+ 2.17.0 `rpstblastn -num_threads 1`, at any thread count, except that LOSAT names its own version where NCBI names its own (`RPSTBLASTN (LOSAT 0.2.0)` where NCBI writes `RPSTBLASTN 2.17.0+`, `LOSAT 0.2.0` in the archive's `ident`) and that a message stored in the archive carries LOSAT's wording where LOSAT words it as its own (the same as `blastp`'s archive). The archive is the input that [rpsbproc](rpsbproc.md) reads.
+Writes `-outfmt` `0`–`16`, `18`, and `20` as in [rpsblast](rpsblast.md#output) (custom fields on `6`, `7`, `10`, `20` including frame fields like `qframe`, checked `delim=`, `positive`/`ppos` counting identities, archive `ident` `LOSAT 0.2.0`, LOSAT archive message wording, and `-outfmt 11` feeding [rpsbproc](rpsbproc.md)), using [blastx](blastx.md) frames and nucleotide coordinates with `RPSTBLASTN (LOSAT 0.2.0)` headers. Output equals NCBI BLAST+ 2.17.0 `rpstblastn -num_threads 1` at every thread count (NCBI multi-thread runs can differ); see [Output formats](../output-formats.md).
 
 ## Differences from NCBI BLAST+
 
-- Where NCBI's result depends on undefined behavior, LOSAT refuses the input ([the decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
+- Always produces NCBI's `-num_threads 1` output; inputs triggering undefined behavior in NCBI are refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
 
 ## What LOSAT refuses
 
-Not yet supported: `rpstblastn` in the library API and in LOSAT Web.
-
-Also refused:
-
-- `-query_gencode 32`.
-- `-ungapped` without composition-based statistics, where NCBI's `rpstblastn` crashes after the search. With them, you get NCBI's own error.
-- `-sum_stats true`, because NCBI's result then depends on memory contents or crashes.
-- `-remote`, `-entrez_query` and `-import_search_strategy`.
-- Profile databases with the problems that `rpsblast` refuses.
-- `-subject`, which is not an `rpstblastn` option (NCBI's argument error, exit status 1).
-
-NCBI's errors for a missing `.aux`, `.loo` or `.rps` file and for an empty `.aux` come as in NCBI, with exit status 3. For the full list, see [What LOSAT refuses](../refusals.md).
+Command line only (not in the library API, `pylosat`, or LOSAT Web). Refuses `-query_gencode 32`, `-ungapped` without composition-based statistics (with CBS: NCBI's error), `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, profile databases refused by [rpsblast](rpsblast.md#what-losat-refuses), and `-subject` (NCBI argument error, exit 1). Missing `.aux`, `.loo`, or `.rps` files and empty `.aux` files return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpstblastn).
 
 ## Examples
 
-Find conserved domains in nucleotide sequences:
+Search contigs against CDD:
 
 <!-- example: rpstblastn-1 -->
 ```bash
 losat rpstblastn -query contigs.fna -db cdd/Cdd -outfmt 6
 ```
 
-Search the forward strand only, and print the frame of each hit:
+Search the plus strand only and print reading frames:
 
 <!-- example: rpstblastn-2 -->
 ```bash
@@ -102,7 +57,4 @@ losat rpstblastn -query contigs.fna -db cdd/Cdd -strand plus -outfmt "6 qseqid q
 
 ## See also
 
-- [rpsblast](rpsblast.md), for protein queries
-- [rpsbproc](rpsbproc.md), to turn archives into domain annotations
-- [blastx](blastx.md), whose translation and reports `rpstblastn` shares
-- [BLAST databases](../databases.md)
+- [rpsblast](rpsblast.md), [rpsbproc](rpsbproc.md), [blastx](blastx.md), [makeprofiledb](makeprofiledb.md), [BLAST databases](../databases.md)

@@ -14,9 +14,11 @@ This file is the short entry point for publishing LOSAT releases. Historical v0.
 ## CHANGELOG entries
 
 Pull requests leave their entries in [`changelog.d/`](changelog.d/README.md), one file each, not in
-`CHANGELOG.md`. Before a release names its version in `CHANGELOG.md`, run
-`python3 scripts/changelog_fragments.py collect` (it moves the entries under `## [Unreleased]`,
-newest first, and deletes the files) and commit both.
+`CHANGELOG.md`. For a release, run `python3 scripts/changelog_fragments.py collect <version>` (it
+moves the entries, newest first, into the release's list of changes
+`docs/release/<version>-changes.md`, adds the section `## [<version>] - <date>` below
+`## [Unreleased]` in `CHANGELOG.md` with the line that links that list, and deletes the files),
+write the release's summary above that line, and commit the changes.
 
 ## v0.2.0
 
@@ -142,11 +144,16 @@ and an upload requires that commit to be the source of the tag: the same tree, `
 with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names the tagged commit,
 so it passes only on that commit; a run started on the tag packages that commit whatever merges into
 `main` later. `main` is frozen from the promotion's merge until the tag: nothing merges into `main`
-then but the release-documents pull request, so that the tag goes on the commit the release was
-certified on. `.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
-from a branch of this repository that is not a draft, except Dependabot's, so during that time
-disable auto-merge on any other pull request into `main`, and on a Dependabot pull request armed
-before that rule reached `main` with the promotion ("Disable auto-merge" on its page, or
+then but pull requests that change no runtime input (the paths the release's contract lists as
+runtime inputs; for v0.2.0, rule 3 of the
+[release test plan](docs/release/v0.2.0_certification_plan.md)), such as pull requests for the
+release documents or figures, so that the release-candidate workflow builds `main`'s head after the
+last of them and the tag goes on that commit, with the certified runtime inputs unchanged.
+`.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
+from a branch of this repository that is not a draft, except Dependabot's and, on automatic runs,
+one that changes `.github/` or has 3,000 or more changed files, so during that time disable
+auto-merge on any pull request into `main` that changes a runtime input, and on a Dependabot pull
+request armed before the promotion ("Disable auto-merge" on its page, or
 `gh pr merge --disable-auto <number>`).
 
 A run on the tag runs the workflow files as they are at the tag. A defect in `publish-crate.yml`

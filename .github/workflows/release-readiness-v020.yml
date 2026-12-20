@@ -132,10 +132,16 @@ jobs:
       - name: Clippy
         run: cd LOSAT && cargo clippy --all-targets --all-features --locked -- -D warnings
 
+      # The test profile as ci.yml and platform-checks.yml build it: opt-level 3, line tables only.
+      # The first dispatch (run 50616270063, 2026-12-20) built it with the profile's own settings
+      # (opt-level 1, full debug information), every test binary on this one runner, and the runner
+      # received a shutdown signal almost 4 minutes into that build (exit 143).
       - name: Tests
         run: cd LOSAT && cargo test --locked --all-features
         env:
           LOSAT_BLASTX_WORKER_LOG: ${{ runner.temp }}/blastx-worker.log
+          CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+          CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
       - name: Package the crate and verify the clean install
         run: |

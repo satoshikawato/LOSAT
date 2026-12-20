@@ -21,7 +21,8 @@ contains.
 - Promotion: when the Owner asks, a branch `promote/<date>` at the `dev` commit to promote and
   one PR from it to `main`. It contains no change of its own (not `dev` itself as the head: each
   merge into `dev` would restart its Platform checks); they run on it once for the batch, and
-  auto-merge merges it when they pass (when it changes `.github/`, see Merge below).
+  auto-merge merges it when they pass (when it changes `.github/` or 3,000 or more files, see Merge
+  below).
 
 ## Before opening
 
@@ -33,8 +34,8 @@ contains.
    covers, the gate record paths and results, the evidence hashes, the residuals, and
    Owner-delegated choices. Then `gh pr create --base dev --head <branch> --body-file <file>`.
 4. Open the PR as a draft (`--draft`) while its content may still change: marking it ready turns
-   on auto-merge into `dev` (not for a PR that changes `.github/`: `auto-merge.yml` leaves that one
-   to a maintainer, who merges it or dispatches Auto-merge).
+   on auto-merge into `dev` (not for a PR that changes `.github/` or 3,000 or more files:
+   `auto-merge.yml` leaves that one to a maintainer, who merges it or dispatches Auto-merge).
 
 ## A switch that joins the strict set
 
@@ -118,12 +119,12 @@ without `--base` it checks only the fragments' names and form.
 ## Merge
 
 - A PR into `dev` merges by auto-merge when its checks pass (`auto-merge.yml` turns it on when the
-  PR is opened as ready or marked ready; not for a PR that changes `.github/`, which a maintainer
-  merges or dispatches Auto-merge for). A session merges by hand only when its instruction says
-  so, with CI green: `gh pr merge <n> --merge --match-head-commit <full sha>`.
+  PR is opened as ready or marked ready; not for a PR that changes `.github/` or 3,000 or more
+  files, which a maintainer merges or dispatches Auto-merge for). A session merges by hand only
+  when its instruction says so, with CI green: `gh pr merge <n> --merge --match-head-commit <full sha>`.
 - The promotion PR (`promote/<date>` to `main`) is opened only on the Owner's request; it merges
-  by auto-merge unless the Owner turns that off (when it changes `.github/`, a maintainer merges it
-  or dispatches Auto-merge).
+  by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or more files,
+  a maintainer merges it or dispatches Auto-merge).
 - A PR that changes agent instructions, skills, settings, product decisions (`docs/product_decisions/`),
   or `AGENTS.md` waits for the Owner's merge.
 

@@ -212,37 +212,85 @@ describe('inspectReactor', () => {
 });
 
 describe('loadReactor', () => {
+  // The build serves each module gzip-compressed (build/reactors.ts, engineFile; line WPUB DECISIONS 13).
   const bytes = moduleBytes(SERIAL);
-  const asset = { url: '/engine/serial.wasm', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
-  const serve = (type: string, status = 200) =>
-    vi.stubGlobal('fetch', async () => new Response(status === 200 ? (bytes as BufferSource) : null, { status, headers: { 'Content-Type': type } }));
+  const file = gzipSync(bytes, { level: 9 });
+  const asset = { url: '/engine/serial.wasm.gz', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
+  const serve = (type: string, status = 200, body: Uint8Array = file) =>
+    vi.stubGlobal('fetch', async () => new Response(status === 200 ? (body as BufferSource) : null, { status, headers: { 'Content-Type': type } }));
+  /** A response whose body comes in `chunks`, or ends with a network error after them. */
+  const serveChunks = (chunks: readonly Uint8Array[], fail = false) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk.slice());
+        if (fail) controller.error(new TypeError('network error'));
+        else controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/gzip' } }));
+  };
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it('compiles a Wasm response while it arrives and returns the module after the SHA-256 check', async () => {
-    serve('application/wasm');
-    const streaming = vi.spyOn(WebAssembly, 'compileStreaming');
-    const loaded = await loadReactor(asset);
-    expect(streaming).toHaveBeenCalledTimes(1);
-    expect(loaded.module).toBeInstanceOf(WebAssembly.Module);
-    expect(loaded.artifact.kind).toBe('serial-reactor');
-  });
+  // Whatever type the server gives the file (Cloudflare gives a .gz application/gzip), the module is decompressed and
+  // compiles while it arrives.
+  it.each(['application/gzip', 'application/octet-stream'])(
+    'decompresses a file served as %s, compiles the module while it arrives and returns it after the SHA-256 check',
+    async (type) => {
+      serve(type);
+      const streaming = vi.spyOn(WebAssembly, 'compileStreaming');
+      const loaded = await loadReactor(asset);
+      expect(streaming).toHaveBeenCalledTimes(1);
+      expect(loaded.module).toBeInstanceOf(WebAssembly.Module);
+      expect(loaded.artifact.kind).toBe('serial-reactor');
+    },
+  );
 
   it('refuses bytes of another SHA-256 even when they compile', async () => {
-    serve('application/wasm');
+    serve('application/gzip');
     await expect(loadReactor({ ...asset, sha256: 'b'.repeat(64) })).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: `LOSAT could not load its engine file /engine/serial.wasm: it is not the one of this release (SHA-256 ${asset.sha256})`,
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (SHA-256 ${asset.sha256})`,
     });
   });
 
-  it('compiles from the bytes when the response is not served as Wasm', async () => {
-    serve('application/octet-stream');
+  it('refuses a file that decompresses to another module, with the SHA-256 of that module', async () => {
+    const other = moduleBytes(THREADED);
+    serve('application/gzip', 200, gzipSync(other));
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (SHA-256 ${createHash('sha256').update(other).digest('hex')})`,
+    });
+  });
+
+  // A plain module, also one that a server marked `Content-Encoding: gzip`, which the browser decompressed already.
+  it('refuses a plain module: it does not decompress', async () => {
+    serve('application/wasm', 200, bytes);
     const streaming = vi.spyOn(WebAssembly, 'compileStreaming');
-    expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
-    expect(streaming).not.toHaveBeenCalled();
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (it does not decompress as gzip)',
+    });
+    expect(streaming).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a file whose gzip data ends early', async () => {
+    serveChunks([file.subarray(0, file.length - 9)]);
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (it does not decompress as gzip)',
+    });
+  });
+
+  it('says so in a browser without DecompressionStream', async () => {
+    serve('application/gzip');
+    vi.stubGlobal('DecompressionStream', undefined);
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not load its engine file /engine/serial.wasm.gz: this browser cannot decompress gzip (it has no DecompressionStream)',
+    });
   });
 
   // Line WQA's sweep, D1 (2026-11-19): a file that could not be downloaded is LOSAT's failure, named with its URL and why;
@@ -251,7 +299,7 @@ describe('loadReactor', () => {
     serve('text/plain', 404);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm (HTTP 404)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gz (HTTP 404)',
     });
   });
 
@@ -261,42 +309,31 @@ describe('loadReactor', () => {
     });
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm (network error)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gz (network error)',
     });
   });
 
+  // The error reaches the reader of the module through the decompression; it is still the download's.
   it('reports a connection that ends during the body as a network error', async () => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(bytes.subarray(0, 8));
-        controller.error(new TypeError('network error'));
-      },
-    });
-    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/octet-stream' } }));
+    serveChunks([file.subarray(0, 8)], true);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm (network error)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gz (network error)',
     });
   });
 
-  // The body is read into a buffer of the release's file size (instance.ts, bodyBytes): a longer or shorter file is
-  // refused with the SHA-256 of what came, not of the buffer.
+  // The module is read into a buffer of the release's module size (instance.ts, moduleBytes): a longer or shorter module
+  // is refused with the SHA-256 of what came, not of the buffer.
   it.each([
     ['longer', [bytes, bytes.subarray(0, 5), Uint8Array.of(1, 2, 3)]],
     ['shorter', [bytes.subarray(0, 7)]],
-  ])('refuses a %s file with the SHA-256 of what came', async (_, chunks) => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(chunk.slice());
-        controller.close();
-      },
-    });
-    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/wasm' } }));
-    const came = createHash('sha256');
-    for (const chunk of chunks) came.update(chunk);
+  ])('refuses a %s module with the SHA-256 of what came', async (_, parts) => {
+    const came = Buffer.concat(parts);
+    const gz = gzipSync(came);
+    serveChunks([gz.subarray(0, 5), gz.subarray(5, 20), gz.subarray(20)]);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: `LOSAT could not load its engine file /engine/serial.wasm: it is not the one of this release (SHA-256 ${came.digest('hex')})`,
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (SHA-256 ${createHash('sha256').update(came).digest('hex')})`,
     });
   });
 });

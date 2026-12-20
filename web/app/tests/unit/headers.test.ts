@@ -1,8 +1,8 @@
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
+import { HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 
@@ -38,7 +38,7 @@ describe('_headers', () => {
 
   it('lets browsers keep the engine modules and what Vite writes, whose names carry their digest, and nothing else', () => {
     for (const path of [
-      '/engine/losat-web-threads-0123456789abcdef.wasm',
+      '/engine/losat-web-threads-0123456789abcdef.wasm.gz',
       '/assets/index-01234567.js',
       '/assets/index-01234567.css',
     ]) {
@@ -51,6 +51,14 @@ describe('_headers', () => {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBeUndefined();
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
+    }
+  });
+
+  // Line WPUB DECISIONS 13: an engine file is gzip data that the loader decompresses (instance.ts, loadReactor); with
+  // Content-Encoding the browser would decompress it first, and the loader would refuse it.
+  it('marks no path Content-Encoding, the engine files included', () => {
+    for (const [pattern, values] of parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))) {
+      expect(Object.keys(values).map((name) => name.toLowerCase()), pattern).not.toContain('content-encoding');
     }
   });
 

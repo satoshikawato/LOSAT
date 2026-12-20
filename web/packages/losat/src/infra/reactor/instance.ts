@@ -23,30 +23,35 @@ export async function compileReactor(bytes: Uint8Array): Promise<CompiledReactor
 }
 
 /**
- * Fetches and compiles a module of this build. Where the browser can, the module compiles
- * while it arrives (`WebAssembly.compileStreaming`) and a second reader of the same
- * response checks the SHA-256: the module is returned only after the check, so nothing
- * instantiates other bytes. A browser may keep the code that it compiled from a streamed
- * response with the cached response, and a later visit then starts from that code (Chromium
- * does once V8 hands the optimized code to the context that compiled the module). Whether it
- * does so for a module that a short-lived loader worker compiled (module-loader.ts), which
- * has ended before the module runs, is unverified: no such cache hit was seen in Playwright's
- * Chromium either from the page or from a worker (line NP WW4k, 2026-11-29, probes cc1-cc3).
- * The engine URLs carry their digest and are served `immutable` (public/_headers), so the
- * cached response stays valid until a build changes the module. A file that cannot be downloaded or is not this release's is an
- * UnavailableError that names the file and why: the browser's own words for a network error
- * ("Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed") named no
- * file and read as a fault of the inputs that the module was loaded to read (line WQA's sweep, D1,
- * 2026-11-19).
+ * Fetches and compiles a module of this build. The build serves each module compressed with gzip
+ * (`engine/<name>-<digest>.wasm.gz`, web/app/build/reactors.ts: a static host takes no file over 25 MiB,
+ * line WPUB DECISIONS 13), and every module loads this one way: the response body passes
+ * `DecompressionStream('gzip')`, one branch of the module compiles while it arrives
+ * (`WebAssembly.compileStreaming`) and the other checks its SHA-256. The module is returned only after
+ * the check, so nothing instantiates other bytes. Every browser that has DecompressionStream for gzip
+ * (Chrome and Edge 80, Firefox 113, Safari 16.4) has compileStreaming (Chrome 60, Edge 16, Firefox 58,
+ * Safari 15; MDN's browser-compat-data, 2026-12-20), so no module compiles from a whole buffer; a
+ * browser without DecompressionStream gets an UnavailableError that says so. The server must not mark
+ * the file `Content-Encoding: gzip`: the browser would decompress it first, and the module would not
+ * decompress here (web/tools/check_deploy_headers.mjs checks a deployed site for it). A browser that
+ * keeps compiled code keys it by the response's URL; the response compiled here is built from the
+ * decompressed stream, so it has none, and no code-cache hit was seen for the earlier `.wasm` form
+ * either, from the page or from a loader worker (module-loader.ts; Playwright's Chromium, line NP
+ * WW4k, 2026-11-29, probes cc1-cc3). The engine URLs carry their digest and are served `immutable`
+ * (public/_headers), so a later visit reads the file from the browser's HTTP cache. A file that cannot
+ * be downloaded or is not this release's is an UnavailableError that names the file and why: the
+ * browser's own words for a network error ("Failed to fetch", "NetworkError when attempting to fetch
+ * resource.", "Load failed") named no file and read as a fault of the inputs that the module was loaded
+ * to read (line WQA's sweep, D1, 2026-11-19).
  */
 export async function loadReactor(asset: ReactorAsset): Promise<CompiledReactor> {
   const response = await fetchAsset(asset);
-  if (!streamable(response)) return compileReactor(await checkedBytes(asset, response));
-  const copy = response.clone();
-  const compiling = WebAssembly.compileStreaming(response);
+  const { module, failure } = decompress(asset, response);
+  const [forCompile, forCheck] = module.tee();
+  const compiling = WebAssembly.compileStreaming(new Response(forCompile, { headers: { 'Content-Type': 'application/wasm' } }));
   // Reported below, after the digest check, which comes first.
   compiling.catch(() => undefined);
-  const artifact = inspectReactor(await checkedBytes(asset, copy));
+  const artifact = inspectReactor(await checkedBytes(asset, forCheck, failure));
   return { module: await compiling, artifact };
 }
 
@@ -58,8 +63,42 @@ async function fetchAsset(asset: ReactorAsset): Promise<Response> {
   return response;
 }
 
-async function checkedBytes(asset: ReactorAsset, response: Response): Promise<Uint8Array> {
-  const bytes = await bodyBytes(asset, response);
+/**
+ * The module of `response`: its body through `DecompressionStream('gzip')`. `failure` names why reading the module
+ * failed: the download's own error, which reaches the module's readers through the decompression, or gzip data that
+ * does not decompress (a plain module, or a file that a server marked `Content-Encoding: gzip`, which the browser
+ * decompressed already).
+ */
+function decompress(
+  asset: ReactorAsset,
+  response: Response,
+): { readonly module: ReadableStream<Uint8Array>; readonly failure: (error: unknown) => UnavailableError } {
+  if (typeof DecompressionStream !== 'function') {
+    throw new UnavailableError(`LOSAT could not load its engine file ${asset.url}: this browser cannot decompress gzip (it has no DecompressionStream)`);
+  }
+  let downloadFailed: UnavailableError | undefined;
+  const reader = response.body?.getReader();
+  const download = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    async pull(controller) {
+      // A connection that ends before the body has, also after the headers came.
+      const chunk = await reader?.read().catch((error: unknown) => {
+        downloadFailed = notDownloaded(asset, 'network error', error);
+        throw downloadFailed;
+      });
+      if (chunk === undefined || chunk.done) controller.close();
+      else controller.enqueue(chunk.value);
+    },
+    cancel: (reason) => reader?.cancel(reason),
+  });
+  return {
+    module: download.pipeThrough(new DecompressionStream('gzip')),
+    failure: (error) =>
+      downloadFailed ?? new UnavailableError(`LOSAT could not load its engine file ${asset.url}: it is not the one of this release (it does not decompress as gzip)`, { cause: error }),
+  };
+}
+
+async function checkedBytes(asset: ReactorAsset, module: ReadableStream<Uint8Array>, failure: (error: unknown) => UnavailableError): Promise<Uint8Array> {
+  const bytes = await moduleBytes(asset, module, failure);
   const digest = await sha256Hex(bytes);
   if (digest !== asset.sha256) {
     throw new UnavailableError(`LOSAT could not load its engine file ${asset.url}: it is not the one of this release (SHA-256 ${digest})`);
@@ -68,19 +107,18 @@ async function checkedBytes(asset: ReactorAsset, response: Response): Promise<Ui
 }
 
 /**
- * The body, read chunk by chunk into one buffer of the release's file size, which grows only for a longer file (one that
- * the SHA-256 check then refuses). Read with `arrayBuffer()`, the copy that `Response.clone()` makes came later in a Firefox
- * worker: both modules were ready 0.69 s from the start against 0.62 s read so (line NP WW4k, 2026-11-29, WW/ww4k/probe p6).
+ * The decompressed module, read chunk by chunk into one buffer of the release's module size (`asset.size`), which grows
+ * only for a longer module (one that the SHA-256 check then refuses). Read with `arrayBuffer()`, the copy that
+ * `Response.clone()` made of the `.wasm` form came later in a Firefox worker: both modules were ready 0.69 s from the
+ * start against 0.62 s read so (line NP WW4k, 2026-11-29, WW/ww4k/probe p6).
  */
-async function bodyBytes(asset: ReactorAsset, response: Response): Promise<Uint8Array> {
+async function moduleBytes(asset: ReactorAsset, module: ReadableStream<Uint8Array>, failure: (error: unknown) => UnavailableError): Promise<Uint8Array> {
   let bytes = new Uint8Array(asset.size);
   let length = 0;
-  const reader = response.body?.getReader();
-  if (reader === undefined) return bytes.subarray(0, 0);
+  const reader = module.getReader();
   for (;;) {
-    // A connection that ends before the body has, also after the headers came.
     const { done, value } = await reader.read().catch((error: unknown) => {
-      throw notDownloaded(asset, 'network error', error);
+      throw failure(error);
     });
     if (done) return bytes.subarray(0, length);
     if (length + value.byteLength > bytes.length) {
@@ -95,12 +133,6 @@ async function bodyBytes(asset: ReactorAsset, response: Response): Promise<Uint8
 
 function notDownloaded(asset: ReactorAsset, why: string, cause?: unknown): UnavailableError {
   return new UnavailableError(`LOSAT could not download its engine file ${asset.url} (${why})`, cause === undefined ? undefined : { cause });
-}
-
-/** compileStreaming needs the Wasm media type; other responses compile from their bytes. */
-function streamable(response: Response): boolean {
-  const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase();
-  return typeof WebAssembly.compileStreaming === 'function' && type === 'application/wasm';
 }
 
 /** Imports that are neither WASI nor the shared memory: `losat_host.emit` (ABI v2 §3). */

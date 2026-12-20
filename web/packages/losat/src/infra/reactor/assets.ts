@@ -1,11 +1,12 @@
-// The two engine modules of a build (docs/web/abi_v2.md §2). web/app/build/reactors.ts copies
-// them into the build and provides this description as `virtual:losat-engine`.
+// The two engine modules of a build (docs/web/abi_v2.md §2). web/app/build/reactors.ts writes
+// them into the build compressed with gzip and provides this description as `virtual:losat-engine`.
 
 export interface ReactorAsset {
-  /** Same-origin URL of the module. */
+  /** Same-origin URL of the module's gzip file (`.wasm.gz`), which loadReactor decompresses. */
   readonly url: string;
-  /** Lower-case hex SHA-256 of the module; checked before the module is compiled. */
+  /** Lower-case hex SHA-256 of the module (the decompressed bytes); checked before the module is compiled. */
   readonly sha256: string;
+  /** Size of the module in bytes (decompressed), not of the file. */
   readonly size: number;
   /** SHA-256 of the artifact that web/adapter/tools/build_reactors.py built. */
   readonly artifactSha256: string;

@@ -8,7 +8,7 @@ import { loadInWorker } from '../src/infra/engine-worker/module-loader.ts';
 import type { LoaderAnswer, LoaderCommand } from '../src/infra/engine-worker/protocol.ts';
 import type { ReactorAsset } from '../src/infra/reactor/assets.ts';
 
-const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
+const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm.gz', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
 const NOT_STARTED = 'LOSAT could not start the part that runs searches';
 
 class FakeLoader {

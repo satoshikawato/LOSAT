@@ -5,7 +5,7 @@ import { expect, type BrowserContext, type CDPSession, type Page } from '@playwr
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { siteHeaders } from '../../../build/headers';
-import { findReactors, losatEngine, type Reactors } from '../../../build/reactors';
+import { ENGINE_FILE_TYPE, findReactors, losatEngine, type Reactors } from '../../../build/reactors';
 import { losatVerification } from '../../../build/verification';
 import { SESSION_LOCK_PREFIX, TMP_DIRECTORY } from '../../../src/infra/data/session';
 import { BUILD_TIMEOUT } from './build-timeout';
@@ -153,7 +153,8 @@ const TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.map': 'application/json',
-  '.wasm': 'application/wasm',
+  // The engine files (build/reactors.ts), as the site serves them.
+  '.gz': ENGINE_FILE_TYPE,
 };
 
 /**

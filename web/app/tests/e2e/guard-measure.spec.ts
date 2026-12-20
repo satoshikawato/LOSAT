@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { chromium, expect, type BrowserContext } from '@playwright/test';
 import { test } from './support/test';
-import type { Reactors } from '../../build/reactors';
+import { engineFile, type Reactors } from '../../build/reactors';
 import type { SearchCase, TimedRun } from './harness/engine';
 import { buildHarness } from './support/browser';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
@@ -48,7 +48,7 @@ type Arm = 'guarded' | 'unguarded';
 function unguarded(reactors: Reactors): Reactors {
   const bytes = readFileSync(join(reactors.dir, 'losat-web-threads.wasm'));
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  return { ...reactors, threads: { name: `engine/losat-web-threads-${sha256.slice(0, 16)}.wasm`, bytes, sha256, artifactSha256: sha256 } };
+  return { ...reactors, threads: engineFile('threads', { bytes, sha256, artifactSha256: sha256 }) };
 }
 
 const concat = (paths: readonly string[]) => Buffer.concat(paths.map((path) => readFileSync(isAbsolute(path) ? path : join(REPOSITORY, path))));

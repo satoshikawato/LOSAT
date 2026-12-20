@@ -9,7 +9,7 @@ import type { ReactorAsset } from '../src/infra/reactor/assets.ts';
 const loadReactor = vi.hoisted(() => vi.fn());
 vi.mock('../src/infra/reactor/instance.ts', () => ({ loadReactor }));
 
-const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
+const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm.gz', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
 
 const scope = {
   posted: [] as LoaderAnswer[],

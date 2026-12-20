@@ -491,6 +491,15 @@ jobs:
         run: npx vitest run
       - name: V-BR and every E2E test with the engine in the build (${{ matrix.project }} ${{ matrix.shard }})
         run: npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}
+      # The site that Playwright's web server built above, with the engine in it: each engine file
+      # (engine/*.wasm.gz) must decompress to the module its name carries and stay under the host's
+      # per-file limit, so a pull request whose engine outgrows it fails here, not at deployment
+      # (web-deploy.yml runs the same check before it uploads). One shard is enough: every shard
+      # builds the same site.
+      - name: Check the built site (engine files, per-file limit, _headers)
+        if: ${{ !cancelled() && matrix.project == 'chromium' && matrix.shard == '1/2' }}
+        working-directory: .
+        run: node web/tools/check_web_dist.mjs --dist web/app/dist --headers web/app/public/_headers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

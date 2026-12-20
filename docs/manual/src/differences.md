@@ -36,7 +36,7 @@ In `blastn`, `tblastx`, `tblastn`, `blastx`, `blastp`, `psiblast`, `rpsblast` an
 LOSAT links hits in 64-bit arithmetic where NCBI BLAST+ 2.17.0 crashes (exit status 139, no output):
 
 - `tblastx` against one subject (`-subject` of one sequence or a one-sequence `-db`; extra subjects totalling under 3 bases count as none) when a query batch has so many very short queries that its average translated length rounds down to 0 (fewer with `-strand plus` or `minus`). Adding at least one codon in other subjects matches NCBI.
-- `tblastx`, `tblastn -ungapped` and `blastx -ungapped` (for example `tblastx -window_size 0`, `tblastn -ungapped -word_size 2 -threshold 1`, `blastx -ungapped -window_size 0 -word_size 2 -threshold 1`) on a very short query against one very short subject; for the shortest of these, a few more very short subjects (a few residues in all) change nothing. `tblastx` refuses such a search against a subject of fewer than 12 bases ([What LOSAT refuses](refusals.md#tblastx)).
+- `tblastx`, `tblastn -ungapped` and `blastx -ungapped` (for example `tblastx -window_size 0` or `tblastx -word_size 2 -threshold 1`, `tblastn -ungapped -word_size 2 -threshold 1`, `blastx -ungapped -window_size 0 -word_size 2 -threshold 1`) on a very short query against one very short subject; for the shortest of these, a few more very short subjects (a few residues in all) change nothing. `tblastx` refuses such a search against a subject of fewer than 12 bases ([What LOSAT refuses](refusals.md#tblastx)).
 
 ### One-hit gapped starts past the end of a sequence
 
@@ -138,7 +138,7 @@ In `blastx -use_sw_tback` with `-sum_stats false` (or `-max_intron_length` 1–4
 
 ### `blastn -use_index true` with `-db_hard_mask`
 
-In `blastn -use_index true` with a MegaBLAST index and `-db_hard_mask`, LOSAT treats masked letters as non-matching and reports deterministic alignments in unmasked stretches across `-num_threads` (at the default `-window_size 0`, in LOSAT's tests, the rows of NCBI's search without the index; at a `-window_size` above 0 LOSAT keeps the index's seed choice). Unmasked sequences match NCBI unless a match runs into masked letters of the next indexed sequence; on masked sequences NCBI reports fewer, different or thread-varying rows.
+In `blastn -use_index true` with a MegaBLAST index and `-db_hard_mask`, LOSAT treats masked letters as non-matching and reports deterministic alignments in unmasked stretches across `-num_threads` (at the default `-window_size 0`, in LOSAT's tests, the rows of NCBI's search without the index with the same `-db_hard_mask`; at a `-window_size` above 0 LOSAT keeps the index's seed choice). Unmasked sequences match NCBI unless a match runs into masked letters of the next indexed sequence; on masked sequences NCBI reports fewer, different or thread-varying rows.
 
 ### `blastn -use_index true` with an index of only some volumes
 
@@ -237,7 +237,7 @@ When outputs can be written, output matches NCBI. On resource or write failures:
 
 ### Ignored NCBI C++ Toolkit environment variables
 
-LOSAT ignores `BLAST_USAGE_REPORT` (`NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT`, `[BLAST] BLAST_USAGE_REPORT`), `DIAG_*`, `ABORT_ON_THROW`, `DEBUG_STACK_TRACE_LEVEL`, `EXCEPTION_STACK_TRACE_LEVEL`, `NCBI_ABORT_ON_COBJECT_THROW`, `NCBI_ABORT_ON_NULL`, `LOG_TRUNCATE`, `LOG_NOCREATE`, `LOG_PERFLOGGING`, `THREAD_STACK_SIZE`, `GETURL_DEBUG` and `OBJMGR_*`: `.ncbirc` is read once at configuration load (as NCBI does with `BLAST_USAGE_REPORT=false`; also in default runs with a malformed `.ncbirc` or a symlink-directory registry file), `-html` does not write `REGISTRY: <path>` for `GETURL_DEBUG`, and default object-manager cache sizes apply. Unsupported registry entries like `[DEBUG] DIAG_POST_LEVEL` or `NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL` remain refused (exception 15; [Variables that LOSAT does not read](environment.md#variables-that-losat-does-not-read)).
+LOSAT ignores `BLAST_USAGE_REPORT` (`NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT`, `[BLAST] BLAST_USAGE_REPORT`), `DIAG_*`, `ABORT_ON_THROW`, `DEBUG_STACK_TRACE_LEVEL`, `EXCEPTION_STACK_TRACE_LEVEL`, `NCBI_ABORT_ON_COBJECT_THROW`, `NCBI_ABORT_ON_NULL`, `LOG_TRUNCATE`, `LOG_NOCREATE`, `LOG_PERFLOGGING`, `THREAD_STACK_SIZE`, `GETURL_DEBUG` and `OBJMGR_*`: `.ncbirc` is read once at configuration load (as NCBI does with `BLAST_USAGE_REPORT=false`; this differs from NCBI also in default runs, with `BLAST_USAGE_REPORT` unset, that have a malformed `.ncbirc` or a symlink-directory registry file), `-html` does not write `REGISTRY: <path>` for `GETURL_DEBUG`, and default object-manager cache sizes apply. Unsupported registry entries like `[DEBUG] DIAG_POST_LEVEL` or `NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL` remain refused (exception 15; [Variables that LOSAT does not read](environment.md#variables-that-losat-does-not-read)).
 
 ### Ignored `SERIAL_VERIFY_DATA_*` environment variables
 

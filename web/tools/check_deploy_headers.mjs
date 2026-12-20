@@ -2,19 +2,32 @@
 // Post-deploy HTTP header and 304 revalidation checks for LOSAT Web on Cloudflare Workers Static Assets.
 //
 // Reads `web/app/public/_headers` as the single source of truth for expected response headers and checks:
+//   0. With `--dist` (web-deploy.yml always passes it), the checks wait until the live `/` is the build of that
+//      dist: until it loads the module script(s) of the dist's `index.html` (Vite's `/assets/index-<hash>.js`,
+//      which the host never rewrites). For a few seconds after a deploy the host may still serve the previous
+//      version, whose engine files have other names; a site that still serves it after every attempt fails with
+//      a message that names the expected script.
 //   1. `GET /` returns 200 with every `/*` security/isolation header and `<div id="app">`.
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
 //   3. The main `/assets/*.js` bundle returns 200 with every header `_headers` gives it (immutable
 //      `Cache-Control` included), and conditional `If-None-Match` requests on `/`, that bundle, and
-//      `/engine/*.wasm` return `304 Not Modified` while still carrying COOP, COEP, CORP, and CSP
-//      (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP).
-//   4. Both `/engine/losat-web-{serial,threads}-*.wasm` modules return 200 with `application/wasm`,
-//      immutable `Cache-Control`, and all `/*` headers.
+//      both `/engine/*.wasm.gzip` files return `304 Not Modified` while still carrying COOP, COEP,
+//      CORP, and CSP (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP).
+//   4. Both engine files `/engine/losat-web-{serial,threads}-*.wasm.gzip` (each a module compressed
+//      with gzip, app/build/reactors.ts) return 200, asked for as a browser asks (it accepts gzip),
+//      with the Content-Type `_headers` gives them (the host knows no type for `.gzip`),
+//      no `Content-Encoding` (a browser would decompress the file before the engine loader,
+//      which decompresses it itself, and the engine would not load), and every
+//      header `_headers` gives them (immutable `Cache-Control` included); the body decompresses as
+//      gzip to a module whose SHA-256 starts with the 16 hex digits of the file's name and, with
+//      `--dist`, equals that of the module in the dist file of that name.
 //   5. Required public metadata and license files return 200, and an unknown path returns 404.
 
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
 
 const REVALIDATION_REQUIRED_HEADERS = [
@@ -33,8 +46,18 @@ const PUBLIC_FILES_TO_CHECK = [
   '/THIRD_PARTY_LICENSES_NPM.txt',
 ];
 
-const ENGINE_FILENAME_RE = /engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm/g;
+const ENGINE_FILENAME_RE = /engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm\.gzip/g;
+const ENGINE_PATH_RE = /^\/engine\/losat-web-(?:serial|threads)-([0-9a-f]{16})\.wasm\.gzip$/;
+/** What a browser sends: it would take a response compressed with any of these. */
+const BROWSER_ACCEPT_ENCODING = 'gzip, deflate, br, zstd';
 const SCRIPT_SRC_RE = /<script\b[^>]*\bsrc=["']([^"']+\.js)["']/gi;
+/**
+ * Attempts at `GET /` and the base of their linear backoff: waits of 2, 4, ..., 18 s, 90 s in all, so a new
+ * version that takes a minute or more to reach the host's edge is still checked, and a site that never shows it
+ * fails within about two minutes. A site that already serves it passes at the first attempt.
+ */
+const DEFAULT_RETRIES = 10;
+const DEFAULT_RETRY_DELAY_MS = 2000;
 
 function firstHttpsUrl(value) {
   if (typeof value === 'string') {
@@ -140,9 +163,18 @@ function discoverDistEnginePaths(distDir) {
   const engineDir = join(distDir, 'engine');
   if (!existsSync(engineDir)) return [];
   return readdirSync(engineDir)
-    .filter((name) => /^losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm$/.test(name))
+    .filter((name) => ENGINE_PATH_RE.test(`/engine/${name}`))
     .sort()
     .map((name) => `/engine/${name}`);
+}
+
+/** The SHA-256 of the module that gzip data `bytes` holds, or why it holds none. */
+function moduleDigest(bytes) {
+  try {
+    return { digest: createHash('sha256').update(gunzipSync(bytes)).digest('hex') };
+  } catch (error) {
+    return { why: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function discoverScriptPathsFromHtml(html) {
@@ -160,29 +192,80 @@ function discoverScriptPathsFromHtml(html) {
   return paths;
 }
 
-async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
+/** A request that got no complete answer: its message names the path and why (`cause`: the error of the request). */
+class RequestFailedError extends Error {}
+
+/**
+ * `GET` of `sitePath` on `baseUrl` with the request headers `headers`. The headers and the whole body of the answer
+ * are read under one deadline of `timeoutMs`, so that a host that stalls in the body fails like one that stalls before
+ * its headers. Returns `{ status, headers, body }` (`body`: a Buffer of the bytes read). A request that fails (no
+ * complete answer within `timeoutMs`, or a network error) throws a RequestFailedError `GET <sitePath>: <what failed>`,
+ * followed by ` (<its cause>)` when the error has one, so that undici's cause (ECONNRESET, ENOTFOUND, ...) is kept.
+ */
+async function getUnderDeadline(fetchImpl, baseUrl, sitePath, headers, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, redirect: 'manual', signal: controller.signal });
+    const response = await fetchImpl(`${baseUrl}${sitePath}`, { method: 'GET', headers, redirect: 'manual', signal: controller.signal });
+    const body = Buffer.from(await response.arrayBuffer());
+    return { status: response.status, headers: response.headers, body };
+  } catch (error) {
+    let what;
+    if (controller.signal.aborted) {
+      what = `no complete response within ${timeoutMs} ms`;
+    } else {
+      what = error instanceof Error ? error.message : String(error);
+      const cause = error instanceof Error ? error.cause : undefined;
+      if (cause !== undefined) {
+        // An AggregateError (every address of a host refused) may carry no message, only its code.
+        const why = cause instanceof Error ? cause.message || cause.code || cause.name : String(cause);
+        what = `${what} (${why})`;
+      }
+    }
+    throw new RequestFailedError(`GET ${sitePath}: ${what}`, { cause: error });
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs) {
+/** The live site did not serve the build of the dist at the last attempt. */
+class OtherBuildError extends Error {}
+
+/**
+ * Waits until `GET /` returns 200 and, when `build` (`{ indexPath, scripts }`) is given, until the page loads
+ * every module script of the dist's `index.html`, so that the checks see the build being deployed, not the version
+ * the host served before it. Returns the answer (as `getUnderDeadline` gives it) and its HTML.
+ */
+async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, build) {
+  const started = Date.now();
   let lastError;
+  let otherBuild;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
+    otherBuild = undefined;
     try {
-      const response = await fetchWithTimeout(fetchImpl, `${baseUrl}/`, { method: 'GET' }, timeoutMs);
-      if (response.status === 200) return response;
-      lastError = new Error(`GET / returned HTTP ${response.status}`);
+      const response = await getUnderDeadline(fetchImpl, baseUrl, '/', undefined, timeoutMs);
+      if (response.status === 200) {
+        const html = new TextDecoder().decode(response.body);
+        const live = discoverScriptPathsFromHtml(html);
+        const missing = (build?.scripts ?? []).filter((path) => !live.includes(path));
+        if (missing.length === 0) return { response, html };
+        otherBuild = { missing, live };
+      } else {
+        lastError = new Error(`GET / returned HTTP ${response.status}`);
+      }
     } catch (error) {
       lastError = error;
     }
     if (attempt < retries) {
       await new Promise((done) => setTimeout(done, retryDelayMs * attempt));
     }
+  }
+  if (otherBuild) {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    const loads = otherBuild.live.length > 0 ? `loads ${otherBuild.live.join(', ')}` : 'loads no module script';
+    throw new OtherBuildError(
+      `the live site does not serve the build of ${build.indexPath} after ${retries} attempts over ${seconds} s: GET / ${loads}, not ${otherBuild.missing.join(', ')}`,
+    );
   }
   throw lastError ?? new Error(`GET ${baseUrl}/ failed after ${retries} attempts`);
 }
@@ -192,12 +275,7 @@ async function checkRevalidation304(fetchImpl, baseUrl, sitePath, etag, expected
     errors.push(`${sitePath}: missing ETag header on 200 response (cannot test 304 revalidation)`);
     return;
   }
-  const response = await fetchWithTimeout(
-    fetchImpl,
-    `${baseUrl}${sitePath}`,
-    { method: 'GET', headers: { 'If-None-Match': etag } },
-    timeoutMs,
-  );
+  const response = await getUnderDeadline(fetchImpl, baseUrl, sitePath, { 'If-None-Match': etag }, timeoutMs);
   if (response.status !== 304) {
     errors.push(`${sitePath} (If-None-Match): expected HTTP 304, got ${response.status}`);
     return;
@@ -211,13 +289,15 @@ async function checkRevalidation304(fetchImpl, baseUrl, sitePath, etag, expected
 
 /**
  * Checks a live deployed LOSAT Web URL against `web/app/public/_headers`.
- * Returns `{ ok, url, errors, checkedPaths }`.
+ * Returns `{ ok, url, errors, checkedPaths }`. `/` is tried up to `retries` times (waitForRoot). After `/`, a
+ * request that fails (no complete answer within `timeoutMs`, or a network error) ends the check: the result is not
+ * ok, and its errors are those found so far followed by that request's error, which names its path and cause.
  */
 export async function checkDeployedSite(baseUrl, options = {}) {
   const normalizedBase = baseUrl.replace(/\/+$/, '');
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const retries = options.retries ?? 6;
-  const retryDelayMs = options.retryDelayMs ?? 2000;
+  const retries = options.retries ?? DEFAULT_RETRIES;
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const timeoutMs = options.timeoutMs ?? 15_000;
   const expectNoindex = Boolean(options.expectNoindex);
   const headersPath = options.headersPath ?? resolve('web/app/public/_headers');
@@ -227,18 +307,52 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   const errors = [];
   const checkedPaths = [];
 
-  // 1. Root document `/` (200 + headers + optional noindex + 304).
-  let rootResponse;
+  // 0. The build to check: the module script(s) of the dist's `index.html` name it.
+  let build;
+  if (distDir) {
+    const indexPath = join(distDir, 'index.html');
+    const scripts = existsSync(indexPath) ? discoverScriptPathsFromHtml(readFileSync(indexPath, 'utf8')) : [];
+    if (scripts.length === 0) {
+      return {
+        ok: false,
+        url: normalizedBase,
+        errors: [`${indexPath}: no module <script src="..."> names the build to check`],
+        checkedPaths,
+      };
+    }
+    build = { indexPath, scripts };
+  }
+
+  // 1. Root document `/` of that build (200 + headers + optional noindex + 304).
+  let root;
   try {
-    rootResponse = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs);
+    root = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs, build);
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
       url: normalizedBase,
-      errors: [`root reachability failed: ${error instanceof Error ? error.message : String(error)}`],
+      errors: [error instanceof OtherBuildError ? message : `root reachability failed: ${message}`],
       checkedPaths,
     };
   }
+  const context = { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths };
+  try {
+    await checkServedBuild(context);
+  } catch (error) {
+    if (!(error instanceof RequestFailedError)) throw error;
+    errors.push(error.message);
+  }
+  return { ok: errors.length === 0, url: normalizedBase, errors, checkedPaths };
+}
+
+/**
+ * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the bundle, the engine files, the
+ * public files and the 404 route. Adds what it finds to `errors`; a failed request throws (getUnderDeadline).
+ */
+async function checkServedBuild(context) {
+  const { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths } = context;
+  const { response: rootResponse, html: rootHtml } = root;
 
   checkedPaths.push('/');
   const rootExpected = pathHeaders('/', rules);
@@ -249,7 +363,6 @@ export async function checkDeployedSite(baseUrl, options = {}) {
       errors.push(`/: expected X-Robots-Tag containing "noindex" on preview URL, got ${JSON.stringify(robots)}`);
     }
   }
-  const rootHtml = await rootResponse.text();
   if (!rootHtml.includes('<div id="app">')) {
     errors.push('/: HTML body does not contain <div id="app">');
   }
@@ -271,13 +384,13 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   } else {
     const mainScript = scriptPaths[0];
     checkedPaths.push(mainScript);
-    const scriptResp = await fetchWithTimeout(fetchImpl, `${normalizedBase}${mainScript}`, { method: 'GET' }, timeoutMs);
+    const scriptResp = await getUnderDeadline(fetchImpl, normalizedBase, mainScript, undefined, timeoutMs);
     if (scriptResp.status !== 200) {
       errors.push(`${mainScript}: expected HTTP 200, got ${scriptResp.status}`);
     } else {
       const scriptExpected = pathHeaders(mainScript, rules);
       assertHeadersMatch(mainScript, scriptResp.headers, scriptExpected, errors);
-      const scriptText = await scriptResp.text();
+      const scriptText = new TextDecoder().decode(scriptResp.body);
       if (enginePaths.length === 0) {
         const discovered = new Set();
         for (const match of scriptText.matchAll(ENGINE_FILENAME_RE)) {
@@ -297,50 +410,73 @@ export async function checkDeployedSite(baseUrl, options = {}) {
     }
   }
 
-  // 3. Engine Wasm modules (`/engine/losat-web-{serial,threads}-*.wasm`: 200 + MIME + immutable + 304).
+  // 3. Engine files (`/engine/losat-web-{serial,threads}-*.wasm.gzip`: 200 + type + no Content-Encoding +
+  // immutable + the module's SHA-256 + 304).
   if (enginePaths.length < 2) {
-    errors.push(`expected 2 engine Wasm paths (serial and threads), found ${enginePaths.length}`);
+    errors.push(`expected 2 engine file paths (serial and threads), found ${enginePaths.length}`);
   }
   for (const enginePath of enginePaths) {
     checkedPaths.push(enginePath);
-    const headResp = await fetchWithTimeout(fetchImpl, `${normalizedBase}${enginePath}`, { method: 'HEAD' }, timeoutMs);
-    if (headResp.status !== 200) {
-      errors.push(`${enginePath} (HEAD): expected HTTP 200, got ${headResp.status}`);
+    const resp = await getUnderDeadline(
+      fetchImpl,
+      normalizedBase,
+      enginePath,
+      { 'Accept-Encoding': BROWSER_ACCEPT_ENCODING },
+      timeoutMs,
+    );
+    if (resp.status !== 200) {
+      errors.push(`${enginePath}: expected HTTP 200, got ${resp.status}`);
       continue;
     }
-    const contentType = headResp.headers.get('Content-Type') ?? '';
-    if (!contentType.toLowerCase().startsWith('application/wasm')) {
-      errors.push(`${enginePath}: expected Content-Type application/wasm, got ${JSON.stringify(contentType)}`);
+    const { 'Content-Type': expectedType, ...engineExpected } = pathHeaders(enginePath, rules);
+    const contentType = resp.headers.get('Content-Type') ?? '';
+    if (expectedType === undefined) {
+      errors.push(`${enginePath}: _headers gives the engine files no Content-Type`);
+    } else if (contentType.split(';')[0].trim().toLowerCase() !== expectedType.toLowerCase()) {
+      errors.push(`${enginePath}: expected Content-Type ${expectedType}, got ${JSON.stringify(contentType)}`);
     }
-    const engineExpected = pathHeaders(enginePath, rules);
-    assertHeadersMatch(enginePath, headResp.headers, engineExpected, errors);
-    const etag = headResp.headers.get('ETag');
-    if (etag) {
-      await checkRevalidation304(fetchImpl, normalizedBase, enginePath, etag, engineExpected, errors, timeoutMs);
+    const encoding = resp.headers.get('Content-Encoding');
+    if (encoding !== null && encoding.trim().toLowerCase() !== 'identity') {
+      errors.push(
+        `${enginePath}: served with Content-Encoding ${JSON.stringify(encoding)}: a browser decompresses such a file before the engine loader, which decompresses it itself, so the engine would not load`,
+      );
     }
+    assertHeadersMatch(enginePath, resp.headers, engineExpected, errors);
+    const served = moduleDigest(resp.body);
+    if (served.digest === undefined) {
+      errors.push(`${enginePath}: the body does not decompress as gzip (${served.why})`);
+    } else if (!served.digest.startsWith(ENGINE_PATH_RE.exec(enginePath)?.[1] ?? '-')) {
+      errors.push(`${enginePath}: the body decompresses to a module whose SHA-256 (${served.digest}) does not start with the digest in its name`);
+    } else if (distDir) {
+      const distFile = join(distDir, enginePath.slice(1));
+      const built = existsSync(distFile) ? moduleDigest(readFileSync(distFile)) : { why: 'no such file' };
+      if (built.digest === undefined) {
+        errors.push(`${enginePath}: the dist file ${distFile} holds no module to compare (${built.why})`);
+      } else if (built.digest !== served.digest) {
+        errors.push(`${enginePath}: the body decompresses to a module (SHA-256 ${served.digest}) other than the one in ${distFile} (SHA-256 ${built.digest})`);
+      }
+    }
+    await checkRevalidation304(fetchImpl, normalizedBase, enginePath, resp.headers.get('ETag'), engineExpected, errors, timeoutMs);
   }
 
   // 4. Required public metadata & license files.
   for (const publicPath of PUBLIC_FILES_TO_CHECK) {
     checkedPaths.push(publicPath);
-    const resp = await fetchWithTimeout(fetchImpl, `${normalizedBase}${publicPath}`, { method: 'GET' }, timeoutMs);
+    const resp = await getUnderDeadline(fetchImpl, normalizedBase, publicPath, undefined, timeoutMs);
     if (resp.status !== 200) {
       errors.push(`${publicPath}: expected HTTP 200, got ${resp.status}`);
       continue;
     }
     assertHeadersMatch(publicPath, resp.headers, pathHeaders(publicPath, rules), errors);
-    await resp.arrayBuffer();
   }
 
   // 5. Missing route returns 404 (confirms `notFoundHandling: "none"`).
   const missingPath = '/__losat_missing_probe__';
   checkedPaths.push(missingPath);
-  const missingResp = await fetchWithTimeout(fetchImpl, `${normalizedBase}${missingPath}`, { method: 'GET' }, timeoutMs);
+  const missingResp = await getUnderDeadline(fetchImpl, normalizedBase, missingPath, undefined, timeoutMs);
   if (missingResp.status !== 404) {
     errors.push(`${missingPath}: expected HTTP 404, got ${missingResp.status}`);
   }
-
-  return { ok: errors.length === 0, url: normalizedBase, errors, checkedPaths };
 }
 
 function parseCliArgs(argv) {
@@ -353,7 +489,7 @@ function parseCliArgs(argv) {
     dist: undefined,
     headers: 'web/app/public/_headers',
     expectNoindex: false,
-    retries: 6,
+    retries: DEFAULT_RETRIES,
     timeoutMs: 15_000,
     writeUrlFile: undefined,
   };
@@ -419,13 +555,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     writeFileSync(resolve(cli.writeUrlFile), `${targetUrl}\n`, 'utf8');
   }
 
-  const result = await checkDeployedSite(targetUrl, {
-    headersPath: resolve(cli.headers),
-    distDir: cli.dist ? resolve(cli.dist) : undefined,
-    expectNoindex: cli.expectNoindex,
-    retries: cli.retries,
-    timeoutMs: cli.timeoutMs,
-  });
+  let result;
+  try {
+    result = await checkDeployedSite(targetUrl, {
+      headersPath: resolve(cli.headers),
+      distDir: cli.dist ? resolve(cli.dist) : undefined,
+      expectNoindex: cli.expectNoindex,
+      retries: cli.retries,
+      timeoutMs: cli.timeoutMs,
+    });
+  } catch (error) {
+    console.error(`ERROR: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
 
   console.log(`Checked ${result.checkedPaths.length} endpoints on ${result.url}`);
   if (!result.ok) {
@@ -434,5 +576,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     }
     process.exit(1);
   }
-  console.log(`OK: all headers, 304 revalidation, Wasm assets, and 404 checks passed on ${result.url}`);
+  console.log(`OK: all headers, 304 revalidation, engine files (gzip, no Content-Encoding, module SHA-256), and 404 checks passed on ${result.url}`);
 }

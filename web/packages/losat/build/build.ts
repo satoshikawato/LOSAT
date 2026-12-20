@@ -4,8 +4,10 @@
 //   hooks of the Engine worker defined as false, as LOSAT Web's build defines them
 //   (src/test-hooks.d.ts; web/app/vite.config.ts);
 // - the two reactors of LOSAT_WEB_REACTORS (web/adapter/tools/build_reactors.py's output), read
-//   and guarded by build/reactors.ts as LOSAT Web's build reads them, with their identity record
-//   (reactors/artifacts.json) and reactors/index.js, which gives their URLs and digests as
+//   and guarded by build/reactors.ts as LOSAT Web's build reads them, each as the gzip file that
+//   engineFile makes of it, as LOSAT Web's build writes it (reactors/losat-web-<kind>.wasm.gzip;
+//   loadReactor decompresses it), with their identity record (reactors/artifacts.json) and
+//   reactors/index.js, which gives the files' URLs and the modules' digests and sizes as
 //   ENGINE_ASSETS;
 // - abi.json: the package's version, the engine's version (LOSAT/Cargo.toml; the package's
 //   version must be the same) and the ABI version that the serial reactor reports
@@ -20,7 +22,7 @@ import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { REACTOR_KINDS, REACTORS_ENV, readReactors, type ReactorBytes } from './reactors.ts';
+import { engineFile, REACTOR_KINDS, REACTORS_ENV, readReactors, type EngineFile } from './reactors.ts';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 const DIST = join(PACKAGE, 'dist');
@@ -94,9 +96,10 @@ function defineTestHooks(): number {
   return replaced;
 }
 
-function assetSource(kind: string, reactor: ReactorBytes): string {
+/** The asset of an engine file: the URL is the file's; the SHA-256 and the size are the module's, the bytes that compile. */
+function assetSource(kind: string, reactor: EngineFile): string {
   const fields = [
-    `url: new URL('./losat-web-${kind}.wasm', import.meta.url).href`,
+    `url: new URL('./${reactor.name}', import.meta.url).href`,
     `sha256: '${reactor.sha256}'`,
     `size: ${reactor.bytes.length}`,
     `artifactSha256: '${reactor.artifactSha256}'`,
@@ -124,14 +127,15 @@ export async function build(env: NodeJS.ProcessEnv = process.env): Promise<void>
 
   const at = join(DIST, 'reactors');
   mkdirSync(at, { recursive: true });
-  for (const kind of REACTOR_KINDS) writeFileSync(join(at, `losat-web-${kind}.wasm`), reactors[kind].bytes);
+  const files = { serial: engineFile('serial', reactors.serial), threads: engineFile('threads', reactors.threads) };
+  for (const kind of REACTOR_KINDS) writeFileSync(join(at, files[kind].name), files[kind].file);
   // The record of build_reactors.py as it wrote it (its digests are those of the artifacts, before the guard).
   copyFileSync(join(reactors.dir, 'artifacts.json'), join(at, 'artifacts.json'));
   writeFileSync(
     join(at, 'index.js'),
-    '// The two reactors of this package (written by build/build.ts). A bundler that follows\n' +
-      '// `new URL(..., import.meta.url)` copies the modules into its build.\n' +
-      `export const ENGINE_ASSETS = Object.freeze({\n${REACTOR_KINDS.map((kind) => assetSource(kind, reactors[kind])).join('')}});\n`,
+    '// The two reactors of this package (written by build/build.ts), each compressed with gzip. A bundler that\n' +
+      '// follows `new URL(..., import.meta.url)` copies the files into its build.\n' +
+      `export const ENGINE_ASSETS = Object.freeze({\n${REACTOR_KINDS.map((kind) => assetSource(kind, files[kind])).join('')}});\n`,
   );
   writeFileSync(
     join(at, 'index.d.ts'),
@@ -158,7 +162,7 @@ export async function build(env: NodeJS.ProcessEnv = process.env): Promise<void>
       './domain': entry('domain/index'),
       './ports': entry('ports/index'),
       './reactors': entry('reactors/index'),
-      './reactors/*.wasm': './reactors/*.wasm',
+      './reactors/*.wasm.gzip': './reactors/*.wasm.gzip',
       './reactors/artifacts.json': './reactors/artifacts.json',
       './abi.json': './abi.json',
     },

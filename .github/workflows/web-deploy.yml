@@ -6,8 +6,9 @@ name: Web deploy
 #
 # Deployment is strictly manual (`workflow_dispatch`, matching `manual.yml`):
 #  - `target: dry-run` (default): builds the real Wasm reactors and `web/app/dist/`, runs the
-#    pre-deploy bundle checks (`check_web_dist.mjs`: real Wasm present, < 25 MiB per file,
-#    `_headers` sync, no build-machine path leaks), and uploads nothing.
+#    pre-deploy bundle checks (`check_web_dist.mjs`: both engine modules present as
+#    `engine/*.wasm.gzip` that decompress to the named module, < 25 MiB per stored file, `_headers`
+#    sync, no build-machine path leaks), and uploads nothing.
 #  - `target: preview`: runs the same build and checks, deploys an isolated Worker Preview with
 #    `cf previews deploy ../app/dist --preview-name <preview_name>`, and runs post-deploy HTTP
 #    and `304 Not Modified` header checks (`check_deploy_headers.mjs --expect-noindex`) against
@@ -35,6 +36,8 @@ on:
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
       - "web/app/build/headers.ts"
+      - "web/app/build/reactors.ts"
+      - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
   push:
     branches: [dev, main]
@@ -45,6 +48,8 @@ on:
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
       - "web/app/build/headers.ts"
+      - "web/app/build/reactors.ts"
+      - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
   workflow_dispatch:
     inputs:
@@ -270,5 +275,5 @@ jobs:
             echo "### LOSAT Web deploy (${DEPLOY_TARGET})"
             echo ""
             echo "- URL: ${DEPLOY_URL}"
-            echo "- Headers (immutable main \`/assets/*.js\` bundle and \`/engine/*.wasm\`), 304 revalidation, license texts, and 404 checks passed."
+            echo "- Headers (immutable main \`/assets/*.js\` bundle and \`/engine/*.wasm.gzip\` stored as gzip, not Content-Encoding), 304 revalidation, license texts, and 404 checks passed."
           } >> "$GITHUB_STEP_SUMMARY"

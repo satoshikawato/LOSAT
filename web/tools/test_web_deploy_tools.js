@@ -9,12 +9,14 @@
 
 const assert = require('node:assert/strict');
 const { execFile, spawnSync } = require('node:child_process');
-const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { createHash, randomBytes } = require('node:crypto');
+const { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const test = require('node:test');
 const { promisify } = require('node:util');
+const { gzipSync } = require('node:zlib');
 
 const execFileAsync = promisify(execFile);
 
@@ -22,12 +24,69 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
 const WORKFLOW_PATH = join(REPO_ROOT, '.github', 'workflows', 'web-deploy.yml');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
-const SERIAL_WASM = 'losat-web-serial-0123456789abcdef.wasm';
-const THREADS_WASM = 'losat-web-threads-fedcba9876543210.wasm';
+const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+const BUNDLE = 'assets/index-B2QqZQDy.js';
 
 const headersToolPromise = import('../app/build/headers.ts');
 const distToolPromise = import('./check_web_dist.mjs');
 const deployToolPromise = import('./check_deploy_headers.mjs');
+const reactorsToolPromise = import('../app/build/reactors.ts');
+
+/** The build's reactorFile (app/build/reactors.ts), set before the tests. */
+let buildReactorFile;
+/** The engine files of the test dist and the mock site, by kind (engineFixture), set before the tests. */
+const ENGINES = {};
+/** Their names in engine/. */
+let SERIAL_GZ;
+let THREADS_GZ;
+
+test.before(async () => {
+  buildReactorFile = (await reactorsToolPromise).reactorFile;
+  ENGINES.serial = engineFixture('serial', Buffer.concat([WASM_HEADER, Buffer.from('the serial module')]));
+  ENGINES.threads = engineFixture('threads', Buffer.concat([WASM_HEADER, Buffer.from('the threaded module')]));
+  SERIAL_GZ = ENGINES.serial.name;
+  THREADS_GZ = ENGINES.threads.name;
+});
+
+function sha256Hex(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
+ * The engine file that the build writes for `module`: `name`, its name in engine/ (with the first 16 hex digits of the
+ * module's SHA-256), and `file`, the module compressed with gzip.
+ */
+function engineFixture(kind, module) {
+  const sha256 = sha256Hex(module);
+  const built = buildReactorFile(kind, { bytes: module, sha256, artifactSha256: sha256 });
+  assert.equal(built.path, `engine/${built.name}`);
+  return { name: built.name, file: Buffer.from(built.file), module };
+}
+
+/** Writes the JS bundle of the test dist: it names the two engine files, after `prefix`. */
+function writeBundle(distDir, serialName, threadsName, prefix = '') {
+  writeFileSync(
+    join(distDir, BUNDLE),
+    `${prefix}export const ENGINE_ASSETS = { serial: { url: "/engine/${serialName}" }, threads: { url: "/engine/${threadsName}" } };\n`,
+  );
+}
+
+/**
+ * Puts `file` into the test dist's engine/ as `name` in place of the engine file of `kind`, and names it in the JS
+ * bundle. Returns `name`.
+ */
+function replaceEngine(distDir, kind, name, file) {
+  const engineDir = join(distDir, 'engine');
+  for (const entry of readdirSync(engineDir)) {
+    if (entry.startsWith(`losat-web-${kind}-`)) rmSync(join(engineDir, entry));
+  }
+  writeFileSync(join(engineDir, name), file);
+  const names = Object.fromEntries(
+    ['serial', 'threads'].map((k) => [k, readdirSync(engineDir).find((entry) => entry.startsWith(`losat-web-${k}-`))]),
+  );
+  writeBundle(distDir, names.serial, names.threads);
+  return name;
+}
 
 function makeValidDist(baseDir, requiredFiles) {
   const distDir = join(baseDir, 'dist');
@@ -48,13 +107,9 @@ function makeValidDist(baseDir, requiredFiles) {
     }
   }
 
-  const wasmHeader = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
-  writeFileSync(join(distDir, 'engine', SERIAL_WASM), wasmHeader);
-  writeFileSync(join(distDir, 'engine', THREADS_WASM), wasmHeader);
-  writeFileSync(
-    join(distDir, 'assets', 'index-B2QqZQDy.js'),
-    `export const ENGINE_ASSETS = { serial: { url: "/engine/${SERIAL_WASM}" }, threads: { url: "/engine/${THREADS_WASM}" } };\n`,
-  );
+  writeFileSync(join(distDir, 'engine', SERIAL_GZ), ENGINES.serial.file);
+  writeFileSync(join(distDir, 'engine', THREADS_GZ), ENGINES.threads.file);
+  writeBundle(distDir, SERIAL_GZ, THREADS_GZ);
   return distDir;
 }
 
@@ -119,17 +174,62 @@ test('checkWebDist passes on a complete real-engine dist bundle', async () => {
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
     // Wasm binaries may hold static upstream version strings, which must not false-fail,
     // while actual caller-supplied build-machine paths are rejected.
-    writeFileSync(
-      join(distDir, 'engine', SERIAL_WASM),
-      Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]), Buffer.from('/home/tomcat/static')]),
-    );
+    const serial = engineFixture('serial', Buffer.concat([WASM_HEADER, Buffer.from('/home/tomcat/static')]));
+    replaceEngine(distDir, 'serial', serial.name, serial.file);
     const result = checkWebDist(distDir, {
       headersPath: SOURCE_HEADERS,
       forbidPaths: ['/home/ci-runner/work/LOSAT'],
     });
     assert.equal(result.ok, true, result.errors.join('\n'));
-    assert.equal(result.engineFiles.serial, `engine/${SERIAL_WASM}`);
-    assert.equal(result.engineFiles.threads, `engine/${THREADS_WASM}`);
+    assert.equal(result.engineFiles.serial, `engine/${serial.name}`);
+    assert.equal(result.engineFiles.threads, `engine/${THREADS_GZ}`);
+    assert.deepEqual(result.engineModules, {
+      serial: { rel: `engine/${serial.name}`, moduleSize: serial.module.length },
+      threads: { rel: `engine/${THREADS_GZ}`, moduleSize: ENGINES.threads.module.length },
+    });
+  });
+});
+
+test('checkWebDist wants each engine module compressed with gzip under the digest of the module', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  const check = (distDir) => checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const digest = sha256Hex(ENGINES.serial.module).slice(0, 16);
+
+    // A module that is not compressed, beside the engine files.
+    const plain = `losat-web-serial-${digest}.wasm`;
+    writeFileSync(join(distDir, 'engine', plain), ENGINES.serial.module);
+    const withPlain = check(distDir);
+    assert.equal(withPlain.ok, false);
+    assert.deepEqual(withPlain.errors, [
+      `dist/engine/${plain} is not an engine file of this build (losat-web-<serial|threads>-<16 hex>.wasm.gzip)`,
+    ]);
+    rmSync(join(distDir, 'engine', plain));
+    assert.equal(check(distDir).ok, true);
+
+    // A file under another module's name.
+    const other = 'losat-web-serial-0123456789abcdef.wasm.gzip';
+    replaceEngine(distDir, 'serial', other, ENGINES.serial.file);
+    const misnamed = check(distDir);
+    assert.equal(misnamed.ok, false);
+    assert.deepEqual(misnamed.errors, [
+      `engine/${other} holds a module whose SHA-256 (${sha256Hex(ENGINES.serial.module)}) does not start with the digest in its name`,
+    ]);
+
+    // The module itself, the module of another file, and gzip data cut short, each under the module's name.
+    for (const [file, why] of [
+      [ENGINES.serial.module, 'is not gzip data (it does not start with the gzip magic bytes)'],
+      [gzipSync(Buffer.from('not a module')), 'does not decompress to a WebAssembly module (no WebAssembly magic header)'],
+      [ENGINES.serial.file.subarray(0, ENGINES.serial.file.length - 4), 'does not decompress as gzip ('],
+    ]) {
+      replaceEngine(distDir, 'serial', SERIAL_GZ, file);
+      const result = check(distDir);
+      assert.equal(result.ok, false);
+      assert.equal(result.errors.length, 1, result.errors.join('\n'));
+      assert.ok(result.errors[0].startsWith(`engine/${SERIAL_GZ} ${why}`), result.errors[0]);
+      assert.equal(result.engineModules.serial, null);
+    }
   });
 });
 
@@ -144,31 +244,39 @@ test('checkWebDist rejects FakeEngine builds without real Wasm reactors', async 
   });
 });
 
-test('checkWebDist enforces single-file size limit and warns at >= 85%', async () => {
+test('checkWebDist enforces single-file size limit on the engine files as stored and warns at >= 85%', async () => {
   const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
   withTempDir((dir) => {
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
-    // The limits follow the test module's size, which stays four times the largest other file of
-    // the test dist (`_headers`, which grows with its comments), so only the module reaches them.
-    const wasmBytes = 4 * readFileSync(SOURCE_HEADERS).length;
-    writeFileSync(
-      join(distDir, 'engine', THREADS_WASM),
-      Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d]), Buffer.alloc(wasmBytes - 4)]),
-    );
+    // The limits follow the test engine file's size, which stays four times the largest other file
+    // of the test dist (`_headers`, which grows with its comments), so only that file reaches them.
+    // Its module is random, so gzip cannot make the file smaller than the module.
+    const moduleBytes = 4 * readFileSync(SOURCE_HEADERS).length;
+    const threads = engineFixture('threads', Buffer.concat([WASM_HEADER, randomBytes(moduleBytes - WASM_HEADER.length)]));
+    replaceEngine(distDir, 'threads', threads.name, threads.file);
+    const fileBytes = threads.file.length;
+    assert.ok(fileBytes > moduleBytes);
 
-    // The module at 90 % of the limit: warned, not failed.
-    const warned = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: Math.ceil(wasmBytes / 0.9) });
+    // The file at 90 % of the limit: warned, not failed.
+    const warned = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: Math.ceil(fileBytes / 0.9) });
     assert.equal(warned.ok, true, warned.errors.join('\n'));
     assert.equal(warned.warnings.length, 1, warned.warnings.join('\n'));
-    assert.ok(warned.warnings[0].startsWith(`engine/${THREADS_WASM} is `), warned.warnings[0]);
+    assert.ok(warned.warnings[0].startsWith(`engine/${threads.name} is `), warned.warnings[0]);
 
-    // One byte over the limit: failed.
-    const failed = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: wasmBytes - 1 });
+    // One byte over the limit: failed, also when the module alone would be within it.
+    const failed = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: fileBytes - 1 });
     assert.equal(failed.ok, false);
-    assert.deepEqual(
-      failed.errors.filter((e) => e.includes('exceeding limit')).map((e) => e.split(' ')[0]),
-      [`engine/${THREADS_WASM}`],
-    );
+    assert.ok(moduleBytes <= fileBytes - 1);
+    assert.deepEqual(failed.errors, [
+      `engine/${threads.name} is ${fileBytes} bytes (${(fileBytes / (1024 * 1024)).toFixed(2)} MiB), exceeding the per-file limit of ${fileBytes - 1} bytes (${((fileBytes - 1) / (1024 * 1024)).toFixed(2)} MiB)`,
+    ]);
+
+    // A module over the limit whose file is under it: the host takes the file.
+    const zeros = engineFixture('threads', Buffer.concat([WASM_HEADER, Buffer.alloc(moduleBytes - WASM_HEADER.length)]));
+    replaceEngine(distDir, 'threads', zeros.name, zeros.file);
+    const compressed = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: moduleBytes - 1 });
+    assert.equal(compressed.ok, true, compressed.errors.join('\n'));
+    assert.equal(compressed.engineModules.threads.moduleSize, moduleBytes);
   });
 });
 
@@ -177,22 +285,20 @@ test('checkWebDist catches _headers drift and leaked build-machine paths in JS a
   withTempDir((dir) => {
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
     writeFileSync(join(distDir, '_headers'), '/*\n  X-Content-Type-Options: nosniff\n');
-    writeFileSync(
-      join(distDir, 'assets', 'index-B2QqZQDy.js'),
-      `const leaked = "/home/runner/work/LOSAT/LOSAT/src/main.rs"; const a = "/engine/${SERIAL_WASM}"; const b = "/engine/${THREADS_WASM}";\n`,
-    );
-    writeFileSync(
-      join(distDir, 'engine', THREADS_WASM),
-      Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]), Buffer.from('/home/runner/work/LOSAT')]),
-    );
+    // The path is in the module, which the engine file holds compressed: it shows only decompressed.
+    const leakedPath = '/home/runner/work/LOSAT';
+    const threads = engineFixture('threads', Buffer.concat([WASM_HEADER, Buffer.from(leakedPath)]));
+    assert.ok(!threads.file.includes(Buffer.from(leakedPath)));
+    replaceEngine(distDir, 'threads', threads.name, threads.file);
+    writeBundle(distDir, SERIAL_GZ, threads.name, 'const leaked = "/home/runner/work/LOSAT/LOSAT/src/main.rs"; ');
     const result = checkWebDist(distDir, {
       headersPath: SOURCE_HEADERS,
-      forbidPaths: ['/home/runner/work/LOSAT'],
+      forbidPaths: [leakedPath],
     });
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('dist/_headers differs')));
     assert.ok(result.errors.some((e) => e.includes('build-machine path leaked into assets/index-B2QqZQDy.js')));
-    assert.ok(result.errors.some((e) => e.includes(`build-machine path leaked into engine/${THREADS_WASM}`)));
+    assert.ok(result.errors.includes(`build-machine path leaked into engine/${threads.name}: ${leakedPath}`));
   });
 });
 
@@ -203,7 +309,7 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
     const refseqSentence = 'NCBI places no restrictions on the use of RefSeq (ncbi.nlm.nih.gov/home/about/policies).';
     writeFileSync(
       join(distDir, 'assets', 'index-B2QqZQDy.js'),
-      `export const note = ${JSON.stringify(refseqSentence)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_WASM}", threads: "/engine/${THREADS_WASM}" };\n`,
+      `export const note = ${JSON.stringify(refseqSentence)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_GZ}", threads: "/engine/${THREADS_GZ}" };\n`,
     );
     const clean = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
     assert.equal(clean.ok, true, clean.errors.join('\n'));
@@ -217,7 +323,7 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
     ]) {
       writeFileSync(
         join(distDir, 'assets', 'index-B2QqZQDy.js'),
-        `export const leaked = ${JSON.stringify(leakedPath)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_WASM}", threads: "/engine/${THREADS_WASM}" };\n`,
+        `export const leaked = ${JSON.stringify(leakedPath)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_GZ}", threads: "/engine/${THREADS_GZ}" };\n`,
       );
       const leaked = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
       assert.equal(leaked.ok, false, `expected leak detection for ${leakedPath}`);
@@ -282,12 +388,20 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     assert.ok(unhashed.errors.some((e) => e.includes('marks assets/logo.png immutable')));
     rmSync(join(distDir, 'assets', 'logo.png'));
 
+    // A digest comes before one extension (Vite's) or before `.wasm.gzip` (the engine files'): eight
+    // letters before two other extensions are a word, not a digest.
+    writeFileSync(join(distDir, 'assets', 'notes-handbook.tar.gz'), 'gz');
+    const twoExtensions = checkWebDist(distDir);
+    assert.equal(twoExtensions.ok, false);
+    assert.ok(twoExtensions.errors.some((e) => e.includes('marks assets/notes-handbook.tar.gz immutable')));
+    rmSync(join(distDir, 'assets', 'notes-handbook.tar.gz'));
+
     writeFileSync(join(distDir, '_headers'), source.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
     const everything = checkWebDist(distDir);
     assert.equal(everything.ok, false);
     assert.ok(everything.errors.includes('dist/_headers must not mark / immutable'));
     assert.ok(everything.errors.some((e) => e.includes('marks index.html immutable')));
-    assert.ok(!everything.errors.some((e) => e.includes(`marks engine/${SERIAL_WASM}`) || e.includes('marks assets/index-')));
+    assert.ok(!everything.errors.some((e) => e.includes('marks engine/') || e.includes('marks assets/index-')));
   });
 });
 
@@ -393,18 +507,19 @@ async function withMockSite(options, fn) {
     [
       '/assets/index-B2QqZQDy.js',
       {
-        body: `export const assets = ["/engine/${SERIAL_WASM}", "/engine/${THREADS_WASM}"];`,
+        body: `export const assets = ["/engine/${SERIAL_GZ}", "/engine/${THREADS_GZ}"];`,
         contentType: 'application/javascript; charset=utf-8',
         etag: '"js-v1"',
       },
     ],
+    // As the site serves an engine file: as it is, typed application/gzip by `_headers`, without Content-Encoding.
     [
-      `/engine/${SERIAL_WASM}`,
-      { body: Buffer.from([0x00, 0x61, 0x73, 0x6d]), contentType: 'application/wasm', etag: '"serial-v1"' },
+      `/engine/${SERIAL_GZ}`,
+      { body: options.serialBody ?? ENGINES.serial.file, contentType: options.engineType ?? 'application/gzip', etag: '"serial-v1"' },
     ],
     [
-      `/engine/${THREADS_WASM}`,
-      { body: Buffer.from([0x00, 0x61, 0x73, 0x6d]), contentType: 'application/wasm', etag: '"threads-v1"' },
+      `/engine/${THREADS_GZ}`,
+      { body: ENGINES.threads.file, contentType: options.engineType ?? 'application/gzip', etag: '"threads-v1"' },
     ],
     ['/manifest.webmanifest', { body: '{}', contentType: 'application/manifest+json', etag: '"mf-v1"' }],
     ['/favicon.svg', { body: '<svg/>', contentType: 'image/svg+xml', etag: '"fav-v1"' }],
@@ -413,19 +528,40 @@ async function withMockSite(options, fn) {
     ['/THIRD_PARTY_LICENSES.txt', { body: 'licenses', contentType: 'text/plain', etag: '"tpl-v1"' }],
     ['/THIRD_PARTY_LICENSES_NPM.txt', { body: 'npm', contentType: 'text/plain', etag: '"npm-v1"' }],
   ]);
+  // As a host serves for a few seconds after a deploy: the previous version, whose root loads another bundle and
+  // which has none of the new engine files, for the first `options.olderRoots` requests of `/` (Infinity: always).
+  const site = { rootRequests: 0, requests: [] };
+  const olderRoot = {
+    body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-0ldBu1ld.js"></script></body></html>',
+    contentType: 'text/html; charset=utf-8',
+    etag: '"root-v0"',
+  };
 
   const server = createServer((req, res) => {
     const reqPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
-    const entry = routes.get(reqPath);
+    site.requests.push(reqPath);
+    const older = site.rootRequests < (options.olderRoots ?? 0);
+    if (reqPath === '/' && req.headers['if-none-match'] === undefined) site.rootRequests += 1;
+    let entry = routes.get(reqPath);
+    if (older && reqPath === '/') entry = olderRoot;
+    else if (older && reqPath.startsWith('/engine/')) entry = undefined;
     if (!entry) {
       res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
       res.end('Not found');
       return;
     }
+    // A host that drops the connection on an engine file before it answers.
+    if (options.resetEngine && reqPath.startsWith('/engine/')) {
+      req.socket.destroy();
+      return;
+    }
 
     const headers = { ...pathHeaders(reqPath, rules), 'Content-Type': entry.contentType, ETag: entry.etag };
     if (options.sendNoindex) headers['X-Robots-Tag'] = 'noindex';
-    if (options.dropWasmImmutable && reqPath.startsWith('/engine/')) delete headers['Cache-Control'];
+    if (options.dropEngineImmutable && reqPath.startsWith('/engine/')) delete headers['Cache-Control'];
+    if (options.dropEngineEtag && reqPath.startsWith('/engine/')) delete headers.ETag;
+    // A host that marks the file compressed for the transfer (as it would a `.wasm` that it compressed itself).
+    if (options.engineContentEncoding && reqPath.startsWith('/engine/')) headers['Content-Encoding'] = options.engineContentEncoding;
     if (options.dropAssetsImmutable && reqPath.startsWith('/assets/')) delete headers['Cache-Control'];
 
     if (req.headers['if-none-match'] === entry.etag) {
@@ -440,23 +576,37 @@ async function withMockSite(options, fn) {
     res.writeHead(200, headers);
     if (req.method === 'HEAD') {
       res.end();
+    } else if (reqPath === options.stallBody) {
+      // A host that sends the headers and the first bytes of the body, then nothing more. After 3 s it drops the
+      // connection, so that a check that no longer meets its deadline fails the test instead of keeping it alive.
+      res.write(Buffer.from(entry.body).subarray(0, 8));
+      const drop = setTimeout(() => res.destroy(), 3000);
+      res.on('close', () => clearTimeout(drop));
     } else {
       res.end(entry.body);
     }
   });
 
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  // Closed also when the test `options.testContext` ends, so that a test that times out in `fn` does not keep the
+  // process alive.
+  options.testContext?.after(() => {
+    server.closeAllConnections();
+    if (server.listening) server.close();
+  });
   const addr = server.address();
   const baseUrl = `http://127.0.0.1:${addr.port}`;
   try {
-    return await fn(baseUrl);
+    return await fn(baseUrl, site);
   } finally {
+    server.closeAllConnections();
     await new Promise((done) => server.close(done));
   }
 }
 
 test('checkDeployedSite passes against a compliant server (including 304 and noindex)', async () => {
   const { checkDeployedSite } = await deployToolPromise;
+  const { REQUIRED_DIST_FILES } = await distToolPromise;
   await withMockSite({ sendNoindex: true }, async (url) => {
     const result = await checkDeployedSite(url, {
       headersPath: SOURCE_HEADERS,
@@ -465,12 +615,244 @@ test('checkDeployedSite passes against a compliant server (including 304 and noi
       retryDelayMs: 10,
     });
     assert.equal(result.ok, true, result.errors.join('\n'));
+    assert.ok(result.checkedPaths.includes(`/engine/${SERIAL_GZ}`) && result.checkedPaths.includes(`/engine/${THREADS_GZ}`));
+
+    // The engine files of a dist that the site serves.
+    const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-dist-'));
+    try {
+      const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+      const withDist = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, distDir, retries: 1, retryDelayMs: 10 });
+      assert.equal(withDist.ok, true, withDist.errors.join('\n'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('checkDeployedSite wants each engine file as built: its module, gzip without Content-Encoding, its type', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const { REQUIRED_DIST_FILES } = await distToolPromise;
+  const check = (url, distDir) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, distDir, retries: 1, retryDelayMs: 10 });
+  const serialPath = `/engine/${SERIAL_GZ}`;
+  const engineErrors = (result) => result.errors.filter((e) => e.startsWith('/engine/'));
+
+  // A body that holds another module than the name says.
+  const otherModule = Buffer.concat([WASM_HEADER, Buffer.from('another module')]);
+  await withMockSite({ serialBody: engineFixture('serial', otherModule).file }, async (url) => {
+    assert.deepEqual(engineErrors(await check(url)), [
+      `${serialPath}: the body decompresses to a module whose SHA-256 (${sha256Hex(otherModule)}) does not start with the digest in its name`,
+    ]);
+  });
+
+  // A dist whose file of that name holds another module than the site serves.
+  await withMockSite({}, async (url) => {
+    const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-dist-'));
+    try {
+      const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+      writeFileSync(join(distDir, 'engine', SERIAL_GZ), engineFixture('serial', otherModule).file);
+      const distFile = join(distDir, 'engine', SERIAL_GZ);
+      assert.deepEqual(engineErrors(await check(url, distDir)), [
+        `${serialPath}: the body decompresses to a module (SHA-256 ${sha256Hex(ENGINES.serial.module)}) other than the one in ${distFile} (SHA-256 ${sha256Hex(otherModule)})`,
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // A host that marks the files `Content-Encoding: gzip`: a client takes the gzip off, as a browser would.
+  await withMockSite({ engineContentEncoding: 'gzip' }, async (url) => {
+    const errors = engineErrors(await check(url));
+    for (const path of [serialPath, `/engine/${THREADS_GZ}`]) {
+      assert.ok(errors.some((e) => e.startsWith(`${path}: served with Content-Encoding "gzip"`)), errors.join('\n'));
+      assert.ok(errors.some((e) => e.startsWith(`${path}: the body does not decompress as gzip`)), errors.join('\n'));
+    }
+  });
+
+  // A `_headers` that gives the engine files no type (Cloudflare gives a `.gzip` name none of its own).
+  await withMockSite({}, async (url) => {
+    const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-headers-'));
+    try {
+      const headersPath = join(dir, '_headers');
+      const source = readFileSync(SOURCE_HEADERS, 'utf8');
+      const untyped = source.replace(/^  Content-Type: application\/gzip\n/m, '');
+      assert.notEqual(untyped, source);
+      writeFileSync(headersPath, untyped);
+      const result = await checkDeployedSite(url, { headersPath, retries: 1, retryDelayMs: 10 });
+      assert.deepEqual(engineErrors(result), [
+        `${serialPath}: _headers gives the engine files no Content-Type`,
+        `/engine/${THREADS_GZ}: _headers gives the engine files no Content-Type`,
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Another type than `_headers` gives (application/gzip), and no ETag to revalidate with.
+  await withMockSite({ engineType: 'application/wasm', dropEngineEtag: true }, async (url) => {
+    assert.deepEqual(engineErrors(await check(url)), [
+      `${serialPath}: expected Content-Type application/gzip, got "application/wasm"`,
+      `${serialPath}: missing ETag header on 200 response (cannot test 304 revalidation)`,
+      `/engine/${THREADS_GZ}: expected Content-Type application/gzip, got "application/wasm"`,
+      `/engine/${THREADS_GZ}: missing ETag header on 200 response (cannot test 304 revalidation)`,
+    ]);
+  });
+});
+
+test('checkDeployedSite waits until the live site serves the build of --dist, then checks that build', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const { REQUIRED_DIST_FILES } = await distToolPromise;
+  const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-dist-'));
+  try {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const check = (url, retries) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, distDir, retries, retryDelayMs: 1 });
+    const enginePaths = [`/engine/${SERIAL_GZ}`, `/engine/${THREADS_GZ}`];
+
+    // The previous version for the first three requests of `/`: its engine files are not there yet (404).
+    await withMockSite({ olderRoots: 3 }, async (url, site) => {
+      const result = await check(url, 5);
+      assert.equal(result.ok, true, result.errors.join('\n'));
+      assert.equal(site.rootRequests, 4);
+      for (const path of enginePaths) {
+        assert.ok(result.checkedPaths.includes(path), path);
+        // Every request of the engine file came after the fourth `/`, the first of the new build.
+        assert.ok(site.requests.indexOf(path) > site.requests.lastIndexOf('/'), site.requests.join(' '));
+      }
+    });
+
+    // A site that never serves the new build: no header check runs, and the message names the expected script.
+    await withMockSite({ olderRoots: Infinity }, async (url, site) => {
+      const result = await check(url, 3);
+      assert.equal(result.ok, false);
+      assert.equal(result.errors.length, 1, result.errors.join('\n'));
+      assert.match(
+        result.errors[0],
+        /^the live site does not serve the build of .*index\.html after 3 attempts over \d+ s: GET \/ loads \/assets\/index-0ldBu1ld\.js, not \/assets\/index-B2QqZQDy\.js$/,
+      );
+      assert.deepEqual(result.checkedPaths, []);
+      assert.deepEqual(site.requests, ['/', '/', '/']);
+    });
+
+    // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose
+    // bundle the site no longer has.
+    await withMockSite({ olderRoots: Infinity }, async (url) => {
+      const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+      assert.ok(result.errors.includes('/assets/index-0ldBu1ld.js: expected HTTP 200, got 404'), result.errors.join('\n'));
+    });
+
+    // A dist whose index.html loads no module script cannot name the build to wait for.
+    writeFileSync(join(distDir, 'index.html'), '<!doctype html><html><body><div id="app"></div></body></html>\n');
+    await withMockSite({}, async (url, site) => {
+      const result = await check(url, 3);
+      assert.deepEqual(result.errors, [`${join(distDir, 'index.html')}: no module <script src="..."> names the build to check`]);
+      assert.deepEqual(site.requests, []);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The timeout option of the test (10 s) fails a check that would wait for a stalled body without end.
+test('checkDeployedSite fails within timeoutMs on a body that stalls after its headers, naming the path', { timeout: 10_000 }, async (t) => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const timeoutMs = 200;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 2, retryDelayMs: 1, timeoutMs });
+  const timed = async (run) => {
+    const started = Date.now();
+    const outcome = await run();
+    return { outcome, ms: Date.now() - started };
+  };
+
+  // `/`: each attempt ends at the deadline, and the check fails once the attempts are spent.
+  await withMockSite({ stallBody: '/', testContext: t }, async (url, site) => {
+    const { outcome: result, ms } = await timed(() => check(url));
+    assert.deepEqual(result.errors, [`root reachability failed: GET /: no complete response within ${timeoutMs} ms`]);
+    assert.deepEqual(site.requests, ['/', '/']);
+    assert.ok(ms < 2 * timeoutMs + 2000, `${ms} ms`);
+  });
+
+  // An engine file: the check ends at its request, which it reports as an error.
+  const enginePath = `/engine/${SERIAL_GZ}`;
+  const message = `GET ${enginePath}: no complete response within ${timeoutMs} ms`;
+  await withMockSite({ stallBody: enginePath, testContext: t }, async (url) => {
+    const { outcome: result, ms } = await timed(() => check(url));
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.errors, [message]);
+    assert.equal(result.checkedPaths.at(-1), enginePath);
+    assert.ok(ms < timeoutMs + 2000, `${ms} ms`);
+  });
+
+  // The CLI prints that message and exits 1.
+  await withMockSite({ stallBody: enginePath, testContext: t }, async (url) => {
+    await assert.rejects(
+      execFileAsync(
+        process.execPath,
+        [DEPLOY_CHECK_SCRIPT, '--url', url, '--headers', SOURCE_HEADERS, '--retries', '1', '--timeout-ms', String(timeoutMs)],
+        { encoding: 'utf8' },
+      ),
+      (error) => error.code === 1 && error.stderr.includes(`ERROR: ${message}\n`),
+    );
+  });
+});
+
+test('checkDeployedSite keeps the errors found before a request that fails after /, and names its path and cause', async (t) => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const { parseHeadersFile, pathHeaders } = await headersToolPromise;
+  const rules = parseHeadersFile(readFileSync(SOURCE_HEADERS, 'utf8'));
+  const enginePath = `/engine/${SERIAL_GZ}`;
+  const bodies = new Map([
+    ['/', `<!doctype html><html><body><div id="app"></div><script type="module" src="/${BUNDLE}"></script></body></html>`],
+    [`/${BUNDLE}`, `export const assets = ["${enginePath}", "/engine/${THREADS_GZ}"];`],
+  ]);
+  // A host that answers `/` (with a wrong header) and the bundle, then resets the connection on an engine file.
+  const requests = [];
+  const fetchImpl = async (url, init) => {
+    const path = new URL(url).pathname;
+    requests.push(path);
+    if (path === enginePath) {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
+    }
+    const headers = { ...pathHeaders(path, rules), ETag: `"${path}"` };
+    if (path === '/') headers['Referrer-Policy'] = 'origin';
+    if (init.headers?.['If-None-Match'] === headers.ETag) return new Response(null, { status: 304, headers });
+    return new Response(bodies.get(path), { status: 200, headers });
+  };
+  const result = await checkDeployedSite('https://losat.invalid', {
+    headersPath: SOURCE_HEADERS,
+    fetchImpl,
+    retries: 1,
+    retryDelayMs: 1,
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errors, [
+    '/: header Referrer-Policy expected "no-referrer", got "origin"',
+    `GET ${enginePath}: fetch failed (read ECONNRESET)`,
+  ]);
+  assert.deepEqual(result.checkedPaths, ['/', `/${BUNDLE}`, enginePath]);
+  assert.deepEqual(requests, ['/', '/', `/${BUNDLE}`, `/${BUNDLE}`, enginePath]);
+
+  // The CLI prints every error, those found before and that of the request (with undici's cause), and exits 1.
+  await withMockSite({ resetEngine: true, testContext: t }, async (url) => {
+    await assert.rejects(
+      execFileAsync(
+        process.execPath,
+        [DEPLOY_CHECK_SCRIPT, '--url', url, '--headers', SOURCE_HEADERS, '--retries', '1', '--expect-noindex'],
+        { encoding: 'utf8' },
+      ),
+      (error) => {
+        assert.equal(error.code, 1);
+        const lines = error.stderr.split('\n').filter((line) => line.startsWith('ERROR: '));
+        assert.equal(lines.length, 2, error.stderr);
+        assert.equal(lines[0], 'ERROR: /: expected X-Robots-Tag containing "noindex" on preview URL, got ""');
+        assert.ok(lines[1].startsWith(`ERROR: GET ${enginePath}: fetch failed (`) && lines[1].endsWith(')'), lines[1]);
+        return true;
+      },
+    );
   });
 });
 
 test('checkDeployedSite catches missing COEP on 304, missing noindex, missing immutable, and non-404 fallback', async () => {
   const { checkDeployedSite } = await deployToolPromise;
-  const mock = { sendNoindex: false, dropCoepOn304: true, dropWasmImmutable: true, dropAssetsImmutable: true, missingStatus: 200 };
+  const mock = { sendNoindex: false, dropCoepOn304: true, dropEngineImmutable: true, dropAssetsImmutable: true, missingStatus: 200 };
   await withMockSite(mock, async (url) => {
     const result = await checkDeployedSite(url, {
       headersPath: SOURCE_HEADERS,
@@ -481,7 +863,7 @@ test('checkDeployedSite catches missing COEP on 304, missing noindex, missing im
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('(304)') && e.includes('Cross-Origin-Embedder-Policy')));
     assert.ok(result.errors.some((e) => e.includes('X-Robots-Tag')));
-    for (const path of ['/assets/index-B2QqZQDy.js', `/engine/${SERIAL_WASM}`, `/engine/${THREADS_WASM}`]) {
+    for (const path of ['/assets/index-B2QqZQDy.js', `/engine/${SERIAL_GZ}`, `/engine/${THREADS_GZ}`]) {
       assert.ok(result.errors.includes(`${path}: missing header Cache-Control`), `${path}: ${result.errors.join('\n')}`);
     }
     assert.ok(result.errors.some((e) => e.includes('expected HTTP 404')));

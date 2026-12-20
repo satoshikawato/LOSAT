@@ -4,7 +4,7 @@
 import { expect, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
-import { siteHeaders } from '../../../build/headers';
+import { pathHeaders, siteHeaders } from '../../../build/headers';
 import { findReactors, losatEngine, type Reactors } from '../../../build/reactors';
 import { losatVerification } from '../../../build/verification';
 import { SESSION_LOCK_PREFIX, TMP_DIRECTORY } from '../../../src/infra/data/session';
@@ -153,7 +153,6 @@ const TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.map': 'application/json',
-  '.wasm': 'application/wasm',
 };
 
 /**
@@ -185,7 +184,8 @@ export async function buildHarness(reactors: Reactors | undefined = REACTORS): P
       const extension = item.fileName.slice(item.fileName.lastIndexOf('.'));
       files.set(item.fileName, {
         body: item.type === 'chunk' ? item.code : item.source,
-        type: TYPES[extension] ?? 'application/octet-stream',
+        // The engine files (engine/*.wasm.gzip) get the type of their rule in `_headers`, as on the site.
+        type: TYPES[extension] ?? pathHeaders(`/${item.fileName}`)['Content-Type'] ?? 'application/octet-stream',
       });
     }
   }

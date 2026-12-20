@@ -16,7 +16,7 @@ losat segmasker -infmt blastdb -in DB [options]
 | `-in` / `-infmt` | `-` / `fasta` | Input protein FASTA (`-` reads standard input) or database (`blastdb`, all volumes). |
 | `-out` / `-outfmt` | `-` / `interval` | Output file and format: `interval` (definition line, then 0-based inclusive `START - END` lines), `fasta` (lowercase), `seqloc_asn1_text`, `seqloc_asn1_bin`, `seqloc_xml`, `maskinfo_asn1_text`, `maskinfo_asn1_bin` or `maskinfo_xml` (Seq-id priority and `makeblastdb -mask_data` input match [`dustmasker`](dustmasker.md#output)). |
 | `-window` / `-locut` / `-hicut` | `12` / `2.2` / `2.5` | SEG window length, low cutoff and high cutoff. |
-| `-parse_seqids` | off | Parse protein FASTA Seq-ids for `makeblastdb -parse_seqids`. |
+| `-parse_seqids` | off | Parse protein FASTA Seq-ids so the output names sequences by them; use it for a database built with `makeblastdb -parse_seqids`. |
 
 For every option: `losat segmasker -help`.
 

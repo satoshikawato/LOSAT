@@ -18,7 +18,7 @@ losat makeblastdb -in FASTA -dbtype nucl|prot [options]
 | `-out` | `-in` name | Output database name (required with multiple inputs or `-input_type blastdb`, where `-out` must differ from `-in`). |
 | `-title` | `-in` name | Database title, stored and shown by the search programs (defaults to a single `-input_type blastdb` database's title; required when copying multiple databases). |
 | `-blastdb_version` | `5` | Format version: `5` or `4`. |
-| `-parse_seqids` | off | Store definition-line Seq-ids (`sp|P69905.2|...`, `NP_000002.1`, `lcl|name`) for `blastdbcmd -entry`, `-seqidlist` and `-taxid_map`; otherwise sequences get positional local ids (`BL_ORD_ID:0`, `BL_ORD_ID:1`, ...). Duplicate ids stop with `Duplicate seq_ids are found`. |
+| `-parse_seqids` | off | Store definition-line Seq-ids (`sp\|P69905.2\|...`, `NP_000002.1`, `lcl\|name`) for `blastdbcmd -entry`, `-seqidlist` and `-taxid_map`; otherwise sequences get positional local ids (`BL_ORD_ID:0`, `BL_ORD_ID:1`, ...). Duplicate ids stop with `Duplicate seq_ids are found`. |
 | `-taxid` | none | Assign one tax id (such as `-taxid 9606`) to every sequence. |
 | `-taxid_map` | none | Whitespace-separated `SEQUENCE_ID TAXID` lines (`-` reads standard input; needs `-parse_seqids`). Tax ids of `-taxid` and `-taxid_map` are used by `-taxids`, `-taxidlist`, tabular `staxid` and [outfmt 18](../output-formats.md); scientific names need `taxdb` ([BLAST databases](../databases.md)). |
 | `-hash_index` | off | Write sequence hash indexes (`blastdbcmd -outfmt %h`). |
@@ -39,7 +39,7 @@ For every option: `losat makeblastdb -help` (`-help-full` adds `-randomize`).
 
 Every search program searches such a database. Its masks are read as NCBI reads them (`blastdbcmd` `-info`, `-outfmt %m`, `-mask_sequence_with`; `-db_soft_mask` and `-db_hard_mask` of `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`; `makeblastdb -input_type blastdb`; [`makembindex -db_mask`](makembindex.md), which leaves them out of the index), looked for from the current directory and `BLASTDB`, not the database's directory: run where the build ran, set `BLASTDB` to that directory, or build with an absolute `-gi_mask_name`; elsewhere they stop with `Could not open gi-mask index files.` [BLAST databases](../databases.md) says when `MASKLIST` applies.
 
-With `-gi_mask` the files, messages and exit status are NCBI `makeblastdb` 2.17.0's, except on a single-volume database: NCBI `makeblastdb` 2.17.0 writes the database's full path in `DBLIST`, failing with recursive alias error (exit status 2). LOSAT writes the volume file name (`DBLIST db` for `-out db`), writes `.njs`/`.pjs` and exits 0 so both NCBI and LOSAT open it. An unreadable `.nal`/`.pal` left by such an NCBI build is overwritten by a `-gi_mask` build, but stops a build without `-gi_mask` (`LOSAT database error: Illegal configuration: DB alias files are mutually recursive.`, exit status 2) until deleted, as in NCBI.
+With `-gi_mask` the files, messages and exit status are NCBI `makeblastdb` 2.17.0's, except on a single-volume database: NCBI writes the database's full path in `DBLIST`, failing with recursive alias error (exit status 2). LOSAT writes the volume file name (`DBLIST db` for `-out db`), writes `.njs`/`.pjs` and exits 0 so both NCBI and LOSAT open it. An unreadable `.nal`/`.pal` left by such an NCBI build is overwritten by a `-gi_mask` build, but stops a build without `-gi_mask` (`LOSAT database error: Illegal configuration: DB alias files are mutually recursive.`, exit status 2) until deleted, as in NCBI.
 
 ### Copying databases
 

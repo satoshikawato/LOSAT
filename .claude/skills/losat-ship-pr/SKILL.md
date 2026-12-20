@@ -21,7 +21,7 @@ contains.
 - Promotion: when the Owner asks, a branch `promote/<date>` at the `dev` commit to promote and
   one PR from it to `main`. It contains no change of its own (not `dev` itself as the head: each
   merge into `dev` would restart its Platform checks); they run on it once for the batch, and
-  auto-merge merges it when they pass.
+  auto-merge merges it when they pass (when it changes `.github/`, see Merge below).
 
 ## Before opening
 

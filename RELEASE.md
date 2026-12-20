@@ -144,9 +144,11 @@ and an upload requires that commit to be the source of the tag: the same tree, `
 with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names the tagged commit,
 so it passes only on that commit; a run started on the tag packages that commit whatever merges into
 `main` later. `main` is frozen from the promotion's merge until the tag: nothing merges into `main`
-then but pull requests that change no runtime input (such as those for the release documents or
-figures), so that the release-candidate workflow builds `main`'s head after the last of them and the
-tag goes on that commit, with the certified runtime inputs unchanged.
+then but pull requests that change no runtime input (the paths the release's contract lists as
+runtime inputs; for v0.2.0, rule 3 of the
+[release test plan](docs/release/v0.2.0_certification_plan.md)), such as pull requests for the
+release documents or figures, so that the release-candidate workflow builds `main`'s head after the
+last of them and the tag goes on that commit, with the certified runtime inputs unchanged.
 `.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
 from a branch of this repository that is not a draft, except Dependabot's, so during that time
 disable auto-merge on any other pull request into `main`, and on a Dependabot pull request armed

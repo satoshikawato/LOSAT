@@ -185,6 +185,7 @@ class CheckManualLinks(unittest.TestCase):
     def test_tables_are_found_as_gfm_finds_them(self):
         rows = check_manual_links.table_rows
         table = "| A | B |\n|---|---|\n| `a|b` | x |\n"
+        rows_after = "| A | B |\n|---|---|\n| x | y |\n{}\n| `a|b` | z |\n"
         # No leading pipe: header, delimiter and body rows.
         self.assertEqual(rows("A | B\n--|--\n`a|b` | end\n\nafter\n"), {1, 2, 3})
         # A block quote, and a table inside a list item.
@@ -208,6 +209,9 @@ class CheckManualLinks(unittest.TestCase):
         # the same block-quote depth.
         self.assertEqual(rows("| A | B |\n```\nx\n```\n|---|---|\n| `a|b` | x |\n"), set())
         self.assertEqual(rows("| A |\n> |---|\n> | x |\n"), set())
+        # A fence closes only at a line of its own character, at least as long, with nothing after it.
+        for fence in ("~~~\n```\n~~~\n", "````\n```\n````\n", "```\n```python\n```\n"):
+            self.assertEqual(rows(fence + table), {4, 5, 6}, fence)
         # A header after list markers, nested ones included; `- - -` is a thematic break.
         self.assertEqual(rows("- | A | B |\n  |---|---|\n  | `a|b` | x |\n"), {1, 2, 3})
         self.assertEqual(rows("- 1. | A | B |\n     |---|---|\n     | `a|b` | x |\n"), {1, 2, 3})
@@ -218,9 +222,24 @@ class CheckManualLinks(unittest.TestCase):
         self.assertEqual(rows("| A |\n|---|\n> | x |\n"), {1, 2})
         self.assertEqual(rows("| A |\n|---|\n| x |\n```\ny\n```\n| `a|b` |\n"), {1, 2, 3})
         self.assertEqual(rows("| A | B |\n|---|---|\n#1 | x\n| `a|b` | y |\n"), {1, 2, 3, 4})
-        for end in ("- item `a|b`", "   1. item `a|b`", "* x | `a|b`", "***", "---", "<div>", "<!-- note -->", "<?>"):
-            self.assertEqual(rows(f"| A | B |\n|---|---|\n| x | y |\n{end}\n| `a|b` | z |\n"), {1, 2, 3}, end)
+        ends = ("- item `a|b`", "   1. item `a|b`", "* x | `a|b`", "***", "---", "<div>", "<!-- note -->", "<?>", "<pre>")
+        for end in ends + ("<!X", "<![CDATA["):
+            self.assertEqual(rows(rows_after.format(end)), {1, 2, 3}, end)
         self.assertEqual(rows("| A | B |\n|---|---|\n<b>x</b> `a|b` | y\n"), {1, 2, 3})
+        # GitHub's lists of HTML block starts: no `search`, and `<!` needs an upper-case letter.
+        # `<divx>` starts no type-6 block: mdBook keeps it as a row, GitHub ends the table there.
+        for kept in ("<search> x", "<!doctype html>", "<!x x", "<divx>"):
+            self.assertEqual(rows(rows_after.format(kept)), {1, 2, 3, 4, 5}, kept)
+        # Block starts count at an indent of 3 or less.
+        self.assertEqual(rows("| A | B |\n|---|---|\n| x | y |\n    <div> `a|b` | z\n"), {1, 2, 3, 4})
+        # Tabs count as indentation, after a quote marker and before a list marker too.
+        self.assertEqual(rows("- item\n\n\t| A | B |\n\t|---|---|\n\t| `a|b` | x |\n"), {3, 4, 5})
+        self.assertEqual(rows("- | A | B |\n\t|---|---|\n\t| `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows(">\t| A | B |\n>\t|---|---|\n>\t| `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows("- a\n\t- | A | B |\n\t  |---|---|\n\t  | `a|b` | x |\n"), {2, 3, 4})
+        # GitHub keeps a marker that cannot start a list item as header text.
+        self.assertEqual(rows("Text\n2. | A |\n|---|---|\n| `a|b` | x |\n"), {2, 3, 4})
+        self.assertEqual(rows("Text\n    - | A |\n|---|---|\n| `a|b` | x |\n"), {2, 3, 4})
         # The safe side: where GFM's container rules refuse a table or end it, the finder
         # keeps checking. Indented code, a list item's content column, lazy lines, HTML blocks:
         self.assertEqual(rows("Text.\n\n    | A | B |\n    |---|---|\n    | `a|b` | x |\n"), {3, 4, 5})
@@ -230,9 +249,11 @@ class CheckManualLinks(unittest.TestCase):
         self.assertEqual(rows("<div>\n" + table + "</div>\n"), {2, 3, 4})
         self.assertEqual(rows("<!--\n" + table + "-->\n"), {2, 3, 4, 5})
         self.assertEqual(rows("<span>\n" + table), {2, 3, 4})
-        # ... and a line after a table that a renderer reads as code, type-7 HTML or a block
-        # nested deeper than an indent of 3 stays a row.
+        # ... and a line after a table that a renderer reads as code or a block nested deeper
+        # than an indent of 3 stays a row.
         self.assertEqual(rows("| A | B |\n|---|---|\n| x | y |\n    - item `a|b`\n"), {1, 2, 3, 4})
+        # A type-7 line after a table stays a row: mdBook keeps it as one (and breaks the next
+        # row), GitHub ends the table there.
         self.assertEqual(rows("| A | B |\n|---|---|\n| x | y |\n<span>\n| `a|b` | z |\n"), {1, 2, 3, 4, 5})
         # Tables that mdBook or GitHub makes in these places are all found: nested lists, a
         # marker that is not a list item, a lone tag before a table, `<search>`, `<?>`.

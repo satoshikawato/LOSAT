@@ -41,22 +41,22 @@ HTML_SRC = re.compile(r"""<img\s[^>]*src=["']([^"']+)["']""", re.IGNORECASE)
 HTML_SRCSET = re.compile(r"""<source\s[^>]*srcset=["']([^"']+)["']""", re.IGNORECASE)
 HTML_HREF = re.compile(r"""<a\s[^>]*href=["']([^"']+)["']""", re.IGNORECASE)
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-FENCE = re.compile(r"^\s*(```|~~~)")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"`+[^`]*`+")
 QUOTE_MARKERS = re.compile(r"^(?:[ ]{0,3}>[ ]?)*")
-LIST_ITEM = re.compile(r"^([ ]*)([-*+]|[0-9]{1,9}[.)])([ \t]+|$)")
+LIST_ITEM = re.compile(r"^([ \t]*)([-*+]|[0-9]{1,9}[.)])([ \t]+|$)")
 HEADING_LINE = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]|$)")
 THEMATIC_BREAK = re.compile(r"^[ ]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 SETEXT_UNDERLINE = re.compile(r"^[ ]{0,3}-+[ \t]*$")
 HTML_BLOCK_START = re.compile(
-    r"^[ ]{0,3}(?:<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\["
+    r"^[ ]{0,3}(?:<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|(?-i:<![A-Z])|<!\[CDATA\["
     r"|</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details"
     r"|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr"
-    r"|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search"
+    r"|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param"
     r"|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|/?>|$))",
     re.IGNORECASE,
 )
-DELIMITER_ROW = re.compile(r"^[ ]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
+DELIMITER_ROW = re.compile(r"^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 ATTR_URL = re.compile(r"""(?:src|srcset|href)=["'][^"']*["']""", re.IGNORECASE)
 FORBIDDEN = re.compile(r"\b(verif(?:y|ied|ies|ication|ying)|certif(?:ied|ication|y))\b", re.IGNORECASE)
@@ -77,14 +77,23 @@ def heading_id(text: str) -> str:
 
 
 def prose_lines(text: str):
-    """(line number, line) of the lines outside fenced code blocks."""
-    in_fence = False
+    """(line number, line) of the lines outside fenced code blocks. A fence closes at a line
+    of its own character, at least as long as the opening run, with nothing after it."""
+    fence = None
     for number, line in enumerate(text.splitlines(), 1):
-        if FENCE.match(line):
-            in_fence = not in_fence
-            continue
-        if not in_fence:
+        match = FENCE.match(line)
+        if fence is None:
+            if match:
+                fence = match.group(1)
+                continue
             yield number, line
+        elif (
+            match
+            and match.group(1)[0] == fence[0]
+            and len(match.group(1)) >= len(fence)
+            and not line[match.end() :].strip()
+        ):
+            fence = None
 
 
 def anchors(path: Path) -> set[str]:
@@ -174,7 +183,7 @@ def _starts_block(text: str) -> bool:
     return bool(
         HEADING_LINE.match(text)
         or THEMATIC_BREAK.match(text)
-        or (item and len(item.group(1)) <= 3)
+        or (item and len(item.group(1).expandtabs(4)) <= 3)
         or HTML_BLOCK_START.match(text)
     )
 
@@ -184,18 +193,21 @@ def table_rows(text: str) -> set[int]:
 
     A table starts where a line is followed by a delimiter row with the same number of
     cells, both at the same block-quote depth. The header may follow list markers on its
-    line; a heading or thematic break is not a header, and a delimiter of `-` only with no
-    `|` is a setext underline. The body runs to a blank line, a fence, a change of
+    line (its cells are counted with and without them: GitHub keeps a marker that cannot
+    start a list item as header text); a heading or thematic break is not a header, and a
+    delimiter of `-` only with no `|` is a setext underline. Tabs count as indentation. The body runs to a blank line, a fence, a change of
     block-quote depth, or a line that starts a heading, thematic break, list item or HTML
-    block of types 1 to 6 at an indent of 3 or less.
+    block of types 1 to 6 at an indent of 3 or less (as GitHub reads them: `<search>` and
+    `<!` with a lower-case letter start no block there).
 
     Where GFM's container rules would refuse a table or end it, the finder keeps checking:
     it does not follow list item content columns, lazy continuation lines, indented code
     or HTML blocks. So a table-shaped block that a renderer shows as indented code, raw
     HTML or paragraph text is checked too, and so is a line after a table that a renderer
     reads as indented code, a type-7 HTML block or a block nested deeper than an indent of
-    3. Not followed: a block quote that opens after a list marker on the same line, and a
-    fence line inside an HTML block (prose_lines takes it as a fence)."""
+    3. Not followed: a block quote that opens after a list marker on the same line, and
+    three fence lines that prose_lines takes as fences: one inside an HTML block, one in
+    indented code, and an unclosed one in a list item that GFM closes with the item."""
     lines = list(prose_lines(text))
     found: set[int] = set()
     k = 0
@@ -203,7 +215,8 @@ def table_rows(text: str) -> set[int]:
         number, line = lines[k]
         quote = QUOTE_MARKERS.match(line).group(0)
         depth = quote.count(">")
-        header = _after_list_markers(line[len(quote) :])
+        raw = line[len(quote) :]
+        header = _after_list_markers(raw)
         if header.strip() and k + 1 < len(lines) and lines[k + 1][0] == number + 1:
             next_line = lines[k + 1][1]
             next_quote = QUOTE_MARKERS.match(next_line).group(0)
@@ -213,7 +226,7 @@ def table_rows(text: str) -> set[int]:
                 and DELIMITER_ROW.match(delimiter)
                 and not ("|" not in delimiter and SETEXT_UNDERLINE.match(delimiter))
                 and not (HEADING_LINE.match(header) or THEMATIC_BREAK.match(header))
-                and _cell_count(header) == _cell_count(delimiter)
+                and _cell_count(delimiter) in (_cell_count(header), _cell_count(raw))
             ):
                 found.update((number, lines[k + 1][0]))
                 last = lines[k + 1][0]

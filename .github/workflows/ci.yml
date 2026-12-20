@@ -262,6 +262,8 @@ jobs:
       # request (changelog.d/README.md), so two pull requests never conflict in CHANGELOG.md.
       - name: Changelog fragments
         run: python3 scripts/changelog_fragments.py check
+      - name: Changelog fragment tests
+        run: python3 -m unittest tests/test_changelog_fragments.py
       # No NCBI counterpart: maintainer bookkeeping. Pull requests took the next Product Decision
       # version and exception number by hand; when two took the same one, Git stopped the second with
       # a conflict, and a conflict resolved by keeping both entries left one number twice (#1451

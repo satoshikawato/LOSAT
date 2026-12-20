@@ -192,38 +192,48 @@ function discoverScriptPathsFromHtml(html) {
   return paths;
 }
 
-async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
+/**
+ * `GET` of `sitePath` on `baseUrl` with the request headers `headers`. The headers and the whole body of the answer
+ * are read under one deadline of `timeoutMs`, so that a host that stalls in the body fails like one that stalls before
+ * its headers. Returns `{ status, headers, body }` (`body`: a Buffer of the bytes read).
+ */
+async function getUnderDeadline(fetchImpl, baseUrl, sitePath, headers, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, redirect: 'manual', signal: controller.signal });
+    const response = await fetchImpl(`${baseUrl}${sitePath}`, { method: 'GET', headers, redirect: 'manual', signal: controller.signal });
+    const body = Buffer.from(await response.arrayBuffer());
+    return { status: response.status, headers: response.headers, body };
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error(`GET ${sitePath}: no complete response within ${timeoutMs} ms`);
+    throw error;
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** The live site still served an older build than the dist at the last attempt. */
-class OlderBuildError extends Error {}
+/** The live site did not serve the build of the dist at the last attempt. */
+class OtherBuildError extends Error {}
 
 /**
  * Waits until `GET /` returns 200 and, when `build` (`{ indexPath, scripts }`) is given, until the page loads
  * every module script of the dist's `index.html`, so that the checks see the build being deployed, not the version
- * the host served before it. Returns the response and its HTML.
+ * the host served before it. Returns the answer (as `getUnderDeadline` gives it) and its HTML.
  */
 async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, build) {
   const started = Date.now();
   let lastError;
-  let olderBuild;
+  let otherBuild;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
-    olderBuild = undefined;
+    otherBuild = undefined;
     try {
-      const response = await fetchWithTimeout(fetchImpl, `${baseUrl}/`, { method: 'GET' }, timeoutMs);
+      const response = await getUnderDeadline(fetchImpl, baseUrl, '/', undefined, timeoutMs);
       if (response.status === 200) {
-        const html = await response.text();
+        const html = new TextDecoder().decode(response.body);
         const live = discoverScriptPathsFromHtml(html);
         const missing = (build?.scripts ?? []).filter((path) => !live.includes(path));
         if (missing.length === 0) return { response, html };
-        olderBuild = { missing, live };
+        otherBuild = { missing, live };
       } else {
         lastError = new Error(`GET / returned HTTP ${response.status}`);
       }
@@ -234,11 +244,11 @@ async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs,
       await new Promise((done) => setTimeout(done, retryDelayMs * attempt));
     }
   }
-  if (olderBuild) {
+  if (otherBuild) {
     const seconds = Math.round((Date.now() - started) / 1000);
-    const loads = olderBuild.live.length > 0 ? `loads ${olderBuild.live.join(', ')}` : 'loads no module script';
-    throw new OlderBuildError(
-      `the live site still serves an older build after ${retries} attempts over ${seconds} s: GET / ${loads}, not ${olderBuild.missing.join(', ')}, the module script of ${build.indexPath}`,
+    const loads = otherBuild.live.length > 0 ? `loads ${otherBuild.live.join(', ')}` : 'loads no module script';
+    throw new OtherBuildError(
+      `the live site does not serve the build of ${build.indexPath} after ${retries} attempts over ${seconds} s: GET / ${loads}, not ${otherBuild.missing.join(', ')}`,
     );
   }
   throw lastError ?? new Error(`GET ${baseUrl}/ failed after ${retries} attempts`);
@@ -249,12 +259,7 @@ async function checkRevalidation304(fetchImpl, baseUrl, sitePath, etag, expected
     errors.push(`${sitePath}: missing ETag header on 200 response (cannot test 304 revalidation)`);
     return;
   }
-  const response = await fetchWithTimeout(
-    fetchImpl,
-    `${baseUrl}${sitePath}`,
-    { method: 'GET', headers: { 'If-None-Match': etag } },
-    timeoutMs,
-  );
+  const response = await getUnderDeadline(fetchImpl, baseUrl, sitePath, { 'If-None-Match': etag }, timeoutMs);
   if (response.status !== 304) {
     errors.push(`${sitePath} (If-None-Match): expected HTTP 304, got ${response.status}`);
     return;
@@ -268,7 +273,8 @@ async function checkRevalidation304(fetchImpl, baseUrl, sitePath, etag, expected
 
 /**
  * Checks a live deployed LOSAT Web URL against `web/app/public/_headers`.
- * Returns `{ ok, url, errors, checkedPaths }`.
+ * Returns `{ ok, url, errors, checkedPaths }`. After `/`, a request that fails (no complete answer within
+ * `timeoutMs`, or a network error) rejects with an error that names its path.
  */
 export async function checkDeployedSite(baseUrl, options = {}) {
   const normalizedBase = baseUrl.replace(/\/+$/, '');
@@ -309,7 +315,7 @@ export async function checkDeployedSite(baseUrl, options = {}) {
     return {
       ok: false,
       url: normalizedBase,
-      errors: [error instanceof OlderBuildError ? message : `root reachability failed: ${message}`],
+      errors: [error instanceof OtherBuildError ? message : `root reachability failed: ${message}`],
       checkedPaths,
     };
   }
@@ -345,13 +351,13 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   } else {
     const mainScript = scriptPaths[0];
     checkedPaths.push(mainScript);
-    const scriptResp = await fetchWithTimeout(fetchImpl, `${normalizedBase}${mainScript}`, { method: 'GET' }, timeoutMs);
+    const scriptResp = await getUnderDeadline(fetchImpl, normalizedBase, mainScript, undefined, timeoutMs);
     if (scriptResp.status !== 200) {
       errors.push(`${mainScript}: expected HTTP 200, got ${scriptResp.status}`);
     } else {
       const scriptExpected = pathHeaders(mainScript, rules);
       assertHeadersMatch(mainScript, scriptResp.headers, scriptExpected, errors);
-      const scriptText = await scriptResp.text();
+      const scriptText = new TextDecoder().decode(scriptResp.body);
       if (enginePaths.length === 0) {
         const discovered = new Set();
         for (const match of scriptText.matchAll(ENGINE_FILENAME_RE)) {
@@ -378,10 +384,11 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   }
   for (const enginePath of enginePaths) {
     checkedPaths.push(enginePath);
-    const resp = await fetchWithTimeout(
+    const resp = await getUnderDeadline(
       fetchImpl,
-      `${normalizedBase}${enginePath}`,
-      { method: 'GET', headers: { 'Accept-Encoding': BROWSER_ACCEPT_ENCODING } },
+      normalizedBase,
+      enginePath,
+      { 'Accept-Encoding': BROWSER_ACCEPT_ENCODING },
       timeoutMs,
     );
     if (resp.status !== 200) {
@@ -402,7 +409,7 @@ export async function checkDeployedSite(baseUrl, options = {}) {
       );
     }
     assertHeadersMatch(enginePath, resp.headers, engineExpected, errors);
-    const served = moduleDigest(Buffer.from(await resp.arrayBuffer()));
+    const served = moduleDigest(resp.body);
     if (served.digest === undefined) {
       errors.push(`${enginePath}: the body does not decompress as gzip (${served.why})`);
     } else if (!served.digest.startsWith(ENGINE_PATH_RE.exec(enginePath)?.[1] ?? '-')) {
@@ -422,19 +429,18 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   // 4. Required public metadata & license files.
   for (const publicPath of PUBLIC_FILES_TO_CHECK) {
     checkedPaths.push(publicPath);
-    const resp = await fetchWithTimeout(fetchImpl, `${normalizedBase}${publicPath}`, { method: 'GET' }, timeoutMs);
+    const resp = await getUnderDeadline(fetchImpl, normalizedBase, publicPath, undefined, timeoutMs);
     if (resp.status !== 200) {
       errors.push(`${publicPath}: expected HTTP 200, got ${resp.status}`);
       continue;
     }
     assertHeadersMatch(publicPath, resp.headers, pathHeaders(publicPath, rules), errors);
-    await resp.arrayBuffer();
   }
 
   // 5. Missing route returns 404 (confirms `notFoundHandling: "none"`).
   const missingPath = '/__losat_missing_probe__';
   checkedPaths.push(missingPath);
-  const missingResp = await fetchWithTimeout(fetchImpl, `${normalizedBase}${missingPath}`, { method: 'GET' }, timeoutMs);
+  const missingResp = await getUnderDeadline(fetchImpl, normalizedBase, missingPath, undefined, timeoutMs);
   if (missingResp.status !== 404) {
     errors.push(`${missingPath}: expected HTTP 404, got ${missingResp.status}`);
   }
@@ -518,13 +524,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     writeFileSync(resolve(cli.writeUrlFile), `${targetUrl}\n`, 'utf8');
   }
 
-  const result = await checkDeployedSite(targetUrl, {
-    headersPath: resolve(cli.headers),
-    distDir: cli.dist ? resolve(cli.dist) : undefined,
-    expectNoindex: cli.expectNoindex,
-    retries: cli.retries,
-    timeoutMs: cli.timeoutMs,
-  });
+  let result;
+  try {
+    result = await checkDeployedSite(targetUrl, {
+      headersPath: resolve(cli.headers),
+      distDir: cli.dist ? resolve(cli.dist) : undefined,
+      expectNoindex: cli.expectNoindex,
+      retries: cli.retries,
+      timeoutMs: cli.timeoutMs,
+    });
+  } catch (error) {
+    console.error(`ERROR: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
 
   console.log(`Checked ${result.checkedPaths.length} endpoints on ${result.url}`);
   if (!result.ok) {

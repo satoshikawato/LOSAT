@@ -571,6 +571,9 @@ async function withMockSite(options, fn) {
     res.writeHead(200, headers);
     if (req.method === 'HEAD') {
       res.end();
+    } else if (reqPath === options.stallBody) {
+      // A host that sends the headers and the first bytes of the body, then nothing more.
+      res.write(Buffer.from(entry.body).subarray(0, 8));
     } else {
       res.end(entry.body);
     }
@@ -582,6 +585,7 @@ async function withMockSite(options, fn) {
   try {
     return await fn(baseUrl, site);
   } finally {
+    server.closeAllConnections();
     await new Promise((done) => server.close(done));
   }
 }
@@ -708,7 +712,7 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
       assert.equal(result.errors.length, 1, result.errors.join('\n'));
       assert.match(
         result.errors[0],
-        /^the live site still serves an older build after 3 attempts over \d+ s: GET \/ loads \/assets\/index-0ldBu1ld\.js, not \/assets\/index-B2QqZQDy\.js, the module script of .*index\.html$/,
+        /^the live site does not serve the build of .*index\.html after 3 attempts over \d+ s: GET \/ loads \/assets\/index-0ldBu1ld\.js, not \/assets\/index-B2QqZQDy\.js$/,
       );
       assert.deepEqual(result.checkedPaths, []);
       assert.deepEqual(site.requests, ['/', '/', '/']);
@@ -731,6 +735,47 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The timeout option of the test (10 s) fails a check that would wait for a stalled body without end.
+test('checkDeployedSite fails within timeoutMs on a body that stalls after its headers, naming the path', { timeout: 10_000 }, async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const timeoutMs = 200;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 2, retryDelayMs: 1, timeoutMs });
+  const timed = async (run) => {
+    const started = Date.now();
+    const outcome = await run();
+    return { outcome, ms: Date.now() - started };
+  };
+
+  // `/`: each attempt ends at the deadline, and the check fails once the attempts are spent.
+  await withMockSite({ stallBody: '/' }, async (url, site) => {
+    const { outcome: result, ms } = await timed(() => check(url));
+    assert.deepEqual(result.errors, [`root reachability failed: GET /: no complete response within ${timeoutMs} ms`]);
+    assert.deepEqual(site.requests, ['/', '/']);
+    assert.ok(ms < 2 * timeoutMs + 2000, `${ms} ms`);
+  });
+
+  // An engine file: the check fails at its request.
+  const enginePath = `/engine/${SERIAL_GZ}`;
+  const message = `GET ${enginePath}: no complete response within ${timeoutMs} ms`;
+  await withMockSite({ stallBody: enginePath }, async (url) => {
+    const { outcome: rejected, ms } = await timed(() => check(url).then(() => undefined, (error) => error));
+    assert.equal(rejected?.message, message);
+    assert.ok(ms < timeoutMs + 2000, `${ms} ms`);
+  });
+
+  // The CLI prints that message and exits 1.
+  await withMockSite({ stallBody: enginePath }, async (url) => {
+    await assert.rejects(
+      execFileAsync(
+        process.execPath,
+        [DEPLOY_CHECK_SCRIPT, '--url', url, '--headers', SOURCE_HEADERS, '--retries', '1', '--timeout-ms', String(timeoutMs)],
+        { encoding: 'utf8' },
+      ),
+      (error) => error.code === 1 && error.stderr.includes(`ERROR: ${message}\n`),
+    );
+  });
 });
 
 test('checkDeployedSite catches missing COEP on 304, missing noindex, missing immutable, and non-404 fallback', async () => {

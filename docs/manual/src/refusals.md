@@ -1,6 +1,6 @@
 # What LOSAT refuses
 
-LOSAT stops with an error (exit status `1`, unless noted) for each case below instead of running a substitute. Use NCBI BLAST+ for these cases unless the row's code is `[crash]` or `[undef]` (NCBI BLAST+ fails there too, or its result is not fixed).
+LOSAT stops with an error (exit status `1`, unless noted) for each case below instead of running a substitute. Use NCBI BLAST+ for these cases, except where the row says that NCBI BLAST+ fails there too (by the code `[crash]` or `[undef]`, or in words).
 
 Refusal reason codes used across this page:
 
@@ -51,7 +51,7 @@ One section covers the five core search programs (`blastn`, `blastp`, `blastx`, 
 | :--- | :--- | :--- |
 | `-remote`, `-entrez_query` | All search programs | Refused `[server]` |
 | `-import_search_strategy` | `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`; binary or XML strategies | Refused `[pending]` (text strategies run in `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`) |
-| `-use_sw_tback` | `blastp`, `blastx`, `tblastn` with `-ungapped` (at first searched query batch); `tblastn -in_pssm` (when a match is found); `rpstblastn` profiles whose Smith-Waterman redo never ends or starts with a query gap; queries NCBI never finishes or crashes on in `blastp`, `blastx`, `tblastn`, `psiblast`, `deltablast` | Refused `[crash]` / `[undef]` (`rpstblastn -use_sw_tback` runs otherwise) |
+| `-use_sw_tback` | `blastp`, `blastx`, `tblastn` with `-ungapped` (at first searched query batch); `tblastn -in_pssm` (when a match is found); `rpstblastn` profiles whose Smith-Waterman redo never ends; queries NCBI never finishes or crashes on in `blastp`, `blastx`, `tblastn`, `psiblast`, `deltablast` | Refused `[crash]` / `[undef]`; also refused, with no code, an `rpstblastn` alignment that starts with a query gap (no search is known that gives one); `rpstblastn -use_sw_tback` runs otherwise |
 | `-ungapped` | `rpstblastn` without CBS; `tblastn -in_pssm` | Refused `[crash]` (`rpstblastn` with CBS gives NCBI's error) |
 | `-use_index true` | `blastn` | Runs (including partial-volume indexes, `-window_size` > 0, `-db_hard_mask`); damaged or mismatched index volumes refused `[crash]` / `[undef]` |
 | `-outfmt` in `psiblast` | `psiblast` | Formats `0`–`16`, `18`, `20` run (FASTA, `-in_pssm`, `-in_msa`, `-phi_pattern`); `17`, `19`, `21`, and `13`/`14` without `-out` give NCBI's errors; specific `1`–`4`, `11`, `13`–`16` edge cases refused |
@@ -305,7 +305,7 @@ Missing `.aux`/`.loo`/`.rps` and empty `.aux` give NCBI's errors (exit `3`); ref
 | Hit profile with id `lcl\|Query_N` matching a batch query in `-outfmt` `0`–`5`, `13`–`16`, `18` (with taxid + taxdb), or `6`/`7`/`10`/`20` requesting alignment fields (`qstart`, `length`, default) or non-id profile fields (`sallseqid`, `sallacc`, `stitle`, `salltitles`, `staxids`, `slen`, `staxid` with taxid, tax names when a taxonomy database is found) | Refused `[crash]` / `[pending]`. `-outfmt` `8`, `9`, `11` and `12`, and `6`, `7`, `10`, `18` and `20` otherwise (such as `20 qseqid sseqid sacc evalue`), write NCBI's bytes (`11` apart from its `ident`: `LOSAT 0.2.0` where NCBI writes `2.17.0+`). |
 | `rpstblastn` in the library API and Web engine | Refused. |
 | `-use_sw_tback` when a frame window loops endlessly in SW redo (score 0 passes `-evalue` — always on `-strand minus` — >= 2 prelim HSPs, profile pos 1 scores window letter 1 > 0) or starts with a query gap | Refused at that batch after prior batch reports: the endless redo `[crash]`, and an alignment starting with a query gap (no search is known that gives one, so there is no NCBI output to follow). Alignments starting with a profile gap match NCBI. |
-| `rpsblast` database and alias-file refusals, or `-db` reported profile title byte outside `' '` to `'~'` | Refused `[crash]` / `[pending]`, as in `rpsblast`. |
+| `rpsblast` database and alias-file refusals, or `-db` reported profile title byte outside `' '` to `'~'` | Refused, as in `rpsblast`. |
 | `-comp_based_stats 0` hit on a profile with fewer `.psq` consensus letters than `.rps` columns when alignment starts at/past consensus end | Refused `[crash]` / `[undef]` for that query batch. |
 
 ## rpsbproc
@@ -334,7 +334,7 @@ Refused builds leave no new volume, alias, GI-mask, or v5 LMDB/lock files (any p
 | `-input_type asn1_txt`, `asn1_bin`: segmented set master naming an accession matched by >= 2 Bioseqs with a feature spanning non-adjacent segments | Refused `[undef]` (`-dbtype nucl` included; segments that each name one Bioseq run). |
 | `-input_type asn1_txt`, `asn1_bin`: annotation reported with a memory address (`Empty region in 0x...`), crashing NCBI, or containing a read `NULL` element | Refused `[crash]` / `[undef]` (other annotation diagnostics and `Failed to parse location of` messages match NCBI; [Rare and pathological inputs](refusals-edge-cases.md#makeblastdb)). |
 | `-input_type blastdb` with empty `-in` and no `-title` | Refused `[crash]`. |
-| `[BLAST] LONG_SEQID`, active `[BLAST] MAX_SEQID_LENGTH` with `-parse_seqids`, unaccepted `NCBI_CONFIG_*`, or non-empty `NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS` with `-input_type fasta` | Refused (they change which ids are parsed, or which titles are stored for FASTA input; the user-objects variable works with `asn1_txt`/`asn1_bin`). |
+| `[BLAST] LONG_SEQID`, active `[BLAST] MAX_SEQID_LENGTH` with `-parse_seqids`, unaccepted `NCBI_CONFIG_*`, or non-empty `NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS` with `-input_type fasta` | Refused (`LONG_SEQID` and `MAX_SEQID_LENGTH` change which ids are parsed, and the user-objects variable which titles are stored for FASTA input; it works with `asn1_txt`/`asn1_bin`). |
 | Nucleotide FASTA record packed into 4,294,967,293–4,294,967,295 contiguous `A`/`C`/`G`/`T` bases, or 4,294,967,295 bases including ambiguities / `>?` gap `N` runs (`-dbtype nucl`) | Refused `[crash]`. Records >= 4,294,967,296 letters wrap modulo `2^32` as in NCBI. |
 | Finished `.pin`/`.nin` left empty or truncated more than a 4 KiB page before title/date/count end (e.g. full disk) | Refused `[crash]` / `[undef]` (same-page truncations zero-pad as in NCBI). |
 | Existing `-out` database in or referencing a folder with a group alias file (`index.alx`) | Refused (exit `255`) after opening lines: `Error: an existing database is in the way and LOSAT cannot list its files (<folder>/index.alx: the directory has a group alias file; LOSAT does not read group alias files); remove it before building <db>`. |
@@ -379,7 +379,7 @@ Runs all `-help` options including `-cdd_delta` (`-xmlhelp` on CLI only).
 | :--- | :--- |
 | Title with undetectable text encoding, or DB defline containing bytes NCBI maps to `#` | Refused (for the encoding, NCBI stops with a string error). |
 | DB sequence with a taxid in any `-outfmt` when `taxdb.btd` is empty | Refused `[crash]`. |
-| Failed write of `seqloc_*`, or of `maskinfo_*` >= 8,191 bytes to `-out` or >= buffer size to stdout (4,096 on `/dev/full`, library, or Web; 4,097 for `maskinfo_asn1_text`) | Refused (NCBI's serial stream reports it; a `maskinfo_*` object makes NCBI abort) (smaller `maskinfo_*` reports failed close then exits `6`, where NCBI exits `0`, or input error; other formats ignore write failure as in NCBI). |
+| Failed write of `seqloc_*`, or of `maskinfo_*` >= 8,191 bytes to `-out` or >= buffer size to stdout (4,096 on `/dev/full`, library, or Web; 4,097 for `maskinfo_asn1_text`) | Refused (NCBI's serial stream reports it; a `maskinfo_*` object makes NCBI abort) (smaller `maskinfo_*` reports failed close then exits `6`, where NCBI exits `0`, or input error; the other formats write nothing more, as NCBI's do, and end with exit `6` where NCBI's end with `0`). |
 | Nucleotide FASTA record hitting the 4,294,967,293–4,294,967,295-base packing overflow of `makeblastdb` | Refused `[crash]` (records >= `2^32` wrap modulo `2^32`). |
 
 Rare inputs: [dustmasker](refusals-edge-cases.md#dustmasker).
@@ -395,7 +395,7 @@ Runs `-mk_counts` (with `-checkdup`), `-convert`, and `-ustat`, plus all `-help`
 | `-mk_counts` or `-convert` of 1–3-letter units to `oascii`/`obinary` when `-smem` is a multiple of `65536` | Refused `[undef]` (units >= 4 letters give NCBI's error). |
 | Counts `##pct:` line with library-dependent numbers (`inf`, `nan`, hex `0x10`, trailing letters `5x`, double overflow) under `-t_*_pct` or `-convert` | Refused `[undef]` (missing/non-numeric words read as `0`). |
 | `ascii` counts file with units >= 17 letters | Refused `[undef]`. |
-| Nucleotide FASTA record hitting `makeblastdb`'s 4,294,967,293–4,294,967,295-base packing overflow, or failed `maskinfo_*` write at `dustmasker`'s thresholds | Refused `[crash]`, as in `dustmasker`. |
+| Nucleotide FASTA record hitting `makeblastdb`'s 4,294,967,293–4,294,967,295-base packing overflow, or failed `maskinfo_*` write at `dustmasker`'s thresholds | Refused `[crash]`, as in `dustmasker`. A smaller `maskinfo_*` output reports its failed close, then exits `6` (NCBI exits `0`) or ends with the error that follows (a counts file or an input that does not open, a record that fails). |
 
 Rare inputs: [windowmasker](refusals-edge-cases.md#windowmasker).
 
@@ -405,7 +405,7 @@ Rare inputs: [windowmasker](refusals-edge-cases.md#windowmasker).
 
 | Input | What happens |
 | :--- | :--- |
-| All `dustmasker` refusals (titles, DB sequences/deflines, empty `taxdb.btd`, serial writer, failed `seqloc_*` or `maskinfo_*` writes at `dustmasker` thresholds) | Refused `[crash]` / `[pending]`, as in `dustmasker` (FASTA record of 4,294,967,295 letters gives NCBI's error). |
+| All `dustmasker` refusals (titles, DB sequences/deflines, empty `taxdb.btd`, serial writer, failed `seqloc_*` or `maskinfo_*` writes at `dustmasker` thresholds) | Refused, as in `dustmasker`; a smaller `maskinfo_*` output reports its failed close and exits `6` (NCBI exits `0`), as in `dustmasker`; a FASTA record of 4,294,967,295 letters gives NCBI's error. |
 | Protein database with residue bytes > `127` | Refused `[undef]`. |
 
 Rare inputs: [segmasker](refusals-edge-cases.md#segmasker).
@@ -416,7 +416,7 @@ Rare inputs: [segmasker](refusals-edge-cases.md#segmasker).
 
 | Input | What happens |
 | :--- | :--- |
-| `Blast-db-mask-info` that LOSAT's serial writer cannot write identically, failed `maskinfo_*` write at `dustmasker` thresholds (smaller `maskinfo_*` exits `6` as in `dustmasker`; `interval` ignores failures), or `makeblastdb`'s 4,294,967,293–4,294,967,295-base FASTA packing overflow | Refused `[crash]` / `[pending]`. |
+| `Blast-db-mask-info` that LOSAT's serial writer cannot write identically, failed `maskinfo_*` write at `dustmasker` thresholds (a smaller `maskinfo_*` output, and `interval`, which writes nothing more, end with exit `6` as in `dustmasker`, where NCBI's end with `0`), or `makeblastdb`'s 4,294,967,293–4,294,967,295-base FASTA packing overflow | Refused `[crash]` / `[pending]`. |
 
 Rare inputs: [convert2blastmask](refusals-edge-cases.md#convert2blastmask).
 

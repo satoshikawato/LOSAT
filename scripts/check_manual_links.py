@@ -226,7 +226,8 @@ def table_rows(text: str) -> set[int]:
     content column; a header indented 4 or more spaces past that column (past the margin
     outside a list) is indented code. The body runs to a blank line, a fence, a change of
     block-quote depth, a line indented less than the item's content column, or a line that
-    starts a heading, thematic break, list item or HTML block of types 1 to 6. An HTML
+    starts a heading, thematic break, list item or HTML block of types 1 to 6 (a type-7
+    line stays a row: mdBook keeps it as one, GitHub ends the table there). An HTML
     block holds no table: types 1 to 5 run to their closing text, 6 and 7 to a blank line,
     and each ends with its container; type 7 cannot interrupt a paragraph."""
     lines = list(prose_lines(text))

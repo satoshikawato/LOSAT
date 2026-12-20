@@ -27,7 +27,7 @@ losat rpsblast -query proteins.faa -db Cdd -evalue 0.01 -outfmt 11 | losat rpsbp
 | `-i FILE`, `-o FILE` | stdin, stdout | Input `-outfmt 11` archive (or `-outfmt 5` XML) and output file |
 | `-d DIR` | `./data`, `.`, exe dir | Folder with the six CDD data files |
 | `-t doms\|feats\|both` | `both` | Print `DOMAINS`, `SITES` + `MOTIFS`, or all three |
-| `-m rep\|std\|full` | `rep` | Concise (`rep`), standard (`std`), or all (`full`) hits; `Specific` matches NCBI |
+| `-m rep\|std\|full` | `rep` | Concise (`rep`), standard (`std`), or all (`full`) hits; specific and non-specific hits classified as in NCBI |
 | `-f` | off | Add `SUPERFAMILIES` |
 | `-e E` | `0.01` | Header E-value (archives keep search `-evalue` hits; XML drops hits above `E`) |
 | `-q` | off | Suppress stderr progress (banner still shown) |
@@ -36,18 +36,18 @@ All options: `losat rpsbproc -help`.
 
 ## Output
 
-Writes NCBI's tab-delimited report (not an `-outfmt` format; [Output formats](../output-formats.md)): a column header, `SESSION` per batch, and `QUERY` per query with `DOMAINS` (plus `SUPERFAMILIES`, `SITES`, `MOTIFS` when selected). Nucleotide queries (`rpstblastn`) classify each frame separately (`Query_1[-2]`, plus-strand positions) and always print `DOMAINS`, even with zero hits.
+Writes NCBI's tab-delimited report (not an `-outfmt` format; [Output formats](../output-formats.md)): a column header, `SESSION` per batch, and `QUERY` per query with `DOMAINS` (plus `SUPERFAMILIES`, `SITES`, `MOTIFS` when selected). Nucleotide queries (`rpstblastn`) classify each frame separately (`Query_1[-2]`, plus-strand positions) and print `DOMAINS` even with zero hits.
 
-Exit statuses match NCBI: `2` data files, `3` input file, `4` output file, `5` input data. Non-pipe report write failures (full disk) drop remaining output, finish the run, and exit `6` with `BLAST failed to write output` (NCBI exits `0`); a closed pipe on the report or stderr stops immediately with exit `6` (`BLAST failed to write output` if stderr is open; [Differences from NCBI BLAST+](../differences.md#a-write-that-fails-a-closed-pipe-memory)).
+Messages and exit statuses match NCBI: `2` data files, `3` input file, `4` output file, `5` input data. Non-pipe report write failures (full disk) drop remaining output, finish the run, and exit `6` with `BLAST failed to write output` (NCBI exits `0`); a closed pipe on the report or stderr stops immediately with exit `6` (`BLAST failed to write output` if stderr is open; [Differences from NCBI BLAST+](../differences.md#a-write-that-fails-a-closed-pipe-memory)).
 
 ## Differences from NCBI BLAST+
 
 - **Tied query hits** (equal E-value and bit score) keep input order, which can alter tie order and `Specific` assignment ([Differences from NCBI BLAST+](../differences.md#rpsbproc-hits-that-tie)).
-- **Undefined behavior in NCBI `rpsbproc`** is computed cleanly or refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
+- **Where NCBI `rpsbproc` reads memory it should not, or its result depends on the machine**, LOSAT refuses the input or computes the value without the undefined step ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
 
 ## What LOSAT refuses
 
-Inputs where NCBI reads past buffers or crashes—such as motif checks reading bytes past a site, sites outside the query, and archives with unsupported parts (Seq-align segments other than `Dense-seg`, `Std-seg`, `Packed-seg`)—plus `[datafiles]` registry entries. Full list: [What LOSAT refuses](../refusals.md#rpsbproc).
+Inputs where NCBI reads past buffers or crashes—such as motif checks reading bytes past a site, sites outside the query, and archives with parts LOSAT does not read (such as Seq-align segments other than `Dense-seg`, `Std-seg`, `Packed-seg`)—plus `[datafiles]` registry entries. Full list: [What LOSAT refuses](../refusals.md#rpsbproc).
 
 ## Examples
 

@@ -8,12 +8,12 @@
 losat rpstblastn -query QUERY.fna -db PROFILE_DB [options]
 ```
 
-With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.md)): `rpstblastn -query QUERY.fna -db PROFILE_DB [options]`. `rpstblastn` has no `-subject` option.
+With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.md)): `rpstblastn -query QUERY.fna -db PROFILE_DB [options]`.
 
 ## Input
 
 - **Query.** `-query FILE` reads one or more nucleotide FASTA queries (default `-` for stdin), translated as in [blastx](blastx.md) using `-query_gencode N` (default `1`) and `-strand` (`both` default, `plus`, or `minus`). `-query_loc START-STOP` searches a subrange.
-- **Database.** `-db NAME` (without extension) names a single-volume or `.pal` multi-volume profile database from [makeprofiledb](makeprofiledb.md), such as `Cdd` (`Cdd_LE.tar.gz` at `ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/`; see [rpsblast](rpsblast.md#input)).
+- **Database.** `-db NAME` (without extension) names a single-volume or `.pal` multi-volume profile database from [makeprofiledb](makeprofiledb.md), such as CDD (see [rpsblast](rpsblast.md#input)).
 
 ## Common options
 
@@ -22,7 +22,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | `-query FILE`, `-query_loc START-STOP` | `-`, whole | Nucleotide FASTA query and subrange |
 | `-strand STRAND`, `-query_gencode N` | `both`, `1` | Translated strand(s) (`both`, `plus`, `minus`) and genetic code |
 | `-comp_based_stats MODE` | `1` | `0`/`F`/`f`/`D`/`d` off (`D`/`d` run as `0`); `1`/`T`/`t` per-frame adjustment; `2`/`3` run as `1` with larger preliminary cutoff. Needs `.freq` (missing file gives NCBI's error naming it) |
-| `-use_sw_tback` | off | Smith-Waterman traceback on profile matches (with CBS `1`–`3`) |
+| `-use_sw_tback` | off | Smith-Waterman traceback on profile matches (with `-comp_based_stats` `1`–`3`) |
 | `-seg yes\|no\|"W L H"`, `-lcase_masking` | `no`, off | SEG filter on translated query; mask lower-case bases |
 
 `-db NAME`, `-evalue E` (`10`), `-max_target_seqs N` (`500`), `-max_hsps N`, `-qcov_hsp_perc P`, `-window_size N` (`40`; `0` one-hit), `-dbsize N`, `-searchsp N`, `-num_threads N` (`1`; `0` = one per volume), `-mt_mode N` (`0` volume, `1` query), `-outfmt FORMAT` (`0`), and `-out FILE` (stdout) work as in [rpsblast](rpsblast.md#common-options). Full list: `losat rpstblastn -help`.
@@ -33,11 +33,11 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` as in [rpsblast](rpsblast.md#output)
 
 ## Differences from NCBI BLAST+
 
-- Always produces NCBI's `-num_threads 1` output; inputs triggering undefined behavior in NCBI are refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
+- Inputs that trigger undefined behavior in NCBI are refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
 
 ## What LOSAT refuses
 
-Command line only (not in the library API, `pylosat`, or LOSAT Web). Refuses `-query_gencode 32`, `-ungapped` without composition-based statistics (with CBS: NCBI's error), `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, profile databases refused by [rpsblast](rpsblast.md#what-losat-refuses), and `-subject` (NCBI argument error, exit 1). Missing `.aux`, `.loo`, or `.rps` files and empty `.aux` files return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpstblastn).
+Not yet supported: `rpstblastn` in the library API, `pylosat` and LOSAT Web (command line only). Refuses `-query_gencode 32`, `-ungapped` without composition-based statistics (with composition-based statistics: NCBI's error), `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, profile databases refused by [rpsblast](rpsblast.md#what-losat-refuses), and `-subject` (NCBI argument error, exit 1). Missing `.aux`, `.loo`, or `.rps` files and empty `.aux` files return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpstblastn).
 
 ## Examples
 

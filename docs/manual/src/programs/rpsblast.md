@@ -8,7 +8,7 @@
 losat rpsblast -query QUERY.faa -db PROFILE_DB [options]
 ```
 
-With the NCBI names installed ([Coming from NCBI BLAST+](../from-ncbi-blast.md)): `rpsblast -query QUERY.faa -db PROFILE_DB [options]`. There is no `-subject` option.
+With the NCBI names installed ([Coming from NCBI BLAST+](../from-ncbi-blast.md)): `rpsblast -query QUERY.faa -db PROFILE_DB [options]`.
 
 ## Input
 
@@ -22,10 +22,10 @@ With the NCBI names installed ([Coming from NCBI BLAST+](../from-ncbi-blast.md))
 | --- | --- | --- |
 | `-query FILE`, `-db NAME` | `-`, none | Protein FASTA query and profile database |
 | `-evalue E`, `-max_target_seqs N` | `10`, `500` | E-value cutoff and profiles kept per query |
-| `-comp_based_stats MODE` | `1` | `0`/`F`/`f`/`D`/`d` off (NCBI `-help` calls `0` "simplified"; `D`/`d` run as `0`); `1`/`T`/`t` on; `2`/`3` run as `1` with larger preliminary cutoff. Needs `.freq` (missing on volume 1 warns and runs without CBS; missing on later volumes stops with NCBI's error) |
+| `-comp_based_stats MODE` | `1` | `0`/`F`/`f`/`D`/`d` off (NCBI `-help` calls `0` "simplified"; `D`/`d` run as `0`); `1`/`T`/`t` on; `2`/`3` run as `1` with larger preliminary cutoff. Needs `.freq` (missing on volume 1 warns and runs without composition-based statistics; missing on later volumes stops with NCBI's error) |
 | `-max_hsps N`, `-qcov_hsp_perc P` | | Max HSPs per profile; min query coverage % |
 | `-seg yes\|no\|"W L H"`, `-lcase_masking` | `no`, off | Query SEG filter; mask lower-case letters |
-| `-window_size N`, `-dbsize N`, `-searchsp N` | `40`, auto, auto | Two-hit window (`0` one-hit); effective DB length or search space |
+| `-window_size N`, `-dbsize N`, `-searchsp N` | `40`, none, none | Two-hit window (`0` one-hit); effective DB length or search space |
 | `-num_threads N`, `-mt_mode N` | `1`, `0` | Threads (`0` = one per volume) and split (`0` volume, `1` query; no effect on output) |
 | `-outfmt FORMAT`, `-out FILE` | `0`, stdout | Format (`0`–`16`, `18`, `20`) and output path |
 
@@ -37,11 +37,11 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `2
 
 ## Differences from NCBI BLAST+
 
-- Output is always NCBI's `-num_threads 1` result; inputs triggering undefined behavior in NCBI are refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
+- Inputs triggering undefined behavior in NCBI are refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
 
 ## What LOSAT refuses
 
-Command line only (not in the Rust library, `pylosat`, or LOSAT Web). Also refuses `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, queries over 5,000,000 letters, empty or inconsistent profile database files or volumes differing in matrix/gap costs, and `-subject` (unknown option). Missing `.aux`, `.loo`, or `.rps` files return NCBI's error (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpsblast).
+Not yet supported: `rpsblast` in the Rust library, `pylosat` and LOSAT Web (command line only). Also refuses `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, queries over 5,000,000 letters, empty or inconsistent profile database files or volumes differing in matrix/gap costs, and `-subject` (unknown option). Missing `.aux`, `.loo`, or `.rps` files return NCBI's error (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpsblast).
 
 ## Examples
 

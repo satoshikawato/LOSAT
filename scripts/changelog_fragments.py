@@ -49,8 +49,14 @@ BLOCK_START = re.compile(r"\n(?=- |#|\n)")
 # backticks (the rest of the line holds no backtick) or tildes.
 FENCE_OPEN = re.compile(r"[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})")
 # Link forms that collect does not rewrite: a reference definition `[label]: target` at the start
-# of a line (after its indentation and a list marker), and in an HTML tag an href, src or srcset.
-REFERENCE_DEFINITION = re.compile(r"^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(\[[^\]\n]+\]:[^\n]*)", re.M)
+# of a line (after its indentation and a list marker), read as CommonMark reads one: the target on
+# the same or the next line, then nothing but an optional title ("...", '...' or (...)), so that
+# prose such as `[blastn]: fixed the X.` is not one; and in an HTML tag an href, src or srcset.
+REFERENCE_DEFINITION = re.compile(
+    r"^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?"
+    r"(\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?\S+(?:[ \t]+[\"'(][^\n]*)?)[ \t]*$",
+    re.M,
+)
 HTML_TAG = re.compile(r"<[A-Za-z][^<>]*>")
 HTML_LINK_ATTRIBUTE = re.compile(r"""(?<![\w-])(href|src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", re.I)
 URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
@@ -144,7 +150,7 @@ def unrewritten_links(text: str) -> list[str]:
         return plain.count("\n", 0, at) + 1
 
     found = [
-        f"line {line(m.start(1))}: reference definition '{text[m.start(1):m.end(1)].rstrip()}': {INLINE}"
+        f"line {line(m.start(1))}: reference definition '{' '.join(text[m.start(1):m.end(1)].split())}': {INLINE}"
         for m in REFERENCE_DEFINITION.finditer(plain)
     ]
     for tag in HTML_TAG.finditer(plain):

@@ -232,6 +232,8 @@ class Check(unittest.TestCase):
             "- See [d][x].\n\n  [x]: docs/agents/diagnostics.md\n": "line 3: reference definition '[x]: docs/agents/diagnostics.md'",
             "- See [d][x].\n  [x]: docs/agents/missing.md\n": "line 2: reference definition '[x]: docs/agents/missing.md'",
             "- [x]: https://www.ncbi.nlm.nih.gov/\n": "line 1: reference definition '[x]: https://www.ncbi.nlm.nih.gov/'",
+            '- See [d][x].\n\n  [x]: docs/agents/diagnostics.md "Diagnostics"\n': "line 3: reference definition '[x]: docs/agents/diagnostics.md \"Diagnostics\"'",
+            "- See [d][x].\n\n  [x]:\n  docs/agents/diagnostics.md\n": "line 3: reference definition '[x]: docs/agents/diagnostics.md'",
             '- A <a href="docs/agents/diagnostics.md">link</a>.\n': 'line 1: HTML href="docs/agents/diagnostics.md"',
             "- A plot\n  <img alt='p' SRC='docs/plot.svg'>.\n": 'line 2: HTML src="docs/plot.svg"',
             "- <a\n  href=docs/x.md>x</a>\n": 'line 2: HTML href="docs/x.md"',
@@ -248,6 +250,7 @@ class Check(unittest.TestCase):
         for text in (
             "- Writes `[x]: docs/agents/missing.md` and `<a href=\"docs/gone.md\">` as text.\n",
             "- Lists them (`<xi:include href=\"...\">` lines).\n",
+            "- [blastn]: fixed the X.\n  [Note]: this is prose, not a definition.\n",
             "- A fence:\n  ```html\n  <img src=\"docs/plot.svg\">\n\n  [x]: docs/agents/missing.md\n  [y](docs/agents/missing.md)\n  ```\n",
             "- A fence on the entry line:\n- ~~~\n  <a href=\"docs/gone.md\">x</a>\n  ~~~\n",
             '- <a href="https://www.ncbi.nlm.nih.gov/">NCBI</a>, <a href="#fixes">here</a>, <a href="mailto:a@b.c">mail</a>,\n'

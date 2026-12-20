@@ -1,5 +1,7 @@
-// The two engine modules of a build (docs/web/abi_v2.md §2). web/app/build/reactors.ts writes
-// them into the build compressed with gzip and provides this description as `virtual:losat-engine`.
+// The two engine modules of a build (docs/web/abi_v2.md §2), each served as a file compressed with gzip
+// (build/reactors.ts, engineFile): web/app/build/reactors.ts writes them into LOSAT Web's build and
+// provides this description as `virtual:losat-engine`; this package's build carries them and provides
+// it as `ENGINE_ASSETS` of `losat/reactors` (build/build.ts).
 
 export interface ReactorAsset {
   /** Same-origin URL of the module's gzip file (`.wasm.gz`), which loadReactor decompresses. */

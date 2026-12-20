@@ -32,8 +32,8 @@ const distToolPromise = import('./check_web_dist.mjs');
 const deployToolPromise = import('./check_deploy_headers.mjs');
 const reactorsToolPromise = import('../app/build/reactors.ts');
 
-/** The build's engineFile (app/build/reactors.ts), set before the tests. */
-let buildEngineFile;
+/** The build's reactorFile (app/build/reactors.ts), set before the tests. */
+let buildReactorFile;
 /** The engine files of the test dist and the mock site, by kind (engineFixture), set before the tests. */
 const ENGINES = {};
 /** Their names in engine/. */
@@ -41,7 +41,7 @@ let SERIAL_GZ;
 let THREADS_GZ;
 
 test.before(async () => {
-  buildEngineFile = (await reactorsToolPromise).engineFile;
+  buildReactorFile = (await reactorsToolPromise).reactorFile;
   ENGINES.serial = engineFixture('serial', Buffer.concat([WASM_HEADER, Buffer.from('the serial module')]));
   ENGINES.threads = engineFixture('threads', Buffer.concat([WASM_HEADER, Buffer.from('the threaded module')]));
   SERIAL_GZ = ENGINES.serial.name;
@@ -58,8 +58,9 @@ function sha256Hex(bytes) {
  */
 function engineFixture(kind, module) {
   const sha256 = sha256Hex(module);
-  const built = buildEngineFile(kind, { bytes: module, sha256, artifactSha256: sha256 });
-  return { name: built.name.slice('engine/'.length), file: Buffer.from(built.file), module };
+  const built = buildReactorFile(kind, { bytes: module, sha256, artifactSha256: sha256 });
+  assert.equal(built.path, `engine/${built.name}`);
+  return { name: built.name, file: Buffer.from(built.file), module };
 }
 
 /** Writes the JS bundle of the test dist: it names the two engine files, after `prefix`. */
@@ -386,6 +387,14 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     assert.equal(unhashed.ok, false);
     assert.ok(unhashed.errors.some((e) => e.includes('marks assets/logo.png immutable')));
     rmSync(join(distDir, 'assets', 'logo.png'));
+
+    // A digest comes before one extension (Vite's) or before `.wasm.gz` (the engine files'): eight
+    // letters before two other extensions are a word, not a digest.
+    writeFileSync(join(distDir, 'assets', 'notes-handbook.tar.gz'), 'gz');
+    const twoExtensions = checkWebDist(distDir);
+    assert.equal(twoExtensions.ok, false);
+    assert.ok(twoExtensions.errors.some((e) => e.includes('marks assets/notes-handbook.tar.gz immutable')));
+    rmSync(join(distDir, 'assets', 'notes-handbook.tar.gz'));
 
     writeFileSync(join(distDir, '_headers'), source.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
     const everything = checkWebDist(distDir);

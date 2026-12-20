@@ -6,7 +6,7 @@ import vue from '@vitejs/plugin-vue';
 import { build, type Rollup } from 'vite';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { losatNotices } from '../../build/notices';
-import { engineFile, losatEngine, type Reactors } from '../../build/reactors';
+import { ENGINE_FILE_TYPE, losatEngine, reactorFile, type Reactors } from '../../build/reactors';
 import { losatVerification } from '../../build/verification';
 
 const APP_ROOT = resolve(import.meta.dirname, '../..');
@@ -18,8 +18,8 @@ describe('a site built with the engine', () => {
     const dummyWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
     const reactors: Reactors = {
       dir: '/mock-reactors',
-      serial: engineFile('serial', { bytes: dummyWasm, sha256: 'a'.repeat(64), artifactSha256: 'a'.repeat(64) }),
-      threads: engineFile('threads', { bytes: dummyWasm, sha256: 'b'.repeat(64), artifactSha256: 'b'.repeat(64) }),
+      serial: reactorFile('serial', { bytes: dummyWasm, sha256: 'a'.repeat(64), artifactSha256: 'a'.repeat(64) }),
+      threads: reactorFile('threads', { bytes: dummyWasm, sha256: 'b'.repeat(64), artifactSha256: 'b'.repeat(64) }),
     };
     const notices = losatNotices();
     const prevNodeEnv = process.env['NODE_ENV'];
@@ -73,8 +73,9 @@ describe('a site built with the engine', () => {
     }
   });
 
-  // Line WPUB DECISIONS 13: a static host takes no file over 25 MiB, so the build writes each module gzip-compressed,
-  // named by the module's SHA-256, and no plain module.
+  // Record DW-58 (docs/losat_web_gui_plan.md): a static host takes no file over 25 MiB, so the build writes each module
+  // gzip-compressed (the package's engineFile, tested in web/packages/losat/tests/engine-file.test.ts), named by the
+  // module's SHA-256, and no plain module.
   it('writes each engine module as a .wasm.gz named by the module\'s SHA-256, and no .wasm', () => {
     const engine = built.output.filter((item): item is Rollup.OutputAsset => item.type === 'asset' && item.fileName.startsWith('engine/'));
     expect(engine.map((item) => item.fileName).sort()).toEqual([
@@ -90,19 +91,62 @@ describe('a site built with the engine', () => {
   });
 });
 
-describe('engineFile', () => {
-  // The bytes of a module that compress well and of one that does not.
-  const modules = [new Uint8Array(100_000).fill(7), Uint8Array.from({ length: 100_000 }, (_, i) => (i * 2_654_435_761) >>> 24)];
+describe('reactorFile', () => {
+  it("is the package's engine file named by the module's SHA-256, in engine/", () => {
+    const bytes = new Uint8Array(1_000).fill(7);
+    const file = reactorFile('threads', { bytes, sha256: 'c'.repeat(64), artifactSha256: 'd'.repeat(64) });
+    expect(file.name).toBe(`losat-web-threads-${'c'.repeat(16)}.wasm.gz`);
+    expect(file.path).toBe(`engine/${file.name}`);
+    expect(file.bytes).toBe(bytes);
+    expect(gunzipSync(file.file)).toEqual(Buffer.from(bytes));
+  });
+});
 
-  it('compresses the module with gzip -9 into a file that depends on no time, name or system', () => {
-    for (const bytes of modules) {
-      const file = engineFile('threads', { bytes, sha256: 'c'.repeat(64), artifactSha256: 'd'.repeat(64) });
-      expect(file.name).toBe(`engine/losat-web-threads-${'c'.repeat(16)}.wasm.gz`);
-      expect(file.bytes).toBe(bytes);
-      expect(gunzipSync(file.file)).toEqual(Buffer.from(bytes));
-      // ID1 ID2, deflate, no flags (no file name), modification time 0, extra flags 2 (level 9), system 255 (unknown).
-      expect([...file.file.subarray(0, 10)]).toEqual([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]);
-      expect(engineFile('threads', { bytes, sha256: 'c'.repeat(64), artifactSha256: 'd'.repeat(64) }).file).toEqual(file.file);
-    }
+describe('the development server', () => {
+  /** A response that records what the plugin's middleware sets. */
+  function response() {
+    const headers = new Map<string, string>();
+    const sent: { body?: unknown } = {};
+    return {
+      statusCode: 200,
+      headers,
+      sent,
+      setHeader: (name: string, value: string) => headers.set(name.toLowerCase(), value),
+      hasHeader: (name: string) => headers.has(name.toLowerCase()),
+      end: (body?: unknown) => {
+        sent.body = body;
+      },
+    };
+  }
+
+  // The type of `_headers` reaches the development and preview servers as it reaches the deployed site; without one,
+  // the file has the type that Cloudflare gives a `.gz` (web/tools/check_deploy_headers.mjs expects the same).
+  it('serves an engine file as stored, with the type of a rule of _headers or else ENGINE_FILE_TYPE', () => {
+    const bytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const reactors: Reactors = {
+      dir: '/mock-reactors',
+      serial: reactorFile('serial', { bytes, sha256: 'a'.repeat(64), artifactSha256: 'a'.repeat(64) }),
+      threads: reactorFile('threads', { bytes, sha256: 'b'.repeat(64), artifactSha256: 'b'.repeat(64) }),
+    };
+    const plugin = losatEngine({ reactors });
+    (plugin.configResolved as (config: unknown) => void)({ base: '/', command: 'serve', root: APP_ROOT, build: { outDir: 'dist' } });
+    let middleware: ((request: unknown, response: unknown, next: () => void) => void) | undefined;
+    (plugin.configureServer as (server: unknown) => void)({ middlewares: { use: (use: typeof middleware) => (middleware = use) } });
+    const request = { url: `/${reactors.serial.path}`, method: 'GET', headers: {} };
+    const next = () => {
+      throw new Error('the engine file was not served');
+    };
+
+    const plain = response();
+    middleware!(request, plain, next);
+    expect(plain.headers.get('content-type')).toBe(ENGINE_FILE_TYPE);
+    expect(plain.headers.has('content-encoding')).toBe(false);
+    expect(plain.sent.body).toEqual(reactors.serial.file);
+
+    const typed = response();
+    typed.setHeader('Content-Type', 'application/octet-stream');
+    middleware!(request, typed, next);
+    expect(typed.headers.get('content-type')).toBe('application/octet-stream');
+    expect(typed.sent.body).toEqual(reactors.serial.file);
   });
 });

@@ -23,17 +23,19 @@ export async function compileReactor(bytes: Uint8Array): Promise<CompiledReactor
 }
 
 /**
- * Fetches and compiles a module of this build. The build serves each module compressed with gzip
- * (`engine/<name>-<digest>.wasm.gz`, web/app/build/reactors.ts: a static host takes no file over 25 MiB,
- * line WPUB DECISIONS 13), and every module loads this one way: the response body passes
+ * Fetches and compiles a module of this build. Each module is served compressed with gzip (build/reactors.ts,
+ * engineFile: LOSAT Web's build writes `engine/losat-web-<kind>-<digest>.wasm.gz`, this package carries
+ * `reactors/losat-web-<kind>.wasm.gz`; a static host takes no file over 25 MiB, record DW-58 of
+ * docs/losat_web_gui_plan.md), and every module loads this one way: the response body passes
  * `DecompressionStream('gzip')`, one branch of the module compiles while it arrives
  * (`WebAssembly.compileStreaming`) and the other checks its SHA-256. The module is returned only after
  * the check, so nothing instantiates other bytes. Every browser that has DecompressionStream for gzip
  * (Chrome and Edge 80, Firefox 113, Safari 16.4) has compileStreaming (Chrome 60, Edge 16, Firefox 58,
  * Safari 15; MDN's browser-compat-data, 2026-12-20), so no module compiles from a whole buffer; a
- * browser without DecompressionStream gets an UnavailableError that says so. The server must not mark
- * the file `Content-Encoding: gzip`: the browser would decompress it first, and the module would not
- * decompress here (web/tools/check_deploy_headers.mjs checks a deployed site for it). A browser that
+ * browser without DecompressionStream gets an UnavailableError that says so, before the file is fetched.
+ * The server must not mark the file `Content-Encoding: gzip`: the browser would decompress it first, and
+ * the module would not decompress here; the UnavailableError then names that header
+ * (web/tools/check_deploy_headers.mjs checks a deployed site for it). A browser that
  * keeps compiled code keys it by the response's URL; the response compiled here is built from the
  * decompressed stream, so it has none, and no code-cache hit was seen for the earlier `.wasm` form
  * either, from the page or from a loader worker (module-loader.ts; Playwright's Chromium, line NP
@@ -45,6 +47,9 @@ export async function compileReactor(bytes: Uint8Array): Promise<CompiledReactor
  * to read (line WQA's sweep, D1, 2026-11-19).
  */
 export async function loadReactor(asset: ReactorAsset): Promise<CompiledReactor> {
+  if (typeof DecompressionStream !== 'function') {
+    throw new UnavailableError(`LOSAT could not load its engine file ${asset.url}: this browser cannot decompress gzip (it has no DecompressionStream)`);
+  }
   const response = await fetchAsset(asset);
   const { module, failure } = decompress(asset, response);
   const [forCompile, forCheck] = module.tee();
@@ -65,17 +70,15 @@ async function fetchAsset(asset: ReactorAsset): Promise<Response> {
 
 /**
  * The module of `response`: its body through `DecompressionStream('gzip')`. `failure` names why reading the module
- * failed: the download's own error, which reaches the module's readers through the decompression, or gzip data that
- * does not decompress (a plain module, or a file that a server marked `Content-Encoding: gzip`, which the browser
- * decompressed already).
+ * failed: the download's own error, which reaches the module's readers through the decompression, or data that does
+ * not decompress as gzip: a file that the server marked with `Content-Encoding` (which the browser decompressed
+ * already, so the message names the header), or a file that is not gzip data of a module (a plain module).
  */
 function decompress(
   asset: ReactorAsset,
   response: Response,
 ): { readonly module: ReadableStream<Uint8Array>; readonly failure: (error: unknown) => UnavailableError } {
-  if (typeof DecompressionStream !== 'function') {
-    throw new UnavailableError(`LOSAT could not load its engine file ${asset.url}: this browser cannot decompress gzip (it has no DecompressionStream)`);
-  }
+  const encoding = response.headers.get('Content-Encoding');
   let downloadFailed: UnavailableError | undefined;
   const reader = response.body?.getReader();
   const download = new ReadableStream<Uint8Array<ArrayBuffer>>({
@@ -93,7 +96,13 @@ function decompress(
   return {
     module: download.pipeThrough(new DecompressionStream('gzip')),
     failure: (error) =>
-      downloadFailed ?? new UnavailableError(`LOSAT could not load its engine file ${asset.url}: it is not the one of this release (it does not decompress as gzip)`, { cause: error }),
+      downloadFailed ??
+      new UnavailableError(
+        encoding !== null && encoding.trim().toLowerCase() !== 'identity'
+          ? `LOSAT could not load its engine file ${asset.url}: it was served with Content-Encoding: ${encoding}, so the browser had decompressed it already (serve the .gz file as stored, without Content-Encoding)`
+          : `LOSAT could not load its engine file ${asset.url}: it is not the one of this release (it does not decompress as gzip)`,
+        { cause: error },
+      ),
   };
 }
 

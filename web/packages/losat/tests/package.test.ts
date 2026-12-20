@@ -1,16 +1,18 @@
 // The package's README and versions, and the built package (npm run build, dist/): what `npm pack`
 // puts in it, its manifest and ABI table, the reactors' digests, how a consumer resolves its entries,
 // and the README's own example on the serial reactor, whose outfmt 6 must be NCBI BLAST+ 2.17.0's
-// frozen bytes for the same search (LOSAT/tests/outfmt0_manifest.tsv). The tests of dist/ skip when
-// it is not built; web.yml's v-abi job builds it from the reactors of its run.
+// frozen bytes for the same search (LOSAT/tests/outfmt0_manifest.tsv), and loadReactor on the files it
+// carries. The tests of dist/ skip when it is not built; web.yml's v-abi job builds it from the
+// reactors of its run.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import ts from 'typescript';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { engineVersion, identifierOffsets } from '../build/build.ts';
 import { ABI_VERSION } from '../src/infra/reactor/abi.ts';
 
@@ -76,8 +78,8 @@ describe.skipIf(!built)('the built package', () => {
       ...sourceModules().flatMap((module) => [`${module}.js`, `${module}.d.ts`]),
       'reactors/index.js',
       'reactors/index.d.ts',
-      'reactors/losat-web-serial.wasm',
-      'reactors/losat-web-threads.wasm',
+      'reactors/losat-web-serial.wasm.gz',
+      'reactors/losat-web-threads.wasm.gz',
       'reactors/artifacts.json',
       'abi.json',
       'package.json',
@@ -137,7 +139,7 @@ describe.skipIf(!built)('the built package', () => {
         "import { InputMismatchError } from 'losat/ports';",
         "import abi from 'losat/abi.json' with { type: 'json' };",
         "import record from 'losat/reactors/artifacts.json' with { type: 'json' };",
-        "const wasm = import.meta.resolve('losat/reactors/losat-web-serial.wasm');",
+        "const wasm = import.meta.resolve('losat/reactors/losat-web-serial.wasm.gz');",
         'console.log(JSON.stringify([typeof WasmEngine, Object.keys(PROGRAM_INPUTS).length, OUTPUT_FORMATS, typeof InputMismatchError,',
         '  abi.abi_version, typeof record.artifacts, ENGINE_ASSETS.serial.url === wasm]));',
       ].join('\n');
@@ -162,11 +164,13 @@ describe.skipIf(!built)('the built package', () => {
     const names = imported![1]!.split(',').map((name) => name.trim());
     const body = ts.transpileModule(example.replace(imported![0], ''), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
     const host = (await import(pathToFileURL(join(DIST, 'index.js')).href)) as Record<string, unknown>;
+    const { ENGINE_ASSETS } = (await import(pathToFileURL(join(DIST, 'reactors/index.js')).href)) as { ENGINE_ASSETS: import('../src/index.ts').EngineAssets };
     const AsyncFunction = (async () => undefined).constructor as new (...args: string[]) => (...values: unknown[]) => Promise<Uint8Array[]>;
     const run = new AsyncFunction(...names, 'serialBytes', 'queryFasta', 'subjectFasta', `${body}\nreturn outfmt6;`);
     const outfmt6 = await run(
       ...names.map((name) => host[name]),
-      readFileSync(join(DIST, 'reactors/losat-web-serial.wasm')),
+      // `serialBytes` as the README gets them in Node.
+      gunzipSync(readFileSync(fileURLToPath(ENGINE_ASSETS.serial.url))),
       readFileSync(join(REPOSITORY, 'LOSAT', queryPath!)),
       readFileSync(join(REPOSITORY, 'LOSAT', subjectPath!)),
     );
@@ -180,7 +184,9 @@ describe.skipIf(!built)('the built package', () => {
     const record = JSON.parse(readFileSync(join(DIST, 'reactors/artifacts.json'), 'utf8')) as { artifacts: Record<string, { sha256: string }> };
     for (const kind of ['serial', 'threads'] as const) {
       const asset = ENGINE_ASSETS[kind];
-      const bytes = readFileSync(fileURLToPath(asset.url));
+      // The URL is the gzip file's; the SHA-256 and the size are those of the module it decompresses to.
+      expect(asset.url).toBe(pathToFileURL(join(DIST, `reactors/losat-web-${kind}.wasm.gz`)).href);
+      const bytes = gunzipSync(readFileSync(fileURLToPath(asset.url)));
       expect(asset.sha256).toBe(sha256(bytes));
       expect(asset.size).toBe(bytes.length);
       expect(asset.artifactSha256).toBe(record.artifacts[kind]!.sha256);
@@ -188,6 +194,24 @@ describe.skipIf(!built)('the built package', () => {
     // The served threaded module is the guarded one; the serial module is the artifact itself.
     expect(ENGINE_ASSETS.serial.sha256).toBe(ENGINE_ASSETS.serial.artifactSha256);
     expect(ENGINE_ASSETS.threads.transform).toMatch(/^shared-memory guard/);
+  });
+
+  describe('loadReactor on the files it carries', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    // A page's fetch of ENGINE_ASSETS' URLs, here of the files themselves, as a server that serves them as stored.
+    it.each(['serial', 'threads'] as const)('loads the %s module as a page does', async (kind) => {
+      const host = (await import(pathToFileURL(join(DIST, 'index.js')).href)) as typeof import('../src/index.ts');
+      const { ENGINE_ASSETS } = (await import(pathToFileURL(join(DIST, 'reactors/index.js')).href)) as {
+        ENGINE_ASSETS: import('../src/index.ts').EngineAssets;
+      };
+      vi.stubGlobal('fetch', async (url: string) => new Response(readFileSync(fileURLToPath(url)), { headers: { 'Content-Type': 'application/gzip' } }));
+      const loaded = await host.loadReactor(ENGINE_ASSETS[kind]);
+      expect(loaded.module).toBeInstanceOf(WebAssembly.Module);
+      expect(loaded.artifact.kind).toBe(kind === 'serial' ? 'serial-reactor' : 'threaded-reactor');
+    });
   });
 
 });

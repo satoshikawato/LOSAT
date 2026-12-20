@@ -21,9 +21,9 @@ node LOSAT/tests/run_losat_wasi_threads.js losat-threads.wasm blastn -query quer
 
 ## The npm package `losat`
 
-The package holds two WebAssembly builds of the engine and the TypeScript host that runs them:
+The package holds two WebAssembly builds of the engine, each compressed with gzip (`.wasm.gz`), and the TypeScript host that runs them:
 
-- `losat-web-serial.wasm` runs one thread and works in any browser and in Node.js.
+- `losat-web-serial.wasm` runs one thread and works on any page and in Node.js.
 - `losat-web-threads.wasm` runs a search on several threads. It needs a cross-origin isolated page.
 
 A search takes an argv, as on the command line, and FASTA sequences (or `-in_pssm`/`-in_msa` files in the run directory) that the page gives it. It writes `-outfmt 0`, `6` and `7` byte for byte as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, and an HSP record for each hit. For `-db` and BLASTN `-filtering_db`, the WebAssembly engine, the npm package and LOSAT Web read local BLAST databases in place from the run's `files` (`EngineRunRequest.files`); remote NCBI options (`-remote`, `-entrez_query`) are refused.
@@ -42,7 +42,7 @@ The build needs Node.js 22.18 or later, Python 3.11 or later, and Rust 1.92 with
 
 ### What a page must do
 
-- **Serve the modules** as `application/wasm`. The host checks their SHA-256 before it runs them.
+- **Serve the module files as stored.** The host decompresses each file while it arrives (with the browser's `DecompressionStream`: Chrome and Edge 80, Firefox 113 and Safari 16.4 or later) and checks the module's SHA-256 before it runs it. Serve the files with any type and without `Content-Encoding`. Some servers mark every file whose name ends in `.gz` `Content-Encoding: gzip` by default, as the file server of Vite's development and preview servers (sirv) does; the browser then decompresses the file before the host can, and the engine does not load, with the error "LOSAT could not load its engine file …: it was served with Content-Encoding: gzip, so the browser had decompressed it already". On such a server, serve the files from a route of your own or turn the header off for them.
 - **Isolate the page for threads.** The threaded module needs `SharedArrayBuffer`, which a browser gives only to a cross-origin isolated page. Serve the page and its scripts with:
 
   ```text

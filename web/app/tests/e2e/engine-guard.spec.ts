@@ -22,7 +22,7 @@ const guard = createRequire(import.meta.url)('../../../../LOSAT/tests/wasi_share
 test('the site serves the threaded engine module with the shared-memory guard', async ({ request, browserName }) => {
   // The bytes are the same for every browser.
   test.skip(browserName !== 'chromium', 'checked once, in the Chromium project');
-  const response = await request.get(`/${ENGINE!.threads.name}`);
+  const response = await request.get(`/${ENGINE!.threads.path}`);
   expect(response.ok()).toBe(true);
   const bytes = gunzipSync(await response.body());
   expect(bytes.equals(Buffer.from(ENGINE!.threads.bytes))).toBe(true);

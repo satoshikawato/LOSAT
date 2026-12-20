@@ -57,12 +57,12 @@ const GZIP_MAGIC = Buffer.from([0x1f, 0x8b]);
 // The engine files (app/build/reactors.ts): `<kind>-` and the first 16 hex digits of the SHA-256
 // of the module, which the file holds compressed with gzip.
 const ENGINE_NAME_RE = /^losat-web-(serial|threads)-([0-9a-f]{16})\.wasm\.gz$/;
-// A name that carries a digest of its content: Vite's end in `-`, 8 characters of it and the
+// A name that carries a digest of its content: Vite's end in `-`, 8 characters of it and one
 // extension, the engine files' in `-`, 16 hex digits of their module's SHA-256 and `.wasm.gz`
-// (app/build/reactors.ts). An English word of 8 letters fits too (`inter-variable.woff2`), so a
-// file that the build copies from public/ under its own name is judged by where it comes from,
-// not by this.
-const DIGEST_NAME_RE = /-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{16})(?:\.[A-Za-z0-9]+)+$/;
+// (app/build/reactors.ts), the only tail of two extensions taken. An English word of 8 letters
+// fits too (`inter-variable.woff2`), so a file that the build copies from public/ under its own
+// name is judged by where it comes from, not by this.
+const DIGEST_NAME_RE = /-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{16})(?:\.[A-Za-z0-9]+|\.wasm\.gz)$/;
 const PRIVACY_SCAN_EXTS = new Set(['.js', '.mjs', '.css', '.html', '.wasm', '.webmanifest']);
 const GENERIC_HOST_PATH_PATTERNS = [
   /(?<![A-Za-z0-9._~%-])\/home\/[A-Za-z0-9._-]+\//,
@@ -118,7 +118,7 @@ function formatMiB(bytes) {
 
 /**
  * Checks a built `web/app/dist/` directory for Cloudflare Workers Static Assets deployment.
- * Returns `{ ok, errors, warnings, filesCount, largestFiles, engineFiles }`.
+ * Returns `{ ok, errors, warnings, filesCount, largestFiles, engineFiles, engineModules }`.
  */
 export function checkWebDist(distDir, options = {}) {
   const maxBytes = options.maxBytes ?? CLOUDFLARE_ASSET_MAX_BYTES;

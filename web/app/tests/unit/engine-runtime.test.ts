@@ -212,12 +212,12 @@ describe('inspectReactor', () => {
 });
 
 describe('loadReactor', () => {
-  // The build serves each module gzip-compressed (build/reactors.ts, engineFile; line WPUB DECISIONS 13).
+  // The build serves each module gzip-compressed (the package's engineFile; record DW-58 of docs/losat_web_gui_plan.md).
   const bytes = moduleBytes(SERIAL);
   const file = gzipSync(bytes, { level: 9 });
   const asset = { url: '/engine/serial.wasm.gz', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
-  const serve = (type: string, status = 200, body: Uint8Array = file) =>
-    vi.stubGlobal('fetch', async () => new Response(status === 200 ? (body as BufferSource) : null, { status, headers: { 'Content-Type': type } }));
+  const serve = (type: string, status = 200, body: Uint8Array = file, headers: Readonly<Record<string, string>> = {}) =>
+    vi.stubGlobal('fetch', async () => new Response(status === 200 ? (body as BufferSource) : null, { status, headers: { 'Content-Type': type, ...headers } }));
   /** A response whose body comes in `chunks`, or ends with a network error after them. */
   const serveChunks = (chunks: readonly Uint8Array[], fail = false) => {
     const body = new ReadableStream<Uint8Array>({
@@ -265,7 +265,6 @@ describe('loadReactor', () => {
     });
   });
 
-  // A plain module, also one that a server marked `Content-Encoding: gzip`, which the browser decompressed already.
   it('refuses a plain module: it does not decompress', async () => {
     serve('application/wasm', 200, bytes);
     const streaming = vi.spyOn(WebAssembly, 'compileStreaming');
@@ -276,6 +275,23 @@ describe('loadReactor', () => {
     expect(streaming).toHaveBeenCalledTimes(1);
   });
 
+  // A server that marks the file `Content-Encoding: gzip` (sirv, the file server of `vite dev` and `vite preview`, marks
+  // every `.gz` so) makes the browser decompress it: the page gets the plain module, and the message names the header.
+  it.each(['gzip', 'br'])('names the cause when the file came with Content-Encoding: %s', async (encoding) => {
+    serve('application/wasm', 200, bytes, { 'Content-Encoding': encoding });
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gz: it was served with Content-Encoding: ${encoding}, so the browser had decompressed it already (serve the .gz file as stored, without Content-Encoding)`,
+    });
+  });
+
+  // A server may compress the file again for the transfer: the browser undoes that, and the file loads.
+  it('loads a file that the server compressed again with Content-Encoding', async () => {
+    serve('application/gzip', 200, file, { 'Content-Encoding': 'gzip' });
+    const loaded = await loadReactor(asset);
+    expect(loaded.artifact.kind).toBe('serial-reactor');
+  });
+
   it('refuses a file whose gzip data ends early', async () => {
     serveChunks([file.subarray(0, file.length - 9)]);
     await expect(loadReactor(asset)).rejects.toMatchObject({
@@ -284,13 +300,15 @@ describe('loadReactor', () => {
     });
   });
 
-  it('says so in a browser without DecompressionStream', async () => {
-    serve('application/gzip');
+  it('says so in a browser without DecompressionStream, before it fetches the file', async () => {
+    const fetched = vi.fn(async () => new Response(file as BufferSource));
+    vi.stubGlobal('fetch', fetched);
     vi.stubGlobal('DecompressionStream', undefined);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
       message: 'LOSAT could not load its engine file /engine/serial.wasm.gz: this browser cannot decompress gzip (it has no DecompressionStream)',
     });
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   // Line WQA's sweep, D1 (2026-11-19): a file that could not be downloaded is LOSAT's failure, named with its URL and why;

@@ -54,8 +54,8 @@ describe('_headers', () => {
     }
   });
 
-  // Line WPUB DECISIONS 13: an engine file is gzip data that the loader decompresses (instance.ts, loadReactor); with
-  // Content-Encoding the browser would decompress it first, and the loader would refuse it.
+  // Record DW-58 (docs/losat_web_gui_plan.md): an engine file is gzip data that the loader decompresses (instance.ts,
+  // loadReactor); with Content-Encoding the browser would decompress it first, and the loader would refuse it.
   it('marks no path Content-Encoding, the engine files included', () => {
     for (const [pattern, values] of parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))) {
       expect(Object.keys(values).map((name) => name.toLowerCase()), pattern).not.toContain('content-encoding');

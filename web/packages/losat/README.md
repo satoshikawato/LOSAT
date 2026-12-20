@@ -3,10 +3,10 @@
 LOSAT's local sequence search (BLASTN, BLASTP, BLASTX, PSIBLAST, TBLASTN and TBLASTX) for the browser.
 Searches run on the user's machine, so sequences never leave it. The package holds two
 WebAssembly builds of the [LOSAT](https://github.com/satoshikawato/LOSAT) engine, the same
-engine as the `losat` command line, together with the TypeScript host that runs them. LOSAT Web
-runs its searches through this package.
+engine as the `losat` command line, each compressed with gzip (`.wasm.gz`), together with the
+TypeScript host that runs them. LOSAT Web runs its searches through this package.
 
-- `losat-web-serial.wasm` runs one thread and works in any browser and in Node.
+- `losat-web-serial.wasm` runs one thread and works on any page and in Node.
 - `losat-web-threads.wasm` runs a search on several threads. It needs memory that is shared
   between threads, which a browser allows only on a cross-origin isolated page (below).
 
@@ -35,11 +35,22 @@ added around its shared-memory operations, so its own SHA-256 is the one in `ENG
 
 ## Serving the reactors
 
-`import { ENGINE_ASSETS } from 'losat/reactors'` gives the URL, size and SHA-256 of each module
-(`artifactSha256` is the record's, and `transform` names the guard of the threaded one). The URLs are
-`new URL('./losat-web-<serial|threads>.wasm', import.meta.url)`, a form that bundlers follow: Vite's
-production build, for one, copies both modules and the three worker modules of the host into its
-output. Serve the modules as `application/wasm`. The host checks their SHA-256 before it runs them.
+`import { ENGINE_ASSETS } from 'losat/reactors'` gives the URL of each module's file and the size and
+SHA-256 of the module (`artifactSha256` is the record's, and `transform` names the guard of the threaded
+one). The package carries each module compressed with gzip, and the URLs are
+`new URL('./losat-web-<serial|threads>.wasm.gz', import.meta.url)`, a form that bundlers follow: Vite's
+production build, for one, copies both files and the three worker modules of the host into its output.
+`loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and
+Edge 80, Firefox 113 and Safari 16.4 or later) and checks the module's SHA-256 before it runs it.
+
+Serve the files as stored: with any type (`application/gzip` or `application/octet-stream`, for
+example) and without `Content-Encoding`. Some servers mark every file whose name ends in `.gz`
+`Content-Encoding: gzip` by default, as the file server of Vite's development and preview servers
+(sirv) does. The browser then decompresses the file before the host can, and the engine does not load:
+`loadReactor` fails with "LOSAT could not load its engine file …: it was served with Content-Encoding:
+gzip, so the browser had decompressed it already (serve the .gz file as stored, without
+Content-Encoding)". On such a server, serve the two files from a route of your own or turn the header
+off for them.
 
 The threaded module needs `SharedArrayBuffer`, and the browser provides it only on a page that is
 cross-origin isolated. Serve the page and its scripts with:
@@ -202,7 +213,9 @@ file with `fs.readSync`, `tests/database.test.ts`).
 
 ## Calling a module directly
 
-In a worker or in Node, the serial module can also be called directly:
+In a worker or in Node, the serial module can also be called directly. `serialBytes` are the module's
+bytes: in Node, `gunzipSync(readFileSync(fileURLToPath(ENGINE_ASSETS.serial.url)))` (from `node:zlib`,
+`node:fs` and `node:url`).
 
 ```ts
 import { compileReactor, discardedStream, DISCARD_STREAM, instantiateSerial, ROLE_QUERY, ROLE_SUBJECT } from 'losat';

@@ -21,8 +21,8 @@ Programs (22): `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `
 losat --install-shims ./ncbi-names
 ```
 
-- **Links and copies:** Symbolic links on Linux/macOS (relative inside `losat`'s folder so it can move; full path elsewhere—re-run if `losat` moves or is replaced); copies of `losat.exe` on Windows.
-- **Re-runs and collisions:** Existing links to this `losat` stay and earlier LOSAT shims are replaced. Any non-LOSAT file (such as NCBI's `blastn`) aborts with exit status `1` and changes nothing:
+- **Links and copies:** Symbolic links on Linux/macOS (relative in `losat`'s own folder, so that folder can move; the full path of `losat` elsewhere); copies of `losat.exe` on Windows. Run `losat --install-shims DIR` again after you move or replace `losat`.
+- **Re-runs and collisions:** Names that already link to this `losat` are kept; names made by an earlier LOSAT are replaced. If `DIR` already holds a file of one of the 22 names that is not LOSAT's (such as NCBI's `blastn`), the command lists it, changes nothing and exits with status `1`:
 
 <!-- example: from-ncbi-blast-2 -->
 ```bash
@@ -35,13 +35,15 @@ losat --install-shims tools
 losat --install-shims: these files exist and are not this executable; nothing was installed: /path/to/tools/blastn
 ```
 
-Prepend `DIR` to `PATH` (ahead of NCBI BLAST+ if both are installed) and check `-version`:
+Prepend `DIR` to `PATH` (ahead of NCBI BLAST+ if both are installed):
 
 ```bash
 export PATH="$PWD/ncbi-names:$PATH"
 blastn -query query.fna -subject subject.fna -outfmt 6
 makeblastdb -in subject.faa -dbtype prot -out subject_db
 ```
+
+`blastn -version` then prints:
 
 ```text
 blastn: 2.17.0+ compatible (LOSAT 0.2.0)
@@ -50,8 +52,8 @@ blastn: 2.17.0+ compatible (LOSAT 0.2.0)
 
 ## What stays the same
 
-- **Options:** Single-dash flags (`-query`, `-subject`, `-db`, `-evalue`, `-outfmt`, `-num_threads`), values, and defaults. `-help` and `-h` open with `USAGE` and `DESCRIPTION`; `-version` prints the two lines above.
-- **Output and errors:** On the release test set, output matches NCBI BLAST+ 2.17.0 byte for byte in every output format a program writes (scores, E-values, coordinates, ordering), and input/post-parse error messages and exit codes match, apart from the version line, `LOSAT` error prefixes, and the intentional differences below. Argument syntax errors print NCBI's `USAGE` and error lines without `(CArgException::eX)` and exit `1` ([Differences](differences.md#argument-errors-and-help)). `losat makeblastdb` writes identical sequence and header bytes; index/metadata files differ only in creation date (vs. NCBI `makeblastdb` on Linux x86-64).
+- **Options:** Each program's options as in NCBI BLAST+ 2.17.0: single-dash names such as `-query`, `-subject`, `-db`, `-evalue`, `-outfmt` and `-num_threads`, the same values and the same defaults. `-help` and `-h` open with `USAGE` and `DESCRIPTION`; `-version` prints the two lines above.
+- **Output and errors:** On the release test set, output matches NCBI BLAST+ 2.17.0 byte for byte in every output format a program writes (scores, E-values, coordinates, ordering), and the error messages and exit codes of input errors and of errors raised after the arguments are read match, apart from the version line, `LOSAT` error prefixes, and the intentional differences below. Argument syntax errors print NCBI's `USAGE` and error lines without `(CArgException::eX)` and exit `1` ([Differences](differences.md#argument-errors-and-help)). `losat makeblastdb` writes identical sequence and header bytes; index/metadata files differ only in creation date (vs. NCBI `makeblastdb` on Linux x86-64).
 - **Databases:** Interchangeable with NCBI BLAST+, searched in the current directory, then `BLASTDB`, then `.ncbirc` ([BLAST databases](databases.md)).
 - **Threads:** Every `-num_threads` gives NCBI's `-num_threads 1` output (apart from the version line). `-mt_mode` is accepted without changing output (`0`/`1`/`2` in `blastn`, `blastp`, `blastx`, `tblastn`; `0`/`1` in `rpsblast`, `rpstblastn`; absent in `tblastx`, `psiblast`, as in NCBI BLAST+ 2.17.0).
 
@@ -60,8 +62,8 @@ blastn: 2.17.0+ compatible (LOSAT 0.2.0)
 See [Differences from NCBI BLAST+](differences.md) for all intentional differences:
 
 - `tblastx` and `tblastn` local `-subject` searches apply `-db_gencode` (NCBI uses code 1); `tblastn` also accepts code 32.
-- Inputs hitting NCBI undefined behaviour (such as signed overflow) are computed without overflow or refused.
+- Where NCBI's result depends on undefined behaviour in its code (such as a signed overflow), LOSAT computes the value without it or refuses the input.
 - SAM (`-outfmt 17`) `@PG` `CL:` holds LOSAT's command line.
 - Version lines (`BLASTN (LOSAT 0.2.0)` vs. `BLASTN 2.17.0+`) and error prefixes (`LOSAT engine error:` vs. `BLAST engine error:`) name LOSAT ([details](differences.md#the-version-line-and-the-error-prefixes-name-losat)).
 
-Unimplemented options (`-remote`, `-entrez_query`, `-import_search_strategy`, etc.) stop with an error ([What LOSAT refuses](refusals.md)); omitted NCBI tools are in the [Introduction](introduction.md). Report unlisted differences via [Troubleshooting](troubleshooting.md).
+Unimplemented options and values (`-remote`, `-entrez_query`, `-import_search_strategy`, etc.) stop with an error ([What LOSAT refuses](refusals.md)); omitted NCBI tools are in the [Introduction](introduction.md). If a command that works with NCBI BLAST+ fails or gives different output with LOSAT and is not on those pages, report it ([Troubleshooting](troubleshooting.md)).

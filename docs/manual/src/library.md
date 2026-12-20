@@ -1,11 +1,11 @@
 # Using LOSAT as a library
 
-Run LOSAT in-process from Rust or Python—or in the browser via the `losat` npm package—without spawning a `losat` or NCBI binary. Searches take CLI options and return byte-identical CLI reports alongside typed HSP records and per-query statistics.
+From Rust or Python, a search runs inside your process without starting a `losat` or NCBI program: it takes the command line's options and returns the command line's reports byte for byte, with a typed record per HSP and each query's statistics. Web pages run the same engine in the browser through the `losat` npm package.
 
-| Interface | Install | Runs | Guide |
-|:---|:---|:---|:---|
-| Python `pylosat` | `pip install pylosat` ([PyPI](https://pypi.org/project/pylosat/)) | `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`; `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `blast_formatter` | [Python (`pylosat`)](libraries/python.md) |
-| Rust `losat` (`losat::api`) | `cargo add losat` ([crates.io](https://crates.io/crates/losat)) | Same 6 searches and 8 tools | [Rust (`losat`)](libraries/rust.md) |
-| Browser npm `losat` | Build `web/packages/losat/` from the [repository](https://github.com/satoshikawato/LOSAT) (not on npm) | Same 6 searches on page FASTA; `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask` on page files | [WebAssembly](libraries/webassembly.md) |
+| Interface | Runs | Guide |
+|:---|:---|:---|
+| Python `pylosat` | `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`; `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `blast_formatter` | [Python (`pylosat`)](libraries/python.md) |
+| Rust `losat` (`losat::api`) | Same 6 searches and 8 tools | [Rust (`losat`)](libraries/rust.md) |
+| Browser npm `losat` | Same 6 searches on page FASTA; `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask` on page files | [WebAssembly](libraries/webassembly.md) |
 
-`deltablast`, `rpsblast`, `rpstblastn`, and `rpsbproc` run only via the `losat` CLI ([GitHub Releases](https://github.com/satoshikawato/LOSAT/releases), [Bioconda](https://anaconda.org/bioconda/losat); WASI `losat.wasm` on [Platforms](platforms.md)).
+[Installation](installation.md#channels) says where to get each. `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` run only via the `losat` CLI (WASI `losat.wasm`: [Platforms](platforms.md)).

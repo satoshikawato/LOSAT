@@ -11,7 +11,7 @@ losat makeblastdb -in 16s_all.fna -dbtype nucl -out 16s_db
 losat blastn -query reads.fna -db 16s_db -evalue 1e-5 -max_target_seqs 5 -outfmt 6 -num_threads 16
 ```
 
-`.gz`, `.bz2`, and `.zst` `-query`/`-subject` files decompress to a temporary file beside the input or in `TMPDIR` ([Environment variables](environment.md#temporary-files)). Pipe into `-query -` to avoid temporary files (required on WASI `losat.wasm` when the input directory is read-only, as WASI has no temporary directory):
+`.gz`, `.bz2`, and `.zst` `-query`/`-subject` files decompress to a temporary file beside the input or in `TMPDIR` ([Environment variables](environment.md#temporary-files)). Pipe into `-query -` to avoid the temporary file. The WASI command (`losat.wasm`) has no temporary directory: it writes the file beside the input or stops with an error, so pipe there when the input's folder is read-only:
 
 ```bash
 losat blastn -query reads.fna.gz -db 16s_db -outfmt 6 -num_threads 16
@@ -43,7 +43,7 @@ With `-subject`, `tblastx` and `tblastn` honor `-db_gencode`, whereas NCBI BLAST
 
 ## Iterative homolog search (`psiblast`)
 
-Run up to three PSI-BLAST rounds (stopping early on convergence), save the final PSSM, and search a nucleotide database in six frames via `tblastn -in_pssm`:
+Run up to three PSI-BLAST rounds (stopping early when a round finds no new sequence), save the final PSSM, and search a nucleotide database in six frames via `tblastn -in_pssm`:
 
 ```bash
 losat psiblast -query seed.faa -db swissprot \
@@ -56,7 +56,7 @@ losat tblastn -in_pssm seed.asn -db genome_db -evalue 1e-5 -outfmt 6 -num_thread
 
 ## Conserved domains (`rpsblast`, `rpstblastn`, `rpsbproc`)
 
-Search proteins (`rpsblast`) or six-frame translations (`rpstblastn`) against `Cdd` ([rpsblast](programs/rpsblast.md)); both match NCBI's `-num_threads 1` output (apart from the version line) at every `-num_threads`. Write `-outfmt 11` archives (`rpsblast` or `rpstblastn`) for domain, site, and motif annotation via `losat rpsbproc` using the six CDD data files in `cdd_data` ([rpsbproc](programs/rpsbproc.md)):
+Search proteins (`rpsblast`) or six-frame translations (`rpstblastn`) against NCBI's Conserved Domain Database `Cdd` ([rpsblast](programs/rpsblast.md) says where to download it). Write `-outfmt 11` archives (`rpsblast` or `rpstblastn`) for domain, site, and motif annotation via `losat rpsbproc` using the six CDD data files in `cdd_data` ([rpsbproc](programs/rpsbproc.md)):
 
 ```bash
 losat rpsblast -query proteins.faa -db Cdd -evalue 0.01 -outfmt 6 -num_threads 8

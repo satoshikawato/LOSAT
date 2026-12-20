@@ -45,11 +45,11 @@ From v0.2.0 on, each [GitHub Release](https://github.com/satoshikawato/LOSAT/rel
 | WASI threads | `wasm32-wasip1-threads` | `LOSAT-0.2.0-wasm32-wasip1-threads.tar.gz` | `losat.wasm` | Supported: tested in CI, outside the release's NCBI parity claim |
 | Source crate | none | `losat-0.2.0.crate` | none | — |
 
-Each archive unpacks to a folder of the same name containing the binary, `LICENSE`, `THIRD_PARTY_NOTICES`, `THIRD_PARTY_LICENSES`, `README.md`, and `RELEASE-METADATA.json`. Releases include `SHA256SUMS`, CycloneDX SBOM `LOSAT-0.2.0.cdx.json`, and GitHub artifact attestations for the eight files. "Supported" without a note means output matches NCBI BLAST+ 2.17.0 on the release test set apart from the version line ([Platforms and WebAssembly](platforms.md)).
+Each archive unpacks to a folder of the same name containing the binary, `LICENSE`, `THIRD_PARTY_NOTICES`, `THIRD_PARTY_LICENSES`, `README.md`, and `RELEASE-METADATA.json`. The v0.2.0 release also carries `SHA256SUMS`, the CycloneDX SBOM `LOSAT-0.2.0.cdx.json`, and GitHub artifact attestations for the eight files. "Supported" without a note means output matches NCBI BLAST+ 2.17.0 on the release test set apart from the version line ([Platforms and WebAssembly](platforms.md)).
 
 ### Install a native file
 
-On Linux or macOS, unpack and add `~/.local/bin` to `PATH` (`export PATH="$HOME/.local/bin:$PATH"`):
+On Linux or macOS, unpack the archive and copy `losat` to `~/.local/bin`; if that folder is not on your `PATH` yet, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's start-up file:
 
 ```bash
 tar -xzf LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz
@@ -62,13 +62,13 @@ On Windows, unzip and place `losat.exe` on `PATH`. Binaries are not code-signed 
 
 ### Check a download
 
-Download `SHA256SUMS` next to the archive and check its SHA-256 checksum (`shasum -a 256 --check --ignore-missing SHA256SUMS` or `shasum -a 256 FILE` on macOS; `Get-FileHash FILE -Algorithm SHA256` in Windows PowerShell):
+Download `SHA256SUMS` next to the archive and check it (the command below; on macOS `shasum -a 256 --check --ignore-missing SHA256SUMS`, or compare the output of `shasum -a 256 FILE` with the file's line in `SHA256SUMS`; in Windows PowerShell compare the output of `Get-FileHash FILE -Algorithm SHA256` with that line):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-With GitHub CLI, check the build workflow and SBOM attestations:
+With the GitHub command line tool, check that a file was built by the repository's release workflow (first command) and the attestation of its software bill of materials (second):
 
 ```bash
 gh attestation verify LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz --repo satoshikawato/LOSAT
@@ -79,7 +79,7 @@ gh attestation verify LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz --repo satoshi
 
 Requires [Rust](https://rustup.rs/) (Rust 1.92 or later; repository pins `1.92.0`; no C/C++ compiler).
 
-From crates.io (`--locked` uses release dependency versions; installs to `~/.cargo/bin`):
+From crates.io (`--locked` uses the release build's dependency versions; without it Cargo picks the newest compatible ones; installs to `~/.cargo/bin`):
 
 ```bash
 cargo install --locked losat

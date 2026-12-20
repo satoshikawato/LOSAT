@@ -22,7 +22,7 @@ losat blastp -query query.faa -subject subject.faa -evalue 1e-5 -outfmt 6
 
 ## 3. Build and search a database (`makeblastdb`)
 
-`makeblastdb` writes NCBI-compatible files (`-dbtype` is `prot` or `nucl`; `-out` sets the `-db` name; omitting `-logfile` prints a build summary). Search programs read LOSAT and NCBI BLAST+ databases, including NCBI's distributed databases ([BLAST databases](databases.md)):
+`makeblastdb` writes the same files as NCBI's `makeblastdb` (`-dbtype` is `prot` or `nucl`; `-out` sets the `-db` name; omitting `-logfile` prints a build summary). Search programs read LOSAT and NCBI BLAST+ databases, including NCBI's distributed databases ([BLAST databases](databases.md)):
 
 <!-- example: quick-start-3 -->
 ```bash
@@ -49,7 +49,7 @@ Each `-outfmt 6` line is one HSP with 12 columns in order:
 | 11. `evalue` | Expect value |
 | 12. `bitscore` | Bit score |
 
-In nucleotide searches, `sstart > send` indicates a minus-strand subject match. `-outfmt 7` adds `#` header lines (program, query, database, fields):
+In nucleotide searches, `sstart > send` indicates a minus-strand subject match. `-outfmt 7` adds comment lines (program, query, database, fields):
 
 <!-- example: quick-start-4 -->
 ```bash
@@ -74,7 +74,7 @@ cat query.fna | losat blastn -query - -subject subject.fna -outfmt 6
 
 ## 6. Threads
 
-`-num_threads` (default `1`) increases speed without changing output ([Threads, speed and memory](performance.md)):
+`-num_threads` sets the number of threads (default `1`); the output is the same at every thread count ([Threads, speed and memory](performance.md)):
 
 ```bash
 losat blastp -query query.faa -db subject_db -num_threads 4 -outfmt 6
@@ -82,4 +82,4 @@ losat blastp -query query.faa -db subject_db -num_threads 4 -outfmt 6
 
 ## Next
 
-See [Coming from NCBI BLAST+](from-ncbi-blast.md) for NCBI command shims, program pages or `losat <program> -help` for options, and [Troubleshooting](troubleshooting.md) for errors.
+See [Coming from NCBI BLAST+](from-ncbi-blast.md) for NCBI command shims, the program pages for every option, and [Troubleshooting](troubleshooting.md) for errors.

@@ -41,4 +41,4 @@ Across all four v0.1.0 search modes (`blastn`, `tblastx`, `megablast`, `blastp`)
 
 ## Still not available
 
-`makeprofiledb -dbtype cobalt` and NCBI-server options (`-remote`, `-entrez_query`) are not in v0.2.0 ([Introduction](introduction.md), [What LOSAT refuses](refusals.md)).
+See [What is not in v0.2.0](introduction.md#what-is-not-in-v020) and [What LOSAT refuses](refusals.md).

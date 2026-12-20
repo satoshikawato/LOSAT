@@ -7,17 +7,19 @@ Manual sources (SRC_DIR, built by mdBook):
   `#fragment` names a heading of that page (mdBook heading ids).
 - Text outside code says none of "verification", "verify", "verified", "certified",
   "certification": the Owner's rule for text users read (2026-11-04).
-- A table row (a line that starts with `|`) has no unescaped `|` inside a code span: GFM
-  ends the cell there even inside backticks, so write `\\|` (mdBook shows `|`).
+- A row of a table (found as GFM finds tables: a header line and a delimiter row, then
+  rows up to a blank line; in a list item or a block quote too) has no unescaped `|` inside
+  a code span: GFM ends the cell there even inside backticks, so write `\\|` (mdBook shows
+  `|`).
 
 Repository Markdown files (--repo-readme PATH):
 - Relative links, <img>, <source srcset>, and <a> targets stay inside --repo-root and
   exist (with valid `#fragment` heading anchors on `.md` targets).
 - Text outside code contains none of the forbidden words above.
-- The table-row `|` check above (GitHub renders tables the same way).
+- The table `|` check above (GitHub renders tables the same way).
 
 Package READMEs (--package-readme PATH, for crates.io / PyPI / npm):
-- Same forbidden-word check outside code, and the same table-row `|` check.
+- Same forbidden-word check outside code, and the same table `|` check.
 - Only https:// URLs or same-page `#fragment` heading anchors are allowed; relative file
   paths fail because package registries do not serve files outside the README.
 
@@ -41,6 +43,10 @@ HTML_HREF = re.compile(r"""<a\s[^>]*href=["']([^"']+)["']""", re.IGNORECASE)
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 INLINE_CODE = re.compile(r"`+[^`]*`+")
+QUOTE_MARKERS = re.compile(r"^(?:[ ]{0,3}>[ ]?)*")
+LIST_ITEM = re.compile(r"^[ ]*(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)")
+DELIMITER_ROW = re.compile(r"^[ ]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
+UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 ATTR_URL = re.compile(r"""(?:src|srcset|href)=["'][^"']*["']""", re.IGNORECASE)
 FORBIDDEN = re.compile(r"\b(verif(?:y|ied|ies|ication|ying)|certif(?:ied|ication|y))\b", re.IGNORECASE)
 
@@ -133,11 +139,74 @@ def _code_spans(line: str) -> list[str]:
     return spans
 
 
-def _check_table_pipes(label: str, number: int, line: str, problems: list[str]) -> None:
-    if not line.lstrip().startswith("|"):
+def _cell_count(row: str) -> int:
+    """Cells of a table row as GFM splits it: at every unescaped `|`, code spans included."""
+    row = row.strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|") and not row.endswith("\\|"):
+        row = row[:-1]
+    return len(UNESCAPED_PIPE.split(row))
+
+
+def table_rows(text: str) -> set[int]:
+    """Line numbers of the rows of GFM tables (header and body rows), outside fenced code.
+
+    A table starts where a line is followed by a delimiter row with the same number of
+    cells, one of the two holding a `|`, both at the same block-quote depth; its rows run
+    to a blank line, a fence, a heading or a change of block-quote depth. A header indented
+    4 or more spaces outside a list item is an indented code block, not a table."""
+    lines = list(prose_lines(text))
+    found: set[int] = set()
+    in_list = False
+    after_blank = True
+    k = 0
+    while k < len(lines):
+        number, line = lines[k]
+        quote = QUOTE_MARKERS.match(line).group(0)
+        body = line[len(quote):]
+        if not body.strip():
+            after_blank = True
+            k += 1
+            continue
+        if LIST_ITEM.match(body):
+            in_list = True
+        elif after_blank and not body.startswith(" "):
+            in_list = False
+        after_blank = False
+        indent = len(body) - len(body.lstrip(" "))
+        if k + 1 < len(lines) and lines[k + 1][0] == number + 1 and (indent < 4 or in_list):
+            next_line = lines[k + 1][1]
+            next_quote = QUOTE_MARKERS.match(next_line).group(0)
+            delimiter = next_line[len(next_quote):]
+            if (
+                next_quote.count(">") == quote.count(">")
+                and DELIMITER_ROW.match(delimiter)
+                and (UNESCAPED_PIPE.search(body) or "|" in delimiter)
+                and _cell_count(body) == _cell_count(delimiter)
+            ):
+                found.update((number, lines[k + 1][0]))
+                last = lines[k + 1][0]
+                k += 2
+                while k < len(lines) and lines[k][0] == last + 1:
+                    row_number, row = lines[k]
+                    row_quote = QUOTE_MARKERS.match(row).group(0)
+                    row_body = row[len(row_quote):]
+                    if row_quote.count(">") != quote.count(">") or not row_body.strip() or row_body.lstrip().startswith("#"):
+                        break
+                    found.add(row_number)
+                    last = row_number
+                    k += 1
+                continue
+        k += 1
+    return found
+
+
+def _check_table_pipes(label: str, number: int, line: str, rows: set[int], problems: list[str]) -> None:
+    if number not in rows:
         return
     for span in _code_spans(line):
-        if re.search(r"(?<!\\)\|", span):
+        if UNESCAPED_PIPE.search(span):
             problems.append(f"{label}:{number}: {span} has a '|' that ends the table cell (write \\|)")
 
 
@@ -179,8 +248,10 @@ def check(src: Path) -> list[str]:
     src_resolved = src.resolve()
     for page in sorted(pages - {"SUMMARY.md"}):
         path = src / page
-        for number, line in prose_lines(path.read_text(encoding="utf-8")):
-            _check_table_pipes(page, number, line, problems)
+        text = path.read_text(encoding="utf-8")
+        rows = table_rows(text)
+        for number, line in prose_lines(text):
+            _check_table_pipes(page, number, line, rows, problems)
             prose = INLINE_CODE.sub("", line)
             _check_forbidden(page, number, prose, problems)
             for target in _extract_targets(prose):
@@ -212,8 +283,10 @@ def check_repo_markdown(path: Path, repo_root: Path | None = None) -> list[str]:
         label = str(path)
 
     anchor_cache: dict[Path, set[str]] = {}
-    for number, line in prose_lines(path_resolved.read_text(encoding="utf-8")):
-        _check_table_pipes(label, number, line, problems)
+    text = path_resolved.read_text(encoding="utf-8")
+    rows = table_rows(text)
+    for number, line in prose_lines(text):
+        _check_table_pipes(label, number, line, rows, problems)
         prose = INLINE_CODE.sub("", line)
         _check_forbidden(label, number, prose, problems)
         for target in _extract_targets(prose):
@@ -240,8 +313,10 @@ def check_package_readme(path: Path, display_name: str | None = None) -> list[st
     label = display_name or str(path)
     anchor_cache: dict[Path, set[str]] = {}
     path_resolved = path.resolve()
-    for number, line in prose_lines(path_resolved.read_text(encoding="utf-8")):
-        _check_table_pipes(label, number, line, problems)
+    text = path_resolved.read_text(encoding="utf-8")
+    rows = table_rows(text)
+    for number, line in prose_lines(text):
+        _check_table_pipes(label, number, line, rows, problems)
         prose = INLINE_CODE.sub("", line)
         _check_forbidden(label, number, prose, problems)
         for target in _extract_targets(prose):

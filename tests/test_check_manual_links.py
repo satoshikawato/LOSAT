@@ -168,15 +168,38 @@ class CheckManualLinks(unittest.TestCase):
                     "| `-strand` | `both\\|plus` |\n"
                     "| ``a`|`b`` | `x` \\| `y` |\n"
                     "| \\`not|code\\` | `open | x |\n"
-                    "Prose `a|b` is not a table row.\n\n"
-                    "```text\n| `a|b` | in a fence |\n```\n"
+                    "| `x ``y|z` |\n"
+                    "\n"
+                    "Prose `a|b` is not a table row.\n"
+                    "| `a|b` starts a paragraph line, not a table.\n\n"
+                    "```text\n| A | B |\n|---|---|\n| `a|b` | in a fence |\n```\n"
                 ),
             }
         )
         problems = check_manual_links.check(src)
-        self.assertEqual(len(problems), 2, problems)
+        self.assertEqual(len(problems), 3, problems)
         self.assertIn("intro.md:5: `both|plus` has a '|' that ends the table cell", problems[0])
         self.assertIn("intro.md:7: ``a`|`b`` has a '|'", problems[1])
+        self.assertIn("intro.md:9: `x ``y|z` has a '|'", problems[2])
+
+    def test_tables_are_found_as_gfm_finds_them(self):
+        rows = check_manual_links.table_rows
+        # No leading pipe: header, delimiter and body rows.
+        self.assertEqual(rows("A | B\n--|--\n`a|b` | end\n\nafter\n"), {1, 2, 3})
+        # A block quote, and a table inside a list item.
+        self.assertEqual(rows("> | A | B |\n> |---|---|\n> | `a|b` | end |\n"), {1, 2, 3})
+        self.assertEqual(rows("- item\n\n  | A | B |\n  |---|---|\n  | `a|b` | end |\n"), {3, 4, 5})
+        # A paragraph line that starts with a pipe, and an indented code block.
+        self.assertEqual(rows("Some text\n| `a|b` is fine here\n"), set())
+        self.assertEqual(rows("Text.\n\n    | A | B |\n    |---|---|\n    | `a|b` | x |\n"), set())
+        # Delimiter cells must match the header; a setext underline is not a delimiter row.
+        self.assertEqual(rows("| A | B |\n|---|\n| x | y |\n"), set())
+        self.assertEqual(rows("Title\n---\n"), set())
+        # A body ends at a blank line, a heading or a change of quote depth.
+        self.assertEqual(rows("| A |\n|---|\n| x |\n## Next\n| y |\n"), {1, 2, 3})
+        self.assertEqual(rows("| A |\n|---|\n> | x |\n"), {1, 2})
+        # Header and delimiter row in different block-quote depths are not a table.
+        self.assertEqual(rows("| A |\n> |---|\n> | x |\n"), set())
 
     def test_table_row_pipe_check_in_repo_and_package_readmes(self):
         root = Path(tempfile.mkdtemp())
@@ -190,7 +213,9 @@ class CheckManualLinks(unittest.TestCase):
         self.assertEqual(spans("`a` and ``b`c``"), ["`a`", "``b`c``"])
         self.assertEqual(spans("\\`a` `b`"), ["` `"])
         self.assertEqual(spans("``a` b"), [])
-
+        # A closing run has exactly the opening run's length.
+        self.assertEqual(spans("`x ``y`"), ["`x ``y`"])
+        self.assertEqual(spans("`a``b`"), ["`a``b`"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -79,9 +79,9 @@ without `--base` it checks only the fragments' names and form.
 
 ## Watch CI
 
-- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs when a path in
-  its `paths:` filter changed (`web/**`, the engine's sources and build inputs, and the Web tests'
-  inputs). `rust` takes 10-12 minutes
+- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs its jobs when a
+  changed path matches the `pattern` of its `changes` job (`web/**`, the engine's sources and build
+  inputs, and the Web tests' inputs; its `adapter` job also on `LOSAT/tests/**`). `rust` takes 10-12 minutes
   (it waits for `rust lint`, `cargo test (build lib)`, `cargo test (build rest)` and the six shards
   `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` 12-14, `fast output regressions`
   up to about 13 with all programs, the others less. A push to a branch without a PR starts no `web.yml`
@@ -122,7 +122,8 @@ without `--base` it checks only the fragments' names and form.
   merges or dispatches Auto-merge for). A session merges by hand only when its instruction says
   so, with CI green: `gh pr merge <n> --merge --match-head-commit <full sha>`.
 - The promotion PR (`promote/<date>` to `main`) is opened only on the Owner's request; it merges
-  by auto-merge unless the Owner turns that off.
+  by auto-merge unless the Owner turns that off (when it changes `.github/`, a maintainer merges it
+  or dispatches Auto-merge).
 - A PR that changes agent instructions, skills, settings, product decisions (`docs/product_decisions/`),
   or `AGENTS.md` waits for the Owner's merge.
 

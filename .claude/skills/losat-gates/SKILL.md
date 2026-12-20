@@ -100,8 +100,8 @@ below only when its condition holds:
 A PR runs `ci.yml` (`rust` 10-12 min: lint, the test build in two parts, the unit tests in about
 6 min and the rest in about 4, then six cargo-nextest shards of 3-5 min; `fast output regressions`
 9-13 min with all programs; runs of 2026-11-13 after #1088, 15-18 min before #1082, #1083 and #1088)
-and, when a path in its `paths:` filter changed (`web/**`, the engine's sources and build inputs among
-them), `web.yml` (12-14 min: reactors and native, then V-ABI
+and, when a changed path matches the `pattern` of the `changes` job of `web.yml` (`web/**`, the engine's
+sources and build inputs among them), the jobs of `web.yml` (12-14 min: reactors and native, then V-ABI
 quick, one process per reactor, and seven browser-engine shards, beside the FakeEngine application's
 tests in three browser jobs; 17 min p50 of 69 runs of 2026-11-12/13 before V-ABI's two processes,
 #1075). A push to a branch without a PR starts none. Nightly runs `--all-cases` and the WASI

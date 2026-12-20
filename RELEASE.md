@@ -144,8 +144,11 @@ and an upload requires that commit to be the source of the tag: the same tree, `
 with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names the tagged commit,
 so it passes only on that commit; a run started on the tag packages that commit whatever merges into
 `main` later. `main` is frozen from the promotion's merge until the tag: nothing merges into `main`
-then but the release-documents pull request, so that the tag goes on the commit the release was
-certified on. `.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
+then but pull requests that change documents only (no runtime input: the release-documents pull
+request and any later document-only pull request, such as figures), so that the release-candidate
+workflow builds `main`'s head after the last of them and the tag goes on that commit, with the
+certified runtime inputs unchanged.
+`.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
 from a branch of this repository that is not a draft, except Dependabot's, so during that time
 disable auto-merge on any other pull request into `main`, and on a Dependabot pull request armed
 before that rule reached `main` with the promotion ("Disable auto-merge" on its page, or

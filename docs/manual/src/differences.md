@@ -204,7 +204,7 @@ Query/options errors end with `Please refer to the LOSAT user manual.`, and C++ 
 
 | Form | Where it appears | What LOSAT writes |
 | :--- | :--- | :--- |
-| Program + version (`BLASTP 2.17.0+` in NCBI) | `-outfmt` 0 to 4 line 1; `-outfmt 7` `# BLASTP (LOSAT 0.2.0)`; `-outfmt 5` `<BlastOutput_version>`; `-outfmt` 13, 15 `"version"`; `-outfmt` 14, 16 `<version>`; search `-xmlhelp`, `-h`, `-help`, `-help-full` and argument-error usage descriptions | `BLASTP (LOSAT 0.2.0)` (descriptions: `Protein-Protein BLAST (LOSAT 0.2.0)`) |
+| Program + version (`BLASTP 2.17.0+` in NCBI) | `-outfmt` 0 to 4 line 1 (line 6 with `-html`); `-outfmt 7` `# BLASTP (LOSAT 0.2.0)`; `-outfmt 5` `<BlastOutput_version>`; `-outfmt` 13, 15 `"version"`; `-outfmt` 14, 16 `<version>`; search `-xmlhelp`, `-h`, `-help`, `-help-full` and argument-error usage descriptions | `BLASTP (LOSAT 0.2.0)` (descriptions: `Protein-Protein BLAST (LOSAT 0.2.0)`) |
 | Standalone version (`2.17.0+` in NCBI) | `-outfmt 11` and `-export_search_strategy` `ident`; `-outfmt 17` `@PG` `VN:`; `blastdbcmd`, `makeblastdb` and `makeprofiledb` `-help` (`BLAST database client, version LOSAT 0.2.0`, `Application to create BLAST databases, version LOSAT 0.2.0`, `version LOSAT 0.2.0`) | `LOSAT 0.2.0` |
 | `rpsbproc` banner | First line that `rpsbproc` writes on standard error | `Post-RPSBLAST Processing Utility (LOSAT 0.2.0)` |
 | `-version` / `-version-full` line 1 | Every program | NCBI's line + ` compatible (LOSAT 0.2.0)`: `2.17.0+` for BLAST+ programs; `1.0.0` for `dustmasker`, `segmasker`, `windowmasker`; `0.5.1` for `rpsbproc`; `2.17.0` (no `+`) for `makembindex` |

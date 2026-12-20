@@ -156,6 +156,41 @@ class CheckManualLinks(unittest.TestCase):
         problems = "\n".join(check_manual_links.check(src))
         self.assertIn("SUMMARY.md:2: lists intro.md more than once", problems)
 
+    def test_table_row_pipe_inside_code_span(self):
+        src = book(
+            {
+                "SUMMARY.md": "- [Intro](intro.md)\n",
+                "intro.md": (
+                    "# Intro\n\n"
+                    "| Option | Values |\n"
+                    "|---|---|\n"
+                    "| `-strand` | `both|plus` |\n"
+                    "| `-strand` | `both\\|plus` |\n"
+                    "| ``a`|`b`` | `x` \\| `y` |\n"
+                    "| \\`not|code\\` | `open | x |\n"
+                    "Prose `a|b` is not a table row.\n\n"
+                    "```text\n| `a|b` | in a fence |\n```\n"
+                ),
+            }
+        )
+        problems = check_manual_links.check(src)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("intro.md:5: `both|plus` has a '|' that ends the table cell", problems[0])
+        self.assertIn("intro.md:7: ``a`|`b`` has a '|'", problems[1])
+
+    def test_table_row_pipe_check_in_repo_and_package_readmes(self):
+        root = Path(tempfile.mkdtemp())
+        readme = root / "README.md"
+        readme.write_text("# LOSAT\n\n| Form | Note |\n|---|---|\n| `a|b` | x |\n", encoding="utf-8")
+        self.assertIn("README.md:5: `a|b`", "\n".join(check_manual_links.check_repo_markdown(readme, repo_root=root)))
+        self.assertIn("pkg:5: `a|b`", "\n".join(check_manual_links.check_package_readme(readme, display_name="pkg")))
+
+    def test_code_spans_follow_commonmark(self):
+        spans = check_manual_links._code_spans
+        self.assertEqual(spans("`a` and ``b`c``"), ["`a`", "``b`c``"])
+        self.assertEqual(spans("\\`a` `b`"), ["` `"])
+        self.assertEqual(spans("``a` b"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

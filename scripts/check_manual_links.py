@@ -7,14 +7,17 @@ Manual sources (SRC_DIR, built by mdBook):
   `#fragment` names a heading of that page (mdBook heading ids).
 - Text outside code says none of "verification", "verify", "verified", "certified",
   "certification": the Owner's rule for text users read (2026-11-04).
+- A table row (a line that starts with `|`) has no unescaped `|` inside a code span: GFM
+  ends the cell there even inside backticks, so write `\\|` (mdBook shows `|`).
 
 Repository Markdown files (--repo-readme PATH):
 - Relative links, <img>, <source srcset>, and <a> targets stay inside --repo-root and
   exist (with valid `#fragment` heading anchors on `.md` targets).
 - Text outside code contains none of the forbidden words above.
+- The table-row `|` check above (GitHub renders tables the same way).
 
 Package READMEs (--package-readme PATH, for crates.io / PyPI / npm):
-- Same forbidden-word check outside code.
+- Same forbidden-word check outside code, and the same table-row `|` check.
 - Only https:// URLs or same-page `#fragment` heading anchors are allowed; relative file
   paths fail because package registries do not serve files outside the README.
 
@@ -106,6 +109,38 @@ def _check_forbidden(label: str, number: int, prose: str, problems: list[str]) -
         problems.append(f"{label}:{number}: says '{word}' (use 'check', 'Supported' or 'Not yet supported')")
 
 
+def _code_spans(line: str) -> list[str]:
+    """Code spans of one line, as CommonMark finds them: a run of n backticks opens a span
+    that the next run of exactly n backticks closes; a backslash outside a span escapes the
+    next character; a run with no closing run is literal text."""
+    spans: list[str] = []
+    i = 0
+    while i < len(line):
+        if line[i] == "\\":
+            i += 2
+            continue
+        if line[i] != "`":
+            i += 1
+            continue
+        run = len(line[i:]) - len(line[i:].lstrip("`"))
+        close = re.compile(rf"(?<!`)`{{{run}}}(?!`)")
+        found = close.search(line, i + run)
+        if found is None:
+            i += run
+            continue
+        spans.append(line[i : found.end()])
+        i = found.end()
+    return spans
+
+
+def _check_table_pipes(label: str, number: int, line: str, problems: list[str]) -> None:
+    if not line.lstrip().startswith("|"):
+        return
+    for span in _code_spans(line):
+        if re.search(r"(?<!\\)\|", span):
+            problems.append(f"{label}:{number}: {span} has a '|' that ends the table cell (write \\|)")
+
+
 def _resolve_anchor_check(
     label: str,
     number: int,
@@ -145,6 +180,7 @@ def check(src: Path) -> list[str]:
     for page in sorted(pages - {"SUMMARY.md"}):
         path = src / page
         for number, line in prose_lines(path.read_text(encoding="utf-8")):
+            _check_table_pipes(page, number, line, problems)
             prose = INLINE_CODE.sub("", line)
             _check_forbidden(page, number, prose, problems)
             for target in _extract_targets(prose):
@@ -177,6 +213,7 @@ def check_repo_markdown(path: Path, repo_root: Path | None = None) -> list[str]:
 
     anchor_cache: dict[Path, set[str]] = {}
     for number, line in prose_lines(path_resolved.read_text(encoding="utf-8")):
+        _check_table_pipes(label, number, line, problems)
         prose = INLINE_CODE.sub("", line)
         _check_forbidden(label, number, prose, problems)
         for target in _extract_targets(prose):
@@ -204,6 +241,7 @@ def check_package_readme(path: Path, display_name: str | None = None) -> list[st
     anchor_cache: dict[Path, set[str]] = {}
     path_resolved = path.resolve()
     for number, line in prose_lines(path_resolved.read_text(encoding="utf-8")):
+        _check_table_pipes(label, number, line, problems)
         prose = INLINE_CODE.sub("", line)
         _check_forbidden(label, number, prose, problems)
         for target in _extract_targets(prose):

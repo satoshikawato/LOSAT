@@ -17,11 +17,11 @@ node LOSAT/tests/run_losat_wasi.js losat.wasm blastn -query query.fna -subject s
 node LOSAT/tests/run_losat_wasi_threads.js losat-threads.wasm blastn -query query.fna -subject subject.fna -num_threads 4 -outfmt 6
 ```
 
-See [Platforms and WebAssembly](../platforms.md#wasi-losatwasm) (host requirements, compressed-input limits, other hosts) and [Threads, speed and memory](../performance.md#webassembly) (speed vs native).
+See [Platforms and WebAssembly](../platforms.md#wasi-losatwasm) (what a WASI host must pass, WASI limits such as compressed inputs, other hosts) and [Threads, speed and memory](../performance.md#webassembly) (speed vs native).
 
 ## The npm package `losat`
 
-Bundles a TypeScript host with `losat-web-serial.wasm` (1 thread; any browser and Node.js) and `losat-web-threads.wasm` (multi-threaded; requires cross-origin isolation).
+Bundles a TypeScript host with `losat-web-serial.wasm` (1 thread; any browser and Node.js) and `losat-web-threads.wasm` (multi-threaded).
 
 Searches take CLI `argv` and FASTA sequences (or `-in_pssm`/`-in_msa` files in the run directory), writing byte-for-byte CLI `-outfmt 0`, `6`, and `7`, any requested CLI `-outfmt` (`1` to `5`, `8` to `18`, `20`, or custom-field `6`/`7`), and an HSP record per hit. For `-db` and BLASTN `-filtering_db`, the WebAssembly engine, the npm package, and LOSAT Web read local BLAST databases in place from `EngineRunRequest.files` (`files`); `-remote` and `-entrez_query` are refused.
 
@@ -45,7 +45,7 @@ Not published on npm; build from the repository (Node.js 22.18 or later, Python 
   Cross-Origin-Embedder-Policy: require-corp
   ```
 
-  Non-isolated pages fall back to `losat-web-serial.wasm` (1 thread) and set `RuntimeInfo.fallbackReason`.
+  On a page that is not isolated, a search that asks for more than one thread runs on `losat-web-serial.wasm` with one thread, and `RuntimeInfo.fallbackReason` says why.
 - **Drop discarded outputs:** Failed outputs emit a stream 9 signal (`RunOutputReceiver` `onDiscard` callback); drop prior chunks of that output to preserve CLI byte parity.
 
 See the package [README](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/web/packages/losat/README.md) (`WasmEngine` startup, output streaming, memory reservation, direct serial calls) and the [ABI v2 specification](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/web/abi_v2.md).

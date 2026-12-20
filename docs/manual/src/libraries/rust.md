@@ -4,7 +4,7 @@ The `losat` crate (Rust 1.92 or later) provides the `losat` CLI and the `losat::
 
 ## Adding `losat` to your project
 
-Add [losat from crates.io](https://crates.io/crates/losat) via `cargo add losat` or `Cargo.toml` (`cargo doc --no-deps --open` in `LOSAT/` opens local API docs):
+Add [losat from crates.io](https://crates.io/crates/losat) via `cargo add losat` or `Cargo.toml` (`cargo doc --no-deps --open` in the repository's `LOSAT/` directory shows the API):
 
 ```toml
 [dependencies]
@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-[`LOSAT/examples/library_search.rs`](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/LOSAT/examples/library_search.rs) runs any search program and prints `-outfmt 6` from `LOSAT/`:
+[`LOSAT/examples/library_search.rs`](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/LOSAT/examples/library_search.rs) does this for any search program and prints the `-outfmt 6` report; run it from the `LOSAT/` directory:
 
 ```bash
 cargo run --release --example library_search -- blastp query.faa subject.faa -evalue 1e-5
@@ -56,14 +56,14 @@ cargo run --release --example library_search -- blastp query.faa subject.faa -ev
 
 - **Programs:** `Program::Blastn`, `Blastp`, `Blastx`, `Tblastn`, `Tblastx`, `Psiblast`.
 - **Options:** `validate(program, &argv)` checks CLI options with NCBI's argument reader (excluding `-query`, `-subject`, `-db`, `-in_pssm`, `-in_msa`, `-phi_pattern`, `-import_search_strategy`, `-out`, `-outfmt`) and returns a reusable `Search`; `describe(program)` lists options (kinds, defaults, choices).
-- **Inputs:** `read_fasta(program, role, bytes)` (`Role::Query`, `Role::Subject`); `Inputs::new(&query, &subject)` (`.named(query_name, subject_name)` sets report filenames); `Inputs::database(&query, "swissprot")` (`BLASTDB`, `.ncbirc`); `Inputs::pssm` / `Inputs::pssm_database` (`-in_pssm` for `psiblast`, `tblastn`); `Inputs::msa` / `Inputs::msa_database` (`psiblast` `-in_msa`, master as query `0`; `validate` accepts `-msa_master_idx` and `-ignore_msa_master`, failing on non-alignment queries); `Inputs::phi_pattern` (`psiblast` `-phi_pattern` bytes); `Search::read_strategy` and `Inputs::strategy` (`-import_search_strategy` bytes).
+- **Inputs:** `read_fasta(program, role, bytes)` reads FASTA bytes with the CLI's reader (`Role::Query`, `Role::Subject`); `Inputs::new(&query, &subject)` pairs the records, and `.named(query_name, subject_name)` sets the names the reports show where the CLI shows its file names; `Inputs::database(&query, "swissprot")` searches a BLAST database found as the CLI finds `-db` (`BLASTDB`, `.ncbirc`); `Inputs::pssm` / `Inputs::pssm_database` take the `-in_pssm` file (`psiblast`, `tblastn`); `Inputs::msa` / `Inputs::msa_database` take `psiblast`'s `-in_msa` file, which the search reads as the CLI does, with the alignment's master as query `0` (`validate` accepts `-msa_master_idx` and `-ignore_msa_master`; a search of another query fails with the CLI's argument error); `Inputs::phi_pattern` takes `psiblast`'s `-phi_pattern` file as bytes; `Search::read_strategy` and `Inputs::strategy` take an `-import_search_strategy` file as bytes.
 - **Searches:**
-  - `run_collect(&search, inputs, &formats)`: returns `Outcome` (`reports[i].bytes`, `reports[i].spans` HSP byte ranges, `hsps`, `query_stats` [effective search space, length adjustment, lambda, K, H], `rounds`, `diagnostics`); fails as a whole if any requested format is refused.
-  - `run_batches(&search, inputs)`: yields one NCBI query batch at a time (bounded memory, progress, stop on drop); later batches do not see earlier batches' queries, refusing a `-subject` record matched as an earlier query.
+  - `run_collect(&search, inputs, &formats)`: returns `Outcome` (`reports[i].bytes`, `reports[i].spans` HSP byte ranges, `hsps`, `query_stats` [effective search space, length adjustment, lambda, K, H], `rounds`, `diagnostics`); fails as a whole if any requested format is refused; ask for the other formats without it.
+  - `run_batches(&search, inputs)`: yields the same results one NCBI query batch at a time (bounded memory, progress, stop on drop); later batches do not see earlier batches' queries, refusing a `-subject` record matched as an earlier query.
   - `run(&search, inputs, &mut reports, &mut diagnostics)`: streams reports to writers.
   - `run_to_file(&search, inputs, outfmt, path, &mut diagnostics)`: writes `-out` (required for `-outfmt 13` and `14` side files).
 - **Tools:** `run_makeblastdb`, `run_blastdbcmd`, `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask`, `run_makembindex`, and `run_blast_formatter` use caller streams; `-h`/`-help` writes help to output and returns `Ok(())` (CLI exit `0`), whereas `validate` returns help as `Error::Argv`.
-- **Errors and output:** Never writes to process stdout/stderr; stderr bytes return in `Outcome::diagnostics` and `Batch::diagnostics`. `losat::api::Error` (`Error`) returns raw failure bytes in `message()` (excluding pre-failure warnings) and `U+FFFD`-replaced text (one `U+FFFD` per maximal ill-formed subpart) in `to_string_lossy()` and `Display`: `Error::Argv` holds CLI stderr (NCBI short usage, 72 `=`, blank line, two error lines; with `-logfile`, a run returns usage, `Error in command-line arguments. See error logs for more details.`, and `=` while writing the two error lines to `-logfile`, whereas `validate` opens no file and returns the non-`-logfile` text); NCBI search errors keep trailing newlines; input, tool, and fatal startup (`Critical: ...`) errors strip trailing newlines; LOSAT refusals omit `Error: ` and the trailing newline.
+- **Errors and output:** Never writes to process stdout/stderr; stderr bytes return in `Outcome::diagnostics` and `Batch::diagnostics`. `losat::api::Error` returns raw failure bytes in `message()` (excluding pre-failure warnings) and `U+FFFD`-replaced text (one `U+FFFD` per maximal ill-formed subpart) in `to_string_lossy()` and `Display`: `Error::Argv` holds CLI stderr (NCBI short usage, 72 `=`, blank line, two error lines; with `-logfile`, a run returns usage, `Error in command-line arguments. See error logs for more details.`, and `=` while writing the two error lines to `-logfile`, whereas `validate` opens no file and returns the non-`-logfile` text); NCBI search errors keep trailing newlines; input, tool, and fatal startup (`Critical: ...`) errors strip trailing newlines; LOSAT refusals omit `Error: ` and the trailing newline.
 - **HSPs and IDs:** HSP numbers are unrounded engine values matching `-outfmt` columns (read formatted text from reports). `query_id` and `subject_id` (`Id`) hold raw `qaccver` and `saccver` bytes (when `saccver` lookup fails: query-rule ID, or first title word for database sequences); `Id` omits `Display` (`to_str()` for UTF-8, `to_string_lossy()` for `U+FFFD`).
 
 ## Differences from the command line

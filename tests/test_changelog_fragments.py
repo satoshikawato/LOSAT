@@ -91,6 +91,22 @@ class Relink(unittest.TestCase):
         new, _ = cf.relink(text, "docs/release")
         self.assertEqual(new, "- a `b\n  [c](docs/d.md)` and [e](../f.md)\n")
 
+    def test_fenced_code_blocks_stay(self):
+        text = (
+            "- Before [a](docs/a.md):\n"
+            "  ```text\n  [b](docs/b.md)\n\n  [c](docs/c.md)\n  ```\n"
+            "  then [d](docs/d.md).\n"
+            "- ~~~~\n  [e](docs/e.md)\n  ~~~\n  [f](docs/f.md)\n  ~~~~\n"
+            "- An unclosed fence ends with its entry:\n  ```\n  [g](docs/g.md)\n- [h](docs/h.md)\n"
+            "- Not a fence: ```[i](docs/i.md)``` and [j](docs/j.md).\n"
+        )
+        new, count = cf.relink(text, "docs/release")
+        expected = text
+        for name in "adhj":
+            expected = expected.replace(f"](docs/{name}.md)", f"](../{name}.md)")
+        self.assertEqual(new, expected)
+        self.assertEqual(count, 4)
+
 
 class Changelog(unittest.TestCase):
     def test_a_new_release_gets_a_section_with_the_link_line_below_unreleased(self):
@@ -203,6 +219,43 @@ class Check(unittest.TestCase):
             self.assertIn("5 changelog fragments, 3 problems", out)
         finally:
             repo.close()
+
+    def problems_of(self, text):
+        repo = Repo({"a.md": text})
+        try:
+            return cf.problems(repo.root, repo.root / "changelog.d" / "a.md")
+        finally:
+            repo.close()
+
+    def test_link_forms_that_collect_does_not_rewrite_are_refused(self):
+        cases = {
+            "- See [d][x].\n\n  [x]: docs/agents/diagnostics.md\n": "line 3: reference definition '[x]: docs/agents/diagnostics.md'",
+            "- See [d][x].\n  [x]: docs/agents/missing.md\n": "line 2: reference definition '[x]: docs/agents/missing.md'",
+            "- [x]: https://www.ncbi.nlm.nih.gov/\n": "line 1: reference definition '[x]: https://www.ncbi.nlm.nih.gov/'",
+            '- A <a href="docs/agents/diagnostics.md">link</a>.\n': 'line 1: HTML href="docs/agents/diagnostics.md"',
+            "- A plot\n  <img alt='p' SRC='docs/plot.svg'>.\n": 'line 2: HTML src="docs/plot.svg"',
+            "- <a\n  href=docs/x.md>x</a>\n": 'line 2: HTML href="docs/x.md"',
+            '- <picture><source srcset="https://e.org/a.svg 1x, docs/b.svg 2x"></picture>\n': 'line 1: HTML srcset="docs/b.svg"',
+        }
+        for text, problem in cases.items():
+            with self.subTest(text=text):
+                found = self.problems_of(text)
+                self.assertEqual(len(found), 1, found)
+                self.assertTrue(found[0].startswith(problem + ": "), found)
+                self.assertIn("write [text](target)", found[0])
+
+    def test_the_same_forms_in_code_and_absolute_targets_are_accepted(self):
+        for text in (
+            "- Writes `[x]: docs/agents/missing.md` and `<a href=\"docs/gone.md\">` as text.\n",
+            "- Lists them (`<xi:include href=\"...\">` lines).\n",
+            "- A fence:\n  ```html\n  <img src=\"docs/plot.svg\">\n\n  [x]: docs/agents/missing.md\n  [y](docs/agents/missing.md)\n  ```\n",
+            "- A fence on the entry line:\n- ~~~\n  <a href=\"docs/gone.md\">x</a>\n  ~~~\n",
+            '- <a href="https://www.ncbi.nlm.nih.gov/">NCBI</a>, <a href="#fixes">here</a>, <a href="mailto:a@b.c">mail</a>,\n'
+            '  <img src="/docs/plot.svg">, <source srcset="https://e.org/a.svg 1x, https://e.org/b.svg 2x">,\n'
+            '  a data-src="docs/x.svg" in <span data-src="docs/x.svg">a tag</span> and src="docs/x.svg" outside one.\n',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems_of(text), [])
 
 
 class ThisRepository(unittest.TestCase):

@@ -9,8 +9,14 @@ line that links that list (the entries of v0.2.0 alone were 1.2 MB, too long to 
 CHANGELOG.md).
 
 Usage:
-  changelog_fragments.py check            every fragment is well formed and its relative links
-                                          name files of the repository (CI)
+  changelog_fragments.py check            every fragment is well formed, the relative target of
+                                          each inline link or image `[text](target)` names a
+                                          file of the repository, and no fragment holds a link
+                                          form that collect does not rewrite: a reference
+                                          definition `[label]: target`, or an HTML href, src or
+                                          srcset whose target is relative (not `scheme:`, `#...`
+                                          or `/...`); links in code spans and fenced code
+                                          blocks are text and not looked at (CI)
   changelog_fragments.py collect VERSION [--date YYYY-MM-DD] [--dry-run]
                                           move every fragment, newest first, into
                                           docs/release/VERSION-changes.md, give the section
@@ -39,7 +45,16 @@ LINK_TARGET = re.compile(r"\]\(([^)\s]+)")
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)")
 # Where a code span cannot reach across: a new entry, a heading or a blank line.
 BLOCK_START = re.compile(r"\n(?=- |#|\n)")
+# A line that opens a fenced code block: after its indentation and a list marker, three or more
+# backticks (the rest of the line holds no backtick) or tildes.
+FENCE_OPEN = re.compile(r"[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})")
+# Link forms that collect does not rewrite: a reference definition `[label]: target` at the start
+# of a line (after its indentation and a list marker), and in an HTML tag an href, src or srcset.
+REFERENCE_DEFINITION = re.compile(r"^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(\[[^\]\n]+\]:[^\n]*)", re.M)
+HTML_TAG = re.compile(r"<[A-Za-z][^<>]*>")
+HTML_LINK_ATTRIBUTE = re.compile(r"""(?<![\w-])(href|src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", re.I)
 URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+INLINE = "collect rewrites only inline links: write [text](target) (an image: ![text](target))"
 
 
 def changes_path(version: str) -> str:
@@ -62,17 +77,86 @@ def link_line(version: str) -> str:
     return f"The list of changes in {version} is in [`{path}`]({path})."
 
 
-def link_targets(text: str) -> list[tuple[int, int, str]]:
-    """(start, end, target) of every link and image target in `text` outside code spans."""
-    found = []
-    offset = 0
+def blanked(text: str) -> str:
+    """`text` with every character but a newline written as a space."""
+    return re.sub(r"[^\n]", " ", text)
+
+
+def without_spans(text: str) -> str:
+    """`text` with its code spans blanked; a span does not reach past a new entry, a heading or a
+    blank line."""
+    blocks = []
     for block in BLOCK_START.split(text):
+        out = []
         at = 0
         for span in CODE_SPAN.finditer(block):
-            found.extend((offset + m.start(1), offset + m.end(1), m.group(1)) for m in LINK_TARGET.finditer(block, at, span.start()))
+            out += [block[at:span.start()], blanked(span.group(0))]
             at = span.end()
-        found.extend((offset + m.start(1), offset + m.end(1), m.group(1)) for m in LINK_TARGET.finditer(block, at))
-        offset += len(block) + 1  # the "\n" the split took
+        out.append(block[at:])
+        blocks.append("".join(out))
+    return "\n".join(blocks)  # the "\n" each split took
+
+
+def without_code(text: str) -> str:
+    """`text` with its code blanked, so that links are looked for outside code at the offsets and
+    lines they have in `text`: fenced code blocks (from the opening fence to a closing fence of
+    the same character, at least as long, or to the next line that is not indented, which ends
+    the entry), then code spans in the text between them."""
+    out = []
+    prose = []
+    close = None  # the closing fence of the open fenced code block
+    for line in re.findall(r"[^\n]*\n|[^\n]+\Z", text):
+        body = line.rstrip("\r\n")
+        if close is not None:
+            if body.strip() and body[0] not in " \t":
+                close = None  # a new entry or heading: not part of the block
+            else:
+                out.append(blanked(line))
+                if close.fullmatch(body):
+                    close = None
+                continue
+        opened = FENCE_OPEN.match(body)
+        if opened:
+            out.append(without_spans("".join(prose)))
+            prose = []
+            fence = opened.group(1)
+            close = re.compile(rf"[ \t]*{re.escape(fence[0])}{{{len(fence)},}}[ \t]*")
+            out.append(blanked(line))
+            continue
+        prose.append(line)
+    out.append(without_spans("".join(prose)))
+    return "".join(out)
+
+
+def link_targets(text: str) -> list[tuple[int, int, str]]:
+    """(start, end, target) of every inline link and image target in `text` outside code."""
+    return [(m.start(1), m.end(1), m.group(1)) for m in LINK_TARGET.finditer(without_code(text))]
+
+
+def unrewritten_links(text: str) -> list[str]:
+    """The link forms outside code in `text` that collect does not rewrite: every reference
+    definition `[label]: target` (besides its target, the one file that collect writes puts the
+    labels of all fragments together and drops blank lines), and every HTML href, src or srcset
+    whose target is relative."""
+    plain = without_code(text)
+
+    def line(at: int) -> int:
+        return plain.count("\n", 0, at) + 1
+
+    found = [
+        f"line {line(m.start(1))}: reference definition '{text[m.start(1):m.end(1)].rstrip()}': {INLINE}"
+        for m in REFERENCE_DEFINITION.finditer(plain)
+    ]
+    for tag in HTML_TAG.finditer(plain):
+        for attribute in HTML_LINK_ATTRIBUTE.finditer(tag.group(0)):
+            name = attribute.group(1).lower()
+            value = next(v for v in attribute.group(2, 3, 4) if v is not None)
+            # srcset: comma-separated candidates, each a target and an optional descriptor
+            targets = [c.split()[0] for c in value.split(",") if c.split()] if name == "srcset" else [value.strip()]
+            found += [
+                f"line {line(tag.start() + attribute.start())}: HTML {name}=\"{target}\": {INLINE}"
+                for target in targets if is_relative(target)
+            ]
     return found
 
 
@@ -107,7 +191,8 @@ def fragments(root: Path) -> list[Path]:
 def problems(root: Path, path: Path) -> list[str]:
     """A fragment is one or more entries: a line starting with "- ", continued by lines that start
     with two spaces; blank lines between entries are allowed; nothing else (no heading). A relative
-    link names a file of the repository, written from the repository root."""
+    inline link names a file of the repository, written from the repository root; no other link
+    form (unrewritten_links). Code is not looked at."""
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
@@ -129,7 +214,7 @@ def problems(root: Path, path: Path) -> list[str]:
         name = posixpath.normpath(target.partition("#")[0])
         if is_relative(target) and (name == ".." or name.startswith("../") or not (root / name).exists()):
             found.append(f"link '{target}': no such file in the repository (write links from the repository root)")
-    return found
+    return found + unrewritten_links(text)
 
 
 def added_at(root: Path, path: Path) -> int:

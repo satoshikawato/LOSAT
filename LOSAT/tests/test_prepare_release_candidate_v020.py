@@ -1158,7 +1158,15 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(handoff.count(grant), 1)
         self.assertNotIn("contents: write", workflow)
         self.assertIn("actions/attest-build-provenance@", handoff)
-        self.assertIn("sbom-path: .tmp/release-readiness/handoff/LOSAT-0.2.0.cdx.json", handoff)
+        # The SBOM attestation takes the SBOM as a CycloneDX predicate: `sbom-path` refuses a CycloneDX
+        # file without `serialNumber`, and SOURCE_DATE_EPOCH leaves the SBOM without one (run 50636758252).
+        sbom_step = handoff.split("- name: SBOM attestation of every file in SHA256SUMS\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("actions/attest@", sbom_step)
+        self.assertIn("subject-checksums: .tmp/release-readiness/handoff/SHA256SUMS", sbom_step)
+        self.assertIn("predicate-type: https://cyclonedx.org/bom", sbom_step)
+        self.assertIn("predicate-path: .tmp/release-readiness/handoff/LOSAT-0.2.0.cdx.json", sbom_step)
+        self.assertNotIn("sbom-path:", handoff)
+        self.assertIn('SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "$CANDIDATE_SHA")"', handoff)
         # The provenance names GITHUB_SHA as the source, so a run whose head is not R must stop.
         self.assertIn('if [[ "$GITHUB_SHA" != "$CANDIDATE_SHA" ]]; then', before_handoff)
         self.assertNotIn("actions/create-release", workflow)

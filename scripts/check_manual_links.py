@@ -77,14 +77,19 @@ def heading_id(text: str) -> str:
 
 
 def prose_lines(text: str):
-    """(line number, line) of the lines outside fenced code blocks. A fence closes at a line
-    of its own character, at least as long as the opening run, with nothing after it."""
+    """(line number, line) of the lines outside fenced code blocks. A run of backticks does
+    not open a fence where the rest of its line holds a backtick (CommonMark: that line is
+    text). A fence closes at a line of its own character, at least as long as the opening
+    run, with nothing after it, indented less than the opening line's indent + 4 (a line
+    indented further is code; tabs count to the next multiple of 4)."""
     fence = None
+    opened_at = 0
     for number, line in enumerate(text.splitlines(), 1):
         match = FENCE.match(line)
+        indent = len(line[: match.start(1)].expandtabs(4)) if match else 0
         if fence is None:
-            if match:
-                fence = match.group(1)
+            if match and not (match.group(1)[0] == "`" and "`" in line[match.end() :]):
+                fence, opened_at = match.group(1), indent
                 continue
             yield number, line
         elif (
@@ -92,6 +97,7 @@ def prose_lines(text: str):
             and match.group(1)[0] == fence[0]
             and len(match.group(1)) >= len(fence)
             and not line[match.end() :].strip()
+            and indent < opened_at + 4
         ):
             fence = None
 
@@ -193,21 +199,34 @@ def table_rows(text: str) -> set[int]:
 
     A table starts where a line is followed by a delimiter row with the same number of
     cells, both at the same block-quote depth. The header may follow list markers on its
-    line (its cells are counted with and without them: GitHub keeps a marker that cannot
-    start a list item as header text); a heading or thematic break is not a header, and a
-    delimiter of `-` only with no `|` is a setext underline. Tabs count as indentation. The body runs to a blank line, a fence, a change of
-    block-quote depth, or a line that starts a heading, thematic break, list item or HTML
-    block of types 1 to 6 at an indent of 3 or less (as GitHub reads them: `<search>` and
-    `<!` with a lower-case letter start no block there).
+    line. It is read with and without them (GitHub keeps a marker that cannot start a list
+    item as header text), and either reading makes a header if it is not empty, is not a
+    heading or thematic break, and has the delimiter row's number of cells. A delimiter of
+    `-` only with no `|` is a setext underline. Tabs count as indentation. The body runs to
+    a blank line, a fence, a change of block-quote depth, or a line that starts a heading,
+    thematic break, list item or HTML block of types 1 to 6 at an indent of 3 or less, as
+    GitHub reads them: `<search>` and `<!` with a lower-case letter start no block there.
+    GitHub's type-6 list also has `source`; it is left out on purpose, the safe side:
+    mdBook keeps a `<source>` line as a row and breaks the row after it.
 
     Where GFM's container rules would refuse a table or end it, the finder keeps checking:
     it does not follow list item content columns, lazy continuation lines, indented code
     or HTML blocks. So a table-shaped block that a renderer shows as indented code, raw
     HTML or paragraph text is checked too, and so is a line after a table that a renderer
     reads as indented code, a type-7 HTML block or a block nested deeper than an indent of
-    3. Not followed: a block quote that opens after a list marker on the same line, and
-    three fence lines that prose_lines takes as fences: one inside an HTML block, one in
-    indented code, and an unclosed one in a list item that GFM closes with the item."""
+    3.
+
+    Not followed, so rows there are missed:
+    - A block quote that opens after a list marker on the same line.
+    - A block quote in a list item at an indent of 4 or more. Quote markers count at an
+      indent of 3 or less: read at any indent, they would miss a header that GitHub keeps
+      as paragraph text (`Text` / `    > | A | B |` / a delimiter row of 3 cells).
+    - Fence lines that prose_lines reads otherwise than GFM, so that it hides lines GFM
+      shows: one inside an HTML block, one in indented code, an unclosed one in a list
+      item that GFM closes with the item, and a closing line that GFM keeps as code because
+      the opening fence was indented 1 to 3 past its container's column (it is indented 4
+      or more past that column, but less than the opening's indent + 4; GFM's real closing
+      line then opens a fence for prose_lines)."""
     lines = list(prose_lines(text))
     found: set[int] = set()
     k = 0
@@ -216,8 +235,7 @@ def table_rows(text: str) -> set[int]:
         quote = QUOTE_MARKERS.match(line).group(0)
         depth = quote.count(">")
         raw = line[len(quote) :]
-        header = _after_list_markers(raw)
-        if header.strip() and k + 1 < len(lines) and lines[k + 1][0] == number + 1:
+        if k + 1 < len(lines) and lines[k + 1][0] == number + 1:
             next_line = lines[k + 1][1]
             next_quote = QUOTE_MARKERS.match(next_line).group(0)
             delimiter = next_line[len(next_quote) :]
@@ -225,8 +243,12 @@ def table_rows(text: str) -> set[int]:
                 next_quote.count(">") == depth
                 and DELIMITER_ROW.match(delimiter)
                 and not ("|" not in delimiter and SETEXT_UNDERLINE.match(delimiter))
-                and not (HEADING_LINE.match(header) or THEMATIC_BREAK.match(header))
-                and _cell_count(delimiter) in (_cell_count(header), _cell_count(raw))
+                and any(
+                    header.strip()
+                    and not (HEADING_LINE.match(header) or THEMATIC_BREAK.match(header))
+                    and _cell_count(header) == _cell_count(delimiter)
+                    for header in (raw, _after_list_markers(raw))
+                )
             ):
                 found.update((number, lines[k + 1][0]))
                 last = lines[k + 1][0]

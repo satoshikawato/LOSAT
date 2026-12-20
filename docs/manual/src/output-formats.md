@@ -4,7 +4,7 @@
 
 ## Which program writes which format
 
-All nine search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`) write formats `0`–`16`, `18` and `20` for both `-subject` and `-db` searches (except `tblastn -in_pssm` omits `11`), while only `blastn` writes `17`:
+All nine search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`) write formats `0`–`16`, `18` and `20` for both `-subject` and `-db` searches where the program takes both (except `tblastn -in_pssm` omits `11`), while only `blastn` writes `17`:
 
 | `-outfmt` | Format |
 | --- | --- |
@@ -30,18 +30,18 @@ All nine search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `p
 | `20` | Comma-separated values with header lines |
 
 - **`psiblast`** (FASTA, `-in_pssm`, `-in_msa`, `-phi_pattern`; `8`, `9` and `12` hit NCBI's error, exit status 3, when `-phi_pattern` finds an alignment): emits one `Iteration` per round in `5` and `13`–`16` (`Search` per round in `13`–`16` with `-subject`), and one query-anchored report, Seq-annot, JSON Seq-align set, archive or organism report per round.
-- **`deltablast`** (including custom fields in `6`, `7`, `10`, `20`): reports each round like `psiblast`; in `13`–`16` with `-num_iterations 0` on a multi-query batch, query 1 gets round 1 in order and later rounds last (joining the batch's trailing matching-Seq-id run if query 1's Seq-id matches that run's first query).
-- **`blast_formatter`** formats `-outfmt 11` archives from any search program into `0` (default)–`18` and `20` (`0`–`4` and `18` with `-html`; `17` for `blastn` archives; [blast_formatter](programs/blast_formatter.md)). [rpsbproc](programs/rpsbproc.md) and `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` define their own formats on their pages.
+- **`deltablast`** (including custom fields in `6`, `7`, `10`, `20`): reports each round like `psiblast`; in `13`–`16` with `-num_iterations 0` on a multi-query batch, the first query of a batch gets two reports, round 1 among the others' and its later rounds last (joining the batch's trailing matching-Seq-id run if query 1's Seq-id matches that run's first query).
+- **`blast_formatter`** formats `-outfmt 11` archives from any search program into `0` (default)–`18` and `20` (`11` writes the archive itself; `0`–`4` and `18` with `-html`; `17` for `blastn` archives; [blast_formatter](programs/blast_formatter.md)). [rpsbproc](programs/rpsbproc.md) is not a search and writes its own tab-delimited report; `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` define their own formats on their pages.
 
 ## Pairwise and query-anchored text (0 to 4)
 
-`0` writes header, descriptions and pairwise alignments; `1`–`4` stack subjects under the query (`1`, `3` mark identities with dots; `2`, `4` print letters; `3`, `4` are flat). `-num_descriptions`, `-num_alignments`, `-line_length` and `-sorthits` shape `0`–`4` (`-sorthsps` applies only to `0` and warns elsewhere). Above `4`, `-num_descriptions`, `-line_length` and `-sorthits` warn and are ignored, and `-num_alignments` caps kept subjects (mutually exclusive with `-max_target_seqs`; search programs reject `-num_alignments 0` with `No hits are being saved`, while `blast_formatter` at hitlist size `0` writes `13`–`16` for queries with hits without `hits` and with `No hits found` twice in `message`). `-html` formats `0`–`4` (with NCBI accession links) and `18` as HTML in all nine search programs.
+`0` writes header, descriptions and pairwise alignments; `1`–`4` stack subjects under the query (`1`, `3` mark identities with dots; `2`, `4` print letters; `3`, `4` are flat). `-num_descriptions`, `-num_alignments`, `-line_length` and `-sorthits` shape `0`–`4` (`-sorthsps` applies only to `0` and warns elsewhere). Above `4`, `-num_descriptions`, `-line_length` and `-sorthits` warn and are ignored, and `-num_alignments` caps kept subjects (mutually exclusive with `-max_target_seqs`; search programs reject `-num_alignments 0` with `No hits are being saved`, while `blast_formatter` at hitlist size `0` (`-num_alignments 0`, or the archive's own) writes `13`–`16` for queries with hits without `hits` and with `No hits found` twice in `message`). `-html` formats `0`–`4` (with NCBI accession links) and `18` as HTML in all nine search programs. Other formats are the same with and without `-html`.
 
 ## Tabular and custom fields (6, 7, 10, 20)
 
-`6` (TSV) and `10` (CSV) have no header; `7` adds `#` comment lines (program, query, database, fields, hit count); `20` adds one CSV field-name header line. Default columns (`std`): `qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore`.
+All four write one line per alignment. `6` (TSV) and `10` (CSV) have no header; `7` adds `#` comment lines (program, query, database, fields, hit count); `20` adds one CSV field-name header line. Default columns (`std`): `qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore`. List fields after the number, separated by spaces.
 
-Put `delim=<char>` right after the number (before fields) to change the separator; `psiblast`, `deltablast`, `rpsblast` and `rpstblastn` validate `delim=` while keeping tab/comma, and every program errors if `delim=` matches an active field's internal separator (`;` in `sallseqid`, `staxids`, `sscinames`, `scomnames`, `sblastnames`, `sskingdoms`; `/` in `frames`; `<>` in `salltitles`). Unknown tokens are ignored (all-unknown falls back to `std`).
+Put `delim=<separator>` right after the number (before fields) to change the separator; `psiblast`, `deltablast`, `rpsblast` and `rpstblastn` validate `delim=` while keeping tab/comma, and every program gets NCBI's error if `delim=` matches an active field's internal separator (`;` in `sallseqid`, `staxids`, `sscinames`, `scomnames`, `sblastnames`, `sskingdoms`; `/` in `frames`; `<>` in `salltitles`). Unknown tokens are ignored (all-unknown falls back to `std`).
 
 ### Field names
 
@@ -63,15 +63,15 @@ Absent GIs print `0`. Taxids come from `-db` (else `N/A`); tax names need `taxdb
 
 ## XML, JSON and XML2 (5, 12 to 16)
 
-`5` is BLAST XML; `12` is JSON Seq-align; `15` (JSON) and `16` (XML2) write one document per run. `13` (JSON) and `14` (XML2) require `-out FILE` (`Please provide a file name for outfmt 13` without `-out`), writing query _n_ to `<base>_<n>.json` (`13`) or `<base>_<n>.xml` (`14`) beside master index `FILE` (`<base>` strips `.json` or `.xml`; matching NCBI, format `13`'s master file lists entries using `.xml` stripping, so `-out o.json` lists `o.json_1.json` and writes `o_1.json`). With `-db` and `taxdb.bti`, `13`–`16` include `sciname`.
+`5` is BLAST XML; `12` is JSON Seq-align; `15` (JSON) and `16` (XML2) write one document per run. `13` (JSON) and `14` (XML2) require `-out FILE` (`Please provide a file name for outfmt 13` without `-out`), writing query _n_ to `<base>_<n>.json` (`13`) or `<base>_<n>.xml` (`14`) beside master index `FILE` (`<base>` is `FILE` without `.json` (`13`) or `.xml` (`14`); matching NCBI, format `13`'s master file lists entries using `.xml` stripping, so `-out o.json` lists `o.json_1.json` and writes `o_1.json`). With `-db` and `taxdb.bti`, `13`–`16` include `sciname`.
 
 ## ASN.1 and the archive (8, 9, 11)
 
-`8` (text) and `9` (binary) write ASN.1 Seq-aligns. `11` writes the BLAST archive (read by `blast_formatter` and `rpsbproc`), encoded via `ARCHIVE_FORMAT` (unset = text ASN.1, `bin*` = binary ASN.1, `xml` = XML), with `ident` `LOSAT 0.2.0` and LOSAT diagnostic wording. Unencodable stream bytes in titles, IDs or DB names become `#` with an error per byte.
+`8` (text) and `9` (binary) write ASN.1 Seq-aligns. `11` writes the BLAST archive (read by `blast_formatter` and `rpsbproc`), encoded via [`ARCHIVE_FORMAT`](environment.md#variables-that-change-a-search-or-a-report), with `ident` `LOSAT 0.2.0`; it holds the query, the search settings and the results. A message stored in it uses LOSAT's wording where LOSAT words that message as its own (the manual's name, the exception headers); the rest is NCBI's bytes. Unencodable stream bytes in titles, IDs or DB names become `#` with an error per byte.
 
 ## SAM (17)
 
-Written at search end by `blastn` (`tblastx`/`blastx` fail with `SAM format is only applicable to blastn`). `-outfmt "17 SQ"` includes target sequence in `SEQ`; `-outfmt "17 SR"` makes subjects references; other words are ignored. With `-ungapped`, a subject's HSPs merge into one line (summed-length `M` CIGAR, outer span position/clipping, best HSP's `AS`/`EV`/`BS`, `PI` = best identities / summed length). `@PG` sets LOSAT's `CL:` and `VN:LOSAT 0.2.0`. `blastn -import_search_strategy` with a `tblastx` strategy writes one merged line per subject (summed base-length `M` CIGAR, `NM:i:0` only, `PN:tblastx` in `@PG`), omitting and posting an exception for subjects with mixed-strand HSPs (writing nothing if every subject fails).
+Written at search end by `blastn` (`tblastx`/`blastx` fail with `SAM format is only applicable to blastn`). `-outfmt "17 SQ"` includes target sequence in `SEQ`; `-outfmt "17 SR"` makes subjects references; other words are ignored. With `-ungapped`, a subject's HSPs merge into one line (summed-length `M` CIGAR, outer span position/clipping, best HSP's `AS`/`EV`/`BS`, `PI` = best identities / summed length). `@PG` sets LOSAT's `CL:` and `VN:LOSAT 0.2.0`. `blastn -import_search_strategy` with a `tblastx` strategy writes one merged line per subject (summed base-length `M` CIGAR, position and clipping spanning all alignments, `NM:i:0` only, `PN:tblastx` in `@PG`), omitting subjects with mixed-strand HSPs with one exception post per such subject (no document if every subject fails).
 
 ## Organism report (18)
 
@@ -80,7 +80,7 @@ Written at search end by `blastn` (`tblastx`/`blastx` fail with `SAM format is o
 ## Differences from NCBI BLAST+
 
 - `-outfmt 17` `@PG` `CL:` holds LOSAT's command line, and version fields in `0`–`5`, `7`, `11`, `13`–`17` name LOSAT.
-- Pathological reports where NCBI crashes or loops are refused after the prefix NCBI writes ([What LOSAT refuses](refusals.md)).
+- A few reports that NCBI cannot finish (it crashes or never ends) are refused after the part NCBI writes ([What LOSAT refuses](refusals.md), Output).
 
 ## Examples
 

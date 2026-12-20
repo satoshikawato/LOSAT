@@ -1,1 +1,0 @@
-- LOSAT Web: Format Archive runs with `-outfmt 3 -sorthits 3` are marked Supported (tested on a TBLASTX self-hit archive against NCBI BLAST+ 2.17.0's output).

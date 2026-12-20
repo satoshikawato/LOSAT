@@ -135,7 +135,7 @@ jobs:
       # The test profile as ci.yml and platform-checks.yml build it: opt-level 3, line tables only.
       # The first dispatch (run 50616270063, 2026-12-20) built it with the profile's own settings
       # (opt-level 1, full debug information), every test binary on this one runner, and the runner
-      # received a shutdown signal 3.5 minutes into that build (exit 143).
+      # received a shutdown signal almost 4 minutes into that build (exit 143).
       - name: Tests
         run: cd LOSAT && cargo test --locked --all-features
         env:

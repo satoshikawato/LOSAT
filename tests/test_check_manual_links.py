@@ -220,6 +220,66 @@ class CheckManualLinks(unittest.TestCase):
         self.assertEqual(rows("# A | B\n|---|---|\n| `a|b` | x |\n"), set())
         # Header and delimiter row must be adjacent (a fence between them breaks the table).
         self.assertEqual(rows("| A | B |\n```\nx\n```\n|---|---|\n| `a|b` | x |\n"), set())
+        # Nested lists: a table is measured from the innermost list item still open.
+        table4 = "    | A | B |\n    |---|---|\n    | `a|b` | x |\n"
+        self.assertEqual(rows("- a\n  - b\n    - c\n\n" + table4), {5, 6, 7})
+        self.assertEqual(rows("10. item\n    - x\n\n" + table4), {4, 5, 6})
+        # A heading closes a list without a blank line: the table after it is indented code.
+        self.assertEqual(rows("- item\n# H\n\n" + table4), set())
+        # Delimiter and body rows of a table in a list item are indented to its content column.
+        self.assertEqual(rows("- | A | B |\n|---|---|\n| `a|b` | x |\n"), set())
+        self.assertEqual(rows("- | A | B |\n  |---|---|\n| `a|b` | x |\n"), {1, 2})
+        self.assertEqual(rows("- item\n\n  | A | B |\n  |---|---|\n| `a|b` | x |\n"), {3, 4})
+        self.assertEqual(rows("* x | y\n--|--\n`a|b` | z\n"), set())
+        # Five or more spaces after a marker make indented code; the content column is then
+        # the marker's end plus one (`-    item` has content column 5).
+        self.assertEqual(rows("-     | A | B |\n      |---|---|\n      | `a|b` | x |\n"), set())
+        self.assertEqual(
+            rows("-    item\n\n       | A | B |\n       |---|---|\n       | `a|b` | x |\n"), {3, 4, 5}
+        )
+        # A list item indented 4 after a table still ends its body.
+        self.assertEqual(rows("| A | B |\n|---|---|\n| x | y |\n    - item `a|b`\n"), {1, 2, 3})
+        # A thematic break of `-` is not a list item.
+        self.assertEqual(rows("- - -\n| A |\n|---|\n| `a|b` |\n"), {2, 3, 4})
+        # An HTML block holds no table: types 1 to 5 to their closing text, 6 and 7 to a blank line.
+        table = "| A | B |\n|---|---|\n| `a|b` | x |\n"
+        self.assertEqual(rows("<div>\n" + table + "</div>\n"), set())
+        self.assertEqual(rows("<!--\n" + table + "-->\n"), set())
+        self.assertEqual(rows("<span>\n" + table), set())
+        self.assertEqual(rows("<!--\nx\n-->\n" + table), {4, 5, 6})
+        self.assertEqual(rows("<!-- note -->\n" + table), {2, 3, 4})
+        # Type 7 cannot interrupt a paragraph, but it can start a list item's content.
+        self.assertEqual(rows("Text\n<span>\n" + table), {3, 4, 5})
+        self.assertEqual(rows("Text\n- <span>\n  | A | B |\n  |---|---|\n  | `a|b` | x |\n"), set())
+        # An HTML block ends with its container; a list ends at a line that is not lazy text.
+        self.assertEqual(rows("> <div>\n" + table), {2, 3, 4})
+        self.assertEqual(rows("- <div>\n" + table), {2, 3, 4})
+        self.assertEqual(rows("- x\n\n  <div>\n  | A |\n  |---|\n"), set())
+        self.assertEqual(rows("- x\n\n  | A |\n  |---|\n  | y |\n| B |\n|---|\n| `a|b` |\n"), {3, 4, 5, 6, 7, 8})
+        self.assertEqual(rows("- item\n| A |\n|---|\n| `a|b` |\n"), set())
+        self.assertEqual(rows("- item\n> | A |\n> |---|\n> | `a|b` |\n"), {2, 3, 4})
+        # Type 7 starts a block where a line leaves the paragraph's container.
+        self.assertEqual(rows("Text\n> <span>\n> | A | B |\n> |---|---|\n> | `a|b` | x |\n"), set())
+        self.assertEqual(rows("> Text\n<span>\n" + table), set())
+        self.assertEqual(rows("Text\n> more\n<span>\n" + table), set())
+        self.assertEqual(rows("- item\n<span>\n" + table), set())
+        self.assertEqual(rows("- a\n  text\n  <span>\n  | A | B |\n  |---|---|\n  | `a|b` | x |\n"), {4, 5, 6})
+        self.assertEqual(rows("- <span>\n  more\n" + table), {3, 4, 5})
+        # A table, an HTML block, a heading, indented code or an empty list item leaves no
+        # paragraph open; a lazy or indented line keeps it.
+        self.assertEqual(rows("- item\n  | A |\n  |---|\n| B |\n|---|\n| `a|b` |\n"), {2, 3, 4, 5, 6})
+        self.assertEqual(rows("Text\n<!--\nx\n-->\n<span>\n" + table), set())
+        self.assertEqual(rows("Text\n# H\n<span>\n" + table), set())
+        self.assertEqual(rows("Text\n-     code\n  <span>\n  | A | B |\n  |---|---|\n  | `a|b` | x |\n"), set())
+        self.assertEqual(rows("- a\n-\n  <span>\n  | A | B |\n  |---|---|\n  | `a|b` | x |\n"), set())
+        self.assertEqual(rows("Text\n      more\n<span>\n" + table), {4, 5, 6})
+        self.assertEqual(rows("> Text\nlazy\n<span>\n" + table), set())
+        # A blank line or a fence ends a paragraph.
+        self.assertEqual(rows("Text\n\n<span>\n" + table), set())
+        self.assertEqual(rows("Text\n```\nx\n```\n<span>\n" + table), set())
+        # A type-7 line after a table keeps the body going: mdBook keeps it as a row, GitHub
+        # ends the table, and checking it is the safe side.
+        self.assertEqual(rows("| A | B |\n|---|---|\n| x | y |\n<span>\n| `a|b` | z |\n"), {1, 2, 3, 4, 5})
 
     def test_table_row_pipe_check_in_repo_and_package_readmes(self):
         root = Path(tempfile.mkdtemp())

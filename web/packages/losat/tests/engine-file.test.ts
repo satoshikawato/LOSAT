@@ -21,8 +21,8 @@ describe('engineFile', () => {
 
   it("names the file by the kind, with the module's digest for LOSAT Web", () => {
     const module = { bytes: modules[0]!, sha256: 'c'.repeat(64), artifactSha256: 'd'.repeat(64) };
-    expect(engineFile('serial', module).name).toBe('losat-web-serial.wasm.gz');
-    expect(engineFile('threads', module, { digest: true }).name).toBe(`losat-web-threads-${'c'.repeat(16)}.wasm.gz`);
+    expect(engineFile('serial', module).name).toBe('losat-web-serial.wasm.gzip');
+    expect(engineFile('threads', module, { digest: true }).name).toBe(`losat-web-threads-${'c'.repeat(16)}.wasm.gzip`);
   });
 
   it('compresses the module once, when the file is first read', () => {

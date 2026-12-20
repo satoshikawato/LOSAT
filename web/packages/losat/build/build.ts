@@ -5,7 +5,7 @@
 //   (src/test-hooks.d.ts; web/app/vite.config.ts);
 // - the two reactors of LOSAT_WEB_REACTORS (web/adapter/tools/build_reactors.py's output), read
 //   and guarded by build/reactors.ts as LOSAT Web's build reads them, each as the gzip file that
-//   engineFile makes of it, as LOSAT Web's build writes it (reactors/losat-web-<kind>.wasm.gz;
+//   engineFile makes of it, as LOSAT Web's build writes it (reactors/losat-web-<kind>.wasm.gzip;
 //   loadReactor decompresses it), with their identity record (reactors/artifacts.json) and
 //   reactors/index.js, which gives the files' URLs and the modules' digests and sizes as
 //   ENGINE_ASSETS;
@@ -162,7 +162,7 @@ export async function build(env: NodeJS.ProcessEnv = process.env): Promise<void>
       './domain': entry('domain/index'),
       './ports': entry('ports/index'),
       './reactors': entry('reactors/index'),
-      './reactors/*.wasm.gz': './reactors/*.wasm.gz',
+      './reactors/*.wasm.gzip': './reactors/*.wasm.gzip',
       './reactors/artifacts.json': './reactors/artifacts.json',
       './abi.json': './abi.json',
     },

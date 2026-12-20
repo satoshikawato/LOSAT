@@ -78,8 +78,8 @@ describe.skipIf(!built)('the built package', () => {
       ...sourceModules().flatMap((module) => [`${module}.js`, `${module}.d.ts`]),
       'reactors/index.js',
       'reactors/index.d.ts',
-      'reactors/losat-web-serial.wasm.gz',
-      'reactors/losat-web-threads.wasm.gz',
+      'reactors/losat-web-serial.wasm.gzip',
+      'reactors/losat-web-threads.wasm.gzip',
       'reactors/artifacts.json',
       'abi.json',
       'package.json',
@@ -139,7 +139,7 @@ describe.skipIf(!built)('the built package', () => {
         "import { InputMismatchError } from 'losat/ports';",
         "import abi from 'losat/abi.json' with { type: 'json' };",
         "import record from 'losat/reactors/artifacts.json' with { type: 'json' };",
-        "const wasm = import.meta.resolve('losat/reactors/losat-web-serial.wasm.gz');",
+        "const wasm = import.meta.resolve('losat/reactors/losat-web-serial.wasm.gzip');",
         'console.log(JSON.stringify([typeof WasmEngine, Object.keys(PROGRAM_INPUTS).length, OUTPUT_FORMATS, typeof InputMismatchError,',
         '  abi.abi_version, typeof record.artifacts, ENGINE_ASSETS.serial.url === wasm]));',
       ].join('\n');
@@ -185,7 +185,7 @@ describe.skipIf(!built)('the built package', () => {
     for (const kind of ['serial', 'threads'] as const) {
       const asset = ENGINE_ASSETS[kind];
       // The URL is the gzip file's; the SHA-256 and the size are those of the module it decompresses to.
-      expect(asset.url).toBe(pathToFileURL(join(DIST, `reactors/losat-web-${kind}.wasm.gz`)).href);
+      expect(asset.url).toBe(pathToFileURL(join(DIST, `reactors/losat-web-${kind}.wasm.gzip`)).href);
       const bytes = gunzipSync(readFileSync(fileURLToPath(asset.url)));
       expect(asset.sha256).toBe(sha256(bytes));
       expect(asset.size).toBe(bytes.length);

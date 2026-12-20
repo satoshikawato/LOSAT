@@ -215,7 +215,7 @@ describe('loadReactor', () => {
   // The build serves each module gzip-compressed (the package's engineFile; record DW-58 of docs/losat_web_gui_plan.md).
   const bytes = moduleBytes(SERIAL);
   const file = gzipSync(bytes, { level: 9 });
-  const asset = { url: '/engine/serial.wasm.gz', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
+  const asset = { url: '/engine/serial.wasm.gzip', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
   const serve = (type: string, status = 200, body: Uint8Array = file, headers: Readonly<Record<string, string>> = {}) =>
     vi.stubGlobal('fetch', async () => new Response(status === 200 ? (body as BufferSource) : null, { status, headers: { 'Content-Type': type, ...headers } }));
   /** A response whose body comes in `chunks`, or ends with a network error after them. */
@@ -234,8 +234,8 @@ describe('loadReactor', () => {
     vi.restoreAllMocks();
   });
 
-  // Whatever type the server gives the file (Cloudflare gives a .gz application/gzip), the module is decompressed and
-  // compiles while it arrives.
+  // Whatever type the server gives the file (the site's `_headers` gives application/gzip), the module is decompressed
+  // and compiles while it arrives.
   it.each(['application/gzip', 'application/octet-stream'])(
     'decompresses a file served as %s, compiles the module while it arrives and returns it after the SHA-256 check',
     async (type) => {
@@ -252,7 +252,7 @@ describe('loadReactor', () => {
     serve('application/gzip');
     await expect(loadReactor({ ...asset, sha256: 'b'.repeat(64) })).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: `LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (SHA-256 ${asset.sha256})`,
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (SHA-256 ${asset.sha256})`,
     });
   });
 
@@ -261,7 +261,7 @@ describe('loadReactor', () => {
     serve('application/gzip', 200, gzipSync(other));
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: `LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (SHA-256 ${createHash('sha256').update(other).digest('hex')})`,
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (SHA-256 ${createHash('sha256').update(other).digest('hex')})`,
     });
   });
 
@@ -270,18 +270,18 @@ describe('loadReactor', () => {
     const streaming = vi.spyOn(WebAssembly, 'compileStreaming');
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (it does not decompress as gzip)',
+      message: 'LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (it does not decompress as gzip)',
     });
     expect(streaming).toHaveBeenCalledTimes(1);
   });
 
-  // A server that marks the file `Content-Encoding: gzip` (sirv, the file server of `vite dev` and `vite preview`, marks
-  // every `.gz` so) makes the browser decompress it: the page gets the plain module, and the message names the header.
+  // A server that marks the file `Content-Encoding: gzip` (as some servers mark every `.gz`) makes the browser decompress
+  // it: the page gets the plain module, and the message names the header.
   it.each(['gzip', 'br'])('names the cause when the file came with Content-Encoding: %s', async (encoding) => {
     serve('application/wasm', 200, bytes, { 'Content-Encoding': encoding });
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: `LOSAT could not load its engine file /engine/serial.wasm.gz: it was served with Content-Encoding: ${encoding}, so the browser had decompressed it already (serve the .gz file as stored, without Content-Encoding)`,
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it was served with Content-Encoding: ${encoding}, so the browser had decompressed it already (serve the file as stored, without Content-Encoding)`,
     });
   });
 
@@ -296,7 +296,7 @@ describe('loadReactor', () => {
     serveChunks([file.subarray(0, file.length - 9)]);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (it does not decompress as gzip)',
+      message: 'LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (it does not decompress as gzip)',
     });
   });
 
@@ -306,7 +306,7 @@ describe('loadReactor', () => {
     vi.stubGlobal('DecompressionStream', undefined);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not load its engine file /engine/serial.wasm.gz: this browser cannot decompress gzip (it has no DecompressionStream)',
+      message: 'LOSAT could not load its engine file /engine/serial.wasm.gzip: this browser cannot decompress gzip (it has no DecompressionStream)',
     });
     expect(fetched).not.toHaveBeenCalled();
   });
@@ -317,7 +317,7 @@ describe('loadReactor', () => {
     serve('text/plain', 404);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm.gz (HTTP 404)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (HTTP 404)',
     });
   });
 
@@ -327,7 +327,7 @@ describe('loadReactor', () => {
     });
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm.gz (network error)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
     });
   });
 
@@ -336,7 +336,7 @@ describe('loadReactor', () => {
     serveChunks([file.subarray(0, 8)], true);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm.gz (network error)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
     });
   });
 
@@ -351,7 +351,7 @@ describe('loadReactor', () => {
     serveChunks([gz.subarray(0, 5), gz.subarray(5, 20), gz.subarray(20)]);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: `LOSAT could not load its engine file /engine/serial.wasm.gz: it is not the one of this release (SHA-256 ${createHash('sha256').update(came).digest('hex')})`,
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (SHA-256 ${createHash('sha256').update(came).digest('hex')})`,
     });
   });
 });

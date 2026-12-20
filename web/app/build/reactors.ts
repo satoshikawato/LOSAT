@@ -3,7 +3,7 @@
 // package's reader (web/packages/losat/build/reactors.ts) checks the two modules against the
 // SHA-256 of that build's artifacts.json and guards the threaded one; the plugin writes each module
 // into the build as the gzip file that the package's engineFile makes of it, as the package's own
-// build does, at engine/losat-web-<serial|threads>-<16 hex of the module's SHA-256>.wasm.gz, and
+// build does, at engine/losat-web-<serial|threads>-<16 hex of the module's SHA-256>.wasm.gzip, and
 // provides their URLs and the modules' digests and sizes to the application as the module
 // `virtual:losat-engine`. A static host takes no file over 25 MiB, and both modules are larger
 // (record DW-58 of docs/losat_web_gui_plan.md); the loader decompresses every module
@@ -13,9 +13,7 @@
 // the modules `virtual:losat-fake-engine` and `virtual:losat-fake-data`, which import them only in a
 // build without the engine: a build with it carries none of their code and none of the descriptions
 // (describe.json, the -xmlhelp files) that they read.
-import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import {
@@ -40,19 +38,8 @@ const FAKE_ENGINE_MODULE = fileURLToPath(new URL('../src/infra/fake/fake-engine.
 const FAKE_FASTA_MODULE = fileURLToPath(new URL('../src/infra/fake/fake-fasta.ts', import.meta.url));
 const NAMES = REACTOR_KINDS;
 
-/**
- * The type that the development and preview servers and the E2E harness give an engine file that `_headers` gives none:
- * the one Cloudflare gives a name that ends in `.gz` (web/tools/check_deploy_headers.mjs expects it of the deployed
- * site), so that they answer as the site does. Never with `Content-Encoding`: the browser would decompress the file
- * before the loader does.
- */
-export const ENGINE_FILE_TYPE = 'application/gzip';
-
-/** A name of an engine file in a build: the kind of module and the first 16 hex digits of the module's SHA-256. */
-const ENGINE_FILE_NAME = /^engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm\.gz$/;
-
 export interface ReactorFile extends EngineFile {
-  /** Where the build has the file: engine/<name>, `name` being losat-web-<kind>-<16 hex of `sha256`>.wasm.gz. */
+  /** Where the build has the file: engine/<name>, `name` being losat-web-<kind>-<16 hex of `sha256`>.wasm.gzip. */
   readonly path: string;
 }
 
@@ -78,10 +65,9 @@ export function reactorFile(kind: ReactorKind, module: ReactorBytes): ReactorFil
 }
 
 /**
- * Answers a request for an engine file: `file`, with an ETag of its name (which names the module it holds), the type
- * of ENGINE_FILE_TYPE unless a rule of `_headers` gave one, and 304 to a request that has that ETag already. The
- * headers of `_headers` (the isolation headers and the engine's caching) are set by the server's own middleware
- * (vite.config.ts) before this one.
+ * Answers a request of the development server for an engine file: `file` as it is, with an ETag of its name (which
+ * names the module it holds), and 304 to a request that has that ETag already. The headers of `_headers` (the isolation
+ * headers, the engine's type and caching) are set by the server's own middleware (vite.config.ts) before this one.
  */
 function sendEngineFile(request: IncomingMessage, response: ServerResponse, name: string, file: Uint8Array): void {
   const etag = `"${name.slice(name.lastIndexOf('/') + 1)}"`;
@@ -91,7 +77,6 @@ function sendEngineFile(request: IncomingMessage, response: ServerResponse, name
     response.end();
     return;
   }
-  if (!response.hasHeader('Content-Type')) response.setHeader('Content-Type', ENGINE_FILE_TYPE);
   response.setHeader('Content-Length', String(file.length));
   response.end(request.method === 'HEAD' ? undefined : file);
 }
@@ -106,13 +91,11 @@ export function losatEngine(options: { readonly reactors?: Reactors | undefined;
   const emit = options.emit ?? true;
   let base = '/';
   let building = false;
-  let outDir = 'dist';
   return {
     name: 'losat-engine',
     configResolved(config) {
       base = config.base;
       building = config.command === 'build';
-      outDir = resolve(config.root, config.build.outDir);
     },
     resolveId(id) {
       if (id === VIRTUAL_ID) return RESOLVED_ID;
@@ -161,26 +144,6 @@ export function losatEngine(options: { readonly reactors?: Reactors | undefined;
           return;
         }
         sendEngineFile(request, response, file.path, file.file);
-      });
-    },
-    configurePreviewServer(server) {
-      // `vite preview` serves the engine files of the build here, before its file server, which would mark a name that
-      // ends in `.gz` `Content-Encoding: gzip` and give it the type of the name before `.gz` (application/wasm).
-      server.middlewares.use((request: IncomingMessage, response: ServerResponse, next: () => void) => {
-        const path = new URL(request.url ?? '/', 'http://localhost').pathname;
-        const name = path.startsWith(base) ? path.slice(base.length) : '';
-        if (!ENGINE_FILE_NAME.test(name)) {
-          next();
-          return;
-        }
-        let file: Uint8Array;
-        try {
-          file = readFileSync(join(outDir, name));
-        } catch {
-          next();
-          return;
-        }
-        sendEngineFile(request, response, name, file);
       });
     },
   };

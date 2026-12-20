@@ -18,7 +18,7 @@ import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 
-const SERIAL = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gz (network error)';
+const SERIAL = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
 
 /** Holds the answers of the calls made while it is on, until `release` (a request in flight). */
 function newGate() {

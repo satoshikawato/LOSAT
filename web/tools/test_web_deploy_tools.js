@@ -203,13 +203,13 @@ test('checkWebDist wants each engine module compressed with gzip under the diges
     const withPlain = check(distDir);
     assert.equal(withPlain.ok, false);
     assert.deepEqual(withPlain.errors, [
-      `dist/engine/${plain} is not an engine file of this build (losat-web-<serial|threads>-<16 hex>.wasm.gz)`,
+      `dist/engine/${plain} is not an engine file of this build (losat-web-<serial|threads>-<16 hex>.wasm.gzip)`,
     ]);
     rmSync(join(distDir, 'engine', plain));
     assert.equal(check(distDir).ok, true);
 
     // A file under another module's name.
-    const other = 'losat-web-serial-0123456789abcdef.wasm.gz';
+    const other = 'losat-web-serial-0123456789abcdef.wasm.gzip';
     replaceEngine(distDir, 'serial', other, ENGINES.serial.file);
     const misnamed = check(distDir);
     assert.equal(misnamed.ok, false);
@@ -388,7 +388,7 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     assert.ok(unhashed.errors.some((e) => e.includes('marks assets/logo.png immutable')));
     rmSync(join(distDir, 'assets', 'logo.png'));
 
-    // A digest comes before one extension (Vite's) or before `.wasm.gz` (the engine files'): eight
+    // A digest comes before one extension (Vite's) or before `.wasm.gzip` (the engine files'): eight
     // letters before two other extensions are a word, not a digest.
     writeFileSync(join(distDir, 'assets', 'notes-handbook.tar.gz'), 'gz');
     const twoExtensions = checkWebDist(distDir);
@@ -512,7 +512,7 @@ async function withMockSite(options, fn) {
         etag: '"js-v1"',
       },
     ],
-    // As Cloudflare serves a `.gz`: the file as it is, typed application/gzip, without Content-Encoding.
+    // As the site serves an engine file: as it is, typed application/gzip by `_headers`, without Content-Encoding.
     [
       `/engine/${SERIAL_GZ}`,
       { body: options.serialBody ?? ENGINES.serial.file, contentType: options.engineType ?? 'application/gzip', etag: '"serial-v1"' },
@@ -637,7 +637,26 @@ test('checkDeployedSite wants each engine file as built: its module, gzip withou
     }
   });
 
-  // Another type than `_headers` gives (none: application/gzip), and no ETag to revalidate with.
+  // A `_headers` that gives the engine files no type (Cloudflare gives a `.gzip` name none of its own).
+  await withMockSite({}, async (url) => {
+    const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-headers-'));
+    try {
+      const headersPath = join(dir, '_headers');
+      const source = readFileSync(SOURCE_HEADERS, 'utf8');
+      const untyped = source.replace(/^  Content-Type: application\/gzip\n/m, '');
+      assert.notEqual(untyped, source);
+      writeFileSync(headersPath, untyped);
+      const result = await checkDeployedSite(url, { headersPath, retries: 1, retryDelayMs: 10 });
+      assert.deepEqual(engineErrors(result), [
+        `${serialPath}: _headers gives the engine files no Content-Type`,
+        `/engine/${THREADS_GZ}: _headers gives the engine files no Content-Type`,
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Another type than `_headers` gives (application/gzip), and no ETag to revalidate with.
   await withMockSite({ engineType: 'application/wasm', dropEngineEtag: true }, async (url) => {
     assert.deepEqual(engineErrors(await check(url)), [
       `${serialPath}: expected Content-Type application/gzip, got "application/wasm"`,

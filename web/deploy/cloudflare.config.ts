@@ -1,6 +1,6 @@
 // Cloudflare Workers Static Assets configuration for LOSAT Web (`cf` CLI).
 //
-// Built static files in `web/app/dist/` (including `public/_headers`, `/engine/*.wasm.gz`, and
+// Built static files in `web/app/dist/` (including `public/_headers`, `/engine/*.wasm.gzip`, and
 // license texts) are deployed as an assets-only Worker with:
 //   - Preview:    `cf previews deploy ../app/dist --preview-name <name>`
 //   - Production: `cf deploy ../app/dist`

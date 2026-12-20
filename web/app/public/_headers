@@ -16,6 +16,8 @@
 # SHA-256 of the module, so a changed module gets a new URL and a browser may keep these for
 # good; a later visit reads them from the browser's HTTP cache. The page decompresses them itself
 # (web/packages/losat/src/infra/reactor/instance.ts, loadReactor), so no rule here may mark them
-# Content-Encoding (tests/unit/headers.test.ts).
+# Content-Encoding (tests/unit/headers.test.ts). Their names end in `.gzip`, which Cloudflare
+# gives no type, so this rule gives the type.
 /engine/*
   Cache-Control: public, max-age=31536000, immutable
+  Content-Type: application/gzip

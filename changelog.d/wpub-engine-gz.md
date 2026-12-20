@@ -5,7 +5,7 @@
   Firefox releases before 113, which cannot unpack gzip in a page, cannot load the engine; Chrome,
   Edge and Safari lose nothing.
 - Web engine (npm package `losat`): the package carries the two engine modules compressed with gzip
-  (`losat/reactors/losat-web-<serial|threads>.wasm.gz`, which `ENGINE_ASSETS` names), and
+  (`losat/reactors/losat-web-<serial|threads>.wasm.gzip`, which `ENGINE_ASSETS` names), and
   `loadReactor` unpacks them while they download. Serve the files as stored, without
   `Content-Encoding`; a file that a server sent with it fails with a message that names that header.
   In Node, unpack a file with `gunzipSync` (`node:zlib`) before `compileReactor`.

@@ -24,8 +24,8 @@ export async function compileReactor(bytes: Uint8Array): Promise<CompiledReactor
 
 /**
  * Fetches and compiles a module of this build. Each module is served compressed with gzip (build/reactors.ts,
- * engineFile: LOSAT Web's build writes `engine/losat-web-<kind>-<digest>.wasm.gz`, this package carries
- * `reactors/losat-web-<kind>.wasm.gz`; a static host takes no file over 25 MiB, record DW-58 of
+ * engineFile: LOSAT Web's build writes `engine/losat-web-<kind>-<digest>.wasm.gzip`, this package carries
+ * `reactors/losat-web-<kind>.wasm.gzip`; a static host takes no file over 25 MiB, record DW-58 of
  * docs/losat_web_gui_plan.md), and every module loads this one way: the response body passes
  * `DecompressionStream('gzip')`, one branch of the module compiles while it arrives
  * (`WebAssembly.compileStreaming`) and the other checks its SHA-256. The module is returned only after
@@ -99,7 +99,7 @@ function decompress(
       downloadFailed ??
       new UnavailableError(
         encoding !== null && encoding.trim().toLowerCase() !== 'identity'
-          ? `LOSAT could not load its engine file ${asset.url}: it was served with Content-Encoding: ${encoding}, so the browser had decompressed it already (serve the .gz file as stored, without Content-Encoding)`
+          ? `LOSAT could not load its engine file ${asset.url}: it was served with Content-Encoding: ${encoding}, so the browser had decompressed it already (serve the file as stored, without Content-Encoding)`
           : `LOSAT could not load its engine file ${asset.url}: it is not the one of this release (it does not decompress as gzip)`,
         { cause: error },
       ),

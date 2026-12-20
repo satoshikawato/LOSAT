@@ -50,7 +50,7 @@ function headersOnEveryResponse(): Plugin {
 
 export default defineConfig({
   // The engine modules (LOSAT_WEB_REACTORS); the worker bundles read the same description.
-  // The headers first, so that they reach the engine files that losatEngine serves in dev and preview.
+  // The headers first, so that they reach the engine modules that losatEngine serves in dev.
   plugins: [headersOnEveryResponse(), vue(), losatEngine({ reactors }), losatVerification(), notices.site],
   define: { __LOSAT_TEST_HOOKS__: 'false' },
   server: { headers: devHeaders },

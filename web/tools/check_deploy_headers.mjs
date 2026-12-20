@@ -6,12 +6,11 @@
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
 //   3. The main `/assets/*.js` bundle returns 200 with every header `_headers` gives it (immutable
 //      `Cache-Control` included), and conditional `If-None-Match` requests on `/`, that bundle, and
-//      both `/engine/*.wasm.gz` files return `304 Not Modified` while still carrying COOP, COEP,
+//      both `/engine/*.wasm.gzip` files return `304 Not Modified` while still carrying COOP, COEP,
 //      CORP, and CSP (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP).
-//   4. Both engine files `/engine/losat-web-{serial,threads}-*.wasm.gz` (each a module compressed
+//   4. Both engine files `/engine/losat-web-{serial,threads}-*.wasm.gzip` (each a module compressed
 //      with gzip, app/build/reactors.ts) return 200, asked for as a browser asks (it accepts gzip),
-//      with the Content-Type `_headers` gives them (or the host's own type for `.gz`,
-//      ENGINE_FILE_TYPE of app/build/reactors.ts, which the dev and preview servers give too),
+//      with the Content-Type `_headers` gives them (the host knows no type for `.gzip`),
 //      no `Content-Encoding` (a browser would decompress the file before the engine loader,
 //      which decompresses it itself, and the engine would not load), and every
 //      header `_headers` gives them (immutable `Cache-Control` included); the body decompresses as
@@ -25,7 +24,6 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
-import { ENGINE_FILE_TYPE } from '../app/build/reactors.ts';
 
 const REVALIDATION_REQUIRED_HEADERS = [
   'Cross-Origin-Opener-Policy',
@@ -43,8 +41,8 @@ const PUBLIC_FILES_TO_CHECK = [
   '/THIRD_PARTY_LICENSES_NPM.txt',
 ];
 
-const ENGINE_FILENAME_RE = /engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm\.gz/g;
-const ENGINE_PATH_RE = /^\/engine\/losat-web-(?:serial|threads)-([0-9a-f]{16})\.wasm\.gz$/;
+const ENGINE_FILENAME_RE = /engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm\.gzip/g;
+const ENGINE_PATH_RE = /^\/engine\/losat-web-(?:serial|threads)-([0-9a-f]{16})\.wasm\.gzip$/;
 /** What a browser sends: it would take a response compressed with any of these. */
 const BROWSER_ACCEPT_ENCODING = 'gzip, deflate, br, zstd';
 const SCRIPT_SRC_RE = /<script\b[^>]*\bsrc=["']([^"']+\.js)["']/gi;
@@ -319,7 +317,7 @@ export async function checkDeployedSite(baseUrl, options = {}) {
     }
   }
 
-  // 3. Engine files (`/engine/losat-web-{serial,threads}-*.wasm.gz`: 200 + type + no Content-Encoding +
+  // 3. Engine files (`/engine/losat-web-{serial,threads}-*.wasm.gzip`: 200 + type + no Content-Encoding +
   // immutable + the module's SHA-256 + 304).
   if (enginePaths.length < 2) {
     errors.push(`expected 2 engine file paths (serial and threads), found ${enginePaths.length}`);
@@ -336,10 +334,11 @@ export async function checkDeployedSite(baseUrl, options = {}) {
       errors.push(`${enginePath}: expected HTTP 200, got ${resp.status}`);
       continue;
     }
-    const engineExpected = pathHeaders(enginePath, rules);
-    const expectedType = engineExpected['Content-Type'] ?? ENGINE_FILE_TYPE;
+    const { 'Content-Type': expectedType, ...engineExpected } = pathHeaders(enginePath, rules);
     const contentType = resp.headers.get('Content-Type') ?? '';
-    if (contentType.split(';')[0].trim().toLowerCase() !== expectedType.toLowerCase()) {
+    if (expectedType === undefined) {
+      errors.push(`${enginePath}: _headers gives the engine files no Content-Type`);
+    } else if (contentType.split(';')[0].trim().toLowerCase() !== expectedType.toLowerCase()) {
       errors.push(`${enginePath}: expected Content-Type ${expectedType}, got ${JSON.stringify(contentType)}`);
     }
     const encoding = resp.headers.get('Content-Encoding');

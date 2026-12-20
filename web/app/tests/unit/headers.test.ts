@@ -38,7 +38,7 @@ describe('_headers', () => {
 
   it('lets browsers keep the engine modules and what Vite writes, whose names carry their digest, and nothing else', () => {
     for (const path of [
-      '/engine/losat-web-threads-0123456789abcdef.wasm.gz',
+      '/engine/losat-web-threads-0123456789abcdef.wasm.gzip',
       '/assets/index-01234567.js',
       '/assets/index-01234567.css',
     ]) {
@@ -59,6 +59,15 @@ describe('_headers', () => {
   it('marks no path Content-Encoding, the engine files included', () => {
     for (const [pattern, values] of parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))) {
       expect(Object.keys(values).map((name) => name.toLowerCase()), pattern).not.toContain('content-encoding');
+    }
+  });
+
+  // The engine files' names end in `.gzip` (engineFile, web/packages/losat/build/reactors.ts), which Cloudflare gives no
+  // type; this rule is the one owner of their type, in every server that reads it (vite.config.ts, the E2E harness).
+  it('types the engine files as gzip data, and nothing else', () => {
+    expect(pathHeaders('/engine/losat-web-serial-0123456789abcdef.wasm.gzip')['Content-Type']).toBe('application/gzip');
+    for (const path of ['/', '/index.html', '/assets/index-01234567.js', '/LICENSE.txt']) {
+      expect(pathHeaders(path)['Content-Type'], path).toBeUndefined();
     }
   });
 

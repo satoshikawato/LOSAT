@@ -4,7 +4,7 @@
 // it as `ENGINE_ASSETS` of `losat/reactors` (build/build.ts).
 
 export interface ReactorAsset {
-  /** Same-origin URL of the module's gzip file (`.wasm.gz`), which loadReactor decompresses. */
+  /** Same-origin URL of the module's gzip file (`.wasm.gzip`), which loadReactor decompresses. */
   readonly url: string;
   /** Lower-case hex SHA-256 of the module (the decompressed bytes); checked before the module is compiled. */
   readonly sha256: string;

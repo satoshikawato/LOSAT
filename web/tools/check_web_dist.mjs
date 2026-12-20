@@ -4,7 +4,7 @@
 // Checks performed before uploading static files:
 //   1. Required site assets and license notices exist and are non-empty.
 //   2. Both real engine modules are present, each compressed with gzip as
-//      `engine/losat-web-<serial|threads>-<16 hex>.wasm.gz` (app/build/reactors.ts), and referenced
+//      `engine/losat-web-<serial|threads>-<16 hex>.wasm.gzip` (app/build/reactors.ts), and referenced
 //      by the built JS (no FakeEngine build): each file decompresses as gzip to a Wasm module whose
 //      SHA-256 starts with the 16 hex digits of its name, and dist/engine/ holds no other file (no
 //      `.wasm` module that is not compressed).
@@ -56,13 +56,13 @@ const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
 const GZIP_MAGIC = Buffer.from([0x1f, 0x8b]);
 // The engine files (app/build/reactors.ts): `<kind>-` and the first 16 hex digits of the SHA-256
 // of the module, which the file holds compressed with gzip.
-const ENGINE_NAME_RE = /^losat-web-(serial|threads)-([0-9a-f]{16})\.wasm\.gz$/;
+const ENGINE_NAME_RE = /^losat-web-(serial|threads)-([0-9a-f]{16})\.wasm\.gzip$/;
 // A name that carries a digest of its content: Vite's end in `-`, 8 characters of it and one
-// extension, the engine files' in `-`, 16 hex digits of their module's SHA-256 and `.wasm.gz`
+// extension, the engine files' in `-`, 16 hex digits of their module's SHA-256 and `.wasm.gzip`
 // (app/build/reactors.ts), the only tail of two extensions taken. An English word of 8 letters
 // fits too (`inter-variable.woff2`), so a file that the build copies from public/ under its own
 // name is judged by where it comes from, not by this.
-const DIGEST_NAME_RE = /-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{16})(?:\.[A-Za-z0-9]+|\.wasm\.gz)$/;
+const DIGEST_NAME_RE = /-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{16})(?:\.[A-Za-z0-9]+|\.wasm\.gzip)$/;
 const PRIVACY_SCAN_EXTS = new Set(['.js', '.mjs', '.css', '.html', '.wasm', '.webmanifest']);
 const GENERIC_HOST_PATH_PATTERNS = [
   /(?<![A-Za-z0-9._~%-])\/home\/[A-Za-z0-9._-]+\//,
@@ -174,7 +174,7 @@ export function checkWebDist(distDir, options = {}) {
     const engineEntries = readdirSync(engineDir).sort();
     for (const name of engineEntries) {
       if (!ENGINE_NAME_RE.test(name)) {
-        errors.push(`dist/engine/${name} is not an engine file of this build (losat-web-<serial|threads>-<16 hex>.wasm.gz)`);
+        errors.push(`dist/engine/${name} is not an engine file of this build (losat-web-<serial|threads>-<16 hex>.wasm.gzip)`);
       }
     }
     const serials = engineEntries.filter((name) => ENGINE_NAME_RE.exec(name)?.[1] === 'serial');
@@ -272,7 +272,7 @@ export function checkWebDist(distDir, options = {}) {
       if (!rootHeaders['Content-Security-Policy']) {
         errors.push('dist/_headers must set Content-Security-Policy on /*');
       }
-      const engineHeaders = pathHeaders('/engine/losat-web-threads-0000000000000000.wasm.gz', rules);
+      const engineHeaders = pathHeaders('/engine/losat-web-threads-0000000000000000.wasm.gzip', rules);
       if (!engineHeaders['Cache-Control'] || !engineHeaders['Cache-Control'].includes('immutable')) {
         errors.push('dist/_headers must set an immutable Cache-Control rule on /engine/*');
       }
@@ -307,7 +307,7 @@ export function checkWebDist(distDir, options = {}) {
   // static `rpsbproc` version strings that contain `/home/tomcat/` and `/home/coremake/`.
   const forbidBuffers = forbidPaths.map((p) => ({ text: p, buf: Buffer.from(p, 'utf8') }));
   for (const file of files) {
-    const compressed = file.rel.toLowerCase().endsWith('.wasm.gz');
+    const compressed = file.rel.toLowerCase().endsWith('.wasm.gzip');
     const ext = compressed ? '.wasm' : extname(file.rel).toLowerCase();
     if (!PRIVACY_SCAN_EXTS.has(ext) || noModule.has(file.rel)) continue;
     let buf = compressed ? modules.get(file.rel) : readFileSync(file.abs);

@@ -406,16 +406,16 @@ jobs:
       # modules that V-ABI runs are those files decompressed.
       - name: V-ABI (quick suite) on the package's reactors
         run: |
-          python3 web/adapter/tools/v_abi_cases.py --suite quick --out ${{ runner.temp }}/v-abi-cases.json
-          mkdir -p ${{ runner.temp }}/package-reactors
+          python3 web/adapter/tools/v_abi_cases.py --suite quick --out "$RUNNER_TEMP/v-abi-cases.json"
+          mkdir -p "$RUNNER_TEMP/package-reactors"
           for kind in serial threads; do
-            gzip -dc web/packages/losat/dist/reactors/losat-web-$kind.wasm.gz > ${{ runner.temp }}/package-reactors/losat-web-$kind.wasm
+            gzip -dc "web/packages/losat/dist/reactors/losat-web-$kind.wasm.gzip" > "$RUNNER_TEMP/package-reactors/losat-web-$kind.wasm"
           done
           for engine in serial threads; do
-            node web/adapter/tests/v_abi.js --native ${{ runner.temp }}/native/losat \
-              --serial ${{ runner.temp }}/package-reactors/losat-web-serial.wasm \
-              --threads ${{ runner.temp }}/package-reactors/losat-web-threads.wasm \
-              --cases ${{ runner.temp }}/v-abi-cases.json --engines "$engine" &
+            node web/adapter/tests/v_abi.js --native "$RUNNER_TEMP/native/losat" \
+              --serial "$RUNNER_TEMP/package-reactors/losat-web-serial.wasm" \
+              --threads "$RUNNER_TEMP/package-reactors/losat-web-threads.wasm" \
+              --cases "$RUNNER_TEMP/v-abi-cases.json" --engines "$engine" &
           done
           wait -n || { kill $(jobs -p) 2>/dev/null; exit 1; }
           wait -n
@@ -500,7 +500,7 @@ jobs:
         run: npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}
       # The site that Playwright's web server built above, with the engine in it (so only after the
       # step ran, whatever its result; a skipped step built nothing): each engine file
-      # (engine/*.wasm.gz) must decompress to the module its name carries and stay under the host's
+      # (engine/*.wasm.gzip) must decompress to the module its name carries and stay under the host's
       # per-file limit, so a pull request whose engine outgrows it fails here, not at deployment
       # (web-deploy.yml runs the same check before it uploads). One shard is enough: every shard
       # builds the same site.

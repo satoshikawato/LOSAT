@@ -19,7 +19,7 @@
 // in a module that imports sched_yield, so a threaded module without that import is refused here.
 //
 // Both builds serve each module as the file that engineFile makes of it: the module compressed with
-// gzip (`.wasm.gz`), which the loader decompresses (src/infra/reactor/instance.ts, loadReactor). A
+// gzip (`.wasm.gzip`), which the loader decompresses (src/infra/reactor/instance.ts, loadReactor). A
 // static host takes no file over 25 MiB, and both modules are larger (record DW-58 of
 // docs/losat_web_gui_plan.md).
 import { createHash } from 'node:crypto';
@@ -124,8 +124,8 @@ export function reactorsFromEnv(env: NodeJS.ProcessEnv = process.env): ReactorBu
 
 export interface EngineFile extends ReactorBytes {
   /**
-   * The file's name: losat-web-<kind>.wasm.gz (this package), or losat-web-<kind>-<16 hex of `sha256`>.wasm.gz with
-   * `digest` (LOSAT Web, which serves its engine files as immutable under names that change with the module).
+   * The file's name: losat-web-<kind>.wasm.gzip (this package), or losat-web-<kind>-<16 hex of `sha256`>.wasm.gzip
+   * with `digest` (LOSAT Web, which serves its engine files as immutable under names that change with the module).
    */
   readonly name: string;
   /** The file's bytes: the module (`bytes`, whose SHA-256 is `sha256`) compressed with gzip -9, when first read. */
@@ -138,13 +138,15 @@ export interface EngineFile extends ReactorBytes {
  * otherwise takes from the system it was built for. So the file depends on no time, name or system; only another zlib
  * could compress the same module otherwise, and the name, the SHA-256 check and what compiles stay the module's. The
  * module is compressed when `file` is first read (about 0.7 s for each module), not for a caller that needs only the
- * name and the digests.
+ * name and the digests. The name ends in `.gzip`, not `.gz`: Vite's development and preview file server (sirv) and
+ * Apache's common `AddEncoding x-gzip .gz` mark a `.gz` file `Content-Encoding: gzip`, and the browser would then
+ * decompress the file before the loader does; neither knows `.gzip` (record DW-58 of docs/losat_web_gui_plan.md).
  */
 export function engineFile(kind: ReactorKind, module: ReactorBytes, options: { readonly digest?: boolean } = {}): EngineFile {
   let file: Uint8Array | undefined;
   return {
     ...module,
-    name: options.digest === true ? `losat-web-${kind}-${module.sha256.slice(0, 16)}.wasm.gz` : `losat-web-${kind}.wasm.gz`,
+    name: options.digest === true ? `losat-web-${kind}-${module.sha256.slice(0, 16)}.wasm.gzip` : `losat-web-${kind}.wasm.gzip`,
     get file(): Uint8Array {
       if (file === undefined) {
         file = gzipSync(module.bytes, { level: constants.Z_BEST_COMPRESSION });

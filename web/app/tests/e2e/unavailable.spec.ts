@@ -240,10 +240,10 @@ for (const how of ['network error', 500] as const) {
   const why = how === 'network error' ? 'network error' : `HTTP ${how}`;
   test(`the page says that LOSAT could not download its engine file (${why}), and no input is blamed`, async ({ page }) => {
     test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
-    await failRequests(page, /^\/engine\/losat-web-serial-[^/]*\.wasm\.gz$/, how);
+    await failRequests(page, /^\/engine\/losat-web-serial-[^/]*\.wasm\.gzip$/, how);
     await openSearch(page);
     const sentence = new RegExp(
-      `^LOSAT could not download its engine file /engine/losat-web-serial-[0-9a-f]+\\.wasm\\.gz \\(${why}\\)\\. Reload the page\\.$`,
+      `^LOSAT could not download its engine file /engine/losat-web-serial-[0-9a-f]+\\.wasm\\.gzip \\(${why}\\)\\. Reload the page\\.$`,
     );
     await expect(page.getByTestId('losat-unavailable')).toHaveText(sentence);
     await expect(page.getByTestId('losat-unavailable')).toHaveAttribute('role', 'alert');
@@ -262,7 +262,7 @@ test('once the engine file downloads after a failed download, the page no longer
   // The first request for the serial module fails, as a network glitch at load does; the next ones are answered.
   let requests = 0;
   await page.context().route(
-    (url) => /^\/engine\/losat-web-serial-[^/]*\.wasm\.gz$/.test(url.pathname),
+    (url) => /^\/engine\/losat-web-serial-[^/]*\.wasm\.gzip$/.test(url.pathname),
     (route) => (++requests === 1 ? route.abort('failed') : route.continue()),
   );
   const away = await stubExampleHost(page);
@@ -290,7 +290,7 @@ test('once the engine file downloads after a failed download, the page no longer
 async function engineFile(page: Page) {
   const file = { mode: 'fail' as 'fail' | 'hold' | 'pass', refused: 0, passed: 0, held: [] as Route[] };
   await page.context().route(
-    (url) => /^\/engine\/losat-web-serial-[^/]*\.wasm\.gz$/.test(url.pathname),
+    (url) => /^\/engine\/losat-web-serial-[^/]*\.wasm\.gzip$/.test(url.pathname),
     async (route) => {
       if (file.mode === 'hold') file.held.push(route);
       else if (file.mode === 'pass') {
@@ -524,7 +524,7 @@ test('Run LOSAT starts the search when a read in flight at the press fails after
 
 test('the options say that they were not read when the engine file cannot be downloaded', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
-  await failRequests(page, /^\/engine\/losat-web-serial-[^/]*\.wasm\.gz$/, 'network error');
+  await failRequests(page, /^\/engine\/losat-web-serial-[^/]*\.wasm\.gzip$/, 'network error');
   await openSearch(page);
   await expect(page.getByTestId('losat-unavailable')).toBeVisible();
   await optionsNotRead(page);
@@ -545,14 +545,14 @@ test('the page says that LOSAT could not start the part that keeps the results w
 
 test('a search whose threaded module cannot be downloaded fails with the file and the remedy, and a search of one thread runs', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
-  await failRequests(page, /^\/engine\/losat-web-threads-[^/]*\.wasm\.gz$/, 'network error');
+  await failRequests(page, /^\/engine\/losat-web-threads-[^/]*\.wasm\.gzip$/, 'network error');
   await openSearch(page);
   await pasteBoth(page);
   await page.getByTestId('threads').selectOption('2');
   await submit(page);
   await waitStatus(page, 1, 'failed', 30_000);
   expect(await runMessage(page, 1)).toMatch(
-    /^Run 1 failed: LOSAT could not download its engine file \/engine\/losat-web-threads-[0-9a-f]+\.wasm\.gz \(network error\)\. Reload the page\. It keeps no outputs\.$/,
+    /^Run 1 failed: LOSAT could not download its engine file \/engine\/losat-web-threads-[0-9a-f]+\.wasm\.gzip \(network error\)\. Reload the page\. It keeps no outputs\.$/,
   );
   // The serial module is all that a search of one thread needs (line NP WW4k): it runs.
   await page.getByTestId('tab-search').click();

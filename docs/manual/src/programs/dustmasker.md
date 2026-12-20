@@ -1,6 +1,6 @@
 # dustmasker
 
-`losat dustmasker` (or `dustmasker`; [Coming from NCBI BLAST+](../from-ncbi-blast.md)) masks low-complexity regions in nucleotide FASTA inputs or BLAST databases using symmetric DUST, matching NCBI `dustmasker` 1.0.0 byte for byte in all nine output formats.
+`losat dustmasker` (`dustmasker` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) masks low-complexity regions in nucleotide FASTA inputs or BLAST databases using symmetric DUST, matching NCBI `dustmasker` 1.0.0 byte for byte in all nine output formats.
 
 ## Synopsis
 
@@ -16,7 +16,7 @@ losat dustmasker -infmt blastdb -in DB [options]
 | `-in` / `-infmt` | `-` / `fasta` | Input FASTA (`-` reads standard input) or nucleotide database (`blastdb`, all volumes). |
 | `-out` / `-outfmt` | `-` / `interval` | Output file (`-` writes standard output) and output format (table below). |
 | `-window` / `-level` / `-linker` | `64` / `20` / `1` | DUST window length / subwindow score threshold / merge distance for nearby intervals. |
-| `-parse_seqids` | off | Parse FASTA Seq-ids (`lcl|name`, accessions) to match `makeblastdb -parse_seqids`. |
+| `-parse_seqids` | off | Parse FASTA Seq-ids so the output names sequences by them (`lcl\|name`, accessions); use it for a database built with `makeblastdb -parse_seqids`. |
 | `-hard_masking` | off | With `-outfmt fasta`, write `N` instead of lower case. |
 
 For every option: `losat dustmasker -help`.
@@ -49,6 +49,7 @@ losat dustmasker -in genome.fna
 losat dustmasker -in genome.fna -outfmt fasta
 losat dustmasker -in genome.fna -window 32 -level 15
 losat dustmasker -in genome.fna -parse_seqids -outfmt maskinfo_asn1_text
+losat makeblastdb -in genome.fna -dbtype nucl -out genome_db
 losat dustmasker -infmt blastdb -in genome_db
 ```
 

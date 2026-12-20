@@ -1,6 +1,6 @@
 # blastdbcmd
 
-`losat blastdbcmd` (or `blastdbcmd`; [Coming from NCBI BLAST+](../from-ncbi-blast.md)) inspects and retrieves sequences, ranges, taxonomy and masks from version 4 and 5 BLAST databases built by NCBI or LOSAT [`makeblastdb`](makeblastdb.md), including NCBI-distributed databases such as swissprot and pdbaa.
+`losat blastdbcmd` (`blastdbcmd` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) inspects and retrieves sequences, ranges, taxonomy and masks from version 4 and 5 BLAST databases built by NCBI or LOSAT [`makeblastdb`](makeblastdb.md), including NCBI-distributed databases such as swissprot and pdbaa.
 
 ## Synopsis
 
@@ -15,10 +15,10 @@ losat blastdbcmd -list DIRECTORY
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `-db` / `-dbtype` | `nr` / `guess` | Database name (searched in current directory, `BLASTDB`, then `.ncbirc`; quote space-separated names `-db "a b"` to combine databases; [BLAST databases](../databases.md)) / `nucl`, `prot` or `guess`. |
+| `-db` / `-dbtype` | `nr` / `guess` | Database name (searched in current directory, `BLASTDB`, then `.ncbirc`; quote space-separated names `-db "a b"` to combine databases; [BLAST databases](../databases.md)) / `nucl`, `prot` or `guess` (give it when two databases share one name). |
 | `-info` | off | Print path, title, sequence count, total length, build date, longest sequence, format version, masks and volumes. |
 | `-entry` | none | Comma-separated ids (accession, `acc.ver`, name, `lcl|name`, GI, or `gnl|BL_ORD_ID|N` for position `N` in version 4) or `all`. Id lookups require `-parse_seqids` (present in NCBI-distributed databases); without parsed ids, use `-entry all`. |
-| `-entry_batch` | none | File (`-` for standard input) with one entry per line: id plus optional space-separated range, strand or mask id (duplicate lines output once each). |
+| `-entry_batch` | none | File (`-` for standard input) with one entry per line: id plus optional space-separated range, strand or mask id (two ids naming the same sequence write it once per id). |
 | `-range` / `-strand` | whole / `plus` | 1-based `START-STOP` range (`10-` runs to the end) / `plus` or `minus` for nucleotides. |
 | `-taxids`, `-taxidlist`, `-no_taxid_expansion` | none / off | Filter sequences by taxonomy id. |
 | `-outfmt` / `-out` / `-line_length` | `%f` / stdout / `80` | Text format with `%` specifiers (no numeric BLAST `-outfmt` codes) / output file / FASTA line width. |
@@ -36,24 +36,26 @@ For every option: `losat blastdbcmd -help`.
 | Specifier | Meaning |
 | --- | --- |
 | `%f` / `%s` | FASTA record / sequence letters without definition line. |
-| `%b` / `%d` | ASN.1 text Bioseq (ignores `-range` and `-strand`) / ASN.1 text `Blast-def-line-set` (or target `Blast-def-line` with `-target_only`). |
+| `%b` / `%d` | ASN.1 text Bioseq: ids, title, definition lines, taxonomy, letters (ignores `-range` and `-strand`) / ASN.1 text `Blast-def-line-set` (or target `Blast-def-line` with `-target_only`). |
 | `%a`, `%g`, `%o`, `%i`, `%t`, `%l`, `%h` | Accession, GI, 0-based ordinal id, sequence id, title, length, hash value. |
 | `%T`, `%X`, `%e`, `%P` | Tax id, leaf tax ids, membership integer, PIG. |
-| `%S`, `%N` / `%L`, `%C` / `%B`, `%K` | Scientific names (node, leaf) / common names (node, leaf) / BLAST name, super kingdom (needs `taxdb`, else `N/A`, as in `-tax_info`). |
+| `%S`, `%N` / `%L`, `%C` / `%B`, `%K` | Scientific names (node, leaf) / common names (node, leaf) / BLAST name, super kingdom. |
 | `%m<id>` | Mask ranges of algorithm `<id>` (`N-M` separated by `;`, or `none`; `makeblastdb -gi_mask` uses ids `0, 1, ...`). |
+
+The names (`%S`, `%N`, `%L`, `%C`, `%B`, `%K`) and those of `-tax_info` need NCBI's `taxdb` files; without them LOSAT prints `N/A`, as NCBI does.
 
 Missing ids report on standard error while found entries still write, exiting with status `1`: `-entry_batch` prints `Error: [blastdbcmd] Skipped NOSUCH`; `-entry A,NOSUCH` prints `Error: [blastdbcmd] Entry not found: NOSUCH`, plus `Error: [blastdbcmd] Entry or entries not found in BLAST database` when all `-entry` ids are missing.
 
 ## Differences from NCBI BLAST+
 
-- **Six mask, range and ordinal-id bugs fixed** ([record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-BLASTDBCMD-DEVIATIONS.md)): `-long_seqids` with `-range` on the minus strand; `gnl|BL_ORD_ID|N` in multi-volume version 4 databases (NCBI prints one sequence per volume); `-mask_sequence_with` with `-strand minus`; multiple `%m` specifiers in one `-outfmt`; `-mask_sequence_with` on proteins without `-range` (NCBI masks only the first third); and an unmasked `-entry_batch` line after a masked line for the same sequence.
+- **Six mask, range and ordinal-id cases where NCBI writes letters or sequences that do not belong to the header or id asked for** ([record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-BLASTDBCMD-DEVIATIONS.md)): `-long_seqids` with `-range` on the minus strand; `gnl|BL_ORD_ID|N` in multi-volume version 4 databases (NCBI prints one sequence per volume); `-mask_sequence_with` with `-strand minus`; multiple `%m` specifiers in one `-outfmt`; `-mask_sequence_with` on proteins without `-range` (NCBI masks only the first third); and an unmasked `-entry_batch` line after a masked line for the same sequence.
 - **Lookups where NCBI fails** ([record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)): accessions stored on over ~500 sequences in version 5 succeed, and `-taxids 1` (root) finishes instead of looping.
 - **Failed writes** ([Differences](../differences.md#a-write-that-fails-a-closed-pipe-memory), [record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md)): an early closed pipe (`blastdbcmd ... | head`, `-metadata` included), or a failed `-metadata` write where NCBI exits 0 (full disk), ends with `BLAST failed to write output` (exit status 6) instead of signal 141 or status 0.
 
 ## What LOSAT refuses
 
 - `-db` lists where an alias file and another name resolve to the same volume.
-- Taxonomy name lookups reading an empty `taxdb.btd` or a damaged `taxdb.btd` record past NCBI's file mapping (`-info` and non-name formats such as `-outfmt "%a %T"` still work; full list in [What LOSAT refuses](../refusals.md)).
+- A taxonomy lookup that reads a record of an empty `taxdb.btd` (FASTA output of a sequence with a tax id included), or a name from a damaged `taxdb.btd` whose record reaches past NCBI's file mapping (`-info` and formats that look nothing up, such as `-outfmt "%a %T"`, still work; full list in [What LOSAT refuses](../refusals.md)).
 
 ## Examples
 

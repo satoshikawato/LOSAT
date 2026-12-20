@@ -1,6 +1,6 @@
 # cleanup-blastdb-volumes.py
 
-`losat cleanup-blastdb-volumes.py` (or `cleanup-blastdb-volumes.py`; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) deletes orphaned BLAST database volume files omitted from a `.pal` (protein) or `.nal` (nucleotide) alias file. It is a pure-Rust port of NCBI BLAST+ 2.17.0's script and needs no Python runtime.
+`losat cleanup-blastdb-volumes.py` (`cleanup-blastdb-volumes.py` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) deletes orphaned BLAST database volume files omitted from a `.pal` (protein) or `.nal` (nucleotide) alias file. It is a pure-Rust port of NCBI BLAST+ 2.17.0's script and needs no Python runtime.
 
 ## Synopsis
 
@@ -19,7 +19,7 @@ losat cleanup-blastdb-volumes.py -h | -version
 | `-verbose` | With `-dry-run`, also print `Will remove <path>` for each file. |
 | `-h`, `--help` / `-version` | Print help or `cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)` and exit `0`. |
 
-If neither `{db}.pal`/`.pin` nor `.nal`/`.nin` is found, it writes `Cannot find protein|nucleotide <db> BLAST database` to standard error and exits `1`; if no `.pal`/`.nal` alias exists (such as a single-volume database), it exits silently with `1`. For each `DBLIST` line in the alias, any `{db}.*.pin` (or `.nin`) volume base name absent from that line has its `{vol}.p??` (or `.n??`) files and `{vol}.tar.gz.md5` deleted, printing `Removed <path>`.
+If neither `{db}.pal` nor `{db}.pin` (`-dbtype prot`; `.nal`/`.nin` for `nucl`) is found, it writes `Cannot find protein|nucleotide <db> BLAST database` to standard error and exits `1`; if no `.pal`/`.nal` alias exists (such as a single-volume database), it exits silently with `1`. For each `DBLIST` line in the alias, any `{db}.*.pin` (or `.nin`) volume base name absent from that line has its `{vol}.p??` (or `.n??`) files and `{vol}.tar.gz.md5` deleted, printing `Removed <path>`.
 
 ## Differences from NCBI BLAST+
 

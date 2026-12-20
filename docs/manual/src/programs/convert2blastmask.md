@@ -1,6 +1,6 @@
 # convert2blastmask
 
-`losat convert2blastmask` (or `convert2blastmask`; [Coming from NCBI BLAST+](../from-ncbi-blast.md)) converts lower-case masked FASTA or interval records into masking files for [`makeblastdb -mask_data`](makeblastdb.md), matching NCBI `convert2blastmask` 2.17.0 byte for byte.
+`losat convert2blastmask` (`convert2blastmask` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) converts lower-case masked FASTA or interval records into masking files for [`makeblastdb -mask_data`](makeblastdb.md), matching NCBI `convert2blastmask` 2.17.0 byte for byte.
 
 ## Synopsis
 
@@ -12,8 +12,8 @@ losat convert2blastmask -in MASKED.fna -masking_algorithm NAME -masking_options 
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `-in` / `-out` | `-` / `-` | Masked FASTA input (lower-case regions or `FROM - TO` interval lines) and output file (`-` for standard input/output). |
-| `-outfmt` | `maskinfo_asn1_text` | `maskinfo_asn1_text`, `maskinfo_asn1_bin` or `maskinfo_xml` (for `makeblastdb -mask_data`; stores algorithm and `-masking_options`, shown by `blastdbcmd -info` with `makeblastdb -mask_id`), or `interval` (0-based inclusive `FROM - TO`). |
+| `-in` / `-out` | `-` / `-` | Masked FASTA input (lower-case regions or `FROM - TO` interval lines, the form `-outfmt interval` writes, so they can be edited by hand) and output file (`-` for standard input/output). |
+| `-outfmt` | `maskinfo_asn1_text` | `maskinfo_asn1_text` or `maskinfo_asn1_bin` (input of `makeblastdb -mask_data`) or `maskinfo_xml`, storing the algorithm and `-masking_options` (`blastdbcmd -info` shows them as the algorithm name, the `makeblastdb -mask_id` if given, and its options), or `interval` (0-based inclusive `FROM - TO`). |
 | `-masking_algorithm` | required | `dust`, `seg`, `windowmasker`, `repeat` or `other`. |
 | `-masking_options` | required | Free-text masking description (such as the command line). |
 | `-parse_seqids` | off | Parse input FASTA Seq-ids for `makeblastdb -parse_seqids`. |

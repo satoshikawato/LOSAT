@@ -1,6 +1,6 @@
 # makembindex
 
-`losat makembindex` (or `makembindex`; [Coming from NCBI BLAST+](../from-ncbi-blast.md)) builds MegaBLAST word indexes for nucleotide BLAST databases (`blastn -task megablast -use_index true`), matching NCBI `makembindex` 2.17.0 byte for byte. LOSAT `blastn` supports indexed searches (including two-hit searches), keeps using the index across all query batches when only some volumes are indexed ([Differences](../differences.md#blastn--use_index-true-with-an-index-of-only-some-volumes)), and with `-db_hard_mask` reports unmasked alignments identically at every `-num_threads` ([Differences](../differences.md#blastn--use_index-true-with--db_hard_mask)).
+`losat makembindex` (`makembindex` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) builds MegaBLAST word indexes for nucleotide BLAST databases (`blastn -task megablast -use_index true`), matching NCBI `makembindex` 2.17.0 byte for byte. LOSAT `blastn` searches with the index and gives NCBI's output (two-hit searches included), keeps using the index across all query batches when only some volumes are indexed, where NCBI BLAST+ loses some hits after its first query batch ([Differences](../differences.md#blastn--use_index-true-with-an-index-of-only-some-volumes)), and with `-db_hard_mask` reports unmasked alignments identically at every `-num_threads` ([Differences](../differences.md#blastn--use_index-true-with--db_hard_mask)).
 
 ## Synopsis
 
@@ -18,14 +18,14 @@ losat makembindex -input DATABASE [options]
 | `-legacy` | `true` | Format read by `blastn -use_index`; `false` writes the newer format with `-stride` and `-ws_hint`. |
 | `-stride` / `-ws_hint` | `5` / `28` | With `-legacy false`: stored position step and expected word size (values below `-nmer + -stride - 1` raise to it with a warning). |
 | `-idmap` | `false` | Write `VOLUME.00.idx.map` per index volume with the first word of each sequence's NCBI title (or first word of `taxdb` scientific name when untitled with a tax id, else `No`). |
-| `-old_style_index` / `-output` | `false` / none | Deprecated single-index mode writing `OUTPUT.00.idx`, `OUTPUT.01.idx`, ... without `.shd` (`-output` is ignored with a warning when `false`). |
+| `-old_style_index` / `-output` | `false` / none | Deprecated single-index mode writing `OUTPUT.00.idx`, `OUTPUT.01.idx`, ... (`-output` is ignored with a warning when `false`). |
 | `-iformat` / `-stat` | `blastdb` (`fasta` old style) / none | Input format / file recording word-list sizes. |
 
-For every option: `losat makembindex -help` (`-xmlhelp` on the command line only).
+`makembindex` runs every option of `-help` (`-xmlhelp` on the command line only); for every option: `losat makembindex -help`.
 
 ## Output
 
-Beside each database volume, `makembindex` writes `VOLUME.00.idx`, `VOLUME.01.idx`, ... (at most `-volsize` MB each), `VOLUME.shd` (sequence and index-volume counts; omitted under `-old_style_index true`) and, with `-idmap true`, `VOLUME.00.idx.map`. Standard error logs `creating NAME...done` per file and a final `creating NAME...removed (empty)` sentinel check (writing no file).
+Beside each database volume, `makembindex` writes `VOLUME.00.idx`, `VOLUME.01.idx`, ... (at most `-volsize` MB each), `VOLUME.shd` (sequence and index-volume counts; omitted under `-old_style_index true`) and, with `-idmap true`, `VOLUME.00.idx.map`. Standard error logs `creating NAME...done` per file and a last `creating NAME...removed (empty)` line, which writes no file.
 
 ## Differences from NCBI BLAST+
 

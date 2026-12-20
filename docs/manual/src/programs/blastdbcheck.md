@@ -1,6 +1,6 @@
 # blastdbcheck
 
-`losat blastdbcheck` (or `blastdbcheck`; [Coming from NCBI BLAST+](../from-ncbi-blast.md)) checks a BLAST database (`-db`) or directory (`-dir`, plus `-recursive`) for missing or empty files, out-of-bounds index entries, missing definition lines, inconsistent alias counts and failed Seq-id lookups. It exits `0` when all checks pass and `1` when any fails, matching NCBI `blastdbcheck` 2.17.0 (including files truncated within the last 4 KiB memory page) except as noted below.
+`losat blastdbcheck` (`blastdbcheck` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) checks a BLAST database (`-db`) or every database in a directory (`-dir`; `-recursive` adds its subdirectories) for missing or empty files, out-of-bounds index entries, missing definition lines, inconsistent alias counts and failed Seq-id lookups. It exits `0` when all checks pass and `1` when any fails, matching NCBI `blastdbcheck` 2.17.0 (including files truncated within the last 4 KiB memory page) except as noted below.
 
 ## Synopsis
 

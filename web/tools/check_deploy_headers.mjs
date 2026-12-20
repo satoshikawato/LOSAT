@@ -6,15 +6,23 @@
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
 //   3. The main `/assets/*.js` bundle returns 200 with every header `_headers` gives it (immutable
 //      `Cache-Control` included), and conditional `If-None-Match` requests on `/`, that bundle, and
-//      `/engine/*.wasm` return `304 Not Modified` while still carrying COOP, COEP, CORP, and CSP
-//      (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP).
-//   4. Both `/engine/losat-web-{serial,threads}-*.wasm` modules return 200 with `application/wasm`,
-//      immutable `Cache-Control`, and all `/*` headers.
+//      both `/engine/*.wasm.gz` files return `304 Not Modified` while still carrying COOP, COEP,
+//      CORP, and CSP (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP).
+//   4. Both engine files `/engine/losat-web-{serial,threads}-*.wasm.gz` (each a module compressed
+//      with gzip, app/build/reactors.ts) return 200, asked for as a browser asks (it accepts gzip),
+//      with the Content-Type `_headers` gives them (or the host's own type for `.gz`,
+//      application/gzip), no `Content-Encoding` (a browser would decompress the file before the
+//      engine loader, which decompresses it itself, and the engine would not load), and every
+//      header `_headers` gives them (immutable `Cache-Control` included); the body decompresses as
+//      gzip to a module whose SHA-256 starts with the 16 hex digits of the file's name and, with
+//      `--dist`, equals that of the module in the dist file of that name.
 //   5. Required public metadata and license files return 200, and an unknown path returns 404.
 
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
 
 const REVALIDATION_REQUIRED_HEADERS = [
@@ -33,7 +41,12 @@ const PUBLIC_FILES_TO_CHECK = [
   '/THIRD_PARTY_LICENSES_NPM.txt',
 ];
 
-const ENGINE_FILENAME_RE = /engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm/g;
+const ENGINE_FILENAME_RE = /engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm\.gz/g;
+const ENGINE_PATH_RE = /^\/engine\/losat-web-(?:serial|threads)-([0-9a-f]{16})\.wasm\.gz$/;
+/** The type a host gives a `.gz` file that `_headers` gives none (Cloudflare's, and that of the dev and preview servers). */
+const ENGINE_DEFAULT_TYPE = 'application/gzip';
+/** What a browser sends: it would take a response compressed with any of these. */
+const BROWSER_ACCEPT_ENCODING = 'gzip, deflate, br, zstd';
 const SCRIPT_SRC_RE = /<script\b[^>]*\bsrc=["']([^"']+\.js)["']/gi;
 
 function firstHttpsUrl(value) {
@@ -140,9 +153,18 @@ function discoverDistEnginePaths(distDir) {
   const engineDir = join(distDir, 'engine');
   if (!existsSync(engineDir)) return [];
   return readdirSync(engineDir)
-    .filter((name) => /^losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm$/.test(name))
+    .filter((name) => ENGINE_PATH_RE.test(`/engine/${name}`))
     .sort()
     .map((name) => `/engine/${name}`);
+}
+
+/** The SHA-256 of the module that gzip data `bytes` holds, or why it holds none. */
+function moduleDigest(bytes) {
+  try {
+    return { digest: createHash('sha256').update(gunzipSync(bytes)).digest('hex') };
+  } catch (error) {
+    return { why: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function discoverScriptPathsFromHtml(html) {
@@ -297,27 +319,51 @@ export async function checkDeployedSite(baseUrl, options = {}) {
     }
   }
 
-  // 3. Engine Wasm modules (`/engine/losat-web-{serial,threads}-*.wasm`: 200 + MIME + immutable + 304).
+  // 3. Engine files (`/engine/losat-web-{serial,threads}-*.wasm.gz`: 200 + type + no Content-Encoding +
+  // immutable + the module's SHA-256 + 304).
   if (enginePaths.length < 2) {
-    errors.push(`expected 2 engine Wasm paths (serial and threads), found ${enginePaths.length}`);
+    errors.push(`expected 2 engine file paths (serial and threads), found ${enginePaths.length}`);
   }
   for (const enginePath of enginePaths) {
     checkedPaths.push(enginePath);
-    const headResp = await fetchWithTimeout(fetchImpl, `${normalizedBase}${enginePath}`, { method: 'HEAD' }, timeoutMs);
-    if (headResp.status !== 200) {
-      errors.push(`${enginePath} (HEAD): expected HTTP 200, got ${headResp.status}`);
+    const resp = await fetchWithTimeout(
+      fetchImpl,
+      `${normalizedBase}${enginePath}`,
+      { method: 'GET', headers: { 'Accept-Encoding': BROWSER_ACCEPT_ENCODING } },
+      timeoutMs,
+    );
+    if (resp.status !== 200) {
+      errors.push(`${enginePath}: expected HTTP 200, got ${resp.status}`);
       continue;
     }
-    const contentType = headResp.headers.get('Content-Type') ?? '';
-    if (!contentType.toLowerCase().startsWith('application/wasm')) {
-      errors.push(`${enginePath}: expected Content-Type application/wasm, got ${JSON.stringify(contentType)}`);
-    }
     const engineExpected = pathHeaders(enginePath, rules);
-    assertHeadersMatch(enginePath, headResp.headers, engineExpected, errors);
-    const etag = headResp.headers.get('ETag');
-    if (etag) {
-      await checkRevalidation304(fetchImpl, normalizedBase, enginePath, etag, engineExpected, errors, timeoutMs);
+    const expectedType = engineExpected['Content-Type'] ?? ENGINE_DEFAULT_TYPE;
+    const contentType = resp.headers.get('Content-Type') ?? '';
+    if (contentType.split(';')[0].trim().toLowerCase() !== expectedType.toLowerCase()) {
+      errors.push(`${enginePath}: expected Content-Type ${expectedType}, got ${JSON.stringify(contentType)}`);
     }
+    const encoding = resp.headers.get('Content-Encoding');
+    if (encoding !== null && encoding.trim().toLowerCase() !== 'identity') {
+      errors.push(
+        `${enginePath}: served with Content-Encoding ${JSON.stringify(encoding)}: a browser decompresses such a file before the engine loader, which decompresses it itself, so the engine would not load`,
+      );
+    }
+    assertHeadersMatch(enginePath, resp.headers, engineExpected, errors);
+    const served = moduleDigest(Buffer.from(await resp.arrayBuffer()));
+    if (served.digest === undefined) {
+      errors.push(`${enginePath}: the body does not decompress as gzip (${served.why})`);
+    } else if (!served.digest.startsWith(ENGINE_PATH_RE.exec(enginePath)?.[1] ?? '-')) {
+      errors.push(`${enginePath}: the body decompresses to a module whose SHA-256 (${served.digest}) does not start with the digest in its name`);
+    } else if (distDir) {
+      const distFile = join(distDir, enginePath.slice(1));
+      const built = existsSync(distFile) ? moduleDigest(readFileSync(distFile)) : { why: 'no such file' };
+      if (built.digest === undefined) {
+        errors.push(`${enginePath}: the dist file ${distFile} holds no module to compare (${built.why})`);
+      } else if (built.digest !== served.digest) {
+        errors.push(`${enginePath}: the body decompresses to a module (SHA-256 ${served.digest}) other than the one in ${distFile} (SHA-256 ${built.digest})`);
+      }
+    }
+    await checkRevalidation304(fetchImpl, normalizedBase, enginePath, resp.headers.get('ETag'), engineExpected, errors, timeoutMs);
   }
 
   // 4. Required public metadata & license files.
@@ -434,5 +480,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     }
     process.exit(1);
   }
-  console.log(`OK: all headers, 304 revalidation, Wasm assets, and 404 checks passed on ${result.url}`);
+  console.log(`OK: all headers, 304 revalidation, engine files (gzip, no Content-Encoding, module SHA-256), and 404 checks passed on ${result.url}`);
 }

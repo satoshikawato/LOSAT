@@ -35,6 +35,8 @@ on:
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
       - "web/app/build/headers.ts"
+      - "web/app/build/reactors.ts"
+      - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
   push:
     branches: [dev, main]
@@ -45,6 +47,8 @@ on:
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
       - "web/app/build/headers.ts"
+      - "web/app/build/reactors.ts"
+      - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
   workflow_dispatch:
     inputs:

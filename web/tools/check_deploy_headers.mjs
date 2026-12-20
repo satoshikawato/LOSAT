@@ -192,10 +192,15 @@ function discoverScriptPathsFromHtml(html) {
   return paths;
 }
 
+/** A request that got no complete answer: its message names the path and why (`cause`: the error of the request). */
+class RequestFailedError extends Error {}
+
 /**
  * `GET` of `sitePath` on `baseUrl` with the request headers `headers`. The headers and the whole body of the answer
  * are read under one deadline of `timeoutMs`, so that a host that stalls in the body fails like one that stalls before
- * its headers. Returns `{ status, headers, body }` (`body`: a Buffer of the bytes read).
+ * its headers. Returns `{ status, headers, body }` (`body`: a Buffer of the bytes read). A request that fails (no
+ * complete answer within `timeoutMs`, or a network error) throws a RequestFailedError `GET <sitePath>: <what failed>`,
+ * followed by ` (<its cause>)` when the error has one, so that undici's cause (ECONNRESET, ENOTFOUND, ...) is kept.
  */
 async function getUnderDeadline(fetchImpl, baseUrl, sitePath, headers, timeoutMs) {
   const controller = new AbortController();
@@ -205,8 +210,19 @@ async function getUnderDeadline(fetchImpl, baseUrl, sitePath, headers, timeoutMs
     const body = Buffer.from(await response.arrayBuffer());
     return { status: response.status, headers: response.headers, body };
   } catch (error) {
-    if (controller.signal.aborted) throw new Error(`GET ${sitePath}: no complete response within ${timeoutMs} ms`);
-    throw error;
+    let what;
+    if (controller.signal.aborted) {
+      what = `no complete response within ${timeoutMs} ms`;
+    } else {
+      what = error instanceof Error ? error.message : String(error);
+      const cause = error instanceof Error ? error.cause : undefined;
+      if (cause !== undefined) {
+        // An AggregateError (every address of a host refused) may carry no message, only its code.
+        const why = cause instanceof Error ? cause.message || cause.code || cause.name : String(cause);
+        what = `${what} (${why})`;
+      }
+    }
+    throw new RequestFailedError(`GET ${sitePath}: ${what}`, { cause: error });
   } finally {
     clearTimeout(timer);
   }
@@ -273,8 +289,9 @@ async function checkRevalidation304(fetchImpl, baseUrl, sitePath, etag, expected
 
 /**
  * Checks a live deployed LOSAT Web URL against `web/app/public/_headers`.
- * Returns `{ ok, url, errors, checkedPaths }`. After `/`, a request that fails (no complete answer within
- * `timeoutMs`, or a network error) rejects with an error that names its path.
+ * Returns `{ ok, url, errors, checkedPaths }`. `/` is tried up to `retries` times (waitForRoot). After `/`, a
+ * request that fails (no complete answer within `timeoutMs`, or a network error) ends the check: the result is not
+ * ok, and its errors are those found so far followed by that request's error, which names its path and cause.
  */
 export async function checkDeployedSite(baseUrl, options = {}) {
   const normalizedBase = baseUrl.replace(/\/+$/, '');
@@ -319,6 +336,22 @@ export async function checkDeployedSite(baseUrl, options = {}) {
       checkedPaths,
     };
   }
+  const context = { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths };
+  try {
+    await checkServedBuild(context);
+  } catch (error) {
+    if (!(error instanceof RequestFailedError)) throw error;
+    errors.push(error.message);
+  }
+  return { ok: errors.length === 0, url: normalizedBase, errors, checkedPaths };
+}
+
+/**
+ * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the bundle, the engine files, the
+ * public files and the 404 route. Adds what it finds to `errors`; a failed request throws (getUnderDeadline).
+ */
+async function checkServedBuild(context) {
+  const { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths } = context;
   const { response: rootResponse, html: rootHtml } = root;
 
   checkedPaths.push('/');
@@ -444,8 +477,6 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   if (missingResp.status !== 404) {
     errors.push(`${missingPath}: expected HTTP 404, got ${missingResp.status}`);
   }
-
-  return { ok: errors.length === 0, url: normalizedBase, errors, checkedPaths };
 }
 
 function parseCliArgs(argv) {

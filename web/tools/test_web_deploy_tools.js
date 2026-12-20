@@ -550,6 +550,11 @@ async function withMockSite(options, fn) {
       res.end('Not found');
       return;
     }
+    // A host that drops the connection on an engine file before it answers.
+    if (options.resetEngine && reqPath.startsWith('/engine/')) {
+      req.socket.destroy();
+      return;
+    }
 
     const headers = { ...pathHeaders(reqPath, rules), 'Content-Type': entry.contentType, ETag: entry.etag };
     if (options.sendNoindex) headers['X-Robots-Tag'] = 'noindex';
@@ -572,14 +577,23 @@ async function withMockSite(options, fn) {
     if (req.method === 'HEAD') {
       res.end();
     } else if (reqPath === options.stallBody) {
-      // A host that sends the headers and the first bytes of the body, then nothing more.
+      // A host that sends the headers and the first bytes of the body, then nothing more. After 3 s it drops the
+      // connection, so that a check that no longer meets its deadline fails the test instead of keeping it alive.
       res.write(Buffer.from(entry.body).subarray(0, 8));
+      const drop = setTimeout(() => res.destroy(), 3000);
+      res.on('close', () => clearTimeout(drop));
     } else {
       res.end(entry.body);
     }
   });
 
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  // Closed also when the test `options.testContext` ends, so that a test that times out in `fn` does not keep the
+  // process alive.
+  options.testContext?.after(() => {
+    server.closeAllConnections();
+    if (server.listening) server.close();
+  });
   const addr = server.address();
   const baseUrl = `http://127.0.0.1:${addr.port}`;
   try {
@@ -738,7 +752,7 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
 });
 
 // The timeout option of the test (10 s) fails a check that would wait for a stalled body without end.
-test('checkDeployedSite fails within timeoutMs on a body that stalls after its headers, naming the path', { timeout: 10_000 }, async () => {
+test('checkDeployedSite fails within timeoutMs on a body that stalls after its headers, naming the path', { timeout: 10_000 }, async (t) => {
   const { checkDeployedSite } = await deployToolPromise;
   const timeoutMs = 200;
   const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 2, retryDelayMs: 1, timeoutMs });
@@ -749,24 +763,26 @@ test('checkDeployedSite fails within timeoutMs on a body that stalls after its h
   };
 
   // `/`: each attempt ends at the deadline, and the check fails once the attempts are spent.
-  await withMockSite({ stallBody: '/' }, async (url, site) => {
+  await withMockSite({ stallBody: '/', testContext: t }, async (url, site) => {
     const { outcome: result, ms } = await timed(() => check(url));
     assert.deepEqual(result.errors, [`root reachability failed: GET /: no complete response within ${timeoutMs} ms`]);
     assert.deepEqual(site.requests, ['/', '/']);
     assert.ok(ms < 2 * timeoutMs + 2000, `${ms} ms`);
   });
 
-  // An engine file: the check fails at its request.
+  // An engine file: the check ends at its request, which it reports as an error.
   const enginePath = `/engine/${SERIAL_GZ}`;
   const message = `GET ${enginePath}: no complete response within ${timeoutMs} ms`;
-  await withMockSite({ stallBody: enginePath }, async (url) => {
-    const { outcome: rejected, ms } = await timed(() => check(url).then(() => undefined, (error) => error));
-    assert.equal(rejected?.message, message);
+  await withMockSite({ stallBody: enginePath, testContext: t }, async (url) => {
+    const { outcome: result, ms } = await timed(() => check(url));
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.errors, [message]);
+    assert.equal(result.checkedPaths.at(-1), enginePath);
     assert.ok(ms < timeoutMs + 2000, `${ms} ms`);
   });
 
   // The CLI prints that message and exits 1.
-  await withMockSite({ stallBody: enginePath }, async (url) => {
+  await withMockSite({ stallBody: enginePath, testContext: t }, async (url) => {
     await assert.rejects(
       execFileAsync(
         process.execPath,
@@ -774,6 +790,62 @@ test('checkDeployedSite fails within timeoutMs on a body that stalls after its h
         { encoding: 'utf8' },
       ),
       (error) => error.code === 1 && error.stderr.includes(`ERROR: ${message}\n`),
+    );
+  });
+});
+
+test('checkDeployedSite keeps the errors found before a request that fails after /, and names its path and cause', async (t) => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const { parseHeadersFile, pathHeaders } = await headersToolPromise;
+  const rules = parseHeadersFile(readFileSync(SOURCE_HEADERS, 'utf8'));
+  const enginePath = `/engine/${SERIAL_GZ}`;
+  const bodies = new Map([
+    ['/', `<!doctype html><html><body><div id="app"></div><script type="module" src="/${BUNDLE}"></script></body></html>`],
+    [`/${BUNDLE}`, `export const assets = ["${enginePath}", "/engine/${THREADS_GZ}"];`],
+  ]);
+  // A host that answers `/` (with a wrong header) and the bundle, then resets the connection on an engine file.
+  const requests = [];
+  const fetchImpl = async (url, init) => {
+    const path = new URL(url).pathname;
+    requests.push(path);
+    if (path === enginePath) {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
+    }
+    const headers = { ...pathHeaders(path, rules), ETag: `"${path}"` };
+    if (path === '/') headers['Referrer-Policy'] = 'origin';
+    if (init.headers?.['If-None-Match'] === headers.ETag) return new Response(null, { status: 304, headers });
+    return new Response(bodies.get(path), { status: 200, headers });
+  };
+  const result = await checkDeployedSite('https://losat.invalid', {
+    headersPath: SOURCE_HEADERS,
+    fetchImpl,
+    retries: 1,
+    retryDelayMs: 1,
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errors, [
+    '/: header Referrer-Policy expected "no-referrer", got "origin"',
+    `GET ${enginePath}: fetch failed (read ECONNRESET)`,
+  ]);
+  assert.deepEqual(result.checkedPaths, ['/', `/${BUNDLE}`, enginePath]);
+  assert.deepEqual(requests, ['/', '/', `/${BUNDLE}`, `/${BUNDLE}`, enginePath]);
+
+  // The CLI prints every error, those found before and that of the request (with undici's cause), and exits 1.
+  await withMockSite({ resetEngine: true, testContext: t }, async (url) => {
+    await assert.rejects(
+      execFileAsync(
+        process.execPath,
+        [DEPLOY_CHECK_SCRIPT, '--url', url, '--headers', SOURCE_HEADERS, '--retries', '1', '--expect-noindex'],
+        { encoding: 'utf8' },
+      ),
+      (error) => {
+        assert.equal(error.code, 1);
+        const lines = error.stderr.split('\n').filter((line) => line.startsWith('ERROR: '));
+        assert.equal(lines.length, 2, error.stderr);
+        assert.equal(lines[0], 'ERROR: /: expected X-Robots-Tag containing "noindex" on preview URL, got ""');
+        assert.ok(lines[1].startsWith(`ERROR: GET ${enginePath}: fetch failed (`) && lines[1].endsWith(')'), lines[1]);
+        return true;
+      },
     );
   });
 });

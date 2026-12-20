@@ -1,0 +1,228 @@
+"""Tests of scripts/changelog_fragments.py (pending CHANGELOG entries and a release's list of changes)."""
+
+import contextlib
+import importlib.util
+import io
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "scripts" / "changelog_fragments.py"
+spec = importlib.util.spec_from_file_location("changelog_fragments", SCRIPT)
+cf = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cf)
+
+CHANGELOG = """# Changelog
+
+Intro.
+
+## [Unreleased]
+
+## [v0.2.0] - 2026-12-20
+
+Summary of v0.2.0.
+
+## [v0.1.0] - Initial Release Candidate
+
+- First.
+"""
+
+
+def quiet(function, *args):
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        status = function(*args)
+    return status, out.getvalue()
+
+
+class Repo:
+    """A repository root in a temporary folder: CHANGELOG.md, changelog.d/ and the files links name."""
+
+    def __init__(self, fragments: dict[str, str], changelog: str = CHANGELOG):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        (self.root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+        (self.root / "changelog.d").mkdir()
+        (self.root / "changelog.d" / "README.md").write_text("# Pending CHANGELOG entries\n", encoding="utf-8")
+        (self.root / "docs" / "agents").mkdir(parents=True)
+        (self.root / "docs" / "agents" / "diagnostics.md").write_text("# Diagnostics\n", encoding="utf-8")
+        for name, text in fragments.items():
+            (self.root / "changelog.d" / name).write_text(text, encoding="utf-8")
+
+    def read(self, path: str) -> str:
+        return (self.root / path).read_text(encoding="utf-8")
+
+    def close(self):
+        self.folder.cleanup()
+
+
+class Relink(unittest.TestCase):
+    def test_root_relative_targets_are_rewritten_for_the_folder(self):
+        text = (
+            "- See [diagnostics](docs/agents/diagnostics.md#switches), ![plot](docs/plots/a.svg),\n"
+            "  [the record](docs/release/v0.2.0.md), [the folder](LOSAT/tests/) and [this](./README.md).\n"
+        )
+        new, count = cf.relink(text, "docs/release")
+        self.assertEqual(
+            new,
+            "- See [diagnostics](../agents/diagnostics.md#switches), ![plot](../plots/a.svg),\n"
+            "  [the record](v0.2.0.md), [the folder](../../LOSAT/tests/) and [this](../../README.md).\n",
+        )
+        self.assertEqual(count, 5)
+
+    def test_urls_headings_absolute_paths_and_code_spans_stay(self):
+        text = (
+            "- [NCBI](https://www.ncbi.nlm.nih.gov/), [mail](mailto:a@b.c), [here](#fixes), [abs](/docs/x.md),\n"
+            "  `[code](docs/x.md)`, ``a ` [b](docs/y.md) ``, then [real](docs/z.md).\n"
+        )
+        new, count = cf.relink(text, "docs/release")
+        self.assertEqual(new, text.replace("](docs/z.md)", "](../z.md)"))
+        self.assertEqual(count, 1)
+
+    def test_an_unclosed_backtick_does_not_hide_the_next_entry(self):
+        text = "- a `b without its end\n- c [x](docs/y.md)\n\n### Heading `x\n- d [z](docs/w.md)\n"
+        new, count = cf.relink(text, "docs/release")
+        self.assertEqual(new, text.replace("](docs/y.md)", "](../y.md)").replace("](docs/w.md)", "](../w.md)"))
+        self.assertEqual(count, 2)
+
+    def test_a_code_span_over_two_lines_of_one_entry(self):
+        text = "- a `b\n  [c](docs/d.md)` and [e](docs/f.md)\n"
+        new, _ = cf.relink(text, "docs/release")
+        self.assertEqual(new, "- a `b\n  [c](docs/d.md)` and [e](../f.md)\n")
+
+
+class Changelog(unittest.TestCase):
+    def test_a_new_release_gets_a_section_with_the_link_line_below_unreleased(self):
+        new = cf.with_link_line(CHANGELOG, "v0.3.0", "2027-01-31")
+        self.assertEqual(
+            new,
+            CHANGELOG.replace(
+                "## [Unreleased]\n\n",
+                "## [Unreleased]\n\n## [v0.3.0] - 2027-01-31\n\n"
+                "The list of changes in v0.3.0 is in [`docs/release/v0.3.0-changes.md`](docs/release/v0.3.0-changes.md).\n\n",
+            ),
+        )
+
+    def test_a_section_the_release_has_gets_the_line_at_its_end_once(self):
+        new = cf.with_link_line(CHANGELOG, "v0.2.0", "unused")
+        self.assertEqual(
+            new,
+            CHANGELOG.replace(
+                "Summary of v0.2.0.\n\n",
+                "Summary of v0.2.0.\n\n"
+                "The list of changes in v0.2.0 is in [`docs/release/v0.2.0-changes.md`](docs/release/v0.2.0-changes.md).\n\n",
+            ),
+        )
+        self.assertEqual(cf.with_link_line(new, "v0.2.0", "unused"), new)
+
+    def test_the_last_section_gets_the_line(self):
+        new = cf.with_link_line(CHANGELOG, "v0.1.0", "unused")
+        self.assertTrue(new.endswith("- First.\n\nThe list of changes in v0.1.0 is in [`docs/release/v0.1.0-changes.md`](docs/release/v0.1.0-changes.md).\n"))
+
+    def test_text_under_unreleased_or_no_unreleased_heading_is_refused(self):
+        with self.assertRaises(ValueError):
+            cf.with_link_line(CHANGELOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n- An entry.\n"), "v0.3.0", "2027-01-31")
+        with self.assertRaises(ValueError):
+            cf.with_link_line(CHANGELOG.replace("## [Unreleased]\n", ""), "v0.3.0", "2027-01-31")
+
+
+class ChangesFile(unittest.TestCase):
+    def test_new_file_and_a_second_collect(self):
+        first = cf.with_changes(None, "v0.3.0", "- B.\n- A.\n")
+        self.assertEqual(
+            first,
+            "# Changes in LOSAT v0.3.0\n\n"
+            "This page lists the changes in LOSAT v0.3.0. The release's summary is in [CHANGELOG.md](../../CHANGELOG.md).\n\n"
+            "- B.\n- A.\n",
+        )
+        self.assertEqual(cf.with_changes(first, "v0.3.0", "- C.\n"), first.replace("- B.\n", "- C.\n\n- B.\n"))
+
+    def test_a_file_without_the_header_is_refused(self):
+        with self.assertRaises(ValueError):
+            cf.with_changes("# Something else\n\n- A.\n", "v0.3.0", "- B.\n")
+
+
+class Collect(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo({
+            "feat-a.md": "- A, see [diagnostics](docs/agents/diagnostics.md).\n",
+            "fix-b.md": "- B first line\n  continued.\n\n- B second entry.\n",
+        })
+
+    def tearDown(self):
+        self.repo.close()
+
+    def test_entries_go_to_the_release_list_and_changelog_gets_only_the_link_line(self):
+        status, _ = quiet(cf.collect, self.repo.root, "v0.3.0", "2027-01-31", False)
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            self.repo.read("docs/release/v0.3.0-changes.md"),
+            cf.changes_header("v0.3.0") + "\n"
+            "- A, see [diagnostics](../agents/diagnostics.md).\n- B first line\n  continued.\n- B second entry.\n",
+        )
+        self.assertEqual(self.repo.read("CHANGELOG.md"), cf.with_link_line(CHANGELOG, "v0.3.0", "2027-01-31"))
+        self.assertNotIn("- A,", self.repo.read("CHANGELOG.md"))
+        self.assertEqual([p.name for p in (self.repo.root / "changelog.d").iterdir()], ["README.md"])
+
+    def test_dry_run_changes_nothing(self):
+        status, out = quiet(cf.collect, self.repo.root, "v0.3.0", "2027-01-31", True)
+        self.assertEqual(status, 0)
+        self.assertIn("would move changelog.d/feat-a.md", out)
+        self.assertEqual(self.repo.read("CHANGELOG.md"), CHANGELOG)
+        self.assertFalse((self.repo.root / "docs" / "release").exists())
+        self.assertEqual(len(cf.fragments(self.repo.root)), 2)
+
+    def test_a_bad_version_or_fragment_stops_before_writing(self):
+        status, _ = quiet(cf.collect, self.repo.root, "0.3", "2027-01-31", False)
+        self.assertEqual(status, 1)
+        (self.repo.root / "changelog.d" / "bad.md").write_text("## A heading\n", encoding="utf-8")
+        status, _ = quiet(cf.collect, self.repo.root, "v0.3.0", "2027-01-31", False)
+        self.assertEqual(status, 1)
+        self.assertEqual(self.repo.read("CHANGELOG.md"), CHANGELOG)
+        self.assertFalse((self.repo.root / "docs" / "release").exists())
+
+
+class Check(unittest.TestCase):
+    def test_form_and_links(self):
+        repo = Repo({
+            "good.md": "- See [diagnostics](docs/agents/diagnostics.md#a) and [NCBI](https://www.ncbi.nlm.nih.gov/).\n",
+            "heading.md": "# Heading\n- Entry.\n",
+            "missing.md": "- See [x](docs/agents/missing.md).\n",
+            "from-here.md": "- See [x](../docs/agents/diagnostics.md).\n",
+            "in-code.md": "- Writes `[x](nowhere.md)` as text.\n",
+        })
+        try:
+            self.assertEqual(cf.problems(repo.root, repo.root / "changelog.d" / "good.md"), [])
+            self.assertEqual(cf.problems(repo.root, repo.root / "changelog.d" / "in-code.md"), [])
+            self.assertEqual(len(cf.problems(repo.root, repo.root / "changelog.d" / "heading.md")), 1)
+            self.assertIn("docs/agents/missing.md", cf.problems(repo.root, repo.root / "changelog.d" / "missing.md")[0])
+            self.assertEqual(len(cf.problems(repo.root, repo.root / "changelog.d" / "from-here.md")), 1)
+            status, out = quiet(cf.check, repo.root)
+            self.assertEqual(status, 1)
+            self.assertIn("5 changelog fragments, 3 problems", out)
+        finally:
+            repo.close()
+
+
+class ThisRepository(unittest.TestCase):
+    def test_each_list_of_changes_has_the_header_its_link_line_and_links_that_resolve(self):
+        changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+        lists = sorted((REPO / cf.RELEASE_DIR).glob("*-changes.md"))
+        self.assertIn(REPO / cf.changes_path("v0.2.0"), lists)
+        for path in lists:
+            version = path.name[: -len("-changes.md")]
+            text = path.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith(cf.changes_header(version) + "\n"), path.name)
+            self.assertEqual(cf.with_link_line(changelog, version, "unused"), changelog, path.name)
+            section = re.search(rf"^## \[{re.escape(version)}\].*?(?=^## |\Z)", changelog, re.M | re.S).group(0)
+            self.assertEqual(section.rstrip("\n").splitlines()[-1], cf.link_line(version), path.name)
+            missing = [
+                target for _, _, target in cf.link_targets(text)
+                if cf.is_relative(target) and not (path.parent / target.partition("#")[0]).exists()
+            ]
+            self.assertEqual(missing, [], path.name)
+
+
+if __name__ == "__main__":
+    unittest.main()

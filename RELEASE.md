@@ -14,9 +14,11 @@ This file is the short entry point for publishing LOSAT releases. Historical v0.
 ## CHANGELOG entries
 
 Pull requests leave their entries in [`changelog.d/`](changelog.d/README.md), one file each, not in
-`CHANGELOG.md`. Before a release names its version in `CHANGELOG.md`, run
-`python3 scripts/changelog_fragments.py collect` (it moves the entries under `## [Unreleased]`,
-newest first, and deletes the files) and commit both.
+`CHANGELOG.md`. For a release, run `python3 scripts/changelog_fragments.py collect <version>` (it
+moves the entries, newest first, into the release's list of changes
+`docs/release/<version>-changes.md`, adds the section `## [<version>] - <date>` below
+`## [Unreleased]` in `CHANGELOG.md` with the line that links that list, and deletes the files),
+write the release's summary above that line, and commit the changes.
 
 ## v0.2.0
 

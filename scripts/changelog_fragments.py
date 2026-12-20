@@ -53,9 +53,9 @@ FENCE_OPEN = re.compile(r"[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)
 # the same or the next line (`<...>`, which may hold spaces, or one run without spaces), then
 # nothing but an optional closed title ("...", '...' or (...)) on the same or the next line, with
 # backslash escapes in the label, the target and the title, so that prose such as
-# `[blastn]: fixed the X.` or `[blastn]: fixes (#1234) the X.` is not one (such a line that
-# continues a paragraph, which CommonMark reads as text, is refused too: the safe side); and in an
-# HTML tag an href, src or srcset.
+# `[blastn]: fixed the X.` or `[blastn]: fixes (#1234) the X.` is not one (a line of the form
+# `[label]: target` that continues a paragraph, which CommonMark reads as text, is refused too: the
+# safe side); and in an HTML tag an href, src or srcset.
 REFERENCE_DEFINITION = re.compile(
     r"^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?"
     r"(\[(?:[^\]\n\\]|\\.)+\]:[ \t]*(?:\n[ \t]*)?(?:<(?:[^<>\n\\]|\\.)*>|[^\s<]\S*)"

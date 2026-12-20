@@ -13,6 +13,9 @@ on:
     paths:
       - 'python/**'
       - 'LOSAT/src/**'
+      - 'LOSAT/build.rs'
+      - 'LOSAT/build/**'
+      - 'LOSAT/.cargo/**'
       - 'LOSAT/Cargo.toml'
       - 'LOSAT/Cargo.lock'
       - '.github/workflows/python.yml'
@@ -20,6 +23,9 @@ on:
     paths:
       - 'python/**'
       - 'LOSAT/src/**'
+      - 'LOSAT/build.rs'
+      - 'LOSAT/build/**'
+      - 'LOSAT/.cargo/**'
       - 'LOSAT/Cargo.toml'
       - 'LOSAT/Cargo.lock'
       - '.github/workflows/python.yml'

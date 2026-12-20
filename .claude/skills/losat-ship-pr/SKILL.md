@@ -88,12 +88,13 @@ without `--base` it checks only the fragments' names and form.
   `dev` needs these (`rust`, `fast output regressions`, `web result`) and merges by auto-merge.
   `fast output regressions` also requires that the default run reaches the sides of the
   conditional switches that `switch_reach_expected.tsv` requires.
-- `platform-checks.yml` (`platform checks result`) runs its platform jobs only on a PR into
-  `main` (the promotion PR), when `LOSAT/src/**`, `LOSAT/Cargo.*`, `LOSAT/build.rs` or its own
-  files changed and the PR is not a draft: outputs on Linux x64, Linux arm64, Windows x64 and
-  macOS arm64 and `cargo test` on Linux arm64 and Windows. Expect 1-2 hours, most of it the one
-  macOS job waiting for a runner (GitHub runs five macOS jobs at a time for the whole account; the
-  full five-platform set runs on `main` and weekly). On a PR into `dev` it passes without jobs.
+- `platform-checks.yml` (`platform checks result`) runs its platform jobs only on a PR into `main`
+  (the promotion PR), when `LOSAT/src/**`, `LOSAT/Cargo.*`, `LOSAT/build.rs`, `LOSAT/build/**`,
+  `LOSAT/.cargo/**` or its own files changed and the PR is not a draft: outputs on Linux x64, Linux
+  arm64, Windows x64 and macOS arm64 and `cargo test` on Linux arm64 and Windows. Expect 1-2 hours,
+  most of it the one macOS job waiting for a runner (GitHub runs five macOS jobs at a time for the
+  whole account; the full five-platform set runs on `main` and weekly). On a PR into `dev` it passes
+  without jobs.
 - A PR into `dev` that another merge made `DIRTY` merges `origin/dev`, runs its gates again and
   pushes (no force); its checks take minutes, so several PRs of one program may be ready at once.
   Do not merge `origin/dev` into a PR that has no conflict.

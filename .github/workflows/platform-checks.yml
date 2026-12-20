@@ -46,6 +46,8 @@ on:
       - 'LOSAT/Cargo.toml'
       - 'LOSAT/Cargo.lock'
       - 'LOSAT/build.rs'
+      - 'LOSAT/build/**'
+      - 'LOSAT/.cargo/**'
       - '.github/workflows/platform-checks.yml'
       - 'LOSAT/tests/platform_checks.py'
       - 'LOSAT/tests/platform_check_cases.json'
@@ -146,7 +148,7 @@ jobs:
             else
               # Pattern = the former `pull_request: paths:` list (the `on.push.paths` list above), as
               # anchored extended regular expressions (`**` = .*, `*` = [^/]*).
-              pattern='^(LOSAT/src/.*|LOSAT/Cargo\.toml|LOSAT/Cargo\.lock|LOSAT/build\.rs|\.github/workflows/platform-checks\.yml|LOSAT/tests/platform_checks\.py|LOSAT/tests/platform_check_cases\.json)$'
+              pattern='^(LOSAT/src/.*|LOSAT/Cargo\.toml|LOSAT/Cargo\.lock|LOSAT/build\.rs|LOSAT/build/.*|LOSAT/\.cargo/.*|\.github/workflows/platform-checks\.yml|LOSAT/tests/platform_checks\.py|LOSAT/tests/platform_check_cases\.json)$'
               files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
               echo "Changed files:"
               printf '%s\n' "$files"

@@ -254,7 +254,7 @@ export interface CommandInputs {
 /** An input that NCBI BLAST+'s command reads under another name than the argv's, and how the file gets that name. */
 export interface NcbiInput {
   readonly role: 'query' | 'subject';
-  /** The file as the user gave it (`q.fa.gz`), the argv's word. */
+  /** The file as the user gave it (`q.fa.gz`): the argv's word of `role`, or the query's where one file is given twice. */
   readonly name: string;
   /** The name that the command reads it under (`q.fa`). */
   readonly to: string;

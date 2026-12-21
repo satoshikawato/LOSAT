@@ -477,7 +477,7 @@ pub fn inputs_together(words: &[&str]) -> bool {
                 losat::web_adapter::parse_deflines_of(&command)
                     || losat::web_adapter::strategy_file_name(&command).is_some()
             }
-            Ok(Parsed::ImportFailed(_)) => true,
+            Ok(Parsed::ImportFailed(failure)) => failure.has_output(),
             Ok(Parsed::Prints(_)) | Err(_) => false,
         }
 }
@@ -1222,7 +1222,7 @@ pub fn validate_with(
         // outcome then, as for the errors that the engine meets in it. Without an output the
         // import's error is the argv's.
         Next::ImportFailed(failure) => {
-            if failure.archive.is_empty() {
+            if !failure.has_output() {
                 return Err(failure.message);
             }
             return Ok(Validation {
@@ -2733,9 +2733,14 @@ fn run_started(
         // `-outfmt` is 11 (`PrintErrorArchive`, `losat::web_adapter::import_strategy`): the
         // output of the argv's own format, stream 4 (`outputs`), as the command line's run leaves
         // it before its error (docs/web/abi_v2.md §5).
+        // NCBI's message of the error is posted where the command line's run posts it (the file of
+        // TBLASTX's `-logfile`), as a search's error is (`CallerStart::post`).
         Next::ImportFailed(failure) => {
-            if !failure.archive.is_empty() {
+            if failure.has_output() {
                 emit(STREAM_CUSTOM, &failure.archive);
+            }
+            if let Some(native) = &failure.native {
+                started.post(native);
             }
             return Err(failure.message);
         }

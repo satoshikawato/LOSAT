@@ -275,10 +275,15 @@ the WASI imports.
   refuses it. The engine reads the strategy from the registered
   bytes (no file system is used, so the browser's WASI runs the option); the warnings that the CLI
   posts before an error of the import come first in that error's text. An import that fails ends
-  the argv as it ends the CLI's run: `validate` passes it when its `-outfmt` is 11 (else it fails
-  with the import's error), `register_inputs` reads no bytes and returns no records, and `run`
-  sends the CLI's error archive on stream 4 and then fails with the import's error; with
-  `-dryrun` the run ends before the import, as on the command line.
+  the argv as it ends the CLI's run. Where the CLI's run writes the error archive (an `-outfmt` of
+  11 and an error of NCBI's; LOSAT's own refusals, such as a binary or XML strategy or a strategy
+  sequence that LOSAT does not import, write none), `validate` passes it, the *start* response's
+  `register_inputs` is true, `register_inputs` reads no bytes and returns no records, and `run`
+  sends the archive on stream 4, posts NCBI's message where the run's messages go (TBLASTX's
+  `-logfile`, as for a search's error) and then fails with the import's error. Without an archive
+  `validate` and `register_inputs` fail with the import's error, and the *start* response's
+  `register_inputs` is false.
+  With `-dryrun` the run ends before the import, as on the command line.
 - `-out` is rejected: the adapter writes every format the program supports (`describe` lists
   them).
 - `-outfmt` (once, as on the command line; `-outfmt=value` too) is read as the CLI reads it, with
@@ -487,6 +492,14 @@ version it does not know.
 Version 20 (line WPUB item S14, 2026-12-21) adds `losat_web2_letters_begin`, `_chunk` and `_end`, stream 14
 (§4, §5), and `losat_web2_tool` and `losat_web2_validate` take the argv of `blastdbcmd` (§4),
 which an engine of 19 refuses. A module of 19 lacks the three exports, so a host of 20 refuses it.
+
+A search strategy file whose import fails (§7; line WPUB, #2155, 2026-12-22) kept version 20. Where the CLI's run
+writes the error archive (`-outfmt 11`), `validate` passes the argv, `register_inputs` returns two handles that hold
+no records, and `run` sends the archive on stream 4 and fails with the import's error; an engine before it failed
+`validate` with that error. With `-dryrun`, `validate` passes and `run` ends without an output, as the CLI's run. Without
+an archive, `validate` and `register_inputs` fail with the import's error, as before. A host that runs an argv that
+`validate` passes gets the CLI's outcome with no change of its own; a host that calls `register_inputs` or `run`
+without `validate` (a test harness) meets the same errors as before where there is no archive.
 
 Version 19 (line WUX's WUX-3 W1, 2026-12-15): every run that searches writes its BLAST archive, the CLI's `-outfmt 11`
 of the argv, on stream 13 (but a run whose own `-outfmt` is 11, whose stream 4 is the archive), which stream 9 may

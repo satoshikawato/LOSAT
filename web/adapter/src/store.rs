@@ -403,8 +403,9 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// for the subject in the JSON (line WQA D12a, 2026-11-20).
 ///
 /// The run of an argv whose search strategy file fails to import ends at the import, at the start
-/// of its run, before it reads any input (`run::import_failure`): nothing is read
-/// (`register_unread`).
+/// of its run, before it reads any input (`run::import_failure`): where the command line's run
+/// writes the error archive (`Failure::has_output`) nothing is read (`register_unread`); without
+/// one the import's error is the error here, as in `validate`.
 pub fn register_inputs(
     words: &[&str],
     query: &[u8],
@@ -414,7 +415,9 @@ pub fn register_inputs(
     // records are read as the program of the arguments reads them (with a search strategy of
     // another program that the argv's runs, the strategy's).
     let owner = Program::parse(words.first().copied().unwrap_or(""))?;
-    if crate::run::import_failure(words).is_some() {
+    // An import that fails without an output is the argv's error (`parse_imported`), as in
+    // `validate`.
+    if crate::run::import_failure(words).is_some_and(|failure| failure.has_output()) {
         return register_unread(words, owner);
     }
     let (program, command, supplied) = crate::run::parse_imported(words)?;

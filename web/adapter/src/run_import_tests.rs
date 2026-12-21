@@ -206,19 +206,21 @@ fn failed_import_rows() -> Vec<(String, String, Vec<String>, String, String)> {
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
 /// An import that fails ends the run at its start, as NCBI's `Run` ends: with `-outfmt 11` the
 /// output of the argv's own format (stream 4) is the command line's error archive, beside the
-/// error, which is the command line's standard error (the warnings before the error first); with
-/// `-outfmt "11 qseqid"` there is no archive, and `validate` gives the error. The run reads no
-/// input (the handles of `register_inputs` hold no records), a name that holds no file is the
-/// command line's file that is not accessible, and a dry run ends before the import, as the
-/// command line's (status 0, no output).
+/// error, which is the command line's standard error (the warnings before the error first, in the
+/// archive too: BLASTN's `-use_index true`); with `-outfmt "11 qseqid"` there is no archive, and
+/// `validate` and `register_inputs` give the error, which the start does not read inputs for. The
+/// run reads no input (the handles of `register_inputs` hold no records), a name that holds no
+/// file is the command line's file that is not accessible, and a dry run ends before the import,
+/// as the command line's (status 0, no output).
 #[test]
 fn an_import_that_fails_writes_the_command_lines_error_archive() {
     let rows = failed_import_rows();
     assert_eq!(
         rows.len(),
-        26,
+        28,
         "a cut strategy, an unknown service, a missing file and a cut strategy with \
-         `-outfmt \"11 qseqid\"` for each program, and both taxid lists"
+         `-outfmt \"11 qseqid\"` for each program, both taxid lists, and BLASTN's cut strategy \
+         with `-use_index true` and either `-outfmt`"
     );
     let mut registered = BTreeMap::new();
     for (name, program, words, out, err) in rows {
@@ -244,6 +246,12 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
             Err(message) => {
                 assert!(archive.is_empty(), "{name}: validate refuses {message}");
                 assert_eq!(message, error, "{name}: validate");
+                assert!(!crate::run::inputs_together(&argv), "{name}");
+                assert_eq!(
+                    crate::store::register_inputs(&argv, b"", b"").err(),
+                    Some(error),
+                    "{name}: register_inputs"
+                );
                 continue;
             }
         }
@@ -298,6 +306,59 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
 /// The text of `bytes`, for a comparison whose failure shows it.
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// TBLASTX writes the run's messages and its error to the file of `-logfile`
+/// (`tblastx_writes_its_run_and_its_error_to_the_logfile`): the run of an import that fails writes
+/// the import's error there too, and nothing to the standard error (stream 3), beside the error
+/// archive of `-outfmt 11` (stream 4), as the command line does (row `E.tblastx.trunc_half.f11.log`:
+/// NCBI's file of `-logfile`, its standard output).
+#[test]
+fn a_failed_import_writes_its_error_to_the_logfile_of_tblastx() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let cells: Vec<&str> = table
+        .lines()
+        .find(|line| line.starts_with("E.tblastx.trunc_half.f11.log\t"))
+        .expect("the row")
+        .split('\t')
+        .collect();
+    let bytes = std::fs::read(format!("{}/ss/craft/blastn.trunc_half", fixtures())).unwrap();
+    let handle = register_strategy("logged/craft/blastn.trunc_half", &bytes);
+    let words: Vec<String> = cells[2]
+        .split(' ')
+        .map(|word| word.replace("{ss}/", "logged/").replace("{log}", "run.log"))
+        .collect();
+    let argv: Vec<&str> = std::iter::once(cells[1])
+        .chain(words.iter().map(String::as_str))
+        .collect();
+    let logged = frozen(cells[5]);
+    crate::run::validate(&argv).unwrap();
+    let Ran { result, streams } = run_imported_streams(&argv, b"", b"").unwrap();
+    assert_eq!(result, Err(String::from_utf8(logged.clone()).unwrap()));
+    assert_eq!(
+        text(streams.get(&STREAM_CUSTOM).map_or(&[][..], Vec::as_slice)),
+        text(&frozen(cells[4])),
+        "the error archive"
+    );
+    assert_eq!(
+        text(
+            streams
+                .get(&STREAM_DIAGNOSTICS)
+                .map_or(&[][..], Vec::as_slice)
+        ),
+        "",
+        "the standard error"
+    );
+    let files = crate::zip::read(streams.get(&STREAM_RUN_FILES).expect("the run's files"));
+    assert_eq!(
+        files
+            .iter()
+            .map(|(name, bytes)| (text(name), text(bytes)))
+            .collect::<Vec<_>>(),
+        vec![("run.log".to_string(), text(&logged))],
+        "the file of -logfile"
+    );
+    files::release(handle).unwrap();
 }
 
 #[test]

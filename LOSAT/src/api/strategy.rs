@@ -37,22 +37,29 @@ pub struct Applied {
     pub database: Option<String>,
 }
 
-/// An import that failed ([`apply`]): the error, and the error archive that the command line
+/// An import that failed ([`apply`]): the error, the error archive that the command line
 /// writes as its output for the same arguments (NCBI's `PrintErrorArchive`: an `-outfmt` of 11),
-/// empty where it writes none.
+/// empty where it writes none, and NCBI's message of the error.
 #[derive(Debug)]
 pub struct Failed {
     /// The command line's messages: the warnings posted before the error, then the error.
     pub error: Error,
     /// The command line's output: the error archive, or nothing.
     pub archive: Vec<u8>,
+    /// NCBI's message of the error (a `NativeError`'s text), which the command line posts where the
+    /// run's messages go (`cli::exit_on_native_error`: the file of TBLASTX's `-logfile`); `None` for
+    /// LOSAT's own refusals, which the command line writes to its standard error alone.
+    pub native: Option<Vec<u8>>,
 }
 
-impl From<Error> for Failed {
-    fn from(error: Error) -> Self {
+impl Failed {
+    /// LOSAT's own error before or after the import (no `NativeError`), for which the command line
+    /// writes no archive.
+    fn losat_error(error: Error) -> Self {
         Self {
             error,
             archive: Vec::new(),
+            native: None,
         }
     }
 }
@@ -95,7 +102,7 @@ pub fn apply(command: Commands, bytes: Option<&[u8]>) -> Result<Applied, Failed>
     #[cfg(test)]
     tests::APPLIED.with(|count| count.set(count.get() + 1));
     if !import::imports(&command) {
-        return Err(Failed::from(Error::Input(
+        return Err(Failed::losat_error(Error::Input(
             b"-import_search_strategy is not supported by this program of LOSAT".to_vec(),
         )));
     }
@@ -110,15 +117,18 @@ pub fn apply(command: Commands, bytes: Option<&[u8]>) -> Result<Applied, Failed>
         import::ErrorArchiveTo::Bytes(&mut archive),
     )
     .map_err(|error| {
+        let native =
+            crate::cli::NativeError::caught(&error).map(|native| native.text().into_owned());
         posted.extend_from_slice(format!("{error:#}").as_bytes());
         Failed {
             error: Error::Input(std::mem::take(&mut posted)),
             archive: std::mem::take(&mut archive),
+            native,
         }
     })?;
     let text = |held: Option<&std::sync::Arc<import::StrategyText>>| {
         held.map_or(Ok(Vec::new()), |text| text.take())
-            .map_err(|error| Error::Input(format!("{error:#}").into_bytes()))
+            .map_err(|error| Failed::losat_error(Error::Input(format!("{error:#}").into_bytes())))
     };
     let run = import_run(&command);
     let queries = text(run.and_then(|run| run.queries.as_ref()))?;

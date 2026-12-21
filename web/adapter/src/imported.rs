@@ -33,12 +33,26 @@ pub struct Texts {
 }
 
 /// An import that failed (`losat::web_adapter::ImportFailed`): the command line's error, after the
-/// warnings that it posts before it, and the error archive that the command line's output holds for
-/// the argv's `-outfmt` (NCBI's `PrintErrorArchive`: none for a value other than 11).
+/// warnings that it posts before it, the error archive that the command line's output holds for
+/// the argv's `-outfmt` (NCBI's `PrintErrorArchive`: none for a value other than 11), and NCBI's
+/// message of the error, which the command line posts where the run's messages go (the file of
+/// TBLASTX's `-logfile`; `None` for LOSAT's own refusals).
 #[derive(Clone, Debug)]
 pub struct Failure {
     pub message: String,
     pub archive: Vec<u8>,
+    pub native: Option<Vec<u8>>,
+}
+
+impl Failure {
+    /// Whether the command line's run of the argv writes an output for this failure, its error
+    /// archive (`-outfmt 11`): the run is then the argv's outcome, as a search that fails is
+    /// (`validate` passes the argv, `register_inputs` gives handles that hold no records, and `run`
+    /// emits the archive and ends with the error); without one the argv is refused with the error,
+    /// as the command line's run of it writes nothing but the error.
+    pub fn has_output(&self) -> bool {
+        !self.archive.is_empty()
+    }
 }
 
 impl From<losat::web_adapter::ImportFailed> for Failure {
@@ -46,6 +60,7 @@ impl From<losat::web_adapter::ImportFailed> for Failure {
         Self {
             message: failed.error.to_string(),
             archive: failed.archive,
+            native: failed.native,
         }
     }
 }
@@ -132,6 +147,7 @@ fn imported(
                     Err(Failure {
                         message,
                         archive: Vec::new(),
+                        native: None,
                     }),
                     None,
                 ),

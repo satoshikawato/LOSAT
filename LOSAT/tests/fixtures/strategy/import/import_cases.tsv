@@ -12,9 +12,12 @@
 # -outfmt 11: NCBI's error archive is the output, official build, frozen 2026-12-22; the rows E.*.taxid_empty.f11,
 # E.*.neg_taxid_empty.f11, E.*.taxid_both*, I.blastn.seqidlist.f11 and C.tblastx.from.blastn.seqidlist.f11: a strategy's taxid
 # lists over its database, an empty list kept in the archive, both lists NCBI's engine error, official build, frozen
+# 2026-12-22; the rows E.blastn.trunc_half_useidx.*: the -use_index warning before the import's error, in the
+# archive too, and E.tblastx.trunc_half.f11.log: TBLASTX's file of -logfile holds the error, official build, frozen
 # 2026-12-22). A row with {out}, a new file that -out names
 # (O.*.out*, E.*.out): the out column
-# is that file, "absent" where the run makes none, and the standard output is empty.
+# is that file, "absent" where the run makes none, and the standard output is empty. A row with {log}, a new
+# file that -logfile names (E.*.log): the err column is that file, and the standard error is empty.
 name	program	args	rc	out	err
 I.blastn.db.alone	blastn	-import_search_strategy {ss}/blastn.db.ss	0	18d4dad5d024ef63	c7d9e175b47ef7bc
 I.blastn.db.q2	blastn	-import_search_strategy {ss}/blastn.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna	0	d3756404cf373675	5fb617f6dbc5f542
@@ -980,3 +983,6 @@ E.tblastx.taxid_both	tblastx	-import_search_strategy {ss}/craft/tblastx.taxid_bo
 E.tblastx.taxid_both.f11	tblastx	-import_search_strategy {ss}/craft/tblastx.taxid_both -outfmt 11	3	a628673185ad5e32	1540ef43d014a76a
 E.blastn.taxid_both.q	blastn	-import_search_strategy {ss}/craft/blastn.taxid_both -query tests/fixtures/strategy/import/in/q2_n.fna	3	-	1540ef43d014a76a
 E.blastp.taxid_both.q.f11	blastp	-import_search_strategy {ss}/craft/blastp.taxid_both -outfmt 11 -query tests/fixtures/strategy/import/in/q2_p.faa	3	a628673185ad5e32	1540ef43d014a76a
+E.blastn.trunc_half_useidx.f11	blastn	-import_search_strategy {ss}/craft/blastn.trunc_half -use_index true -outfmt 11	1	fdb3223a8b8005ec	ef8866f7acccd001
+E.blastn.trunc_half_useidx.f11spec	blastn	-import_search_strategy {ss}/craft/blastn.trunc_half -use_index true -outfmt 11%20qseqid	1	-	ef8866f7acccd001
+E.tblastx.trunc_half.f11.log	tblastx	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11 -logfile {log}	1	c994855b1cccf991	4b99724f194e543c

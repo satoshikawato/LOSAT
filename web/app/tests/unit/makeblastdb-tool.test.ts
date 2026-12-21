@@ -245,6 +245,22 @@ describe('MakeblastdbDraft', () => {
     expect(await queued[0]!.directory[0]!.file.text()).toBe('>s1\nACGT\n');
   });
 
+  it.each<[string, boolean, (draft: MakeblastdbDraft) => void]>([
+    ['an option typed as its default', false, (draft) => draft.setField('-blastdb_version', '5')],
+    ['an option', true, (draft) => draft.setField('-dbtype', 'nucl')],
+    ['a flag', true, (draft) => draft.setField('-parse_seqids', true)],
+    ['Additional options', true, (draft) => draft.setExtra('-taxid 9606')],
+    ['the name of -in', true, (draft) => draft.setDbIn('nt')],
+    ['the name of -in, taken back', false, (draft) => (draft.setDbIn('nt'), draft.setDbIn(''))],
+  ])('holds options that a reload would clear after a change of %s: %s', async (_name, holds, change) => {
+    const { draft } = setup();
+    await loaded(draft);
+    expect(draft.holdsOptions()).toBe(false);
+    change(draft);
+    expect(draft.holdsOptions()).toBe(holds);
+    expect(draft.holdsInputs()).toBe(false);
+  });
+
   it('keeps an option box that the user empties empty, the default as its placeholder, until a value is typed (B-1)', async () => {
     const { draft } = setup();
     await loaded(draft);

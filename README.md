@@ -19,7 +19,7 @@
 
 **LOSAT** is a fast, drop-in Rust implementation of the local search programs and database tools of NCBI BLAST+ 2.17.0, and `rpsbproc`, in one standalone executable—no BLAST+ installation or NCBI libraries needed. Run `losat --install-shims` to put it in place of `blastn` or `makeblastdb` so existing pipelines work unchanged.
 
-On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17.0, apart from the [differences in the manual](docs/manual/src/differences.md) (notably the version line, `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), and the same output at every `-num_threads`. Unlike NCBI BLAST+, it searches `-subject` FASTA on all requested threads, and its search programs—like `makeblastdb`—read `.gz`, `.bz2`, and `.zst` FASTA directly. On large databases its memory stays small: a search of `core_nt` (319 GB) peaked at 393 MiB in LOSAT `6739af03d` and at 245 GiB in NCBI BLAST+, nearly all of it database pages mapped from disk.
+On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17.0, apart from the [differences in the manual](docs/manual/src/differences.md) (notably the version line, `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), and the same output at every `-num_threads`. Unlike NCBI BLAST+, it searches `-subject` FASTA on all requested threads, and its search programs—like `makeblastdb`—read `.gz`, `.bz2`, and `.zst` FASTA directly. In `megablast` its memory stays small on large databases: a search of `core_nt` (319 GB) peaked at 393 MiB in LOSAT `6739af03d` and at 245 GiB in NCBI BLAST+, nearly all of it database pages mapped from disk.
 
 <p align="center">
   <picture>
@@ -28,7 +28,7 @@ On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17
   </picture>
 </p>
 
-*At 16 threads, LOSAT was 1.5× (`psiblast`) to 85× (`tblastn`) faster than NCBI BLAST+ 2.17.0 in the 12 search modes measured, with 1.4% (1/70) to 87% (1/1.2) of its peak memory and the same output in every search. The bottom rows are `makeblastdb` and `rpsbproc` at 1 thread. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and more figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
+*At 16 threads, LOSAT was 1.5× (`psiblast`) to 85× (`tblastn`) faster than NCBI BLAST+ 2.17.0 in one search of each of 12 modes, with 1.4% (1/70) to 87% (1/1.2) of its peak memory and the same output. Over 126 searches the median speedup was 3.1×; LOSAT was slower in one and used more memory in two. The bottom rows are `makeblastdb` and `rpsbproc` at 1 thread. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and more figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
 
 ---
 

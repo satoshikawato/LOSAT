@@ -754,6 +754,18 @@ pub(crate) struct ImportRun {
 }
 
 impl ImportRun {
+    /// The archive's inputs of the import `import` (`OptionInputs`): the options that the strategy
+    /// recorded, the Bioseqs of its subjects as read, and the running application, which names the
+    /// request. The one place that fills them, for the five programs; none without an import.
+    pub(crate) fn fill_archive_inputs(
+        import: Option<&ImportRun>,
+        inputs: &mut crate::report::archive::options::OptionInputs,
+    ) {
+        inputs.imported = import.map(|run| run.recorded.clone());
+        inputs.imported_subjects = import.and_then(|run| run.subject_bioseqs.clone());
+        inputs.application = import.map(|run| run.app.ncbi_name());
+    }
+
     /// The query range of a search of the import `import` and the argument `query_loc`
     /// (`-query_loc`): the strategy's, which stands for `-query_loc`'s (`import::apply`), else
     /// `-query_loc`'s; `None` for a value that does not parse, which stops the search before it
@@ -1027,8 +1039,7 @@ impl Start {
     /// the taxids themselves (the command line's expansion happened at the export), so a list is
     /// `-taxids` or `-negative_taxids` with `-no_taxid_expansion`. A list without a taxid is a
     /// list too: it filters nothing (probe `E.blastp.taxid_empty`: the bytes of the strategy
-    /// without it), and the archive and the exported strategy keep it, empty
-    /// (`DbFilterArgs::archive_parameters`). A strategy with both lists ended at its import
+    /// without it), and the archive keeps it, empty (`DbFilterArgs::archive_parameters`). A strategy with both lists ended at its import
     /// (`import_subject`).
     pub(crate) fn db_filter(&self) -> crate::blastinput::db_filter::DbFilterArgs {
         let options = &self.imported.options.options;

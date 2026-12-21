@@ -4,12 +4,14 @@
   as NCBI BLAST+ does. Before, a strategy whose subjects had other descriptors or codings, or any
   strategy of subjects with `-parse_deflines`, gave an archive with rewritten subjects.
 - `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` with `-import_search_strategy` and
-  `-outfmt 11`: a strategy file that is missing, cut off or holds a search that BLAST+ does not run
-  now writes NCBI's error archive, to the standard output or to `-out`. Before, only the message on
-  the standard error came and the output stayed empty.
+  `-outfmt 11`, on the command line and in LOSAT Web: a strategy file that is missing, cut off or
+  holds a search that BLAST+ does not run now writes NCBI's error archive, to the standard output
+  or to `-out` (in LOSAT Web, the search's output). Before, only the message came and the output
+  stayed empty. In LOSAT Web, such a search with `-dryrun` now ends without an error, as on the
+  command line.
 - `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` with `-import_search_strategy` of a
   database search whose strategy holds an empty taxid list (as a `-seqidlist` search exports it):
-  the BLAST archive (`-outfmt 11`) and the exported strategy keep that empty list, as NCBI BLAST+
-  does; LOSAT left it out. A strategy with a taxid list and a negative one, an empty one too, now
+  the BLAST archive (`-outfmt 11`) keeps that empty list, as NCBI BLAST+ does; LOSAT left it out
+  of the archive. A strategy with a taxid list and a negative one, an empty one too, now
   ends with NCBI's error "Cannot have more than one type of id list filtering." (exit status 3);
   before, LOSAT refused two filled lists in its own words and ran when one was empty.

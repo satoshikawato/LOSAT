@@ -82,6 +82,17 @@ fn run_imported(
     query: &[u8],
     subject: &[u8],
 ) -> Result<BTreeMap<u32, Vec<u8>>, String> {
+    let (result, streams) = run_imported_streams(words, query, subject)?;
+    result.map(|()| streams)
+}
+
+/// `run_imported` with the streams that the run emitted whether it failed or not, beside its
+/// outcome; `Err` where `register_inputs` fails.
+fn run_imported_streams(
+    words: &[&str],
+    query: &[u8],
+    subject: &[u8],
+) -> Result<(Result<(), String>, BTreeMap<u32, Vec<u8>>), String> {
     let program = Program::parse(words[0]).unwrap();
     let (query_handle, subject_handle, _) = crate::store::register_inputs(words, query, subject)?;
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
@@ -92,13 +103,13 @@ fn run_imported(
         words,
         crate::run::data_loaders(words).ok(),
         |queries, query_end, subjects, ids| run_with_ids(words, queries, query_end, subjects, ids),
-    );
+    )
+    .and_then(|run| run);
     crate::store::release(query_handle).unwrap();
     // A run of `-db` has the subject handle 0, which names no input.
     if subject_handle != 0 {
         crate::store::release(subject_handle).unwrap();
     }
-    result??;
     let mut streams = BTreeMap::new();
     crate::emit::EMITTED.with(|emitted| {
         for (stream, bytes) in emitted.borrow().iter() {
@@ -108,7 +119,7 @@ fn run_imported(
                 .extend_from_slice(bytes);
         }
     });
-    Ok(streams)
+    Ok((result, streams))
 }
 
 #[test]
@@ -158,6 +169,126 @@ fn a_strategy_that_is_not_registered_is_a_file_that_is_not_accessible() {
         .err()
         .unwrap();
     assert!(error.contains("File is not accessible"), "{error}");
+}
+
+/// The rows `E.<program>.<case>.f11` and `.f11spec` of `import_cases.tsv` whose import fails (an exit
+/// status other than 0), without `-out`: the row's name, the program, the words after it (the
+/// strategy files of `ss/` registered under `failed/`), and the files of NCBI's standard output and
+/// standard error.
+fn failed_import_rows() -> Vec<(String, String, Vec<String>, String, String)> {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    table
+        .lines()
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let name = cells.first()?;
+            (name.starts_with("E.")
+                && (name.ends_with(".f11") || name.ends_with(".f11spec"))
+                && cells[3] != "0")
+                .then_some(())?;
+            let words = cells[2]
+                .split(' ')
+                .map(|word| word.replace("{ss}/", "failed/").replace("%20", " "))
+                .collect();
+            Some((
+                name.to_string(),
+                cells[1].to_string(),
+                words,
+                cells[4].to_string(),
+                cells[5].to_string(),
+            ))
+        })
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
+/// An import that fails ends the run at its start, as NCBI's `Run` ends: with `-outfmt 11` the
+/// output of the argv's own format (stream 4) is the command line's error archive, beside the
+/// error, which is the command line's standard error (the warnings before the error first); with
+/// `-outfmt "11 qseqid"` there is no archive, and `validate` gives the error. The run reads no
+/// input (the handles of `register_inputs` hold no records), a name that holds no file is the
+/// command line's file that is not accessible, and a dry run ends before the import, as the
+/// command line's (status 0, no output).
+#[test]
+fn an_import_that_fails_writes_the_command_lines_error_archive() {
+    let rows = failed_import_rows();
+    assert_eq!(
+        rows.len(),
+        26,
+        "a cut strategy, an unknown service, a missing file and a cut strategy with \
+         `-outfmt \"11 qseqid\"` for each program, and both taxid lists"
+    );
+    let mut registered = BTreeMap::new();
+    for (name, program, words, out, err) in rows {
+        for word in &words {
+            if let Some(file) = word.strip_prefix("failed/") {
+                registered.entry(word.clone()).or_insert_with(|| {
+                    let bytes = std::fs::read(format!("{}/ss/{file}", fixtures())).unwrap();
+                    register_strategy(word, &bytes)
+                });
+            }
+        }
+        let argv: Vec<&str> = std::iter::once(program.as_str())
+            .chain(words.iter().map(String::as_str))
+            .collect();
+        let archive = frozen(&out);
+        let error = String::from_utf8(frozen(&err)).unwrap();
+        assert!(crate::run::import_failure(&argv).is_some(), "{name}");
+        match crate::run::validate(&argv) {
+            Ok(_) => assert!(!archive.is_empty(), "{name}: validate passes the archive's run"),
+            Err(message) => {
+                assert!(archive.is_empty(), "{name}: validate refuses {message}");
+                assert_eq!(message, error, "{name}: validate");
+                continue;
+            }
+        }
+        assert!(crate::run::inputs_together(&argv), "{name}");
+        let (query, subject, response) = crate::store::register_inputs(&argv, b"", b"")
+            .unwrap_or_else(|message| panic!("{name}: {message}"));
+        crate::store::release(query).unwrap();
+        crate::store::release(subject).unwrap();
+        assert!(
+            response.matches("\"records\":[]").count() == 2,
+            "{name}: no input is read: {response}"
+        );
+        let (result, streams) = run_imported_streams(&argv, b"", b"").unwrap();
+        assert_eq!(result, Err(error), "{name}: the run's error");
+        assert_eq!(
+            text(streams.get(&STREAM_CUSTOM).map_or(&[][..], Vec::as_slice)),
+            text(&archive),
+            "{name}: the error archive"
+        );
+        for (stream, bytes) in &streams {
+            assert!(
+                [STREAM_CUSTOM, crate::emit::STREAM_MESSAGES].contains(stream) || bytes.is_empty(),
+                "{name}: stream {stream}"
+            );
+        }
+        // A dry run ends before the import.
+        let dry: Vec<&str> = argv.iter().copied().chain(["-dryrun"]).collect();
+        assert!(crate::run::validate(&dry).is_ok(), "{name}: dry run");
+        assert!(!crate::run::inputs_together(&dry), "{name}: dry run");
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        assert_eq!(run(&dry, &[], &QueryEnd::Input, &[]), Ok(()), "{name}: dry run");
+        crate::emit::EMITTED.with(|emitted| {
+            assert!(
+                emitted
+                    .borrow()
+                    .iter()
+                    .all(|(stream, bytes)| *stream == crate::emit::STREAM_MESSAGES
+                        || bytes.is_empty()),
+                "{name}: a dry run writes nothing"
+            )
+        });
+    }
+    for handle in registered.into_values() {
+        files::release(handle).unwrap();
+    }
+}
+
+/// The text of `bytes`, for a comparison whose failure shows it.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 #[test]

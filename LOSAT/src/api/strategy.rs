@@ -76,8 +76,9 @@ pub fn import_name(command: &Commands) -> Option<&Path> {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
 /// `RecoverSearchStrategy` of the arguments `command` (parsed with an `-import_search_strategy`
-/// of any name) over the strategy `bytes`: the engine's import (`import::apply`), the one the
-/// command line runs at the start of its run. The options the command line may give besides
+/// of any name) over the strategy `bytes` that the caller holds under that name (`None`: it holds
+/// no file of that name, the command line's file that is not accessible): the engine's import
+/// (`import::apply`), the one the command line runs at the start of its run. The options the command line may give besides
 /// (`-outfmt`, `-num_threads`, `-query_loc` ...) are those that the strategy's import takes from
 /// them, as there. A strategy of another program is that program's arguments where the command
 /// line runs it so (blastn and blastx running a TBLASTX strategy, tblastx a BLASTX or BLASTN one).
@@ -89,7 +90,7 @@ pub fn import_name(command: &Commands) -> Option<&Path> {
 /// another program that the command line does not run or with a PSSM query is refused as there.
 /// The import is the command line's at the start of its run (`import::apply_in_run`), whose error
 /// archive ([`Failed::archive`]) is what the command line's output of the same arguments holds.
-pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, Failed> {
+pub fn apply(command: Commands, bytes: Option<&[u8]>) -> Result<Applied, Failed> {
     use crate::report::archive::read::import;
     #[cfg(test)]
     tests::APPLIED.with(|count| count.set(count.get() + 1));
@@ -104,7 +105,7 @@ pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, Failed> {
     let mut archive = Vec::new();
     let command = import::apply_in_run(
         command,
-        import::Source::Bytes(bytes),
+        bytes.map_or(import::Source::Missing, import::Source::Bytes),
         &mut posted,
         import::ErrorArchiveTo::Bytes(&mut archive),
     )
@@ -296,7 +297,7 @@ impl Search {
         // are the error's.
         let command = self.strategy_command()?;
         // The argv has no `-outfmt` (`API_OWNED`): no error archive.
-        let applied = apply(command, strategy).map_err(|failed| failed.error)?;
+        let applied = apply(command, Some(strategy)).map_err(|failed| failed.error)?;
         let records = read_search_inputs(
             program_of(&applied.command).unwrap_or(self.program()),
             &applied.command,

@@ -2,7 +2,9 @@
 // that the test itself serves (support/site.ts): the site can be down, or serve another release. What the browser keeps
 // is read from Cache Storage and from the page's own release id.
 //
-// The other specs run without a service worker (playwright.config.ts); this one tests it.
+// The other specs run without a service worker (playwright.config.ts); this one tests it, in a profile on disk as a user
+// has it (support/profile.ts). In WebKit's default context, which is a private window, a service worker that takes over
+// from an older one finds an empty Cache Storage, and every visit then opens the site's newest release from the network.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,8 +16,15 @@ import { PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-w
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { navigate, reload } from './support/navigate';
 import { checked, chooseRun, described, openToolTab, paste, program, showOutput, submit, waitStatus } from './support/search';
+import { openProfile, test as base } from './support/profile';
 import { buildNextRelease, DeployedSite, DIST, releaseIn } from './support/site';
-import { test as base } from './support/test';
+import { standInWakeLock } from './support/test';
+
+/** WebKit's wake lock can end the page in the middle of a search (support/test.ts). */
+async function standIn(context: BrowserContext, browserName: string): Promise<BrowserContext> {
+  if (browserName === 'webkit') await context.addInitScript(standInWakeLock);
+  return context;
+}
 
 const test = base.extend<{ site: DeployedSite }, { next: string }>({
   /** The folder of the release that the site deploys after the one of `npm run build`. */
@@ -28,6 +37,14 @@ const test = base.extend<{ site: DeployedSite }, { next: string }>({
     },
     { scope: 'worker' },
   ],
+  context: async ({ profile, browserName }, use) => {
+    await use(await standIn(profile.context, browserName));
+    await profile.context.close();
+    // One or two releases, each with the engine unpacked.
+    rmSync(profile.dir, { recursive: true, force: true });
+  },
+  // Beside the empty tab that the browser starts with: it stays open when a test closes the tabs of the site.
+  page: async ({ context }, use) => use(await context.newPage()),
   site: async ({}, use) => {
     const site = new DeployedSite(DIST);
     await site.start();
@@ -169,7 +186,14 @@ async function mask(page: Page, number: number): Promise<void> {
   await expect(page.getByTestId('tool-run-view')).toHaveAttribute('data-run', String(number));
 }
 
-test('after one visit LOSAT opens without a network, cross-origin isolated, and searches, runs a tool and saves an output', async ({ page, context, site }) => {
+test('after one visit LOSAT opens without a network, cross-origin isolated, and searches, runs a tool and saves an output', async ({
+  page,
+  context,
+  profile,
+  playwright,
+  browserName,
+  site,
+}) => {
   // No file can come from the browser's HTTP cache.
   site.noStore = true;
   const release = releaseIn(DIST);
@@ -184,9 +208,10 @@ test('after one visit LOSAT opens without a network, cross-origin isolated, and 
 
   await site.stop();
   await openAgain(page);
-  // Also with no tab open that could keep something in its memory.
-  const other = await open(site, context);
-  await page.close();
+  // Also after the browser was closed: nothing is left in its memory.
+  await context.close();
+  const again = await standIn(await openProfile(playwright[browserName], profile.dir), browserName);
+  const other = await open(site, again);
   expect(await releaseOf(other)).toBe(release.id);
   expect(await other.evaluate(() => globalThis.crossOriginIsolated)).toBe(true);
   await offlineReady(other);
@@ -199,6 +224,7 @@ test('after one visit LOSAT opens without a network, cross-origin isolated, and 
   expect(await readFile((await (await download).path())!, 'latin1')).toContain(BUILD_HAS_ENGINE ? 'BLASTN (LOSAT ' : 'FAKE ENGINE OUTPUT');
   await mask(other, modes.length + 1);
   expect(await stateOf(other)).toMatchObject({ offline: READY, update: { kind: 'none' } });
+  await again.close();
 });
 
 test('another release on the site changes nothing until the user updates, which opens it whole', async ({ page, context, site, next }) => {

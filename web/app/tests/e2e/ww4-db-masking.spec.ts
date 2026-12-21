@@ -309,9 +309,7 @@ test.describe('WW4 database masking & WindowMasker -db form controls', () => {
 test.describe('WW4l GI masks of a database in a folder', () => {
   test('puts the folder of the GI masks on BLASTDB in the command, also for a GI mask named with ".." from it, and runs both', async ({
     page,
-    browserName,
   }) => {
-    test.skip(browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
     test.skip(ENGINE !== undefined, 'stub database files: the real engine searches a made one in "finds the GI masks of a database in a folder …"');
     await withTempWorkDir('losat-ww4l-fake-', async (work) => {
       const write = (name: string, text: string) => {
@@ -481,7 +479,6 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
 
   test('finds the GI masks of a database in a folder as its command (BLASTDB=<folder>) does, and of files at the root as the current directory does (WW4l)', async ({
     page,
-    browserName,
   }) => {
     await withTempWorkDir('losat-ww4l-gimask-', async (work) => {
       // A database made with -gi_mask in its own folder (`-out mydb -gi_mask_name gm1`: the GI mask files beside the
@@ -504,14 +501,11 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
       await paste(page, 'query', queryText);
       await chooseDatabaseSource(page);
       await openDbFilters(page);
-      // Only Chromium lets the test choose a folder (webkitdirectory); the other browsers open the files, at the root.
-      const folders = browserName === 'chromium';
-      const cases = folders
-        ? [
-            { dir: join(work, 'dbs'), cwd: work, db: 'dbs/mydb', blastdb: 'dbs' },
-            { dir: join(work, 'proj'), cwd: work, db: 'proj/dbs/mydb', blastdb: 'proj' },
-          ]
-        : [{ files: beside, cwd: join(work, 'dbs'), db: 'mydb', blastdb: undefined }];
+      const cases = [
+        { dir: join(work, 'dbs'), cwd: work, db: 'dbs/mydb', blastdb: 'dbs' },
+        { dir: join(work, 'proj'), cwd: work, db: 'proj/dbs/mydb', blastdb: 'proj' },
+        { files: beside, cwd: join(work, 'dbs'), db: 'mydb', blastdb: undefined },
+      ];
       let run = 0;
       for (const c of cases) {
         if ('dir' in c) await page.getByTestId('subject-db-folder-input').setInputFiles(c.dir!);
@@ -555,9 +549,7 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
 
   test('searches a database whose alias names a GI mask with ".." (gm1 ../gm2), and an alias whose DBLIST member only BLASTDB holds, as their commands do (WW4l R2)', async ({
     page,
-    browserName,
   }) => {
-    test.skip(browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
     await withTempWorkDir('losat-ww4l-r2-', async (work) => {
       const queryPath = join(work, 'q.fa');
       const queryText = giMaskQuery();

@@ -47,13 +47,13 @@ const FIXED_CASES: readonly FixedCase[] = [
   },
   {
     id: 'blastn.window_masker_db',
-    input: { program: 'blastn', queryName: 'q.fa', subjectName: 's.fa', parameters: [['-window_masker_db', 'my counts.obinary']] },
-    ncbi: "blastn -query q.fa -subject s.fa -window_masker_db 'my counts.obinary' -outfmt 0",
+    input: { program: 'blastn', queryName: 'q.fa', subjectName: 's.fa', parameters: [['-task', 'blastn'], ['-window_masker_db', 'my counts.obinary']] },
+    ncbi: "blastn -query q.fa -subject s.fa -task blastn -window_masker_db 'my counts.obinary' -outfmt 0",
   },
   {
     id: 'blastn.window_masker_taxid',
-    input: { program: 'blastn', queryName: 'q.fa', subjectName: 's.fa', parameters: [['-window_masker_taxid', '9606']] },
-    ncbi: 'blastn -query q.fa -subject s.fa -window_masker_taxid 9606 -outfmt 0',
+    input: { program: 'blastn', queryName: 'q.fa', subjectName: 's.fa', parameters: [['-task', 'blastn'], ['-window_masker_taxid', '562']] },
+    ncbi: 'blastn -query q.fa -subject s.fa -task blastn -window_masker_taxid 562 -outfmt 0',
   },
   {
     id: 'blastp.default',

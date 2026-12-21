@@ -4,11 +4,11 @@
 // command of its own output with NCBI BLAST+'s command for the same output under it, and any warnings (or where they went
 // when -logfile took them).
 import { computed } from 'vue';
-import { CUSTOM_OUTPUT } from 'losat/domain';
+import { CUSTOM_OUTPUT, WINDOW_MASKER_TAXID_FLAG } from 'losat/domain';
 import { runCommandEnv, type RunView } from '../application/coordinator';
 import { developmentBuildNote, searchTakesValue, type LoadedRun } from '../application/results';
-import { commandWords, ncbiCommandWords, shellWords, userArgv } from '../domain/argv';
-import { COUNTS_FILE } from '../domain/counts';
+import { commandWords, ncbiCommandWords, optionValue, shellWords, userArgv } from '../domain/argv';
+import { COUNTS_FILE, countsPath, parseTaxid } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
 import { approvedDifference, decompressNote, refusedByNcbi } from '../domain/ncbi-difference';
@@ -45,6 +45,11 @@ const ncbiCommand = computed(() => {
   const { program, argv, query, subject } = snapshot.value;
   if (refusedByNcbi(program, argv)) return undefined;
   return ncbiCommandWords(argv, ownOutput.value, commandEnv.value, { query: query.plainName, subject: subject.plainName });
+});
+/** Where both commands read the counts of a taxonomy ID, which the page keeps in the browser. */
+const commandCounts = computed(() => {
+  const taxid = parseTaxid(optionValue(snapshot.value.argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
+  return taxid === undefined ? undefined : countsPath(taxid);
 });
 const decompress = computed(() => decompressNote([snapshot.value.query, snapshot.value.subject]));
 const threadsText = computed(() => formatThreadsDetail(snapshot.value.requestedThreads, record.value.threads));
@@ -232,6 +237,10 @@ const inputs = computed(() => {
         {{ ncbiCommand ? 'Run either command' : 'Run it' }} in the folder that holds
         <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template
         ><template v-else>the database's folders</template>.
+      </p>
+      <p v-if="commandCounts" class="muted small" data-testid="run-command-counts">
+        Both commands read the WindowMasker counts from <code>{{ commandCounts }}</code> in the folder where you run them, or in WINDOW_MASKER_PATH
+        if it is set.
       </p>
     </template>
 

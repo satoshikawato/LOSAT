@@ -151,8 +151,7 @@ test.describe('local BLAST database (-db) and repeats database (-filtering_db) U
     await expect(page.getByTestId('search-message')).toHaveText('Choose the files again.');
   });
 
-  test('asks for the folder again after a reload when a folder was chosen', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
+  test('asks for the folder again after a reload when a folder was chosen', async ({ page }) => {
     const work = nativeFolder('losat-d31-e2e-');
     try {
       const dir = join(work, 'nucdb');

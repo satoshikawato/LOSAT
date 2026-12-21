@@ -36,6 +36,7 @@ DESCRIBE = REPOSITORY / 'web' / 'app' / 'src' / 'infra' / 'fake' / 'describe.jso
 
 MADE = 'losat-run3-blastn-megablast-20261123T101530Z'
 MULTI = ('fasta/outfmt0/multi_query.fasta', 'fasta/outfmt0/multi_subject.fasta')
+MASKED = {'q.fa': 'fixtures/blastn_regression/inputs/wm_query.fa', 's.fa': 'fixtures/blastn_regression/inputs/s60k.fa'}
 PROTEINS = {'q.faa': 'fasta/outfmt0/e2d_p_q.faa', 's.faa': 'fasta/outfmt0/e2d_p_s3.faa'}
 TRANSLATED_SUBJECT = {'q.faa': 'fasta/outfmt0/e2d_t_pq.faa', 's.fa': 'fasta/outfmt0/e2d_t_ts.fa'}
 TRANSLATED_QUERY = {'q.fa': 'fasta/outfmt0/twidth_s.fna', 's.faa': 'fasta/outfmt0/twidth_q.faa'}
@@ -53,8 +54,8 @@ FILES: dict[str, dict[str, str]] = {
     'blastn.options': {f'{MADE}.query.fa': MULTI[0], f'{MADE}.subject.fa': MULTI[1]},
     'blastn.compressed': {'q.fa.gz': MULTI[0], 's.fa': MULTI[1]},
     'blastn.sam': {'q.fa': MULTI[0], 's.fa': MULTI[1]},
-    'blastn.window_masker_db': {'q.fa': MULTI[0], 's.fa': MULTI[1], 'my counts.obinary': 'winmask/counts/mg1655_u9.obinary'},
-    'blastn.window_masker_taxid': {'q.fa': MULTI[0], 's.fa': MULTI[1], 'wm/9606/wmasker.obinary': 'winmask/counts/mg1655_u9.obinary'},
+    'blastn.window_masker_db': {**MASKED, 'my counts.obinary': 'winmask/counts/mg1655_u9.obinary'},
+    'blastn.window_masker_taxid': {**MASKED, '562/wmasker.obinary': 'winmask/counts/mg1655_u9.obinary'},
     'blastp.default': PROTEINS,
     'blastp.options': PROTEINS,
     'blastp.taxids': {'q.faa': 'db_search/taxfilter/q.faa', **{f'protdb/{name}': file for name, file in TAXONOMY.items()}},
@@ -102,8 +103,7 @@ def stage(case: str, folder: Path, decompressed: bool) -> None:
 def run(command: str, folder: Path, path: str) -> tuple[int, bytes, bytes, list[str]]:
     """The command's exit status, standard output, standard error and the files that it made."""
     before = {str(file.relative_to(folder)) for file in folder.rglob('*')}
-    # -window_masker_taxid reads <taxid>/wmasker.obinary under WINDOW_MASKER_PATH, a variable of BLAST+ that LOSAT reads too.
-    env = {'PATH': path, 'HOME': str(folder), 'LC_ALL': 'C', 'BLAST_USAGE_REPORT': 'false', 'WINDOW_MASKER_PATH': str(folder / 'wm')}
+    env = {'PATH': path, 'HOME': str(folder), 'LC_ALL': 'C', 'BLAST_USAGE_REPORT': 'false'}
     done = subprocess.run(['bash', '-c', command], cwd=folder, env=env, capture_output=True, timeout=TIMEOUT_S, check=False)
     made = sorted({str(file.relative_to(folder)) for file in folder.rglob('*')} - before)
     return done.returncode, done.stdout, done.stderr, made

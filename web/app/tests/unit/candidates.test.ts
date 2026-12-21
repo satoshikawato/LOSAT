@@ -162,7 +162,7 @@ function letters({ runId, source, position, length }: Pick<ResidueRequest, 'runI
 }
 const cut = (request: Parameters<typeof letters>[0], from: number, to: number): string => letters(request).slice(from - 1, to);
 
-function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits: Partial<CandidatesDeps> = {}) {
+function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits: Partial<CandidatesDeps> & { readonly titles?: Readonly<Record<string, string>> } = {}) {
   const runs = new Store<AppState>({ runs: specs.map(runView) });
   const made = new Map(specs.map((spec) => [spec.runId, outputs(spec)]));
   const saved: SavedFile[] = [];
@@ -186,7 +186,7 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
     runs,
     residues: (signal) => {
       signals.push(signal);
-      return { read, close: () => void closed.push(signal) };
+      return { read, titles: async (requests) => requests.map(({ id }) => encoder.encode(limits.titles?.[id] ?? '')), close: () => void closed.push(signal) };
     },
     data: {
       readHspRecords: async (runId, indices) => {

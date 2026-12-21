@@ -75,7 +75,19 @@ import {
   type ToolRunSnapshot,
 } from '../domain/run';
 import { primaryBlastDb } from '../domain/blast-db';
-import { databaseAliases, databaseAliasPrefix, databaseLetters, databaseLettersArgv, databaseOutputSize, hasStopOrGap, NOT_THE_DATABASE, withStopsAndGaps, type DatabaseRun } from '../domain/database-letters';
+import {
+  databaseAliases,
+  databaseAliasPrefix,
+  databaseLetters,
+  databaseLettersArgv,
+  databaseOutputSize,
+  databaseTitles,
+  hasStopOrGap,
+  NOT_THE_DATABASE,
+  withStopsAndGaps,
+  type DatabaseRun,
+  type TitledSequence,
+} from '../domain/database-letters';
 import { tarArchive } from '../domain/tar';
 import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
@@ -316,6 +328,8 @@ export interface LettersTurn {
    * one each time, and gives the letters of the run's `wanted`, one after another. One reading at a time.
    */
   read(runId: string, run: DatabaseRun): Promise<Uint8Array>;
+  /** Runs one blastdbcmd in the same way and gives the titles of the sequences, which are those of `run` (`titleRuns`). */
+  titles(runId: string, run: DatabaseRun, sequences: readonly TitledSequence[]): Promise<readonly Uint8Array[]>;
   /** Gives the engine back to the queue, once a blastdbcmd that runs is stopped. */
   end(): void;
 }
@@ -1146,17 +1160,21 @@ export class Coordinator {
           const checkOpen = (): void => {
             if (!open) throw signal?.aborted ? signal.reason : new Error('the turn of the engine has ended');
           };
-          const read = async (from: string, run: DatabaseRun): Promise<Uint8Array> => {
+          const given = async <T>(from: string, run: DatabaseRun, read: (output: DatabaseOutput) => Promise<T>): Promise<T> => {
             checkOpen();
-            const reading = this.readDatabase(job, from, run, checkOpen);
+            const reading = read(this.databaseOutput(job, from, run));
             job.reading = reading;
-            const letters = await reading.catch((error: unknown) => {
+            const what = await reading.catch((error: unknown) => {
               throw signal?.aborted ? signal.reason : error;
             });
             signal?.throwIfAborted();
-            return letters;
+            return what;
           };
-          resolve({ read, end });
+          resolve({
+            read: (from, run) => given(from, run, (output) => this.readDatabase(run, output, checkOpen)),
+            titles: (from, run, sequences) => given(from, run, async (output) => databaseTitles(sequences, await output('titles'))),
+            end,
+          });
         },
       };
       this.lettersJobs.set(id, job);
@@ -1649,23 +1667,30 @@ export class Coordinator {
   }
 
   /**
-   * Runs one blastdbcmd of a turn on the files of a run's directory and the alias files of the sequences asked for
-   * (`databaseAliases`), and gives their letters; a second one, for the FASTA, where they have a stop or a gap
+   * Runs the blastdbcmds of a turn on the files of a run's directory and the alias files of the sequences asked for
+   * (`databaseAliases`): each gives what `form` says of them (`databaseLettersArgv`), of `size` bytes where that is known.
+   */
+  private databaseOutput(job: LettersJob, runId: string, run: DatabaseRun): DatabaseOutput {
+    return async (form, size) => {
+      const snapshot = this.findSearch(runId)?.snapshot;
+      const files = this.runDirectories.get(runId);
+      if (snapshot?.database === undefined || files === undefined) throw new Error('the files of the database that the run searched are not kept');
+      const { database } = snapshot;
+      if (job.runId !== runId) {
+        job.runId = runId;
+        this.publishLetters();
+      }
+      const prefix = databaseAliasPrefix(files);
+      const directory = [...files, ...databaseAliases(database, run, prefix).map(({ name, text }) => ({ name, file: new Blob([text]) }))];
+      return this.blastdbcmdOutput(databaseLettersArgv(database, run, prefix, form), directory, runCommandEnv(snapshot)?.blastdb, size);
+    };
+  }
+
+  /**
+   * The letters that a run of blastdbcmd gives; a second one, for the FASTA, where they have a stop or a gap
    * (`withStopsAndGaps`), which `checkOpen` lets begin only in a turn that has not ended.
    */
-  private async readDatabase(job: LettersJob, runId: string, run: DatabaseRun, checkOpen: () => void): Promise<Uint8Array> {
-    const snapshot = this.findSearch(runId)?.snapshot;
-    const files = this.runDirectories.get(runId);
-    if (snapshot?.database === undefined || files === undefined) throw new Error('the files of the database that the run searched are not kept');
-    const { database } = snapshot;
-    if (job.runId !== runId) {
-      job.runId = runId;
-      this.publishLetters();
-    }
-    const prefix = databaseAliasPrefix(files);
-    const directory = [...files, ...databaseAliases(database, run, prefix).map(({ name, text }) => ({ name, file: new Blob([text]) }))];
-    const output = (form: 'lines' | 'fasta', size?: number) =>
-      this.blastdbcmdOutput(databaseLettersArgv(database, run, prefix, form), directory, runCommandEnv(snapshot)?.blastdb, size);
+  private async readDatabase(run: DatabaseRun, output: DatabaseOutput, checkOpen: () => void): Promise<Uint8Array> {
     // Of the size expected, so that no larger output is read into memory; then line by line.
     const lines = await output('lines', databaseOutputSize(run));
     const letters = databaseLetters(run, lines);
@@ -1851,6 +1876,9 @@ export class Coordinator {
     this.state.set({ ...this.state.get(), runs: Object.freeze([...runs]) });
   }
 }
+
+/** The standard output of a blastdbcmd on the sequences of a run of it (`Coordinator.databaseOutput`). */
+type DatabaseOutput = (form: 'lines' | 'fasta' | 'titles', size?: number) => Promise<Uint8Array>;
 
 /** A turn of the engine for letters of runs' databases (`Coordinator.lettersTurn`). */
 interface LettersJob {

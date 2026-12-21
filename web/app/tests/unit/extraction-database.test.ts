@@ -10,6 +10,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFile, SequenceKind } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
+import type { ExtractOptions } from '../../src/application/candidates';
 import type { SearchRequest } from '../../src/application/coordinator';
 import { assembleSearchDirectory, databaseTaxonomy, discoverBlastDatabases } from '../../src/domain/blast-db';
 import { DATABASE_RUN_LETTERS } from '../../src/domain/database-letters';
@@ -21,6 +22,13 @@ import { until } from './support/wait';
 
 const reactors = findReactors();
 const AMINO_ACIDS = 'ACDEFGHIKLMNPQRSTVWY';
+/** The headers of the file that `options` make, without `>`. */
+async function headersOf(session: EngineSession, options: ExtractOptions): Promise<readonly string[]> {
+  const made = await session.candidates.extract(options);
+  if (!made.ok) throw new Error(made.message);
+  const file = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);
+  return file.split('\n').filter((line) => line.startsWith('>')).map((line) => line.slice(1));
+}
 const oids = (count: number, from = 0) => new Set(Array.from({ length: count }, (_, i) => from + i));
 
 describe.skipIf(reactors === undefined)('the letters of the subjects of a database', () => {
@@ -33,7 +41,10 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
   async function made(out: string, kind: SequenceKind, letters: readonly string[], options: readonly string[] = []): Promise<DirectoryFile[]> {
     const writer = new FastaWriter(seeded(1), kind === 'protein' ? 2 : 1);
     letters.forEach((each, i) => writer.record(`s${i + 1} record ${i + 1}`, each, { width: 60, eol: '\n' }));
-    const file = new File([writer.toString()], 'in.fa');
+    return madeOf(new File([writer.toString()], 'in.fa'), out, kind, options);
+  }
+  /** The files that makeblastdb makes of a FASTA file. */
+  async function madeOf(file: File, out: string, kind: SequenceKind, options: readonly string[] = []): Promise<DirectoryFile[]> {
     const queued = await session.coordinator.enqueueTool({
       tool: 'makeblastdb',
       stage: 'build',
@@ -99,10 +110,35 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       const seen = await checkExtraction(run);
       expect(seen.records.subject).toEqual(wanted);
       expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
-      // For each of the four files.
-      expect(tools).toHaveBeenCalledTimes(4 * runs);
+      // For each of the five files, the titles and the letters.
+      expect(tools).toHaveBeenCalledTimes(5 * 2 * runs);
       tools.mockRestore();
     }
+  });
+
+  it('the title of the ID that the results show, where a sequence has several, and none where it has none', async () => {
+    const random = seeded(31);
+    const [query, other] = [randomLetters(random, 200, AMINO_ACIDS), randomLetters(random, 200, AMINO_ACIDS)];
+    const parts = [query.slice(0, 60), query.slice(60, 130), query.slice(130), other];
+    const input =
+      `>gb|AAA00001.1| first title\u0001gb|AAA00002.1| second title\n${parts[0]}\n` +
+      `>lcl|local a title > with the sign, and "quotes"\n${parts[1]}\n` +
+      `>gb|AAA00003.1|\n${parts[2]}\n`;
+    const file = new File([input], 'in.fa');
+    /** Each header of the hits' file: the ID and the title, without what is between them. */
+    const written = async (db: Pick<SearchRequest, 'database' | 'files'>, lists: readonly DirectoryFile[] = []) => {
+      const parameters: SearchRequest['parameters'] = [['-max_hsps', '1'], ...lists.map(({ name }) => ['-seqidlist', name] as const)];
+      const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...db, files: [...(db.files ?? []), ...lists], parameters, extra: ['-outfmt', '6 sseqid'] });
+      const headers = await headersOf(session, { sources: await session.sources(run.snapshot.runId) });
+      return headers.map((header) => header.replace(/:\d.* hit_strand=plus/, '')).sort();
+    };
+    const local = 'local a title > with the sign, and "quotes"';
+    const withIds = await database('ids', 'protein', await madeOf(file, 'ids', 'protein', ['-parse_seqids']));
+    expect(await written(withIds)).toEqual(['AAA00001.1 first title', 'AAA00003.1', local]);
+    expect(await written(withIds, [alias('ids.txt', 'AAA00002.1\n')])).toEqual(['AAA00002.1 second title']);
+    const withoutIds = await database('noids', 'protein', await madeOf(file, 'noids', 'protein'));
+    // The whole definition line is the title there, and its first word the ID.
+    expect(await written(withoutIds)).toEqual(['gb|AAA00001.1| first title gb|AAA00002.1| second title', 'gb|AAA00003.1|', `lcl|${local}`]);
   });
 
   it('two databases with the same IDs under one alias file', async () => {
@@ -151,7 +187,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     const tools = vi.spyOn(session.engine, 'runTool');
     const seen = await checkExtraction(run);
     // Whole, or in the ranges that hold the HSPs.
-    const ranges = tools.mock.calls.map(([argv]) => argv[argv.indexOf('-range') + 1]);
+    const ranges = tools.mock.calls.filter(([argv]) => argv.includes('-range')).map(([argv]) => argv[argv.indexOf('-range') + 1]);
     expect(ranges.slice(0, 2)).toEqual([`1-${DATABASE_RUN_LETTERS}`, `${DATABASE_RUN_LETTERS + 1}-${long.length}`]);
     tools.mockRestore();
     expect(seen.records.subject).toEqual(new Set([1]));
@@ -190,6 +226,10 @@ describe.skipIf(reactors === undefined)('letters that are not a record\'s own li
     const run = await searched(session, { program: 'blastp', query: { text: query }, subject: { text: subject }, parameters: [['-parse_deflines', true]] }, letters);
     // The record itself has other letters at these positions than sseq shows (ABI v2, `found`).
     expect(run.sources.map(({ subject }) => [subject.position, subject.id, subject.length, subject.foundAs])).toContainEqual([0, 'KCW91004.1', q2.length, 1]);
+    // Its title is that query's too.
+    const headers = await headersOf(session, { sources: run.sources.filter(({ subject }) => subject.foundAs != null) });
+    expect(headers.length).toBeGreaterThan(0);
+    for (const header of headers) expect(header).toMatch(/^KCW91004\.1:.* found_as=query_record_2 .* hit_strand=plus two$/);
     const seen = await checkExtraction(run);
     expect(seen.records.subject).toEqual(oids(2));
   });

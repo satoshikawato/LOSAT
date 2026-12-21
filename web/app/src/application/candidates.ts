@@ -22,6 +22,7 @@ import {
   planExtraction,
   recordLabel,
   type ExtractedHsp,
+  type ExtractionDirection,
   type ExtractionJoin,
   type ExtractionRegion,
   type ResidueSource,
@@ -215,12 +216,14 @@ export interface ExtractOptions extends AlignmentOptions {
   readonly region?: ExtractionRegion;
   /** One sequence for each HSP (default), or one region spanning them for each record. */
   readonly join?: ExtractionJoin;
+  /** The records' own direction (default), or that of the HSPs. */
+  readonly direction?: ExtractionDirection;
 }
 
 export interface CandidatesDeps {
   /** The coordinator's state: which runs completed. */
   readonly runs: Store<AppState>;
-  /** The letters of the runs' records and of their databases, for one file: `openRunResidues`. */
+  /** The letters and the titles of the runs' records and of their databases, for one file: `openRunResidues`. */
   readonly residues: (signal: AbortSignal) => RunResidues;
   readonly data: Pick<RunStore, 'readHspRecords'>;
   readonly downloader: Pick<Downloader, 'open'>;
@@ -384,7 +387,7 @@ export class Candidates {
    * A failure to read saves nothing, leaves the candidates as they were, and says why.
    */
   async extract(options: ExtractOptions = {}): Promise<OutputResult<SequencesSummary>> {
-    const { role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName = SEQUENCES_FILE } = options;
+    const { role = 'subject', region = { kind: 'hit' }, join = 'separate', direction = 'record', fileName = SEQUENCES_FILE } = options;
     return this.write('sequences', options.sources, async (chosen, signal, tell) => {
       const notWritten = sequencesNotWritten(chosen, role);
       const targets = chosen
@@ -394,11 +397,11 @@ export class Candidates {
           return extractionTarget(runRef(source), extractedHsp(source), role, { id, length, ...(foundAs == null ? {} : { foundAs }) });
         });
       if (targets.length === 0) throw new Error(reasonsOf(notWritten));
-      const plan = planExtraction(targets, { region, join });
+      const plan = planExtraction(targets, { region, join, direction });
       const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
-        const { read, close } = this.deps.residues(signal);
+        const { read, titles, close } = this.deps.residues(signal);
         try {
-          for await (const block of extractionFasta(plan, read, this.deps.readResidueLimit ?? EXTRACTION_READ_RESIDUES, undefined, tell)) {
+          for await (const block of extractionFasta(plan, read, this.deps.readResidueLimit ?? EXTRACTION_READ_RESIDUES, undefined, tell, titles)) {
             signal.throwIfAborted();
             await writer.bytes(block);
           }

@@ -15,6 +15,7 @@ import {
   type ExtractionOptions,
   type ExtractionPlan,
   type ReadResidues,
+  type ReadTitles,
   type ResidueRequest,
   type RunRef,
 } from '../../src/domain/extraction';
@@ -91,9 +92,9 @@ describe('what an extraction reads', () => {
     ]);
     expect(residueRequests(p)).toEqual({
       requests: [
-        { runId: 'run-a', source: 'subject', position: 2, length: 2_000, intervals: [{ from: 1, to: 60 }] },
-        { runId: 'run-a', source: 'subject', position: 0, length: 10_000, intervals: [{ from: 100, to: 170 }, { from: 172, to: 180 }, { from: 700, to: 709 }] },
-        { runId: 'run-a', source: 'subject', position: 1, length: 500, intervals: [{ from: 1, to: 5 }] },
+        { runId: 'run-a', source: 'subject', position: 2, id: 'r2', length: 2_000, intervals: [{ from: 1, to: 60 }] },
+        { runId: 'run-a', source: 'subject', position: 0, id: 'r0', length: 10_000, intervals: [{ from: 100, to: 170 }, { from: 172, to: 180 }, { from: 700, to: 709 }] },
+        { runId: 'run-a', source: 'subject', position: 1, id: 'r1', length: 500, intervals: [{ from: 1, to: 5 }] },
       ],
       requestOf: [0, 1, 2, 1, 1, 1, 1, 0],
     });
@@ -230,6 +231,56 @@ describe('the FASTA file of an extraction', () => {
     expect(await written(extractionFasta(p, read))).toBe(expected(p));
     expect(batches.map((batch) => batch.length)).toEqual([1]);
     expect(given()).toBeLessThanOrEqual(10_000);
+  });
+
+  it("ends each header with its record's title as the record has it, asked once for the records read together, by their place", async () => {
+    const asked: (readonly string[])[] = [];
+    // The second is not UTF-8, and has a TAB and a DEL; the third record has no title.
+    const titles = [Uint8Array.from(Buffer.from('first; two words  3')), Uint8Array.of(0x4d, 0xfc, 0x09, 0x6c, 0x7f, 0x6c), new Uint8Array()];
+    const readTitles: ReadTitles = async (requests) => {
+      asked.push(requests.map(({ id }) => id));
+      return requests.map(({ position }) => titles[position]!);
+    };
+    const hsps = [[2, 1, 6], [1, 1, 4], [0, 1, 300], [1, 9, 6]] as const;
+    for (const maxResidues of [FASTA_LINE_WIDTH, undefined]) {
+      asked.length = 0;
+      const p = plan(hsps);
+      const file = Buffer.concat(await blocks(extractionFasta(p, reader().read, maxResidues, undefined, undefined, readTitles)));
+      const headers = file.toString('latin1').split('\n').filter((line) => line.startsWith('>'));
+      expect(headers).toEqual([
+        `>${sequenceHeader(p.pieces[0]!)}`,
+        `>${sequenceHeader(p.pieces[1]!)} M\u00fc l l`,
+        `>${sequenceHeader(p.pieces[2]!)} first; two words  3`,
+        `>${sequenceHeader(p.pieces[3]!)} M\u00fc l l`,
+      ]);
+      // With 60 letters at once, the 300 of the first record are written as they are read.
+      expect(asked).toEqual(maxResidues === undefined ? [['r0', 'r1', 'r2']] : [['r1', 'r2'], ['r0']]);
+      expect(await written(extractionFasta(p, reader().read, maxResidues))).toBe(expected(p));
+    }
+  });
+
+  it('writes the HSPs on the minus strand as their reverse complement where their direction is asked for, and no others', async () => {
+    const records = ['AACCGGTTMRWSYKVHDBN'.repeat(40)].map((letters) => new TextEncoder().encode(letters));
+    const complement: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A', M: 'K', R: 'Y', W: 'W', S: 'S', Y: 'R', K: 'M', V: 'B', H: 'D', D: 'H', B: 'V', N: 'N' };
+    const reversed = (from: number, to: number) =>
+      [...text(records[0]!.subarray(from - 1, to))].reverse().map((letter) => complement[letter]!).join('').replace(/.{1,60}/g, '$&\n');
+    const p = plan([[0, 19, 1], [0, 1, 19], [0, 400, 5], [0, 7, 7]], { ...HIT, direction: 'hit' }, records);
+    const length = records[0]!.length;
+    const header = (n: number, place: string, strand: string) => `>r0:${place} run=2 subject_record=1 length=${length} unit=nt hsps=1.${n} hit_strand=${strand}\n`;
+    const file = [
+      header(1, 'c19-1', 'minus') + 'NVHDBMRSWYKAACCGGTT\n',
+      header(2, '1-19', 'plus') + 'AACCGGTTMRWSYKVHDBN\n',
+      header(3, 'c400-5', 'minus') + reversed(5, 400),
+      header(4, '7-7', 'unknown') + 'T\n',
+    ].join('');
+    // Held whole, and in blocks of lines.
+    for (const maxResidues of [undefined, FASTA_LINE_WIDTH, 2 * FASTA_LINE_WIDTH]) expect(await written(extractionFasta(p, reader(7, records).read, maxResidues))).toBe(file);
+    // The only sequence of its record, longer than one read: it begins with its last letter, so it is held.
+    const alone = plan([[0, 400, 5]], { ...HIT, direction: 'hit' }, records);
+    expect(await written(extractionFasta(alone, reader(7, records).read, FASTA_LINE_WIDTH))).toBe(header(1, 'c400-5', 'minus') + reversed(5, 400));
+    // The records' own direction: the default, that of proteins, and that of a region with both strands.
+    expect(plan([[0, 19, 1]], HIT, records).pieces[0]!.reversed).toBeUndefined();
+    expect(plan([[0, 19, 1], [0, 1, 19]], { region: { kind: 'hit' }, join: 'spanning', direction: 'hit' }, records).pieces.map((piece) => piece.reversed)).toEqual([undefined]);
   });
 
   it('fails where the reader gives fewer or more letters than were asked for, held or written as read', async () => {

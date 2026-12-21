@@ -1,4 +1,5 @@
-- LOSAT Web: a TBLASTN or TBLASTX search of a large database starts at once and is faster with
-  several threads. One thread read the whole database for a check before the search, and then
-  the threads waited for each other at every read of its files; the check now takes the
-  database's index only, and the threads read at the same time.
+- TBLASTN and TBLASTX read a large nucleotide database once, not twice: before the search one
+  thread read every sequence for a check while the others waited, and the check now takes the
+  database's index. In LOSAT Web the threads of a `-db` search also read the database's files at
+  the same time, where they waited for each other at every read. A TBLASTN search of 10 billion
+  bases with 8 threads in Chromium takes 6 to 7.5 s, before 12.5 s.

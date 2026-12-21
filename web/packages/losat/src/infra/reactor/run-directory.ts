@@ -52,7 +52,7 @@
 // run's directory (EXDEV), as between two file systems.
 //
 // LOSAT opens a database file when a search needs it (once for a run; the repeat database of BLASTN's -filtering_db at
-// each query batch) (LOSAT/src/seqdb/file.rs: on WASI, a seek and a read under a lock) and
+// each query batch) (LOSAT/src/seqdb/file.rs: on WASI, positioned reads, `fd_pread`) and
 // reads it from the search's threads. A descriptor that one thread opened must therefore be read on another: each
 // thread worker has a WASI shim of its own, so the descriptors live in a table in memory that every thread of the instance shares (`table`, a
 // SharedArrayBuffer for the threaded module), each entry the number of the file in the run's list (for a

@@ -15,8 +15,9 @@
 //!   the check stops there and the search reads the sequences before it only; else a sequence of
 //!   negative length is one of no bases, which the search skips. The check reads the index and
 //!   takes the lengths of the sequence files (`SeqDb::check_nucleotide_search_block`), not the
-//!   sequences: one thread reads it before the others start, and a read of the whole database
-//!   there took a third of a search in the browser (10 Gbp at 8 threads, 2026-12-21), where a read
+//!   sequences (but the last byte of the first one, and a block whose offsets are irregular):
+//!   one thread checks before the others start, and a read of the whole database there took
+//!   about a third of a search in the browser (10 Gbp at 8 threads, 2026-12-21), where a read
 //!   costs about a millisecond. Its error is the error that the copy gave, which fails
 //!   the same query batch with the same text. The check decodes no ambiguity data: NCBI reads them
 //!   only where it fetches the letters of a sequence with hits (`common::database::AmbiguityFetch`),
@@ -63,10 +64,10 @@
 //! the check gives for the same read; the program decides how the batch that read it fails.
 //! The check does not read the 2-bit data, so an error of the system in the middle of a sequence
 //! file (a file that cannot be read at all fails where it is opened) comes in the search's read of
-//! the sequence and not in the check:
-//! TBLASTX fails the batch that reads it, if one does, as the copy failed the first batch with a
-//! valid context, except that a batch without one that comes first and is reported with the batch
-//! (`tblastx::report_stream`) is reported before LOSAT's refusal.
+//! the sequence and not in the check. In TBLASTN and TBLASTX it fails the batch that the check
+//! failed, the first one with a valid context, with the same text, the same output before it and the
+//! same exit status. Only where a later volume has a defect too (a file missing or cut), which the
+//! check sees, is that defect the run's error now, and not the system's.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:374-376 (the sequence of
 //! the search is the mapped volume's bytes, not a copy)
@@ -906,8 +907,9 @@ impl<'a> XDbStream<'a> {
     }
 
     /// The stream whose reads of the sequences `ordinals` fail (a block's read when it holds one of
-    /// them) with NCBI's read error, or with LOSAT's refusal: a read that fails after the check,
-    /// which the files of a test cannot give (the check keeps their handles and lengths).
+    /// them) with NCBI's read error, or with LOSAT's refusal: a read that fails after the check, of
+    /// any sequence and with either error (the files of a test give the system's error only, from a
+    /// byte on: `seqdb::file::refused_reads`).
     #[cfg(test)]
     pub(crate) fn x_failing(mut self, ordinals: &[usize], refusal: bool) -> Self {
         self.x_failing = (ordinals.to_vec(), refusal);

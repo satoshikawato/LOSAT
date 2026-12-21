@@ -4402,7 +4402,7 @@ impl SeqDb {
     /// (`Volume::read_nucleotide_search_block_mt`, which stops at a negative length with
     /// [`Self::mt_stop_at_negative`]), without the scan's checks of the excluded OIDs around it
     /// (`mt_scan`): the reads of a database whose scan was checked once for the run
-    /// (`algorithm::common::x_db_stream`, whose check reads [`Self::read_nucleotide_search_block`]).
+    /// (`algorithm::common::x_db_stream`, whose check is [`Self::check_nucleotide_search_block`]).
     pub fn x_read_nucleotide_scanned_block(&self, range: BlockRange) -> SeqBlockResult {
         let (volume, first_oid) = self.volume_and_first_oid(range)?;
         volume.read_nucleotide_search_block_mt(

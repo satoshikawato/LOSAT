@@ -1327,7 +1327,8 @@ impl Volume {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
     /// The checks that `read_nucleotide_search_block_mt(first, end, first_ordinal, first_oid,
     /// stop_at_negative)` and `nucleotide_len` of each of its sequences make, with their errors in
-    /// their order, and what the index says of those sequences' lengths. Sequences that the search
+    /// their order (the scan's checks of the excluded OIDs after the block follow both,
+    /// `SeqDb::mt_scan`), and what the index says of those sequences' lengths. Sequences that the search
     /// reads with one read of their bytes (`contiguous_offsets`) are checked from the index and the
     /// length of the sequence file, without a read of that file: an error of the system in their
     /// bytes is met by the search's own read. Any other block is that read itself (a negative

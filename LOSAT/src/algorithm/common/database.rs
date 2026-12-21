@@ -1015,15 +1015,19 @@ impl XChecked {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
 /// The checks of `read_nucleotide_stores` without the copy (the `-db` searches of TBLASTN and
 /// TBLASTX, which read their subjects where they search them, `x_read_nucleotide_store`), from the
-/// index and the lengths of the sequence files. The database is checked in the blocks and the order
-/// in which the copy reads it (`SeqDb::check_nucleotide_search_block`, NCBI's scan: with
-/// [`SeqDb::mt_stop_at_negative`] it stops at the first sequence of negative length, else that
-/// sequence is one of no bases, which the search skips as NCBI's does), with the same errors in the
-/// same order (a length that does not fit a signed 32-bit integer is an error of the read), so the
-/// search fails the query batch that the copy would fail, with the same text. The sequences' bytes
-/// are read once, by the threads that search them: only an error of the system in the middle of a
-/// file, which this check does not see, is met there (`x_db_stream::XReadError`; a file that cannot
-/// be read at all fails where it is opened). The ambiguity data are not decoded either, as NCBI
+/// index and the lengths of the sequence files (and, of the sequences, the last byte of the first
+/// one and the blocks whose offsets are irregular, read as the search reads them). The database is
+/// checked in the blocks and the order in which the copy reads it (`SeqDb::
+/// check_nucleotide_search_block`, NCBI's scan: with [`SeqDb::mt_stop_at_negative`] it stops at the
+/// first sequence of negative length, else that sequence is one of no bases, which the search skips
+/// as NCBI's does), with the copy's errors (a length that does not fit a signed 32-bit integer is an
+/// error of the read), so the search fails the query batch that the copy would fail, with the same
+/// text. Of several defects the check names the first in the order of the scan; the copy took the
+/// lengths of a block after the scan's checks of the excluded OIDs that follow it. The other
+/// sequences' bytes are read once, by the threads that search them: an error of the system in the
+/// middle of a file, which this check does not see, is met there (`x_db_stream::XReadError`; a file
+/// that cannot be read at all fails where it is opened), and a later volume's defect that the check
+/// sees comes before it. The ambiguity data are not decoded either, as NCBI
 /// reads them only where it fetches a sequence with hits (`AmbiguityFetch`). The lengths are summed
 /// up (`XChecked`), not kept, and the count is that of the sequences before the scan's stop, the
 /// subjects the search reads.

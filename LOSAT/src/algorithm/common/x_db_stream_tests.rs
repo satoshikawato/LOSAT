@@ -645,6 +645,49 @@ fn the_check_fails_where_the_copy_fails_with_its_error() {
     assert!(deferred > 0, "no damage of the ambiguity data");
 }
 
+/// The check of a stream does not read the sequences: a sequence file whose bytes the system gives
+/// only up to the end of the first sequence's letters (`seqdb::file::refused_reads`) passes it, in
+/// a block of several sequences and in blocks of one, and the search's read of a sequence past
+/// them (`with_block`, `read`) fails with the text that the copy of the database gives.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unreadable_sequence_passes_the_check_and_fails_the_searchs_read() {
+    let first = nucleotides("nucl_v4").nucleotide_letters_len(0).unwrap() as usize;
+    for (tag, alone) in [("several", false), ("alone", true)] {
+        let dir = copied("nucl_v4", &format!("unreadable-{tag}"))
+            .canonicalize()
+            .unwrap();
+        let (file, short) = (dir.join("nucl_v4.nsq"), dir.join("short"));
+        // The byte before the first sequence, its whole bytes and its last one.
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&short, &bytes[..1 + first / 4 + 1]).unwrap();
+        crate::seqdb::file::refused_reads::refuse(&file, &short);
+        let name = dir.join("nucl_v4");
+        let mut db = SeqDb::open(name.to_str().unwrap(), SeqType::Nucleotide).unwrap();
+        if alone {
+            db.x_keep_oids(|oid| oid % 2 == 0);
+        }
+        let refused = shared::read_nucleotide_stores(&db, "TBLASTN")
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("nucl_v4.nsq"), "{tag}: {refused}");
+        let stream = XDbStream::new(&db, 1, "TBLASTN").unwrap();
+        assert_eq!(stream.count(), db.num_seqs() as usize, "{tag}");
+        assert_eq!(read_blocks(&stream), usize::from(!alone), "{tag}");
+        for ordinal in 1..stream.count() {
+            for error in [
+                stream.with_block(ordinal, |_| Ok(())).unwrap_err(),
+                stream.read(ordinal).map(|_| ()).unwrap_err(),
+            ] {
+                let XReadError(error) = error.downcast::<XReadError>().unwrap();
+                assert_eq!(error.to_string(), refused, "{tag} {ordinal}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// NCBI's scan of a database with a sequence of negative length (its ambiguity offset at its
 /// start): with threads (`SeqDb::set_mt_stop_at_negative`, NCBI's multithreaded scan) the stream
 /// ends before it (`count`); at one thread it is a sequence of no bases. The other sequences read

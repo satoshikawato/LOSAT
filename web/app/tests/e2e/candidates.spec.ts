@@ -542,8 +542,9 @@ test.describe('FakeEngine build', () => {
     await button.click();
     file = await saved(page, 'subject-download-aligned');
     expect(file.name).toMatch(/^losat-run1-blastn-\S+\.aligned\.fa$/);
-    // The hit on the minus strand is in the direction of its record, as in NCBI's file of a minus-strand hit.
-    expectRecords(file.text, Q1_HITS);
+    // The hits of the marked subjects s1 and s2 only, as NCBI's file has the checked rows only; the hit on the minus strand
+    // is in the direction of its record, as in NCBI's file of a minus-strand hit.
+    expectRecords(file.text, Q1_HITS.filter(({ header }) => header.startsWith('s1:') || header.startsWith('s2:')));
     // The result is of this list of subjects: the Candidates tab does not show it, and it is here again on return.
     await addAllOfQuery(page, 4);
     await openCandidates(page, 4);

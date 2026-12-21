@@ -203,6 +203,8 @@ LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+
 |---|---|
 | Run の状態、取消 | 結果のページの中：終わっていない Run は「Run」の select の下に状態の行（`run-status`：段階、経過時間、待っている理由、Cancel・Cancel the group）。Run の一覧は「Run」の select（状態つき）。2026-11-02 まで右にあったキューの領域（カードと「Open results」）は保守者の指示「検索の queue 要らない」で無くした。検索は今も 1 つずつ順に走る（coordinator は変えない） |
 | 離れることへの備え（wake lock、戻ったときの確認）、保存の状態 | ページの下の注の行（`notes`、広い画面で 2 列）。wake lock の選択「Keep searching while you're away」は既定 ON で、手持ちの端末（`(pointer: coarse)`）だけに出す。理由は「?」の後ろ（DW-41、§4） |
+| 版、オフラインでの利用、ライセンス（計画 DW-60、2026-12-21） | ページの最後のフッター（`page-footer`、小さい字の 1 行。NCBI のフッターの写しではない）：「LOSAT 0.2.0 (000fcefb)」（押すと release の ID を全部出す。指の画面には title が出ない）、「Saving for offline use… 45%」→「Works offline」か「Not available offline: <理由>.」と「Try again」（もう一度で直り得るときだけ）、「Licenses」（押すとサイトの中のライセンスの文書へのリンク） |
+| 新しい版の知らせ（同上） | 見出しの帯のすぐ下の System notices：「A new version of LOSAT is available.」「Update」「Downloads 1.1 MB」。取得中は「Downloading 893.8 kB of 1.1 MB…」と「Cancel」、失敗は理由と「Update」、失う作業があるときは「Reload」と「Later」 |
 | Combined / Separate、レコード一覧と除外 | 検索画面の各枠の中 |
 | 手元の subject の遺伝暗号による NCBI との差 | Run details の先頭の 1 文（`approved-difference`）。手元の subject を 1 以外の `-db_gencode` で検索した TBLASTN・TBLASTX に出す（`-db` の検索には出ない）。ほかの承認済みの差は `docs/manual/src/differences.md`。run の option が対応済みかどうかの印は、結果・Run details・道具のどの画面にも出さない（DW-59） |
 | Save settings、Load settings…（NCBI の「Save Search」はアカウントに保存し、LOSAT はファイルに書く） | 「Algorithm parameters」の中の上、「Restore default search parameters」の右（`settings-save`、`settings-load`）。ファイルは program、option、スレッド数だけで、配列と FASTA の名前は入れない。結果は同じ場所の下の文（`settings-message`）：読み込んだときは「Loaded <ファイル名>.」と、使えなかった option を理由つきで「Not applied:」に並べる。保存したときは、まだ検索に使えないためファイルに入れなかった option（データベースが選ばれていない `-db`、範囲の外の `-query_loc` など）があるときだけ「Saved <ファイル名>.」と「Not saved:」を出す |
@@ -261,13 +263,15 @@ LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+
 - **2026-12-14（PR #2062、見た目と押しやすさ）**：(1) アクセントの青を `#0072b2` から `#006fae` にした。ページの地の上の青い文字（リンク、選んだ項目）が 4.5:1 に届かなかった（4.44:1）のを 4.63:1 にする。focus の輪、subrange の帯の選んだ範囲（それまでは別の青 `#2563eb`）、Run LOSAT の影は、アクセントから混ぜて作るので、アクセントと同じ青になる。(2) 「?」はどの幅でも 24 px の円。Clear・Cancel などの文字のボタン、入力の「First lines」「Records」、Several inputs の選択、Query・Subject の source の選択、Format Archive の source の選択は、どの幅でも 24 px 以上の高さ（WCAG 2.2 の 2.5.8）。(3) 「Make database」と PSI-BLAST の query file（MSA・PSSM）の「?」の説明が、パネルの左上ではなく、その行のすぐ下に開く。(4) Format Archive の貼り付けた ASN.1 は等幅の字（使っていた `--mono` が定義されておらず、ページの Inter になっていた）。数が並ぶ所と変わる所（Example の行、読み込み中の入力、record の番号、結果の Queries の行の長さと数、WindowMasker の counts の行、Graphic Summary の吹き出しの数）は桁の幅のそろった数字。(5) Query・Subject の subrange の帯に `--control-line` の枠（白の上で 3.53:1）。枠の内側で、その幅を px の端数まで使って位置を測るので、ドラッグで選んだ範囲はポインタの位置で始まり、ポインタの位置で終わる。(6) 動きを減らす設定では、ボタン・欄・drop zone・結果の行の変化の動きと押した時の縮みが無い。Windows のハイコントラストでは「?」と subrange の帯に文字の色の枠が付き、Graphic Summary の凡例の色は棒と、Dot Plot の凡例の色は線と同じまま。ページは明るい色で描くと宣言する（`color-scheme: light`。どのブラウザーでも見た目は変わらない）。(7) WindowMasker の Convert と Mask の「Counts file」：選べる counts が無い時は select が無いので、名前は「Choose file…」の名前の一部になる（それまでは無い select を指す label だった）。counts を置き換える確認の dialog は、消さない方の「Cancel」に focus を置いて開く（Enter で置き換えない）。狭い画面のタブは、それまでのとおり行の幅いっぱいに並ぶ（最初の版の、タブを中身の幅にする変更は、Search・Results・Tools の行の右を空けるので取らなかった）。
 - **2026-12-21（DW-59、線 WPUB。対応状況の印を外す）**：結果の見出し、Run details、道具の結果から「Not yet supported」の印と「Support status」の節を外した。理由と経緯は DW-59。残すのは 2 つ：Run details の先頭の、手元の subject の遺伝暗号による差の 1 文（「Approved exception: LOSAT translates the local subjects with -db_gencode 4. …」、出る検索は以前と同じ）と、engine の無い build の「Development build」。試験の記録（`docs/web/verification_cells.tsv`）はリポジトリに残し、画面では言わない。
 
+- **2026-12-21（線 WPUB、オフラインと更新、計画 DW-60）**：更新の知らせは起きたことと押すものだけ：「A new version of LOSAT is available.」「Update」と、取得の大きさ「Downloads 1.1 MB」（Example と同じ形）。押した後は最も重い帰結だけを言う（規則 3）：「The new version is ready. Reloading clears the inputs, options and results of this tab.」、検索中は「Reloading ends the running search and clears the inputs, options and results of this tab.」。失うものがなければ文も「Reload」も出さず読み込み直す。失敗は「LOSAT was not updated: <理由>.」。オフラインの状態は「Works offline」だけで、cache や Service Worker の語は出さない（規則 4）。読み上げは段階ごとに 1 回で、進み具合の数字は読まない。
+
 ## 5. 見た目
 
 保守者の指示（2026-11-02）「色とかボタンを gbdraw の GUI っぽく」「フォントも Inter で」。配置・節の順・言葉は NCBI のまま（§1〜§4）、色・字・部品の形は gbdraw の Web GUI（`gbdraw/web/index.html` の `--ui-*` と `css/tailwind.input.css` の `.btn` `.card` `.form-input`）に合わせる（`web/app/src/ui/styles.css` の `:root`）。
 
 | 要素 | gbdraw | LOSAT Web |
 |---|---|---|
-| 字 | Inter（同梱の woff2、Noto Sans JP が後ろ） | 同じ。`web/app/public/fonts/inter/`（latin・latin-ext の 400〜700、SIL OFL 1.1、`LICENSE.txt`）。CSP は `self` だけなので外部の font は読まない |
+| 字 | Inter（同梱の woff2、Noto Sans JP が後ろ） | 同じ。`web/app/src/ui/fonts/inter/`（latin・latin-ext の 400〜700、SIL OFL 1.1、`LICENSE.txt`。サイトでは `THIRD_PARTY_LICENSES_FONTS.txt`）。CSP は `self` だけなので外部の font は読まない |
 | 地と文字 | ページ `#eef2f6`、カード `#fff`、文字 `#1e293b` / `#334155`、薄い文字 `#64748b`、線 `#e2e8f0` / `#cbd5e1` | 同じ値（`--page` `--bg` `--fg` `--fg-2` `--muted` `--border` `--border-strong`） |
 | アクセント | 青 `#2563eb`、hover `#1d4ed8`、薄い青 `#eff6ff` | 同じ（`--accent` `--accent-hover` `--accent-bg`） |
 | カード | 角 12 px、1 px の線、薄い影 | NCBI の各ブロック（Enter Query Sequence …）、Run LOSAT の行、Algorithm parameters、Results がカード。Algorithm parameters の中は下の「Algorithm parameters の形」 |

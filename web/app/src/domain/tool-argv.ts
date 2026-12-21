@@ -149,6 +149,19 @@ function changedOptionsCount(params: readonly ToolParameterDescription[], values
 }
 
 /**
+ * Whether a tool's form has an option that differs from its default, or words in Additional options. Without the
+ * `description` of the tool, any value set counts.
+ */
+export function toolOptionsSet(values: FormValues, extra: string, description: ToolDescription | undefined): boolean {
+  if (extra.trim() !== '') return true;
+  return Object.entries(values).some(([flag, value]) => {
+    const param = description?.parameters.find((each) => each.flag === flag);
+    if (param !== undefined) return toolWrittenValue(param, value) !== undefined;
+    return value === true || (typeof value === 'string' && value.trim() !== '');
+  });
+}
+
+/**
  * Builds `['windowmasker', stageFlag, ...]` for validation, execution and display.
  * Throws for a word of `extra` that Additional options refuse (`pushExtraWords`).
  */

@@ -8,6 +8,7 @@ import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG, type SequenceKind } from 
 import {
   assembleSearchDirectory,
   chooseAgainMessage,
+  clearingNoTaxidExpansionHelps,
   databasePickKind,
   databaseTaxonomy,
   DB_HARD_MASK_FLAG,
@@ -23,7 +24,6 @@ import {
   isWindowMaskerTaxidActive,
   matchingDatabases,
   NO_TAXID_EXPANSION_FLAG,
-  NO_TAXID_EXPANSION_WM_CONFLICT,
   noMatchingDatabaseMessage,
   noTaxidExpansionConflicts,
   normalizeRunPath,
@@ -33,8 +33,11 @@ import {
   primaryBlastDbName,
   readingDatabaseMessage,
   rememberedPickKind,
+  windowMaskerTaxidBlockers,
+  windowMaskerTaxidConflictMessage,
 } from '../../src/domain/blast-db';
 import { commandWords, toShellCommand, userArgv } from '../../src/domain/argv';
+import { countsUrl } from '../../src/domain/counts';
 import { hspTable } from '../../src/domain/hsp-table';
 import { approvedDifference } from '../../src/domain/ncbi-difference';
 import { outfmtOption } from '../../src/domain/output-format';
@@ -652,6 +655,38 @@ describe('blast-db domain discovery & directory assembly', () => {
         filterFiles: { '-seqidlist': diskFile('s.txt', '1'), '-taxidlist': diskFile('t.txt', '9606'), '-ipglist': diskFile('i.txt', '1') },
       }),
     ).toEqual(['-seqidlist']);
+  });
+
+  it('names the database filters that -window_masker_taxid cannot stand beside, and offers to clear the flag only where that helps', () => {
+    const form = (
+      filterValues: Record<string, string | boolean>,
+      filterFiles: Record<string, unknown> = {},
+      over: { program?: 'blastn' | 'blastp'; subjectSource?: 'fasta' | 'database' } = {},
+    ) => windowMaskerTaxidBlockers({ program: 'blastn', subjectSource: 'database', ...over, database: { filterValues, filterFiles } });
+    const list = diskFile('t.txt', '9606');
+
+    expect(form({})).toEqual([]);
+    expect(form({ '-taxids': '9606' })).toEqual(['-taxids']);
+    expect(form({ '-negative_taxids': '9606' })).toEqual(['-negative_taxids']);
+    expect(form({}, { '-taxidlist': list })).toEqual(['-taxidlist']);
+    expect(form({}, { '-negative_taxidlist': list })).toEqual(['-negative_taxidlist']);
+    expect(form({ [NO_TAXID_EXPANSION_FLAG]: true })).toEqual([NO_TAXID_EXPANSION_FLAG]);
+    expect(form({ '-taxids': '9606', [NO_TAXID_EXPANSION_FLAG]: true })).toEqual(['-taxids', NO_TAXID_EXPANSION_FLAG]);
+    // Blank text is not on the command line; the other lists do not read the flag.
+    expect(form({ '-taxids': ' ', [NO_TAXID_EXPANSION_FLAG]: false }, { '-gilist': list, '-seqidlist': list, '-ipglist': list })).toEqual([]);
+    // The filters of the Database source stay in the form while a FASTA subject is searched, and other programs have no -window_masker_taxid.
+    expect(form({ '-taxids': '9606' }, {}, { subjectSource: 'fasta' })).toEqual([]);
+    expect(form({ '-taxids': '9606' }, {}, { program: 'blastp' })).toEqual([]);
+
+    expect(clearingNoTaxidExpansionHelps([NO_TAXID_EXPANSION_FLAG])).toBe(true);
+    expect(clearingNoTaxidExpansionHelps(['-taxids'])).toBe(false);
+    expect(clearingNoTaxidExpansionHelps(['-taxids', NO_TAXID_EXPANSION_FLAG])).toBe(false);
+    expect(windowMaskerTaxidConflictMessage([NO_TAXID_EXPANSION_FLAG])).toBe(
+      '-window_masker_taxid is incompatible with -no_taxid_expansion. Switch WindowMasker to Counts file (-window_masker_db) or clear -no_taxid_expansion.',
+    );
+    expect(windowMaskerTaxidConflictMessage(['-taxids', NO_TAXID_EXPANSION_FLAG])).toBe(
+      '-window_masker_taxid is incompatible with -taxids, -no_taxid_expansion. Switch WindowMasker to Counts file (-window_masker_db).',
+    );
   });
 });
 
@@ -1360,13 +1395,64 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     draft.setFile(WINDOW_MASKER_FLAG, undefined);
     draft.setField(WINDOW_MASKER_TAXID_FLAG, '562');
     await draft.idle();
-    expect(draft.readiness()).toBe(NO_TAXID_EXPANSION_WM_CONFLICT);
+    expect(draft.readiness()).toBe(windowMaskerTaxidConflictMessage([NO_TAXID_EXPANSION_FLAG]));
 
     // Clearing -no_taxid_expansion restores the normal WindowMasker taxid readiness check.
     setNoExp(false);
     await draft.idle();
     expect(draft.readiness()).toBe('Download the counts for 562.');
   });
+
+  it.each(['-taxids', '-negative_taxids', '-taxidlist', '-negative_taxidlist'])(
+    'does not run BLASTN -db with -window_masker_taxid beside %s, also with its counts, and runs with -window_masker_db',
+    async (flag) => {
+      const ctx = setup();
+      const { draft, coordinator } = ctx;
+      const setList = (on: boolean) =>
+        flag.endsWith('list')
+          ? draft.setDatabaseFilterFile(flag, on ? diskFile('t.txt', '9606\n') : undefined)
+          : draft.setDatabaseFilter(flag, on ? '9606' : '');
+      pasteQuery(draft);
+      await pickNucDb(draft);
+      draft.setField(WINDOW_MASKER_TAXID_FLAG, '562');
+      await draft.idle();
+      expect(draft.readiness()).toBe('Download the counts for 562.');
+      draft.setCounts(562, {
+        file: diskFile('wmasker.obinary', 'WM'),
+        origin: { kind: 'downloaded', taxid: 562, url: countsUrl(562), lastModified: 'Thu, 01 Oct 2026 08:00:00 GMT' },
+      });
+      await draft.idle();
+      expectReady(draft);
+
+      setList(true);
+      await draft.idle();
+      const message = `-window_masker_taxid is incompatible with ${flag}. Switch WindowMasker to Counts file (-window_masker_db).`;
+      expect(draft.readiness()).toBe(message);
+      expect(await draft.submit()).toEqual({ ok: false, message });
+      expect(ctx.runCalls).toHaveLength(0);
+
+      // -no_taxid_expansion beside the list changes neither: clearing it would not help.
+      draft.setDatabaseFilter(NO_TAXID_EXPANSION_FLAG, true);
+      await draft.idle();
+      expect(draft.readiness()).toBe(windowMaskerTaxidConflictMessage([flag, NO_TAXID_EXPANSION_FLAG]));
+      draft.setDatabaseFilter(NO_TAXID_EXPANSION_FLAG, false);
+      await draft.idle();
+      expect(draft.readiness()).toBe(message);
+
+      // Without the list the ID searches again; with it, the counts are named by their file.
+      setList(false);
+      await draft.idle();
+      expectReady(draft);
+      setList(true);
+      draft.setRepeats('file');
+      draft.setFile(WINDOW_MASKER_FLAG, diskFile('mg1655_u9.obinary', 'WM'));
+      await draft.idle();
+      expectReady(draft);
+      await submitAndWait(draft, coordinator);
+      expect(ctx.runCalls[0]!.argv).toEqual(expect.arrayContaining(['-window_masker_db', 'mg1655_u9.obinary', flag]));
+      expect(ctx.runCalls[0]!.argv).not.toContain(WINDOW_MASKER_TAXID_FLAG);
+    },
+  );
 
   it('lets engine validation refusal take precedence over missing counts when -window_masker_taxid conflicts with -no_taxid_expansion (WW4)', async () => {
     const { draft, engine } = setup();

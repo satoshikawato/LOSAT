@@ -316,11 +316,9 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
             SeqType::Protein => {
                 tally.check(db.x_protein_lengths(range.first_ordinal, end));
             }
-            // `x_nucleotide_check` takes one sequence.
-            SeqType::Nucleotide if range.len() == 1 => {
-                tally.check(db.x_nucleotide_check(range));
+            SeqType::Nucleotide => {
+                tally.check(db.check_nucleotide_search_block(range));
             }
-            SeqType::Nucleotide => {}
         }
     }
     // The header ranges that the searches visit before they report. A damaged count opens up to

@@ -10,7 +10,7 @@ const tty = { isatty: descriptor => require("tty").isatty(descriptor) };
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:114-127
 // NCBI opens a database file once for the process, and every thread reads it there. LOSAT does
-// the same with one descriptor (LOSAT/src/seqdb/file.rs: a seek and a read under a lock), so a
+// the same with one descriptor (LOSAT/src/seqdb/file.rs: positioned reads, `fd_pread`), so a
 // descriptor must name the same open file on every thread, as in the native process's table.
 // Node's WASI keeps its table in the instance (uvwasi), and each thread worker has its own, so a
 // descriptor that one thread opened was EBADF on the others (-db with 2 or more threads,

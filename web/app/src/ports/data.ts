@@ -1,13 +1,14 @@
 // Data port (plan §5.4, §5.6): sources and their record tables, the outputs of runs, and
 // the temporary storage that holds them. The implementation runs in the Data worker
 // (src/infra/data-worker), so every argument and result is structured-cloneable, except the
-// callback of `indexSource` (whose calls the worker's channel sends back, rpc.ts) and the sink
+// callback and the signal of `addSource` and `indexSource` (which the worker's channel carries, rpc.ts) and the sink
 // of `openRun`: the outputs of a run go to the sink that `openRun` returns
 // (losat/ports: run-output.ts), not through these methods. In the page, a sink posts each message
 // to the Data worker itself (data-worker/gateway.ts).
-import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput } from 'losat/domain';
-import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
-import type { DatasetRevision } from '../domain/dataset';
+import { failureName } from 'losat/domain';
+import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
+import type { HspRecord, InputCheck, RunOutputSink, SubjectScores } from 'losat/ports';
+import { OVER_MAX_FASTA, type DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import { withUnit } from '../domain/units';
 
@@ -33,6 +34,42 @@ export interface RunInput {
   readonly assembled?: boolean;
 }
 
+const INPUT_TOO_LARGE = 'InputTooLargeError';
+/** Why the inputs that a run joins cannot be one input of it. */
+export const INPUTS_TOO_LARGE = `These inputs together hold ${OVER_MAX_FASTA}`;
+
+/** An input, or the inputs that a run joins (`joined`), of more than MAX_FASTA_BYTES of text. */
+export class InputTooLargeError extends Error {
+  constructor(joined = false) {
+    super(
+      joined
+        ? `${INPUTS_TOO_LARGE} Choose Separate to search each input alone.`
+        : `This input holds ${OVER_MAX_FASTA}`,
+    );
+    this.name = INPUT_TOO_LARGE;
+  }
+}
+
+const INPUT_MEMORY = 'InputMemoryError';
+
+/** An input that the engine or the page has no memory for; very many records need it, below MAX_FASTA_BYTES too. */
+export class InputMemoryError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('This input needs more memory than the browser can give.', options);
+    this.name = INPUT_MEMORY;
+  }
+}
+
+/** Whether `error` is an InputTooLargeError; by its name, which it keeps on its way from the Data worker. */
+export function isInputOverLimit(error: unknown): boolean {
+  return failureName(error) === INPUT_TOO_LARGE;
+}
+
+/** Whether `error` says that an input is too large to be searched as FASTA in the browser, by its text or by the memory it needs. */
+export function isInputTooLarge(error: unknown): boolean {
+  return isInputOverLimit(error) || failureName(error) === INPUT_MEMORY;
+}
+
 export interface DatasetStore {
   /**
    * Keeps a reference to `file`. Its bytes are read with `File.slice` when needed and are
@@ -40,16 +77,29 @@ export interface DatasetStore {
    * by the engine's decoders (losat/ports: inflate.ts) and kept under its name without the suffix; its ref
    * carries that name and the inflated size. A file whose bytes are not what its name says is
    * refused with the engine's sentence.
+   *
+   * With `reader`, a compressed file is scanned in the pass that inflates it, and the next `indexSource` of the source with
+   * that reader answers from it at once, its error included. `onRead` is told, after each range of the compressed file, how
+   * many of the file's own bytes have been read and its size. `signal` ends the reading at its next range.
+   *
+   * Rejects with InputTooLargeError for more than MAX_FASTA_BYTES of text: a plain file before any byte is read, a
+   * compressed one as soon as that many bytes have come out of it.
    */
-  addSource(file: File): Promise<SourceRef>;
+  addSource(file: File, reader?: FastaReader, onRead?: (read: number, size: number) => void, signal?: AbortSignal): Promise<SourceRef>;
   /**
    * Builds the record table of a source with the index scan of the engine's reader `reader` (its
    * program, role and data loaders), with the kind that each record's residues suggest. `onRead` is
    * told, after each range of the source that the scan has taken, how many bytes it has taken and the
    * source's size; never after the call has settled. Rejects with the reader's error, or its refusal
-   * in the CLI's words.
+   * in the CLI's words, and with InputMemoryError when the records need more memory than there is. `signal` ends the reading
+   * at its next range.
    */
-  indexSource(sourceId: string, reader: FastaReader, onRead?: (read: number, size: number) => void): Promise<DatasetRevision>;
+  indexSource(
+    sourceId: string,
+    reader: FastaReader,
+    onRead?: (read: number, size: number) => void,
+    signal?: AbortSignal,
+  ): Promise<DatasetRevision>;
   /** A new revision of the same record table that leaves out the records `excluded`. */
   reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision>;
   /**
@@ -59,17 +109,24 @@ export interface DatasetStore {
    * keeps CR so NCBI's line reader stays in CR mode, line WQA's D17). `records` comes from
    * the revisions' record tables without rescanning `bytes`; when assembled from multiple
    * sources or a record selection, `assembled` is true so the engine's `register` may report
-   * its own reading if line-reader state across parts changes what it reads.
+   * its own reading if line-reader state across parts changes what it reads. Rejects with InputTooLargeError when the parts
+   * hold more than MAX_FASTA_BYTES together: before any byte is read, or once they are read when only the newlines added
+   * between them pass it.
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
    * The engine's reading of the run input of the revisions with the reader `reader` (its program,
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;
-   * rejects only when the check itself cannot run.
+   * rejects only when the check itself cannot run: with InputMemoryError when the input needs more memory than there is.
    */
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
   /** The first `maxBytes` bytes of a source, for its preview. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
+  /**
+   * The first `maxBytes` bytes of the text of a file that is no source (one that addSource refused as too large): of a
+   * compressed file, what its start inflates to; no more of the file is read.
+   */
+  previewFile(file: File, maxBytes: number): Promise<Uint8Array>;
   /**
    * Forgets a source and every revision of it, giving back their memory; later calls that
    * name them reject as for an unknown id. The caller drops only what no one uses
@@ -90,7 +147,23 @@ export interface ResultSetRef {
    * and 2026-11-20).
    */
   readonly failed: readonly FailedOutput[];
+  /**
+   * Why the run's archive (stream 13, `archiveOutput` of domain/output-format.ts) is not stored, where the run opened
+   * one and lost it; absent where it is stored, or the run opened none. The run keeps its other outputs.
+   */
+  readonly archiveLost?: ArchiveLoss;
+  /**
+   * The bytes of the run's archive (stream 13) where the run stored it; absent where it opened none, or lost it
+   * (`archiveLost`). An archive of no bytes is none (`archiveOf`, application/run-kept.ts).
+   */
+  readonly archiveByteLength?: number;
 }
+
+/**
+ * Why a run's archive is not stored: the storage was full (it is dropped first, so that the run keeps the outputs that
+ * dev keeps), or the engine discarded it, with where its error is (its signal of stream 9, docs/web/abi_v2.md §5).
+ */
+export type ArchiveLoss = { readonly reason: 'storage-full' } | { readonly reason: 'failed'; readonly error: OutputPlace };
 
 /** An output that a run could not write, and where its error is (`ResultSetRef.failed`). */
 export interface FailedOutput {
@@ -120,11 +193,13 @@ export interface StoredResultsCheck {
  */
 export interface RunStore {
   /**
-   * Stages a run that writes `outputs` (`runOutputs` of its argv; the formats that every run
-   * writes always) and returns the sink that its engine writes to. An output that the run
-   * does not write fails it at the commit.
+   * Stages a run that writes `outputs` (`runStreams` of its argv, domain/output-format.ts: its outputs and its archive;
+   * the formats that every run writes always) and returns the sink that its engine writes to. A stream that the run
+   * did not open fails it as the engine writes it; an output that the run does not write fails it at the commit.
+   * Where the storage runs out, the run's archive (stream 13) is dropped first and the run goes on without it
+   * (`ResultSetRef.archiveLost`).
    */
-  openRun(runId: string, outputs?: readonly RunOutput[]): Promise<RunOutputSink>;
+  openRun(runId: string, outputs: readonly StoredOutput[]): Promise<RunOutputSink>;
   /**
    * Waits for the `end` of the run's output and commits it. Rejects, and discards the run,
    * if the output is incomplete or the storage ran out (the error then says so).
@@ -143,7 +218,14 @@ export interface RunStore {
    * that is not staged.
    */
   keepFailedRun(runId: string): Promise<KeptRun | undefined>;
-  readOutput(runId: string, output: RunOutput): Promise<Uint8Array>;
+  /** One output of a committed run, or its archive (stream 13) where the run stored it. */
+  readOutput(runId: string, output: StoredOutput): Promise<Uint8Array>;
+  /**
+   * One output of a committed run, or its archive, as a `File` named `fileName` of media type `type`: the store's file
+   * (OPFS: on the disk), not a copy of its bytes, as `getToolOutputFile` gives a tool run's (blast_formatter reads the
+   * archive from it: `Coordinator.getArchiveFile`).
+   */
+  getOutputFile(runId: string, output: StoredOutput, fileName: string, type: string): Promise<File>;
   /** Bytes [start, end) of one output of a committed run (an HSP's row or section). */
   readOutputRange(runId: string, output: RunOutput, start: number, end: number): Promise<Uint8Array>;
   readHits(runId: string): Promise<readonly HspRecord[]>;
@@ -153,6 +235,8 @@ export interface RunStore {
    * UI thread as objects (design §10.2).
    */
   readHitTable(runId: string): Promise<HspTable>;
+  /** The values of NCBI's description table of each query and subject (and round) of a committed run's HSP records. */
+  readSubjectScores(runId: string): Promise<readonly SubjectScores[]>;
   readDiagnostics(runId: string): Promise<string>;
   deleteRun(runId: string): Promise<void>;
   /**
@@ -235,10 +319,13 @@ export interface ToolOutputsSummary {
 export type ToolOutputCommand =
   | { readonly id: number; readonly op: 'stdout'; readonly bytes: Uint8Array }
   | { readonly id: number; readonly op: 'stderr'; readonly bytes: Uint8Array }
-  | { readonly id: number; readonly op: 'open'; readonly key: string; readonly name: string }
+  /** Without `name`, the file's name comes with its `close` (a file of the run's directory: losat's `ToolDirectoryFileSink`). */
+  | { readonly id: number; readonly op: 'open'; readonly key: string; readonly name?: string }
   | { readonly id: number; readonly op: 'write'; readonly key: string; readonly offset: number; readonly bytes: Uint8Array }
   | { readonly id: number; readonly op: 'truncate'; readonly key: string; readonly length: number }
-  | { readonly id: number; readonly op: 'close'; readonly key: string }
+  | { readonly id: number; readonly op: 'close'; readonly key: string; readonly name?: string }
+  /** The run removed the file: its bytes go, and it is none of the run's outputs. */
+  | { readonly id: number; readonly op: 'drop'; readonly key: string }
   | { readonly id: number; readonly op: 'commit' }
   | { readonly id: number; readonly op: 'discard' };
 
@@ -247,8 +334,12 @@ export type ToolOutputReply =
   | { readonly id: number; readonly ok: false; readonly error: { readonly name: string; readonly message: string } };
 
 export interface ToolRunStore {
-  /** Stages a tool run in session storage (`tmp/`), whose outputs `toolOutput` writes. */
-  openToolRun(runId: string): Promise<void>;
+  /**
+   * Stages a tool run in session storage (`tmp/`), whose outputs `toolOutput` writes. With `madeFrom`, the run is
+   * blast_formatter making an output from the archive of that committed search run (WUX-3 design §5.3): its outputs are
+   * kept among the search run's, and go with it (`deleteRun` of the search run).
+   */
+  openToolRun(runId: string, madeFrom?: string): Promise<void>;
   /**
    * Runs a command of staged tool run `runId` (ToolStorageSink), after the run's earlier commands, and answers it; a run that
    * is not staged answers with an error. The command's `bytes` are the gateway's from the call on: the Data worker's client
@@ -261,9 +352,10 @@ export interface ToolRunStore {
   getToolOutputFile(runId: string, key: string, fileName: string): Promise<File>;
   /**
    * Inflates a compressed file (`.gz`, `.bz2`, `.zst`) directly into session OPFS (`tmp/`) and returns
-   * an OPFS-backed `File` under its plain name. A plain file is returned as-is without copying.
+   * an OPFS-backed `File` under its plain name. A plain file is returned as-is without copying. `signal` ends the reading at
+   * its next range, and nothing of the file is kept.
    */
-  inflateToSessionFile(file: File): Promise<SessionFileRef>;
+  inflateToSessionFile(file: File, signal?: AbortSignal): Promise<SessionFileRef>;
   /** Drops a session file created by `inflateToSessionFile`. Unknown tokens are ignored. */
   dropSessionFile(token: string): Promise<void>;
 }

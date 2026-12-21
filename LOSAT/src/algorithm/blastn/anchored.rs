@@ -84,14 +84,17 @@ impl AnchoredSequences<'_> {
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
-    /// A `-subject` record read with `-parse_deflines` that is the query's record
-    /// (`subject_is_query_record`), or a database sequence for which the scope of the query finds
-    /// the query's own Bioseq (`pairwise::Rows::found_at`, line RG item X7-3).
+    /// A `-subject` record read with `-parse_deflines` that is the query's record, or for which
+    /// the scope of the query finds the query's own Bioseq (`subject_is_query_record`, line RG-XT
+    /// item X7-6), or a database sequence for which it finds the query's own Bioseq
+    /// (`pairwise::Rows::found_at`, line RG item X7-3).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         match self.names {
             SubjectNames::Records(records) => {
                 match (self.queries.get(q_idx), records.get(s_idx as usize)) {
-                    (Some(query), Some(subject)) => subject_is_query_record(query, subject),
+                    (Some(query), Some(subject)) => {
+                        subject_is_query_record(query, subject, self.found_at(q_idx, s_idx))
+                    }
                     _ => false,
                 }
             }
@@ -118,12 +121,18 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
+    /// The subject's searched letters at the record positions `from..=to`, read back by the start
+    /// of its `-subject_loc` interval; a found query's Bioseq, whole, at the record positions
+    /// themselves (line WUX item D-59-1, as `pairwise::found_rows_into`).
     fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let found = self
             .found_at(q_idx, s_idx)
             .map(|(found, _)| found.letters());
+        let shift = self
+            .rows
+            .subject_placement(q_idx, s_idx, self.subject_placements)
+            .map_or(0, |placement| placement.offset);
         let s_idx = s_idx as usize;
-        let shift = self.subject_placements.offset(s_idx);
         let len = found.map_or_else(|| self.subjects.len(s_idx), <[u8]>::len);
         let end = (to as usize + 1 - shift).min(len);
         let start = (from as usize - shift).min(end);
@@ -174,9 +183,12 @@ impl ReportSequences for AnchoredSequences<'_> {
                     out,
                 )
             }
-            SubjectNames::Records(records) => {
-                record_label(&records[s_idx as usize], self.show_gis, out)
-            }
+            // A `-subject` record: the found query's record where the scope of the query finds
+            // one (line RG-XT item X7-6), else its own ids.
+            SubjectNames::Records(records) => match self.found.record(q_idx, s_idx) {
+                Some(found) => found.anchored_label(out),
+                None => record_label(&records[s_idx as usize], self.show_gis, out),
+            },
         }
     }
 

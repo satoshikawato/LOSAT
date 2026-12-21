@@ -32,7 +32,10 @@ export interface Inflation {
 }
 
 export interface FileInflater {
-  /** The inflation of the file named `name`, whose bytes go to `sink`, or undefined when the name is plain. */
+  /**
+   * The inflation of the file named `name`, whose bytes go to `sink`, or undefined when the name is plain. It may wait until
+   * another inflation has ended, so every one that is opened is ended, or cancelled.
+   */
   open(name: string, sink: InflatedSink): Promise<Inflation | undefined>;
 }
 

@@ -19,7 +19,7 @@ use crate::algorithm::tblastx::lookup::{
     BlastAaLookupTable, XCell, XHit, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::report::pairwise::PairwiseHit;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:817-826
@@ -362,21 +362,23 @@ pub(super) fn x_scan_two_hit_ranges<T, F>(
 /// subject)): the lower-case runs of the subject's record (record coordinates, inclusive) that
 /// meet the closed range `[offset, end]` of one of the query's HSPs with it in the searched letters
 /// (the end is one past the HSP): with `-subject_loc` the two coordinates differ by the interval's
-/// start, so a run is kept by where it would lie in the interval and shown where it lies in the
-/// record. A `-db` subject has no records here: a masked database search's masks are
-/// `db_mask_search::shown_db_subject_masks`'s. The outfmt 0 rows show them
-/// (`set_row_masks`), the query-anchored reports map them to their columns
+/// start where the remap moves the pair (`Placements::remap_offset` of `(placements, kept)`, line
+/// WUX item D-59-3), so a run is kept by where it would lie in the interval and shown where it
+/// lies in the record; a pair that the remap keeps has its HSP at the searched coordinates, which
+/// its rows read from the record's own start (the found Bioseq). A `-db` subject has no records
+/// here: a masked database search's masks are `db_mask_search::shown_db_subject_masks`'s. The
+/// outfmt 0 rows show them (`set_row_masks`), the query-anchored reports map them to their columns
 /// (`report::query_anchored`).
 #[cold]
 #[inline(never)]
 pub(super) fn x_subject_masks(
     hits: &[PairwiseHit],
     subject_records: &[FastaRecord],
-    placements: &Placements,
+    (placements, kept): (&Placements, &KeptSearched),
 ) -> HashMap<(u32, u32), Vec<(i32, i32)>> {
     let mut hsp_ranges: HashMap<(u32, u32), Vec<(i32, i32)>> = HashMap::new();
     for hit in hits {
-        let shift = placements.offset(hit.hit.s_idx as usize);
+        let shift = placements.remap_offset(kept, hit.hit.q_idx as usize, hit.hit.s_idx as usize);
         hsp_ranges
             .entry((hit.hit.q_idx, hit.hit.s_idx))
             .or_default()

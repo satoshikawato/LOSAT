@@ -13,7 +13,7 @@ name: Web visit counter deploy
 #    and checks the live route (check_visit_counter.mjs, which never posts a valid event).
 #
 # Required repository secrets for `production` (those of web-deploy.yml):
-#   - `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit, Account Settings: Read, and for the zone losat.app
+#   - `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit, Account Settings: Read, and for the zone `losat.app`
 #     Workers Routes: Edit)
 #   - `CLOUDFLARE_ACCOUNT_ID`
 # The Worker's own two secrets, GA4_MEASUREMENT_ID and GA4_API_SECRET, are set in Cloudflare and never here.

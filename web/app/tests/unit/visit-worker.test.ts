@@ -59,7 +59,7 @@ describe('the visit counter', () => {
     expect(Object.fromEntries(outgoing.headers)).toEqual({ 'cf-connecting-ip': '2a06:98c0:3600::103', 'content-type': 'application/json' });
     expect(await outgoing.json()).toEqual({
       client_id: CLIENT,
-      non_personalized_ads: true,
+      consent: { ad_user_data: 'DENIED', ad_personalization: 'DENIED' },
       events: [{ name: 'app_visit', params: { release_id: RELEASE } }],
     });
   });

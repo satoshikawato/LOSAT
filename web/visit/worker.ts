@@ -73,7 +73,7 @@ async function readBody(request: Request): Promise<string | undefined> {
   }
 }
 
-/** The Measurement Protocol request of an event: its IDs, and nothing of the visitor's request. */
+/** The Measurement Protocol request of an event: its IDs, no use for advertising, and nothing of the visitor's request. */
 function measurementRequest(event: VisitEvent, measurementId: string, apiSecret: string): Request {
   const query = new URLSearchParams({ measurement_id: measurementId, api_secret: apiSecret });
   return new Request(`${MEASUREMENT_PROTOCOL_URL}?${query}`, {
@@ -81,7 +81,7 @@ function measurementRequest(event: VisitEvent, measurementId: string, apiSecret:
     headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': WORKER_ADDRESS },
     body: JSON.stringify({
       client_id: event.client,
-      non_personalized_ads: true,
+      consent: { ad_user_data: 'DENIED', ad_personalization: 'DENIED' },
       events: [{ name: 'app_visit', params: { release_id: event.release } }],
     }),
   });

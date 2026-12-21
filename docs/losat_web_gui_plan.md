@@ -583,7 +583,7 @@ NCBI BLAST+（oracle） ─[既存の認証]─► ネイティブ LOSAT の凍�
 | 項目 | 決める時点 |
 |---|---|
 | program の表示名（BLASTN 系か、LOSATN 系か、併記か） | 決定（2026-10-06、DW-21：BLASTN 系。2026-11-02、DW-32：呼び方は mode） |
-| GA4 の方式（(a) iframe か、(b) Measurement Protocol への転送か） | S16 |
+| GA4 の方式（(a) iframe か、(b) Measurement Protocol への転送か） | 決定（2026-12-21：(b)。[docs/web/analytics.md](web/analytics.md)） |
 | §2.3 の閾値（取消の後の再準備、描画件数） | 取消の後の再準備は決定（DW-22：1 秒、S17 で対応規模の最大の入力で測り直す）。描画件数は S13 の実測の後 |
 | instance を作り直す条件 | 決定（S09：検索の後の linear memory が 512 MiB 以上。§5.5） |
 | セッションファイルに候補とメモを含めるか | S15 の前 |

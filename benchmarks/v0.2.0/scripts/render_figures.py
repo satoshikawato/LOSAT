@@ -247,8 +247,12 @@ def fmt_mem_share(losat_mib: float, base_mib: float, compact: bool = False) -> s
     """LOSAT's memory as a share of the baseline (DECISIONS 26 Q1=A): `44% (1/2.3)`, compact `1/2.3`.
 
     At or above the baseline there is no `1/N` form (`1/0.9` would read as a reduction): the percent alone (`101%`).
+    From 99.5 to 100.5 the percent alone with one decimal, in every form (`99.9%`, `100.4%`): whole percents would
+    write a smaller and a larger share alike, and `1/1.00` says nothing.
     """
     pct = 100.0 * losat_mib / base_mib
+    if 99.5 <= pct <= 100.5:
+        return f"{pct:.1f}%"
     if losat_mib >= base_mib:
         return fmt_pct(pct)
     frac = fmt_frac(base_mib / losat_mib)
@@ -600,14 +604,19 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     max_pct_red = float(max_mem_r["mem_reduction"])
 
     def _share(pct: float, red: float) -> str:
-        """`44% (1/2.3)` from the row's mem_reduction; at or above BLAST+ the percent alone (as fmt_mem_share)."""
-        return f"{fmt_pct(pct)} ({fmt_frac(red)})" if pct < 100.0 else fmt_pct(pct)
+        """`44% (1/2.3)` from the row's mem_reduction; near, at or above BLAST+'s the percent alone (fmt_mem_share)."""
+        return f"{fmt_pct(pct)} ({fmt_frac(red)})" if pct < 99.5 else fmt_mem_share(pct, 100.0)
 
     # b: a row at or above BLAST+'s memory runs past 100 % (draw_shrink_mem_bar); its label moves right of the bar, the
     # axis grows to hold it, and the legend gains the `over` row, as in Fig 2.
     mem_pcts = [100.0 * float(r["losat_rss_mib"]) / float(r["ncbi_rss_mib"]) for r in std16 + util]
-    # A utility can have several workload rows (makeblastdb on 16S and on GRCh38); the title counts utilities.
-    n_util = len(dict.fromkeys(r["label"] for r in util))
+    # The title names each utility program once: one can have several rows (`makeblastdb (nucl)`, `makeblastdb (prot)`).
+    measured = _and_list([f"all {len(std16)} search modes measured", *dict.fromkeys(_base_tool(r["label"]) for r in util)])
+    lo_txt, hi_txt = (f"{fmt_fold(float(r['speedup']))} ({r['label']})" for r in (slow_r, fast_r))
+    if float(slow_r["speedup"]) >= 1.0:
+        speed_txt = f"16-thread wall time: {lo_txt} to {fmt_fold(float(fast_r['speedup']))} faster ({fast_r['label']})"
+    else:
+        speed_txt = f"At 16 threads LOSAT runs at {lo_txt} to {hi_txt} the speed of BLAST+"
     any_over = max(mem_pcts) >= 100.0
     better = not any_over and all(float(r["speedup"]) >= 1.0 for r in std + util)
     same_output = all(r["parity"] in FIG1_SAME_OUTPUT for r in std)
@@ -618,8 +627,8 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     fig = new_fig((13.4, base_h), theme)
     add_header(
         fig,
-        f"LOSAT v{need_meta(meta, 'losat_version', 'fig1')} {'outperforms' if better else 'vs'} NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} across all {len(std16)} search modes and {n_util} utilities",
-        f"16-thread wall time: {fmt_fold(float(slow_r['speedup']))} ({slow_r['label']}) to {fmt_fold(float(fast_r['speedup']))} faster ({fast_r['label']})  \u00b7  "
+        f"LOSAT v{need_meta(meta, 'losat_version', 'fig1')} {'outperforms' if better else 'vs'} NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} in {measured}",
+        f"{speed_txt}  \u00b7  "
         f"Peak memory: {_share(min_pct, min_pct_red)} to {_share(max_pct, max_pct_red)} of BLAST+"
         + ("  \u00b7  Same output as BLAST+ in every search" if same_output else ""),
         theme,
@@ -700,8 +709,12 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             r16, r1 = by_kt[(str(item), 16)], by_kt[(str(item), 1)]
             s16, s1 = float(r16["speedup"]), float(r1["speedup"])
             ax_s.plot([1.0, max(s16, s1)], [yv, yv], color=theme["losat_soft"], linewidth=2.2, solid_capstyle="butt", zorder=3)
-            ax_s.scatter([s1], [yv], marker="o", s=38, facecolors=theme["surface"], edgecolors=theme["losat"], linewidths=1.6, zorder=4)
+            # The 1t ring is filled under the 16t dot and outlined above it, with a surface-coloured edge around the
+            # outline: where the two speedups are close, both marks show (a dot inside a ring).
+            ax_s.scatter([s1], [yv], marker="o", s=38, color=theme["surface"], linewidths=0, zorder=4)
             ax_s.scatter([s16], [yv], marker="o", s=48, color=theme["losat"], zorder=5)
+            for col, lw in ((theme["surface"], 3.2), (theme["losat"], 1.6)):
+                ax_s.scatter([s1], [yv], marker="o", s=38, facecolors="none", edgecolors=col, linewidths=lw, zorder=6)
             ends.append((max(s16, s1), draw_two_lines(
                 ax_s, max(s16, s1, 1.0), yv, f"{fmt_fold(s16)} (16t)  \u00b7  {fmt_fold(s1)} (1t)",
                 f"16t: {fmt_sec(float(r16['losat_wall_s']))} vs {fmt_sec(float(r16['ncbi_wall_s']))}", theme, dx=lbl_gap)))
@@ -730,7 +743,7 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     ax_s.set_xlim(x_lo, x_hi)
     ax_s.axvspan(1.0, x_hi, color=theme["zone"], alpha=0.55, zorder=0)
     ax_s.axvline(1.0, color=theme["ref"], linewidth=1.15, zorder=2)
-    ax_s.set_xlabel("Faster \u2192   Wall-time speedup (BLAST+ \u00f7 LOSAT)", fontsize=7.8, color=theme["ink2"], labelpad=4)
+    ax_s.set_xlabel("Faster \u2192   Wall-time speedup (BLAST+ \u00f7 LOSAT, log)", fontsize=7.8, color=theme["ink2"], labelpad=4)
     add_panel(ax_s, "a", "Speedup at 16 threads (16t) and 1 thread (1t)", theme, y=y_panel, sub=grey)
 
     def _runs_summary(rows_t: list[dict[str, str]]) -> str:
@@ -741,7 +754,7 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             by_pair[(int(r["losat_runs"]), int(r["ncbi_runs"]))].append(r["label"])
         main_pair = max(by_pair, key=lambda k: len(by_pair[k]))
         lo_m, nc_m = main_pair
-        head = plural(lo_m, "run") if lo_m == nc_m else f"{lo_m} LOSAT / {nc_m} NCBI"
+        head = ("one run each" if lo_m == 1 else f"{lo_m} runs") if lo_m == nc_m else f"{lo_m} LOSAT / {nc_m} NCBI"
         excs = []
         for pair, lbls in sorted(by_pair.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             if pair == main_pair:
@@ -758,7 +771,8 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     std1 = [r for r in std if int(r["threads"]) == 1]
     util_runs = [{"label": f"{r['label']}, {r['short_desc']}", "losat_runs": r["runs"], "ncbi_runs": r["runs"]} for r in util]
     if len({(r["losat_runs"], r["ncbi_runs"]) for r in std}) == 1:
-        runs_txt = f"medians of {_runs_summary(std + util_runs)}"
+        runs_txt = _runs_summary(std + util_runs)
+        runs_txt = f"from {runs_txt}" if runs_txt.startswith("one run") else f"medians of {runs_txt}"
     else:
         runs_txt = f"medians; at 16t: {_runs_summary(std16)}; at 1t: {_runs_summary(std1)}; utilities: {_runs_summary(util_runs)}"
 
@@ -1072,9 +1086,12 @@ MODE_MARKER = {"megablast": "o", "blastp": "D", "blastx": "s"}  # a, b mode shap
 # Footer words for thread_scaling.tsv series_source (schema: `tier1` = D3 + Suite A search-case rows, the runs of the
 # other panels: no words; `standard_grid` = committed dev scaling runs); an unknown source stops the render.
 FIG3_SERIES_SOURCE_WORDS = {"tier1": "", "standard_grid": "standard benchmark runs"}
-# How busy the processor was during the `tier1` thread series (MAN DECISIONS 58; the core counts are the harness's).
-FIG3_TIER1_LOAD_WORDS = ("In e, f the {who}runs at {mid} threads went side by side with other searches on the same processor, so that "
-                         "about as many cores were busy (up to 17 of 32) as during the runs at {ends} threads.")
+# How busy the 32-core processor was during the `tier1` thread series: run_set of thread_scaling.tsv -> threads -> least
+# and most busy cores, the run's own included. Each is a mean over one counted run, of the machine's one-a-minute CPU log
+# (which counts every program on the processor); nine modes, both programs, all counted runs (MAN DECISIONS 64).
+FIG3_LOAD_CORES: dict[str, dict[int, tuple[int, int]]] = {
+    "tier1_v22@6739af03d": {1: (1, 28), 2: (11, 19), 4: (12, 23), 8: (11, 18), 16: (7, 16)},
+}
 FIG3_TICK_FS = 7.2  # tick labels of every panel of Fig 3
 # Panels e and f of Fig 3, in inches: title baseline to the first row's panels, panel height, gap between two rows of
 # panels (it holds the mode names), panel foot to the foot of the `Threads` label, gap between two columns, e to f.
@@ -1084,6 +1101,7 @@ FIG3_THREAD_ROW_GAP_IN = 0.30
 FIG3_THREAD_FOOT_IN = 0.36
 FIG3_THREAD_COL_GAP_IN = 0.12
 FIG3_THREAD_GROUP_GAP_IN = 0.40
+FIG3_SHARE_HEAD_PT = 18.0  # f: height of the free strip for `at 16 threads: 1/70` in each panel's top left corner
 
 
 def fmt_count(v: float) -> str:
@@ -1443,6 +1461,10 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
 
     ends = set()
     end_items: list[LabelItem] = []
+    ends_at: dict[int, int] = defaultdict(int)  # disk_bytes of a labelled line end -> families that end there
+    for rs in fams.values():
+        if ok := [r for r in rs if both_ok(r)]:
+            ends_at[int(ok[-1]["disk_bytes"])] += 1
     for (fam, mode), rs in fams.items():
         mk = MODE_MARKER.get(mode, "o")
         for arm, key in (("ncbi", kn), ("losat", kl)):
@@ -1485,7 +1507,9 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
         if pair:  # line-end label at the largest subset with both arms ok
             e = pair[-1]
             yn, yl = float(e[kn]), float(e[kl])
-            end_items.append((fmt_mem_share(yl, yn, compact=True) if is_mem else fmt_fold(yn / yl),
+            # Families that end at the same database can end on the same spot, so their labels name the mode.
+            whose = f"{mode} " if ends_at[int(e["disk_bytes"])] > 1 else ""
+            end_items.append((whose + (fmt_mem_share(yl, yn, compact=True) if is_mem else fmt_fold(yn / yl)),
                               end_label_spots(float(e["disk_bytes"]), yn, yl), dict(fontsize=7.6, fontweight="bold", color=lo_c, zorder=7), own))
     groups: dict[int, list[dict[str, str]]] = defaultdict(list)
     for r in pts:
@@ -1582,8 +1606,8 @@ def _fig3_query_panel(fig: plt.Figure, rect_t: list[float], rect_r: list[float],
         own = [(float(int(q["n_queries"])), float(q[f"{a}_rss_mib"])) for q in rows for a in ("ncbi", "losat") if q[f"{a}_status"] == "ok"]
         place_labels(ax_r, [(fmt_mem_share(ll, ln, compact=True), end_label_spots(float(r["n_queries"]), ln, ll),
                              dict(fontsize=7.4, fontweight="bold", color=lo_c), own)], theme)
-    ax_t.set_ylabel("Wall time (s)", fontsize=7.4, color=theme["ink2"])
-    ax_r.set_ylabel("Peak memory", fontsize=7.4, color=theme["ink2"])
+    ax_t.set_ylabel("Wall time (s, log)", fontsize=7.4, color=theme["ink2"])
+    ax_r.set_ylabel("Peak memory (log)", fontsize=7.4, color=theme["ink2"])
     r0 = rows[0]
     ax_r.set_xlabel(f"Query sequences ({fmt_count(min(qs))}\u2013{fmt_count(max(qs))}, nested; log)", fontsize=7.6, color=theme["ink2"])
     add_panel(ax_t, letter, f"Query volume: {r0['series_label']}", theme, y=1.06, sub=f"{r0['threads']} threads, warm cache")
@@ -1654,7 +1678,13 @@ def _fig3_thread_panels(fig: plt.Figure, thr: list[dict[str, str]], t_modes: lis
                     ax.annotate(f"{name} {fmt_fold(speed[m][arm][-1])}", xy=(0.0, 1.0), xycoords="axes fraction", xytext=(4.0, -3.0 - 9.6 * k),
                                 textcoords="offset points", ha="left", va="top", fontsize=7.2, fontweight=w, color=c)
             else:
-                set_mem_log_y(ax, min(all_rss) / 1.8, max(all_rss) * 2.6, theme, fs=FIG3_TICK_FS)
+                # The top FIG3_SHARE_HEAD_PT of the panel stay free of points for the share of the last thread count.
+                lo_y = min(all_rss) / 1.8
+                hi_y = lo_y * (max(all_rss) / lo_y) ** (1.0 / (1.0 - FIG3_SHARE_HEAD_PT / (72.0 * FIG3_THREAD_PANEL_IN)))
+                set_mem_log_y(ax, lo_y, hi_y, theme, fs=FIG3_TICK_FS)
+                ax.annotate(f"at {plural(xs[-1], 'thread')}: {fmt_mem_share(rss[m]['losat'][-1], rss[m]['ncbi'][-1], compact=True)}",
+                            xy=(0.0, 1.0), xycoords="axes fraction", xytext=(4.0, -3.0), textcoords="offset points",
+                            ha="left", va="top", fontsize=7.2, fontweight="bold", color=lo_c)
             style_xy_grid(ax, theme, lw=0.55)
             ax.grid(False, axis="x")
             ax.set_xticks(t_all)
@@ -1668,11 +1698,6 @@ def _fig3_thread_panels(fig: plt.Figure, thr: list[dict[str, str]], t_modes: lis
                 ax.set_ylabel("Speedup (log)", fontsize=7.8, color=theme["ink2"])
             else:
                 ax.set_ylabel("Peak memory (log)", fontsize=7.8, color=theme["ink2"])
-            if letter == "f":
-                yn, yl = rss[m]["ncbi"][-1], rss[m]["losat"][-1]
-                own = [(float(x), y) for a in ("ncbi", "losat") for x, y in zip(xs, rss[m][a])]
-                place_labels(ax, [(fmt_mem_share(yl, yn, compact=True), end_label_spots(float(xs[-1]), yn, yl),
-                                   dict(fontsize=7.6, fontweight="bold", color=lo_c, zorder=7), own)], theme)
         y_foot = y_title - _fig3_thread_group_in(len(t_modes))
         fig.text((x0 + x1) / 2.0, y_foot / fh, "Threads (log)", fontsize=7.6, va="bottom", ha="center", color=theme["ink2"])
 
@@ -1684,6 +1709,29 @@ def fig3_builds_text(panels: list[tuple[str, list[dict[str, str]], str]]) -> str
     if len({b for _n, bs, _w in panels for b in bs}) == 1 and not any(w for _n, _b, w in panels):
         return f"LOSAT build {panels[0][1][0]}"
     return "LOSAT builds: " + "; ".join(f"{name} {', '.join(bs)}{f' ({w})' if w else ''}" for name, bs, w in panels)
+
+
+def fig3_load_text(thr: list[dict[str, str]]) -> str:
+    """What else ran on the processor during the `tier1` runs of e, f (FIG3_LOAD_CORES), for the thread counts drawn. A
+    thread count had the processor to itself when no more cores were busy than it has threads. A run set (or a thread
+    count) without numbers: no words, a note on stderr."""
+    tier1 = [r for r in thr if r["series_source"] == "tier1"]
+    drawn = sorted({(r["run_set"], int(r["threads"])) for r in tier1})
+    if unknown := sorted({rs for rs, t in drawn if t not in FIG3_LOAD_CORES.get(rs, {})}):
+        print(f"fig3: FIG3_LOAD_CORES lacks {', '.join(unknown)} (or one of its thread counts); the footer does not say how busy "
+              "the processor was", file=sys.stderr)
+        return ""
+    most = {t: max(FIG3_LOAD_CORES[rs][t][1] for rs, u in drawn if u == t) for _rs, t in drawn}
+    shared, alone = [t for t in sorted(most) if most[t] > t], [t for t in sorted(most) if most[t] <= t]
+    if not shared:
+        return ""
+    who = "" if len(tier1) == len(thr) else _and_list(list(dict.fromkeys(r["mode"] for r in tier1))) + " "
+    busy = [f"up to {most[t]} cores were busy at {plural(t, 'thread')}" if i == 0 else f"{most[t]} at {t}" for i, t in enumerate(shared)]
+    txt = f"In e, f other programs ran on the same 32-core processor during many {who}runs: {_and_list(busy)} (the run's own included)."
+    if alone:
+        ts = _and_list([str(t) for t in alone])
+        txt += f" The {who}runs at {ts} thread{'' if alone == [1] else 's'} had the processor to themselves."
+    return txt
 
 
 def fig3_rounds_text(cases: list[dict[str, str]], db: list[dict[str, str]], qvol: list[dict[str, str]], thr: list[dict[str, str]]) -> str:
@@ -1726,6 +1774,8 @@ def fig3_rounds_text(cases: list[dict[str, str]], db: list[dict[str, str]], qvol
         return ""
     if list(words.values()) == [["a, b", "c, d", "e, f"]]:
         ((runs, exc),) = words
+        if runs == "1":
+            return " Each value is from one run."
         return f" Each value is the median of {plural(int(runs), 'run')}{exc}." if runs.isdigit() else f" Each value is the median of {runs} runs."
     return " Each value is the median of its runs: " + "; ".join(
         f"{runs} in {', '.join(ps).replace('a, b, c, d', 'a-d')}{exc}" for (runs, exc), ps in words.items()) + "."
@@ -1821,11 +1871,16 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     ax_b.set_ylabel("Wall time (s, log)", fontsize=7.8, color=theme["ink2"])
     for ax in (ax_a, ax_b):
         ax.tick_params(axis="both", which="major", labelsize=FIG3_TICK_FS, labelcolor=theme["ink2"])
-    add_panel(ax_b, "b", "Database size \u2192 wall time", theme, y=1.04, sub="label at line end: LOSAT N\u00d7 faster")
+    ends_b = [float(ok[-1]["ncbi_wall_s"]) / float(ok[-1]["losat_wall_s"]) for rs in fams.values() if (ok := [r for r in rs if both_ok(r)])]
+    add_panel(ax_b, "b", "Database size \u2192 wall time", theme, y=1.04, sub="label at line end: "
+              + ("LOSAT N\u00d7 faster" if min(ends_b, default=1.0) >= 1.0 else "LOSAT runs at N\u00d7 the speed of BLAST+"))
+    def _speed_words(v: float) -> str:
+        return f"{fmt_fold(v)} faster" if v >= 1.0 else f"{fmt_fold(v)} the speed"
+
     if cold:
         ctxt = "Cold cache, BLAST+ vs LOSAT:\n" + "\n".join(
             f"{r['label'].removesuffix(' (cold)')}{'*' if r['anchor'] == 'yes' else ''}: {fmt_sec(float(r['ncbi_wall_s']))} vs {fmt_sec(float(r['losat_wall_s']))} "
-            f"({fmt_fold(float(r['ncbi_wall_s']) / float(r['losat_wall_s']))} faster)" for r in cold)
+            f"({_speed_words(float(r['ncbi_wall_s']) / float(r['losat_wall_s']))})" for r in cold)
         ax_b.text(0.015, 0.965, ctxt, transform=ax_b.transAxes, ha="left", va="top", fontsize=6.7, color=theme["ink2"], linespacing=1.3,
                   bbox=dict(boxstyle="round,pad=0.25", facecolor=theme["surface"], edgecolor=theme["grid"], lw=0.6))
     place_labels(ax_b, end_b, theme)
@@ -1910,12 +1965,6 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     if dup:
         th_parts.append(f"{len(dup)} further complete series of {', '.join(sorted({rs[0]['mode'] for rs in dup}))} (one series per mode is drawn)")
     th_miss = f"Not drawn in e, f: {'; '.join(th_parts)}." if th_parts else ""
-    tier1 = [r for r in thr if r["series_source"] == "tier1"]
-    load_txt = ""
-    if tier1 and len(t_all) > 2:
-        load_txt = FIG3_TIER1_LOAD_WORDS.format(
-            who="" if len(tier1) == len(thr) else _and_list(list(dict.fromkeys(r["mode"] for r in tier1))) + " ",
-            mid=_and_list([str(t) for t in t_all[1:-1]]), ends=f"{t_all[0]} and {t_all[-1]}")
     builds_txt = fig3_builds_text([
         ("a, b", [r for r in ab_rows + cold if r.get("anchor") != "yes"], ""),
         ("*", [r for r in ab_rows + cold if r.get("anchor") == "yes"], ""),
@@ -1926,7 +1975,7 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         fig,
         [ln for ln in (
             f"{builds_txt}. NCBI BLAST+ {ncbi_v}, {short_hw(meta)}.{rounds_txt}",
-            load_txt,
+            fig3_load_text(thr),
             f"In a, b, lines join only nested subsets of one database ({', '.join(fams_present)}); named databases are separate points joined to "
             f"their BLAST+ value.{ur50_note} BLAST+'s peak memory includes the database files it maps into memory.",
             " ".join(t for t in (marks_txt, miss_txt, q_miss, th_miss) if t)) if ln],
@@ -2769,11 +2818,11 @@ DIST_NOTE_WORDS = {
     "cold_cache": "cold cache",
     "mt_mode_1": "-mt_mode 1",
     "subject_one_thread": "BLAST+ runs -subject on one thread",
-    "suite_excluded": "runs for the thread, WebAssembly and utility comparisons",
+    "suite_excluded": "runs of the thread series in Fig 3 e, f",
     "v20_inputs_changed": "v2.0 rows whose inputs changed later",
     "arm_not_ok": NO_RESULT_WORDS,
     "not_closest_to_16t": "other thread counts of a plotted case",
-    "same_experiment": "same run as another case",
+    "same_experiment": "same search as another point",
 }
 FIG7_DB_SIZE_KEYS = (1e6, 1e8, 1e10)  # dot-area legend keys, bytes
 
@@ -2906,8 +2955,8 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     mp_lo, mp_hi = min(mps) * 0.6, max(max(mps) * 1.2, 125.0)
     sp_ticks = [t for t in (0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000) if sp_lo <= t <= sp_hi]
     mp_ticks = [t for t in (0.1, 0.2, 1, 5, 25, 100) if mp_lo <= t <= mp_hi]
-    style_log_x(ax_s, sp_ticks, [f"{t:g}\u00d7" for t in sp_ticks], theme, tick_fs=7.4, skip_one=True)
-    style_log_x(ax_m, mp_ticks, ["100%\n(BLAST+)" if t == 100 else f"{t:g}%\n(1/{100 / t:g})" for t in mp_ticks], theme, tick_fs=7.4)
+    style_log_x(ax_s, sp_ticks, [f"{t:,g}\u00d7" for t in sp_ticks], theme, tick_fs=7.4, skip_one=True)
+    style_log_x(ax_m, mp_ticks, ["100%\n(BLAST+)" if t == 100 else f"{t:g}%\n(1/{100 / t:,g})" for t in mp_ticks], theme, tick_fs=7.4)
     ax_s.set_xlim(sp_lo, sp_hi)
     ax_m.set_xlim(mp_lo, mp_hi)
     ax_s.axvline(1.0, color=theme["ref"], linewidth=1.1, zorder=2)
@@ -2958,11 +3007,13 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     series: dict[str, list[tuple[int, float]]] = {}
     for r in sw:
         series.setdefault(r["mode"], []).append((int(r["identity_pct"]), float(r["speedup"])))
-    colors = [theme["losat"], theme["wasm"], theme["diamond"], theme["mmseqs"], theme["vsearch"]]
+    # One ink colour: the colours of a, b mean query length classes. The modes differ in line style and marker.
+    looks = (("-", "o"), ("--", "s"), (":", "^"), ("-.", "D"), ((0, (7, 1.5)), "v"))
     ax_c.axhline(1.0, color=theme["ref"], linewidth=0.9, linestyle="--", zorder=1)
     for i, (m, pts) in enumerate(series.items()):
         pts.sort()
-        ax_c.plot([p[0] for p in pts], [p[1] for p in pts], marker="o", linewidth=1.8, markersize=4.6, color=colors[i % len(colors)], label=m, zorder=3)
+        ls, mk = looks[i % len(looks)]
+        ax_c.plot([p[0] for p in pts], [p[1] for p in pts], ls=ls, marker=mk, linewidth=1.5, markersize=4.8, color=theme["ink"], label=m, zorder=3)
     ids = sorted({int(r["identity_pct"]) for r in sw})
     if ids:
         ax_c.set_xlim(ids[0] - 2, ids[-1] + 2)
@@ -2988,7 +3039,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     mem_sw = [float(r["mem_share_pct"]) for r in sw]
     sub_c = f"LOSAT memory over the sweep: {fmt_mem_share(min(mem_sw), 100.0)} to {fmt_mem_share(max(mem_sw), 100.0)} of BLAST+" if mem_sw else ""
     add_panel(ax_c, "c", "Speedup across read identity (nucleotide modes)", theme, y=1.06, sub=sub_c)
-    leg = ax_c.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=7.6, handlelength=2.0)
+    leg = ax_c.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=7.6, handlelength=3.4)
     for t in leg.get_texts():
         t.set_color(theme["ink"])
 

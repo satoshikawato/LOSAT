@@ -33,9 +33,12 @@ export interface SelfTestState {
   readonly cases: readonly SelfTestCase[];
   /** Once it is finished: how it ended, in words. */
   readonly summary?: string;
-  /** Why the latest press did not start it. */
-  readonly refusal?: string;
+  /** Why the latest press did not run it (application/self-test-words.ts); the cases of the time before stay. */
+  readonly problem?: SelfTestProblem;
 }
+
+/** A search or a tool has the engine or waits for it, or the self-test's own part could not be loaded. */
+export type SelfTestProblem = 'in-use' | 'not-loaded';
 
 /** Runs the cases to their end, or until `stop`, with their states in `state`; it ends with a summary, and never rejects. */
 export type SelfTestRun = (state: Store<SelfTestState>, stop: AbortSignal) => Promise<void>;
@@ -45,31 +48,26 @@ export interface SelfTestDeps {
   readonly load: () => Promise<SelfTestRun>;
 }
 
-export const ENGINE_IN_USE = 'The self-test did not start, because a search or a tool is running or waiting. Start it when they have ended.';
-export const NOT_LOADED = 'The self-test could not be loaded. Reload the page.';
-
 export class SelfTest {
   readonly state = new Store<SelfTestState>({ status: 'idle', cases: [] });
   private stop: AbortController | undefined;
 
   constructor(private readonly deps: SelfTestDeps) {}
 
-  /** Runs the self-test, unless a search or a tool has the engine or waits for it (`refusal`). */
+  /** Runs the self-test, unless a search or a tool has the engine or waits for it. */
   async start(): Promise<void> {
-    if (this.state.get().status === 'running') return;
+    const { state } = this;
+    if (state.get().status === 'running') return;
     const stop = (this.stop = new AbortController());
-    const started = await this.deps.coordinator.withEngine(stop, async () => {
-      this.state.set({ status: 'running', cases: [] });
-      let run: SelfTestRun | undefined;
+    const ran = await this.deps.coordinator.withEngine(stop, async () => {
+      state.set({ status: 'running', cases: [] });
       // A stop does not wait for the load.
-      await Promise.race([
-        this.deps.load().then((loaded) => (run = loaded)),
-        new Promise((resolve) => stop.signal.addEventListener('abort', resolve)),
-      ]).catch(() => undefined);
-      if (run !== undefined) await run(this.state, stop.signal);
-      else this.state.set({ status: stop.signal.aborted ? 'idle' : 'finished', cases: [], ...(stop.signal.aborted ? {} : { summary: NOT_LOADED }) });
+      const stopped = new Promise<never>((_, reject) => stop.signal.addEventListener('abort', reject));
+      const run = await Promise.race([this.deps.load(), stopped]).catch(() => undefined);
+      if (run !== undefined) await run(state, stop.signal);
+      else state.set({ status: 'idle', cases: [], ...(stop.signal.aborted ? {} : { problem: 'not-loaded' }) });
     });
-    if (!started) this.state.set({ ...this.state.get(), refusal: ENGINE_IN_USE });
+    if (!ran) state.set({ ...state.get(), problem: 'in-use' });
   }
 
   /** Ends the self-test; the searches done keep their outcomes. */

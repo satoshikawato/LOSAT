@@ -18,11 +18,6 @@ export interface SelfTestParts {
   readonly data: Pick<DataGateway, 'addSource' | 'indexSource' | 'buildRunInput' | 'dropSource'>;
   /** The threads of each example's searches, in order. */
   readonly threads: readonly number[];
-  /** Makes the sink of a search's outputs, and settles `finished` when all of them arrived (the package's RunOutputReceiver). */
-  readonly receive: (
-    onChunk: (stream: number, bytes: Uint8Array) => void,
-    onDiscard: (stream: number) => void,
-  ) => RunOutputSink & { readonly finished: Promise<{ readonly state: string; readonly detail?: string }> };
   readonly digest: (bytes: Uint8Array) => Promise<string>;
   readonly newRunId: () => string;
   readonly now: () => number;
@@ -86,15 +81,16 @@ async function runCase(parts: SelfTestParts, search: SmallExampleSearch, threads
     const query = await read('query', search.query);
     const subject = await read('subject', search.subject);
     const outputs = new Map<number, Uint8Array[]>(OUTPUT_FORMATS.map((format) => [format, []]));
-    const sink = parts.receive(
-      (stream, bytes) => outputs.get(stream)?.push(bytes),
-      (stream) => outputs.set(stream, []),
-    );
+    // The gateway gives every message before the answer of `run`. An output that did not come whole has another SHA-256.
+    const sink: RunOutputSink = {
+      postMessage: (message) => {
+        if (message.type === 'chunk') outputs.get(message.stream)?.push(message.bytes);
+        else if (message.type === 'discard') outputs.set(message.stream, []);
+      },
+    };
     const { path, threads: used, engineBuild, fallbackReason } = await unlessStopped(
       engine.run({ runId, argv: search.argv, query, subject, requestedThreads: threads }, sink, () => undefined),
     );
-    const arrived = await unlessStopped(sink.finished);
-    if (arrived.state !== 'ended') throw new Error(`The outputs did not arrive whole${arrived.detail === undefined ? '' : `: ${arrived.detail}`}.`);
     const formats: Array<{ format: OutputFormat; expected: string; got: string }> = [];
     for (const format of OUTPUT_FORMATS) {
       const got = await unlessStopped(parts.digest(withNcbiVersion(program, format, joined(outputs.get(format)!))));

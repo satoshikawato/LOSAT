@@ -5,7 +5,7 @@
 import { instantiateSerial, reactorControl, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, sha256Hex, type EngineControl, type ToolControl } from 'losat';
 import type { DirectoryFile } from 'losat/domain';
 import type { EngineGateway, EngineInput, EnginePhase, EngineRunRequest, RunOutputSink, ToolRunOptions, ToolRunResult, ToolValidateOptions } from 'losat/ports';
-import { inputKey } from '../../../../packages/losat/src/infra/engine-worker/gateway';
+import { workerInput } from '../../../../packages/losat/src/infra/engine-worker/gateway';
 import { EngineRuntime } from '../../../../packages/losat/src/infra/engine-worker/runtime';
 import { ToolOutputRouter } from '../../../../packages/losat/src/infra/engine-worker/tool-output';
 import { Candidates } from '../../../src/application/candidates';
@@ -73,8 +73,8 @@ export class NodeEngine implements EngineGateway {
 
   async run({ runId, argv, query, subject, files, blastdb, conffile }: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void) {
     const program = argv[0]!;
-    const input = (role: 'query' | 'subject', given: EngineInput | undefined) =>
-      given === undefined ? {} : { [role]: { bytes: given.bytes, records: given.records, key: inputKey(program, given), ...(given.assembled === true ? { assembled: true } : {}) } };
+    // As the gateway gives them to the Engine worker.
+    const input = (role: 'query' | 'subject', given: EngineInput | undefined) => (given === undefined ? {} : { [role]: workerInput(program, given) });
     return this.runtime.run(
       {
         ...{ type: 'run', generation: 1, runId, program, argv, threads: 1 },

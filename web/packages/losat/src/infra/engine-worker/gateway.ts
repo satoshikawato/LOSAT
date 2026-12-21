@@ -818,7 +818,8 @@ function workerCounts(counts: CountsFile): WorkerCounts {
   return { name: counts.name, blob: counts.file, key: countsKey(counts) };
 }
 
-function workerInput(program: string, input: EngineInput): WorkerInput {
+/** An input of a run as the Engine worker takes it: in pieces (input-pieces.ts), with its key. */
+export function workerInput(program: string, input: EngineInput): WorkerInput {
   return {
     pieces: inputPieces(input.bytes),
     records: input.records,

@@ -675,6 +675,21 @@ describe('a browser that keeps no release', () => {
     }
   });
 
+  it('as it has come to block service workers during a download leaves the update as it is until it ends', async () => {
+    const { browser, tab } = await offered();
+    const app = heldBack(browser, '/assets/app-bbbbbbbb.js', FILES.b['/assets/app-bbbbbbbb.js']);
+    const update = tab.updates.update();
+    await until(() => browser.site.downloaded.length === NEW_FILES_B.length);
+    browser.workers.behaviour = 'blocked';
+    browser.now += HOUR;
+    tab.listeners[0]!(true);
+    await until(() => tab.state().offline.kind === 'unavailable');
+    expect(tab.state()).toMatchObject({ offline: { reason: RELEASE_FAILURES.blocked }, update: { kind: 'downloading', release: ID_B } });
+    app.go();
+    await update;
+    expect(tab.state().update).toEqual({ kind: 'reloading', release: ID_B });
+  });
+
   it('as it blocks service workers is not offered a release by a question that was on its way', async () => {
     const { browser, tab } = await offered();
     const list = heldBack(browser, '/release.json', JSON.stringify(release('b', FILES.b)));

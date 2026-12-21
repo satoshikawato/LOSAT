@@ -207,12 +207,10 @@ export class ReleaseUpdates {
     const latest = await releases.latest();
     if (latest.ok) {
       this.askedAt = this.deps.now();
-      // Where a release is kept, the service worker runs (`pinned`). Where none is, nothing has started it yet, and a
-      // browser that blocks it could not update: there a reload opens the newest release from the network.
-      if (this.state.get().offline.kind !== 'ready' && latest.value.id !== releases.own) {
-        const started = await releases.startWorker();
-        if (!started.ok) return this.notReady(started.why);
-      }
+      // Before any offer: a browser that blocks service workers could not update, and a reload opens the newest release
+      // by itself. (Where a release is kept, the worker runs already.)
+      const started = await releases.startWorker();
+      if (!started.ok) return this.notReady(started.why);
       await this.offer(latest.value);
     }
     // Kept before, or by an update that the user started meanwhile.
@@ -243,7 +241,7 @@ export class ReleaseUpdates {
   private async offer(newest: Release): Promise<void> {
     const isAnother = () => newest.id !== this.state.get().own && newest.id !== this.next;
     const bytes = isAnother() ? await this.deps.releases.toDownload(newest) : 0;
-    if (this.refused || !this.isOffering()) return;
+    if (!this.isOffering()) return;
     this.set({ update: isAnother() ? { kind: 'available', release: newest.id, bytes } : { kind: 'none' } });
   }
 

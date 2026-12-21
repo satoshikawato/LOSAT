@@ -9,8 +9,16 @@ export const RELEASE_LIST_PATH = '/release.json';
 export const SERVICE_WORKER_PATH = '/sw.js';
 /** The name of index.html's `<meta>` that holds the id of its release; empty in a page of no release (`vite dev`). */
 export const RELEASE_META = 'losat-release';
-/** The format of release.json. */
+/**
+ * The format of release.json. A browser stays on its pinned release until that release's page has read the list of a
+ * newer one, so this format cannot change for the pages already kept: they would never offer an update again.
+ */
 export const RELEASE_FORMAT = 1;
+/**
+ * The folders whose files are named by their content (Vite's files, the engine modules): one name never means two
+ * contents, and _headers marks them immutable (tests/unit/headers.test.ts compares the two).
+ */
+export const CONTENT_NAMED_FOLDERS: readonly string[] = ['/assets/', '/engine/'];
 
 export interface ReleaseFile {
   /** The path on the site: "/assets/…", and "/" for index.html, as the host serves it. */
@@ -30,4 +38,32 @@ export interface Release {
   readonly version: string;
   /** Sorted by path, by code unit. */
   readonly files: readonly ReleaseFile[];
+}
+
+/** Whether the file at `path` is named by its content; "/", the icons and the notices have one name in every release. */
+export function isNamedByContent(path: string): boolean {
+  return CONTENT_NAMED_FOLDERS.some((folder) => path.startsWith(folder));
+}
+
+function isFile(value: unknown): value is ReleaseFile {
+  if (typeof value !== 'object' || value === null) return false;
+  const { path, sha256, size } = value as Partial<Record<keyof ReleaseFile, unknown>>;
+  return (
+    typeof path === 'string' &&
+    /^\/(?![/\\])/.test(path) &&
+    typeof sha256 === 'string' &&
+    /^[0-9a-f]{64}$/.test(sha256) &&
+    Number.isSafeInteger(size) &&
+    (size as number) >= 0
+  );
+}
+
+/** The release that `value`, the JSON of a release.json, lists; undefined when it is not one, as a login page of a network is not. */
+export function parseRelease(value: unknown): Release | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { format, id, version, files } = value as Partial<Record<keyof Release, unknown>>;
+  if (format !== RELEASE_FORMAT || typeof version !== 'string') return undefined;
+  if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) return undefined;
+  if (!Array.isArray(files) || !files.every(isFile) || !files.some((file) => file.path === '/')) return undefined;
+  return { format, id, version, files };
 }

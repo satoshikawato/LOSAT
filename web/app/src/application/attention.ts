@@ -52,6 +52,11 @@ export interface AttentionState {
   readonly active: boolean;
   /** A run is active or queued; leaving the page would end it. */
   readonly busy: boolean;
+  /**
+   * Leaving or reloading the page would end a search or lose results or inputs: the browser asks before it (the leave
+   * guard), and so does the page before it reloads for a new version (application/release.ts).
+   */
+  readonly workOpen: boolean;
   readonly resume?: ResumeReport;
 }
 
@@ -91,6 +96,8 @@ export class Attention {
   private hidden: { readonly at: number; readonly runs: ReadonlyMap<string, { number: number; status: RunStatus }> } | undefined;
   private probeGeneration = 0;
   private leaveGuard: boolean | undefined;
+  /** The user agreed to lose what this tab holds (`reload`): the browser must not ask again. */
+  private leaving = false;
 
   constructor(private readonly deps: AttentionDeps) {
     this.state = new Store<AttentionState>({
@@ -99,6 +106,7 @@ export class Attention {
       handheld: deps.page.handheld,
       active: false,
       busy: false,
+      workOpen: false,
     });
     deps.runs.subscribe(() => this.update());
     deps.draft?.subscribe(() => this.updateLeaveGuard());
@@ -115,6 +123,13 @@ export class Attention {
 
   dismissResume(): void {
     this.set({ resume: undefined });
+  }
+
+  /** Reloads the page without the browser's question: for a user who already agreed to lose what this tab holds. */
+  reload(): void {
+    this.leaving = true;
+    this.deps.page.setLeaveGuard(false);
+    this.deps.page.reload();
   }
 
   private update(): void {
@@ -137,9 +152,10 @@ export class Attention {
       this.deps.runs.get().runs.some(holdsResults) ||
       (draft !== undefined && holdsInputs(draft)) ||
       (this.deps.tools ?? []).some((tool) => tool.holdsInputs());
-    if (on === this.leaveGuard) return;
+    if (on === this.leaveGuard || this.leaving) return;
     this.leaveGuard = on;
     this.deps.page.setLeaveGuard(on);
+    if (on !== this.state.get().workOpen) this.set({ workOpen: on });
   }
 
   private updateWakeLock(): void {

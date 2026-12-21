@@ -44,6 +44,10 @@ describe('the words of an update', () => {
     expect(ready({ selfTest: true, workOpen: true })).toBe(
       'The new version is ready. Reloading ends the self-test and clears the inputs, options and results of this tab.',
     );
+    // A search asked for during the self-test waits for it.
+    expect(ready({ selfTest: true, busy: true, workOpen: true })).toBe(
+      'The new version is ready. Reloading ends the self-test and the waiting search, and clears the inputs, options and results of this tab.',
+    );
   });
 });
 

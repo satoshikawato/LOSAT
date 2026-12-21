@@ -1,6 +1,7 @@
 // REQ-19: "Test this browser" in the footer, the self-test's screen (ui/SelfTestPanel.vue), and "Getting started" in the
 // header, the shortest tutorial (ui/GettingStarted.vue). What the self-test runs and compares: tests/unit/self-test.test.ts
 // and self-test-engine.test.ts; here a whole one runs in each browser, on the engine that the site serves.
+import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { adviceSentence, problemSentence } from '../../src/application/self-test-words';
 import { FAKE_ENGINE } from '../../src/application/self-test-run';
@@ -12,8 +13,18 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { forget, listen, told } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
-import { openFiles, openSearch, program, fasta, paste, settled, submit, waitStatus } from './support/search';
-import { test } from './support/test';
+import { reportProcessors } from './support/processors';
+import { chooseRun, openFiles, openSearch, program, fasta, paste, settled, submit, waitStatus } from './support/search';
+import { test as base } from './support/test';
+
+const test = base.extend<{ processors: number }>({
+  /** The processors that the page reports. On 4 a large search uses 2 threads, so the self-test runs every mode on 2 and on 1: 12 searches. */
+  processors: [4, { option: true }],
+  page: async ({ page, processors }, use) => {
+    await reportProcessors(page, processors);
+    await use(page);
+  },
+});
 
 const NCBI = `NCBI BLAST+ ${NCBI_BLAST_VERSION.replace('+', '')}`;
 const ALL_SAME = `All 12 searches gave the outputs of ${NCBI}.`;
@@ -23,6 +34,8 @@ const WHOLE = 120_000;
 
 const panel = (page: Page): Locator => page.getByTestId('self-test-panel');
 const rows = (page: Page): Locator => page.getByTestId('self-test-cases').locator('tbody tr');
+/** The threads of every search, in the order of the rows. */
+const threads = (page: Page): Promise<string[]> => rows(page).locator('td:nth-of-type(1)').allTextContents();
 const sameRows = (page: Page): Locator => page.getByTestId('self-test-cases').locator('tr[data-outcome="same"]');
 const ended = (page: Page) => expect(panel(page)).toHaveAttribute('data-status', 'finished', { timeout: WHOLE });
 async function openSelfTest(page: Page): Promise<void> {
@@ -94,6 +107,7 @@ test.describe('the self-test on the engine', () => {
     await page.getByTestId('self-test-start').focus();
     await page.keyboard.press('Enter');
     await expect(rows(page)).toHaveCount(12);
+    expect(await threads(page)).toEqual(PROGRAMS.flatMap(() => ['2', '1']));
     await ended(page);
     await expect(page.getByTestId('self-test-summary')).toHaveText(ALL_SAME);
     await expect(sameRows(page)).toHaveCount(12);
@@ -144,6 +158,27 @@ test.describe('the self-test on the engine', () => {
     await expect(page.getByTestId('self-test-summary')).toHaveText(ALL_SAME);
   });
 
+  test.describe('on a device with three processors', () => {
+    test.use({ processors: 3 });
+
+    test('it runs every mode once, on the one thread that a large search uses there too', async ({ page }) => {
+      await listen(page);
+      await openSearch(page);
+      await openSelfTest(page);
+      await forget(page);
+      await page.getByTestId('self-test-start').click();
+      await expect(rows(page)).toHaveCount(6);
+      expect(await threads(page)).toEqual(PROGRAMS.map(() => '1'));
+      await ended(page);
+      await expect(sameRows(page)).toHaveCount(6);
+      const modes = await rows(page).getByRole('rowheader').allTextContents();
+      expect(modes.toSorted()).toEqual(PROGRAMS.map(({ id }) => programById(id).label).toSorted());
+      const summary = `All 6 searches gave the outputs of ${NCBI}.`;
+      await expect(page.getByTestId('self-test-summary')).toHaveText(summary);
+      await expect.poll(() => told(page)).toEqual(['The self-test started: 6 searches.', summary]);
+    });
+  });
+
   test('while it runs, Cancel and how far it is are in the window of a phone', async ({ page }) => {
     await holdAfter(page, 0);
     await page.setViewportSize(PHONE);
@@ -168,6 +203,25 @@ test.describe('the self-test on the engine', () => {
     await ended(page);
     await expect(page.getByTestId('self-test-summary')).toHaveText(ALL_SAME);
     await waitStatus(page, 1, 'completed');
+  });
+
+  test('an output of a run asked for meanwhile says what it waits for, and is made when the self-test has ended', async ({ page }) => {
+    await holdAfter(page, 0);
+    await openSearch(page);
+    await searchOnce(page);
+    await openSelfTest(page);
+    await page.getByTestId('self-test-start').click();
+    await expect(page.getByTestId('self-test-cases').locator('tr[data-outcome="running"]')).toHaveCount(1);
+    await chooseRun(page, 1);
+    await page.getByTestId('results-view-outputs').click();
+    // The run did not write this one: Download makes it from the search's archive.
+    await page.getByTestId('output-format').selectOption('5');
+    const download = page.waitForEvent('download', { timeout: WHOLE });
+    await page.getByTestId('export-output').click();
+    await expect(page.getByTestId('format-progress-phase')).toHaveText('Waiting for the self-test');
+    await page.getByTestId('self-test-cancel').click();
+    expect(readFileSync(await (await download).path(), 'utf8')).toMatch(/^<\?xml version="1\.0"[^]*<BlastOutput>/);
+    await expect(page.getByTestId('format-progress')).toHaveCount(0);
   });
 
   test('does not start while a search runs, says why, and keeps what it showed', async ({ page }) => {

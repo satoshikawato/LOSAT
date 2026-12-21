@@ -23,6 +23,7 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, listen, spoken, type Spoken } from './support/live';
 import { navigate, reload } from './support/navigate';
+import { reportProcessors } from './support/processors';
 import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
 import { openProfile, test as base } from './support/profile';
 import { buildNextRelease, buildWithoutRelease, buildWithOtherHeaders, DeployedSite, DIST, releaseIn } from './support/site';
@@ -425,6 +426,8 @@ test('the footer shows the whole release id and opens the licenses, also without
 
 test('the scripts that only a press loads are kept with the others: "Getting started", the self-test, the small example and the reader of -html results', async ({ page, site }) => {
   const release = releaseIn(DIST);
+  // The self-test then runs 12 searches on every machine.
+  await reportProcessors(page, 4);
   // Not in the browser's HTTP cache either.
   site.noStore = true;
   await open(site, page);
@@ -700,6 +703,7 @@ test('Update asks before it clears an option, though the form holds no input', a
 
 test('Update during the self-test asks, as a reload ends it, and Later lets it end', async ({ page, site, next }) => {
   test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine has no self-test.');
+  await reportProcessors(page, 4);
   await open(site, page);
   await offlineReady(page);
   site.dist = next;

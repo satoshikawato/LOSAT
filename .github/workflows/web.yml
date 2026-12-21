@@ -7,6 +7,8 @@ name: Web
 # jobs, shared with the owner's other repositories). Draft pull requests run the whole set;
 # a branch without one runs it with `gh workflow run web.yml --ref <branch>` (the branch's own
 # copy of this file runs, so the branch must contain this trigger). Tags start no run.
+# With `-f platforms=true` that run also has the jobs on Windows and macOS (`platform-native`,
+# `platforms`); no other run has them.
 on:
   push:
     branches: [main, dev]
@@ -25,6 +27,11 @@ on:
       - '.github/workflows/web.yml'
   pull_request:
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Run the browser tests on Windows (Chromium, Firefox, Microsoft Edge) and macOS on Apple silicon (WebKit, Chromium) too
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -515,8 +522,134 @@ jobs:
           path: web/app/test-results/
           retention-days: 7
 
+  # The native CLI of the `platforms` jobs: they compare the browser with the native LOSAT of their own
+  # operating system, built as the `native` job builds the Linux one (its comment has the reasons).
+  platform-native:
+    name: platform-native (${{ matrix.id }})
+    needs: [changes]
+    if: github.event_name == 'workflow_dispatch' && inputs.platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: windows-x64
+            runner: windows-2025
+            binary: losat.exe
+          - id: macos-arm64
+            runner: macos-15
+            binary: losat
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out without line-ending conversion
+        if: runner.os == 'Windows'
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+      - name: Native LOSAT of this operating system
+        working-directory: LOSAT
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+        run: cargo build --release --locked --bin losat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.id }}
+          path: LOSAT/target/release/${{ matrix.binary }}
+          if-no-files-found: error
+          retention-days: 3
+
+  # The E2E tests of `browser-engine`, with the same reactors and the same command, on Windows and on
+  # macOS with Apple silicon: the source of docs/web/supported_environments.md. Only a run started by
+  # hand with `platforms` has these jobs; a pull_request or push run never does (the repository keeps
+  # its macOS runners for the jobs of platform-checks.yml). `msedge` is the Microsoft Edge that is
+  # installed on the Windows runner (playwright.config.ts has that project on Windows only); the other
+  # browsers are Playwright's builds. Playwright cannot drive the installed Safari: `webkit` is
+  # Playwright's own build of WebKit for macOS.
+  # Every test runs here, whatever fails, and the results of all of them are kept: results.json has
+  # each test's result and its annotations, among them the facts of environment.spec.ts (the
+  # browser's version, the threads of a search, where the results are kept).
+  platforms:
+    name: platforms (${{ matrix.id }} ${{ matrix.project }} ${{ matrix.shard }})
+    needs: [changes, reactors, platform-native]
+    if: github.event_name == 'workflow_dispatch' && inputs.platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: chromium, browsers: chromium, shard: 1/2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: chromium, browsers: chromium, shard: 2/2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: firefox, browsers: chromium firefox, shard: 1/2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: firefox, browsers: chromium firefox, shard: 2/2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: msedge, browsers: chromium, shard: 1/2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: msedge, browsers: chromium, shard: 2/2}
+          - {id: macos-arm64, runner: macos-15, binary: losat, project: webkit, browsers: chromium webkit, shard: 1/2}
+          - {id: macos-arm64, runner: macos-15, binary: losat, project: webkit, browsers: chromium webkit, shard: 2/2}
+          - {id: macos-arm64, runner: macos-15, binary: losat, project: chromium, browsers: chromium, shard: 1/1}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        # Git's bash on Windows: its PATH has the bzip2 command that search.spec.ts packs a file with.
+        shell: bash
+        working-directory: web/app
+    steps:
+      - name: Check out without line-ending conversion
+        if: runner.os == 'Windows'
+        working-directory: .
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reactors
+          path: ${{ runner.temp }}/reactors
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-${{ matrix.id }}
+          path: ${{ runner.temp }}/native
+      - env:
+          BINARY: ${{ matrix.binary }}
+        run: |
+          echo "LOSAT_WEB_REACTORS=$RUNNER_TEMP/reactors" >> "$GITHUB_ENV"
+          echo "LOSAT_WEB_NATIVE=$RUNNER_TEMP/native/$BINARY" >> "$GITHUB_ENV"
+          chmod +x "$RUNNER_TEMP/native/$BINARY"
+      - run: npm ci
+      - run: npx playwright install ${{ matrix.browsers }}
+      # The tests start these commands: a missing one is said here, not only by the tests that need it.
+      - name: The runner and the commands that the tests use
+        run: |
+          node -p "const os = require('node:os'); JSON.stringify({ version: os.version(), release: os.release(), arch: os.arch(), cpus: os.cpus().length, cpu: os.cpus()[0].model, memoryGiB: Math.round(os.totalmem() / 2 ** 30) })"
+          "$LOSAT_WEB_NATIVE" -version
+          for command in python3 bzip2; do command -v "$command" || echo "::warning::$command is missing"; done
+      - name: V-BR and every E2E test with the engine in the build (${{ matrix.id }} ${{ matrix.project }} ${{ matrix.shard }})
+        # Below the job's limit, so that a run that hangs still uploads what it has.
+        timeout-minutes: 100
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: platform-results/results.json
+        run: npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }} --reporter=list,github,json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: platform-${{ matrix.id }}-${{ matrix.project }}-${{ strategy.job-index }}
+          path: |
+            web/app/platform-results/
+            web/app/test-results/
+          retention-days: 14
+
   # The check to require in the ruleset: it always runs and fails only if a job failed or was
-  # cancelled (jobs skipped because no relevant file changed count as passed).
+  # cancelled (jobs skipped because no relevant file changed count as passed, as do the platform
+  # jobs, which only a run started by hand with `platforms` has).
   # Only the pull_request run carries that name; a push or workflow_dispatch run reports
   # `web result (push)` or `web result (workflow_dispatch)`. A push run of a branch that an open
   # pull request covers skips every job (`changes`), so its gate passes within seconds, on the same
@@ -527,7 +660,7 @@ jobs:
   result:
     name: ${{ github.event_name == 'pull_request' && 'web result' || format('web result ({0})', github.event_name) }}
     if: always()
-    needs: [changes, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine]
+    needs: [changes, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, platform-native, platforms]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

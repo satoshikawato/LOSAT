@@ -75,6 +75,9 @@ export default defineConfig({
         },
       },
     },
+    // The Microsoft Edge installed on the machine, on Windows, where it is part of the system (web.yml's `platforms`
+    // jobs). Its browserName is chromium: the tests for Chromium run in it.
+    ...(process.platform === 'win32' ? [{ name: 'msedge', use: { ...devices['Desktop Edge'], channel: 'msedge' } }] : []),
   ],
   webServer: {
     command: `npm run build && npx vite preview --port ${E2E_PORT} --strictPort`,

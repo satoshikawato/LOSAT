@@ -103,7 +103,7 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
   [CUSTOM_OUTPUT]: 'outcustom',
   [ARCHIVE_STREAM]: 'arch',
   [HITS_STREAM]: 'hits',
-  [SUBJECT_SCORES_STREAM]: 'subjects',
+  [SUBJECT_SCORES_STREAM]: 'scores',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
 const LF = 0x0a;

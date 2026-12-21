@@ -143,6 +143,27 @@ describe('keep', () => {
     expect(await store.pinned()).toEqual({ ok: true, value: ID_A });
   });
 
+  it.each([
+    ['a', FILES_A],
+    ['b', FILES_B],
+  ] as const)('keeps release %s where the browser emptied its caches, as a private window of WebKit does', async (digit, files) => {
+    const { browser, tab } = await updated();
+    const newest = browser.site.publish(digit, files);
+    browser.caches.empty();
+    expect(await tab.store.pinned()).toEqual({ ok: true, value: undefined });
+    expect(await tab.store.keep(newest, { onlyIfNoneIsPinned: true })).toEqual({ ok: true, value: undefined });
+    expect(await tab.store.pinned()).toEqual({ ok: true, value: newest.id });
+    expect(browser.files(releaseCacheName(newest.id))?.slice().sort()).toEqual([...Object.keys(files), '/release.json'].sort());
+  });
+
+  it('changes the pin in one step: a visit finds the old one until the new one is there', async () => {
+    const { browser, tab, b } = await updated();
+    const deleted = vi.spyOn(browser.caches, 'delete');
+    await tab.store.keep(b);
+    expect(await pin(browser)).toBe(ID_B);
+    expect(deleted).not.toHaveBeenCalledWith(PIN_CACHE);
+  });
+
   it('moves no pin for a page that only prepares its own release', async () => {
     const { browser, a, b, tab } = await updated();
     await tab.store.keep(b);
@@ -474,28 +495,6 @@ describe('the service worker', () => {
     browser.workers.registered = 0;
     expect(await tab.store.pinned()).toEqual({ ok: true, value: ID_B });
     expect(browser.workers.registered).toBe(1);
-  });
-});
-
-describe('a service worker that does not find the pinned release', () => {
-  const lost = { keys: () => Promise.resolve([]), match: () => Promise.resolve(undefined) };
-
-  it('makes a release that looks kept one that no visit opens, for a later page and for the page that keeps it', async () => {
-    const { browser, tab, b } = await updated();
-    browser.workerCaches = lost;
-    expect(await tab.store.pinned()).toEqual({ ok: false, why: 'unread' });
-    expect(await tab.store.keep(b)).toEqual({ ok: false, why: 'unread' });
-    // The browser refuses the worker the caches; the site has no such file.
-    browser.workerCaches = { keys: lost.keys, match: () => Promise.reject(new DOMException('denied', 'SecurityError')) };
-    expect(await tab.store.pinned()).toEqual({ ok: false, why: 'unread' });
-  });
-
-  it('is not asked by a page that was opened past it', async () => {
-    const { browser, tab } = await updated();
-    browser.workerCaches = lost;
-    browser.workers.controller = null;
-    expect(await tab.store.pinned()).toEqual({ ok: true, value: ID_A });
-    expect(browser.site.asked).toEqual([]);
   });
 });
 

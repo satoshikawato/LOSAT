@@ -3,16 +3,15 @@
 // is read from Cache Storage and from the page's own release id.
 //
 // The other specs run without a service worker (playwright.config.ts); this one tests it, in a profile on disk as a user
-// has it (support/profile.ts). In WebKit's default context, which is a private window, once a new service worker has taken
-// over from an older one, no visit is answered from what the browser keeps: each opens the site's newest release from the
-// network (a probe, 2026-12-21; in a profile on disk the kept release opens).
-import { mkdtempSync, rmSync } from 'node:fs';
+// has it (support/profile.ts), but for one test: Playwright's default context is a private window, where WebKit keeps
+// what the site stored only while a page or the service worker of the site runs.
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { RELEASE_FAILURES } from '../../src/application/release';
-import { isNamedByContent, type Release, type ReleaseFile } from '../../src/domain/release';
+import { isNamedByContent, SERVICE_WORKER_PATH, type Release, type ReleaseFile } from '../../src/domain/release';
 import { OPENING_MS } from '../../src/infra/browser/release-store';
 import { formatBytes } from '../../src/ui/format';
 import { newPin, PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-worker/release-caches';
@@ -406,6 +405,31 @@ test('a first visit that cannot keep the site works, says why, and can try again
   await tryAgain.click();
   await offlineReady(page);
   expect(await pinned(page)).toBe(release.id);
+});
+
+test('in a private window LOSAT is kept again when the browser dropped what it kept', async ({ browser, browserName, site }) => {
+  const release = releaseIn(DIST);
+  const context = await standIn(await browser.newContext(), browserName);
+  try {
+    const first = await open(site, context);
+    await offlineReady(first);
+    // A new service worker takes over once the tabs of the old one are closed: at that moment nothing of the site runs.
+    site.instead.set(SERVICE_WORKER_PATH, { type: 'text/javascript', body: `${readFileSync(join(DIST, SERVICE_WORKER_PATH), 'utf8')}\n// next` });
+    expect(await workers(first, true)).toEqual({ active: true, waiting: true });
+    await first.close();
+    const page = await open(site, context);
+    await expect.poll(() => workers(page)).toEqual({ active: true, waiting: false });
+    await offlineReady(page);
+    expect(await pinned(page)).toBe(release.id);
+    expect((await kept(page))[releaseCacheName(release.id)]).toMatchObject(filesOf(release));
+
+    await site.stop();
+    await openAgain(page);
+    await offlineReady(page);
+    await search(page, 1);
+  } finally {
+    await context.close();
+  }
 });
 
 test("where the browser blocks the site's data LOSAT works, says that it does not open without a network, and is always the newest", async ({

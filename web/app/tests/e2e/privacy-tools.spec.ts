@@ -91,6 +91,7 @@ test('the masking tools, makeblastdb, and a search of its database', async ({ pa
   await saveAll(page);
   expect(net.take()).toEqual([]);
 
+  await page.getByTestId('tool-tab-file-0').click();
   await page.getByTestId('tool-use-as-mask-data').click();
   await expect(page.getByTestId('mk-param-mask_data')).toHaveValue(`${MARKER.word}.asnt`);
   await page.getByTestId('mk-fasta-input').fill(NUCLEOTIDES);
@@ -110,7 +111,9 @@ test('the masking tools, makeblastdb, and a search of its database', async ({ pa
   await submit(page);
   await waitStatus(page, 5, 'completed');
   await chooseRun(page, 5);
-  await expect(page.getByTestId('subject-table')).toContainText(MARKER.word);
+  await expect(page.getByTestId('results-job-title')).toContainText(MARKER.word);
+  // The fake engine names a database's sequences itself.
+  await expect(page.getByTestId('subject-table')).toContainText(BUILD_HAS_ENGINE ? MARKER.word : 'db_seq_1');
   expect(net.take()).toEqual([]);
 });
 

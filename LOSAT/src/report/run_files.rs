@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::blastinput::ncbi_environment::{diag_target, special_log_target, DiagTarget};
@@ -66,6 +67,13 @@ pub trait FileReceiver: Send + Sync {
         &[]
     }
 
+    /// The names of the run's files that hold its queries (LOSAT Web's `-query FILE`), which the
+    /// command line's psiblast reads on while it writes the numbered PSSM files of
+    /// `-save_each_pssm` (`RunFiles::pssm_refusal`). Default: none.
+    fn query_files(&self) -> &[Vec<u8>] {
+        &[]
+    }
+
     /// The subset of `read_files` that a tool opens and reads after opening `-out` in a way that
     /// changes the run when the file is missing (line WQA D19 round R2): `-in` of `windowmasker
     /// -mk_counts` (without `-fa_list` or `-infmt blastdb`) and `-ustat` of masking. Only matched
@@ -83,7 +91,8 @@ pub trait FileReceiver: Send + Sync {
     /// naming an input (`report::log_inputs::check_disk_logfile_with`) applies, as on `Disk`; only
     /// the names outside it and the devices take the model's reading. Default: `false`, the run
     /// reads the files of its working directory and writes none of them (LOSAT's refusal of a name
-    /// of one of them, `LogName::Existing`, `OutputName::Existing`).
+    /// of one of them, `LogName::Existing`, `OutputName::Existing`; psiblast's PSSM file of such a
+    /// name is a file of the run's table, `RunFiles::pssm_target`).
     fn writes_working_directory(&self) -> bool {
         false
     }
@@ -209,7 +218,7 @@ impl RunFiles {
         }
     }
 
-    /// Opens `file`, a new file of a `Receiver`'s run (`pssm_target`, `strategy_target`), in the
+    /// Opens `file`, a file of a `Receiver`'s run (`pssm_target`, `strategy_target`), in the
     /// run's table for writing by `option`, as the command line opens it (`opening`: an output
     /// stream that empties the file, `Opening::Create`, or NCBI's `CAutoOutputFileReset` of
     /// version 0, which removes the file of the name first, `Opening::Replace`). `Err` on `Disk`:
@@ -341,10 +350,16 @@ impl RunFiles {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:50-66
+    // (`GetNextOutputStream`: with version 0 the file of the name is removed and made again)
     /// What a psiblast PSSM output file (`-out_pssm` or `-out_ascii_pssm`) named `name` resolves
     /// to for a `Receiver` (`PssmTarget`): uses the same working-directory output-name rules as
     /// `OpenFiles::create` (`receiver_output_name`); the null device in a run that keeps none of
-    /// its PSSM files (`unkept`). No NCBI counterpart: NCBI writes files.
+    /// its PSSM files (`unkept`). A file that the run reads (`-query`, `-in_pssm`, a list, a file of
+    /// the database) is a file of the run's table like any other: the command line replaces it when
+    /// it writes the PSSM, once it has opened every input, so its report and its PSSM are those of
+    /// a run with another name (NCBI BLAST+ 2.17.0; but `pssm_refusal`), and LOSAT Web's run reads
+    /// the caller's file, which it leaves as it is. No NCBI counterpart: NCBI writes files.
     pub(crate) fn pssm_target(&self, option: &str, name: &OsStr) -> PssmTarget {
         let RunFiles::Receiver(table) = self else {
             // A disk's names are opened by the system, which gives its own error; no caller asks
@@ -355,7 +370,9 @@ impl RunFiles {
             return PssmTarget::Discard;
         }
         match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
-            OutputName::File { name, key } => PssmTarget::File(RunFile { name, key }),
+            OutputName::File { name, key } | OutputName::Existing { name, key } => {
+                PssmTarget::File(RunFile { name, key })
+            }
             OutputName::Discard => PssmTarget::Discard,
             OutputName::Full => PssmTarget::Full,
             OutputName::Unopened(failure) => PssmTarget::Unopened(failure),
@@ -366,12 +383,62 @@ impl RunFiles {
                  such file)",
                 name.display()
             )),
-            OutputName::Existing => PssmTarget::Refused(format!(
-                "an {option} file '{}' that is a file of the run's directory (the command \
-                 line replaces it; LOSAT Web reads the run's files and writes none of them)",
-                name.display()
-            )),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:50-66
+    // (`GetNextOutputStream`: a numbered name `F.N` is opened as it is, which empties its file)
+    /// Why LOSAT Web does not write the PSSM file `name` of `option` (`-out_pssm` or
+    /// `-out_ascii_pssm`), with `save_each` (`-save_each_pssm`) the files `<name>.N`; `None` where
+    /// it does, and on `Disk`. The run asks it before its search (`check_pssm_files`) and LOSAT
+    /// Web's check of the argv (`losat_web2_validate`) too, which has no queries: so the answer
+    /// depends on the names alone.
+    ///
+    /// Two names are refused. One that opens a device or a file of procfs (`pssm_target`): each
+    /// `<name>.N` opens in the folder of `<name>.1`, where none of these has a numbered name but
+    /// the message queues, which take any. And, with `-save_each_pssm`, one whose `<name>.N` is the
+    /// `-query` file (`FileReceiver::query_files`): NCBI BLAST+ 2.17.0 empties that file in place
+    /// while it still reads the queries from it, so its later queries depend on what the PSSM
+    /// writes there and on the reader's buffer (of 33 queries in `F.1` it searched 16, exit status
+    /// 0). Whether the run comes to number N, and has queries left then, only the queries tell.
+    pub fn pssm_refusal(
+        &self,
+        option: RunFileOption,
+        name: &Path,
+        save_each: bool,
+    ) -> Option<String> {
+        let RunFiles::Receiver(table) = self else {
+            return None;
+        };
+        let first = if save_each {
+            numbered_pssm_path(name, 1)
+        } else {
+            name.to_path_buf()
+        };
+        if let PssmTarget::Refused(reason) = self.pssm_target(option.flag(), first.as_os_str()) {
+            return Some(reason);
+        }
+        if !save_each {
+            return None;
+        }
+        table.receiver.query_files().iter().find_map(|query| {
+            // The number at the end of the query file's name, written as NCBI writes it.
+            let dot = query.iter().rposition(|byte| *byte == b'.')?;
+            let number = std::str::from_utf8(&query[dot + 1..]).ok()?;
+            let file = numbered_pssm_path(name, number.parse().ok().filter(|n| *n > 0)?);
+            let key = output_key(file.as_os_str().as_encoded_bytes())?;
+            (output_key(query)? == key).then(|| {
+                format!(
+                    "an {} file '{}' with -save_each_pssm, whose file '{}' is the -query file (the \
+                     command line writes it while it still reads the queries from it); give another \
+                     {} name",
+                    option.flag(),
+                    name.display(),
+                    file.display(),
+                    option.flag()
+                )
+            })
+        })
     }
 
     /// The host file name of an output file name `name` that a search writes besides its outputs
@@ -392,7 +459,7 @@ impl RunFiles {
             | OutputName::Discard
             | OutputName::Full
             | OutputName::Special
-            | OutputName::Existing => None,
+            | OutputName::Existing { .. } => None,
         }
     }
 
@@ -408,7 +475,7 @@ impl RunFiles {
             | OutputName::Discard
             | OutputName::Full
             | OutputName::Special
-            | OutputName::Existing => None,
+            | OutputName::Existing { .. } => None,
         }
     }
 }
@@ -445,12 +512,11 @@ pub(crate) enum PssmTarget {
     /// /dev/stdout`), to which every save appends what the command line's pipe gets from the
     /// PSSM file.
     Stream(RunFile),
-    /// A special device/procfs file, or an existing file in the run's directory (refused by
-    /// LOSAT Web).
+    /// A special device or a file of procfs (refused by LOSAT Web).
     Refused(String),
 }
 
-/// A new file of a `Receiver`'s run that a name opens for writing (`RunFiles::pssm_target`,
+/// A file of a `Receiver`'s run that a name opens for writing (`RunFiles::pssm_target`,
 /// `RunFiles::strategy_target`): the command line's name of the file (`host_file_name`) and its
 /// path (`file_key`), at which the run opens it in its table (`RunFiles::open_file`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1016,7 +1082,7 @@ impl OpenFiles {
             | OutputName::Full
             | OutputName::StandardError
             | OutputName::Special
-            | OutputName::Existing => Ok(()),
+            | OutputName::Existing { .. } => Ok(()),
         }
     }
 
@@ -1056,7 +1122,7 @@ impl OpenFiles {
             OutputName::StandardError | OutputName::Special => {
                 Ok(Created::Refused(special_output_refusal(name)))
             }
-            OutputName::Existing => Ok(Created::Refused(existing_output_refusal(name))),
+            OutputName::Existing { .. } => Ok(Created::Refused(existing_output_refusal(name))),
         }
     }
 
@@ -1157,7 +1223,7 @@ fn log_place(receiver: &dyn FileReceiver, name: &OsStr) -> Result<LogPlace, Unop
                 key,
             },
         },
-        OutputName::Existing => match output_key(bytes).as_deref().and_then(here) {
+        OutputName::Existing { key, .. } => match here(&key) {
             Some(path) => LogPlace::RunDirectory(path),
             None => LogPlace::Refused(existing_log_refusal(name)),
         },
@@ -1202,7 +1268,7 @@ impl RunFiles {
         let receiver = table.receiver.as_ref();
         let named = receiver_output_name(receiver, name.as_encoded_bytes());
         log_output_refusal(name, &named).or_else(|| {
-            (named == OutputName::Existing && !receiver.writes_working_directory())
+            (matches!(named, OutputName::Existing { .. }) && !receiver.writes_working_directory())
                 .then(|| existing_log_refusal(name))
         })
     }
@@ -1579,7 +1645,7 @@ fn receiver_output_name_with_limit(
 ) -> OutputName {
     let view = RunView::new(receiver, receiver.output_read_files());
     match view.output_name_with_limit(bytes, limit_bytes) {
-        OutputName::File { key, .. } if view.reads(&key) => OutputName::Existing,
+        OutputName::File { name, key } if view.reads(&key) => OutputName::Existing { name, key },
         other => other,
     }
 }
@@ -2540,6 +2606,14 @@ fn host_file_name(path: &[u8], opened: &[u8], cwd: &[u8]) -> Vec<u8> {
     }
 }
 
+/// The PSSM file `number` of `-save_each_pssm`, whose name is `base` (`CAutoOutputFileReset`:
+/// `F.1`, `F.2`, ...).
+pub(crate) fn numbered_pssm_path(base: &Path, number: u32) -> PathBuf {
+    let mut name = base.as_os_str().to_os_string();
+    name.push(format!(".{number}"));
+    PathBuf::from(name)
+}
+
 /// The run's files in which a name whose opened path is `file` makes it a new file, if any run's
 /// files do (`RunFiles::output_host_name`, `RunFiles::log_host_name`): every other path that the
 /// name looks up is a folder of them, and `file` is none (a registered file makes its folders
@@ -2824,8 +2898,9 @@ enum OutputName {
     /// Another device or a file of procfs, whose writes LOSAT Web does not reproduce (they change
     /// the process, or no one reads them).
     Special,
-    /// A file of the run's working directory, which the command line empties.
-    Existing,
+    /// A file of the run's working directory, which the command line empties: its host name and
+    /// file-table key, as `File`'s.
+    Existing { name: Vec<u8>, key: Vec<u8> },
 }
 
 /// The devices of `LOST_DEVICES` whose writes a user's system takes and loses (`output_name`,
@@ -2986,9 +3061,6 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
     if path.starts_with(b"/dev/mqueue/") {
         return OutputName::Special;
     }
-    if existing {
-        return OutputName::Existing;
-    }
     // The name as typed, read lexically, names the file where it walks to it (`/var/lock/s.asn`);
     // where a `..` follows a link, the system steps back from the link's target, so the file is
     // its path (`/var/run/../tmp/s.asn` makes `/tmp/s.asn`, not `/var/tmp/s.asn`).
@@ -2999,9 +3071,12 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
         Some(file) if file == path => typed,
         _ => path.clone(),
     };
-    OutputName::File {
-        name: host_file_name(&path, &opened, &cwd),
-        key: file_key(&path, &cwd),
+    let name = host_file_name(&path, &opened, &cwd);
+    let key = file_key(&path, &cwd);
+    if existing {
+        OutputName::Existing { name, key }
+    } else {
+        OutputName::File { name, key }
     }
 }
 
@@ -3991,9 +4066,8 @@ impl RunFiles {
                 return StrategyTarget::System;
             }
             // Each name is read in a working directory of its own depth; their paths compare as
-            // the run's files' (`file_key`). An existing file of the run is at the path of the
-            // same walk (`output_key`).
-            OutputName::Existing => (None, output_key(name).unwrap_or_default()),
+            // the run's files' (`file_key`).
+            OutputName::Existing { key, .. } => (None, key),
             OutputName::File { name, key } => (Some(name), key),
         };
         for other in others {

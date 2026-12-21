@@ -197,6 +197,8 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
     },
     downloader: memoryDownloader((file) => saved.push(file)),
     now: () => clock++,
+    // Every count is told, but where a test is about the time between two.
+    progressMs: 0,
     ...limits,
   });
   const open = async (runId: string): Promise<ResultsBrowser> => {

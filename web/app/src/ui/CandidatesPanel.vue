@@ -3,7 +3,7 @@
 // user's order, each with a note and the way back to its Range; under them the files made of the selected ones (their
 // sequences, and their gapped alignments), and the runs that they come from. A window for phones shows a card for each, and
 // one that the table is too wide for shows its rows in two lines.
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue';
 import { sequencesNotWritten, type Candidate, type CandidateOrder, type Candidates, type CandidatesState } from '../application/candidates';
 import type { AnyRunView } from '../application/coordinator';
 import type { HspId } from '../application/results';
@@ -107,7 +107,7 @@ interface Removal {
   readonly position?: number;
 }
 /** The removal that waits for an answer, as notes would be lost with it, which cannot be got back. */
-const asked = ref<Removal & { readonly notes: number }>();
+const asked = shallowRef<Removal & { readonly notes: number }>();
 const removeButton = ref<HTMLButtonElement>();
 const remove = (position: number): Promise<void> => askToRemove({ candidates: [all.value[position]!], position });
 const removeSelected = (): Promise<void> => askToRemove({ candidates: chosen.value });

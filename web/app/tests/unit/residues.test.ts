@@ -352,19 +352,21 @@ describe('the letters of the records of a run\'s inputs', () => {
     const length = 3 << 20;
     const long = await search(coordinator, { program: 'blastn', query: { text: '>q\nACGT\n' }, subject: { text: `>s\n${'A'.repeat(length)}\n` }, parameters: [], requestedThreads: 'auto' });
     const database = await search(coordinator, databaseSearch);
-    const many = Array.from({ length: 2500 }, () => [1, 500] as const);
-    for (const request of [{ runId: long, source: 'subject', position: 0, length, intervals: [{ from: 1, to: length }] } as const, subject(database, 0, ...many)]) {
+    // One blastdbcmd gives the letters of a sequence once, so the second reading of it is another blastdbcmd.
+    const twice = [subject(database, 0, [1, 500]), subject(database, 0, [1, 500])];
+    for (const requests of [[{ runId: long, source: 'subject', position: 0, length, intervals: [{ from: 1, to: length }] } as const], twice]) {
+      const { source } = requests[0]!;
       const stop = new AbortController();
       let letters = 0;
       const reading = (async () => {
-        for await (const chunk of read(stop.signal)([request])) {
+        for await (const chunk of read(stop.signal)(requests)) {
           letters += chunk.length;
-          stop.abort(new Error(`stopped in the ${request.source}`));
+          stop.abort(new Error(`stopped in the ${source}`));
         }
       })();
-      await expect(reading).rejects.toThrow(`stopped in the ${request.source}`);
+      await expect(reading).rejects.toThrow(`stopped in the ${source}`);
       expect(letters).toBeGreaterThan(0);
-      expect(letters).toBeLessThan(request.intervals.reduce((sum, { from, to }) => sum + to - from + 1, 0));
+      expect(letters).toBeLessThan(requests.flatMap(({ intervals }) => intervals).reduce((sum, { from, to }) => sum + to - from + 1, 0));
     }
   });
 });
@@ -517,12 +519,14 @@ describe('the letters of the subjects of a -db run', () => {
   });
 
   it('lets the output go where the reading is left early', async () => {
-    const { coordinator, read, data } = setup();
+    const { coordinator, engine, read, data } = setup();
     const runId = await search(coordinator, databaseSearch);
-    for await (const chunk of read()([subject(runId, 0, [1, 500]), subject(runId, 1, [1, 320])])) {
-      expect(chunk.length).toBe(500);
+    for await (const chunk of read()([subject(runId, 0, [1, 500]), subject(runId, 1, [1, 320]), subject(runId, 0, [1, 4])])) {
+      // The letters of one blastdbcmd come together; the third request needs another one, which is not run.
+      expect(chunk.length).toBe(820);
       break;
     }
+    expect(engine.tools).toHaveLength(1);
     await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([]));
     await vi.waitFor(() => expect(toolRuns(data).size).toBe(0));
   });

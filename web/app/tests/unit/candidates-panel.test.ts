@@ -90,14 +90,17 @@ function tab(runs: readonly RunSpec[], ...added: readonly CandidateSource[]) {
   const extract = vi.fn<FastaFiles['extract']>();
   const exportAlignments = vi.fn<FastaFiles['exportAlignments']>();
   const files: FastaFiles = { asked: shallowRef(), phase: computed(() => undefined), extract, exportAlignments, cancel: () => {} };
-  const props = () => ({ candidates, state: state.value, files, runs: views, shown: true });
-  return { candidates, state, extract, exportAlignments, props, html: () => renderHtml(CandidatesPanel, props()) };
+  const open = shallowRef(true);
+  const props = () => ({ candidates, state: state.value, files, runs: views, shown: open.value });
+  return { candidates, state, open, extract, exportAlignments, props, html: () => renderHtml(CandidatesPanel, props()) };
 }
 const three = () => tab([RUN], ...[0, 1, 2].map((rank) => hsp(RUN, { rank })));
 
 interface Bindings {
   list: unknown;
   heading: unknown;
+  removeButton: unknown;
+  readonly asked: { readonly notes: number } | undefined;
   order: string;
   sorts: number;
   role: 'subject' | 'query';
@@ -105,11 +108,17 @@ interface Bindings {
   flanks: { left: string; right: string };
   join: string;
   readonly region: unknown;
+  readonly flankError: string | undefined;
+  flankMark(flank: number | string): object;
+  readonly left: number | string;
+  readonly right: number | string;
   readonly flankUnit: string;
   sort(event: unknown): void;
   move(position: number, by: -1 | 1): Promise<void>;
   remove(position: number): Promise<void>;
   removeSelected(): Promise<void>;
+  removeNow(removal: unknown): Promise<void>;
+  keepAsked(): Promise<void>;
   selectAll(event: unknown): Promise<void>;
   downloadSequences(): void;
   downloadAlignments(): void;
@@ -122,6 +131,7 @@ function shown(made: ReturnType<typeof tab>) {
   const { state: panel } = mounted;
   panel.list = { focusRow: async (...to: unknown[]) => void focus.push(to) };
   panel.heading = { focus: () => focus.push('heading') };
+  panel.removeButton = { focus: () => focus.push('Remove selected') };
   const ranks = () => made.state.value.candidates.map((candidate) => candidate.id.rank);
   return { ...made, panel, focus, ranks, sortBy: (value: string) => panel.sort({ target: { value } }) };
 }
@@ -273,11 +283,69 @@ describe('selecting and removing candidates', () => {
     expect(ranks()).toEqual([1]);
     await panel.removeSelected();
     expect(ranks()).toEqual([1]);
-    expect(focus).toEqual([]);
+    expect(focus).toEqual(['Remove selected']);
     candidates.selectAll(true);
     await nextTick();
     await panel.removeSelected();
-    expect(focus).toEqual(['heading']);
+    expect(focus.slice(1)).toEqual(['heading']);
+  });
+
+  it('asks once before notes are lost, saying how many, and Cancel changes nothing', async () => {
+    const { panel, candidates, focus, ranks } = shown(three());
+    candidates.setNote('r1/0/0/0', 'check this one');
+    candidates.setNote('r1/0/0/2', 'and this');
+    await nextTick();
+    await panel.removeSelected();
+    expect(panel.asked).toMatchObject({ notes: 2 });
+    expect(ranks()).toEqual([0, 1, 2]);
+    await panel.keepAsked();
+    expect(panel.asked).toBeUndefined();
+    expect(ranks()).toEqual([0, 1, 2]);
+    expect(focus).toEqual(['Remove selected']);
+    await panel.removeSelected();
+    await panel.removeNow(panel.asked);
+    expect(panel.asked).toBeUndefined();
+    expect(ranks()).toEqual([]);
+    expect(focus.slice(1)).toEqual(['heading']);
+  });
+
+  it('asks for the candidate of a row as well, and gives the focus back to its Remove', async () => {
+    const { panel, candidates, focus, ranks } = shown(three());
+    candidates.setNote('r1/0/0/1', 'check this one');
+    await nextTick();
+    await panel.remove(1);
+    expect(panel.asked).toMatchObject({ notes: 1 });
+    await panel.keepAsked();
+    expect(ranks()).toEqual([0, 1, 2]);
+    await panel.remove(1);
+    await panel.removeNow(panel.asked);
+    expect(ranks()).toEqual([0, 2]);
+    expect(focus).toEqual([[1, 'remove'], [1, 'remove']]);
+  });
+
+  it('does not ask where no note goes: the candidate has none, or one of spaces, or keeps it', async () => {
+    const { panel, candidates, ranks } = shown(three());
+    candidates.setNote('r1/0/0/0', 'check this one');
+    candidates.setNote('r1/0/0/1', '  ');
+    await nextTick();
+    await panel.remove(1);
+    candidates.select(['r1/0/0/0'], false);
+    await nextTick();
+    await panel.removeSelected();
+    expect(panel.asked).toBeUndefined();
+    expect(ranks()).toEqual([0]);
+  });
+
+  it('takes the question away when another tab is shown', async () => {
+    const { panel, candidates, open, ranks } = shown(three());
+    candidates.setNote('r1/0/0/1', 'check this one');
+    await nextTick();
+    await panel.removeSelected();
+    expect(panel.asked).toBeDefined();
+    open.value = false;
+    await nextTick();
+    expect(panel.asked).toBeUndefined();
+    expect(ranks()).toEqual([0, 1, 2]);
   });
 
   it('"select all" selects or deselects them, and tells how many', async () => {
@@ -312,18 +380,40 @@ describe('the files of the selected candidates', () => {
     expect(exportAlignments.mock.calls).toEqual([[CANDIDATES_PLACE]]);
   });
 
-  it.each(['', '-1', '1.5', '1e3', 'ten', '1234567890'])('asks no file with the flank "%s", which is not a whole number of letters', (text) => {
+  it.each([
+    ['-1', 'A flank is a whole number, 0 or more.'],
+    ['1.5', 'A flank is a whole number, 0 or more.'],
+    ['1e3', 'A flank is a whole number, 0 or more.'],
+    ['ten', 'A flank is a whole number, 0 or more.'],
+    ['1000000000000001', 'A flank is at most 1,000,000,000,000,000.'],
+  ])('asks no file with the flank "%s", and says why at its box', async (text, reason) => {
     const { panel, extract, exportAlignments } = shown(three());
     panel.flanks.right = text;
+    await nextTick();
     expect(panel.region).toBeUndefined();
+    expect(panel.flankError).toBe(reason);
+    expect(told.alert.value.text).toBe(reason);
+    expect(panel.flankMark(panel.left)).toEqual({});
+    expect(panel.flankMark(panel.right)).toMatchObject({ 'aria-invalid': 'true', 'aria-describedby': expect.any(String) as string });
     panel.downloadSequences();
     expect(extract).not.toHaveBeenCalled();
     // The alignments have no flanks; neither have complete sequences.
     panel.downloadAlignments();
     expect(exportAlignments).toHaveBeenCalledTimes(1);
     panel.whole = true;
+    expect(panel.flankError).toBeUndefined();
+    expect(panel.flankMark(panel.right)).toEqual({});
     panel.downloadSequences();
     expect(extract).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes an empty flank as 0 and a long one as it is: the ends of a record stop it', () => {
+    const { panel } = shown(three());
+    panel.flanks.left = '';
+    expect(panel.region).toEqual({ kind: 'hit' });
+    panel.flanks.right = '1234567890';
+    expect(panel.region).toEqual({ kind: 'flanked', flanks: { left: 0, right: 1_234_567_890 } });
+    expect(panel.flankError).toBeUndefined();
   });
 
   it('asks none with no candidate selected, nor while another file is written', async () => {

@@ -402,3 +402,31 @@ test('a first visit that cannot keep the site works, says why, and can try again
   await offlineReady(page);
   expect(await pinned(page)).toBe(release.id);
 });
+
+test("where the browser blocks the site's data LOSAT works, says that it does not open without a network, and is always the newest", async ({
+  playwright,
+  browserName,
+  site,
+  next,
+}) => {
+  // As in private-window.spec.ts: Firefox has the setting; the others only refuse the service worker.
+  const browser = await playwright[browserName].launch(
+    browserName === 'firefox' ? { firefoxUserPrefs: { 'network.cookie.cookieBehavior': 2 } } : {},
+  );
+  try {
+    const context = await standIn(await browser.newContext(browserName === 'firefox' ? {} : { serviceWorkers: 'block' }), browserName);
+    const page = await open(site, context);
+    const refused = { kind: 'unavailable', reason: 'this browser does not let the site store files in this window', retry: false };
+    await expect.poll(async () => (await stateOf(page)).offline, { timeout: KEEP_MS }).toEqual(refused);
+    await search(page, 1);
+    page.on('dialog', (dialog) => void dialog.accept());
+    site.dist = next;
+    await openAgain(page);
+    expect(await releaseOf(page)).toBe(releaseIn(next).id);
+    await expect.poll(async () => (await stateOf(page)).offline, { timeout: KEEP_MS }).toEqual(refused);
+    expect((await stateOf(page)).update).toEqual({ kind: 'none' });
+    await search(page, 1);
+  } finally {
+    await browser.close();
+  }
+});

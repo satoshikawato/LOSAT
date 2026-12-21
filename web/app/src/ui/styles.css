@@ -3055,6 +3055,11 @@ body {
   margin-left: 8px;
 }
 
+/* An option's name stays whole: a line does not end after its leading hyphen. */
+.db-conflict-note code {
+  white-space: nowrap;
+}
+
 .parameter-form .param-row[data-kind='database'] {
   align-items: start;
 }

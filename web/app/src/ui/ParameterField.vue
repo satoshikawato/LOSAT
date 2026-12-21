@@ -511,7 +511,7 @@ function onList(next: string): void {
         </span>
         <!-- BLASTN `-window_masker_taxid` meets a taxonomy list or `-no_taxid_expansion` in Database mode (WW4). -->
         <p v-if="taxidConflict" :id="`${id}-taxid-conflict`" class="error db-conflict-note" role="alert" :data-testid="`${id}-no-taxid-conflict`">
-          Incompatible with <code>{{ taxidBlockers.join(', ') }}</code> in Database masking and filters.
+          Incompatible with <template v-for="(flag, i) in taxidBlockers" :key="flag"><template v-if="i > 0">, </template><code>{{ flag }}</code></template> in Database masking and filters.
           <button type="button" class="link" :data-testid="`${id}-use-file`" @click="chooseCountsBy('file')">Use Counts file</button>
           <button
             v-if="model.clearNoTaxidExpansion"
@@ -524,7 +524,7 @@ function onList(next: string): void {
           </button>
         </p>
         <p v-else-if="taxidBlockedByDb && fileOn" class="muted db-conflict-note" :data-testid="`${id}-taxid-disabled-note`">
-          Taxonomy ID (<code>-window_masker_taxid</code>) is unavailable while <code>{{ taxidBlockers.join(', ') }}</code> is set in Database masking and filters.
+          Taxonomy ID (<code>-window_masker_taxid</code>) is unavailable while <template v-for="(flag, i) in taxidBlockers" :key="flag"><template v-if="i > 0">, </template><code>{{ flag }}</code></template> is set in Database masking and filters.
         </p>
         <!-- The line that downloads the counts of the taxonomy ID, under the row's controls (WW2). -->
         <CountsLine v-if="field.kind === 'file' && fileOn && countsBy === 'taxid' && taxid !== undefined && model.counts" :counts="model.counts" :taxid="taxid" :focus-id="`${id}-taxid`" />

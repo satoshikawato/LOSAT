@@ -1,9 +1,9 @@
-// Example set ports (line WF-2, docs/web/fetch_design.md §9). The download runs on the page,
+// Example set ports (line WF-2, docs/web/fetch_design.md §9), of the sets that are downloaded. The download runs on the page,
 // only when the user asks ("Example"), and its request carries only the file's URL
 // (web/AGENTS.md rule 4): src/infra/browser/example-downloader.ts. The copies kept across
 // sessions live in the Data worker (OPFS examples/): src/infra/data/example-store.ts. Tests use
 // src/infra/fake/fake-examples.ts.
-import type { ExampleId } from '../domain/examples';
+import type { DownloadId } from '../domain/examples';
 
 export interface DownloadRequest {
   readonly url: string;
@@ -51,7 +51,7 @@ export interface FileDownloader {
 
 /** What a saved copy of an Example set records about its download. */
 export interface ExampleCopy {
-  readonly id: ExampleId;
+  readonly id: DownloadId;
   /** The URL that it was downloaded from; a copy of another URL is not the set's. */
   readonly url: string;
   /** The release that the site named (a date from Last-Modified, or UniProt's release), if any. */
@@ -76,7 +76,7 @@ export interface SavedExample {
  */
 export interface ExampleStore {
   /** The saved copy of the set, if one was downloaded from `url`. */
-  readExample(id: ExampleId, url: string): Promise<SavedExample | undefined>;
+  readExample(id: DownloadId, url: string): Promise<SavedExample | undefined>;
   /**
    * Keeps a downloaded set and returns the kept copy. A copy of the same URL that another tab
    * saved meanwhile is kept instead and returned. Resolves undefined when this browser keeps
@@ -84,7 +84,7 @@ export interface ExampleStore {
    */
   saveExample(copy: Omit<ExampleCopy, 'bytes' | 'savedAt'>, data: Blob): Promise<SavedExample | undefined>;
   /** Removes the saved copy of the set, if there is one. */
-  deleteExample(id: ExampleId): Promise<void>;
+  deleteExample(id: DownloadId): Promise<void>;
 }
 
 /**
@@ -92,7 +92,7 @@ export interface ExampleStore {
  * the others drop the sources made from it (their File can no longer be read).
  */
 export interface ExampleDeletions {
-  announce(id: ExampleId): void;
+  announce(id: DownloadId): void;
   /** Calls `listener` with each id that another tab deleted; returns the function that stops it. */
   subscribe(listener: (id: string) => void): () => void;
 }

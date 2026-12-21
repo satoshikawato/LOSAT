@@ -1,6 +1,7 @@
 // The subject sets of the small examples (docs/web/fetch_design.md §9), in a module of their own: it loads on demand, apart
 // from the page's first code. The records as NCBI (efetch) and UniProt (release 2026_04) gave them on 2026-12-21, deflines
 // whole; domain/examples.ts names each and its terms (RefSeq: no restrictions; UniProt: CC BY 4.0).
+import type { BundledId } from './examples';
 
 /** Bacterial 16S rRNA (RefSeq), from the nearest to the query (B. subtilis) to one that megablast does not find. */
 const SIXTEEN_S = `>NR_118996.1 Bacillus licheniformis strain DSM 13 16S ribosomal RNA, partial sequence
@@ -307,4 +308,4 @@ export const SMALL_EXAMPLES = Object.freeze({
   'small-16s': SIXTEEN_S,
   'small-proteins': RECA_PROTEINS,
   'small-reca-regions': RECA_REGIONS,
-});
+} satisfies Readonly<Record<BundledId, string>>);

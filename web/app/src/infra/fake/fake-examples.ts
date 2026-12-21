@@ -3,7 +3,7 @@
 // keeps saved copies in memory (or keeps nothing, as a browser without OPFS does), and the
 // deletions between tabs (each `tab()` hears the others, as a BroadcastChannel), and a file saver
 // whose folder picker picks a named folder (or is closed) and whose downloads are kept.
-import type { ExampleId } from '../../domain/examples';
+import type { DownloadId } from '../../domain/examples';
 import type { FileSaver } from '../../ports/download';
 import type {
   DownloadProgress,
@@ -57,14 +57,14 @@ export class FakeFileDownloader implements FileDownloader {
 }
 
 export class MemoryExampleStore implements ExampleStore {
-  readonly copies = new Map<ExampleId, SavedExample>();
+  readonly copies = new Map<DownloadId, SavedExample>();
   /** The error that the next saves reject with (a full storage). */
   saveError: Error | undefined;
 
   /** `persistent: false` keeps nothing, as a browser without OPFS or Web Locks. */
   constructor(private readonly options: { readonly persistent: boolean; readonly now?: () => number } = { persistent: true }) {}
 
-  async readExample(id: ExampleId, url: string): Promise<SavedExample | undefined> {
+  async readExample(id: DownloadId, url: string): Promise<SavedExample | undefined> {
     const saved = this.copies.get(id);
     return saved?.copy.url === url ? saved : undefined;
   }
@@ -82,7 +82,7 @@ export class MemoryExampleStore implements ExampleStore {
     return saved;
   }
 
-  async deleteExample(id: ExampleId): Promise<void> {
+  async deleteExample(id: DownloadId): Promise<void> {
     this.copies.delete(id);
   }
 }

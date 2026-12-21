@@ -10,6 +10,7 @@ import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { SearchDraft, type DraftSource } from '../../src/application/draft';
 import { ExampleLoader } from '../../src/application/examples';
 import { exampleById } from '../../src/domain/examples';
+import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeFileDownloader, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
@@ -391,7 +392,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
       const availability = new Availability({ draft, dataWorkerEnded: never });
       const downloader = new FakeFileDownloader({ [SIXTEEN_S.url]: SET, [ITS.url]: SET });
       const store = new MemoryExampleStore({ persistent: true, now: () => Date.UTC(2026, 10, 19) });
-      const examples = new ExampleLoader({ downloader, store, draft, availability });
+      const examples = new ExampleLoader({ bundled: async () => SMALL_EXAMPLES, downloader, store, draft, availability });
       draft.setPaste('query', '>q\nACGT\n');
       draft.setPaste('subject', '>s\nACGT\n');
       await draft.idle();
@@ -487,7 +488,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     const { fail, draft } = await pastedWhileUnavailable();
     const availability = new Availability({ draft, dataWorkerEnded: never });
     const downloader = new FakeFileDownloader({});
-    const examples = new ExampleLoader({ downloader, store: new MemoryExampleStore({ persistent: true, now: () => 0 }), draft, availability });
+    const examples = new ExampleLoader({ bundled: async () => SMALL_EXAMPLES, downloader, store: new MemoryExampleStore({ persistent: true, now: () => 0 }), draft, availability });
     examples.load('refseq-16s-bacteria');
     await examples.idle();
     expect(examples.state.get().load).toEqual({

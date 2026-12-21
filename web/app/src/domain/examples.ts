@@ -1,33 +1,52 @@
-// Example sets (line WF-2, docs/web/fetch_design.md §3, §9): for each mode, a public subject set
-// that LOSAT downloads only when the user asks ("Example"), and a query that is part of the
-// table. One click sends one request, for the file's URL, to the host that the in-place sentence
-// names; nothing of the user's is sent (web/AGENTS.md rule 4). The files change with the
-// sources' releases, so the table holds no hash: the saved copy records what came
-// (ports/example.ts). The queries tell one story: Bacillus subtilis 168 against RefSeq and
-// Escherichia coli K-12 (fetched once from NCBI and UniProt on 2026-11-03; the recA CDS
-// translates to P16971).
+// Example sets (line WF-2, docs/web/fetch_design.md §3, §9): for each mode, public subject sets
+// that the user asks for ("Example"), and a query that is part of the table. The first set of each
+// mode, the small example, is part of the site (kind 'bundled', domain/small-examples.ts): it needs
+// no download. The others are downloaded (kind 'download'): one click sends one request, for the
+// file's URL, to the host that the in-place sentence names; nothing of the user's is sent
+// (web/AGENTS.md rule 4). Their files change with the sources' releases, so the table holds no hash:
+// the saved copy records what came (ports/example.ts). The queries tell one story: Bacillus subtilis
+// 168 against RefSeq and Escherichia coli K-12 (fetched once from NCBI and UniProt on 2026-11-03; the
+// recA CDS translates to P16971).
 import type { ProgramId, SequenceKind } from 'losat/domain';
 import { programById, sequenceKind } from './programs';
 
-export type ExampleId = 'refseq-16s-bacteria' | 'refseq-its-fungi' | 'uniprot-ecoli-k12' | 'pdbaa' | 'ecoli-k12-genome';
+/** The sets that are downloaded when the user asks. */
+export type DownloadId = 'refseq-16s-bacteria' | 'refseq-its-fungi' | 'uniprot-ecoli-k12' | 'pdbaa' | 'ecoli-k12-genome';
+/** The sets that are part of the site: the small example of each mode. */
+export type BundledId = 'small-16s' | 'small-proteins' | 'small-reca-regions';
+export type ExampleId = DownloadId | BundledId;
 
-export interface ExampleSet {
-  readonly id: ExampleId;
+interface ExampleCommon {
   /** The words of the set's button. */
   readonly label: string;
   /** The modes that the set serves, in the order of the mode tabs. */
   readonly programs: readonly ProgramId[];
-  /** The subject set: a public file (gzip), downloaded only when the user asks. */
-  readonly url: string;
-  /** The name of the subject source: the file's name without ".gz". */
+  /** The name of the subject source (of a set downloaded, the file's name without ".gz"). */
   readonly fileName: string;
-  /** Bytes downloaded, as measured on 2026-11-03, for the in-place sentence (a release may change it). */
-  readonly downloadBytes: number;
   /** Where the set comes from and on what terms, for the help. */
   readonly provenance: string;
   /** The query of each kind that the set's modes search with, as FASTA. */
   readonly queries: Readonly<Partial<Record<SequenceKind, string>>>;
 }
+
+/** A set whose subjects are a public file (gzip), downloaded only when the user asks. */
+export interface DownloadExample extends ExampleCommon {
+  readonly kind: 'download';
+  readonly id: DownloadId;
+  readonly url: string;
+  /** Bytes downloaded, as measured on 2026-11-03, for the in-place sentence (a release may change it). */
+  readonly downloadBytes: number;
+}
+
+/** A set whose subjects are part of the site: SMALL_EXAMPLES (domain/small-examples.ts) holds them, by the set's id. */
+export interface BundledExample extends ExampleCommon {
+  readonly kind: 'bundled';
+  readonly id: BundledId;
+  /** The number of its subject sequences, for the in-place sentence. */
+  readonly sequences: number;
+}
+
+export type ExampleSet = DownloadExample | BundledExample;
 
 /** Bytes that one Example keeps at most once decompressed (pdbaa, the largest, is 101 MB). */
 export const EXAMPLE_BYTE_LIMIT = 256 * 1024 * 1024;
@@ -114,9 +133,51 @@ const QUERY_SOURCES: ReadonlyMap<string, string> = new Map([
 const NCBI_FTP = 'https://ftp.ncbi.nlm.nih.gov';
 const REFSEQ_TERMS = 'NCBI places no restrictions on the use of RefSeq (ncbi.nlm.nih.gov/home/about/policies).';
 
+/** The words of the button of each mode's set that is part of the site. */
+const SMALL_EXAMPLE = 'Small example';
+
 /** The sets, in the order of their buttons within a mode. */
 export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
   {
+    kind: 'bundled',
+    id: 'small-16s',
+    label: SMALL_EXAMPLE,
+    programs: ['blastn'],
+    fileName: '16S_rRNA.fasta',
+    sequences: 6,
+    provenance:
+      'RefSeq 16S rRNA (NCBI) of Bacillus licheniformis (NR_118996.1), Staphylococcus aureus (NR_118997.2), ' +
+      'Streptococcus pneumoniae (NR_028665.1), Clostridium botulinum (NR_036786.1), Escherichia coli (NR_024570.1) and ' +
+      `Blastopirellula marina (NR_029226.2). ${REFSEQ_TERMS}`,
+    queries: { nucleotide: BSU_16S },
+  },
+  {
+    kind: 'bundled',
+    id: 'small-proteins',
+    label: SMALL_EXAMPLE,
+    programs: ['blastp', 'blastx', 'psiblast'],
+    fileName: 'recA_proteins.fasta',
+    sequences: 7,
+    provenance:
+      'UniProtKB/Swiss-Prot entries of RecA (P68844, P0A7G6, P74737), RadA (O74036), RAD51 (P94102), DMC1 (Q14565) and ' +
+      'lysozyme C (P61626), UniProt, CC BY 4.0.',
+    queries: { protein: BSU_RECA_PROTEIN, nucleotide: BSU_RECA_CDS },
+  },
+  {
+    kind: 'bundled',
+    id: 'small-reca-regions',
+    label: SMALL_EXAMPLE,
+    programs: ['tblastn', 'tblastx'],
+    fileName: 'recA_regions.fasta',
+    sequences: 4,
+    provenance:
+      'The recA gene with 500 nt on each side from the RefSeq genomes (NCBI) of Staphylococcus aureus (NC_007795.1), ' +
+      'Escherichia coli K-12 (NC_000913.3) and Synechocystis sp. PCC 6803 (NC_000911.1), and the thyA gene of E. coli K-12. ' +
+      REFSEQ_TERMS,
+    queries: { protein: BSU_RECA_PROTEIN, nucleotide: BSU_RECA_CDS },
+  },
+  {
+    kind: 'download',
     id: 'refseq-16s-bacteria',
     label: '16S rRNA (bacteria)',
     programs: ['blastn'],
@@ -127,6 +188,7 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     queries: { nucleotide: BSU_16S },
   },
   {
+    kind: 'download',
     id: 'refseq-its-fungi',
     label: 'ITS (fungi)',
     programs: ['blastn'],
@@ -137,6 +199,7 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     queries: { nucleotide: SCE_ITS },
   },
   {
+    kind: 'download',
     id: 'uniprot-ecoli-k12',
     label: 'E. coli K-12 proteins (UniProt reviewed)',
     programs: ['blastp', 'blastx', 'psiblast'],
@@ -147,6 +210,7 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     queries: { protein: BSU_RECA_PROTEIN, nucleotide: BSU_RECA_CDS },
   },
   {
+    kind: 'download',
     id: 'pdbaa',
     label: 'PDB proteins (pdbaa)',
     programs: ['blastp', 'blastx', 'psiblast'],
@@ -157,6 +221,7 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     queries: { protein: BSU_RECA_PROTEIN, nucleotide: BSU_RECA_CDS },
   },
   {
+    kind: 'download',
     id: 'ecoli-k12-genome',
     label: 'E. coli K-12 genome',
     programs: ['tblastn', 'tblastx'],
@@ -168,6 +233,9 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
   },
 ] satisfies ExampleSet[]);
 
+export function exampleById(id: DownloadId): DownloadExample;
+export function exampleById(id: BundledId): BundledExample;
+export function exampleById(id: ExampleId): ExampleSet;
 export function exampleById(id: ExampleId): ExampleSet {
   const set = EXAMPLE_SETS.find((candidate) => candidate.id === id);
   if (set === undefined) throw new Error(`unknown example ${id}`);
@@ -197,6 +265,11 @@ export function exampleQuerySources(program: ProgramId): readonly string[] {
 }
 
 /** The host that a set is downloaded from, as the in-place sentence names it. */
-export function exampleHost(set: ExampleSet): string {
+export function exampleHost(set: DownloadExample): string {
   return new URL(set.url).host;
+}
+
+/** A set's name in a sentence, as "Example 16S rRNA (bacteria)" or "Small example", whose label is a name by itself. */
+export function exampleName(set: ExampleSet): string {
+  return set.kind === 'bundled' ? set.label : `Example ${set.label}`;
 }

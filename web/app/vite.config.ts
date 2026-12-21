@@ -57,7 +57,8 @@ export default defineConfig({
   preview: { headers },
   worker: { format: 'es', plugins: () => [losatEngine({ reactors, emit: false }), notices.worker()] },
   // No module preload polyfill. The chunks that load after the main one (the Results tab, the four
-  // tools, the table of supported option sets, the -html text of domain/outfmt0-html.ts) are fetched
+  // tools, the table of supported option sets, the subject sets of the small examples, the -html text
+  // of domain/outfmt0-html.ts) are fetched
   // by import(); Vite's preload helper, which calls it, adds modulepreload links for the chunks they
   // share, and a browser without modulepreload fetches those when the import reaches them: the
   // polyfill would only fetch them earlier there. Its code (adapted from es-module-shims) has no

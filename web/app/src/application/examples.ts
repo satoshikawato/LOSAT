@@ -1,5 +1,6 @@
 // Example sets (line WF-2, docs/web/fetch_design.md §9): "Example" puts a mode's query in the
-// query box and its public subject set in the subject list. The set comes from the copy saved in
+// query box and its public subject set in the subject list. The small example's set is part of the
+// site: a module that loads when the user asks. Another set comes from the copy saved in
 // this browser when there is one (no request: it works offline), else it is downloaded, only
 // now that the user asked, from the host that the in-place sentence names, and saved for the
 // next time. One set loads at a time; another click, Cancel, a mode without the set, or a
@@ -18,6 +19,10 @@ import {
   exampleHost,
   exampleQuery,
   examplesFor,
+  type BundledExample,
+  type BundledId,
+  type DownloadExample,
+  type DownloadId,
   type ExampleId,
   type ExampleSet,
 } from '../domain/examples';
@@ -38,8 +43,8 @@ import { Store } from './store';
 
 export type ExampleLoad =
   /**
-   * Asking LOSAT again whether it can be used (Availability.recheck), before any request: the row shows the load
-   * busy, with Cancel.
+   * Asking LOSAT again whether it can be used (Availability.recheck), before any request, and then, for a set that is
+   * part of the site, loading its module: the row shows the load busy, with Cancel.
    */
   | { readonly state: 'asking' }
   /** Looking for the saved copy. */
@@ -55,27 +60,29 @@ export type ExampleLoad =
   | { readonly state: 'failed'; readonly message: string; readonly unavailable?: true };
 
 export interface ExamplesState {
-  /** The saved copy of each set that was looked up; null when there is none. */
-  readonly saved: Readonly<Partial<Record<ExampleId, ExampleCopy | null>>>;
+  /** The saved copy of each set that was looked up; null when there is none. Only a set that is downloaded has one. */
+  readonly saved: Readonly<Partial<Record<DownloadId, ExampleCopy | null>>>;
   /** The set being loaded, or the one whose load failed. */
   readonly load?: { readonly id: ExampleId; readonly progress: ExampleLoad };
   /**
    * A word on a set: why the set loaded last was not kept for the next time (it is used in this
    * tab only), or where its copy was saved.
    */
-  readonly note?: { readonly id: ExampleId; readonly text: string };
+  readonly note?: { readonly id: DownloadId; readonly text: string };
   /** The set whose saved copy is being written into a folder or downloaded. */
-  readonly copying?: ExampleId;
+  readonly copying?: DownloadId;
   /** The set put into the inputs last, and how many sets were put there (the screen tells each; WA2-AX-03). */
   readonly loaded?: { readonly id: ExampleId; readonly count: number };
   /**
    * The sets whose copy this tab's Delete is removing, from the press until the store has answered: the copy in `saved`
    * is the one before the Delete, so the line neither opens nor offers it meanwhile (review r3 L2 of #2023).
    */
-  readonly deleting: Readonly<Partial<Record<ExampleId, true>>>;
+  readonly deleting: Readonly<Partial<Record<DownloadId, true>>>;
 }
 
 export interface ExamplesDeps {
+  /** The FASTA of the sets that are part of the site (domain/small-examples.ts); rejects when their module could not be loaded. */
+  readonly bundled: () => Promise<Readonly<Record<BundledId, string>>>;
   readonly downloader: FileDownloader;
   readonly store: ExampleStore;
   readonly draft: Pick<SearchDraft, 'useExample' | 'dropExample'> & { readonly state: Pick<Store<DraftState>, 'get'> };
@@ -90,17 +97,25 @@ export interface ExamplesDeps {
   readonly availability?: Pick<Availability, 'state' | 'recheck'>;
 }
 
+/** What a load says of itself, on the row of its set. */
+interface LoadReport {
+  readonly progress: (next: ExampleLoad) => void;
+  readonly fail: (message: string) => void;
+  /** Not the set's fault: what the page says, with the remedy, until LOSAT works again (the constructor). */
+  readonly refuse: (problem: string) => void;
+}
+
 export class ExampleLoader {
   readonly state = new Store<ExamplesState>({ saved: {}, deleting: {} });
   private running: AbortController | undefined;
   private readonly pending = new Set<Promise<unknown>>();
   /** Deletions in progress; a load of the same set waits for its deletion. */
-  private readonly deleting = new Map<ExampleId, Promise<unknown>>();
+  private readonly deleting = new Map<DownloadId, Promise<unknown>>();
 
   constructor(private readonly deps: ExamplesDeps) {
     deps.deletions?.subscribe((id) => {
       const set = EXAMPLE_SETS.find((candidate) => candidate.id === id);
-      if (set === undefined) return;
+      if (set?.kind !== 'download') return;
       this.deps.draft.dropExample(set.id);
       this.setSaved(set.id, null);
     });
@@ -122,7 +137,7 @@ export class ExampleLoader {
     const load = this.state.get().load;
     if (load !== undefined && !sets.some((set) => set.id === load.id)) this.cancel();
     for (const set of sets) {
-      if (this.state.get().saved[set.id] !== undefined) continue;
+      if (set.kind !== 'download' || this.state.get().saved[set.id] !== undefined) continue;
       this.track(
         this.deps.store.readExample(set.id, set.url).then(
           (saved) => this.setSaved(set.id, saved?.copy ?? null),
@@ -149,7 +164,7 @@ export class ExampleLoader {
   }
 
   /** Removes the saved copy of a set, and the subject sources made from it, here and in the other tabs. */
-  async delete(id: ExampleId): Promise<void> {
+  async delete(id: DownloadId): Promise<void> {
     if (this.state.get().load?.id === id) this.cancel();
     this.deps.draft.dropExample(id);
     const deletion = this.deleteCopy(id);
@@ -172,7 +187,7 @@ export class ExampleLoader {
   }
 
   /** The sets that this tab's Deletes remove, with `id` marked or not. */
-  private deletingWith(id: ExampleId, on: boolean): ExamplesState['deleting'] {
+  private deletingWith(id: DownloadId, on: boolean): ExamplesState['deleting'] {
     const deleting = { ...this.state.get().deleting };
     if (on) deleting[id] = true;
     else delete deleting[id];
@@ -180,7 +195,7 @@ export class ExampleLoader {
   }
 
   /** Removes the copy; returns why it stays, if the store failed (delete tells it). */
-  private async deleteCopy(id: ExampleId): Promise<Pick<ExamplesState, 'note'>> {
+  private async deleteCopy(id: DownloadId): Promise<Pick<ExamplesState, 'note'>> {
     await this.deleting.get(id);
     try {
       await this.deps.store.deleteExample(id);
@@ -204,7 +219,7 @@ export class ExampleLoader {
    * downloads it (other browsers), as the file that the subject source names. Nothing is sent:
    * the file comes from this browser.
    */
-  saveCopy(id: ExampleId): void {
+  saveCopy(id: DownloadId): void {
     const saver = this.deps.saver;
     if (saver === undefined || this.state.get().copying !== undefined) return;
     const set = exampleById(id);
@@ -226,7 +241,7 @@ export class ExampleLoader {
     this.track(work());
   }
 
-  private async copyOf(set: ExampleSet): Promise<File> {
+  private async copyOf(set: DownloadExample): Promise<File> {
     // A copy being deleted is gone first.
     await this.deleting.get(set.id);
     const kept = await this.deps.store.readExample(set.id, set.url);
@@ -243,25 +258,20 @@ export class ExampleLoader {
   }
 
   private async loadSet(set: ExampleSet, signal: AbortSignal): Promise<void> {
-    const progress = (next: ExampleLoad) => {
-      if (!signal.aborted) this.update({ load: { id: set.id, progress: next } });
-    };
-    const fail = (message: string) => progress({ state: 'failed', message });
-    // Not the set's fault: what the page says, with the remedy, until LOSAT works again (the constructor).
-    const refuse = (problem: string) => progress({ state: 'failed', message: withRemedy(problem), unavailable: true });
+    const report = this.reporter(set.id, signal);
     this.update({ note: undefined });
     // While a part of LOSAT could not be loaded or stopped, the load fails with what the page says, before any
     // download: the set was downloaded whole (8 to 37 MB), and then the file was blamed, as the engine's decoders that
     // inflate it, or the Data worker that keeps it, were what could not be used. The load is busy from the press: while
     // LOSAT was asked again, it had no state, so the row showed no Cancel, and a mode change or a Delete did not end it:
     // the set then downloaded and was saved for a mode the user had left (the fourth review of D1 and D2, M1).
-    progress({ state: 'asking' });
+    report.progress({ state: 'asking' });
     await this.deps.availability?.recheck();
     if (signal.aborted) return;
     // As it is now: what the page says may have changed since the answer.
     const problem = this.deps.availability?.state.get().problem;
     if (problem !== undefined) {
-      refuse(problem);
+      report.refuse(problem);
       return;
     }
     // A mode that has no button for the set gets none of it.
@@ -269,6 +279,36 @@ export class ExampleLoader {
       this.cancel();
       return;
     }
+    if (set.kind === 'bundled') await this.loadBundled(set, signal, report);
+    else await this.loadDownload(set, signal, report);
+  }
+
+  /** How a load says where it is, until it ends (`signal`). */
+  private reporter(id: ExampleId, signal: AbortSignal): LoadReport {
+    const progress = (next: ExampleLoad) => {
+      if (!signal.aborted) this.update({ load: { id, progress: next } });
+    };
+    return {
+      progress,
+      fail: (message) => progress({ state: 'failed', message }),
+      refuse: (problem) => progress({ state: 'failed', message: withRemedy(problem), unavailable: true }),
+    };
+  }
+
+  /** Loads a set that is part of the site: no request to another site, and nothing kept in this browser's storage. */
+  private async loadBundled(set: BundledExample, signal: AbortSignal, { fail }: LoadReport): Promise<void> {
+    let records: Readonly<Record<BundledId, string>>;
+    try {
+      records = await this.deps.bundled();
+    } catch {
+      fail(withRemedy('The small example could not be loaded'));
+      return;
+    }
+    if (!signal.aborted) this.finish(set, records[set.id]);
+  }
+
+  /** Loads a set from the copy saved in this browser, or downloads and saves it. */
+  private async loadDownload(set: DownloadExample, signal: AbortSignal, { progress, fail, refuse }: LoadReport): Promise<void> {
     progress({ state: 'reading' });
     // A copy being deleted is gone first, so that the draft never gets a file that is about to go.
     await this.deleting.get(set.id);
@@ -283,7 +323,8 @@ export class ExampleLoader {
       return;
     }
     if (kept !== undefined) {
-      this.finish(set, kept.file, kept.copy);
+      this.setSaved(set.id, kept.copy);
+      this.finish(set, kept.file);
       return;
     }
     progress({ state: 'downloading', bytes: 0 });
@@ -329,15 +370,16 @@ export class ExampleLoader {
     if (saved !== undefined) this.setSaved(set.id, saved.copy);
     if (signal.aborted) return;
     if (saved === undefined) {
-      this.finish(set, data, null);
+      this.setSaved(set.id, null);
+      this.finish(set, data);
       if (note !== undefined) this.update({ note: { id: set.id, text: note } });
     } else {
-      this.finish(set, saved.file, saved.copy);
+      this.finish(set, saved.file);
     }
   }
 
   /** Puts the set into the draft with the query of the mode chosen now, if the mode has the set. */
-  private finish(set: ExampleSet, data: Blob, copy: ExampleCopy | null): void {
+  private finish(set: ExampleSet, data: Blob | string): void {
     this.running = undefined;
     const program = this.deps.draft.state.get().program;
     let loaded = this.state.get().loaded;
@@ -345,11 +387,10 @@ export class ExampleLoader {
       this.deps.draft.useExample(set.id, exampleQuery(set, program), new File([data], set.fileName, { type: 'text/plain' }));
       loaded = { id: set.id, count: (loaded?.count ?? 0) + 1 };
     }
-    this.setSaved(set.id, copy);
     this.update({ load: undefined, ...(loaded === undefined ? {} : { loaded }) });
   }
 
-  private setSaved(id: ExampleId, copy: ExampleCopy | null): void {
+  private setSaved(id: DownloadId, copy: ExampleCopy | null): void {
     this.update({ saved: { ...this.state.get().saved, [id]: copy } });
   }
 
@@ -369,7 +410,7 @@ export class ExampleLoader {
 }
 
 /** Why a download brought no set, for the Example line (a part of LOSAT that is unavailable is refused as the page says it). */
-function downloadProblem(result: Exclude<DownloadResult, { ok: true } | { reason: 'unavailable' }>, set: ExampleSet): string {
+function downloadProblem(result: Exclude<DownloadResult, { ok: true } | { reason: 'unavailable' }>, set: DownloadExample): string {
   const host = exampleHost(set);
   switch (result.reason) {
     case 'unreachable':

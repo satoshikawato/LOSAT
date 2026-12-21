@@ -40,6 +40,7 @@ import {
   type RuntimeInfo,
   type StartResult,
   type ToolEngine,
+  type ToolInputShare,
   type ToolRunOptions,
   type ToolRunResult,
   type ToolValidateOptions,
@@ -156,6 +157,8 @@ interface ActiveRun {
   readonly tool?: ToolOutputRouter;
   /** A tool run where the page can share memory with the worker: the counter of the bytes that the page has not taken. */
   readonly credit?: { readonly page: ToolCreditPage; readonly buffer: SharedArrayBuffer };
+  /** A tool run whose input's share is asked: the files, and who is told (`ToolRunOptions.input`). */
+  readonly input?: ToolInputShare;
   generation: Generation | undefined;
   settled: boolean;
   /** A tool run whose status arrived: it waits for its sinks only, and the end of its worker no longer takes its result. */
@@ -299,6 +302,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
         settled: false,
         tool: router,
         ...(buffer === undefined || page === undefined ? {} : { credit: { page, buffer } }),
+        ...(options.input === undefined ? {} : { input: options.input }),
       };
       this.active = active;
       signal?.addEventListener('abort', stop, { once: true });
@@ -366,6 +370,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(files === undefined ? {} : { files }),
       ...(blastdb === undefined ? {} : { blastdb }),
       ...(active.credit === undefined ? {} : { credit: active.credit.buffer }),
+      ...(active.input === undefined ? {} : { input: active.input.names }),
     };
     this.post(generation.worker, command);
   }
@@ -639,6 +644,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     }
     if (event.type === 'tool-file') {
       active.tool?.frame(event.frame);
+      return;
+    }
+    if (event.type === 'tool-input-read') {
+      active.input?.onRead(event.percent);
       return;
     }
     if (event.type === 'tool-done') {

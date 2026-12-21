@@ -136,6 +136,8 @@ export interface WorkerTool {
   readonly files?: readonly DirectoryFile[];
   /** The `BLASTDB` of the tool's command line (ToolRunOptions.blastdb). */
   readonly blastdb?: string;
+  /** The names of the files whose share read is told with `tool-input-read` (ToolRunOptions.input); none is told without it. */
+  readonly input?: readonly string[];
   /**
    * The counter of the bytes that the worker has posted and the page has not taken (tool-credit.ts): the worker waits in the
    * engine's call while it is above the limit. Absent where the page cannot share memory with the worker: nothing waits then.
@@ -289,6 +291,8 @@ export type EngineEvent =
     }
   /** A frame of a file that a tool writes (stream 12), posted as it arrives, with its bytes transferred. */
   | { readonly type: 'tool-file'; readonly generation: number; readonly runId: string; readonly frame: ToolFrame }
+  /** A new whole percent of a tool run's input read (`WorkerTool.input`), posted by the read that reaches it. */
+  | { readonly type: 'tool-input-read'; readonly generation: number; readonly runId: string; readonly percent: number }
   /**
    * The answer to a `tool-validate`: the verdict, or the error that stopped the check (a stopped instance sets `stopped`: the
    * Gateway ends the worker and posts the checks that are still pending to the next one).

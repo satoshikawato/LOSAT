@@ -46,6 +46,7 @@ import {
   type RegisteredInputs,
 } from '../reactor/abi.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
+import { InputShare } from '../reactor/input-share.js';
 import { instantiateSerial, instantiateThreadedMain, type ReactorInstance } from '../reactor/instance.js';
 import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { createSharedMemory } from '../reactor/shared-memory.js';
@@ -88,6 +89,8 @@ export interface RuntimeOptions {
 export interface ToolPosts {
   chunk(stream: 'stdout' | 'stderr', bytes: Uint8Array): void;
   file(frame: ToolFrame): void;
+  /** A new whole percent of the input that the run has read (`WorkerTool.input`). */
+  inputRead(percent: number): void;
 }
 
 interface Retained {
@@ -232,7 +235,12 @@ export class EngineRuntime {
     try {
       this.releaseRetained(loaded);
       this.releaseCounts(loaded, undefined);
-      loaded.directory.open(request.files ?? [], request.blastdb === undefined ? { writable: true } : { writable: true, blastdb: request.blastdb });
+      const files = request.files ?? [];
+      loaded.directory.open(files, {
+        writable: true,
+        ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
+        ...(request.input === undefined ? {} : { share: new InputShare(files, request.input, (percent) => posts.inputRead(percent)) }),
+      });
       // The engine's standard error of this run only, for a stop message.
       loaded.instance.wasi.clear();
       const linearBytesBefore = abi.memoryBytes();

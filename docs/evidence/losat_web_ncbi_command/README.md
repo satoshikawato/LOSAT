@@ -1,0 +1,37 @@
+# NCBI BLAST+'s command in Run details of LOSAT Web
+
+Run details show the command of a search twice: LOSAT's, and under it NCBI BLAST+'s, the same words without `losat`
+(`ncbiCommandWords`, [`web/app/src/domain/argv.ts`](../../../web/app/src/domain/argv.ts)). This folder holds the check of that
+line against the official NCBI BLAST+ 2.17.0 binaries.
+
+- [`web/app/tests/unit/ncbi-command.test.ts`](../../../web/app/tests/unit/ncbi-command.test.ts) builds the commands of fixed
+  searches of the six programs as the page does, pins them, and writes them for the script.
+- [`check_commands.py`](check_commands.py) checks that every option that the page knows is an option of BLAST+, then runs both
+  commands of each search twice: with the run's own output, and with `-outfmt 6`. Its first lines say what each status means.
+- [`results.tsv`](results.tsv) is the result, with both commands of each row and the SHA-256 of each output.
+
+What it shows
+
+Run on 2026-12-22 with the official NCBI BLAST+ 2.17.0 and a release build of LOSAT from this branch (its SHA-256 is the
+second line of `results.tsv`): 38 commands of 19 searches, 0 unexpected.
+
+- Options: BLAST+ 2.17.0 has every option that the page knows (blastn 60, blastp 54, blastx 58, tblastn 56, tblastx 49,
+  psiblast 62), so no option is left out of the NCBI command.
+- 16 searches: BLAST+ accepts the command with the run's own output and writes the same files, and its `-outfmt 6` lines are
+  LOSAT's byte for byte. Among them: names with a space and a quote, a compressed query (under its plain name), SAM output,
+  results in files (`-outfmt 13 -out`), WindowMasker counts by file and by taxonomy ID, taxonomy ID lists, a database in a
+  folder with a space on `BLASTDB`, a PSSM and an MSA.
+- `tblastn -db_gencode 4` and `tblastx -db_gencode 5` with a local subject: BLAST+ accepts both commands and gives other lines.
+  This is the approved difference of [PD-TBLASTX-LOCAL-SUBJECT-GENCODE](../../product_decisions/PD-TBLASTX-LOCAL-SUBJECT-GENCODE.md),
+  which the run's difference line already names.
+- `tblastn -db_gencode 32`: BLAST+ refuses it, as the page expects (below), and LOSAT searches.
+
+What the page says beside the command, and why
+
+- BLAST+ does not read compressed files, which LOSAT does: the command has the name of the decompressed file, and one sentence
+  names the file to decompress.
+- `tblastn -db_gencode 32` ([PD-TLOSAN-LOCAL-GENCODE-32](../../product_decisions/PD-TLOSAN-LOCAL-GENCODE-32.md)): BLAST+ ends
+  with an argument error, so there is no command.
+- `-window_masker_taxid <n>`: BLAST+ and LOSAT read `<n>/wmasker.obinary` in the folder of `WINDOW_MASKER_PATH`, or in the
+  current folder where that is not set. Without the file BLAST+ ends with exit status 3 and `could not open`, so one sentence
+  says where both commands look for it.

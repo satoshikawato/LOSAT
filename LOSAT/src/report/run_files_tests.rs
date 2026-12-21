@@ -2423,7 +2423,7 @@ fn a_numbered_pssm_file_that_is_the_query_file_is_refused() {
 }
 
 /// A receiver of a psiblast run of LOSAT Web: `present` are the files that the run has, `files`
-/// those that it opens or looks for of its databases and of the taxonomy database.
+/// those that it opens or looks for of its databases, among other names.
 struct Databases {
     present: Vec<Vec<u8>>,
     files: Vec<Vec<u8>>,
@@ -2453,11 +2453,21 @@ impl FileReceiver for Databases {
     }
 }
 
-/// A PSSM file named as a file that the run has of its databases, of one of their volumes or of the
-/// taxonomy database is refused (`is_database_file`), whichever way the name is typed, also one that
-/// the run does not look for (`db.pog`, `vol/x.pos`). A name that no file has is a new file, as are
-/// all where the run has no file; no numbered file of `-save_each_pssm` is one of the database's,
-/// and the command line refuses none.
+/// LOSAT Web's refusal of the PSSM file `name` of `-out_ascii_pssm` that has the name of a file of
+/// the run's databases or of the taxonomy database.
+fn database_file_refusal(name: &str) -> String {
+    format!(
+        "an -out_ascii_pssm file '{name}' with the name of a file of the run's database or of the \
+         taxonomy database (the command line may read the PSSM as that database); give another \
+         -out_ascii_pssm name"
+    )
+}
+
+/// A PSSM file named as a file that the run has of its databases or of one of their volumes is
+/// refused (`is_database_file`), whichever way the name is typed, also one that the run does not
+/// look for (`db.pog`, `vol/x.pos`). A name that no file has is a new file, as are all where the run
+/// has no file; no numbered file of `-save_each_pssm` is one of the database's, and the command
+/// line refuses none.
 #[test]
 fn a_pssm_file_that_is_a_database_file_is_refused() {
     let looked_for = [
@@ -2468,8 +2478,6 @@ fn a_pssm_file_that_is_a_database_file_is_refused() {
         "in/../in/p.pin",
         "vol/x.psq",
         "ids.txt",
-        "taxdb.bti",
-        "taxdb.btd",
         "taxonomy4blast.sqlite3",
     ];
     let of_the_databases = [
@@ -2483,7 +2491,6 @@ fn a_pssm_file_that_is_a_database_file_is_refused() {
         "in/p.pin",
         "vol/x.psq",
         "vol/x.pos",
-        "taxdb.btd",
     ];
     let others = [
         "ids.txt",
@@ -2494,7 +2501,6 @@ fn a_pssm_file_that_is_a_database_file_is_refused() {
         "in/db.phr",
         "x.psq",
         "vol/x1.phr",
-        "vol/taxdb.btd",
     ];
     let present = [&of_the_databases[..], &others].concat();
     let files = Databases::run_files(&present, &[&looked_for[..], &["db.00.pin"]].concat());
@@ -2507,16 +2513,11 @@ fn a_pssm_file_that_is_a_database_file_is_refused() {
         "in/../db.phr",
         "/proc/self/cwd/db.phr",
         "./in/p.pin",
-        "./taxdb.btd",
         "vol/../vol/x.psq",
     ]) {
         assert_eq!(
             refusal(&files, name, false),
-            Some(format!(
-                "an -out_ascii_pssm file '{name}' that is a file of the run's database or of the \
-                 taxonomy database (the command line replaces the file, and then may read the PSSM \
-                 as the database); give another -out_ascii_pssm name"
-            )),
+            Some(database_file_refusal(name)),
             "{name}"
         );
         assert_eq!(refusal(&files, name, true), None, "{name}");
@@ -2530,19 +2531,62 @@ fn a_pssm_file_that_is_a_database_file_is_refused() {
             assert_eq!(refusal(&none_present, name, false), None, "{name}");
         }
     }
-    // Files of the run that are none of the databases', and names that no file has: `db.pin` and
-    // `taxdb.bti` are looked for and missing, `db.01.phr` is of no volume.
+    // Files of the run that are none of the databases', and names that no file has: `db.pin` is
+    // looked for and missing, `db.01.phr` is of no volume.
     for name in others.into_iter().chain([
         "db",
         "db.pin",
         "db.psq",
         "db.01.phr",
         "db.phr.1",
-        "taxdb.bti",
         "vol/x.phr",
         "in/p.phr",
     ]) {
         assert_eq!(refusal(&files, name, false), None, "{name}");
+    }
+}
+
+/// A PSSM file named `taxdb.bti` or `taxdb.btd` is refused in every run, whichever way the name is
+/// typed and in any folder: where the file is there and where it is not, in a run that looks for it
+/// and in one that has no database. No numbered file of `-save_each_pssm` has one of the two names,
+/// NCBI's third taxonomy file is a file like any other, and the command line refuses none.
+#[test]
+fn a_pssm_file_with_a_name_of_the_taxonomy_database_is_refused_in_every_run() {
+    let there = ["taxdb.bti", "taxdb.btd", "in/taxdb.bti", "in/taxdb.btd"];
+    let runs = [
+        Databases::run_files(&there, &["db.pin", "taxdb.bti"]),
+        Databases::run_files(&there, &["db.pin"]),
+        Databases::run_files(&there, &[]),
+        Databases::run_files(&["in/q.fa"], &["db.pin", "taxdb.bti"]),
+        Databases::run_files(&["in/q.fa"], &[]),
+    ];
+    let refusal = |files: &RunFiles, name: &str, save_each: bool| {
+        files.pssm_refusal(RunFileOption::OutAsciiPssm, Path::new(name), save_each)
+    };
+    for (run, files) in runs.iter().enumerate() {
+        for name in [
+            "taxdb.bti",
+            "taxdb.btd",
+            "./taxdb.bti",
+            "in/../taxdb.btd",
+            "/proc/self/cwd/taxdb.bti",
+            "in/taxdb.bti",
+            "in/taxdb.btd",
+        ] {
+            let expected = Some(database_file_refusal(name));
+            assert_eq!(refusal(files, name, false), expected, "{run}: {name}");
+            assert_eq!(refusal(files, name, true), None, "{run}: {name}");
+            assert_eq!(refusal(&RunFiles::Disk, name, false), None, "{name}");
+        }
+        for name in [
+            "taxdb",
+            "taxdb.bti.1",
+            "taxdb.btd.asn",
+            "mytaxdb.bti",
+            "taxonomy4blast.sqlite3",
+        ] {
+            assert_eq!(refusal(files, name, false), None, "{run}: {name}");
+        }
     }
 }
 

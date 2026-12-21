@@ -1204,13 +1204,13 @@ fn psiblast_run(
 }
 
 /// psiblast's `-out_pssm` and `-out_ascii_pssm` with the name of a file that the run reads, but for
-/// those of its database and the taxonomy that it has (the next test): NCBI BLAST+ 2.17.0 removes the file and
-/// makes a new one, and reads what it has open on from the removed file, so its report and its PSSM
-/// are those of the run with another name (line WPUB's probes `eng1_probe.py` and `eng1b_probe.py`:
-/// the query, the subject, `-in_pssm`, `-in_msa`, `-conffile` and an ID list; exit status, standard
-/// output and error and the PSSM's bytes). LOSAT Web's run is that run too, its check of the argv
-/// accepts it, and the PSSM is the run's file (stream 8) under the command line's name; the input
-/// that the run was given stays as it is.
+/// those of its database and of the taxonomy database (the next tests): NCBI BLAST+ 2.17.0 removes
+/// the file and makes a new one, and reads what it has open on from the removed file, so its report
+/// and its PSSM are those of the run with another name (line WPUB's probes `eng1_probe.py` and
+/// `eng1b_probe.py`: the query, the subject, `-in_pssm`, `-in_msa`, `-conffile` and an ID list; exit
+/// status, standard output and error and the PSSM's bytes). LOSAT Web's run is that run too, its
+/// check of the argv accepts it, and the PSSM is the run's file (stream 8) under the command line's
+/// name; the input that the run was given stays as it is.
 #[test]
 fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
     let folder = RunFolder::new("pssm-name");
@@ -1274,13 +1274,11 @@ fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
             name.clone(),
         ));
     }
-    // Names of database and taxonomy files that no file has are those of new files.
+    // Names of database files that no file has are those of new files.
     let missing = [
         format!("{db}.pal"),
         format!("{db}.00.phr"),
         format!("{db}.pjs"),
-        "taxdb.bti".to_string(),
-        "taxdb.btd".to_string(),
         "taxonomy4blast.sqlite3".to_string(),
     ];
     for name in [&list, &unrelated].into_iter().chain(&missing) {
@@ -1338,13 +1336,12 @@ fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
     }
 }
 
-/// LOSAT Web's refusal of the file `name` of `option`, a file of the run's database or a taxonomy
-/// file.
+/// LOSAT Web's refusal of the file `name` of `option`, which has the name of a file of the run's
+/// database or of the taxonomy database.
 fn database_file_refusal(option: &str, name: &str) -> String {
     format!(
-        "an {option} file '{name}' that is a file of the run's database or of the taxonomy database \
-         (the command line replaces the file, and then may read the PSSM as the database); give \
-         another {option} name"
+        "an {option} file '{name}' with the name of a file of the run's database or of the taxonomy \
+         database (the command line may read the PSSM as that database); give another {option} name"
     )
 }
 
@@ -1370,11 +1367,10 @@ fn assert_run_refused(words: &[&str], query: Option<&[u8]>, name: &str, refusal:
     assert_eq!(std::fs::read(name).ok(), on_disk, "{name}");
 }
 
-/// A PSSM file named as a file that the run has of its database or of the taxonomy database is
-/// refused by the run before its search: NCBI BLAST+ 2.17.0 replaces that file and then may open the
-/// PSSM as its database (`-in_pssm`, whose PSSM it writes before the search: exit status 255 or 2,
-/// or signal 11; line WPUB's probes). The check of the argv, which sees the files here, refuses it
-/// in the same words.
+/// A PSSM file named as a file that the run has of its database is refused by the run before its
+/// search: NCBI BLAST+ 2.17.0 replaces that file and then may open the PSSM as its database
+/// (`-in_pssm`, whose PSSM it writes before the search: exit status 255 or 2, or signal 11; line
+/// WPUB's probes). The check of the argv, which sees the files here, refuses it in the same words.
 #[test]
 fn a_pssm_file_named_as_a_database_file_is_refused() {
     let folder = RunFolder::new("pssm-db-name");
@@ -1382,25 +1378,14 @@ fn a_pssm_file_named_as_a_database_file_is_refused() {
     let db = database[0].strip_suffix(".phr").unwrap();
     let in_pssm = folder.pssm();
     let query = std::fs::read(format!("{DB_ROOT}/tests/db_search/taxfilter/q.faa")).unwrap();
-    // The taxonomy files lie in the folder that `[BLAST] BLASTDB` names.
-    let conffile = format!("{}/losat.ini", folder.0);
-    let settings = format!("[BLAST]\nBLASTDB={}\n", folder.0);
-    let _registered = start_tests::Registered::new(&conffile, settings.as_bytes());
-    let taxonomy = ["taxdb.bti", "taxdb.btd"].map(|file| format!("{}/{file}", folder.0));
-    for name in &taxonomy {
-        std::fs::write(name, b"taxonomy").unwrap();
-    }
     let from_query = ["-query", "q.faa", "-num_iterations", "2"];
     let from_pssm = ["-in_pssm", &in_pssm, "-num_iterations", "1"];
-    let from_query = [&from_query[..], &["-conffile", &conffile]].concat();
-    let from_pssm = [&from_pssm[..], &["-conffile", &conffile]].concat();
     let mut names = database.clone();
-    names.extend(taxonomy.clone());
     names.extend([
         format!("./{db}.phr"),
         format!("{0}/../{0}/tfp.psq", folder.0),
     ]);
-    for (source, query) in [(&from_query, Some(&query[..])), (&from_pssm, None)] {
+    for (source, query) in [(from_query, Some(&query[..])), (from_pssm, None)] {
         for name in &names {
             for option in PSSM_OPTIONS {
                 let words = [
@@ -1464,38 +1449,72 @@ fn a_pssm_file_named_as_a_database_file_is_refused() {
     let (result, streams) = psiblast_run(&words, Some(&query), None);
     result.unwrap();
     assert!(files(&streams).is_empty());
-    // Without `-db` the run reads no taxonomy file: one is a file like any other.
-    let words = [
-        "psiblast",
-        "-query",
-        "q.faa",
-        "-num_iterations",
-        "2",
-        "-conffile",
-        &conffile,
-        "-subject",
-        "s.faa",
-        "-out_pssm",
-        &taxonomy[1],
-        "-num_threads",
-        "1",
-    ];
-    validate(&words).unwrap();
-    let (result, streams) = psiblast_run(
-        &words,
-        Some(&fasta("psiblast/q1b_gi.faa")),
-        Some(&fasta("psiblast/q1_subj_ids.faa")),
-    );
-    result.unwrap();
-    let written = files(&streams);
-    assert_eq!(written.len(), 1);
-    assert_eq!(written[0].0, taxonomy[1]);
-    assert_eq!(std::fs::read(&taxonomy[1]).unwrap(), b"taxonomy");
 }
 
-/// The check of an argv takes the name of a database or taxonomy file that is not there, as on the
-/// page, whose check has none of the run's files: in the working directory, in the directories of
-/// the registry's `[BLAST] BLASTDB`, of each database of a list.
+/// A PSSM file named `taxdb.bti` or `taxdb.btd` is refused by the check of the argv and by the run,
+/// where the file is there and where it is not, with `-db` and with `-subject`, whatever `-outfmt`
+/// is: NCBI BLAST+ 2.17.0 can read the PSSM as its taxonomy database (line WPUB's probes), which ends
+/// its run with an error or changes its report, by the format. The check takes the same argv with
+/// another name. The names are those of the working directory and of the folder that `[BLAST]
+/// BLASTDB` names.
+#[test]
+fn a_pssm_file_with_a_name_of_the_taxonomy_database_is_refused_in_every_run() {
+    let folder = RunFolder::new("pssm-taxdb-name");
+    let database = folder.database();
+    let db = database[0].strip_suffix(".phr").unwrap();
+    let in_pssm = folder.pssm();
+    let conffile = format!("{}/losat.ini", folder.0);
+    let settings = format!("[BLAST]\nBLASTDB={}\n", folder.0);
+    let _registered = start_tests::Registered::new(&conffile, settings.as_bytes());
+    let query = std::fs::read(format!("{DB_ROOT}/tests/db_search/taxfilter/q.faa")).unwrap();
+    let there = ["taxdb.bti", "taxdb.btd"].map(|file| format!("{}/{file}", folder.0));
+    let sources = [
+        (["-query", "q.faa"], Some(&query[..])),
+        (["-in_pssm", &in_pssm], None),
+    ];
+    let mut refused = 0;
+    for present in [false, true] {
+        if present {
+            for name in &there {
+                std::fs::write(name, b"taxonomy").unwrap();
+            }
+        }
+        let names = [&there[0][..], &there[1], "taxdb.bti", "./taxdb.btd"];
+        for ((source, query), searched) in sources
+            .iter()
+            .flat_map(|source| [["-db", db], ["-subject", "s.faa"]].map(|last| (source, last)))
+        {
+            for outfmt in ["0", "6 std staxids sscinames", "8", "11", "13", "18"] {
+                let argv = |option, name| {
+                    [
+                        &["psiblast"],
+                        &source[..],
+                        &searched[..],
+                        &["-conffile", &conffile, "-num_iterations", "2"],
+                        &["-outfmt", outfmt, option, name, "-num_threads", "1"],
+                    ]
+                    .concat()
+                };
+                assert_eq!(validate(&argv("-out_pssm", "other.pssm")).err(), None);
+                for (option, name) in PSSM_OPTIONS
+                    .iter()
+                    .flat_map(|&option| names.map(|name| (option, name)))
+                {
+                    let words = argv(option, name);
+                    let refusal = database_file_refusal(option, name);
+                    assert_eq!(validate(&words).err(), Some(refusal.clone()), "{words:?}");
+                    assert_run_refused(&words, *query, name, &refusal);
+                    refused += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(refused, 2 * 4 * 6 * 8);
+}
+
+/// The check of an argv takes the name of a database file that is not there, as on the page, whose
+/// check has none of the run's files: in the working directory, in the directories of the registry's
+/// `[BLAST] BLASTDB`, of each database of a list.
 #[test]
 fn the_check_takes_the_names_of_database_files_that_are_not_there() {
     let folder = RunFolder::new("pssm-no-db");
@@ -1507,8 +1526,6 @@ fn the_check_takes_the_names_of_database_files_that_are_not_there() {
         ("nodb", "nodb.007.psq"),
         ("nodb", "nodb.pal"),
         ("nodb", &format!("{}/nodb.pin", folder.0)),
-        ("nodb", &format!("{}/taxdb.bti", folder.0)),
-        ("nodb", "taxdb.btd"),
         ("nodb", "taxonomy4blast.sqlite3"),
         ("nodb \"with space\"", "with space.pal"),
         ("nodb.00", "nodb.00.phr"),

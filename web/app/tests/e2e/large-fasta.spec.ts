@@ -6,7 +6,7 @@
 // among them, which the card counts as records that look like nucleotide sequences. Its 13.5 MiB take two of the Data worker's
 // 8 MiB ranges, so the card shows two shares read before the records. The same input as a .gz shows the share of the .gz from its
 // first MiB on (line WPUB, 2026-12-21): before, the card showed none until the whole file was inflated.
-// An input of more FASTA text than the engine takes (MAX_FASTA_BYTES) is refused with what to do.
+// An input of more text than one may hold (MAX_FASTA_BYTES) is refused with what to do.
 import { closeSync, ftruncateSync, mkdirSync, openSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';

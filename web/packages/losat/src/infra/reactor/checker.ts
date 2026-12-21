@@ -5,8 +5,7 @@
 //
 // Each check runs on an instance of its own, dropped when it ends, as each inflation does (inflater.ts): the linear memory
 // holds the text and its records, about twice the input, and cannot shrink. On the session's shared instance a checked
-// input of 2.1 GB left 4 GiB in the Data worker, beside the 4 GiB of the search that followed, and the tab ended in
-// Chromium (2026-12-21).
+// input of 2.1 GB left 4 GiB in the Data worker, beside the 4 GiB of the search that followed.
 import type { FastaReader } from '../../domain/dataset.js';
 import { isInstanceOf } from '../../domain/failure.js';
 import type { InputCheck, InputChecker } from '../../ports/input-check.js';

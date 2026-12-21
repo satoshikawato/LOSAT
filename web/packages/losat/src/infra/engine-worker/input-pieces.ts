@@ -1,8 +1,8 @@
 // How the bytes of a run's query and subject go from the page to the Engine worker: in pieces, each with a buffer of its
 // own that the message moves, and from each piece into the engine's memory before the next one is taken. The page keeps the
 // input for the next search, so its bytes are copied once here. Posted whole and not moved, an input was copied by the
-// browser in one allocation, which ended the tab: in WebKit from about 1.5 GB on, in Chromium at 2^31 - 2 MiB, the largest input
-// that LOSAT Web takes (web/app/src/domain/dataset.ts, MAX_FASTA_BYTES; measured 2026-12-21).
+// browser in one allocation, which ended the tab in WebKit from about 1.5 GB on (1.2 GB passed, 1.6 GB did not; measured
+// 2026-12-21). LOSAT Web takes up to 2.1 GB (web/app/src/domain/dataset.ts, MAX_FASTA_BYTES).
 import type { InputPieces } from '../reactor/abi.js';
 
 /** The most bytes of one piece: 16 MiB. */

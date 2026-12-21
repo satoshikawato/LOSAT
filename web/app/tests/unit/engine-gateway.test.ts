@@ -194,7 +194,7 @@ async function prepared(worker: () => FakeWorker | undefined, count: number): Pr
 }
 
 describe('WasmEngine', () => {
-  // Posted whole and not moved, an input of 1.6 GB ended the tab in WebKit, and one of 2^31 - 2 MiB in Chromium (line WPUB, 2026-12-21).
+  // Posted whole and not moved, an input of 1.6 GB ended the tab in WebKit (line WPUB, 2026-12-21).
   it('posts the inputs in pieces of bounded size, each with a buffer of its own that the message moves', async () => {
     const { engine, workers } = setup();
     const query = new Uint8Array([62, 113, 10, 65, 10]);

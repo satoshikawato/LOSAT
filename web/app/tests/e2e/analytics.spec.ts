@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { parseVisitBody, VISIT_PATH } from '../../src/domain/analytics';
+import { RELEASE_META } from '../../src/domain/release';
 import { ANALYTICS_STORAGE_KEY } from '../../src/infra/browser/analytics';
 import { axeViolations } from './support/axe';
 import { focused, listen, told } from './support/live';
@@ -222,6 +223,22 @@ test.describe('with the service worker', () => {
     await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated');
   }
 
+  /** The requests for the event's path that this browser keeps, in any cache. */
+  const keptOfVisits = (page: Page) =>
+    page.evaluate(async (path) => {
+      const requests = await Promise.all((await caches.keys()).map(async (name) => (await caches.open(name)).keys()));
+      return requests.flat().map(({ url }) => url).filter((url) => new URL(url).pathname === path);
+    }, VISIT_PATH);
+
+  /** Whether a post of the page to the event's path gets any answer. */
+  const postAnswered = (page: Page) => page.evaluate((path) => fetch(path, { method: 'POST' }).then(() => true, () => false), VISIT_PATH);
+
+  /** The release that the page is of; undefined while it opens. */
+  const release = (page: Page) =>
+    page
+      .evaluate((name) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content, RELEASE_META)
+      .catch(() => undefined);
+
   test('the event reaches the site; without a network the page opens, says nothing of it and sends it no later', async ({ page, site }) => {
     const errors: Error[] = [];
     page.on('pageerror', (error) => errors.push(error));
@@ -233,13 +250,15 @@ test.describe('with the service worker', () => {
     await openAgain(page);
     expect(await visit(site, 2)).toBe(client);
     await visits(site, page, 2);
-    // The service worker keeps the site's files alone.
-    expect(await page.evaluate(async (path) => (await caches.match(path, { ignoreMethod: true })) === undefined, VISIT_PATH)).toBe(true);
+    expect(await keptOfVisits(page)).toEqual([]);
 
     await site.stop();
     await openAgain(page);
     await expect(summary(page)).toHaveText('Usage statistics: on');
+    await expect(notice(page)).toHaveCount(0);
     await expect(page.getByTestId('offline-state')).toHaveText('Works offline');
+    // The service worker opened the page, but it does not answer the event in the site's place.
+    expect(await postAnswered(page)).toBe(false);
     expect(await told(page)).toEqual([]);
     expect(errors).toEqual([]);
     await site.start();
@@ -249,6 +268,35 @@ test.describe('with the service worker', () => {
     await openAgain(page);
     expect(await visit(site, 3)).toBe(client);
     await visits(site, page, 3);
+  });
+
+  test('an answer given without a network holds, and the page does not ask again', async ({ page, site }) => {
+    const errors: Error[] = [];
+    page.on('pageerror', (error) => errors.push(error));
+    await listen(page);
+    await open(site, page);
+    await offlineReady(page);
+    await site.stop();
+    await openAgain(page);
+    await expect(notice(page)).toHaveCount(1);
+    await expect(setting(page)).toHaveCount(0);
+    await allow(page).click();
+    await expect(summary(page)).toHaveText('Usage statistics: on');
+    const choice = await stored(page);
+    await openAgain(page);
+    await expect(summary(page)).toHaveText('Usage statistics: on');
+    await expect(notice(page)).toHaveCount(0);
+    expect(await told(page, 'alert')).toEqual([]);
+    expect(errors).toEqual([]);
+
+    // The two loads without a network are never counted; the first one with the network is.
+    await site.start();
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await visits(site, page, 0);
+    await openAgain(page);
+    expect(choice).toContain(await visit(site, 1));
+    await expect(notice(page)).toHaveCount(0);
+    await visits(site, page, 1);
   });
 
   test('the question stands beside the notice of a new version, and the answer holds after the update', async ({ page, site, next }) => {
@@ -272,6 +320,34 @@ test.describe('with the service worker', () => {
     await described(page, 'search-panel', 'ready');
     await expect(summary(page)).toHaveText('Usage statistics: on');
     await visits(site, page, 2);
+  });
+
+  test('the update from a release that does not count asks, once; a refusal holds after the next update', async ({ page, site, measuring, plain, next }) => {
+    /** Deploys the site in `dist` and updates to it by the notice. */
+    const update = async (dist: string): Promise<void> => {
+      site.dist = dist;
+      await openAgain(page);
+      await page.getByTestId('update-notice').getByRole('button', { name: 'Update' }).click({ timeout: 60_000 });
+      const { id } = releaseIn(dist);
+      await expect.poll(() => release(page), { timeout: 60_000 }).toBe(id);
+      await described(page, 'search-panel', 'ready');
+    };
+    site.dist = plain;
+    await open(site, page);
+    await offlineReady(page);
+    await expect(notice(page)).toHaveCount(0);
+    await expect(setting(page)).toHaveCount(0);
+
+    await update(measuring);
+    await expect(notice(page)).toHaveCount(1);
+    await deny(page).click();
+    await expect(summary(page)).toHaveText('Usage statistics: off');
+
+    await update(next);
+    await expect(summary(page)).toHaveText('Usage statistics: off');
+    await expect(notice(page)).toHaveCount(0);
+    expect(await stored(page)).toBe('{"v":1,"consent":"denied"}');
+    await visits(site, page, 0);
   });
 });
 

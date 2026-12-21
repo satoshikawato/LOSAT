@@ -57,8 +57,6 @@ import {
   DB_HARD_MASK_FLAG,
   DB_SOFT_MASK_FLAG,
   FILTERING_DB_FLAG,
-  NO_TAXID_EXPANSION_FLAG,
-  NO_TAXID_EXPANSION_WM_CONFLICT,
   assembleSearchDirectory,
   chooseAgainMessage,
   databasePickKind,
@@ -73,6 +71,8 @@ import {
   normalizeRunPath,
   readingDatabaseMessage,
   rememberedPickKind,
+  windowMaskerTaxidBlockers,
+  windowMaskerTaxidConflictMessage,
   type AssembledSearchDirectory,
   type BlastDbDiscovery,
   type DatabasePickKind,
@@ -1915,13 +1915,13 @@ export class SearchDraft {
   private fileProblem(): string | undefined {
     const state = this.state.get();
     const { program, values, description, counts, filteringDb, subjectSource, database, validation } = state;
-    const noTaxidExpansion = subjectSource === 'database' && database.filterValues[NO_TAXID_EXPANSION_FLAG] === true;
-    const wmTaxidConflict = noTaxidExpansion && isWindowMaskerTaxidActive(program, values[program]);
+    const taxidBlockers = windowMaskerTaxidBlockers(state);
+    const wmTaxidConflict = taxidBlockers.length > 0 && isWindowMaskerTaxidActive(program, values[program]);
     if (subjectSource === 'database') {
       const mask = dbMaskState(database.filterValues);
       if (mask.mode !== 'none' && mask.value.trim() === '') return dbMaskMissingMessage(mask.mode);
     }
-    if (wmTaxidConflict && validation.state !== 'invalid') return NO_TAXID_EXPANSION_WM_CONFLICT;
+    if (wmTaxidConflict && validation.state !== 'invalid') return windowMaskerTaxidConflictMessage(taxidBlockers);
     for (const section of describedSections(programById(program), description?.parameters)) {
       for (const field of section.fields) {
         if (field.kind === 'database') {

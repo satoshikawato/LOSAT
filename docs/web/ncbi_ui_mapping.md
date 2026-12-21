@@ -106,7 +106,7 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 
 | NCBI の要素 | LOSAT Web | 採否 | 理由・置き場所 |
 |---|---|---|---|
-| 「Edit Search」 | 「Edit Search」（`results-edit-search`、「Run」の行で Download All の前。検索の Run だけ） | 採る | Run の program・task・option・Job Title と FASTA の入力を検索画面に戻す。画面に残っていないデータベース（`-db`、`-filtering_db`）、MSA、PSSM、データベースを絞るリストのファイル（`-taxidlist` など）、`-conffile` と `-import_search_strategy` のファイルは、選び直すものとして画面の上に名前を出し、選び直すか外すまで Run LOSAT は検索を始めない。まだ検索していない query や subject が画面にあれば、置き換える前に尋ねる |
+| 「Edit Search」 | 「Edit Search」（`results-edit-search`、「Run」の行で Download All の前。検索の Run だけ） | 採る | Run の program・task・option・Job Title と FASTA の入力を検索画面に戻す。画面に残っていないデータベース（`-db`、`-filtering_db`）、MSA、PSSM、データベースを絞るリストのファイル（`-taxidlist` など）、`-conffile` と `-import_search_strategy` のファイルは、同じ名前の別のもの（ファイルは中身、データベースは各ファイルの大きさと更新日時で見分ける）が画面にあるときも、選び直すものとして画面の上に名前を出し、選び直すか外すまで Run LOSAT は検索を始めない。まだ検索していない query や subject が画面にあれば、置き換える前に尋ねる |
 | 「Save Search」「How to read this report?」「BLAST Help Videos」「Back to Traditional Results Page」 | なし | 採らない | NCBI のアカウントと文書 |
 | 「Search Summary」（Search Parameters・Karlin-Altschul statistics・Results Statistics） | タブ「Run details」（`results-view-details`）：CLI のコマンド、RunSnapshot、RunRecord。手元の subject の遺伝暗号で NCBI と違い得る検索では、先頭にその 1 文（§3） | 寄せる | 統計の値（Lambda、K、H、有効探索空間）は outfmt 0 の末尾の原文にある（Outputs）。TS で抜き出さない |
 | 「Job Title」 | 「Job Title」（Run の `title`。無ければ行を出さない） | 採る | |

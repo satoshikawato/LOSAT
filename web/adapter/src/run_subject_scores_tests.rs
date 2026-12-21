@@ -281,36 +281,54 @@ fn tblastx_has_the_identity_of_the_searched_letters() {
 }
 
 /// Copies of one database record that follow each other in the hit list have one row in the
-/// table, of the HSPs of all of them: each of the copies has its values.
+/// table, of the HSPs of all of them: each of the copies has its values. The rows are those of
+/// NCBI BLAST+ 2.17.0 (`db.id.join.*.sh0.0` of LOSAT/tests/db_search_manifest, `-sorthits 0`), in
+/// the five programs, which give the subjects' Seq-ids to the values each on its own.
 #[test]
 fn the_copies_of_a_record_have_the_values_of_their_row() {
-    let query = "tests/db_search/ids/pjoin_q.faa";
-    let words = [
-        "blastp",
-        "-query",
-        query,
-        "-db",
-        "tests/db_search/ids/pjoin_abc",
-    ];
-    let run = |words: &[&str]| {
-        let (result, streams) = database_run(words, query);
+    for (program, db, query) in [
+        ("blastn", "njoin_abc", "njoin_q.fna"),
+        ("blastp", "pjoin_abc", "pjoin_q.faa"),
+        ("blastx", "pjoin_abc", "njoin_q.fna"),
+        ("tblastn", "njoin_abc", "pjoin_q.faa"),
+        ("tblastx", "njoin_abc", "njoin_q.fna"),
+    ] {
+        let db = format!("tests/db_search/ids/{db}");
+        let query = format!("tests/db_search/ids/{query}");
+        let (result, streams) = database_run(&[program, "-query", &query, "-db", &db], &query);
         result.unwrap();
-        streams
-    };
-    // The databases hold JHA00001 three times, one of them before its twin JHA00006, and JHA00003
-    // twice (tests/db_search/README.md, `db.id.join.*`): the subjects of each row.
-    let copies = [1, 1, 2, 1, 1, 2];
-    let table = own_table(&words, run);
-    assert_eq!(table.len(), copies.len());
-    assert_ne!(table[0], table[2], "the total of one copy and of two");
-    let expected: Vec<&[String; 5]> = table
-        .iter()
-        .zip(copies)
-        .flat_map(|(row, copies)| std::iter::repeat_n(row, copies))
-        .collect();
-    let values = value_rows(&run(&words));
-    let shown: Vec<&[String; 5]> = values.iter().map(|(_, _, values)| values).collect();
-    assert_eq!(shown, expected);
+        // Format 6 has a line for each HSP record, with the subject's name.
+        let (named, records) = (lines(&streams, 6), lines(&streams, STREAM_HITS));
+        assert_eq!(named.len(), records.len(), "{program}");
+        let names: BTreeMap<u32, &str> = records
+            .iter()
+            .zip(&named)
+            .map(|(record, line)| (pair(record).1, line.split('\t').nth(1).unwrap()))
+            .collect();
+        let values: Vec<(&str, [String; 5])> = value_rows(&streams)
+            .into_iter()
+            .map(|(_, s_idx, values)| (names[&s_idx], values))
+            .collect();
+        let rows: Vec<&[(&str, [String; 5])]> = values.chunk_by(|a, b| a.0 == b.0).collect();
+        let report = format!("tests/fixtures/db_search/db.id.join.{program}.sh0.0.out");
+        let ncbi = table_rows(&String::from_utf8(read(&report)).unwrap()).concat();
+        assert_eq!(rows.len(), ncbi.len(), "{program}");
+        for (copies, row) in rows.iter().zip(&ncbi) {
+            for (name, values) in *copies {
+                assert_eq!((*name, &values[..]), (&*row[0], &row[1..]), "{program}");
+            }
+        }
+        // The databases hold JHA00001 three times, one of them before its twin JHA00006, and
+        // JHA00003 twice, in two pieces of the query (tests/db_search/README.md,
+        // `db.id.join.*`).
+        let mut joined: Vec<(&str, usize)> = rows
+            .iter()
+            .filter(|copies| copies.len() > 1)
+            .map(|copies| (copies[0].0, copies.len()))
+            .collect();
+        joined.sort_unstable();
+        assert_eq!(joined, [("JHA00001.1", 2), ("JHA00003.1", 2)], "{program}");
+    }
 }
 
 /// BLASTX searches a database for one batch of queries (10,002 letters) after the other: the

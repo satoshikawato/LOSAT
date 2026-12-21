@@ -37,11 +37,11 @@ fn hsp(
     })
 }
 
-fn of_hits(hits: &[PairwiseHit], tblastx: bool) -> Vec<SubjectScores> {
+fn of_hits(hits: &[PairwiseHit], tblastx: bool, reads: RowReads) -> Vec<SubjectScores> {
     let report = TableReport {
         sort: ReportSort::default(),
         tblastx,
-        reads: RowReads::All,
+        reads,
         parsed: &[],
     };
     SubjectScores::of_hits(hits, &report, |_| 200)
@@ -57,7 +57,7 @@ fn each_subject_shows_its_best_hsp_and_what_its_hsps_cover_together() {
         hsp((0, 3), (1, 20), 40.1, 0.5, 20),
         hsp((2, 7), (1, 200), 400.0, 0.0, 200),
     ];
-    let scores = of_hits(&hits, false);
+    let scores = of_hits(&hits, false, RowReads::All);
     let pairs: Vec<_> = scores.iter().map(|s| (s.q_idx, s.s_idx)).collect();
     assert_eq!(pairs, [(0, 7), (0, 3), (2, 7)]);
     let row = scores[0].row.expect("a row");
@@ -77,7 +77,38 @@ fn each_subject_shows_its_best_hsp_and_what_its_hsps_cover_together() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
 #[test]
 fn a_tblastx_identity_is_over_nucleotides_as_blast_shows_it() {
-    let scores = of_hits(&[hsp((0, 0), (1, 90), 60.5, 1e-7, 60)], true);
+    let scores = of_hits(&[hsp((0, 0), (1, 90), 60.5, 1e-7, 60)], true, RowReads::All);
     let row = scores[0].row.expect("a row");
     assert_eq!(row.text().percent_identity, "22.22%");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2913-2921
+/// A subject has no row where the table cannot read one of its HSPs, by the rule of the program's
+/// Seq-aligns; the query's other subjects keep theirs.
+#[test]
+fn a_subject_with_an_hsp_that_the_table_cannot_read_has_no_row() {
+    use super::pairwise::PairwiseEdge;
+    let std_segs = RowReads::StdSegs { remaps: false };
+    for (edge, reads) in [
+        (PairwiseEdge::QueryLeftOfRecord, RowReads::DenseSegs),
+        (PairwiseEdge::NullbStdSegLengths, std_segs),
+        (PairwiseEdge::NullbEmptySubjectRow { left: false }, std_segs),
+    ] {
+        let mut hits = [
+            hsp((0, 7), (1, 100), 60.5, 1e-9, 90),
+            hsp((0, 7), (101, 150), 50.0, 1e-7, 49),
+            hsp((0, 3), (1, 20), 40.1, 0.5, 20),
+        ];
+        hits[1].edge = edge;
+        hits[1].hit.has_sort_offsets = true;
+        hits[1].hit.sort_query_end = 50;
+        let rows = |reads| {
+            of_hits(&hits, false, reads)
+                .iter()
+                .map(|scores| (scores.s_idx, scores.row.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(reads), [(7, false), (3, true)], "{edge:?}");
+        assert_eq!(rows(RowReads::All), [(7, true), (3, true)], "{edge:?}");
+    }
 }

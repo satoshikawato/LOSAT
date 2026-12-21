@@ -219,11 +219,11 @@ const runsOf = (database: Database, together: number, oids = Object.keys(databas
     together,
   );
 
-/** What `readDatabaseRuns` gives of each run, in their order. */
-async function readAll(runs: readonly DatabaseRun[], output: DatabaseOutput, checkOpen = (): void => undefined, listed = false) {
+/** What `readDatabaseRuns` gives of each run, in their order; of a database with a file of IDs unless `ownIds` is false. */
+async function readAll(runs: readonly DatabaseRun[], output: DatabaseOutput, checkOpen = (): void => undefined, listed = false, ownIds = true) {
   const text = (bytes: Uint8Array): string => new TextDecoder('latin1').decode(bytes);
   const given: Array<{ readonly letters: string; readonly titles: Readonly<Record<number, string>> }> = [];
-  for await (const { letters, titles } of readDatabaseRuns(runs, output, checkOpen, listed)) {
+  for await (const { letters, titles } of readDatabaseRuns(runs, output, checkOpen, listed, ownIds)) {
     given.push({ letters: text(letters), titles: Object.fromEntries([...titles].map(([oid, title]) => [oid, text(title)])) });
   }
   return given;
@@ -286,24 +286,47 @@ describe('the reading of the runs of a database\'s sequences together', () => {
 
   it('reads the letters and the titles of each run in one blastdbcmd where the database has no IDs of its own, also by ranges', async () => {
     const database: Database = Object.fromEntries([0, 1, 2].map((oid) => [oid, { letters: `MKV${oid}`, lines: [[`BL_ORD_ID:${oid}`, `c${oid} title ${oid}`]] }]));
-    const { asked, output } = standIn(database);
     // The results show the first word of the title as the ID.
     const runs = databaseRuns([0, 1, 2].map((oid) => ({ oid, length: 4, id: `c${oid}`, intervals: [{ from: 1, to: 4 }] })), 1 << 20, 2);
-    expect(await readAll(runs, output)).toEqual([
+    const expected = [
       { letters: 'MKV0MKV1', titles: { 0: 'title 0', 1: 'title 1' } },
       { letters: 'MKV2', titles: { 2: 'title 2' } },
-    ]);
-    // No other run than one for the letters of each, after the refused titles.
-    expect(asked).toEqual(['titlesByIds 0 1 2', 'linesTitles 0 1', 'linesTitles 2']);
+    ];
+    // Without a file of IDs (made without -parse_seqids), no run asks for the titles by IDs, which blastdbcmd refuses with a
+    // line for each: one run for the letters and titles of each, as many as for the letters alone.
+    const { asked, output } = standIn(database);
+    expect(await readAll(runs, output, undefined, false, false)).toEqual(expected);
+    expect(asked).toEqual(['linesTitles 0 1', 'linesTitles 2']);
+    // With one (another database's in the run's directory), after the refused titles.
+    const refused = standIn(database);
+    expect(await readAll(runs, refused.output)).toEqual(expected);
+    expect(refused.asked).toEqual(['titlesByIds 0 1 2', 'linesTitles 0 1', 'linesTitles 2']);
     const long: Database = { 7: { letters: 'MKVLAACD', lines: [['BL_ORD_ID:7', 'c7 long one']] } };
     const ranges = standIn(long);
-    expect(await readAll(databaseRuns([{ oid: 7, length: 8, id: 'c7', intervals: [{ from: 2, to: 8 }] }], 3), ranges.output)).toEqual([
+    expect(await readAll(databaseRuns([{ oid: 7, length: 8, id: 'c7', intervals: [{ from: 2, to: 8 }] }], 3), ranges.output, undefined, false, false)).toEqual([
       { letters: 'KVL', titles: { 7: 'long one' } },
       { letters: 'AAC', titles: {} },
       { letters: 'D', titles: {} },
     ]);
     // The whole length is on each line, so no run asks for it.
-    expect(ranges.asked).toEqual(['titlesByIds 7', 'linesTitles 7', 'linesTitles 7', 'linesTitles 7']);
+    expect(ranges.asked).toEqual(['linesTitles 7', 'linesTitles 7', 'linesTitles 7']);
+  });
+
+  it('gives the titles of a database with IDs that has no file of them as by its IDs: of the line with the ID that the results show', async () => {
+    // A volume whose files of IDs were not chosen (blastdbcmd may still find its accessions in a version 5 LMDB file).
+    const database: Database = {
+      0: plain(0),
+      1: { letters: 'M*', lines: [['A1.1', 'one'], ['B1.1', 'two']] },
+      2: { letters: 'MA', lines: [['C1.1', ''], ['D1.1', 'x']], definition: 'C1.1 N/A\x01D1.1 x' },
+      3: { letters: 'MC', lines: [['E1.1', '']] },
+    };
+    for (const shown of [{}, { 1: 1, 2: 1 }]) {
+      const byIds = standIn(database);
+      const expected = allTitles(await readAll(runsOf(database, 2, undefined, shown), byIds.output));
+      const { asked, output } = standIn(database);
+      expect(allTitles(await readAll(runsOf(database, 2, undefined, shown), output, undefined, false, false))).toEqual(expected);
+      expect(asked.filter((each) => each.startsWith('titlesByIds'))).toEqual([]);
+    }
   });
 
   it('reads them in one blastdbcmd where an ID is not found, with the FASTA of a protein with a stop or a gap and of a title "N/A"', async () => {

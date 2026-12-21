@@ -76,7 +76,7 @@ import {
   type ToolRunRecord,
   type ToolRunSnapshot,
 } from '../domain/run';
-import { primaryBlastDb } from '../domain/blast-db';
+import { databaseFilesHaveIds, primaryBlastDb } from '../domain/blast-db';
 import {
   databaseAliasPrefix,
   databaseArgv,
@@ -1661,9 +1661,12 @@ export class Coordinator {
     signal: AbortSignal | undefined,
   ): AsyncGenerator<DatabaseSequences, void, void> {
     checkOpen();
+    const search = this.findSearch(from);
     // A run saved before the engine said whether its list applied reads as one without a list.
-    const listed = this.findSearch(from)?.record.databaseListApplied === true;
-    const reading = readDatabaseRuns(runs, this.databaseOutput(job, from), checkOpen, listed);
+    const listed = search?.record.databaseListApplied === true;
+    const [database, files] = [search?.snapshot.database, this.runDirectories.get(from)];
+    const ownIds = database !== undefined && files !== undefined && databaseFilesHaveIds(files.map(({ name }) => name), database.kind);
+    const reading = readDatabaseRuns(runs, this.databaseOutput(job, from), checkOpen, listed, ownIds);
     try {
       for (;;) {
         const step = reading.next();

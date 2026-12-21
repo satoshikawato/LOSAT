@@ -2,11 +2,12 @@
 // blastdbcmd one form after another. The titles are blastdbcmd's `%t` of the definition line whose ID the results show: the
 // FASTA does not tell them for certain, since it joins a later line without an ID to the title before it (`>AAA00007.1 t0 t1`,
 // where NCBI shows `t0`). They are asked once for all the runs, by the IDs that the results show (`titlesByIds`), which opens
-// no alias file; each run then asks for its FASTA. A database without IDs of its own refuses them; there each run asks for its
-// letters and titles in one form (`linesTitles`). Where that is refused too (a sequence with a definition line without an ID),
-// each run asks for its FASTA and its titles apart (`readDatabaseRun`). Where blastdbcmd refuses the FASTA of a run, as
-// LOSAT's does for a title in which NCBI reads an ID with a warning (` >gb|A|B|C|D`), or writes it without the definition line
-// of a sequence (whose first one has no ID), the letters are asked for apart: one such title does not stop a file.
+// no alias file; each run then asks for its FASTA. A database without a file of IDs is not asked for them; there, and where
+// they are refused, each run asks for its letters and titles in one form (`linesTitles`). Where that is refused too (a
+// sequence with a definition line without an ID), each run asks for its FASTA and its titles apart (`readDatabaseRun`).
+// Where blastdbcmd refuses the FASTA of a run, as LOSAT's does for a title in which NCBI reads an ID with a warning
+// (` >gb|A|B|C|D`), or writes it without the definition line of a sequence (whose first one has no ID), the letters are
+// asked for apart: one such title does not stop a file.
 import {
   databaseFasta,
   databaseLengths,
@@ -57,8 +58,9 @@ const askedWhileOpen =
 
 /**
  * What each of `runs` (of one database, `databaseRuns`) is made for, in their order: its letters, and the titles of its
- * sequences but for a `laterRange`, whose sequence's titles the run of its first range gives. The titles of all of them are
- * asked first, once (`titlesByIds`); where that is refused, or gives other sequences than those asked for (an ID of several
+ * sequences but for a `laterRange`, whose sequence's titles the run of its first range gives. Where the database may have
+ * IDs of its own (`ownIds`, domain/blast-db.ts `databaseFilesHaveIds`), the titles of all of them are asked first, once
+ * (`titlesByIds`); where it has none, or that is refused, or gives other sequences than those asked for (an ID of several
  * of them), each run reads its letters and titles together (`linesTitles`), until one is refused, and then apart
  * (`readDatabaseRun`), as each run does where they are more than is read at once. `checkOpen` lets no other blastdbcmd begin
  * in a turn of the engine that has ended. `listed`: the list of the search restricted the database (`readDatabaseRun`).
@@ -68,10 +70,12 @@ export async function* readDatabaseRuns(
   output: DatabaseOutput,
   checkOpen: () => void,
   listed: boolean,
+  ownIds: boolean,
 ): AsyncGenerator<DatabaseSequences, void, void> {
   if (runs.length === 0) return;
   const ask = askedWhileOpen(output, checkOpen);
-  const byIds = await titlesByIds(runs, ask);
+  // Without a file of IDs, blastdbcmd would refuse them, with a line for each (5,000 lines for as many sequences).
+  const byIds = ownIds ? await titlesByIds(runs, ask) : undefined;
   let oneForm = byIds === undefined;
   for (const run of runs) {
     if (byIds !== undefined && byIds !== 'apart') {

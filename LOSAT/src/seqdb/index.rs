@@ -392,6 +392,60 @@ impl Source for MappedSlice<'_> {
     }
 }
 
+/// The bytes at the start of an index file that one read takes where the file is opened
+/// ([`Front`]): the header that `makeblastdb` writes takes about a hundred bytes, most of them its
+/// title and its date.
+const FRONT_BYTES: usize = 1024;
+
+// No NCBI counterpart: NCBI reads the header through its mapping of the file.
+/// The source `S` of an index file with its first bytes ([`FRONT_BYTES`], all of them in a
+/// shorter file) read at once: a read that lies inside them is copied from them, any other is
+/// `S`'s. Where that first read fails, every read is `S`'s, so that each field of the header
+/// meets the error that it meets read alone.
+struct Front<S> {
+    source: S,
+    bytes: [u8; FRONT_BYTES],
+    /// The first bytes of `bytes` that hold the file's: none where the read failed.
+    held: usize,
+}
+
+impl<S: Source> Front<S> {
+    /// `source` with its first bytes read.
+    fn read(source: S) -> Self {
+        let mut bytes = [0u8; FRONT_BYTES];
+        let wanted = source.file_len().min(FRONT_BYTES as u64) as usize;
+        let held = match source.read_at(&mut bytes[..wanted], 0) {
+            Ok(()) => wanted,
+            Err(_) => 0,
+        };
+        Self {
+            source,
+            bytes,
+            held,
+        }
+    }
+}
+
+impl<S: Source> Source for Front<S> {
+    fn len(&self) -> u64 {
+        self.source.len()
+    }
+
+    fn file_len(&self) -> u64 {
+        self.source.file_len()
+    }
+
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> Result<(), SeqDbError> {
+        let end = offset.checked_add(buf.len() as u64);
+        if end.is_some_and(|end| end <= self.held as u64) {
+            let at = offset as usize;
+            buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
+            return Ok(());
+        }
+        self.source.read_at(buf, offset)
+    }
+}
+
 /// What a volume's index file holds before its offset arrays, as NCBI reads it when it opens
 /// the database (`CSeqDBIdxFile::CSeqDBIdxFile`).
 #[derive(Debug)]
@@ -458,7 +512,7 @@ impl IndexFile {
     ) -> Result<VolumeHeader, SeqDbError> {
         let path = file.path();
         let mut cursor = Cursor {
-            source: &Mapped(file),
+            source: &Front::read(Mapped(file)),
             pos: 0,
             path,
         };
@@ -748,11 +802,11 @@ impl IndexFile {
     // at `header_range`). LOSAT reads the fixed part when it opens the file (zero-filling the
     // last 4 KiB mapped page) and then the ranges of the arrays it needs with positioned reads.
     /// EXPERIMENT (LOSAT_X_DBIDXREAD): opens the index file `file` as `seqtype`, the arrays left
-    /// in the file. The errors are those of `parse`.
+    /// in the file. The errors are those of `parse`. The header is read from the first bytes of
+    /// the file, which one read takes (`Front`).
     pub fn open(file: DbFile, seqtype: SeqType) -> Result<Self, SeqDbError> {
         let file = file.zero_pad_last_page();
-        let path = file.path().to_path_buf();
-        let fixed = Self::parse_fixed(&Mapped(&file), seqtype, &path)?;
+        let fixed = Self::parse_fixed(&Front::read(Mapped(&file)), seqtype, file.path())?;
         Ok(Self::with_offsets(
             fixed,
             seqtype,
@@ -1018,3 +1072,7 @@ impl IndexFile {
 fn ncbi_num_oids(stored: u32) -> i32 {
     stored as i32
 }
+
+#[cfg(test)]
+#[path = "index_tests.rs"]
+mod tests;

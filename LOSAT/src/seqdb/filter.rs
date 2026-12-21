@@ -1417,18 +1417,28 @@ fn listed_volumes(lmdb: &Path) -> Result<Vec<(Vec<u8>, u32)>, SeqDbError> {
 // difference; LOSAT refuses such a database where a lookup needs its OIDs
 // (`SeqDbError::Unsupported`).
 /// The LMDB files of the version 5 volumes `volumes`, each opened with the volumes it lists and
-/// checked against the volumes of its run (`CSeqDBLMDBEntry`'s constructor). A file whose volumes
-/// `lists` holds is not read again; the volumes of the others are added to it.
+/// checked against the volumes of its run (`CSeqDBLMDBEntry`'s constructor). With `lists`, a file
+/// whose volumes it holds is not read again, and the volumes of the others are added to it;
+/// without, the file of each run is read, as NCBI reads it.
 pub(super) fn lmdb_set(
     volumes: &[LmdbSetVolume<'_>],
-    lists: &mut LmdbLists,
+    mut lists: Option<&mut LmdbLists>,
 ) -> Result<Vec<LmdbEntry>, SeqDbError> {
     let groups = lmdb_groups(volumes);
     let mut entries = Vec::with_capacity(groups.len());
     for (lmdb, range) in groups {
-        let listed = match lists.entry(lmdb.clone().into_os_string()) {
-            btree_map::Entry::Occupied(read) => read.into_mut(),
-            btree_map::Entry::Vacant(unread) => unread.insert(listed_volumes(&lmdb)?),
+        let own;
+        let listed: &[(Vec<u8>, u32)] = match lists.as_deref_mut() {
+            Some(lists) => match lists.entry(lmdb.clone().into_os_string()) {
+                btree_map::Entry::Occupied(read) => read.into_mut().as_slice(),
+                btree_map::Entry::Vacant(unread) => {
+                    unread.insert(listed_volumes(&lmdb)?).as_slice()
+                }
+            },
+            None => {
+                own = listed_volumes(&lmdb)?;
+                own.as_slice()
+            }
         };
         let held = &volumes[range.clone()];
         if held.len() > listed.len() {
@@ -1856,14 +1866,14 @@ impl SeqDb {
 
     /// The LMDB files of a version 5 database with the volumes each one lists ([`lmdb_set`]).
     pub(super) fn lmdb_entries(&self) -> Result<Vec<LmdbEntry>, SeqDbError> {
-        self.lmdb_entries_of(&mut LmdbLists::new())
+        self.lmdb_entries_of(None)
     }
 
-    /// [`SeqDb::lmdb_entries`] with the volumes that `lists` holds of files read before
-    /// ([`lmdb_set`]).
+    /// [`SeqDb::lmdb_entries`] with the volumes that `lists`, where given, holds of files read
+    /// before ([`lmdb_set`]).
     pub(super) fn lmdb_entries_of(
         &self,
-        lists: &mut LmdbLists,
+        lists: Option<&mut LmdbLists>,
     ) -> Result<Vec<LmdbEntry>, SeqDbError> {
         lmdb_set(&self.lmdb_set_volumes(), lists)
     }

@@ -3926,6 +3926,46 @@ fn threads_that_read_a_volume_first_open_its_files_once() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:213-262
+/// The opening of a database of one name keeps nothing of what its LMDB files list: it reads the
+/// file of each run of volumes that names it, as NCBI makes an entry of each run (a file named by
+/// two runs is read twice). The opening of a list keeps it for the reports, whose openings of each
+/// name alone then read none of the files again.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_list_keeps_what_its_lmdb_files_list() {
+    let dir = temp_dir("lmdb-runs");
+    for (sub, volumes) in [
+        ("d1", ["nucl_mv.00", "nucl_mv.01"].as_slice()),
+        ("d2", ["nucl_mv.00"].as_slice()),
+    ] {
+        let into = dir.join(sub);
+        std::fs::create_dir(&into).unwrap();
+        for volume in volumes {
+            copy_database(volume, &["nin", "nsq", "nhr"], &into);
+        }
+        copy_database("nucl_mv", &["ndb"], &into);
+    }
+    // In NCBI's order of the volumes, d2/nucl_mv.00 comes between the two of d1.
+    std::fs::write(
+        dir.join("runs.nal"),
+        "DBLIST d1/nucl_mv.00 d2/nucl_mv.00 d1/nucl_mv.01\n",
+    )
+    .unwrap();
+    let lmdb = ncbi_dir(&dir).join("d1").join("nucl_mv.ndb");
+    file::refused_reads::watch(&lmdb);
+    let runs = dir.join("runs").to_str().unwrap().to_string();
+    let one = SeqDb::open(&runs, SeqType::Nucleotide).unwrap();
+    assert_eq!(one.volumes().len(), 3);
+    assert_eq!(file::refused_reads::openings(&lmdb), Some(2));
+    let list = format!("{runs} {runs}");
+    let mut db = SeqDb::open(&list, SeqType::Nucleotide).unwrap();
+    assert_eq!(file::refused_reads::openings(&lmdb), Some(3));
+    db.read_name_records(list.as_bytes(), false).unwrap();
+    assert_eq!(db.name_records().len(), 2);
+    assert_eq!(file::refused_reads::openings(&lmdb), Some(3));
+}
+
 /// Opens a database as a search program would and prints what a program
 /// would report, for checks by hand against NCBI that need a property of the
 /// process (its current directory, `BLASTDB`, its limit of open files).

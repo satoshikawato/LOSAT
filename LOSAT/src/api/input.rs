@@ -144,9 +144,18 @@ fn reader_config(
 /// The refusal of a search that writes the BLAST archive of records with a range in their first
 /// word under `-parse_deflines` (`archive_records_refusal`). Every search of read records that
 /// writes the archive checks them (`run::check_inputs`, with a reader error that comes first).
-pub(super) fn check_archive_inputs(program: Program, inputs: Inputs<'_>) -> Result<(), Error> {
-    archive_records_refusal(program, inputs.query, inputs.subject)
-        .map_err(|error| Error::search(&error))
+/// The refusal comes with the input of the refused record.
+pub(super) fn check_archive_inputs(
+    program: Program,
+    inputs: Inputs<'_>,
+) -> Result<(), (Error, Role)> {
+    match ranged_input(inputs.query, inputs.subject) {
+        Some(role) => Err((
+            Error::search(&ranged_refusal(program, role)),
+            role,
+        )),
+        None => Ok(()),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-640
@@ -164,16 +173,33 @@ pub fn archive_records_refusal(
     query: &[FastaRecord],
     subject: &[FastaRecord],
 ) -> anyhow::Result<()> {
-    use crate::blastinput::fasta_reader::believed::refuse_range_in_archive;
-    for (role, records) in [("subject", subject), ("query", query)] {
-        let ranged = records
-            .iter()
-            .any(|record| record.believed().is_some_and(|believed| believed.ranged));
-        if ranged {
-            return Err(refuse_range_in_archive(role, program.reader_name()));
-        }
+    match ranged_input(query, subject) {
+        Some(role) => Err(ranged_refusal(program, role)),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// The input of the first record of `archive_records_refusal`, in its order: the subjects, then
+/// the queries.
+fn ranged_input(query: &[FastaRecord], subject: &[FastaRecord]) -> Option<Role> {
+    [(Role::Subject, subject), (Role::Query, query)]
+        .into_iter()
+        .find(|(_, records)| {
+            records
+                .iter()
+                .any(|record| record.believed().is_some_and(|believed| believed.ranged))
+        })
+        .map(|(role, _)| role)
+}
+
+/// `archive_records_refusal`'s refusal of a record of the input `role`.
+fn ranged_refusal(program: Program, role: Role) -> anyhow::Error {
+    use crate::blastinput::fasta_reader::believed::refuse_range_in_archive;
+    let role = match role {
+        Role::Subject => "subject",
+        Role::Query => "query",
+    };
+    refuse_range_in_archive(role, program.reader_name())
 }
 
 // No NCBI counterpart: NCBI's reader reads for one format; the command line's reader of a run that

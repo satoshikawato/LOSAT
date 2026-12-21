@@ -1556,8 +1556,20 @@ pub(crate) fn before_inputs<A: StrategyArgs>(
         return Ok(());
     };
     ImportRun::post_warnings(Some(run), diagnostics)?;
-    crate::utils::threading::validate_threads(early.num_threads)?;
+    checks_before_query(args)?;
     handlers_before_database(args, run, outfmts, diagnostics, None, open)
+}
+
+/// The checks of a run of an import after its warnings and before it opens its queries: LOSAT's
+/// check of the thread count, then `-query_loc` (`handlers_before_database` reads it first). An
+/// error of the reading of the strategy's sequences (`Search::read_strategy`, which reads them all
+/// at once) comes after them, as the command line reads the sequences after them.
+pub(crate) fn checks_before_query<A: StrategyArgs>(args: &A) -> Result<()> {
+    use crate::blastinput::seq_range::{parse_optional_range, RangeRole};
+    let early = args.early();
+    crate::utils::threading::validate_threads(early.num_threads)?;
+    parse_optional_range(early.query_loc, RangeRole::Query)?;
+    Ok(())
 }
 
 /// The arguments that the import keeps from the running program's command line: the classes
@@ -1932,8 +1944,8 @@ fn import<A: StrategyArgs>(
 /// program's strategy, that program's). The import's warnings are written when it is done, whether
 /// it gives arguments or an error: NCBI has posted them by then, so that every later error of the
 /// run comes after them. A command line's are on its standard error (its run saves them for the
-/// archive, [`before_database`]); the library API takes them only before an error, and its run
-/// writes them (`api::local_blast`, `ImportRun::warning_lines`).
+/// archive, [`before_database`]); the library API and LOSAT Web take them only before an error, and
+/// their runs write them first ([`ImportRun::post_warnings`], at each program's entry).
 fn import_as<T: StrategyArgs>(
     mut start: Start,
     kept: Kept,

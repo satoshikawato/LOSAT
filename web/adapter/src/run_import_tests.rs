@@ -98,20 +98,19 @@ fn run_imported(
     Ok(streams)
 }
 
-/// Stream 3 of the last run (`run_imported`), which a run that failed has too.
-fn diagnostics_of_the_run() -> Vec<u8> {
+/// Stream `stream` of the last run (`run_imported`, `run`), which a run that failed has too.
+fn emitted_of(stream: u32) -> Vec<u8> {
     crate::emit::EMITTED.with(|emitted| {
         let emitted = emitted.borrow();
-        let own = emitted
-            .iter()
-            .filter(|(stream, _)| *stream == STREAM_DIAGNOSTICS);
+        let own = emitted.iter().filter(|(of, _)| *of == stream);
         own.flat_map(|(_, bytes)| bytes.iter().copied()).collect()
     })
 }
 
-/// The rows `O.*` whose names `keep` takes, the name, the argv and NCBI's
-/// standard error.
-fn order_rows(keep: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>, String)> {
+/// The rows `O.*` whose names `keep` takes, the name, the argv, NCBI's standard error and NCBI's
+/// standard output.
+#[allow(clippy::type_complexity)]
+fn order_rows(keep: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>, String, Vec<u8>)> {
     let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
     let rows = table
         .lines()
@@ -123,6 +122,7 @@ fn order_rows(keep: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>, String)>
                 cells[0].to_string(),
                 std::iter::once(cells[1].to_string()).chain(words).collect(),
                 String::from_utf8(frozen(cells[5])).unwrap(),
+                frozen(cells[4]),
             )
         })
         .collect()
@@ -132,7 +132,8 @@ fn order_rows(keep: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>, String)>
 /// `SetOptionsForSavedStrategy` and after what NCBI's program has written by then (the import's
 /// warnings, the formatting handler's, those of the options that the strategy replaces), against
 /// NCBI BLAST+ 2.17.0's standard error of the same argv: `validate` has all of it in its error, and
-/// a run has the warnings on stream 3 and the error alone.
+/// a run has the warnings on stream 3 and the error alone, and NCBI's standard output on stream 4:
+/// the error archive of `-outfmt 11` after an error of `-query_loc`, which the run's search writes.
 #[test]
 fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
     let rows = order_rows(|name| {
@@ -153,7 +154,7 @@ fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
         "four rows of each program, two of -use_index"
     );
     let mut failed = Vec::new();
-    for (name, words, expected) in rows {
+    for (name, words, expected, output) in rows {
         let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
         let handle = register_strategy("order.ss", &std::fs::read(file).unwrap());
         let words: Vec<&str> = words
@@ -169,15 +170,58 @@ fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
         if !name.contains(".db.") {
             crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
             let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]).err();
-            let written = String::from_utf8(diagnostics_of_the_run()).unwrap();
+            let written = String::from_utf8(emitted_of(STREAM_DIAGNOSTICS)).unwrap();
             let whole = format!("{written}{}", run.as_deref().unwrap_or("no error"));
             if whole != expected || run.is_some_and(|error| error.starts_with("Warning")) {
                 failed.push(format!("{name}: run: {whole:?}, not {expected:?}"));
+            }
+            let archive = emitted_of(crate::emit::STREAM_CUSTOM);
+            if archive != output {
+                failed.push(format!(
+                    "{name}: run's output: {:?}, not {:?}",
+                    String::from_utf8_lossy(&archive),
+                    String::from_utf8_lossy(&output)
+                ));
             }
         }
         files::release(handle).unwrap();
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// TBLASTX writes its messages to the file of `-logfile`: after an import, an error of `-query_loc`
+/// that its search meets is in the file after the import's warnings, with nothing on the standard
+/// error, and the error archive of `-outfmt 11` is its output. NCBI BLAST+ 2.17.0 with the row
+/// `O.tblastx.sub.queryloc.noquery.f11` and `-logfile run.log`: exit status 3, the row's standard
+/// error in the file, the row's standard output; without `-outfmt 11` no output.
+#[test]
+fn tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import() {
+    let rows = order_rows(|name| name == "O.tblastx.sub.queryloc.noquery.f11");
+    let [(name, words, expected, output)] = &rows[..] else {
+        panic!("one row: {rows:?}");
+    };
+    let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+    let handle = register_strategy("logged.ss", &std::fs::read(file).unwrap());
+    let mut logged: Vec<&str> = words.iter().map(String::as_str).collect();
+    logged[2] = "logged.ss";
+    logged.extend(["-logfile", "run.log"]);
+    let at = logged.iter().position(|word| *word == "-outfmt").unwrap();
+    let plain = [&logged[..at], &logged[at + 2..]].concat();
+    for (words, output) in [(logged, output.clone()), (plain, Vec::new())] {
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]);
+        assert!(run.is_err(), "{name} {words:?}");
+        assert_eq!(emitted_of(STREAM_DIAGNOSTICS), b"", "{name} {words:?}");
+        let written = crate::zip::read(&emitted_of(STREAM_RUN_FILES));
+        let file = vec![(b"run.log".to_vec(), expected.as_bytes().to_vec())];
+        assert_eq!(written, file, "{name} {words:?}");
+        assert_eq!(
+            emitted_of(crate::emit::STREAM_CUSTOM),
+            output,
+            "{name} {words:?}"
+        );
+    }
+    files::release(handle).unwrap();
 }
 
 /// The error of a subject input without records comes after the warnings that NCBI's program writes
@@ -188,7 +232,7 @@ fn an_error_of_the_subjects_comes_after_the_warnings_before_it() {
     assert_eq!(rows.len(), 5, "a row of each program");
     let empty = losat::web_adapter::losat_bytes(b"BLAST engine error: Empty CBlastQueryVector");
     let empty = String::from_utf8(empty.into_owned()).unwrap();
-    for (name, words, expected) in rows {
+    for (name, words, expected, _) in rows {
         let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
         let handle = register_strategy("subjects.ss", &std::fs::read(file).unwrap());
         let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -214,7 +258,7 @@ fn a_refusal_of_the_inputs_comes_after_the_warnings_as_the_command_line_writes_i
     assert_eq!(rows.len(), 5, "a row of each program");
     let imports = self::rows();
     let (accession, record): (&[u8], &[u8]) = (b"NP_000001\n", b">r\nACGT\n");
-    for (name, words, expected) in rows {
+    for (name, words, expected, _) in rows {
         let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
         let handle = register_strategy("refused.ss", &std::fs::read(file).unwrap());
         let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -405,7 +449,7 @@ fn validate_takes_the_hit_list_size_of_an_imported_strategy() {
                 let validated = crate::run::validate(&words).err();
                 // The run's messages come before its error; `validate` has them in its error.
                 let run = run_imported(&words, b"", b"").err();
-                let before = String::from_utf8(diagnostics_of_the_run()).unwrap();
+                let before = String::from_utf8(emitted_of(STREAM_DIAGNOSTICS)).unwrap();
                 if run.as_deref() != Some(error) || validated != Some(format!("{before}{error}")) {
                     failed.push(format!(
                         "{words:?} (HitlistSize {size}): {validated:?}, {before:?} {run:?}"

@@ -1099,6 +1099,18 @@ pub(super) fn check_inputs(
     inputs: Inputs<'_>,
     numbers: &[i32],
 ) -> Result<(), Error> {
+    refused_inputs(search, inputs, numbers).map_err(|(refusal, _)| refusal)
+}
+
+/// `check_inputs`' refusal with the input whose records it refuses, which tells how far the
+/// command line's run has come when its reader refuses them (`searches`): it reads the subjects
+/// before the database arguments, the queries after them. None for the call's own refusal
+/// (`Error::Argv`), which no run of the command line meets.
+fn refused_inputs(
+    search: &Search,
+    inputs: Inputs<'_>,
+    numbers: &[i32],
+) -> Result<(), (Error, Option<Role>)> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let records = || inputs.query.iter().chain(inputs.subject);
     // One parse of the command line (`Search::parse_deflines` parses it at each call).
@@ -1107,8 +1119,11 @@ pub(super) fn check_inputs(
         && records().next().is_some()
         && records().all(|record| record.believed().is_none())
     {
-        return Err(Error::Argv(
-            "-parse_deflines needs the records of read_inputs, which reads the ids".into(),
+        return Err((
+            Error::Argv(
+                "-parse_deflines needs the records of read_inputs, which reads the ids".into(),
+            ),
+            None,
         ));
     }
     // Records that left the ids of their reading (`Inputs::new` from the fields of
@@ -1119,14 +1134,16 @@ pub(super) fn check_inputs(
     if parse_deflines && !inputs.database && inputs.id_scope.is_none() && !inputs.subject.is_empty()
     {
         if let Some(refusal) = subject_find_refusal(search, inputs) {
-            return Err(refusal);
+            return Err((refusal, Some(Role::Query)));
         }
     }
     if numbers.contains(&ARCHIVE_FORMAT) {
-        check_archive_inputs(search.program(), inputs)?;
+        check_archive_inputs(search.program(), inputs)
+            .map_err(|(refusal, role)| (refusal, Some(role)))?;
     }
     if numbers.iter().any(|&number| number != ARCHIVE_FORMAT) {
-        check_subject_id_families(search.program(), inputs)?;
+        check_subject_id_families(search.program(), inputs)
+            .map_err(|refusal| (refusal, Some(Role::Subject)))?;
     }
     Ok(())
 }
@@ -1210,9 +1227,14 @@ fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::s
 ///
 /// A search of an imported strategy that ends here writes first what the command line's run writes
 /// before its inputs (`strategy::before_inputs`): the import's warnings, to `diagnostics`, and the
-/// errors that come before the refusal here (`-query_loc`'s, the `-out` file's, which `open`
-/// makes, and an earlier format's), which are then the call's. A search that goes on writes them in
-/// its run.
+/// errors that come before the refusal of a value here (`-query_loc`'s, the `-out` file's, which
+/// `open` makes, and an earlier format's), which are then the call's. A refusal of its records
+/// comes where the command line's reader meets them: of a subject after those lines, of a query
+/// also after what the run writes after its database arguments (`strategy::after_database`: the
+/// index arguments' error, the warnings of the options that the strategy replaces). Where the run
+/// fails before that point, the search goes on and its run meets that error, with what the command
+/// line writes for it (the error archive of `-outfmt 11`); the thread count, which the search checks
+/// after `-query_loc`, fails here. A search that goes on writes those lines in its run.
 fn searches(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1227,11 +1249,10 @@ fn searches(
     if formats.is_empty() {
         return Err(Error::Argv("no output format was requested".into()));
     }
-    let before_inputs = |log: &mut RunLog| {
-        let outfmts: Vec<&[u8]> = formats.iter().map(|outfmt| outfmt.as_bytes()).collect();
-        let mut sink = log.sink(diagnostics, true);
-        super::strategy::before_inputs(start.command_ref(), &outfmts, &mut sink, open)
-    };
+    let command = start.command_ref();
+    let outfmts: Vec<&[u8]> = formats.iter().map(|outfmt| outfmt.as_bytes()).collect();
+    let before_inputs =
+        |lines: &mut dyn Write| super::strategy::before_inputs(command, &outfmts, lines, open);
     let numbers: anyhow::Result<Vec<i32>> = formats
         .iter()
         .map(|outfmt| parse_formatting_string(outfmt).map(|choice| choice.number))
@@ -1239,7 +1260,7 @@ fn searches(
     let numbers = match numbers {
         Ok(numbers) => numbers,
         Err(refusal) => {
-            return Err(match before_inputs(log) {
+            return Err(match before_inputs(&mut log.sink(diagnostics, true)) {
                 // An error that comes before the value's.
                 Err(error) if chain_bytes(&error) != chain_bytes(&refusal) => log.failed(&error),
                 // The value's own, which the import's run gives too.
@@ -1250,11 +1271,31 @@ fn searches(
             });
         }
     };
-    if let Err(refusal) = check_inputs(search, inputs, &numbers) {
-        before_inputs(log).map_err(|error| log.failed(&error))?;
-        return Err(refusal);
+    match refused_inputs(search, inputs, &numbers) {
+        Ok(()) => {}
+        Err((refusal, None)) => return Err(refusal),
+        Err((refusal, Some(role))) => {
+            // What the run of an import writes before its reader meets the refused record.
+            let mut lines = Vec::new();
+            let mut run = before_inputs(&mut lines);
+            if run.is_ok() && role == Role::Query {
+                run = super::strategy::after_database(command, &mut lines);
+            }
+            let written = |log: &mut RunLog| log.sink(diagnostics, true).write_all(&lines);
+            match run {
+                Ok(()) => {
+                    let _ = written(log);
+                    return Err(refusal);
+                }
+                Err(error) if crate::utils::threading::validate_threads(num_threads(command)).is_err() => {
+                    let _ = written(log);
+                    return Err(log.failed(&error));
+                }
+                // The search's run meets the error, as the command line's (above).
+                Err(_) => {}
+            }
+        }
     }
-    let command = start.command_ref();
     let groups = search_groups(command, &numbers);
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
@@ -1499,7 +1540,10 @@ fn later_html_posts(
 /// command line makes `-out`, after it has read the subjects (or the taxid or seqid list of `-db`)
 /// and before it processes the options: an error before that point leaves no file, an error after
 /// it an empty one, and the subjects' warnings come before an error of a file that cannot be made.
-/// A dry run makes no file.
+/// With an imported strategy the command line makes it earlier, after `-query_loc` and before it
+/// reads the `-outfmt` value and the subjects (`strategy::before_inputs`), so an error of those
+/// leaves an empty file and comes after an error of a file that cannot be made. A dry run makes no
+/// file.
 pub fn run_to_file(
     search: &Search,
     inputs: Inputs<'_>,

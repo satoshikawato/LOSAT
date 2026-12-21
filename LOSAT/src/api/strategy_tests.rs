@@ -184,13 +184,19 @@ fn a_run_of_an_import_writes_its_option_warnings_after_the_database() {
 }
 
 /// A refusal of the strategy's records for the call's formats (a query id with a range in the BLAST
-/// archive) comes after the lines that the run of the import writes before its inputs, and an
-/// error among them comes in its place.
+/// archive) comes where the command line's reader meets the query: after the lines that the run of
+/// the import writes before its inputs and after its database arguments (the warnings of the
+/// options that the strategy replaces). An error among them is the call's, with the error archive
+/// that the command line writes for it. NCBI BLAST+ 2.17.0 and LOSAT's command line with the
+/// strategy and `-parse_deflines -outfmt 11`: `-use_index true` gives exit status 1, the index
+/// error and a 445-byte archive (LOSAT's words); with `-query_loc 9-1` exit status 3, the error of
+/// the range and a 397-byte archive; without `-use_index` the warning of `mt_mode` before LOSAT's
+/// refusal.
 #[test]
 fn a_refusal_of_a_strategys_records_comes_after_the_lines_before_the_inputs() {
     let strategy = edited_strategy("local str \"Query_1\"", "local str \"Query_1:1-5\"");
     let call = |argv: &[&str]| {
-        let argv = [&["-parse_deflines", "-use_index", "true"], argv].concat();
+        let argv = [&["-parse_deflines"], argv].concat();
         let search = validate(Program::Blastn, &argv).unwrap();
         let strategy = search.read_strategy(&strategy).unwrap();
         let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
@@ -201,15 +207,32 @@ fn a_refusal_of_a_strategys_records_comes_after_the_lines_before_the_inputs() {
             &mut diagnostics,
         )
         .unwrap_err();
-        assert!(report.is_empty());
-        (String::from_utf8(diagnostics).unwrap(), error.to_string())
+        let report = String::from_utf8(report).unwrap();
+        (String::from_utf8(diagnostics).unwrap(), error.to_string(), report)
     };
-    let (written, error) = call(&[]);
+    let archive = |report: &str, error: &str, len: usize| {
+        assert!(report.starts_with("Blast4-archive ::= {"), "{report}");
+        // The archive's text wraps its strings.
+        assert!(report.replace('\n', "").contains(error), "{report}");
+        assert_eq!(report.len(), len, "{report}");
+    };
+    let (written, error, report) = call(&["-use_index", "true"]);
     assert_eq!(written, INDEX_WARNING);
+    let index = "Can not deduce database index name";
+    assert!(error.contains(index), "{error}");
+    archive(&report, index, 445);
+    let (written, error, report) = call(&["-use_index", "true", "-query_loc", "9-1"]);
+    assert_eq!(written, INDEX_WARNING);
+    let range = "Invalid specification of query location (start cannot be larger than stop)";
+    assert!(error.contains(range), "{error}");
+    archive(&report, range, 397);
+    let (written, error, report) = call(&[]);
+    assert_eq!(
+        written,
+        "Warning: [blastn] mt_mode cannot be overridden when using a search strategy\n"
+    );
     assert!(error.contains("a query Seq-id with a range"), "{error}");
-    let (written, error) = call(&["-query_loc", "9-1"]);
-    assert_eq!(written, INDEX_WARNING);
-    assert!(!error.contains("Seq-id with a range"), "{error}");
+    assert_eq!(report, "");
 }
 
 /// An error of the reading of a strategy's sequences (a first subject of digits, which the reader
@@ -239,6 +262,15 @@ fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
     assert_eq!(
         error_of(&["-use_index", "true"]),
         format!("{INDEX_WARNING}{alone}")
+    );
+    // NCBI BLAST+ 2.17.0 and LOSAT's command line meet `-query_loc` before they read the
+    // sequences: exit status 3 and the error of the range.
+    assert_eq!(
+        error_of(&["-use_index", "true", "-query_loc", "9-1"]),
+        format!(
+            "{INDEX_WARNING}LOSAT engine error: Invalid specification of query location (start \
+             cannot be larger than stop)"
+        )
     );
 }
 

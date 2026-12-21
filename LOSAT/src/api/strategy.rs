@@ -134,6 +134,19 @@ pub fn before_inputs(
     }
 }
 
+/// The checks of that run before it reads its sequences (`import::checks_before_query`).
+fn checks_before_query(command: &Commands) -> anyhow::Result<()> {
+    use crate::report::archive::read::import;
+    match command {
+        Commands::Blastp(args) => import::checks_before_query(args),
+        Commands::Tblastn(args) => import::checks_before_query(args),
+        Commands::Blastn(args) => import::checks_before_query(args),
+        Commands::Tblastx(args) => import::checks_before_query(args),
+        Commands::Blastx(args) => import::checks_before_query(args),
+        _ => Ok(()),
+    }
+}
+
 /// What that run writes after its database arguments and before the check of its options
 /// (`ImportRun::after_database`): the index arguments' error, else the warnings of the options
 /// that the strategy replaces. An error of the options comes after these lines.
@@ -294,7 +307,8 @@ impl Search {
     /// strategy of which is not run by this one, a strategy the engine does not run yet (a PSSM
     /// query, standard XML, a query by Seq-id), `-import_search_strategy`'s refusal for psiblast,
     /// or an error of the reading of the strategy's sequences, after the import's warnings, which
-    /// the command line has written by then. The formatting options' warnings, which the command
+    /// the command line has written by then, and after the errors of the thread count and of
+    /// `-query_loc`, which it meets before it reads them. The formatting options' warnings, which the command
     /// line writes between the two, depend on the output formats, which only the search's run
     /// knows: they are not in the error.
     pub fn read_strategy(&self, strategy: &[u8]) -> Result<Strategy, Error> {
@@ -311,7 +325,12 @@ impl Search {
             &applied.subjects,
         )
         .map_err(|error| match import_run(&applied.command) {
-            Some(run) => error.after(&run.warning_lines()),
+            // The command line's run checks the thread count and `-query_loc` before it reads the
+            // sequences.
+            Some(run) => match checks_before_query(&applied.command) {
+                Err(earlier) => input_after_lines(&run.warning_lines(), chain_bytes(&earlier)),
+                Ok(()) => error.after(&run.warning_lines()),
+            },
             None => error.into(),
         })?;
         Ok(Strategy {

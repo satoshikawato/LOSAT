@@ -931,7 +931,9 @@ enum Next {
 /// `-query_loc`, the formatting handler's errors of `-outfmt` and its warnings, before the database
 /// arguments. `lines` gets the warnings, which the command line has written before any error from
 /// there on: a run that goes on writes them itself, a run that ends here writes them to its messages
-/// (`run_started`), and `validate` puts them in front of its error (`after_lines`).
+/// (`run_started`), and `validate` puts them in front of its error (`after_lines`). `run` ends here
+/// only for an error of the thread count or one before a refusal of `-outfmt`: its search meets the
+/// others of the import where the command line does, with what it writes for them.
 fn started_command(
     words: &[&str],
     started: &mut CallerStart,
@@ -956,18 +958,33 @@ fn started_command(
     // leaves it empty (the receiver gets the file when it is dropped).
     let strategy = losat::web_adapter::open_strategy_file(&command, run_files)
         .map_err(|error| format!("{error:#}"))?;
-    if imported {
-        let outfmt = outfmt_of(&mut command).clone();
-        losat::web_adapter::import_before_inputs(
-            &command,
-            &[outfmt.as_encoded_bytes()],
-            lines,
-            || Ok(()),
-        )
-        .map_err(|error| format!("{error:#}"))?;
+    let early = match imported {
+        true => {
+            let outfmt = outfmt_of(&mut command).clone();
+            losat::web_adapter::import_before_inputs(
+                &command,
+                &[outfmt.as_encoded_bytes()],
+                lines,
+                || Ok(()),
+            )
+        }
+        false => Ok(()),
+    };
+    // The run of the import meets an error of `-query_loc` and of the formatting handler itself,
+    // where the command line does (`import::before_database_of_records`), and writes what the
+    // command line writes for it: the error archive of `-outfmt 11` (stream 4) and, in TBLASTX,
+    // the error in the file of `-logfile`. The engine checks the thread count after those, where
+    // the command line checks it before them and writes no archive: that error ends the run here,
+    // as do `validate`'s errors and an error before a refusal of `-outfmt` that ends it here.
+    let threads_refused = early.is_err()
+        && losat::web_adapter::validate_threads(num_threads(&command)).is_err();
+    match (early, read_outfmt(words, program, command, imported)) {
+        (Ok(()), parsed) => parsed.map(|parsed| Next::Search(Box::new(parsed), strategy)),
+        (Err(_), Ok(parsed)) if to_log && !threads_refused => {
+            Ok(Next::Search(Box::new(parsed), strategy))
+        }
+        (Err(error), _) => Err(format!("{error:#}")),
     }
-    read_outfmt(words, program, command, imported)
-        .map(|parsed| Next::Search(Box::new(parsed), strategy))
 }
 
 /// The error `error` of the command line after the warnings `lines` that it wrote before

@@ -1588,7 +1588,9 @@ impl<'a> ReportOutputs<'a> {
 
     /// Makes the `-out` file of `run_to_file` (`OutputSink::Out`) where the command line opens its
     /// `-out`: each program's entry calls it after reading the subjects (or the taxid or seqid list
-    /// of `-db`) and before processing the options. The other sinks are not opened here.
+    /// of `-db`) and before processing the options; with an imported strategy, before the database
+    /// arguments, after `-query_loc` and before the `-outfmt` value and the subjects
+    /// (`import::before_database_of_records`). The other sinks are not opened here.
     pub(crate) fn open_out(&mut self) -> anyhow::Result<()> {
         open_out(&mut self.formats)
     }

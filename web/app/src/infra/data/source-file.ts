@@ -1,8 +1,9 @@
 // The one reader of a source's file (DataService). The record table, the check and the run read the same file at different
 // times, and a file on the disk can change between them (domain/chosen-file.ts): each block of it is told apart by the digest of
-// its first reading, and a later reading that gives other bytes fails with a ChangedFileError. A file whose bytes were once found
-// other than those of its first reading is not read again: each reading of it then fails at once, as Chromium and WebKit refuse
-// every reading of a changed file, until the user chooses it again (a new source).
+// its first reading, and a later reading that gives other bytes fails with a ChangedFileError. A file once found changed (other
+// bytes, or a reading that the browser refused as it refuses a changed file) is not read again: each reading of it then fails at
+// once, in every browser, until the user chooses it again (a new source). Chromium and WebKit would read it again once its time
+// were that of the choice; Firefox, once its bytes were.
 import { blockDigest } from 'losat';
 import { ChangedFileError, readFailure, type FileAsRead } from '../../domain/chosen-file';
 
@@ -22,7 +23,7 @@ export class SourceFile {
    * of a file of which the page read nothing (`of`).
    */
   private readonly digests: Array<string | undefined>;
-  /** Whether a reading found other bytes than the first one (`changed`). */
+  /** Whether a reading found the file changed: other bytes than the first one (`changed`), or a refusal (`refused`). */
   private found = false;
 
   constructor(
@@ -179,7 +180,7 @@ export class SourceFile {
     try {
       for (;;) {
         const { done, value } = await next().catch(async (error: unknown) => {
-          throw await readFailure(this.file, 'card', error);
+          throw this.refused(await readFailure(this.file, 'card', error));
         });
         if (done) return;
         yield value;
@@ -212,8 +213,14 @@ export class SourceFile {
     try {
       return new Uint8Array(await part.arrayBuffer());
     } catch (error) {
-      throw before ? await readFailure(this.file, 'card', error) : error;
+      throw before ? this.refused(await readFailure(this.file, 'card', error)) : error;
     }
+  }
+
+  /** `failure` of a reading; one that tells the file as changed keeps that it is (`found`). */
+  private refused(failure: Error): Error {
+    if (failure instanceof ChangedFileError) this.found = true;
+    return failure;
   }
 
   /** Throws unless `bytes` are those of the first reading of block `index`, whose digest it keeps. */

@@ -134,18 +134,31 @@ describe.each([
     await expect(data.indexSource(sourceId, PARSED)).rejects.toBeInstanceOf(ChangedFileError);
   });
 
-  it('says the same where the browser refuses to read it', async () => {
+  it('says the same where the browser refuses to read it, and refuses it still where the browser reads it again', async () => {
     const data = service(blockBytes);
     const file = new DiskFile(OLD, 'q.fa');
-    const { sourceId } = await data.addSource(file);
-    const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
-    const asRead = await data.givenFile(sourceId);
+    const chosen = async () => {
+      const { sourceId } = await data.addSource(file);
+      const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
+      return { sourceId, revisionId, asRead: await data.givenFile(sourceId) };
+    };
+    // Two cards of the file: one refused at the press, one beside the run.
+    const pressed = await chosen();
+    const beside = await chosen();
     file.refuse = 'all';
-    await expect(data.buildRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
-    await expect(data.checkRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
-    await expect(data.givenFile(sourceId)).rejects.toBeInstanceOf(ChangedFileError);
+    await expect(data.buildRunInput([pressed.revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(data.checkRunInput([pressed.revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(data.givenFile(pressed.sourceId)).rejects.toBeInstanceOf(ChangedFileError);
     // Beside the run, where the whole file is read as a stream.
-    await expect(data.checkFiles([asRead])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(data.checkFiles([beside.asRead])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    // Chromium and WebKit read it again once its time is that of the choice: it stays refused until it is chosen again.
+    file.refuse = 'no';
+    for (const { sourceId, revisionId, asRead } of [pressed, beside]) {
+      await expect(data.buildRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+      await expect(data.checkFiles([asRead])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+      await expect(data.givenFile(sourceId)).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    }
+    await given(data, (await chosen()).sourceId);
   });
 
   it('is changed where it was cut after it was chosen, before its first reading', async () => {

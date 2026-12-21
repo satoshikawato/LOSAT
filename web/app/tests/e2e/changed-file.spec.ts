@@ -3,11 +3,12 @@
 // a list without its last IDs. The files are on the disk (`openFiles` gives the browser files in memory, which cannot change).
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { openSearch, paste, pickRun, program, result, runMessage, settled, submit, waitStatus, type Role } from './support/search';
+import { openSearch, paste, pickRun, program, result, runMessage, settled, showRecords, submit, waitStatus, type Role } from './support/search';
 
 test.setTimeout(120_000);
 
@@ -21,7 +22,7 @@ const EDITS = {
 const CHANGED = (name: string, again = 'Remove it and choose it again.') => `The file ${name} was changed, moved or deleted after it was chosen. ${again}`;
 
 /** Writes a file on the disk, dated `seconds` after a fixed time: WebKit tells a changed file by the second of its time. */
-function write(info: TestInfo, name: string, text: string, seconds: number): string {
+function write(info: TestInfo, name: string, text: string | Uint8Array, seconds: number): string {
   const folder = info.outputPath('files');
   mkdirSync(folder, { recursive: true });
   const path = join(folder, name);
@@ -31,6 +32,13 @@ function write(info: TestInfo, name: string, text: string, seconds: number): str
 }
 
 const message = (page: Page) => page.getByTestId('search-message');
+
+/** A FASTA text of more than one block (blocks of 8 MiB) for the page to read. */
+function overOneBlock(): string {
+  let seed = 11;
+  const base = (): string => 'ACGT'[((seed = (seed * 1103515245 + 12345) % 2147483648) >> 16) & 3]!;
+  return Array.from({ length: 9000 }, (_, i) => `>b${i}\n${Array.from({ length: 1000 }, base).join('')}\n`).join('');
+}
 
 for (const role of ['query', 'subject'] as const satisfies readonly Role[]) {
   test(`a ${role} file that changed on the disk is not searched, and is searched once it is chosen again`, async ({ page }, info) => {
@@ -54,7 +62,7 @@ for (const role of ['query', 'subject'] as const satisfies readonly Role[]) {
   });
 }
 
-test('a file that changes after its first run is not searched in the next one, and is searched again once the edit is undone', async ({ page, browserName }, info) => {
+test('a file that changes after its first run is not searched in the next one, nor once the edit is undone, until it is chosen again', async ({ page, browserName }, info) => {
   await openSearch(page);
   await paste(page, 'subject', QUERY);
   await page.getByTestId('query-files').setInputFiles(write(info, 'query.fa', QUERY, 0));
@@ -68,11 +76,54 @@ test('a file that changes after its first run is not searched in the next one, a
     await submit(page);
     await expect(message(page), edit).toHaveText(`Query FASTA: ${CHANGED('query.fa')}`);
   }
-  // Chromium and WebKit go by the file's time, which is that of the choice again.
+  // The edit undone, with the time of the choice: refused still, in each browser.
   write(info, 'query.fa', QUERY, 0);
+  await submit(page);
+  await expect(message(page)).toHaveText(`Query FASTA: ${CHANGED('query.fa')}`);
+  await page.getByTestId('query-source-0-remove').click();
+  await page.getByTestId('query-files').setInputFiles(join(info.outputPath('files'), 'query.fa'));
+  await settled(page, 'query');
   await submit(page);
   await waitStatus(page, 2, 'completed');
   if (BUILD_HAS_ENGINE) expect((await result(page, 2, 6)).output, browserName).toBe((await result(page, 1, 6)).output);
+});
+
+test('a file of more than one block with a record left out that grows before "Run LOSAT" is not searched', async ({ page, browserName }, info) => {
+  await openSearch(page);
+  await paste(page, 'query', QUERY);
+  const text = overOneBlock();
+  await page.getByTestId('subject-files').setInputFiles(write(info, 'big.fa', text, 0));
+  await settled(page, 'subject');
+  await showRecords(page, 'subject');
+  await page.getByTestId('subject-source-0-record-1').uncheck();
+  await expect(page.getByTestId('subject-source-0-summary')).toContainText('included');
+  write(info, 'big.fa', `${text}${EDITS['one more record'].slice(QUERY.length)}`, 10);
+  await submit(page);
+  if (browserName === 'firefox') {
+    // Firefox gives the blocks of its records cut at the size of the choice: the reading of the whole file beside the run finds it.
+    await waitStatus(page, 1, 'failed');
+    expect(await runMessage(page, 1)).toContain(CHANGED('big.fa'));
+  } else {
+    await expect(message(page)).toHaveText(`Subject FASTA: ${CHANGED('big.fa')}`);
+  }
+});
+
+test('a .gz replaced on the disk after its first search is not searched again, and no database is made of it', async ({ page }, info) => {
+  await openSearch(page);
+  await paste(page, 'query', QUERY);
+  await page.getByTestId('subject-files').setInputFiles(write(info, 's.fa.gz', gzipSync(QUERY), 0));
+  await settled(page, 'subject');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  write(info, 's.fa.gz', gzipSync(EDITS['one more record']), 10);
+  await page.getByTestId('tab-search').click();
+  await submit(page);
+  await expect(message(page)).toHaveText(`Subject FASTA: ${CHANGED('s.fa.gz')}`);
+  await page.getByTestId('subject-source-0-make-db-button').click();
+  await expect(page.getByTestId('subject-source-0-make-db-error')).toHaveText(`Database not made: ${CHANGED('s.fa.gz')}`);
+  await page.getByTestId('tab-results').click();
+  await expect(page.getByTestId('run-1-option')).toHaveCount(1);
+  await expect(page.getByTestId('run-2-option')).toHaveCount(0);
 });
 
 test('"Make database" makes none of a file that changed on the disk, and one of the file once it is chosen again', async ({ page }, info) => {
@@ -188,15 +239,7 @@ test('"Make database" makes no database of a file that changes while its run wai
   await expect(page.getByTestId('subject-source-database')).not.toBeChecked();
 });
 
-
-/** A FASTA text of more than one block (blocks of 8 MiB) for the page to read. */
-function overOneBlock(): string {
-  let seed = 11;
-  const base = (): string => 'ACGT'[((seed = (seed * 1103515245 + 12345) % 2147483648) >> 16) & 3]!;
-  return Array.from({ length: 9000 }, (_, i) => `>b${i}\n${Array.from({ length: 1000 }, base).join('')}\n`).join('');
-}
-
-test('a file of more than one block that only grows after it was read fails its next run and "Make database" in Firefox, and is refused in the form by Chromium and WebKit', async ({ page, browserName }, info) => {
+test('a file of more than one block that only grows after it was read fails its next run in Firefox and is refused after that, and is refused in the form by Chromium and WebKit', async ({ page, browserName }, info) => {
   await openSearch(page);
   await paste(page, 'query', QUERY);
   const text = overOneBlock();
@@ -219,11 +262,10 @@ test('a file of more than one block that only grows after it was read fails its 
   await page.getByTestId('subject-source-0-make-db-button').click();
   await expect(page.getByTestId('subject-source-0-make-db-error')).toHaveText(`Database not made: ${CHANGED('big.fa')}`, { timeout: 60_000 });
   await expect(page.getByTestId('subject-source-database')).not.toBeChecked();
-  // In Firefox "Make database" is run 3, which fails with the sentence; Chromium and WebKit made no run after run 1. The runs
-  // are options of the results tab.
-  const last = firefox ? 3 : 1;
-  if (firefox) expect(await runMessage(page, 3)).toContain(CHANGED('big.fa'));
-  else await page.getByTestId('tab-results').click();
+  // "Make database" made no run: Firefox found the file changed in run 2, Chromium and WebKit by its time. The runs are options
+  // of the results tab.
+  const last = firefox ? 2 : 1;
+  await page.getByTestId('tab-results').click();
   await expect(page.getByTestId(`run-${last}-option`)).toHaveCount(1);
   await expect(page.getByTestId(`run-${last + 1}-option`)).toHaveCount(0);
 });

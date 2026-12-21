@@ -978,3 +978,5 @@ E.tblastx.taxid_empty.f11	tblastx	-import_search_strategy {ss}/craft/tblastx.tax
 E.tblastx.neg_taxid_empty.f11	tblastx	-import_search_strategy {ss}/craft/tblastx.neg_taxid_empty -outfmt 11	0	f0ecac180f456f6f	d6dbca01209bf9a6
 E.tblastx.taxid_both	tblastx	-import_search_strategy {ss}/craft/tblastx.taxid_both	3	-	1540ef43d014a76a
 E.tblastx.taxid_both.f11	tblastx	-import_search_strategy {ss}/craft/tblastx.taxid_both -outfmt 11	3	a628673185ad5e32	1540ef43d014a76a
+E.blastn.taxid_both.q	blastn	-import_search_strategy {ss}/craft/blastn.taxid_both -query tests/fixtures/strategy/import/in/q2_n.fna	3	-	1540ef43d014a76a
+E.blastp.taxid_both.q.f11	blastp	-import_search_strategy {ss}/craft/blastp.taxid_both -outfmt 11 -query tests/fixtures/strategy/import/in/q2_p.faa	3	a628673185ad5e32	1540ef43d014a76a

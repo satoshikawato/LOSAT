@@ -471,7 +471,12 @@ pub(crate) struct ImportFailure {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:452-465
-/// `s_ImportDatabase` and `s_ImportSubjects`: the strategy's subject.
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:468-496
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:98-131
+/// `s_ImportDatabase` and `s_ImportSubjects`: the strategy's subject. `s_ImportDatabase` gives
+/// the database the strategy's positive list, then its negative list, each when the strategy has
+/// it, empty or not: with both, the second throws (`two_id_lists_error`), before the queries'
+/// import posts `Overriding query in saved strategy` (probe `*.both*.q` of line WPUB item SDL6).
 fn import_subject(
     subject: Subject,
     options: &ImportedOptions,
@@ -488,6 +493,9 @@ fn import_subject(
             }
             if built.gi_list.is_some() || built.negative_gi_list.is_some() {
                 return Err(unported("a search strategy with a GI list", program));
+            }
+            if built.taxid_list.is_some() && built.negative_taxid_list.is_some() {
+                return Err(crate::algorithm::common::database::two_id_lists_error());
             }
             Ok(ImportedSubject::Database(
                 String::from_utf8_lossy(&name).into_owned(),
@@ -999,37 +1007,32 @@ impl Start {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:468-496
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:98-131
-    /// The strategy's taxid lists over its database (`s_ImportDatabase`): the stored lists are
+    /// The strategy's taxid list over its database (`s_ImportDatabase`): the stored lists are
     /// the taxids themselves (the command line's expansion happened at the export), so a list is
     /// `-taxids` or `-negative_taxids` with `-no_taxid_expansion`. A list without a taxid is a
     /// list too: it filters nothing (probe `E.blastp.taxid_empty`: the bytes of the strategy
     /// without it), and the archive and the exported strategy keep it, empty
-    /// (`DbFilterArgs::archive_parameters`). NCBI sets the positive list of the database first,
-    /// so a strategy with both lists, an empty one too, ends with the exception of the second
-    /// (`two_id_lists_error`).
-    pub(crate) fn db_filter(&self) -> Result<crate::blastinput::db_filter::DbFilterArgs> {
+    /// (`DbFilterArgs::archive_parameters`). A strategy with both lists ended at its import
+    /// (`import_subject`).
+    pub(crate) fn db_filter(&self) -> crate::blastinput::db_filter::DbFilterArgs {
         let options = &self.imported.options.options;
-        let join = |list: &[i32]| {
+        let join = |list: &[i32]| -> std::ffi::OsString {
             list.iter()
                 .map(i32::to_string)
                 .collect::<Vec<_>>()
                 .join(",")
+                .into()
         };
         let mut filter = crate::blastinput::db_filter::DbFilterArgs::default();
-        match (
-            options.taxid_list.as_deref(),
-            options.negative_taxid_list.as_deref(),
-        ) {
-            (None, None) => return Ok(filter),
-            (Some(list), None) => filter.taxids = Some(join(list).into()),
-            (None, Some(list)) => filter.negative_taxids = Some(join(list).into()),
-            (Some(_), Some(_)) => {
-                return Err(crate::algorithm::common::database::two_id_lists_error())
-            }
+        if let Some(list) = options.taxid_list.as_deref() {
+            filter.taxids = Some(join(list));
+        } else if let Some(list) = options.negative_taxid_list.as_deref() {
+            filter.negative_taxids = Some(join(list));
+        } else {
+            return filter;
         }
         filter.no_taxid_expansion = true;
-        Ok(filter)
+        filter
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:498-511
@@ -1961,7 +1964,7 @@ fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Com
         None => {
             if let Some(name) = start.database() {
                 *fields.db = Some(name.into());
-                *fields.db_filter = start.db_filter()?;
+                *fields.db_filter = start.db_filter();
                 if let Some((algorithm, kind)) = start.db_mask() {
                     let value = match algorithm {
                         DbMaskAlgorithm::Id(id) => id.to_string(),

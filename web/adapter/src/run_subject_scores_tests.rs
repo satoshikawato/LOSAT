@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use super::psiblast_xml2_tests::{database_run, read};
+use super::psiblast_xml2_tests::{database_run, database_run_of, read};
 use super::tests::{manifest_rows_with, registered_streams};
 use super::*;
 
@@ -100,6 +100,57 @@ fn table_rows(report: &str) -> Vec<Vec<[String; 6]>> {
     queries
 }
 
+/// The objects of stream 15: the query, the subject, and what NCBI's `-sorthits` table of the
+/// report writes for them (Max Score, Total Score, Query cover, E value, and Max Ident, which is
+/// the identity as a whole number). The texts of an object are those of its numbers.
+fn value_rows(streams: &BTreeMap<u32, Vec<u8>>) -> Vec<(usize, u32, [String; 5])> {
+    lines(streams, STREAM_SUBJECT_SCORES)
+        .iter()
+        .map(|object| {
+            let (q_idx, s_idx, _) = pair(object);
+            let texts = &object[object.find("\"text\":").unwrap() + 7..];
+            let identity: f64 = field(object, "percent_identity").parse().unwrap();
+            assert_eq!(
+                field(texts, "percent_identity"),
+                format!("{identity:.2}%"),
+                "{object}"
+            );
+            assert_eq!(
+                field(texts, "query_cover"),
+                format!("{}%", field(object, "query_cover")),
+                "{object}"
+            );
+            let text = |name: &str| field(texts, name).to_string();
+            (
+                q_idx,
+                s_idx,
+                [
+                    text("max_score"),
+                    text("total_score"),
+                    text("query_cover"),
+                    text("e_value"),
+                    format!("{}%", (0.5 + identity) as i64),
+                ],
+            )
+        })
+        .collect()
+}
+
+/// The rows of the table that a run of `words` with `-outfmt 0 -sorthits 0` writes, one query
+/// after the other, without the titles.
+fn own_table(words: &[&str], run: impl Fn(&[&str]) -> BTreeMap<u32, Vec<u8>>) -> Vec<[String; 5]> {
+    let streams = run(&[words, &["-outfmt", "0", "-sorthits", "0"]].concat());
+    table_rows(std::str::from_utf8(&streams[&0]).unwrap())
+        .into_iter()
+        .flatten()
+        .map(
+            |[_, max_score, total_score, query_cover, e_value, identity]| {
+                [max_score, total_score, query_cover, e_value, identity]
+            },
+        )
+        .collect()
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4261-4309
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-973
 /// The values of every subject are those of NCBI BLAST+ 2.17.0's `-sorthits` table of the same
@@ -140,31 +191,20 @@ fn the_values_are_those_of_ncbis_table() {
             .enumerate()
             .flat_map(|(query, rows)| rows.into_iter().map(move |row| (query, row)))
             .collect();
-        let mut ours: Vec<(usize, [String; 6])> = lines(&streams, STREAM_SUBJECT_SCORES)
-            .iter()
-            .map(|object| {
-                let (q_idx, s_idx, _) = pair(object);
-                let texts = &object[object.find("\"text\":").unwrap() + 7..];
-                let identity: f64 = field(object, "percent_identity").parse().unwrap();
-                assert_eq!(
-                    field(texts, "percent_identity"),
-                    format!("{identity:.2}%"),
-                    "{id}: {object}"
-                );
-                assert_eq!(
-                    field(texts, "query_cover"),
-                    format!("{}%", field(object, "query_cover")),
-                    "{id}: {object}"
-                );
+        let mut ours: Vec<(usize, [String; 6])> = value_rows(&streams)
+            .into_iter()
+            .map(|(q_idx, s_idx, values)| {
+                let title = titles[s_idx as usize].clone();
+                let [max_score, total_score, query_cover, e_value, identity] = values;
                 (
                     q_idx,
                     [
-                        titles[s_idx as usize].clone(),
-                        field(texts, "max_score").to_string(),
-                        field(texts, "total_score").to_string(),
-                        field(texts, "query_cover").to_string(),
-                        field(texts, "e_value").to_string(),
-                        format!("{}%", (0.5 + identity) as i64),
+                        title,
+                        max_score,
+                        total_score,
+                        query_cover,
+                        e_value,
+                        identity,
                     ],
                 )
             })
@@ -175,6 +215,161 @@ fn the_values_are_those_of_ncbis_table() {
         compared += ours.len();
     }
     assert!(compared > 500, "{compared} rows of {} tables", rows.len());
+}
+
+/// The runs of LOSAT Web have no `-sorthits`: their values are those of the table that the same
+/// argv writes with `-sorthits 0` (`the_values_are_those_of_ncbis_table` holds the tables), in its
+/// order. With `-query_loc`, too, whose cover is a part of the whole query.
+#[test]
+fn a_run_without_sorthits_has_the_values_of_the_table() {
+    let rows = manifest_rows_with(|program, number, files, extra| {
+        program != "psiblast"
+            && number.is_empty()
+            && files.is_empty()
+            && extra.contains("-sorthits 0")
+    });
+    let programs: std::collections::BTreeSet<&str> =
+        rows.iter().map(|(_, argv)| argv[0].as_str()).collect();
+    assert_eq!(programs.len(), 5, "{programs:?}");
+    for (id, argv) in &rows {
+        let mut words: Vec<&str> = argv.iter().map(String::as_str).collect();
+        for flag in ["-num_alignments", "-sorthits", "-outfmt"] {
+            if let Some(at) = words.iter().position(|w| *w == flag) {
+                words.drain(at..at + 2);
+            }
+        }
+        let at = |flag: &str| read(words[words.iter().position(|w| *w == flag).unwrap() + 1]);
+        let (query, subject) = (at("-query"), at("-subject"));
+        let run = |words: &[&str]| registered_streams(words, &query, &subject);
+        let whole = own_table(&words, run);
+        words.extend(["-query_loc", "5-250"]);
+        let part = own_table(&words, run);
+        assert!(!part.is_empty() && part != whole, "{id}: the range");
+        for (words, table) in [(&words[..words.len() - 2], whole), (&words[..], part)] {
+            let values: Vec<[String; 5]> = value_rows(&run(words))
+                .into_iter()
+                .map(|(_, _, values)| values)
+                .collect();
+            assert_eq!(values, table, "{id}: {words:?}");
+        }
+    }
+}
+
+/// TBLASTX's identity is that of the letters that the search compared, also in a run without
+/// `-sorthits`: two codons (AAY or GAY of the query, NNN of the subject) are X and X there, 41
+/// identities of 41 (33%: the length counts in nucleotides), and B and X in the alignment, 39 of
+/// 41 (32%). NCBI BLAST+ 2.17.0 writes 33% in the table of `-sorthits 0` and 39 of 41 (95%) over
+/// the alignment.
+#[test]
+fn tblastx_has_the_identity_of_the_searched_letters() {
+    let record = |name: &str, codons: &str| {
+        let left = "ATGAAATGGCATTGCAACGATGAATACTTCCAGTGGCACCGTCTGCCGGGTACCGCTGTT";
+        let right = "TCTAAATGGATCTGCCACTTCTACGAAATGCGTAACCAGGGTACCCTGCCGTGGTGC";
+        format!(">{name}\n{left}{codons}{right}\n").into_bytes()
+    };
+    let (query, subject) = (record("q", "RAYRAY"), record("s", "NNNNNN"));
+    let words = ["tblastx", "-query", "q", "-subject", "s", "-seg", "no"];
+    let run = |words: &[&str]| registered_streams(words, &query, &subject);
+    let table = own_table(&words, run);
+    let values: Vec<[String; 5]> = value_rows(&run(&words))
+        .into_iter()
+        .map(|(_, _, values)| values)
+        .collect();
+    assert_eq!(values, table);
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0][4], "33%");
+}
+
+/// Copies of one database record that follow each other in the hit list have one row in the
+/// table, of the HSPs of all of them: each of the copies has its values.
+#[test]
+fn the_copies_of_a_record_have_the_values_of_their_row() {
+    let query = "tests/db_search/ids/pjoin_q.faa";
+    let words = [
+        "blastp",
+        "-query",
+        query,
+        "-db",
+        "tests/db_search/ids/pjoin_abc",
+    ];
+    let run = |words: &[&str]| {
+        let (result, streams) = database_run(words, query);
+        result.unwrap();
+        streams
+    };
+    // The databases hold JHA00001 three times, one of them before its twin JHA00006, and JHA00003
+    // twice (tests/db_search/README.md, `db.id.join.*`): the subjects of each row.
+    let copies = [1, 1, 2, 1, 1, 2];
+    let table = own_table(&words, run);
+    assert_eq!(table.len(), copies.len());
+    assert_ne!(table[0], table[2], "the total of one copy and of two");
+    let expected: Vec<&[String; 5]> = table
+        .iter()
+        .zip(copies)
+        .flat_map(|(row, copies)| std::iter::repeat_n(row, copies))
+        .collect();
+    let values = value_rows(&run(&words));
+    let shown: Vec<&[String; 5]> = values.iter().map(|(_, _, values)| values).collect();
+    assert_eq!(shown, expected);
+}
+
+/// BLASTX searches a database for one batch of queries (10,002 letters) after the other: the
+/// subjects of a later batch's values are counted as those of its HSP records
+/// (`assert_the_scores_follow_the_records`), also where they are not the first batch's.
+#[test]
+fn the_values_of_a_later_batch_of_queries_name_the_runs_subjects() {
+    let queries = read("tests/db_search/bslice_q.fna");
+    let second = 1 + queries[1..].iter().position(|byte| *byte == b'>').unwrap();
+    // The two queries fill the first batch; the second batch searches the second query again.
+    let queries = [&queries[..], &queries[second..]].concat();
+    let words = ["blastx", "-query", "q", "-db", "tests/db_search/bslice"];
+    let (result, streams) = database_run_of(&words, &queries);
+    result.unwrap();
+    let mut found: BTreeMap<usize, Vec<(u32, [String; 5])>> = BTreeMap::new();
+    for (q_idx, s_idx, values) in value_rows(&streams) {
+        found.entry(q_idx).or_default().push((s_idx, values));
+    }
+    assert_eq!(found[&1], found[&2]);
+    assert_ne!(found[&0][0].0, found[&2][0].0, "the first subjects");
+}
+
+/// A subject whose read throws in NCBI's table (BLASTX's ungapped HSPs of no length) has nulls.
+#[test]
+fn a_subject_whose_row_is_refused_has_nulls() {
+    let query = "tests/fasta/outfmt0/x2g_f0616_q.fna";
+    let (result, streams) = database_run(
+        &[
+            "blastx",
+            "-query",
+            query,
+            "-db",
+            "tests/db_search/x2g_f0616",
+            "-ungapped",
+            "-window_size",
+            "0",
+            "-comp_based_stats",
+            "0",
+            "-seg",
+            "no",
+            "-word_size",
+            "5",
+            "-threshold",
+            "2",
+            "-evalue",
+            "1e5",
+            "-outfmt",
+            "6",
+        ],
+        query,
+    );
+    result.unwrap();
+    assert_eq!(
+        lines(&streams, STREAM_SUBJECT_SCORES),
+        [concat!(
+            "{\"q_idx\":0,\"s_idx\":0,\"max_score\":null,\"total_score\":null,\"e_value\":null,",
+            "\"percent_identity\":null,\"query_cover\":null,\"text\":null}",
+        )]
+    );
 }
 
 /// Each round of `psiblast` has the values of its own hit list, with the round: the highest and

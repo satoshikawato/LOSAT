@@ -4,8 +4,9 @@ import type { Plugin } from 'vite';
 import { HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from './build/headers.ts';
 import { readFileSync } from 'node:fs';
 import { findReactors, losatEngine } from './build/reactors.ts';
-import { losatVerification } from './build/verification.ts';
 import { losatNotices } from './build/notices.ts';
+import { losatRelease } from './build/release.ts';
+import { engineVersion } from '../packages/losat/build/build.ts';
 
 const headers = siteHeaders();
 const rules = parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'));
@@ -51,19 +52,24 @@ function headersOnEveryResponse(): Plugin {
 export default defineConfig({
   // The engine modules (LOSAT_WEB_REACTORS); the worker bundles read the same description.
   // The headers first, so that they reach the engine modules that losatEngine serves in dev.
-  plugins: [headersOnEveryResponse(), vue(), losatEngine({ reactors }), losatVerification(), notices.site],
-  define: { __LOSAT_TEST_HOOKS__: 'false' },
+  plugins: [
+    headersOnEveryResponse(),
+    vue(),
+    losatEngine({ reactors }),
+    notices.site,
+    losatRelease({ workerPlugins: () => [notices.worker()] }),
+  ],
+  define: { __LOSAT_TEST_HOOKS__: 'false', __LOSAT_VERSION__: JSON.stringify(engineVersion()) },
   server: { headers: devHeaders },
   preview: { headers },
   worker: { format: 'es', plugins: () => [losatEngine({ reactors, emit: false }), notices.worker()] },
   // No module preload polyfill. The chunks that load after the main one (the Results tab, the four
-  // tools, the table of supported option sets, the subject sets of the small examples, the -html text
-  // of domain/outfmt0-html.ts) are fetched
-  // by import(); Vite's preload helper, which calls it, adds modulepreload links for the chunks they
-  // share, and a browser without modulepreload fetches those when the import reaches them: the
-  // polyfill would only fetch them earlier there. Its code (adapted from es-module-shims) has no
-  // notice in the site (build/notices.ts stops the build if it comes back). The preload helper is in
-  // the main chunk with the notices of Vite and Rolldown (build/notices.ts, VIRTUAL_OWNERS).
+  // tools, the subject sets of the small examples, the -html text of domain/outfmt0-html.ts) are
+  // fetched by import(); Vite's preload helper, which calls it, adds modulepreload links for the
+  // chunks they share, and a browser without modulepreload fetches those when the import reaches
+  // them: the polyfill would only fetch them earlier there. Its code (adapted from es-module-shims)
+  // has no notice in the site (build/notices.ts stops the build if it comes back). The preload helper
+  // is in the main chunk with the notices of Vite and Rolldown (build/notices.ts, VIRTUAL_OWNERS).
   build: { target: 'es2022', modulePreload: { polyfill: false } },
   test: {
     include: ['tests/unit/**/*.test.ts'],

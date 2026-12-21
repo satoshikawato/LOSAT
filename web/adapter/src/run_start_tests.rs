@@ -2326,6 +2326,16 @@ fn the_start_json_of_a_tool_tells_what_it_prints() {
             "{tool}"
         );
     }
+    for (word, prints) in [("-help", r#""help""#), ("-version", r#""version""#)] {
+        assert_eq!(
+            start_json(&["blastdbcmd", "-db", "x", word]).unwrap(),
+            tool_start("null", false, prints)
+        );
+    }
+    assert_eq!(
+        start_json(&["blastdbcmd", "-db", "x", "-entry", "all"]).unwrap(),
+        tool_start("null", false, "null")
+    );
     assert_eq!(
         start_json(&["makeblastdb", "-dbtype", "nucl", "-help-full"]).unwrap(),
         tool_start("null", false, r#""help""#)

@@ -20,7 +20,7 @@ use crate::core::psi::{
     self, KarlinBlk, PsiDiagnosticsRequest, PsiError, PsiMsa, PsiMsaCell, PsiPssm,
 };
 use crate::report::diag_log::Posts;
-use crate::report::run_files::RunFileOption;
+use crate::report::run_files::{numbered_pssm_path, RunFileOption, RunFiles};
 use crate::report::serial::encoder::ReplacedChar;
 use crate::report::serial::pssm::{
     FormatRpsDbParameters, ObjectId, Pssm, PssmFinalData, PssmIntermediateData, PssmParameters,
@@ -1300,12 +1300,6 @@ impl OutputFileReset {
     }
 }
 
-fn numbered_pssm_path(base: &std::path::Path, number: u32) -> std::path::PathBuf {
-    let mut name = base.as_os_str().to_os_string();
-    name.push(format!(".{number}"));
-    std::path::PathBuf::from(name)
-}
-
 /// One file of `CAutoOutputFileReset::GetStream`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PssmFile {
@@ -1661,26 +1655,22 @@ fn unsupported_target(path: &std::path::Path, kind: &str, app: &str) -> anyhow::
 /// Every name the run can write is checked: `F`, or with `-save_each_pssm` the next
 /// `<number of queries>` names `F.N` of the run (`PssmVersions`: from `F.1` but in the library's
 /// later query batches). A PSSM file that is also the standard output, the standard error or the
-/// `-out` file gets NCBI's bytes (`pssm_save`).
+/// `-out` file gets NCBI's bytes (`pssm_save`). LOSAT Web's run refuses what its check of the argv
+/// refuses (`refuse_receiver_names`).
 pub(crate) fn check_pssm_files(
     request: &PssmRequest,
     queries: usize,
     app: &'static str,
 ) -> Result<()> {
-    let is_receiver = matches!(
-        request.run_files,
-        crate::report::run_files::RunFiles::Receiver(_)
-    );
-    let check = (!is_receiver).then(|| PssmFileCheck::new(app));
-    for ((option, path), first) in [
-        (RunFileOption::OutPssm.flag(), request.asn_path.as_deref()),
-        (
-            RunFileOption::OutAsciiPssm.flag(),
-            request.ascii_path.as_deref(),
-        ),
-    ]
-    .into_iter()
-    .zip(request.versions.next())
+    let paths = [request.asn_path.as_deref(), request.ascii_path.as_deref()];
+    if matches!(request.run_files, RunFiles::Receiver(_)) {
+        return refuse_receiver_names(&request.run_files, paths, request.save_each);
+    }
+    let check = PssmFileCheck::new(app);
+    for ((option, path), first) in PSSM_FILE_OPTIONS
+        .into_iter()
+        .zip(paths)
+        .zip(request.versions.next())
     {
         let Some(path) = path else {
             continue;
@@ -1693,16 +1683,51 @@ pub(crate) fn check_pssm_files(
             vec![path.to_path_buf()]
         };
         for name in &names {
-            if let Some(check) = &check {
-                check.check(option, name)?;
-            } else if let crate::report::run_files::PssmTarget::Refused(reason) =
-                request.run_files.pssm_target(option, name.as_os_str())
-            {
-                anyhow::bail!("{reason}");
-            }
+            check.check(option.flag(), name)?;
         }
     }
     Ok(())
+}
+
+/// The options of a run's two PSSM files, in the order in which the run writes them.
+const PSSM_FILE_OPTIONS: [RunFileOption; 2] = [RunFileOption::OutPssm, RunFileOption::OutAsciiPssm];
+
+/// LOSAT Web's refusal of the first of the PSSM files `paths` (`PSSM_FILE_OPTIONS`) that it does
+/// not write (`RunFiles::pssm_refusal`).
+fn refuse_receiver_names(
+    run_files: &RunFiles,
+    paths: [Option<&std::path::Path>; 2],
+    save_each: bool,
+) -> Result<()> {
+    for (option, path) in PSSM_FILE_OPTIONS.into_iter().zip(paths) {
+        if let Some(reason) = path.and_then(|path| run_files.pssm_refusal(option, path, save_each))
+        {
+            anyhow::bail!("{reason}");
+        }
+    }
+    Ok(())
+}
+
+/// LOSAT Web's check of a psiblast argv before its run (`losat_web2_validate`): the refusal of a
+/// PSSM file that the run of `args`, whose files go to `run_files`, makes before its search
+/// (`check_pssm_files`), where the run can write one (`PsiblastPssmOptions::writes_files`). The
+/// name of a file of the `-db` databases is refused only where that file is there, so a check
+/// without the run's files leaves it to the run.
+pub fn refuse_pssm_files(
+    args: &crate::algorithm::blastp::BlastpArgs,
+    run_files: &RunFiles,
+) -> Result<()> {
+    match args.psiblast_pssm.as_ref() {
+        Some(options) if options.writes_files() => refuse_receiver_names(
+            run_files,
+            [
+                options.out_pssm.as_deref(),
+                options.out_ascii_pssm.as_deref(),
+            ],
+            options.save_each_pssm,
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// `check_pssm_files`' check of one name, also made by the round driver before each write

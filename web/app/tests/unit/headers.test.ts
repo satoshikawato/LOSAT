@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
+import { headerRuleErrors, HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
 import { CONTENT_NAMED_FOLDERS } from '../../src/domain/release';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
@@ -15,13 +15,14 @@ describe('_headers', () => {
     expect(headers['Cross-Origin-Resource-Policy']).toBe('same-origin');
   });
 
-  it('limits every fetch to the site itself and the fetch hosts (docs/web/fetch_design.md), and allows Wasm compilation', () => {
+  it('limits every fetch to the site itself, the fetch hosts (docs/web/fetch_design.md) and Google Analytics (docs/web/analytics.md), and allows Wasm compilation', () => {
     const csp = siteHeaders()['Content-Security-Policy'] ?? '';
     for (const directive of [
       "default-src 'self'",
-      "script-src 'self' 'wasm-unsafe-eval'",
+      "script-src 'self' 'wasm-unsafe-eval' https://*.googletagmanager.com;",
       "worker-src 'self'",
-      "connect-src 'self' https://eutils.ncbi.nlm.nih.gov https://ftp.ncbi.nlm.nih.gov https://www.ebi.ac.uk https://rest.uniprot.org https://ngdc.cncb.ac.cn",
+      "connect-src 'self' https://eutils.ncbi.nlm.nih.gov https://ftp.ncbi.nlm.nih.gov https://www.ebi.ac.uk https://rest.uniprot.org https://ngdc.cncb.ac.cn https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com;",
+      "img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com;",
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'none'",
@@ -92,11 +93,30 @@ describe('_headers', () => {
     }
   });
 
-  it('applies the rules that match a path in file order: exact paths and prefixes before a final *', () => {
-    const rules = parseHeadersFile('/*\n  A: 1\n  B: 1\n/x\n  B: 2\n/y/*\n  C: 3\n');
+  it('applies every rule that matches a path: exact paths and prefixes before a final *', () => {
+    const rules = parseHeadersFile('/*\n  A: 1\n/x\n  B: 2\n/y/*\n  C: 3\n');
     expect(pathHeaders('/x', rules)).toEqual({ A: '1', B: '2' });
-    expect(pathHeaders('/x/z', rules)).toEqual({ A: '1', B: '1' });
-    expect(pathHeaders('/y/z', rules)).toEqual({ A: '1', B: '1', C: '3' });
+    expect(pathHeaders('/x/z', rules)).toEqual({ A: '1' });
+    expect(pathHeaders('/y/z', rules)).toEqual({ A: '1', C: '3' });
+  });
+
+  it('finds the rules that Cloudflare reads in another way: a host, a placeholder, a * inside', () => {
+    const errorsOf = (...patterns: string[]) => headerRuleErrors(patterns.map((pattern) => [pattern, {}]));
+    expect(errorsOf('/*', '/x', '/x/*', '/x*')).toEqual([]);
+    for (const pattern of ['https://losat.example/*', '/:page', '/x/*/y', '/x/**']) expect(errorsOf(pattern), pattern).toHaveLength(1);
+  });
+
+  it.each<[string, string, boolean]>([
+    ['/*', '/x', true],
+    ['/x/*', '/*', true],
+    ['/x', '/x*', true],
+    ['/x', '/y', false],
+    ['/x/*', '/y/*', false],
+    ['/x', '/x/*', false],
+    ['/xy', '/x', false],
+  ])('finds a header that two rules give one path, whose values Cloudflare joins: %s and %s', (one, other, same) => {
+    const errors = headerRuleErrors([[one, { A: '1', B: '1' }], [other, { a: '2', C: '1' }]]);
+    expect(errors).toEqual(same ? [`_headers gives A in the rules ${one} and ${other}, which match the same paths`] : []);
   });
 
   it('rejects a header line outside any path rule', () => {

@@ -30,12 +30,15 @@ const BUNDLE = 'assets/index-B2QqZQDy.js';
 const ENGINE_VERSION = '0.0.0';
 /** The release of the page that a host serves before it has the new one. */
 const OLDER_RELEASE = '01de401de401de40';
+/** What the previous version serves at the paths that every release has. */
+const OLDER_FILES = { '/release.json': JSON.stringify({ format: 1, id: OLDER_RELEASE, files: [] }), '/sw.js': 'self.skipWaiting();\n' };
 
 const headersToolPromise = import('../app/build/headers.ts');
 const distToolPromise = import('./check_web_dist.mjs');
 const deployToolPromise = import('./check_deploy_headers.mjs');
 const reactorsToolPromise = import('../app/build/reactors.ts');
 const releaseToolPromise = import('../app/build/release-list.ts');
+const analyticsToolPromise = import('../app/build/analytics.ts');
 
 /** The build's reactorFile (app/build/reactors.ts), set before the tests. */
 let buildReactorFile;
@@ -605,6 +608,29 @@ test('checkWebDist wants a digest in the name of a file that the site loads by i
   });
 });
 
+test('checkWebDist takes one measurement ID of Google Analytics in index.html, as the build writes it, or none', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  const { analyticsTag } = await analyticsToolPromise;
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const tag = analyticsTag('G-TEST000000');
+    const wrong = 'index.html may hold the measurement ID of Google Analytics only once, as <meta name="losat-analytics" content="G-...">';
+    for (const [tags, expected] of [
+      ['', []],
+      [tag, []],
+      [tag + tag, [wrong]],
+      [tag + analyticsTag('G-TEST000001'), [wrong]],
+      [analyticsTag(''), [wrong]],
+      [analyticsTag('UA-12345-6'), [wrong]],
+      [tag.replaceAll('"', "'"), [wrong]],
+    ]) {
+      writeFileSync(join(distDir, 'index.html'), indexHtml().replace('</head>', `${tags}</head>`));
+      listRelease(distDir);
+      assert.deepEqual(checkWebDist(distDir, { headersPath: SOURCE_HEADERS }).errors, expected, tags);
+    }
+  });
+});
+
 test('preview JSON parsing and production URL resolution handle domain, workers.dev, and empty stdout', async () => {
   const { extractCfPreviewUrl, parseCfPreviewJson, resolveProductionUrl, resolveTargetUrlFromCli } = await deployToolPromise;
 
@@ -696,8 +722,9 @@ async function withMockSite(options, fn) {
   }
   // As a host serves for a few seconds after a deploy: the previous version, whose root (`options.olderPage`) is of
   // another release and loads another bundle, and which has none of the new engine files, for the first
-  // `options.olderRoots` requests of `/` (Infinity: always). `options.olderWorkers`: the same for `/sw.js` alone.
-  const site = { rootRequests: 0, workerRequests: 0, requests: [] };
+  // `options.olderRoots` requests of `/` (Infinity: always). `options.olderFiles` has by path for how many requests a
+  // file is still the older one while `/` is already the new one.
+  const site = { rootRequests: 0, requests: [] };
   const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
 
   const server = createServer((req, res) => {
@@ -708,10 +735,8 @@ async function withMockSite(options, fn) {
     let entry = routes.get(reqPath);
     if (older && reqPath === '/') entry = olderRoot;
     else if (older && reqPath.startsWith('/engine/')) entry = undefined;
-    if (reqPath === '/sw.js') {
-      site.workerRequests += 1;
-      if (site.workerRequests <= (options.olderWorkers ?? 0)) entry = { body: 'self.skipWaiting();\n' };
-    }
+    const nth = site.requests.filter((path) => path === reqPath).length;
+    if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
     if (!entry) {
       res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
       res.end('Not found');
@@ -908,16 +933,22 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
       });
     }
 
-    // The page is already of the new release, but `/sw.js`, which the release ID does not cover, is still the older one
-    // for two requests: the check waits for it. When it stays the older one, the check of `/sw.js` says so.
-    await withMockSite({ olderWorkers: 2 }, async (url, site) => {
-      const result = await check(url, 5);
-      assert.equal(result.ok, true, result.errors.join('\n'));
-      assert.deepEqual(site.requests.slice(0, 6), ['/', '/sw.js', '/', '/sw.js', '/', '/sw.js']);
-    });
-    await withMockSite({ olderWorkers: Infinity }, async (url) => {
-      assert.deepEqual((await check(url, 3)).errors, [`/sw.js: the body is not that of ${join(distDir, 'sw.js')}`]);
-    });
+    // The page is already of the new release, but `/release.json` or `/sw.js` still comes from the older one for two
+    // requests: the check waits for it. When it stays the older one, the check of that file says so.
+    const files = ['/release.json', '/sw.js'];
+    for (const path of files) {
+      const round = ['/', ...files.slice(0, files.indexOf(path) + 1)];
+      await withMockSite({ olderFiles: { [path]: 2 } }, async (url, site) => {
+        const result = await check(url, 5);
+        assert.equal(result.ok, true, result.errors.join('\n'));
+        const waited = [...round, ...round, '/', ...files];
+        assert.deepEqual(site.requests.slice(0, waited.length), waited);
+      });
+      await withMockSite({ olderFiles: { [path]: Infinity } }, async (url) => {
+        const { errors } = await check(url, 3);
+        assert.equal(errors[0], `${path}: the body is not that of ${join(distDir, path.slice(1))}`);
+      });
+    }
 
     // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose
     // bundle the site no longer has, and whose release is not the one that the site lists.
@@ -1179,4 +1210,19 @@ test('web-deploy.yml follows workflow security and pinning invariants', () => {
     'production cf deploy writes no JSON to stdout and must not be redirected to a JSON file',
   );
   assert.match(workflow, /--url\s+"\$PROD_URL"/, 'production post-deploy check must pass --url directly');
+});
+
+// To stop the counting, the ID (or the line) goes out of the workflow: this test passes then too.
+test('web-deploy.yml never gives a measurement ID of Google Analytics to a preview, and the dry run gets what production gets', async () => {
+  const lines = readFileSync(WORKFLOW_PATH, 'utf8').split('\n').filter((line) => /LOSAT_WEB_GA_MEASUREMENT_ID|G-[A-Z0-9]{4}/.test(line));
+  assert.ok(lines.length <= 1, lines.join('\n'));
+  if (lines.length === 0) return;
+  const [, expression] = /^ {10}LOSAT_WEB_GA_MEASUREMENT_ID: \$\{\{ (.+) \}\}$/.exec(lines[0]);
+  // The expression gives the same in JavaScript as in GitHub Actions.
+  const given = (target, repository = 'satoshikawato/LOSAT') => new Function('inputs', 'github', `return ${expression};`)({ target }, { repository });
+  const { losatAnalytics } = await analyticsToolPromise;
+  assert.equal(given('preview'), '');
+  assert.equal(given('production', 'somebody/LOSAT'), '', 'the site of a fork');
+  assert.equal(given('dry-run'), given('production'));
+  assert.doesNotThrow(() => losatAnalytics(given('production')));
 });

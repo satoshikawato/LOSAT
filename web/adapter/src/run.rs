@@ -699,11 +699,16 @@ fn start(
 
 /// The file names of a search run (`search_run_files`): those the host holds outside `/work`
 /// (`registered`: `FileReceiver::registered_files`) and those in `/work` the run opens for reading
-/// whether present or missing (`read`: `FileReceiver::read_files`, a `-db` search's list files).
+/// whether present or missing (`read`: `FileReceiver::read_files`, a `-db` search's list files);
+/// `queries` is the one of `registered` that holds the queries (`FileReceiver::query_files`:
+/// `-query`), and `database_files` those of `read` that belong to the databases and the taxonomy
+/// (`FileReceiver::database_files`).
 #[derive(Default)]
 struct SearchRunFiles {
     registered: Vec<Vec<u8>>,
     read: Vec<Vec<u8>>,
+    queries: Vec<Vec<u8>>,
+    database_files: Vec<Vec<u8>>,
 }
 
 /// The names of the search's files that the host holds outside `/work` and the files of a `-db`
@@ -718,7 +723,8 @@ struct SearchRunFiles {
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
 ///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
 ///   databases that the import's arguments name) and taxonomy lookup files, kept apart from
-///   `registered` so a missing file does not make its parent folders present.
+///   `registered` so a missing file does not make its parent folders present;
+/// - `database_files`: the lookup files of `read`.
 ///
 /// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the
 /// import keeps of the argv (`losat::web_adapter::strategy_run_reads`: not BLASTN's
@@ -767,6 +773,7 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
     // argument definitions (`scan_program_argv`), skipping the value of every option that takes
     // one (even when it starts with `-`).
     let mut registered: Vec<Vec<u8>> = Vec::new();
+    let mut queries: Vec<Vec<u8>> = Vec::new();
     let mut list_files: Vec<Vec<u8>> = Vec::new();
     let mut read_always: Vec<Vec<u8>> = Vec::new();
     let mut dbs: Vec<String> = Vec::new();
@@ -798,7 +805,11 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
         };
         let read = reads_input(name);
         match name {
-            "query" | "subject" => push_input(&mut registered, value),
+            "query" => {
+                push_input(&mut registered, value);
+                push_input(&mut queries, value);
+            }
+            "subject" => push_input(&mut registered, value),
             "in_pssm" | "in_msa" if read => push_input(&mut read_always, value),
             "window_masker_db" if is_blastn => push_counts(&mut registered, value),
             "window_masker_taxid" if is_blastn => push_taxid(&mut registered, value),
@@ -860,7 +871,7 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
     }
     let db_refs: Vec<&str> = dbs.iter().map(String::as_str).collect();
     let filtering_db_refs: Vec<&str> = filtering_dbs.iter().map(String::as_str).collect();
-    read.extend(search_database_read_files(
+    let database_files = search_database_read_files(
         program.api(),
         arguments,
         registry,
@@ -871,8 +882,14 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
         },
         outfmt.as_deref().unwrap_or("0"),
         has_taxids && !no_taxid_expansion,
-    ));
-    SearchRunFiles { registered, read }
+    );
+    read.extend_from_slice(&database_files);
+    SearchRunFiles {
+        registered,
+        read,
+        queries,
+        database_files,
+    }
 }
 
 /// The names of the search's files that the host holds outside `/work` (`search_run_files`).
@@ -1000,12 +1017,16 @@ struct NoFiles(SearchRunFiles);
 /// The files of a search of the run whose files are `run_files` that no one keeps (`search_all`:
 /// a search other than the argv's own), with the run's registered and read names (`NoFiles`), so
 /// that the search reads each name of a file (`-export_search_strategy`, psiblast's `-out_pssm`)
-/// against the same run's files as the argv's own search (line RG item F1w-r2).
+/// against the same run's files as the argv's own search (line RG item F1w-r2). A name that the
+/// argv's own search refuses ends the run whatever this search does with it; with the same names
+/// this search ends at once too, before it searches.
 fn kept_by_no_one(run_files: &RunFiles) -> RunFiles {
     let names = match run_files.received() {
         Some(receiver) => SearchRunFiles {
             registered: receiver.registered_files().to_vec(),
             read: receiver.read_files().to_vec(),
+            queries: receiver.query_files().to_vec(),
+            database_files: receiver.database_files().to_vec(),
         },
         None => SearchRunFiles::default(),
     };
@@ -1023,6 +1044,14 @@ impl losat::web_adapter::FileReceiver for NoFiles {
 
     fn read_files(&self) -> &[Vec<u8>] {
         &self.0.read
+    }
+
+    fn query_files(&self) -> &[Vec<u8>] {
+        &self.0.queries
+    }
+
+    fn database_files(&self) -> &[Vec<u8>] {
+        &self.0.database_files
     }
 }
 
@@ -1147,9 +1176,10 @@ pub struct Validation {
 /// `parse`, the settings that LOSAT refuses, and nothing more for a dry run (`-dryrun`); then the
 /// syntax of `-subject_loc` and `-query_loc`, BLASTN's
 /// `-dust` value and the scoring options that NCBI rejects or that its Karlin-Altschul
-/// tables do not support, with NCBI's message (for a batch of one query), and TBLASTX's
+/// tables do not support, with NCBI's message (for a batch of one query), TBLASTX's
 /// checks of its options alone (NCBI's `-evalue` check, the options that LOSAT's TBLASTX
-/// rejects).
+/// rejects), and the names of psiblast's PSSM files that LOSAT Web does not write
+/// (`refuse_psiblast_pssm_files`).
 /// The checks include the hit list size, which differs between the searches of a run
 /// (`search_groups`): they are those of the search of the argv's own format (`own_search`; the
 /// format itself for BLASTP, TBLASTN and TBLASTX), whose outcome is the run's (`run`,
@@ -1312,10 +1342,16 @@ fn check_arguments(
                 with_own(&mut args.outfmt);
                 let blastp = args.into_blastp_args()?;
                 losat::web_adapter::refuse_psiblast_phi_pattern(&blastp)?;
-                losat::web_adapter::check_blastp_options(&blastp)
+                losat::web_adapter::check_blastp_options(&blastp)?;
+                Ok(blastp)
             })
             .map_err(|error| format!("{error:#}"))
-            .and_then(|()| custom_check())?,
+            .and_then(|blastp| {
+                custom_check()?;
+                // The run refuses these names last, before it searches.
+                losat::web_adapter::refuse_psiblast_pssm_files(&blastp, &no_files)
+                    .map_err(|error| format!("{error:#}"))
+            })?,
         Commands::Tblastn(mut args) => subject_range(args.subject_loc.as_deref())
             .and_then(|()| {
                 with_own(&mut args.outfmt);
@@ -2667,6 +2703,14 @@ impl losat::web_adapter::FileReceiver for RunFileArchive {
 
     fn read_files(&self) -> &[Vec<u8>] {
         &self.run_names.read
+    }
+
+    fn query_files(&self) -> &[Vec<u8>] {
+        &self.run_names.queries
+    }
+
+    fn database_files(&self) -> &[Vec<u8>] {
+        &self.run_names.database_files
     }
 }
 

@@ -48,6 +48,9 @@ export const HSP_RECORD_BATCH = 1_000;
 /** The aligned letters (both rows, by the HSPs' alignment lengths) that it reads together at most, but for one longer HSP. */
 export const HSP_RECORD_LETTERS = 8 * 1024 * 1024;
 
+/** How often the page is told how far a file is, at most (ms): each time, it draws the candidates again. */
+export const PROGRESS_MS = 100;
+
 /** A record of a run that an HSP lies on, as the run's results show it. */
 export interface CandidateRecord {
   /** The HSP's `q_idx` or `s_idx`: the record's position in the run's input, or its OID in the database of a run of -db. */
@@ -227,6 +230,8 @@ export interface CandidatesDeps {
   /** `HSP_RECORD_BATCH` and `HSP_RECORD_LETTERS`; tests lower them. */
   readonly hspRecordBatch?: number;
   readonly hspRecordLetters?: number;
+  /** `PROGRESS_MS`; tests lower it, and 0 tells every count. */
+  readonly progressMs?: number;
 }
 
 /** The key of an HSP in the list: `runId/qIdx/round/rank`. */
@@ -380,7 +385,7 @@ export class Candidates {
    */
   async extract(options: ExtractOptions = {}): Promise<OutputResult<SequencesSummary>> {
     const { role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName = SEQUENCES_FILE } = options;
-    return this.write('sequences', options.sources, async (chosen, signal) => {
+    return this.write('sequences', options.sources, async (chosen, signal, tell) => {
       const notWritten = sequencesNotWritten(chosen, role);
       const targets = chosen
         .filter((source) => noSequence(source, role) === undefined)
@@ -393,8 +398,7 @@ export class Candidates {
       const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
         const { read, close } = this.deps.residues(signal);
         try {
-          const onRecords = (done: number, records: number): void => this.set({ progress: { read: done, records } });
-          for await (const block of extractionFasta(plan, read, this.deps.readResidueLimit ?? EXTRACTION_READ_RESIDUES, undefined, onRecords)) {
+          for await (const block of extractionFasta(plan, read, this.deps.readResidueLimit ?? EXTRACTION_READ_RESIDUES, undefined, tell)) {
             signal.throwIfAborted();
             await writer.bytes(block);
           }
@@ -424,14 +428,14 @@ export class Candidates {
    */
   async exportAlignments(options: AlignmentOptions = {}): Promise<OutputResult<AlignmentsSummary>> {
     const { fileName = ALIGNMENTS_FILE } = options;
-    return this.write('alignments', options.sources, async (chosen, signal) => {
+    return this.write('alignments', options.sources, async (chosen, signal, tell) => {
       const notWritten = new NotWrittenList();
       const unreadable = new Map<string, string>();
       let alignments = 0;
       let read = 0;
       const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
         for (const batch of this.batches(chosen)) {
-          this.set({ progress: { read, records: chosen.length } });
+          tell(read, chosen.length);
           signal.throwIfAborted();
           const records = await this.hspRecords(batch, unreadable);
           signal.throwIfAborted();
@@ -461,11 +465,14 @@ export class Candidates {
     this.writing?.abort(new Error('cancelled'));
   }
 
-  /** Writes one file at a time of the HSPs given or, without them, of the selected candidates. */
+  /**
+   * Writes one file at a time of the HSPs given or, without them, of the selected candidates. `write` tells how far it is as
+   * often as it likes: the state has it at most once in `PROGRESS_MS`.
+   */
   private async write<S extends SequencesSummary | AlignmentsSummary>(
     output: S['output'],
     sources: readonly CandidateSource[] | undefined,
-    write: (chosen: readonly CandidateSource[], signal: AbortSignal) => Promise<S>,
+    write: (chosen: readonly CandidateSource[], signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<S>,
   ): Promise<OutputResult<S>> {
     const state = this.state.get();
     if (state.busy !== undefined) return this.refuse('Another FASTA file is being written. Wait until it ends.');
@@ -476,8 +483,9 @@ export class Candidates {
     this.set({ busy: output, message: undefined });
     const { signal } = (this.writing = new AbortController());
     const ended = { busy: undefined, progress: undefined };
+    const progress = lastOfEach<NonNullable<CandidatesState['progress']>>(this.deps.progressMs ?? PROGRESS_MS, (now) => this.set({ progress: now }));
     try {
-      const summary = await write(chosen, signal);
+      const summary = await write(chosen, signal, (read, records) => progress.give({ read, records })).finally(progress.end);
       this.set({ ...ended, last: summary });
       return { ok: true, summary };
     } catch (error) {
@@ -564,6 +572,31 @@ export class Candidates {
     const next = Object.entries({ ...this.state.get(), ...change }).filter(([, value]) => value !== undefined);
     this.state.set(Object.fromEntries(next) as unknown as CandidatesState);
   }
+}
+
+/**
+ * Passes on the first of the values given at once, then in each `ms` the last of those given meanwhile, until `end`: what is
+ * passed on is never older than `ms`.
+ */
+function lastOfEach<T>(ms: number, pass: (value: T) => void): { give(value: T): void; end(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let waiting: { readonly value: T } | undefined;
+  const give = (value: T): void => {
+    if (timer !== undefined) {
+      waiting = { value };
+      return;
+    }
+    if (ms > 0) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        const next = waiting;
+        waiting = undefined;
+        if (next !== undefined) give(next.value);
+      }, ms);
+    }
+    pass(value);
+  };
+  return { give, end: () => clearTimeout(timer) };
 }
 
 const runRef = ({ run }: CandidateSource): RunRef => ({ runId: run.runId, number: run.number, program: run.program, database: run.database === true });

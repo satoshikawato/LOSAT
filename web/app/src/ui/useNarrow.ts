@@ -1,11 +1,13 @@
-// Whether the window is as narrow as styles.css's layout for phones (its `max-width: 800px`), kept up to date: a list
-// that draws only the rows in view gives its rows more lines there, and needs their height in px.
+// Whether the window is as narrow as one of styles.css's layouts, kept up to date: a list that draws only the rows in view
+// gives its rows more lines there, and needs their height in px.
 import { onMounted, onUnmounted, ref, type Ref } from 'vue';
 
-const NARROW = '(max-width: 800px)';
+/** The width of the layout for phones. */
+const NARROW = 800;
 
-export function useNarrow(): Readonly<Ref<boolean>> {
-  const query = window.matchMedia(NARROW);
+/** `maxWidth`: the px that a `max-width` of styles.css names. */
+export function useNarrow(maxWidth = NARROW): Readonly<Ref<boolean>> {
+  const query = window.matchMedia(`(max-width: ${maxWidth}px)`);
   const narrow = ref(query.matches);
   const update = (event: MediaQueryListEvent) => (narrow.value = event.matches);
   onMounted(() => {

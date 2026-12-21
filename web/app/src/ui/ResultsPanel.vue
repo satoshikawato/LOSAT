@@ -81,8 +81,10 @@ const view = defineModel<ResultsView>('view', { default: 'hits' });
 /** The subjects marked in the Descriptions, kept by the main view as the tab is. */
 const marks = defineModel<SubjectMarks>('marks', { required: true });
 const candidatesState = useStore(props.candidates.state);
+/** The candidates by themselves: the progress of a file being written changes their state, not them. */
+const candidatesList = computed(() => candidatesState.value.candidates);
 /** The keys of the HSPs that the candidates have ("In candidates"). */
-const inCandidates = computed<ReadonlySet<string>>(() => new Set(candidatesState.value.candidates.map((candidate) => candidateKey(candidate.id))));
+const inCandidates = computed<ReadonlySet<string>>(() => new Set(candidatesList.value.map((candidate) => candidateKey(candidate.id))));
 const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();

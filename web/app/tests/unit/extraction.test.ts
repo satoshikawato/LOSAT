@@ -116,6 +116,14 @@ describe('planning', () => {
     expect(sequenceHeader(plan.pieces[1]!)).toBe('chr1:1-40 run=3 subject_record=2 length=40 unit=nt hsps=2.1 hit_strand=minus requested=-9-405');
   });
 
+  it('names ten HSPs of a sequence in its header, and counts the others', () => {
+    const [piece] = planExtraction(targets, { region: { kind: 'hit' }, join: 'spanning' }).pieces;
+    const hsps = Array.from({ length: 1500 }, (_, i) => `1.${i + 1}`);
+    const ten = '1.1,1.2,1.3,1.4,1.5,1.6,1.7,1.8,1.9,1.10';
+    const named = (count: number) => / hsps=(.*) hit_strand=/.exec(sequenceHeader({ ...piece!, hsps: hsps.slice(0, count) }))?.[1];
+    expect([10, 11, 1500].map(named)).toEqual([ten, `${ten} more_hsps=1`, `${ten} more_hsps=1490`]);
+  });
+
   it('whole: one sequence per record listing every HSP chosen on it, whatever the join', () => {
     for (const join of ['separate', 'spanning'] as const) {
       const plan = planExtraction(targets, { region: { kind: 'whole' }, join });

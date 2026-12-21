@@ -39,7 +39,7 @@ import {
 } from '../domain/plot-geometry';
 import { axisTicks, axisUnit, identityClass, IDENTITY_CLASSES, tickLabel, type AxisTicks } from '../domain/plot-scale';
 import { withUnit } from '../domain/units';
-import { addToCandidates, allInCandidates } from './add-to-candidates';
+import { allInCandidates, useAddToCandidates } from './add-to-candidates';
 import { formatCount, formatCounted, framesLabel, framesPhrase, framesText } from './format';
 import { keepInPlace, NOWHERE, preferPlace } from './keep-in-place';
 
@@ -718,10 +718,11 @@ function showAlignment(): void {
 }
 
 const selectedAdded = computed(() => selected.value !== undefined && allInCandidates(props.inCandidates, [selected.value.id]));
+const { add, refusedAt } = useAddToCandidates(props, selected);
 /** Adds the selected HSP to the candidates; the popup stays open. */
 function addSelected(): void {
   const hsp = selected.value;
-  if (hsp !== undefined && !selectedAdded.value) addToCandidates(props.candidates, props.results, [hsp.id]);
+  if (hsp !== undefined && !selectedAdded.value) add([hsp.id]);
 }
 
 /**
@@ -950,6 +951,7 @@ function pickSubject(event: Event): void {
             </button>
             <button type="button" data-testid="dotplot-popup-close" @click="closePopup(true)">Close</button>
           </div>
+          <p v-if="refusedAt()" class="error" data-testid="dotplot-popup-add-problem">{{ refusedAt() }}</p>
         </dialog>
       </div>
     </div>

@@ -139,10 +139,11 @@ export const databaseOutputSize = (run: DatabaseRun): number =>
   run.sequences.reduce((sum, sequence) => sum + lineHead(sequence).length + givenLetters(run, sequence.length) + 1, 0);
 
 /**
- * The letters that a run was made for, one part for each of `wanted`, from the whole standard output of its blastdbcmd.
- * Throws, and gives no letters, where a line is not of the OID, the length and the number of letters that were asked for.
+ * The letters that a run was made for, those of each of `wanted` one after another, from the whole standard output of its
+ * blastdbcmd. Throws, and gives no letters, where a line is not of the OID, the length and the number of letters that were
+ * asked for.
  */
-export function databaseLetters(run: DatabaseRun, output: Uint8Array): readonly Uint8Array[] {
+export function databaseLetters(run: DatabaseRun, output: Uint8Array): Uint8Array {
   /** Where the first letter of each sequence's line is, by OID. */
   const starts = new Map<number, number>();
   let at = 0;
@@ -163,14 +164,18 @@ export function databaseLetters(run: DatabaseRun, output: Uint8Array): readonly 
   }
   if (at !== output.length) throw new Error(`blastdbcmd gave more than the sequences asked for: ${NOT_THE_DATABASE}`);
   const first = run.range?.from ?? 1;
-  return run.wanted.map(({ oid, interval }) => {
+  const letters = new Uint8Array(run.wanted.reduce((sum, { interval }) => sum + intervalLength(interval), 0));
+  let given = 0;
+  for (const { oid, interval } of run.wanted) {
     const start = starts.get(oid)! - first;
-    return output.slice(start + interval.from, start + interval.to + 1);
-  });
+    letters.set(output.subarray(start + interval.from, start + interval.to + 1), given);
+    given += intervalLength(interval);
+  }
+  return letters;
 }
 
 /** Whether letters of a run have a stop or a gap that its lines do not tell (`withStopsAndGaps`). */
-export const hasStopOrGap = (letters: readonly Uint8Array[]): boolean => letters.some((part) => part.includes(NO_LETTER));
+export const hasStopOrGap = (letters: Uint8Array): boolean => letters.includes(NO_LETTER);
 
 /**
  * The standard output of a run's blastdbcmd (`lines`, which `databaseLetters` has read) with the stops and the gaps that the

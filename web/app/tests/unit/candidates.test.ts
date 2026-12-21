@@ -1,13 +1,13 @@
 // The candidates (application/candidates.ts) and what the results browser gives them (application/results.ts:
 // candidateSources, hspIdsOfSubject). Runs, HSP records and letters are made here; `read` is a fake that answers a batch
 // of intervals of any runs, roles and databases, as the reading of the runs' inputs does.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ProgramId, ShownIds } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
 import {
   ALIGNMENTS_FILE,
   candidateKey,
-  Candidates,
+  Candidates, PROGRESS_MS,
   FASTA_MIME,
   SEQUENCES_FILE,
   sequencesNotWritten,
@@ -197,6 +197,8 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
     },
     downloader: memoryDownloader((file) => saved.push(file)),
     now: () => clock++,
+    // Every count is told, but where a test is about the time between two.
+    progressMs: 0,
     ...limits,
   });
   const open = async (runId: string): Promise<ResultsBrowser> => {
@@ -554,6 +556,41 @@ describe('the sequences of the candidates', () => {
     expect(candidates.state.get()).not.toHaveProperty('progress');
     expect(signals).toHaveLength(2);
     expect(closed).toEqual(signals);
+  });
+
+  it('tells how far a file of 5,000 records is at most once in PROGRESS_MS, with the last count: each time, the page draws the list', async () => {
+    const count = 5_000;
+    let given = 0;
+    const { candidates, sources, textOf } = setup(
+      [{ runId: 'r1', number: 1, subjects: Array.from({ length: count }, (_, s) => [`s${s}`, 50] as const), hsps: Array.from({ length: count }, (_, s) => ({ q: 0, s, coords: [1, 40, 1, 40] as const })) }],
+      {
+        progressMs: PROGRESS_MS,
+        residues: () => ({
+          read: async function* (requests) {
+            for (const request of requests) {
+              // A thousand records take the time of one telling.
+              if (++given % 1_000 === 0) vi.advanceTimersByTime(PROGRESS_MS);
+              for (const { from, to } of request.intervals) yield encoder.encode(cut(request, from, to));
+            }
+          },
+          close: () => {},
+        }),
+      },
+    );
+    candidates.add(await sources('r1'));
+    const shown: (number | undefined)[] = [];
+    candidates.state.subscribe(() => shown.push(candidates.state.get().progress?.read));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      expect(await candidates.extract()).toMatchObject({ ok: true, summary: { candidates: count } });
+      // The file asked, one count for each PROGRESS_MS, the file ended.
+      expect(shown).toEqual([undefined, 0, 999, 1_999, 2_999, 3_999, 4_999, undefined]);
+      vi.advanceTimersByTime(10 * PROGRESS_MS);
+      expect(shown).toHaveLength(8);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(headers(textOf())).toHaveLength(count);
   });
 
   it('is cancelled between two readings: nothing is saved or said, and the next file is written', async () => {

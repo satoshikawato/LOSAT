@@ -14,7 +14,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import type { Candidates } from '../application/candidates';
 import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
 import { flagGiven, windowAround } from '../domain/result-index';
-import { addToCandidates, allInCandidates } from './add-to-candidates';
+import { allInCandidates, useAddToCandidates } from './add-to-candidates';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
 import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
@@ -70,8 +70,10 @@ const heading = computed(() => {
 const subjectHsps = computed(() => (subject.value === undefined ? [] : props.results.hspIdsOfSubject(subject.value.sIdx)));
 const subjectAdded = computed(() => allInCandidates(props.inCandidates, subjectHsps.value));
 const isAdded = (range: RangeEntry) => allInCandidates(props.inCandidates, [range.id]);
-function add(ids: readonly HspId[]): void {
-  if (!allInCandidates(props.inCandidates, ids)) addToCandidates(props.candidates, props.results, ids);
+const { add: addHsps, refusedAt } = useAddToCandidates(props, subject);
+/** `at`: the Range of the button pressed; none for the subject's. */
+function add(ids: readonly HspId[], at?: string): void {
+  if (!allInCandidates(props.inCandidates, ids)) addHsps(ids, at);
 }
 
 // --- the window of Ranges ------------------------------------------------------------------------
@@ -348,6 +350,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           </button>
         </span>
       </div>
+      <p v-if="refusedAt()" class="error" data-testid="alignments-add-problem">{{ refusedAt() }}</p>
       <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
       <!-- The fields on one line of the template: the spaces between them are part of the text. -->
       <p class="alignments-summary" data-testid="alignments-summary">
@@ -378,7 +381,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
               :aria-label="`${isAdded(range) ? 'In candidates' : 'Add to candidates'}: ${subject.first.sseqid}, Range ${range.n}`"
               :aria-disabled="isAdded(range) || undefined"
               :data-testid="`range-add-${key(range.id)}`"
-              @click="add([range.id])"
+              @click="add([range.id], sectionKey(range.id))"
             >
               {{ isAdded(range) ? 'In candidates' : 'Add to candidates' }}
             </button>
@@ -407,6 +410,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
             </button>
           </span>
         </div>
+        <p v-if="refusedAt(sectionKey(range.id))" class="error" data-testid="range-add-problem">{{ refusedAt(sectionKey(range.id)) }}</p>
 
         <!-- The selected HSP: W4's detail, with its outfmt 6 row. -->
         <div

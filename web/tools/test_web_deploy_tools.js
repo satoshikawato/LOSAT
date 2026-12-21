@@ -30,6 +30,8 @@ const BUNDLE = 'assets/index-B2QqZQDy.js';
 const ENGINE_VERSION = '0.0.0';
 /** The release of the page that a host serves before it has the new one. */
 const OLDER_RELEASE = '01de401de401de40';
+/** What the previous version serves at the paths that every release has. */
+const OLDER_FILES = { '/release.json': JSON.stringify({ format: 1, id: OLDER_RELEASE, files: [] }), '/sw.js': 'self.skipWaiting();\n' };
 
 const headersToolPromise = import('../app/build/headers.ts');
 const distToolPromise = import('./check_web_dist.mjs');
@@ -720,8 +722,9 @@ async function withMockSite(options, fn) {
   }
   // As a host serves for a few seconds after a deploy: the previous version, whose root (`options.olderPage`) is of
   // another release and loads another bundle, and which has none of the new engine files, for the first
-  // `options.olderRoots` requests of `/` (Infinity: always). `options.olderWorkers`: the same for `/sw.js` alone.
-  const site = { rootRequests: 0, workerRequests: 0, requests: [] };
+  // `options.olderRoots` requests of `/` (Infinity: always). `options.olderFiles` has by path for how many requests a
+  // file is still the older one while `/` is already the new one.
+  const site = { rootRequests: 0, requests: [] };
   const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
 
   const server = createServer((req, res) => {
@@ -732,10 +735,8 @@ async function withMockSite(options, fn) {
     let entry = routes.get(reqPath);
     if (older && reqPath === '/') entry = olderRoot;
     else if (older && reqPath.startsWith('/engine/')) entry = undefined;
-    if (reqPath === '/sw.js') {
-      site.workerRequests += 1;
-      if (site.workerRequests <= (options.olderWorkers ?? 0)) entry = { body: 'self.skipWaiting();\n' };
-    }
+    const nth = site.requests.filter((path) => path === reqPath).length;
+    if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
     if (!entry) {
       res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
       res.end('Not found');
@@ -932,16 +933,22 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
       });
     }
 
-    // The page is already of the new release, but `/sw.js`, which the release ID does not cover, is still the older one
-    // for two requests: the check waits for it. When it stays the older one, the check of `/sw.js` says so.
-    await withMockSite({ olderWorkers: 2 }, async (url, site) => {
-      const result = await check(url, 5);
-      assert.equal(result.ok, true, result.errors.join('\n'));
-      assert.deepEqual(site.requests.slice(0, 6), ['/', '/sw.js', '/', '/sw.js', '/', '/sw.js']);
-    });
-    await withMockSite({ olderWorkers: Infinity }, async (url) => {
-      assert.deepEqual((await check(url, 3)).errors, [`/sw.js: the body is not that of ${join(distDir, 'sw.js')}`]);
-    });
+    // The page is already of the new release, but `/release.json` or `/sw.js` still comes from the older one for two
+    // requests: the check waits for it. When it stays the older one, the check of that file says so.
+    const files = ['/release.json', '/sw.js'];
+    for (const path of files) {
+      const round = ['/', ...files.slice(0, files.indexOf(path) + 1)];
+      await withMockSite({ olderFiles: { [path]: 2 } }, async (url, site) => {
+        const result = await check(url, 5);
+        assert.equal(result.ok, true, result.errors.join('\n'));
+        const waited = [...round, ...round, '/', ...files];
+        assert.deepEqual(site.requests.slice(0, waited.length), waited);
+      });
+      await withMockSite({ olderFiles: { [path]: Infinity } }, async (url) => {
+        const { errors } = await check(url, 3);
+        assert.equal(errors[0], `${path}: the body is not that of ${join(distDir, path.slice(1))}`);
+      });
+    }
 
     // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose
     // bundle the site no longer has, and whose release is not the one that the site lists.

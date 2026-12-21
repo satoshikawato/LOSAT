@@ -52,7 +52,7 @@ export interface Searched {
 }
 
 /** The sides whose letters the program translates. */
-const TRANSLATED: Readonly<Record<ProgramId, readonly InputRole[]>> = { blastn: [], blastp: [], blastx: ['query'], tblastn: ['subject'], tblastx: ['query', 'subject'], psiblast: [] };
+export const TRANSLATED: Readonly<Record<ProgramId, readonly InputRole[]>> = { blastn: [], blastp: [], blastx: ['query'], tblastn: ['subject'], tblastx: ['query', 'subject'], psiblast: [] };
 
 /** Runs a search, with the HSPs of its results and their rows of outfmt 6. */
 export async function searched(session: EngineSession, request: Omit<SearchRequest, 'requestedThreads' | 'extra'>, letters: RecordLetters): Promise<Searched> {
@@ -70,7 +70,7 @@ export async function searched(session: EngineSession, request: Omit<SearchReque
 }
 
 /** The sequences of the file that `options` make of a run's HSPs. */
-export async function sequences({ session, sources }: Pick<Searched, 'session' | 'sources'>, options: ExtractOptions): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
+async function sequences({ session, sources }: Pick<Searched, 'session' | 'sources'>, options: ExtractOptions): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
   const made = await session.candidates.extract({ sources, ...options });
   if (!made.ok) throw new Error(made.message);
   expect(made.summary.notWritten).toEqual([]);
@@ -84,7 +84,7 @@ export async function sequences({ session, sources }: Pick<Searched, 'session' |
 }
 
 /** Compares two texts, and shows only where they differ: they may be long. */
-export function same(got: string, wanted: string, where: string): void {
+function same(got: string, wanted: string, where: string): void {
   if (got === wanted) return;
   let at = 0;
   while (got[at] === wanted[at]) at++;
@@ -98,6 +98,8 @@ export interface Seen {
   readonly strands: Readonly<Record<InputRole, Set<'plus' | 'minus'>>>;
   /** The positions of the records that have an HSP. */
   readonly records: Readonly<Record<InputRole, Set<number>>>;
+  /** The frames of the HSPs of 40 aligned letters or more, "query/subject": short ones are chance. */
+  readonly frames: Set<string>;
   gaps: number;
 }
 
@@ -105,7 +107,13 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
   const { program, hsps, rows, codes } = run;
   expect(hsps.length).toBeGreaterThan(0);
   expect(rows.map(({ query, subject }) => [query.start, query.end, subject.start, subject.end])).toEqual(hsps.map((hsp) => [hsp.q_start, hsp.q_end, hsp.s_start, hsp.s_end]));
-  const seen: Seen = { ends: { query: new Set(), subject: new Set() }, strands: { query: new Set(), subject: new Set() }, records: { query: new Set(), subject: new Set() }, gaps: 0 };
+  const seen: Seen = {
+    ends: { query: new Set(), subject: new Set() },
+    strands: { query: new Set(), subject: new Set() },
+    records: { query: new Set(), subject: new Set() },
+    frames: new Set(rows.filter(({ query }) => query.aligned.length >= 40).map(({ query, subject }) => `${query.frame}/${subject.frame}`)),
+    gaps: 0,
+  };
   for (const role of ['query', 'subject'] as const) {
     const sides = rows.map((row) => row[role]);
     const position = (i: number) => (role === 'query' ? hsps[i]!.q_idx : hsps[i]!.s_idx);
@@ -128,12 +136,14 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       const [from, to] = [Math.min(start, end), Math.max(start, end)];
       const got = hits[i]!.letters;
       same(got, written(i).slice(from - 1, to), where(i));
-      const { number, database } = run.sources[i]!.run;
-      const foundAs = role === 'subject' ? run.sources[i]!.subject.foundAs : undefined;
-      expect(hits[i]!.header).toContain(`:${from}-${to} run=${number}${round(i) === 0 ? '' : ` round=${round(i)}`} ${role}_${role === 'subject' && database === true ? `oid=${position(i)}` : `record=${position(i) + 1}${foundAs == null ? '' : ` found_as=query_record_${foundAs + 1}`}`} length=${written(i).length} `);
-      expect(hits[i]!.header).toContain(` hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} `);
       const translated = TRANSLATED[program].includes(role);
       const minus = start > end;
+      const { run: { number, database }, subject } = run.sources[i]!;
+      const foundAs = role === 'subject' ? subject.foundAs : undefined;
+      const origin = `run=${number}${round(i) === 0 ? '' : ` round=${round(i)}`}`;
+      const numbered = role === 'subject' && database === true ? `subject_oid=${position(i)}` : `${role}_record=${position(i) + 1}${foundAs == null ? '' : ` found_as=query_record_${foundAs + 1}`}`;
+      const size = `length=${written(i).length} unit=${program === 'blastn' || translated ? 'nt' : 'aa'}`;
+      expect(hits[i]!.header).toContain(`:${from}-${to} ${origin} ${numbered} ${size} hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} hit_strand=${minus ? 'minus' : 'plus'}`);
       expect(minus, where(i)).toBe(translated ? frame < 0 : program === 'blastn' && role === 'subject' && frame < 0);
       const turned = minus ? reverseComplement(got) : got;
       same(translated ? translate(turned, codes[role]) : turned, aligned.replaceAll('-', ''), `${where(i)} aligned`);

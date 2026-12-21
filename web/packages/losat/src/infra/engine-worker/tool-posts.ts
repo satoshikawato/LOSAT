@@ -30,6 +30,11 @@ export function toolPosts(
       post({ type: 'tool-file', generation, runId, frame }, frame.kind === 'bytes' ? [frame.bytes.buffer as ArrayBuffer] : []);
       waiter?.wait();
     },
+    directory: (frame) => {
+      waiter?.add(postedBytes(frame));
+      post({ type: 'tool-directory-file', generation, runId, frame }, frame.kind === 'bytes' ? [frame.bytes.buffer as ArrayBuffer] : []);
+      waiter?.wait();
+    },
     inputRead: (percent) => post({ type: 'tool-input-read', generation, runId, percent }, []),
   };
 }

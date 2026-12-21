@@ -239,6 +239,23 @@ export const BLOCK_STORE_CASES: readonly ContractCase<BlockStoreEnv>[] = [
     },
   },
   {
+    // A database's `.not`: written in order, then the table of offsets at its start, then its end again.
+    name: 'writeAt: over bytes that several writes gave, and over the end',
+    async run({ store }) {
+      const enc = new TextEncoder();
+      const writer = await store.create('tools/r1/db.not');
+      ['abcd', 'efgh', 'ijkl'].forEach((text, i) => writer.writeAt(4 * i, enc.encode(text)));
+      const given = enc.encode('CDEFGHI');
+      writer.writeAt(2, given);
+      // The store has its own copy of what it was given.
+      given.fill(0);
+      writer.writeAt(10, enc.encode('KLMN'));
+      same(store.usage(), 14, 'usage: a byte written twice counts once');
+      same(await writer.seal(), 14, 'sealed length');
+      sameBytes(await store.read('tools/r1/db.not', 0, 14), enc.encode('abCDEFGHIjKLMN'), 'bytes');
+    },
+  },
+  {
     // WUX-3 design §5.2 (r3 M-r3-2, r4 M-r4-1; line WUX's W3-C1, 2026-12-09): the data layer drops a run's archive when
     // the storage is full (it clears the archive's block, then discards it without waiting) and stores the failed chunk
     // of another output in the space that the archive held, in the same call. In Chromium a `clear()` alone gives OPFS's

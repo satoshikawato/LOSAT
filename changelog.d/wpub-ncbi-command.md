@@ -3,4 +3,5 @@
   compressed query or subject the command has the name of the decompressed file, and a line says which
   file to decompress first. For a search with the WindowMasker counts of a taxonomy ID, a line says
   where both commands look for the counts file. A TBLASTN search with `-db_gencode 32`, which BLAST+
-  refuses, has no BLAST+ command, and Run details say so.
+  refuses, has no BLAST+ command, and Run details say so. The line at the top of Run details keeps its
+  option names whole on a narrow screen.

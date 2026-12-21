@@ -6,12 +6,12 @@ import { sha256Hex } from 'losat';
 import type { DirectoryFile } from 'losat/domain';
 import { RunCancelledError, type EnginePhase, type EngineRunRequest, type LettersRequest, type RecordLetterReader, type RecordLetters, type RunOutputSink, type ToolRunOptions, type ToolRunResult } from 'losat/ports';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../src/application/coordinator';
-import { openRunResidues } from '../../src/application/residues';
-import { extractionFasta, extractionTarget, planExtraction, type ReadResidues, type ResidueRequest } from '../../src/domain/extraction';
+import { openRunResidues, type RunResidues } from '../../src/application/residues';
+import { extractionFasta, extractionTarget, planExtraction, type ReadResidues, type RecordRequest, type ResidueRequest } from '../../src/domain/extraction';
 import type { DatabaseSnapshot, RunStatus } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeEngine, fakeDatabaseLetters } from '../../src/infra/fake/fake-engine';
+import { FakeEngine, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { FastaWriter, randomLetters, seeded, type LineEnd } from './support/fasta-writer';
 import { NodeInflater } from './support/node-inflater';
@@ -590,6 +590,69 @@ describe('the letters of the subjects of a -db run', () => {
     await expect(output('', '', 3)).rejects.toThrow('blastdbcmd ended with exit status 3');
     expect(await output(`0 500 ${PROTEIN[0]}\n`)).toBe('FAKE');
     await vi.waitFor(() => expect(toolRuns(data).size).toBe(0));
+  });
+});
+
+describe('the titles of the records of a run', () => {
+  const titled = (request: ResidueRequest, id = ''): RecordRequest => ({ ...request, id });
+  const titlesOf = async (file: RunResidues, requests: readonly RecordRequest[]) => (await file.titles(requests)).map((title) => new TextDecoder('latin1').decode(title));
+
+  it.each<LineEnd>(['\n', '\r\n', '\r'])('are the definition lines of an input without their IDs, for lines ended by %j', async (eol) => {
+    const { coordinator, open } = setup();
+    // The definitions after ^A are of other records with the same letters.
+    const lines = ['>q1 first  title ', '>q2', '> q3\ttab', '>q4 one\x01q5 two', '>  q6   three', '>q7   '];
+    const fasta = lines.flatMap((line) => [line, 'MKVLAA']).join(eol) + eol;
+    const runId = await search(coordinator, { program: 'blastp', query: { text: fasta }, subject: { text: '>s1 of the subject\nMKVLAA\n' }, parameters: [], requestedThreads: 'auto' });
+    const file = open();
+    const requests = lines.map((_, position) => titled(query(runId, position, 6, 1, 6)));
+    expect(await titlesOf(file, [...requests, titled({ ...query(runId, 0, 6, 1, 6), source: 'subject' })])).toEqual(['first  title', '', '', 'one', 'three', '', 'of the subject']);
+    // As a file of some of them asks.
+    expect(await titlesOf(file, [requests[4]!, requests[0]!])).toEqual(['three', 'first  title']);
+    file.close();
+  });
+
+  it('are none for a record without a definition line', async () => {
+    const { coordinator, open } = setup();
+    const runId = await search(coordinator, { program: 'blastp', query: { text: 'MKVLAA\n' }, subject: { text: '>s1\nMKVLAA\n' }, parameters: [], requestedThreads: 'auto' });
+    expect(await titlesOf(open(), [titled(query(runId, 0, 6, 1, 6))])).toEqual(['']);
+  });
+
+  it('come from one blastdbcmd for the subjects of a database, in the turn of the engine that then gives their letters', async () => {
+    const { coordinator, engine, open } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    engine.order.length = 0;
+    const file = open();
+    const [id0, id1] = [0, 1].map((oid) => fakeDatabaseTitle(oid).split(' ')[0]!) as [string, string];
+    const requests = [titled(subject(runId, 0, [1, 4]), id0), titled(subject(runId, 1, [1, 4]), id1)];
+    expect(await titlesOf(file, [titled(query(runId, 1, 4, 1, 2)), ...requests])).toEqual(['', 'sequence 1 of the FAKE database', 'sequence 2 of the FAKE database']);
+    expect(engine.tools.map(({ argv, blastdb }) => [argv.slice(1), blastdb])).toEqual([[['-db', 'sequence_0 sequence_1', '-dbtype', 'prot', '-entry', 'all', '-outfmt', '%o %a %t'], 'my dbs']]);
+    const next = await coordinator.enqueue(databaseSearch);
+    await text(file.read(requests));
+    expect(engine.order).toEqual(['blastdbcmd', 'blastdbcmd']);
+    file.close();
+    await reached(coordinator, next.runId!, 'completed');
+    expect(engine.order).toEqual(['blastdbcmd', 'blastdbcmd', next.runId]);
+  });
+
+  it('are not given where blastdbcmd gives others, and end with the signal of the file', async () => {
+    const { coordinator, engine, open } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    const wanted = [titled(subject(runId, 0, [1, 4]), 'x')];
+    engine.output = { stdout: '5 AAB1.1 another\n', stderr: '', status: 0 };
+    const other = open();
+    await expect(other.titles(wanted)).rejects.toThrow('blastdbcmd did not give the title of the sequence of OID 0: the database is not the one that was searched');
+    other.close();
+    delete engine.output;
+    engine.holdTools = true;
+    const stop = new AbortController();
+    const file = open(stop.signal);
+    const asked = file.titles(wanted);
+    await vi.waitFor(() => expect(engine.tools).toHaveLength(2));
+    stop.abort(new Error('the user cancelled the file'));
+    await expect(asked).rejects.toThrow('the user cancelled the file');
+    file.close();
+    await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([]));
+    await expect(file.titles([titled(query(runId, 0, 10, 1, 2))])).rejects.toThrow('the user cancelled the file');
   });
 });
 

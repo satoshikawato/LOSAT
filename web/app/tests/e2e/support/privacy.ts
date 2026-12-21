@@ -12,6 +12,8 @@ export const MARKER = {
   /** For sequences: `net` looks for the reverse complement of the nucleotides too. */
   nucleotide: 'GATTCGCACCATGTTCGAAGCTTAGGCATCCA',
   protein: 'MWHKCYFWDEQNRTHWPYGKVCIL',
+  /** For options that take a number. */
+  number: '17.391739',
 } as const;
 
 export const test = base.extend<{ net: NetworkLog }>({

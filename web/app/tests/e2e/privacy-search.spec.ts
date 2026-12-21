@@ -1,0 +1,265 @@
+// V-PRIV, the routes of a search (the head of privacy.spec.ts): completed with its views, filters and downloads, cancelled,
+// failed, input and options that are refused, and a reload that leaves the page. The markers are in all that the user gives:
+// file names, FASTA IDs, titles, sequences, the job title, options and filters.
+import { readFileSync } from 'node:fs';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { BUILD_HAS_ENGINE } from './support/browser';
+import { reload } from './support/navigate';
+import { MARKER, test } from './support/privacy';
+import {
+  chooseRun,
+  described,
+  fasta,
+  openFiles,
+  openParameters,
+  openSearch,
+  paste,
+  program,
+  runMessage,
+  showDotPlot,
+  showOutput,
+  showRecords,
+  submit,
+  waitStatus,
+} from './support/search';
+
+// Engine searches are slower in Firefox and WebKit than in Chromium.
+test.setTimeout(300_000);
+
+const GENOME = fasta('LC738868.fasta').toString('latin1').split('\n').slice(1).join('');
+const record = (name: string, residues: string): string => `>${MARKER.word}_${name} ${MARKER.word} title\n${residues}\n`;
+const nucleotide = (from: number): string => GENOME.slice(from, from + 200) + MARKER.nucleotide + GENOME.slice(from + 200, from + 400);
+const QUERY = record('q1', nucleotide(0)) + record('q2', nucleotide(1000));
+const SUBJECTS = [
+  { name: `${MARKER.word}-subject-1.fa`, text: record('s1', nucleotide(0) + nucleotide(1000)) },
+  { name: `${MARKER.word}-subject-2.fa`, text: record('s2', nucleotide(0)) },
+];
+
+/** The reader takes the line after a byte order mark as residues, and refuses it for its digits. */
+const UNREADABLE = `\uFEFF>${MARKER.word}_0123456789\n${MARKER.nucleotide}\n${QUERY}`;
+
+const jobTitle = (page: Page) => page.getByTestId('job-title').fill(`${MARKER.word} job`);
+
+/** Sets options: Percent identity to the marker number, and `extra` as Additional options. */
+async function options(page: Page, extra = ''): Promise<void> {
+  await openParameters(page);
+  await page.getByTestId('param-perc_identity').fill(MARKER.number);
+  await page.getByTestId('param-extra').fill(extra);
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+}
+
+/** When each download of this file's tests came. */
+const downloads: number[] = [];
+
+/** The text of the file that a click on `button` downloads. */
+async function downloaded(page: Page, button: Locator): Promise<string> {
+  // Chromium drops, without a word, what a page downloads after ten files within a second: the eleventh waits for its turn.
+  await expect.poll(() => Date.now() - (downloads.at(-10) ?? 0), { intervals: [50] }).toBeGreaterThan(1000);
+  const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), button.click()]);
+  downloads.push(Date.now());
+  return readFileSync((await file.path())!, 'latin1');
+}
+
+test('a completed search: its views, filters and downloads', async ({ page, net }) => {
+  await openSearch(page);
+  await program(page, 'blastn');
+  await paste(page, 'query', QUERY);
+  await openFiles(page, 'subject', SUBJECTS);
+  await showRecords(page, 'subject');
+  await page.getByTestId('subject-source-0-filter').fill(MARKER.word);
+  await expect(page.getByTestId('subject-source-0-record-0')).toHaveAccessibleName(`Include record 1, ${MARKER.word}_s1`);
+  await jobTitle(page);
+  // Only the engine takes -logfile.
+  await options(page, `-outfmt "7 qacc sacc ${MARKER.word}"${BUILD_HAS_ENGINE ? ` -logfile ${MARKER.word}.log` : ''}`);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await expect(page.getByTestId('results-job-title')).toContainText(MARKER.word);
+  await expect(page.getByTestId('results-run-options')).toContainText(`-perc_identity ${MARKER.number}`);
+  expect(net.take()).toEqual([]);
+
+  // The views, and the filters of the queries and of the results.
+  await expect(page.getByTestId('graphic-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
+  const subjects = page.getByTestId('subject-table');
+  await expect(subjects).toContainText(`${MARKER.word}_s1`);
+  await page.getByTestId('alignments').scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+  await page.getByTestId('alignments-next-subject').click();
+  await showDotPlot(page);
+  await page.getByTestId('dotplot-zoom-in').click();
+  await page.getByTestId('query-filter').fill(`${MARKER.word}_q2`);
+  await expect(page.getByTestId('query-count')).toHaveText('1 of 2 queries');
+  await page.getByTestId('query-row-1').click();
+  await page.getByTestId('filter-bits').fill(MARKER.number);
+  await page.getByTestId('filter-subject').fill(`${MARKER.word}_s1`);
+  await page.getByTestId('filter-apply').click();
+  await expect(subjects).toContainText(`${MARKER.word}_s1`);
+  await expect(subjects).not.toContainText(`${MARKER.word}_s2`);
+  await page.getByTestId('filter-evalue').fill(MARKER.word);
+  await page.getByTestId('filter-apply').click();
+  await expect(page.getByTestId('filter-problem')).toBeVisible();
+  await page.getByTestId('filter-clear').click();
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-argv')).toContainText(MARKER.word);
+  expect(net.take()).toEqual([]);
+
+  // Each Download of the Outputs: every format, the input files that LOSAT made, and the file of -logfile.
+  await showOutput(page, 1, 6, false);
+  await expect(page.getByTestId('result-command')).toContainText(MARKER.number);
+  await expect(page.getByTestId('outputs-subject-file')).toContainText(SUBJECTS[0]!.name);
+  await expect(page.getByTestId('result-output')).toContainText(`${MARKER.word}_q1`);
+  const format = page.getByTestId('output-format');
+  const formats = await format.locator('option').evaluateAll((all) => all.map((option) => (option as HTMLOptionElement).value));
+  expect(formats).toEqual(expect.arrayContaining(['own', '0', '6', '7', '11']));
+  for (const value of formats) {
+    await format.selectOption(value);
+    const text = await downloaded(page, page.getByTestId('export-output'));
+    if (['own', '0', '6', '7', '11'].includes(value)) expect(text, `the output of ${value}`).toContain(MARKER.word);
+  }
+  for (const role of ['query', 'subject']) expect(await downloaded(page, page.getByTestId(`outputs-${role}-download`))).toContain(MARKER.nucleotide);
+  if (BUILD_HAS_ENGINE) {
+    await page.getByTestId('format-run-files').click();
+    await expect(page.getByTestId('run-file-name')).toHaveText(`${MARKER.word}.log`);
+    await downloaded(page, page.getByTestId('run-file-download-0'));
+  }
+  expect(net.take()).toEqual([]);
+
+  // "Download All": the same files from its menu, which closes after each.
+  const menu = page.getByTestId('results-download-menu');
+  await page.getByTestId('results-download-all').click();
+  const items = await menu.getByRole('button').count();
+  expect(items).toBe(formats.length + (BUILD_HAS_ENGINE ? 3 : 2));
+  await page.getByTestId('results-download-all').click();
+  for (let item = 0; item < items; item++) {
+    await page.getByTestId('results-download-all').click();
+    await downloaded(page, menu.getByRole('button').nth(item));
+  }
+  expect(net.take()).toEqual([]);
+});
+
+test('a cancelled search, and the next one', async ({ page, net }) => {
+  await openSearch(page);
+  await program(page, 'blastp');
+  // A proteome against itself: many seconds with the engine. The FakeEngine's run takes 0.15 s, so the page itself presses
+  // Cancel, as soon as it says that the search is running.
+  const proteome = { name: `${MARKER.word}-proteome.faa`, text: record('p1', MARKER.protein) + fasta('NZ_CP006932.faa').toString('latin1') };
+  await openFiles(page, 'query', [proteome]);
+  await openFiles(page, 'subject', [proteome]);
+  await jobTitle(page);
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const cancel = document.querySelector<HTMLButtonElement>('[data-testid="run-status-cancel"]');
+      if (cancel === null || document.querySelector('[data-testid="run-1-option"][data-status="running"]') === null) return;
+      observer.disconnect();
+      cancel.click();
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
+  await submit(page);
+  await waitStatus(page, 1, 'cancelled');
+  await runMessage(page, 1);
+  await expect(page.getByTestId('results-job-title')).toContainText(MARKER.word);
+  expect(net.take()).toEqual([]);
+
+  // The engine starts again after a cancel.
+  await page.getByTestId('tab-search').click();
+  for (const role of ['query', 'subject'] as const) {
+    await page.getByTestId(`${role}-source-0-remove`).click();
+    await paste(page, role, record('p2', MARKER.protein.repeat(3)));
+  }
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  expect(net.take()).toEqual([]);
+});
+
+test('a failed search', async ({ page, net }) => {
+  await openSearch(page);
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: `${MARKER.word}-query.fa`, text: UNREADABLE }]);
+  await openFiles(page, 'subject', SUBJECTS);
+  await jobTitle(page);
+  await options(page);
+  await submit(page);
+  await waitStatus(page, 1, 'failed');
+  expect(await runMessage(page, 1)).toContain('Run 1 failed: ');
+  await expect(page.getByTestId('results-job-title')).toContainText(MARKER.word);
+  await expect(page.getByTestId('results-run-options')).toContainText(`-perc_identity ${MARKER.number}`);
+  expect(net.take()).toEqual([]);
+});
+
+test('a failed search that keeps its outputs and the file of -logfile', async ({ page, net }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'only the engine takes -logfile and writes its file (engine build)');
+  await openSearch(page);
+  await program(page, 'tblastx');
+  await paste(page, 'query', QUERY);
+  await openFiles(page, 'subject', [{ name: `${MARKER.word}-subject.fa`, text: record('empty', '') }]);
+  await jobTitle(page);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill(`-logfile ${MARKER.word}.log`);
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  await submit(page);
+  await waitStatus(page, 1, 'failed');
+  expect(await runMessage(page, 1)).toContain(`${MARKER.word}.log`);
+  await expect(page.getByTestId('results-failed-outputs').getByTestId('result-command')).toContainText(MARKER.word);
+  await downloaded(page, page.getByTestId('export-output'));
+  await downloaded(page, page.getByTestId('run-file-download-0'));
+  expect(net.take()).toEqual([]);
+});
+
+test('input and options that are refused', async ({ page, net }) => {
+  await openSearch(page);
+  await program(page, 'blastn');
+  await paste(page, 'query', QUERY);
+  await openFiles(page, 'subject', [{ name: `${MARKER.word}-subject.fa`, text: UNREADABLE }]);
+  await expect(page.getByTestId('subject-source-0-check')).toHaveAttribute('data-check', 'refused');
+  await jobTitle(page);
+  await submit(page);
+  await expect(page.getByTestId('search-message')).toContainText(`${MARKER.word}-subject.fa`);
+  expect(net.take()).toEqual([]);
+
+  await page.getByTestId('subject-source-0-remove').click();
+  await openFiles(page, 'subject', SUBJECTS);
+  await openParameters(page);
+  const refusal = page.getByTestId('argv-validation');
+  await page.getByTestId('param-extra').fill(`-${MARKER.word} ${MARKER.number}`);
+  await expect(refusal).toHaveAttribute('data-state', 'invalid');
+  await expect(refusal).toContainText(MARKER.word);
+  await submit(page);
+  await expect(page.getByTestId('search-message')).toBeVisible();
+  if (BUILD_HAS_ENGINE) {
+    // Only the engine reads an option's value.
+    await page.getByTestId('param-extra').fill('');
+    await expect(refusal).toHaveAttribute('data-state', 'ok');
+    await page.getByTestId('param-perc_identity').fill(MARKER.word);
+    await expect(refusal).toHaveAttribute('data-state', 'invalid');
+    await submit(page);
+    await expect(page.getByTestId('search-message')).toBeVisible();
+  }
+  // No run was made.
+  await expect(page.getByTestId('run-1-option')).toHaveCount(0);
+  expect(net.take()).toEqual([]);
+});
+
+test('a reload after a search, with the question whether to leave accepted', async ({ page, net }) => {
+  const asked: string[] = [];
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type());
+    void dialog.accept();
+  });
+  await openSearch(page);
+  await program(page, 'blastn');
+  await paste(page, 'query', QUERY);
+  await openFiles(page, 'subject', SUBJECTS);
+  await jobTitle(page);
+  await options(page);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await expect(page.getByTestId('results-job-title')).toContainText(MARKER.word);
+  await reload(page);
+  expect(asked).toEqual(['beforeunload']);
+  await described(page);
+  await expect(page.getByTestId('query-input')).toHaveValue('');
+  await expect(page.getByTestId('run-1-option')).toHaveCount(0);
+  expect(net.take()).toEqual([]);
+});

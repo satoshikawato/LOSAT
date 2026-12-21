@@ -2536,6 +2536,13 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await expect(byOrder(1100)).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('grid', { name: 'Subjects' })).toHaveAttribute('aria-rowcount', '1101');
   await expect(byOrder(1100)).toHaveAttribute('aria-rowindex', '1101');
+  // The # column has room for its last number.
+  const number = byOrder(1100).locator('[data-field="order"]');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await number.evaluate((cell) => cell.scrollWidth - cell.clientWidth), `# 1100 at ${width} px`).toBe(0);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   // The list scrolled to rows 500 to 509, the Dot Plot and back, the selection unchanged: the same rows.
   await list.evaluate((element) => (element.scrollTop = 499 * 28));
@@ -2583,6 +2590,42 @@ test('the Descriptions and HSP tables have room for the longest bit scores and E
       for (const table of ['subject-table', 'hsp-table'] as const) expect(await cut(table), `${id}, ${table}, ${width} px`).toEqual([]);
     }
     await page.setViewportSize({ width: 1280, height: 900 });
+  }
+});
+
+test('phones: the Descriptions show the E value without a sideways scroll, whatever the width of the letters', async ({ page }) => {
+  const c = PROGRAM_CASES.find((programCase) => programCase.id === 'blastn')!;
+  await openFiles(page, 'query', [{ name: basename(c.query), text: fasta(c.query) }]);
+  await openFiles(page, 'subject', [{ name: basename(c.subject), text: fasta(c.subject) }]);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await show(page, 'hits');
+  const scroll = tableLocator(page, 'subject-table').locator('.table-scroll');
+  // The width of "0" (1ch) is 8.0 px or 8.28 px here, by whether the browser rounds it to whole pixels.
+  for (const [width, letters] of [[390, [7, 8, 8.28, 9, 9.5]], [360, [7, 8, 8.28, 8.5]]] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const letter of letters) {
+      const subject = await scroll.evaluate((element, wanted) => {
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;width:100ch';
+        // The browser may round the letter's width: the largest type size whose letter is no wider than the one wanted.
+        const ch = () => {
+          element.append(probe);
+          const one = probe.getBoundingClientRect().width / 100;
+          probe.remove();
+          return one;
+        };
+        element.style.fontSize = '20px';
+        for (let size = (20 * wanted) / ch() + 0.5; size > 8; size -= 0.05) {
+          element.style.fontSize = `${size}px`;
+          if (ch() <= wanted) break;
+        }
+        return element.querySelector('.table-row [data-field="sseqid"]')!.getBoundingClientRect().width / ch();
+      }, letter);
+      const at = `${width} px, 1ch = ${letter} px`;
+      expect((await columnsInView(page, 'subject-table')).slice(0, 5), at).toEqual(['mark', 'order', 'sseqid', 'bitscore', 'evalue']);
+      expect(subject, `${at}: Subject`).toBeGreaterThan(7.95);
+    }
   }
 });
 

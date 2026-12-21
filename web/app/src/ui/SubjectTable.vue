@@ -152,6 +152,9 @@ function measureIds(): void {
 onMounted(measureIds);
 watch(() => props.state.subjects, measureIds, { flush: 'post' });
 
+/** The digits of the longest number in the # column: the engine's order counts also the subjects that a view filter hides. */
+const lastDigits = computed(() => String(props.state.subjects.reduce((last, { order }) => Math.max(last, order), 1)).length);
+
 function description(sIdx: number, inOutfmt0: boolean): string {
   if (!inOutfmt0) return 'not in outfmt 0';
   const heading = props.state.headings.get(sIdx);
@@ -209,7 +212,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
       role="grid"
       aria-label="Subjects"
       :aria-rowcount="state.subjects.length + 1"
-      :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth }"
+      :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth, '--n-digits': lastDigits }"
     >
       <div class="table-head subject-grid" role="row" aria-rowindex="1">
         <span data-col="mark" role="columnheader"><span class="visually-hidden">Select</span></span>

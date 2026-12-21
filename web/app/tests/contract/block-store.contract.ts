@@ -18,7 +18,10 @@ import {
 export interface BlockStoreEnv {
   /** A new, empty store. */
   readonly store: BlockStore;
-  /** Makes the storage refuse more data: a memory budget, or a browser quota at the current usage. */
+  /**
+   * Makes the storage refuse more data: a memory budget, or a browser quota below the current usage, under which the
+   * browser may refuse a new block as well (a case creates its blocks before).
+   */
   exhaust(): Promise<void>;
   /**
    * Makes the storage refuse data beyond about `bytes` more than it holds now: a memory budget, or a browser quota
@@ -292,15 +295,15 @@ export const BLOCK_STORE_CASES: readonly ContractCase<BlockStoreEnv>[] = [
       const { store } = env;
       const kept = await sealed(store, 'kept/a', [pattern(4096, 9)]);
       const before = store.usage();
+      const writer = await store.create('full/b');
+      const open = await store.create('full/c');
       await env.exhaust();
       try {
-        const writer = await store.create('full/b');
         throws(() => writer.writeAt(0, pattern(4 * MiB, 10)), /StorageFullError/, 'a writeAt at the end, beyond the storage');
         throws(() => writer.append(pattern(1, 11)), /not open/, 'an append after the failure');
         await rejects(writer.seal(), /StorageFullError/, 'seal after the failure');
         await writer.discard();
         same(store.usage(), before, 'usage after the discard');
-        const open = await store.create('full/c');
         throws(() => open.append(pattern(4 * MiB, 12)), /StorageFullError/, 'an append beyond the storage');
         same(store.usage(), before, 'usage after the failed append');
         open.append(new Uint8Array(0));

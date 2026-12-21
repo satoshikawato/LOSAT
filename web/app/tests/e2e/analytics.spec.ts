@@ -18,9 +18,12 @@ import { test as base } from './support/test';
 /** Gives `use` the folder of a site that `build` makes, and deletes it afterwards. */
 async function withSite(build: (to: string) => void, use: (dist: string) => Promise<void>): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'losat-statistics-'));
-  build(join(folder, 'site'));
-  await use(join(folder, 'site'));
-  rmSync(folder, { recursive: true, force: true });
+  try {
+    build(join(folder, 'site'));
+    await use(join(folder, 'site'));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 const test = base.extend<{ site: DeployedSite; unmeasured: DeployedSite }, { measuring: string; next: string; plain: string }>({
@@ -142,7 +145,7 @@ test('"Allow" sends one event, and each page load one more; the footer takes the
 test('a site that does not measure shows and sends nothing, also with a consent from before', async ({ page, unmeasured }) => {
   await page.addInitScript(
     ([key, choice]) => localStorage.setItem(key, choice),
-    [ANALYTICS_STORAGE_KEY, '{"v":1,"consent":"granted","client":"3f2b8c1e-5d4a-4b7c-9e1f-0a2b3c4d5e6f"}'] as const,
+    [ANALYTICS_STORAGE_KEY, '{"v":1,"consent":"granted","client":"1503238553.92"}'] as const,
   );
   await open(unmeasured, page);
   await expect(page.getByTestId('licenses')).toBeVisible();
@@ -220,6 +223,8 @@ test.describe('with the service worker', () => {
     expect(await told(page)).toEqual([]);
     expect(errors).toEqual([]);
     await site.start();
+    // The browser says this when a network comes back; here only the site went away, so the test says it.
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await visits(site, page, 2);
     await openAgain(page);
     expect(await visit(site, 3)).toBe(client);

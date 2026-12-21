@@ -19,6 +19,7 @@ import { ResultsBrowser } from './application/results';
 import { SessionFiles } from './application/session-files';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
+import { clientIdOf } from './domain/analytics';
 import type { Downloader } from './ports/download';
 import { BrowserAccessionFetcher } from './infra/browser/accession-fetcher';
 import { browserAnalytics } from './infra/browser/analytics';
@@ -227,7 +228,7 @@ export function createApp(options: AppOptions = {}): App {
     attention,
     availability,
     releases,
-    analytics: new Analytics({ port: browserAnalytics(), newClientId: () => crypto.randomUUID() }),
+    analytics: new Analytics({ port: browserAnalytics(), newClientId: () => clientIdOf(crypto.getRandomValues(new Uint32Array(2))) }),
     usesFakeEngine: ENGINE_ASSETS === null,
   };
 }

@@ -17,8 +17,11 @@ Content-Type: application/json
 ```
 
 - `release` is the ID of the page's release: 16 hex digits, from `<meta name="losat-release">`.
-- `client` is a random UUID (`crypto.randomUUID()`), made at the moment of consent and kept in this
-  browser, so that a returning visitor is counted as one user.
+- `client` is two random numbers from 1 to 2147483648 joined by a period, as `1503238553.92`: a form that
+  GA4's Measurement Protocol asks for ("Two positive numbers, joined by a period",
+  [reference](https://developers.google.com/analytics/devguides/collection/protocol/ga4/reference?client_type=gtag), read on
+  2026-12-21). It is made with `crypto.getRandomValues` at the moment of consent, holds no time and nothing
+  of the visitor, and is kept in this browser, so that a returning visitor is counted as one user.
 - One request per page load, and one at the moment of consent: no retry, no queue, no other event, no
   error report. The request carries no credentials and no referrer. A request that is blocked, refused
   or made offline is silent and changes nothing else.
@@ -34,7 +37,9 @@ The visit counter (below) passes the event on to GA4's Measurement Protocol as
  "events": [{"name": "app_visit", "params": {"release_id": "<release>"}}]}
 ```
 
-and nothing of the visitor's request: no address, browser name, cookie or referrer, and no country.
+and writes nothing of the visitor's request into it: no address, browser name, cookie or referrer, and no
+country. Whether Cloudflare itself adds the visitor's address on the way is not checked yet
+(["The visitor's address"](#the-visitors-address)).
 
 ## Which builds measure
 
@@ -46,9 +51,10 @@ page shows nothing about usage statistics, reads no stored choice, makes no clie
 A value other than `/api/visit` fails the build, except the empty value, which counts as not set.
 [`check_web_dist.mjs`](../../web/tools/check_web_dist.mjs) accepts the tag only in that exact form, once.
 
-`web-deploy.yml` takes the value from the repository variable `LOSAT_WEB_ANALYTICS_ENDPOINT`, for
-previews as for production. A preview has no visit counter: its page asks for consent as the site's
-does, its event gets the 404 of a path that is no file, and nothing is counted.
+`web-deploy.yml` takes the value from the repository variable `LOSAT_WEB_ANALYTICS_ENDPOINT` for
+`production` and `dry-run`. A `preview` has no visit counter, so it is built without the value and asks
+nobody. On any other address of the production site (a second domain, `workers.dev`) the page does ask, its
+event gets the 404 of a path that is no file, and nothing is counted.
 
 ## Consent and withdrawal
 
@@ -56,12 +62,33 @@ does, its event gets the 404 of a path that is no file, and nothing is counted.
 
 - Without a stored choice the page asks, and sends nothing until the visitor allows it.
 - The choice is kept in `localStorage['losat-web:analytics']`:
-  `{"v":1,"consent":"granted","client":"<uuid>"}` or `{"v":1,"consent":"denied"}`. Anything else there
+  `{"v":1,"consent":"granted","client":"<client ID>"}` or `{"v":1,"consent":"denied"}`. Anything else there
   counts as no choice.
 - A refusal, also one that withdraws a consent, replaces the stored text and with it the client ID;
   nothing more is sent. A new consent makes a new client ID.
 - When the browser cannot store the choice (storage disabled or full, some private windows), nothing is
   sent, the footer says so, and the next visit asks again.
+
+## How long the data are kept
+
+- In the browser: the choice, with its client ID, stays until the visitor withdraws the consent or clears the
+  site's data. It has no end date.
+- At Google: an event and its client ID stay as long as the property's data retention says, 2 or 14 months, and
+  are then deleted once a month; reports of totals keep their numbers. "Do not allow" ends the sending, but
+  deletes nothing that Google already has.
+- With GA4's switch "Reset user data on new activity" on, each visit starts the time of the client ID again: that
+  of a visitor who keeps coming back is never deleted
+  ([Data retention](https://support.google.com/analytics/answer/7667196), read on 2026-12-21).
+
+## Not decided
+
+The maintainer decides these before the site asks anybody (step 3 of "What the maintainer sets up"):
+
+- The data retention in GA4, 2 or 14 months, and "Reset user data on new activity", on or off.
+- The words of the notice. They say nothing of how long the data are kept.
+- A legal check of the words and of this way to ask: none was made.
+- The visitor's address, which is a check and not a choice (below).
+- A limit on the requests to the path (["The visit counter"](#the-visit-counter)).
 
 ## Where the page asks
 
@@ -102,10 +129,25 @@ site itself stays a set of files without code on the server, and neither deploym
 - It keeps and logs nothing: Workers Logs, invocation logs and traces are off, and it has no
   `workers.dev` address and no preview address.
 - The `Origin` check keeps pages of other sites from posting through a visitor's browser. It does not
-  prove who sent a request: anyone can post a well-formed event with a made-up client ID, which can only
-  add to the count.
-- Each event is one Worker request. The free plan allows 100,000 a day for the whole account; over that
-  the counting stops and the site's files are still served.
+  prove who sent a request: anyone can post a well-formed event with a made-up client ID, which adds to
+  the count.
+- Each request to the path is one Worker request, also one that is refused. The free plan allows 100,000 a
+  day for all Workers of the account together. A flood of requests to the path therefore stops the counting,
+  and every other Worker of the account, until midnight UTC; the site's files are still served.
+  Nothing limits the requests yet. Cloudflare's rate limiting rules could: the free plan has one, on a path,
+  that counts over 10 seconds and then blocks an address for 10 seconds
+  ([Rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/), read on 2026-12-21).
+  It was not tried.
+
+### The visitor's address
+
+Cloudflare can tell the host that a Worker asks which address the visitor has, in `CF-Connecting-IP`. The
+Worker sets this header to an address of Cloudflare's own. Cloudflare's documentation says that a Worker can do
+so for a host outside Cloudflare
+([HTTP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/), read on 2026-12-21),
+but **what arrives there has not been looked at yet**. Until it has, do not say that Google does not get the
+address, and do not let the site ask: the notice names everything that is sent, and an address is not named.
+How to look is step 3 of ["Cloudflare"](#2-cloudflare).
 
 [`web-visit-deploy.yml`](../../.github/workflows/web-visit-deploy.yml) deploys it, by hand only: a dry run
 by default, production only from `main` or a `v*` tag. After a production deployment it asks the live
@@ -129,8 +171,8 @@ At <https://analytics.google.com/>:
 4. Admin > Data display > Custom definitions > Create custom dimensions: scope Event, event parameter
    `release_id`. Without it the reports cannot show visits per release.
 5. Admin > Data collection and modification > Data collection: leave Google signals off.
-6. Admin > Data collection and modification > Data retention: 2 months is the shorter choice, and enough to
-   count visits.
+6. Admin > Data collection and modification > Data retention: set "Event data retention" and "Reset user data on
+   new activity" as decided (["Not decided"](#not-decided)).
 
 ### 2. Cloudflare
 
@@ -141,7 +183,24 @@ variable `LOSAT_WEB_DOMAINS`): the route needs the DNS record that the custom do
    zone `losat.app`. Cloudflare's token template "Edit Cloudflare Workers" has it.
 2. GitHub > Actions > "Web visit counter deploy" > Run workflow, on `main`: once with `dry-run`, then with
    `production`. The run ends with the check of the live route.
-3. <https://dash.cloudflare.com/> > Workers & Pages > `losat-web-visit` > Settings > Variables and Secrets >
+3. Look at what arrives. This needs a host of our own that Cloudflare does not proxy and that writes down the
+   headers of each request.
+   1. In a clone, and without a commit, put that host's https address into `MEASUREMENT_PROTOCOL_URL` of
+      `web/visit/worker.ts`, and deploy it with `npx wrangler deploy` in `web/visit`. Set both secrets as in
+      step 4, with the value `test`.
+   2. From a computer whose public address you know, post one event:
+
+      ```bash
+      curl -i https://losat.app/api/visit -H 'Origin: https://losat.app' -H 'Content-Type: application/json' \
+        --data '{"v":1,"release":"0123456789abcdef","client":"1.1"}'
+      ```
+
+      The answer is 204.
+   3. No header that the host wrote down may hold the computer's address, `curl` or a country. If one does, stop
+      here: the Worker has to change first.
+   4. Run the workflow with `production` again: it puts the repository's Worker back. Step 4 then replaces the
+      two values.
+4. <https://dash.cloudflare.com/> > Workers & Pages > `losat-web-visit` > Settings > Variables and Secrets >
    Add: type **Secret**, name `GA4_MEASUREMENT_ID`, and its value; Add variable, type **Secret**, name
    `GA4_API_SECRET`, and its value; Deploy.
 
@@ -155,6 +214,8 @@ pages.
 
 ### 3. The site
 
+Only when everything under ["Not decided"](#not-decided) is decided, and what arrives has been looked at.
+
 1. GitHub > Settings > Secrets and variables > Actions > Variables > New repository variable:
    `LOSAT_WEB_ANALYTICS_ENDPOINT` with the value `/api/visit`.
 2. Deploy the site with `web-deploy.yml`, `production`.
@@ -162,12 +223,24 @@ pages.
    under "Event count by Event name". GA4 answers every request without an error, so a wrong Measurement ID
    or secret shows only as an event that does not come.
 
-To stop: delete one of the two secrets in Cloudflare and select Deploy (the counting stops, and the pages
-still ask), or delete the repository variable and deploy the site again (the pages no longer ask).
+### To stop
+
+- **The counting, for everybody and at once**: delete one of the two secrets in Cloudflare and select Deploy.
+  The pages still ask and still send; the visit counter drops the event.
+- **The question**: delete the repository variable and deploy the site again. This does not reach every browser
+  at once: a browser that keeps LOSAT for use without a network stays on its release, and goes on asking and
+  sending, until its user chooses "Update". Delete a secret too.
+
+New words of the notice reach the browsers in the same way: those that keep a release show its words until they
+are updated.
 
 ## Reading the numbers
 
-Read the event count of `app_visit` and the users, per `release_id`. GA4 is made for pages that carry
+Read the event count of `app_visit` and **Total users**, per `release_id`. Not Active users, which many
+reports show as "users": GA4 counts a visitor of a website there only with an engaged session, a `first_visit`
+event or an `engagement_time_msec` parameter
+([User metrics](https://support.google.com/analytics/answer/12253918), read on 2026-12-21), and `app_visit`
+brings none of them, so that number can stay at 0. GA4 is made for pages that carry
 Google's own script, and Google says that with the Measurement Protocol alone "only partial reporting may
 be available"
 ([Measurement Protocol](https://developers.google.com/analytics/devguides/collection/protocol/ga4), read on

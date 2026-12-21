@@ -6,7 +6,7 @@ import { visitBody } from '../../src/domain/analytics';
 
 const SITE = 'https://losat.example';
 const RELEASE = '0123456789abcdef';
-const CLIENT = '3f2b8c1e-5d4a-4b7c-9e1f-0a2b3c4d5e6f';
+const CLIENT = '1503238553.92';
 const SECRETS: VisitEnv = { GA4_MEASUREMENT_ID: 'G-TEST000000', GA4_API_SECRET: 'test-secret' };
 
 interface Call {
@@ -103,7 +103,7 @@ describe('the visit counter', () => {
       ['another key', post(`{"v":1,"release":"${RELEASE}","client":"${CLIENT}","name":"seq1"}`)],
       ['another version', post(`{"v":2,"release":"${RELEASE}","client":"${CLIENT}"}`)],
       ['a bad release ID', post(`{"v":1,"release":"../x","client":"${CLIENT}"}`)],
-      ['an upper-case client ID', post(`{"v":1,"release":"${RELEASE}","client":"${CLIENT.toUpperCase()}"}`)],
+      ['a client ID with a text in it', post(`{"v":1,"release":"${RELEASE}","client":"${CLIENT}seq1"}`)],
       ['white space', post(`{ "v":1,"release":"${RELEASE}","client":"${CLIENT}"}`)],
       ['an upper-case release ID', post(`{"v":1,"release":"${RELEASE.toUpperCase()}","client":"${CLIENT}"}`)],
       ['a sequence for a release ID', post(`{"v":1,"release":"ACGT","client":"${CLIENT}"}`)],

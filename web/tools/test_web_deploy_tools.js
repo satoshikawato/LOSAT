@@ -1292,8 +1292,8 @@ test('web-deploy.yml follows workflow security and pinning invariants', () => {
   assert.match(workflow, /--url\s+"\$PROD_URL"/, 'production post-deploy check must pass --url directly');
   assert.match(
     workflow,
-    /^\s+LOSAT_WEB_ANALYTICS_ENDPOINT: \$\{\{ vars\.LOSAT_WEB_ANALYTICS_ENDPOINT \}\}$/m,
-    'only the repository variable may turn usage statistics on',
+    /^\s+LOSAT_WEB_ANALYTICS_ENDPOINT: \$\{\{ inputs\.target != 'preview' && vars\.LOSAT_WEB_ANALYTICS_ENDPOINT \|\| '' \}\}$/m,
+    'only the repository variable may turn usage statistics on, and never for a preview, which has no visit counter',
   );
 });
 

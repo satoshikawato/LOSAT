@@ -3,10 +3,11 @@
 // deployed by .github/workflows/web-visit-deploy.yml; the site itself (web/deploy) has no code on the server, so a fault
 // here can only stop the counting.
 //
-// It accepts only the exact event that the page sends, from a page of its own origin, and forwards the event's two IDs and
-// nothing of the visitor's request: no header, address, cookie or referrer. It keeps and logs nothing. Without the two
-// secrets, which the maintainer sets in Cloudflare and never in the repository, it forwards nothing and still answers 204;
-// wrangler.json does not declare them, because a declared secret that is not set stops a deployment.
+// It accepts only the exact event that the page sends, from a page of its own origin, and writes the event's two IDs and
+// nothing of the visitor's request into what it forwards: no header, address, cookie or referrer. It keeps and logs
+// nothing. Without the two secrets, which the maintainer sets in Cloudflare and never in the repository, it forwards
+// nothing and still answers 204; wrangler.json does not declare them, because a declared secret that is not set stops a
+// deployment.
 //
 // The default export must stay the only one: Cloudflare takes every export of this module for a handler, and the Worker does
 // not start with one that is a string.
@@ -28,7 +29,8 @@ const MEASUREMENT_PROTOCOL_URL = 'https://www.google-analytics.com/mp/collect';
 /**
  * The address that Cloudflare itself gives for a Worker in place of a visitor's (its documentation of HTTP headers,
  * "CF-Connecting-IP in Worker subrequests"). That page does not say what a host outside Cloudflare gets in this header when
- * the Worker does not set it, only that the Worker can; so the Worker sets it, and Google never gets the visitor's address.
+ * the Worker does not set it, only that the Worker can; so the Worker sets it, to keep the visitor's address from Google.
+ * Whether that holds on Cloudflare is checked before the site asks anybody (docs/web/analytics.md, "The visitor's address").
  */
 const WORKER_ADDRESS = '2a06:98c0:3600::103';
 

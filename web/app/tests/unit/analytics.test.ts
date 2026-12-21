@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Analytics } from '../../src/application/analytics';
 import {
+  clientIdOf,
   parseAnalyticsChoice,
   parseVisitBody,
   serializeAnalyticsChoice,
@@ -15,7 +16,7 @@ import AnalyticsSetting from '../../src/ui/AnalyticsSetting.vue';
 import { renderHtml } from './support/ssr';
 
 const RELEASE = '0123456789abcdef';
-const CLIENT = '3f2b8c1e-5d4a-4b7c-9e1f-0a2b3c4d5e6f';
+const CLIENT = '1503238553.92';
 
 describe('the visit event', () => {
   it('is exactly the version, the release ID and the client ID', () => {
@@ -25,10 +26,18 @@ describe('the visit event', () => {
 
   it('refuses IDs that do not match their patterns', () => {
     expect(() => visitBody('Release', CLIENT)).toThrow(/release/);
-    expect(() => visitBody(RELEASE, CLIENT.toUpperCase())).toThrow(/client/);
-    // Version 1 UUIDs and the nil UUID are not crypto.randomUUID()'s.
-    expect(() => visitBody(RELEASE, '3f2b8c1e-5d4a-1b7c-9e1f-0a2b3c4d5e6f')).toThrow(/client/);
-    expect(() => visitBody(RELEASE, '00000000-0000-0000-0000-000000000000')).toThrow(/client/);
+    for (const client of ['3f2b8c1e-5d4a-4b7c-9e1f-0a2b3c4d5e6f', '0.92', '92.0', '092.1', '-92.1', '92', '92.1.1', '92,1', ' 92.1', '92.1\n', '92.12345678901']) {
+      expect(() => visitBody(RELEASE, client), client).toThrow(/client/);
+    }
+  });
+
+  it('has a client ID of two positive numbers, whatever the random numbers are', () => {
+    expect(clientIdOf(Uint32Array.of(0, 0xffff_ffff))).toBe('1.2147483648');
+    expect(clientIdOf(Uint32Array.of(3006477105, 183))).toBe('1503238553.92');
+    for (const client of ['1.2147483648', '2147483648.1']) {
+      expect(parseVisitBody(visitBody(RELEASE, client))?.client).toBe(client);
+      expect(parseAnalyticsChoice(serializeAnalyticsChoice({ consent: 'granted', client }))).toEqual({ consent: 'granted', client });
+    }
   });
 
   it('is read only in the exact form that the page writes', () => {
@@ -182,7 +191,7 @@ describe('Analytics', () => {
     a.deny();
     expect(port.stored).toEqual({ consent: 'denied' });
     expect(a.state.get()).toEqual({ available: true, on: false, asking: false, unsaved: false });
-    const second = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    const second = '78.2040502017';
     const next = analytics(port, second);
     next.start();
     expect(port.sent).toHaveLength(1);
@@ -194,7 +203,7 @@ describe('Analytics', () => {
 
   it('follows the answer given in another tab, and sends nothing for it', () => {
     const port = fakePort();
-    const a = analytics(port, '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d');
+    const a = analytics(port, '78.2040502017');
     a.start();
     port.answerElsewhere({ consent: 'granted', client: CLIENT });
     expect(a.state.get()).toEqual({ available: true, on: true, asking: false, unsaved: false });

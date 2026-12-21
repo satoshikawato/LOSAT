@@ -28,7 +28,8 @@ name: Web deploy
 #     used for post-deploy checks when `LOSAT_WEB_DOMAINS` is unset; `cf deploy` writes no JSON)
 #   - `LOSAT_WEB_ANALYTICS_ENDPOINT` (`/api/visit` for a site that asks for consent to usage statistics
 #     and sends them, docs/web/analytics.md; unset for a site without them. Any other value fails the
-#     build. The visit counter behind that path has its own workflow, web-visit-deploy.yml)
+#     build. The visit counter behind that path has its own workflow, web-visit-deploy.yml. A preview
+#     has no visit counter, so it is always built without this variable)
 
 on:
   pull_request:
@@ -156,7 +157,7 @@ jobs:
       - name: Build LOSAT Web static assets
         working-directory: web
         env:
-          LOSAT_WEB_ANALYTICS_ENDPOINT: ${{ vars.LOSAT_WEB_ANALYTICS_ENDPOINT }}
+          LOSAT_WEB_ANALYTICS_ENDPOINT: ${{ inputs.target != 'preview' && vars.LOSAT_WEB_ANALYTICS_ENDPOINT || '' }}
         run: |
           set -euo pipefail
           npm ci

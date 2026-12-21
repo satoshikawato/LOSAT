@@ -10,10 +10,15 @@ export const VISIT_PATH = '/api/visit';
 /** The name of index.html's `<meta>` that holds VISIT_PATH, in a build that measures; any other build has no such tag. */
 export const ANALYTICS_META = 'losat-analytics';
 
-/** A random client ID: `crypto.randomUUID()`, a lower-case UUID version 4. */
-const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** A random client ID, in the form that the Measurement Protocol asks for: two positive numbers joined by a period. */
+const CLIENT_ID_PATTERN = /^[1-9][0-9]{0,9}\.[1-9][0-9]{0,9}$/;
 
-/** The largest body that the Worker reads, in bytes; the event is under 130. */
+/** The client ID of two random 32-bit numbers: each gives a number from 1 to 2^31, and nothing else goes into it. */
+export function clientIdOf(random: Uint32Array): string {
+  return Array.from(random, (value) => (value >>> 1) + 1).join('.');
+}
+
+/** The largest body that the Worker reads, in bytes; the event is under 70. */
 export const VISIT_BODY_MAX_BYTES = 512;
 
 /** The event: `{"v":1,"release":<release ID>,"client":<client ID>}`. */

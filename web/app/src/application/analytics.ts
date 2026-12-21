@@ -20,7 +20,7 @@ export interface AnalyticsState {
 
 export interface AnalyticsDeps {
   readonly port: AnalyticsPort;
-  /** A new random client ID (`crypto.randomUUID()`), made at consent. */
+  /** A new random client ID (`clientIdOf`), made at consent. */
   readonly newClientId: () => string;
 }
 

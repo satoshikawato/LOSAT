@@ -1,5 +1,6 @@
 // Loading and instantiating the engine modules (docs/web/abi_v2.md §2-§3).
-import { UnavailableError } from '../../ports/engine.js';
+import { failureText } from '../../domain/failure.js';
+import { isUnavailable, UnavailableError } from '../../ports/engine.js';
 import { sha256Hex } from '../digest.js';
 import { ABI_VERSION, ReactorAbi, type AbiExports } from './abi.js';
 import { inspectReactor, type ReactorArtifact } from './artifact.js';
@@ -171,6 +172,41 @@ export async function instantiateSerial(module: WebAssembly.Module, directory?: 
   bound.abi = abi;
   wasi.initialize(instance);
   return { abi: checkVersion(abi), wasi };
+}
+
+/**
+ * Opens a reactor on first use, and again after it failed to open or stopped (a trap
+ * leaves it unusable). The returned function gives the current one.
+ */
+export function reopening(open: () => Promise<ReactorAbi>): () => Promise<ReactorAbi> {
+  let current: Promise<ReactorAbi> | undefined;
+  return async () => {
+    if (current === undefined) {
+      current = open();
+      return current;
+    }
+    const pending = current;
+    const abi = await pending.catch(() => undefined);
+    if (abi !== undefined && abi.stoppedBy === undefined) return abi;
+    // Only the first caller that sees the failure opens a new one.
+    if (current === pending) current = open();
+    return current;
+  };
+}
+
+/**
+ * The instance that `open` gives for the scan or the check of one input. One that cannot be opened is a failure of LOSAT, not of
+ * the input (UnavailableError, which the page asks again): a tab without memory for a new instance refuses it whatever the input
+ * (Chromium, 250 compressed files of 43 bytes at once: "WebAssembly.instantiate(): Out of memory: Cannot allocate Wasm memory for
+ * new instance", line WPUB, 2026-12-21). A module that could not be loaded is an UnavailableError already.
+ */
+export async function openInstance(open: () => Promise<ReactorAbi>): Promise<ReactorAbi> {
+  try {
+    return await open();
+  } catch (error) {
+    if (isUnavailable(error)) throw error;
+    throw new UnavailableError(`LOSAT could not start its engine (${failureText(error).message})`, { cause: error });
+  }
 }
 
 /**

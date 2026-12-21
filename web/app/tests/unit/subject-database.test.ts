@@ -4,9 +4,9 @@
 // Cancel, Remove and a failed run leaving the form as it was.
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { sha256Hex } from 'losat';
+import { EngineStoppedError, sha256Hex } from 'losat';
 import type { ProgramId } from 'losat/domain';
-import type { ToolRunOptions, ToolRunResult } from 'losat/ports';
+import type { InputChecker, ToolRunOptions, ToolRunResult } from 'losat/ports';
 import { Coordinator, type ToolRequest } from '../../src/application/coordinator';
 import { SearchDraft, subjectForDatabase } from '../../src/application/draft';
 import { SUBJECT_DB_NAME, SubjectDatabase } from '../../src/application/subject-database';
@@ -47,13 +47,13 @@ class FailingMakeblastdb extends FakeEngine {
   }
 }
 
-function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number) {
+function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, checker: InputChecker = new FakeInputChecker()) {
   let token = 0;
   const data = new DataService({
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
+    checker,
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
     ...(maxInputBytes === undefined ? {} : { maxInputBytes }),
@@ -231,6 +231,34 @@ describe('Make database: the makeblastdb request', () => {
       expect(ctx.requests[0]!.directory).toEqual([{ name: given.name, file: given, origin: { kind: 'picked' } }]);
       expect(ctx.draft.state.get().subjectSource).toBe('database');
       expectNoSubs(ctx);
+      // Not beside another input: one database is not made of both.
+      ctx.draft.setSubjectSource('fasta');
+      ctx.draft.addFiles('subject', [new File(['>s\nM\n'], 'small.fa')]);
+      await ctx.draft.idle();
+      expect(offerOf(ctx)).toBeUndefined();
+    }
+  });
+
+  // The records of such a subject were read, but the engine cannot hold them to search them: makeblastdb needs far less.
+  it('makes a database of a subject whose check ran out of memory: of the file itself, or of the records left in', async () => {
+    for (const [given, name] of [
+      [new File([PROTEIN], 'prot.fa'), 'prot.fa'],
+      [new File([gzipSync(PROTEIN)], 'prot.fa.gz'), 'prot.fa.gz'],
+    ] as const) {
+      const ctx = setup(new FakeEngine(), undefined, { check: () => Promise.reject(new EngineStoppedError('full', { outOfMemory: true })) });
+      ctx.draft.setProgram('blastp');
+      ctx.draft.addFiles('subject', [given]);
+      await ctx.draft.idle();
+      expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ status: 'ready', check: { state: 'error', tooLarge: true } });
+      expect(offerOf(ctx)).toMatchObject({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
+      expect(await ctx.service.make()).toBe(true);
+      expect(ctx.requests[0]!.directory).toEqual([{ name, file: given, origin: { kind: 'picked' } }]);
+      expect(ctx.draft.state.get().subjectSource).toBe('database');
+      ctx.draft.setSubjectSource('fasta');
+      ctx.draft.setIncluded('subject', 'file-1', [0], false);
+      await ctx.draft.idle();
+      expect(await ctx.service.make()).toBe(true);
+      expect(await ctx.requests[1]!.directory![0]!.file.text()).toBe(PROTEIN.slice(PROTEIN.indexOf('>p2')));
       // Not beside another input: one database is not made of both.
       ctx.draft.setSubjectSource('fasta');
       ctx.draft.addFiles('subject', [new File(['>s\nM\n'], 'small.fa')]);

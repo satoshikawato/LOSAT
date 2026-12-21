@@ -1464,7 +1464,7 @@ fn a_pssm_file_named_as_a_database_file_is_refused() {
     let (result, streams) = psiblast_run(&words, Some(&query), None);
     result.unwrap();
     assert!(files(&streams).is_empty());
-    // The taxonomy files are refused without `-db` too.
+    // Without `-db` the run reads no taxonomy file: one is a file like any other.
     let words = [
         "psiblast",
         "-query",
@@ -1480,9 +1480,17 @@ fn a_pssm_file_named_as_a_database_file_is_refused() {
         "-num_threads",
         "1",
     ];
-    let refusal = database_file_refusal("-out_pssm", &taxonomy[1]);
-    assert_eq!(validate(&words).err(), Some(refusal.clone()));
-    assert_run_refused(&words, Some(&query), &taxonomy[1], &refusal);
+    validate(&words).unwrap();
+    let (result, streams) = psiblast_run(
+        &words,
+        Some(&fasta("psiblast/q1b_gi.faa")),
+        Some(&fasta("psiblast/q1_subj_ids.faa")),
+    );
+    result.unwrap();
+    let written = files(&streams);
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].0, taxonomy[1]);
+    assert_eq!(std::fs::read(&taxonomy[1]).unwrap(), b"taxonomy");
 }
 
 /// The check of an argv takes the name of a database or taxonomy file that is not there, as on the

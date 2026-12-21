@@ -264,6 +264,22 @@ test('after one visit LOSAT opens without a network, cross-origin isolated, and 
   await again.close();
 });
 
+test('a search on several threads takes both engine modules from the kept release, also where the network does not answer', async ({ page, site }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine loads no module.');
+  site.noStore = true;
+  await open(site, page);
+  await offlineReady(page);
+  // A request for a file of the release would hold the search until the test ends.
+  for (const path of paths(releaseIn(DIST))) site.stalled.add(path);
+  site.asked.length = 0;
+  // With more than one thread, the page's first use of the engine asks for both modules together (module-loader.ts).
+  await page.getByTestId('threads').selectOption('2');
+  await search(page, 1);
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-record')).toHaveAttribute('data-threads', '2');
+  expect(site.asked.filter((path) => path !== '/release.json' && path !== SERVICE_WORKER_PATH)).toEqual([]);
+});
+
 test('another release on the site changes nothing until the user updates, which opens it whole', async ({ page, context, site, next }) => {
   const first = releaseIn(DIST);
   const second = releaseIn(next);

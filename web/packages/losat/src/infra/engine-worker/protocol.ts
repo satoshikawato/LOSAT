@@ -28,10 +28,12 @@ export interface LoaderCommand {
 }
 
 /**
- * The loader's answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then
- * fetches and compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
+ * What the loader says: that its script runs, before any command (module-loader.ts starts the next loader then); and its
+ * answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then fetches and
+ * compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
  */
 export type LoaderAnswer =
+  | { readonly type: 'started' }
   | { readonly type: 'loaded'; readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
   | { readonly type: 'checked' }
   | { readonly type: 'failed'; readonly name: string; readonly message: string };

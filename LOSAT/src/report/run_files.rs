@@ -415,10 +415,11 @@ impl RunFiles {
     ///   where the run has that file. NCBI BLAST+ 2.17.0 opens these when it first needs them, which
     ///   can be after it wrote the PSSM: with `-in_pssm` and the PSSM in `db.phr` or `db.pdb` it ends
     ///   with exit status 255 or 2, in `db.psq` with signal 11 or with a report without the hits, and
-    ///   with one in `taxdb.bti` or `taxdb.btd` its report has other names. Which files come too late depends on the query's
-    ///   source, the number of volumes and the hits, so every one is refused, also those for which
-    ///   its run is that of another name (`db.pin`). None of them ends in a number, so no `<name>.N`
-    ///   is one.
+    ///   with one in `taxdb.bti` or `taxdb.btd` its report has other names. Which files come too late
+    ///   depends on the query's source, the number of volumes and the hits, so every one is refused,
+    ///   also those for which its run is that of another name (`db.pin`). A name that no file has is
+    ///   that of a new file, as on the command line. None of these files ends in a number, so no
+    ///   `<name>.N` is one.
     /// - With `-save_each_pssm`, one whose `<name>.N` is the `-query` file
     ///   (`FileReceiver::query_files`): NCBI BLAST+ 2.17.0 empties that file in place while it still
     ///   reads the queries from it, so its later queries depend on what the PSSM writes there and on

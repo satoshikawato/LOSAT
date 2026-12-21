@@ -426,7 +426,10 @@ impl OutFile {
                 }
             },
             OutState::Made { .. } => Ok(()),
-            OutState::Failed => Err(anyhow::anyhow!("the -out file could not be made")),
+            // A call that goes on after a first attempt failed (`run::refusal_end`'s probe) meets
+            // the same error again where its run makes the file: `create_out_file`'s, which is the
+            // same for every failure of it.
+            OutState::Failed => Err(crate::cli::inaccessible("out", &self.path)),
         }
     }
 

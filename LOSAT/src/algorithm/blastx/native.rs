@@ -39,7 +39,9 @@ pub use crate::cli::{exit_on_native_error, NativeError};
 // `-db`, the archive of a query batch): a child module, so that it calls the private functions of
 // this file.
 mod run_parts;
-use run_parts::{open_database, read_subjects, ArchiveBatch, RunSetup, SubjectRead};
+use run_parts::{
+    open_database, read_subjects, ArchiveBatch, OptionHandlers, RunSetup, SubjectRead,
+};
 // The delivery of the reader batches to the loop (`BatchTake::deliver_views`): a child module, for
 // the parts of `BatchTake` it shares with the loop's take.
 mod batch_views;
@@ -354,54 +356,14 @@ fn run_inner(
     // The run keeps its output in the caller's slot: an error of NCBI's own is followed by the
     // error archive in the same output (`run`).
     let writer = output.insert(stream);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2975-2977
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2874-2886
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:110-126
-    // The formatting handler raises NCBI's errors for the formats of other programs (SAM,
-    // AIRR rearrangement, FASTA) before its warning. The deferred errors of `resolve` are
-    // those of the composition-based statistics handler and of `Validate`, which come later.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1995-1999
-    // The query options handler comes before the genetic code and formatting handlers
-    // (blastx_args.cpp:104-115). LOSAT's own refusals of option values come earlier (NCBI's
-    // argument reader, `cli::reader`, and `resolve`).
-    // The filtering handler comes before the query options handler (blastx_args.cpp:87-107):
-    // NCBI's error of `-seg` first (`local::check_filtering`).
-    super::local::check_filtering(args)?;
-    // An imported strategy's query range stands for `-query_loc`'s (`import::apply`).
-    let query_range = match args.import.as_ref().and_then(|import| import.query_range) {
-        Some(range) => Some(range),
-        None => crate::blastinput::seq_range::parse_optional_range(
-            args.query_loc.as_deref(),
-            crate::blastinput::seq_range::RangeRole::Query,
-        )?,
-    };
-    // A value that the early reading left to this handler (`EarlyFormat::Deferred`) fails here.
-    let choice = choice.at_formatting_handler(&outfmt_bytes)?;
-    app::formatting_handler_check_of_run(&choice, args.app(), Program::Blastx)?;
-    let html = app::html_links(
-        args.html,
-        args.app_request_kind(),
-        args.request_kind(),
-        args.database_name().as_deref(),
-        &[choice.number],
-    )?;
-    // The warnings of the hit list size and of an ignored -num_descriptions
-    // (`blastinput::report_counts`).
-    crate::report::archive::read::import::ImportRun::write_handler_lines(
-        args.import.as_ref(),
-        &crate::blastinput::report_counts::HandlerLines {
-            shown: warnings_of(args, choice.number),
-            saved: None,
-        },
-        &mut *stderr,
-        archive.as_ref(),
-    )?;
-    // The index arguments' error and the warnings for the options that an imported strategy
-    // replaces come after the formatting handler's (`ImportRun::after_database`).
-    crate::report::archive::read::import::ImportRun::after_database(
-        args.import.as_ref(),
-        &mut *stderr,
-    )?;
+    // The handlers of the query and formatting options, and what an imported strategy adds after
+    // them. A value that the early reading left to the formatting handler (`EarlyFormat::Deferred`)
+    // fails here.
+    let OptionHandlers {
+        choice,
+        query_range,
+        html,
+    } = OptionHandlers::run(args, &choice, &outfmt_bytes, &mut *stderr, archive.as_ref())?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-175
     let mut options = resolution.map_err(options_error)?;
     options.html = html;

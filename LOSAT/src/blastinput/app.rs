@@ -1096,12 +1096,13 @@ pub fn ncbi_refuses_format(choice: &FormatChoice, program: Program, out: Option<
 /// file or imports one (`strategy`). NCBI then reads no `-outfmt` before its option handlers: with
 /// `-export_search_strategy` the strategy file is created first and the early read is skipped (the
 /// `||` of that reference), and `-import_search_strategy` leaves `SetOptions`, which holds that
-/// read, for `SetOptionsForSavedStrategy`. So the value's error comes
-/// from the formatting handler, the last of the handlers, after the arguments' own errors in
-/// their order (`-subject` opened and `-subject_loc` read, `-query` opened, `-out` created,
-/// `-query_loc` read; line RG F/d36 review 2c B1). The program's own formatting handler reads the
-/// value again and raises it there; nothing before it can use a deferred choice (`EarlyFormat`
-/// has no number for it).
+/// read, for `SetOptionsForSavedStrategy`. So the value's error comes from the formatting handler.
+/// Without an import that is the last of the handlers, after the arguments' own errors in their
+/// order (`-subject` opened and `-subject_loc` read, `-query` opened, `-out` created, `-query_loc`
+/// read; line RG F/d36 review 2c B1), and the program's own formatting handler reads the value
+/// again and raises it there. With an import it comes before the database arguments and `-subject`
+/// (`report::archive::read::import::before_database`, which reads the value again). Nothing before
+/// the handler can use a deferred choice (`EarlyFormat` has no number for it).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
 pub fn early_format_choice(

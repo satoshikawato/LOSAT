@@ -3213,13 +3213,18 @@ fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
                 let _ = write!(lines, ",\"round\":{round}");
             }
             let row = scores.row;
+            // Each name goes out in one piece with the letters around it: a search of many
+            // subjects writes many of these short lines.
             for (name, value) in [
-                ("max_score", row.map(|row| row.max_score)),
-                ("total_score", row.map(|row| row.total_score)),
-                ("e_value", row.map(|row| row.e_value)),
-                ("percent_identity", row.map(|row| row.percent_identity)),
+                (",\"max_score\":", row.map(|row| row.max_score)),
+                (",\"total_score\":", row.map(|row| row.total_score)),
+                (",\"e_value\":", row.map(|row| row.e_value)),
+                (
+                    ",\"percent_identity\":",
+                    row.map(|row| row.percent_identity),
+                ),
             ] {
-                let _ = write!(lines, ",\"{name}\":");
+                lines.push_str(name);
                 match value {
                     Some(value) => json::number(&mut lines, value),
                     None => lines.push_str("null"),
@@ -3230,17 +3235,15 @@ fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
             lines.push_str(",\"text\":");
             match row.map(|row| row.text()) {
                 Some(text) => {
-                    let mut separator = '{';
                     for (name, value) in [
-                        ("max_score", &text.max_score),
-                        ("total_score", &text.total_score),
-                        ("query_cover", &text.query_cover),
-                        ("e_value", &text.e_value),
-                        ("percent_identity", &text.percent_identity),
+                        ("{\"max_score\":", &text.max_score),
+                        (",\"total_score\":", &text.total_score),
+                        (",\"query_cover\":", &text.query_cover),
+                        (",\"e_value\":", &text.e_value),
+                        (",\"percent_identity\":", &text.percent_identity),
                     ] {
-                        let _ = write!(lines, "{separator}\"{name}\":");
+                        lines.push_str(name);
                         json::string(&mut lines, value);
-                        separator = ',';
                     }
                     lines.push('}');
                 }

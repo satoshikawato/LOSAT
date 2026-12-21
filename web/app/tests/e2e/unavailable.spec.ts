@@ -29,6 +29,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { navigate } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
 import {
+  checked,
   described,
   fasta,
   openFiles,
@@ -392,6 +393,86 @@ test('Run LOSAT on the Masking tab reads the opened .gz again once the engine fi
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
 });
 
+/**
+ * Counts how often each of `testIds`, which the page holds now, leaves it (the function returned reads the counts): a message
+ * that goes and comes back, or an alert that is said again, is no sentence that holds.
+ */
+async function watchLeaving(page: Page, testIds: readonly string[]): Promise<() => Promise<Record<string, number>>> {
+  for (const id of testIds) await expect(page.getByTestId(id)).toHaveCount(1);
+  await page.evaluate((ids) => {
+    const left: Record<string, number> = Object.fromEntries(ids.map((id) => [id, 0]));
+    const there = new Map(ids.map((id) => [id, document.querySelector(`[data-testid="${id}"]`)]));
+    new MutationObserver(() => {
+      for (const id of ids) {
+        const now = document.querySelector(`[data-testid="${id}"]`);
+        if (there.get(id) && now !== there.get(id)) left[id]!++;
+        there.set(id, now);
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+    (globalThis as { __left?: Record<string, number> }).__left = left;
+  }, testIds);
+  return () => page.evaluate(() => (globalThis as { __left?: Record<string, number> }).__left!);
+}
+
+// The review of the messages of a press (line WPUB, 2026-12-21): the message of WindowMasker left the form as soon as LOSAT
+// was asked again, by an edit on the Masking tab or by an Example, though LOSAT was still unavailable, and did not come back.
+test('what Run LOSAT on the WindowMasker tab says stays while other parts of the page ask LOSAT again, until LOSAT answers', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  test.setTimeout(120_000);
+  const file = await engineFile(page);
+  const away = await stubExampleHost(page);
+  // The Data worker, which reads the options, has the engine file; then the file cannot be downloaded for the checks of the
+  // tool tabs (the Engine worker), the first of which is asked as the tab opens.
+  file.mode = 'pass';
+  await openSearch(page);
+  await described(page, 'search-panel', 'ready');
+  file.mode = 'fail';
+  await openToolTab(page, 'windowmasker');
+  await described(page, 'wm-panel', 'ready');
+  await page.getByTestId('wm-fasta-input').fill(QUERY);
+  await checked(page, 'wm-panel', 'unavailable');
+  const line = (await page.getByTestId('losat-unavailable').textContent())!.trim();
+  expect(line).toContain(RELOAD);
+  await page.getByTestId('wm-run-losat').click();
+  await expect(page.getByTestId('wm-message')).toHaveText(line, { timeout: 15_000 });
+  await expect(page.getByTestId('wm-run-losat')).toHaveText('Run LOSAT');
+  const left = await watchLeaving(page, ['losat-unavailable', 'wm-message']);
+
+  // The Masking tab, whose check found the same, asks for it again at an edit.
+  await openToolTab(page, 'masking');
+  await described(page, 'ms-panel', 'ready');
+  await page.getByTestId('ms-fasta-input').fill(QUERY);
+  await checked(page, 'ms-panel', 'unavailable');
+  const before = file.refused;
+  await page.getByTestId('ms-fasta-input').fill(`${QUERY}ACGT\n`);
+  await expect.poll(() => file.refused).toBeGreaterThan(before);
+  await checked(page, 'ms-panel', 'unavailable');
+  expect(await left()).toEqual({ 'losat-unavailable': 0, 'wm-message': 0 });
+
+  // An Example asks every form again: WindowMasker's check is on its way until the engine file is refused once more.
+  await page.getByTestId('tab-search').click();
+  file.mode = 'hold';
+  await page.getByTestId('example-refseq-16s-bacteria').click();
+  await expect.poll(() => file.held.length).toBeGreaterThan(0);
+  await expect(page.getByTestId('wm-argv-validation')).toHaveAttribute('data-state', 'checking');
+  expect(await left()).toEqual({ 'losat-unavailable': 0, 'wm-message': 0 });
+  file.mode = 'fail';
+  for (const route of file.held.splice(0)) await route.abort('failed');
+  await expect(page.getByTestId('example-error')).toHaveText(line, { timeout: 15_000 });
+  await checked(page, 'wm-panel', 'unavailable');
+  expect(await left()).toEqual({ 'losat-unavailable': 0, 'wm-message': 0 });
+  expect(away).toEqual([]);
+
+  // The connection is back: the next Example is loaded, and nothing says to reload the page any more.
+  file.mode = 'pass';
+  await page.getByTestId('example-refseq-16s-bacteria').click();
+  await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna', { timeout: 30_000 });
+  await checked(page, 'wm-panel', 'ok');
+  await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+  await expect(page.getByTestId('wm-message')).toHaveCount(0);
+  expect(await left()).toEqual({ 'losat-unavailable': 1, 'wm-message': 1 });
+});
+
 // The fourth review of D1 and D2, M1 (2026-11-19): while LOSAT was asked again, the Example's load had no state: the row
 // showed no Cancel, and a mode change did not end it, so 16S (8 MB) downloaded and was saved for a mode the user left.
 for (const end of ['a mode change', 'Cancel'] as const) {
@@ -425,9 +506,10 @@ for (const end of ['a mode change', 'Cancel'] as const) {
 }
 
 // W-3 of line WQA (2026-11-21): a mode pressed as LOSAT was asked again was not chosen (Firefox in CI, run 44767268395).
-// A mode change asks LOSAT again, and the alert above the tabs goes a moment later; when that came between the next
-// press and its release, the form moved up under the pointer by as much, and the release chose nothing. The page now
-// says what it said until the press ends (ui/press-hold.ts).
+// A mode change asks LOSAT again, and the alert above the tabs went a moment later (since line WPUB, 2026-12-21, it goes
+// once LOSAT has answered, not when it is asked); when that came between the next press and its release, the form moved
+// up under the pointer by as much, and the release chose nothing. The page says what it said until the press ends
+// (ui/press-hold.ts).
 test('a mode pressed as LOSAT is asked again is chosen, and the alert goes after the press', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   test.setTimeout(120_000);
@@ -446,16 +528,17 @@ test('a mode pressed as LOSAT is asked again is chosen, and the alert goes after
   const pressed = (await mode.boundingBox())!;
   await page.mouse.move(pressed.x + pressed.width / 2, pressed.y + pressed.height / 2);
   await page.mouse.down();
-  // The change to BLASTP that came before the press in CI comes during it here, and so does what it ends: the page
-  // no longer reads LOSAT as unavailable before the release.
+  // The change to BLASTP that came before the press in CI comes during it here, and so does the engine file: LOSAT
+  // answers, and the page no longer reads it as unavailable before the release.
   await page.getByTestId('program-blastp').evaluate((input: HTMLInputElement) => input.click());
+  file.mode = 'pass';
+  for (const route of file.held.splice(0)) await route.continue();
   await expect(page.locator('main')).toHaveAttribute('data-losat', 'available', { timeout: 30_000 });
+  await expect.soft(page.getByTestId('losat-unavailable'), 'the alert until the release').toBeVisible();
   expect.soft((await mode.boundingBox())!.y, 'where BLASTN is at the release').toBe(pressed.y);
   await page.mouse.up();
   await expect(mode).toBeChecked();
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
-  file.mode = 'pass';
-  for (const route of file.held.splice(0)) await route.continue();
 });
 
 // The fifth review of D1 and D2, M1 (2026-11-19): what the form asked again read as asked while it was on its way, so a

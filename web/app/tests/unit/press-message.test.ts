@@ -204,6 +204,29 @@ for (const [tab, make] of [
       expect(said.filter(({ message, page }) => message !== RELOAD || page !== ENGINE_FILE)).toEqual([]);
     });
 
+    it('stops saying to reload for an unread file as LOSAT answers that the words print the help, before the check', async () => {
+      const { deps, reads, world, fake } = toolDeps();
+      let answer: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (answer = resolve));
+      const start = async (argv: readonly string[]) => {
+        if (argv.includes('-help')) await held;
+        return fake.start(argv);
+      };
+      // No check comes in the time of the test: nothing but the answer changes the form.
+      const draft = make({ ...deps, debounceMs: 600_000, engine: { ...deps.engine, start } });
+      draft.addFastaFiles([file('a.fa.gz')]);
+      reads[0]!.fail(new UnavailableError(ENGINE_FILE));
+      await settle();
+      draft.setExtra('-help');
+      await settle();
+      expect(draft.unavailable()).toBe(ENGINE_FILE);
+      answer();
+      await until(() => draft.unavailable() === undefined);
+      expect(world.checks).toBe(0);
+      expect(await draft.submit()).toEqual({ ok: true, runIds: ['run'] });
+      expect(reads.length).toBe(1);
+    });
+
     it('names every file that was left out, the first of many', () => {
       const { deps } = toolDeps();
       const draft = make(deps);

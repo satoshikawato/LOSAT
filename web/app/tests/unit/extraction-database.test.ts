@@ -60,6 +60,55 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     return files.map((file, i) => ({ name: names[i]!.slice(names[i]!.indexOf('/') + 1), file }));
   }
 
+  /**
+   * The database `name` with the first definition line of the sequences `oids` without its IDs, as LOSAT/tests/db_search/make_idlist.py
+   * (`drop_seqids`) makes one: a header (`Blast-def-line-set`, BER) is written anew, and the index (.pin) has where each begins.
+   */
+  async function withoutFirstIds(files: readonly DirectoryFile[], name: string, oids: readonly number[]): Promise<DirectoryFile[]> {
+    type Node = { readonly tag: number; value: Uint8Array | Node[] };
+    const bytesOf = async (extension: string) => new Uint8Array(await files.find((each) => each.name === `${name}.${extension}`)!.file.arrayBuffer());
+    const [index, headers] = [await bytesOf('pin'), await bytesOf('phr')];
+    const parse = (from: number): [Node, number] => {
+      const tag = headers[from]!;
+      let length = headers[from + 1]!;
+      let at = from + 2;
+      const open = length === 0x80;
+      if (!open && length > 0x80) for (let width = length & 0x7f, i = ((length = 0), 0); i < width; i++) length = length * 256 + headers[at++]!;
+      if ((tag & 0x20) === 0) return [{ tag, value: headers.slice(at, at + length) }, at + length];
+      const [value, end]: [Node[], number] = [[], at + length];
+      while (open ? headers[at] !== 0 || headers[at + 1] !== 0 : at < end) {
+        const [node, next] = parse(at);
+        value.push(node);
+        at = next;
+      }
+      return [{ tag, value }, open ? at + 2 : at];
+    };
+    const encode = ({ tag, value }: Node): number[] => {
+      if (Array.isArray(value)) return [tag, 0x80, ...value.flatMap(encode), 0, 0];
+      return [tag, ...(value.length < 0x80 ? [value.length] : [0x82, value.length >> 8, value.length & 0xff]), ...value];
+    };
+    const view = new DataView(index.buffer);
+    let at = 12;
+    for (let i = 0; i < 3; i++) at += 4 + view.getInt32(at);
+    const count = view.getInt32(at);
+    at += 16;
+    const written: number[] = [];
+    for (let oid = 0; oid < count; oid++) {
+      const [set, end] = parse(view.getInt32(at + 4 * oid));
+      expect(end).toBe(view.getInt32(at + 4 * oid + 4));
+      if (oids.includes(oid)) {
+        const ids = ((set.value as Node[])[0]!.value as Node[]).find(({ tag }) => tag === 0xa1)!;
+        (ids.value as Node[])[0]!.value = [];
+      }
+      // The offset of this header is read above, that of the next one with the next.
+      view.setInt32(at + 4 * oid, written.length);
+      written.push(...encode(set));
+    }
+    view.setInt32(at + 4 * count, written.length);
+    const changed: Record<string, Uint8Array> = { [`${name}.pin`]: index, [`${name}.phr`]: new Uint8Array(written) };
+    return files.map((each) => (changed[each.name] === undefined ? each : { name: each.name, file: new File([changed[each.name]! as BlobPart], each.name) }));
+  }
+
   /** What a search of the database `name` of a chosen folder with these files is given (application/draft.ts). */
   async function database(name: string, kind: SequenceKind, folder: readonly DirectoryFile[]): Promise<Pick<SearchRequest, 'database' | 'files'>> {
     const discovery = await discoverBlastDatabases(folder.map(({ file }) => file as File), folder.map((each) => each.name));
@@ -175,6 +224,25 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       expect(await written(count, undefined)).toEqual(definitions.slice(0, count).map(([, title]) => title).sort());
       expect(await written(count, 'locM\nAAA00013.1\nAAA00022.1\n')).toEqual(['AAA00013.1 ten', 'AAA00022.1 second of two', 'locM mouse loc']);
     }
+  });
+
+  it('the letters and the title of a sequence whose first definition line has no ID, which the results show under its next one', async () => {
+    const query = randomLetters(seeded(33), 200, AMINO_ACIDS);
+    // The second with a stop and a gap, the third whole; the first definition line of both is without its ID.
+    const letters = [query.slice(0, 90), `${query.slice(20, 110)}*-A`, query.slice(100, 190)];
+    const definitions = ['gb|AAA00001.1| plain', 'gb|AAA00002.1| front\u0001gb|AAA00003.1| second', 'gb|AAA00004.1| before\u0001gb|AAA00005.1| after'];
+    const file = new File([letters.map((each, i) => `>${definitions[i]!}\n${each}\n`).join('')], 'in.fa');
+    const files = await withoutFirstIds(await madeOf(file, 'noid', 'protein', ['-parse_seqids']), 'noid', [1, 2]);
+    const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...(await database('noid', 'protein', files)), parameters: [['-max_hsps', '1']] });
+    const made = await session.candidates.extract({ sources: await session.sources(run.snapshot.runId), region: { kind: 'whole' } });
+    if (!made.ok) throw new Error(made.message);
+    const records = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes).split(/^>/m).slice(1);
+    const read = records.map((record) => [record.split('\n')[0]!.replace(/:1-\d+ .* hit_strand=plus/, ''), record.slice(record.indexOf('\n') + 1).replaceAll('\n', '')]);
+    expect(read.sort()).toEqual([
+      ['AAA00001.1 plain', letters[0]],
+      ['AAA00003.1 front', letters[1]],
+      ['AAA00005.1 before', letters[2]],
+    ]);
   });
 
   it('two databases with the same IDs under one alias file', async () => {

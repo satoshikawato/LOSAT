@@ -717,7 +717,7 @@ describe.skipIf(reactors === undefined)('the built reactors', () => {
 });
 
 describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the serial reactor', () => {
-  // 140,000 records: every column of the scan and of register (stream 15) but the count letters (560,000 bytes) is more
+  // 140,000 records: every column of the scan and of register (stream 16) but the count letters (560,000 bytes) is more
   // than 1 MiB, so the engine sends it in several frames (ABI v2 §5). Record i has 32 + i % 5 letters, so a column whose frames are joined out of place shows.
   const COUNT = 140_000;
   const entries = Array.from({ length: COUNT }, (_, i) => `>record_${i} description ${i}\n${'ACGT'.repeat(8)}${'A'.repeat(i % 5)}\n`);

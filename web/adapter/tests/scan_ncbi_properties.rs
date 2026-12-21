@@ -5,7 +5,7 @@
 //! Seq-id, with the loaders on) agree with the reader; the offsets agree with a reference walk
 //! (a pull-based model of NCBI's line reader over the same bytes, itself checked against the
 //! reader's records); scanning in chunks of any size gives the same result as scanning at
-//! once; and the *scan* answer (the records as columns on stream 15 with the JSON of stream 2,
+//! once; and the *scan* answer (the records as columns on stream 16 with the JSON of stream 2,
 //! rendered as the JSON of ABI version 20) is byte for byte the one written from a 256-entry count
 //! array per record, while a record keeps one count per letter it has. The letters of every record
 //! (`LetterReading`) are those of the engine's reader of the whole input, read with any others from

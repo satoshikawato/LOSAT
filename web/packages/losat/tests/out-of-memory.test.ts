@@ -1,7 +1,7 @@
 // What an instance says when an input needs more memory than there is (line WPUB, item WPUB-BIGFA, 2026-12-21): the host tells
 // it from every other failure by `isOutOfMemory`, so that LOSAT Web can say what to do with such an input. A file of very many
 // records does so below the largest input: its record table is too large for the engine's memory at 13 million reads (before ABI
-// version 21, whose answer gives the records as columns, the answer was one text, too long for a string of Chromium from about 3
+// version 22, whose answer gives the records as columns, the answer was one text, too long for a string of Chromium from about 3
 // million reads or 1.8 million proteins on).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineAllocationError, EngineCallError, EngineStoppedError, isOutOfMemory, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';

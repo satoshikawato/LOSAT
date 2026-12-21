@@ -1093,7 +1093,9 @@ pub(crate) fn pairwise_hits(
 /// which `hits` hold until `set_displayed_identities` replaces them by the display counts (the
 /// first value of `engine_counts`, without counting again). Made before that, when outfmt 0's
 /// rows or the hit records are made and the report reads them (`-sorthits`, or a `-sorthsps`
-/// above 0: `ReportSort::reads_hsp_scores`); a default report reads none and copies none.
+/// above 0: `ReportSort::reads_hsp_scores`), or the caller wants the values of the description table
+/// (`FormatObserver::subject_scores`); a default report of the command line reads none and copies
+/// none.
 pub(crate) fn seqalign_identities(hits: &[TblastxHsp]) -> Vec<u32> {
     hits.iter().map(|hsp| hsp.hit.num_ident as u32).collect()
 }

@@ -2,7 +2,7 @@ import type { FastaParserKind, FastaReader, IndexedRecord, RecordKey, SequenceKi
 import { withUnit } from './units';
 // Datasets (plan §5.2, §5.4): the record table of one source FASTA, and immutable
 // revisions of it that say which records a run uses. The record fields are those of the
-// ABI v2 *scan* response (docs/web/abi_v2.md §9; its columns, §5 stream 15), except its letter
+// ABI v2 *scan* response (docs/web/abi_v2.md §9; its columns, §5 stream 16), except its letter
 // counts: the data layer keeps of them only the kind that they suggest (DataService.indexSource).
 
 export interface DatasetRecord extends Omit<IndexedRecord, 'residue_counts'> {

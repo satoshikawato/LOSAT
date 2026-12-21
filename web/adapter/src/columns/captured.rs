@@ -1,7 +1,7 @@
 //! The record columns that this thread emitted (`emit::EMITTED`), for the adapter's own tests: the
-//! frames of stream 15 checked against the frame rules of docs/web/abi_v2.md §5, joined by field,
-//! and an answer's records rendered as the JSON of ABI version 20 (`"records":[…]`), which the
-//! tests compare with the records that the answers gave before version 21.
+//! frames of stream 16 checked against the frame rules of docs/web/abi_v2.md §5, joined by field,
+//! and an answer's records rendered as the JSON that the answers gave before ABI version 22
+//! (`"records":[…]`), the form in which the tests state the records.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use super::*;
 use crate::emit::EMITTED;
 
-/// The frames of stream 15 that this thread emitted since the last call, in order; the frames of
+/// The frames of stream 16 that this thread emitted since the last call, in order; the frames of
 /// other streams stay.
 pub fn take_frames() -> Vec<Vec<u8>> {
     EMITTED.with(|emitted| {
@@ -64,7 +64,7 @@ pub fn take() -> Captured {
 
 /// `store::register`, its answer with the records of its columns as version 20 gave them on stream
 /// 2 (`Captured::register_json`), for the tests that state the records in that form. The frames of
-/// stream 15 that this thread emitted before the call are dropped, and those of the call taken,
+/// stream 16 that this thread emitted before the call are dropped, and those of the call taken,
 /// whether it fails or not.
 pub fn register(
     program: &str,

@@ -10,7 +10,7 @@
 // reactor with 1, 2 and 4 (the host appends -num_threads, docs/web/abi_v2.md §7). A search whose
 // *start* JSON says `register_inputs` (-parse_deflines) reads its query and subject together for
 // each run's argv (`losat_web2_register_inputs`, abi_v2.md §4; line WQA's sweep, D7, 2026-11-19),
-// and the IDs that its *inputs* answer shows for the records (stream 15, `recordAnswer`) are the first two columns of
+// and the IDs that its *inputs* answer shows for the records (stream 16, `recordAnswer`) are the first two columns of
 // outfmt 6.
 //
 // The searches come from web/adapter/tools/v_abi_cases.py; where a frozen SHA-256
@@ -113,8 +113,8 @@ const DISCARD_STREAM = 9;
 // The BLAST archive (outfmt 11) that a run of a search writes besides its outputs (abi_v2.md §5, version 19).
 const ARCHIVE_STREAM = 13;
 const ARCHIVE_FORMAT = 11;
-// The records of the *scan*, *register* and *inputs* answers, as columns (abi_v2.md §5, §9, version 21).
-const RECORD_COLUMNS_STREAM = 15;
+// The records of the *scan*, *register* and *inputs* answers, as columns (abi_v2.md §5, §9, version 22).
+const RECORD_COLUMNS_STREAM = 16;
 const WITH_HITS = new Set(["blastp", "psiblast", "tblastn", "blastn", "tblastx", "blastx"]);
 
 function sha256(bytes) {
@@ -293,7 +293,7 @@ class Reactor {
     try {
       const status = e[name](...flat);
       const error = status < 0 ? this.error() : "", streams = this.take();
-      // The frames of stream 15, one emit each, which `streams` joins.
+      // The frames of stream 16, one emit each, which `streams` joins.
       return { status, error, streams, frames: this.chunks.get(RECORD_COLUMNS_STREAM) ?? [] };
     } finally {
       for (const [ptr, len] of allocations) e.losat_web2_dealloc(ptr, len);
@@ -307,7 +307,7 @@ function argvOf(words) {
   return words.map((word) => `${word}\0`).join("");
 }
 
-// The columns of stream 15 (abi_v2.md §5; version 21; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22): column
+// The columns of stream 16 (abi_v2.md §5; version 22; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22): column
 // `c` of input `n` is field `16 n + c`. Each frame is checked: a field of input 0 or 1 and a known column, values in it,
 // at most 1 MiB (but for an ID frame of one ID alone), ID frames of whole UTF-8 IDs that end with LF, numeric frames of
 // whole float64 values. Returns the bytes of each field, its frames joined in order.
@@ -316,7 +316,7 @@ const FRAME_LIMIT = 1 << 20;
 function recordFields(frames, label) {
   const parts = new Map();
   for (const frame of frames) {
-    assert.ok(frame.length > 4, `${label}: a frame of stream 15 holds values`);
+    assert.ok(frame.length > 4, `${label}: a frame of stream 16 holds values`);
     const field = frame.readUInt32LE(0), column = field % 16, values = frame.subarray(4);
     assert.ok(field < 32, `${label}: field ${field} is of input 0 or 1`);
     if (ID_COLUMNS.has(column)) {
@@ -336,7 +336,7 @@ function recordFields(frames, label) {
 }
 
 // The answer of `scan_end`, `register` or `register_inputs` (`kind` "scan", "register" or "inputs", abi_v2.md §9) in
-// the form of version 20: its JSON of stream 2 with each input's `records` made from the columns of stream 15, after the
+// the form of versions up to 21: its JSON of stream 2 with each input's `records` made from the columns of stream 16, after the
 // host's checks (a value of each column per record, as many letter counts as the last count end, at most a shown ID
 // per record, no field of another input or column) and the scan's own (a record's letters in byte order, no count 0).
 // A letter is its own key in `residue_counts` from 0x21 to 0x7e, another byte `0xNN`, as version 20 wrote them.
@@ -802,7 +802,12 @@ function withFound(shownIds, run, label) {
 }
 
 function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false) {
-  const records = (streams.get(1) || Buffer.alloc(0)).toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const objects = (stream) => (streams.get(stream) || Buffer.alloc(0)).toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const records = objects(1);
+  // Stream 15 (ABI version 21): the values of NCBI's description table, one object for each query, subject and round of the
+  // records, in the order of their first records.
+  const pairOf = ({ q_idx, s_idx, round = 0 }) => `${q_idx}:${s_idx}:${round}`;
+  assert.deepEqual(objects(15).map(pairOf), [...new Set(records.map(pairOf))], `${label}: the pairs of stream 15`);
   // A stream without bytes (a search without hits) is never emitted.
   const out6 = streams.get(6) || Buffer.alloc(0), out0 = streams.get(0) || Buffer.alloc(0);
   const rows = out6
@@ -1084,7 +1089,7 @@ function checkSurface(reactor, native) {
   assert.deepEqual(index.map((r) => [r.id, r.length]), records.map((r) => [r.id, r.length]), "scan and register agree");
   assert.equal(reactor.call("losat_web2_release", registered.status).status, 0);
   assert.equal(reactor.call("losat_web2_release", registered.status).status, -1, "a released handle is gone");
-  // The columns of stream 15 (abi_v2.md §5; version 21; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22). Many
+  // The columns of stream 16 (abi_v2.md §5; version 22; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22). Many
   // records: their IDs (1.4 MB) and letter counts (2.8 MB of float64) span several frames, and each record keeps its
   // ID, offsets, letters and counts. IDs with a byte-order mark, bytes that are not UTF-8, other letters, and none.
   // An input without records: none, and no frame.
@@ -2719,7 +2724,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 21);
+    assert.equal(own.exports.losat_web2_abi_version(), 22);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);

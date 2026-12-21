@@ -1,5 +1,5 @@
 // The records of an engine input, as the engine's index scan and `register` report them
-// (docs/web/abi_v2.md §5 stream 15, §9): the scan's as columns (`RecordColumns`), one record of them as `IndexedRecord`.
+// (docs/web/abi_v2.md §5 stream 16, §9): the scan's as columns (`RecordColumns`), one record of them as `IndexedRecord`.
 import type { InputRole, ProgramId } from './programs.js';
 
 /**
@@ -43,7 +43,7 @@ export interface IndexedRecord {
 }
 
 /**
- * The records of an index scan as columns (ABI v2 §5, stream 15, version 21): record `i` has the `i`-th value of each column,
+ * The records of an index scan as columns (ABI v2 §5, stream 16, version 22): record `i` has the `i`-th value of each column,
  * and its letter counts are `countLetters` and `countValues` from `countEnds[i - 1]` (0 for the first record) to `countEnds[i]`,
  * in byte order. Every number is an integer below 2^53. `IndexedRecord` is one record of them (`recordAt`).
  */

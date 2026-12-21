@@ -208,7 +208,7 @@ fn read_all_deflines(
 /// Reads `bytes` with the program's reader for `role`, with NCBI's data loaders on or off
 /// (`data_loaders`, the run's setting: `[BLAST] DATA_LOADERS` of its registry), checks the records
 /// against the index scan of the same bytes (plan TD-8), keeps them, writes their columns on stream
-/// 15 (`write_columns`), and returns the handle and the *register* JSON.
+/// 16 (`write_columns`), and returns the handle and the *register* JSON.
 ///
 /// The scan (`scan/ncbi.rs`, with the same reader) comes first: it fails on the reader's refusals,
 /// in the CLI's words (a first line that NCBI's data loaders would fetch as a Seq-id, a record
@@ -308,7 +308,7 @@ impl Store {
 }
 
 /// The records of one input of a *register* or *inputs* answer as the columns of `input` on stream
-/// 15 (docs/web/abi_v2.md §5, §9, version 21): each record's ID (column 0, the index scan's: the
+/// 16 (docs/web/abi_v2.md §5, §9, version 22): each record's ID (column 0, the index scan's: the
 /// title up to its first space) and length (column 1), and with `shown` (`register_inputs`) the ID
 /// that the tabular outputs show (column 8, `tabular_id`) for each record that the reader read. The
 /// records are the scan's: past a reader's error that the scan does not meet (an id under
@@ -386,7 +386,7 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> Cow<'_, str> {
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* answer of each, the query
-/// as input 0 and the subject as input 1 of the columns on stream 15, with each record's shown ID
+/// as input 0 and the subject as input 1 of the columns on stream 16, with each record's shown ID
 /// (`tabular_id`).
 ///
 /// The errors are the CLI's texts, in the CLI's order. A subject's error fails here, as the CLI
@@ -923,8 +923,8 @@ mod tests {
         assert_eq!(records("blastp", ROLE_QUERY, b";c\n\n"), r#""records":[]}"#);
     }
 
-    // The answers of version 21 (docs/web/abi_v2.md §5, §9): stream 2 gives the handle and the
-    // number of records, and the records go as columns on stream 15, field `input * 16 + column`:
+    // The answers of version 22 (docs/web/abi_v2.md §5, §9): stream 2 gives the handle and the
+    // number of records, and the records go as columns on stream 16, field `input * 16 + column`:
     // the input of `register` and the query of `register_inputs` are input 0, the subject of
     // `register_inputs` input 1. An input without records has no frame, and an input that is not
     // registered (a `-db` run's subject) has no field.

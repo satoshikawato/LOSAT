@@ -75,6 +75,7 @@ fn run_on(
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     (result.unwrap(), streams)
 }
 
@@ -106,6 +107,7 @@ fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     (result.unwrap(), streams)
 }
 
@@ -3096,6 +3098,7 @@ fn pssm_run(
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     (result.unwrap(), streams)
 }
 

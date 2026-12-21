@@ -138,8 +138,8 @@ pub fn scan_ncbi(input: &[u8], config: ReaderConfig) -> Result<Scanned, ScanErro
     scanner.finish()
 }
 
-/// Writes the *scan* answer (docs/web/abi_v2.md §9, version 21): the records as columns 0 to 7 of
-/// input 0 on stream 15 (`columns::ColumnWriter`: IDs, lengths, the three offsets, and the letter
+/// Writes the *scan* answer (docs/web/abi_v2.md §9, version 22): the records as columns 0 to 7 of
+/// input 0 on stream 16 (`columns::ColumnWriter`: IDs, lengths, the three offsets, and the letter
 /// counts as count ends, letters and values), and returns the JSON of stream 2, the number of
 /// records and the reader's error that ended them (`reader_error`, line WQA's D10, 2026-11-19).
 pub fn write_answer(scanned: &Scanned) -> Result<String, String> {

@@ -1,8 +1,9 @@
-//! The records of the *scan*, *register* and *inputs* answers as columns on stream 15
-//! (`emit::STREAM_RECORD_COLUMNS`; docs/web/abi_v2.md §5, §9, version 21; line WPUB-DB-READ, item
+//! The records of the *scan*, *register* and *inputs* answers as columns on stream 16
+//! (`emit::STREAM_RECORD_COLUMNS`; docs/web/abi_v2.md §5, §9, version 22; line WPUB-DB-READ, item
 //! WPUB-DBREAD-COLS, 2026-12-22). One writer serves the three answers: it writes each column from
-//! the records that the engine holds, through one buffer of at most `CHUNK` bytes, so that no
-//! answer is held whole in the engine's memory.
+//! the records that the engine holds, through one buffer of `CHUNK` bytes, so that no answer is
+//! held whole in the engine's memory. The buffer grows past `CHUNK` only for a frame of IDs that
+//! holds one ID alone, which may be longer.
 
 use crate::emit::{self, CHUNK, STREAM_RECORD_COLUMNS};
 
@@ -59,7 +60,8 @@ impl ColumnWriter {
             let id = id.as_ref().as_bytes();
             if id.contains(&b'\n') {
                 self.frame.clear();
-                return Err(format!("the ID of record {index} holds a line end"));
+                // Records are numbered from 1, as the host's messages number them.
+                return Err(format!("the ID of record {} holds a line end", index + 1));
             }
             self.reserve(field, id.len() + 1);
             self.frame.extend_from_slice(id);
@@ -118,7 +120,7 @@ impl ColumnWriter {
 mod tests {
     use super::*;
 
-    /// The frames that this thread emitted on stream 15 since the last call.
+    /// The frames that this thread emitted on stream 16 since the last call.
     fn frames() -> Vec<Vec<u8>> {
         captured::take_frames()
     }
@@ -247,7 +249,7 @@ mod tests {
         assert!(frames().is_empty());
         assert_eq!(
             writer.ids(0, IDS, ["a", "b\nc"]),
-            Err("the ID of record 1 holds a line end".to_string())
+            Err("the ID of record 2 holds a line end".to_string())
         );
         assert!(frames().is_empty(), "the frame being filled is dropped");
         writer.ids(0, IDS, ["a"]).unwrap();

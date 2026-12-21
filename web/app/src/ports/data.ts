@@ -7,7 +7,7 @@
 // to the Data worker itself (data-worker/gateway.ts).
 import { failureName } from 'losat/domain';
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
-import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
+import type { HspRecord, InputCheck, RunOutputSink, SubjectScores } from 'losat/ports';
 import { OVER_MAX_FASTA, type DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import { withUnit } from '../domain/units';
@@ -235,6 +235,8 @@ export interface RunStore {
    * UI thread as objects (design §10.2).
    */
   readHitTable(runId: string): Promise<HspTable>;
+  /** The values of NCBI's description table of each query and subject (and round) of a committed run's HSP records. */
+  readSubjectScores(runId: string): Promise<readonly SubjectScores[]>;
   readDiagnostics(runId: string): Promise<string>;
   deleteRun(runId: string): Promise<void>;
   /**

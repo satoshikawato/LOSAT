@@ -16,10 +16,10 @@ import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
 import type { ReaderStop, ScanResponse } from '../../ports/scan.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
-export const ABI_VERSION = 21;
+export const ABI_VERSION = 22;
 /**
  * Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end; the
- * records of register, register_inputs and scan_end go on stream 15.
+ * records of register, register_inputs and scan_end go on stream 16.
  */
 export const RESPONSE_STREAM = 2;
 /** Stream 5: the inflated bytes of inflate_chunk and inflate_end. */
@@ -55,11 +55,11 @@ export const TOOL_FILES_STREAM = 12;
 /** Stream 14: the letters of letters_chunk and letters_end, each `emit` a record's number (u32 LE), then letters of it (ABI v2 §5, version 20). */
 export const LETTERS_STREAM = 14;
 /**
- * Stream 15: the records of scan_end, register and register_inputs as columns (ABI v2 §5, version 21). Each `emit` is one frame:
+ * Stream 16: the records of scan_end, register and register_inputs as columns (ABI v2 §5, version 22). Each `emit` is one frame:
  * its field (input * 16 + column, u32 LE), then the next values of that field (`RecordFrames`).
  */
-export const RECORD_COLUMNS_STREAM = 15;
-/** The fields of an input's columns on stream 15: input 0 (the input of scan_end or register, the query of register_inputs) and input 1 (the subject of register_inputs). */
+export const RECORD_COLUMNS_STREAM = 16;
+/** The fields of an input's columns on stream 16: input 0 (the input of scan_end or register, the query of register_inputs) and input 1 (the subject of register_inputs). */
 const FIELDS_OF_INPUT = 16;
 const SUBJECT_FIELDS = FIELDS_OF_INPUT;
 const IDS = 0;
@@ -239,7 +239,7 @@ export interface RegisteredInputs {
   readonly shownIds: ShownIds;
 }
 
-/** An input of the *register* and *inputs* responses (ABI v2 §9, version 21): its records are on stream 15. */
+/** An input of the *register* and *inputs* responses (ABI v2 §9, version 22): its records are on stream 16. */
 type InputResponse = {
   handle: number;
   record_count: unknown;
@@ -266,7 +266,7 @@ export function float64Values(bytes: Uint8Array, littleEndian = LITTLE_ENDIAN): 
 }
 
 /**
- * The frames of stream 15 of one call (ABI v2 §5, version 21), copied as they come and kept by field. `keep` never throws, as it
+ * The frames of stream 16 of one call (ABI v2 §5, version 22), copied as they come and kept by field. `keep` never throws, as it
  * runs within the engine's call; a copy that the browser could not make, or a frame without its field, fails the answer when a
  * field is taken. Taking a field checks its frames and forgets them; `checkTaken` refuses the fields that the answer has no use for.
  */
@@ -375,7 +375,7 @@ function recordCount(input: { readonly record_count?: unknown }): number {
   return count;
 }
 
-/** The *scan* response (ABI v2 §9, version 21): its small JSON and the columns of input 0. */
+/** The *scan* response (ABI v2 §9, version 22): its small JSON and the columns of input 0. */
 function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop }, frames: RecordFrames): ScanResponse {
   const count = recordCount(json);
   const ids = frames.ids(IDS, count);
@@ -396,7 +396,7 @@ function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop 
   return json.reader_error === undefined ? { records } : { records, reader_error: json.reader_error };
 }
 
-/** The records of an input of a *register* or *inputs* response (ABI v2 §9, version 21), from its IDs and its lengths. */
+/** The records of an input of a *register* or *inputs* response (ABI v2 §9, version 22), from its IDs and its lengths. */
 function recordKeys(input: InputResponse, frames: RecordFrames, fields: number): readonly RecordKey[] {
   const count = recordCount(input);
   const ids = frames.ids(fields + IDS, count);
@@ -429,7 +429,7 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-/** A registered input of a *register* or *inputs* response, with its records of `fields` on stream 15. */
+/** A registered input of a *register* or *inputs* response, with its records of `fields` on stream 16. */
 function registeredInput(input: InputResponse, frames: RecordFrames, fields: number): RegisteredInput {
   return {
     handle: input.handle,
@@ -516,7 +516,7 @@ export class ReactorAbi {
   private responses: Uint8Array[] = [];
   private responseBytes = 0;
   private unheld: { readonly cause: unknown } | undefined;
-  /** The frames of records of the last call (stream 15). */
+  /** The frames of records of the last call (stream 16). */
   private frames = new RecordFrames();
   private stopped: EngineStoppedError | undefined;
 
@@ -932,7 +932,7 @@ export class ReactorAbi {
   /**
    * The stream 2 response of the last call. The adapter sends every stream in chunks of
    * at most 1 MiB (ABI v2 §5), so a large response (the *describe* of a program) arrives in several `emit` calls; the records of
-   * an input come on stream 15, not here. A response that the browser cannot hold is an EngineAllocationError. So is one longer
+   * an input come on stream 16, not here. A response that the browser cannot hold is an EngineAllocationError. So is one longer
    * than a string of the browser may be (Chromium: 536,870,888 characters; Firefox: about 2^30): Chromium's decoder gives an
    * empty text for it, Firefox's throws.
    */
@@ -958,7 +958,7 @@ export class ReactorAbi {
     }
   }
 
-  /** The stream 2 response of the last call (`response`) and its frames of records (stream 15). */
+  /** The stream 2 response of the last call (`response`) and its frames of records (stream 16). */
   private answer(): { readonly json: unknown; readonly frames: RecordFrames } {
     const frames = this.frames;
     return { json: this.response(), frames };

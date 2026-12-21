@@ -1,4 +1,4 @@
-// The records of scan_end, register and register_inputs as columns (ABI v2 §5 stream 15, §9; version 21; line WPUB-DB-READ,
+// The records of scan_end, register and register_inputs as columns (ABI v2 §5 stream 16, §9; version 22; line WPUB-DB-READ,
 // item WPUB-DBREAD-COLS, 2026-12-22): what the host takes from the frames, and the answers whose columns do not match their JSON,
 // which it refuses rather than misreading.
 import { afterEach, describe, expect, it, vi } from 'vitest';

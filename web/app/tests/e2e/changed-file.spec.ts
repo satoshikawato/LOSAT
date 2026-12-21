@@ -188,3 +188,42 @@ test('"Make database" makes no database of a file that changes while its run wai
   await expect(page.getByTestId('subject-source-database')).not.toBeChecked();
 });
 
+
+/** A FASTA text of more than one block (blocks of 8 MiB) for the page to read. */
+function overOneBlock(): string {
+  let seed = 11;
+  const base = (): string => 'ACGT'[((seed = (seed * 1103515245 + 12345) % 2147483648) >> 16) & 3]!;
+  return Array.from({ length: 9000 }, (_, i) => `>b${i}\n${Array.from({ length: 1000 }, base).join('')}\n`).join('');
+}
+
+test('a file of more than one block that only grows after it was read fails its next run and "Make database" in Firefox, and is refused in the form by Chromium and WebKit', async ({ page, browserName }, info) => {
+  await openSearch(page);
+  await paste(page, 'query', QUERY);
+  const text = overOneBlock();
+  await page.getByTestId('subject-files').setInputFiles(write(info, 'big.fa', text, 0));
+  await settled(page, 'subject');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  // Its first block stays: Firefox, which reads the file as it is now, meets the change only in the reading beside the run.
+  write(info, 'big.fa', `${text}>more\nACGTACGT\n`, 10);
+  await page.getByTestId('tab-search').click();
+  await submit(page);
+  const firefox = browserName === 'firefox';
+  if (firefox) {
+    await waitStatus(page, 2, 'failed');
+    expect(await runMessage(page, 2)).toContain(CHANGED('big.fa'));
+    await page.getByTestId('tab-search').click();
+  } else {
+    await expect(message(page)).toHaveText(`Subject FASTA: ${CHANGED('big.fa')}`);
+  }
+  await page.getByTestId('subject-source-0-make-db-button').click();
+  await expect(page.getByTestId('subject-source-0-make-db-error')).toHaveText(`Database not made: ${CHANGED('big.fa')}`, { timeout: 60_000 });
+  await expect(page.getByTestId('subject-source-database')).not.toBeChecked();
+  // In Firefox "Make database" is run 3, which fails with the sentence; Chromium and WebKit made no run after run 1. The runs
+  // are options of the results tab.
+  const last = firefox ? 3 : 1;
+  if (firefox) expect(await runMessage(page, 3)).toContain(CHANGED('big.fa'));
+  else await page.getByTestId('tab-results').click();
+  await expect(page.getByTestId(`run-${last}-option`)).toHaveCount(1);
+  await expect(page.getByTestId(`run-${last + 1}-option`)).toHaveCount(0);
+});

@@ -342,8 +342,8 @@ const origins = computed(() => {
         <h3>Runs of the candidates</h3>
         <template v-for="{ run, candidates: own } in origins" :key="run.snapshot.runId">
           <h4>
-            Run {{ run.snapshot.number }}<template v-if="run.snapshot.title">: {{ run.snapshot.title }}</template>
-            <span class="muted small">{{ formatCounted(own, 'candidate') }}</span>
+            Run {{ run.snapshot.number }}<template v-if="run.snapshot.title">: {{ run.snapshot.title }}</template
+            >&#32;<span class="muted small">{{ formatCounted(own, 'candidate') }}</span>
           </h4>
           <dl class="details-list" :data-testid="`candidate-origin-${run.snapshot.number}`">
             <dt>Mode</dt>

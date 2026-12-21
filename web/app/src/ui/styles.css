@@ -2283,7 +2283,12 @@ label.inline {
   display: grid;
   gap: 6px;
   align-items: center;
-  grid-template-columns: 24px 4ch minmax(16ch, 1fr) 17ch 7ch 9.5ch 8ch minmax(12ch, 22ch) 312px;
+  grid-template-columns: 24px 4ch minmax(16ch, 1fr) 17ch 7ch 9.5ch 9ch minmax(12ch, 22ch) 312px;
+}
+
+.candidate-grid > [data-field='run'],
+.candidate-grid > [role='columnheader']:nth-child(7) {
+  padding-left: 8px;
 }
 
 /* A second line under a value. */
@@ -2771,6 +2776,10 @@ pre.range-text > .output-chunk {
 
   .candidate-more {
     display: inline;
+  }
+
+  .candidate-grid > [data-field='run'] {
+    padding-left: 0;
   }
 
   .candidate-grid > [data-field='actions'] {

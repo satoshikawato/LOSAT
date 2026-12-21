@@ -22,7 +22,7 @@ function standIn(database: Database, refuses: (form: DatabaseForm, oids: readonl
     asked.push(`${form} ${oids.join(' ')}`);
     const words = refuses(form, oids);
     if (words !== undefined) throw new BlastdbcmdRefusal(words);
-    const text = run.sequences.map(({ oid }) => {
+    const text = run.sequences.map(({ oid, id }) => {
       const { letters, lines, definition } = database[oid]!;
       const cut = range === undefined ? letters : letters.slice(range.from - 1, range.to);
       const written = definition === undefined ? lines.map(([id, title]) => `${id} ${title}`).join('\x01') : definition;
@@ -33,6 +33,10 @@ function standIn(database: Database, refuses: (form: DatabaseForm, oids: readonl
         case 'longIds': return `>gb|${lines[0]![0]}| other title\n${cut}\n`;
         case 'titles': return lines.map(([id, title]) => `${oid} ${id} ${title === '' ? 'N/A' : title}\n`).join('');
         case 'bareTitles': return lines.map(([, title]) => `${oid} ${title === '' ? 'N/A' : title}\n`).join('');
+        case 'shownTitle': {
+          const title = lines.find(([own]) => own === id)![1];
+          return `${oid} ${title === '' ? 'N/A' : title}\n`;
+        }
       }
     }).join('');
     return Uint8Array.from(text, (letter) => letter.charCodeAt(0));
@@ -46,8 +50,9 @@ const whole = (database: Database, oids = Object.keys(database).map(Number), sho
   wanted: oids.map((oid) => ({ oid, interval: { from: 1, to: database[oid]!.letters.length } })),
 });
 
-async function read(run: DatabaseRun, output: DatabaseOutput, checkOpen = (): void => undefined) {
-  const { letters, titles } = await readDatabaseRun(run, output, checkOpen);
+/** `listed`: the search's list restricted the database (`RunRecord.databaseListApplied`). */
+async function read(run: DatabaseRun, output: DatabaseOutput, checkOpen = (): void => undefined, listed = false) {
+  const { letters, titles } = await readDatabaseRun(run, output, checkOpen, listed);
   const text = (bytes: Uint8Array): string => new TextDecoder('latin1').decode(bytes);
   return { letters: text(letters), titles: Object.fromEntries([...titles].map(([oid, title]) => [oid, text(title)])) };
 }
@@ -56,14 +61,14 @@ const plain = (oid: number): Entry => ({ letters: `MKV${'ACDEFGHIKL'[oid % 10]}`
 const many = (count: number): Database => Object.fromEntries(Array.from({ length: count }, (_, oid) => [oid, plain(oid)]));
 
 describe('the reading of a run of a database\'s sequences', () => {
-  it('asks once where the FASTA tells every title', async () => {
+  it('asks for the FASTA, then for the titles', async () => {
     const database = many(3);
     const { asked, output } = standIn(database);
     expect(await read(whole(database), output)).toEqual({ letters: 'MKVAMKVCMKVD', titles: { 0: 'title 0', 1: 'title 1', 2: 'title 2' } });
-    expect(asked).toEqual(['fasta 0 1 2']);
+    expect(asked).toEqual(['fasta 0 1 2', 'titles 0 1 2']);
   });
 
-  it('asks for the titles of those sequences alone whose definition line can have several', async () => {
+  it('takes each title from the definition line with the ID that the results show', async () => {
     const database: Database = {
       0: plain(0),
       1: { letters: 'M*', lines: [['A1.1', 'one'], ['B1.1', 'two']] },
@@ -75,7 +80,7 @@ describe('the reading of a run of a database\'s sequences', () => {
     const { asked, output } = standIn(database);
     const letters = 'MKVAM*M-MKVEMMMC';
     expect(await read(whole(database), output)).toEqual({ letters, titles: { 0: 'title 0', 1: 'one', 2: 'human', 3: 'title 3', 4: 'x >sp|bad y', 5: '' } });
-    expect(asked.splice(0)).toEqual(['fasta 0 1 2 3 4 5', 'titles 1 2 4 5']);
+    expect(asked.splice(0)).toEqual(['fasta 0 1 2 3 4 5', 'titles 0 1 2 3 4 5']);
     expect((await read(whole(database, undefined, { 1: 1, 2: 1, 5: 1 }), output)).titles).toEqual({ 0: 'title 0', 1: 'two', 2: 'mouse', 3: 'title 3', 4: 'x >sp|bad y', 5: 'ten' });
   });
 
@@ -107,6 +112,22 @@ describe('the reading of a run of a database\'s sequences', () => {
     const run = whole(database, undefined, { 5: 1 });
     expect(await read(run, output)).toEqual({ letters: 'MKVAMKVCMKVDMKVEMKVFMA', titles: { 0: 'title 0', 1: 'title 1', 2: 'title 2', 3: 'title 3', 4: 'title 4', 5: 'no ID' } });
     expect(asked).toEqual(['fasta 0 1 2 3 4 5', 'lines 0 1 2 3 4 5', 'titles 0 1 2 3 4 5', 'titles 0 1 2', 'titles 3 4 5', 'titles 3', 'titles 4 5', 'titles 4', 'titles 5', 'bareTitles 5']);
+    // Where the search's list restricted the database, NCBI shows the title of the line with the ID that the results show, the
+    // first line that the list keeps (a line without an ID is never kept).
+    const listed = standIn(database, (form, oids) => (form === 'titles' && oids.includes(5) ? 'NULL pointer' : undefined));
+    expect((await read(run, listed.output, undefined, true)).titles[5]).toBe('second');
+    expect(listed.asked.slice(-2)).toEqual(['titles 5', 'shownTitle 5']);
+  });
+
+  it('gives the title of the line with the ID, not the FASTA\'s, which joins to it a later line without an ID', async () => {
+    // blastdbcmd's FASTA writes the second line, which has no ID, after the first one's title, and refuses the accessions of
+    // the sequence; NCBI shows the first line's title with or without a list.
+    const database: Database = { ...many(2), 7: { letters: 'MA', lines: [['A7.1', 't0'], ['', 't1']], definition: 'A7.1 t0 t1' } };
+    for (const listed of [false, true]) {
+      const { asked, output } = standIn(database, (form, oids) => (form === 'titles' && oids.includes(7) ? 'NULL pointer' : undefined));
+      expect(await read(whole(database), output, undefined, listed)).toEqual({ letters: 'MKVAMKVCMA', titles: { 0: 'title 0', 1: 'title 1', 7: 't0' } });
+      expect(asked).toEqual(['fasta 0 1 7', 'titles 0 1 7', 'titles 0', 'titles 1 7', 'titles 1', 'titles 7', `${listed ? 'shownTitle' : 'bareTitles'} 7`]);
+    }
   });
 
   it('reads two sequences with one whole ID apart, which blastdbcmd refuses together', async () => {
@@ -122,6 +143,8 @@ describe('the reading of a run of a database\'s sequences', () => {
     await expect(of('fasta', 'lines')).rejects.toThrow('no lines');
     await expect(of('fasta', 'longIds')).rejects.toThrow('no longIds');
     await expect(of('fasta', 'titles', 'bareTitles')).rejects.toThrow('no bareTitles');
+    const listed = standIn(database, (form) => (form === 'titles' || form === 'shownTitle' ? `no ${form}` : undefined));
+    await expect(read(whole(database), listed.output, undefined, true)).rejects.toThrow('no shownTitle');
   });
 
   it('asks nothing more after another error than a refusal', async () => {

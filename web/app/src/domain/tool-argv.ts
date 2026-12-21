@@ -7,7 +7,7 @@ import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
 import { optionValue, splitOptions } from './argv';
 import { primaryBlastDb } from './blast-db';
 import { FILES_OUT, formatNumber } from './output-format';
-import { isSeqdbList } from './list-flags';
+import { isSeqdbList, seqdbNames } from './list-flags';
 import { writtenValue, type FieldValue, type FormValues } from './parameters';
 import {
   allMaskingParameters,
@@ -146,6 +146,19 @@ function changedOptionsCount(params: readonly ToolParameterDescription[], values
   }
   if (extra.trim() !== '') count++;
   return count;
+}
+
+/**
+ * Whether a tool's form has an option that differs from its default, or words in Additional options. Without the
+ * `description` of the tool, any value set counts.
+ */
+export function toolOptionsSet(values: FormValues, extra: string, description: ToolDescription | undefined): boolean {
+  if (extra.trim() !== '') return true;
+  return Object.entries(values).some(([flag, value]) => {
+    const param = description?.parameters.find((each) => each.flag === flag);
+    if (param !== undefined) return toolWrittenValue(param, value) !== undefined;
+    return value === true || (typeof value === 'string' && value.trim() !== '');
+  });
 }
 
 /**
@@ -447,6 +460,21 @@ export function toolOptionValue(argv: readonly string[], flag: string): string |
     }
   }
   return found;
+}
+
+/**
+ * The files of the run's directory (`fileNames`) that are a tool run's `-in`, when the share of their bytes that the run
+ * has read says how far it is (`ToolRunOptions.input`): files that the tool works through once, from the start to the end
+ * (a look at a file's start before that counts once). None otherwise: `windowmasker -mk_counts` works through its input
+ * several times, a BLAST database is read in parts, a file named twice is worked through twice, and a name that is no file
+ * of the directory (`-`, `./a.fa`) is not looked up.
+ */
+export function toolInputNames(argv: readonly string[], fileNames: ReadonlySet<string>): readonly string[] {
+  const value = toolOptionValue(argv, '-in');
+  if (value === undefined || argv.includes('-mk_counts')) return [];
+  if (toolOptionValue(argv, '-input_type') === 'blastdb' || (toolOptionValue(argv, '-infmt') ?? 'fasta') !== 'fasta') return [];
+  const names = isSeqdbList({ command: argv[0]!, flag: '-in' }) ? seqdbNames(value) : [value];
+  return new Set(names).size === names.length && names.every((name) => fileNames.has(name)) ? names : [];
 }
 
 // The engine's model of a Linux path walk (`LOSAT/src/report/run_files.rs`: `Walk`, `LINKS`, `procfs_link`, `SELF`,

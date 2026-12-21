@@ -293,6 +293,23 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
     return { draft, coordinator, data, submitted };
   }
 
+  it.each<[string, boolean, (draft: ToolDraft) => void]>([
+    ['the stage', false, (draft) => draft.setStage('mask')],
+    ['an option typed as its default', false, (draft) => draft.setField('-sformat', 'ascii')],
+    ['an option, with the name of -out that follows it', true, (draft) => draft.setField('-sformat', 'obinary')],
+    ['Additional options', true, (draft) => draft.setExtra('-mem 512')],
+    ['the name of -out', true, (draft) => draft.setOutName('custom.counts')],
+    ['the name of a database', true, (draft) => draft.setBlastDbIn('nt')],
+    ['an option of a stage that is not shown', true, (draft) => (draft.setField('-sformat', 'obinary'), draft.setStage('mask'))],
+  ])('holds options that a reload would clear after a change of %s: %s', async (_name, holds, change) => {
+    const { draft } = setupDraft();
+    await vi.waitFor(() => expect(draft.state.get().description).toBeDefined());
+    expect(draft.holdsOptions()).toBe(false);
+    change(draft);
+    expect(draft.holdsOptions()).toBe(holds);
+    expect(draft.holdsInputs()).toBe(false);
+  });
+
   it('updates default -out when -sformat changes until edited, and combines FASTA files with newline check', async () => {
     const { draft, submitted } = setupDraft();
     await new Promise((resolve) => setTimeout(resolve, 20));

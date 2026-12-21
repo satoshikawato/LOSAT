@@ -15,6 +15,8 @@ name: Auto-merge
 # - Automatic runs (workflow_run) refuse to arm auto-merge on any pull request that adds, edits,
 #   renames, or deletes files under `.github/`, or whose file list reaches GitHub's 3,000-file REST
 #   cap; a maintainer reviews workflow changes and merges or dispatches `workflow_dispatch` on main.
+#   This file looks at the files only when it turns auto-merge on: auto-merge-recheck.yml looks again
+#   after each push, and turns auto-merge off when files under `.github/` changed (Owner 2026-12-21).
 # - Fork pull requests, draft pull requests, and Dependabot pull requests targeting `main`
 #   (Owner 2026-12-05) are never armed. Dependabot version updates targeting `dev` are armed when
 #   they do not touch `.github/`.

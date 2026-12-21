@@ -6,10 +6,13 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
-# What Vite writes (the JavaScript chunks, their CSS, the worker scripts): their file names
-# carry a digest of their content, so a changed file gets a new URL and a browser may keep these
-# for good. The files of public/ keep their names, so none of them may be served immutable
-# (tests/unit/headers.test.ts; web/tools/check_web_dist.mjs checks the built site).
+# What Vite writes (the JavaScript chunks, their CSS and fonts, the worker scripts): their file
+# names carry a digest of their content, so a changed file gets a new URL and a browser may keep
+# these for good. The other files keep their names, so none of them may be served immutable
+# (tests/unit/headers.test.ts; web/tools/check_web_dist.mjs checks the built site). They need no
+# rule: Cloudflare's own Cache-Control for a static asset is `public, max-age=0, must-revalidate`,
+# with an ETag, so a browser asks again at every use. /release.json and /sw.js must stay so, or a
+# browser would learn of a new release late (web/tools/check_deploy_headers.mjs checks the live site).
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 # The engine modules, stored as gzip files (build/reactors.ts): their file names carry the

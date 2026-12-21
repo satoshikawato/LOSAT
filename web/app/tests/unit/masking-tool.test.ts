@@ -667,6 +667,24 @@ describe('MaskingDraft', () => {
     expect(draft.previewArgv()).toEqual(['segmasker', '-in', 'input.fa', '-window', '9']);
   });
 
+  it.each<[string, boolean, (draft: MaskingDraft) => void]>([
+    ['another tool', false, (draft) => draft.setTool('segmasker')],
+    ['an option typed as its default', false, (draft) => draft.setField('-window', '64')],
+    ['an option', true, (draft) => draft.setField('-window', '32')],
+    ['Additional options', true, (draft) => draft.setExtra('-parse_seqids')],
+    ['the name of -out', true, (draft) => draft.setOutName('dust.txt')],
+    ['the name of a database', true, (draft) => draft.setBlastDbIn('nt')],
+    ['an option of a tool that is not shown', true, (draft) => (draft.setField('-window', '32'), draft.setTool('segmasker'))],
+  ])('holds options that a reload would clear after a change of %s: %s', async (_name, holds, change) => {
+    const { draft } = setup();
+    draft.ensureLoaded();
+    await described(draft, 'dustmasker');
+    expect(draft.holdsOptions()).toBe(false);
+    change(draft);
+    expect(draft.holdsOptions()).toBe(holds);
+    expect(draft.holdsInputs()).toBe(false);
+  });
+
   it('queues one mask run per input: paste, files (a .gz inflated), Combined or Separate, with -out left out when empty', async () => {
     const { draft, queued } = setup();
     draft.ensureLoaded();

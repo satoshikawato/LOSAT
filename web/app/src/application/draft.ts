@@ -93,7 +93,7 @@ import {
 import { parseTaxid, type CountsOrigin } from '../domain/counts';
 import type { ExampleId } from '../domain/examples';
 import { inputLead, type InputLead } from '../domain/input-format';
-import { describedSections, formControlOf, formParameters, setFields, type FieldValue, type FormValues } from '../domain/parameters';
+import { changedFields, describedSections, formControlOf, formParameters, setFields, type FieldValue, type FormValues } from '../domain/parameters';
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
@@ -2866,6 +2866,22 @@ export function holdsInputs(state: DraftState): boolean {
     state.queryFile?.file !== undefined ||
     state.database?.discovery !== undefined ||
     state.filteringDb?.discovery !== undefined
+  );
+}
+
+/**
+ * Whether the form has options, words in Additional options or a Job Title that differ from those of a new form, in any
+ * program; of a program that is not shown, any value set counts, as the draft's state has no defaults of it.
+ */
+export function holdsOptions(state: DraftState): boolean {
+  const { program, description, values, extra, title, threads, queryFile, database } = state;
+  return (
+    title.trim() !== '' ||
+    threads !== 'auto' ||
+    queryFile.msaMasterIdx.trim() !== '' ||
+    queryFile.ignoreMsaMaster ||
+    Object.keys(database.filterValues).length + Object.keys(database.filterFiles).length > 0 ||
+    PROGRAMS.some((each) => extra[each.id].trim() !== '' || changedFields(each, values[each.id], each.id === program ? description?.parameters : undefined) > 0)
   );
 }
 

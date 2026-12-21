@@ -2,7 +2,7 @@
 //! sequences read by position.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use super::column::{self, Column, MASK_DATA_TITLE};
 use super::file::DbFile;
@@ -20,6 +20,8 @@ pub struct Volume {
     index: IndexFile,
     seq: OnceLock<DbFile>,
     hdr: OnceLock<DbFile>,
+    /// Held while one of the two files is opened (`lazy_file`).
+    opening: Mutex<()>,
     /// The definition lines a taxid or seqid list keeps (`SeqDb::restrict_taxids`,
     /// `restrict_seqids`), none without one.
     defline_rule: Option<LineRule>,
@@ -210,6 +212,7 @@ impl Volume {
             index,
             seq: OnceLock::new(),
             hdr: OnceLock::new(),
+            opening: Mutex::new(()),
             defline_rule: None,
             exclude_model: false,
             alias_lines: None,
@@ -265,6 +268,10 @@ impl Volume {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
+    /// The volume's file `ext`, opened in `slot` at its first read. The threads of a search that
+    /// read a volume first at the same time open the file once, as NCBI's do (`m_MtxSeq`,
+    /// `m_MtxHdr`): a second descriptor of it, held for a moment, would fail the search at a limit
+    /// of open files that holds each file once.
     fn lazy_file<'a>(
         &self,
         slot: &'a OnceLock<DbFile>,
@@ -273,10 +280,16 @@ impl Volume {
         if let Some(file) = slot.get() {
             return Ok(file);
         }
+        let _opening = self
+            .opening
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(file) = slot.get() {
+            return Ok(file);
+        }
         let file = DbFile::open(&with_extension(&self.base, self.index.seqtype, ext))?
             .read_in_order()
             .zero_pad_last_page();
-        // Two threads may both open the file; the first one stored is used.
         Ok(slot.get_or_init(|| file))
     }
 

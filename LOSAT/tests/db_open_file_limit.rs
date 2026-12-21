@@ -5,7 +5,9 @@
 //! made with `-parse_seqids`) one of 100; a LOSAT that kept every volume's header file open after
 //! the check of the Seq-ids (`SeqDb::has_parsed_seqids`) needed 93 and 123. The limits here lie
 //! between the two, so that a few files which the test's own process leaves to its children do not
-//! matter. NCBI is not run here.
+//! matter. A header file that does not open, past the limit or missing, ends a search with NCBI's
+//! error also where a negative seqid list makes the search itself read the header. NCBI is not run
+//! here.
 #![cfg(unix)]
 
 use std::path::Path;
@@ -43,9 +45,10 @@ fn letters(seed: u64, alphabet: &[u8], count: usize) -> String {
         .collect()
 }
 
-/// `DATABASES` databases of one sequence in folders of their own under `dir`: the last one holds
-/// the query's sequence. Returns the words of their `-db`.
-fn databases(dir: &Path, dbtype: &str, alphabet: &[u8], options: &[&str]) -> String {
+/// `DATABASES` databases of one sequence in folders of their own under `dir`: the last `hits` of
+/// them hold the query's sequence (`hit.fa`, `>hit`), the others `>other`. Returns the words of
+/// their `-db`.
+fn databases(dir: &Path, dbtype: &str, alphabet: &[u8], options: &[&str], hits: usize) -> String {
     let make = |name: &str, seed: u64| {
         let fasta = format!("{name}.fa");
         let record = format!(">{name}\n{}\n", letters(seed, alphabet, 400));
@@ -70,7 +73,11 @@ fn databases(dir: &Path, dbtype: &str, alphabet: &[u8], options: &[&str]) -> Str
     make("hit", 22);
     let names: Vec<String> = (0..DATABASES)
         .map(|at| {
-            let name = if at + 1 == DATABASES { "hit" } else { "other" };
+            let name = if at + hits >= DATABASES {
+                "hit"
+            } else {
+                "other"
+            };
             let folder = format!("d{at:02}");
             std::fs::create_dir(dir.join(&folder)).unwrap();
             for entry in std::fs::read_dir(dir).unwrap() {
@@ -89,7 +96,7 @@ fn databases(dir: &Path, dbtype: &str, alphabet: &[u8], options: &[&str]) -> Str
 /// The search of `program` over the databases under `limit` open files reports the one hit.
 fn assert_searched_under(limit: u32, program: &str, dbtype: &str, alphabet: &[u8], make: &[&str]) {
     let dir = unique_dir(&format!("db_open_file_limit_{program}"));
-    let names = databases(&dir, dbtype, alphabet, make);
+    let names = databases(&dir, dbtype, alphabet, make, 1);
     let words = [
         program,
         "-query",
@@ -111,18 +118,29 @@ fn assert_searched_under(limit: u32, program: &str, dbtype: &str, alphabet: &[u8
         );
     }
     // A limit that the index files keep and the sequence files pass: NCBI's text and exit status.
-    let run = losat(&dir, Some(45), &words);
-    assert_eq!(
-        (
-            run.status.code(),
-            String::from_utf8_lossy(&run.stderr).trim_end()
-        ),
-        (
-            Some(3),
-            "LOSAT engine error: Too many open files, please raise the open file limit"
-        ),
-        "{program}"
+    assert_fails(
+        &dir,
+        Some(45),
+        &words,
+        3,
+        &format!("engine error: {TOO_MANY}"),
     );
+}
+
+const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
+const TOO_MANY: &str = "Too many open files, please raise the open file limit";
+
+/// `losat words` in `dir` under `limit` open files ends with exit status `code` and `error` as the
+/// last line of standard error, and writes no row.
+fn assert_fails(dir: &Path, limit: Option<u32>, words: &[&str], code: i32, error: &str) {
+    let run = losat(dir, limit, words);
+    let shown = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(
+        (run.status.code(), shown.lines().last()),
+        (Some(code), Some(format!("LOSAT {error}").as_str())),
+        "{words:?}: {shown}"
+    );
+    assert!(run.stdout.is_empty(), "{words:?}");
 }
 
 #[test]
@@ -132,6 +150,83 @@ fn a_blastn_search_of_many_databases_opens_the_header_files_of_its_hits_alone() 
 
 #[test]
 fn a_blastp_search_of_many_databases_opens_the_header_files_of_its_hits_alone() {
-    let residues = b"ACDEFGHIKLMNPQRSTVWY";
-    assert_searched_under(112, "blastp", "prot", residues, &["-parse_seqids"]);
+    assert_searched_under(112, "blastp", "prot", RESIDUES, &["-parse_seqids"]);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:240-251
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
+/// With a hit in 29 of 30 databases a limit of 75 lets every index and sequence file open, and not
+/// every header file of the hits. Without a list a report reads the headers: NCBI BLAST+ 2.17.0
+/// ends with its database error, exit status 2, under limits of 64 to 93, and LOSAT with the same.
+/// Under a negative seqid list the search reads them: in the traceback (blastp) that is the same
+/// error (NCBI, which holds the list's 30 LMDB files too, gives it under 93 to 121, and under 64 to
+/// 92 the engine error of a sequence file); in the preliminary stage (tblastx) it is the engine
+/// error, exit status 3, NCBI's under 64 to 121.
+#[test]
+fn a_header_file_past_the_limit_of_open_files_is_ncbis_error() {
+    let database_error = format!("database error: {TOO_MANY}");
+    let engine_error = format!("engine error: {TOO_MANY}");
+    let list = ["-negative_seqidlist", "other.txt"];
+    for (program, dbtype, alphabet, lists, code, error) in [
+        ("blastn", "nucl", &b"ACGT"[..], &[][..], 2, &database_error),
+        ("blastp", "prot", RESIDUES, &list, 2, &database_error),
+        ("tblastx", "nucl", b"ACGT", &list, 3, &engine_error),
+    ] {
+        let dir = unique_dir(&format!("db_open_file_limit_headers_{program}"));
+        let make: &[&str] = match lists {
+            [] => &[],
+            _ => &["-parse_seqids"],
+        };
+        let names = databases(&dir, dbtype, alphabet, make, DATABASES - 1);
+        std::fs::write(dir.join("other.txt"), "other\n").unwrap();
+        let words = [program, "-query", "hit.fa", "-db", &names, "-outfmt", "6"];
+        let words = [&words[..], lists].concat();
+        for threads in ["1", "4"] {
+            let words = [&words[..], &["-num_threads", threads]].concat();
+            assert_fails(&dir, Some(75), &words, code, error);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:240-251
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
+/// A header file that is missing, read by a search under a negative seqid list: NCBI BLAST+
+/// 2.17.0's database error in the traceback (its own text, exit status 2), its engine error in the
+/// preliminary stage, the re-evaluation of an ungapped search (exit status 3).
+#[test]
+fn a_missing_header_file_under_a_negative_seqid_list_is_ncbis_error() {
+    let engine_error = "engine error: Database memory map file error";
+    for (dbtype, alphabet, extension, searches) in [
+        (
+            "prot",
+            RESIDUES,
+            "phr",
+            &[("blastp", false), ("psiblast", false)][..],
+        ),
+        (
+            "nucl",
+            b"ACGT",
+            "nhr",
+            &[("blastn", false), ("blastn", true), ("tblastx", true)],
+        ),
+    ] {
+        let dir = unique_dir(&format!("db_open_file_limit_missing_{dbtype}"));
+        let names = databases(&dir, dbtype, alphabet, &["-parse_seqids"], 1);
+        std::fs::write(dir.join("other.txt"), "other\n").unwrap();
+        let header = format!("d{:02}/hit.{extension}", DATABASES - 1);
+        std::fs::remove_file(dir.join(&header)).unwrap();
+        for &(program, preliminary) in searches {
+            let words = [program, "-query", "hit.fa", "-db", &names, "-outfmt", "6"];
+            let mut words = [&words[..], &["-negative_seqidlist", "other.txt"]].concat();
+            if program == "blastn" && preliminary {
+                words.push("-ungapped");
+            }
+            if preliminary {
+                assert_fails(&dir, None, &words, 3, engine_error);
+            } else {
+                let error = format!("database error: Error: File ({header}) not found.");
+                assert_fails(&dir, None, &words, 2, &error);
+            }
+        }
+    }
 }

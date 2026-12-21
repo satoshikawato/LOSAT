@@ -77,7 +77,7 @@ struct UngappedStage<'a> {
     database: &'a database::BlastnDatabase,
     excluded: Option<crate::algorithm::common::database::FetchExcluded<'a>>,
     /// The first error of reading a database sequence again (`BlastnDatabase::with_blastna`) or of
-    /// its fetch (`database::fetch_refusal`): the one of the smallest ordinal stays.
+    /// its fetch (`database::prelim_fetch_refusal`): the one of the smallest ordinal stays.
     error: std::sync::Mutex<Option<(u32, anyhow::Error)>>,
 }
 
@@ -416,7 +416,7 @@ impl SubjectPasses<'_> {
     /// (`stage.excluded`) loses its HSPs unread; any other is read again, unpacked (BLASTNA), and
     /// re-evaluated there with the word cutoffs and spaces it was searched with (`self.prelim_batch`:
     /// the batch's, or `special_subject`'s copy with the subject's own). A read error, or a header
-    /// that the fetch cannot read (`database::fetch_refusal`), goes to `stage.error` (the one of the
+    /// that the fetch cannot read (`database::prelim_fetch_refusal`), goes to `stage.error` (the one of the
     /// smallest ordinal stays) and the sequence has no HSPs.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1480,1490-1493
@@ -447,7 +447,7 @@ impl SubjectPasses<'_> {
         let excluded = match stage.excluded.as_ref() {
             Some(excluded) => excluded
                 .excludes(ordinal)
-                .map_err(|error| database::fetch_refusal(stage.database, (ordinal, error))),
+                .map_err(|error| database::prelim_fetch_refusal(stage.database, (ordinal, error))),
             None => Ok(false),
         };
         let finished = excluded.and_then(|excluded| {

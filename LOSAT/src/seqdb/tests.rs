@@ -3851,6 +3851,47 @@ fn has_parsed_seqids_leaves_no_header_file_open() {
         assert_eq!(db.has_parsed_seqids().unwrap(), parsed, "{name}");
         assert_eq!(open_headers(), [last.as_str()], "{name}");
     }
+    // The answer is kept: without its header file a volume counts as one without parsed Seq-ids
+    // where it is asked first, and a database that was asked before answers as before.
+    let path = dir.join("prot_ids_v4").to_str().unwrap().to_string();
+    let asked = SeqDb::open(&path, SeqType::Protein).unwrap();
+    assert!(asked.has_parsed_seqids().unwrap());
+    std::fs::remove_file(dir.join("prot_ids_v4.phr")).unwrap();
+    assert!(asked.has_parsed_seqids().unwrap());
+    let unasked = SeqDb::open(&path, SeqType::Protein).unwrap();
+    assert!(!unasked.has_parsed_seqids().unwrap());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
+/// Threads that read a volume first at the same time open its header file once, and its sequence
+/// file once (`Volume::lazy_file`): a search with threads needs no higher limit of open files than
+/// one without.
+#[cfg(target_os = "linux")]
+#[test]
+fn threads_that_read_a_volume_first_open_its_files_once() {
+    const THREADS: usize = 4;
+    let dir = temp_dir("open-once");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    let name = dir.join("prot_v4").to_str().unwrap().to_string();
+    let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+    let read_header = || db.deflines(0).map(|_| ());
+    let read_sequence = || db.volumes()[0].open_sequence_file();
+    let reads: [(&str, &(dyn Fn() -> Result<(), SeqDbError> + Sync)); 2] =
+        [("phr", &read_header), ("psq", &read_sequence)];
+    for (extension, read) in reads {
+        let file = ncbi_dir(&dir).join(format!("prot_v4.{extension}"));
+        file::refused_reads::watch(&file);
+        let start = std::sync::Barrier::new(THREADS);
+        std::thread::scope(|scope| {
+            for _ in 0..THREADS {
+                scope.spawn(|| {
+                    start.wait();
+                    read().unwrap();
+                });
+            }
+        });
+        assert_eq!(file::refused_reads::openings(&file), Some(1), "{extension}");
+    }
 }
 
 /// Opens a database as a search program would and prints what a program

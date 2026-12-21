@@ -2452,7 +2452,8 @@ impl<'a> FetchExcluded<'a> {
     pub(crate) fn refusal_at(db: &SeqDb, ordinal: u32, program: &str) -> anyhow::Error {
         match db.line_read(ordinal) {
             Err(error) => Self::refusal((ordinal, read_error(db, ordinal, error)), program),
-            // Not met: the reader keeps no state between two reads of a header.
+            // Not met: the reader keeps no state of a read that failed, and a search closes no
+            // file of its database, so that a file which did not open does not open now.
             Ok(_) => FetchRefusal(
                 refusal(
                     &format!(
@@ -2468,10 +2469,18 @@ impl<'a> FetchExcluded<'a> {
         }
     }
 
-    /// LOSAT's refusal (in `program`'s name) of a search whose fetch of `ordinal` cannot read
-    /// its header (`error`), where NCBI's search fails (`FetchRefusal`); a header file whose
-    /// bytes the system does not give keeps its own words (`losat_reader_error`).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
+    /// The error of a search whose traceback or redo fetches `ordinal` and cannot read its header
+    /// (`error`), where NCBI's search fails: NCBI's own error where the header file does not open
+    /// (missing, without permission, past the limit of open files), which no catch of the
+    /// traceback stage takes (`database_error`, exit status 2); else LOSAT's refusal, in
+    /// `program`'s name (`FetchRefusal`), where a header file whose bytes the system does not
+    /// give keeps its own words (`losat_reader_error`). A fetch of the preliminary stage has
+    /// `preliminary_refusal`.
     pub(crate) fn refusal((ordinal, error): (u32, SeqDbError), program: &str) -> anyhow::Error {
+        if error.ncbi_message().is_some() {
+            return database_error(error, program);
+        }
         if error.is_unreadable() {
             return FetchRefusal(losat_reader_error(&error, program)).into();
         }
@@ -2492,6 +2501,18 @@ impl<'a> FetchExcluded<'a> {
             .to_string(),
         )
         .into()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:240-251
+    /// `refusal` of a fetch that the preliminary stage makes, the ungapped re-evaluation's of a
+    /// subject with HSPs (`-ungapped` of blastn and tblastn, tblastx): NCBI's own error is the
+    /// engine error that `CLocalBlast` makes of each `CSeqDBException` there
+    /// (`search_read_error`, exit status 3).
+    pub(crate) fn preliminary_refusal(failed: (u32, SeqDbError), program: &str) -> anyhow::Error {
+        if failed.1.ncbi_message().is_some() {
+            return batch_read_error(search_read_error(failed.1, program));
+        }
+        Self::refusal(failed, program)
     }
 }
 

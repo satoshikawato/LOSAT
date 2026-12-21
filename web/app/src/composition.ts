@@ -5,7 +5,7 @@ import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type Runtim
 import type { EngineGateway, ToolEngine } from 'losat/ports';
 import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
-import { Availability, SUPPORT_STATUS } from './application/availability';
+import { Availability } from './application/availability';
 import { BlastFormatterDraft } from './application/blast-formatter-draft';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
@@ -187,18 +187,6 @@ export function createApp(options: AppOptions = {}): App {
     describe: (program) => engine.describe(program),
     describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,
-    // The support table loads apart from the page's first code; the page says when it could not.
-    verification: () =>
-      import('./verification-table').then(
-        (module) => {
-          availability.partLoaded(SUPPORT_STATUS);
-          return module.VERIFICATION_TABLE;
-        },
-        (error: unknown) => {
-          availability.partMissing(SUPPORT_STATUS);
-          throw error;
-        },
-      ),
   });
   const attention = new Attention({
     page: browserPage,

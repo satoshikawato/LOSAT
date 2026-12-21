@@ -1988,7 +1988,7 @@ label.inline {
   background: var(--panel);
 }
 
-.verification-badge {
+.development-build {
   font-size: 0.82em;
   font-weight: 500;
   padding: 2px 10px;
@@ -1996,23 +1996,6 @@ label.inline {
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
-}
-
-.verification-badge[data-level='certified'] {
-  color: var(--ok);
-  background: var(--ok-bg);
-  border-color: #8fd6bf;
-}
-
-.verification-badge[data-level='outside'] {
-  color: var(--warn-fg);
-  background: var(--warn-bg);
-  border-color: var(--warn-line);
-}
-
-.verification ul {
-  margin: 4px 0 8px;
-  padding-left: 20px;
 }
 
 .hits-view h3 {

@@ -210,16 +210,20 @@ export interface RunInputs {
   /** The files that the form has for the run's options (its lists too) and that are the ones that the run read. */
   readonly files: ReadonlySet<File>;
   /**
-   * The WindowMasker counts that the run read: those that the browser keeps for its taxonomy ID, else the form's counts file or
-   * the run's own; undefined where none of them has the run's bytes any more.
+   * The WindowMasker counts that the run read: those that the browser keeps for its taxonomy ID, with their origin, else the
+   * form's counts file or the run's own; undefined where none of them has the run's bytes any more.
    */
-  readonly counts?: File;
+  readonly counts?: Pick<SavedCountsFile, 'file'> & Partial<SavedCountsFile>;
   /** The inputs of the form that this was decided for (`inputsOf`). */
   readonly of: readonly unknown[];
 }
 
 /** `run`: the settings are those of a run ("Edit Search"), and `inputs` what `inputsFor` decided about its inputs. */
-export type ApplyOptions = { readonly maxThreads: number } & (
+export type ApplyOptions = {
+  readonly maxThreads: number;
+  /** The taxonomy ID whose WindowMasker counts are being downloaded (`CountsLoader.downloading`). */
+  readonly downloading?: number | undefined;
+} & (
   | { readonly run?: never; readonly inputs?: never }
   | { readonly run: RunSnapshot; readonly inputs: RunInputs }
 );
@@ -1882,19 +1886,19 @@ export class SearchDraft {
   }
 
   /** The WindowMasker counts of a run, where they are still to be had (`RunInputs.counts`). */
-  private async countsOf({ program, windowMasker: of }: RunSnapshot, read: CountsUse | undefined): Promise<File | undefined> {
+  private async countsOf({ program, windowMasker: of }: RunSnapshot, read: CountsUse | undefined): Promise<RunInputs['counts']> {
     if (of === undefined) return undefined;
     const isRead = async (file: File) => (await ifReadable(() => isRunCounts(file, of, read, this.deps.digest))) === true;
     const { counts, files } = this.state.get();
     if (of.origin !== undefined) {
       const kept = counts[of.origin.taxid];
-      if (kept === undefined || kept.file === of.file || isRunOrigin(kept.origin, of.origin)) return kept?.file;
+      if (kept === undefined || kept.file === of.file || isRunOrigin(kept.origin, of.origin)) return kept;
       // Downloaded or made anew: the same counts if the bytes are the same.
-      return read !== undefined && (await isRead(kept.file)) ? kept.file : undefined;
+      return (await isRead(kept.file)) ? kept : undefined;
     }
     const own = of.file instanceof File ? of.file : new File([of.file], of.name, { lastModified: of.lastModified });
     for (const file of new Set([files[program][WINDOW_MASKER_FLAG], own])) {
-      if (file !== undefined && isRunName(file.name, of.name) && (await isRead(file))) return file;
+      if (file !== undefined && isRunName(file.name, of.name) && (await isRead(file))) return { file };
     }
     return undefined;
   }
@@ -1923,8 +1927,8 @@ export class SearchDraft {
     const read = sources.flatMap((source) => readBy(source, parser, sources.length === 1) ?? []);
     if (read.length < sources.length) return false;
     const searched = readSources(read);
-    // Nor does one whose every record is left out, though it has as many bytes as an empty file.
-    if (read.some((source) => source.excluded.length > 0 && includedOf(source).length === 0)) return false;
+    // Nor can one start with every record left out, though they have as many bytes as an empty file.
+    if (read.every(isLeftOut)) return false;
     // A file after one that the reader ends the input in is not read: the run did not have it.
     if (searched.length < sources.length) return false;
     // Sources joined have a line end between them where one has none at its end.
@@ -2468,7 +2472,7 @@ export class SearchDraft {
         return { message, short: message };
       }
     }
-    if (draft.sources.every((source) => includedOf(source).length === 0 && (source.base?.records.length ?? 0) > 0)) {
+    if (draft.sources.every(isLeftOut)) {
       const message = `Every ${title} record is excluded.`;
       return { message, short: message };
     }
@@ -2514,9 +2518,7 @@ export class SearchDraft {
     const usable = draft.sources.filter((source) => source.status === 'ready');
     if (draft.mode === 'separate' && usable.length > 1) {
       // A source whose records are all excluded has nothing to search alone.
-      return usable
-        .filter((source) => includedOf(source).length > 0 || (source.base?.records.length ?? 0) === 0)
-        .map((source) => [source]);
+      return usable.filter((source) => !isLeftOut(source)).map((source) => [source]);
     }
     return usable.length === 0 ? [] : [usable];
   }
@@ -3435,6 +3437,11 @@ function withoutReadPercent(source: DraftSource): DraftSource {
 /** The included records of a ready source. */
 export function includedOf(source: DraftSource): readonly DatasetRecord[] {
   return source.base === undefined ? [] : includedRecords({ ...source.base, excluded: source.excluded });
+}
+
+/** Whether the source has records and none of them is included. */
+function isLeftOut(source: DraftSource): boolean {
+  return includedOf(source).length === 0 && (source.base?.records.length ?? 0) > 0;
 }
 
 /**

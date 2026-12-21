@@ -1,7 +1,7 @@
 // Whether a file or a database that the form has is the one that a run read ("Edit Search", its question). A run keeps what
 // tells its files, not the files: a file that the page reads whole by its bytes; WindowMasker counts, over 700 MB for human, by
 // their size, their time and their ends; a database, whose files are not read for it, by the size and the time of each.
-import { countsEnds, type CountsUse } from 'losat/domain';
+import { countsEnds, type CountsFile, type CountsUse } from 'losat/domain';
 import { normalizeRunPath, type BlastDbDiscovery } from './blast-db';
 import type { CountsOrigin } from './counts';
 
@@ -41,18 +41,19 @@ export function isRunFile(mark: FileMark, of: Pick<FileMark, 'name' | 'sha256'>)
 /**
  * Whether `file`, as it is on the disk now, has the WindowMasker counts that a run read. As the engine tells the counts that it
  * holds from another file, the size, the time and the ends tell them; the file is read whole only where its time alone differs,
- * as that of a copy does. `read` is what the engine says of the run's counts once the run has completed; of another run only the
- * file that it was given is known. Rejects where the browser cannot read the file any more.
+ * as that of a copy does. `read` is what the engine says of the run's counts once the run has completed. Of another run the ends
+ * at "Run LOSAT" are known (`of`) and the whole file is not, so a copy with another time counts as another file. Rejects where
+ * the browser cannot read the file any more.
  */
 export async function isRunCounts(
   file: File,
-  of: { readonly file: Blob; readonly size: number; readonly lastModified: number },
+  of: Pick<CountsFile, 'file' | 'size' | 'lastModified'> & Pick<CountsUse, 'ends'>,
   read: Pick<CountsUse, 'sha256' | 'ends'> | undefined,
   digest: (bytes: Uint8Array) => Promise<string>,
 ): Promise<boolean> {
   // Firefox gives the size and the time that a file had when it was chosen: its ends are read in any case.
   const ends = await digest(await countsEnds(file));
-  if (file.size !== of.size || (read !== undefined && ends !== read.ends)) return false;
+  if (file.size !== of.size || ends !== (read ?? of).ends) return false;
   if (file === of.file || file.lastModified === of.lastModified) return true;
   return read !== undefined && (await markOf(file, digest)).sha256 === read.sha256;
 }

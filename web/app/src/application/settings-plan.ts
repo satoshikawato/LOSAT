@@ -16,19 +16,17 @@ import { seqdbNames } from '../domain/list-flags';
 import { describedSections, normalizeBooleanDefault, type FieldValue, type FormValues } from '../domain/parameters';
 import { programById, querySourcesOf, sequenceKind } from '../domain/programs';
 import type { RegionText } from '../domain/region';
-import type { DatabaseSnapshot } from '../domain/run';
-import { isRunDatabase } from '../domain/run-file';
+import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
+import { isRunDatabase, isRunOrigin } from '../domain/run-file';
 import { cutText, readOptions, type ArgvOption, type SearchSettings } from '../domain/settings-file';
 import { CONFFILE_FLAG, STRATEGY_FLAG } from './conffile';
-import type { ApplyOptions, DatabasePickDraft, DraftState, QuerySource, SubjectSource } from './draft';
+import type { ApplyOptions, DatabasePickDraft, DraftState, QuerySource, RunInputs, SavedCountsFile, SubjectSource } from './draft';
 
 const FILE_QUERY: Readonly<Record<string, Exclude<QuerySource, 'fasta'>>> = { '-in_pssm': 'pssm', '-in_msa': 'msa' };
 const CHOOSE_FILE = 'choose the file';
 const CHOOSE_DATABASE = 'choose the database';
-/** Of a taxonomy ID: the browser keeps no counts for it any more, or others. */
-const COUNTS_GONE = 'its counts are no longer kept';
-/** The reasons that end once the form has a file, a database or an ID for the option (`LeftOut.toChoose`). */
-const TO_CHOOSE: readonly string[] = [CHOOSE_FILE, CHOOSE_DATABASE, COUNTS_GONE];
+/** Of a taxonomy ID: the browser keeps no counts for it any more, or others than those that the run read. */
+const countsGone = ({ number }: RunSnapshot): string => `the counts of Run ${number} are no longer kept`;
 const MSA_MASTER = '-msa_master_idx';
 const MSA_IGNORE = '-ignore_msa_master';
 /** The options that every program reads and the engine's `describe` does not list, and whether they take a value. */
@@ -79,7 +77,9 @@ export function planSettings(
   state: DraftState,
   options: ApplyOptions,
 ): SettingsPlan {
-  const { run, inputs, maxThreads } = options;
+  const { run, inputs, maxThreads, downloading } = options;
+  /** The reasons that end once the form has a file, a database or an ID for the option (`LeftOut.toChoose`). */
+  const toChoose = [CHOOSE_FILE, CHOOSE_DATABASE, ...(run === undefined ? [] : [countsGone(run)])];
   const program = programById(settings.program);
   const grammar = new Map(description.parameters.map((parameter) => [parameter.flag, parameter.takesValue]));
   const takesValue = (flag: string) => grammar.get(flag) ?? UNDESCRIBED[flag];
@@ -176,7 +176,7 @@ export function planSettings(
       if (field.kind === 'flag') values[flag] = true;
       else if (field.kind === 'file') {
         const file = state.files[settings.program][flag];
-        const held = flag === WINDOW_MASKER_FLAG && run?.windowMasker !== undefined ? inputs?.counts : isNamed(file, text) ? file : undefined;
+        const held = flag === WINDOW_MASKER_FLAG && run?.windowMasker !== undefined ? inputs?.counts?.file : isNamed(file, text) ? file : undefined;
         if (held === undefined) {
           // As with a list: "Run LOSAT" of a run's search waits for the file.
           if (run !== undefined) values[flag] = true;
@@ -185,11 +185,12 @@ export function planSettings(
         files[flag] = held;
         values[flag] = held.name;
       } else if (flag === WINDOW_MASKER_TAXID_FLAG && run?.windowMasker?.origin !== undefined) {
-        const kept = state.counts[run.windowMasker.origin.taxid]?.file;
-        if (kept === undefined || kept !== inputs?.counts) {
-          // The box waits for an ID: the counts that it has then are the user's choice.
-          values[flag] = true;
-          return COUNTS_GONE;
+        const { taxid } = run.windowMasker.origin;
+        if (!isSameCopy(state.counts[taxid], inputs?.counts)) {
+          // The box waits for an ID: the counts that it has then are the user's choice. So is a download of the run's ID that
+          // runs: it stops when the box has another ID or none (CountsLine), and "Run LOSAT" waits for it.
+          values[flag] = downloading === taxid ? text : true;
+          return countsGone(run);
         }
         values[flag] = text;
       } else if (field.kind === 'database') {
@@ -241,7 +242,7 @@ export function planSettings(
     seen.add(option.flag);
     if (why === undefined) continue;
     const text = `${cutText(shellWords(option.words))} (${why})`;
-    notApplied.push(TO_CHOOSE.includes(why) ? { text, toChoose: option.flag } : { text });
+    notApplied.push(toChoose.includes(why) ? { text, toChoose: option.flag } : { text });
   }
   const threads = settings.threads === 'auto' || settings.threads <= maxThreads ? settings.threads : 'auto';
   if (threads !== settings.threads) notApplied.push({ text: `${settings.threads} threads (this browser has ${maxThreads})` });
@@ -272,6 +273,14 @@ export function planSettings(
 /** Whether the file has the name that an option gives, as the run's argv does (`normalizeRunPath`). */
 function isNamed(file: File | undefined, name: string): boolean {
   return file !== undefined && (file.name === name || normalizeRunPath(file.name) === name);
+}
+
+/**
+ * Whether the browser still keeps, for a taxonomy ID, the copy that `inputsFor` took for the run's. While the question is open
+ * the page can open the same copy anew, as another File.
+ */
+function isSameCopy(kept: SavedCountsFile | undefined, of: RunInputs['counts']): boolean {
+  return kept !== undefined && of !== undefined && (kept.file === of.file || (of.origin !== undefined && isRunOrigin(kept.origin, of.origin)));
 }
 
 /** Whether the files chosen have the database; for a run, whether they are the files that it searched. */

@@ -125,17 +125,18 @@ export function createApp(options: AppOptions = {}): App {
     databaseMemory: browserDatabaseMemory(),
     now: () => performance.now(),
   });
-  const searchSettings = new SearchSettingsFiles({
-    draft,
-    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
-    downloader,
-    maxThreads: () => threadLimit(navigator.hardwareConcurrency),
-  });
   const counts = new CountsLoader({
     downloader: new BrowserCountsDownloader({ store: data }),
     store: data,
     draft,
     changes: browserCountsChanges(),
+  });
+  const searchSettings = new SearchSettingsFiles({
+    draft,
+    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
+    downloader,
+    maxThreads: () => threadLimit(navigator.hardwareConcurrency),
+    downloading: () => counts.downloading(),
   });
   const subjectDatabase = new SubjectDatabase({
     draft,

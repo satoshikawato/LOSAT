@@ -1665,6 +1665,16 @@ describe('the saved counts of a taxonomy ID, held by the runs that read them', (
       reason: 'counts',
       message: 'The saved counts for 562 were replaced or removed after they were chosen. Run again.',
     });
+    // Or refuses with an error of the browser.
+    const gone = countsFile();
+    const refused = new Blob([]);
+    refused.arrayBuffer = () => Promise.reject(new Error('The requested file could not be read'));
+    Object.defineProperty(gone, 'slice', { value: () => refused });
+    expect(await coordinator.enqueue(counted(gone))).toEqual({
+      ok: false,
+      reason: 'counts',
+      message: 'The saved counts for 562 were replaced or removed after they were chosen. Run again.',
+    });
     expect(await held()).toBe(0);
     expect(coordinator.state.get().runs).toHaveLength(0);
 

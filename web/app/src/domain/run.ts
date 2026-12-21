@@ -66,6 +66,11 @@ export interface InputSnapshot {
  * run does (the file of a taxonomy ID is kept by the browser, and the run reads it from there).
  */
 export interface CountsSnapshot extends CountsFile {
+  /**
+   * Lower-case hex SHA-256 of the ends of the file (`countsEnds`) at "Run LOSAT". Until the run has completed only this tells the
+   * file from one that changed on the disk: Firefox keeps the old size and time of such a file.
+   */
+  readonly ends: string;
   /** For `-window_masker_taxid`: where the file was downloaded from. */
   readonly origin?: CountsOrigin;
 }

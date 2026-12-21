@@ -13,6 +13,7 @@
 // included records with their IDs and lengths, which the engine checks at `register`.
 import {
   ARCHIVE_STREAM,
+  countsEnds,
   failureText,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
@@ -45,6 +46,7 @@ import {
   type ValidationResult,
 } from 'losat/ports';
 import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv } from '../domain/argv';
+import { changedFileMessage } from '../domain/chosen-file';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
 import {
   archiveFileName,
@@ -63,6 +65,7 @@ import {
 } from '../domain/output-format';
 import {
   isTerminal,
+  type CountsSnapshot,
   type DatabaseSnapshot,
   type InputPart,
   type InputSnapshot,
@@ -684,19 +687,8 @@ export class Coordinator {
         return { ok: false, reason: 'argv', message: failureSentence(error) };
       }
       const title = request.title?.trim();
-      // The run reads the file under the name that its argv gives the option.
-      const taxid = parseTaxid(optionValue(argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
-      const name = optionValue(argv, WINDOW_MASKER_FLAG) ?? (taxid === undefined ? undefined : countsName(taxid));
-      const windowMasker =
-        request.windowMasker === undefined || name === undefined
-          ? undefined
-          : Object.freeze({
-              name,
-              file: request.windowMasker,
-              size: request.windowMasker.size,
-              lastModified: request.windowMasker.lastModified,
-              ...(taxid === undefined || request.windowMaskerOrigin?.taxid !== taxid ? {} : { origin: request.windowMaskerOrigin }),
-            });
+      const windowMasker = await this.countsSnapshot(request, argv);
+      if (windowMasker !== undefined && 'refused' in windowMasker) return windowMasker.refused;
       snapshots.push(
         Object.freeze({
           runId: this.deps.newRunId(),
@@ -746,6 +738,37 @@ export class Coordinator {
     }
     this.pump();
     return { ok: true, runIds: numbered.map((snapshot) => snapshot.runId) };
+  }
+
+  /** The WindowMasker counts of a run, with their ends as they are now, or why it cannot be queued: the browser reads the file no more. */
+  private async countsSnapshot(
+    { windowMasker: file, windowMaskerOrigin: from }: SearchRequest,
+    argv: readonly string[],
+  ): Promise<CountsSnapshot | { readonly refused: EnqueueAllResult } | undefined> {
+    // The run reads the file under the name that its argv gives the option.
+    const taxid = parseTaxid(optionValue(argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
+    const name = optionValue(argv, WINDOW_MASKER_FLAG) ?? (taxid === undefined ? undefined : countsName(taxid));
+    if (file === undefined || name === undefined) return undefined;
+    const origin = taxid === undefined || from?.taxid !== taxid ? undefined : from;
+    let ends: Uint8Array;
+    try {
+      ends = await countsEnds(file);
+    } catch {
+      return {
+        refused:
+          origin === undefined
+            ? { ok: false, reason: 'argv', message: changedFileMessage(file.name) }
+            : { ok: false, reason: 'counts', message: replacedCounts(origin.taxid) },
+      };
+    }
+    return Object.freeze({
+      name,
+      file,
+      size: file.size,
+      lastModified: file.lastModified,
+      ends: await this.deps.digest(ends),
+      ...(origin === undefined ? {} : { origin }),
+    });
   }
 
   /**
@@ -1302,7 +1325,7 @@ export class Coordinator {
       const release = await locks.holdShared(taxid);
       if (release === undefined) return refuse(`The saved counts for ${taxid} are being written or removed. Run again when that ends.`);
       taken.push({ runId, release });
-      if (!(await readable(file))) return refuse(`The saved counts for ${taxid} were replaced or removed after they were chosen. Run again.`);
+      if (!(await readable(file))) return refuse(replacedCounts(taxid));
     }
     for (const { runId, release } of taken) {
       const before = this.countsHolds.get(runId);
@@ -1879,6 +1902,11 @@ function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => 
 /** Why the engine could not check the options of a request: a part of LOSAT that is unavailable is said as the page says it. */
 function uncheckedOptions(error: unknown): string {
   return isUnavailable(error) ? failureSentence(error) : `The options could not be checked: ${failureText(error).message}`;
+}
+
+/** Why a run cannot read the saved counts that it was given for a taxonomy ID. */
+function replacedCounts(taxid: number): string {
+  return `The saved counts for ${taxid} were replaced or removed after they were chosen. Run again.`;
 }
 
 /**

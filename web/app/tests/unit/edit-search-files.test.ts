@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { chosenFor, givenOptions } from '../../src/application/draft';
 import { COUNTS_EDGE_BYTES } from 'losat/domain';
 import type { CountsOrigin } from '../../src/domain/counts';
-import type { RunSnapshot } from '../../src/domain/run';
+import type { RunSnapshot, RunStatus } from '../../src/domain/run';
 import { fasta, folderFile, settingsForm, type SettingsForm, type SettingsFormOptions } from './support/settings-form';
 
 const Q = '>q1\nACGTACGTACGTACGTACGTACGTACGT\n';
@@ -377,24 +377,61 @@ describe(`Edit Search of a run with ${COUNTS}`, () => {
     expect(chosen(form, COUNTS)).toBe(copy);
   });
 
-  it('tells the file of a run that has not ended by its name, size and time', async () => {
+  /** "Run LOSAT" with the file, whose run is left as it is in the state `status`. */
+  const leftIn = async (form: SettingsForm, status: RunStatus, mine: File): Promise<RunSnapshot> => {
+    form.draft.setTitle('first');
+    await form.draft.idle();
+    if (status === 'failed') form.engine.run = () => Promise.reject(new Error('out of memory'));
+    else form.engine.run = () => new Promise(() => undefined);
+    if (status === 'queued') await form.draft.submit();
+    form.draft.setFile(COUNTS, mine);
+    await form.draft.idle();
+    const runId = (await form.draft.submit()).runIds![0]!;
+    const view = () => form.coordinator.state.get().runs.find(({ snapshot }) => snapshot.runId === runId)!;
+    if (status === 'cancelled') form.coordinator.cancel(runId);
+    await vi.waitFor(() => expect(view().status).toBe(status));
+    return view().snapshot as RunSnapshot;
+  };
+
+  it.each<RunStatus>(['queued', 'preparing', 'failed', 'cancelled'])(
+    'tells the file of a run that is %s by its name, its size, its time and its ends at "Run LOSAT"',
+    async (status) => {
+      const form = nucleotide();
+      const mine = file('1111');
+      const run = await leftIn(form, status, mine);
+      const asked = { ...ASKED, text: `Loaded Run ${run.number}.` };
+      const again = file('1111');
+      form.draft.setFile(COUNTS, again);
+      cannotBeRead(mine);
+      await edit(form, run);
+      expect(message(form)).toBeUndefined();
+      expect(chosen(form, COUNTS)).toBe(again);
+      for (const other of [file('2222'), file('1111', 'c.obinary', T + 1000), file('11111'), file('1111', 'd.obinary')]) {
+        form.draft.setFile(COUNTS, other);
+        await edit(form, run);
+        expect(message(form)).toMatchObject(asked);
+        expect(chosen(form, COUNTS)).toBeUndefined();
+      }
+      // The file of the run itself, which the browser reads as it is now.
+      changesTo(mine, '2222');
+      form.draft.setFile(COUNTS, mine);
+      await edit(form, run);
+      expect(message(form)).toMatchObject(asked);
+      expect(chosen(form, COUNTS)).toBeUndefined();
+    },
+  );
+
+  it('does not start a search with a file that the browser reads no more, and says what to do', async () => {
     const form = nucleotide();
     const mine = file('1111');
     form.draft.setFile(COUNTS, mine);
-    form.engine.run = () => Promise.reject(new Error('out of memory'));
-    const run = await search(form, 'first');
-    expect(form.coordinator.state.get().runs[0]).toMatchObject({ status: 'failed' });
-    const again = file('1111');
-    form.draft.setFile(COUNTS, again);
+    await form.draft.idle();
     cannotBeRead(mine);
-    await edit(form, run);
-    expect(message(form)).toBeUndefined();
-    expect(chosen(form, COUNTS)).toBe(again);
-    for (const other of [file('1111', 'c.obinary', T + 1000), file('11111'), file('1111', 'd.obinary')]) {
-      form.draft.setFile(COUNTS, other);
-      await edit(form, run);
-      expect(message(form)).toMatchObject(ASKED);
-    }
+    expect(await form.draft.submit()).toEqual({
+      ok: false,
+      message: 'The file c.obinary was changed, moved or deleted after it was chosen. Choose it again.',
+    });
+    expect(form.coordinator.state.get().runs).toHaveLength(0);
   });
 });
 
@@ -408,8 +445,8 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
   };
   const OCTOBER = 'Thu, 01 Oct 2026 08:00:00 GMT';
   const DECEMBER = 'Fri, 11 Dec 2026 08:00:00 GMT';
-  const searched = async (origin: CountsOrigin) => {
-    const form = nucleotide();
+  const searched = async (origin: CountsOrigin, options?: SettingsFormOptions) => {
+    const form = nucleotide(options);
     keeps(form, '1111', origin);
     form.draft.setRepeats('taxid');
     form.draft.setTaxid('562');
@@ -454,7 +491,7 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     const { form, run } = await searched(origin);
     change(form);
     await edit(form, run);
-    expect(message(form)).toEqual({ kind: 'partial', from: 'run', text: 'Loaded Run 1.', notApplied: [`${COUNTS_ID} 562 (its counts are no longer kept)`] });
+    expect(message(form)).toEqual({ kind: 'partial', from: 'run', text: 'Loaded Run 1.', notApplied: [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`] });
     await form.draft.idle();
     expect(form.draft.readiness()).toBe('Enter a taxonomy ID.');
     expect(await form.draft.submit()).toEqual({ ok: false, message: 'Enter a taxonomy ID.' });
@@ -465,18 +502,65 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     expect(message(form)).toBeUndefined();
   });
 
-  it('says it where the counts are replaced while Edit Search asks about the inputs', async () => {
-    const { form, run } = await searched(downloaded(OCTOBER));
+  it('leaves the taxonomy ID in the box while its counts are being downloaded, and says that those of the run are gone', async () => {
+    let downloading: number | undefined;
+    const { form, run } = await searched(downloaded(OCTOBER), { downloading: () => downloading });
+    form.draft.setCounts(562, undefined);
+    downloading = 562;
+    const boxes: unknown[] = [];
+    const stop = form.draft.state.subscribe(({ values }) => boxes.push(values.blastn[COUNTS_ID]));
+    await edit(form, run);
+    stop();
+    // The box never has another ID, or none, on the way: either would stop the download.
+    expect(new Set(boxes)).toEqual(new Set(['562']));
+    const gone = { kind: 'partial', from: 'run', text: 'Loaded Run 1.', notApplied: [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`] };
+    expect(message(form)).toEqual(gone);
+    await form.draft.idle();
+    expect(await form.draft.submit()).toEqual({ ok: false, message: 'Download the counts for 562.' });
+
+    // The download ends: the search can start, and what was said of the run stays true.
+    const before = form.draft.state.get();
+    keeps(form, '2222', downloaded(DECEMBER));
+    form.files.given([], givenOptions(before, form.draft.state.get()));
+    expect(message(form)).toEqual(gone);
+    expect(form.draft.readiness()).toBeUndefined();
+
+    // A download of another ID is not one of the run's.
+    form.draft.setCounts(562, undefined);
+    downloading = 9606;
+    await edit(form, run);
+    expect(form.draft.state.get().values.blastn[COUNTS_ID]).toBe(true);
+  });
+
+  /** "Edit Search" and "Replace", with `meanwhile` before the answer. */
+  const editWhile = async (form: SettingsForm, run: RunSnapshot, meanwhile: () => void) => {
     form.draft.addFiles('query', [fasta('new.fasta', '>n\nACGTACGTAAAACCCC\n')]);
     await form.draft.idle();
     const stop = form.files.state.subscribe(({ question }) => {
       if (question === undefined) return;
       stop();
-      keeps(form, '2222', downloaded(DECEMBER));
+      meanwhile();
       queueMicrotask(() => form.files.answer(true));
     });
     expect(await form.files.edit(run)).toBe(true);
-    expect(message(form)).toMatchObject({ notApplied: [`${COUNTS_ID} 562 (its counts are no longer kept)`] });
+  };
+
+  it('keeps the counts where the page opens the same copy again while Edit Search asks about the inputs', async () => {
+    const { form, run } = await searched(downloaded(OCTOBER));
+    await editWhile(form, run, () => keeps(form, '1111', downloaded(OCTOBER)));
+    expect(message(form)).toBeUndefined();
+    expect(form.draft.state.get().values.blastn[COUNTS_ID]).toBe('562');
+    // So with a copy that was downloaded anew with the bytes of the run's.
+    keeps(form, '1111', downloaded(DECEMBER));
+    await editWhile(form, run, () => keeps(form, '1111', downloaded(DECEMBER)));
+    expect(message(form)).toBeUndefined();
+    expect(form.draft.state.get().values.blastn[COUNTS_ID]).toBe('562');
+  });
+
+  it('says it where the counts are replaced while Edit Search asks about the inputs', async () => {
+    const { form, run } = await searched(downloaded(OCTOBER));
+    await editWhile(form, run, () => keeps(form, '2222', downloaded(DECEMBER)));
+    expect(message(form)).toMatchObject({ notApplied: [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`] });
   });
 });
 

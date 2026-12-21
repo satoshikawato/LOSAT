@@ -250,7 +250,7 @@ describe('the draft and the counts of a taxonomy ID', () => {
     if (isToolRun(run0)) throw new Error('expected search run');
     const snapshot = run0.snapshot;
     expect(snapshot.argv.slice(-2)).toEqual(['-window_masker_taxid', '9606']);
-    expect(snapshot.windowMasker).toEqual({ name: 'windowmasker/9606/wmasker.obinary', file: counts, size: 5000, lastModified: 1_760_000_000_000, origin });
+    expect(snapshot.windowMasker).toEqual({ name: 'windowmasker/9606/wmasker.obinary', file: counts, size: 5000, lastModified: 1_760_000_000_000, ends: await sha256Hex(COUNTS.bytes), origin });
     await runEnd(coordinator, coordinator.state.get().runs[0]!.snapshot.runId);
     const finished = coordinator.state.get().runs[0]!;
     if (isToolRun(finished)) throw new Error('expected search run');
@@ -695,6 +695,7 @@ describe('CountsLoader', () => {
     loader.download(12345);
     await loader.idle();
     expect(loader.state.get().load).toEqual({ taxid: 12345, progress: { state: 'failed', message: 'ftp.ncbi.nlm.nih.gov has no WindowMasker counts for 12345.' } });
+    expect(loader.downloading()).toBeUndefined();
     downloader.next = { ok: false, reason: 'refused', status: 500 };
     loader.download(HUMAN);
     await loader.idle();
@@ -1136,11 +1137,16 @@ describe('CountsLoader', () => {
   });
 
   it('marks the progress that Cancel keeps as stopped, so that the line shows no Cancel that would do nothing', async () => {
+    const loads: Array<readonly [true | undefined, number | undefined]> = [];
     const { loader, startAndStop, expectNoLoad } = setupStoppedDownload();
+    expect(loader.downloading()).toBeUndefined();
+    loader.state.subscribe(({ load }) => load !== undefined && loads.push([load.stopped, loader.downloading()]));
     const release = await startAndStop();
     try {
       const kept = loader.state.get().load;
       expect(kept).toMatchObject({ taxid: HUMAN, progress: { state: 'downloading' }, stopped: true });
+      // "Edit Search" asks for the ID of a download that runs, and not of one that was stopped.
+      expect(new Set(loads.map(String))).toEqual(new Set([`,${HUMAN}`, 'true,']));
       // Cancel again (another ID in the box, or the line leaves) changes nothing until the read-back.
       loader.cancel();
       expect(loader.state.get().load).toBe(kept);

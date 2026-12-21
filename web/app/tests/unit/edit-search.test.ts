@@ -980,6 +980,33 @@ describe('the question of Edit Search', () => {
     expect(names(form, 'query')).toEqual(['empty.fasta']);
   });
 
+  it.each<[string, readonly string[]]>([
+    ['the first', ['a.fasta', 'b.fasta']],
+    ['the last', ['b.fasta', 'a.fasta']],
+  ])('is not asked for two files that were searched together with every record of %s left out', async (_, order) => {
+    const { form } = await searched();
+    replace(form, 'query', ...order.map((name) => fasta(name, name === 'a.fasta' ? '>a\nACGTACGTACGTACGTACGTACGTAAAA\n' : Q)));
+    form.draft.setMode('query', 'combined');
+    await form.draft.idle();
+    const left = form.sources('query').find(({ name }) => name === 'a.fasta')!;
+    form.draft.setIncluded('query', left.key, [0], false);
+    await form.draft.idle();
+    const [run] = await form.search();
+    const sources = form.sources('query');
+    let questions = 0;
+    const stop = form.files.state.subscribe(({ question }) => {
+      if (question === undefined) return;
+      questions += 1;
+      queueMicrotask(() => form.files.answer(true));
+    });
+    expect(await form.files.edit(run!)).toBe(true);
+    stop();
+    expect(questions).toBe(0);
+    expect(message(form)).toBeUndefined();
+    expect(form.sources('query')).toEqual(sources);
+    expect((await form.search())[0]!.query.sha256).toBe(run!.query.sha256);
+  });
+
   it('leaves the form as it is where a part of LOSAT fails while the inputs are compared', async () => {
     const { form, run } = await searched();
     replace(form, 'query', fasta('q.fasta', '>q1\nACGTACGTACGTACGTACGTACGTAAAA\n'));

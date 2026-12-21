@@ -692,7 +692,7 @@ test('Edit Search says that the WindowMasker counts of the run are no longer kep
   await editSearch(page, 1);
   await expect(page.getByTestId('job-title')).toHaveValue('October');
   await expect(message(page)).toContainText('Loaded Run 1.');
-  await expect(page.getByTestId('settings-not-applied').getByRole('listitem')).toHaveText(['-window_masker_taxid 562 (its counts are no longer kept)']);
+  await expect(page.getByTestId('settings-not-applied').getByRole('listitem')).toHaveText(['-window_masker_taxid 562 (the counts of Run 1 are no longer kept)']);
   await expect(page.getByTestId('param-window_masker_db')).toBeChecked();
   await expect(taxid).toHaveValue('');
   await look(page, 'counts-gone', 'settings-message');

@@ -260,6 +260,12 @@ export class CountsLoader {
     this.update({ load: stopped });
   }
 
+  /** The taxonomy ID whose counts are on their way, from the press of "Download" or "Continue" until they are saved, or it stops. */
+  downloading(): number | undefined {
+    const { load } = this.state.get();
+    return load === undefined || load.stopped === true || load.progress.state === 'failed' ? undefined : load.taxid;
+  }
+
   /** Removes the saved copy of a taxonomy ID, here and in the other tabs. */
   async delete(taxid: number): Promise<void> {
     if (this.state.get().load?.taxid === taxid) this.cancel();

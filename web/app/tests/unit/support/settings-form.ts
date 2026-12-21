@@ -23,6 +23,8 @@ export interface SettingsFormOptions {
   readonly validate?: (argv: readonly string[], file?: { readonly name: string; readonly file: Blob }) => ValidationResult | undefined;
   readonly start?: (argv: readonly string[]) => StartResult | undefined;
   readonly maxThreads?: number;
+  /** The taxonomy ID whose WindowMasker counts are being downloaded. */
+  readonly downloading?: () => number | undefined;
 }
 
 export function settingsForm(options: SettingsFormOptions = {}) {
@@ -84,6 +86,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
     runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
     downloader: { save: (name, bytes, mime) => void saved.push({ name, bytes, mime }) },
     maxThreads: () => options.maxThreads ?? 8,
+    downloading: () => options.downloading?.(),
   });
 
   /** "Save settings": the file that the browser saves. */

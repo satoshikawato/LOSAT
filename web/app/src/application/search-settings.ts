@@ -63,6 +63,8 @@ export interface SearchSettingsDeps {
   readonly downloader: Pick<Downloader, 'save'>;
   /** The most threads that the form offers in this browser (`threadLimit`). */
   readonly maxThreads: () => number;
+  /** The taxonomy ID whose WindowMasker counts are being downloaded, which "Edit Search" leaves alone (`CountsLoader.downloading`). */
+  readonly downloading: () => number | undefined;
 }
 
 export class SearchSettingsFiles {
@@ -127,6 +129,7 @@ export class SearchSettingsFiles {
     const work = this.work('run', failed, async () => {
       const applied = await this.deps.draft.applySettings(settingsOfArgv(run.program, run.argv, run.requestedThreads), {
         maxThreads: this.deps.maxThreads(),
+        downloading: this.deps.downloading(),
         run,
         inputs,
       });

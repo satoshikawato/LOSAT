@@ -22,10 +22,10 @@ import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecords } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
-import { showSupportBadge } from '../domain/verification';
 import { useStore } from './useStore';
 import AlignmentsView from './AlignmentsView.vue';
 import CommandText from './CommandText.vue';
+import DevelopmentBuild from './DevelopmentBuild.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import FormatProgress from './FormatProgress.vue';
@@ -44,7 +44,6 @@ import { vScrollFocus } from './scroll-focus';
 import SubjectTable from './SubjectTable.vue';
 import TabList from './TabList.vue';
 import ToolRunView from './ToolRunView.vue';
-import VerificationBadge from './VerificationBadge.vue';
 
 export type ResultsView = 'hits' | 'outputs' | 'details';
 
@@ -415,11 +414,11 @@ function clearFilters(): void {
             <dt>Tool</dt>
             <dd class="results-program">
               <span data-testid="results-program">{{ toolRunTitle(selectedTool.snapshot.tool, selectedTool.snapshot.stage) }}</span>
-              <VerificationBadge v-if="state.toolBadge && showSupportBadge(state.toolBadge)" :badge="state.toolBadge" compact @details="toolSection = 'details'" />
+              <DevelopmentBuild :run="selectedTool" compact @details="toolSection = 'details'" />
             </dd>
             <dt>Options</dt>
             <dd class="run-inputs" data-testid="results-run-options">
-              <CommandText :words="selectedTool.snapshot.argv.slice(1)" :takes-value="state.grammar?.takesValue" />
+              <CommandText :words="selectedTool.snapshot.argv.slice(1)" :takes-value="state.takesValue" />
               <template v-if="selectedTool.snapshot.group">
                 · group run {{ selectedTool.snapshot.group.position }} of {{ selectedTool.snapshot.group.size }}
               </template>
@@ -427,14 +426,13 @@ function clearFilters(): void {
           </template>
           <template v-else-if="selectedSearch">
             <dt>Mode</dt>
-            <!-- data-level: the run's support level, which the badge shows only when it is not Supported (tests). -->
-            <dd class="results-program" data-testid="results-mode" :data-level="loaded?.badge?.level">
+            <dd class="results-program" data-testid="results-mode">
               <span data-testid="results-program">{{ programText }}</span>
-              <VerificationBadge v-if="loaded?.badge && showSupportBadge(loaded.badge)" :badge="loaded.badge" compact @details="view = 'details'" />
+              <DevelopmentBuild v-if="loaded" :run="loaded.run" compact @details="view = 'details'" />
             </dd>
             <dt>Options</dt>
             <dd class="run-inputs" data-testid="results-run-options">
-              <CommandText v-if="options(selectedSearch).length > 0" :words="options(selectedSearch)" :takes-value="state.grammar?.takesValue" />
+              <CommandText v-if="options(selectedSearch).length > 0" :words="options(selectedSearch)" :takes-value="state.takesValue" />
               <template v-else>defaults</template>
               <template v-if="selectedSearch.snapshot.group">
                 · group run {{ selectedSearch.snapshot.group.position }} of {{ selectedSearch.snapshot.group.size }}
@@ -561,8 +559,7 @@ function clearFilters(): void {
         :coordinator="coordinator"
         :run="state.toolRun"
         :counts="counts"
-        :badge="state.toolBadge"
-        :takes-value="state.grammar?.takesValue"
+        :takes-value="state.takesValue"
         @use-in-blastn="emit('use-in-blastn', $event)"
         @use-taxid-in-blastn="emit('use-taxid-in-blastn', $event)"
         @mask-with-counts="emit('mask-with-counts', $event)"

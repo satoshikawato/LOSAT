@@ -446,9 +446,29 @@ export class Coordinator {
     return turn;
   }
 
-  /** Whether a search or tool run is currently executing on the Engine worker. */
+  /** Whether a search, a tool run or the self-test (`withEngine`) has the engine. */
   isBusy(): boolean {
     return this.active !== undefined;
+  }
+
+  /**
+   * Runs `task` with the engine to itself: the self-test (application/self-test.ts), which is no run, so that nothing of it
+   * is in `AppState`. It has the engine as a run has it (`active`): what is asked meanwhile waits in the queue, and starts
+   * when it ends. False, and nothing runs, while anything has the engine or waits for it: whatever its kind, a job waits
+   * only behind an active one (`pump`). The end of the Data worker aborts `stop`, as it ends a run (`dataWorkerEnded`).
+   */
+  async withEngine(stop: AbortController, task: () => Promise<void>): Promise<boolean> {
+    if (this.isBusy()) return false;
+    this.active = this.deps.newRunId();
+    this.stopActive = (error) => stop.abort(error);
+    try {
+      await task();
+    } finally {
+      this.stopActive = undefined;
+      this.active = undefined;
+      this.pump();
+    }
+    return true;
   }
 
   private async enqueueToolInTurn(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {

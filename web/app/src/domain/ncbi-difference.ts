@@ -1,5 +1,5 @@
 import type { ProgramId } from 'losat/domain';
-import { optionValue } from './argv';
+import { decompressions, optionValue, type PlainNames } from './argv';
 
 /**
  * Whether NCBI BLAST+ refuses the argv of a search that LOSAT runs, so that no command of BLAST+ can be shown for it: the
@@ -11,12 +11,14 @@ export function refusedByNcbi(program: ProgramId, argv: readonly string[]): bool
 }
 
 /**
- * What Run details say under BLAST+'s command of a search whose files are compressed, which the command names as they are
- * after they are decompressed; undefined for a search without such a file.
+ * What Run details say under BLAST+'s command of a search whose files are compressed: which file to decompress to which
+ * name, the names that the command reads (`decompressions`); undefined for a search without such a file. A file that is
+ * both query and subject is named once.
  */
-export function decompressNote(inputs: ReadonlyArray<{ readonly name: string; readonly plainName?: string }>): string | undefined {
-  const names = [...new Set(inputs.filter((input) => input.plainName !== undefined).map((input) => input.name))];
-  return names.length === 0 ? undefined : `NCBI BLAST+ does not read compressed files: decompress ${names.join(' and ')} first.`;
+export function decompressNote(argv: readonly string[], plainNames: PlainNames): string | undefined {
+  const pairs = new Map(decompressions(argv, plainNames).map(({ name, to }) => [name, to]));
+  const said = [...pairs].map(([name, to]) => `${name} to ${to}`);
+  return said.length === 0 ? undefined : `NCBI BLAST+ does not read compressed files: decompress ${said.join(' and ')} first.`;
 }
 
 /**

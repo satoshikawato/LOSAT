@@ -347,11 +347,20 @@ describe('approvedDifference', () => {
 });
 
 describe('decompressNote', () => {
-  it('names each compressed file once, and says nothing of a search without one', () => {
-    expect(decompressNote([{ name: 'q.fa' }, { name: 's.fa' }])).toBeUndefined();
-    expect(decompressNote([{ name: 'q.fa.gz', plainName: 'q.fa' }, { name: 's.fa' }])).toBe('NCBI BLAST+ does not read compressed files: decompress q.fa.gz first.');
-    expect(decompressNote([{ name: 'q.fa.gz', plainName: 'q.fa' }, { name: 's.fa.zst', plainName: 's.fa' }])).toMatch(/: decompress q\.fa\.gz and s\.fa\.zst first\.$/);
-    expect(decompressNote([{ name: 'q.fa.gz', plainName: 'q.fa' }, { name: 'q.fa.gz', plainName: 'q.fa' }])).toMatch(/: decompress q\.fa\.gz first\.$/);
+  const argv = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-evalue', '1'];
+  it('says which compressed file to decompress to which name, each file once, and nothing of a search without one', () => {
+    expect(decompressNote(argv('q.fa', 's.fa'), {})).toBeUndefined();
+    expect(decompressNote(argv('q.fa.gz', 's.fa'), { query: 'q.fa' })).toBe('NCBI BLAST+ does not read compressed files: decompress q.fa.gz to q.fa first.');
+    expect(decompressNote(argv('q.fa.gz', 's.fa.zst'), { query: 'q.fa', subject: 's.fa' })).toMatch(/: decompress q\.fa\.gz to q\.fa and s\.fa\.zst to s\.fa first\.$/);
+    expect(decompressNote(argv('q.fa.gz', 'q.fa.gz'), { query: 'q.fa', subject: 'q.fa' })).toMatch(/: decompress q\.fa\.gz to q\.fa first\.$/);
+    // REV-NCBICMD1 N1: `zstd -d Q.FA.ZST` stops at the suffix and `bunzip2 Q.FA.BZ2` writes Q.FA.BZ2.out: the name is said.
+    expect(decompressNote(argv('Q.FA.ZST', 's.fa.bz2'), { query: 'Q.FA', subject: 's.fa' })).toMatch(/: decompress Q\.FA\.ZST to Q\.FA and s\.fa\.bz2 to s\.fa first\.$/);
+  });
+
+  it("names the file that the command reads where the decompressed name is the other input's (REV-NCBICMD1 S1)", () => {
+    // gunzip leaves x.fa.gz compressed beside the subject x.fa ("already exists"), and BLAST+ searched the subject against itself.
+    expect(decompressNote(argv('x.fa.gz', 'x.fa'), { query: 'x.fa' })).toMatch(/: decompress x\.fa\.gz to x_1\.fa first\.$/);
+    expect(decompressNote(argv('x.fa.gz', 'x.fa.zst'), { query: 'x.fa', subject: 'x.fa' })).toMatch(/: decompress x\.fa\.gz to x\.fa and x\.fa\.zst to x_1\.fa first\.$/);
   });
 });
 

@@ -237,22 +237,73 @@ export function commandWords(argv: readonly string[], output: StoredOutput, env?
   return [...envWords(env), 'losat', ...outputArgv(argv, output)];
 }
 
+/** The names that a search's compressed inputs have once decompressed (`InputSnapshot.plainName`), by role. */
+export interface PlainNames {
+  readonly query?: string | undefined;
+  readonly subject?: string | undefined;
+}
+
+/** A compressed input of a search and the name that NCBI BLAST+'s command reads it under, once decompressed to it. */
+export interface Decompression {
+  readonly role: 'query' | 'subject';
+  /** The file as the user gave it (`q.fa.gz`), the argv's word. */
+  readonly name: string;
+  /** The name to decompress it to (`q.fa`). */
+  readonly to: string;
+}
+
+/** buildArgv's layout: [program, '-query'|'-in_pssm'|'-in_msa', name, '-subject'|'-db', name, ...]. */
+const NAME_AT = { query: 2, subject: 4 } as const;
+
+/**
+ * What NCBI BLAST+'s command of a search reads its compressed inputs as (BLAST+ does not read a compressed file): each is
+ * decompressed to the name that it has without its suffix (`plainNames`), unless another word of the argv has that name (the
+ * other input as given, a -logfile), or the other input is decompressed to it: then two files would meet under one name,
+ * and BLAST+ would read the wrong one (REV-NCBICMD1 S1: `-query x.fa.gz -subject x.fa`). Such a file gets the first free
+ * name with `_1`, `_2`, … before its extension (`x_1.fa`). Names are compared without case, as on macOS and Windows. A
+ * query and a subject of one name are one file, decompressed once.
+ */
+export function decompressions(argv: readonly string[], plainNames: PlainNames): readonly Decompression[] {
+  const found: Decompression[] = [];
+  for (const role of ['query', 'subject'] as const) {
+    const plain = plainNames[role];
+    if (plain === undefined) continue;
+    const at = NAME_AT[role];
+    const name = argv[at]!;
+    const same = found.find((other) => other.name === name);
+    if (same !== undefined) {
+      found.push({ role, name, to: same.to });
+      continue;
+    }
+    const taken = new Set([...argv.filter((_, index) => index !== at), ...found.map((other) => other.to)].map(fileNameKey));
+    found.push({ role, name, to: freeName(plain, taken) });
+  }
+  return found;
+}
+
+/** A file name as a file system that ignores case (and Unicode's forms) compares it. */
+function fileNameKey(name: string): string {
+  return name.normalize('NFC').toLowerCase();
+}
+
+/** `name`, or the first of `name_1`, `name_2`, … (before the extension) that is not in `taken` (`fileNameKey`). */
+function freeName(name: string, taken: ReadonlySet<string>): string {
+  const dot = name.lastIndexOf('.');
+  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  let free = name;
+  for (let n = 1; taken.has(fileNameKey(free)); n++) free = `${stem}_${n}${extension}`;
+  return free;
+}
+
 /**
  * The words of NCBI BLAST+'s command for the search of `commandWords`: the same words without `losat`. No word is left
  * out: the engine reads the options of BLAST+ 2.17.0's own descriptions (LOSAT/build/ncbi_args.rs), and the one value that
- * BLAST+ refuses has no command (`refusedByNcbi`, ncbi-difference.ts). `BLASTDB` is a variable of BLAST+. BLAST+ does not
- * read a compressed file, so an input of one stands under the name that the file has when it is decompressed (`plainNames`,
- * `InputSnapshot.plainName`).
+ * BLAST+ refuses has no command (`refusedByNcbi`, ncbi-difference.ts). `BLASTDB` is a variable of BLAST+. A compressed
+ * input stands under the name that it is decompressed to (`decompressions`).
  */
-export function ncbiCommandWords(
-  argv: readonly string[],
-  output: StoredOutput,
-  env?: CommandEnv,
-  plainNames: { readonly query?: string | undefined; readonly subject?: string | undefined } = {},
-): readonly string[] {
-  // buildArgv's layout: [program, '-query'|'-in_pssm'|'-in_msa', name, '-subject' | '-db', name, ...].
-  const [program, queryFlag, query, subjectFlag, subject, ...rest] = argv;
-  const plain = [program!, queryFlag!, plainNames.query ?? query!, subjectFlag!, plainNames.subject ?? subject!, ...rest];
+export function ncbiCommandWords(argv: readonly string[], output: StoredOutput, env?: CommandEnv, plainNames: PlainNames = {}): readonly string[] {
+  const plain = [...argv];
+  for (const { role, to } of decompressions(argv, plainNames)) plain[NAME_AT[role]] = to;
   return [...envWords(env), ...outputArgv(plain, output)];
 }
 

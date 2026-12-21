@@ -2041,6 +2041,17 @@ export class SearchDraft {
 
   // --- submit -----------------------------------------------------------------------------
 
+  /**
+   * What another press of the form ("Edit Search", "Load settings") that LOSAT could not answer shows: the sentence of a press of
+   * Run LOSAT (`unansweredPress`). The form's check is the question when no other is left unanswered, so that the page says it
+   * too and the message can go once LOSAT answers the form (`SearchDraft.state.unavailable` undefined).
+   */
+  unansweredPress(error: Error): string {
+    const { message, validation } = unansweredPress(this.state.get(), error);
+    if (validation !== undefined) this.set({ validation });
+    return message.text;
+  }
+
   /** Freezes the draft into runs (one, or a group of separate searches) and starts them. */
   async submit(): Promise<SubmitResult> {
     if (this.state.get().submitting) return { ok: false, message: 'The search is being started already.' };

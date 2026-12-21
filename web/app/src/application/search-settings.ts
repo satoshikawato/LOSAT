@@ -16,7 +16,6 @@ import {
   type SettingsRead,
 } from '../domain/settings-file';
 import type { Downloader } from '../ports/download';
-import { failureSentence } from './availability';
 import type { RunView } from './coordinator';
 import type { CountsLoader } from './counts';
 import type { AppliedSettings, RunInputs, SearchDraft, UnsearchedInput } from './draft';
@@ -36,6 +35,8 @@ export interface SettingsMessage {
   readonly notApplied: readonly string[];
   /** They were left out of the file that "Save settings" wrote, not of the form. */
   readonly saved?: true;
+  /** A part of LOSAT was unavailable: the message goes once LOSAT answers the form, as that of Run LOSAT does. */
+  readonly unavailable?: true;
 }
 
 /** What the options that a message names (`notApplied`) are said to be. */
@@ -58,7 +59,7 @@ export interface SearchSettingsState {
 }
 
 export interface SearchSettingsDeps {
-  readonly draft: Pick<SearchDraft, 'state' | 'settings' | 'notInSettings' | 'applySettings' | 'inputsFor'>;
+  readonly draft: Pick<SearchDraft, 'state' | 'settings' | 'notInSettings' | 'applySettings' | 'inputsFor' | 'unansweredPress'>;
   /** The searches of the session. */
   readonly runs: () => readonly RunView[];
   readonly downloader: Pick<Downloader, 'save'>;
@@ -78,7 +79,12 @@ export class SearchSettingsFiles {
   /** Takes the answer to the question that the state shows. */
   private answered?: (replace: boolean) => void;
 
-  constructor(private readonly deps: SearchSettingsDeps) {}
+  constructor(private readonly deps: SearchSettingsDeps) {
+    deps.draft.state.subscribe(({ unavailable }) => {
+      const { message, busy } = this.state.get();
+      if (message?.unavailable === true && unavailable === undefined) this.update(busy);
+    });
+  }
 
   /** "Save settings": the form's program, options and threads as a file. What is not complete is not in it, and is named. */
   save(): void {
@@ -232,7 +238,8 @@ export class SearchSettingsFiles {
   }
 
   private notLoaded(from: SettingsMessage['from'], failed: string, error: unknown): false {
-    this.fail(from, isUnavailable(error) ? failureSentence(error) : `${failed}${failureText(error).message}`);
+    if (isUnavailable(error)) this.update(false, { kind: 'error', from, text: this.deps.draft.unansweredPress(error), notApplied: [], unavailable: true });
+    else this.fail(from, `${failed}${failureText(error).message}`);
     return false;
   }
 

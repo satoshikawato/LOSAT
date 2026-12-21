@@ -1007,18 +1007,37 @@ describe('the question of Edit Search', () => {
     expect((await form.search())[0]!.query.sha256).toBe(run!.query.sha256);
   });
 
-  it('leaves the form as it is where a part of LOSAT fails while the inputs are compared', async () => {
+  it('leaves the form as it is where a part of LOSAT fails while the inputs are compared, and says so until LOSAT answers', async () => {
     const { form, run } = await searched();
     replace(form, 'query', fasta('q.fasta', '>q1\nACGTACGTACGTACGTACGTACGTAAAA\n'));
     form.draft.setTitle('second');
     await form.draft.idle();
     const before = form.draft.state.get();
+    const buildRunInput = form.data.buildRunInput;
     form.data.buildRunInput = () => Promise.reject(new UnavailableError('the worker stopped'));
     let shown = 0;
     expect(await form.files.edit(run, () => shown++)).toBe(false);
     expect(shown).toBe(1);
-    expect(message(form)).toMatchObject({ kind: 'error', from: 'run' });
-    expect(form.draft.state.get()).toBe(before);
+    const said = { kind: 'error', from: 'run', text: 'the worker stopped. Reload the page.', notApplied: [], unavailable: true };
+    expect(message(form)).toEqual(said);
+    // As after Run LOSAT, the form's check is what LOSAT is asked again; nothing else of the form changed.
+    const { validation, unavailable, ...now } = form.draft.state.get();
+    const { validation: checked, unavailable: none, ...was } = before;
+    expect([validation, unavailable, checked.state, none]).toEqual([
+      { state: 'unavailable', message: 'the worker stopped' },
+      { check: { message: 'the worker stopped', asked: false } },
+      'ok',
+      undefined,
+    ]);
+    expect(now).toEqual(was);
+    // The form changes, and LOSAT does not answer yet: the message stays.
+    form.draft.setTitle('third');
+    expect(message(form)).toEqual(said);
+
+    form.data.buildRunInput = buildRunInput;
+    await form.draft.askAgain();
+    expect(form.draft.state.get().unavailable).toBeUndefined();
+    expect(message(form)).toBeUndefined();
   });
 
   it('leaves the form as it is where the program of the run cannot be described', async () => {

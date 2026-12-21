@@ -739,22 +739,6 @@ impl SearchPath {
         &self.cwd
     }
 
-    /// The path of the file name `name` in each directory of this path, in its order, as a look-up
-    /// along it joins them (`find_road`), without looking for any: relative to the working
-    /// directory where it is inside it, each once.
-    pub(super) fn paths_of(&self, name: &[u8]) -> Vec<Vec<u8>> {
-        let cwd = fix_delimiters(&self.cwd);
-        let norm_cwd = normalize_path(&cwd);
-        let mut paths = Vec::new();
-        for road in split_search_dirs(&self.path) {
-            let path = combine_path(&fix_delimiters(road), name);
-            let relative =
-                strip_dir_prefix(&path, &norm_cwd).or_else(|| strip_dir_prefix(&path, &cwd));
-            push_unique(&mut paths, relative.unwrap_or(&path).to_vec());
-        }
-        paths
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
     // `s_SeqDB_TryPaths` splits the search path at the splitter and joins the name with
     // `SeqDB_MakeOSPath` of each piece, so the working directory's part is searched as its
@@ -1711,39 +1695,18 @@ pub(super) fn strip_dir_prefix<'a>(path: &'a [u8], dir: &[u8]) -> Option<&'a [u8
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-392
-/// The paths without extension that the databases of the `-db` value `dbname` may have: each name
-/// of the list in each directory of the search path (`SearchPath::from_environment`,
-/// `SearchPath::paths_of`), whether or not a database is there.
-pub(crate) fn database_bases(dbname: &[u8], blastdb: Option<&[u8]>) -> Vec<Vec<u8>> {
-    let search = SearchPath::from_environment(blastdb);
-    split_quoted(dbname, false)
-        .into_iter()
-        .flat_map(|name| search.paths_of(&fix_delimiters(name)))
-        .collect()
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2629-2668
 // (`SeqDB_GetFileExtensions`, `SeqDB_GetLMDBFileExtensions`)
-/// The paths without extension of the databases of `seqtype` one of whose files the path `file`
-/// may be: without its extension (`db` for `db.phr`), and without the number of a volume too (`db`
-/// and `db.00` for `db.00.phr`). None for a path with another extension.
-pub(crate) fn bases_of_file(file: &[u8], seqtype: SeqType) -> impl Iterator<Item = &[u8]> {
-    let split = |path: &'_ [u8]| path.iter().rposition(|&byte| byte == b'.');
-    let base = split(file).and_then(|dot| {
-        let extension = file[dot + 1..].strip_prefix(seqtype.letter().as_bytes())?;
-        VOLUME_EXTENSIONS
-            .iter()
-            .chain(&LMDB_EXTENSIONS)
-            .any(|known| known.as_bytes() == extension)
-            .then_some(&file[..dot])
-    });
-    let of_volume = base.and_then(|base| {
-        let dot = split(base)?;
-        let number = &base[dot + 1..];
-        (!number.is_empty() && number.iter().all(u8::is_ascii_digit)).then_some(&base[..dot])
-    });
-    base.into_iter().chain(of_volume)
+/// The path without extension of the database of `seqtype`, or of its volume, that the file `file`
+/// is one of by its name (`db.00` for `db.00.phr`); `None` for a file with another extension.
+pub(crate) fn database_of_file(file: &[u8], seqtype: SeqType) -> Option<&[u8]> {
+    let dot = file.iter().rposition(|&byte| byte == b'.')?;
+    let extension = file[dot + 1..].strip_prefix(seqtype.letter().as_bytes())?;
+    VOLUME_EXTENSIONS
+        .iter()
+        .chain(&LMDB_EXTENSIONS)
+        .any(|known| known.as_bytes() == extension)
+        .then_some(&file[..dot])
 }
 
 // No NCBI counterpart: LOSAT Web reads `-logfile` and `windowmasker -out` against the files that

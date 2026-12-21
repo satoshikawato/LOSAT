@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::blastinput::ncbi_environment::{diag_target, special_log_target, DiagTarget};
 use crate::ncbi_app::args::Reading;
-use crate::seqdb::{alias::bases_of_file, SeqType};
+use crate::seqdb::{alias::database_of_file, taxdb::is_taxdb_file, SeqType};
 
 /// The receiver of the files of a run that a caller without files takes in place of the files
 /// (LOSAT Web's host): the side files of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) and
@@ -75,17 +75,9 @@ pub trait FileReceiver: Send + Sync {
         &[]
     }
 
-    /// The paths without extension that the protein databases of the run's `-db` may have, as the
-    /// argv names them (`seqdb::alias::database_bases`): a psiblast PSSM file named as a file of one
-    /// of them or of its volumes is refused (`RunFiles::pssm_refusal`). Default: none.
-    fn database_bases(&self) -> &[Vec<u8>] {
-        &[]
-    }
-
-    /// The names of the taxonomy files (`seqdb::taxdb::file_names`) and of the files that the run
-    /// opens or looks for of its databases (an alias file's volumes too): a psiblast PSSM file
-    /// named as one of them, or as another file of the same volume, is refused as one of
-    /// `database_bases` is. Default: none.
+    /// The names of `read_files` that the run opens or looks for of its databases (those that an
+    /// alias file names too) and of the taxonomy database: a psiblast PSSM file that is one of
+    /// their files is refused (`RunFiles::pssm_refusal`). Default: none.
     fn database_files(&self) -> &[Vec<u8>] {
         &[]
     }
@@ -411,21 +403,22 @@ impl RunFiles {
     // (a volume's file is opened when the search first needs it)
     /// Why LOSAT Web does not write the PSSM file `name` of `option` (`-out_pssm` or
     /// `-out_ascii_pssm`), with `save_each` (`-save_each_pssm`) the files `<name>.N`; `None` where
-    /// it does, and on `Disk`. The run asks it before its search (`check_pssm_files`) and LOSAT
-    /// Web's check of the argv (`losat_web2_validate`) too, which has no queries: so the answer
-    /// depends on the names alone.
+    /// it does, and on `Disk`. The run asks it before its search (`check_pssm_files`), and LOSAT
+    /// Web's check of the argv (`losat_web2_validate`), which has no queries and on the page none
+    /// of the run's files.
     ///
     /// Three names are refused:
     /// - One that opens a device or a file of procfs (`pssm_target`): each `<name>.N` opens in the
     ///   folder of `<name>.1`, where none of these has a numbered name but the message queues, which
     ///   take any.
-    /// - One of a file of the run's databases or of a taxonomy file (`names_database_file`). NCBI
-    ///   BLAST+ 2.17.0 opens these when it first needs them, which can be after it wrote the PSSM:
-    ///   with `-in_pssm` and the PSSM in `db.phr` or `db.pdb` it ends with exit status 255 or 2, in
-    ///   `db.psq` with signal 11, and in `taxdb.btd` its report has other names. Which files come
-    ///   too late depends on the query's source, the number of volumes and the hits, so every one is
-    ///   refused, also those for which its run is that of another name (`db.pin`). None of them ends
-    ///   in a number, so no `<name>.N` is one.
+    /// - One of a file of the run's databases or of the taxonomy database (`is_database_file`),
+    ///   where the run has that file. NCBI BLAST+ 2.17.0 opens these when it first needs them, which
+    ///   can be after it wrote the PSSM: with `-in_pssm` and the PSSM in `db.phr` or `db.pdb` it ends
+    ///   with exit status 255 or 2, in `db.psq` with signal 11 or with a report without the hits, and
+    ///   with one in `taxdb.bti` or `taxdb.btd` its report has other names. Which files come too late depends on the query's
+    ///   source, the number of volumes and the hits, so every one is refused, also those for which
+    ///   its run is that of another name (`db.pin`). None of them ends in a number, so no `<name>.N`
+    ///   is one.
     /// - With `-save_each_pssm`, one whose `<name>.N` is the `-query` file
     ///   (`FileReceiver::query_files`): NCBI BLAST+ 2.17.0 empties that file in place while it still
     ///   reads the queries from it, so its later queries depend on what the PSSM writes there and on
@@ -450,7 +443,7 @@ impl RunFiles {
             return Some(reason);
         }
         if !save_each {
-            return names_database_file(table.receiver.as_ref(), name).then(|| {
+            return is_database_file(table.receiver.as_ref(), name).then(|| {
                 format!(
                     "an {flag} file '{shown}' that is a file of the run's database or of the \
                      taxonomy database (the command line replaces the file, and then may read the \
@@ -1670,25 +1663,29 @@ pub(crate) fn receiver_opens(receiver: &dyn FileReceiver, name: &[u8]) -> bool {
     )
 }
 
-/// Whether the output file `name` of `receiver`'s run is a file of its databases or a taxonomy
-/// file: by the names of the argv, a file of a `-db` database (its path and a protein database's
-/// extension, `seqdb::alias::bases_of_file`) or of one of its volumes
-/// (`FileReceiver::database_bases`); else one of the files `FileReceiver::database_files`, or a
-/// file of the same volume as one of them (the run opens only those that its options ask for).
-fn names_database_file(receiver: &dyn FileReceiver, name: &Path) -> bool {
-    let Some(file) = output_key(name.as_os_str().as_encoded_bytes()) else {
+/// Whether the output file `name` of `receiver`'s run is a file that the run has of its databases
+/// or of the taxonomy database (`FileReceiver::database_files`): a file beside one of those of a
+/// database or volume, with the same path but for the extension (the run opens only those that its
+/// options ask for), or `taxdb.bti` or `taxdb.btd`. The lists and masks that an alias file names and
+/// `taxonomy4blast.sqlite3` are read before a PSSM is written, so they are none (NCBI BLAST+ 2.17.0).
+fn is_database_file(receiver: &dyn FileReceiver, name: &Path) -> bool {
+    let existing = |name: &[u8]| match receiver_output_name(receiver, name) {
+        OutputName::Existing { key, .. } => Some(key),
+        _ => None,
+    };
+    let Some(file) = existing(name.as_os_str().as_encoded_bytes()) else {
         return false;
     };
-    let bases = path_keys(receiver.database_bases());
-    let files = path_keys(receiver.database_files());
-    // The path of a file without its extension comes first (`bases_of_file`).
-    let volumes: Vec<&[u8]> = files
+    let mut files = receiver
+        .database_files()
         .iter()
-        .filter_map(|file| bases_of_file(file, SeqType::Protein).next())
-        .collect();
-    files.contains(&file)
-        || bases_of_file(&file, SeqType::Protein)
-            .any(|base| volumes.contains(&base) || bases.iter().any(|key| key == base))
+        .filter_map(|file| existing(file));
+    match database_of_file(&file, SeqType::Protein) {
+        Some(database) => {
+            files.any(|other| database_of_file(&other, SeqType::Protein) == Some(database))
+        }
+        None => is_taxdb_file(&file) && files.any(|other| other == file),
+    }
 }
 
 /// Same as [`receiver_output_name`], but checks Linux's `NAME_MAX`/`PATH_MAX` limit (`fits`)

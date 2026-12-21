@@ -84,6 +84,13 @@ fn data_name_for(index_name: &[u8]) -> Vec<u8> {
     data_name
 }
 
+/// Whether the file of the path `path` is one of the taxonomy database by its name (`taxdb.bti`,
+/// `taxdb.btd`).
+pub(crate) fn is_taxdb_file(path: &[u8]) -> bool {
+    let name = path.rsplit(|&byte| byte == b'/').next().unwrap_or(path);
+    name == INDEX_FILE.as_bytes() || name == data_name_for(INDEX_FILE.as_bytes())
+}
+
 // No NCBI counterpart: LOSAT Web reads `-logfile` against the taxonomy files that a search
 // checks or opens (`INDEX_FILE`, and its paired `.btd` when `INDEX_FILE` already exists), gated
 // by how the run's `-outfmt` consults taxdb so formats that do not read `taxdb.bti` are not
@@ -146,19 +153,6 @@ pub(crate) fn lookup_files_for_use(
         }
     }
     out
-}
-
-/// The paths that the taxonomy files (`taxdb.bti`, `taxdb.btd` and `taxonomy4blast.sqlite3`) may
-/// have: each in each directory of the search path (`SearchPath::from_environment`,
-/// `SearchPath::paths_of`), whether or not it is there.
-pub(crate) fn file_names(blastdb: Option<&[u8]>) -> Vec<Vec<u8>> {
-    let search = SearchPath::from_environment(blastdb);
-    let index = INDEX_FILE.as_bytes();
-    let taxonomy = crate::blastinput::db_filter::TAXONOMY_FILE.as_bytes();
-    [index, &data_name_for(index), taxonomy]
-        .into_iter()
-        .flat_map(|name| search.paths_of(name))
-        .collect()
 }
 
 /// [`lookup_files_for_use`] with [`OutfmtTaxdbUse::Always`], for tests.

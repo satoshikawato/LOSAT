@@ -117,48 +117,7 @@ pub fn side_file_base(out: &str, number: u32) -> String {
     String::from_utf8_lossy(&base).into_owned()
 }
 
-pub use crate::report::log_inputs::{DatabaseNames, SearchDatabases};
-
-/// The registry's `[BLAST] BLASTDB` of a search of `program` with `arguments`, whose registry files
-/// are `registry`: the part of the search path that its databases are looked for along
-/// (`seqdb::SearchPath`).
-fn registry_blastdb(
-    program: crate::api::Program,
-    arguments: &[&str],
-    registry: &dyn RegistryFiles,
-) -> Option<Vec<u8>> {
-    crate::blastinput::ncbi_environment::ApplicationStart::with_files(
-        program.name(),
-        arguments,
-        &[],
-        registry,
-    )
-    .settings()
-    .ok()
-    .and_then(|settings| settings.blastdb)
-}
-
-/// The names that the databases `dbs` (`-db`) of a search of `program` with `arguments` and the
-/// taxonomy files may have along its search path, whether or not they are there: LOSAT Web's check
-/// of an argv has none of the run's files.
-pub fn search_database_names(
-    program: crate::api::Program,
-    arguments: &[&str],
-    registry: &dyn RegistryFiles,
-    dbs: &[&str],
-) -> DatabaseNames {
-    let blastdb = registry_blastdb(program, arguments, registry);
-    DatabaseNames {
-        bases: dbs
-            .iter()
-            .flat_map(|db| {
-                let db = crate::seqdb::db_argument_name_bytes(db.as_bytes());
-                crate::seqdb::alias::database_bases(db, blastdb.as_deref())
-            })
-            .collect(),
-        taxonomy: crate::seqdb::taxdb::file_names(blastdb.as_deref()),
-    }
-}
+pub use crate::report::log_inputs::SearchDatabases;
 
 /// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`
 /// with `arguments` ([`SearchDatabases`]: `-db` and the strategy's database with the run's use,
@@ -205,7 +164,15 @@ pub fn search_database_read_files(
     {
         return Vec::new();
     }
-    let blastdb = registry_blastdb(program, arguments, registry);
+    let blastdb = crate::blastinput::ncbi_environment::ApplicationStart::with_files(
+        program.name(),
+        arguments,
+        &[],
+        registry,
+    )
+    .settings()
+    .ok()
+    .and_then(|settings| settings.blastdb);
     let seqtype = match (strategy, program) {
         (Some(reads), _) => reads.database_type,
         (

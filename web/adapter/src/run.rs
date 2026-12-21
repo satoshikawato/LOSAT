@@ -701,15 +701,13 @@ fn start(
 /// (`registered`: `FileReceiver::registered_files`) and those in `/work` the run opens for reading
 /// whether present or missing (`read`: `FileReceiver::read_files`, a `-db` search's list files);
 /// `queries` is the one of `registered` that holds the queries (`FileReceiver::query_files`:
-/// `-query`). `database_bases` and `database_files` are the names of a psiblast run's databases and
-/// of the taxonomy files, which none of its PSSM files may have (`FileReceiver::database_bases` and
-/// `FileReceiver::database_files`).
+/// `-query`), and `database_files` those of `read` that belong to the databases and the taxonomy
+/// (`FileReceiver::database_files`).
 #[derive(Default)]
 struct SearchRunFiles {
     registered: Vec<Vec<u8>>,
     read: Vec<Vec<u8>>,
     queries: Vec<Vec<u8>>,
-    database_bases: Vec<Vec<u8>>,
     database_files: Vec<Vec<u8>>,
 }
 
@@ -726,11 +724,7 @@ struct SearchRunFiles {
 ///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
 ///   databases that the import's arguments name) and taxonomy lookup files, kept apart from
 ///   `registered` so a missing file does not make its parent folders present;
-/// - `database_bases` and `database_files`, of psiblast alone, the program that writes PSSM files:
-///   the names that its `-db` databases and the taxonomy files may have, by the argv and the
-///   registry alone (`search_database_names`: `validate` has none of the run's files), and with
-///   `-db` the lookup files of `read` too, which name what an alias file names (its volumes) where
-///   the run has that file.
+/// - `database_files`: the lookup files of `read`.
 ///
 /// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the
 /// import keeps of the argv (`losat::web_adapter::strategy_run_reads`: not BLASTN's
@@ -742,9 +736,8 @@ struct SearchRunFiles {
 /// that the host holds, which the run's directory holds whether or not the run reads them.
 fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry) -> SearchRunFiles {
     use losat::web_adapter::{
-        preparse, scan_program_argv, search_database_names, search_database_read_files,
-        strategy_reads, strategy_run_reads, DatabaseNames, Preparsed, RegistryFiles as _,
-        SearchDatabases, StrategyReads,
+        preparse, scan_program_argv, search_database_read_files, strategy_reads,
+        strategy_run_reads, Preparsed, RegistryFiles as _, SearchDatabases, StrategyReads,
     };
     use std::path::Path;
 
@@ -878,7 +871,7 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
     }
     let db_refs: Vec<&str> = dbs.iter().map(String::as_str).collect();
     let filtering_db_refs: Vec<&str> = filtering_dbs.iter().map(String::as_str).collect();
-    let lookup_files = search_database_read_files(
+    let database_files = search_database_read_files(
         program.api(),
         arguments,
         registry,
@@ -890,23 +883,11 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
         outfmt.as_deref().unwrap_or("0"),
         has_taxids && !no_taxid_expansion,
     );
-    let (database_bases, database_files) = if program == Program::Psiblast {
-        let DatabaseNames { bases, taxonomy } =
-            search_database_names(program.api(), arguments, registry, &db_refs);
-        let mut files = taxonomy;
-        if !dbs.is_empty() {
-            files.extend_from_slice(&lookup_files);
-        }
-        (bases, files)
-    } else {
-        Default::default()
-    };
-    read.extend(lookup_files);
+    read.extend_from_slice(&database_files);
     SearchRunFiles {
         registered,
         read,
         queries,
-        database_bases,
         database_files,
     }
 }
@@ -988,7 +969,6 @@ fn kept_by_no_one(run_files: &RunFiles) -> RunFiles {
             registered: receiver.registered_files().to_vec(),
             read: receiver.read_files().to_vec(),
             queries: receiver.query_files().to_vec(),
-            database_bases: receiver.database_bases().to_vec(),
             database_files: receiver.database_files().to_vec(),
         },
         None => SearchRunFiles::default(),
@@ -1011,10 +991,6 @@ impl losat::web_adapter::FileReceiver for NoFiles {
 
     fn query_files(&self) -> &[Vec<u8>] {
         &self.0.queries
-    }
-
-    fn database_bases(&self) -> &[Vec<u8>] {
-        &self.0.database_bases
     }
 
     fn database_files(&self) -> &[Vec<u8>] {
@@ -2660,10 +2636,6 @@ impl losat::web_adapter::FileReceiver for RunFileArchive {
 
     fn query_files(&self) -> &[Vec<u8>] {
         &self.run_names.queries
-    }
-
-    fn database_bases(&self) -> &[Vec<u8>] {
-        &self.run_names.database_bases
     }
 
     fn database_files(&self) -> &[Vec<u8>] {

@@ -35,9 +35,11 @@ on:
       - "web/tools/check_web_dist.mjs"
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
+      - "web/app/build/analytics.ts"
       - "web/app/build/headers.ts"
       - "web/app/build/reactors.ts"
       - "web/app/build/release-list.ts"
+      - "web/app/src/domain/analytics.ts"
       - "web/app/src/domain/release.ts"
       - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
@@ -49,9 +51,11 @@ on:
       - "web/tools/check_web_dist.mjs"
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
+      - "web/app/build/analytics.ts"
       - "web/app/build/headers.ts"
       - "web/app/build/reactors.ts"
       - "web/app/build/release-list.ts"
+      - "web/app/src/domain/analytics.ts"
       - "web/app/src/domain/release.ts"
       - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
@@ -142,6 +146,10 @@ jobs:
 
       - name: Build LOSAT Web static assets
         working-directory: web
+        env:
+          # The site's Google Analytics 4 measurement ID (docs/web/analytics.md), which is public: every page of the site
+          # holds it. A preview counts no visits.
+          LOSAT_WEB_GA_MEASUREMENT_ID: ${{ github.repository == 'satoshikawato/LOSAT' && inputs.target != 'preview' && 'G-FNWC5QNDN2' || '' }}
         run: |
           set -euo pipefail
           npm ci

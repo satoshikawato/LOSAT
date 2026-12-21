@@ -19,7 +19,7 @@ REQ-17	§2.1 オフライン	必要な資産の取得後、オフライン（ブ
 REQ-18	§2.1 検証	programと出力形式ごとのバイト一致を基本とし、根拠のある例外を列挙する。例外は docs/manual/src/differences.md に書き、そのうち手元の subject の遺伝暗号（-db_gencode）のものは Run details にも 1 文で示す。run ごとの対応の印（Supported／Not yet supported）は 2026-12-21 に外した（計画 DW-59）。試験記録はリポジトリに残す。期待値の出どころは docs/web/verification_cells.tsv（E1a で作成）	initial	E1a W4 G	V-ABI V-BR
 REQ-19	§2.1 導入支援	例を試す（Example: 組み込みの query と、頼んだ時だけ取得する公開の subject 集合）、mode ごとの小さな例題（「Small example」）、最短のチュートリアル（「Getting started」）、任意のブラウザ自己試験（「Test this browser」）	initial	W7	V-APP
 REQ-20	§0 T01, §7	計算用の一時ファイルは確認なしで自動作成してよい。次回起動時の自動保存・自動復元はしない	initial	W2	V-APP
-REQ-21	§13, §13.4	研究データ（配列、ヘッダー、ファイル名、結果、メモ）をネットワークへ送らない。例外は利用者が押した取得（アクセッション番号、Example）だけで、送るのはアクセッション番号か公開ファイルの URL だけ。送り先は CSP の connect-src の 5 オリジン（NCBI E-utilities、NCBI FTP、EBI、UniProt、CNCB）に限る。GA4は研究データを扱う文書から隔離する（2026-11-05 の時点で GA4 は入っていない）	initial	W7	V-PRIV
+REQ-21	§13, §13.4	研究データ（配列、ヘッダー、ファイル名、結果、メモ）をネットワークへ送らない。例外は利用者が押した取得（アクセッション番号、Example）だけで、送るのはアクセッション番号か公開ファイルの URL だけ。取得の送り先は CSP の connect-src の 5 オリジン（NCBI E-utilities、NCBI FTP、EBI、UniProt、CNCB）に限る。GA4 は、測定 ID を渡したビルド（公開サイト）だけが Google の標準のタグで使い、タグへ研究データを渡さない（計画 5.10、`docs/web/analytics.md`、2026-12-21）	initial	W7	V-PRIV
 REQ-22	§9.4	Wake Lock（既定で有効。外す選択は手持ちの端末にだけ出す、計画 DW-41）、終了前の注意、スリープ／バックグラウンドの注意、復帰時の状態確認	initial	W3	V-APP
 REQ-23	§12.2	セッションの読み込みで検索を自動開始しない。元FASTAは明示的に選び直し、照合してからつなぎ直す	initial	W6	V-APP
 REQ-24	§2.2 後続	PWA（manifest は DW-50、アイコンは DW-44、Service Worker は DW-60 で出した。アプリ内のインストールの案内はまだ）、複数レコードのドットプロット、次のqueryにする操作、逆相補化・表示方向の変更、環状境界をまたぐ抽出、短いquery向けの特別対応、高度なpause/resume、初回・更新時の自動試験	deferred	-	-

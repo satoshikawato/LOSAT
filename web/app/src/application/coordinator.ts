@@ -348,11 +348,14 @@ export interface CoordinatorDeps {
 /**
  * Whether a request was queued, or why not: `'argv'` for an invalid or unstartable request (the engine's
  * validation or start, or missing/unreadable inputs), `'counts'` for a transient saved-counts lock or
- * replaced-file refusal (`holdCounts`, not a property of the draft's argv).
+ * replaced-file refusal (`holdCounts`, not a property of the draft's argv), `'unavailable'` when a part of LOSAT could
+ * not be loaded or stopped, so that nothing was found out about the request.
  */
 type Queued =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: 'argv' | 'counts'; readonly message: string };
+  | { readonly ok: false; readonly reason: 'argv' | 'counts'; readonly message: string }
+  /** `problem`: what is unavailable, without the remedy that `message` gives. */
+  | { readonly ok: false; readonly reason: 'unavailable'; readonly message: string; readonly problem: string };
 export type EnqueueResult = Queued & { readonly runId?: string };
 export type EnqueueAllResult = Queued & { readonly runIds?: readonly string[] };
 
@@ -402,6 +405,8 @@ export class Coordinator {
   /** The releases of the saved-counts locks that each queued or running run holds (holdCounts), by run. */
   private readonly countsHolds = new Map<string, () => void>();
   private active: string | undefined;
+  /** The job that the engine started last: the active one, once the engine is loaded for it. */
+  private started: string | undefined;
   /**
    * Ends the active run's wait for the staging of its outputs, for its search or for the commit of its results with an
    * error: a cancel while it is preparing or its results are organized (cancel), or the end of the Data worker
@@ -457,6 +462,11 @@ export class Coordinator {
     return this.active !== undefined;
   }
 
+  /** Whether the engine has started that run, which shows that LOSAT works: until then its engine file may still not download. */
+  hasStarted(): boolean {
+    return this.active !== undefined && this.active === this.started;
+  }
+
   /**
    * Runs `task` with the engine to itself: the self-test (application/self-test.ts), which is no run, so that `AppState`
    * says only that it runs (`selfTest`). It has the engine as a run has it (`active`): what is asked meanwhile waits in the queue, and starts
@@ -495,7 +505,7 @@ export class Coordinator {
         try {
           verdict = await this.deps.engine.validateTool(request.argv, { directory });
         } catch (error) {
-          return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
+          return uncheckedOptions(error);
         }
         if (!verdict.ok) return { ok: false, reason: 'argv', message: verdict.message };
       }
@@ -603,7 +613,7 @@ export class Coordinator {
       try {
         start = await this.deps.engine.start(argv);
       } catch (error) {
-        return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
+        return uncheckedOptions(error);
       }
       if (!start.ok) return { ok: false, reason: 'argv', message: start.message };
       let conffile: Prepared['conffile'];
@@ -625,7 +635,7 @@ export class Coordinator {
       try {
         validation = await this.deps.engine.validate(argv, conffile === undefined ? undefined : { name: conffile.snapshot.name, file: conffile.file });
       } catch (error) {
-        return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
+        return uncheckedOptions(error);
       }
       if (!validation.ok) return { ok: false, reason: 'argv', message: validation.message };
       prepared.push({
@@ -680,7 +690,7 @@ export class Coordinator {
             ? await this.noInput(subjectName)
             : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made);
       } catch (error) {
-        return { ok: false, reason: 'argv', message: failureSentence(error) };
+        return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: failureText(error).message };
       }
       const title = request.title?.trim();
       // The run reads the file under the name that its argv gives the option.
@@ -1622,12 +1632,15 @@ export class Coordinator {
       staged = true;
       if (stop !== undefined) throw stop;
       sink = new ToolStorageSink((command) => this.deps.data.toolOutput(id, command));
-      phase('running');
       const runTool = this.deps.engine.runTool;
       if (runTool === undefined) throw new Error('This engine does not support running tools.');
       const runPromise = runTool.call(this.deps.engine, argv, {
         directory,
         ...options,
+        onStart: () => {
+          this.started = id;
+          phase('running');
+        },
         sinks: sink.sinks,
         signal: controller.signal,
       });
@@ -1658,6 +1671,7 @@ export class Coordinator {
     if (this.active !== runId || this.cancelRequested.has(runId)) return;
     const view = this.find(runId);
     if (view === undefined || isTerminal(view.status) || view.status === 'finalizing') return;
+    if (phase === 'running') this.started = runId;
     const phaseTimes = { ...view.record.phaseTimes, [phase]: this.deps.now() };
     this.update(runId, { status: PHASE_STATUS[phase], record: { phaseTimes } });
   }
@@ -1830,9 +1844,17 @@ function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => 
   });
 }
 
-/** Why the engine could not check the options of a request: a part of LOSAT that is unavailable is said as the page says it. */
-function uncheckedOptions(error: unknown): string {
-  return isUnavailable(error) ? failureSentence(error) : `The options could not be checked: ${failureText(error).message}`;
+type Refusal = Extract<Queued, { readonly ok: false }>;
+
+/** Why the engine could not check the options of a request. */
+function uncheckedOptions(error: unknown): Refusal {
+  return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: `The options could not be checked: ${failureText(error).message}` };
+}
+
+/** The refusal of a request for a part of LOSAT that is unavailable, said as the page says it; undefined for another failure. */
+function unavailableRefusal(error: unknown): Refusal | undefined {
+  if (!isUnavailable(error)) return undefined;
+  return { ok: false, reason: 'unavailable', message: failureSentence(error), problem: failureText(error).message };
 }
 
 /**

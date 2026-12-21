@@ -1442,13 +1442,19 @@ impl BlastpArgs {
         )?;
         match kept {
             Some(kept) => *kept = lines,
-            None => lines.write(diagnostics, self.archive.as_ref())?,
+            None => crate::report::archive::read::import::ImportRun::write_handler_lines(
+                self.import.as_ref(),
+                &lines,
+                diagnostics,
+                self.archive.as_ref(),
+            )?,
         }
-        // An imported strategy's warnings for the options it replaces
-        // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
-        if let Some(import) = &self.import {
-            diagnostics.write_all(&import.option_warning_lines())?;
-        }
+        // The index arguments' error and the warnings for the options that an imported strategy
+        // replaces come after the formatting handler's (`ImportRun::after_database`).
+        crate::report::archive::read::import::ImportRun::after_database(
+            self.import.as_ref(),
+            diagnostics,
+        )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:893-903 (the
         // composition-based statistics handler; `blastinput/app.rs`)
         // The unified P-values are blastp's only (`program` is `eBlastp`, blast_args.cpp:880-883).

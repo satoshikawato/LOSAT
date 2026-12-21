@@ -38,6 +38,7 @@ import type MakeblastdbPanelComponent from './MakeblastdbPanel.vue';
 import { holdWhilePressed } from './press-hold';
 import type ResultsPanelComponent from './ResultsPanel.vue';
 import type { ResultsView } from './ResultsPanel.vue';
+import ReplaceDialog from './ReplaceDialog.vue';
 import ResumeNotice from './ResumeNotice.vue';
 import SearchPanel from './SearchPanel.vue';
 import { useRunAnnouncements } from './run-announcements';
@@ -288,17 +289,26 @@ async function showSearch(): Promise<void> {
   mainTabs.value?.focus();
 }
 
+/** "Edit Search" on a run: the form with the run's search in it, once the user has answered what it asks (`ReplaceDialog`). */
+function editSearch(run: RunSnapshot): void {
+  if (!editBusy.value) void props.searchSettings.edit(run, showFormFromTop);
+}
+
 /**
- * "Edit Search" on a run: the form, from its top, with the run's search in it. It is shown at once, and not once the run's
- * inputs are read; the focus goes to the Search tab, as the button that was pressed is hidden now.
+ * The form is shown at once, and not once the run's inputs are read; the focus goes to the Search tab, as the button that was
+ * pressed is hidden now.
  */
-async function editSearch(run: RunSnapshot): Promise<void> {
-  if (editBusy.value) return;
-  void props.searchSettings.edit(run);
+async function showFormFromTop(): Promise<void> {
   tab.value = 'search';
   await nextTick();
   window.scrollTo(0, 0);
   mainTabs.value?.focus({ preventScroll: true });
+}
+
+async function cancelEdit(): Promise<void> {
+  props.searchSettings.answer(false);
+  await nextTick();
+  resultsPanel.value?.focusEditSearch();
 }
 
 /**
@@ -594,5 +604,13 @@ onUnmounted(() => {
       <StorageStatus :storage="state.storage" />
     </div>
   </main>
+  <ReplaceDialog
+    name="replace-input"
+    :open="settingsState.question !== undefined"
+    :title="settingsState.question?.title ?? ''"
+    :question="settingsState.question?.text ?? ''"
+    @confirm="searchSettings.answer(true)"
+    @cancel="cancelEdit"
+  />
   <LiveAnnouncer />
 </template>

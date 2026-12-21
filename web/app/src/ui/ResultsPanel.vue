@@ -259,7 +259,13 @@ function showHeading(): void {
   heading.value?.scrollIntoView({ block: 'start' });
   heading.value?.focus({ preventScroll: true });
 }
-defineExpose({ showHeading });
+
+const editButton = ref<HTMLButtonElement>();
+/** The focus back on "Edit Search", which the user took back (`ReplaceDialog`). */
+function focusEditSearch(): void {
+  editButton.value?.focus();
+}
+defineExpose({ showHeading, focusEditSearch });
 
 /** Every run of the working session, newest first: a run without results says why. */
 const choices = computed(() => [...props.runs].reverse());
@@ -402,6 +408,7 @@ function clearFilters(): void {
             <!-- NCBI's words; its page has them at the top left, over the Job Title. -->
             <button
               v-if="selectedSearch"
+              ref="editButton"
               type="button"
               class="link"
               data-testid="results-edit-search"

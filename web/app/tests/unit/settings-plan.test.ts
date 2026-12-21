@@ -82,6 +82,41 @@ describe('a settings file with options that the form does not take', () => {
     expect(notApplied.slice(-2)).toEqual(['word19 (not an option)', 'and 5 more']);
   });
 
+  it('cuts a long one', async () => {
+    const form = await blastnForm();
+    await form.files.load(settingsFile('blastn', ['-foo', 'x'.repeat(9_000), '-query_loc', `1-${'9'.repeat(9_000)}`]));
+    expect(message(form)!.notApplied).toEqual([
+      `-foo ${'x'.repeat(52)}... (not an option of BLASTN)`,
+      expect.stringMatching(/^-query_loc 1-9{44}\.\.\. \(.*\)$/),
+    ]);
+  });
+
+  it('keeps the query and the subject of the form, also where the options need others', async () => {
+    const form = settingsForm();
+    form.draft.setProgram('psiblast');
+    form.draft.setPaste('query', '>p\nMKVLAAGIVG\n');
+    form.draft.setPaste('subject', '>s\nMKVLAAGIVG\n');
+    form.draft.setQueryFile(new File(['pssm'], 'my.asn'));
+    await form.draft.setSubjectDatabaseFiles([folderFile('mydb/nr.pin')]);
+    form.draft.setSubjectSource('fasta');
+    await form.draft.idle();
+    const before = form.draft.state.get();
+    for (const [program, options] of [
+      ['psiblast', ['-in_msa', 'other.aln', '-db', 'other']],
+      ['blastn', ['-db', 'other']],
+      ['psiblast', []],
+    ] as const) {
+      await form.files.load(settingsFile(program, options));
+      const { query, subject, queryFile, database } = form.draft.state.get();
+      expect([query.paste, subject.paste, queryFile.file, database.discovery]).toEqual([
+        before.query.paste,
+        before.subject.paste,
+        before.queryFile.file,
+        before.database.discovery,
+      ]);
+    }
+  });
+
   it('uses Auto for more threads than this browser offers', async () => {
     const form = await blastnForm({ maxThreads: 4 });
     await form.files.load(settingsFile('blastn', [], 16));

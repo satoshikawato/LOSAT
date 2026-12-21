@@ -152,9 +152,12 @@ function looksLikeOption(word: string): boolean {
   return /^-[A-Za-z_]/.test(word);
 }
 
-/** A value of the file as a message shows it: JSON, cut to a few dozen characters. */
+/** A value of the file as a message shows it: JSON, cut as `cutText` does. */
 function shown(value: unknown): string {
-  if (value === undefined) return 'missing';
-  const text = JSON.stringify(value) ?? String(value);
+  return value === undefined ? 'missing' : cutText(JSON.stringify(value) ?? String(value));
+}
+
+/** A text from a settings file as a message shows it: its first few dozen characters. */
+export function cutText(text: string): string {
   return text.length > 60 ? `${text.slice(0, 57)}...` : text;
 }

@@ -3,6 +3,7 @@
 // search; what the form could not take is said with the reason.
 import { failureText, type InputRole } from 'losat/domain';
 import { isUnavailable } from 'losat/ports';
+import { leftOutIds } from '../domain/input-parts';
 import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
 import {
   readSettings,
@@ -16,7 +17,7 @@ import {
 } from '../domain/settings-file';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
-import type { AppliedSettings, SearchDraft } from './draft';
+import type { AppliedSettings, SearchDraft, UnsearchedInput } from './draft';
 import { Store } from './store';
 
 /** The most options and inputs that a message names; the others are counted. */
@@ -32,14 +33,24 @@ export interface SettingsMessage {
   readonly notApplied: readonly string[];
 }
 
+/** What "Edit Search" asks before it replaces an input that no run has searched: the text cannot be got back afterwards. */
+export interface ReplaceQuestion {
+  readonly title: string;
+  readonly text: string;
+}
+
 export interface SearchSettingsState {
   readonly message?: SettingsMessage;
   /** A file is being read, or the form filled. */
   readonly busy: boolean;
+  /** "Edit Search" waits for the answer (`answer`). */
+  readonly question?: ReplaceQuestion;
 }
 
 export interface SearchSettingsDeps {
-  readonly draft: Pick<SearchDraft, 'settings' | 'applySettings'>;
+  readonly draft: Pick<SearchDraft, 'settings' | 'applySettings' | 'unsearchedInputs'>;
+  /** The searches of the session. */
+  readonly runs: () => readonly RunSnapshot[];
   readonly downloader: Pick<Downloader, 'save'>;
   /** The most threads that the form offers in this browser (`threadLimit`). */
   readonly maxThreads: () => number;
@@ -50,6 +61,10 @@ export class SearchSettingsFiles {
 
   /** What the message of "Edit Search" says. */
   private asked?: EditedRun;
+  /** Takes the answer to the question that the state shows. */
+  private answered?: (replace: boolean) => void;
+  /** An "Edit Search" looks for what it would replace, or waits for the answer. */
+  private asking = false;
 
   constructor(private readonly deps: SearchSettingsDeps) {}
 
@@ -76,11 +91,25 @@ export class SearchSettingsFiles {
   }
 
   /**
-   * "Edit Search": the run's program, options, threads, Job Title and FASTA into the form. The message names what a run does
-   * not keep and the form does not hold: a PSSM, an alignment, a database. Resolves to whether the form has the search.
+   * "Edit Search": the run's program, options, threads, Job Title and FASTA into the form, which `show` brings into view. Where
+   * they would replace a query or a subject that no run has searched it asks first (`question`), and "Cancel" leaves all as it
+   * is. The message names what a run does not keep and the form does not hold: a PSSM, an alignment, a database. Resolves to
+   * whether the form has the search.
    */
-  async edit(run: RunSnapshot): Promise<boolean> {
-    return this.work('run', `Run ${run.number} was not loaded: `, async () => {
+  async edit(run: RunSnapshot, show: () => void = () => undefined): Promise<boolean> {
+    if (this.asking || this.state.get().busy) return false;
+    const failed = `Run ${run.number} was not loaded: `;
+    this.asking = true;
+    try {
+      const unsearched = await this.deps.draft.unsearchedInputs(run, this.deps.runs());
+      if (unsearched.length > 0 && !(await this.ask(replaceQuestion(run, unsearched)))) return false;
+    } catch (error) {
+      show();
+      return this.notLoaded('run', failed, error);
+    } finally {
+      this.asking = false;
+    }
+    const work = this.work('run', failed, async () => {
       const applied = await this.deps.draft.applySettings(settingsOfArgv(run.program, run.argv, run.requestedThreads), {
         maxThreads: this.deps.maxThreads(),
         run,
@@ -88,6 +117,24 @@ export class SearchSettingsFiles {
       this.asked = { run: run.number, inputs: inputsToChoose(run, applied.missing), notApplied: named(applied.notApplied) };
       return editMessage(this.asked);
     });
+    // "Run LOSAT" of the form that is shown waits for the settings that are on their way.
+    show();
+    return work;
+  }
+
+  /** The user's answer to `question`: "Replace" or "Cancel". */
+  answer(replace: boolean): void {
+    this.answered?.(replace);
+  }
+
+  private async ask(question: ReplaceQuestion): Promise<boolean> {
+    const before = this.state.get();
+    const answer = new Promise<boolean>((resolve) => (this.answered = resolve));
+    this.state.set({ ...before, question });
+    const replace = await answer;
+    delete this.answered;
+    this.state.set(before);
+    return replace;
   }
 
   /** The form has the inputs of these roles: they are not asked for any more. */
@@ -114,9 +161,13 @@ export class SearchSettingsFiles {
       this.state.set({ busy: false, ...(message === undefined ? {} : { message }) });
       return message?.kind !== 'error';
     } catch (error) {
-      this.fail(from, isUnavailable(error) ? failureSentence(error) : `${failed}${failureText(error).message}`);
-      return false;
+      return this.notLoaded(from, failed, error);
     }
+  }
+
+  private notLoaded(from: SettingsMessage['from'], failed: string, error: unknown): false {
+    this.fail(from, isUnavailable(error) ? failureSentence(error) : `${failed}${failureText(error).message}`);
+    return false;
   }
 
   private fail(from: SettingsMessage['from'], text: string): void {
@@ -133,6 +184,14 @@ interface EditedRun {
 
 function inputsToChoose(run: RunSnapshot, missing: AppliedSettings['missing']): EditedRun['inputs'] {
   return missing.map((role) => ({ role, text: role === 'query' ? `the query file ${run.queryFile!.name}` : `the database ${databaseText(run.database!)}` }));
+}
+
+function replaceQuestion(run: RunSnapshot, unsearched: readonly UnsearchedInput[]): ReplaceQuestion {
+  const several = unsearched.length > 1;
+  return {
+    title: `Replace ${unsearched.map(({ role }) => `the ${role}`).join(' and ')} with ${several ? 'those' : 'that'} of Run ${run.number}?`,
+    text: `The ${unsearched.map(({ role, parts }) => `${role} (${leftOutIds(parts)})`).join(' and the ')} in the form ${several ? 'have' : 'has'} not been searched. This cannot be undone.`,
+  };
 }
 
 /** What "Edit Search" left to the user; nothing where the form has the whole search again, as it shows. */

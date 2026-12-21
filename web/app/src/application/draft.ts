@@ -79,7 +79,7 @@ import {
   type DbMaskMode,
 } from '../domain/blast-db';
 import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, InputSnapshot, QueryFileSnapshot, RunSnapshot, ToolFileOrigin } from '../domain/run';
-import type { SearchSettings } from '../domain/settings-file';
+import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
 import {
@@ -103,7 +103,7 @@ import { failureSentence, withRemedy } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
 import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyNameOf, unreadableFile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
-import { planSettings } from './settings-plan';
+import { areFilesOf, holdsFile, planSettings } from './settings-plan';
 import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
@@ -187,6 +187,13 @@ export interface AppliedSettings {
   readonly notApplied: readonly string[];
   /** The roles whose PSSM, alignment or database the run read and the form does not hold ("Edit Search"). */
   readonly missing: readonly InputRole[];
+}
+
+/** An input of the form that "Edit Search" would replace and that no run has searched (`SearchDraft.unsearchedInputs`). */
+export interface UnsearchedInput {
+  readonly role: InputRole;
+  /** What it is, as the question about it says it: "2 pasted sequences", a file's name. */
+  readonly parts: readonly string[];
 }
 
 /** Result of pressing Run LOSAT on a draft: the queued run IDs, or the refusal message shown to the user. */
@@ -1707,10 +1714,71 @@ export class SearchDraft {
       const fasta = (role === 'query' ? this.state.get().querySource : this.state.get().subjectSource) === 'fasta';
       const record = fasta ? this.regionRecord(role) : undefined;
       const problem = record === undefined ? `the ${role} is not one sequence` : region && regionProblem(region, record.length)?.replace(/\.$/, '');
-      if (region !== undefined && problem !== undefined) notApplied.push(`${REGION_FLAG[role]} ${region.start}-${region.stop} (${problem})`);
+      if (region !== undefined && problem !== undefined) notApplied.push(`${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${problem})`);
       if (fasta) this.setRegion(role, problem === undefined ? region : undefined);
     }
     return { notApplied, missing: plan.missing };
+  }
+
+  /**
+   * What `applySettings` with `run` would take out of the form for good: the inputs that the run's take the place of and that
+   * none of `runs`, the searches of the session, has read. The other role inputs stay, or a run gives them back.
+   */
+  async unsearchedInputs(run: RunSnapshot, runs: readonly RunSnapshot[]): Promise<readonly UnsearchedInput[]> {
+    // A run that printed the help or the version read no input, so the form keeps its own.
+    if (run.prints !== undefined) return [];
+    const query = run.queryFile === undefined ? await this.unsearchedSources('query', runs) : this.unsearchedQueryFile(runs);
+    const subject = run.database === undefined ? await this.unsearchedSources('subject', runs) : await this.unsearchedDatabase(runs);
+    const inputs: readonly UnsearchedInput[] = [
+      { role: 'query', parts: query },
+      { role: 'subject', parts: subject },
+    ];
+    return inputs.filter(({ parts }) => parts.length > 0);
+  }
+
+  private unsearchedQueryFile(runs: readonly RunSnapshot[]): readonly string[] {
+    const { file } = this.state.get().queryFile;
+    if (file === undefined || runs.some(({ queryFile }) => queryFile !== undefined && holdsFile(file, queryFile.name, queryFile.size))) return [];
+    return [file.name];
+  }
+
+  private async unsearchedDatabase(runs: readonly RunSnapshot[]): Promise<readonly string[]> {
+    await this.databasesRead();
+    const { discovery, selected, madeBy } = this.state.get().database;
+    if (discovery === undefined || selected === undefined || madeBy !== undefined) return [];
+    return runs.some(({ database }) => database !== undefined && areFilesOf(discovery, database)) ? [] : [`database ${selected}`];
+  }
+
+  private async unsearchedSources(role: InputRole, runs: readonly RunSnapshot[]): Promise<readonly string[]> {
+    const { paste, sources } = this.role(role);
+    const inputs = runs.flatMap(({ query, subject }) => [query, subject]);
+    const accessions = accessionLines(paste);
+    const parts = accessions === undefined ? [] : [counted(accessions.length, 'accession')];
+    for (const source of sources) {
+      if ((source.key === PASTE_KEY && paste.trim() === '') || (await this.isSearched(role, source, inputs))) continue;
+      const records = source.base?.records.length ?? 0;
+      parts.push(source.origin === 'file' ? source.name : records === 0 ? 'pasted text' : counted(records, 'pasted sequence'));
+    }
+    return parts;
+  }
+
+  /**
+   * Whether one of the runs' inputs has what a source gives a search: a run read the source itself (under the reader of any
+   * program), or the same bytes (a text pasted or a file opened again, or the input that "Edit Search" gave back).
+   */
+  private async isSearched(role: InputRole, given: DraftSource, inputs: readonly InputSnapshot[]): Promise<boolean> {
+    // An input that is still being read is waited for only where a run read as many bytes.
+    if (given.status === 'indexing' && inputs.some(({ bytes }) => bytes.length === given.size)) await this.sourcesRead();
+    const source = this.role(role).sources.find(({ key }) => key === given.key) ?? given;
+    const ids = new Set(Object.values(source.tables ?? {}).map(({ base }) => base.revisionId));
+    if (source.base !== undefined) ids.add(source.base.revisionId).add(await this.revisionFor(source));
+    if (inputs.some(({ revisionIds }) => revisionIds.some((id) => ids.has(id)))) return true;
+    const records = includedOf(source).length;
+    const alike = inputs.filter((input) => input.records.length === records);
+    // Where every record is left out there is nothing to compare: no search reads the source.
+    if (source.status !== 'ready' || alike.length === 0 || (records === 0 && source.excluded.length > 0)) return false;
+    const { sha256 } = await this.deps.data.buildRunInput([await this.revisionFor(source)]);
+    return alike.some((input) => input.sha256 === sha256);
   }
 
   /**
@@ -3220,6 +3288,11 @@ function leftOutIdsOf(source: DraftSource): readonly string[] {
     if (id === '') return `record ${index + 1}`;
     return (counts.get(id) ?? 0) > 1 ? `${id} (#${index + 1})` : id;
   });
+}
+
+/** "1 accession", "1,200 pasted sequences". */
+function counted(count: number, noun: string): string {
+  return `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 function describeSource(source: DraftSource): string {

@@ -18,7 +18,7 @@ import { describedSections, type FieldValue, type FormValues } from '../domain/p
 import { programById, querySourcesOf, sequenceKind } from '../domain/programs';
 import type { RegionText } from '../domain/region';
 import type { DatabaseSnapshot, NamedFileSnapshot, RunSnapshot } from '../domain/run';
-import { readOptions, type ArgvOption, type SearchSettings } from '../domain/settings-file';
+import { cutText, readOptions, type ArgvOption, type SearchSettings } from '../domain/settings-file';
 import { CONFFILE_FLAG, STRATEGY_FLAG } from './conffile';
 import type { DraftState, QuerySource, SubjectSource } from './draft';
 
@@ -49,7 +49,7 @@ export interface SettingsPlan {
   readonly filterValues: Readonly<Record<string, string | boolean>>;
   readonly filterFiles: Readonly<Record<string, File>>;
   readonly regions: Readonly<Partial<Record<InputRole, RegionText>>>;
-  /** Each option left out, as it is written, with the reason. */
+  /** Each option left out, as it is written (a long one cut), with the reason. */
   readonly notApplied: readonly string[];
   /** The roles of the run whose PSSM, alignment or database the form does not hold. */
   readonly missing: readonly InputRole[];
@@ -190,7 +190,7 @@ export function planSettings(
     const alone = takesValue(option.words[0]!) === true ? 'it has no value' : 'not an option';
     const why = option.flag === '' ? alone : seen.has(option.flag) && run === undefined ? 'given more than once' : apply(option);
     seen.add(option.flag);
-    if (why !== undefined) notApplied.push(`${shellWords(option.words)} (${why})`);
+    if (why !== undefined) notApplied.push(`${cutText(shellWords(option.words))} (${why})`);
   }
   const threads = settings.threads === 'auto' || settings.threads <= maxThreads ? settings.threads : 'auto';
   if (threads !== settings.threads) notApplied.push(`${settings.threads} threads (this browser has ${maxThreads})`);
@@ -217,17 +217,19 @@ export function planSettings(
 }
 
 /** Whether the file is the one that an option names as the run's argv does (`normalizeRunPath`), and has the run's size where a run says it. */
-function holdsFile(file: File | undefined, name: string, size?: number): boolean {
+export function holdsFile(file: File | undefined, name: string, size?: number): boolean {
   return file !== undefined && (file.name === name || normalizeRunPath(file.name) === name) && (size === undefined || file.size === size);
 }
 
 /** Whether the files chosen have the database; for a run, whether they are the files that it searched. */
 function holdsDatabase(discovery: BlastDbDiscovery | undefined, name: string, kind: DatabaseSnapshot['kind'], of: DatabaseSnapshot | undefined): boolean {
   if (discovery === undefined || !matchingDatabases(discovery, kind).some((db) => db.name === name)) return false;
-  return (
-    of === undefined ||
-    (discovery.folder === of.folder && discovery.files.length === of.fileCount && discovery.totalBytes === of.totalBytes)
-  );
+  return of === undefined || areFilesOf(discovery, of);
+}
+
+/** Whether the files chosen are those that a run's database was in. */
+export function areFilesOf(discovery: BlastDbDiscovery, { folder, fileCount, totalBytes }: DatabaseSnapshot): boolean {
+  return discovery.folder === folder && discovery.files.length === fileCount && discovery.totalBytes === totalBytes;
 }
 
 /** Whether `file` of the form is the one of `flag name`: the run's own (`of`), or the one chosen for the same name. */

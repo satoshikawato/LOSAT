@@ -14,6 +14,7 @@ import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
 import { ResultsBrowser } from './application/results';
+import { isToolRun } from './application/run-kept';
 import { SearchSettingsFiles } from './application/search-settings';
 import { SessionFiles } from './application/session-files';
 import { SubjectDatabase } from './application/subject-database';
@@ -118,7 +119,12 @@ export function createApp(options: AppOptions = {}): App {
     databaseMemory: browserDatabaseMemory(),
     now: () => performance.now(),
   });
-  const searchSettings = new SearchSettingsFiles({ draft, downloader, maxThreads: () => threadLimit(navigator.hardwareConcurrency) });
+  const searchSettings = new SearchSettingsFiles({
+    draft,
+    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run.snapshot])),
+    downloader,
+    maxThreads: () => threadLimit(navigator.hardwareConcurrency),
+  });
   const counts = new CountsLoader({
     downloader: new BrowserCountsDownloader({ store: data }),
     store: data,

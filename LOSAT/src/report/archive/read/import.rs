@@ -999,14 +999,16 @@ impl Start {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:468-496
-    /// The strategy's taxid lists over its database (`s_ImportDatabase`):
-    /// the stored lists are the taxids themselves (the command line's expansion happened at the
-    /// export), so a list is `-taxids` or `-negative_taxids` with `-no_taxid_expansion`. A
-    /// strategy with both lists is not modelled.
-    pub(crate) fn db_filter(
-        &self,
-        program: &str,
-    ) -> Result<crate::blastinput::db_filter::DbFilterArgs> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:98-131
+    /// The strategy's taxid lists over its database (`s_ImportDatabase`): the stored lists are
+    /// the taxids themselves (the command line's expansion happened at the export), so a list is
+    /// `-taxids` or `-negative_taxids` with `-no_taxid_expansion`. A list without a taxid is a
+    /// list too: it filters nothing (probe `E.blastp.taxid_empty`: the bytes of the strategy
+    /// without it), and the archive and the exported strategy keep it, empty
+    /// (`DbFilterArgs::archive_parameters`). NCBI sets the positive list of the database first,
+    /// so a strategy with both lists, an empty one too, ends with the exception of the second
+    /// (`two_id_lists_error`).
+    pub(crate) fn db_filter(&self) -> Result<crate::blastinput::db_filter::DbFilterArgs> {
         let options = &self.imported.options.options;
         let join = |list: &[i32]| {
             list.iter()
@@ -1015,20 +1017,15 @@ impl Start {
                 .join(",")
         };
         let mut filter = crate::blastinput::db_filter::DbFilterArgs::default();
-        // An empty list filters nothing (probe `E.blastp.taxid_empty`: the bytes of the strategy
-        // without it).
-        fn some(list: Option<&[i32]>) -> Option<&[i32]> {
-            list.filter(|list| !list.is_empty())
-        }
         match (
-            some(options.taxid_list.as_deref()),
-            some(options.negative_taxid_list.as_deref()),
+            options.taxid_list.as_deref(),
+            options.negative_taxid_list.as_deref(),
         ) {
             (None, None) => return Ok(filter),
             (Some(list), None) => filter.taxids = Some(join(list).into()),
             (None, Some(list)) => filter.negative_taxids = Some(join(list).into()),
             (Some(_), Some(_)) => {
-                return Err(unported("a search strategy with both taxid lists", program))
+                return Err(crate::algorithm::common::database::two_id_lists_error())
             }
         }
         filter.no_taxid_expansion = true;
@@ -1964,7 +1961,7 @@ fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Com
         None => {
             if let Some(name) = start.database() {
                 *fields.db = Some(name.into());
-                *fields.db_filter = start.db_filter(program)?;
+                *fields.db_filter = start.db_filter()?;
                 if let Some((algorithm, kind)) = start.db_mask() {
                     let value = match algorithm {
                         DbMaskAlgorithm::Id(id) => id.to_string(),

@@ -9,7 +9,10 @@
 # of the command line's own arguments after an import, in NCBI's order and after the import's warnings,
 # official build, frozen 2026-12-21; the rows D.*: the archive's subjects are the strategy's own Bioseqs, with
 # -parse_deflines too, official build, frozen 2026-12-21; the rows E.*.f11*: a strategy that cannot be read or run, with
-# -outfmt 11: NCBI's error archive is the output, official build, frozen 2026-12-22). A row with {out}, a new file that -out names
+# -outfmt 11: NCBI's error archive is the output, official build, frozen 2026-12-22; the rows E.*.taxid_empty.f11,
+# E.*.neg_taxid_empty.f11, E.*.taxid_both*, I.blastn.seqidlist.f11 and C.tblastx.from.blastn.seqidlist.f11: a strategy's taxid
+# lists over its database, an empty list kept in the archive, both lists NCBI's engine error, official build, frozen
+# 2026-12-22). A row with {out}, a new file that -out names
 # (O.*.out*, E.*.out): the out column
 # is that file, "absent" where the run makes none, and the standard output is empty.
 name	program	args	rc	out	err
@@ -953,3 +956,25 @@ E.tblastx.badservice.f11	tblastx	-import_search_strategy {ss}/craft/blastn.badse
 E.tblastx.nofile.f11	tblastx	-import_search_strategy nosuch.ss -outfmt 11	1	b125bf8c006b8c1e	36a42b9d4533f25d
 E.tblastx.trunc_half.f11.out	tblastx	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11 -out {out}	1	c994855b1cccf991	4b99724f194e543c
 E.tblastx.trunc_half.f11spec	tblastx	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11%20qseqid	1	-	4b99724f194e543c
+I.blastn.seqidlist.f11	blastn	-import_search_strategy {ss}/blastn.seqidlist.ss -outfmt 11	0	62e38668931d33e4	c7d9e175b47ef7bc
+C.tblastx.from.blastn.seqidlist.f11	tblastx	-import_search_strategy {ss}/blastn.seqidlist.ss -outfmt 11	0	aa059f0dee6978db	d6dbca01209bf9a6
+E.blastn.taxid_empty.f11	blastn	-import_search_strategy {ss}/craft/blastn.taxid_empty -outfmt 11	0	88780c7ab8b079a1	c7d9e175b47ef7bc
+E.blastn.neg_taxid_empty.f11	blastn	-import_search_strategy {ss}/craft/blastn.neg_taxid_empty -outfmt 11	0	0a46dd3177044fb7	c7d9e175b47ef7bc
+E.blastn.taxid_both	blastn	-import_search_strategy {ss}/craft/blastn.taxid_both	3	-	1540ef43d014a76a
+E.blastn.taxid_both.f11	blastn	-import_search_strategy {ss}/craft/blastn.taxid_both -outfmt 11	3	a628673185ad5e32	1540ef43d014a76a
+E.blastp.taxid_empty.f11	blastp	-import_search_strategy {ss}/craft/blastp.taxid_empty -outfmt 11	0	f2ff69e941cf1118	1fc42b53917c7075
+E.blastp.neg_taxid_empty.f11	blastp	-import_search_strategy {ss}/craft/blastp.neg_taxid_empty -outfmt 11	0	26b98e67373c9156	1fc42b53917c7075
+E.blastp.taxid_both	blastp	-import_search_strategy {ss}/craft/blastp.taxid_both	3	-	1540ef43d014a76a
+E.blastp.taxid_both.f11	blastp	-import_search_strategy {ss}/craft/blastp.taxid_both -outfmt 11	3	a628673185ad5e32	1540ef43d014a76a
+E.blastx.taxid_empty.f11	blastx	-import_search_strategy {ss}/craft/blastx.taxid_empty -outfmt 11	0	22a374ecdcb4afa2	570c01346c395517
+E.blastx.neg_taxid_empty.f11	blastx	-import_search_strategy {ss}/craft/blastx.neg_taxid_empty -outfmt 11	0	98e8dcd4537e2b30	570c01346c395517
+E.blastx.taxid_both	blastx	-import_search_strategy {ss}/craft/blastx.taxid_both	3	-	1540ef43d014a76a
+E.blastx.taxid_both.f11	blastx	-import_search_strategy {ss}/craft/blastx.taxid_both -outfmt 11	3	a628673185ad5e32	1540ef43d014a76a
+E.tblastn.taxid_empty.f11	tblastn	-import_search_strategy {ss}/craft/tblastn.taxid_empty -outfmt 11	0	3c60a74cf252d076	ce435f6509352102
+E.tblastn.neg_taxid_empty.f11	tblastn	-import_search_strategy {ss}/craft/tblastn.neg_taxid_empty -outfmt 11	0	d4e2b0acf55f7926	ce435f6509352102
+E.tblastn.taxid_both	tblastn	-import_search_strategy {ss}/craft/tblastn.taxid_both	3	-	1540ef43d014a76a
+E.tblastn.taxid_both.f11	tblastn	-import_search_strategy {ss}/craft/tblastn.taxid_both -outfmt 11	3	a628673185ad5e32	1540ef43d014a76a
+E.tblastx.taxid_empty.f11	tblastx	-import_search_strategy {ss}/craft/tblastx.taxid_empty -outfmt 11	0	5742e006f7a02a52	d6dbca01209bf9a6
+E.tblastx.neg_taxid_empty.f11	tblastx	-import_search_strategy {ss}/craft/tblastx.neg_taxid_empty -outfmt 11	0	f0ecac180f456f6f	d6dbca01209bf9a6
+E.tblastx.taxid_both	tblastx	-import_search_strategy {ss}/craft/tblastx.taxid_both	3	-	1540ef43d014a76a
+E.tblastx.taxid_both.f11	tblastx	-import_search_strategy {ss}/craft/tblastx.taxid_both -outfmt 11	3	a628673185ad5e32	1540ef43d014a76a

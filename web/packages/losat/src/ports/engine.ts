@@ -153,6 +153,38 @@ export interface HspRecord {
   readonly round?: number;
 }
 
+/**
+ * The values of one subject of a query in NCBI's description table (Max Score, Total Score, Query Cover, E value,
+ * Per. Ident; docs/web/abi_v2.md §8, stream 15, since version 21): one for each query, subject and round of the HSP
+ * records, in the order of their first records. The numbers are for sorting; `text` holds what NCBI writes. All of them are
+ * null for a subject for which NCBI's table has no row.
+ */
+export interface SubjectScores {
+  /** The numbers of the HSP records of the subject (`HspRecord`). */
+  readonly q_idx: number;
+  readonly s_idx: number;
+  readonly round?: number;
+  /** The highest bit score of the subject's HSPs. */
+  readonly max_score: number | null;
+  /** The sum of their bit scores. */
+  readonly total_score: number | null;
+  /** The part of the query that they cover together, in percent. */
+  readonly query_cover: number | null;
+  /** The E value and the identity, in percent and not rounded, of the HSP of the highest bit score. */
+  readonly e_value: number | null;
+  readonly percent_identity: number | null;
+  readonly text: SubjectScoresText | null;
+}
+
+/** The values of `SubjectScores` as NCBI writes them: `99.90%` for the identity, `100%` for the cover. */
+export interface SubjectScoresText {
+  readonly max_score: string;
+  readonly total_score: string;
+  readonly query_cover: string;
+  readonly e_value: string;
+  readonly percent_identity: string;
+}
+
 export type EnginePhase = 'preparing' | 'running' | 'finalizing';
 
 /** Linear memory of the engine instance around one search (plan §5.5, G12). */

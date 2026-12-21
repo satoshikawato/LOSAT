@@ -1,10 +1,10 @@
 # LOSAT Web ABI v2 (engine adapter ↔ application)
 
-Status: **version 20** (§10), implemented in `web/adapter/` (version 2 in session S05). Drafted in S01
+Status: **version 21** (§10), implemented in `web/adapter/` (version 2 in session S05). Drafted in S01
 ([`docs/losat_web_gui_plan.md`](../losat_web_gui_plan.md) §4, §7). The application
 depends on the TypeScript ports under `web/app/src/ports/` (the searches and the HSP record in
 `engine.ts`, the index scan in `scan.ts`, the inflation in `inflate.ts`), not on the exported
-functions. The HSP record (§8) and the JSON responses (§9) cross into the
+functions. The HSP record, the values of a subject (§8) and the JSON responses (§9) cross into the
 application, so any change to them updates the port that types them in the same
 commit, and an incompatible change increments the version (§10).
 
@@ -191,12 +191,13 @@ after a trap (§4, "After a trap").
 | `12` | the files that a tool run writes (`losat_web2_tool`; version 13; line NP WW3a, D-WW3-6 and D-WW3-9, 2026-11-22 and 23), each as it is written, in frames of up to 1 MiB: writes that follow each other in a file are joined into one frame until it is full, a write elsewhere in the file or a truncation comes, or the run ends, so a file of small writes (the messages of `-logfile`) may come only when the run ends. Every `emit` on stream 12 is one frame, 8 bytes and a payload: the file's number in the run (from 0, in the order the run opens its files; the file of `-logfile` opens first) and the frame's kind, each an unsigned 32-bit little-endian integer. Kind `0` is the file's beginning: the payload is the command line's file name (`x`, `sub/x`, `logs`, `/tmp/run.log`, §4), UTF-8, and the file is empty. Kind `1` is bytes of the file: the payload is the offset where they go in the file, an unsigned 64-bit little-endian integer, then the bytes (at most 1 MiB − 16 a frame); the host writes them there, over what the file has there, and past its end with zero bytes between. Kind `3` is a truncation: the payload is the file's new length, an unsigned 64-bit little-endian integer (shorter: the rest is cut; longer: zero bytes are added). Kind `2` is the file's end (no payload). A file's bytes and truncations come in the order the run makes them, which the host applies in that order: most bytes come at the end of what came before, and a run that opens one file twice (`-out x -logfile x`, §4) writes through each opening at its own offset and empties the file when its output opens it (a truncation to 0). The ends come when the run ends, after its last write, every file's in the order of their numbers, before *status*; the frames of two files may alternate. A run that fails ends its files too: the host keeps them as the command line's run leaves its files. A run that stops the instance (a trap, memory exhausted) sends neither the ends nor *status* (§4). A tool run emits no stream 8; a search emits no stream 12. A `blast_formatter` run whose `-outfmt` reads as 13 or 14 and whose `-out` names a file (neither empty nor `-`) gives the files of that output as one file of stream 12, a ZIP archive (since version 19; line WUX's WUX-3 W5-b, D-W1a-4 and D-W1a-4b, 2026-12-15), where version 18 gave each file as a file of its own. Its name is the command line's name of the `-out` file and `.zip` (`results.zip` for `-out results` and for `-out ./results`), with `.zip` added again while a file that the run opened on stream 12 before the archive (the file of `-logfile`) has that name (`-out results -logfile results.zip`: the log keeps the command line's name `results.zip`, and the archive is `results.zip.zip`). Its entries are named and stored as those of stream 4's archive of a search's own 13 or 14 (above): the side files under the names that the command line writes, without the folder of `-out`, which is the archive's own (`results_1.json`, … for 13, `results_<n>.xml` for 14, also for `-out ./results`; `x_1.json` in `sub/x.zip` for `-out sub/x`; line WUX's D-50-1, 2026-12-16: the archive opened where it is gives the files where the command line writes them, and no entry is absolute or climbs out with `../`), each as the run writes it, then the file of `-out`, the master file that lists them, under the side files' base without its folder and `.json` (13) or `.xml` (14) (`results.json` for `-out results`, `x.json` for `-out x.json` and for `-out sub/x`; `run::master_name` and `run::entry_name` in `web/adapter/src/run.rs`), then the central directory; the bytes of each entry are those of the file that the command line's `blast_formatter` writes. The archive begins on stream 12 with the run's first side file (at the run's end where the run wrote only its `-out` file) and ends after the run, after the run's other files and before *status*; a run that writes neither (one that refuses its archive before its first report) gives no archive. The file of `-logfile` stays a file of its own (opened first, before the archive), and is the file of `-out` where the two names are one file (`-out x -logfile x`: one archive `x.zip`, whose entry `x.xml` or `x.json` holds what the command line's file `x` holds). An `-out` that is no file of the run's (`/dev/stdout`, `/dev/null`) fails as the command line fails there (exit status 1, `Command line argument error: Cannot open output file`, as its side file, `/dev/stdout_1.xml` for 14, does not open). An archive that cannot be ended (a master file of 4 GiB, which a browser's memory cannot hold, or an entry name of 64 KiB) writes its error to stream 3, and the exit status is 6 where the run's was 0 |
 | `13` | the run's BLAST archive (since version 19; line WUX's WUX-3 W1, 2026-12-15): the bytes of the CLI's `losat <argv> -outfmt 11`, text ASN.1 (`Blast4-archive ::= {`), as stream 4 holds them for an argv of `-outfmt 11`, sent as stream 4 is. Every run that searches writes it besides its outputs, with no word of the argv asking for it. It has the hit list size of the formats above 4, so the tabular search (that of 6 and 7, §7) writes it after them and it adds no search; in `psiblast` only where `LOSAT_X_PSIARCH`'s rule lets it share that search (at any number of rounds: no PSSM file written, no `-phi_pattern`, not `-subject` with `-in_pssm` or `-in_msa`, the argv's own `-outfmt` not 18), else it keeps the uncut lists of `psiblast`'s `-outfmt 11` in a search of its own or in that of the argv's own `-outfmt 18` (§7). In a `psiblast` search of rounds (`-num_iterations` other than 1, or `-in_pssm` with a PSSM file written) that it shares, it stops where its own run may make another PSSM than the shared search's reads make (or, in the search of the argv's `-outfmt 18` where the rule refuses, before round 1), and its run alone (`-outfmt 11` and no other format) writes the rest of it after that search, as the library's call of several formats does (line WUX's D-M2097-2, 2026-12-17). There is none where the argv's own `-outfmt` is 11 (stream 4 is the archive then, written once), for a value of `-outfmt` that is left to the formatting handler (§7), and in a run that searches nothing: a help or version word (stream 11) and a dry run (`-dryrun`). It is not an output of the argv's: a run that fails discards it (stream 9, the place `0xFFFFFFFE`, below); an archive that fails alone, as 6 and 7 do (LOSAT's refusal or NCBI's error of its report, LOSAT's refusals of the archive of the argv before the search among them: tblastn's archive of an `-in_pssm` search, psiblast's of a PSSM that LOSAT's archive does not write as NCBI's, and the archive of a query or subject record whose first word has a range under `-parse_deflines` (`>rs:3-20`, which the CLI's reader of the argv's own `-outfmt 11` refuses as it reads), line WUX's D-W1a-6, 2026-12-16; or the error of its own search in `psiblast`, such as NCBI's `Empty reference for CSearchDatabase` of a `-subject` run of two rounds or more), is discarded with the place of its error, stream 3 or nowhere where the run's messages go nowhere (stream 9; line WUX's D-42-1, 2026-12-15), and the run goes on with its other streams; an archive whose search fails in a run of two searches is discarded with the other streams of that search (`-num_descriptions 3 -num_alignments 0`: NCBI's `No hits are being saved` discards 6, 7 and 13). What its writer posts while it is written comes on stream 3 as the posts of a format of its search, never in the file of `-logfile` (stream 3; line WUX's D-42-2, 2026-12-15). The run reads its records as the CLI's run of the argv reads them (`register_inputs`, §4), not as that of its `-outfmt 11` would: an argv that does not ask for outfmt 11 refuses two subject records of one weak id family, as the CLI's run of the argv does, before any search, so that no stream is written, the archive included, and reads a record whose first word has a range, whose archive then fails alone (above), but where the argv writes a search strategy (`-export_search_strategy`), whose CLI reader refuses such a record as it reads, and the run refuses it so too |
 | `14` | the letters of one record of an input (`letters_chunk` and `letters_end`, §4; since version 20): ASCII, in order, in chunks of at most 1 MiB; the host copies them during the call |
+| `15` | the values of NCBI's description table of each subject of the HSP records, as JSON Lines, one object per query and subject, and per round in `psiblast` (§8, *Values of a subject*; since version 21); every program |
 
 The adapter sends each output stream in chunks of 1 MiB as they fill, and the rest when
 the run ends, so an output never has to fit in linear memory as a whole. Stream 2 is
 chunked the same way: a large *scan* or *register* response (thousands of records)
-arrives in several chunks, which the host joins before it parses the JSON (S09). Stream 3 and
-the HSP records are sent after the search. If `run` fails, the host keeps streams 3 and 8 with the failed
+arrives in several chunks, which the host joins before it parses the JSON (S09). Stream 3,
+the HSP records and, right after them, the values of their subjects (stream 15) are sent after the search. If `run` fails, the host keeps streams 3 and 8 with the failed
 run, and the output of the argv's own `-outfmt` (stream 4 for an `-outfmt` of its own, else the stream of
 the argv's format, 0 when it gives none) as the CLI's run of the argv leaves it before its error: the
 bytes that the output's writer held are sent before the run fails, so the host holds exactly the bytes
@@ -204,7 +205,7 @@ of the CLI's file (`-out` or standard output), also those of its last, incomplet
 sweep, D15, 2026-11-20; version 7). The adapter drops every other output of the run (the archive of stream 13 included) with the signal of
 stream 9 (the place `0xFFFFFFFE`, below), which it gives for each of them, the outputs of a search that
 did not run too: they are not what the CLI's run of the argv writes, and a format of the search that
-failed stopped where that search did. A run that fails sends no HSP records (stream 1). The archive of
+failed stopped where that search did. A run that fails sends no HSP records (stream 1) and no values of subjects (stream 15). The archive of
 outfmt 13 or 14 of a failed run holds the side files written before the error and the master file as the CLI
 leaves it (empty, where the run failed before it was written). A failure of the adapter itself (an error in the output ranges) keeps no output. The
 host discards what it received if the run traps (§4, "After a trap") or is stopped. A stream that fails alone
@@ -448,6 +449,39 @@ positions at those moments. The formatter's output bytes do not
 change (plan TD-3, §4.5). Displayed numbers are taken from the outfmt 6 row, not
 formatted from the raw values (plan §4.4).
 
+### Values of a subject (stream 15)
+
+Since version 21 (line WPUB item COL1). One JSON object for each query and subject of the HSP records, and for each
+round where the records have one, in the order of the subjects' first records: the values of the row that NCBI's
+description table has for the subject, which LOSAT's `-outfmt 0 -sorthits` writes
+(`CAlignFormatUtil::GetSeqAlignSetCalcParams`, `align_format_util.cpp:4247-4316`; `x_GetScoreInfoForTable`,
+`showdefline.cpp:1518-1560`). One producer gives the values to that table and to this stream
+(`LOSAT/src/report/subject_scores.rs` and the functions of `report/pairwise.rs` that it calls); the application
+calculates none of them. The records do not carry them: they belong to a subject, not to one of its HSPs.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `q_idx`, `s_idx`, `round` | integer | those of the subject's HSP records; `round` only where the records have it |
+| `max_score` | number or null | Max Score: the highest bit score of the subject's HSPs |
+| `total_score` | number or null | Total Score: the sum of the bit scores of the subject's HSPs |
+| `query_cover` | integer or null | Query Cover: the part of the query that the subject's HSPs cover together, in percent, rounded; 99 where the quotient is above 100 (a query found by its ID that is shorter than the one searched) |
+| `e_value` | number or null | E value of the HSP of the highest bit score, the first of equals in the order of `-sorthits` and `-sorthsps` |
+| `percent_identity` | number or null | Per. Ident: the identity of that HSP in percent, not rounded |
+| `text` | object or null | the same five values as NCBI writes them, strings: `max_score`, `total_score` and `e_value` as `GetScoreString` writes them, `query_cover` as `N%`, `percent_identity` with two decimals and `%` (`99.90%`), as NCBI's Web table does (`showdefline.cpp:1821`); BLAST+'s `-sorthits` text rounds the same number to a whole one |
+
+- The numbers are for sorting, `text` is for showing.
+- The hit list is that of the formats 6 and 7, as for the records: a subject beyond `-num_descriptions`, or not in outfmt 0,
+  has its object, and in a run of two searches (§7) the values may differ from the table of stream 0.
+- All values and `text` are null for a subject whose row NCBI's table cannot write, because its read of the subject's HSPs
+  throws: BLASTX and TBLASTN HSPs that start with a gap, BLASTN gapped HSPs whose query row lies left of the record.
+- Copies of one database record that outfmt 0 shows as one subject each have an object, with the values of that one row.
+- TBLASTX's identity is that of BLAST+: it divides by the length in nucleotides, so identical proteins have 33.33%.
+- `psiblast` writes no such columns itself; the values are those that NCBI's `blast_formatter -outfmt 0 -sorthits` writes
+  for each round from the search's archive.
+- `blastn -task rmblastn` writes no description table in NCBI, so there is no NCBI output to compare its values with; they
+  come from the same functions.
+- A run of a tool, `blast_formatter` included, has no HSP records and no stream 15.
+
 ## 9. JSON responses (stream 2)
 
 - *describe*: `{ "program", "formats": [0, 6, 7], "outfmts": [0, 1, …], "fields": [["qseqid", "query id"], …], "delimiter", "parameters": [{ "flag", "help", "takes_value", "default"?, "choices"? }], "query_gencodes"?, "subject_gencodes"?, "defaults" }`, generated from NCBI's argument tables (made from each program's NCBI `-xmlhelp` XML), which the CLI's reader reads: the options of the program's XML but those that LOSAT refuses by name, in the order of the usage line that the program's `-help` prints first, the order in which NCBI's program describes its options (blastn: `-task`, `-db`, `-dbsize`, …), not that of the list of options under it, which `-help` prints by group (blastn: `-query`, `-query_loc`, `-strand`, `-task`, …) (since line RG item K4i-3a, 2026-11-24; the order of the clap definitions before), each with `help` (NCBI's comment of the option, the text that `-help` prints for it, in LOSAT's words; since K4i-3a, the clap definitions' help before), `takes_value` (false for a flag), `choices` (since K4i-2b; a flag has none; `-template_type` and `-template_length` have theirs) and `default` (NCBI's `<default>`, since K4i-2b: none for `-evalue` of BLASTX and TBLASTX, whose help says `Default = 10`), the rows of the library API's `describe` (`losat::web_adapter::described_parameters`), without `-out`, `-outfmt` and `-num_threads`, which the adapter and the host set or refuse, or read from the argv's words as the CLI does (`-outfmt`, §7; `-num_descriptions` and `-num_alignments` are listed, with NCBI's help text, which states the defaults 500 and 250, and no `default`: NCBI tells them given from not given, and `defaults` gives the values that the engine resolves), the program's supported output formats and the genetic codes that the engine's parser accepts for `-query_gencode` and `-db_gencode`, and `"defaults"`.
@@ -476,9 +510,12 @@ formatted from the raw values (plan §4.4).
 
 ## 10. Versioning
 
-`losat_web2_abi_version` returns `20`. Any incompatible change to a signature, a stream,
+`losat_web2_abi_version` returns `21`. Any incompatible change to a signature, a stream,
 or a JSON field increments the version, and the application refuses a module whose
 version it does not know.
+
+Version 21 (line WPUB item COL1, 2026-12-21) adds stream 15, the values of NCBI's description table of each subject of the
+HSP records (§5, §8). A module of 20 never sends it, so a host of 21 refuses it: its table would have empty columns.
 
 Version 20 (line WPUB item S14, 2026-12-21) adds `losat_web2_letters_begin`, `_chunk` and `_end`, stream 14 and the
 *letters* response (§4, §5, §9), and `losat_web2_tool` and `losat_web2_validate` take the argv of `blastdbcmd` (§4),

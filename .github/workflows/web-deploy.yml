@@ -26,9 +26,6 @@ name: Web deploy
 #   - `LOSAT_WEB_WORKERS_DEV` (`true` to keep `workers.dev` active alongside custom domains)
 #   - `LOSAT_WEB_WORKERS_DEV_URL` (production `https://<worker>.<subdomain>.workers.dev` URL
 #     used for post-deploy checks when `LOSAT_WEB_DOMAINS` is unset; `cf deploy` writes no JSON)
-#   - `LOSAT_WEB_GA_MEASUREMENT_ID` (`G-...`, the Google Analytics 4 web data stream that counts the
-#     visits of the production site, docs/web/analytics.md; unset: the site loads nothing from
-#     Google; a preview never gets it)
 
 on:
   pull_request:
@@ -150,7 +147,9 @@ jobs:
       - name: Build LOSAT Web static assets
         working-directory: web
         env:
-          LOSAT_WEB_GA_MEASUREMENT_ID: ${{ inputs.target != 'preview' && vars.LOSAT_WEB_GA_MEASUREMENT_ID || '' }}
+          # The site's Google Analytics 4 measurement ID (docs/web/analytics.md), which is public: every page of the site
+          # holds it. A preview counts no visits.
+          LOSAT_WEB_GA_MEASUREMENT_ID: ${{ inputs.target != 'preview' && 'G-FNWC5QNDN2' || '' }}
         run: |
           set -euo pipefail
           npm ci

@@ -26,7 +26,7 @@ describe('Google Analytics in a build', () => {
     const plain = await pageOf(undefined);
     expect(plain).not.toContain('losat-analytics');
     expect(analyticsTagError(plain)).toBeUndefined();
-    // An unset repository variable of GitHub Actions gives ''.
+    // web-deploy.yml gives '' for a preview.
     expect(await pageOf('')).toBe(plain);
     // The two are two releases: a page that a browser kept without the ID is not the page with it.
     expect(releaseOfPage(counting)).toMatch(/^[0-9a-f]{16}$/);

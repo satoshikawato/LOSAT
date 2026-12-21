@@ -85,6 +85,70 @@ pub(crate) fn run_with(
     crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body)
 }
 
+/// `run_with` of LOSAT Web's run (`ncbi_app::run_in`; line WPUB item S14, 2026-12-21): the files
+/// that the run writes (`-out FILE`, `-logfile FILE`) go to `files`, and `-xmlhelp` prints NCBI's
+/// XML, as on the command line.
+pub(crate) fn run_in(
+    words: &[OsString],
+    files: &crate::report::run_files::RunFiles,
+    input: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), run_body)
+}
+
+/// The checks of a blastdbcmd run up to its opening of `-out`, which comes before the database and
+/// every other input (LOSAT Web's validation of the words, `web_adapter::check_blastdbcmd`):
+/// `run_in` with the body `check_body`. The standard input is empty; the exit status, with the
+/// standard error on `err` and the file of `-logfile` to `files`.
+pub(crate) fn check_in(
+    words: &[OsString],
+    files: &crate::report::run_files::RunFiles,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    crate::ncbi_app::run_in(
+        &TOOL,
+        words,
+        files,
+        (&mut std::io::empty(), out, err),
+        check_body,
+    )
+}
+
+/// `run_body` up to where `-out` is opened, by its device (`Args::output_device`: the opening of
+/// every mode, `Args::output_file` is its stream): NCBI's error of a file that does not open, or
+/// LOSAT Web's refusal of an output that it does not write.
+fn check_body(
+    args: &Args,
+    _settings: &ApplicationSettings,
+    _stdin: &mut Cin<'_>,
+    out: &mut dyn Write,
+    diag: &mut Diag,
+) -> i32 {
+    match args.output_device("out", out) {
+        Ok(crate::ncbi_app::files::OutputDevice::Refused(reason)) => {
+            diag.refuse(&output_refusal(&reason))
+        }
+        Ok(_) => 0,
+        Err(error) => {
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
+            diag.post_arg_error(error.message());
+            1
+        }
+    }
+}
+
+// No NCBI counterpart: LOSAT Web refuses a `-logfile` or `-out` that names a missing input of the
+// run, which the command line makes and then reads (line WQA D19).
+/// Which of the files that a `blastdbcmd` run with `words` makes it reads (`-entry_batch`,
+/// `-ipg_batch`, `-taxidlist`, the files of the database, a database that `-list` finds):
+/// `(for_logfile, for_out)` (`log_inputs::outputs_read_back`; `-out` is opened first).
+pub(crate) fn read_files<S: AsRef<std::ffi::OsStr>>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    crate::report::log_inputs::outputs_read_back(TOOL.program, words)
+}
+
 /// blastdbcmd's `Run` (`CBlastDBCmdApp::Run`) on the arguments that NCBI's reader read.
 ///
 /// LOSAT's refusals come where NCBI would start the work they stand for, and before anything is

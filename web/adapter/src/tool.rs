@@ -1,12 +1,12 @@
 //! The runs of the command line's tools besides the searches (`losat_web2_tool`, docs/web/abi_v2.md
 //! §4, §5; line NP WW3a, 2026-11-22; line RG-F3p7; line NP WW4b1, 2026-11-27; line NP WW4c,
-//! 2026-11-28): `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker` and
-//! `convert2blastmask`, with the command line's words, in the run's working directory (`run::enter_run_directory`), whose files they read by name as the command line reads
+//! 2026-11-28; line WPUB item S14, 2026-12-21): `windowmasker`, `blast_formatter`, `makeblastdb`,
+//! `dustmasker`, `segmasker`, `convert2blastmask` and `blastdbcmd`, with the command line's words, in the run's working directory (`run::enter_run_directory`), whose files they read by name as the command line reads
 //! them in its directory. Standard input is the null device (empty), standard output goes to
 //! stream 11 and standard error to stream 3, then the exit status goes to stream 2
 //! (`{"status":N}`).
 //!
-//! `windowmasker`, `blast_formatter` and the masking tools write their files (`-out FILE`, `-logfile FILE`) to stream
+//! `windowmasker`, `blast_formatter`, `blastdbcmd` and the masking tools write their files (`-out FILE`, `-logfile FILE`) to stream
 //! 12, each as it is written, so that no output is held whole (D-WW3-6: human counts are 724 MB, a
 //! genome masked as FASTA 3.1 GB): each write at its offset, as the system writes a file that a run
 //! opens twice (`-out x -logfile x`, D-WW3-9). `makeblastdb` writes, reads back, renames and
@@ -22,8 +22,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use losat::web_adapter::{
-    blast_formatter_read_files, convert2blastmask_read_files, dustmasker_read_files,
-    segmasker_read_files, windowmasker_read_files, FileReceiver, FileStream, RunFiles, PROGRAMS,
+    blast_formatter_read_files, blastdbcmd_read_files, convert2blastmask_read_files,
+    dustmasker_read_files, segmasker_read_files, windowmasker_read_files, FileReceiver, FileStream,
+    RunFiles, PROGRAMS,
 };
 
 use crate::emit::{
@@ -32,7 +33,7 @@ use crate::emit::{
 };
 
 /// The tools that a tool run runs: `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`,
-/// `segmasker` and `convert2blastmask`.
+/// `segmasker`, `convert2blastmask` and `blastdbcmd`.
 pub const TOOLS: &[&str] = &[
     "windowmasker",
     "blast_formatter",
@@ -40,6 +41,7 @@ pub const TOOLS: &[&str] = &[
     "dustmasker",
     "segmasker",
     "convert2blastmask",
+    "blastdbcmd",
 ];
 
 /// A tool that a tool run runs (`TOOLS`).
@@ -51,6 +53,7 @@ enum ToolKind {
     DustMasker,
     SegMasker,
     Convert2BlastMask,
+    Blastdbcmd,
 }
 
 /// The tool `words[0]` and its words after the name; `Err` for a name that is not a tool that
@@ -65,6 +68,7 @@ fn tool<'a>(words: &'a [&'a str]) -> Result<(ToolKind, &'a [&'a str]), String> {
         "dustmasker" => Ok((ToolKind::DustMasker, arguments)),
         "segmasker" => Ok((ToolKind::SegMasker, arguments)),
         "convert2blastmask" => Ok((ToolKind::Convert2BlastMask, arguments)),
+        "blastdbcmd" => Ok((ToolKind::Blastdbcmd, arguments)),
         other if PROGRAMS.contains(&other) => {
             Err(format!("{other} is not available in the browser (ABI v2)"))
         }
@@ -110,6 +114,13 @@ pub fn run(words: &[&str]) -> Result<(), String> {
             &mut Diagnostics,
         ),
         ToolKind::Convert2BlastMask => losat::web_adapter::run_convert2blastmask(
+            arguments,
+            &files(),
+            &mut io::empty(),
+            &mut out,
+            &mut Diagnostics,
+        ),
+        ToolKind::Blastdbcmd => losat::web_adapter::run_blastdbcmd(
             arguments,
             &files(),
             &mut io::empty(),
@@ -187,6 +198,7 @@ pub fn validate(words: &[&str]) -> Result<(), String> {
         ToolKind::DustMasker => losat::web_adapter::check_dustmasker(arguments),
         ToolKind::SegMasker => losat::web_adapter::check_segmasker(arguments),
         ToolKind::Convert2BlastMask => losat::web_adapter::check_convert2blastmask(arguments),
+        ToolKind::Blastdbcmd => losat::web_adapter::check_blastdbcmd(arguments),
     }
 }
 
@@ -321,6 +333,7 @@ impl ToolFiles {
             ToolKind::DustMasker => dustmasker_read_files(arguments),
             ToolKind::SegMasker => segmasker_read_files(arguments),
             ToolKind::Convert2BlastMask => convert2blastmask_read_files(arguments),
+            ToolKind::Blastdbcmd => blastdbcmd_read_files(arguments),
             // makeblastdb's files of the working directory go through the file system (`run`),
             // where the command line's refusal of a log naming an input applies.
             ToolKind::Makeblastdb => (Vec::new(), Vec::new()),

@@ -2,7 +2,8 @@
 """Deterministically render the 7-figure LOSAT v0.2.0 benchmark suite (light and dark PNGs).
 
 Approved visual architecture:
-  fig1_suite_overview : 12 search modes + 3 utilities (16t/1t speedup lollipops + shrinking memory % of BLAST+)
+  fig1_suite_overview : 12 search modes + 3 utilities (16t/1t speedup lollipops + shrinking memory % of BLAST+); its
+                        height follows the number of rows, its speedup axis the data
   fig2_real_pipelines : Published tools end to end (Suite E): whole-tool time with the BLAST part and share, in long/short
                         time bands, runs under 1 s per BLAST call below a dotted line + whole-tool peak tree memory share
   fig3_scaling        : 3x2 scaling grid: peak memory and wall time vs DB size (nested subsets as lines, named DBs as
@@ -514,13 +515,42 @@ def mem_shrink_patch(theme: dict[str, object]) -> Patch:
     return Patch(facecolor=theme["wasm"], label="LOSAT memory (% of BLAST+, shorter = smaller)")
 
 
-def draw_row_badge(ax_lbl: plt.Axes, yv: float, title: str, desc: str, badge: str, theme: dict[str, object]) -> None:
-    ax_lbl.text(0.02, yv + 0.18, title, ha="left", va="center", fontsize=8.7, fontweight="bold", color=theme["ink"])
-    ax_lbl.text(0.02, yv - 0.22, desc, ha="left", va="center", fontsize=6.9, color=theme["muted"])
-    ax_lbl.text(
-        0.96, yv + 0.02, badge, ha="right", va="center", fontsize=6.6, color=theme["badge_ink"],
-        bbox=dict(boxstyle="round,pad=0.20", facecolor=theme["badge_bg"], edgecolor=theme["grid"], linewidth=0.6),
-    )
+FIG1_ROW_IN = 0.30  # Fig 1: inches per row unit (rows are 1.12 units apart), room for the two text lines of a row
+FIG1_SAME_OUTPUT = {"same", "same_as_ncbi_n1"}  # standard_workloads.tsv parity: LOSAT's output equals BLAST+'s
+
+
+def draw_two_lines(ax: plt.Axes, x: float, yv: float, top: str, sub: str, theme: dict[str, object], dx: float = 0.0,
+                   fs: float = 7.5, weight: str = "semibold", color: object = None) -> list[Text]:
+    """The two text lines of a Fig 1 row, left-aligned dx points right of x: baselines at fixed distances (points) from
+    the row centre, so that every column of a row has the same lines and no line touches another."""
+    return [
+        ax.annotate(top, (x, yv), xytext=(dx, 2.2), textcoords="offset points", ha="left", va="baseline", fontsize=fs,
+                    fontweight=weight, color=theme["ink"] if color is None else color),
+        ax.annotate(sub, (x, yv), xytext=(dx, -7.2), textcoords="offset points", ha="left", va="baseline", fontsize=6.9,
+                    color=theme["muted"]),
+    ]
+
+
+def draw_row_name(ax_lbl: plt.Axes, yv: float, title: str, desc: str, badge: str, theme: dict[str, object]) -> None:
+    draw_two_lines(ax_lbl, 0.02, yv, title, desc, theme, fs=8.7, weight="bold")
+    if badge:
+        ax_lbl.text(
+            0.96, yv, badge, ha="right", va="center", fontsize=6.9, color=theme["badge_ink"],
+            bbox=dict(boxstyle="round,pad=0.20", facecolor=theme["badge_bg"], edgecolor=theme["grid"], linewidth=0.6),
+        )
+
+
+def speedup_ticks(lo: float, top: float, max_n: int = 8) -> list[float]:
+    """Ticks of a log speedup axis from lo to the first step at or above top: 1-2-5 per decade; 1-3, then 1, when more
+    than max_n would be drawn."""
+    ticks: list[float] = []
+    for steps in ((1, 2, 5), (1, 3), (1,)):
+        seq = [s * 10.0 ** k for k in range(-2, 7) for s in steps]
+        last = next(v for v in seq if v >= top)
+        ticks = [v for v in seq if lo <= v <= last]
+        if len(ticks) <= max_n:
+            break
+    return ticks
 
 
 # ---------------------------------------------------------------------------
@@ -551,8 +581,8 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     ymin, ymax = y + 0.30, 0.88
 
     std16 = [r for r in std if int(r["threads"]) == 16]
-    non_tbx = sorted((float(r["speedup"]), r["label"]) for r in std16 if r["case"] != "tbx")
-    tbx_sp = float(by_kt[("tbx", 16)]["speedup"])
+    slow_r = min(std16, key=lambda r: float(r["speedup"]))
+    fast_r = max(std16, key=lambda r: float(r["speedup"]))
     min_mem_r = min(std16, key=lambda r: float(r["losat_rss_mib"]) / float(r["ncbi_rss_mib"]))
     max_mem_r = max(std16, key=lambda r: float(r["losat_rss_mib"]) / float(r["ncbi_rss_mib"]))
     min_pct = 100.0 * float(min_mem_r["losat_rss_mib"]) / float(min_mem_r["ncbi_rss_mib"])
@@ -570,12 +600,19 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     # A utility can have several workload rows (makeblastdb on 16S and on GRCh38); the title counts utilities.
     n_util = len(dict.fromkeys(r["label"] for r in util))
     any_over = max(mem_pcts) >= 100.0
-    fig = new_fig((13.4, 8.8), theme)
+    better = not any_over and all(float(r["speedup"]) >= 1.0 for r in std + util)
+    same_output = all(r["parity"] in FIG1_SAME_OUTPUT for r in std)
+    # Header and legend are laid out on 8.8 in; the figure then gets the height its rows need (FIG1_ROW_IN each), so
+    # that the header, the legend and the footer keep their size in inches.
+    base_h, top_in, axis_in, foot_in = 8.8, 1.716, 0.52, 0.46
+    rows_in = (ymax - ymin) * FIG1_ROW_IN
+    fig = new_fig((13.4, base_h), theme)
     add_header(
         fig,
-        f"LOSAT v{need_meta(meta, 'losat_version', 'fig1')} outperforms NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} across all {len(std16)} search modes and {n_util} utilities",
-        f"16-thread wall time: {fmt_fold(non_tbx[0][0])} ({non_tbx[0][1]}) to {fmt_fold(non_tbx[-1][0], True)} faster ({fmt_fold(tbx_sp)} on tblastx)  \u00b7  "
-        f"Peak memory: {_share(min_pct, min_pct_red)} to {_share(max_pct, max_pct_red)} of BLAST+  \u00b7  Same output form for form (searches)",
+        f"LOSAT v{need_meta(meta, 'losat_version', 'fig1')} {'outperforms' if better else 'vs'} NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} across all {len(std16)} search modes and {n_util} utilities",
+        f"16-thread wall time: {fmt_fold(float(slow_r['speedup']))} ({slow_r['label']}) to {fmt_fold(float(fast_r['speedup']))} faster ({fast_r['label']})  \u00b7  "
+        f"Peak memory: {_share(min_pct, min_pct_red)} to {_share(max_pct, max_pct_red)} of BLAST+"
+        + ("  \u00b7  Same output as BLAST+ in every search" if same_output else ""),
         theme,
         y_title=0.974,
         y_sub=0.944,
@@ -591,23 +628,28 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     if any_over:
         handles.append(Patch(facecolor=theme["over"], label="LOSAT memory at or above BLAST+'s (bar runs past 100%)"))
     add_legend(fig, handles)
+    fig_h = top_in + rows_in + axis_in + foot_in
+    grow_bottom(fig, fig_h - base_h)
 
-    bot_y, top_h = 0.105, 0.700
-    ax_lbl = fig.add_axes([0.020, bot_y, 0.220, top_h])
+    # -db / -subj badges only when the searches differ in it; otherwise the footer says it once.
+    badges = {r["case"]: "-db" if r["target"] == "-db" else "-subj" for r in std}
+    if len(set(badges.values())) == 1:
+        badges = {}
+    lbl_w = 0.220 if badges else 0.182
+    bot_y, top_h = (axis_in + foot_in) / fig_h, rows_in / fig_h
+    ax_lbl = fig.add_axes([0.020, bot_y, lbl_w, top_h])
     ax_lbl.set_facecolor(theme["surface"])
     ax_lbl.set_xlim(0, 1)
     ax_lbl.set_ylim(ymin, ymax)
     ax_lbl.axis("off")
 
-    ax_s = fig.add_axes([0.252, bot_y, 0.345, top_h])
+    ax_s = fig.add_axes([0.032 + lbl_w, bot_y, 0.565 - lbl_w, top_h])
     ax_m = fig.add_axes([0.630, bot_y, 0.348, top_h])
     for ax in (ax_s, ax_m):
         ax.set_facecolor(theme["surface"])
         ax.set_ylim(ymin, ymax)
         ax.set_yticks([])
 
-    ax_s.set_xlim(0.85, 4200.0)
-    ax_s.axvspan(1.0, 4200.0, color=theme["zone"], alpha=0.55, zorder=0)
     ax_m.set_xlim(0.0, max(152.0, max(mem_pcts) + 57.0))  # 152: room right of 100 % for the two-line label
 
     ri = 0
@@ -625,49 +667,65 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ax_lbl.text(0.0, yv, str(item).upper(), ha="left", va="center", fontsize=7.5, fontweight="bold", color=theme["losat"])
         if kind == "std":
             r = by_kt[(str(item), 16)]
-            draw_row_badge(ax_lbl, yv, r["label"], r["short_desc"], "-db" if r["target"] == "-db" else "-subj", theme)
+            draw_row_name(ax_lbl, yv, r["label"], r["short_desc"], badges.get(r["case"], ""), theme)
         elif kind == "util":
             r = item
-            draw_row_badge(ax_lbl, yv, r["label"], r["short_desc"], "1t", theme)
+            draw_row_name(ax_lbl, yv, r["label"], r["short_desc"], "", theme)
 
-    ax_s.axvline(1.0, color=theme["ref"], linewidth=1.15, zorder=2)
-    style_log_x(ax_s, [1, 2, 5, 10, 50, 200, 600], ["1\u00d7", "2\u00d7", "5\u00d7", "10\u00d7", "50\u00d7", "200\u00d7", "600\u00d7"], theme, tick_fs=7.5, skip_one=True)
-    ax_s.set_xlabel("Faster \u2192   Wall-time speedup (BLAST+ \u00f7 LOSAT)", fontsize=7.8, color=theme["ink2"], labelpad=4)
-    add_panel(ax_s, "a", "Wall-time speedup (16t & 1t combined)", theme, y=1.018)
-
-    style_pct_mem_x(ax_m, [0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%\n(BLAST+)"], theme, tick_fs=7.4, ref_lw=1.1)
-    ax_m.set_xlabel("\u2190 Smaller   LOSAT peak memory (% of BLAST+ max RSS)", fontsize=7.8, color=theme["ink2"], labelpad=4)
-    add_panel(ax_m, "b", "Memory footprint, 16t (shorter = smaller)", theme, y=1.018)
+    y_panel = 1.0 + 0.111 / rows_in  # panel titles 0.111 in above the axes
+    grey = "small grey text: LOSAT vs BLAST+"
+    style_pct_mem_x(ax_m, [0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100% (BLAST+)"], theme, tick_fs=7.5, ref_lw=1.1)
+    ax_m.set_xlabel("\u2190 Smaller   LOSAT's peak memory (% of BLAST+'s)", fontsize=7.8, color=theme["ink2"], labelpad=4)
+    add_panel(ax_m, "b", "Peak memory at 16 threads (utilities: 1 thread)", theme, y=y_panel, sub=grey)
 
     def _put_mem_row(yv: float, lm: float, nm: float, red: float, bold: bool, col: object) -> None:
         pct = draw_shrink_mem_bar(ax_m, yv, lm, nm, theme)
         x_lab = max(103.5, pct + 5.0)
-        ax_m.text(x_lab, yv + 0.16, _share(pct, red), ha="left", va="center", fontsize=7.5,
-                  fontweight="bold" if bold or pct >= 100.0 else "semibold", color=theme["over"] if pct >= 100.0 else col)
-        ax_m.text(x_lab, yv - 0.21, f"{fmt_mem(lm)} vs {fmt_mem(nm)}", ha="left", va="center", fontsize=6.5, color=theme["muted"])
+        draw_two_lines(ax_m, x_lab, yv, _share(pct, red), f"{fmt_mem(lm)} vs {fmt_mem(nm)}", theme,
+                       weight="bold" if bold or pct >= 100.0 else "semibold", color=theme["over"] if pct >= 100.0 else col)
 
+    lbl_gap = 8.0  # points from a speedup marker's centre to its label
+    ends: list[tuple[float, list[Text]]] = []  # (rightmost value, label) of each row of a; a label stands right of 1x
     for kind, yv, item in y_rows:
         if kind == "std":
             r16, r1 = by_kt[(str(item), 16)], by_kt[(str(item), 1)]
             s16, s1 = float(r16["speedup"]), float(r1["speedup"])
-            ax_s.plot([1.0, max(s16, s1)], [yv, yv], color=theme["losat_soft"], linewidth=2.2, zorder=3)
+            ax_s.plot([1.0, max(s16, s1)], [yv, yv], color=theme["losat_soft"], linewidth=2.2, solid_capstyle="butt", zorder=3)
             ax_s.scatter([s1], [yv], marker="o", s=38, facecolors=theme["surface"], edgecolors=theme["losat"], linewidths=1.6, zorder=4)
             ax_s.scatter([s16], [yv], marker="o", s=48, color=theme["losat"], zorder=5)
-            ax_s.text(max(s16, s1) * 1.20, yv + 0.16, f"{fmt_fold(s16)} (16t)  \u00b7  {fmt_fold(s1)} (1t)",
-                      ha="left", va="center", fontsize=7.5, fontweight="bold" if s16 >= 9.5 else "semibold", color=theme["ink"])
-            ax_s.text(max(s16, s1) * 1.20, yv - 0.21, f"16t: {fmt_sec(float(r16['losat_wall_s']))} vs {fmt_sec(float(r16['ncbi_wall_s']))}",
-                      ha="left", va="center", fontsize=6.5, color=theme["muted"])
+            ends.append((max(s16, s1), draw_two_lines(
+                ax_s, max(s16, s1, 1.0), yv, f"{fmt_fold(s16)} (16t)  \u00b7  {fmt_fold(s1)} (1t)",
+                f"16t: {fmt_sec(float(r16['losat_wall_s']))} vs {fmt_sec(float(r16['ncbi_wall_s']))}", theme, dx=lbl_gap,
+                weight="bold" if s16 >= 9.5 else "semibold")))
             lm, nm = float(r16["losat_rss_mib"]), float(r16["ncbi_rss_mib"])
             pct_v = 100.0 * lm / nm
             _put_mem_row(yv, lm, nm, float(r16["mem_reduction"]), pct_v <= 12.0, theme["wasm"] if pct_v <= 18.0 else theme["ink"])
         elif kind == "util":
             r = item
             s1 = float(r["speedup"])
-            ax_s.plot([1.0, s1], [yv, yv], color=theme["wasm_soft"], linewidth=2.2, zorder=3)
+            ax_s.plot([1.0, s1], [yv, yv], color=theme["wasm_soft"], linewidth=2.2, solid_capstyle="butt", zorder=3)
             ax_s.scatter([s1], [yv], marker="o", s=46, color=theme["wasm"], zorder=5)
-            ax_s.text(s1 * 1.20, yv + 0.16, f"{fmt_fold(s1)} (1t utility)", ha="left", va="center", fontsize=7.5, fontweight="semibold", color=theme["wasm"])
-            ax_s.text(s1 * 1.20, yv - 0.21, f"{fmt_sec(float(r['losat_wall_s']))} vs {fmt_sec(float(r['ncbi_wall_s']))}", ha="left", va="center", fontsize=6.5, color=theme["muted"])
+            ends.append((s1, draw_two_lines(
+                ax_s, max(s1, 1.0), yv, f"{fmt_fold(s1)} (1t utility)",
+                f"{fmt_sec(float(r['losat_wall_s']))} vs {fmt_sec(float(r['ncbi_wall_s']))}", theme, dx=lbl_gap, color=theme["wasm"])))
             _put_mem_row(yv, float(r["losat_rss_mib"]), float(r["ncbi_rss_mib"]), float(r["mem_reduction"]), False, theme["wasm"])
+
+    # a: ticks up to the first step at or above the largest speedup; the axis ends where every label still lies inside.
+    x_lo = min(0.85, 0.80 * min(float(r["speedup"]) for r in std + util))
+    x_ticks = speedup_ticks(x_lo, max(v for v, _ in ends))
+    renderer = fig.canvas.get_renderer()
+    ax_w = ax_s.get_position().width * fig.bbox.width
+    pt = fig.dpi / 72.0
+    x_hi = 1.06 * x_ticks[-1]
+    for v, texts in ends:
+        room = ax_w - max(t.get_window_extent(renderer).width for t in texts) - (lbl_gap + 7.0) * pt
+        x_hi = max(x_hi, x_lo * (max(v, 1.0) / x_lo) ** (ax_w / room))
+    style_log_x(ax_s, x_ticks, [f"{v:,g}\u00d7" for v in x_ticks], theme, tick_fs=7.5, skip_one=True)
+    ax_s.set_xlim(x_lo, x_hi)
+    ax_s.axvspan(1.0, x_hi, color=theme["zone"], alpha=0.55, zorder=0)
+    ax_s.axvline(1.0, color=theme["ref"], linewidth=1.15, zorder=2)
+    ax_s.set_xlabel("Faster \u2192   Wall-time speedup (BLAST+ \u00f7 LOSAT)", fontsize=7.8, color=theme["ink2"], labelpad=4)
+    add_panel(ax_s, "a", "Speedup at 16 threads (16t) and 1 thread (1t)", theme, y=y_panel, sub=grey)
 
     def _runs_summary(rows_t: list[dict[str, str]]) -> str:
         if not rows_t:
@@ -677,7 +735,7 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             by_pair[(int(r["losat_runs"]), int(r["ncbi_runs"]))].append(r["label"])
         main_pair = max(by_pair, key=lambda k: len(by_pair[k]))
         lo_m, nc_m = main_pair
-        head = f"{lo_m} rounds" if lo_m == nc_m else f"{lo_m} LOSAT / {nc_m} NCBI"
+        head = plural(lo_m, "run") if lo_m == nc_m else f"{lo_m} LOSAT / {nc_m} NCBI"
         excs = []
         for pair, lbls in sorted(by_pair.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             if pair == main_pair:
@@ -692,15 +750,34 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         return f"{head} ({'; '.join(excs)})" if excs else head
 
     std1 = [r for r in std if int(r["threads"]) == 1]
-    util_runs_set = sorted({int(r["runs"]) for r in util})
-    util_runs_txt = "/".join(str(x) for x in util_runs_set)
-    add_footer(
+    util_runs = [{"label": f"{r['label']}, {r['short_desc']}", "losat_runs": r["runs"], "ncbi_runs": r["runs"]} for r in util]
+    if len({(r["losat_runs"], r["ncbi_runs"]) for r in std}) == 1:
+        runs_txt = f"medians of {_runs_summary(std + util_runs)}"
+    else:
+        runs_txt = f"medians; at 16t: {_runs_summary(std16)}; at 1t: {_runs_summary(std1)}; utilities: {_runs_summary(util_runs)}"
+
+    def _modes_with(*parity: str) -> str:
+        return ", ".join(dict.fromkeys(r["label"] for r in std if r["parity"] in parity))
+
+    if badges:
+        db_txt = ("-db: both programs searched a BLAST database. -subj: LOSAT read the subject sequences from a file (-subject), "
+                  "BLAST+ searched them as a database (-db).")
+    else:
+        db_txt = ("All searches ran on BLAST databases (-db)." if std[0]["target"] == "-db"
+                  else "All searches read the subject sequences from a file (-subject).")
+    if n1 := _modes_with("same_as_ncbi_n1"):
+        db_txt += f" BLAST+'s output changes with the number of threads in {n1}: LOSAT's is the same as BLAST+'s with 1 thread."
+    if differs := _modes_with("diff"):
+        db_txt += f" Output differs from BLAST+'s: {differs}."
+    if unknown := _modes_with(*({r["parity"] for r in std} - FIG1_SAME_OUTPUT - {"diff"})):
+        db_txt += f" Outputs not compared: {unknown}."
+    fit_footer(
         fig,
-        f"LOSAT {short_sha(meta.get('losat_commit', ''))} vs NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} & rpsbproc {need_meta(meta, 'rpsbproc_version', 'fig1')}, {short_hw(meta)}. "
-        f"Medians at 16t: {_runs_summary(std16)}; at 1t: {_runs_summary(std1)}; utilities: {util_runs_txt}.\n"
-        f"[-db] paired BLAST databases; [-subj] LOSAT -subject vs BLAST+ -db (blastp/blastp-fast parity confirmed form-for-form). BLAST+ max RSS includes memory-mapped DB pages.",
+        [f"LOSAT {short_sha(meta.get('losat_commit', ''))} vs NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} & rpsbproc {need_meta(meta, 'rpsbproc_version', 'fig1')}, {short_hw(meta)}. "
+         f"Times and memory are {runs_txt}.",
+         f"{db_txt} BLAST+'s peak memory includes the database pages it maps into memory."],
         theme,
-        y_rule=0.052,
+        y_rule=foot_in / fig_h,
     )
     return save_themed(fig, out, "fig1_suite_overview", dark, theme)
 

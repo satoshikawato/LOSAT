@@ -339,7 +339,9 @@ test.describe('WW4l GI masks of a database in a folder', () => {
       await chooseRun(page, 1);
       await page.getByTestId('results-view-details').click();
       await expect(page.getByTestId('run-command-0')).toContainText('BLASTDB=gidb losat blastn ');
-      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run it in the folder that holds gidb/.');
+      // BLASTDB is a variable of NCBI BLAST+ too.
+      await expect(page.getByTestId('run-command-ncbi')).toHaveText(/^BLASTDB=gidb blastn -query \S+ -db gidb\/nt -db_soft_mask 0 -outfmt 0$/);
+      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run either command in the folder that holds gidb/.');
 
       // `../gm2` from the folder on BLASTDB (`proj/dbs`, where gm1 is) is `proj/gm2.gni`: the command finds it, and so
       // does the run, whose engine has the same BLASTDB (line NP WW4l R2, B1 of the review of R1: R1 refused every run).
@@ -358,7 +360,7 @@ test.describe('WW4l GI masks of a database in a folder', () => {
       await page.getByTestId('results-view-details').click();
       // The details name the folder to run the command in: the one that holds the chosen folder (N6).
       await expect(page.getByTestId('run-command-0')).toContainText('BLASTDB=proj/dbs losat blastn ');
-      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run it in the folder that holds proj/.');
+      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run either command in the folder that holds proj/.');
     });
   });
 });
@@ -543,7 +545,7 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
         if (c.blastdb === undefined) await expect(page.getByTestId('run-database-blastdb')).toHaveCount(0);
         else {
           await expect(page.getByTestId('run-command-0')).toContainText(`BLASTDB=${c.blastdb} `);
-          await expect(page.getByTestId('run-database-blastdb')).toContainText('Run it in the folder that holds ');
+          await expect(page.getByTestId('run-database-blastdb')).toContainText('Run either command in the folder that holds ');
         }
         await page.getByTestId('tab-search').click();
         await openDbFilters(page);

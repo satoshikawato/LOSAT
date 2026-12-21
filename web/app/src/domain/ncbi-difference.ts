@@ -22,8 +22,8 @@ export function decompressNote(inputs: ReadonlyArray<{ readonly name: string; re
 /**
  * What Run details say of one approved difference from NCBI BLAST+ (AGENTS.md, its approved exceptions): local subjects
  * searched with a non-default subject genetic code (TBLASTN `PD-TLOSAN-LOCAL-GENCODE-32`, TBLASTX), and a genetic code that
- * BLAST+ refuses (`refusedByNcbi`). Undefined for every other search, a search of a database (`-db`) included. The other approved differences that a search can meet
- * (docs/manual/src/differences.md) are not said here.
+ * BLAST+ refuses (`refusedByNcbi`). Undefined for every other search, a search of a database (`-db`) included. The other
+ * approved differences that a search can meet (docs/manual/src/differences.md) are not said here.
  */
 export function approvedDifference(program: ProgramId, argv: readonly string[]): string | undefined {
   if (program !== 'tblastn' && program !== 'tblastx') return undefined;

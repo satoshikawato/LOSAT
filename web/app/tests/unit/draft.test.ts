@@ -1545,8 +1545,8 @@ describe('SearchDraft submit', () => {
     expect(draft.inputName('query')).toBe('Q.FA.ZST');
     expect(await draft.submit()).toMatchObject({ ok: true });
     const [request] = requests[0]!;
-    expect(datasetOf(request!, 'subject').name).toBe('x.fa.gz');
-    expect(datasetOf(request!, 'query').name).toBe('Q.FA.ZST');
+    expect(datasetOf(request!, 'subject')).toMatchObject({ name: 'x.fa.gz', plainName: 'x.fa' });
+    expect(datasetOf(request!, 'query')).toMatchObject({ name: 'Q.FA.ZST', plainName: 'Q.FA' });
   });
 
   it('gives no name to several files searched together or to pasted text: the run names them (DECISIONS 44)', async () => {

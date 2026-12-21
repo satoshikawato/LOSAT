@@ -7,6 +7,7 @@ import {
   buildArgv,
   commandWords,
   madeCommandWords,
+  ncbiCommandWords,
   optionNames,
   optionValue,
   refusedFields,
@@ -309,6 +310,42 @@ describe('toShellCommand', () => {
         .filter((part) => part.name)
         .map((part) => part.text),
     ).toEqual(['-query', '-db', '-taxids', '-outfmt']);
+  });
+});
+
+describe('ncbiCommandWords', () => {
+  const ncbi = (argv: readonly string[], ...rest: [output: 0 | typeof CUSTOM_OUTPUT, env?: { blastdb: string }, plain?: { query?: string; subject?: string }]) =>
+    shellWords(ncbiCommandWords(argv, ...rest));
+
+  it("has every word of LOSAT's command but losat, for every kind of search", () => {
+    const name = 'losat-run3-blastn-megablast-20261123T101530Z';
+    const argvs: ReadonlyArray<readonly [argv: readonly string[], output: 0 | typeof CUSTOM_OUTPUT, env?: { blastdb: string }]> = [
+      [['blastn', '-query', 'my query.fa', '-subject', "it's.fa", '-penalty', '-3', '-dust', '20 64 1'], 0],
+      // Files that the page makes have the run's own names, which they are saved under.
+      [['blastn', '-query', `${name}.query.fa`, '-subject', `${name}.subject.fa`], 0],
+      [['blastn', '-query', 'q.fa', '-subject', 's.fa', '-window_masker_db', 'my counts.obinary'], 0],
+      [['blastn', '-query', 'q.fa', '-subject', 's.fa', '-window_masker_taxid', '9606'], 0],
+      [['blastp', '-query', 'q.faa', '-db', '"my dbs/tfp"', '-taxidlist', 'taxids.txt'], 0, { blastdb: 'my dbs:other' }],
+      [['blastp', '-query', 'q.faa', '-subject', 's.faa', '-outfmt', '6 qseqid staxids', '-evalue', '1'], CUSTOM_OUTPUT],
+      [['blastx', '-query', 'q.fa', '-subject', 's.faa', '-outfmt=13'], CUSTOM_OUTPUT],
+      [['tblastn', '-in_pssm', 'q.pssm', '-subject', 's.fa', '-db_gencode', '4'], 0],
+      [['psiblast', '-in_msa', 'q.aln', '-db', 'swissprot', '-num_iterations', '3'], 0],
+    ];
+    for (const [argv, output, env] of argvs) {
+      expect(ncbiCommandWords(argv, output, env)).toEqual(commandWords(argv, output, env).filter((word) => word !== 'losat'));
+    }
+    expect(ncbi(argvs[0]![0], 0)).toBe("blastn -query 'my query.fa' -subject 'it'\\''s.fa' -penalty -3 -dust '20 64 1' -outfmt 0");
+    expect(ncbi(argvs[4]![0], 0, argvs[4]![2])).toBe(
+      `BLASTDB='my dbs:other' blastp -query q.faa -db '"my dbs/tfp"' -taxidlist taxids.txt -outfmt 0`,
+    );
+    expect(ncbi(argvs[6]![0], CUSTOM_OUTPUT)).toBe('blastx -query q.fa -subject s.faa -outfmt=13 -out results');
+  });
+
+  it('names a compressed file as it is once decompressed, and only that file', () => {
+    const argv = ['blastn', '-query', 'q.fa.gz', '-subject', 's.fa.zst', '-outfmt', '7', '-evalue', '1'];
+    expect(ncbi(argv, 0, undefined, { query: 'q.fa', subject: 's.fa' })).toBe('blastn -query q.fa -subject s.fa -evalue 1 -outfmt 0');
+    expect(ncbi(argv, 0, undefined, { subject: 's.fa' })).toBe('blastn -query q.fa.gz -subject s.fa -evalue 1 -outfmt 0');
+    expect(ncbi(['blastn', '-query', 'q.fa.gz', '-db', 'nt'], 0, undefined, { query: 'q.fa' })).toBe('blastn -query q.fa -db nt -outfmt 0');
   });
 });
 

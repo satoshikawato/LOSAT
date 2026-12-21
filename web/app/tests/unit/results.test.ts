@@ -23,7 +23,7 @@ import {
   windowAround,
   type SubjectGroup,
 } from '../../src/domain/result-index';
-import { approvedDifference } from '../../src/domain/ncbi-difference';
+import { approvedDifference, decompressNote, refusedByNcbi } from '../../src/domain/ncbi-difference';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
@@ -319,6 +319,28 @@ describe('approvedDifference', () => {
     expect(approvedDifference('tblastn', ['tblastn', '-db', 'nt', '-db_gencode', '4'])).toBeUndefined();
     expect(approvedDifference('tblastn', ['tblastn', '-db=nt', '-db_gencode=4'])).toBeUndefined();
     expect(approvedDifference('blastn', ['blastn', '-subject', 's.fa', '-db_gencode', '4'])).toBeUndefined();
+  });
+
+  // docs/evidence/tlosan_stage_a: `tblastn -db_gencode 32` ends with an argument error in NCBI BLAST+, with -subject and with -db.
+  it('says that NCBI BLAST+ refuses the genetic code 32 of TBLASTN, with a database too', () => {
+    for (const words of [['-subject', 's.fa', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode= 32']]) {
+      expect(refusedByNcbi('tblastn', ['tblastn', ...words])).toBe(true);
+      expect(approvedDifference('tblastn', ['tblastn', ...words])).toBe(
+        'Approved exception (PD-TLOSAN-LOCAL-GENCODE-32): LOSAT accepts -db_gencode 32 in TBLASTN. NCBI BLAST+ refuses this genetic code, so it has no command for this search.',
+      );
+    }
+    expect(refusedByNcbi('tblastn', ['tblastn', '-subject', 's.fa', '-db_gencode', '33'])).toBe(false);
+    expect(refusedByNcbi('tblastn', ['tblastn', '-subject', 's.fa'])).toBe(false);
+    expect(refusedByNcbi('tblastx', ['tblastx', '-subject', 's.fa', '-query_gencode', '32'])).toBe(false);
+  });
+});
+
+describe('decompressNote', () => {
+  it('names each compressed file once, and says nothing of a search without one', () => {
+    expect(decompressNote([{ name: 'q.fa' }, { name: 's.fa' }])).toBeUndefined();
+    expect(decompressNote([{ name: 'q.fa.gz', plainName: 'q.fa' }, { name: 's.fa' }])).toBe('NCBI BLAST+ does not read compressed files: decompress q.fa.gz first.');
+    expect(decompressNote([{ name: 'q.fa.gz', plainName: 'q.fa' }, { name: 's.fa.zst', plainName: 's.fa' }])).toMatch(/: decompress q\.fa\.gz and s\.fa\.zst first\.$/);
+    expect(decompressNote([{ name: 'q.fa.gz', plainName: 'q.fa' }, { name: 'q.fa.gz', plainName: 'q.fa' }])).toMatch(/: decompress q\.fa\.gz first\.$/);
   });
 });
 

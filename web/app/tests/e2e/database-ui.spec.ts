@@ -352,8 +352,9 @@ test.describe('real engine byte-parity for -db, filter lists, taxonomy, and BLAS
 
         await page.getByTestId('results-view-details').click();
         await expect(page.getByTestId('run-command-custom')).toContainText(cmdPrefix);
+        await expect(page.getByTestId('run-command-ncbi')).toHaveText(customCmd.replace('losat ', ''));
         if (useFolderPick) {
-          await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run it in the folder that holds protdb/.');
+          await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run either command in the folder that holds protdb/.');
         }
         await page.getByTestId('tab-search').click();
       }

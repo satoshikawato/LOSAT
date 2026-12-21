@@ -79,6 +79,11 @@ test('a compressed query or subject is named as the user gave it: the command, t
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('run-argv')).toHaveText(shown.replace('losat ', ''));
     await expect(page.getByTestId('run-command-0')).toHaveText(`${shown} -outfmt 0`);
+    // NCBI BLAST+ does not read a compressed file: its command names the decompressed ones, and says which files to decompress.
+    const plain = files.map(({ name }) => name.replace(/\.(gz|bz2|zst)$/i, ''));
+    await expect(page.getByTestId('run-command-ncbi')).toHaveText(`blastn -query ${plain[0]} -subject ${plain[1]} -outfmt 0`);
+    const compressed = files.map(({ name }) => name).filter((name) => !plain.includes(name));
+    await expect(page.getByTestId('run-command-ncbi-decompress')).toHaveText(`NCBI BLAST+ does not read compressed files: decompress ${compressed.join(' and ')} first.`);
     if (NATIVE === undefined) test.info().annotations.push({ type: 'skip', description: `The CLI's bytes: ${NO_NATIVE_REASON}` });
     else {
       const stored = (await storedOutputs(page, run)).outputs;

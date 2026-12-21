@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import {
@@ -1323,6 +1324,25 @@ describe('Coordinator', () => {
     // The user's own name is kept as it is, and the argv names what the run holds.
     expect(snapshots.map((snapshot) => snapshot.subject.name)).toEqual(['My file.fa', 'My file.fa']);
     for (const snapshot of snapshots) expect(snapshot.argv.slice(1, 5)).toEqual(['-query', snapshot.query.name, '-subject', 'My file.fa']);
+  });
+
+  it('keeps the name that a compressed file has once decompressed beside the name that the user gave', async () => {
+    const { coordinator, data } = setup(new ManualEngine());
+    const source = await data.addSource(new File(['>s\nACGT\n'], 's.fa'));
+    const { revisionId } = await data.indexSource(source.sourceId, { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false });
+    const runId = (
+      await coordinator.enqueue({
+        ...request,
+        query: { file: new File([gzipSync('>q\nACGT\n')], 'q.fa.gz') },
+        subject: { dataset: { name: 's.fa.zst', plainName: 's.fa', revisionIds: [revisionId] } },
+      })
+    ).runId!;
+    const { snapshot } = viewOf(coordinator, runId)!;
+    expect(snapshot.argv.slice(0, 5)).toEqual(['blastn', '-query', 'q.fa.gz', '-subject', 's.fa.zst']);
+    expect(snapshot.query).toMatchObject({ name: 'q.fa.gz', plainName: 'q.fa' });
+    expect(snapshot.subject).toMatchObject({ name: 's.fa.zst', plainName: 's.fa' });
+    const plain = viewOf(coordinator, (await coordinator.enqueue({ ...request, query: { file: new File(['>q\nACGT\n'], 'q.fa') } })).runId!)!.snapshot;
+    expect([plain.query, plain.subject].some((input) => 'plainName' in input)).toBe(false);
   });
 
   it('asks the engine to describe a program once for the requests of a press', async () => {

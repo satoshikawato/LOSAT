@@ -1356,12 +1356,12 @@ impl Volume {
                 self.block_start(u64::from(seq_offsets[0])),
                 u64::from(seq_offsets[seq_offsets.len() - 1]),
             )?;
-            for (i, (&start, &amb)) in seq_offsets.iter().zip(&amb_offsets).enumerate() {
+            for (named, (&start, &amb)) in (first_oid..).zip(seq_offsets.iter().zip(&amb_offsets)) {
                 // The most bases that the last byte can count (3) decide the limit as the stored
                 // count does: a length passes 2^31 - 1 exactly from 2^29 whole bytes on.
                 let most = stored_bases_of(u64::from(amb - start - 1), 3);
                 checked.add(refuse_long_letters(most, |message| {
-                    self.x_sequence_format(first_oid + i as u32, message)
+                    self.x_sequence_format(named, message)
                 })?);
             }
             return Ok(checked);

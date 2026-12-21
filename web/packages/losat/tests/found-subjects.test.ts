@@ -97,7 +97,7 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     abi.release(inputs.query!.handle);
     abi.release(inputs.subject!.handle);
     expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1', length: 960 }]);
-    expect(inputs.subject!.records[6]!.length).toBe(360);
+    expect(inputs.subject!.records.lengths[6]).toBe(360);
     const shown = withFoundSubjects(inputs.shownIds, found);
     const text = (stream: number) => Buffer.concat(streams.get(stream) ?? []).toString();
     const rows = text(6).split('\n').filter(Boolean);

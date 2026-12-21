@@ -20,7 +20,7 @@
 // run (line WQA's sweep, D3, 2026-11-19). A run's files (`files`: the database of -db, the lists of its
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
-import { recordMismatch, withFoundSubjects, type FoundSubject, type RecordKey } from '../../domain/dataset.js';
+import { recordMismatch, withFoundSubjects, type FoundSubject, type RecordKeys } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
@@ -100,7 +100,7 @@ interface Retained {
   /** Whether the engine read the subject with NCBI's data loaders on (a run with them on takes no subject read with them off). */
   readonly dataLoaders: boolean;
   readonly handle: number;
-  readonly records: readonly RecordKey[];
+  readonly records: RecordKeys;
 }
 
 /** The WindowMasker counts file that the instance holds: at most one (DESIGN_ww1 §5). */
@@ -361,8 +361,8 @@ export class EngineRuntime {
       }
       let handles: readonly [number, number] = [0, 0];
       let subjectRetained = false;
-      let readQuery: readonly RecordKey[] | undefined;
-      let readSubject: readonly RecordKey[] | undefined;
+      let readQuery: RecordKeys | undefined;
+      let readSubject: RecordKeys | undefined;
       if (!prints) {
         let queryHandle = 0;
         const givenQuery = request.query;

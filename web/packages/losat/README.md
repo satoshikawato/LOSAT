@@ -99,7 +99,9 @@ brings next to each other keep a row each, where NCBI joins them into one row (`
 §8).
 
 `EngineInput.records`
-holds the ID and length of every record of the input. `ReactorScanner` produces them, and the
+holds the ID and length of every record of the input as columns (`RecordKeys`: the IDs' UTF-8 bytes, each followed by LF,
+where each ID ends, and the lengths; `recordKeyAt` and `recordId` read one record, `recordKeys` makes the columns of a list).
+`ReactorScanner` produces them (its `RecordColumns` add the offsets and the letter counts), and the
 engine checks them before it searches. When the reader fails on a query record, the scan ends there:
 its records are those before it, and `reader_error` gives the command line's message, the offset
 of that record, and whether it starts with a defline (`defline`). Pass the query's bytes from that

@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { RunCancelledError, type EngineRunRequest } from '../src/ports/engine.ts';
 import { WasmEngine, type EngineModule, type WasmEngineOptions } from '../src/infra/engine-worker/gateway.ts';
 import type { EngineCommand, EngineEvent, EngineInit, ModuleSource, WorkerRunResult, WorkerThreads } from '../src/infra/engine-worker/protocol.ts';
+import { recordKeys } from '../src/domain/dataset.ts';
 
 class FakeWorker {
   readonly posted: EngineCommand[] = [];
@@ -112,7 +113,7 @@ function setup(extra: Partial<WasmEngineOptions> = {}, refuseCompiled = false) {
 }
 
 function request(runId: string, threads: number): EngineRunRequest {
-  const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
+  const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: recordKeys([{ id: 's', length: 1 }]) };
   return { runId, argv: ['blastp', '-query', 'q.fa', '-subject', 's.fa'], query: input, subject: input, requestedThreads: threads };
 }
 

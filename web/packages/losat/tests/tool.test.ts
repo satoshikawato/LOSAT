@@ -7,6 +7,7 @@ import { closeSync, openAsBlob, openSync, readdirSync, readFileSync, readSync } 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import { recordKeys } from '../src/domain/dataset.ts';
 import { parseToolDescription } from '../src/domain/tool-description.ts';
 import { FRAME_BEGIN, FRAME_BYTES, FRAME_END, FRAME_TRUNCATE, ownedFrame, parseToolFrame, type DirectoryFrame, type ToolFrame } from '../src/domain/tool-frames.ts';
 import { RunCancelledError, type EngineGateway, type EngineRunRequest, type ToolFileSink } from '../src/ports/engine.ts';
@@ -689,11 +690,11 @@ describe('ReactorAbi.tool and validateTool', () => {
     const bytes = encode('>s\nACGTAC\n');
     expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, bytes)).toEqual({
       ok: true,
-      records: [{ id: 's', length: 6 }],
+      records: recordKeys([{ id: 's', length: 6 }]),
     });
     expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: true }, bytes)).toEqual({
       ok: true,
-      records: [{ id: 's', length: 6 }],
+      records: recordKeys([{ id: 's', length: 6 }]),
     });
     expect(registerCalls).toEqual([
       ['blastn', 1, 1, 0, bytes.length],

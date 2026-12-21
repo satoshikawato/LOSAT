@@ -2,7 +2,7 @@
 // item WPUB-DBREAD-COLS, 2026-12-22): what the host takes from the frames, and the answers whose columns do not match their JSON,
 // which it refuses rather than misreading.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { recordAt, recordColumns, type IndexedRecord } from '../src/domain/dataset.ts';
+import { recordAt, recordColumns, recordId, recordKeyList, recordKeys, recordMismatch, type IndexedRecord } from '../src/domain/dataset.ts';
 import { EngineAllocationError, EngineAnswerError, EngineCallError, float64Values, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
 import { answer, frame, idsFrame, keyFrames, numbersFrame, scanFrames, send, type Sent } from './support/record-frames.ts';
@@ -62,7 +62,7 @@ describe('the record columns of an answer', () => {
     const { records, reader_error } = scanOf(answer('{"record_count":3}', scanFrames(RECORDS)));
     expect(reader_error).toBeUndefined();
     expect(records.count).toBe(3);
-    expect(records.ids).toEqual(['', '\uFEFFa\r\u0000b', 'é\uFFFD日本']);
+    expect(Array.from({ length: 3 }, (_, i) => recordId(records, i))).toEqual(['', '\uFEFFa\r\u0000b', 'é\uFFFD日本']);
     expect([...records.endOffsets]).toEqual([9, 4_294_967_300, 2 ** 53 - 1]);
     expect([...records.countEnds]).toEqual([4, 4, 6]);
     expect([...records.countLetters]).toEqual([0x00, 0x2a, 0x41, 0xff, 0x43, 0x4e]);
@@ -95,7 +95,7 @@ describe('the record columns of an answer', () => {
     const { records, reader_error } = scanOf(answer(JSON.stringify({ record_count: 0, reader_error: stop })));
     expect(records).toEqual(recordColumns([]));
     expect(reader_error).toEqual(stop);
-    expect(register(engine([{ sent: answer('{"handle":7,"record_count":0}') }]).abi)).toEqual({ handle: 7, records: [] });
+    expect(register(engine([{ sent: answer('{"handle":7,"record_count":0}') }]).abi)).toEqual({ handle: 7, records: recordKeys([]) });
   });
 
   it('of register give the IDs and the lengths, and the reader error', () => {
@@ -104,7 +104,7 @@ describe('the record columns of an answer', () => {
       { id: '', length: 0 },
     ];
     const { abi } = engine([{ sent: answer('{"handle":5,"record_count":2,"reader_error":"LOSAT query error: x"}', keyFrames(records)) }]);
-    expect(register(abi)).toEqual({ handle: 7, records, readerError: 'LOSAT query error: x' });
+    expect(register(abi)).toEqual({ handle: 7, records: recordKeys(records), readerError: 'LOSAT query error: x' });
   });
 
   it('of register_inputs give the query (fields 0-15) and the subject (16-31), each with its shown IDs', () => {
@@ -116,12 +116,12 @@ describe('the record columns of an answer', () => {
     const json = '{"query":{"handle":1,"record_count":1},"subject":{"handle":2,"record_count":2}}';
     const { abi } = engine([{ sent: answer(json, [...keyFrames(subject, 1, ['S1.1', 'S2.1']), ...keyFrames(query, 0, ['A1'])]) }]);
     expect(registerInputs(abi)).toEqual({
-      query: { handle: 1, records: query },
-      subject: { handle: 2, records: subject },
+      query: { handle: 1, records: recordKeys(query) },
+      subject: { handle: 2, records: recordKeys(subject) },
       shownIds: { query: ['A1'], subject: ['S1.1', 'S2.1'] },
     });
     const none = engine([{ sent: answer('{"query":{"handle":1,"record_count":1},"subject":null}', keyFrames(query, 0, ['A1'])) }]).abi;
-    expect(registerInputs(none)).toEqual({ query: { handle: 1, records: query }, subject: undefined, shownIds: { query: ['A1'], subject: [] } });
+    expect(registerInputs(none)).toEqual({ query: { handle: 1, records: recordKeys(query) }, subject: undefined, shownIds: { query: ['A1'], subject: [] } });
   });
 
   it('name a record past the reader error by its ID, and refuse a record without a shown ID before it', () => {
@@ -147,7 +147,7 @@ describe('an answer whose columns do not match its JSON', () => {
 
   it.each([
     ['an ID less', without(0, idsFrame(0, ['', '\uFEFFa\r\u0000b']))],
-    ['an ID more', without(0, idsFrame(0, [...column.ids, 'x']))],
+    ['an ID more', without(0, idsFrame(0, [...recordKeyList(column).map((record) => record.id), 'x']))],
     ['a length less', without(1, numbersFrame(1, column.lengths.subarray(1)))],
     ['a header offset more', without(2, numbersFrame(2, [...column.headerOffsets, 0]))],
     ['no sequence offsets', without(3)],
@@ -230,7 +230,7 @@ describe('the frames of a call', () => {
   it('that a call does not read do not reach the answer of the next', () => {
     const { abi } = engine([{ sent: answer('{"program":"blastn"}', keyFrames([{ id: 'a', length: 1 }])) }, { sent: answer('{"handle":7,"record_count":0}') }]);
     expect(abi.describe('blastn')).toEqual({ program: 'blastn' });
-    expect(register(abi)).toEqual({ handle: 7, records: [] });
+    expect(register(abi)).toEqual({ handle: 7, records: recordKeys([]) });
   });
 
   it('copied as they come: a copy that fails makes the answer EngineAllocationError, and the next answer is whole', () => {
@@ -268,5 +268,64 @@ describe('recordColumns', () => {
       expect(() => recordColumns([{ ...record, index: 0, residue_counts: { [key]: 1 } }])).toThrow('names no byte');
     }
     expect(() => recordColumns([record])).toThrow('has the index 2');
+  });
+});
+
+describe('the IDs as bytes', () => {
+  // Before this form the host decoded each frame of IDs as one text and split it at LF. Bytes that are no UTF-8 (which the engine
+  // does not write) are here too: an ID ends at LF, which no UTF-8 sequence holds, so each ID decodes alone as it did in the text.
+  const raw = [
+    [0xef, 0xbb, 0xbf, 0x61, 0x0a],
+    [0x0a],
+    [0xe6, 0x97, 0x0a],
+    [0xff, 0x62, 0xc3, 0x0a],
+    [0x00, 0x0d, 0xef, 0xbb, 0xbf, 0xf0, 0x9f, 0x98, 0x80, 0x0a],
+    [0xc3, 0xa9, 0x0a],
+  ];
+  const oldIds = (frames: readonly number[][]) =>
+    frames.flatMap((bytes) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(bytes)).split('\n').slice(0, -1));
+
+  it.each([
+    ['one frame', [raw.flat()]],
+    ['a frame for each ID', raw],
+    ['frames of two IDs', [[...raw[0]!, ...raw[1]!], [...raw[2]!, ...raw[3]!], [...raw[4]!, ...raw[5]!]]],
+  ])('decode to the IDs that the text gave, in %s', (_, frames) => {
+    const sent = [...frames.map((bytes) => frame(0, new Uint8Array(bytes))), numbersFrame(1, raw.map(() => 1))];
+    const { abi } = engine([{ sent: answer(`{"handle":5,"record_count":${raw.length}}`, sent) }]);
+    const { records } = register(abi);
+    expect(Array.from({ length: records.count }, (_, i) => recordId(records, i))).toEqual(oldIds(frames));
+    expect(recordKeyList(records).map((record) => record.id)).toEqual(oldIds(frames));
+  });
+
+  it('come back from recordKeys as they went in, and an ID with LF is refused', () => {
+    const keys = [{ id: '\uFEFFa', length: 1 }, { id: '', length: 0 }, { id: 'é日本\u0000', length: 2 ** 53 - 1 }];
+    expect(recordKeyList(recordKeys(keys))).toEqual(keys);
+    expect([...recordKeys(keys).idEnds]).toEqual([4, 5, 15]);
+    expect(() => recordKeys([{ id: 'a\nb', length: 1 }])).toThrow('holds LF');
+  });
+});
+
+describe('recordMismatch', () => {
+  const keys = (...ids: Array<[string, number]>) => recordKeys(ids.map(([id, length]) => ({ id, length })));
+  /** IDs from raw bytes (each followed by LF), each of length 1. */
+  const rawKeys = (...ids: number[][]) => {
+    const idBytes = new Uint8Array(ids.flatMap((id) => [...id, 0x0a]));
+    let at = -1;
+    const idEnds = Float64Array.from(ids, (id) => (at += id.length + 1));
+    return { count: ids.length, idBytes, idEnds, lengths: new Float64Array(ids.length).fill(1) };
+  };
+
+  it('names the first record whose ID or length differs, or the number of records', () => {
+    expect(recordMismatch(keys(['a', 1], ['b', 2]), keys(['a', 1], ['b', 2]))).toBeUndefined();
+    expect(recordMismatch(keys(['a', 1], ['b', 2]), keys(['a', 1], ['c', 2]))).toBe(
+      'record 2 is "b" (length 2) in the record table, but the engine read "c" (length 2)',
+    );
+    expect(recordMismatch(keys(['a', 1]), keys(['a', 3]))).toBe('record 1 is "a" (length 1) in the record table, but the engine read "a" (length 3)');
+    expect(recordMismatch(keys(['a', 1]), keys(['a', 1], ['b', 1]))).toBe('the record table has 1 records, but the engine read 2');
+  });
+
+  it('compares the IDs as text, as before: bytes that decode to the same text are the same ID', () => {
+    expect(recordMismatch(rawKeys([0xff]), rawKeys([0xfe]))).toBeUndefined();
+    expect(recordMismatch(rawKeys([0x61, 0xff]), rawKeys([0x61]))).toBe('record 1 is "a\uFFFD" (length 1) in the record table, but the engine read "a" (length 1)');
   });
 });

@@ -547,7 +547,8 @@ WPUB item COL1 took version 21 and stream 15 on `dev`, 2026-12-22): the records 
 *inputs* answers come as columns on stream 16 (§5), and their JSON on stream 2 gives `record_count` in place of
 `records` (§9). A *scan* JSON took about 160 bytes a record and passed the longest string that Chromium makes
 (536,870,888 characters) at about 3 million reads of 150 letters; the columns need no such string in the engine or in
-the host, and no parse of JSON in the host. The records, IDs, lengths, offsets, letter counts and shown IDs are those
+the host, and no parse of JSON in the host: the host keeps the IDs as the bytes of column 0, finds where each ends, and
+decodes an ID when it is read, so it makes no string per record. The records, IDs, lengths, offsets, letter counts and shown IDs are those
 of version 21. A host of 21 reads the records from the JSON, which a module of 22 does not send, and a host of 22 reads
 stream 16, which a module of 21 does not send: a host of 22 refuses a module of 21, and a host of 21 a module of 22.
 

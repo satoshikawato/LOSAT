@@ -6,7 +6,7 @@
 // Pointers and lengths are unsigned 32-bit values (ABI v2 §6). JavaScript receives a Wasm
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer
 // and length is converted with `>>> 0` before it is used as an offset into the memory.
-import type { FastaReader, FoundSubject, RecordColumns, RecordKey, ShownIds } from '../../domain/dataset.js';
+import { recordId, type FastaReader, type FoundSubject, type RecordColumns, type RecordKeys, type ShownIds } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { isPrintedKind } from '../../domain/run-files.js';
 import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
@@ -231,7 +231,7 @@ export function isOutOfMemory(error: unknown): boolean {
 
 export interface RegisteredInput {
   readonly handle: number;
-  readonly records: readonly RecordKey[];
+  readonly records: RecordKeys;
   /**
    * The reader's error that ends a query's records (*register* `reader_error`, the CLI's text): a run
    * of the handle reads the records before it and ends with it in its query batch (line WQA's D10,
@@ -260,8 +260,6 @@ type InputResponse = {
 };
 
 const LF = 0x0a;
-/** Decodes IDs as the engine wrote them: an ID that starts with U+FEFF keeps it. */
-const idDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
 /** Whether this host keeps a Float64Array's values in little-endian bytes, as the engine writes them (every browser's does). */
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
@@ -276,6 +274,18 @@ export function float64Values(bytes: Uint8Array, littleEndian = LITTLE_ENDIAN): 
   const values = new Float64Array(count);
   for (let i = 0; i < count; i++) values[i] = view.getFloat64(8 * i, true);
   return values;
+}
+
+/** The frames of a field as one run of bytes: the frame itself where there is one, else a new buffer. */
+function joinFrames(frames: readonly Uint8Array[]): Uint8Array {
+  if (frames.length === 1) return frames[0]!;
+  const bytes = new Uint8Array(frames.reduce((sum, frame) => sum + frame.length, 0));
+  let at = 0;
+  for (const frame of frames) {
+    bytes.set(frame, at);
+    at += frame.length;
+  }
+  return bytes;
 }
 
 /**
@@ -328,19 +338,10 @@ class RecordFrames {
   /** The bytes of a field's values, its frames joined (a new buffer), and that each frame holds whole values of `size` bytes. */
   private joined(field: number, size: number): Uint8Array {
     const frames = this.take(field);
-    let length = 0;
     for (const frame of frames) {
       if (frame.length % size !== 0) throw new EngineAnswerError(`the engine's answer has a frame of field ${field} of ${frame.length} bytes, not whole values of ${size}`);
-      length += frame.length;
     }
-    if (frames.length === 1) return frames[0]!;
-    const bytes = new Uint8Array(length);
-    let at = 0;
-    for (const frame of frames) {
-      bytes.set(frame, at);
-      at += frame.length;
-    }
-    return bytes;
+    return joinFrames(frames);
   }
 
   /** The float64 values of a field; there must be `count` of them. */
@@ -357,21 +358,27 @@ class RecordFrames {
     return bytes;
   }
 
-  /** The IDs of a field, each followed by LF in its frame; there must be `count` of them, or at most `count` where `upTo`. */
-  ids(field: number, count: number, upTo = false): string[] {
-    const parts: string[][] = [];
-    for (const frame of this.take(field)) {
+  /**
+   * The IDs of a field as `RecordKeys` holds them: their bytes as the frames give them, each ID followed by LF, and where each
+   * LF is. There must be `count` IDs, or at most `count` where `upTo`.
+   */
+  ids(field: number, count: number, upTo = false): Pick<RecordKeys, 'idBytes' | 'idEnds'> {
+    const frames = this.take(field);
+    // A frame holds whole IDs, so it ends with LF.
+    for (const frame of frames) {
       if (frame[frame.length - 1] !== LF) throw new EngineAnswerError(`the engine's answer has a frame of IDs of field ${field} that does not end with LF`);
-      // A frame holds whole IDs, so no character spans two frames.
-      const ids = idDecoder.decode(frame).split('\n');
-      ids.pop();
-      parts.push(ids);
     }
-    const ids = parts.length === 1 ? parts[0]! : parts.flat();
-    if (upTo ? ids.length > count : ids.length !== count) {
-      throw new EngineAnswerError(`the engine's answer has ${ids.length} IDs of field ${field} for ${count} records`);
+    const idBytes = joinFrames(frames);
+    const idEnds = new Float64Array(count);
+    let found = 0;
+    for (let at = idBytes.indexOf(LF); at >= 0; at = idBytes.indexOf(LF, at + 1)) {
+      if (found < count) idEnds[found] = at;
+      found++;
     }
-    return ids;
+    if (upTo ? found > count : found !== count) {
+      throw new EngineAnswerError(`the engine's answer has ${found} IDs of field ${field} for ${count} records`);
+    }
+    return { idBytes, idEnds: found < count ? idEnds.slice(0, found) : idEnds };
   }
 
   /** Refuses the fields that are left: the answer has no records for them. */
@@ -391,7 +398,7 @@ function recordCount(input: { readonly record_count?: unknown }): number {
 /** The *scan* response (ABI v2 §9, version 22): its small JSON and the columns of input 0. */
 function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop }, frames: RecordFrames): ScanResponse {
   const count = recordCount(json);
-  const ids = frames.ids(IDS, count);
+  const { idBytes, idEnds } = frames.ids(IDS, count);
   const lengths = frames.numbers(LENGTHS, count);
   const headerOffsets = frames.numbers(HEADER_OFFSETS, count);
   const sequenceOffsets = frames.numbers(SEQUENCE_OFFSETS, count);
@@ -405,18 +412,16 @@ function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop 
   const countLetters = frames.letters(COUNT_LETTERS, previous);
   const countValues = frames.numbers(COUNT_VALUES, previous);
   frames.checkTaken();
-  const records: RecordColumns = { count, ids, lengths, headerOffsets, sequenceOffsets, endOffsets, countEnds, countLetters, countValues };
+  const records: RecordColumns = { count, idBytes, idEnds, lengths, headerOffsets, sequenceOffsets, endOffsets, countEnds, countLetters, countValues };
   return json.reader_error === undefined ? { records } : { records, reader_error: json.reader_error };
 }
 
 /** The records of an input of a *register* or *inputs* response (ABI v2 §9, version 22), from its IDs and its lengths. */
-function recordKeys(input: InputResponse, frames: RecordFrames, fields: number): readonly RecordKey[] {
+function recordKeys(input: InputResponse, frames: RecordFrames, fields: number): RecordKeys {
   const count = recordCount(input);
-  const ids = frames.ids(fields + IDS, count);
+  const { idBytes, idEnds } = frames.ids(fields + IDS, count);
   const lengths = frames.numbers(fields + LENGTHS, count);
-  const records = new Array<RecordKey>(count);
-  for (let i = 0; i < count; i++) records[i] = { id: ids[i]!, length: lengths[i]! };
-  return Object.freeze(records);
+  return Object.freeze({ count, idBytes, idEnds, lengths });
 }
 
 /**
@@ -712,13 +717,14 @@ export class ReactorAbi {
           if (input === null) return { registered: undefined, shown: Object.freeze([]) };
           const registered = registeredInput(input, frames, fields);
           const { records } = registered;
-          const shown = frames.ids(fields + SHOWN_IDS, records.length, true);
+          const shownIds = frames.ids(fields + SHOWN_IDS, records.count, true);
           // The shown IDs are those of the first records. A record past the reader's error that ends the query's records has
           // none: no run reads it, and its name is its ID (line WQA's D10, 2026-11-19).
-          if (shown.length < records.length && input.reader_error === undefined) {
-            throw new EngineAnswerError(`the engine's answer has no shown ID of record ${shown.length + 1}`);
+          const count = shownIds.idEnds.length;
+          if (count < records.count && input.reader_error === undefined) {
+            throw new EngineAnswerError(`the engine's answer has no shown ID of record ${count + 1}`);
           }
-          for (let i = shown.length; i < records.length; i++) shown.push(records[i]!.id);
+          const shown = Array.from({ length: records.count }, (_, i) => (i < count ? recordId(shownIds, i) : recordId(records, i)));
           return { registered, shown: Object.freeze(shown) };
         };
         const queries = read(response.query, 0);

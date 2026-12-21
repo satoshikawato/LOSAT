@@ -43,14 +43,24 @@ export interface IndexedRecord {
 }
 
 /**
+ * The IDs and lengths of records as columns: the IDs as the engine writes them (ABI v2 §5, stream 16, column 0), and the
+ * letters of each record. No string or object per record: a record's ID is decoded when it is read (`recordId`).
+ */
+export interface RecordKeys {
+  readonly count: number;
+  /** Each record's ID in UTF-8, followed by LF (0x0a), one after another. */
+  readonly idBytes: Uint8Array;
+  /** The offset in `idBytes` of the LF after each record's ID: ID `i` starts one byte after `idEnds[i - 1]` (at 0 for the first). */
+  readonly idEnds: Float64Array;
+  readonly lengths: Float64Array;
+}
+
+/**
  * The records of an index scan as columns (ABI v2 §5, stream 16, version 22): record `i` has the `i`-th value of each column,
  * and its letter counts are `countLetters` and `countValues` from `countEnds[i - 1]` (0 for the first record) to `countEnds[i]`,
  * in byte order. Every number is an integer below 2^53. `IndexedRecord` is one record of them (`recordAt`).
  */
-export interface RecordColumns {
-  readonly count: number;
-  readonly ids: readonly string[];
-  readonly lengths: Float64Array;
+export interface RecordColumns extends RecordKeys {
   readonly headerOffsets: Float64Array;
   readonly sequenceOffsets: Float64Array;
   readonly endOffsets: Float64Array;
@@ -59,6 +69,65 @@ export interface RecordColumns {
   /** The letter of each count: the stored letter, upper case, as one byte. */
   readonly countLetters: Uint8Array;
   readonly countValues: Float64Array;
+}
+
+const LF = 0x0a;
+/** Decodes IDs as the engine wrote them: an ID that starts with U+FEFF keeps it. */
+const idDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
+const idEncoder = new TextEncoder();
+
+/** Where record `i`'s ID starts in `idBytes`. */
+function idStart(keys: Pick<RecordKeys, 'idEnds'>, i: number): number {
+  return i === 0 ? 0 : keys.idEnds[i - 1]! + 1;
+}
+
+/** The UTF-8 bytes of record `i`'s ID (a view of `idBytes`). */
+export function recordIdBytes(keys: Pick<RecordKeys, 'idBytes' | 'idEnds'>, i: number): Uint8Array {
+  return keys.idBytes.subarray(idStart(keys, i), keys.idEnds[i]);
+}
+
+/** Record `i`'s ID, decoded as the IDs of the engine's answer always were (an ID never holds LF). */
+export function recordId(keys: Pick<RecordKeys, 'idBytes' | 'idEnds'>, i: number): string {
+  return idDecoder.decode(recordIdBytes(keys, i));
+}
+
+/** Whether records `i` of `a` and `j` of `b` have the same ID: the same bytes, or bytes that decode to the same text. */
+export function sameRecordId(a: Pick<RecordKeys, 'idBytes' | 'idEnds'>, i: number, b: Pick<RecordKeys, 'idBytes' | 'idEnds'>, j: number): boolean {
+  const x = recordIdBytes(a, i);
+  const y = recordIdBytes(b, j);
+  let same = x.length === y.length;
+  for (let at = 0; same && at < x.length; at++) same = x[at] === y[at];
+  return same || recordId(a, i) === recordId(b, j);
+}
+
+/** Record `i` of the columns as an ID and a length (the one-record view of `RecordKeys`). */
+export function recordKeyAt(keys: RecordKeys, i: number): RecordKey {
+  if (!Number.isInteger(i) || i < 0 || i >= keys.count) throw new RangeError(`there is no record ${i}`);
+  return { id: recordId(keys, i), length: keys.lengths[i]! };
+}
+
+/** The columns of records given as IDs and lengths (the FakeScanner and the fake engine; tests). An ID must not hold LF. */
+export function recordKeys(records: readonly RecordKey[]): RecordKeys {
+  const ids = records.map((record) => {
+    if (record.id.includes('\n')) throw new Error(`the ID ${JSON.stringify(record.id)} holds LF`);
+    return idEncoder.encode(record.id);
+  });
+  const idBytes = new Uint8Array(ids.reduce((sum, id) => sum + id.length + 1, 0));
+  const idEnds = new Float64Array(records.length);
+  let at = 0;
+  ids.forEach((id, i) => {
+    idBytes.set(id, at);
+    at += id.length;
+    idBytes[at] = LF;
+    idEnds[i] = at;
+    at += 1;
+  });
+  return { count: records.length, idBytes, idEnds, lengths: Float64Array.from(records, (record) => record.length) };
+}
+
+/** The records of the columns as IDs and lengths, one object each: for tests and short lists only. */
+export function recordKeyList(keys: RecordKeys): RecordKey[] {
+  return Array.from({ length: keys.count }, (_, i) => recordKeyAt(keys, i));
 }
 
 /** The key of a letter in `IndexedRecord.residue_counts`: the letter itself in 0x21-0x7E, else `0x` and its byte in two hex digits. */
@@ -81,7 +150,7 @@ export function recordAt(columns: RecordColumns, i: number): IndexedRecord {
   }
   return {
     index: i,
-    id: columns.ids[i]!,
+    id: recordId(columns, i),
     header_offset: columns.headerOffsets[i]!,
     sequence_offset: columns.sequenceOffsets[i]!,
     end_offset: columns.endOffsets[i]!,
@@ -98,9 +167,7 @@ export function recordColumns(records: readonly IndexedRecord[]): RecordColumns 
   const count = records.length;
   const column = () => new Float64Array(count);
   const columns = {
-    count,
-    ids: Object.freeze(records.map((record) => record.id)),
-    lengths: column(),
+    ...recordKeys(records),
     headerOffsets: column(),
     sequenceOffsets: column(),
     endOffsets: column(),
@@ -110,7 +177,6 @@ export function recordColumns(records: readonly IndexedRecord[]): RecordColumns 
   const values: number[] = [];
   records.forEach((record, i) => {
     if (record.index !== i) throw new Error(`record ${i} has the index ${record.index}`);
-    columns.lengths[i] = record.length;
     columns.headerOffsets[i] = record.header_offset;
     columns.sequenceOffsets[i] = record.sequence_offset;
     columns.endOffsets[i] = record.end_offset;
@@ -189,20 +255,20 @@ export function withFoundSubjects(shown: ShownIds, found: readonly FoundSubject[
  * same bytes (plan §5.4). Returns a description of the first difference, or undefined if
  * they agree.
  */
-export function recordMismatch(expected: readonly RecordKey[], actual: readonly RecordKey[]): string | undefined {
-  const count = Math.min(expected.length, actual.length);
+export function recordMismatch(expected: RecordKeys, actual: RecordKeys): string | undefined {
+  const count = Math.min(expected.count, actual.count);
   for (let i = 0; i < count; i++) {
-    const want = expected[i]!;
-    const got = actual[i]!;
-    if (want.id !== got.id || want.length !== got.length) {
+    if (expected.lengths[i] !== actual.lengths[i] || !sameRecordId(expected, i, actual, i)) {
+      const want = recordKeyAt(expected, i);
+      const got = recordKeyAt(actual, i);
       return (
         `record ${i + 1} is "${want.id}" (length ${want.length}) in the record table, ` +
         `but the engine read "${got.id}" (length ${got.length})`
       );
     }
   }
-  if (expected.length !== actual.length) {
-    return `the record table has ${expected.length} records, but the engine read ${actual.length}`;
+  if (expected.count !== actual.count) {
+    return `the record table has ${expected.count} records, but the engine read ${actual.count}`;
   }
   return undefined;
 }

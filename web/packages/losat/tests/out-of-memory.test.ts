@@ -10,6 +10,7 @@ import { Places } from '../src/infra/reactor/places.ts';
 import { MAX_SCANS, ReactorScanner } from '../src/infra/reactor/scanner.ts';
 import { UnavailableError } from '../src/ports/engine.ts';
 import { answer as answerOf, keyFrames, send } from './support/record-frames.ts';
+import { recordKeys } from '../src/domain/dataset.ts';
 
 const READER = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
 const INPUT = new TextEncoder().encode('>a\nACGT\n');
@@ -310,12 +311,10 @@ describe('isOutOfMemory', () => {
     expect(await failure(check(engine({ answer: '{"handle":' }).abi))).toBeInstanceOf(SyntaxError);
     // So it is after a check that ends well.
     const accepted = engine();
-    expect(await check(accepted.abi)).toEqual({ ok: true, records: [] });
-    // And a column of records that the browser cannot make: the IDs (their decoder keeps a first U+FEFF).
-    const decode = TextDecoder.prototype.decode;
-    vi.spyOn(TextDecoder.prototype, 'decode').mockImplementation(function (this: TextDecoder, input) {
-      if (this.ignoreBOM) throw new RangeError('Invalid string length');
-      return decode.call(this, input);
+    expect(await check(accepted.abi)).toEqual({ ok: true, records: recordKeys([]) });
+    // And a column of records that the browser cannot make: the ends of the IDs, found in their bytes.
+    vi.spyOn(Uint8Array.prototype, 'indexOf').mockImplementation(() => {
+      throw new RangeError('Array buffer allocation failed');
     });
     const columns = engine({ answer: '{"handle":7,"record_count":1}', frames: keyFrames([{ id: 'a', length: 4 }]) });
     expect(await failure(check(columns.abi))).toMatchObject({ name: 'EngineAllocationError', message: "the browser could not hold the engine's answer of 18 bytes of records" });

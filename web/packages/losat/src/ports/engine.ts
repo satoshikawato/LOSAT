@@ -1,7 +1,7 @@
 // Engine port: the application's only view of the search engine. The Wasm implementation
 // (src/infra/engine-worker/gateway.ts) follows docs/web/abi_v2.md; LOSAT Web's development
 // build has a FakeEngine of its own (web/app/src/infra/fake/fake-engine.ts).
-import type { RecordKey, ShownIds } from '../domain/dataset.js';
+import type { RecordKeys, ShownIds } from '../domain/dataset.js';
 import { failureText } from '../domain/failure.js';
 import type { OutputFormat } from '../domain/output-format.js';
 import type { ResolvedDefault } from '../domain/parameters.js';
@@ -241,8 +241,8 @@ export interface RuntimeInfo {
    * Absent when the engine read the same records as the table.
    */
   readonly readRecords?: {
-    readonly query?: readonly RecordKey[];
-    readonly subject?: readonly RecordKey[];
+    readonly query?: RecordKeys;
+    readonly subject?: RecordKeys;
   };
 }
 
@@ -259,7 +259,7 @@ export interface EngineInput {
    * the run with InputMismatchError, before searching, if they differ (plan §5.4), unless
    * `assembled` is true.
    */
-  readonly records: readonly RecordKey[];
+  readonly records: RecordKeys;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Because NCBI's line reader keeps line-end state across parts,

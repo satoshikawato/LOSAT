@@ -1679,6 +1679,8 @@ pub struct SeqDb {
     /// schedules of the parallel searches read it (`SeqDb::set_included_length`).
     #[cfg(any(test, feature = "parallel"))]
     included_length: OnceLock<u64>,
+    /// The answer of [`SeqDb::has_parsed_seqids`], once given.
+    parsed_seqids: OnceLock<bool>,
     /// The walks of the alias tree, with the exception of each one whose value does not
     /// convert (`check_alias_values`).
     alias_totals: alias::AliasTotals,
@@ -3129,6 +3131,7 @@ impl SeqDb {
             volume_set_length: total_length,
             #[cfg(any(test, feature = "parallel"))]
             included_length: OnceLock::new(),
+            parsed_seqids: OnceLock::new(),
             alias_totals: alias::AliasTotals::default(),
             all_bits_shape: alias::BitSetShape::new(
                 0,
@@ -3441,7 +3444,13 @@ impl SeqDb {
     /// SIGBUS, comes there (after the outfmt 0 prolog; line WQA D18). NCBI reads no header when
     /// it opens a database: a header that its read fails on (`SeqDbError::Ncbi`) fails where a
     /// report reads it, so the volume is classified by its next header (`first_deflines`).
+    /// The check leaves no header file open: NCBI opens the header file of a volume only where a
+    /// report reads a header of it, so that a search holds one of them for each volume with a hit,
+    /// not for each volume. The answer is kept, so that a second question reads nothing.
     pub fn has_parsed_seqids(&self) -> Result<bool, SeqDbError> {
+        if let Some(&parsed) = self.parsed_seqids.get() {
+            return Ok(parsed);
+        }
         let mut parsed = false;
         for (at, range) in self.volume_ranges.iter().enumerate() {
             if !range.is_empty() {
@@ -3458,7 +3467,7 @@ impl SeqDb {
                 }
             }
         }
-        Ok(parsed)
+        Ok(*self.parsed_seqids.get_or_init(|| parsed))
     }
 
     /// `deflines` of the first sequence of volume `at` (non-empty) whose header NCBI's read does
@@ -3470,9 +3479,11 @@ impl SeqDb {
     fn first_deflines(&self, at: usize) -> Result<Vec<OrdinalDefline>, SeqDbError> {
         let volume = &self.volumes[at];
         let range = self.volume_ranges[at];
+        // The check's own opening of the volume's header file, closed on return.
+        let header_file = OnceLock::new();
         for vol_oid in range.locals() {
             let oid = range.oid(vol_oid);
-            match self.ordinal_deflines(at, oid, volume.stored_deflines(vol_oid)) {
+            match self.ordinal_deflines(at, oid, volume.stored_deflines(vol_oid, &header_file)) {
                 Err(SeqDbError::Ncbi(_)) => {}
                 other => return other,
             }

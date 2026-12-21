@@ -3806,6 +3806,53 @@ fn has_parsed_seqids_leaves_an_unreadable_header_file_to_its_first_read() {
     assert!(error.is_unreadable());
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:126-133 (cited at
+// `SeqDb::has_parsed_seqids`)
+/// The check of a database's Seq-ids leaves no header file of a volume open, whether the volumes
+/// store parsed Seq-ids or not, and a read of a header opens the file of its volume alone: NCBI
+/// opens a header file at the first read of a header of its volume, so a `-db` of many names or
+/// volumes holds the files of the volumes with hits. A second question opens nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn has_parsed_seqids_leaves_no_header_file_open() {
+    let dir = temp_dir("parsed-open-files");
+    copy_database("prot_mv", &["pal"], &dir);
+    for volume in 0..6 {
+        copy_database(
+            &format!("prot_mv.{volume:02}"),
+            &["pin", "psq", "phr"],
+            &dir,
+        );
+    }
+    copy_database("prot_ids_v4", &["pin", "psq", "phr"], &dir);
+    // The header files of `dir` that this process holds (the tests of other threads have
+    // folders of their own).
+    let open_headers = || {
+        let mut open: Vec<String> = std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .filter(|file| file.starts_with(std::fs::canonicalize(&*dir).unwrap()))
+            .filter(|file| file.extension().is_some_and(|ext| ext == "phr"))
+            .map(|file| file.file_name().unwrap().to_str().unwrap().to_string())
+            .collect();
+        open.sort();
+        open
+    };
+    for (name, parsed) in [("prot_mv", false), ("prot_ids_v4", true)] {
+        let path = dir.join(name).to_str().unwrap().to_string();
+        let db = SeqDb::open(&path, SeqType::Protein).unwrap();
+        assert_eq!(db.has_parsed_seqids().unwrap(), parsed, "{name}");
+        assert_eq!(open_headers(), [""; 0], "{name}");
+        // A report's read of the last sequence's header: its volume's file, which stays open.
+        db.defline_set(db.num_seqs() - 1).unwrap();
+        let last = db.volumes().last().unwrap().base().file_name().unwrap();
+        let last = format!("{}.phr", last.to_str().unwrap());
+        assert_eq!(open_headers(), [last.as_str()], "{name}");
+        assert_eq!(db.has_parsed_seqids().unwrap(), parsed, "{name}");
+        assert_eq!(open_headers(), [last.as_str()], "{name}");
+    }
+}
+
 /// Opens a database as a search program would and prints what a program
 /// would report, for checks by hand against NCBI that need a property of the
 /// process (its current directory, `BLASTDB`, its limit of open files).

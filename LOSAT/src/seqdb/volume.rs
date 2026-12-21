@@ -1512,18 +1512,21 @@ impl Volume {
         oid: u32,
         read: impl FnOnce(&[u8], &Path) -> Result<T, SeqDbError>,
     ) -> Result<T, SeqDbError> {
-        self.read_header_record(oid, read)
+        self.read_header_record(oid, &self.hdr, read)
     }
 
-    /// `with_header_record`'s read of the record.
+    /// `with_header_record`'s read of the record from the header file of `slot`, opened there at
+    /// its first read: the volume's own (`hdr`), which stays open as NCBI's does, or that of a
+    /// check that closes it again (`stored_deflines`).
     fn read_header_record<T>(
         &self,
         oid: u32,
+        slot: &OnceLock<DbFile>,
         read: impl FnOnce(&[u8], &Path) -> Result<T, SeqDbError>,
     ) -> Result<T, SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
         let (start, end) = self.index.header_range(oid)?;
-        let file = self.hdr_file()?;
+        let file = self.lazy_file(slot, "hr")?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2208-2220
         // When `end < start`, `raw_data.size()` is non-zero (negative length cast to size), so
         // `CObjectIStreamAsnBinary` runs and immediately hits EOF in `Blast-def-line-set`.
@@ -2029,9 +2032,14 @@ impl Volume {
 
     /// `deflines` with every definition line of the stored header: the volume's `DeflineRule` is
     /// not applied (`SeqDb::has_parsed_seqids`, which checks the stored first header of each
-    /// volume).
-    pub(super) fn stored_deflines(&self, oid: u32) -> Result<Vec<Defline>, SeqDbError> {
-        self.with_header_record(oid, |record, path| {
+    /// volume). The header file is opened in `slot`, the caller's, and closed with it: the volume
+    /// itself opens none.
+    pub(super) fn stored_deflines(
+        &self,
+        oid: u32,
+        slot: &OnceLock<DbFile>,
+    ) -> Result<Vec<Defline>, SeqDbError> {
+        self.read_header_record(oid, slot, |record, path| {
             decode_deflines_as(record, path, oid, false)
         })
     }

@@ -2384,7 +2384,10 @@ fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
         ),
         (["-export_search_strategy", "/nosuch/dir/x"], missing),
     ] {
-        let failed = argv("tblastx", &[&["-logfile", "run.log"][..], &words[..]].concat());
+        let failed = argv(
+            "tblastx",
+            &[&["-logfile", "run.log"][..], &words[..]].concat(),
+        );
         let (result, streams) = run_of(&failed);
         assert_eq!(result.unwrap_err(), error, "{words:?}");
         assert_eq!(stream_text(&streams, STREAM_DIAGNOSTICS), "", "{words:?}");

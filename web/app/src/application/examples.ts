@@ -37,6 +37,7 @@ import type {
   SavedExample,
 } from '../ports/example';
 import type { FileSaver } from '../ports/download';
+import type { HeldBySession } from './attention';
 import { withRemedy, type Availability } from './availability';
 import type { DraftState, SearchDraft } from './draft';
 import { Store } from './store';
@@ -63,10 +64,10 @@ export type ExampleLoad =
 /**
  * What the line says of a load that failed. For a file of the site it gives the remedy: the button pressed again is enough
  * after a break in the network, and only a reload helps once a new release of the site took the file away, which loses the
- * results that runs hold now (`resultsHeld`).
+ * results and candidates that the session holds now (`held`).
  */
-export function failedSentence({ message, again }: Extract<ExampleLoad, { state: 'failed' }>, resultsHeld: boolean): string {
-  return again === undefined ? message : withRemedy(message, resultsHeld, `Press ${again} again.`);
+export function failedSentence({ message, again }: Extract<ExampleLoad, { state: 'failed' }>, held: HeldBySession): string {
+  return again === undefined ? message : withRemedy(message, held, `Press ${again} again.`);
 }
 
 export interface ExamplesState {

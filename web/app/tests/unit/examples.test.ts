@@ -680,8 +680,8 @@ describe('The small examples, which are part of the site', () => {
     expect(load?.id).toBe('small-16s');
     if (load?.progress.state !== 'failed') throw new Error('the load did not fail');
     const says = 'The small example could not be loaded. Press Small example again. If that does not help, reload the page';
-    expect(failedSentence(load.progress, false)).toBe(`${says}.`);
-    expect(failedSentence(load.progress, true)).toBe(`${says}; the results of this session are then lost.`);
+    expect(failedSentence(load.progress, { resultsHeld: false, candidatesHeld: false })).toBe(`${says}.`);
+    expect(failedSentence(load.progress, { resultsHeld: true, candidatesHeld: false })).toBe(`${says}; the results of this session are then lost.`);
     expect(draft.state.get().query.paste).toBe('>old\nACGT\n');
     expect(draft.state.get().subject.sources).toEqual([]);
     broken = false;

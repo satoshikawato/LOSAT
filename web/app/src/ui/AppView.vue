@@ -16,7 +16,7 @@ import {
   type Ref,
   type VNodeArrayChildren,
 } from 'vue';
-import { holdsResults, type Attention } from '../application/attention';
+import type { Attention } from '../application/attention';
 import { withRemedy, type Availability } from '../application/availability';
 import type { Candidates } from '../application/candidates';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
@@ -133,17 +133,15 @@ const mainTabItems = computed(() =>
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
 const releaseState = useStore(props.releases.state);
-/** Whether runs hold results, which a reload loses. */
-const resultsHeld = computed(() => state.value.runs.some(holdsResults));
 /**
  * What of LOSAT could not be loaded or stopped, else a part of the page whose code could not be loaded, and the remedy,
- * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results of this session, which the page
- * then says.
+ * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results and candidates of this
+ * session, which the page then says.
  */
 const unavailable = computed(() => {
   const { problem, missingPart } = availabilityState.value;
   const message = problem ?? missingPart;
-  return message === undefined ? undefined : withRemedy(message, resultsHeld.value);
+  return message === undefined ? undefined : withRemedy(message, attentionState.value);
 });
 type TopTab = 'search' | 'results' | 'candidates' | 'tools';
 type ToolTab = Exclude<MainTab, TopTab>;
@@ -514,7 +512,7 @@ onUnmounted(() => {
       Development build: a fake engine is in use. Outputs are not search results.
     </p>
     <p v-if="unavailableShown" class="error unavailable" role="alert" data-testid="losat-unavailable">{{ unavailableShown }}</p>
-    <ResumeNotice v-if="resumeShown" :report="resumeShown" @dismiss="dismissResume" />
+    <ResumeNotice v-if="resumeShown" :report="resumeShown" :held="attentionState" @dismiss="dismissResume" />
     <UpdateNotice
       v-if="updateShown.kind !== 'none'"
       :update="updateShown"
@@ -541,7 +539,6 @@ onUnmounted(() => {
         :aria-labelledby="MAIN_TABS[0].id"
         :draft="draft"
         :examples="examples"
-        :results-held="resultsHeld"
         :counts="counts"
         :subject-database="subjectDatabase"
         :attention="attention"

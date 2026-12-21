@@ -209,6 +209,7 @@ export function createApp(options: AppOptions = {}): App {
     runs: coordinator.state,
     draft: draft.state,
     tools,
+    candidates: candidates.state,
     probe: () => data.storageInfo(),
     checkStored: async () => {
       const check = await data.checkStoredResults();

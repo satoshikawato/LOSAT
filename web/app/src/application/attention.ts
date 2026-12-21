@@ -6,8 +6,9 @@
 //   handheld devices, whose screens turn off by themselves and end the search), not released and
 //   requested again between the runs of a queue;
 // - asks the browser to warn before the page is left while runs are active or queued, and also
-//   while the search form holds inputs or a run has results: LOSAT Web keeps nothing for the
-//   next visit (REQ-20) and sends nothing to a server, so a reload loses them for good (WA-IN-06);
+//   while the search form holds inputs, a run has results or the Candidates have entries: LOSAT
+//   Web keeps nothing for the next visit (REQ-20) and sends nothing to a server, so a reload loses
+//   them for good (WA-IN-06), and with the candidates the notes that the user wrote;
 // - when the page becomes visible again after being hidden with runs in progress, reports
 //   how long it was hidden, what became of those runs, whether the Data worker (which
 //   keeps the results) still answers, and which completed runs lost their stored results: the
@@ -19,6 +20,7 @@ import type { StoredResultsCheck } from '../ports/data';
 import type { PagePort, WakeLockHandle } from '../ports/page';
 import type { RunStatus } from '../domain/run';
 import type { AnyRunView, AppState } from './coordinator';
+import type { CandidatesState } from './candidates';
 import { isToolRun } from './run-kept';
 import { holdsInputs, holdsOptions, type DraftState } from './draft';
 import { Store } from './store';
@@ -52,14 +54,21 @@ export interface AttentionState {
   readonly active: boolean;
   /** A run is active or queued; leaving the page would end it. */
   readonly busy: boolean;
+  /** A run holds results, which a reload loses. */
+  readonly resultsHeld: boolean;
+  /** The Candidates have entries, which a reload loses with their notes. */
+  readonly candidatesHeld: boolean;
   /**
-   * Reloading the page would end a search or lose results, inputs, options or a Job Title: the page asks before it
+   * Reloading the page would end a search or lose results, candidates, inputs, options or a Job Title: the page asks before it
    * reloads for a new version (application/release.ts). The leave guard, the browser's question to a user who leaves or
    * reloads the page, is not for options alone: there the user acts, and here the page.
    */
   readonly workOpen: boolean;
   readonly resume?: ResumeReport;
 }
+
+/** What of this session a reload loses, as far as a message that asks for one names it (`lostByReload`). */
+export type HeldBySession = Pick<AttentionState, 'resultsHeld' | 'candidatesHeld'>;
 
 export interface AttentionDeps {
   readonly page: PagePort;
@@ -70,6 +79,8 @@ export interface AttentionDeps {
   readonly draft?: Store<DraftState>;
   /** The tool tabs' forms (WindowMasker, Masking, Format Archive), whose inputs a reload would lose. */
   readonly tools?: readonly ToolForm[];
+  /** The Candidates, whose entries and notes a reload would lose. */
+  readonly candidates?: Store<CandidatesState>;
   /** A call that the Data worker answers at once (its storage status): whether it still answers. */
   readonly probe: () => Promise<unknown>;
   /** Asks the Data worker whether the stored results of the completed runs are still there (RunStore.checkStoredResults). */
@@ -107,11 +118,14 @@ export class Attention {
       handheld: deps.page.handheld,
       active: false,
       busy: false,
+      resultsHeld: false,
+      candidatesHeld: false,
       workOpen: false,
     });
     deps.runs.subscribe(() => this.update());
     deps.draft?.subscribe(() => this.updateLeaveGuard());
     for (const tool of deps.tools ?? []) tool.state.subscribe(() => this.updateLeaveGuard());
+    deps.candidates?.subscribe(() => this.updateLeaveGuard());
     deps.page.onVisibilityChange((visible) => (visible ? this.shown() : this.hide()));
     this.update();
   }
@@ -145,14 +159,17 @@ export class Attention {
     // A report whose runs have all finished keeps its numbers: they describe the past.
   }
 
-  /** The leave guard, on while leaving would end a search or lose results or inputs, and `workOpen`. */
+  /** The leave guard, on while leaving would end a search or lose results, candidates or inputs; what of them is held; and `workOpen`. */
   private updateLeaveGuard(): void {
     if (this.leaving) return;
     const draft = this.deps.draft?.get();
     const { tools = [] } = this.deps;
+    const resultsHeld = this.deps.runs.get().runs.some(holdsResults);
+    const candidatesHeld = (this.deps.candidates?.get().candidates.length ?? 0) > 0;
     const on =
       this.state.get().busy ||
-      this.deps.runs.get().runs.some(holdsResults) ||
+      resultsHeld ||
+      candidatesHeld ||
       (draft !== undefined && holdsInputs(draft)) ||
       tools.some((tool) => tool.holdsInputs());
     if (on !== this.leaveGuard) {
@@ -160,7 +177,10 @@ export class Attention {
       this.deps.page.setLeaveGuard(on);
     }
     const workOpen = on || (draft !== undefined && holdsOptions(draft)) || tools.some((tool) => tool.holdsOptions());
-    if (workOpen !== this.state.get().workOpen) this.set({ workOpen });
+    const state = this.state.get();
+    if (workOpen !== state.workOpen || resultsHeld !== state.resultsHeld || candidatesHeld !== state.candidatesHeld) {
+      this.set({ workOpen, resultsHeld, candidatesHeld });
+    }
   }
 
   private updateWakeLock(): void {
@@ -288,7 +308,7 @@ export class Attention {
 }
 
 /** A run that holds results of its session: a completed run, a failed search that kept outputs, or a failed tool run that wrote outputs. */
-export function holdsResults(run: AnyRunView | { readonly status: string; readonly result?: unknown }): boolean {
+function holdsResults(run: AnyRunView | { readonly status: string; readonly result?: unknown }): boolean {
   if (run.status === 'completed' || run.result !== undefined) return true;
   return 'snapshot' in run && isToolRun(run) && run.record.exitStatus !== undefined;
 }

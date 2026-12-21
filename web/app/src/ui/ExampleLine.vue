@@ -10,6 +10,7 @@
 // keeps the focus (WA2-AX-04).
 import { computed, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import type { ProgramId } from 'losat/domain';
+import type { HeldBySession } from '../application/attention';
 import { failedSentence, type ExampleLoader } from '../application/examples';
 import {
   exampleById,
@@ -32,8 +33,8 @@ import { useStore } from './useStore';
 const props = defineProps<{
   examples: ExampleLoader;
   program: ProgramId;
-  /** Whether runs hold results, which a reload loses. */
-  resultsHeld: boolean;
+  /** What of the session a reload loses. */
+  held: HeldBySession;
 }>();
 const state = useStore(props.examples.state);
 const sets = computed(() => examplesFor(props.program));
@@ -41,7 +42,7 @@ const load = computed(() => state.value.load);
 /** What the line says of a load that failed; undefined while none did. */
 const failed = computed(() => {
   const progress = load.value?.progress;
-  return progress?.state === 'failed' ? failedSentence(progress, props.resultsHeld) : undefined;
+  return progress?.state === 'failed' ? failedSentence(progress, props.held) : undefined;
 });
 /** A note on a set of this mode. */
 const note = computed(() => (sets.value.some((set) => set.id === state.value.note?.id) ? state.value.note : undefined));

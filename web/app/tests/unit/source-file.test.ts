@@ -398,6 +398,21 @@ it('is changed where it now ends at the end of a block', async () => {
   await data.checkFiles([asRead]);
 });
 
+it('reads the file again beside a run into a buffer that the stream hands back, not a new one for each part', async () => {
+  // A new buffer for each part of the stream (64 KiB in Firefox) held about 150 MB more in Firefox for a file of 948 MB (FF14).
+  const data = service(5);
+  const file = new DiskFile(OLD, 'q.fa');
+  const { sourceId } = await data.addSource(file);
+  const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
+  const kept = (await data.reviseDataset(revisionId, [0])).revisionId;
+  const asRead = [await data.givenFile(sourceId), ...(await data.checkRunInput([kept]))];
+  expect(asRead.map(({ ranges }) => ranges)).toEqual([undefined, [[12, 20], [20, 28]]]);
+  file.buffers.given = file.buffers.none = 0;
+  await data.checkFiles(asRead);
+  // The whole file: 4 parts of 7 bytes and its end; the 4 blocks that hold records b and c (bytes 10 to 28): a part and its end each.
+  expect(file.buffers).toEqual({ given: 4 + 1 + 4 * 2, none: 0 });
+});
+
 it('stops reading the file as a stream at the first block that changed', async () => {
   const file = new DiskFile(OLD, 'q.fa');
   const asRead = await new SourceFile(file, 5, true).asRead();
@@ -405,7 +420,7 @@ it('stops reading the file as a stream at the first block that changed', async (
   const bytes = new TextEncoder().encode(file.now);
   let pulled = 0;
   let cancelled = false;
-  // A stream that reads 7 bytes each time that it is asked for more.
+  // A stream that reads 7 bytes each time that it is asked for more, and that is not one of bytes (it gives its own parts).
   file.stream = () =>
     new ReadableStream<Uint8Array<ArrayBuffer>>(
       {

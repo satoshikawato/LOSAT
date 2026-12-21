@@ -17,9 +17,9 @@ export class ChangedFileError extends Error {
 }
 
 /**
- * The chosen file as it is now, for a file that the page has not read (a list of -seqidlist): `file` itself, or a copy where
- * its size changed, since a browser that still reads such a file cuts it at the size that `file` says. Rejects with a
- * ChangedFileError where the browser refuses to read it.
+ * The chosen file as it is now, for a file that the page has not read (a list of -seqidlist): a copy in memory of the bytes
+ * just read, whole. The engine reads it when the run's turn comes, and the file on the disk can change again until then.
+ * Rejects with a ChangedFileError where the browser refuses to read it.
  */
 export async function currentFile(file: File): Promise<File> {
   let bytes: ArrayBuffer;
@@ -28,5 +28,5 @@ export async function currentFile(file: File): Promise<File> {
   } catch (error) {
     throw new ChangedFileError(file.name, { cause: error });
   }
-  return bytes.byteLength === file.size ? file : new File([bytes], file.name, { type: file.type, lastModified: file.lastModified });
+  return new File([bytes], file.name, { type: file.type, lastModified: file.lastModified });
 }

@@ -7,7 +7,7 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { openSearch, paste, program, result, settled, submit, waitStatus, type Role } from './support/search';
+import { openSearch, paste, pickRun, program, result, settled, submit, waitStatus, type Role } from './support/search';
 
 test.setTimeout(120_000);
 
@@ -54,8 +54,8 @@ for (const role of ['query', 'subject'] as const satisfies readonly Role[]) {
   });
 }
 
-test('a list of -seqidlist that changed on the disk is read whole, or the search stops', async ({ page, browserName }, info) => {
-  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no database');
+/** Opens a blastp search of the database `tfp` on the disk, with the list `ids.txt` of -seqidlist. */
+async function searchWithList(page: Page, info: TestInfo): Promise<void> {
   const from = join(REPOSITORY, 'LOSAT/tests/db_search/taxfilter');
   mkdirSync(info.outputPath('files'), { recursive: true });
   const database = readdirSync(from)
@@ -64,7 +64,6 @@ test('a list of -seqidlist that changed on the disk is read whole, or the search
       copyFileSync(join(from, name), info.outputPath('files', name));
       return info.outputPath('files', name);
     });
-  await openSearch(page);
   await program(page, 'blastp');
   await paste(page, 'query', readFileSync(join(from, 'q.faa'), 'utf8'));
   await page.getByTestId('subject-source-database').check();
@@ -72,13 +71,51 @@ test('a list of -seqidlist that changed on the disk is read whole, or the search
   await page.getByTestId('subject-db-filters-toggle').click();
   await page.getByTestId('db-filter-seqidlist-input').setInputFiles(write(info, 'ids.txt', 'P69905.2\nP01942.2\n', 0));
   await expect(page.getByTestId('db-filter-seqidlist-name')).toContainText('ids.txt');
+}
+
+/** The subject IDs of a run's hits, in order. */
+const subjects = async (page: Page, run: number): Promise<Array<string | undefined>> =>
+  (await result(page, run, 6)).output
+    .trim()
+    .split('\n')
+    .map((line) => line.split('\t')[1]);
+
+test('a list of -seqidlist that changed on the disk is read whole, or the search stops', async ({ page, browserName }, info) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no database');
+  await openSearch(page);
+  await searchWithList(page, info);
   write(info, 'ids.txt', 'Q9TS35.2\nP63107.2\nP67818.1\n', 10);
   await submit(page);
   if (browserName === 'firefox') {
     await waitStatus(page, 1, 'completed');
-    const { output } = await result(page, 1, 6);
-    expect(output.trim().split('\n').map((line) => line.split('\t')[1])).toEqual(['Q9TS35.2', 'P63107.2', 'P67818.1']);
+    expect(await subjects(page, 1)).toEqual(['Q9TS35.2', 'P63107.2', 'P67818.1']);
   } else {
     await expect(message(page)).toHaveText(CHANGED('ids.txt'));
   }
+});
+
+test('a list of -seqidlist that changes while its run waits in the queue is the one of "Run LOSAT"', async ({ page }, info) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no database');
+  await openSearch(page);
+  // The first run is long enough to hold the queue until the list has changed; it is then cancelled.
+  let seed = 7;
+  const base = (): string => 'ACGT'[((seed = (seed * 1103515245 + 12345) % 2147483648) >> 16) & 3]!;
+  const long = Array.from({ length: 200 }, (_, i) => `>s${i}\n${Array.from({ length: 20_000 }, base).join('')}\n`).join('');
+  await program(page, 'tblastx');
+  for (const role of ['query', 'subject'] as const) {
+    await page.getByTestId(`${role}-files`).setInputFiles(write(info, `${role}.fa`, long, 0));
+    await settled(page, role);
+  }
+  await submit(page);
+  await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'running', { timeout: 60_000 });
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('query-source-0-remove').click();
+  await searchWithList(page, info);
+  await submit(page);
+  await expect(page.getByTestId('run-2-option')).toHaveAttribute('data-status', 'queued', { timeout: 60_000 });
+  write(info, 'ids.txt', 'Q9TS35.2\nP63107.2\nP67818.1\n', 10);
+  await pickRun(page, 1);
+  await page.getByTestId('run-status-cancel').first().click();
+  await waitStatus(page, 2, 'completed');
+  expect(await subjects(page, 2)).toEqual(['P69905.2', 'P01942.2']);
 });

@@ -108,13 +108,15 @@ describe.each([
 });
 
 describe('currentFile', () => {
-  it('is the file, or the whole of it as it is now where its size changed', async () => {
+  it('is a copy of the whole file as it is now, which a later change of the file does not reach', async () => {
     const file = new DiskFile('P1\nP2\n', 'ids.txt');
-    expect(await currentFile(file)).toBe(file);
-    for (const text of ['P3\nP4\nP5\n', 'P3\n']) {
+    for (const text of ['P1\nP2\n', 'P3\nP4\nP5\n', 'P3\n']) {
       file.now = text;
       const now = await currentFile(file);
-      expect([now.name, now.size, now.lastModified, await now.text()]).toEqual(['ids.txt', text.length, 1, text]);
+      // The run waits in the queue: the engine reads the list, in parts, only when its turn comes.
+      file.now = 'P9\nP9\nP9\nP9\n';
+      expect([now.name, now.size, now.lastModified]).toEqual(['ids.txt', text.length, 1]);
+      expect([await now.text(), await now.slice(0, now.size).text()]).toEqual([text, text]);
     }
     file.refuse = true;
     await expect(currentFile(file)).rejects.toThrow(changedFileMessage('ids.txt'));

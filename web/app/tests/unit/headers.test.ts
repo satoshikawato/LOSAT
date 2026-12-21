@@ -3,6 +3,7 @@ import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
+import { CONTENT_NAMED_FOLDERS } from '../../src/domain/release';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 
@@ -41,17 +42,27 @@ describe('_headers', () => {
       '/engine/losat-web-threads-0123456789abcdef.wasm.gzip',
       '/assets/index-01234567.js',
       '/assets/index-01234567.css',
+      '/assets/inter-latin-400-normal-01234567.woff2',
     ]) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBe('public, max-age=31536000, immutable');
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
 
-    for (const path of ['/', '/index.html', '/manifest.webmanifest', '/fonts/inter/inter-latin-400-normal.woff2']) {
+    // /release.json and /sw.js show a new release: a browser must ask again for them at every use, as Cloudflare says
+    // of a file that no rule names.
+    for (const path of ['/', '/index.html', '/manifest.webmanifest', '/THIRD_PARTY_LICENSES_FONTS.txt', '/release.json', '/sw.js']) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBeUndefined();
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
+  });
+
+  it('marks immutable exactly the folders whose files the page takes as named by their content (a kept release)', () => {
+    const immutable = [...parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))]
+      .filter(([, values]) => values['Cache-Control']?.includes('immutable'))
+      .map(([pattern]) => pattern);
+    expect(immutable).toEqual(CONTENT_NAMED_FOLDERS.map((folder) => `${folder}*`));
   });
 
   // Record DW-58 (docs/losat_web_gui_plan.md): an engine file is gzip data that the loader decompresses (instance.ts,
@@ -75,7 +86,7 @@ describe('_headers', () => {
     const files = readdirSync(PUBLIC_DIR, { recursive: true, encoding: 'utf8' })
       .filter((name) => statSync(join(PUBLIC_DIR, name)).isFile())
       .map((name) => `/${name.split(sep).join('/')}`);
-    expect(files).toContain('/fonts/inter/inter-latin-400-normal.woff2');
+    expect(files).toContain('/manifest.webmanifest');
     for (const path of files) {
       expect(pathHeaders(path)['Cache-Control'] ?? '', path).not.toContain('immutable');
     }

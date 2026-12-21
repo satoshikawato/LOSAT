@@ -22,7 +22,7 @@ import {
   type ExampleId,
   type ExampleSet,
 } from '../domain/examples';
-import { answerBox, boxHeight, type AnswerBox } from './answer-box';
+import { answerBox, heldBox, type AnswerBox } from './answer-box';
 import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
@@ -133,13 +133,19 @@ const busy = (set: ExampleSet) => {
 };
 const copying = (set: ExampleSet) => state.value.copying === set.id || undefined;
 
+/** The row rests on an answer: the storage's for the set, with no load and no Delete of it running. */
+const rests = (set: ExampleSet) => answered(set) && !busy(set);
+
 /**
- * The height of each set's last drawn answer, kept as the row's least height while its Delete runs, as the counts line
- * keeps its box (CountsLine.vue, kept): at 390 px a saved set's row ("Saved in this browser (…)", Save to folder…, Delete)
- * wraps to two or three rows and "Deleting the saved copy…" takes one, so the rows below rose at the Delete and fell back
- * at its answer. Taken as the row leaves its answer, before it is drawn again: the page still holds the answer. The height
- * holds at the page width it was taken at: a page resized while the Delete runs gives the row its own height (answer-box.ts,
- * boxHeight; review r4 L2 of #2023).
+ * The box of each row that waits for its next answer (answer-box.ts): from its answer's box on, it only grows until the
+ * next answer is drawn. The words of a load or a Delete come and go in a moment, some shorter and some longer than the
+ * answers around them. Drawn each with its own box, they moved what the user was looking at at every step (dev,
+ * 2026-12-21): at 412 px "Waiting for LOSAT…", "Saving in this browser…" and "Deleting the saved copy…" went up beside
+ * the set's button and the next words came back down, and the rows below rose and fell; at 520 and 600 px the whole list,
+ * as wide as its longest row, went up beside "Example" and fell back under it; at 1280 px the "?" after the list went
+ * to and fro. Taken as the row leaves each state, before it is drawn again: the page still holds that state. The box
+ * holds at the page width it was taken at: a page resized meanwhile gives the row its own (heldBox; review r4 L2 of
+ * #2023).
  */
 const rows: Partial<Record<ExampleId, HTMLElement>> = {};
 function keepRow(id: ExampleId, element: unknown): void {
@@ -148,18 +154,26 @@ function keepRow(id: ExampleId, element: unknown): void {
 }
 const kept = ref<Partial<Record<ExampleId, AnswerBox>>>({});
 watch(
-  () => sets.value.filter(answered).map((set) => set.id),
+  () => sets.value.map((set) => ({ id: set.id, rests: rests(set), words: sentence(set) })),
   (now, before) => {
-    for (const set of sets.value) {
-      const row = rows[set.id];
-      if (before.includes(set.id) && !now.includes(set.id) && row !== undefined) kept.value = { ...kept.value, [set.id]: answerBox(row) };
+    const boxes: Partial<Record<ExampleId, AnswerBox>> = {};
+    for (const { id, rests: resting, words } of now) {
+      if (resting) continue;
+      const was = before.find((state) => state.id === id);
+      const row = rows[id];
+      const left = was !== undefined && (was.rests || was.words !== words);
+      const box = left && row !== undefined ? answerBox(row, kept.value[id]) : kept.value[id];
+      if (box !== undefined) boxes[id] = box;
     }
+    kept.value = boxes;
   },
 );
-/** A row's least height: its last answer's while it waits for the next (none while busy: a load draws its own rows). */
-function keptHeight(set: ExampleSet): { minHeight: string } | undefined {
-  const height = answered(set) || busy(set) ? undefined : boxHeight(kept.value[set.id]);
-  return height === undefined ? undefined : { minHeight: `${height}px` };
+/** The box that a row keeps while it waits for its next answer. */
+const keptBox = (set: ExampleSet): AnswerBox | undefined => heldBox(kept.value[set.id]);
+/** A row's least height and width, from keptBox. */
+function keptSize(set: ExampleSet): { minHeight: string; minWidth: string } | undefined {
+  const box = keptBox(set);
+  return box && { minHeight: `${box.height}px`, minWidth: `${box.width}px` };
 }
 
 // A set put into the inputs, and a load that failed, are told (with the note on the set, if any).
@@ -215,7 +229,7 @@ function remove(set: DownloadExample): void {
           v-for="set in sets"
           :key="set.id"
           :ref="(element) => keepRow(set.id, element)"
-          :style="keptHeight(set)"
+          :style="keptSize(set)"
           :data-testid="`example-${set.id}-row`"
           :data-example-set="set.id"
         >
@@ -228,37 +242,39 @@ function remove(set: DownloadExample): void {
           >
             {{ set.label }}
           </button>
-          <span class="hint" :data-testid="`example-${set.id}-note`"><LosatLoader v-if="busy(set) || !answered(set)" />{{ sentence(set) }}</span>
-          <button
-            v-if="busy(set)"
-            type="button"
-            class="link"
-            :data-testid="`example-${set.id}-cancel`"
-            @click="examples.cancel()"
-          >
-            Cancel
-          </button>
-          <template v-else-if="set.kind === 'download' && answered(set) && state.saved[set.id]">
+          <span class="example-answer" :class="{ 'own-row': keptBox(set)?.ownRow }">
+            <span class="hint" :data-testid="`example-${set.id}-note`"><LosatLoader v-if="busy(set) || !answered(set)" />{{ sentence(set) }}</span>
             <button
-              v-if="examples.copyTo"
+              v-if="busy(set)"
               type="button"
               class="link"
-              :aria-disabled="copying(set)"
-              :data-testid="`example-${set.id}-save`"
-              @click="save(set)"
+              :data-testid="`example-${set.id}-cancel`"
+              @click="examples.cancel()"
             >
-              {{ examples.copyTo === 'folder' ? 'Save to folder…' : 'Download' }}
+              Cancel
             </button>
-            <button
-              type="button"
-              class="link"
-              :aria-disabled="copying(set)"
-              :data-testid="`example-${set.id}-delete`"
-              @click="remove(set)"
-            >
-              Delete
-            </button>
-          </template>
+            <template v-else-if="set.kind === 'download' && answered(set) && state.saved[set.id]">
+              <button
+                v-if="examples.copyTo"
+                type="button"
+                class="link"
+                :aria-disabled="copying(set)"
+                :data-testid="`example-${set.id}-save`"
+                @click="save(set)"
+              >
+                {{ examples.copyTo === 'folder' ? 'Save to folder…' : 'Download' }}
+              </button>
+              <button
+                type="button"
+                class="link"
+                :aria-disabled="copying(set)"
+                :data-testid="`example-${set.id}-delete`"
+                @click="remove(set)"
+              >
+                Delete
+              </button>
+            </template>
+          </span>
         </li>
       </ul>
       <HelpTip id="example" label="About the examples" :text="help" />

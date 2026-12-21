@@ -21,9 +21,9 @@
 #   file web/package-lock.json) in one pull request; each major update in its own. @playwright/test
 #   has a pull request of its own, which fails until web.yml's container image has its version, so
 #   that the group merges without it. Do not push the image to that pull request: its auto-merge is
-#   on since it was opened (auto-merge.yml looks for files under .github/ only when it turns
-#   auto-merge on), and workflow changes wait for the maintainer (Owner 2026-12-11). Open another one
-#   with the update and the image; Dependabot closes its own once dev has the version.
+#   on since it was opened, and workflow changes wait for the maintainer (Owner 2026-12-11;
+#   auto-merge-recheck.yml turns auto-merge off after such a push). Open another one with the update
+#   and the image; Dependabot closes its own once dev has the version.
 # - auto-merge.yml turns on auto-merge for these pull requests as for every other one (Owner
 #   2026-11-05): a cargo pull request merges once the web/adapter commit above makes web.yml pass.
 #   It does not for the security updates into main (Owner 2026-12-05): the maintainer merges or

@@ -64,13 +64,23 @@ export function isRunName(name: string, of: string): boolean {
 }
 
 /**
- * Whether the counts that the browser keeps for a taxonomy ID come from where those of a run came: the same file of NCBI's
- * site, or the same WindowMasker run. Nothing changes a kept copy, so its bytes (over 700 MB for human) are not read for it.
+ * Whether the counts that the browser keeps for a taxonomy ID are those of a run (`of`, `runOrigin`): the same bytes where the
+ * SHA-256 of both is known, which the copy took while its bytes were saved; else the same file of NCBI's site, or the same
+ * WindowMasker run. Nothing changes a kept copy, so its bytes (over 700 MB for human) are not read for it.
  */
 export function isRunOrigin(origin: CountsOrigin, of: CountsOrigin): boolean {
+  if (origin.sha256 !== undefined && of.sha256 !== undefined) return origin.sha256 === of.sha256;
   if (origin.kind === 'made') return of.kind === 'made' && origin.made.run === of.made.run && origin.made.madeAt === of.made.madeAt;
   // A site that sends no Last-Modified does not tell the file from the one before it.
   return of.kind === 'downloaded' && origin.url === of.url && origin.lastModified !== '' && origin.lastModified === of.lastModified;
+}
+
+/**
+ * Where the counts of a run's taxonomy ID came from, with the SHA-256 of their bytes where it is known: what the engine read
+ * (`read`, once the run has completed), else what the copy took when it was saved.
+ */
+export function runOrigin(of: { readonly origin?: CountsOrigin }, read: Pick<CountsUse, 'sha256'> | undefined): CountsOrigin | undefined {
+  return of.origin === undefined || read === undefined ? of.origin : { ...of.origin, sha256: read.sha256 };
 }
 
 /** The marks of the files of a chosen database. */

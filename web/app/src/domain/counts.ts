@@ -87,6 +87,13 @@ export interface CountsCopy {
   readonly savedAt: number;
   /** Present when the counts were made in this browser's WindowMasker tab; absent for an NCBI download. */
   readonly made?: CountsMadeMeta;
+  /**
+   * Of a whole file: the lower-case hex SHA-256 of its bytes, taken while they were saved. Absent where it is not known: a copy
+   * saved before LOSAT took it, or a download that continued a saved part without its `hashState`.
+   */
+  readonly sha256?: string;
+  /** Of a part of a download: the state of its SHA-256 after `savedBytes` bytes (`Sha256.state`), with which Continue goes on. */
+  readonly hashState?: string;
 }
 
 /** One complete saved counts file listed for the WindowMasker tab's pickers (`listCounts`). */
@@ -123,9 +130,13 @@ export type CountsOrigin =
       readonly url: string;
       /** The Last-Modified of the file when it was downloaded, as the site sent it; '' when it sent none. */
       readonly lastModified: string;
+      /** Lower-case hex SHA-256 of the bytes, where it is known: the copy's (`CountsCopy.sha256`), or what a run read. */
+      readonly sha256?: string;
     }
   | {
       readonly kind: 'made';
       readonly taxid: number;
       readonly made: CountsMadeMeta;
+      /** As of a download. */
+      readonly sha256?: string;
     };

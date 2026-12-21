@@ -76,7 +76,7 @@ export interface LeftOut {
 /**
  * Whether an item of "Not applied" still holds while the form keeps `counts`, after it got a file, a database or a taxonomy ID
  * for the options `given` (`givenOptions`). The counts of a run are kept again once a download of its ID ends with the same
- * file of the site.
+ * file of the site or the same bytes (`isRunOrigin`, as Edit Search's).
  */
 export function stillLeftOut({ toChoose, countsOf }: LeftOut, given: readonly string[], counts: DraftState['counts']): boolean {
   if (toChoose !== undefined && given.includes(toChoose)) return false;
@@ -257,7 +257,7 @@ export function planSettings(
     seen.add(option.flag);
     if (why === undefined) continue;
     const text = `${cutText(shellWords(option.words))} (${why})`;
-    const countsOf = run !== undefined && why === countsGone(run) ? run.windowMasker?.origin : undefined;
+    const countsOf = run !== undefined && why === countsGone(run) ? inputs?.countsOf : undefined;
     notApplied.push({ text, ...(toChoose.includes(why) ? { toChoose: option.flag } : {}), ...(countsOf === undefined ? {} : { countsOf }) });
   }
   const threads = settings.threads === 'auto' || settings.threads <= maxThreads ? settings.threads : 'auto';

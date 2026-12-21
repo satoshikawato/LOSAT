@@ -9,6 +9,7 @@
 import { failureName, failureText } from 'losat/domain';
 import { COUNTS_HOST, countsEntryOf, countsUrl, type CountsMadeMeta, type CountsOrigin } from '../domain/counts';
 import { refusedSentence, unreachableSentence } from '../domain/download-sentences';
+import { Sha256 } from '../domain/sha256';
 import {
   COUNTS_BUSY,
   COUNTS_EXISTS,
@@ -73,10 +74,23 @@ export interface CountsDeps {
   readonly changes?: CountsChanges;
 }
 
+/** Gives the bytes of a made copy to `part` in parts, with the state of their SHA-256, and returns the SHA-256 of the whole file. */
+async function partsOf(file: File, part: (bytes: Uint8Array<ArrayBuffer>, hashState: string) => Promise<void>): Promise<string> {
+  const hash = new Sha256();
+  for (let offset = 0; offset < file.size; offset += SAVE_PART_BYTES) {
+    const slice = new Uint8Array(await file.slice(offset, Math.min(file.size, offset + SAVE_PART_BYTES)).arrayBuffer());
+    // Before the store takes the bytes: its client moves their buffer to the Data worker.
+    hash.update(slice);
+    await part(slice, hash.state());
+  }
+  return hash.digest();
+}
+
 /** The origin that a run records for a copy. */
 export function originOf(copy: CountsCopy): CountsOrigin {
-  if (copy.made !== undefined) return { kind: 'made', taxid: copy.taxid, made: copy.made };
-  return { kind: 'downloaded', taxid: copy.taxid, url: copy.url, lastModified: copy.lastModified };
+  const digest = copy.sha256 === undefined ? {} : { sha256: copy.sha256 };
+  if (copy.made !== undefined) return { kind: 'made', taxid: copy.taxid, made: copy.made, ...digest };
+  return { kind: 'downloaded', taxid: copy.taxid, url: copy.url, lastModified: copy.lastModified, ...digest };
 }
 
 /** Identity of a browser-made counts copy saved from a tool run output tab. */
@@ -377,6 +391,7 @@ export class CountsLoader {
         complete: true,
         savedAt: plainMade.madeAt,
         made: plainMade,
+        sha256: await partsOf(file, async () => undefined),
       };
       this.local.set(taxid, { copy, file });
       this.holdInTab(taxid, true);
@@ -406,11 +421,8 @@ export class CountsLoader {
         this.deps.changes?.announce(taxid);
         await this.reloadList();
       }
-      for (let offset = 0; offset < file.size; offset += SAVE_PART_BYTES) {
-        const slice = new Uint8Array(await file.slice(offset, Math.min(file.size, offset + SAVE_PART_BYTES)).arrayBuffer());
-        await this.deps.store.appendCounts(token, slice);
-      }
-      const saved = await this.deps.store.finishCounts(token);
+      const sha256 = await partsOf(file, (part, hashState) => this.deps.store.appendCounts(token, part, hashState));
+      const saved = await this.deps.store.finishCounts(token, sha256);
       if (saved.file === undefined) throw new Error('the saved file cannot be read');
       this.holdInTab(taxid, false);
       this.deps.draft.setCounts(taxid, { file: saved.file, origin: originOf(saved.copy) });

@@ -85,7 +85,7 @@ import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
 import { currentFile } from '../domain/chosen-file';
-import { databaseMarks, isRunCounts, isRunDatabase, isRunFile, isRunName, isRunOrigin, markOf, type FileMark } from '../domain/run-file';
+import { databaseMarks, isRunCounts, isRunDatabase, isRunFile, isRunName, isRunOrigin, markOf, runOrigin, type FileMark } from '../domain/run-file';
 import {
   endsInput,
   excludedIndicesFor,
@@ -221,6 +221,8 @@ export interface RunInputs {
    * form's counts file or the run's own; undefined where none of them has the run's bytes any more.
    */
   readonly counts?: Pick<SavedCountsFile, 'file'> & Partial<SavedCountsFile>;
+  /** Of the run's taxonomy ID: where its counts came from, with the SHA-256 that tells them (`runOrigin`). */
+  readonly countsOf?: CountsOrigin;
   /** The inputs of the form that this was decided for (`inputsOf`). */
   readonly of: readonly unknown[];
 }
@@ -1894,7 +1896,7 @@ export class SearchDraft {
   }
 
   /** The files that the form has for the options of a run's program and that are the ones that the run read, and its counts. */
-  private async filesOf(run: RunSnapshot, read: CountsUse | undefined): Promise<Pick<RunInputs, 'files' | 'counts'>> {
+  private async filesOf(run: RunSnapshot, read: CountsUse | undefined): Promise<Pick<RunInputs, 'files' | 'counts' | 'countsOf'>> {
     const { program, queryFile, conffile, strategy, database } = run;
     const state = this.state.get();
     const named = (of: NamedFileSnapshot | undefined) => of && { name: of.fileName, sha256: of.sha256 };
@@ -1911,20 +1913,21 @@ export class SearchDraft {
       }),
     );
     const counts = await this.countsOf(run, read);
-    return { files: new Set(own.flat()), ...(counts === undefined ? {} : { counts }) };
+    const countsOf = run.windowMasker === undefined ? undefined : runOrigin(run.windowMasker, read);
+    return { files: new Set(own.flat()), ...(counts === undefined ? {} : { counts }), ...(countsOf === undefined ? {} : { countsOf }) };
   }
 
   /** The WindowMasker counts of a run, where they are still to be had (`RunInputs.counts`). */
   private async countsOf({ program, windowMasker: of }: RunSnapshot, read: CountsUse | undefined): Promise<RunInputs['counts']> {
     if (of === undefined) return undefined;
-    const isRead = async (file: File) => (await ifReadable(() => isRunCounts(file, of, read, this.deps.digest))) === true;
     const { counts, files } = this.state.get();
-    if (of.origin !== undefined) {
-      const kept = counts[of.origin.taxid];
-      if (kept === undefined || kept.file === of.file || isRunOrigin(kept.origin, of.origin)) return kept;
-      // Downloaded or made anew: the same counts if the bytes are the same.
-      return (await isRead(kept.file)) ? kept : undefined;
+    const origin = runOrigin(of, read);
+    if (origin !== undefined) {
+      // Downloaded or made anew, the same counts where their bytes are (`isRunOrigin`, as `stillLeftOut`).
+      const kept = counts[origin.taxid];
+      return kept !== undefined && (kept.file === of.file || isRunOrigin(kept.origin, origin)) ? kept : undefined;
     }
+    const isRead = async (file: File) => (await ifReadable(() => isRunCounts(file, of, read, this.deps.digest))) === true;
     const own = of.file instanceof File ? of.file : new File([of.file], of.name, { lastModified: of.lastModified });
     for (const file of new Set([files[program][WINDOW_MASKER_FLAG], own])) {
       if (file !== undefined && isRunName(file.name, of.name) && (await isRead(file))) return { file };

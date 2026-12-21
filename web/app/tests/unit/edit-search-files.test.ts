@@ -1,5 +1,6 @@
 // "Edit Search" (line WPUB, S15B): which file and which database of the form are those of the run (domain/run-file.ts). A run
 // keeps no file that the user chose for an option, only what tells it from another one of its name.
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { chosenFor, givenOptions } from '../../src/application/draft';
 import { COUNTS_EDGE_BYTES } from 'losat/domain';
@@ -438,9 +439,11 @@ describe(`Edit Search of a run with ${COUNTS}`, () => {
 describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
   const downloaded = (lastModified: string): CountsOrigin => ({ kind: 'downloaded', taxid: 562, url: 'https://ftp.ncbi.nlm.nih.gov/562', lastModified });
   const made = (run: number, madeAt: number): CountsOrigin => ({ kind: 'made', taxid: 562, made: { run, madeAt, argv: [], inputs: [], engineBuild: 'e' } });
+  /** The origin of a copy of `text`, with the SHA-256 that the copy took while its bytes were saved. */
+  const copied = (text: string, origin: CountsOrigin): CountsOrigin => ({ ...origin, sha256: createHash('sha256').update(text).digest('hex') });
   const keeps = (form: SettingsForm, text: string, origin: CountsOrigin): File => {
     const file = new File([text], 'wmasker.obinary');
-    form.draft.setCounts(562, { file, origin });
+    form.draft.setCounts(562, { file, origin: copied(text, origin) });
     return file;
   };
   const OCTOBER = 'Thu, 01 Oct 2026 08:00:00 GMT';
@@ -451,7 +454,7 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     form.draft.setRepeats('taxid');
     form.draft.setTaxid('562');
     const run = await search(form, 'first');
-    expect(run.windowMasker?.origin).toEqual(origin);
+    expect(run.windowMasker?.origin).toEqual(copied('1111', origin));
     return { form, run };
   };
 
@@ -486,6 +489,7 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     ['other ones were made', downloaded(OCTOBER), (form) => keeps(form, '2222', made(3, T))],
     ['another WindowMasker run made them', made(3, T), (form) => keeps(form, '2222', made(4, T))],
     ['they were made in another session', made(3, T), (form) => keeps(form, '2222', made(3, T + 1))],
+    ['the site sent other bytes with the same Last-Modified', downloaded(OCTOBER), (form) => keeps(form, '2222', downloaded(OCTOBER))],
     ['they were deleted', downloaded(OCTOBER), (form) => form.draft.setCounts(562, undefined)],
   ])('says that its counts are gone where %s, and waits for a taxonomy ID', async (_, origin, change) => {
     const { form, run } = await searched(origin);
@@ -552,6 +556,31 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     expect(message(form)).toBeUndefined();
     await form.draft.idle();
     expect((await search(form, 'again')).argv).toEqual(run.argv);
+  });
+
+  it.each<[string, string, string, CountsOrigin, string[]]>([
+    ['takes them, and no longer says that they are gone,', 'the same bytes', '1111', downloaded(DECEMBER), []],
+    ['still says that they are gone', 'other bytes', '2222', downloaded(DECEMBER), [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`]],
+    ['still says that they are gone', 'other bytes and no time', '2222', downloaded(''), [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`]],
+  ])('%s where a download of the run\'s ID ends with another Last-Modified and %s', async (_, _bytes, text, origin, notApplied) => {
+    const gone = [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`];
+    let downloading: number | undefined;
+    const { form, run } = await searched(downloaded(OCTOBER), { downloading: () => downloading });
+    form.draft.setCounts(562, undefined);
+    downloading = 562;
+    await edit(form, run);
+    expect(message(form)?.notApplied).toEqual(gone);
+
+    const before = form.draft.state.get();
+    keeps(form, text, origin);
+    downloading = undefined;
+    form.files.given([], givenOptions(before, form.draft.state.get()));
+    expect(message(form)?.notApplied ?? []).toEqual(notApplied);
+    // Edit Search tells them by the same rule, without reading them.
+    const read = vi.spyOn(form.draft.state.get().counts[562]!.file, 'arrayBuffer');
+    await edit(form, run);
+    expect(message(form)?.notApplied ?? []).toEqual(notApplied);
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('does not say that the counts of the run are gone when their download ends while the form takes the run', async () => {

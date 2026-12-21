@@ -5,7 +5,8 @@
 // (windowmasker/<taxid>/wmasker.obinary, docs/web/abi_v2.md §4). A directory holds the file
 // `wmasker.obinary` and `meta.json`; the body is appended to the file part by part (the file of a
 // human is 724 MB: it is never held in memory), and the meta file is rewritten after each part
-// with the bytes that are saved, which is where "Continue" starts. Both files stay open from
+// with the bytes that are saved, which is where "Continue" starts, and the state of their SHA-256
+// that the downloader gives (`hashState`); a whole file keeps its SHA-256 (`sha256`). Both files stay open from
 // `beginCounts` to the writing's end: each is opened once per writing, not once per part (in a
 // loaded Firefox an open and a close took up to 2.6 s and 1.8 s). A writing holds the Web Lock
 // `losat-web:windowmasker:<taxid>` from `beginCounts` to its end (or the tab's), so two tabs never
@@ -196,23 +197,25 @@ export class OpfsCountsStore implements CountsStore {
     }
   }
 
-  async appendCounts(token: string, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
+  async appendCounts(token: string, bytes: Uint8Array<ArrayBuffer>, hashState?: string): Promise<void> {
     const writing = this.writing(token);
     try {
       writeAt(writing.handle, bytes, writing.offset);
       writing.handle.flush();
       writing.offset += bytes.length;
-      writeMeta(writing.meta, metaOf(writing.taxid, writing.start, writing.offset, false, this.now()));
+      const hash = hashState === undefined ? {} : { hashState };
+      writeMeta(writing.meta, { ...metaOf(writing.taxid, writing.start, writing.offset, false, this.now()), ...hash });
     } catch (error) {
       throw refusal(error);
     }
   }
 
-  async finishCounts(token: string): Promise<SavedCounts> {
+  async finishCounts(token: string, sha256?: string): Promise<SavedCounts> {
     const writing = this.writing(token);
     try {
       if (writing.offset !== writing.start.size) throw new Error('the file is not whole');
-      writeMeta(writing.meta, metaOf(writing.taxid, writing.start, writing.offset, true, this.now()));
+      const hash = sha256 === undefined ? {} : { sha256 };
+      writeMeta(writing.meta, { ...metaOf(writing.taxid, writing.start, writing.offset, true, this.now()), ...hash });
     } catch (error) {
       throw refusal(error);
     }
@@ -393,7 +396,13 @@ async function readCopy(directory: FileSystemDirectoryHandle, taxid: number): Pr
     if ('made' in copy && copy.made !== undefined) {
       if (!isMadeMeta(copy.made) || copy.url !== '' || copy.lastModified !== '') return undefined;
     }
-    return copy;
+    // A digest that is not one is not known.
+    const { sha256, hashState, ...rest } = copy;
+    return {
+      ...rest,
+      ...(copy.complete && typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256) ? { sha256 } : {}),
+      ...(!copy.complete && typeof hashState === 'string' ? { hashState } : {}),
+    };
   } catch {
     return undefined;
   }

@@ -21,6 +21,14 @@ export function phaseLabel(status: RunStatus, printed: boolean, tool = false): s
   return LABELS[status];
 }
 
+/**
+ * How much of its input a tool run has read (`ToolRunView.inputRead`), beside its time. Once it has read every byte it still
+ * works (makeblastdb ends its last volume and its files are kept), so the whole input is said to be read, not the run to be at 100%.
+ */
+export function inputReadWords(percent: number): string {
+  return percent < 100 ? `${percent}% of the input read` : 'all of the input read';
+}
+
 /** What closing or reloading the tab ends while the run has not finished. */
 export function tabWarning(printed: boolean, tool = false): string {
   return `Closing or reloading this tab ends the ${printed || tool ? 'run' : 'search'}`;

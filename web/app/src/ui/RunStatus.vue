@@ -2,9 +2,10 @@
 // The status of a run that has not finished, on its own results page (NCBI's "Status:
 // Searching" page while a job runs): its phase and elapsed time (not progress by query, DW-5),
 // what it waits for, and its Cancel. The run's record (engine path, threads, phases) is in Run
-// details once it completes. A screen reader is told the phase when it changes (not the elapsed
-// time, nor the phase of a run that the page just shows, unless it waits for another run: that
-// says why it has not started); a run that ends is told by run-announcements.ts.
+// details once it completes. A tool run also shows how much of its input it has read. A screen
+// reader is told the phase when it changes (not the elapsed time, the input read, or the phase of a
+// run that the page just shows, unless it waits for another run: that says why it has not started);
+// a run that ends is told by run-announcements.ts.
 import { computed, onBeforeUnmount, onBeforeUpdate, onUnmounted, onUpdated, ref, watch, watchEffect } from 'vue';
 import type { AnyRunView, Coordinator } from '../application/coordinator';
 import { isToolRun } from '../application/run-kept';
@@ -13,7 +14,7 @@ import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatDuration } from './format';
 import LosatLoader from './LosatLoader.vue';
-import { phaseLabel, tabWarning, waitingFor } from './run-phase';
+import { inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
 import { useStore } from './useStore';
 
 const props = defineProps<{ coordinator: Coordinator; run: AnyRunView; runs: readonly AnyRunView[] }>();
@@ -42,6 +43,12 @@ onUnmounted(() => clearInterval(timer));
 const elapsed = computed(() => {
   const { startedAt, endedAt } = props.run.record;
   return startedAt === undefined ? undefined : formatDuration((endedAt ?? now.value) - startedAt);
+});
+
+/** The share of a running tool's input that it has read, where it has one. */
+const inputRead = computed(() => {
+  const { run } = props;
+  return isToolRun(run) && run.status === 'running' && run.inputRead !== undefined ? inputReadWords(run.inputRead) : undefined;
 });
 
 /** Until it ends: a run whose results the Data worker does not commit can be ended too (line WQA's sweep, D2). */
@@ -95,7 +102,11 @@ const phaseTimes = computed(() => {
     <p class="run-status-line">
       <span class="muted">Status:</span>
       <span class="phase" data-testid="run-status-phase"><LosatLoader v-if="!isTerminal(run.status)" />{{ phase }}</span>
-      <span v-if="elapsed" class="elapsed muted" data-testid="run-status-elapsed">{{ elapsed }}</span>
+      <!-- One item of the line, so that a narrow screen never starts a line with the "·". -->
+      <span v-if="elapsed" class="elapsed muted">
+        <span data-testid="run-status-elapsed">{{ elapsed }}</span>
+        <template v-if="inputRead"> · <span data-testid="run-status-input">{{ inputRead }}</span></template>
+      </span>
       <span class="run-status-actions">
         <button v-if="groupCancellable" type="button" class="link" data-testid="run-status-cancel-group" @click="coordinator.cancelGroup(run.snapshot.group!.groupId)">
           Cancel the group

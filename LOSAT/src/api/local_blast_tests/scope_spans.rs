@@ -541,6 +541,51 @@ fn assert_call_opens_its_database_once_per_search(
     }
 }
 
+// An imported strategy's warnings (`Overriding ... in saved strategy`) are the first posts of each
+// search of a call searched apart (`ReportOutputs::run_records`): the call's diagnostics start with
+// them and have them once (`new_posts`), and the archive, a format of the later search, holds them
+// as its run alone does. Until then the call's caller wrote them before the call, so no archive
+// held them.
+#[test]
+fn a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_them() {
+    let test = "a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_them";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    for (program, db, query) in DUP2 {
+        let query = format!("tests/db_search/q1c/{query}");
+        let strategy = format!("tests/fixtures/strategy/import/ss/{program}.db.ss");
+        let mut argv = argv_of(program, db, &query).to_vec();
+        argv.extend_from_slice(&["-import_search_strategy", &strategy]);
+        let warnings = ["database/subject", "query"]
+            .map(|what| format!("Warning: [{program}] Overriding {what} in saved strategy"));
+        let (result, alone, ..) = search_refusing_posts(&argv, &[("11", false)]);
+        assert_eq!(result, Ok(()), "{program}: outfmt 11 alone");
+        let mut called = None;
+        let searches = openings(|| {
+            let formats = [("5", false), ("11", false), ("6", false)];
+            called = Some(search_refusing_posts(&argv, &formats));
+        });
+        assert_eq!(searches[0], 2, "{program}: the call is searched apart");
+        let (result, sinks, _, posts) = called.expect("the call ran");
+        assert_eq!(result, Ok(()), "{program}: the call");
+        assert!(sinks[1] == alone[0], "{program}: the archive as alone");
+        let posts = String::from_utf8_lossy(&posts);
+        let first: Vec<&str> = posts.lines().take(2).collect();
+        assert_eq!(first, warnings, "{program}: the first posts of {posts}");
+        // The archive's text wraps its strings.
+        let archive = String::from_utf8_lossy(&sinks[1]).replace('\n', "");
+        for warning in &warnings {
+            let once = [&*posts, archive.as_str()].map(|text| text.matches(warning).count());
+            assert_eq!(
+                once,
+                [1, 1],
+                "{program}: {warning} in the posts, the archive"
+            );
+        }
+    }
+}
+
 // A call searched apart (`ReportOutputs::search_apart`) whose spans interleave formats that fail
 // the call (outfmt 6 and 7 in the first search, at places 0 and 2, outfmt 5 in the later one, at
 // place 1; every format failing the call, the library's) fails with the error of the lowest place

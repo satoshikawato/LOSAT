@@ -352,6 +352,54 @@ fn a_file_that_is_not_a_strategy_is_the_command_lines_error() {
     files::release(handle).unwrap();
 }
 
+/// NCBI's refusal of a strategy is the command line's standard error with its line end: row
+/// `C.blastp.from.psiblast.pssm` (blastp refuses psiblast's strategy of a PSSM, exit status 3).
+#[test]
+fn ncbis_refusal_of_a_strategy_keeps_its_line_end() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let cells: Vec<&str> = table
+        .lines()
+        .find(|line| line.starts_with("C.blastp.from.psiblast.pssm\t"))
+        .expect("the row")
+        .split('\t')
+        .collect();
+    let bytes = std::fs::read(format!("{}/ss/psiblast.pssm.ss", fixtures())).unwrap();
+    let handle = register_strategy("pssm.ss", &bytes);
+    let error = crate::run::parse_imported(&["blastp", "-import_search_strategy", "pssm.ss"])
+        .err()
+        .unwrap();
+    let expected = String::from_utf8(frozen(cells[5])).unwrap();
+    assert!(expected.ends_with('\n'), "{expected}");
+    assert_eq!(error, expected);
+    files::release(handle).unwrap();
+}
+
+/// LOSAT's own refusal of a strategy (blastn refuses blastp's) after the import's warning of
+/// `-use_index true` is the command line's standard error: the warning, `Error: ` and the refusal,
+/// and a line end. Without the warning it is the refusal alone, as other errors of LOSAT's own.
+#[test]
+fn losats_refusal_of_a_strategy_after_the_imports_warning_ends_its_line() {
+    const INDEX_WARNING: &str =
+        "Warning: [blastn] Overriding megablast BLAST DB indexed options in saved strategy\n";
+    let bytes = std::fs::read(format!("{}/ss/blastp.sub.ss", fixtures())).unwrap();
+    let handle = register_strategy("other_program.ss", &bytes);
+    let words = [
+        "blastn",
+        "-import_search_strategy",
+        "other_program.ss",
+        "-parse_deflines",
+    ];
+    let alone = crate::run::parse_imported(&words).err().unwrap();
+    assert!(alone.contains("a search strategy of blastp"), "{alone}");
+    assert!(!alone.contains("Error: "), "{alone}");
+    assert!(!alone.ends_with('\n'), "{alone}");
+    let warned = crate::run::parse_imported(&[&words[..], &["-use_index", "true"]].concat())
+        .err()
+        .unwrap();
+    assert_eq!(warned, format!("{INDEX_WARNING}Error: {alone}\n"));
+    files::release(handle).unwrap();
+}
+
 /// blastn runs a TBLASTX strategy as the command line does (row `C.blastn.from.tblastx.sub`:
 /// NCBI's output is tblastx's import with blastn's warnings), on the subjects the strategy holds
 /// (the browser has no database files).

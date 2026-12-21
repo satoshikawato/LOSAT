@@ -4,7 +4,8 @@
   and a file that is not a settings file changes nothing.
 - LOSAT Web: "Edit Search" in the results puts a run's program, options and FASTA sequences back in
   the form, so that a search can be changed and run again. A database, an alignment or a PSSM that the
-  form no longer has is named, to be chosen again.
+  form no longer has is named, to be chosen again. Before it replaces a query or a subject in the form
+  that was not searched, it asks.
 - LOSAT Web: `-import_search_strategy NAME` in Additional options asks for the file, as `-conffile`
   does, and the search takes its program and its options from it. The query and the subject are those
   of the form; the ones in the file are used by the command line only.

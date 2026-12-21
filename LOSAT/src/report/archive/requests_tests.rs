@@ -338,7 +338,7 @@ fn an_imported_strategys_subjects_are_written_as_read() {
         assert!(posts.is_empty(), "{posts:?}");
         value.unwrap()
     };
-    let inst = "inst { repr raw, mol aa, topology linear, length 3, seq-data iupacaa \"MKV\" }";
+    let inst = "inst { repr raw, mol aa, length 3, topology linear, seq-data iupacaa \"MKV\" }";
     let own = vec![
         bioseq(&format!(
             "Bioseq ::= {{ id {{ local str \"Subject_1\" }}, {inst} }}"

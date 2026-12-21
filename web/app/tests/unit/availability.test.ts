@@ -525,6 +525,15 @@ describe('the remedy', () => {
     );
   });
 
+  it('comes after a first step that costs nothing, when there is one', () => {
+    expect(withRemedy('It could not be loaded', false, 'Press it again.')).toBe(
+      'It could not be loaded. Press it again. If that does not help, reload the page.',
+    );
+    expect(withRemedy('It could not be loaded', true, 'Press it again.')).toBe(
+      'It could not be loaded. Press it again. If that does not help, reload the page; the results of this session are then lost.',
+    );
+  });
+
   it('is given only for a part of LOSAT that is unavailable, also after the error crossed a worker', () => {
     const crossed = new Error(SERIAL);
     crossed.name = 'UnavailableError';

@@ -11,7 +11,7 @@ import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import type { ProgramId } from 'losat/domain';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { E2E_ORIGIN } from './support/origin';
-import { inputNames, openSearch, program, settled, showOutput, storedOutputs, submit, waitStatus } from './support/search';
+import { inputNames, openSearch, paste, program, settled, showOutput, storedOutputs, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
 function smallExample(mode: ProgramId): BundledExample {
@@ -19,6 +19,9 @@ function smallExample(mode: ProgramId): BundledExample {
   if (first?.kind !== 'bundled') throw new Error(`the first example of ${mode} is not part of the site`);
   return first;
 }
+
+/** What the boxes hold before the example. */
+const OLD = '>old\nATGCGTACCTGATTCGAACGGTCATTGCCAAGTTCGGATCACGTTAGCTA\n';
 
 /** Every request that leaves the site. */
 function requestsAway(page: Page): string[] {
@@ -51,14 +54,30 @@ test('the small example is the first set of every mode and loads without a reque
   expect(away).toEqual([]);
 });
 
-test('a small example that cannot be loaded says so and leaves the boxes as they were', async ({ page }) => {
+test('a small example that cannot be loaded says what to do, leaves the boxes as they were, and loads when pressed again', async ({ page }) => {
   await page.route('**/assets/small-examples-*.js', (route) => route.abort('failed'));
   await openSearch(page);
-  await page.getByTestId('query-input').fill('>old\nACGT\n');
+  await paste(page, 'query', OLD);
+  await paste(page, 'subject', OLD);
   await page.getByTestId('example-small-16s').click();
-  await expect(page.getByTestId('example-error')).toHaveText('The small example could not be loaded. Reload the page.');
-  await expect(page.getByTestId('query-input')).toHaveValue('>old\nACGT\n');
-  await expect(page.getByTestId('subject-source-0')).toHaveCount(0);
+  const says = 'The small example could not be loaded. Press Small example again. If that does not help, reload the page';
+  const error = page.getByTestId('example-error');
+  await expect(error).toHaveText(`${says}.`);
+  await expect(page.getByTestId('query-input')).toHaveValue(OLD);
+  await expect(page.getByTestId('subject-input')).toHaveValue(OLD);
+  // The pasted text is the only subject.
+  await expect(page.getByTestId('subject-source-0')).not.toContainText('16S_rRNA.fasta');
+  await expect(page.getByTestId('subject-source-1')).toHaveCount(0);
+  // A search that has results now: a reload would lose them.
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await page.getByTestId('tab-search').click();
+  await expect(error).toHaveText(`${says}; the results of this session are then lost.`);
+  // The network is back.
+  await page.unroute('**/assets/small-examples-*.js');
+  await page.getByTestId('example-small-16s').click();
+  await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
+  await expect(error).toHaveCount(0);
 });
 
 for (const { id: mode } of PROGRAMS) {

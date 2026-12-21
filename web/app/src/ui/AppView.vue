@@ -99,7 +99,7 @@ function lazyPanel<T extends Component>(name: string, loader: () => Promise<{ de
   const loadingComponent = place(() => [
     h('p', { class: 'muted', role: 'status', 'data-testid': 'part-loading' }, [h(LosatLoader), `Loading ${name.replace('The ', 'the ')}…`]),
   ]);
-  const missing = () => withRemedy(`${name} could not be loaded.`, state.value.runs.some(holdsResults));
+  const missing = () => withRemedy(`${name} could not be loaded.`, resultsHeld.value);
   // Empty for a tab: the notice above the tabs says that it could not be loaded, and what to do.
   const errorComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
   const failed = ref(false);
@@ -128,6 +128,8 @@ const state = useStore(props.coordinator.state);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
 const releaseState = useStore(props.releases.state);
+/** Whether runs hold results, which a reload loses. */
+const resultsHeld = computed(() => state.value.runs.some(holdsResults));
 /**
  * What of LOSAT could not be loaded or stopped, else a part of the page whose code could not be loaded, and the remedy,
  * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results of this session, which the page
@@ -136,7 +138,7 @@ const releaseState = useStore(props.releases.state);
 const unavailable = computed(() => {
   const { problem, missingPart } = availabilityState.value;
   const message = problem ?? missingPart;
-  return message === undefined ? undefined : withRemedy(message, state.value.runs.some(holdsResults));
+  return message === undefined ? undefined : withRemedy(message, resultsHeld.value);
 });
 type ToolTab = Exclude<MainTab, 'search' | 'results'>;
 type TopTab = 'search' | 'results' | 'tools';
@@ -549,6 +551,7 @@ onUnmounted(() => {
         :aria-labelledby="MAIN_TABS[0].id"
         :draft="draft"
         :examples="examples"
+        :results-held="resultsHeld"
         :counts="counts"
         :subject-database="subjectDatabase"
         :attention="attention"

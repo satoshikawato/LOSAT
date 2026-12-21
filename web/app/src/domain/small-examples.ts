@@ -196,7 +196,7 @@ TNYNAGDRSTDYGIFQINSRYWCNDGKTPGAVNACHLSCSALLQDNIADAVACAKRVVRD
 PQGIRAWVAWRNRCQNRDVRQYVQGCGV
 `;
 
-/** recA with 500 nt on each side from the same three bacteria, and the unrelated gene thyA of E. coli K-12 (RefSeq). */
+/** recA with about 500 nt on each side from the same three bacteria, and the unrelated gene thyA of E. coli K-12 (RefSeq). */
 const RECA_REGIONS = `>NC_007795.1:1215723-1217766 Staphylococcus aureus subsp. aureus NCTC 8325 chromosome, complete genome
 GGTATTACTAATGGTGCTTTATATCATCGATTGAAAGAAGTGGATTTAAACGATGTTCTAAAGGGTATGA
 TTAATCACAATGAAAACTTTGTTGATATTAATAAACCTATTGAGCAGCAATTAAAAGATGCAGTGCAATT

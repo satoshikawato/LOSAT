@@ -204,6 +204,8 @@ test('Edit Search of a -db run asks for the database that the form no longer has
   await expect(page.getByTestId('search-message')).toBeVisible();
   await expect(message(page)).toBeVisible();
   await page.getByTestId('subject-db-files-input').setInputFiles(DATABASE_FILES);
+  await expect(page.getByTestId('subject-db-selected')).toContainText(DATABASE);
+  await expect(message(page)).toHaveCount(0);
   await submit(page);
   await waitStatus(page, 2, 'completed');
 });
@@ -232,6 +234,7 @@ test('Edit Search of a PSI-BLAST run from an alignment asks for the alignment th
   await settled(page, 'subject');
   await look(page, 'alignment-again', 'settings-message');
   await page.getByTestId('query-file-input').setInputFiles(alignment);
+  await expect(message(page)).toHaveCount(0);
   await submit(page);
   await waitStatus(page, 2, 'completed');
   expect(await runOptions(page, 2)).toBe(options);

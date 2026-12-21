@@ -203,6 +203,14 @@ watch(
     if (!busy && settingsState.value.message?.kind !== 'error' && changed.value > 0) open.value = true;
   },
 );
+// What "Edit Search" asked for is not asked for once it is chosen.
+watch(
+  () => [
+    state.value.querySource === 'fasta' || state.value.queryFile.file !== undefined,
+    state.value.subjectSource === 'fasta' || state.value.database.selected !== undefined,
+  ],
+  (given) => props.settings.given(roles.filter((_, i) => given[i])),
+);
 // Another program's form: what was said of the last one is over.
 watch(
   () => state.value.program,

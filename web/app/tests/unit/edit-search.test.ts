@@ -381,6 +381,12 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     expect(form.draft.state.get()).toMatchObject({ querySource: 'pssm', queryFile: {} });
     expect(form.draft.state.get().queryFile.file).toBeUndefined();
     expect(form.draft.readiness()).toBeDefined();
+
+    // Chosen, it is not asked for any more; the other role was not asked for.
+    form.files.given(['subject']);
+    expect(message(form)).toBeDefined();
+    form.files.given(['query', 'subject']);
+    expect(message(form)).toBeUndefined();
   });
 
   it('keeps an alignment with its master sequence', async () => {

@@ -130,6 +130,15 @@ describe('ReactorScanner', () => {
     const refused = new ReactorScanner(() => Promise.reject(new RangeError('Out of memory')));
     expect(await failure(refused.scan(READER, chunks(async () => ({ done: false, value: INPUT }))))).toBeInstanceOf(UnavailableError);
     expect(returned).toBe(1);
+    // Chunks that cannot give their iterator take no place: the scans after them still run.
+    const broken: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]: () => {
+        throw new TypeError('no iterator');
+      },
+    };
+    for (let i = 0; i < MAX_SCANS; i++) expect(await failure(scanner.scan(READER, broken))).toBeInstanceOf(TypeError);
+    await scanner.scan(READER, input());
+    expect(opened).toBe(1);
   });
 });
 

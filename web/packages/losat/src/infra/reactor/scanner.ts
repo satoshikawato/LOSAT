@@ -32,8 +32,9 @@ export class ReactorScanner implements RecordScanner {
   constructor(private readonly instantiate: () => Promise<ReactorAbi>) {}
 
   async scan(reader: FastaReader, chunks: AsyncIterable<Uint8Array>): Promise<ScanResponse> {
-    const leave = await this.places.take();
+    // Before the place, which only the `finally` below gives back.
     const iterator = chunks[Symbol.asyncIterator]();
+    const leave = await this.places.take();
     /** The chunks ended. A scan that stops before lets them go (`return`), as `for await` does. */
     let ended = false;
     const next = async (): Promise<IteratorResult<Uint8Array>> => {

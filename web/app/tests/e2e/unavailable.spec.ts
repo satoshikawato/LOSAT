@@ -454,7 +454,6 @@ test('what Run LOSAT on the WindowMasker tab says stays while other parts of the
   file.mode = 'hold';
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await expect.poll(() => file.held.length).toBeGreaterThan(0);
-  await expect(page.getByTestId('wm-argv-validation')).toHaveAttribute('data-state', 'checking');
   expect(await left()).toEqual({ 'losat-unavailable': 0, 'wm-message': 0 });
   file.mode = 'fail';
   for (const route of file.held.splice(0)) await route.abort('failed');

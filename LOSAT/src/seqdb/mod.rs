@@ -1449,6 +1449,16 @@ struct NamesRead {
     cerr: Vec<Vec<u8>>,
 }
 
+// No NCBI counterpart: NCBI's formatter reads the files of each name again.
+/// What the opening of a `-db` list has read that the opening of each of its names alone reads
+/// too, beside the index files of its volumes: the alias files, and the volumes that the LMDB
+/// files list.
+#[derive(Debug, Default)]
+struct OpenedNames {
+    trees: alias::NameTrees,
+    lmdb: filter::LmdbLists,
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:163-209
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:905-938 (cited at
 // `SeqDb::statistics_total_length`) and c++/src/algo/blast/core/blast_engine.c:1407, 1434
@@ -1749,6 +1759,9 @@ pub struct SeqDb {
     /// The last read of `name_records` where it opened the names alone (`SeqDb::read_name_records`
     /// of a `-db` list of several names), when it ended well.
     names_read: Option<NamesRead>,
+    /// What the opening of a `-db` list of several names has read of each name, for the first
+    /// read of their records (`SeqDb::read_name_records`).
+    opened_names: Option<Box<OpenedNames>>,
     /// The LMDB files of a version 5 database for `SeqDb::seqid_lookup`, opened at its first use.
     lookup_files: OnceLock<lookup::LookupFiles>,
     /// The ISAMs of the volumes for `SeqDb::seqid_lookup`, each opened at its first use.
@@ -2228,8 +2241,27 @@ impl SeqDb {
         uses: Option<index::HeaderField>,
     ) -> Result<Self, SeqDbError> {
         let mut tree = alias::resolve_in(name, seqtype, path)?;
+        let trees = std::mem::take(&mut tree.names);
+        let mut lmdb = filter::LmdbLists::new();
+        let mut db = Self::open_resolved(tree, name, seqtype, path, uses, &[], &mut lmdb)?;
+        if !trees.is_empty() {
+            db.opened_names = Some(Box::new(OpenedNames { trees, lmdb }));
+        }
+        Ok(db)
+    }
+
+    /// Opens the database that `path` resolved to `tree` (`open_tree`).
+    fn open_resolved(
+        mut tree: alias::AliasTree,
+        name: &[u8],
+        seqtype: SeqType,
+        path: &SearchPath,
+        uses: Option<index::HeaderField>,
+        open: &[Volume],
+        lmdb: &mut filter::LmdbLists,
+    ) -> Result<Self, SeqDbError> {
         let gi_masks = tree.gi_masks.take();
-        let mut db = Self::open_tree(tree, name, seqtype, uses)?;
+        let mut db = Self::open_tree(tree, name, seqtype, uses, open, lmdb)?;
         db.search_path = Some(path.clone());
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:81-91
         // (`m_UseGiMask` from the alias file's mask list): a database whose alias file names GI
@@ -2247,7 +2279,9 @@ impl SeqDb {
     // database with its lists and after `Query is Empty!`; `blastdbcmd` makes none.
     /// Reads what the reports show of each name of the `-db` value `name` (`NameRecord`,
     /// `name_records`): each name of the list is opened again, alone, along the search path
-    /// the database was opened with; a database of one name is this one, before any list. With
+    /// the database was opened with, from the files that the opening of the list read
+    /// (`OpenedNames`, the index files of the volumes); a database of one name is this one,
+    /// before any list. With
     /// `masks` (a search with `-db_soft_mask` or `-db_hard_mask`) each record also keeps its
     /// database's filtering algorithms (`NameRecord::mask_algorithms`): the one opening of each
     /// name of the formatter (`GetBlastDbInfo`).
@@ -2301,11 +2335,25 @@ impl SeqDb {
                     Some(path) => path.clone(),
                     None => SearchPath::current_dir(),
                 };
+                let mut opened = self.opened_names.take().unwrap_or_default();
                 let mut records = Vec::with_capacity(names.len());
                 for one in &names {
                     #[cfg(test)]
                     NAME_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let mut alone = Self::open_in(one, self.seqtype, &path)?;
+                    let tree = match opened.trees.tree(one) {
+                        Some(tree) => tree,
+                        None => alias::resolve_in(one, self.seqtype, &path)?,
+                    };
+                    let mut alone = Self::open_resolved(
+                        tree,
+                        one,
+                        self.seqtype,
+                        &path,
+                        OPEN_USES,
+                        &self.volumes,
+                        &mut opened.lmdb,
+                    )?;
+                    alone.check_alias_values()?;
                     let read = alone.read_name_records(one, masks);
                     self.name_cerr.append(&mut alone.name_cerr);
                     read?;
@@ -2850,7 +2898,8 @@ impl SeqDb {
             alias::LocalCopy::CurrentDir,
             &SearchPath::current_dir,
         )?;
-        Self::open_tree(tree, name.as_bytes(), seqtype, OPEN_USES)
+        let mut lmdb = filter::LmdbLists::new();
+        Self::open_tree(tree, name.as_bytes(), seqtype, OPEN_USES, &[], &mut lmdb)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1612-1616
@@ -2942,7 +2991,7 @@ impl SeqDb {
                 })
                 .collect();
             // The opened entries are those of the runs, one each in their order.
-            match filter::lmdb_set(&set_volumes) {
+            match filter::lmdb_set(&set_volumes, &mut filter::LmdbLists::new()) {
                 Ok(entries) => entries
                     .into_iter()
                     .map(filter::LmdbEntry::into_lmdb)
@@ -3001,12 +3050,16 @@ impl SeqDb {
     // when their values equal the sums below their nodes (`alias::check_sums`,
     // which rejects every other value).
     /// Opens the volumes of a resolved database (`name` is for messages), whose readers use the
-    /// fields `uses` of the volumes' index headers ([`SeqDb::open_in_using`]).
+    /// fields `uses` of the volumes' index headers ([`SeqDb::open_in_using`]). The index file of a
+    /// volume of `open` (the volumes of an open database, in its order) and an LMDB file whose
+    /// volumes `lmdb` holds are not read again; the LMDB files read here are added to `lmdb`.
     fn open_tree(
         tree: alias::AliasTree,
         name: &[u8],
         seqtype: SeqType,
         uses: Option<index::HeaderField>,
+        open: &[Volume],
+        lmdb: &mut filter::LmdbLists,
     ) -> Result<Self, SeqDbError> {
         let mut volumes = Vec::with_capacity(tree.volumes.len());
         let mut counts = Vec::with_capacity(tree.volumes.len());
@@ -3023,7 +3076,16 @@ impl SeqDb {
             uses.max(OPEN_USES)
         };
         for volume_name in &tree.volumes {
-            let volume = Volume::open(&path_of_bytes(volume_name), seqtype)?;
+            let at = open.binary_search_by(|volume| {
+                alias::volume_order(
+                    &crate::utils::os_bytes::path_bytes(volume.base()),
+                    volume_name,
+                )
+            });
+            let volume = match at {
+                Ok(at) => open[at].open_again(),
+                Err(_) => Volume::open(&path_of_bytes(volume_name), seqtype)?,
+            };
             volume.index().require_open(uses)?;
             counts.push(volume.ncbi_num_oids());
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.cpp:101-116
@@ -3158,6 +3220,7 @@ impl SeqDb {
             list_gis: Vec::new(),
             name_records: Vec::new(),
             names_read: None,
+            opened_names: None,
             lookup_files: OnceLock::new(),
             lookup_isams: OnceLock::new(),
             mask_algorithms: OnceLock::new(),
@@ -3175,7 +3238,7 @@ impl SeqDb {
         // A volume list that NCBI opens and whose OIDs it then gets wrong
         // (`SeqDbError::Unsupported`) is refused by the lookups that need them, not here.
         if db.is_version5() {
-            match db.lmdb_entries() {
+            match db.lmdb_entries_of(lmdb) {
                 Ok(_) | Err(SeqDbError::Unsupported { .. } | SeqDbError::NcbiCrashes { .. }) => {}
                 Err(error) => return Err(error),
             }

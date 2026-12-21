@@ -10,7 +10,7 @@
 //! [`SeqDb::oid`] gives the OID that NCBI prints as `gnl|BL_ORD_ID|n`. The OIDs are held as a
 //! bitmap with a rank table, as NCBI holds them (`CSeqDBBitVector`), not as a list.
 
-use std::collections::BTreeSet;
+use std::collections::{btree_map, BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -1385,6 +1385,30 @@ pub(super) fn lmdb_groups(volumes: &[LmdbSetVolume<'_>]) -> Vec<(PathBuf, std::o
     groups
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:44-71 (cited at
+// `lmdb_set`)
+/// The volumes that the LMDB files read so far list, with their numbers of OIDs, by the bytes of
+/// each file's path (`lmdb_set`).
+pub(super) type LmdbLists = BTreeMap<std::ffi::OsString, Vec<(Vec<u8>, u32)>>;
+
+/// The volumes that the LMDB file `lmdb` lists, with their numbers of OIDs.
+fn listed_volumes(lmdb: &Path) -> Result<Vec<(Vec<u8>, u32)>, SeqDbError> {
+    let file = DbFile::open(lmdb).map_err(lmdb_file_error)?;
+    let env = Env::open(&file).map_err(|message| lmdb_open_error(&file, message))?;
+    tax_files::volumes(&env).map_err(|error| {
+        error.into_seqdb(|message| {
+            if tax_files::is_ncbi_volume_error(&message) {
+                SeqDbError::NotFound(message.into_bytes())
+            } else {
+                SeqDbError::Format {
+                    path: lmdb.to_path_buf(),
+                    message,
+                }
+            }
+        })
+    })
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:213-262
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:44-71
 // NCBI opens these entries with the database (`SeqDb::open_tree` and
@@ -1393,25 +1417,19 @@ pub(super) fn lmdb_groups(volumes: &[LmdbSetVolume<'_>]) -> Vec<(PathBuf, std::o
 // difference; LOSAT refuses such a database where a lookup needs its OIDs
 // (`SeqDbError::Unsupported`).
 /// The LMDB files of the version 5 volumes `volumes`, each opened with the volumes it lists and
-/// checked against the volumes of its run (`CSeqDBLMDBEntry`'s constructor).
-pub(super) fn lmdb_set(volumes: &[LmdbSetVolume<'_>]) -> Result<Vec<LmdbEntry>, SeqDbError> {
+/// checked against the volumes of its run (`CSeqDBLMDBEntry`'s constructor). A file whose volumes
+/// `lists` holds is not read again; the volumes of the others are added to it.
+pub(super) fn lmdb_set(
+    volumes: &[LmdbSetVolume<'_>],
+    lists: &mut LmdbLists,
+) -> Result<Vec<LmdbEntry>, SeqDbError> {
     let groups = lmdb_groups(volumes);
     let mut entries = Vec::with_capacity(groups.len());
     for (lmdb, range) in groups {
-        let file = DbFile::open(&lmdb).map_err(lmdb_file_error)?;
-        let env = Env::open(&file).map_err(|message| lmdb_open_error(&file, message))?;
-        let listed = tax_files::volumes(&env).map_err(|error| {
-            error.into_seqdb(|message| {
-                if tax_files::is_ncbi_volume_error(&message) {
-                    SeqDbError::NotFound(message.into_bytes())
-                } else {
-                    SeqDbError::Format {
-                        path: lmdb.clone(),
-                        message,
-                    }
-                }
-            })
-        })?;
+        let listed = match lists.entry(lmdb.clone().into_os_string()) {
+            btree_map::Entry::Occupied(read) => read.into_mut(),
+            btree_map::Entry::Vacant(unread) => unread.insert(listed_volumes(&lmdb)?),
+        };
         let held = &volumes[range.clone()];
         if held.len() > listed.len() {
             return Err(SeqDbError::NotFound(VOLUME_COUNT_ERROR.into()));
@@ -1419,7 +1437,7 @@ pub(super) fn lmdb_set(volumes: &[LmdbSetVolume<'_>]) -> Result<Vec<LmdbEntry>, 
         let mut next = 0;
         let mut lmdb_volumes = Vec::with_capacity(listed.len());
         let (mut total, mut included) = (0u64, 0u64);
-        for (name, count) in &listed {
+        for (name, count) in listed.iter() {
             total += u64::from(*count);
             let holds = held.get(next).is_some_and(|volume| {
                 volume
@@ -1838,7 +1856,16 @@ impl SeqDb {
 
     /// The LMDB files of a version 5 database with the volumes each one lists ([`lmdb_set`]).
     pub(super) fn lmdb_entries(&self) -> Result<Vec<LmdbEntry>, SeqDbError> {
-        lmdb_set(&self.lmdb_set_volumes())
+        self.lmdb_entries_of(&mut LmdbLists::new())
+    }
+
+    /// [`SeqDb::lmdb_entries`] with the volumes that `lists` holds of files read before
+    /// ([`lmdb_set`]).
+    pub(super) fn lmdb_entries_of(
+        &self,
+        lists: &mut LmdbLists,
+    ) -> Result<Vec<LmdbEntry>, SeqDbError> {
+        lmdb_set(&self.lmdb_set_volumes(), lists)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:315-333

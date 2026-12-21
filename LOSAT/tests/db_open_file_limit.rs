@@ -215,6 +215,8 @@ fn a_missing_header_file_under_a_negative_seqid_list_is_ncbis_error() {
         std::fs::write(dir.join("other.txt"), "other\n").unwrap();
         let header = format!("d{:02}/hit.{extension}", DATABASES - 1);
         std::fs::remove_file(dir.join(&header)).unwrap();
+        // NCBI names the file by its whole path, from the working directory (`getcwd`).
+        let header = dir.canonicalize().unwrap().join(header);
         for &(program, preliminary) in searches {
             let words = [program, "-query", "hit.fa", "-db", &names, "-outfmt", "6"];
             let mut words = [&words[..], &["-negative_seqidlist", "other.txt"]].concat();
@@ -224,7 +226,10 @@ fn a_missing_header_file_under_a_negative_seqid_list_is_ncbis_error() {
             if preliminary {
                 assert_fails(&dir, None, &words, 3, engine_error);
             } else {
-                let error = format!("database error: Error: File ({header}) not found.");
+                let error = format!(
+                    "database error: Error: File ({}) not found.",
+                    header.display()
+                );
                 assert_fails(&dir, None, &words, 2, &error);
             }
         }

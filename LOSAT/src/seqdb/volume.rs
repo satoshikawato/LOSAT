@@ -17,7 +17,9 @@ use super::{SeqBlockResult, SeqDbError, SeqType, XDbIdxRead};
 #[derive(Debug)]
 pub struct Volume {
     base: PathBuf,
-    index: IndexFile,
+    /// The index file, shared with the volume's openings for the records of the names of a `-db`
+    /// list ([`Volume::open_again`]).
+    index: std::sync::Arc<IndexFile>,
     seq: OnceLock<DbFile>,
     hdr: OnceLock<DbFile>,
     /// Held while one of the two files is opened (`lazy_file`).
@@ -207,7 +209,18 @@ impl Volume {
             XDbIdxRead::Off => IndexFile::parse(&index_file.read_all()?, seqtype, &index_path)?,
             XDbIdxRead::On => IndexFile::open(index_file, seqtype)?,
         };
-        Ok(Self {
+        Ok(Self::of_index(base, std::sync::Arc::new(index)))
+    }
+
+    /// The volume opened again without reading its index file again: as [`Volume::open`] leaves
+    /// it, with no list and no file of its own open.
+    pub(super) fn open_again(&self) -> Self {
+        Self::of_index(&self.base, std::sync::Arc::clone(&self.index))
+    }
+
+    /// The volume `base` of the index file `index`, whose other files are opened on first use.
+    fn of_index(base: &Path, index: std::sync::Arc<IndexFile>) -> Self {
+        Self {
             base: base.to_path_buf(),
             index,
             seq: OnceLock::new(),
@@ -220,7 +233,7 @@ impl Volume {
             memb_bit: 0,
             columns: OnceLock::new(),
             read_failure: None,
-        })
+        }
     }
 
     /// The columns of the volume, opened on first use (`CSeqDBVol::x_OpenAllColumns`); none

@@ -37,7 +37,7 @@ use crate::ncbi_str::{string_to_int8, string_to_uint, string_to_uint8};
 
 /// One node of the alias tree: the database name given by the caller (the
 /// top node) or one alias file.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct AliasNode {
     /// The values of the alias file (`m_Values`, `read_values`), the last value of a repeated
     /// key; empty for the top node, whose only value is the `DBLIST` of the names it was given.
@@ -129,6 +129,34 @@ pub(super) struct AliasTree {
     /// The names of the GI-indexed masks that NCBI's reader uses for the database
     /// (`gi_mask_list`), their bytes; `None` where it uses the mask columns of the volumes.
     pub gi_masks: Option<Vec<Vec<u8>>>,
+    /// The names that the reports open alone, each with its own nodes.
+    pub names: NameTrees,
+}
+
+// No NCBI counterpart: NCBI's formatter resolves each name of the list again.
+/// The top node, before `ComputeMasks`, of each name of a `-db` list whose resolution alone gives
+/// the nodes that the resolution of the list gave for it: what the reports' opening of the name
+/// alone (`SeqDb::read_name_records`) takes instead of looking for its files again. A name is
+/// its bytes as the reader splits it from the list (`split_quoted`, `fix_delimiters`).
+#[derive(Debug, Default)]
+pub(super) struct NameTrees(std::collections::BTreeMap<Vec<u8>, AliasNode>);
+
+impl NameTrees {
+    /// Whether no name's nodes are held.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The tree that `resolve_in` gives for the database name `one` (a name of
+    /// [`report_names`]) alone; `None` where its nodes are not held.
+    pub(super) fn tree(&self, one: &[u8]) -> Option<AliasTree> {
+        let split = split_quoted(one, false);
+        let [name] = split.as_slice() else {
+            return None;
+        };
+        let root = self.0.get(&fix_delimiters(name))?;
+        Some(tree_of_names(root.clone(), 1))
+    }
 }
 
 /// The alias keys whose value is a path (`compute_masks`).
@@ -1104,7 +1132,7 @@ impl AliasKey {
 /// `map<string, string>`), for the keys that LOSAT reads: the bytes of the file, the tabs of its
 /// values made spaces, and for each `AliasKey` the start and end of its last value in them
 /// (`None`: a file without any of them, and the top node).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct AliasValues {
     text: Vec<u8>,
     values: Option<Box<AliasSlots>>,
@@ -1844,17 +1872,66 @@ fn collect_volumes(node: &AliasNode, out: &mut Vec<Vec<u8>>) {
 fn volumes_in_order(root: AliasNode) -> AliasTree {
     let mut volumes = Vec::new();
     collect_volumes(&root, &mut volumes);
-    volumes.sort_by(|a, b| {
-        path_base_name(a)
-            .cmp(path_base_name(b))
-            .then_with(|| a.cmp(b))
-    });
+    volumes.sort_by(|a, b| volume_order(a, b));
     volumes.dedup();
     AliasTree {
         root,
         volumes,
         gi_masks: None,
+        names: NameTrees::default(),
     }
+}
+
+/// The order of the volumes `a` and `b` (paths without extension) in a database
+/// (`volumes_in_order`).
+pub(super) fn volume_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    path_base_name(a)
+        .cmp(path_base_name(b))
+        .then_with(|| a.cmp(b))
+}
+
+/// The tree of the top node `root` of a database given as `names` names (`resolve_in`).
+fn tree_of_names(root: AliasNode, names: usize) -> AliasTree {
+    let gi_masks = gi_mask_list(&root, names);
+    AliasTree {
+        gi_masks,
+        ..volumes_in_order(root)
+    }
+}
+
+/// The length of the directory of the top node of the resolved names `names`: their common
+/// prefix cut back to a whole directory (a separator included).
+fn common_dir(names: &[Vec<u8>]) -> usize {
+    let first = names[0].as_slice();
+    let mut common = names.iter().map(Vec::len).min().unwrap_or(0);
+    common = common.saturating_sub(1);
+    for other in &names[1..] {
+        while common > 0 && first[..common] != other[..common] {
+            common -= 1;
+        }
+    }
+    while common > 0 && first[common - 1] != SEPARATOR {
+        common -= 1;
+    }
+    common
+}
+
+/// The directory of the top node and the entry of its `DBLIST` for the resolved name `name`,
+/// where the names' directory is its first `common` bytes (`common_dir`).
+fn top_entry(name: &[u8], common: usize) -> (&[u8], &[u8]) {
+    if common > 1 {
+        name.split_at(common)
+    } else {
+        (b".", name)
+    }
+}
+
+/// Whether the resolved name `name`, whose entry in the top node of its list is `entry` of
+/// `db_dir`, starts from the same path where it is the only name: its expansion then gives the
+/// same node. An entry `-` alone names the top node itself (`Resolver::expand`).
+fn expands_as_alone(name: &[u8], db_dir: &[u8], entry: &[u8]) -> bool {
+    let (own_dir, own_entry) = top_entry(name, common_dir(&[name.to_vec()]));
+    own_entry != b"-" && combine_path(own_dir, own_entry) == combine_path(db_dir, entry)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:155-165
@@ -1921,14 +1998,11 @@ pub(super) fn resolve_in_recording(
     // Every name is resolved before any is expanded; the first one not found
     // is the error.
     let mut resolved_names = Vec::with_capacity(names.len());
-    let mut skip_local = Vec::with_capacity(names.len());
-    for name in names {
-        let name = fix_delimiters(name);
-        skip_local.push(name.contains(&SEPARATOR));
-
+    let names: Vec<Vec<u8>> = names.into_iter().map(fix_delimiters).collect();
+    for name in &names {
         // `db_path` is the name with the extension of an alias file, and
         // `db_path.FindBasePath()` takes that extension off again.
-        let db_path = resolver.alias_path(&name);
+        let db_path = resolver.alias_path(name);
         let db_path = path_bytes(&db_path);
         resolver.reject_group_alias(&db_path)?;
         let Some(resolved) = search.find_recording(
@@ -1937,7 +2011,7 @@ pub(super) fn resolve_in_recording(
             resolver.record.as_deref_mut(),
             written,
         ) else {
-            return Err(not_found(seqtype, &name, search));
+            return Err(not_found(seqtype, name, search));
         };
         // `resolved_path` is the resolved name with the extension of an alias
         // file; its directory is normalised and its base name loses the extension.
@@ -1951,31 +2025,32 @@ pub(super) fn resolve_in_recording(
 
     // The common prefix of the resolved names, cut back to a whole directory
     // (a separator included), is the directory of the top node.
-    let first = resolved_names[0].as_slice();
-    let mut common = resolved_names.iter().map(Vec::len).min().unwrap_or(0);
-    common = common.saturating_sub(1);
-    for other in &resolved_names[1..] {
-        while common > 0 && first[..common] != other[..common] {
-            common -= 1;
-        }
-    }
-    while common > 0 && first[common - 1] != SEPARATOR {
-        common -= 1;
-    }
-    let db_dir: &[u8] = if common > 1 { &first[..common] } else { b"." };
+    let common = common_dir(&resolved_names);
 
+    // The names that the reports open alone (`SeqDb::read_name_records`): all but a value that is
+    // one name as it stands, whose reports read the database itself.
+    let opened_alone = !matches!(report_names(dbname).as_slice(), [one] if one == dbname);
+    let mut alone = NameTrees::default();
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127). One `expand` per
     // name: each has its own `m_SkipLocal`, and `expand` keeps no state from
-    // one entry to the next but the node's volume list.
-    for (name, skip_local) in resolved_names.iter().zip(skip_local) {
-        let entry = if common > 1 { &name[common..] } else { name };
-        resolver.expand(&mut root, db_dir, b"-", &[entry.to_vec()], skip_local)?;
+    // one entry to the next but the node's volume list, which `push_unique` joins.
+    for (name, resolved) in names.into_iter().zip(&resolved_names) {
+        let (db_dir, entry) = top_entry(resolved, common);
+        let skip_local = name.contains(&SEPARATOR);
+        let mut own = AliasNode::default();
+        resolver.expand(&mut own, db_dir, b"-", &[entry.to_vec()], skip_local)?;
+        if opened_alone && expands_as_alone(resolved, db_dir, entry) {
+            alone.0.insert(name, own.clone());
+        }
+        root.subnodes.append(&mut own.subnodes);
+        for volume in own.vol_names {
+            push_unique(&mut root.vol_names, volume);
+        }
     }
-    let gi_masks = gi_mask_list(&root, resolved_names.len());
     Ok(AliasTree {
-        gi_masks,
-        ..volumes_in_order(root)
+        names: alone,
+        ..tree_of_names(root, resolved_names.len())
     })
 }
 

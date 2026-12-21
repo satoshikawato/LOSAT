@@ -209,7 +209,6 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
       },
       describe: async (program) => ({ program, formats: [0, 6, 7], parameters: [], outfmts: [], fields: [], delimiter: false }),
       runs,
-      verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
     });
     await results.open(runId);
     if (results.state.get().phase !== 'ready') throw new Error(`run ${runId} did not open: ${results.state.get().message}`);

@@ -3,8 +3,7 @@
 // §2): the header block, "Results for", and the tabs Hits (Graphic Summary, Descriptions, Alignments),
 // Dot Plot, Run details and Outputs. The tests run with the FakeEngine build and with the engine
 // build (LOSAT_WEB_REACTORS); what only the engine can show (outfmt 0's frames, a run that the
-// engine refuses, the verification badge of a real run, the bins of real bit scores) is checked in
-// the engine build. The lists, the Alignments, the Graphic Summary and the dot plot are compared
+// engine refuses, the bins of real bit scores) is checked in the engine build. The lists, the Alignments, the Graphic Summary and the dot plot are compared
 // with the stored outputs as the Outputs view shows them (the outfmt 6 rows and the outfmt 0
 // text), never with values computed here.
 //
@@ -15,14 +14,13 @@ import { basename, join } from 'node:path';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
 import { test } from './support/test';
-import { generateVerificationTable } from '../../build/verification';
-import { optionKey } from '../../src/domain/verification';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { E2E_ORIGIN } from './support/origin';
+import { expectNoMarkWords, expectRunMarks } from './support/marks';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { chooseRun, commandPattern, fasta, inputNames, madeName, openFiles, openParameters, openSearch, paste, program, showDotPlot, showOutput, submit, task, waitStatus } from './support/search';
 import { repeats } from './support/synthetic';
@@ -509,23 +507,6 @@ async function expectNoSideScroll(page: Page, state: string): Promise<void> {
   expect(scrollWidth, `${state}: the page is wider than the window (${beyond.join(', ')})`).toBeLessThanOrEqual(innerWidth);
 }
 
-/**
- * The application's own words on the page (its text, titles and ARIA labels), without what the
- * engine wrote (every `pre.output`: the outputs, the Alignments' outfmt 0 text and the warnings
- * keep NCBI's words, "Please verify the query ...", and the inputs' titles). None of them says
- * "verified" or "certified" (the maintainer, 2026-11-04).
- */
-async function expectNoVerificationWords(page: Page, state: string): Promise<void> {
-  const words = await page.evaluate(() => {
-    const body = document.body.cloneNode(true) as HTMLElement;
-    for (const engine of body.querySelectorAll('pre.output')) engine.remove();
-    const names = ['title', 'aria-label', 'placeholder', 'alt'];
-    const attributes = [...body.querySelectorAll('*')].flatMap((element) => names.map((name) => element.getAttribute(name) ?? ''));
-    return [body.textContent ?? '', ...attributes].join('\n');
-  });
-  expect(words.match(/[^\n]{0,40}(verif|certif)[^\n]{0,40}/gi) ?? [], state).toEqual([]);
-}
-
 /** The columns of a table whose headers are inside the table's box, from left to right. */
 function columnsInView(page: Page, table: 'subject-table' | 'hsp-table'): Promise<string[]> {
   return tableLocator(page, table)
@@ -554,34 +535,11 @@ function orientationOf(fields: readonly string[], units: { readonly query: Unit;
   return q === s ? 'forward' : 'reverse';
 }
 
-// The verification table that the engine build's badges come from (build/verification.ts),
-// and the engine's option grammar (the describe snapshot that the table is generated with).
-const TABLE = BUILD_HAS_ENGINE ? generateVerificationTable(REPOSITORY) : undefined;
+/** The engine's description of each program (the snapshot of the FakeEngine build). */
 const DESCRIBE = JSON.parse(readFileSync(join(REPOSITORY, 'web/app/src/infra/fake/describe.json'), 'utf8')) as Record<
   string,
   { outfmts: number[]; parameters: { flag: string; takes_value: boolean; default?: string }[] }
 >;
-
-/**
- * The badge level that the table gives a run: certified only when its option set was compared
- * with NCBI for outfmt 0, 6 and 7 and its runtime path and thread count were checked in the
- * browser (plan §6.1). It reads the table, not the application's badge function.
- */
-function tableLevel(programId: ProgramId, argv: readonly string[], path: string, threads: number): 'certified' | 'outside' {
-  const parameters = DESCRIBE[programId]!.parameters;
-  const takesValue = new Map(parameters.map((p) => [p.flag, p.takes_value]));
-  const task = parameters.find((p) => p.flag === '-task')?.default;
-  const key = optionKey(argv, { takesValue: (flag) => takesValue.get(flag) ?? false, ...(task === undefined ? {} : { defaultTask: task }) });
-  const verification = TABLE!.programs[programId];
-  const compared = key === undefined ? [] : (verification?.optionSets[key] ?? []);
-  const browser = verification?.browser;
-  const checked =
-    browser !== undefined &&
-    FORMATS.every((format) => compared.includes(format) && browser.formats.includes(format)) &&
-    (browser.paths as readonly string[]).includes(path) &&
-    browser.threads.includes(threads);
-  return checked ? 'certified' : 'outside';
-}
 
 // --- every program -----------------------------------------------------------------------------
 
@@ -617,7 +575,7 @@ for (const c of PROGRAM_CASES) {
     const defaultTask = DESCRIBE[c.id]!.parameters.find((p) => p.flag === '-task')?.default;
     await expect(page.getByTestId('results-program')).toHaveText(defaultTask === undefined ? LABELS[c.id] : `${LABELS[c.id]} (task ${defaultTask})`);
     await expect(page.getByTestId('results-run-options')).toHaveText('defaults');
-    if (!BUILD_HAS_ENGINE) await expect(page.getByTestId('results-summary').getByTestId('verification-badge')).toBeVisible();
+    if (!BUILD_HAS_ENGINE) await expect(page.getByTestId('results-summary').getByTestId('development-build')).toBeVisible();
     if (queries.length === 1) {
       await expect(page.getByTestId('results-query-id')).toHaveText(queries[0]!.id);
       await expect(page.getByTestId('results-query-length')).toHaveText(`${count(queries[0]!.length)} ${c.units.query}`);
@@ -928,7 +886,7 @@ for (const c of PROGRAM_CASES) {
       expect((await titles())[0]).toMatch(new RegExp(`^Query ${literal(fields[0]!)} \\((${c.units.query === 'aa' ? 'aa|kaa' : 'bp|kbp'})\\)$`));
     }
 
-    // Run details: the run's own command (default outfmt 0) matches Outputs, and the verification badge hides when Supported.
+    // Run details: the run's own command (default outfmt 0) matches Outputs, and nothing marks the run but a development build.
     await show(page, 'details');
     await expect(page.getByTestId('run-command-0')).toHaveText(outputs.command[0]);
     await expect(page.getByTestId('run-command-6')).toHaveCount(0);
@@ -941,33 +899,9 @@ for (const c of PROGRAM_CASES) {
       .locator('[data-testid="run-snapshot"] > dd, [data-testid="run-record"] > dd')
       .evaluateAll((values) => [...new Set(values.map((dd) => Math.round(dd.getBoundingClientRect().left)))]);
     expect(valueStarts).toHaveLength(1);
-    // The header's badge (the compact one), beside the run's Mode, and the level that it reads.
-    const badge = page.getByTestId('results-summary').getByTestId('verification-badge');
-    if (!BUILD_HAS_ENGINE) {
-      await expect(page.getByTestId('results-mode')).toHaveAttribute('data-level', 'development');
-      await expect(badge).toHaveAttribute('data-level', 'development');
-      await expect(badge).toHaveText('Development build');
-      await expect(page.getByTestId('verification-details')).toHaveAttribute('data-level', 'development');
-    } else {
-      const argv = (await text(page.getByTestId('run-argv'))).split(' ');
-      const record = page.getByTestId('run-record');
-      const path = (await record.getAttribute('data-path'))!;
-      const threads = Number((await record.getAttribute('data-threads'))!);
-      const level = tableLevel(c.id, argv, path, threads);
-      await expect(page.getByTestId('results-mode')).toHaveAttribute('data-level', level);
-      if (level === 'certified') {
-        await expect(badge).toHaveCount(0);
-        await expect(page.getByTestId('verification-details')).toHaveCount(0);
-      } else {
-        await expect(badge).toHaveAttribute('data-level', level);
-        await expect(badge).toHaveText('Not yet supported');
-        await expect(page.getByTestId('verification-details')).toHaveAttribute('data-level', level);
-      }
-      test.info().annotations.push({ type: 'verification', description: `${c.id} ${argv.slice(5).join(' ') || 'defaults'}, ${path} ${threads}: ${level}` });
-    }
-    await expectNoVerificationWords(page, `${c.id}: Run details`);
+    await expectRunMarks(page, c.id);
     await show(page, 'hits');
-    await expectNoVerificationWords(page, `${c.id}: Hits`);
+    await expectNoMarkWords(page, `${c.id}: Hits`);
   });
 }
 

@@ -2136,10 +2136,12 @@ describe('SearchDraft submit', () => {
     // Another program's form: BLASTP has no -dust field, TBLASTX's genetic codes are fields.
     draft.setProgram('tblastx');
     expect(await refusal('-db_gencode 4')).toBe('-db_gencode is set in the form: Genetic code');
+    expect(await refusal('-db_gencode=4')).toBe('-db_gencode is set in the form: Genetic code');
     draft.setProgram('blastp');
     expect(await refusal('-qcov_hsp_perc 50 -use_sw_tback')).toBe('ok');
     draft.setProgram('tblastn');
     expect(await refusal('-qcov_hsp_perc 50 -use_sw_tback')).toBe('ok');
+    expect(await refusal('-db_gencode=4')).toBe('-db_gencode is set in the form: Genetic code');
     draft.setProgram('blastx');
     expect(await refusal('-qcov_hsp_perc 50 -use_sw_tback')).toBe('ok');
   });

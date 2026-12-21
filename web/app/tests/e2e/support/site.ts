@@ -60,11 +60,16 @@ export function buildNextRelease(from: string, to: string): Release {
   return release;
 }
 
-/** Makes in `to` the site that a build for usage statistics gives (build/analytics.ts): its page names the event's path. */
-export function buildMeasuringRelease(from: string, to: string): Release {
+/**
+ * Makes in `to` the site that `npm run build` gives with the event's path for usage statistics (`measures`) or without it
+ * (build/analytics.ts), byte for byte, from the one that it gave: only the page's tag differs, and with it the release's id.
+ */
+export function buildForStatistics(from: string, to: string, measures: boolean): Release {
   cpSync(from, to, { recursive: true });
   const page = join(to, 'index.html');
-  writeFileSync(page, readFileSync(page, 'utf8').replace('</head>', `${ANALYTICS_TAG}</head>`));
+  const tag = `    ${ANALYTICS_TAG}\n`;
+  const without = readFileSync(page, 'utf8').replace(tag, '');
+  writeFileSync(page, measures ? without.replace('  </head>', `${tag}  </head>`) : without);
   const release = writeRelease(to, releaseIn(from).version);
   const errors = [...releaseErrors(to), analyticsTagError(readFileSync(page, 'utf8')) ?? []].flat();
   if (errors.length > 0) throw new Error(errors.join('\n'));

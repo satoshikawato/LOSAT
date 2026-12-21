@@ -1,7 +1,7 @@
-// Usage statistics (docs/web/analytics.md) in the browser, on a site made for them that the test serves itself
+// Usage statistics (docs/web/analytics.md) in the browser, on a site built for them that the test serves itself
 // (support/site.ts): it takes the event as the visit counter does and keeps what came. Without the user's consent nothing is
 // sent; with it one event per page load that holds nothing but the page's release and the random number; the footer
-// changes the answer at once. The site of `npm run build` does not measure: it shows and sends nothing.
+// changes the answer at once. A site built without the event's path shows and sends nothing.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,20 +12,22 @@ import { axeViolations } from './support/axe';
 import { focused, listen, told } from './support/live';
 import { navigate, reload } from './support/navigate';
 import { described, paste, program, submit, waitStatus } from './support/search';
-import { buildMeasuringRelease, DeployedSite, DIST, releaseIn } from './support/site';
+import { buildForStatistics, buildNextRelease, DeployedSite, DIST, releaseIn } from './support/site';
 import { test as base } from './support/test';
 
-const test = base.extend<{ site: DeployedSite; unmeasured: DeployedSite }, { measuring: string }>({
+/** Gives `use` the folder of a site that `build` makes, and deletes it afterwards. */
+async function withSite(build: (to: string) => void, use: (dist: string) => Promise<void>): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'losat-statistics-'));
+  build(join(folder, 'site'));
+  await use(join(folder, 'site'));
+  rmSync(folder, { recursive: true, force: true });
+}
+
+const test = base.extend<{ site: DeployedSite; unmeasured: DeployedSite }, { measuring: string; next: string; plain: string }>({
   /** The folder of the site that measures. */
-  measuring: [
-    async ({}, use) => {
-      const folder = mkdtempSync(join(tmpdir(), 'losat-measuring-'));
-      buildMeasuringRelease(DIST, join(folder, 'site'));
-      await use(join(folder, 'site'));
-      rmSync(folder, { recursive: true, force: true });
-    },
-    { scope: 'worker' },
-  ],
+  measuring: [async ({}, use) => withSite((to) => buildForStatistics(DIST, to, true), use), { scope: 'worker' }],
+  /** The folder of the release that this site deploys next. */
+  next: [async ({ measuring }, use) => withSite((to) => buildNextRelease(measuring, to), use), { scope: 'worker' }],
   site: async ({ measuring }, use) => {
     const site = new DeployedSite(measuring);
     site.postAnswer = 204;
@@ -33,9 +35,10 @@ const test = base.extend<{ site: DeployedSite; unmeasured: DeployedSite }, { mea
     await use(site);
     await site.stop();
   },
-  /** The site of a build without the event's path. */
-  unmeasured: async ({}, use) => {
-    const site = new DeployedSite(DIST);
+  /** The folder of the site of a build without the event's path. */
+  plain: [async ({}, use) => withSite((to) => buildForStatistics(DIST, to, false), use), { scope: 'worker' }],
+  unmeasured: async ({ plain }, use) => {
+    const site = new DeployedSite(plain);
     await site.start();
     await use(site);
     await site.stop();
@@ -61,13 +64,18 @@ async function openAgain(page: Page): Promise<void> {
   await described(page, 'search-panel', 'ready');
 }
 
-/** Waits for the event `number` and checks that it is the fixed one; returns its random number. */
-async function visit(site: DeployedSite, number: number): Promise<string> {
-  await expect.poll(() => site.posted.length).toBeGreaterThanOrEqual(number);
-  const { path, headers, body } = site.posted[number - 1]!;
+/** A path that only `visits` posts to. */
+const MARK = '/visits-until-now';
+/** What the page has posted, in order. */
+const events = (site: DeployedSite) => site.posted.filter(({ path }) => path !== MARK);
+
+/** Waits for the event `number` and checks that it is the fixed one, of a page of `release`; returns its random number. */
+async function visit(site: DeployedSite, number: number, release = releaseIn(site.dist).id): Promise<string> {
+  await expect.poll(() => events(site).length).toBeGreaterThanOrEqual(number);
+  const { path, headers, body } = events(site)[number - 1]!;
   expect(path).toBe(VISIT_PATH);
   const { client } = parseVisitBody(body)!;
-  expect(body).toBe(JSON.stringify({ v: 1, release: releaseIn(site.dist).id, client }));
+  expect(body).toBe(JSON.stringify({ v: 1, release, client }));
   expect(headers['content-type']).toBe('application/json');
   // The visit counter takes only what a page of the site itself posts.
   expect(headers.origin).toBe(site.origin);
@@ -76,10 +84,10 @@ async function visit(site: DeployedSite, number: number): Promise<string> {
   return client;
 }
 
-/** Fails when more or less than `count` events come, also a moment later. */
+/** Fails when more or less than `count` events have come: what the page sent before `visits` asks it to post MARK is there by the answer. */
 async function visits(site: DeployedSite, page: Page, count: number): Promise<void> {
-  await page.waitForTimeout(500);
-  expect(site.posted.map(({ path }) => path)).toEqual(Array<string>(count).fill(VISIT_PATH));
+  await page.evaluate((path) => fetch(path, { method: 'POST' }).then(() => undefined, () => undefined), MARK);
+  expect(events(site).map(({ path }) => path)).toEqual(Array<string>(count).fill(VISIT_PATH));
 }
 
 test('nothing is sent before the answer, and nothing after "Do not allow"', async ({ page, site }) => {
@@ -185,13 +193,59 @@ test('a browser that cannot keep the answer sends nothing, says so and asks agai
 test.describe('with the service worker', () => {
   test.use({ serviceWorkers: 'allow' });
 
-  test('the event of a page that the service worker answers reaches the site', async ({ page, site }) => {
+  /** Waits until this browser keeps LOSAT for use without a network and the service worker answers the page. */
+  async function offlineReady(page: Page): Promise<void> {
+    await expect(page.getByTestId('offline-state')).toHaveText('Works offline', { timeout: 60_000 });
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated');
+  }
+
+  test('the event reaches the site; without a network the page opens, says nothing of it and sends it no later', async ({ page, site }) => {
+    const errors: Error[] = [];
+    page.on('pageerror', (error) => errors.push(error));
+    await listen(page);
     await open(site, page);
     await allow(page).click();
-    await visit(site, 1);
-    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state), { timeout: 60_000 }).toBe('activated');
+    const client = await visit(site, 1);
+    await offlineReady(page);
     await openAgain(page);
-    await visit(site, 2);
+    expect(await visit(site, 2)).toBe(client);
+    await visits(site, page, 2);
+    // The service worker keeps the site's files alone.
+    expect(await page.evaluate(async (path) => (await caches.match(path, { ignoreMethod: true })) === undefined, VISIT_PATH)).toBe(true);
+
+    await site.stop();
+    await openAgain(page);
+    await expect(summary(page)).toHaveText('Usage statistics: on');
+    await expect(page.getByTestId('offline-state')).toHaveText('Works offline');
+    expect(await told(page)).toEqual([]);
+    expect(errors).toEqual([]);
+    await site.start();
+    await visits(site, page, 2);
+    await openAgain(page);
+    expect(await visit(site, 3)).toBe(client);
+    await visits(site, page, 3);
+  });
+
+  test('the question stands beside the notice of a new version, and the answer holds after the update', async ({ page, site, next }) => {
+    const update = page.getByTestId('update-notice');
+    const first = releaseIn(site.dist).id;
+    await open(site, page);
+    await offlineReady(page);
+    site.dist = next;
+    await openAgain(page);
+    await expect(update).toContainText('A new version of LOSAT is available.', { timeout: 60_000 });
+    await expect(notice(page)).toBeVisible();
+    await visits(site, page, 0);
+    await allow(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(notice(page)).toHaveCount(0);
+    expect(await focused(page)).toBe('tab-search');
+    // The page is still of the release that it was opened with.
+    const client = await visit(site, 1, first);
+    await update.getByRole('button', { name: 'Update' }).click();
+    expect(await visit(site, 2)).toBe(client);
+    await described(page, 'search-panel', 'ready');
+    await expect(summary(page)).toHaveText('Usage statistics: on');
     await visits(site, page, 2);
   });
 });

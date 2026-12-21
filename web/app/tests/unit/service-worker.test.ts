@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { VISIT_PATH } from '../../src/domain/analytics';
 import { PIN_CACHE, PIN_PATH, releaseCacheName, type CacheReader } from '../../src/infra/service-worker/release-caches';
 import { keptAnswer, ruleOf, type AskedRequest } from '../../src/infra/service-worker/rules';
 import { buildSite, removeFolders } from './support/release-site';
@@ -50,6 +51,7 @@ describe('ruleOf', () => {
     ['another port', request('https://losat.example:8443/')],
     ['another method', request('/', { method: 'HEAD' })],
     ['a post', request('/', { method: 'POST' })],
+    ['the event of usage statistics', request(VISIT_PATH, { method: 'POST', cache: 'no-store' })],
     ['a request past every cache', request('/icon.svg', { cache: 'no-store' })],
     ['a reload of the page past every cache', request('/', { mode: 'navigate', cache: 'reload' })],
   ])('leaves to the network %s', (_, asked) => {

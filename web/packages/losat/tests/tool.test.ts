@@ -910,6 +910,37 @@ describe('WasmEngine.runTool', () => {
     expect(cells[1]).toBe(1);
   });
 
+  it("asks for the share of the input that the run reads, and tells the caller of this run's until it is cancelled", async () => {
+    const { engine, workers } = setup();
+    const controller = new AbortController();
+    const told: number[] = [];
+    const file = new Blob(['>x\nACGT\n']);
+    const run = await started(engine, workers, ['makeblastdb', '-in', 'x.fa', '-dbtype', 'nucl'], {
+      directory: [{ name: 'x.fa', file }],
+      input: { names: ['x.fa'], onRead: (percent) => void told.push(percent) },
+      signal: controller.signal,
+    });
+    const { runId, generation, input } = run.worker.tools[0]!;
+    expect(input).toEqual(['x.fa']);
+    const read = (percent: number, of = runId) => run.worker.send({ type: 'tool-input-read', generation, runId: of, percent });
+    read(14);
+    read(15, 'another run');
+    read(29);
+    expect(told).toEqual([14, 29]);
+    controller.abort();
+    await expect(run.promise).rejects.toBeInstanceOf(RunCancelledError);
+    read(44);
+    expect(told).toEqual([14, 29]);
+  });
+
+  it('asks for no share of the input when the caller does not', async () => {
+    const { engine, workers } = setup();
+    const run = await started(engine, workers, ['makeblastdb', '-in', 'x.fa']);
+    expect(run.worker.tools[0]).not.toHaveProperty('input');
+    run.done(0);
+    await run.promise;
+  });
+
   it('takes the credit of the bytes that a sink took, after its call settled, and of those it dropped after a failure', async () => {
     const { engine, workers } = setup();
     let release!: () => void;

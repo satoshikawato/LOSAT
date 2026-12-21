@@ -1,7 +1,7 @@
 // The ABI v2 binding (docs/web/abi_v2.md) over one reactor instance: memory for the
 // arguments (§6), the error text of a failed call (§4), and the `losat_host.emit` stream
-// receiver (§5). The Engine worker (searches) and the Data worker (index scan, input check,
-// describe, validate, and one instance for each inflation) both use it.
+// receiver (§5). The Engine worker (searches) and the Data worker (index scan,
+// describe, validate, and one instance for each check of an input and each inflation) both use it.
 //
 // Pointers and lengths are unsigned 32-bit values (ABI v2 §6). JavaScript receives a Wasm
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer
@@ -289,6 +289,12 @@ function encodeArgv(argv: readonly string[]): Uint8Array {
   return encoder.encode(argv.map((word) => `${word}\0`).join(''));
 }
 
+/** The bytes of an input in pieces that follow each other, `size` bytes in all: each is copied into engine memory before the next one is asked for. */
+export interface InputPieces {
+  readonly size: number;
+  readonly pieces: Iterable<Uint8Array>;
+}
+
 /** Bytes copied into engine memory that the caller holds (`ChunkBuffer`). */
 interface Placed {
   readonly ptr: number;
@@ -421,7 +427,7 @@ export class ReactorAbi {
   }
 
   /** Reads `bytes` with the engine's reader of `program`'s input of `role`, NCBI's data loaders and `-parse_deflines` on or off (ABI v2 §4, version 15). */
-  register(program: string, role: number, dataLoaders: boolean, parseDeflines: boolean, bytes: Uint8Array): RegisteredInput {
+  register(program: string, role: number, dataLoaders: boolean, parseDeflines: boolean, bytes: Uint8Array | InputPieces): RegisteredInput {
     const handle = this.check(
       this.call(this.exports.losat_web2_register, [encoder.encode(program), role, dataLoaders ? 1 : 0, parseDeflines ? 1 : 0, bytes]),
     );
@@ -441,7 +447,7 @@ export class ReactorAbi {
    * the run of `argv` takes the two handles; the error is the CLI's message for these inputs. A run of
    * `-db` takes no subject: its `subject` is empty, and the query is read alone (line WQA D12a).
    */
-  registerInputs(argv: readonly string[], query: Uint8Array, subject: Uint8Array): RegisteredInputs {
+  registerInputs(argv: readonly string[], query: Uint8Array | InputPieces, subject: Uint8Array | InputPieces): RegisteredInputs {
     this.check(this.call(this.exports.losat_web2_register_inputs, [encodeArgv(argv), query, subject]));
     const response = this.response() as { query: RecordsResponse | null; subject: RecordsResponse | null };
     const handles = [response?.query?.handle, response?.subject?.handle].filter((handle) => typeof handle === 'number');
@@ -697,10 +703,10 @@ export class ReactorAbi {
   }
 
   /**
-   * Calls an export; each byte array becomes a (ptr, len) pair in engine memory, and a `Placed`
+   * Calls an export; each byte array, whole or in pieces, becomes a (ptr, len) pair in engine memory, and a `Placed`
    * argument (bytes copied into memory the caller holds) a (ptr, len) pair as it is.
    */
-  private call(fn: Export, args: ReadonlyArray<number | Uint8Array | Placed>): number {
+  private call(fn: Export, args: ReadonlyArray<number | Uint8Array | InputPieces | Placed>): number {
     if (this.stopped !== undefined) throw this.stopped;
     // A response belongs to the call that sends it.
     this.responses = [];
@@ -712,17 +718,23 @@ export class ReactorAbi {
           flat.push(arg);
           continue;
         }
-        if (!(arg instanceof Uint8Array)) {
+        if ('ptr' in arg) {
           // The memory view is taken again here: the buffer of a memory changes when it grows.
           new Uint8Array(this.exports.memory.buffer, arg.ptr, arg.len).set(arg.bytes);
           flat.push(arg.ptr, arg.len);
           continue;
         }
-        const ptr = this.exports.losat_web2_alloc(arg.length) >>> 0;
-        if (ptr === 0) throw new EngineAllocationError(`the engine could not allocate ${arg.length} bytes for an input`);
-        allocations.push([ptr, arg.length]);
-        new Uint8Array(this.exports.memory.buffer, ptr, arg.length).set(arg);
-        flat.push(ptr, arg.length);
+        const { size, pieces } = arg instanceof Uint8Array ? { size: arg.length, pieces: [arg] } : arg;
+        const ptr = this.exports.losat_web2_alloc(size) >>> 0;
+        if (ptr === 0) throw new EngineAllocationError(`the engine could not allocate ${size} bytes for an input`);
+        allocations.push([ptr, size]);
+        const memory = new Uint8Array(this.exports.memory.buffer, ptr, size);
+        let at = 0;
+        for (const piece of pieces) {
+          memory.set(piece, at);
+          at += piece.length;
+        }
+        flat.push(ptr, size);
       }
       const result = fn(...flat);
       for (const [ptr, len] of allocations.splice(0)) this.exports.losat_web2_dealloc(ptr, len);

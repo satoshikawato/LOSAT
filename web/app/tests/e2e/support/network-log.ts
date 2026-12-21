@@ -74,14 +74,12 @@ const BROWSER_HEADERS = new Set([
 
 /**
  * Those that they put on the request of the service worker's script only, with the values that they may have. After a visit
- * the browser asks by itself whether the script has changed: from the site or from the script, never from a page's address.
+ * the browser asks by itself whether the script has changed: from the site or from the script, never from a page's address,
+ * and with what the site said of the script that it has (`scriptConditions`).
  */
-const SERVICE_WORKER_HEADERS: Readonly<Record<string, readonly string[] | 'any'>> = {
+const SERVICE_WORKER_HEADERS: Readonly<Record<string, readonly string[]>> = {
   'service-worker': ['script'],
   referer: [`${E2E_ORIGIN}/`, `${E2E_ORIGIN}${SERVICE_WORKER_PATH}`],
-  // What the site said of the script that the browser has.
-  'if-modified-since': 'any',
-  'if-none-match': 'any',
 };
 
 /** Where a request was read (the head of this file). */
@@ -187,6 +185,8 @@ export class NetworkLog {
   private readonly standIns = new Map<string, Answer>();
   /** Files that the proxy serves at the site's address (the control test's workers). */
   private readonly extra = new Map<string, string>();
+  /** The site's ETag and date of the service worker's script: a browser that has it asks with them whether it has changed. */
+  private readonly scriptConditions = { 'if-none-match': [] as string[], 'if-modified-since': [] as string[] };
   private readonly paths = sitePaths();
   private readonly server: Server;
   private checked = 0;
@@ -217,6 +217,11 @@ export class NetworkLog {
         `${E2E_ORIGIN}${pathname}${search}`,
         { method: request.method, headers: endToEnd(request.rawHeaders), agent: false },
         (answer) => {
+          if (pathname === SERVICE_WORKER_PATH) {
+            const { etag, 'last-modified': modified } = answer.headers;
+            if (etag !== undefined) this.scriptConditions['if-none-match'].push(etag);
+            if (modified !== undefined) this.scriptConditions['if-modified-since'].push(modified);
+          }
           response.writeHead(answer.statusCode ?? 502, reporting(answer.rawHeaders));
           answer.pipe(response);
         },
@@ -310,9 +315,10 @@ export class NetworkLog {
     if (request.method !== 'GET' && request.method !== 'HEAD') reasons.push(`its method is ${request.method}`);
     if (request.body.length > 0) reasons.push('it has a body');
     const asks = site ? undefined : this.standIns.get(request.url)?.asks;
-    const script = site && new URL(request.url).pathname === SERVICE_WORKER_PATH ? SERVICE_WORKER_HEADERS : undefined;
+    const script: Readonly<Record<string, readonly string[]>> | undefined =
+      site && new URL(request.url).pathname === SERVICE_WORKER_PATH ? { ...SERVICE_WORKER_HEADERS, ...this.scriptConditions } : undefined;
     const allowed = (name: string, value: string): boolean =>
-      BROWSER_HEADERS.has(name) || asks?.[name] === value || script?.[name] === 'any' || script?.[name]?.includes(value) === true;
+      BROWSER_HEADERS.has(name) || asks?.[name] === value || script?.[name]?.includes(value) === true;
     const names = request.headers.filter(([name, value]) => !allowed(name.toLowerCase(), value)).map(([name]) => name.toLowerCase());
     if (names.length > 0) reasons.push(`it has the header ${[...new Set(names)].join(', ')}`);
     return reasons.length === 0 ? [] : [{ check: 'allow-list', seenBy: request.seenBy, what: `${describe(request)}: ${reasons.join(', ')}` }];

@@ -46,7 +46,7 @@ import { described, openSearch, type DescribedPanel } from './support/search';
 
 test.setTimeout(120_000);
 // As a user's browser: the page registers the site's service worker and downloads the release to keep. The other files of
-// V-PRIV run without it, as all specs do (playwright.config.ts).
+// V-PRIV run without it, as the specs do by default (playwright.config.ts).
 test.use({ serviceWorkers: 'allow' });
 
 test('opening the page', async ({ page, net }) => {
@@ -75,6 +75,9 @@ test('opening the page', async ({ page, net }) => {
     await expect(tool).toHaveAttribute('aria-selected', 'true');
     await chooseModes();
   }
+  // Until the whole release is downloaded, the service worker asks the site for a page that reloads, and WebKit puts the
+  // address of the worker's script on that request.
+  await expect(page.getByTestId('offline-state')).toHaveText('Works offline', { timeout: 60_000 });
   await reload(page);
   await described(page);
   expect(net.take()).toEqual([]);
@@ -172,6 +175,22 @@ const LEAKS: Readonly<Record<string, Leak>> = {
     reports: POLICY,
     not: 'webkit',
     send: ({ address, marker }) => new Worker('/leak-worker.js').postMessage({ address: `https://example.org${address}?${marker}`, marker }),
+  },
+  // The headers that the service worker's script may have, with another value or on another file.
+  'script-referrer': {
+    reports: PROXY,
+    names: /\/sw\.js: .*header referer/i,
+    send: ({ marker }) => void fetch('/sw.js', { referrer: `/?${marker}`, referrerPolicy: 'unsafe-url' }),
+  },
+  'script-condition': {
+    reports: ['allow-list proxy'],
+    names: /\/sw\.js: .*header if-none-match/,
+    send: () => void fetch('/sw.js', { headers: { 'If-None-Match': 'a note' } }),
+  },
+  'other-script': {
+    reports: ['allow-list proxy'],
+    names: /\/release\.json: .*header service-worker/,
+    send: () => void fetch('/release.json', { headers: { 'Service-Worker': 'script' } }),
   },
   // Each check alone.
   unmarked: { reports: ['allow-list proxy'], send: ({ address }) => void fetch(address, { method: 'POST' }) },

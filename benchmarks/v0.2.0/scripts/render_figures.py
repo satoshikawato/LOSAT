@@ -678,11 +678,11 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     ax_m.set_xlabel("\u2190 Smaller   LOSAT's peak memory (% of BLAST+'s)", fontsize=7.8, color=theme["ink2"], labelpad=4)
     add_panel(ax_m, "b", "Peak memory at 16 threads (utilities: 1 thread)", theme, y=y_panel, sub=grey)
 
-    def _put_mem_row(yv: float, lm: float, nm: float, red: float, bold: bool, col: object) -> None:
+    def _put_mem_row(yv: float, lm: float, nm: float, red: float) -> None:
         pct = draw_shrink_mem_bar(ax_m, yv, lm, nm, theme)
         x_lab = max(103.5, pct + 5.0)
         draw_two_lines(ax_m, x_lab, yv, _share(pct, red), f"{fmt_mem(lm)} vs {fmt_mem(nm)}", theme,
-                       weight="bold" if bold or pct >= 100.0 else "semibold", color=theme["over"] if pct >= 100.0 else col)
+                       weight="semibold", color=theme["over"] if pct >= 100.0 else theme["ink"])
 
     lbl_gap = 8.0  # points from a speedup marker's centre to its label
     ends: list[tuple[float, list[Text]]] = []  # (rightmost value, label) of each row of a; a label stands right of 1x
@@ -695,11 +695,8 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ax_s.scatter([s16], [yv], marker="o", s=48, color=theme["losat"], zorder=5)
             ends.append((max(s16, s1), draw_two_lines(
                 ax_s, max(s16, s1, 1.0), yv, f"{fmt_fold(s16)} (16t)  \u00b7  {fmt_fold(s1)} (1t)",
-                f"16t: {fmt_sec(float(r16['losat_wall_s']))} vs {fmt_sec(float(r16['ncbi_wall_s']))}", theme, dx=lbl_gap,
-                weight="bold" if s16 >= 9.5 else "semibold")))
-            lm, nm = float(r16["losat_rss_mib"]), float(r16["ncbi_rss_mib"])
-            pct_v = 100.0 * lm / nm
-            _put_mem_row(yv, lm, nm, float(r16["mem_reduction"]), pct_v <= 12.0, theme["wasm"] if pct_v <= 18.0 else theme["ink"])
+                f"16t: {fmt_sec(float(r16['losat_wall_s']))} vs {fmt_sec(float(r16['ncbi_wall_s']))}", theme, dx=lbl_gap)))
+            _put_mem_row(yv, float(r16["losat_rss_mib"]), float(r16["ncbi_rss_mib"]), float(r16["mem_reduction"]))
         elif kind == "util":
             r = item
             s1 = float(r["speedup"])
@@ -708,7 +705,7 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ends.append((s1, draw_two_lines(
                 ax_s, max(s1, 1.0), yv, f"{fmt_fold(s1)} (1t utility)",
                 f"{fmt_sec(float(r['losat_wall_s']))} vs {fmt_sec(float(r['ncbi_wall_s']))}", theme, dx=lbl_gap, color=theme["wasm"])))
-            _put_mem_row(yv, float(r["losat_rss_mib"]), float(r["ncbi_rss_mib"]), float(r["mem_reduction"]), False, theme["wasm"])
+            _put_mem_row(yv, float(r["losat_rss_mib"]), float(r["ncbi_rss_mib"]), float(r["mem_reduction"]))
 
     # a: ticks up to the first step at or above the largest speedup; the axis ends where every label still lies inside.
     x_lo = min(0.85, 0.80 * min(float(r["speedup"]) for r in std + util))
@@ -2348,7 +2345,7 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                 ax.scatter([bl], [yv], marker="D", s=40, color=theme["ncbi"], zorder=3)
             ax.scatter([wl], [yv], marker="^", s=52, color=theme["wasm"], zorder=4)
             ax.scatter([nl], [yv], marker="o", s=48, color=theme["losat"], zorder=5)
-            ax_p.text(0.5, yv, f"{float(r['wasm_pct_of_native']):.0f}%", ha="center", va="center", fontsize=8.1, fontweight="semibold", color=theme["wasm"])
+            ax_p.text(0.5, yv, f"{100.0 * nl / wl:.0f}%", ha="center", va="center", fontsize=8.1, fontweight="semibold", color=theme["wasm"])
 
     ax_c = fig.add_axes([0.728, bot_y, 0.252, h_ax])
     ax_c.set_facecolor(theme["surface"]); ax_c.set_xlim(*_data_xlim(("native_mib", "wasm_mib", "ncbi_mib"), 16)); ax_c.set_ylim(ymin, ymax); ax_c.set_yticks([])

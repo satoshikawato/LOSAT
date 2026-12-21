@@ -1715,7 +1715,7 @@ export class Coordinator {
    */
   private async blastdbcmdOutput(argv: readonly string[], directory: readonly DirectoryFile[], blastdb: string | undefined, size?: number): Promise<Uint8Array> {
     const id = this.deps.newRunId();
-    const { status, summary } = await this.runStagedTool(id, argv, directory, undefined, () => undefined, blastdb);
+    const { status, summary } = await this.runStagedTool(id, argv, directory, undefined, () => undefined, blastdb === undefined ? {} : { blastdb });
     try {
       if (status !== 0) {
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(id, 'stderr', 0, summary.stderrSize)).trim();

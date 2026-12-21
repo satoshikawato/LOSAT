@@ -99,7 +99,7 @@ export class NodeEngine implements EngineGateway {
     try {
       const result = await this.runtime.tool(
         { type: 'tool', generation: 1, runId: 'tool', argv, files: await held(directory), ...(blastdb === undefined ? {} : { blastdb }) },
-        { chunk: (stream, bytes) => router[stream](bytes), file: (frame) => router.frame(frame) },
+        { chunk: (stream, bytes) => router[stream](bytes), file: (frame) => router.frame(frame), inputRead: () => undefined },
       );
       return { ...result, ...(await router.finish()) };
     } catch (error) {

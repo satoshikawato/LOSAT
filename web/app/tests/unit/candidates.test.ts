@@ -573,6 +573,7 @@ describe('the sequences of the candidates', () => {
               for (const { from, to } of request.intervals) yield encoder.encode(cut(request, from, to));
             }
           },
+          titles: async (requests) => requests.map(() => new Uint8Array()),
           close: () => {},
         }),
       },

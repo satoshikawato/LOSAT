@@ -201,6 +201,17 @@ def parse_disk_bytes(inputs_ext: dict[str, dict[str, str]], inp_key: str) -> int
     return val
 
 
+# Decimals of a table's median wall seconds and memory. exact (--tier1-only): seconds as measured (raw rows have 4
+# decimals, a median of two rounds 5), MiB to 4 and GiB to 6, so that a figure's own rounding is the only one. Without
+# exact: the decimals of the committed snapshot.
+def _sec_dp(exact: bool) -> int:
+    return 5 if exact else 3
+
+
+def _mib_dp(exact: bool) -> int:
+    return 4 if exact else 2
+
+
 def make_standard_row(
     *,
     group: str,
@@ -220,7 +231,9 @@ def make_standard_row(
     is_ncbi_timeout: bool = False,
     subject_vs_db: bool = False,
     ncbi_n1_sha: set[str] | None = None,
+    exact: bool = False,
 ) -> dict[str, object]:
+    s_dp, m_dp = _sec_dp(exact), _mib_dp(exact)
     if not lo_list:
         sys.exit(f"missing LOSAT runs for {cid} t={th}")
     lo_w = statistics.median(x[0] for x in lo_list)
@@ -241,7 +254,7 @@ def make_standard_row(
         if not cleaned_n1_sha or "" in cleaned_n1_sha:
             sys.exit(f"missing or empty NCBI 1-thread sha16 for {cid} t={th}")
     v0_w = statistics.median(x[0] for x in v0_list) if v0_list else ""
-    v0_m = round(statistics.median(x[1] for x in v0_list), 2) if v0_list else ""
+    v0_m = round(statistics.median(x[1] for x in v0_list), m_dp) if v0_list else ""
 
     parity = "same"
     ncbi_runs = len(nc_list)
@@ -263,13 +276,13 @@ def make_standard_row(
         "label": label,
         "short_desc": short_desc,
         "threads": th,
-        "losat_wall_s": round(lo_w, 3),
-        "losat_wall_min_s": round(lo_w_min, 3),
-        "losat_wall_max_s": round(lo_w_max, 3),
-        "losat_rss_mib": round(lo_m, 2),
-        "ncbi_wall_s": round(nc_w, 3) if nc_w is not None else "",
-        "ncbi_rss_mib": round(nc_m, 2) if nc_m is not None else "",
-        "v010_wall_s": round(v0_w, 3) if v0_w != "" else "",
+        "losat_wall_s": round(lo_w, s_dp),
+        "losat_wall_min_s": round(lo_w_min, s_dp),
+        "losat_wall_max_s": round(lo_w_max, s_dp),
+        "losat_rss_mib": round(lo_m, m_dp),
+        "ncbi_wall_s": round(nc_w, s_dp) if nc_w is not None else "",
+        "ncbi_rss_mib": round(nc_m, m_dp) if nc_m is not None else "",
+        "v010_wall_s": round(v0_w, s_dp) if v0_w != "" else "",
         "v010_rss_mib": v0_m,
         "speedup": round(nc_w / lo_w, 4) if nc_w else "",
         "mem_reduction": round(nc_m / lo_m, 4) if nc_m else "",
@@ -1347,11 +1360,11 @@ def build_search_cases(tier1: Tier1Keyed, manifest: dict[str, dict[str, str]]) -
             vals[a] = v
             rec[f"{a}_status"] = agg["status"] if agg else "not_run"
             rec[f"{a}_rounds"] = agg["rounds"] if agg else ""
-            rec[f"{a}_wall_s"] = _fmt(v["wall_s"], 4)
-            rec[f"{a}_rss_mib"] = _fmt(_mib(v["maxrss_kb"]), 2)
-            rec[f"{a}_anon_mib"] = _fmt(_mib(v["rss_anon_kb"]), 2)
-            rec[f"{a}_file_mib"] = _fmt(_mib(v["rss_file_kb"]), 2)
-            rec[f"{a}_tree_rss_mib"] = _fmt(_mib(v["tree_rss_peak_kb"]), 2)
+            rec[f"{a}_wall_s"] = _fmt(v["wall_s"], 5)
+            rec[f"{a}_rss_mib"] = _fmt(_mib(v["maxrss_kb"]), 4)
+            rec[f"{a}_anon_mib"] = _fmt(_mib(v["rss_anon_kb"]), 4)
+            rec[f"{a}_file_mib"] = _fmt(_mib(v["rss_file_kb"]), 4)
+            rec[f"{a}_tree_rss_mib"] = _fmt(_mib(v["tree_rss_peak_kb"]), 4)
             rec[f"{a}_out_rows"] = "" if v["rows"] is None else _fmt(v["rows"], 0 if float(v["rows"]).is_integer() else 1)
             rec[f"{a}_sha16"] = arm_sha16(agg, f"{ctx} {a}") if agg and agg["status"] == "ok" else ""
         both_ok = all(rec[f"{a}_status"] == "ok" for a in ARMS)
@@ -1624,14 +1637,14 @@ def build_whole_tool(specs: list[tuple[str, Path]]) -> list[dict[str, object]]:
         }
         rec["rounds"] = min(int(rec[f"{a}_rounds"] or 0) for a in ARMS)
         for a in ARMS:
-            rec[f"{a}_tool_wall_s"] = _fmt(v[a]["tool_wall_s"], 4)
-            rec[f"{a}_blast_union_s"] = _fmt(v[a]["blast_union_s"], 4)
-            rec[f"{a}_blast_sum_s"] = _fmt(v[a]["blast_sum_s"], 4)
+            rec[f"{a}_tool_wall_s"] = _fmt(v[a]["tool_wall_s"], 5)
+            rec[f"{a}_blast_union_s"] = _fmt(v[a]["blast_union_s"], 5)
+            rec[f"{a}_blast_sum_s"] = _fmt(v[a]["blast_sum_s"], 5)
             rec[f"blast_share_{a}"] = _fmt(_ratio(v[a]["blast_union_s"], v[a]["tool_wall_s"]), 4) if st[a] == "ok" else ""
-            rec[f"{a}_tree_rss_mib"] = _fmt(_mib(v[a]["tree_rss_peak_kb"]), 2)
-            rec[f"{a}_tree_anon_mib"] = _fmt(_mib(v[a]["tree_anon_peak_kb"]), 2)
-            rec[f"{a}_tree_file_mib"] = _fmt(_mib(v[a]["tree_file_peak_kb"]), 2)
-            rec[f"{a}_blast_peak_rss_mib"] = _fmt(_mib(v[a]["blast_peak_rss_kb"]), 2)
+            rec[f"{a}_tree_rss_mib"] = _fmt(_mib(v[a]["tree_rss_peak_kb"]), 4)
+            rec[f"{a}_tree_anon_mib"] = _fmt(_mib(v[a]["tree_anon_peak_kb"]), 4)
+            rec[f"{a}_tree_file_mib"] = _fmt(_mib(v[a]["tree_file_peak_kb"]), 4)
+            rec[f"{a}_blast_peak_rss_mib"] = _fmt(_mib(v[a]["blast_peak_rss_kb"]), 4)
             rec[f"{a}_output_files"] = _fmt(v[a]["output_files"], 0)
             if a in arms:
                 used = arms[a]["rows"]
@@ -1889,9 +1902,9 @@ def build_vs_heuristics_uniref50_v22(f2: Tier1Keyed) -> tuple[list[dict[str, obj
             "mode": mode,
             "indexed": indexed,
             "threads": key[1],
-            "wall_s": "" if v["wall_s"] is None else round(v["wall_s"], 2),
-            "max_rss_gib": "" if v["maxrss_kb"] is None else round(v["maxrss_kb"] / (1024.0 * 1024.0), 3),
-            "rss_anon_gib": "" if v["rss_anon_kb"] is None else round(v["rss_anon_kb"] / (1024.0 * 1024.0), 3),
+            "wall_s": "" if v["wall_s"] is None else round(v["wall_s"], _sec_dp(True)),
+            "max_rss_gib": "" if v["maxrss_kb"] is None else round(v["maxrss_kb"] / (1024.0 * 1024.0), 6),
+            "rss_anon_gib": "" if v["rss_anon_kb"] is None else round(v["rss_anon_kb"] / (1024.0 * 1024.0), 6),
             "recall_uncapped": round(v["agreement_uncapped"], 4) if ok else "",
             "recall_best_hit": round(v["agreement_best_hit"], 4) if ok else "",
             "exact_ncbi_parity": parity,
@@ -2001,9 +2014,9 @@ def build_vs_heuristics_silva_v22(
             row: dict[str, object] = {
                 "case": cid, "label": clabel, "arm": arm, "tool": F4_TOOLS[arm], "threads": key[1],
                 "runs": agg["rounds"],
-                "wall_s": "" if v["wall_s"] is None else round(v["wall_s"], 2),
-                "max_rss_mib": "" if v["maxrss_kb"] is None else round(v["maxrss_kb"] / 1024.0, 2),
-                "rss_anon_mib": "" if v["rss_anon_kb"] is None else round(v["rss_anon_kb"] / 1024.0, 2),
+                "wall_s": "" if v["wall_s"] is None else round(v["wall_s"], _sec_dp(True)),
+                "max_rss_mib": "" if v["maxrss_kb"] is None else round(v["maxrss_kb"] / 1024.0, _mib_dp(True)),
+                "rss_anon_mib": "" if v["rss_anon_kb"] is None else round(v["rss_anon_kb"] / 1024.0, _mib_dp(True)),
                 "rows": "" if v["rows"] is None else int(v["rows"]),
                 "sha16": sha[arm], "parity": parity[arm], "build_note": "",
                 "status": agg["status"], "source": path.stem, "note": _arm_note(arm_rows, ctx, extra[arm]),
@@ -2329,13 +2342,16 @@ def build_standard_tier1(core: dict[tuple[str, int], CoreArms]) -> list[dict[str
                 sdesc=sdesc, target="-db", opts=opts,
                 lo_list=_run_records(arms["losat"], f"{case} threads={th} losat"),
                 nc_list=_run_records(arms["ncbi"], f"{case} threads={th} ncbi"), v0_list=[],
-                ncbi_n1_sha={x[2] for x in nc1} if th > 1 else None,
+                ncbi_n1_sha={x[2] for x in nc1} if th > 1 else None, exact=True,
             ))
     return rows
 
 
-def make_utility_row(cid: str, label: str, short_desc: str, lo: list[RunRecord], nc: list[RunRecord]) -> dict[str, object]:
+def make_utility_row(
+    cid: str, label: str, short_desc: str, lo: list[RunRecord], nc: list[RunRecord], exact: bool = False,
+) -> dict[str, object]:
     """One utilities.tsv row (1 thread); sha16 as the runner wrote it (0 = not hashed, makeblastdb)."""
+    s_dp, m_dp = _sec_dp(exact), _mib_dp(exact)
     if not lo or not nc:
         sys.exit(f"missing utility runs for {cid} t=1")
     lo_w = statistics.median(x[0] for x in lo)
@@ -2347,11 +2363,11 @@ def make_utility_row(cid: str, label: str, short_desc: str, lo: list[RunRecord],
         "label": label,
         "short_desc": short_desc,
         "threads": 1,
-        "losat_wall_s": round(lo_w, 3),
-        "ncbi_wall_s": round(nc_w, 3),
+        "losat_wall_s": round(lo_w, s_dp),
+        "ncbi_wall_s": round(nc_w, s_dp),
         "speedup": round(nc_w / lo_w, 4),
-        "losat_rss_mib": round(lo_m, 2),
-        "ncbi_rss_mib": round(nc_m, 2),
+        "losat_rss_mib": round(lo_m, m_dp),
+        "ncbi_rss_mib": round(nc_m, m_dp),
         "mem_reduction": round(nc_m / lo_m, 4),
         "losat_sha16": require_single_sha16([x[2] for x in lo], f"utility {cid} LOSAT t=1"),
         "ncbi_sha16": require_single_sha16([x[2] for x in nc], f"utility {cid} NCBI t=1"),
@@ -2369,23 +2385,24 @@ def build_utilities_tier1(core: dict[tuple[str, int], CoreArms]) -> list[dict[st
             sys.exit(f"{case}: query_seqs {sorted(seqs)} but utilities.tsv names {n_seqs} ({short_desc!r})")
         rows.append(make_utility_row(case.removeprefix("C_"), label, short_desc,
                                      _run_records(arms["losat"], f"{case} losat", hashed=False),
-                                     _run_records(arms["ncbi"], f"{case} ncbi", hashed=False)))
+                                     _run_records(arms["ncbi"], f"{case} ncbi", hashed=False), exact=True))
     return rows
 
 
 def make_wasm_row(
     case: str, mode_label: str, th: int, commit: str, nat: float, was: float, ncbi: float | None,
-    native_mib: object, wasm_mib: object, ncbi_mib: object,
+    native_mib: object, wasm_mib: object, ncbi_mib: object, exact: bool = False,
 ) -> dict[str, object]:
     """One webassembly.tsv row: native = LOSAT, wasm = the Wasm build run at both thread counts, ncbi optional."""
+    s_dp = _sec_dp(exact)
     return {
         "case": case,
         "mode_label": mode_label,
         "threads": th,
         "commit": commit,
-        "native_s": round(nat, 3),
-        "wasm_s": round(was, 3),
-        "ncbi_s": round(ncbi, 3) if ncbi is not None else "",
+        "native_s": round(nat, s_dp),
+        "wasm_s": round(was, s_dp),
+        "ncbi_s": round(ncbi, s_dp) if ncbi is not None else "",
         "native_speedup": round(ncbi / nat, 4) if ncbi is not None else "",
         "wasm_speedup": round(ncbi / was, 4) if ncbi is not None else "",
         "wasm_overhead": round(was / nat, 4),
@@ -2402,7 +2419,8 @@ def build_webassembly_tier1(
 ) -> list[dict[str, object]]:
     """webassembly.tsv from Suite G1: losat -> native, wasm_threads -> wasm, ncbi; wasm_serial (1 thread) -> the
     added columns wasm_serial_s / wasm_serial_mib; ncbi_source / native_ratio_suite_a (_g1_ncbi_source; suite_a =
-    the standard_workloads core rows, Suite A of the same run)."""
+    the standard_workloads core rows, Suite A of the same run); runs = counted rounds, native/wasm/ncbi."""
+    s_dp, m_dp = _sec_dp(True), _mib_dp(True)
     rows: list[dict[str, object]] = []
     for cid in SUITE_G1_IDS:
         for th in CORE_THREADS:
@@ -2410,14 +2428,15 @@ def build_webassembly_tier1(
             med = {a: (statistics.median(x[0] for x in rr), statistics.median(x[1] for x in rr))
                    for a, rr in ((a, _run_records(agg, f"{case} threads={th} {a}")) for a, agg in core[(case, th)].items())}
             row = make_wasm_row(cid, MODE_SPEC[STANDARD_GRID_MODE[cid]][4], th, label, med["losat"][0],
-                                med["wasm_threads"][0], med["ncbi"][0], round(med["losat"][1], 2),
-                                round(med["wasm_threads"][1], 2), round(med["ncbi"][1], 2))
+                                med["wasm_threads"][0], med["ncbi"][0], round(med["losat"][1], m_dp),
+                                round(med["wasm_threads"][1], m_dp), round(med["ncbi"][1], m_dp), exact=True)
             serial = med.get("wasm_serial")
-            row["wasm_serial_s"] = round(serial[0], 3) if serial else ""
-            row["wasm_serial_mib"] = round(serial[1], 2) if serial else ""
+            row["wasm_serial_s"] = round(serial[0], s_dp) if serial else ""
+            row["wasm_serial_mib"] = round(serial[1], m_dp) if serial else ""
             row["ncbi_source"], row["native_ratio_suite_a"] = _g1_ncbi_source(
                 core[(case, th)]["ncbi"]["rows"], suite_a.get((f"A_{cid}", th)), med["losat"][0], f"A_{cid}",
                 f"{case} threads={th} ncbi")
+            row["runs"] = "/".join(str(core[(case, th)][a]["rounds"]) for a in ("losat", "wasm_threads", "ncbi"))
             rows.append(row)
     return rows
 
@@ -2430,7 +2449,7 @@ def _g1_ncbi_source(
     nc_rows: list[dict[str, str]], a_arms: CoreArms | None, g1_losat_s: float, a_case: str, ctx: str,
 ) -> tuple[str, object]:
     """Where a G1 (case, threads)'s counted NCBI rounds come from, as webassembly.tsv (ncbi_source,
-    native_ratio_suite_a): ('same_lease', '') = measured in the G1 lane; ('suite_a_same_run', ratio) = the runner
+    native_ratio_suite_a): ('g1_runs', '') = NCBI rounds of this suite, not copied; ('suite_a_same_run', ratio) = the runner
     copied the NCBI rounds of a_case at the same threads in this run (note reused_same_run:<file>:<a_case>:r<k>
     (losat_ratio=<x>)), ratio = G1 / Suite A native LOSAT median wall, recomputed here from both tables' counted rows
     (a_arms = Suite A's arms at those threads). Exits on a mix of reused and measured rounds, a malformed note, a note
@@ -2440,7 +2459,7 @@ def _g1_ncbi_source(
     notes = [str(r.get("note") or "") for r in nc_rows]
     reused = [n.startswith("reused_same_run:") for n in notes]
     if not any(reused):
-        return "same_lease", ""
+        return "g1_runs", ""
     if not all(reused):
         sys.exit(f"{ctx}: ncbi rounds mix reused Suite A rows and rounds measured in the G1 lane: {notes}")
     if a_arms is None or "ncbi" not in a_arms or "losat" not in a_arms:
@@ -2483,9 +2502,9 @@ def _gen_sha(recs: list[RunRecord], required: bool, ctx: str) -> str:
 def make_generation_row(
     *, case: str, mode: str, threads: int, form: str, v010: list[RunRecord], ncbi_arm: str, ncbi: list[RunRecord],
     ncbi_subj: list[RunRecord] | None, losat: list[RunRecord], parity_arm: str, comparable: bool, run_set: str,
-    sha_required: bool,
+    sha_required: bool, exact: bool = False,
 ) -> dict[str, object]:
-    """One generations.tsv row (Fig 6). Values are rounded as in make_standard_row (wall 3 dp, MiB 2 dp), so J2
+    """One generations.tsv row (Fig 6). Values are rounded as in make_standard_row (exact as there), so J2
     rows equal standard_workloads.tsv's. ncbi_arm is the plotted NCBI arm; ncbi_subj the -subject arm kept beside it
     (None: none was run). Parity of v0.1.0 and LOSAT against parity_arm, one of these two: same_as_ncbi / diff;
     subject_vs_db when not comparable (J2_NCBI_DB_CASES); '' when a sha16 is missing."""
@@ -2503,10 +2522,10 @@ def make_generation_row(
         return "" if not sha or not nc_sha else ("same_as_ncbi" if sha == nc_sha else "diff")
 
     def wall(recs: list[RunRecord] | None) -> object:
-        return round(statistics.median(x[0] for x in recs), 3) if recs else ""
+        return round(statistics.median(x[0] for x in recs), _sec_dp(exact)) if recs else ""
 
     def mib(recs: list[RunRecord] | None) -> object:
-        return round(statistics.median(x[1] for x in recs), 2) if recs else ""
+        return round(statistics.median(x[1] for x in recs), _mib_dp(exact)) if recs else ""
 
     spec = MODE_SPEC[mode]
     return {
@@ -2536,7 +2555,7 @@ def build_generations_tier1(core: dict[tuple[str, int], CoreArms], label: str) -
                 case=case, mode=mode, threads=th, form="subject", v010=rec["v010"], ncbi_arm="ncbi_db",
                 ncbi=rec["ncbi_db"], ncbi_subj=rec["ncbi_subj"], losat=rec["losat"],
                 parity_arm=GENERATION_PARITY_ARM[mode], comparable=True, run_set=f"tier1_v22@{label}",
-                sha_required=True,
+                sha_required=True, exact=True,
             ))
     return rows
 

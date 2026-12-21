@@ -11,10 +11,9 @@
 //!
 //! The import is a function of the argv's arguments and the strategy file's bytes: an entry is
 //! the import of one argv and one registered file, and a reading of the same argv and file takes
-//! a copy of its arguments (they carry the import's warnings, which each use takes for itself,
-//! `take_strategy_warnings`). The held import is the latest one (a run that starts replaces it),
-//! and the end of the run (`end_run`) drops it. It is the thread's: the host calls the ABI from
-//! one thread.
+//! a copy of its arguments (they carry the import's warnings, which the engine's run writes
+//! first). The held import is the latest one (a run that starts replaces it), and the end of the
+//! run (`end_run`) drops it. It is the thread's: the host calls the ABI from one thread.
 
 use std::cell::RefCell;
 use std::rc::Rc;

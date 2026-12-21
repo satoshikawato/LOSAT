@@ -674,6 +674,7 @@ pub(super) fn pssm_traceback(
             link,
             preliminary_hit_lists,
             compact_hit_lists,
+            pool,
             &redone,
         )
         .map(seqalign_scores_of_lists);
@@ -802,7 +803,8 @@ fn pssm_redo(
     link: Option<redo1::RedoLink>,
     preliminary_hit_lists: &mut [Option<BlastpHitList>],
     compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
-    redone: &dyn Fn(&[crate::algorithm::blastp::hsp::BlastCompoHeap]) -> anyhow::Result<()>,
+    pool: &crate::utils::threading::SearchPool<'_>,
+    redone: redo1::RedoneHeaps<'_>,
 ) -> Result<Vec<Option<BlastpHitList>>> {
     let Some(info) = pssm_redo_matrix_info(
         args,
@@ -834,9 +836,8 @@ fn pssm_redo(
         hitlist_size: args.traceback_hitlist_size(),
         inclusion_ethresh: args.inclusion_ethresh,
         link,
-        redone,
     }
-    .run(preliminary_hit_lists, compact_hit_lists)
+    .run(preliminary_hit_lists, compact_hit_lists, pool, redone)
 }
 
 /// The position-based Smith-Waterman redo of a PSSM search (`-use_sw_tback`, modes 0 to 3;
@@ -923,7 +924,6 @@ fn pssm_redo_sw(
             hitlist_size: args.traceback_hitlist_size(),
             inclusion_ethresh: args.inclusion_ethresh,
             link,
-            redone: &redone,
         },
         scale,
         sw: redo1::smith_waterman::PssmSwOptions {
@@ -932,6 +932,7 @@ fn pssm_redo_sw(
             on_endless: &on_endless,
             on_list_without_hsps: &on_list_without_hsps,
         },
+        redone: &redone,
     }
     .run(preliminary_hit_lists, compact_hit_lists)
 }

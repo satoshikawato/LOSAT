@@ -258,6 +258,9 @@
 //!   are those of the search of all queries. Each format's events come in the same order as in the
 //!   search of all queries; between formats they alternate block by block, and an observer reads
 //!   each format's events apart (the ABI orders the events within a stream only).
+//! - the values of the description table (`FormatObserver::subject_scores`) read one query's HSPs, its
+//!   length and the call's one subject set: the blocks' lists one after the other are those of the
+//!   search of all queries, and go to the observer once, after the records.
 //!
 //! An outfmt 13 to 16 output does not take blocks in such a call: the
 //! document's run-level frame and `Xml2Carry` were argued and checked for a call of one output
@@ -314,6 +317,7 @@ use crate::api::local_blast::{FormatObserver, HspIndex, OutputSink};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::RangedBatch;
 use crate::config::ScoringMatrix;
+use crate::report::subject_scores::SubjectScores;
 use crate::utils::threading::SearchPool;
 #[cfg(all(
     feature = "parallel",
@@ -445,6 +449,9 @@ pub(crate) struct XOffsetObserver<'a> {
     /// The block's first query among the call's queries (a record's `q_idx` is this plus its
     /// index in the block).
     pub(crate) first_query: usize,
+    /// Where the blocks' `subject_scores` go, for one call after the last block; `None`: the
+    /// caller's observer reads none.
+    pub(crate) subject_scores: Option<&'a mut Vec<SubjectScores>>,
 }
 
 impl FormatObserver for XOffsetObserver<'_> {
@@ -474,6 +481,19 @@ impl FormatObserver for XOffsetObserver<'_> {
 
     fn batch_extensions(&mut self, extensions: i32) {
         self.inner.batch_extensions(extensions);
+    }
+
+    fn wants_subject_scores(&self) -> bool {
+        self.subject_scores.is_some()
+    }
+
+    fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        if let Some(all) = self.subject_scores.as_deref_mut() {
+            all.extend(scores.into_iter().map(|mut scores| {
+                scores.q_idx += self.first_query as u32;
+                scores
+            }));
+        }
     }
 }
 

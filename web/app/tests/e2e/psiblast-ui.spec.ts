@@ -85,6 +85,35 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
     await expect(page.getByTestId('run-file-download-1')).toContainText('Download out.ascii');
   });
 
+  test('shows Iterations in Task Selection under the Algorithm radios, once, outside Algorithm parameters and its count', async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'psiblast');
+    const selection = page.getByTestId('program-selection');
+    const iterations = page.getByTestId('param-num_iterations');
+    const toggle = page.getByTestId('algorithm-parameters-toggle');
+    // Shown at once, after the Algorithm radios, with Algorithm parameters closed.
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(selection.getByTestId('param-num_iterations')).toBeVisible();
+    const radios = await selection.getByTestId('param-task').boundingBox();
+    const box = await iterations.boundingBox();
+    expect(box!.y).toBeGreaterThan(radios!.y);
+    await iterations.fill('3');
+    await expect(page.getByTestId('algorithm-parameters-changed')).toHaveCount(0);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // Algorithm parameters has the other PSI-BLAST Parameters, not a second Iterations box.
+    await openParameters(page);
+    await expect(iterations).toHaveCount(1);
+    await expect(page.getByTestId('parameter-form').getByTestId('param-num_iterations')).toHaveCount(0);
+    await expect(page.getByTestId('param-inclusion_ethresh')).toBeVisible();
+    await page.getByTestId('param-evalue').fill('1e-4');
+    await expect(page.getByTestId('algorithm-parameters-changed')).toHaveText('(1 changed)');
+    // Restore default search parameters restores Algorithm parameters only.
+    await page.getByTestId('restore-defaults').click();
+    await expect(page.getByTestId('algorithm-parameters-changed')).toHaveCount(0);
+    await expect(page.getByTestId('param-evalue')).not.toHaveValue('1e-4');
+    await expect(iterations).toHaveValue('3');
+  });
+
   test('shows multi-round PSI-BLAST results one round at a time, defaulting to the last round and switching to Round 1', async ({ page }) => {
     await openSearch(page);
     await program(page, 'psiblast');

@@ -421,7 +421,7 @@ export interface ToolFileSink {
    * the sink's own from the call on, as in `ToolSinks.onStdout`: the sink may move its buffer, so a caller reads the
    * chunk's length before the call.
    */
-  write(chunk: Uint8Array, offset: number): void | Promise<void>;
+  write(chunk: Uint8Array<ArrayBuffer>, offset: number): void | Promise<void>;
   /**
    * The file's length becomes `length`: the file is cut, or, when it is shorter, zero bytes are added. The run asks it
    * when it opens a file again for writing, which empties it (`length` 0).
@@ -433,6 +433,24 @@ export interface ToolFileSink {
    * The file was left open because the run failed, was cancelled or a sink failed: its bytes are not all there. Optional;
    * a sink that holds a resource (a writable stream of a file) releases it here.
    */
+  abort?(reason: unknown): void | Promise<void>;
+}
+
+/**
+ * Where the bytes of one file go that a tool run writes in its directory (`ToolSinks.onDirectoryFile`), as in `ToolFileSink`:
+ * the bytes of a file that the run makes and that passes 1 MiB come while the run writes it, those of the others when the run has ended. The file's name is
+ * known only then (`makeblastdb` renames the files of a database of one volume at its end), so it comes with `close`.
+ */
+export interface ToolDirectoryFileSink {
+  /** As `ToolFileSink.write`. A write may come before the end of what was written (the seek back to a table of offsets). */
+  write(chunk: Uint8Array<ArrayBuffer>, offset: number): void | Promise<void>;
+  /** As `ToolFileSink.truncate`. */
+  truncate(length: number): void | Promise<void>;
+  /** The run has ended and left the file under `name`, its path in the directory: all its bytes were written. */
+  close(name: string): void | Promise<void>;
+  /** The run removed the file: it is no output, and nothing more of it comes. */
+  drop(): void | Promise<void>;
+  /** As `ToolFileSink.abort`. */
   abort?(reason: unknown): void | Promise<void>;
 }
 
@@ -465,14 +483,42 @@ export interface ToolSinks {
    * files that the run made or changed and that are there when it ends: a file that it removed or renamed away is not
    * offered, and a file of `directory` that it did not change is not offered either. The name is the file's path in the
    * directory (`db.pin`; `sub/dir/db.pin` for `-out sub/dir/db`, whose folders the run makes as the command line does).
+   * Until then the host keeps them as Blobs: `onDirectoryFile` takes them as the run writes them.
    */
   readonly onFile?: (name: string) => ToolFileSink | undefined | Promise<ToolFileSink | undefined>;
+  /**
+   * The run has bytes of a new file of its directory: returns the sink that takes them. Called once for each file: while the
+   * run goes on for one that it makes and that passes 1 MiB, and when it has ended for the others that it leaves (those up to
+   * 1 MiB, those that it opens for reading while it writes them, and those of `directory` that it changed). Each file ends
+   * with `close` and its name, in the byte order of the names, or with `drop`. With it, no file of the directory comes to
+   * `onFile` or `ToolRunResult.files`; the files that the run sends under a name from the start still do (`-out` of the other
+   * tools, and `makeblastdb`'s database outside the directory, `-out ../db`). So a database larger than the browser's memory for
+   * a page can go straight into storage.
+   */
+  readonly onDirectoryFile?: () => ToolDirectoryFileSink | Promise<ToolDirectoryFileSink>;
 }
 
 /** A file that a tool run wrote and the host collected: its name as the argv wrote it, and its bytes as a Blob. */
 export interface ToolFile {
   readonly name: string;
   readonly file: Blob;
+}
+
+/** The share of a tool run's input that the run has read (`ToolRunOptions.input`). */
+export interface ToolInputShare {
+  /**
+   * The names of the files of `directory` that are the input. The share says how far the run is for files that the tool
+   * works through once, from the start to the end (the `-in` of `makeblastdb` for FASTA, which looks at the start of each
+   * file before that; bytes read again count once): name none that it reads in parts (a BLAST database) or works through
+   * several times (`windowmasker -mk_counts`), whose share would stand still or be whole after the first time.
+   */
+  readonly names: readonly string[];
+  /**
+   * Called when the whole percent of the bytes read, of all these files together, changes: first with the percent of the
+   * first read, then with a greater one each time (not with every number), and with 100 once every byte has been read, which
+   * is before the run ends. A compressed file counts in its own bytes.
+   */
+  readonly onRead: (percent: number) => void;
 }
 
 export interface ToolRunOptions {
@@ -482,8 +528,9 @@ export interface ToolRunOptions {
    * `-gi_mask` files, `-taxid_map`, a BLAST database of `-input_type blastdb`, `.ncbirc`), as `EngineRunRequest.files` gives
    * them to a search: the engine reads each in place, never copied whole. A `ToolFile` of an earlier run may be given here.
    * A tool's run may make, change, rename and remove files in this directory as on Linux (a `makeblastdb` that replaces a
-   * database given here): what it writes is kept in the Engine worker's memory until the run ends, and the given Blobs are
-   * never changed.
+   * database given here), and the given Blobs are never changed. The Engine worker's memory holds, of what it writes, the
+   * files up to 1 MiB, those that it opens for reading while it writes them, those given here that it changes, those outside
+   * the directory (`-out ../db`), and of every other the first 1 MiB, with up to 1 MiB more while the run has it open.
    */
   readonly directory?: readonly DirectoryFile[];
   /**
@@ -494,6 +541,8 @@ export interface ToolRunOptions {
    */
   readonly blastdb?: string;
   readonly sinks?: ToolSinks;
+  /** Tells how much of the run's input the tool has read. */
+  readonly input?: ToolInputShare;
   /** Aborting it cancels the run: the promise rejects with a RunCancelledError. */
   readonly signal?: AbortSignal;
 }
@@ -509,7 +558,7 @@ export interface ToolRunResult {
   /**
    * The files that the run wrote: those it sent as it wrote them (`-out`, `-logfile` of every tool but `makeblastdb`) in the order it
    * opened them, then those it made or changed in its directory (`makeblastdb`'s) in the byte order of their names; those
-   * that `ToolSinks.onFile` took are not here.
+   * that `ToolSinks.onFile` or `ToolSinks.onDirectoryFile` took are not here.
    */
   readonly files: readonly ToolFile[];
 }

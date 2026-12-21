@@ -19,8 +19,7 @@
 // LOSAT_E2E_SCREENSHOT_DIR=<dir> saves the screens (empty tab, filled form, finished run, Search after "Use as Database
 // (-db)" in BLASTN and in TBLASTN) at 1280 and 390 px, in the light and the dark colour scheme.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
@@ -37,7 +36,7 @@ import {
   treeOf,
   type Written,
 } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON } from './support/native';
+import { NATIVE, nativeFolder, NO_NATIVE_REASON, zoneVariable } from './support/native';
 import { checked, described, openSearch, openToolTab, paste, pickRun, result, waitStatus } from './support/search';
 import { fullPageScreenshot } from './support/screenshot';
 import { test } from './support/test';
@@ -296,6 +295,35 @@ test('makeblastdb run: the files it made, Download all, Use as Database (-db), U
   expect(external, 'requests outside the origin').toEqual([]);
 });
 
+test('makeblastdb run: the status says how much of the input the run has read, which a screen reader is not told', async ({ page }) => {
+  await openMakeblastdb(page);
+  // 24 Mbp in a file: the engine reads it in many reads (the fake engine reads none, and says 50% and all).
+  const line = 'ACGTTGCAAGGCTTACCGATAGCTTAGGCATCGATTACGGCATCGTAAGCTTGCAACGGTATTCGCAGTACCGATT\n';
+  await page.getByTestId('mk-input-files').setInputFiles({ name: 'genome.fna', mimeType: 'text/plain', buffer: Buffer.from(`>g\n${line.repeat(320_000)}`) });
+  await page.getByTestId('mk-param-dbtype-nucl').check();
+  await checked(page, 'mk-panel', 'ok');
+  // Every text that the share and the live regions show, as the page changes.
+  await page.evaluate(() => {
+    const seen = { share: [] as string[], told: [] as string[] };
+    Object.assign(window, { seen });
+    new MutationObserver(() => {
+      const share = document.querySelector('[data-testid="run-status-input"]')?.textContent;
+      if (share != null && share !== seen.share.at(-1)) seen.share.push(share);
+      for (const region of document.querySelectorAll('[aria-live], [role="status"], [role="alert"]')) seen.told.push(region.textContent ?? '');
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await page.getByTestId('mk-run-losat').click();
+  await waitStatus(page, 1, 'completed');
+  await expect(page.getByTestId('run-status-input')).toHaveCount(0);
+  const { share, told } = await page.evaluate(() => (window as unknown as { seen: { share: string[]; told: string[] } }).seen);
+  expect(share.at(-1)).toBe('all of the input read');
+  const percents = share.slice(0, -1).map((text) => Number(/^(\d+)% of the input read$/.exec(text)?.[1]));
+  expect(percents.length).toBeGreaterThan(BUILD_HAS_ENGINE ? 5 : 0);
+  expect(percents).toEqual([...new Set(percents)].filter((percent) => percent < 100).sort((a, b) => a - b));
+  expect(told.some((text) => text.includes('Status: Running'))).toBe(true);
+  expect(told.filter((text) => text.includes('input read'))).toEqual([]);
+});
+
 test("WindowMasker's mask data goes to makeblastdb's -mask_data (Use as -mask_data in makeblastdb)", async ({ page }) => {
   test.skip(BUILD_HAS_ENGINE, "the fake engine masks without counts; the real engine's hand-over is the test \"real engine: WindowMasker's mask data …\"");
   await openSearch(page);
@@ -463,14 +491,14 @@ test('real engine: the databases of the tab are the native command line\'s, and 
  * files that it wrote above `run` (`-out ../db`), by their paths there; a run that fails stops the test.
  */
 function nativeAbove(argv: readonly string[], inputs: ReadonlyMap<string, Buffer>): Map<string, Buffer> {
-  const parent = mkdtempSync(join(tmpdir(), 'losat-makeblastdb-above-'));
+  const parent = nativeFolder('losat-makeblastdb-above-');
   try {
     const folder = join(parent, 'run');
     for (const [name, bytes] of inputs) {
       mkdirSync(dirname(join(folder, name)), { recursive: true });
       writeFileSync(join(folder, name), bytes);
     }
-    const run = spawnSync(NATIVE!, argv, { cwd: folder, env: { ...process.env, TZ: ZONE }, maxBuffer: 1 << 28 });
+    const run = spawnSync(NATIVE!, argv, { cwd: folder, env: { ...process.env, TZ: zoneVariable(ZONE) }, maxBuffer: 1 << 28 });
     if (run.status !== 0) throw new Error(`native ${argv.join(' ')} exited ${run.status}: ${run.stderr.toString()}`);
     return new Map([...treeOf(parent)].filter(([name]) => !name.startsWith('run/')));
   } finally {

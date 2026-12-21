@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { parseToolDescription } from '../src/domain/tool-description.ts';
-import { FRAME_BEGIN, FRAME_BYTES, FRAME_END, FRAME_TRUNCATE, ownedFrame, parseToolFrame, type ToolFrame } from '../src/domain/tool-frames.ts';
+import { FRAME_BEGIN, FRAME_BYTES, FRAME_END, FRAME_TRUNCATE, ownedFrame, parseToolFrame, type DirectoryFrame, type ToolFrame } from '../src/domain/tool-frames.ts';
 import { RunCancelledError, type EngineGateway, type EngineRunRequest, type ToolFileSink } from '../src/ports/engine.ts';
 import { ABI_VERSION, EngineCallError, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
@@ -229,11 +229,14 @@ describe('the output router of a tool run', () => {
     );
     router.stdout(encode('abcd'));
     router.frame({ number: 0, kind: 'begin', name: 'f' });
+    router.directoryFrame({ number: 0, kind: 'begin' });
+    router.directoryFrame({ number: 0, kind: 'bytes', offset: 0, bytes: encode('ACGTA') });
     router.frame({ number: 0, kind: 'bytes', offset: 0, bytes: encode('bad') });
     router.frame({ number: 0, kind: 'bytes', offset: 3, bytes: encode('later!') });
+    router.directoryFrame({ number: 0, kind: 'bytes', offset: 5, bytes: encode('ACGTACGT') });
     router.stderr(encode('xy'));
     await expect(router.finish()).rejects.toThrow('disk full');
-    expect(taken.filter((bytes) => bytes !== 0)).toEqual([4, 3, 6, 2]);
+    expect(taken.filter((bytes) => bytes !== 0)).toEqual([4, 5, 3, 6, 8, 2]);
   });
 
   it('gives a stream with a sink to the sink, in order and one call at a time, and keeps nothing of it', async () => {
@@ -316,6 +319,144 @@ describe('the output router of a tool run', () => {
     await expect(run([{ number: 3, kind: 'end' }])).rejects.toThrow(/file 3, which it did not begin/);
     await expect(run([begin(0), { number: 0, kind: 'end' }, { number: 0, kind: 'bytes', offset: 0, bytes: encode('x') }])).rejects.toThrow(/after its end/);
     await expect(run([begin(0)])).rejects.toThrow(/file 0 \(f\) still open/);
+  });
+
+  /** The frames of a run's directory: a file that is cut, one that the run removes, and one that it writes at an offset. */
+  const directoryFrames: DirectoryFrame[] = [
+    { number: 0, kind: 'begin' },
+    { number: 0, kind: 'bytes', offset: 0, bytes: encode('abcdef') },
+    { number: 1, kind: 'begin' },
+    { number: 1, kind: 'bytes', offset: 0, bytes: encode('gone') },
+    { number: 0, kind: 'truncate', length: 4 },
+    { number: 1, kind: 'drop' },
+    { number: 2, kind: 'begin' },
+    { number: 2, kind: 'bytes', offset: 0, bytes: encode('12345678') },
+    { number: 2, kind: 'bytes', offset: 2, bytes: encode('XY') },
+    { number: 2, kind: 'end', name: 'db.nin' },
+    { number: 0, kind: 'end', name: 'db.nsq' },
+  ];
+
+  it('gives the files of the directory to `onDirectoryFile` as their bytes come, each with its name at its end or a drop', async () => {
+    const log: string[] = [];
+    let opened = 0;
+    const onFile = vi.fn();
+    const router = new ToolOutputRouter(
+      {
+        onFile,
+        onDirectoryFile: () => {
+          const id = opened++;
+          return {
+            write: (chunk, offset) => void log.push(`${id} write ${text(chunk)} at ${offset}`),
+            truncate: (length) => void log.push(`${id} truncate ${length}`),
+            close: (name) => void log.push(`${id} close ${name}`),
+            drop: () => void log.push(`${id} drop`),
+            abort: () => void log.push(`${id} abort`),
+          };
+        },
+      },
+      () => undefined,
+    );
+    for (const next of directoryFrames) router.directoryFrame(next);
+    expect((await router.finish()).files).toEqual([]);
+    expect(onFile).not.toHaveBeenCalled();
+    expect(log).toEqual(['0 write abcdef at 0', '1 write gone at 0', '0 truncate 4', '1 drop', '2 write 12345678 at 0', '2 write XY at 2', '2 close db.nin', '0 close db.nsq']);
+  });
+
+  it('without it, offers each file of the directory to `onFile` when its name comes, and collects those that it declines', async () => {
+    const log: string[] = [];
+    const router = new ToolOutputRouter({ onFile: (name) => (name === 'db.nsq' ? loggingSink(log) : undefined) }, () => undefined);
+    // A file of stream 12 with a number that a file of the directory has too.
+    router.frame({ number: 0, kind: 'begin', name: 'out.txt' });
+    for (const next of directoryFrames) router.directoryFrame(next);
+    router.frame({ number: 0, kind: 'end' });
+    const { files } = await router.finish();
+    expect(await Promise.all(files.map(async ({ name, file }) => [name, await file.text()]))).toEqual([
+      ['out.txt', ''],
+      ['db.nin', '12XY5678'],
+    ]);
+    expect(log).toEqual(['write abcd begin', 'write abcd end', 'close begin', 'close end']);
+  });
+
+  it('fails when a sink of the directory fails, tells the open ones, and fails for a file without its name and for unknown ones', async () => {
+    const log: string[] = [];
+    const failed = vi.fn();
+    const sink = (name: string, write: () => void) => ({
+      write,
+      truncate: () => undefined,
+      close: () => void log.push(`${name} close`),
+      drop: () => void log.push(`${name} drop`),
+      abort: (reason: unknown) => void log.push(`${name} ${String(reason)}`),
+    });
+    const sinks = [
+      sink('a', () => undefined),
+      sink('b', () => {
+        throw new Error('disk full');
+      }),
+    ];
+    const router = new ToolOutputRouter({ onDirectoryFile: () => sinks.shift()! }, failed);
+    for (const number of [0, 1]) router.directoryFrame({ number, kind: 'begin' });
+    router.directoryFrame({ number: 1, kind: 'bytes', offset: 0, bytes: encode('x') });
+    router.directoryFrame({ number: 0, kind: 'end', name: 'late' });
+    await expect(router.finish()).rejects.toThrow('disk full');
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(log).toEqual(['a Error: disk full', 'b Error: disk full']);
+
+    const run = (frames: DirectoryFrame[]) => {
+      const other = new ToolOutputRouter(undefined, () => undefined);
+      for (const next of frames) other.directoryFrame(next);
+      return other.finish();
+    };
+    await expect(run([{ number: 0, kind: 'begin' }])).rejects.toThrow(/without the name of file 0 of its directory/);
+    await expect(run([{ number: 0, kind: 'begin' }, { number: 0, kind: 'begin' }])).rejects.toThrow(/began file 0 of its directory twice/);
+    await expect(run([{ number: 7, kind: 'drop' }])).rejects.toThrow(/file 7 of its directory, which is not open/);
+  });
+
+  it("fails with the error of an `onFile` sink that a file of the directory was offered to, and tells it", async () => {
+    const log: string[] = [];
+    const router = new ToolOutputRouter(
+      {
+        onFile: () => ({
+          ...loggingSink(log),
+          write: () => {
+            throw new Error('disk full');
+          },
+        }),
+      },
+      () => undefined,
+    );
+    for (const next of directoryFrames) router.directoryFrame(next);
+    await expect(router.finish()).rejects.toThrow('disk full');
+    expect(log).toEqual(['abort Error: disk full']);
+  });
+
+  it.each([
+    ['a write', 2],
+    ['the last write', 3],
+  ])('aborts while `onFile` takes a collected file of the directory (in %s): no write or close comes after it, and the sink hears the reason', async (_, during) => {
+    const log: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let writes = 0;
+    const sink: ToolFileSink = {
+      write: async (chunk, offset) => {
+        log.push(`write ${chunk.length} at ${offset}`);
+        if (++writes === during) await held;
+      },
+      truncate: () => undefined,
+      close: () => void log.push('close'),
+      abort: (reason) => void log.push(`abort ${String(reason)}`),
+    };
+    const router = new ToolOutputRouter({ onFile: () => sink }, () => undefined);
+    const piece = 1024 * 1024;
+    router.directoryFrame({ number: 0, kind: 'begin' });
+    router.directoryFrame({ number: 0, kind: 'bytes', offset: 0, bytes: new Uint8Array(3 * piece) });
+    router.directoryFrame({ number: 0, kind: 'end', name: 'db.nsq' });
+    await vi.waitFor(() => expect(log).toHaveLength(during));
+    const aborted = router.abort('cancelled');
+    release();
+    await aborted;
+    expect(log).toEqual([...[0, 1, 2].slice(0, during).map((i) => `write ${piece} at ${i * piece}`), 'abort cancelled']);
+    await expect(router.finish()).rejects.toBe('cancelled');
   });
 
   it('aborts: the sinks of open files hear the reason, and what is queued is dropped', async () => {
@@ -634,6 +775,7 @@ async function started(engine: WasmEngine, workers: FakeWorker[], ...args: Param
     worker,
     chunk: (stream: 'stdout' | 'stderr', value: string) => worker.send({ type: 'tool-chunk', generation, runId, stream, bytes: encode(value) }),
     file: (parsed: ToolFrame) => worker.send({ type: 'tool-file', generation, runId, frame: parsed }),
+    directoryFile: (parsed: DirectoryFrame) => worker.send({ type: 'tool-directory-file', generation, runId, frame: parsed }),
     done: (status: number) => worker.send({ type: 'tool-done', generation, runId, result: { status, memory: MEMORY } }),
     fail: (message: string, stopped = false) =>
       worker.send({ type: 'done', generation, runId, ok: false, error: { name: 'EngineCallError', message, ...(stopped ? { stopped: true } : {}) } }),
@@ -660,6 +802,30 @@ describe('WasmEngine.runTool', () => {
     expect(await result.stderr.text()).toBe('warn');
     expect(result.files.map((collected) => collected.name)).toEqual(['c.counts']);
     expect(await result.files[0]!.file.text()).toBe('1234');
+  });
+
+  it("takes the files of the run's directory from the worker while the run goes on, with the credit of their bytes, and has them in the result", async () => {
+    const { engine, workers } = setup();
+    const run = await started(engine, workers, ['makeblastdb', '-in', 'x.fa', '-dbtype', 'nucl', '-out', 'db']);
+    // The bytes that the worker has posted, as it counts them before each post (tool-posts.ts).
+    const cells = new Int32Array(run.worker.tools[0]!.credit!);
+    cells[0] = 10;
+    run.directoryFile({ number: 0, kind: 'begin' });
+    run.directoryFile({ number: 0, kind: 'bytes', offset: 0, bytes: encode('ACGT') });
+    run.directoryFile({ number: 0, kind: 'bytes', offset: 4, bytes: encode('ACG') });
+    await vi.waitFor(() => expect(cells[0]).toBe(3));
+    run.directoryFile({ number: 1, kind: 'begin' });
+    run.directoryFile({ number: 1, kind: 'bytes', offset: 0, bytes: encode('idx') });
+    run.directoryFile({ number: 1, kind: 'end', name: 'db.nin' });
+    run.directoryFile({ number: 0, kind: 'end', name: 'db.nsq' });
+    await vi.waitFor(() => expect(cells[0]).toBe(0));
+    run.done(0);
+    const { status, files } = await run.promise;
+    expect(status).toBe(0);
+    expect(await Promise.all(files.map(async ({ name, file }) => [name, await file.text()]))).toEqual([
+      ['db.nin', 'idx'],
+      ['db.nsq', 'ACGTACG'],
+    ]);
   });
 
   it('gives each file chunk to its sink before the result: the run does not resolve until the sinks have taken everything', async () => {
@@ -908,6 +1074,37 @@ describe('WasmEngine.runTool', () => {
     controller.abort();
     await expect(run.promise).rejects.toBeInstanceOf(RunCancelledError);
     expect(cells[1]).toBe(1);
+  });
+
+  it("asks for the share of the input that the run reads, and tells the caller of this run's until it is cancelled", async () => {
+    const { engine, workers } = setup();
+    const controller = new AbortController();
+    const told: number[] = [];
+    const file = new Blob(['>x\nACGT\n']);
+    const run = await started(engine, workers, ['makeblastdb', '-in', 'x.fa', '-dbtype', 'nucl'], {
+      directory: [{ name: 'x.fa', file }],
+      input: { names: ['x.fa'], onRead: (percent) => void told.push(percent) },
+      signal: controller.signal,
+    });
+    const { runId, generation, input } = run.worker.tools[0]!;
+    expect(input).toEqual(['x.fa']);
+    const read = (percent: number, of = runId) => run.worker.send({ type: 'tool-input-read', generation, runId: of, percent });
+    read(14);
+    read(15, 'another run');
+    read(29);
+    expect(told).toEqual([14, 29]);
+    controller.abort();
+    await expect(run.promise).rejects.toBeInstanceOf(RunCancelledError);
+    read(44);
+    expect(told).toEqual([14, 29]);
+  });
+
+  it('asks for no share of the input when the caller does not', async () => {
+    const { engine, workers } = setup();
+    const run = await started(engine, workers, ['makeblastdb', '-in', 'x.fa']);
+    expect(run.worker.tools[0]).not.toHaveProperty('input');
+    run.done(0);
+    await run.promise;
   });
 
   it('takes the credit of the bytes that a sink took, after its call settled, and of those it dropped after a failure', async () => {

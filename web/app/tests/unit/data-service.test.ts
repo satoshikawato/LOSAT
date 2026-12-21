@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { RunOutputWriter, sha256Hex } from 'losat';
+import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
@@ -1107,6 +1107,29 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const { data, calls } = limited({ compression: 'gzip' }, 100_000);
     await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError' });
     expect(calls).toEqual(['open x.fa.gz', 'push 65536', 'push 65536', 'cancel']);
+  });
+
+  it('says that an input needs more memory than there is when its scan or its check runs out of it, and passes any other failure on', async () => {
+    const MEMORY = { name: 'InputTooLargeError', message: 'This input needs more memory than the browser can give.' };
+    const full = new EngineStoppedError('The engine stopped (it ran out of memory): …', { outOfMemory: true });
+    const trapped = new EngineStoppedError('The engine stopped: unreachable');
+    for (const [error, said] of [
+      [full, MEMORY],
+      [new EngineAllocationError("the browser could not hold the engine's answer of 9 bytes"), MEMORY],
+      [trapped, { name: 'EngineStoppedError', message: trapped.message }],
+    ] as const) {
+      const scanner: RecordScanner = { scan: () => Promise.reject(error) };
+      const { inflater } = scripted({ compression: 'gzip', plain: 'x.fa' });
+      for (const name of ['x.fa', 'x.fa.gz']) {
+        const { data } = service({ inflater, scanner });
+        const source = await data.addSource(new File([THREE], name), NUCLEOTIDE);
+        await expect(data.indexSource(source.sourceId, NUCLEOTIDE)).rejects.toMatchObject(said);
+      }
+      const { data } = service({ checker: { check: () => Promise.reject(error) } });
+      const source = await data.addSource(new File([THREE], 'x.fa'));
+      const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
+      await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(said);
+    }
   });
 
   it('gives the first bytes of a file that is no source, reading no more of a compressed one than they need', async () => {

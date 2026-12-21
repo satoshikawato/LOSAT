@@ -8,7 +8,7 @@
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
-import { RunOutputReceiver } from 'losat';
+import { isOutOfMemory, RunOutputReceiver } from 'losat';
 import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
@@ -281,8 +281,9 @@ export class DataService implements DataGateway {
   ): Promise<DatasetRevision> {
     const file = this.source(sourceId);
     const parser = fastaParser(programById(reader.program), reader.role);
-    const { records, reader_error: stop } =
-      this.firstScan(sourceId, reader) ?? (await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead, signal)));
+    const { records, reader_error: stop } = await withinMemory(
+      async () => this.firstScan(sourceId, reader) ?? (await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead, signal))),
+    );
     const revision = this.keep({
       revisionId: this.deps.newToken(),
       sourceId,
@@ -372,7 +373,7 @@ export class DataService implements DataGateway {
       if (stop !== undefined) break;
     }
     // The line ends added between the parts count too.
-    if (parts.reduce((sum, part) => sum + part.length, 0) > this.maxInputBytes) throw new InputTooLargeError(true);
+    if (parts.reduce((sum, part) => sum + part.length, 0) > this.maxInputBytes) throw new InputTooLargeError('joined');
     return { bytes: concatBytes(parts), records: Object.freeze(records), assembled };
   }
 
@@ -382,14 +383,14 @@ export class DataService implements DataGateway {
     for (const revisionId of revisionIds) {
       const revision = this.revision(revisionId);
       for (const [start, end] of runInputRanges(revision, this.source(revision.sourceId).size)) sum += end - start;
-      if (sum > this.maxInputBytes) throw new InputTooLargeError(true);
+      if (sum > this.maxInputBytes) throw new InputTooLargeError('joined');
       if (revision.readerError !== undefined) return;
     }
   }
 
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
     const { bytes } = await this.assembleRunInput(revisionIds);
-    return this.deps.checker.check(reader, bytes);
+    return withinMemory(() => this.deps.checker.check(reader, bytes));
   }
 
   async dropSource(sourceId: string): Promise<void> {
@@ -1081,6 +1082,15 @@ function sessionFilePrefix(token: string): string {
  * (`stop`) that is not after them inside the source. Only a first record without a defline starts its
  * sequence at its header offset (both 0).
  */
+/** What the engine reads of an input; a call that fails for want of memory rejects with InputTooLargeError. */
+async function withinMemory<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    throw isOutOfMemory(error) ? new InputTooLargeError('memory', { cause: error }) : error;
+  }
+}
+
 function recordTable(records: readonly IndexedRecord[], size: number, stop: number | undefined): readonly DatasetRecord[] {
   const table: DatasetRecord[] = [];
   let previousEnd = 0;

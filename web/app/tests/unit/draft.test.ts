@@ -2709,6 +2709,74 @@ describe('SearchDraft submit', () => {
     expect(requests).toHaveLength(1);
   });
 
+  // WPUB-BIGFA (2026-12-21): very many short records fit neither the engine's memory nor, as one answer, a string of Chromium.
+  it('says that an input needs more memory than there is when it is checked, what to do, and does not search it', async () => {
+    const SAID = 'This input needs more memory than the browser can give.';
+    let asked = 0;
+    let smaller: string | undefined;
+    const { draft, data, requests } = setup({
+      checkInput: async (_reader, [revisionId]) => {
+        asked++;
+        if (revisionId === smaller) return { ok: true, records: [{ id: 'a', length: 4 }] };
+        throw new InputTooLargeError('memory');
+      },
+    });
+    draft.setPaste('query', '>a\nACGT\n>b\nACGT\n');
+    draft.setPaste('subject', '>s\nACGT\n');
+    await draft.idle();
+    const query = `${SAID} Split it into smaller files.`;
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', check: { state: 'error', message: query, tooLarge: true } });
+    expect(sourceOf(draft, 'subject').check).toEqual({ state: 'error', message: `${SAID} Make a BLAST database of it to search it.`, tooLarge: true });
+    expect(draft.readiness()).toBe('Query (pasted) is too large to search as FASTA.');
+    expect(await draft.submit()).toEqual({ ok: false, message: `Query (pasted): ${query}` });
+    expect(requests).toEqual([]);
+    // Its verdict stands: another program and back does not check it again to say the same.
+    expect(asked).toBe(2);
+    draft.setProgram('tblastx');
+    await draft.idle();
+    draft.setProgram('blastn');
+    await draft.idle();
+    expect(asked).toBe(4);
+    // Records can be left out.
+    const reviseDataset = data.reviseDataset.bind(data);
+    data.reviseDataset = async (...args) => {
+      const revision = await reviseDataset(...args);
+      smaller = revision.revisionId;
+      return revision;
+    };
+    draft.setIncluded('query', 'paste', [1], false);
+    await draft.idle();
+    expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok' });
+    expect(draft.readiness()).toBe('Subject (pasted) is too large to search as FASTA.');
+  });
+
+  it('says that an input needs more memory than there is when it is read, and what to do', async () => {
+    const { draft, data } = setup();
+    let reads = 0;
+    data.indexSource = async () => {
+      reads++;
+      throw new InputTooLargeError('memory');
+    };
+    draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
+    draft.addFiles('query', [file('q.fastq', '@r1\nACGT\n+\nIIII\n')]);
+    await draft.idle();
+    expect(sourceOf(draft, 'subject')).toMatchObject({
+      status: 'failed',
+      tooLarge: true,
+      error: 'This input needs more memory than the browser can give. Make a BLAST database of it to search it.',
+    });
+    // One that is no FASTA is told what it is, not what to do with a FASTA file.
+    expect(sourceOf(draft, 'query')).toMatchObject({
+      status: 'failed',
+      tooLarge: true,
+      lead: { format: 'FASTQ' },
+      error: 'This input needs more memory than the browser can give.',
+    });
+    draft.setProgram('blastp');
+    await draft.idle();
+    expect(reads).toBe(2);
+  });
+
   it('checks a selection once: going back to an earlier selection or program uses its verdict', async () => {
     const { draft, checks } = setup();
     draft.setPaste('query', '>a\nACGT\n>b\nACGT\n');

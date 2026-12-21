@@ -38,14 +38,22 @@ const INPUT_TOO_LARGE = 'InputTooLargeError';
 /** Why the inputs that a run joins cannot be one input of it. */
 export const INPUTS_TOO_LARGE = `These inputs together hold ${OVER_MAX_FASTA}`;
 
-/** An input, or the inputs that a run joins (`joined`), of more than MAX_FASTA_BYTES of text. */
+/**
+ * Why an input cannot be searched as FASTA in the browser: it holds more than MAX_FASTA_BYTES of `text`, the inputs that a run
+ * joins do so together (`joined`), or its records need more `memory` than the engine has or than the browser can hold (very
+ * many short records do, below MAX_FASTA_BYTES too).
+ */
+export type TooLargeCause = 'text' | 'joined' | 'memory';
+
+const TOO_LARGE_TEXT: Readonly<Record<TooLargeCause, string>> = {
+  text: `This input holds ${OVER_MAX_FASTA}`,
+  joined: `${INPUTS_TOO_LARGE} Choose Separate to search each input alone.`,
+  memory: 'This input needs more memory than the browser can give.',
+};
+
 export class InputTooLargeError extends Error {
-  constructor(joined = false) {
-    super(
-      joined
-        ? `${INPUTS_TOO_LARGE} Choose Separate to search each input alone.`
-        : `This input holds ${OVER_MAX_FASTA}`,
-    );
+  constructor(why: TooLargeCause = 'text', options?: { cause?: unknown }) {
+    super(TOO_LARGE_TEXT[why], options);
     this.name = INPUT_TOO_LARGE;
   }
 }
@@ -76,7 +84,8 @@ export interface DatasetStore {
    * program, role and data loaders), with the kind that each record's residues suggest. `onRead` is
    * told, after each range of the source that the scan has taken, how many bytes it has taken and the
    * source's size; never after the call has settled. Rejects with the reader's error, or its refusal
-   * in the CLI's words. `signal` ends the reading at its next range.
+   * in the CLI's words, and with InputTooLargeError when the records need more memory than there is. `signal` ends the reading
+   * at its next range.
    */
   indexSource(
     sourceId: string,
@@ -101,7 +110,7 @@ export interface DatasetStore {
   /**
    * The engine's reading of the run input of the revisions with the reader `reader` (its program,
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;
-   * rejects only when the check itself cannot run.
+   * rejects only when the check itself cannot run: with InputTooLargeError when the input needs more memory than there is.
    */
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
   /** The first `maxBytes` bytes of a source, for its preview. */

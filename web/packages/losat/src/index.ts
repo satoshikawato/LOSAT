@@ -16,6 +16,7 @@ export {
   FILE_SEARCH_STRATEGY,
   FILE_CHUNK_BYTES,
   FILE_WINDOW_MASKER_COUNTS,
+  isOutOfMemory,
   loadFile,
   MESSAGES_STREAM,
   messagesSignal,

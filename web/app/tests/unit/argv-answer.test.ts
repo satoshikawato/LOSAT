@@ -52,6 +52,7 @@ describe('ArgvAnswers', () => {
       answers,
       data,
       enqueueAll: async (requests): Promise<EnqueueAllResult> => ({ ok: true, runIds: requests.map((_, i) => `s${i}`) }),
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
       fetcher: new FakeAccessionFetcher(),
       now: () => 0,
       debounceMs: 0,

@@ -98,7 +98,7 @@ import { describedSections, formControlOf, formParameters, setFields, type Field
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
-import type { DataGateway, SourceRef } from '../ports/data';
+import type { DataGateway, RunInput, SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { failureSentence, withRemedy } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
@@ -422,9 +422,11 @@ export interface DraftDeps {
   readonly engine: Pick<EngineGateway, 'describe' | 'start' | 'validate' | 'prepare'>;
   readonly data: Pick<
     DataGateway,
-    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource' | 'buildRunInput'
+    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
+  /** The run input that a search of these dataset revisions takes (`Coordinator.runInput`). */
+  readonly runInput: (revisionIds: readonly string[]) => Promise<RunInput>;
   /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
   readonly answers?: ArgvAnswers;
   readonly fetcher: AccessionFetcher;
@@ -786,7 +788,7 @@ export class SearchDraft {
    * The file that makeblastdb reads for `Make database` (SubjectDatabaseInput), for the subject that `subjectForDatabase` gave:
    * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed as it is, under its own name (a
    * .gz too, which makeblastdb reads as the command line does); pasted text, several files and a file with records left out are
-   * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`. Refused when the subject is no longer that
+   * the bytes that the search's `-subject` reads (`runInput`), as `subject.fa`. Refused when the subject is no longer that
    * one. The sources stay held while their bytes are read, also when the form lets them go meanwhile.
    */
   async subjectDatabaseInput(subject: SubjectForDatabase): Promise<SubjectDatabaseInput> {
@@ -805,7 +807,7 @@ export class SearchDraft {
     );
     try {
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
-      const { bytes } = await this.deps.data.buildRunInput(revisionIds);
+      const { bytes } = await this.deps.runInput(revisionIds);
       const parts = fromOf(group) ?? [];
       const pastedAlone = group.length === 1 && group[0]!.origin === 'paste' && group[0]!.excluded.length === 0;
       return {
@@ -1831,9 +1833,10 @@ export class SearchDraft {
   }
 
   /**
-   * Whether all that a role of the form has is the input of a run, whose program reads it with `parser`: the same records of the
-   * same sources, or the same bytes. The sources must still be there to read, as the search that the form starts reads them
-   * again. A role that no search can start with (a file that could not be read, accessions that are not fetched) does not have it.
+   * Whether a search of all that a role of the form has takes the input of a run, whose program reads it with `parser`: the same
+   * bytes (`DraftDeps.runInput`). The sources must still be there to read, as the check of the form reads them again under
+   * another program. A role that no search can start with (a file that could not be read, accessions that are not fetched) does
+   * not have it.
    */
   private async holdsInput({ paste, sources }: RoleDraft, input: InputSnapshot, parser: FastaParserKind): Promise<boolean> {
     if (sources.length === 0 || accessionLines(paste) !== undefined) return false;
@@ -1845,9 +1848,7 @@ export class SearchDraft {
     if (input.bytes.length < size || input.bytes.length >= size + searched.length) return false;
     const held = await ifReadable(async () => {
       const revisionIds = await Promise.all(searched.map((source) => this.revisionFor(source)));
-      if (!isSame(revisionIds, input.revisionIds)) {
-        return (await this.deps.data.buildRunInput(revisionIds)).sha256 === input.sha256;
-      }
+      if ((await this.deps.runInput(revisionIds)).sha256 !== input.sha256) return false;
       await Promise.all(searched.map(({ base }) => this.deps.data.previewSource(base!.sourceId, 1)));
       return true;
     });
@@ -1889,7 +1890,7 @@ export class SearchDraft {
         lengths.length === 0 ? source.size <= input.bytes.length : hasRow(input.records.map((record) => record.length), lengths),
       );
       if (alike.length === 0) continue;
-      const input = await ifReadable(() => this.deps.data.buildRunInput([id]));
+      const input = await ifReadable(() => this.deps.runInput([id]));
       if (input === undefined) return false;
       if (alike.some(({ bytes }) => recordsWithin(bytes, [input.bytes])[0])) return true;
     }

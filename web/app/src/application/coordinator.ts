@@ -379,7 +379,7 @@ export class Coordinator {
   private readonly queue: string[] = [];
   private readonly cancelRequested = new Set<string>();
   /**
-   * Run inputs of dataset revisions, by the revisions (snapshotInput). An entry outlives the
+   * Run inputs of dataset revisions, by the revisions (runInput). An entry outlives the
    * sources of its revisions and shares its bytes with the snapshots that use it; an operation
    * that removes runs must remove the entries that no run uses.
    */
@@ -1218,6 +1218,15 @@ export class Coordinator {
   }
 
   /**
+   * The run input that a search of these dataset revisions takes: the one that a run of the session took already, else one
+   * built from their sources as they are now. The two can differ: a browser may read a file that changed on the disk after it
+   * was opened as it is now (Firefox).
+   */
+  runInput(revisionIds: readonly string[]): Promise<RunInput> {
+    return this.runInputs.get(runInputKey(revisionIds)) ?? this.deps.data.buildRunInput(revisionIds);
+  }
+
+  /**
    * Freezes the run input of an input. Dataset inputs use the revisions as they are; text
    * and files first become a source with a record table, which `made` lists to be dropped. The
    * run input of the same dataset revisions is built once and shared by the snapshots that
@@ -1236,15 +1245,12 @@ export class Coordinator {
       let revisionIds: readonly string[];
       if ('dataset' in input) {
         revisionIds = Object.freeze([...input.dataset.revisionIds]);
-        const key = JSON.stringify(revisionIds);
-        const cached = this.runInputs.get(key);
-        if (cached === undefined) {
-          runInput = this.deps.data.buildRunInput(revisionIds);
+        const key = runInputKey(revisionIds);
+        runInput = this.runInput(revisionIds);
+        if (!this.runInputs.has(key)) {
           this.runInputs.set(key, runInput);
           made.runInputs.push(key);
           runInput.catch(() => this.runInputs.delete(key));
-        } else {
-          runInput = cached;
         }
       } else {
         const file = 'file' in input ? input.file : new File([input.text], name, { type: 'text/plain' });
@@ -1810,6 +1816,11 @@ interface Prepared {
   readonly dataLoaders: boolean;
   /** Whether the run parses Seq-ids from deflines (the validation's verdict: `-parse_deflines`). */
   readonly parseDeflines: boolean;
+}
+
+/** The key of a run input that is kept (`Coordinator.runInputs`): its dataset revisions, in order. */
+function runInputKey(revisionIds: readonly string[]): string {
+  return JSON.stringify(revisionIds);
 }
 
 /** What one enqueueAll made: sources of text and files, and the cached run inputs of dataset revisions. */

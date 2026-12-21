@@ -81,6 +81,7 @@ function setup(
       requests.push([...batch]);
       return options.useCoordinator ? coordinator.enqueueAll(batch) : { ok: true, runIds: batch.map((_, i) => `r${i}`) };
     },
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
     fetcher: options.fetcher ?? new FakeAccessionFetcher(),
     now: () => 0,
     debounceMs: 0,

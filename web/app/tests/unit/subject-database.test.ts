@@ -58,6 +58,7 @@ function setup(engine: FakeEngine = new FakeEngine()) {
     engine,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
     fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
     now: () => 0,
     debounceMs: 0,
@@ -450,5 +451,17 @@ describe('SearchDraft.subjectDatabaseInput', () => {
     const { name, file } = await input;
     expect(name).toBe('subject.fa');
     expect(await textOf(file)).toBe(PROTEIN);
+  });
+
+  it('gives the subject that was searched where one of its files changed on the disk since', async () => {
+    const ctx = setup();
+    ctx.draft.setPaste('query', PROTEIN);
+    await subjectOf(ctx, 'blastp', [new File([PROTEIN], 'a.fa'), new File(['>z\nMKVLAAGI\n'], 'b.fa')]);
+    expect(await ctx.draft.submit()).toMatchObject({ ok: true });
+    const { bytes } = ctx.coordinator.state.get().runs[0]!.snapshot.subject;
+    ctx.data.buildRunInput = () => Promise.reject(new Error('The requested file could not be read'));
+    const { name, file } = await ctx.draft.subjectDatabaseInput(subjectForDatabase(ctx.draft.state.get())!);
+    expect(name).toBe('subject.fa');
+    expect(await textOf(file)).toBe(new TextDecoder().decode(bytes));
   });
 });

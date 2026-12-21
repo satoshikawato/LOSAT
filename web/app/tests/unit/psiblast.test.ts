@@ -56,6 +56,7 @@ function makeHarness() {
     engine: wrappedEngine,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
     fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
     now: () => 1_764_100_000_000,
     debounceMs: 0,

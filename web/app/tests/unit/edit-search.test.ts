@@ -800,6 +800,13 @@ describe('the question of Edit Search', () => {
     };
   }
 
+  /** A file that changed on the disk after it was opened, in a browser that reads it as it is now (Firefox). */
+  function readsAs(form: SettingsForm, role: 'query' | 'subject', now: string): void {
+    const { sources } = form.data as unknown as { readonly sources: Map<string, File> };
+    const { sourceId, name } = form.sources(role)[0]!;
+    sources.set(sourceId!, fasta(name, now));
+  }
+
   it('gives the run its own bytes back where a file of the form that was searched cannot be read any more', async () => {
     const { form, run } = await searched();
     // The same name, ID and length as the query of Run 1.
@@ -816,6 +823,27 @@ describe('the question of Edit Search', () => {
       expect(again!.argv).toEqual(of.argv);
       expect(again!.title).toBe(of.title);
       expect(again!.query.sha256).toBe(of.query.sha256);
+    }
+  });
+
+  it('searches the query of the run where a file that changed on the disk reads as that query again', async () => {
+    const { form, run } = await searched();
+    // The same name, ID and length as the query of Run 1.
+    replace(form, 'query', fasta('q.fasta', '>q1\nACGTACGTACGTACGTACGTACGTAAAA\n'));
+    form.draft.setTitle('second');
+    await form.draft.idle();
+    const [second] = await form.search();
+    // The edit is undone. Firefox does not refuse a file that changed after it was opened: it reads the text of now.
+    readsAs(form, 'query', Q);
+    const { key } = form.sources('query')[0]!;
+    for (const of of [second!, run]) {
+      expect(await form.files.edit(of)).toBe(true);
+      expect(message(form)).toBeUndefined();
+      const kept = form.sources('query').map((source) => source.key === key);
+      const [again] = await form.search();
+      expect(again!.title).toBe(of.title);
+      expect(text(again!.query.bytes)).toBe(text(of.query.bytes));
+      expect(kept).toEqual([of === second]);
     }
   });
 

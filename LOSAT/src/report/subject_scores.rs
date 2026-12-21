@@ -51,8 +51,8 @@ impl TableRow {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1821
     /// The scores and the E-value as `GetScoreString` writes them, the cover as `N%`, and the
-    /// identity as NCBI's Web table does (`NStr::DoubleToString(percent_identity, 2)` and `%`);
-    /// BLAST+'s `-sorthits` text rounds the same number to a whole one.
+    /// identity as NCBI's Web table does (`NStr::DoubleToString`, two decimals, and `%`); BLAST+'s
+    /// `-sorthits` text rounds the same number to a whole one.
     pub fn text(&self) -> TableRowText {
         use super::outfmt6::{
             format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi,

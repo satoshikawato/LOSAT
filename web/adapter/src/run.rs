@@ -6275,7 +6275,7 @@ pub(crate) mod tests {
 
     /// `manifest_rows` for which `keep(program, format number, files column, extra arguments)`
     /// holds.
-    fn manifest_rows_with(
+    pub(super) fn manifest_rows_with(
         keep: impl Fn(&str, &str, &str, &str) -> bool,
     ) -> Vec<(String, Vec<String>)> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");

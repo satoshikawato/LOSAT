@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::psiblast_xml2_tests::{database_run, read};
-use super::tests::{manifest_rows, registered_streams};
+use super::tests::{manifest_rows_with, registered_streams};
 use super::*;
 
 /// The lines of the JSON Lines stream `stream`.
@@ -108,15 +108,23 @@ fn table_rows(report: &str) -> Vec<Vec<[String; 6]>> {
 /// both strands and exact copies. BLAST+ writes the identity as a whole number.
 #[test]
 fn the_values_are_those_of_ncbis_table() {
-    let mut rows = manifest_rows(|_, number, files| number.is_empty() && files.is_empty());
     // `psiblast` takes -sorthits and writes its table without the columns.
-    rows.retain(|(_, argv)| argv[0] != "psiblast" && argv.iter().any(|word| word == "-sorthits"));
+    let rows = manifest_rows_with(|program, number, files, extra| {
+        program != "psiblast"
+            && number.is_empty()
+            && files.is_empty()
+            && extra.contains("-sorthits")
+    });
     let programs: std::collections::BTreeSet<&str> =
         rows.iter().map(|(_, argv)| argv[0].as_str()).collect();
     assert_eq!(programs.len(), 5, "{programs:?}");
     let mut compared = 0;
     for (id, argv) in &rows {
-        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+        // The rows' -num_alignments leaves their table as it is, and gives formats 6 and 7, whose
+        // hit list the values follow, a shorter one than outfmt 0's.
+        let mut words: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let alignments = words.iter().position(|w| *w == "-num_alignments").unwrap();
+        words.drain(alignments..alignments + 2);
         let at = |flag: &str| words[words.iter().position(|w| *w == flag).unwrap() + 1];
         let subject = read(at("-subject"));
         let titles: Vec<String> = String::from_utf8(subject.clone())
@@ -235,7 +243,8 @@ fn a_subject_without_a_row_has_nulls() {
         },
     ]);
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
-    // The second searched query is the third registered one.
+    // The second searched query is the third registered one. The scores above 99999 are C's
+    // `%5.3le`, five characters wide.
     emit_subject_scores(&recorder, Some(&[0, 2]));
     let emitted = crate::emit::EMITTED.with(|emitted| emitted.borrow().clone());
     assert_eq!(emitted.len(), 1);
@@ -246,7 +255,7 @@ fn a_subject_without_a_row_has_nulls() {
             "{\"q_idx\":2,\"s_idx\":4,\"max_score\":null,\"total_score\":null,\"e_value\":null,",
             "\"percent_identity\":null,\"query_cover\":null,\"text\":null}\n",
             "{\"q_idx\":2,\"s_idx\":2,\"max_score\":null,\"total_score\":1234.5,\"e_value\":1e-200,",
-            "\"percent_identity\":99.895,\"query_cover\":7,\"text\":{\"max_score\":\"inf\",",
+            "\"percent_identity\":99.895,\"query_cover\":7,\"text\":{\"max_score\":\"  inf\",",
             "\"total_score\":\"1234\",\"query_cover\":\"7%\",\"e_value\":\"0.0\",",
             "\"percent_identity\":\"99.89%\"}}\n",
         )

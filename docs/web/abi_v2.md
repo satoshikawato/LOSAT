@@ -464,10 +464,10 @@ calculates none of them. The records do not carry them: they belong to a subject
 | `q_idx`, `s_idx`, `round` | integer | those of the subject's HSP records; `round` only where the records have it |
 | `max_score` | number or null | Max Score: the highest bit score of the subject's HSPs |
 | `total_score` | number or null | Total Score: the sum of the bit scores of the subject's HSPs |
-| `query_cover` | integer or null | Query Cover: the part of the query that the subject's HSPs cover together, in percent, rounded; 99 where the quotient is above 100 (a query found by its ID that is shorter than the one searched) |
+| `query_cover` | integer or null | Query Cover: the part of the query that the subject's HSPs cover together, in percent, rounded; 99 where the quotient is above 100 |
 | `e_value` | number or null | E value of the HSP of the highest bit score, the first of equals in the order of `-sorthits` and `-sorthsps` |
 | `percent_identity` | number or null | Per. Ident: the identity of that HSP in percent, not rounded |
-| `text` | object or null | the same five values as NCBI writes them, strings: `max_score`, `total_score` and `e_value` as `GetScoreString` writes them, `query_cover` as `N%`, `percent_identity` with two decimals and `%` (`99.90%`), as NCBI's Web table does (`showdefline.cpp:1821`); BLAST+'s `-sorthits` text rounds the same number to a whole one |
+| `text` | object or null | the same five values as NCBI writes them, strings: `max_score`, `total_score` and `e_value` as `GetScoreString` writes them (a `max_score` below 10 has a space before it, as in outfmt 6), `query_cover` as `N%`, `percent_identity` with two decimals and `%` (`99.90%`), as NCBI's Web table does (`showdefline.cpp:1821`); BLAST+'s `-sorthits` text rounds the same number to a whole one |
 
 - The numbers are for sorting, `text` is for showing.
 - The hit list is that of the formats 6 and 7, as for the records: a subject beyond `-num_descriptions`, or not in outfmt 0,

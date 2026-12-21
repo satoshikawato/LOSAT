@@ -47,9 +47,13 @@
 // (2026-12-21: a database of 2.5 GB took 2.5 GB here until the run ended): from the write at its end that finds
 // `CHUNK_BYTES` of it or more, its bytes go to the run's receiver (`open`, `give`) as frames, writes that follow each other
 // joined into one frame of a chunk at most (`Sent`). A write before the end of such a file is a frame at its offset (the
-// seek back to the table of a `.not`), a cut a frame too. Nothing of it can be read back here, so a file that a
-// descriptor opens for reading too (makeblastdb's `.ndb`, an LMDB file, and its lock) is kept whole until the run ends, as
-// every file below a chunk is. `giveWritten` then gives the rest of each file and, with the end, its name.
+// seek back to the table of a `.not`), a cut a frame too. Its first chunk stays here as well, for the reads of its start:
+// makeblastdb opens the database that it finished once more, for the `.njs`, and reads the header of each volume's index
+// file (traced over 28 sets of options, 2026-12-21: 72 bytes and the title; of what it wrote, it reads nothing else but the
+// LMDB files and the alias file). A read past the first chunk finds nothing here: it is EIO, and `giveWritten` then
+// throws, so that the run fails and does not end with files that lack what the read was for. A file that a descriptor opens
+// for reading before that (makeblastdb's `.ndb` and `.ntf`, LMDB files, and their locks) is kept whole until the run ends,
+// as every file below a chunk is. `giveWritten` then gives the rest of each file and, with the end, its name.
 //
 // The directory has a second preopen, `/outside` (descriptor 4, `OUTSIDE_DIRECTORY`; line NP WW4i, 2026-11-28): a folder
 // that is empty at the start of each run, where a tool run that writes through the file system makes the files that the
@@ -247,7 +251,7 @@ interface FileNode {
   changed: boolean;
   /** A descriptor of a tool's run opened it for reading: its bytes stay here. */
   read: boolean;
-  /** Its bytes have gone to the run's receiver, and those that it writes go there too (`begin`); `chunks` is empty then. */
+  /** Its bytes have gone to the run's receiver, and those that it writes go there too (`begin`); `chunks` holds its first chunk alone then. */
   sent: Sent | undefined;
   /** The folder that holds it under `name`; undefined once it is removed. */
   parent: DirNode | undefined;
@@ -329,6 +333,8 @@ export class RunDirectory {
   private give: ((frame: DirectoryFrame) => void) | undefined;
   /** How many files have begun to go there. */
   private given = 0;
+  /** The first file that the run read past the chunk of it that is here (`readInto`), if any: the run cannot end well. */
+  private missed: string | undefined;
 
   /**
    * @param table the table of descriptors (`TABLE_BYTES`), a SharedArrayBuffer that every thread of the threaded
@@ -417,6 +423,7 @@ export class RunDirectory {
     this.share = options.share;
     this.give = writable ? options.give : undefined;
     this.given = 0;
+    this.missed = undefined;
     this.writable = writable;
     this.slots.fill(0);
     this.positions.fill(0n);
@@ -494,11 +501,13 @@ export class RunDirectory {
    * Gives the receiver of `open` the files that the run made or changed (written, cut, extended, or renamed from the user's
    * path) and that are still in the directory, once the run has ended, by their path in byte order: what has not gone of
    * each, then its end with the path (`db.pin`, `sub/db.pin`). The folders hold no output of their own. A file's chunks are
-   * given up as they go, and the directory holds no file of the run once `open` gives it the next run's files.
+   * given up as they go, and the directory holds no file of the run once `open` gives it the next run's files. Throws when
+   * the run read bytes of a file that had gone: what it made of the failed read is not what it would have made.
    */
   giveWritten(): void {
     const give = this.give;
     if (give === undefined) return;
+    if (this.missed !== undefined) throw new Error(`the run read ${this.missed} back after its bytes had left the engine's worker`);
     const found: Array<{ readonly node: FileNode; readonly name: string; readonly bytes: Uint8Array }> = [];
     const walk = (folder: DirNode, prefix: string) => {
       for (const [name, child] of folder.children) {
@@ -512,6 +521,7 @@ export class RunDirectory {
     for (const { node, name } of found) {
       const sent = node.sent ?? this.begin(node, give);
       this.flush(sent, give);
+      node.chunks.clear();
       give({ number: sent.number, kind: 'end', name });
     }
   }
@@ -545,6 +555,15 @@ export class RunDirectory {
     let top: DirNode | undefined = node.parent;
     while (top?.parent !== undefined) top = top.parent;
     return top?.id === 0;
+  }
+
+  /** `begin` for a file that the run still writes: its first chunk stays here too. */
+  private beginEarly(node: FileNode, give: (frame: DirectoryFrame) => void): void {
+    const head = new Uint8Array(CHUNK_BYTES);
+    const first = node.chunks.get(0);
+    if (first !== undefined) head.set(first);
+    this.begin(node, give);
+    node.chunks.set(0, head);
   }
 
   /** Writes `data` at `offset` of a file whose bytes go to the receiver: with the frame that it goes on from, or in one of its own. */
@@ -640,7 +659,6 @@ export class RunDirectory {
    * the run's store where they are kept, else from the Blob), with no buffer of the whole read in between.
    */
   private readNode(node: FileNode, start: number, length: number, put: PiecePut): void {
-    if (node.sent !== undefined) throw new Error(`the bytes of ${node.name} have left this worker`);
     const end = start + length;
     if (node.chunks.size === 0 && end <= node.baseSize) {
       this.readBase(node, start, end, put);
@@ -691,9 +709,11 @@ export class RunDirectory {
   private writeNode(node: FileNode, offset: number, data: Uint8Array): void {
     const end = offset + data.length;
     const { give } = this;
-    if (give !== undefined && node.sent === undefined && this.goes(node, offset)) this.begin(node, give);
-    if (give !== undefined && node.sent !== undefined) this.send(node.sent, offset, data, give);
-    else this.keep(node, offset, data);
+    if (give !== undefined && node.sent === undefined && this.goes(node, offset)) this.beginEarly(node, give);
+    if (give !== undefined && node.sent !== undefined) {
+      this.send(node.sent, offset, data, give);
+      if (offset < CHUNK_BYTES) this.keep(node, offset, data.subarray(0, CHUNK_BYTES - offset));
+    } else this.keep(node, offset, data);
     if (end > node.size) node.size = end;
     node.changed = true;
     node.mtime = nowNs();
@@ -843,7 +863,8 @@ export class RunDirectory {
     /**
      * Reads up to the length of the vectors of `iovs` from `node` at `offset` into them; returns the count. The bytes go
      * straight into the vectors, in order (a vector may take a part of what `readNode` puts, or several parts, and a
-     * vector 0 long takes none): a hit of the run's store is copied once, from the store into the guest's memory.
+     * vector 0 long takes none): a hit of the run's store is copied once, from the store into the guest's memory. Of a file
+     * whose bytes have gone, the first chunk is here: a read that begins in it ends with it, and one past it is an error.
      */
     const readInto = (node: FileNode, iovs: number, count: number, offset: bigint): number => {
       const size = BigInt(node.size);
@@ -851,8 +872,13 @@ export class RunDirectory {
       const vectors = view(iovs, 8 * count);
       let wanted = 0;
       for (let i = 0; i < count; i++) wanted += vectors.getUint32(8 * i + 4, true);
-      const length = Math.min(wanted, Number(size - offset), READ_LIMIT);
-      if (length === 0) return 0;
+      const here = node.sent === undefined ? node.size : Math.min(node.size, CHUNK_BYTES);
+      const length = Math.min(wanted, Math.max(0, here - Number(offset)), READ_LIMIT);
+      if (length === 0) {
+        if (wanted === 0) return 0;
+        this.missed ??= node.name;
+        throw new Error(`the bytes of ${node.name} have left this worker`);
+      }
       // The vector that takes the read's byte `vectorAt` on, as the parts come.
       let vector = 0;
       let vectorAt = 0;

@@ -5,7 +5,7 @@
 // EISDIR). Runs with LOSAT_WEB_REACTORS (the folder of web/adapter/tools/build_reactors.py's output); the windowmasker rows read
 // no frame of stream 12, so the reactors of an earlier frame layout serve as well. The makeblastdb rows (ABI version 17, line
 // NP WW4b1, 2026-11-27) need reactors of version 17: makeblastdb writes its database into the run's writable directory, and the
-// files that the run left there come after the run as frames, by name; a database given in the directory is replaced as the
+// files that the run left there come as frames, the bytes of a large one while the run goes on, their names after it; a database given in the directory is replaced as the
 // command line replaces it, and the directory goes back to nothing after the run; the share of the input read (`WorkerTool.input`)
 // is told while the run goes on. The directory reads a file's bytes through
 // the `FileReaderSync` that a worker has, which Node lacks: the test gives it Blobs that carry their bytes.
@@ -278,6 +278,24 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(run.frames.slice(0, 2)).toMatchObject([{ number, kind: 'begin' }, { number, kind: 'bytes', offset: 0 }]);
     const offsets = run.frames.flatMap((frame) => (frame.kind === 'bytes' && frame.number === number ? [frame.offset] : []));
     expect(offsets).toEqual([0, 1024 * 1024]);
+  });
+
+  it('writes the metadata file of a database whose index file is larger than a chunk: makeblastdb reads the header of the index back when its bytes have gone', async () => {
+    const worker = runtime();
+    // 12 bytes of the .nin for each sequence: 100,000 make 1.2 MB, more than one chunk (CHUNK_BYTES, 1 MiB) of the directory.
+    const count = 100_000;
+    const fasta = Array.from({ length: count }, (_, i) => `>s${i}\nACGTACGTACGT\n`).join('');
+    const run = posts();
+    const done = await worker.tool(toolOf(['makeblastdb', '-in', 'many.fna', '-dbtype', 'nucl', '-out', 'many'], [memoryFile('many.fna', fasta)]), run);
+    expect([done.status, joined(run.stderr).toString()]).toEqual([0, '']);
+    const files = filesOf(run.frames);
+    expect(files.map((file) => file.name)).toEqual(['many.ndb', 'many.nhr', 'many.nin', 'many.njs', 'many.not', 'many.nsq', 'many.ntf', 'many.nto']);
+    const bytes = (name: string) => files.find((file) => file.name === name)!.bytes;
+    expect(bytes('many.nin').length).toBeGreaterThan(1024 * 1024);
+    const metadata = JSON.parse(bytes('many.njs').toString()) as Record<string, unknown>;
+    expect(metadata).toMatchObject({ 'number-of-sequences': count, 'number-of-letters': 12 * count, description: 'many.fna' });
+    // The sizes that it counts are those of the files that came, the metadata file not among them.
+    expect(metadata['bytes-total']).toBe(files.reduce((sum, file) => sum + (file.name === 'many.njs' ? 0 : file.bytes.length), 0));
   });
 
   it('replaces a database of the directory as the command line does: the old files it removed never come, and a log is appended to', async () => {

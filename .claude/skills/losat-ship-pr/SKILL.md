@@ -122,6 +122,8 @@ without `--base` it checks only the fragments' names and form.
   PR is opened as ready or marked ready; not for a PR that changes `.github/` or 3,000 or more
   files, which a maintainer merges or dispatches Auto-merge for). A session merges by hand only
   when its instruction says so, with CI green: `gh pr merge <n> --merge --match-head-commit <full sha>`.
+- A push that changes the PR's files under `.github/` turns auto-merge off
+  (`auto-merge-recheck.yml`). Only the Owner turns it on again: ask, and do not arm it yourself.
 - The promotion PR (`promote/<date>` to `main`) is opened only on the Owner's request; it merges
   by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or more files,
   a maintainer merges it or dispatches Auto-merge).

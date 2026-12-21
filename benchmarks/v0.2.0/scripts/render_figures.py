@@ -35,7 +35,7 @@ import statistics
 import sys
 import textwrap
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 os.environ.setdefault("MPLBACKEND", "Agg")
@@ -408,6 +408,15 @@ def fit_footer(fig: plt.Figure, lines: list[str], theme: dict[str, object], y_ru
 
 def plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def runs_words(rounds: Iterable[int]) -> str:
+    """`medians of 1 to 3 runs` from the numbers of runs behind the drawn values."""
+    vals = sorted(rounds)
+    lo, hi = vals[0], vals[-1]
+    if hi == 1:
+        return "one run each"
+    return f"medians of {lo} runs" if lo == hi else f"medians of {lo} to {hi} runs"
 
 
 def add_panel(ax: plt.Axes, letter: str, title: str, theme: dict[str, object], y: float = 1.024, sub: str = "") -> None:
@@ -809,7 +818,7 @@ def _base_tool(label: str) -> str:
 def _arm_failure_words(r: dict[str, str]) -> str:
     ns, ls = r["ncbi_status"], r["losat_status"]
     if ns != "ok" and ls != "ok" and ns == ls:
-        return f"both arms {fmt_status(ns)}"
+        return f"both {fmt_status(ns)}"
     return ", ".join(f"{arm} {fmt_status(st)}" for arm, st in (("BLAST+", ns), ("LOSAT", ls)) if st != "ok")
 
 
@@ -895,13 +904,6 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 
     # Footer text first: its line count sets the bottom margin.
     builds = sorted({r["build"] for r in ok})
-    rounds = sorted({int(r["rounds"]) for r in ok})
-    if rounds == [1]:
-        rounds_txt = "values from 1 counted round per arm"
-    elif len(rounds) == 1:
-        rounds_txt = f"medians of {rounds[0]} counted rounds per arm"
-    else:
-        rounds_txt = f"medians of {rounds[0]}-{rounds[-1]} counted rounds per arm"
     masked_by: dict[str, list[str]] = defaultdict(list)
     for r in ok:
         b = _base_tool(r["tool"])
@@ -926,11 +928,11 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     sep_txt = (f" Runs where BLAST+ took under {STARTUP_S:g} s per search call have no BLAST step number: start-up time dominates there."
                if any(r["passes_1s_blast_rule"] != "yes" for r in ok) else "")
     foot_lines = [
-        f"LOSAT {', '.join(builds)} via losat --install-shims vs NCBI BLAST+ {ncbi_v}, {short_hw(meta)}; "
-        f"{rounds_txt}. Solid bar = wall time covered by at least one BLAST process (interval union); "
+        f"LOSAT {', '.join(builds)} (put in BLAST+'s place with losat --install-shims) vs NCBI BLAST+ {ncbi_v}, {short_hw(meta)}; "
+        f"{runs_words(int(r['rounds']) for r in ok)}. Solid bar = time during which at least one BLAST process ran; "
         f"tinted = the rest of the tool run; label = whole-tool speedup (BLAST+ \u00f7 LOSAT) and BLAST's share of the BLAST+ run{step_txt}.{sep_txt}",
-        "Whole-tool memory = peak of the summed VmRSS of the tool's whole process tree, sampled every \u2264 0.2 s (RssAnon and RssFile "
-        "recorded alongside); a filled marker means that arm's peak fell inside a BLAST call in at least half the rounds.",
+        "Whole-tool memory = the highest sum of the resident memory of all the tool's processes, sampled every 0.2 s or less; "
+        "a filled marker means that the peak fell inside a BLAST call in at least half of the runs.",
         out_txt,
         left_out_words(left_out),
     ]
@@ -948,7 +950,7 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         fig,
         "Published tools end to end: whole-tool time, BLAST's share of it, and whole-tool peak memory",
         f"The same tool commands with NCBI BLAST+ {ncbi_v} or with LOSAT in its place  \u00b7  "
-        f"{len(ok)} runs of {n_tools} tools with both arms finished  \u00b7  solid bar = time inside BLAST calls",
+        f"{len(ok)} runs of {n_tools} tools  \u00b7  solid bar = time inside BLAST calls",
         theme,
         y_title=1 - 0.28 / fig_h,
         y_sub=1 - 0.58 / fig_h,
@@ -1033,11 +1035,10 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ):
                 ax_t.barh([yb], [blast], height=0.34, color=solid, edgecolor="none", zorder=3)
                 ax_t.barh([yb], [wall - blast], left=blast, height=0.34, color=tint, edgecolor=solid, linewidth=0.45, zorder=3)
-            sp_v = num(r, "whole_tool_speedup")
             x_lbl = span(r) + max_t * 0.015
             lab_tool, lab_times = fig2_labels(r)
             ax_t.text(x_lbl, yv + 0.15, lab_tool, ha="left", va="center",
-                      fontsize=7.6, fontweight="bold" if sp_v >= 1.5 else "semibold", color=theme["losat"] if sp_v >= 1.25 else theme["ink2"], zorder=5)
+                      fontsize=7.6, fontweight="semibold", color=theme["losat"], zorder=5)
             ax_t.text(x_lbl, yv - 0.21, lab_times, ha="left", va="center", fontsize=6.3, color=theme["muted"], zorder=5)
 
             lm, nm = num(r, "losat_tree_rss_mib"), num(r, "ncbi_tree_rss_mib")
@@ -1046,9 +1047,8 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                 ax_m.scatter([xm], [yv + y_off], s=20, marker="o", facecolors=theme["ink"] if r[key] == "yes" else theme["surface"],
                              edgecolors=theme["ink"], linewidths=0.9, zorder=6)
             x_lab = max(105.0, pct + 5.0)
-            lab_c = theme["over"] if pct >= 100.0 else (theme["wasm"] if pct < 25.0 else theme["ink"])
             ax_m.text(x_lab, yv + 0.15, fmt_mem_share(lm, nm), ha="left", va="center", fontsize=7.5,
-                      fontweight="bold" if pct < 20.0 or pct >= 100.0 else "semibold", color=lab_c)
+                      fontweight="semibold", color=theme["over"] if pct >= 100.0 else theme["ink"])
             ax_m.text(x_lab, yv - 0.21, f"{fmt_mem(lm)} / {fmt_mem(nm)}", ha="left", va="center", fontsize=6.3, color=theme["muted"])
 
         if split is not None:
@@ -2135,8 +2135,6 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     fig.add_artist(Line2D([0.565, 0.565], [0.10, 0.84], transform=fig.transFigure, color=theme["grid"], lw=0.9))
 
     # Footer
-    sets = sorted({(int(r["n_queries"]), r["query_set"]) for r in scop})
-    set_txt = ", ".join(f"{q} = {n:,}" for n, q in sets)
     lo_scop = sorted({r["build"] for r in scop if r["tool"] == "LOSAT"})  # the LOSAT build, as the other figures name it
     ur_builds = ", ".join(dict.fromkeys(r["build_note"] for r in ur50 if r["tool"] == "LOSAT"))
     sv_builds = ", ".join(dict.fromkeys(r["build_note"] for r in silva if r["tool"] == "LOSAT"))
@@ -2178,14 +2176,14 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 
     # Only the BLAST+ rows whose anonymous memory is under half of max RSS (reads1e6 BLAST+ is mostly anonymous).
     mapped = [r for r in silva if r["arm"] == "ncbi" and float(r["rss_anon_mib"]) < 0.5 * float(r["max_rss_mib"])]
-    mapped_txt = (" BLAST+ peak RSS is mostly memory-mapped DB pages on " + " and ".join(r["label"] for r in mapped)
-                  + f" (RssAnon {_mib_range([float(r['rss_anon_mib']) for r in mapped])} of "
+    mapped_txt = (" BLAST+'s peak memory is mostly database pages mapped from disk for " + " and ".join(r["label"] for r in mapped)
+                  + f" (without them {_mib_range([float(r['rss_anon_mib']) for r in mapped])} of "
                   + f"{_mib_range([float(r['max_rss_mib']) for r in mapped])}).") if mapped else ""
     fit_footer(
         fig,
-        [f"a  SCOPe40 ({base['threads']} threads; LOSAT {', '.join(lo_scop)}): query sets {set_txt}; [N] = arm timed on N queries; "
-         f"faint marker + dashed arrow = the same arm on {fmt_count(int(base['n_queries']))} queries. Speedup = BLAST+ blastp's wall time per query / the arm's.",
-         f"b  UniRef50: {ur_builds}; agreement counted on uncapped queries; memory = peak RSS as a share of BLAST+ blastp's on the same queries"
+        [f"a  SCOPe40 ({base['threads']} threads; LOSAT {', '.join(lo_scop)}): timed on {int(base['n_queries']):,} queries, or on [N] queries where given; "
+         f"faint marker + dashed arrow = the same setting on {fmt_count(int(base['n_queries']))} queries. Speedup = BLAST+ blastp's wall time per query \u00f7 the program's.",
+         f"b  UniRef50: {ur_builds}; agreement counted over the queries whose hit list -max_target_seqs does not cut; peak memory is shown as a share of BLAST+ blastp's on the same queries"
          f"{retimed_txt}{_row_notes(ur50, _ur_name)}.",
          f"c  SILVA 144: {sv_builds}{ov_txt}{_row_notes(silva, _sv_name).replace('; no agreement', '')}.{mapped_txt}{drift}"],
         theme,
@@ -2222,19 +2220,19 @@ def fig5_ncbi_note(rows: list[dict[str, str]]) -> str:
                          f"native_ratio_suite_a, got {r.get('native_ratio_suite_a')!r}")
             gaps.append(abs(ratio - 1.0))
     if not gaps:
-        return "Direct paired native, WebAssembly, and NCBI BLAST+ runs in the same lease."
+        return "Native LOSAT, LOSAT in WebAssembly and NCBI BLAST+ ran in turn on the same processor cores."
     gap_pct = math.ceil((max(gaps) + 5e-7) * 1000.0) / 10.0
     own: dict[str, list[str]] = {}
     for r in rows:
         if r.get("ncbi_source", "same_lease") == "same_lease" and r.get("ncbi_s"):
             own.setdefault(r["mode_label"], []).append(f"{r['threads']}t")
-    reused = (f"from the Figure 1 runs of the same command in this benchmark run; native LOSAT's median time here is "
+    reused = (f"from the Figure 1 runs of the same command; native LOSAT's median time here is "
               f"within {gap_pct:.1f}% of its median in the Figure 1 runs.")
-    lead = "Native LOSAT and WebAssembly runs are paired in the same lease. "
+    lead = "Native LOSAT and LOSAT in WebAssembly ran in turn on the same processor cores. "
     if not own:
         return f"{lead}NCBI BLAST+ times and peak memory are {reused}"
     timed = ", ".join(f"{mode} {'/'.join(ths)}" for mode, ths in own.items())
-    return f"{lead}NCBI BLAST+ was timed in this lease for {timed}; for the others, its times and peak memory are {reused}"
+    return f"{lead}NCBI BLAST+ was timed for this figure for {timed}; for the others, its times and peak memory are {reused}"
 
 
 def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> Path:
@@ -2273,14 +2271,14 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         )
         sub_extra = f"  \u00b7  Estimated times scaled from build {base_sha} via side-by-side ratio"
     else:
-        fig5_title = f"Inside WebAssembly, LOSAT is faster than native NCBI BLAST+ {ncbi_ver} in {n_wins16} of {len(rows16_m)} measured modes at 16t"
+        fig5_title = f"Inside WebAssembly, LOSAT is faster than native NCBI BLAST+ {ncbi_ver} in {n_wins16} of {len(rows16_m)} measured modes at 16 threads"
         reused = any(r.get("ncbi_source") == "suite_a_same_run" for r in rows)
-        sub_extra = ("  \u00b7  Native and WebAssembly runs paired; NCBI BLAST+ as noted below" if reused else
-                     "  \u00b7  Direct paired runs under Node.js")
+        sub_extra = ("  \u00b7  BLAST+ times: see the note below" if reused else
+                     "")
     add_header(
         fig,
         fig5_title,
-        f"Physical-scale comparison (left = faster / smaller): Native LOSAT vs. wasm32-wasip1-threads (Node.js) vs. Native NCBI BLAST+ {ncbi_ver}{sub_extra}",
+        f"Native LOSAT, LOSAT in WebAssembly (Node.js) and native NCBI BLAST+ {ncbi_ver}  \u00b7  left = faster / smaller{sub_extra}",
         theme,
         y_title=0.968,
         y_sub=0.932,
@@ -2312,8 +2310,8 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 
     drawn = {str(c) for kind, _, c in y_rows if kind == "case"}
     for plot_rect, pct_rect, let, title, th in [
-        ([0.162, bot_y, 0.205, h_ax], [0.370, bot_y, 0.052, h_ax], "a", "Wall time, 16t (s)", 16),
-        ([0.442, bot_y, 0.205, h_ax], [0.650, bot_y, 0.052, h_ax], "b", "Wall time, 1t (s)",  1),
+        ([0.162, bot_y, 0.205, h_ax], [0.370, bot_y, 0.052, h_ax], "a", "Wall time, 16 threads", 16),
+        ([0.442, bot_y, 0.205, h_ax], [0.650, bot_y, 0.052, h_ax], "b", "Wall time, 1 thread", 1),
     ]:
         xlim = _data_xlim(("native_s", "wasm_s", "ncbi_s"), th)
         ticks = log_ticks_13(*xlim, 6, False)[0]
@@ -2331,7 +2329,7 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         style_log_x(ax, ticks, tlbls, theme, tick_fs=7.5)
         ax.set_xlabel("\u2190 Faster   Wall time (s)", fontsize=7.7, color=theme["ink2"])
         add_panel(ax, let, title, theme, y=1.024)
-        ax_p.text(0.5, ymax - 0.12, "Wasm /\nnative", ha="center", va="center", fontsize=7.0, color=theme["muted"])
+        ax_p.text(0.5, ymax - 0.12, "speed vs\nnative", ha="center", va="center", fontsize=7.0, color=theme["muted"])
 
         for kind, yv, txt in y_rows:
             if kind != "case":
@@ -2357,8 +2355,8 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ri += 1
     mticks = log_ticks_13(*ax_c.get_xlim(), 6, True)[0]
     style_log_x(ax_c, mticks, [fmt_tick_13(t, True) for t in mticks], theme, tick_fs=7.5)
-    ax_c.set_xlabel("\u2190 Smaller   Peak memory, 16t (log)", fontsize=7.7, color=theme["ink2"])
-    add_panel(ax_c, "c", "Peak memory, 16t", theme, y=1.024)
+    ax_c.set_xlabel("\u2190 Smaller   Peak memory (log)", fontsize=7.7, color=theme["ink2"])
+    add_panel(ax_c, "c", "Peak memory, 16 threads", theme, y=1.024)
     for kind, yv, txt in y_rows:
         if kind != "case":
             continue
@@ -2384,7 +2382,7 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     fit_footer(
         fig,
         [f"LOSAT {wasm_sha} (native & wasm32-wasip1-threads under Node.js) vs native NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig5')}, {short_hw(meta)}. "
-         f"Wasm / native % = native time \u00f7 Wasm time (100% = native parity).", derived_note],
+         f"Speed vs native = native time \u00f7 WebAssembly time (100% = as fast as native).", derived_note],
         theme,
         y_rule=0.064,
     )
@@ -2511,7 +2509,7 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         ([0.078, 0.160, 0.392, 0.655], "a", f"Wall time, {FIG6_THREADS} threads (log s)", "v010_wall_s", "ncbi_wall_s", "losat_wall_s",
          "\u2190 Faster   Wall time (s)", fmt_sec, False),
         ([0.556, 0.160, 0.406, 0.655], "b", f"Peak memory, {FIG6_THREADS} threads (log)", "v010_rss_mib", "ncbi_rss_mib", "losat_rss_mib",
-         "\u2190 Smaller   Peak memory (max RSS)", fmt_mem, True),
+         "\u2190 Smaller   Peak memory", fmt_mem, True),
     ):
         ax = fig.add_axes(rect)
         ax.set_facecolor(theme["surface"])
@@ -2586,7 +2584,7 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         fig,
         [f"LOSAT v0.1.0 release binary vs LOSAT {short_sha(meta.get('losat_commit', ''))} (v{losat_v}) and NCBI BLAST+ {ncbi_v}, {short_hw(meta)}, {FIG6_THREADS} threads.",
          *form_lines,
-         f"{'; '.join(notes)} (Table 2 notes)."],
+         f"{'; '.join(notes)}."],
         theme,
         y_rule=0.072,
     )
@@ -2602,7 +2600,7 @@ DIST_NOTE_WORDS = {
     "cold_cache": "cold cache",
     "mt_mode_1": "-mt_mode 1",
     "subject_one_thread": "BLAST+ runs -subject on one thread",
-    "suite_excluded": "thread, Wasm and utility suites",
+    "suite_excluded": "runs for the thread, WebAssembly and utility comparisons",
     "v20_inputs_changed": "v2.0 rows whose inputs changed later",
     "arm_not_ok": NO_RESULT_WORDS,
     "not_closest_to_16t": "other thread counts of a plotted case",
@@ -2677,7 +2675,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     unit_in, top_in, mid_in, c_in = 0.33, 1.72, 1.02, 1.55
     builds = sorted({r["build"] for r in plot})
     thr = sorted({int(r["threads"]) for r in plot})
-    thr_txt = f"all at {thr[0]} threads" if len(thr) == 1 else f"{thr[0]}-{thr[-1]} threads"
+    thr_txt = f"{thr[0]} threads" if len(thr) == 1 else f"{thr[0]}-{thr[-1]} threads"
     t_ref = max(thr, key=lambda t: (sum(1 for r in plot if int(r["threads"]) == t), t))  # the plotted thread count
     excl: dict[str, int] = defaultdict(int)
     for r in rows:
@@ -2695,15 +2693,13 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     caches = ", ".join(sorted({r["cache"] for r in plot}))
     mts = ", ".join(sorted({r["mt_mode"] for r in plot}))
     foot_lines = [
-        f"One point per search case ({len(plot)} cases): {caches} cache, -mt_mode {mts}, both arms exited 0, one thread count per case "
-        f"({thr_txt}). LOSAT {', '.join(builds)} vs NCBI BLAST+ {ncbi_v}, {short_hw(meta)}; medians of the counted rounds.",
-        "Speedup = BLAST+ \u00f7 LOSAT wall time. Memory = LOSAT's peak RSS as a share of BLAST+'s (BLAST+ max RSS includes memory-mapped DB pages). "
-        "Colour = query length class; dot area = DB size on disk; diamond = the mode's Fig 1 workload (Suite A).",
-        f"Not plotted: {plural(sum(excl.values()), 'row')} ("
+        f"One point per search ({len(plot)}): {thr_txt}, {caches} cache, -mt_mode {mts}. LOSAT {', '.join(builds)} vs NCBI BLAST+ {ncbi_v}, {short_hw(meta)}; {runs_words(int(r[k]) for r in plot for k in ('losat_rounds', 'ncbi_rounds'))}.",
+        "Speedup = BLAST+ \u00f7 LOSAT wall time. Memory = LOSAT's peak memory as a share of BLAST+'s, which includes the database pages it maps into memory. "
+        "Colour = query length class; dot area = DB size on disk; diamond = the mode's search in Fig 1.",
+        f"Not plotted: {plural(sum(excl.values()), 'measurement')} ("
         + "; ".join(f"{k}: {n}" for k, n in sorted(excl.items(), key=lambda kv: (-kv[1], kv[0]))) + ")."
-        + (f" No Fig 1 workload point: {'; '.join(no_rep)}." if no_rep else "")
-        + f" Panel c: {plural(len(sw), 'Suite D5 run')} with both arms exited 0"
-        + (f"; {plural(len(sweep) - len(sw), 'run')} left out ({NO_RESULT_WORDS})." if len(sweep) > len(sw) else "."),
+        + (f" No point for the Fig 1 search: {'; '.join(no_rep)}." if no_rep else "")
+        + (f" Left out of c: {plural(len(sweep) - len(sw), 'run')} ({NO_RESULT_WORDS})." if len(sweep) > len(sw) else ""),
     ]
     foot_txt = "\n".join(textwrap.fill(line, width=272) for line in foot_lines)
     n_foot = foot_txt.count("\n") + 1
@@ -2713,9 +2709,9 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     fig = new_fig((13.4, fig_h), theme)
     add_header(
         fig,
-        f"Speedup and memory share per mode over {len(plot)} search cases with both arms finished ({sum(1 for m in modes if by_mode[m])} modes)",
-        f"Each dot is one search workload, LOSAT vs NCBI BLAST+ {ncbi_v}  \u00b7  colour = query length class  \u00b7  "
-        "dot area = DB size  \u00b7  diamond = the mode's Fig 1 workload",
+        f"Speedup and memory share per mode over {len(plot)} searches ({sum(1 for m in modes if by_mode[m])} modes)",
+        f"Each dot is one search, LOSAT vs NCBI BLAST+ {ncbi_v}  \u00b7  colour = query length class  \u00b7  "
+        "dot area = DB size  \u00b7  diamond = the mode's search in Fig 1",
         theme,
         y_title=1 - 0.28 / fig_h,
         y_sub=1 - 0.58 / fig_h,
@@ -2725,7 +2721,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     handles = [Line2D([0], [0], marker="o", ls="none", ms=5.6, markerfacecolor=qcol.get(c, qcol["other"]), markeredgecolor="none", label=c)
                for c in classes]
     handles.append(Line2D([0], [0], marker="D", ls="none", ms=6.0, markerfacecolor=theme["surface"], markeredgecolor=theme["ink"],
-                          markeredgewidth=1.2, label="Fig 1 workload (Suite A)"))
+                          markeredgewidth=1.2, label="search of Fig 1"))
     handles += [Line2D([0], [0], marker="o", ls="none", ms=math.sqrt(_db_dot_area(b)), markerfacecolor=theme["muted"], markeredgecolor="none",
                        label=f"DB {fmt_bytes(b)}") for b in FIG7_DB_SIZE_KEYS]
     add_legend(fig, handles, y=1 - 0.88 / fig_h, ncol=len(handles), fs=7.4, colsp=1.3, hlen=1.0)
@@ -2785,7 +2781,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     add_panel(ax_s, "a", "Speedup over BLAST+", theme, y=1.0 + 0.30 / strip_in, sub="bar = interquartile range, tick = median")
     add_panel(ax_m, "b", "LOSAT peak memory as a share of BLAST+'s", theme, y=1.0 + 0.30 / strip_in, sub="dot area = DB size on disk")
     ax_s.set_xlabel("Faster \u2192   Speedup (BLAST+ \u00f7 LOSAT wall time, log)", fontsize=7.8, color=theme["ink2"], labelpad=4)
-    ax_m.set_xlabel("\u2190 Smaller   LOSAT peak RSS as % of BLAST+ (log)", fontsize=7.8, color=theme["ink2"], labelpad=4)
+    ax_m.set_xlabel("\u2190 Smaller   LOSAT's peak memory as % of BLAST+'s (log)", fontsize=7.8, color=theme["ink2"], labelpad=4)
 
     c_bottom = s_bottom - (mid_in + c_in) / fig_h
     ax_c = fig.add_axes([0.115, c_bottom, 0.700, c_in / fig_h])
@@ -2818,7 +2814,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 
     db_txt = ", ".join(sorted({_db_label(r["db_name"]) for r in sw}))
     thr_c = ", ".join(sorted({r["threads"] for r in sw}, key=int))
-    ax_c.set_xlabel(f"Identity of the simulated reads to the target (Suite D5: {q_txt} reads per point vs {db_txt}, {thr_c} threads)",
+    ax_c.set_xlabel(f"Identity of the simulated reads to the target ({q_txt} reads per point vs {db_txt}, {thr_c} threads)",
                     fontsize=7.8, color=theme["ink2"], labelpad=4)
     mem_sw = [float(r["mem_share_pct"]) for r in sw]
     sub_c = f"LOSAT memory over the sweep: {fmt_mem_share(min(mem_sw), 100.0)} to {fmt_mem_share(max(mem_sw), 100.0)} of BLAST+" if mem_sw else ""

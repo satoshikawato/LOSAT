@@ -81,7 +81,7 @@ async function submitFileQuery(draft: SearchDraft, coordinator: Coordinator, see
 
 /** The props of a Search panel drawn for this draft, with nothing saved, fetched or kept awake. */
 function searchPanelProps(draft: SearchDraft): Record<string, unknown> {
-  const attentionState: AttentionState = { keepAwake: false, wakeLock: 'unsupported', handheld: false, active: false, busy: false };
+  const attentionState: AttentionState = { keepAwake: false, wakeLock: 'unsupported', handheld: false, active: false, busy: false, workOpen: false };
   return {
     draft,
     examples: { state: new Store<ExamplesState>({ saved: {}, deleting: {} }), refresh: () => undefined } as unknown as ExampleLoader,

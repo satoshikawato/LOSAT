@@ -14,6 +14,7 @@ import { CountsLoader } from './application/counts';
 import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
+import { ReleaseUpdates } from './application/release';
 import { openRunResidues } from './application/residues';
 import { ResultsBrowser } from './application/results';
 import { isToolRun } from './application/run-kept';
@@ -30,6 +31,7 @@ import { browserExampleDeletions } from './infra/browser/example-deletions';
 import { BrowserFileDownloader } from './infra/browser/example-downloader';
 import { browserPage } from './infra/browser/page';
 import { browserDownloader, browserFileSaver } from './infra/browser/platform';
+import { browserReleases } from './infra/browser/release-store';
 import { startDataWorker } from './infra/data-worker/gateway';
 
 export interface App {
@@ -58,6 +60,8 @@ export interface App {
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
   readonly availability: Availability;
+  /** Use without a network, and the update to a new version of LOSAT (application/release.ts). */
+  readonly releases: ReleaseUpdates;
   /** True while the engine is the FakeEngine; the UI shows a warning banner. */
   readonly usesFakeEngine: boolean;
 }
@@ -213,6 +217,16 @@ export function createApp(options: AppOptions = {}): App {
     },
     now: () => Date.now(),
   });
+  const releases = new ReleaseUpdates({
+    releases: browserReleases(),
+    // The first answer of the page's forms: the serial module has loaded by then. The gateway loads the threaded one ahead.
+    engineLoaded: () => engine.describe('blastn'),
+    runs: coordinator.state,
+    page: browserPage,
+    attention,
+    onStored: () => void coordinator.refreshStorage(),
+    now: () => Date.now(),
+  });
   return {
     coordinator,
     draft,
@@ -227,6 +241,7 @@ export function createApp(options: AppOptions = {}): App {
     candidates,
     attention,
     availability,
+    releases,
     usesFakeEngine: ENGINE_ASSETS === null,
   };
 }

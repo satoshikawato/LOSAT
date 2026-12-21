@@ -7,7 +7,7 @@ import { createApp as createVueApp } from 'vue';
 import AppView from './ui/AppView.vue';
 import { createApp } from './composition';
 
-const { coordinator, draft, toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft, examples, counts, subjectDatabase, results, candidates, attention, availability, usesFakeEngine } =
+const { coordinator, draft, toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft, examples, counts, subjectDatabase, results, candidates, attention, availability, releases, usesFakeEngine } =
   createApp();
 createVueApp(AppView, {
   coordinator,
@@ -23,5 +23,8 @@ createVueApp(AppView, {
   candidates,
   attention,
   availability,
+  releases,
+  version: __LOSAT_VERSION__,
   usesFakeEngine,
 }).mount('#app');
+releases.start();

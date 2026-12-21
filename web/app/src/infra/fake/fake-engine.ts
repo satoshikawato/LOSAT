@@ -278,6 +278,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       if (options.sinks?.onStderr !== undefined) await options.sinks.onStderr(bytes);
       else stderrParts.push(bytes);
     };
+    options.onStart?.();
     const verdict = await this.validateTool(argv);
     if (!verdict.ok) {
       await writeStderr(`${verdict.message}\n`);

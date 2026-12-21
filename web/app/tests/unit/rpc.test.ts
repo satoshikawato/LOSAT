@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rpcClient, serveRpc, type RpcEndpoint } from '../../src/infra/data-worker/rpc';
+import { isMemoryFailure, rpcClient, serveRpc, type RpcEndpoint, type RpcServing } from '../../src/infra/data-worker/rpc';
 
 interface Service {
   add(a: number, b: number): Promise<number>;
@@ -9,6 +9,8 @@ interface Service {
   count(bytes: Uint8Array, onStep: (step: number, of: number) => void): Promise<string>;
   take(command: { readonly op: string; readonly bytes: Uint8Array }, whole: Uint8Array, part: Uint8Array): Promise<number[]>;
   wait(signal: AbortSignal): Promise<void>;
+  answer(value: unknown): Promise<unknown>;
+  step(value: unknown, onStep: (value: unknown) => void): Promise<string>;
 }
 
 class Impl implements Service {
@@ -43,14 +45,42 @@ class Impl implements Service {
   async take(command: { readonly op: string; readonly bytes: Uint8Array }, whole: Uint8Array, part: Uint8Array) {
     return [command.bytes.length, whole.length, part.length];
   }
+  /** Answers `value`, or with a function when it is 'a function', which no structured clone takes. */
+  async answer(value: unknown) {
+    return value === 'a function' ? { read: () => value } : value;
+  }
+  /** Tells `onStep` of `value`, and fails with an error of its own that wraps the update's, as a method may. */
+  async step(value: unknown, onStep: (value: unknown) => void) {
+    try {
+      onStep(value);
+    } catch (error) {
+      throw new Error('the step was not told', { cause: error });
+    }
+    return 'told';
+  }
 }
 
-/** Two in-memory endpoints wired asynchronously with structuredClone and transfer. */
-function pair(): [RpcEndpoint, RpcEndpoint] {
+/** What Chromium's postMessage throws for an answer that V8's serializer has no memory for (line WPUB-DB-READ, 2026-12-22). */
+const CHROMIUM_CLONE_MEMORY = () =>
+  new DOMException(
+    "Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': Data cannot be cloned, out of memory.",
+    'DataCloneError',
+  );
+
+/** A message that the browser could not send for want of memory, in the tests below: one that holds this mark. */
+const TOO_BIG = 'too big to send';
+
+/**
+ * Two in-memory endpoints wired asynchronously with structuredClone and transfer. A message that holds TOO_BIG, as its
+ * result or an update, is not sent: its postMessage throws `refuse()` (Chromium's error by default).
+ */
+function pair(refuse: () => unknown = CHROMIUM_CLONE_MEMORY): [RpcEndpoint, RpcEndpoint] {
   const left = new EventTarget();
   const right = new EventTarget();
   const make = (self: EventTarget, peer: EventTarget): RpcEndpoint => ({
     postMessage: (message, transfer) => {
+      const answer = message as { value?: unknown; update?: readonly unknown[] };
+      if (answer.value === TOO_BIG || answer.update?.includes(TOO_BIG) === true) throw refuse();
       const cloned = structuredClone(message, { transfer });
       queueMicrotask(() => peer.dispatchEvent(new MessageEvent('message', { data: cloned })));
     },
@@ -59,10 +89,19 @@ function pair(): [RpcEndpoint, RpcEndpoint] {
   return [make(left, right), make(right, left)];
 }
 
-function connect(service: Service | Promise<Service> = new Impl()) {
-  const [clientEnd, serverEnd] = pair();
-  serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count', 'take', 'wait']);
-  return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count', 'take', 'wait']);
+/** The error that `call` rejects with; a call that resolves fails the test. */
+const rejection = (call: Promise<unknown>): Promise<Error> =>
+  call.then(
+    () => {
+      throw new Error('the call was answered');
+    },
+    (e: unknown) => e as Error,
+  );
+
+function connect(service: Service | Promise<Service> = new Impl(), serving?: RpcServing, refuse?: () => unknown) {
+  const [clientEnd, serverEnd] = pair(refuse);
+  serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count', 'take', 'wait', 'answer', 'step'], serving);
+  return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count', 'take', 'wait', 'answer', 'step']);
 }
 
 describe('rpc', () => {
@@ -98,6 +137,62 @@ describe('rpc', () => {
         .fail()
         .catch((e: unknown) => e as Error);
       expect([error.name, error.message]).toEqual(['Error', 'an error without a message']);
+    }
+  });
+
+  // Line WPUB-DB-READ (2026-12-22): in Chromium the record table of 9 million reads of 150 nt could not be sent to the page,
+  // whose card showed the browser's error ("This input cannot be read: Failed to execute 'postMessage' on
+  // 'DedicatedWorkerGlobalScope': Data cannot be cloned, out of memory.").
+  it('fails a call whose answer the browser has no memory to send with the failure of the served side, or its own', async () => {
+    const failed = (call: Promise<unknown>) => call.then(
+      () => 'answered',
+      (e: unknown) => [(e as Error).name, (e as Error).message],
+    );
+    const own = ['AnswerMemoryError', 'The browser had no memory to pass this answer to the page.'];
+    expect(await failed(connect().answer(TOO_BIG))).toEqual(own);
+    expect(await failed(connect().step(TOO_BIG, () => undefined))).toEqual(own);
+    // The served side names it for its methods, and leaves the others to the channel's words.
+    const causes: unknown[] = [];
+    const memory = (method: string, cause: unknown) => {
+      causes.push(cause);
+      return method === 'answer' ? Object.assign(new Error('This input needs more memory.'), { name: 'InputMemoryError' }) : undefined;
+    };
+    const named = ['InputMemoryError', 'This input needs more memory.'];
+    expect(await failed(connect(new Impl(), { memory }).answer(TOO_BIG))).toEqual(named);
+    expect(await failed(connect(new Impl(), { memory }).step(TOO_BIG, () => undefined))).toEqual(own);
+    expect(causes.map((cause) => (cause as Error).name)).toEqual(['DataCloneError', 'DataCloneError']);
+    // A RangeError, and the string that SpiderMonkey throws when its memory is full, are wants of memory as well.
+    for (const refuse of [() => new RangeError('Array buffer allocation failed'), () => 'out of memory']) {
+      expect(await failed(connect(new Impl(), { memory }, refuse).answer(TOO_BIG))).toEqual(named);
+    }
+    // An answer that can be sent is not touched; nor is the method's own failure.
+    expect(await connect(new Impl(), { memory }).answer('small')).toBe('small');
+    expect(await failed(connect(new Impl(), { memory }).fail())).toEqual(['StorageFullError', 'Not enough temporary storage']);
+  });
+
+  it('fails a call whose answer cannot be cloned at all with the browser\'s error, not as a want of memory', async () => {
+    const memory = () => new Error('no memory');
+    const error = await rejection(connect(new Impl(), { memory }).answer('a function'));
+    expect(error.name).toBe('DataCloneError');
+    expect(error.message).toMatch(/could not be cloned/);
+    // The same failure of an update, which the method wrapped in its own.
+    const refused = () => new DOMException('function () {} could not be cloned.', 'DataCloneError');
+    const update = await rejection(connect(new Impl(), { memory }, refused).step(TOO_BIG, () => undefined));
+    expect([update.name, update.message]).toEqual(['DataCloneError', 'function () {} could not be cloned.']);
+  });
+
+  it('tells a want of memory from other failures to send', () => {
+    for (const error of [CHROMIUM_CLONE_MEMORY(), new RangeError('Invalid array length'), 'out of memory', new Error('Out of memory')]) {
+      expect(isMemoryFailure(error)).toBe(true);
+    }
+    for (const error of [
+      new DOMException('function () {} could not be cloned.', 'DataCloneError'),
+      new DOMException('An ArrayBuffer is detached and could not be cloned.', 'DataCloneError'),
+      new DOMException('The object could not be cloned.', 'DataCloneError'),
+      new TypeError('memory'),
+      undefined,
+    ]) {
+      expect(isMemoryFailure(error)).toBe(false);
     }
   });
 

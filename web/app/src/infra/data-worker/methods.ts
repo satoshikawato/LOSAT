@@ -6,10 +6,14 @@
 import type { EngineControl, ToolControl } from 'losat';
 import type { RunOutputMessage, WholeFileInflater } from 'losat/ports';
 import type { CountsStore } from '../../ports/counts';
-import type { DataGateway } from '../../ports/data';
+import type { DataGateway, DatasetStore } from '../../ports/data';
 import type { ExampleStore } from '../../ports/example';
 
-export const DATA_GATEWAY_METHODS = [
+/**
+ * The methods of the inputs (DatasetStore). An answer of theirs that the browser has no memory to send to the page is the
+ * input's want of memory, InputMemoryError, as their port says (serve.ts).
+ */
+export const DATASET_STORE_METHODS = [
   'addSource',
   'indexSource',
   'reviseDataset',
@@ -18,6 +22,14 @@ export const DATA_GATEWAY_METHODS = [
   'previewSource',
   'previewFile',
   'dropSource',
+] as const satisfies readonly (keyof DatasetStore)[];
+
+type MissingInputMethod = Exclude<keyof DatasetStore, (typeof DATASET_STORE_METHODS)[number]>;
+const completeInputs: [MissingInputMethod] extends [never] ? true : MissingInputMethod = true;
+void completeInputs;
+
+export const DATA_GATEWAY_METHODS = [
+  ...DATASET_STORE_METHODS,
   'openRun',
   'commitRun',
   'discardRun',

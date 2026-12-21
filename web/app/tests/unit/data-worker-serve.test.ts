@@ -32,6 +32,7 @@ import { rpcClient, type RpcEndpoint } from '../../src/infra/data-worker/rpc';
 import { serveDataWorker, type DataWorkerParts } from '../../src/infra/data-worker/serve';
 import { NO_COUNTS, NO_EXAMPLES, sessionParts } from '../../src/infra/data-worker/session-parts';
 import type { CountsStore } from '../../src/ports/counts';
+import { isInputTooLarge } from '../../src/ports/data';
 import type { ExampleStore } from '../../src/ports/example';
 import { NodeInflater } from './support/node-inflater';
 
@@ -60,15 +61,35 @@ function track(promise: Promise<unknown>): { settled: boolean } {
   return state;
 }
 
+/** The error that `call` rejects with; a call that resolves fails the test. */
+const rejection = (call: Promise<unknown>): Promise<Error> =>
+  call.then(
+    () => {
+      throw new Error('the call was answered');
+    },
+    (e: unknown) => e as Error,
+  );
+
 /** Lets every message and continuation that is due run: the page's and the worker's ends post with a microtask between. */
 const turns = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-/** The page's and the worker's ends of a worker, wired asynchronously with structuredClone and transfer (rpc.test.ts). */
-function pair(): [RpcEndpoint, RpcEndpoint] {
+/**
+ * The page's and the worker's ends of a worker, wired asynchronously with structuredClone and transfer (rpc.test.ts). The
+ * post of a result that `refused` picks throws what Chromium threw for the record table of 9 million reads (line
+ * WPUB-DB-READ, 2026-12-22).
+ */
+function pair(refused: (value: unknown) => boolean = () => false): [RpcEndpoint, RpcEndpoint] {
   const left = new EventTarget();
   const right = new EventTarget();
   const make = (self: EventTarget, peer: EventTarget): RpcEndpoint => ({
     postMessage: (message, transfer) => {
+      const { value } = message as { value?: unknown };
+      if (value !== undefined && refused(value)) {
+        throw new DOMException(
+          "Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': Data cannot be cloned, out of memory.",
+          'DataCloneError',
+        );
+      }
       const cloned = structuredClone(message, { transfer });
       queueMicrotask(() => peer.dispatchEvent(new MessageEvent('message', { data: cloned })));
     },
@@ -116,9 +137,13 @@ function slowOpfs(root: Promise<void>) {
  * client of it. `stores` are what examples/ and windowmasker/ open as, once the session has reached the storage (stores
  * that keep nothing by default).
  */
-function connect(start: DataSessionStart, stores: { readonly examples?: ExampleStore; readonly counts?: CountsStore } = {}) {
+function connect(
+  start: DataSessionStart,
+  stores: { readonly examples?: ExampleStore; readonly counts?: CountsStore } = {},
+  refused?: (value: unknown) => boolean,
+) {
   let token = 0;
-  const [page, worker] = pair();
+  const [page, worker] = pair(refused);
   const described: string[] = [];
   const control = {
     describe: async (program: string) => {
@@ -219,6 +244,25 @@ describe('the Data worker while the storage opens', () => {
     await client.commitRun('run-1');
     expect(decoder.decode(await client.readOutput('run-1', 6))).toBe('first second');
     expect((await client.storageInfo()).sessionBytes).toBe(12);
+  });
+
+  // Line WPUB-DB-READ (2026-12-22): Chromium could not send the record table of 9 million reads to the page, whose card
+  // said "This input cannot be read: Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': Data cannot be cloned,
+  // out of memory." It is the input's want of memory, whose card says so in LOSAT's words and offers to make a database.
+  it('fails an input\'s call whose answer the browser has no memory to send with InputMemoryError, and another call in LOSAT\'s words', async () => {
+    const { opfs } = slowOpfs(Promise.resolve());
+    const refused = (value: unknown) =>
+      typeof value === 'object' && value !== null && ('records' in value || (value as { program?: unknown }).program === 'blastn');
+    const { client } = connect(beginDataSession({ token: 'tab', locks, opfs }), {}, refused);
+    const source = await client.addSource(new File([THREE], 'three.fa'));
+    const error = await rejection(client.indexSource(source.sourceId, NUCLEOTIDE));
+    expect([error.name, error.message]).toEqual(['InputMemoryError', 'This input needs more memory than the browser can give.']);
+    expect(isInputTooLarge(error)).toBe(true);
+    const describe = await rejection(client.describe('blastn'));
+    expect([describe.name, describe.message]).toEqual(['AnswerMemoryError', 'The browser had no memory to pass this answer to the page.']);
+    expect(isInputTooLarge(describe)).toBe(false);
+    // The worker goes on: an answer that can be sent is.
+    expect(await client.describe('blastp')).toEqual({ program: 'blastp' });
   });
 
   it('reads a source while a refused storage is tried, then says that results are kept in memory, as before', async () => {

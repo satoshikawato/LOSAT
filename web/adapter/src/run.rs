@@ -908,17 +908,25 @@ enum Next {
 /// as on the command line; without (`validate`, whose start keeps no file) they stay in the error,
 /// the report as the command line writes it without `-logfile`, so that the form names the
 /// refused fields.
+///
+/// An argv that imports a search strategy goes on as the command line's run of the import
+/// (`losat::web_adapter::import_before_inputs`): the import's warnings, the thread count,
+/// `-query_loc`, the formatting handler's errors of `-outfmt` and its warnings, before the database
+/// arguments. `lines` gets the warnings, which the command line has written before any error from
+/// there on: a run that goes on writes them itself, a run that ends here writes them to its messages
+/// (`run_started`), and `validate` puts them in front of its error (`after_lines`).
 fn started_command(
     words: &[&str],
     started: &mut CallerStart,
     run_files: &RunFiles,
     to_log: bool,
+    lines: &mut Vec<u8>,
 ) -> Result<Next, String> {
     if let Some(text) = started.version() {
         return Ok(Next::Prints(text.to_string()));
     }
     let logged = to_log.then_some(&mut *started);
-    let (program, command, imported) = match parse_printing(words, logged)? {
+    let (program, mut command, imported) = match parse_printing(words, logged)? {
         Parsed::Prints(text) => return Ok(Next::Prints(text)),
         Parsed::Command(program, command, supplied) => (program, *command, supplied.is_some()),
     };
@@ -931,8 +939,57 @@ fn started_command(
     // leaves it empty (the receiver gets the file when it is dropped).
     let strategy = losat::web_adapter::open_strategy_file(&command, run_files)
         .map_err(|error| format!("{error:#}"))?;
+    if imported {
+        let outfmt = outfmt_of(&mut command).clone();
+        losat::web_adapter::import_before_inputs(
+            &command,
+            &[outfmt.as_encoded_bytes()],
+            lines,
+            || Ok(()),
+        )
+        .map_err(|error| format!("{error:#}"))?;
+    }
     read_outfmt(words, program, command, imported)
         .map(|parsed| Next::Search(Box::new(parsed), strategy))
+}
+
+/// The error `error` of the command line after the warnings `lines` that it wrote before
+/// (`started_command`), as the two come on its standard error: for an entry that has no stream of
+/// messages. LOSAT's own error, which has no line end, comes as the command line writes it.
+fn after_lines(lines: &[u8], error: String) -> String {
+    if lines.is_empty() {
+        return error;
+    }
+    let lines = String::from_utf8_lossy(lines);
+    match error.ends_with('\n') {
+        true => format!("{lines}{error}"),
+        false => format!("{lines}Error: {error}\n"),
+    }
+}
+
+/// The error `error` of the inputs of a run of the arguments `command` (`store::register_inputs`,
+/// without its line end) as the command line gives it. The run of an imported strategy has written
+/// the warnings of `started_command` before it reads the subjects, and those of the options that the
+/// strategy replaces before it reads the queries (`query`:
+/// `losat::web_adapter::import_after_database`); an error that ends it before it reads the input is
+/// its error. The error as it is for other arguments.
+pub fn input_error(command: &Commands, query: bool, error: String) -> String {
+    let mut lines = Vec::new();
+    let outfmt = outfmt_of(&mut command.clone()).clone();
+    let mut read = losat::web_adapter::import_before_inputs(
+        command,
+        &[outfmt.as_encoded_bytes()],
+        &mut lines,
+        || Ok(()),
+    );
+    if query && read.is_ok() {
+        read = losat::web_adapter::import_after_database(command, &mut lines);
+    }
+    let error = match read {
+        Ok(()) => error,
+        Err(earlier) => format!("{earlier:#}").trim_end_matches('\n').to_string(),
+    };
+    format!("{}{error}", String::from_utf8_lossy(&lines))
 }
 
 /// A receiver of the files of a run that keeps none (`validate`, which emits nothing, and the other
@@ -1114,7 +1171,6 @@ pub fn validate_with(
     words: &[&str],
     known: &mut dyn FnMut(Validation),
 ) -> Result<Validation, String> {
-    use losat::web_adapter::{parse_optional_range, RangeRole};
     let registry = crate::files::registry_files();
     let run_names = search_run_files(words, &registry);
     let no_files = RunFiles::receiver(Arc::new(NoFiles(run_names)));
@@ -1137,8 +1193,10 @@ pub fn validate_with(
             parse_deflines,
         });
     }
-    let next = started_command(words, &mut started, &no_files, false)?;
-    let (program, command, requested) = match next {
+    let mut lines = Vec::new();
+    let next = started_command(words, &mut started, &no_files, false, &mut lines)
+        .map_err(|error| after_lines(&lines, error))?;
+    let parsed = match next {
         Next::Search(parsed, _) => *parsed,
         // A run that prints reads no input; the command line prints before it refuses settings.
         Next::Prints(_) => {
@@ -1156,8 +1214,25 @@ pub fn validate_with(
             })
         }
     };
-    let custom = requested.custom.as_deref();
     let settings = started.settings()?;
+    check_arguments(parsed, settings, &mut lines).map_err(|error| after_lines(&lines, error))?;
+    Ok(Validation {
+        data_loaders: settings.data_loaders,
+        parse_deflines,
+    })
+}
+
+/// `validate`'s checks of the arguments after `-outfmt` (`started_command`). The run of an imported
+/// strategy reads `-subject_loc` with its database arguments, before its other options, and then
+/// writes the warnings of the options that the strategy replaces
+/// (`losat::web_adapter::import_after_database`), which `lines` gets.
+fn check_arguments(
+    (program, command, requested): (Program, Commands, Requested),
+    settings: &ApplicationSettings,
+    lines: &mut Vec<u8>,
+) -> Result<(), String> {
+    use losat::web_adapter::{parse_optional_range, RangeRole};
+    let custom = requested.custom.as_deref();
     // The ranges' syntax, in NCBI's order: the subject range where the subjects are read
     // (before the other option handlers), the query range with the query options (the
     // engine's option checks read it). Whether a range fits the records is checked by
@@ -1165,6 +1240,18 @@ pub fn validate_with(
     let subject_range = |subject_loc: Option<&std::ffi::OsStr>| {
         parse_optional_range(subject_loc, RangeRole::Subject).map(|_| ())
     };
+    if losat::web_adapter::strategy_file_name(&command).is_some() {
+        subject_range(match &command {
+            Commands::Blastp(a) => a.subject_loc.as_deref(),
+            Commands::Tblastn(a) => a.subject_loc.as_deref(),
+            Commands::Blastn(a) => a.subject_loc.as_deref(),
+            Commands::Tblastx(a) => a.subject_loc.as_deref(),
+            Commands::Blastx(a) => a.subject_loc.as_deref(),
+            _ => None,
+        })
+        .and_then(|()| losat::web_adapter::import_after_database(&command, lines))
+        .map_err(|error| format!("{error:#}"))?;
+    }
     let groups = search_groups(&outputs(program, &requested), &command);
     let own = &groups[own_search(&groups)];
     let custom_check = || custom_handler_check(program, custom);
@@ -1245,10 +1332,7 @@ pub fn validate_with(
         }
         _ => {}
     }
-    Ok(Validation {
-        data_loaders: settings.data_loaders,
-        parse_deflines,
-    })
+    Ok(())
 }
 
 /// NCBI's formatting handler's check of the argv's own `-outfmt` (a custom delimiter that a field
@@ -2626,7 +2710,16 @@ fn run_started(
     // Where the messages written to the sink end up, which the host is told first (stream 10; line
     // WQA's sweep, D7, 2026-11-20).
     crate::emit::messages(crate::emit::place(started.messages_place()));
-    let (parsed, strategy) = match started_command(words, started, run_files, true)? {
+    let mut lines = Vec::new();
+    let next = match started_command(words, started, run_files, true, &mut lines) {
+        Ok(next) => next,
+        // The warnings that the command line's run of an import wrote before the error.
+        Err(error) => {
+            let _ = std::io::Write::write_all(&mut started.sink(diagnostics), &lines);
+            return Err(error);
+        }
+    };
+    let (parsed, strategy) = match next {
         Next::Search(parsed, strategy) => (*parsed, strategy),
         // The command line's text on the stream of its standard output (line WQA's D14,
         // 2026-11-20); no search.

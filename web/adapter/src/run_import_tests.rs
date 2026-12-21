@@ -98,6 +98,112 @@ fn run_imported(
     Ok(streams)
 }
 
+/// Stream 3 of the last run (`run_imported`), which a run that failed has too.
+fn diagnostics_of_the_run() -> Vec<u8> {
+    crate::emit::EMITTED.with(|emitted| {
+        let emitted = emitted.borrow();
+        let own = emitted
+            .iter()
+            .filter(|(stream, _)| *stream == STREAM_DIAGNOSTICS);
+        own.flat_map(|(_, bytes)| bytes.iter().copied()).collect()
+    })
+}
+
+/// The rows `O.*` whose names `keep` takes, the name, the argv and NCBI's
+/// standard error.
+fn order_rows(keep: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>, String)> {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let rows = table
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<&str>>());
+    rows.filter(|cells| cells[0].starts_with("O.") && keep(cells[0]))
+        .map(|cells| {
+            let words = cells[2].split(' ').map(str::to_string);
+            (
+                cells[0].to_string(),
+                std::iter::once(cells[1].to_string()).chain(words).collect(),
+                String::from_utf8(frozen(cells[5])).unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// An error of the arguments of a run that imports a strategy comes in the order of
+/// `SetOptionsForSavedStrategy` and after what NCBI's program has written by then (the import's
+/// warnings, the formatting handler's, those of the options that the strategy replaces), against
+/// NCBI BLAST+ 2.17.0's standard error of the same argv: `validate` has all of it in its error, and
+/// a run has the warnings on stream 3 and the error alone.
+#[test]
+fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
+    let rows = order_rows(|name| {
+        !name.contains("out")
+            && [
+                ".sub.fmt99",
+                ".only.fmt99",
+                ".queryloc.fmt99",
+                ".queryloc.noquery.f11",
+            ]
+            .iter()
+            .any(|end| name.ends_with(end))
+            || name.starts_with("O.blastn.db.only.useidx.")
+    });
+    assert_eq!(
+        rows.len(),
+        22,
+        "four rows of each program, two of -use_index"
+    );
+    let mut failed = Vec::new();
+    for (name, words, expected) in rows {
+        let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+        let handle = register_strategy("order.ss", &std::fs::read(file).unwrap());
+        let words: Vec<&str> = words
+            .iter()
+            .enumerate()
+            .map(|(at, word)| if at == 2 { "order.ss" } else { word.as_str() })
+            .collect();
+        let validated = crate::run::validate(&words).err();
+        if validated.as_deref() != Some(expected.as_str()) {
+            failed.push(format!("{name}: validate: {validated:?}, not {expected:?}"));
+        }
+        // The rows of the arguments before the inputs; a database is not read here.
+        if !name.contains(".db.") {
+            crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+            let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]).err();
+            let written = String::from_utf8(diagnostics_of_the_run()).unwrap();
+            let whole = format!("{written}{}", run.as_deref().unwrap_or("no error"));
+            if whole != expected || run.is_some_and(|error| error.starts_with("Warning")) {
+                failed.push(format!("{name}: run: {whole:?}, not {expected:?}"));
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The error of a subject input without records comes after the warnings that NCBI's program writes
+/// before it reads the subjects: those of the rows whose `-subject` is a missing file.
+#[test]
+fn an_error_of_the_subjects_comes_after_the_warnings_before_it() {
+    let rows = order_rows(|name| name.ends_with(".sub.descriptions.nosubject"));
+    assert_eq!(rows.len(), 5, "a row of each program");
+    let empty = losat::web_adapter::losat_bytes(b"BLAST engine error: Empty CBlastQueryVector");
+    let empty = String::from_utf8(empty.into_owned()).unwrap();
+    for (name, words, expected) in rows {
+        let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+        let handle = register_strategy("subjects.ss", &std::fs::read(file).unwrap());
+        let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+        words[2] = "subjects.ss";
+        let warnings: String = expected
+            .split_inclusive('\n')
+            .take_while(|line| line.starts_with("Warning: ["))
+            .collect();
+        assert!(warnings.contains("num_descriptions"), "{name}: {warnings}");
+        let error = crate::store::register_inputs(&words, b">q\nACGT\n", b"").unwrap_err();
+        assert_eq!(error, format!("{warnings}{empty}"), "{name}");
+        files::release(handle).unwrap();
+    }
+}
+
 #[test]
 fn a_registered_strategy_is_the_command_lines_import() {
     let rows = rows();
@@ -252,8 +358,13 @@ fn validate_takes_the_hit_list_size_of_an_imported_strategy() {
             for own in [&[][..], &["-outfmt", "6"]] {
                 let words = [&[program, "-import_search_strategy", "hitlist.ss"][..], own].concat();
                 let validated = crate::run::validate(&words).err();
-                if validated.as_deref() != Some(error) {
-                    failed.push(format!("{words:?} (HitlistSize {size}): {validated:?}"));
+                // The run's messages come before its error; `validate` has them in its error.
+                let run = run_imported(&words, b"", b"").err();
+                let before = String::from_utf8(diagnostics_of_the_run()).unwrap();
+                if run.as_deref() != Some(error) || validated != Some(format!("{before}{error}")) {
+                    failed.push(format!(
+                        "{words:?} (HitlistSize {size}): {validated:?}, {before:?} {run:?}"
+                    ));
                 }
             }
             files::release(handle).unwrap();

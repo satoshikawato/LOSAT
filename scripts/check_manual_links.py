@@ -41,10 +41,13 @@ HTML_SRC = re.compile(r"""<img\s[^>]*src=["']([^"']+)["']""", re.IGNORECASE)
 HTML_SRCSET = re.compile(r"""<source\s[^>]*srcset=["']([^"']+)["']""", re.IGNORECASE)
 HTML_HREF = re.compile(r"""<a\s[^>]*href=["']([^"']+)["']""", re.IGNORECASE)
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+LIST_MARKER = r"(?:[-*+]|[0-9]{1,9}[.)])"
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+OPENING_FENCE = re.compile(rf"^\s*(?:{LIST_MARKER}[ \t]+)*(`{{3,}}|~{{3,}})")
 INLINE_CODE = re.compile(r"`+[^`]*`+")
 QUOTE_MARKERS = re.compile(r"^(?:[ ]{0,3}>[ ]?)*")
-LIST_ITEM = re.compile(r"^([ \t]*)([-*+]|[0-9]{1,9}[.)])([ \t]+|$)")
+QUOTE_MARKERS_IN_LISTS = re.compile(rf"^(?:[ \t]*(?:{LIST_MARKER}[ \t]+)*>[ ]?)*")
+LIST_ITEM = re.compile(rf"^([ \t]*)({LIST_MARKER})([ \t]+|$)")
 HEADING_LINE = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]|$)")
 THEMATIC_BREAK = re.compile(r"^[ ]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 SETEXT_UNDERLINE = re.compile(r"^[ ]{0,3}-+[ \t]*$")
@@ -77,19 +80,24 @@ def heading_id(text: str) -> str:
 
 
 def prose_lines(text: str):
-    """(line number, line) of the lines outside fenced code blocks. A run of backticks does
-    not open a fence where the rest of its line holds a backtick (CommonMark: that line is
-    text). A fence closes at a line of its own character, at least as long as the opening
+    """(line number, line) of the lines outside fenced code blocks. A fence may open after
+    list markers on its line; it then also ends with that list item, at a line with text
+    indented less than the opening run. A run of backticks does not open a fence where the rest of its
+    line holds a backtick (CommonMark: that line is text). A fence closes at a line of its own character, at least as long as the opening
     run, with nothing after it, indented less than the opening line's indent + 4 (a line
     indented further is code; tabs count to the next multiple of 4)."""
     fence = None
     opened_at = 0
+    item_column = 0
     for number, line in enumerate(text.splitlines(), 1):
-        match = FENCE.match(line)
+        if fence and line.strip() and len(line[: -len(line.lstrip())].expandtabs(4)) < item_column:
+            fence = None
+        match = (OPENING_FENCE if fence is None else FENCE).match(line)
         indent = len(line[: match.start(1)].expandtabs(4)) if match else 0
         if fence is None:
             if match and not (match.group(1)[0] == "`" and "`" in line[match.end() :]):
                 fence, opened_at = match.group(1), indent
+                item_column = indent if line[: match.start(1)].strip() else 0
                 continue
             yield number, line
         elif (
@@ -216,28 +224,35 @@ def table_rows(text: str) -> set[int]:
     reads as indented code, a type-7 HTML block or a block nested deeper than an indent of
     3.
 
+    Block-quote markers are read in two ways, and a row that either way finds counts: at an
+    indent of 3 or less, and at any indent or after list markers. The second finds a block
+    quote in a list item; the first finds a header where GitHub keeps an indented `>` as text
+    (`Text` / `    > | A | B |` / a delimiter row of 3 cells).
+
     Not followed, so rows there are missed:
-    - A block quote that opens after a list marker on the same line.
-    - A block quote in a list item at an indent of 4 or more. Quote markers count at an
-      indent of 3 or less: read at any indent, they would miss a header that GitHub keeps
-      as paragraph text (`Text` / `    > | A | B |` / a delimiter row of 3 cells).
     - Fence lines that prose_lines reads otherwise than GFM, so that it hides lines GFM
-      shows: one inside an HTML block, one in indented code, an unclosed one in a list
-      item that GFM closes with the item, and a closing line that GFM keeps as code because
+      shows: one inside an HTML block, one in indented code, one after a list marker that
+      starts no list item (`2.` after a paragraph line), an unclosed one on a later line of
+      a list item, which GFM closes with the item, and a closing line that GFM keeps as code because
       the opening fence was indented 1 to 3 past its container's column (it is indented 4
       or more past that column, but less than the opening's indent + 4; GFM's real closing
       line then opens a fence for prose_lines)."""
     lines = list(prose_lines(text))
+    return _table_rows(lines, QUOTE_MARKERS) | _table_rows(lines, QUOTE_MARKERS_IN_LISTS)
+
+
+def _table_rows(lines: list[tuple[int, str]], quote_markers: re.Pattern[str]) -> set[int]:
+    """The rows that `table_rows` finds in these lines with one reading of quote markers."""
     found: set[int] = set()
     k = 0
     while k < len(lines):
         number, line = lines[k]
-        quote = QUOTE_MARKERS.match(line).group(0)
+        quote = quote_markers.match(line).group(0)
         depth = quote.count(">")
         raw = line[len(quote) :]
         if k + 1 < len(lines) and lines[k + 1][0] == number + 1:
             next_line = lines[k + 1][1]
-            next_quote = QUOTE_MARKERS.match(next_line).group(0)
+            next_quote = quote_markers.match(next_line).group(0)
             delimiter = next_line[len(next_quote) :]
             if (
                 next_quote.count(">") == depth
@@ -255,7 +270,7 @@ def table_rows(text: str) -> set[int]:
                 k += 2
                 while k < len(lines) and lines[k][0] == last + 1:
                     row_number, row = lines[k]
-                    row_quote = QUOTE_MARKERS.match(row).group(0)
+                    row_quote = quote_markers.match(row).group(0)
                     row_body = row[len(row_quote) :]
                     if row_quote.count(">") != depth or not row_body.strip() or _starts_block(row_body):
                         break

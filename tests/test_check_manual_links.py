@@ -230,6 +230,19 @@ class CheckManualLinks(unittest.TestCase):
         self.assertEqual(rows("```\nx\n    ```\nmore\n```\n\n" + table), {7, 8, 9})
         for closing in ("     ```", "\t```"):
             self.assertEqual(rows(f"- a\n\n  ```\n  x\n{closing}\n\n" + table), {7, 8, 9}, closing)
+        # A fence that opens after list markers; inside a fence such a line is code.
+        self.assertEqual(rows("- ```\n  x\n  ```\n\n" + table), {5, 6, 7})
+        self.assertEqual(rows("1. ```\n   x\n   ```\n\n" + table), {5, 6, 7})
+        self.assertEqual(rows("- 1. ~~~\n     x\n     ~~~\n\n" + table), {5, 6, 7})
+        self.assertEqual(rows("- ```\n  x\n      ```\n  ```\n\n" + table), {6, 7, 8})
+        self.assertEqual(rows("```\n- ```\n```\n" + table), {4, 5, 6})
+        # ... and that ends with its list item: at a line with text indented less than it.
+        self.assertEqual(rows("- ```\n  x\n\n" + table), {4, 5, 6})
+        self.assertEqual(rows("- ```\n  x\n- ```\n  y\n\n  ```\n" + table), {7, 8, 9})
+        self.assertEqual(rows("- ```\n\n\t| A |\n  |---|\n  | `a|b` |\n  ```\n"), set())
+        # A fence with no list marker on its line does not end at such a line.
+        self.assertEqual(rows("  ```\n" + table + "  ```\n"), set())
+        self.assertEqual(rows("- ```x``` is code.\n\n" + table), {3, 4, 5})
         # A header after list markers, nested ones included; `- - -` is a thematic break.
         self.assertEqual(rows("- | A | B |\n  |---|---|\n  | `a|b` | x |\n"), {1, 2, 3})
         self.assertEqual(rows("- 1. | A | B |\n     |---|---|\n     | `a|b` | x |\n"), {1, 2, 3})
@@ -292,13 +305,14 @@ class CheckManualLinks(unittest.TestCase):
         self.assertEqual(rows("<search> A | B\n---|---\n`a|b` | x\n"), {1, 2, 3})
         self.assertEqual(rows("<?>\n" + table), {2, 3, 4})
         self.assertEqual(rows("- item\n\n  > x\n\n    | A | B |\n    |---|---|\n    | `a|b` | x |\n"), {5, 6, 7})
-        # Named misses (see table_rows): a block quote in a list item at an indent of 4 or
-        # more; both renderers break the `a|b` row of each. Quote markers count at an indent
-        # of 3 or less, because at any indent they would miss the `a|b` row of the input after
-        # them: GitHub keeps `> | A | B |` there as header text and breaks the row.
-        for item in ("- a\n\n", "- a\n  - b\n\n"):
-            self.assertEqual(rows(item + "    > | A | B |\n    > |---|---|\n    > | `a|b` | x |\n"), set(), item)
-        self.assertEqual(rows("- a\n\n\t> | A | B |\n\t> |---|---|\n\t> | `a|b` | x |\n"), set())
+        # A block quote in a list item, at an indent of 4 or more or after the list marker.
+        quoted = "    > | A | B |\n    > |---|---|\n    > | `a|b` | x |\n"
+        self.assertEqual(rows("- a\n\n" + quoted), {3, 4, 5})
+        self.assertEqual(rows("- a\n  - b\n\n" + quoted), {4, 5, 6})
+        self.assertEqual(rows("- a\n\n\t> | A | B |\n\t> |---|---|\n\t> | `a|b` | x |\n"), {3, 4, 5})
+        self.assertEqual(rows("- > | A | B |\n  > |---|---|\n  > | `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows("- 1. > | A | B |\n     > |---|---|\n     > | `a|b` | x |\n"), {1, 2, 3})
+        # ... and a header where GitHub keeps the indented `>` as text: both readings count.
         self.assertEqual(rows("Text\n    > | A | B |\n|---|---|---|\n| `a|b` | x | y |\n"), {2, 3, 4})
 
     def test_table_row_pipe_check_in_repo_and_package_readmes(self):

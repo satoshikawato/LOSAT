@@ -4,11 +4,14 @@
 // serial one) and 0.9-1.2 s (the threaded one), and the page did not answer meanwhile; loaded in a worker, 0.2-0.5 s, the
 // time WebKit's main thread takes to hand the file's bytes to the worker (line NP WW4k, 2026-11-29, WW/ww4k/probe). Each
 // module has a loader worker of its own: on one page served from the machine itself, one worker loading both made both
-// ready later in Chromium and WebKit than two (probe 5). A loader starts when its module is asked for and ends with its
-// answer.
+// ready later in Chromium and WebKit than two (probe 5). A loader starts when its module is asked for, after a loader that is
+// still starting, and ends with its answer.
 import { UnavailableError } from '../../ports/engine.js';
 import type { ReactorAsset } from '../reactor/assets.js';
 import type { LoaderAnswer, LoaderCommand, ModuleSource } from './protocol.js';
+
+/** Settles when the script of the loader that was started last runs or cannot; undefined when no loader is starting. */
+let starting: Promise<void> | undefined;
 
 /**
  * Loads `asset` in a new loader worker, which ends with its answer: the compiled module; the asset itself where the browser
@@ -16,10 +19,33 @@ import type { LoaderAnswer, LoaderCommand, ModuleSource } from './protocol.js';
  * compiles it); or the loader's error, an UnavailableError again where it was one (a file that could not be downloaded or is
  * not this release's). A loader whose script cannot be loaded fails with `notStarted`, as an UnavailableError; a
  * `createWorker` that throws fails with its own error.
+ *
+ * Loaders start one after the other: each once the script of the one before it runs. In WebKit the second of two workers that
+ * start together from one script has no service worker (`navigator.serviceWorker.controller` is null in it), and its requests
+ * go to the network. LOSAT Web, kept for use without one, then could not load the second of two modules asked for together: a
+ * search on several threads waited for a network that did not answer (offline.spec.ts, Playwright's WebKit, 2026-12-21).
  */
-export function loadInWorker(asset: ReactorAsset, notStarted: string, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
+export async function loadInWorker(asset: ReactorAsset, notStarted: string, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
+  const before = starting;
+  let settle!: () => void;
+  const mine = new Promise<void>((resolve) => (settle = resolve));
+  starting = mine;
+  const started = (): void => {
+    if (starting === mine) starting = undefined;
+    settle();
+  };
+  if (before !== undefined) await before;
+  try {
+    return await answerOf(createWorker(), asset, notStarted, started);
+  } finally {
+    // Also where the script could not be loaded: it holds no other loader back.
+    started();
+  }
+}
+
+/** What `worker` answers to `asset`; `started` is called when its script runs. */
+function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, started: () => void): Promise<ModuleSource> {
   return new Promise<ModuleSource>((resolve, reject) => {
-    const worker = createWorker();
     const end = (): void => {
       worker.onmessage = null;
       worker.onerror = null;
@@ -27,8 +53,9 @@ export function loadInWorker(asset: ReactorAsset, notStarted: string, createWork
       worker.terminate();
     };
     worker.onmessage = (event: MessageEvent<LoaderAnswer>) => {
-      end();
       const answer = event.data;
+      if (answer.type === 'started') return started();
+      end();
       if (answer.type === 'loaded') resolve({ module: answer.module, artifact: answer.artifact });
       else if (answer.type === 'checked') resolve({ asset });
       else reject(answer.name === 'UnavailableError' ? new UnavailableError(answer.message) : new Error(answer.message));

@@ -1247,11 +1247,16 @@ pub fn run_local(
         .map(|handle| outputs.with_archive_outfmt(handle));
     }
     let archive = args.archive.clone();
+    let import = args.import.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input() && args.in_pssm.is_none();
-    outputs.run_records(strategy.as_ref(), archive.as_ref(), no_query, |outputs| {
-        run_local_formats(args, query_records, query_end, subject_records, outputs)
-    })
+    outputs.run_records(
+        import.as_ref(),
+        strategy.as_ref(),
+        archive.as_ref(),
+        no_query,
+        |outputs| run_local_formats(args, query_records, query_end, subject_records, outputs),
+    )
 }
 
 /// Each requested format as NCBI parses `-outfmt` before its option handlers run, and LOSAT's
@@ -1375,11 +1380,16 @@ fn search_formats_database(
     .map(|handle| outputs.with_archive_outfmt(handle));
     crate::utils::threading::validate_threads(args.num_threads)?;
     let archive = args.archive.clone();
+    let import = args.import.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input() && args.in_pssm.is_none();
-    outputs.run_records(strategy.as_ref(), archive.as_ref(), no_query, |outputs| {
-        search_database(args, query_records, query_end, settings, outputs)
-    })
+    outputs.run_records(
+        import.as_ref(),
+        strategy.as_ref(),
+        archive.as_ref(),
+        no_query,
+        |outputs| search_database(args, query_records, query_end, settings, outputs),
+    )
 }
 
 /// `run_local_database` from the taxid or seqid list on.

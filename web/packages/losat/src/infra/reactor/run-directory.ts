@@ -62,6 +62,7 @@
 // folders from it, in the same order.
 import { isInstanceOf } from '../../domain/failure.js';
 import type { DirectoryFile } from '../../domain/run-files.js';
+import type { InputShare } from './input-share.js';
 import { KeptStore, makeStore, type PiecePut, type PieceRead } from './kept-store.js';
 
 export { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES } from './kept-store.js';
@@ -307,6 +308,8 @@ export class RunDirectory {
   /** The bytes that the run's reads took from the user's files (`readBase`): the run's store, one for its threads (`take`). */
   private store: KeptStore | undefined;
   private storeBuffer: ArrayBuffer | SharedArrayBuffer | undefined;
+  /** Where the run's reads of its input are counted (`open`); undefined for a run whose share is not asked. */
+  private share: InputShare | undefined;
 
   /**
    * @param table the table of descriptors (`TABLE_BYTES`), a SharedArrayBuffer that every thread of the threaded
@@ -367,9 +370,13 @@ export class RunDirectory {
    * of the instance runs; `open([])` once the run has ended keeps nothing). Two files of one path are an error. `writable` makes it a tool run's directory, which only an instance of its own table (the
    * serial one) may have. `blastdb`: the `BLASTDB` of the run's command (`blastdb`), folders of `files`; none without it.
    * `threads`: the run's threads (its `-num_threads` on the threaded instance), each of which takes a place in the store; 1
-   * without it.
+   * without it. `share`: the share of the run's input that it has read (input-share.ts), which the reads of this directory
+   * are told to (a tool's run: the reads of a search's other threads do not come here).
    */
-  open(files: readonly DirectoryFile[], options: { readonly writable?: boolean; readonly blastdb?: string; readonly threads?: number } = {}): void {
+  open(
+    files: readonly DirectoryFile[],
+    options: { readonly writable?: boolean; readonly blastdb?: string; readonly threads?: number; readonly share?: InputShare } = {},
+  ): void {
     const writable = options.writable === true;
     const shared = typeof SharedArrayBuffer === 'function' && this.table instanceof SharedArrayBuffer;
     if (writable && shared) {
@@ -377,6 +384,7 @@ export class RunDirectory {
     }
     this.take(files, files.length === 0 ? undefined : makeStore(options.threads ?? 1, shared));
     this.searchFolders = options.blastdb;
+    this.share = options.share;
     this.writable = writable;
     this.slots.fill(0);
     this.positions.fill(0n);
@@ -734,6 +742,7 @@ export class RunDirectory {
           done += part;
         }
       });
+      this.share?.took(node.id, Number(offset), Number(offset) + length);
       return length;
     };
     /** Writes the vectors of `iovs` into `node` from `offset`; returns the count, or an errno past the largest file. */

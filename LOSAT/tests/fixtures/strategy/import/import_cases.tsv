@@ -4,7 +4,8 @@
 # (remaining-gaps-20261112/F/f2/tools/freeze_import.py; the rows of fix round 3, freeze_b3.py: the SAM
 # documents without the CL tag of their @PG line; the C.*.f6sci rows of line RG-F item F2f: the
 # taxonomy warning of another program's strategy, whose prefix names the running application, probe
-# of 2026-11-27).
+# of 2026-11-27; the rows I.*.own.f11 and B.blastn.db.useidx_name.f11: archives of runs whose command line
+# overrides the strategy's inputs or index options, official build, frozen 2026-12-21).
 name	program	args	rc	out	err
 I.blastn.db.alone	blastn	-import_search_strategy {ss}/blastn.db.ss	0	18d4dad5d024ef63	c7d9e175b47ef7bc
 I.blastn.db.q2	blastn	-import_search_strategy {ss}/blastn.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna	0	d3756404cf373675	5fb617f6dbc5f542
@@ -827,3 +828,14 @@ S4.blastx.window_neg40.dbhard_ov.nt4	blastx	-import_search_strategy {ss}/s3.blas
 S3.a.blastn_WindowMaskerTaxId_0.f11	blastn	-import_search_strategy {ss}/s3a.blastn_WindowMaskerTaxId_0.ss -outfmt 11	0	8b4eae644302513a	c7d9e175b47ef7bc
 S1.blastn.useidx_force_noname	blastn	-import_search_strategy {ss}/blastn.useidx_force_noname.ss	0	18d4dad5d024ef63	e2db628c75015f11
 S1.blastn.useidx_force_noname.f11	blastn	-import_search_strategy {ss}/blastn.useidx_force_noname.ss -outfmt 11	0	9081646df545c6ae	e2db628c75015f11
+I.blastn.sub.own.f11	blastn	-import_search_strategy {ss}/blastn.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject tests/fasta/outfmt11/arch_s.fna -outfmt 11	0	de6b82327c018e0d	c0a405cb6e8a7677
+I.blastp.sub.own.f11	blastp	-import_search_strategy {ss}/blastp.sub.ss -query tests/fixtures/strategy/import/in/q2_p.faa -subject tests/fasta/outfmt11/arch_bp_s.faa -outfmt 11	0	4dd6e584c618ef0b	c1ee7c3d9a553a89
+I.blastx.sub.own.f11	blastx	-import_search_strategy {ss}/blastx.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject tests/fasta/outfmt11/arch_bx_s.faa -outfmt 11	0	651f46fa015e1638	4a2ba7757209e10f
+I.tblastn.sub.own.f11	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -query tests/fixtures/strategy/import/in/q2_p.faa -subject tests/fasta/outfmt11/arch_tbn_s.fna -outfmt 11	0	3da1833eebddd768	3ed51827a0742b94
+I.tblastx.sub.own.f11	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject tests/fasta/outfmt11/arch_tbx_s.fna -outfmt 11	0	20ef9c2c748230d7	a73798d5f13086b8
+I.blastn.db.own.f11	blastn	-import_search_strategy {ss}/blastn.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna -outfmt 11	0	641ad999c32a6302	5fb617f6dbc5f542
+I.blastp.db.own.f11	blastp	-import_search_strategy {ss}/blastp.db.ss -query tests/fixtures/strategy/import/in/q2_p.faa -outfmt 11	0	932bea74e1043e09	e5bce639ec191b67
+I.blastx.db.own.f11	blastx	-import_search_strategy {ss}/blastx.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna -outfmt 11	0	50ab6b936491d743	01b1558f30b210a5
+I.tblastn.db.own.f11	tblastn	-import_search_strategy {ss}/tblastn.db.ss -query tests/fixtures/strategy/import/in/q2_p.faa -outfmt 11	0	3bd04b720fb3be97	e79afac1ff651fcf
+I.tblastx.db.own.f11	tblastx	-import_search_strategy {ss}/tblastx.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna -outfmt 11	0	e022f5bff7c7348a	4060005c2ddb4b6f
+B.blastn.db.useidx_name.f11	blastn	-import_search_strategy {ss}/blastn.db.ss -use_index true -index_name nosuch -outfmt 11	0	f6897db4d90841b0	1394dc56e87c1370

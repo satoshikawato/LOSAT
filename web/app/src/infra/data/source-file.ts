@@ -1,6 +1,7 @@
 // The one reader of a source's file (DataService). The record table, the check and the run read the same file at different
 // times, and a file on the disk can change between them (domain/chosen-file.ts): each block of it is told apart by the digest of
 // its first reading, and a later reading that gives other bytes fails with a ChangedFileError.
+import { isInstanceOf } from 'losat';
 import { ChangedFileError } from '../../domain/chosen-file';
 
 /** How many blocks of a whole file are digested at a time (`whole`); each digest holds a copy of its block. */
@@ -105,12 +106,15 @@ export class SourceFile {
     return { bytes, same };
   }
 
-  /** The bytes of `part`. A file that was never read (`before` false) keeps the browser's reason (a folder, no permission). */
+  /**
+   * The bytes of `part`. A file that was never read (`before` false) keeps the browser's reason (a folder, no permission), and
+   * any file a RangeError: the page had no memory for the bytes, which says nothing of the file (DataService, pageMemory).
+   */
   private async read(part: Blob, before: boolean): Promise<Uint8Array> {
     try {
       return new Uint8Array(await part.arrayBuffer());
     } catch (error) {
-      throw before ? this.changed(error) : error;
+      throw before && !isInstanceOf(error, RangeError) ? this.changed(error) : error;
     }
   }
 

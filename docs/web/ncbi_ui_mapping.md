@@ -5,7 +5,7 @@
 - 作成：2026-10-10（S13b）。推奨案で進め、保守者が 2026-10-10 に承認した（計画 DW-27 の (5)。Owner-delegated、[W4b のゲート記録](../evidence/losat_web_w4b/README.md)の判断）。
 - 寄せるのは配置・節の順・言葉（見出し、欄の名前、ボタン、タブ、列、凡例）。NCBI のロゴ、NIH / NLM のヘッダーとフッター、「BLAST®」の文字、配色は写さない。LOSAT Web が NCBI のサービスに見えないようにする。
 - 値はエンジンが書いたまま示す。TS で BLAST の値を計算・整形しない（`web/AGENTS.md` 規則 1、[`results_columns.md`](results_columns.md)）。表示の分類（Graphic Summary の得点の階級、ドットプロットの identity の階級）は、エンジンの原値を区切るだけで、値を作らない。
-- 採否の語：**採る**（NCBI と同じ場所・同じ言葉）、**寄せる**（同じ場所に LOSAT の要素を置き、言葉を近づける）、**採らない**（理由を書く）、**エンジン待ち**（S13+（E2j）が値を出すまで出さない）、**後の段階**（その段階の名）。
+- 採否の語：**採る**（NCBI と同じ場所・同じ言葉）、**寄せる**（同じ場所に LOSAT の要素を置き、言葉を近づける）、**採らない**（理由を書く）、**エンジン待ち**（S13+（E2j）が値を出すまで出さない）、**画面待ち**（エンジンは値を渡している（ABI v2 の版 21、stream 15）が、まだ画面に出していない）、**後の段階**（その段階の名）。
 
 ## 参照画面
 
@@ -40,7 +40,7 @@ NCBI の 2 配列の画面は、上から program のタブ、program の一文�
 | 枠「Choose Search Set」（Database、Organism、Exclude、Entrez Query） | なし | 採らない | データベースと Taxonomy は LOSAT に無い |
 | LOSAT のレコード一覧と除外、検査の結果、「First lines」 | 各枠の中、ファイルの選択の下（`*-source-*`）。「Records」と「First lines」は閉じて出す（NCBI はファイル名だけ。保守者 2026-11-02「レコードがずらっと出てくるのいらない」、DW-34） | LOSAT だけ | 以前は 2〜20 レコードのとき「Records」が開いていた |
 | LOSAT の Combined / Separate | 各枠の中、レコード一覧の下（`*-mode`） | LOSAT だけ | |
-| （無い）Subject FASTA から DB を作るボタン | Subject が FASTA で受け入れられたとき、1 入力なら card の中（`subject-source-*-make-db`）、Combined の複数入力なら card の並びの下（`subject-make-db`）に「Make database」と「?」（Separate の複数入力には出さない）。押すと Tools と同じ `makeblastdb`（`-in` は検索の `-subject` が読む入力、`-dbtype` は mode の subject 型、`-out subject_db` は名前に空白がある時だけ）で作り、同じ subject のまま終わったら「Use as Database (-db)」の道で Database 欄に入れる。FASTA は下書きに残る。1 入力が 2,145,000,000 バイトの上限を超えた時は、FASTA として始まるファイルなら断る文の下に出し、利用者のファイルをそのまま渡す（計画 DW-62） | LOSAT だけ | 受け入れられた入力では、大きさによる出し分けや自動切り替えはしない（P3）。検索の Run details に `made by run N` を添える |
+| （無い）Subject FASTA から DB を作るボタン | Subject が FASTA で受け入れられたとき、1 入力なら card の中（`subject-source-*-make-db`）、Combined の複数入力なら card の並びの下（`subject-make-db`）に「Make database」と「?」（Separate の複数入力には出さない）。押すと Tools と同じ `makeblastdb`（`-in` は検索の `-subject` が読む入力、`-dbtype` は mode の subject 型、`-out subject_db` は名前に空白がある時だけ）で作り、同じ subject のまま終わったら「Use as Database (-db)」の道で Database 欄に入れる。FASTA は下書きに残る。1 入力が 2,145,000,000 バイトの上限を超えた時と、レコードが多すぎてメモリに入らない時は、FASTA として始まるファイルなら断る文の下に出し、利用者のファイルをそのまま（レコードを外した時は残りを）渡す（計画 DW-62） | LOSAT だけ | 受け入れられた入力では、大きさによる出し分けや自動切り替えはしない（P3）。検索の Run details に `made by run N` を添える |
 | 枠「Program Selection」：BLASTN の「Optimize for」の radio | 枠「Task Selection」（DW-32）の「Optimize for」の radio（`param-task`、各 radio は `param-task-<task>`）：Highly similar sequences (megablast)、More dissimilar sequences (discontiguous megablast)、Somewhat similar sequences (blastn)、Short sequences (blastn-short) | 寄せる | blastn-short は LOSAT が足す 4 つ目（NCBI は「Short queries」の自動調整で代える）。既定は LOSAT の CLI と同じ megablast（NCBI の 2 配列の画面の既定は blastn）。出力を CLI と比べるため |
 | BLASTP の「Algorithm」の radio（Quick BLASTP / blastp / PSI-BLAST / PHI-BLAST / DELTA-BLAST） | 「Algorithm」の radio：エンジンの blastp の task（blastp (protein-protein BLAST)、Quick BLASTP (blastp-fast)、Short sequences (blastp-short)）と「PSI-BLAST (Position-Specific Iterated BLAST)」（線 PS、PSW1）。PSI-BLAST を選ぶと program が `psiblast` になり、Query source の radio（FASTA / MSA `-in_msa` / PSSM `-in_pssm`）、Algorithm の radio の下の「Iterations」（`-num_iterations`、`param-num_iterations`）と、Algorithm parameters の中の「PSI-BLAST Parameters」の節が出る | 寄せる | task の一覧は `describe` の choices。名前の補いは表示だけ。PHI-BLAST・DELTA-BLAST は未実装 |
 | tblastn・tblastx（選ぶものが無く、枠を出さない）。blastx の画面は未取得 | BLASTX は「Algorithm」（blastx、blastx-fast）、TBLASTN は「Algorithm」（tblastn、tblastn-fast）。TBLASTX は枠を出さない | 寄せる | LOSAT の BLASTX と TBLASTN には task が 2 つある |
@@ -120,7 +120,7 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 | 「Results for」（複数 query の select） | 「Results for」：Query の一覧（`query-list`、仮想化、ID の絞り込み `query-filter`、「With hits only」`filter-hits-only`）。複数 query の Run だけ | 寄せる | 10 万 query を 1 つの select には入れられない。仮想化した一覧を同じ場所と名前で置く |
 | PSI-BLAST の iteration の切り替え（1 iteration ずつ表示） | 「Round」：Round の select（`results-round`、Round 1〜N、複数 round の PSI-BLAST Run だけ）。既定は最後の round（NCBI の report の最後の「Results from round N」）。Descriptions・Graphic Summary・Alignments・HSP 一覧・Dot Plot・query の合計は選んだ 1 round だけを示す。outfmt 0 / 6 / 7 の保存・表示は全 round を含む CLI とバイト一致 | 寄せる | HSP の ID は `(qIdx, round, rank)`（`rank` は `(query, round)` ごとに 0 から数え、ライブラリ API と揃える） |
 | 当たりの無い query：黄色の帯「No significant similarity found.」、タブが消える | 「No significant similarity found for this query.」（`results-notice` の `no-hits`）。タブは残す（Run details と Outputs は query に依らない） | 寄せる | outfmt 0 の「No hits found」と同じ事実。値は作らない |
-| 「Filter Results」：Percent Identity、E value、Query Coverage の from / to、「Filter」「Reset」 | 「Filter Results」：E value ≤、Bit score ≥、Subject ID contains、「Filter」（`filter-apply`）「Reset」（`filter-clear`） | 寄せる | Percent Identity は採らない（レコードに原値が無い、`results_columns.md`）。Query Coverage はエンジン待ち（E2j）。表示だけを変え、検索をやり直さない（ViewState の規則は変えない）。欄は「Filter」・Enter・「Reset」でだけ効き、欄から離れても効かない。効かせていない欄の文字は、ほかの絞り込み（With hits only、Find by ID）を変えても残る |
+| 「Filter Results」：Percent Identity、E value、Query Coverage の from / to、「Filter」「Reset」 | 「Filter Results」：E value ≤、Bit score ≥、Subject ID contains、「Filter」（`filter-apply`）「Reset」（`filter-clear`） | 寄せる | Percent Identity は採らない（レコードに原値が無い、`results_columns.md`）。Query Coverage は画面待ち。表示だけを変え、検索をやり直さない（ViewState の規則は変えない）。欄は「Filter」・Enter・「Reset」でだけ効き、欄から離れても効かない。効かせていない欄の文字は、ほかの絞り込み（With hits only、Find by ID）を変えても残る |
 
 ### タブと 1 ページの並び
 
@@ -137,8 +137,8 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 | 「Download」「Select columns」「Show」、「select all」と行の印、「GenBank」「Graphics」「MSA Viewer」 | なし | 採らない（Download は Outputs、行の選択は S14 で検討） | 抽出（S14）が行の選択を求めれば、その段階で足す |
 | 列 Description（リンク） | 「Description」：outfmt 0 の見出しの題（`results_columns.md`）。行を選ぶとその subject が選ばれ、Alignments・Graphic Summary・Dot Plot が従う | 寄せる | 行は 1 つのボタン（中にリンクを入れない）。選んだ subject の Alignments は同じページの下に出る |
 | 列 Scientific Name、Common Name、Taxid | なし | 採らない | ローカルの FASTA に無い |
-| 列 Max Score | E2j の前：「Score (bits)」（その subject の最初の HSP の outfmt 6 の bitscore）をこの位置に | エンジン待ち | 列名は今の意味のまま（Max Score と名乗らない） |
-| 列 Total Score、Query Cover、Per. Ident | なし | エンジン待ち（E2j） | |
+| 列 Max Score | E2j の前：「Score (bits)」（その subject の最初の HSP の outfmt 6 の bitscore）をこの位置に | 画面待ち | 列名は今の意味のまま（Max Score と名乗らない） |
+| 列 Total Score、Query Cover、Per. Ident | なし | 画面待ち | |
 | 列 E value | 「E value」（最初の HSP） | 寄せる | E2j の後は表形式の E value |
 | （無い） | 「HSPs」：HSP の数（E value の後、Length の前） | LOSAT だけ | アプリの数え上げ。E2j で Score と E value の間に Total Score・Query Cover が入っても、この列は動かない |
 | 列 Acc. Len | 「Length (nt / aa)」：Run のレコードの長さ | 寄せる | |

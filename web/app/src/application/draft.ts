@@ -102,7 +102,7 @@ import { changedFields, describedSections, formControlOf, formParameters, setFie
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
-import { INPUTS_TOO_LARGE, isInputTooLarge, type DataGateway, type RunInput, type SourceRef } from '../ports/data';
+import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type RunInput, type SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { answered, formQuestions, question, withRemedy, type FormAvailability, type Question } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
@@ -168,7 +168,7 @@ export interface SubjectForDatabase {
 
 export interface SubjectSourceForDatabase {
   readonly key: string;
-  /** The source and its record table; absent for an input of more than MAX_FASTA_BYTES, which has none (`DraftSource.tooLarge`). */
+  /** The source and its record table; absent for an input that could not be read whole, which has none (`DraftSource.tooLarge`). */
   readonly sourceId?: string;
   readonly revisionId?: string;
   readonly excluded: readonly number[];
@@ -256,9 +256,10 @@ export type SourceCheck =
   | { readonly state: 'refused'; readonly message: string; readonly record?: number }
   /**
    * The check could not run (not a verdict on the input); `unavailable` when a part of LOSAT was (UnavailableError,
-   * line WQA's sweep, D1).
+   * line WQA's sweep, D1); `tooLarge` when the engine cannot hold the input, as `DraftSource.tooLarge` of a source whose
+   * records could be read (`message` says so, and what to do): records can be left out, and makeblastdb reads it.
    */
-  | { readonly state: 'error'; readonly message: string; readonly unavailable?: true };
+  | { readonly state: 'error'; readonly message: string; readonly unavailable?: true; readonly tooLarge?: true };
 
 /** A cached record table of a source under one FASTA reader kind. */
 export interface SourceTable {
@@ -293,10 +294,12 @@ export interface DraftSource {
    */
   readonly unavailable?: true;
   /**
-   * The input holds more than MAX_FASTA_BYTES of text (`error` says so, and what to do unless `lead` does): no reader reads
-   * it, but makeblastdb does, from the file itself (subjectForDatabase).
+   * The input holds more than MAX_FASTA_BYTES of text, or its records need more memory than there is (`error` says so, and what
+   * to do unless `lead` does): no reader reads it, but makeblastdb does, from the file itself (subjectForDatabase).
    */
   readonly tooLarge?: true;
+  /** `tooLarge` by its text (MAX_FASTA_BYTES): no other reader is tried. One that there was no memory for is read again as any failed input. */
+  readonly overLimit?: true;
   /** The record table: the revision of the data layer that includes every record. */
   readonly base?: DatasetRevision;
   /** Indices of the records in `base` that runs leave out, ascending. */
@@ -471,6 +474,9 @@ const TOO_LARGE_REMEDY: Readonly<Record<InputRole, string>> = {
   query: 'Split it into smaller files.',
   subject: 'Make a BLAST database of it to search it.',
 };
+/** Why an input is too large (`isInputTooLarge`), and what to do with it unless it does not start as FASTA (`lead`), whose card says so. */
+const tooLargeText = (error: unknown, role: InputRole, lead: InputLead | undefined): string =>
+  `${failureText(error).message}${lead === undefined ? ` ${TOO_LARGE_REMEDY[role]}` : ''}`;
 const PASTE_KEY = 'paste';
 /** The suffixes by which the engine's readers inflate a file, in any case (LOSAT/src/blastinput/compressed.rs). */
 const COMPRESSED_SUFFIX = /\.(?:gz|bz2|zst)$/i;
@@ -850,7 +856,7 @@ export class SearchDraft {
     try {
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
       const { bytes } = await this.deps.runInput(revisionIds).catch((error: unknown) => {
-        throw isInputTooLarge(error) ? new Error(`${INPUTS_TOO_LARGE} ${MAKE_IN_TOOLS}`) : error;
+        throw isInputOverLimit(error) ? new Error(`${INPUTS_TOO_LARGE} ${MAKE_IN_TOOLS}`) : error;
       });
       const parts = fromOf(group) ?? [];
       const pastedAlone = group.length === 1 && group[0]!.origin === 'paste' && group[0]!.excluded.length === 0;
@@ -2517,7 +2523,7 @@ export class SearchDraft {
         return { message, short: message, unavailable };
       }
       if (source.tooLarge === true) {
-        return { message: `${where}: ${source.error}`, short: `${where} is too large to search as FASTA.` };
+        return tooLargeProblem(where, source.error ?? '');
       }
       if (source.status === 'failed') {
         return { message: `${where}: ${source.error ?? 'the input cannot be read'}`, short: `${where} cannot be read.` };
@@ -2552,7 +2558,9 @@ export class SearchDraft {
           short: `${where}: the engine refuses ${check.record === undefined ? 'this input' : 'a record'}. Exclude it or correct the input to search.`,
         };
       }
-      // A check that could not run is not the engine's verdict: the search reads the input
+      // The search holds the input as the check does, and the rest of the search beside it.
+      if (check?.state === 'error' && check.tooLarge === true) return tooLargeProblem(where, check.message);
+      // Any other check that could not run is not the engine's verdict: the search reads the input
       // with the engine again, and reports what it finds.
     }
     const record = this.regionRecord(role);
@@ -2729,7 +2737,7 @@ export class SearchDraft {
     const source = this.role(role).sources.find((s) => s.key === key);
     if (source === undefined) return Promise.resolve();
     // Too large for every reader: not read again to say the same.
-    if (source.tooLarge === true) {
+    if (source.overLimit === true) {
       this.updateSource(role, key, (s) => ({ ...s, parser }));
       return Promise.resolve();
     }
@@ -2759,6 +2767,7 @@ export class SearchDraft {
       delete (next as { check?: unknown }).check;
       delete (next as { error?: unknown }).error;
       delete (next as { unavailable?: unknown }).unavailable;
+      delete (next as { tooLarge?: unknown }).tooLarge;
       delete (next as { indexMs?: unknown }).indexMs;
       if (kept?.indexMs !== undefined) return { ...next, indexMs: kept.indexMs };
       return next;
@@ -2842,7 +2851,8 @@ export class SearchDraft {
     } catch (error) {
       if (!current()) return;
       const tooLarge = isInputTooLarge(error);
-      if (!tooLarge && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
+      const overLimit = isInputOverLimit(error);
+      if (!overLimit && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       if (tooLarge) {
         // One that does not start as FASTA (FASTQ, GenBank, a byte order mark) is neither to be split nor to become a database:
         // the card says what it is.
@@ -2850,13 +2860,13 @@ export class SearchDraft {
         if (!current()) return;
         lead = start === undefined ? undefined : inputLead(start, false);
       }
-      const remedy = tooLarge && lead === undefined ? ` ${TOO_LARGE_REMEDY[role]}` : '';
       this.updateSource(role, key, (source) => ({
         ...source,
         status: 'failed',
-        error: `${failureText(error).message}${remedy}`,
+        error: tooLarge ? tooLargeText(error, role, lead) : failureText(error).message,
         ...(isUnavailable(error) ? { unavailable: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
+        ...(overLimit ? { overLimit: true } : {}),
         ...(lead === undefined ? {} : { lead }),
       }));
     } finally {
@@ -2953,7 +2963,9 @@ export class SearchDraft {
         if (joined?.ok === true && joined.readerError !== undefined) check = { ...check, readerError: joined.readerError };
       }
     } catch (error) {
-      check = { state: 'error', message: failureText(error).message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
+      check = isInputTooLarge(error)
+        ? { state: 'error', message: tooLargeText(error, role, source.lead), tooLarge: true }
+        : { state: 'error', message: failureText(error).message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
     }
     if (
       this.generations.get(task) !== generation ||
@@ -3619,8 +3631,8 @@ export function noSequenceOf(source: DraftSource): 'none' | 'excluded' | undefin
  * input shows the engine's "Accepted" (the card's mark: checked, no reader's error, residues to search, and in Combined none that
  * cannot follow another input), one input, or several in Combined, which one search's `-subject` reads as one (in Separate each
  * input is a search of its own, which one database cannot be). No size rule: every accepted subject gets it, and so does a
- * single file that is too large to be searched as FASTA, which makeblastdb reads as the user gave it, unless it starts as
- * another format or with a byte order mark, which makeblastdb refuses.
+ * single input that is too large to be searched as FASTA, which makeblastdb reads as the user gave it (or as its records left
+ * in), unless it starts as another format or with a byte order mark, which makeblastdb refuses.
  */
 export function subjectForDatabase(state: DraftState): SubjectForDatabase | undefined {
   const { sources, mode } = state.subject;
@@ -3633,8 +3645,8 @@ export function subjectForDatabase(state: DraftState): SubjectForDatabase | unde
     source.status === 'ready' &&
     source.sourceId !== undefined &&
     source.base !== undefined &&
-    source.check?.state === 'ok' &&
-    source.check.readerError === undefined &&
+    ((source.check?.state === 'ok' && source.check.readerError === undefined) ||
+      (sources.length === 1 && source.lead === undefined && source.check?.state === 'error' && source.check.tooLarge === true)) &&
     noSequenceOf(source) === undefined &&
     !(mode === 'combined' && cannotFollow(sources, source));
   if (!sources.every(accepted) || !sources.some((source) => includedOf(source).some((record) => record.length > 0))) return undefined;
@@ -3663,6 +3675,11 @@ export function sameSubject(a: SubjectForDatabase, b: SubjectForDatabase): boole
         (source.excluded.length === other.excluded.length && source.excluded.every((index, j) => index === other.excluded[j])))
     );
   });
+}
+
+/** What stands in the way of a run whose input `where` is too large (`message`: why, and what to do). */
+function tooLargeProblem(where: string, message: string): { readonly message: string; readonly short: string } {
+  return { message: `${where}: ${message}`, short: `${where} is too large to search as FASTA.` };
 }
 
 /** Whether the sources are one file of the user's, with every record in: the bytes of the run's input are the file's own. */

@@ -20,6 +20,7 @@ import {
   HITS_STREAM,
   InputMismatchError,
   RunCancelledError,
+  SUBJECT_SCORES_STREAM,
   withRunOutputFailed,
   type EngineGateway,
   type EnginePhase,
@@ -29,6 +30,7 @@ import {
   type RunOutputSink,
   type RuntimeInfo,
   type StartResult,
+  type SubjectScores,
   type ToolEngine,
   type ToolFile,
   type ToolRunOptions,
@@ -577,6 +579,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     let out6 = `# ${FAKE_MARKER}\n`;
     let out7 = `# ${FAKE_MARKER}\n`;
     let hits = '';
+    let scores = '';
     const iterations =
       program === 'psiblast'
         ? Math.max(1, Math.min(5, Number.parseInt(optionValue(request.argv, '-num_iterations') ?? '1', 10) || 1))
@@ -598,6 +601,19 @@ export class FakeEngine implements EngineGateway, ToolEngine {
           const headingStart = length(out0);
           if (shown) out0 += heading;
           const count = 1 + ((qIdx + sIdx) % 2);
+          const first = 50 - index / 2;
+          const subjectScores: SubjectScores = {
+            q_idx: qIdx,
+            s_idx: sIdx,
+            ...(program === 'psiblast' ? { round } : {}),
+            max_score: first,
+            total_score: count === 1 ? first : 2 * first - 0.5,
+            query_cover: 50,
+            e_value: index * 1e-5,
+            percent_identity: 100,
+            text: { max_score: 'FAKE', total_score: 'FAKE', query_cover: 'FAKE', e_value: 'FAKE', percent_identity: 'FAKE' },
+          };
+          scores += `${JSON.stringify(subjectScores)}\n`;
           for (let j = 0; j < count; j++) {
             const single = program === 'blastn' && qIdx === 2 && sIdx === 0 && j === 0;
             const span = (total: number) => (single ? 1 : Math.max(1, Math.floor(total / 2)));
@@ -655,6 +671,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     // -outfmt 11 is the archive, written above.
     if (archiveOutput(request.argv) === ARCHIVE_STREAM) writer.write(ARCHIVE_STREAM, marked('11'));
     writer.write(HITS_STREAM, encoder.encode(hits));
+    writer.write(SUBJECT_SCORES_STREAM, encoder.encode(scores));
     writer.write(DIAGNOSTICS_STREAM, encoder.encode(`Warning: ${FAKE_MARKER}\n`));
   }
 

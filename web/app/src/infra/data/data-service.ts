@@ -8,11 +8,12 @@
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
-import { RunOutputReceiver } from 'losat';
+import { isOutOfMemory, RunOutputReceiver } from 'losat';
 import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   failureText,
+  isInstanceOf,
   OUTPUT_FORMATS,
   toError,
   type FastaReader,
@@ -25,6 +26,9 @@ import {
 import {
   DIAGNOSTICS_STREAM,
   HITS_STREAM,
+  parseHitLines,
+  parseSubjectScores,
+  SUBJECT_SCORES_STREAM,
   type FileInflater,
   type HspRecord,
   type InputCheck,
@@ -33,6 +37,7 @@ import {
   type RecordScanner,
   type ScanResponse,
   type RunOutputSink,
+  type SubjectScores,
 } from 'losat/ports';
 import {
   includedRecords,
@@ -46,7 +51,7 @@ import {
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
-import { InputTooLargeError } from '../../ports/data';
+import { InputMemoryError, InputTooLargeError } from '../../ports/data';
 import type {
   ArchiveLoss,
   CleanupState,
@@ -118,6 +123,7 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
   [CUSTOM_OUTPUT]: 'outcustom',
   [ARCHIVE_STREAM]: 'arch',
   [HITS_STREAM]: 'hits',
+  [SUBJECT_SCORES_STREAM]: 'scores',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
 const LF = 0x0a;
@@ -125,7 +131,7 @@ const CR = 0x0d;
 const NEWLINE = new Uint8Array([LF]);
 const CR_NEWLINE = new Uint8Array([CR]);
 
-/** The bytes of each stream of a run: those of its outputs (`openRun`), the HSP records and the diagnostics. */
+/** The bytes of each stream of a run: those of its outputs (`openRun`), the HSP records, the subjects' values and the diagnostics. */
 type Lengths = Partial<Record<OutputStream, number>>;
 
 /** What `checkStoredResults` found for a run. */
@@ -260,7 +266,10 @@ export class DataService implements DataGateway {
     signal?: AbortSignal,
   ): Promise<SourceRef> {
     if (!(given instanceof Blob)) throw new TypeError('a source must be a File');
-    const scan = reader === undefined ? undefined : (chunks: AsyncIterable<Uint8Array>) => this.deps.scanner.scan(reader, chunks);
+    const scan =
+      reader === undefined
+        ? undefined
+        : (chunks: AsyncIterable<Uint8Array>, stop?: AbortSignal) => this.deps.scanner.scan(reader, chunks, stop);
     const first = await inflateAndScan(given, this.deps.inflater, { maxBytes: this.maxInputBytes, scan, onRead, signal }).catch(
       (error: unknown) => {
         throw error instanceof InflatedTooLargeError ? new InputTooLargeError() : error;
@@ -282,8 +291,11 @@ export class DataService implements DataGateway {
   ): Promise<DatasetRevision> {
     const file = this.source(sourceId);
     const parser = fastaParser(programById(reader.program), reader.role);
-    const { records, reader_error: stop } =
-      this.firstScan(sourceId, reader) ?? (await this.deps.scanner.scan(reader, file.blocks(onRead, signal)));
+    const { records, reader_error: stop } = await withinMemory(
+      async () =>
+        this.firstScan(sourceId, reader) ??
+        (await this.deps.scanner.scan(reader, pageMemoryOf(file.blocks(onRead, signal)), signal)),
+    );
     const revision = this.keep({
       revisionId: this.deps.newToken(),
       sourceId,
@@ -389,8 +401,12 @@ export class DataService implements DataGateway {
   }
 
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
-    const { bytes } = await this.assembleRunInput(revisionIds);
-    return this.deps.checker.check(reader, bytes);
+    return withinMemory(async () => {
+      const { bytes } = await this.assembleRunInput(revisionIds).catch((error: unknown) => {
+        throw pageMemory(error);
+      });
+      return this.deps.checker.check(reader, bytes);
+    });
   }
 
   async dropSource(sourceId: string): Promise<void> {
@@ -417,7 +433,7 @@ export class DataService implements DataGateway {
     if (this.runs.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     const writers = new Map<OutputStream, BlockWriter>();
-    const streams: readonly OutputStream[] = [...new Set([...OUTPUT_FORMATS, ...outputs]), HITS_STREAM, DIAGNOSTICS_STREAM];
+    const streams: readonly OutputStream[] = [...new Set([...OUTPUT_FORMATS, ...outputs]), HITS_STREAM, SUBJECT_SCORES_STREAM, DIAGNOSTICS_STREAM];
     try {
       for (const stream of streams) writers.set(stream, await this.storage.store.create(blockPath(token, stream)));
     } catch (error) {
@@ -582,6 +598,10 @@ export class DataService implements DataGateway {
     return hspTable(await this.readHits(runId));
   }
 
+  async readSubjectScores(runId: string): Promise<readonly SubjectScores[]> {
+    return parseSubjectScores(new TextDecoder().decode(await this.readStream(runId, SUBJECT_SCORES_STREAM)));
+  }
+
   async readDiagnostics(runId: string): Promise<string> {
     return new TextDecoder().decode(await this.readStream(runId, DIAGNOSTICS_STREAM));
   }
@@ -655,12 +675,12 @@ export class DataService implements DataGateway {
     return this.storage.store.readFile(path, fileName, 'application/octet-stream');
   }
 
-  async inflateToSessionFile(file: File): Promise<SessionFileRef> {
+  async inflateToSessionFile(file: File, signal?: AbortSignal): Promise<SessionFileRef> {
     if (!(file instanceof Blob)) throw new TypeError('an input must be a File');
     const token = this.deps.newToken();
     const prefix = sessionFilePrefix(token);
     const path = `${prefix}/data`;
-    const inflated = await inflateToWriter(file, this.deps.inflater, () => this.storage.store.create(path));
+    const inflated = await inflateToWriter(file, this.deps.inflater, () => this.storage.store.create(path), { signal });
     if (inflated === undefined) {
       return { file, name: file.name, size: file.size };
     }
@@ -1049,15 +1069,6 @@ export class DataService implements DataGateway {
   }
 }
 
-/** Decodes the HSP records of ABI stream 1 (JSON Lines, docs/web/abi_v2.md §8). */
-export function parseHitLines(text: string): readonly HspRecord[] {
-  const records: HspRecord[] = [];
-  for (const line of text.split('\n')) {
-    if (line.trim() !== '') records.push(JSON.parse(line) as HspRecord);
-  }
-  return Object.freeze(records);
-}
-
 function runPrefix(token: string): string {
   return `runs/${token}`;
 }
@@ -1072,6 +1083,23 @@ function toolRunPrefix(token: string): string {
 
 function sessionFilePrefix(token: string): string {
   return `tool-inputs/${token}`;
+}
+
+/** What `read` gives; InputMemoryError when the engine had no memory for the input (isOutOfMemory), or the page (pageMemory). */
+async function withinMemory<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    throw isOutOfMemory(error) ? new InputMemoryError({ cause: error }) : error;
+  }
+}
+
+/**
+ * An error of the page's reads and joins of the bytes of an input: InputMemoryError for a RangeError (a buffer the browser could
+ * not allocate). Only there: a failure to open an instance of the engine is LOSAT's (openInstance of the package), not the input's.
+ */
+function pageMemory(error: unknown): unknown {
+  return isInstanceOf(error, RangeError) ? new InputMemoryError({ cause: error }) : error;
 }
 
 /**
@@ -1110,6 +1138,19 @@ function recordTable(records: readonly IndexedRecord[], size: number, stop: numb
     throw new Error('the index scan returned an invalid offset of the reader\'s error');
   }
   return Object.freeze(table);
+}
+
+/**
+/**
+ * The blocks of a source (SourceFile.blocks), ending with InputMemoryError at a block that the page has no memory for
+ * (pageMemory).
+ */
+async function* pageMemoryOf(blocks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  try {
+    yield* blocks;
+  } catch (error) {
+    throw pageMemory(error);
+  }
 }
 
 /**

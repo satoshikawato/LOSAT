@@ -4408,6 +4408,39 @@ fn described_row_range(
     })
 }
 
+/// Whether the description table's reads of the HSPs of subject `s_idx` (in `grouped`) throw, so
+/// that NCBI writes no row for it: the predicates of the writers' stops, of one subject (BLASTX's
+/// and TBLASTN's `described_row_range` and Std-segs without lengths, BLASTN's
+/// `query_left_of_record`).
+pub(super) fn table_reads_throw(
+    reads: super::subject_scores::RowReads,
+    s_idx: u32,
+    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+) -> bool {
+    use super::subject_scores::RowReads;
+    match reads {
+        RowReads::All => false,
+        RowReads::DenseSegs => reads_left_of_record(&grouped[&s_idx]),
+        RowReads::StdSegs { remaps } => {
+            described_row_range(remaps, &[s_idx], grouped).is_some()
+                || std_seg_lengths_throw(&grouped[&s_idx])
+        }
+    }
+}
+
+/// Whether a subject's HSPs `hits` hold a BLASTN one whose query row lies left of the record
+/// (`PairwiseHit::query_left_of_record`), whose gapped Dense-seg throws where its range is read.
+fn reads_left_of_record(hits: &[&PairwiseHit]) -> bool {
+    hits.iter().any(|hit| hit.query_left_of_record())
+}
+
+/// Whether a subject's HSPs `hits` hold a TBLASTN one whose Std-seg's lengths are not accurate
+/// (`PairwiseEdge::NullbStdSegLengths`), on which the description table throws.
+fn std_seg_lengths_throw(hits: &[&PairwiseHit]) -> bool {
+    hits.iter()
+        .any(|hit| hit.edge == PairwiseEdge::NullbStdSegLengths)
+}
+
 /// Whether a BLASTX subject's HSPs `hits` hold one with empty rows whose Std-seg `-subject`'s
 /// Seq-loc mapper (`remaps`) rewrote (`mapper_rewrites`): its query row of one nucleotide against
 /// the empty subject row, on which `CreateDensegFromStdseg` throws (`EmptyRowsStop::StdSegLengths`).
@@ -5234,6 +5267,15 @@ pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
     shown.map_or((0.0, 0.0), |hit| (hit.hit.bit_score, hit.hit.e_value))
 }
 
+/// The total bit score that the description table shows for a subject whose HSPs are `hits`
+/// (`GetSeqAlignSetCalcParams`' `total_bits`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4261-4309
+pub(super) fn total_bits(hits: &[&PairwiseHit]) -> f64 {
+    hits.iter()
+        .fold(0.0, |total, hit| total + hit.hit.bit_score)
+}
+
 // The description table of a report: BLASTN's, BLASTP's, TBLASTN's and TBLASTX's
 // (`write_blastn_description_table`), BLASTX's
 // (`write_subject_summary_table_with_sum_n`), which differ only in the line that names a
@@ -5337,8 +5379,7 @@ fn write_description_table<W: Write>(
             Some((
                 *s_idx,
                 best,
-                hits.iter()
-                    .fold(0.0, |total, hit| total + hit.hit.bit_score),
+                total_bits(hits),
                 sum_n,
                 columns.map(|columns| SortColumnValues::of(hits, best, columns)),
             ))
@@ -5467,7 +5508,7 @@ fn write_description_table<W: Write>(
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-974
         if let Some(Ok(values)) = values {
-            let identity = values.percent_identity.to_string();
+            let identity = values.shown_identity().to_string();
             write!(writer, "  {identity}%")?;
             write_spaces(writer, "Max ident".len().saturating_sub(identity.len()))?;
         }
@@ -5582,16 +5623,16 @@ impl<'a> GivenRows<'a> {
 }
 
 /// The values of one row's columns of `-sorthits` (`SortColumns`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SortColumnValues {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SortColumnValues {
     /// `percent_coverage`.
-    percent_coverage: i64,
-    /// The shown identity: `percent_identity` plus 0.5, cast to `int`, 99 above 100.
-    percent_identity: i64,
+    pub(super) percent_coverage: i64,
+    /// `percent_identity`, not rounded (`shown_identity`).
+    pub(super) percent_identity: f64,
 }
 
 impl SortColumnValues {
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1538-1539,966-970
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1540-1541,966-970
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,971-973
     /// The columns of a subject whose row NCBI takes from its first Seq-align's `seq_` scores
     /// (`PairwiseConfig::table_values`): its `seq_percent_coverage` and `seq_percent_identity`,
@@ -5610,14 +5651,21 @@ impl SortColumnValues {
         if !(-100_000_000.0 < shown && shown < 2_147_483_648.0) {
             return Err(SortColumnRefusal::MaxIdent(values.percent_identity));
         }
-        let mut percent_identity = shown as i64;
-        if percent_identity > 100 {
-            percent_identity = percent_identity.min(99);
-        }
         Ok(Self {
             percent_coverage: values.percent_coverage,
-            percent_identity,
+            percent_identity: values.percent_identity,
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-970
+    /// The identity that the table shows: `percent_identity` plus 0.5, cast to `int`, 99 above 100.
+    fn shown_identity(&self) -> i64 {
+        let shown = (0.5 + self.percent_identity) as i64;
+        if shown > 100 {
+            99
+        } else {
+            shown
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
@@ -5627,7 +5675,11 @@ impl SortColumnValues {
     /// with `m_TranslatedNucAlignment` false (TBLASTX's identities over its nucleotide lengths). The
     /// cover is computed without NCBI's `int` product `100*master_covered_length`, which
     /// overflows above about 21 million covered letters.
-    fn of(hits: &[&PairwiseHit], best: Option<&PairwiseHit>, columns: SortColumns) -> Self {
+    pub(super) fn of(
+        hits: &[&PairwiseHit],
+        best: Option<&PairwiseHit>,
+        columns: SortColumns,
+    ) -> Self {
         use super::hit_sort::{percent_identity, query_coverage, HspScores};
         let scores: Vec<HspScores> = hits.iter().map(|hit| HspScores::of(hit)).collect();
         let covered = query_coverage(&scores);
@@ -5643,14 +5695,9 @@ impl SortColumnValues {
                 best.alignment_length(columns.tblastx, false),
             )
         });
-        let identity = percent_identity(num_ident, length);
-        let mut percent_identity = (0.5 + identity) as i64;
-        if percent_identity > 100 {
-            percent_identity = percent_identity.min(99);
-        }
         Self {
             percent_coverage,
-            percent_identity,
+            percent_identity: percent_identity(num_ident, length),
         }
     }
 }
@@ -6641,11 +6688,9 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         // lookup.
         let described = group.described(report.num_descriptions);
         if report.gapped
-            && described.iter().any(|s| {
-                group.subject_hits[s]
-                    .iter()
-                    .any(|h| h.query_left_of_record())
-            })
+            && described
+                .iter()
+                .any(|s| reads_left_of_record(&group.subject_hits[s]))
         {
             if self.config.html.is_some() {
                 place.at(
@@ -7794,11 +7839,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             .or_else(|| {
                 descriptions
                     .iter()
-                    .any(|oid| {
-                        grouped[oid]
-                            .iter()
-                            .any(|hit| hit.edge == PairwiseEdge::NullbStdSegLengths)
-                    })
+                    .any(|oid| std_seg_lengths_throw(&grouped[oid]))
                     .then_some(EmptyRowsStop::StdSegLengths)
             });
         write_blastn_description_table(

@@ -2663,6 +2663,23 @@ fn write_tblastx_outputs(
     let pairwise = pairwise.map(std::sync::Arc::new);
     if let (Some(hits_sink), Some(pairwise)) = (outputs.hits.as_mut(), pairwise.as_ref()) {
         hits_sink(std::sync::Arc::clone(pairwise));
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            if observer.wants_subject_scores() {
+                observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
+                    pairwise,
+                    &crate::report::subject_scores::TableReport {
+                        sort: args.formatting.report_sort(),
+                        tblastx: true,
+                        reads: crate::report::subject_scores::RowReads::All,
+                        parsed: match &run.database {
+                            Some(database) => &database.reported.parsed,
+                            None => &records_parsed,
+                        },
+                    },
+                    |q_idx| run.query_bioseq_length(q_idx, run.queries[q_idx].seq().len()),
+                ));
+            }
+        }
     }
     // Built before any format is written, so that a report that cannot be made fails the
     // run without output (`tabular_subject_ids`).
@@ -3400,8 +3417,14 @@ fn report_counts<S: TbxScore>(
     // read the HSPs' Seq-align scores in the pairwise report.
     // The rows of outfmt 0 and of the caller's hit records keep the engine's identities, read
     // before the display counts replace them, when the report reads them.
+    // The caller's values of the description table read them whatever the sort is
+    // (`FormatObserver::subject_scores`).
     let rows_read = run.args.formatting.report_sort().reads_hsp_scores()
-        && (outputs.hits.is_some() || output_formats.iter().any(|format| format.is_pairwise()));
+        && (outputs.hits.is_some() || output_formats.iter().any(|format| format.is_pairwise()))
+        || crate::api::local_blast::wants_subject_scores(
+            outputs.hits.is_some(),
+            outputs.observer.as_deref(),
+        );
     // BLAST XML's `catch` of an HSP whose subject's lookup throws writes them too
     // (`XmlHsp::alignment_identities`): where the run writes BLAST XML and the load of some
     // subject of its database throws (`HitLoads::any_throws`). The one producer of both (review 1

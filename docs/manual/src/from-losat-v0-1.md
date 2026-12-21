@@ -34,10 +34,19 @@ v0.1.0 compared FASTA pairs with `blastn`, `blastp`, and `tblastx`. v0.2.0 adds 
 
 ### Speed and memory since v0.1.0
 
-Across all four v0.1.0 search modes (`blastn`, `tblastx`, `megablast`, `blastp`), v0.2.0 runs `5.5×` to `45.5×` faster using `2.0% (1/50.3)` to `35% (1/2.8)` of v0.1.0's peak resident memory at 16 threads, bringing `megablast` and `tblastx` into exact byte-for-byte parity with NCBI BLAST+ 2.17.0 (apart from the local `-subject` genetic-code difference above; both `tblastx` arms used genetic code 4, and `blastp` matched form for form; [Threads, speed and memory](performance.md)):
+At 16 threads, v0.1.0's four search modes ran 5.4× (`blastp`) to 45.9× (`blastn`) faster in v0.2.0, with 1.9% (1/53.9) to 37% (1/2.7) of v0.1.0's peak memory. v0.2.0's output was the same as BLAST+'s in all four; v0.1.0's differed in `tblastx`, `megablast`. BLAST+ ran with `-db` (so Figure 6's time and memory comparisons are against BLAST+ `-db`), because with `-subject` it runs on one thread and its `tblastx` translates the subject with genetic code 1. In `tblastx`, v0.2.0 peaked at 556 MiB, below BLAST+ `-db`'s 728 MiB (76%, same output), but above 1-thread BLAST+ `-subject`'s 280 MiB (199%, different output); the other three modes stayed below both BLAST+ forms. `tblastx` ran once, the others three times. [Threads, speed and memory](performance.md) explains the numbers.
 
-<img class="figure-for-light" src="images/fig6_v01_to_v02.png" alt="Wall time and peak memory of LOSAT v0.1.0, NCBI BLAST+ 2.17.0, and LOSAT v0.2.0 across all four v0.1.0 search modes at 16 threads" width="100%">
-<img class="figure-for-dark" src="images/fig6_v01_to_v02_dark.png" alt="Wall time and peak memory of LOSAT v0.1.0, NCBI BLAST+ 2.17.0, and LOSAT v0.2.0 across all four v0.1.0 search modes at 16 threads (dark theme)" width="100%">
+<img class="figure-for-light" src="images/fig6_v01_to_v02.png" alt="Wall time and peak memory of LOSAT v0.1.0, BLAST+, and LOSAT v0.2.0" width="100%">
+<img class="figure-for-dark" src="images/fig6_v01_to_v02_dark.png" alt="Wall time and peak memory of LOSAT v0.1.0, BLAST+, and LOSAT v0.2.0" width="100%">
+
+**Figure 6.** Time and peak memory of LOSAT v0.1.0, BLAST+ 2.17.0 and LOSAT v0.2.0 (`6739af03d`) in four searches at 16 threads, one line per search. Both LOSAT versions ran with `-subject` and BLAST+ with `-db`. **a**, Time and **b**, peak memory, both on log scales; lower is better. Labels on the right give v0.2.0's value and, in parentheses, its speedup over v0.1.0 or share of v0.1.0's memory. Asterisks mark v0.1.0 outputs that differed from BLAST+'s (`tblastx`, `megablast`).
+
+| Search, 16 threads | v0.1.0 | v0.2.0 | Speedup | BLAST+ | Memory: v0.1.0 | v0.2.0 | Share |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `blastn` | 211 s | 4.59 s | 45.9× | 18.7 s | 3.8 GiB | 71.6 MiB | 1.9% (1/53.9) |
+| `tblastx` | 188 s | 4.61 s | 40.7× | 3,005 s | 1.5 GiB | 556 MiB | 37% (1/2.7) |
+| `megablast` | 57.7 s | 3.88 s | 14.9× | 10.4 s | 2.0 GiB | 64.1 MiB | 3.2% (1/31.7) |
+| `blastp` | 15.7 s | 2.88 s | 5.4× | 9.02 s | 578 MiB | 49.7 MiB | 8.6% (1/11.6) |
 
 ## Still not available
 

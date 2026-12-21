@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { RunOutputWriter, sha256Hex } from 'losat';
+import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
@@ -395,7 +395,7 @@ describe('DataService runs and storage status', () => {
     // A run without it has no block of it, and says so when it is asked for.
     blocks.length = 0;
     const plain = new RunOutputWriter(await data.openRun('run-3', OUTPUT_FORMATS));
-    expect(blocks).toEqual(['out0', 'out6', 'out7', 'hits', 'diagnostics']);
+    expect(blocks).toEqual(['out0', 'out6', 'out7', 'hits', 'scores', 'diagnostics']);
     plain.end();
     expect((await data.commitRun('run-3')).byteLengths).toEqual({ 0: 0, 6: 0, 7: 0 });
     await expect(data.readOutput('run-3', CUSTOM_OUTPUT)).rejects.toThrow('run run-3 does not write output 4');
@@ -1085,6 +1085,73 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     expect(read).toEqual([MIB]);
   });
 
+  it('opens no scan for a compressed source that was stopped while it waited for its turn to be inflated', async () => {
+    const { inflater, calls } = scripted({ compression: 'gzip' });
+    const stop = new AbortController();
+    const waited: FileInflater = {
+      open: async (name, sink) => {
+        const inflation = await inflater.open(name, sink);
+        stop.abort();
+        return inflation;
+      },
+    };
+    let scans = 0;
+    const { data } = service({ inflater: waited, scanner: { scan: async () => (scans++, { records: [] }) } });
+    await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE, undefined, stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(scans).toBe(0);
+    expect(calls).toEqual(['open x.fa.gz', 'cancel']);
+  });
+
+  it('stops a read, compressed or plain, that waits for its turn to be scanned: a compressed one lets its inflation go at once', async () => {
+    // The scanner's places are all taken (MAX_SCANS long reads, ReactorScanner): a scan waits until its signal is given.
+    const signals: Array<AbortSignal | undefined> = [];
+    let asked = (): void => undefined;
+    const waiting: RecordScanner = {
+      scan: (_reader, _chunks, signal) =>
+        new Promise((_resolve, reject) => {
+          signals.push(signal);
+          signal?.addEventListener('abort', () => reject(signal.reason));
+          asked();
+        }),
+    };
+    const { inflater, calls } = scripted({ compression: 'gzip', plain: 'x.fa' });
+    const { data } = service({ inflater, scanner: waiting });
+    const stop = new AbortController();
+    let turn = new Promise<void>((resolve) => (asked = resolve));
+    const added = data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE, undefined, stop.signal);
+    await turn;
+    stop.abort();
+    await expect(added).rejects.toMatchObject({ name: 'AbortError' });
+    // Nothing of it was inflated, and the inflation (in the Data worker, with its place among MAX_INFLATIONS) is let go.
+    expect(calls).toEqual(['open x.fa.gz', 'cancel']);
+    const source = await data.addSource(new File([LARGE], 'x.fa'));
+    const stopPlain = new AbortController();
+    turn = new Promise<void>((resolve) => (asked = resolve));
+    const indexed = data.indexSource(source.sourceId, NUCLEOTIDE, undefined, stopPlain.signal);
+    await turn;
+    stopPlain.abort();
+    await expect(indexed).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals).toEqual([stop.signal, stopPlain.signal]);
+  });
+
+  it("stops inflating a tool's file once its signal is given, before its first range too, and leaves nothing of it", async () => {
+    const { inflater, calls } = scripted({ compression: 'gzip' });
+    const stop = new AbortController();
+    const stopping: FileInflater = {
+      open: async (name, sink) => {
+        const inflation = (await inflater.open(name, sink))!;
+        return { ...inflation, push: async (bytes) => (stop.abort(), inflation.push(bytes)) };
+      },
+    };
+    const { data, store } = service({ inflater: stopping });
+    for (const read of [['push 1048576'], []]) {
+      calls.length = 0;
+      await expect(data.inflateToSessionFile(new File([LARGE], 'x.fa.gz'), stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(calls).toEqual(['open x.fa.gz', ...read, 'cancel']);
+      expect(store.usage()).toBe(0);
+    }
+  });
+
   it('takes no more FASTA text than one input may hold: a plain file by its size, a compressed one by what comes out of it', async () => {
     const TOO_LARGE = 'This input holds more than 2.1\u00A0GB of text, the most that the browser can search as FASTA.';
     const limited = (options: Parameters<typeof scripted>[0], maxInputBytes: number) => {
@@ -1108,6 +1175,59 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const { data, calls } = limited({ compression: 'gzip' }, 100_000);
     await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError' });
     expect(calls).toEqual(['open x.fa.gz', 'push 65536', 'push 65536', 'cancel']);
+  });
+
+  it('says that an input needs more memory than there is when its scan or its check runs out of it, and passes any other failure on', async () => {
+    const MEMORY = { name: 'InputMemoryError', message: 'This input needs more memory than the browser can give.' };
+    const full = new EngineStoppedError('The engine stopped (it ran out of memory): …', { outOfMemory: true });
+    const trapped = new EngineStoppedError('The engine stopped: unreachable');
+    // An instance that could not be opened is LOSAT's failure (openInstance), and a RangeError of the engine's side is not the page's.
+    const unopened = new UnavailableError('LOSAT could not start its engine (WebAssembly.instantiate(): Out of memory)');
+    for (const [error, said] of [
+      [full, MEMORY],
+      [new EngineAllocationError("the browser could not hold the engine's answer of 9 bytes"), MEMORY],
+      [trapped, { name: 'EngineStoppedError', message: trapped.message }],
+      [unopened, { name: 'UnavailableError', message: unopened.message }],
+      [new RangeError('Out of memory'), { name: 'RangeError' }],
+    ] as const) {
+      const scanner: RecordScanner = { scan: () => Promise.reject(error) };
+      const { inflater } = scripted({ compression: 'gzip', plain: 'x.fa' });
+      for (const name of ['x.fa', 'x.fa.gz']) {
+        const { data } = service({ inflater, scanner });
+        const source = await data.addSource(new File([THREE], name), NUCLEOTIDE);
+        await expect(data.indexSource(source.sourceId, NUCLEOTIDE)).rejects.toMatchObject(said);
+      }
+      const { data } = service({ checker: { check: () => Promise.reject(error) } });
+      const source = await data.addSource(new File([THREE], 'x.fa'));
+      const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
+      await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(said);
+    }
+    // The page has no memory for the bytes of the input, read whole or in parts (`held` false): also where it read them before,
+    // which says nothing of the file (no ChangedFileError).
+    class Unheld extends File {
+      held = false;
+      override arrayBuffer(): Promise<ArrayBuffer> {
+        return this.held ? super.arrayBuffer() : Promise.reject(new RangeError('Array buffer allocation failed'));
+      }
+      override slice(...range: Parameters<File['slice']>): Blob {
+        const part = super.slice(...range);
+        if (!this.held) part.arrayBuffer = () => Promise.reject(new RangeError('Array buffer allocation failed'));
+        return part;
+      }
+    }
+    const { data } = service({ scanner: { scan: async () => ({ records: [] }) } });
+    const source = await data.addSource(new Unheld([THREE], 'x.fa'));
+    const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
+    await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);
+    const reading = service();
+    const read = await reading.data.addSource(new Unheld([THREE], 'x.fa'));
+    await expect(reading.data.indexSource(read.sourceId, NUCLEOTIDE)).rejects.toMatchObject(MEMORY);
+    const once = new Unheld([THREE], 'x.fa');
+    once.held = true;
+    const again = await reading.data.addSource(once);
+    const indexed = await reading.data.indexSource(again.sourceId, NUCLEOTIDE);
+    once.held = false;
+    await expect(reading.data.checkInput(NUCLEOTIDE, [indexed.revisionId])).rejects.toMatchObject(MEMORY);
   });
 
   it('gives the first bytes of a file that is no source, reading no more of a compressed one than they need', async () => {

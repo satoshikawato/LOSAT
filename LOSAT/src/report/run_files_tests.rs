@@ -2421,6 +2421,96 @@ fn a_numbered_pssm_file_that_is_the_query_file_is_refused() {
     );
 }
 
+/// A receiver of a psiblast run of LOSAT Web with the databases `db` and `in/p` (`-db`), whose
+/// alias file names the volume `vol/x`.
+struct Databases {
+    bases: Vec<Vec<u8>>,
+    files: Vec<Vec<u8>>,
+}
+
+impl FileReceiver for Databases {
+    fn receive(&self, _name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn database_bases(&self) -> &[Vec<u8>] {
+        &self.bases
+    }
+
+    fn database_files(&self) -> &[Vec<u8>] {
+        &self.files
+    }
+}
+
+/// A PSSM file named as a file of the run's database, of one of its volumes or of the taxonomy
+/// database is refused (`names_database_file`), whichever way the name is typed; no numbered file
+/// of `-save_each_pssm` is one, and the command line refuses none.
+#[test]
+fn a_pssm_file_that_is_a_database_file_is_refused() {
+    let files = RunFiles::receiver(Arc::new(Databases {
+        bases: vec![b"db".to_vec(), b"in/../in/p".to_vec()],
+        files: vec![b"taxdb.btd".to_vec(), b"vol/x.psq".to_vec()],
+    }));
+    let refusal = |files: &RunFiles, name: &str, save_each: bool| {
+        files.pssm_refusal(RunFileOption::OutAsciiPssm, Path::new(name), save_each)
+    };
+    let extensions = [
+        "pal", "pin", "phr", "psq", "pni", "pnd", "psi", "psd", "ppi", "ppd", "pjs", "paa", "pab",
+        "pac", "pog", "phi", "phd", "pti", "ptd", "pxm", "pdb", "pos", "pot", "ptf", "pto",
+        "pdb-lock", "ptf-lock",
+    ];
+    let of_database = extensions.map(|extension| format!("db.{extension}"));
+    for name in of_database.iter().map(String::as_str).chain([
+        "db.00.phr",
+        "db.123.psq",
+        "./db.phr",
+        "in/../db.phr",
+        "/proc/self/cwd/db.phr",
+        "in/p.pin",
+        "in/p.01.pin",
+        "./in/p.pin",
+        "taxdb.btd",
+        "./taxdb.btd",
+        "vol/x.psq",
+        "vol/../vol/x.psq",
+    ]) {
+        assert_eq!(
+            refusal(&files, name, false),
+            Some(format!(
+                "an -out_ascii_pssm file '{name}' that is a file of the run's database or of the \
+                 taxonomy database (the command line replaces the file, and then may read the PSSM \
+                 as the database); give another -out_ascii_pssm name"
+            )),
+            "{name}"
+        );
+        assert_eq!(refusal(&files, name, true), None, "{name}");
+        assert_eq!(refusal(&RunFiles::Disk, name, false), None, "{name}");
+        assert_eq!(
+            refusal(&Queries::run_files("q"), name, false),
+            None,
+            "{name}"
+        );
+    }
+    for name in [
+        "db",
+        "db.asn",
+        "db.nhr",
+        "db.phrx",
+        "db.phr.1",
+        "db..phr",
+        "db.x1.phr",
+        "db.00.00.phr",
+        "xdb.phr",
+        "in/db.phr",
+        "p.pin",
+        "taxdb.bti",
+        "vol/x.phr",
+        "x.psq",
+    ] {
+        assert_eq!(refusal(&files, name, false), None, "{name}");
+    }
+}
+
 /// One path is one file of a run's table (line RG item F1w-r3; NCBI BLAST+ 2.17.0 and LOSAT's
 /// command line, line RG item F1w-r3's probes): the log appends (`Opening::Append`, made first, never
 /// emptied); a strategy file or a numbered PSSM file empties the file and writes from 0

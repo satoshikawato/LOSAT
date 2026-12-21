@@ -2274,7 +2274,8 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       extra: ["-num_iterations", "2", "-out_ascii_pssm", "inpssm.ascii", "-save_pssm_after_last_round"],
     },
     // A PSSM file with the name of a file that the run reads: the run's file under that name, with the bytes of the
-    // CLI's run that writes it elsewhere; the input in "/work" stays as it is.
+    // CLI's run that writes it elsewhere; the input in "/work" stays as it is. A file of the run's own database is
+    // refused (run_strategy_tests.rs); one of another database is a file like any other.
     {
       id: "psiblast.subject.in_pssm.same_name",
       program: "psiblast",
@@ -2285,12 +2286,12 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       inputs: [pssmAsn, subjIds],
     },
     {
-      id: "psiblast.db.database_name",
+      id: "psiblast.db.query_name",
       program: "psiblast",
       query: "tests/fasta/psiblast/ps5_pk.faa",
       db: "tests/db_search/paja",
-      extra: ["-num_iterations", "2", "-out_pssm", "tests/fasta/psiblast/ps5_pk.faa", "-out_ascii_pssm", "tests/db_search/paja.phr"],
-      inputs: ["tests/fasta/psiblast/ps5_pk.faa", "tests/db_search/paja.phr"],
+      extra: ["-num_iterations", "2", "-out_pssm", "tests/fasta/psiblast/ps5_pk.faa", "-out_ascii_pssm", "tests/db_search/paja_taxid.phr"],
+      inputs: ["tests/fasta/psiblast/ps5_pk.faa", "tests/db_search/paja_taxid.phr"],
     },
     {
       id: "psiblast.subject.in_pssm.parse_deflines",

@@ -420,6 +420,8 @@ def runs_words(rounds: Iterable[int]) -> str:
     lo, hi = vals[0], vals[-1]
     if hi == 1:
         return "one run each"
+    if (lo, hi) == (1, 2):
+        return "1 to 2 runs"
     return f"medians of {lo} runs" if lo == hi else f"medians of {lo} to {hi} runs"
 
 
@@ -611,7 +613,7 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     # axis grows to hold it, and the legend gains the `over` row, as in Fig 2.
     mem_pcts = [100.0 * float(r["losat_rss_mib"]) / float(r["ncbi_rss_mib"]) for r in std16 + util]
     # The title names each utility program once: one can have several rows (`makeblastdb (nucl)`, `makeblastdb (prot)`).
-    measured = _and_list([f"all {len(std16)} search modes measured", *dict.fromkeys(_base_tool(r["label"]) for r in util)])
+    measured = _and_list([f"one search of each of {len(std16)} modes", *dict.fromkeys(_base_tool(r["label"]) for r in util)])
     lo_txt, hi_txt = (f"{fmt_fold(float(r['speedup']))} ({r['label']})" for r in (slow_r, fast_r))
     if float(slow_r["speedup"]) >= 1.0:
         speed_txt = f"16-thread wall time: {lo_txt} to {fmt_fold(float(fast_r['speedup']))} faster ({fast_r['label']})"
@@ -2323,7 +2325,7 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                 labels.append((first, (txt, [sp for sd in order for sp in side[sd]] + ring_spots([(v, yv)]), style, own)))
         lo_x, hi_x = min(vals_all) / 2.2, max(vals_all) * 3.2
         dec = [10.0 ** k for k in range(0, 7) if lo_x <= 10.0 ** k <= hi_x] if p_idx == 0 else log_ticks_13(lo_x, hi_x, 4, True)[0]
-        style_log_x(ax, dec, [fmt_sec(t) if p_idx == 0 else fmt_tick_13(t, True) for t in dec], theme, tick_fs=6.9)
+        style_log_x(ax, dec, [f"{t:,.0f}s" if p_idx == 0 else fmt_tick_13(t, True) for t in dec], theme, tick_fs=6.9)
         ax.set_xlim(lo_x, hi_x)
         place_labels(ax, [it for _first, it in sorted(labels, key=lambda fl: fl[0])], theme)
         ax.set_xlabel("\u2190 Faster   Wall time (log)" if p_idx == 0 else "\u2190 Smaller   Peak memory (log)", fontsize=7.2, color=theme["ink2"])
@@ -2963,9 +2965,9 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     sp_lo, sp_hi = min(min(sps) * 0.8, 0.8), max(sps) * 1.3
     mp_lo, mp_hi = min(mps) * 0.6, max(max(mps) * 1.2, 125.0)
     sp_ticks = [t for t in (0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000) if sp_lo <= t <= sp_hi]
-    mp_ticks = [t for t in (0.1, 0.2, 1, 5, 25, 100) if mp_lo <= t <= mp_hi]
+    mp_ticks = [t for t in (0.1, 1, 5, 25, 100, 300) if mp_lo <= t <= mp_hi]
     style_log_x(ax_s, sp_ticks, [f"{t:,g}\u00d7" for t in sp_ticks], theme, tick_fs=7.4, skip_one=True)
-    style_log_x(ax_m, mp_ticks, ["100%\n(BLAST+)" if t == 100 else f"{t:g}%\n(1/{100 / t:,g})" for t in mp_ticks], theme, tick_fs=7.4)
+    style_log_x(ax_m, mp_ticks, ["100%\n(BLAST+)" if t == 100 else f"{t:g}%" if t > 100 else f"{t:g}%\n(1/{100 / t:,g})" for t in mp_ticks], theme, tick_fs=7.4)
     ax_s.set_xlim(sp_lo, sp_hi)
     ax_m.set_xlim(mp_lo, mp_hi)
     ax_s.axvline(1.0, color=theme["ref"], linewidth=1.1, zorder=2)

@@ -650,10 +650,14 @@ input[type='radio'] {
   display: contents;
 }
 
-/* A link (24 px high, button.link) does not lower the words of its row: they stay where they are as Cancel, or Save and
-   Delete, come and go. */
-.example-answer > .link {
-  margin-top: -4px;
+/* The words' first line is as high as a link (button.link, whose size and font this empty box has), beside one or not:
+   they stay where they are as Cancel, or Save and Delete, come and go on their row (3.8 px on a phone). */
+.example-answer > .hint::before {
+  content: '\200b';
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-size: 1rem;
 }
 
 .example-line > .error,

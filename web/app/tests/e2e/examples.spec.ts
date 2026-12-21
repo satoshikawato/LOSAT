@@ -78,10 +78,13 @@ const notesSeen = (page: Page): Promise<string[]> => page.evaluate(() => (global
 /** Where the parts of an Example set's row stand in one drawn state, in px, as placeRecorder takes it. */
 interface RowState {
   readonly words: string;
-  /** The set's button, from the top left of the whole Example line. */
-  readonly buttonX: number;
-  readonly buttonY: number;
-  /** The words beside or under it, from the button's top left. */
+  /**
+   * The row, whose first item is the set's button, from the top left of the whole Example line. Not the button itself: it
+   * is drawn a little smaller while it is pressed.
+   */
+  readonly rowX: number;
+  readonly rowY: number;
+  /** The words beside or under the button, from the row's top left. */
   readonly wordsX: number;
   readonly wordsY: number;
   /** The row's size; the list is as wide as its widest row. */
@@ -99,14 +102,14 @@ function placeRecorder(id: string): void {
   const take = (): void => {
     const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
     const [line, help] = [box('[data-testid="example-line"]'), box('[data-testid="example-line"] .help-tip')];
-    const [row, button, note] = ['-row', '', '-note'].map((part) => box(`[data-testid="example-${id}${part}"]`));
-    if (line === undefined || help === undefined || row === undefined || button === undefined || note === undefined) return;
+    const [row, note] = ['row', 'note'].map((part) => box(`[data-testid="example-${id}-${part}"]`));
+    if (line === undefined || help === undefined || row === undefined || note === undefined) return;
     const state: RowState = {
       words: document.querySelector(`[data-testid="example-${id}-note"]`)?.textContent ?? '',
-      buttonX: button.left - line.left,
-      buttonY: button.top - line.top,
-      wordsX: note.left - button.left,
-      wordsY: note.top - button.top,
+      rowX: row.left - line.left,
+      rowY: row.top - line.top,
+      wordsX: note.left - row.left,
+      wordsY: note.top - row.top,
       width: row.width,
       height: row.height,
       help: help.left - line.left,
@@ -120,7 +123,7 @@ function placeRecorder(id: string): void {
 
 const rowStates = (page: Page): Promise<RowState[]> => page.evaluate(() => (globalThis as unknown as { __rows: RowState[] }).__rows);
 
-const PLACES = ['buttonX', 'buttonY', 'wordsX', 'wordsY', 'width', 'height', 'help', 'line'] as const;
+const PLACES = ['rowX', 'rowY', 'wordsX', 'wordsY', 'width', 'height', 'help', 'line'] as const;
 
 /** None of `places` moves across `states` (by a px or more). */
 function expectStill(states: readonly RowState[], places: readonly (typeof PLACES)[number][] = PLACES): void {
@@ -275,7 +278,7 @@ for (const width of [412, 600]) {
       expect(state.height - before.height, JSON.stringify(download)).toBeGreaterThan(-1);
     }
     // At 412 px every sentence of a download stands on the row under the button.
-    if (width === 412) expectStill(download, ['buttonX', 'buttonY', 'wordsX', 'wordsY']);
+    if (width === 412) expectStill(download, ['rowX', 'rowY', 'wordsX', 'wordsY']);
     if (backend !== 'opfs') return;
 
     // A saved copy opened again: the same sentence before and after, and nothing moves between.

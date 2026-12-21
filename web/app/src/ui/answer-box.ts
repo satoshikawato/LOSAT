@@ -39,7 +39,7 @@ function sentenceWrapped(line: Element): boolean {
 /**
  * The box of a line's last drawn answer: its height and width, whether its sentence had a row of its own under the button
  * (`ownRow`, the class that keeps it there), and the width of the page it was laid out at. The box holds only at that
- * page width: a line's rows wrap with the page (at 390 px the saved 16S set's row is three rows, 86 px; at 1280 px one,
+ * page width: a line's rows wrap with the page (at 390 px the saved 16S set's row is three rows, 96 px; at 1280 px one,
  * 34 px), so a page that turned or was resized while the line waited kept a blank band under its words until the answer
  * (review r4 L2 of #2023).
  */

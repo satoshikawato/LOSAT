@@ -596,6 +596,8 @@ fn check_scan(
     };
     // A record whose ids the reader read from its defline (`-parse_deflines`) has the title after
     // them: the scan's ID, the defline's first word, is not the title's.
+    // `letters` counts only the letters and `*`: the record holds no other byte because the
+    // scan's length, the sum of its counts, is the record's length too.
     let mut tally = scan::Tally::new();
     let mut agrees = |scan: &scan::ScanRecord, record: &FastaRecord| {
         (record.believed().is_some() || scan.id == record_id(record.title()))

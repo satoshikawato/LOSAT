@@ -183,11 +183,12 @@ impl Lines {
     fn feed<S: Sink>(&mut self, mut chunk: &[u8], records: &mut Records<S>) {
         while !chunk.is_empty() && !records.halted() {
             // The bytes before the next CR or LF are the line's, whatever the style, unless a CR
-            // before them is still to be judged or they may be lost.
-            let run = if self.cr_end || self.lf_cr || self.held.is_some() {
+            // before them is still to be judged or they may be lost. A CR or LF goes alone.
+            let end = |byte: u8| (byte == b'\n') | (byte == b'\r');
+            let run = if self.cr_end || self.lf_cr || self.held.is_some() || end(chunk[0]) {
                 0
             } else {
-                before(chunk, |byte| (byte == b'\n') | (byte == b'\r'))
+                before(chunk, end)
             };
             if run > 0 {
                 records.content(&chunk[..run], self.offset);
@@ -360,11 +361,11 @@ fn before(bytes: &[u8], ends: impl Fn(u8) -> bool) -> usize {
     let mut passed = 0;
     for block in &mut blocks {
         if block.iter().fold(false, |found, &byte| found | ends(byte)) {
-            break;
+            return passed + block.iter().position(|&byte| ends(byte)).unwrap_or(BLOCK);
         }
         passed += BLOCK;
     }
-    let rest = &bytes[passed..];
+    let rest = blocks.remainder();
     passed
         + rest
             .iter()
@@ -582,6 +583,9 @@ struct Builder {
     /// The bytes of the data lines before a `;` (`Tally`): the reader stores no more letters than
     /// these from them.
     data: u64,
+    /// The letters that the reader stores for `data`, counted from the first line end where
+    /// `gaps + data` passed a record's letters (the length check), and from then on by run.
+    stored: Option<u64>,
     /// Whether a data line stored a residue (the reader's `m_SeqData` is not empty): until then, a
     /// data line gets `CheckDataLine`.
     residues: bool,
@@ -596,6 +600,7 @@ impl Builder {
             sequence_offset,
             gaps: 0,
             data: 0,
+            stored: None,
             residues: false,
         }
     }
@@ -616,29 +621,30 @@ impl Builder {
 /// The bytes that the reader can store as letters (`Residues`).
 const LETTERS: [u8; 53] = *b"*ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-/// The bytes of a record's data, counted as they are in the input, in tables that every record of
-/// the scan reuses: `take` gives the counts of the letters that the reader stores for them. Four
-/// tables share the bytes in turn, so that in a run of one letter an addition does not wait for the
+/// The bytes of a record's data, counted as they are in the input, in a table that a scan reuses
+/// for each record (and `check_scan` for each record's letters, through `letters`): `take` gives
+/// the counts of the letters that the reader stores for them. A byte has four counts side by side,
+/// that the bytes take in turn, so that in a run of one letter an addition does not wait for the
 /// one before.
-pub(crate) struct Tally(Box<[[u64; 256]; 4]>);
+pub(crate) struct Tally(Box<[[u64; 4]; 256]>);
 
 impl Tally {
     pub fn new() -> Self {
-        Self(Box::new([[0; 256]; 4]))
+        Self(Box::new([[0; 4]; 256]))
     }
 
     /// Counts `bytes`.
     pub fn add(&mut self, bytes: &[u8]) {
-        let [first, second, third, fourth] = &mut *self.0;
+        let counts = &mut *self.0;
         let mut fours = bytes.chunks_exact(4);
         for four in &mut fours {
-            first[four[0] as usize] += 1;
-            second[four[1] as usize] += 1;
-            third[four[2] as usize] += 1;
-            fourth[four[3] as usize] += 1;
+            counts[four[0] as usize][0] += 1;
+            counts[four[1] as usize][1] += 1;
+            counts[four[2] as usize][2] += 1;
+            counts[four[3] as usize][3] += 1;
         }
         for &byte in fours.remainder() {
-            first[byte as usize] += 1;
+            counts[byte as usize][0] += 1;
         }
     }
 
@@ -647,7 +653,7 @@ impl Tally {
         LETTERS
             .iter()
             .filter(|&&byte| residues.stored(byte).is_some())
-            .flat_map(|&byte| self.0.iter().map(move |table| table[byte as usize]))
+            .map(|&byte| self.0[byte as usize].iter().sum::<u64>())
             .sum()
     }
 
@@ -660,12 +666,11 @@ impl Tally {
         counts[(letter - FIRST) as usize] = more;
         for byte in LETTERS {
             // The counts of the other bytes are never read.
-            let tables = self.0.iter_mut();
-            let count: u64 = tables
-                .map(|table| std::mem::take(&mut table[byte as usize]))
-                .sum();
-            if let Some(stored) = residues.stored(byte) {
-                counts[(stored - FIRST) as usize] += count;
+            let count: u64 = std::mem::take(&mut self.0[byte as usize]).iter().sum();
+            if count != 0 {
+                if let Some(stored) = residues.stored(byte) {
+                    counts[(stored - FIRST) as usize] += count;
+                }
             }
         }
         let mut letters = Vec::with_capacity(counts.iter().filter(|&&count| count != 0).count());
@@ -687,7 +692,8 @@ pub trait Sink {
     /// The next bytes of the data of the record being read: the reader stores the letters that
     /// `residues` gives for them.
     fn data(&mut self, bytes: &[u8], residues: &Residues);
-    /// `count` letters `letter`, the next that the reader stores in the record being read.
+    /// `count` letters `letter`, the next that the reader stores in the record being read: the
+    /// letters of a gap line (those of a data line go to `data`).
     fn letters(&mut self, letter: u8, count: u32);
     /// The record being read ended.
     fn record(&mut self, record: ScanRecord);
@@ -991,6 +997,12 @@ impl<S: Sink> Records<S> {
                     .iter()
                     .any(|&byte| self.residues.stored(byte).is_some());
             current.data += bytes.len() as u64;
+            if let Some(stored) = current.stored.as_mut() {
+                *stored += bytes
+                    .iter()
+                    .filter(|&&byte| self.residues.stored(byte).is_some())
+                    .count() as u64;
+            }
             self.tally.add(bytes);
             self.sink.data(bytes, self.residues);
         }
@@ -1077,12 +1089,17 @@ impl<S: Sink> Records<S> {
             _ => {}
         }
         // The reader checks the record's length after each data line and gap line, after
-        // `CheckDataLine` (`FastaReader::check_length`). The letters are counted only where the bytes
-        // read are more than a record's letters can be.
-        if let Some(current) = self.current.as_ref().filter(|current| {
-            current.gaps + current.data > MAX_RECORD_LETTERS
-                && current.gaps + self.tally.stored(self.residues) > MAX_RECORD_LETTERS
-        }) {
+        // `CheckDataLine` (`FastaReader::check_length`). The letters are counted only where the
+        // bytes read are more than a record's letters can be: once from the tables, then by run.
+        let too_long = self.current.as_mut().is_some_and(|current| {
+            current.gaps + current.data > MAX_RECORD_LETTERS && {
+                let stored = *current
+                    .stored
+                    .get_or_insert_with(|| self.tally.stored(self.residues));
+                current.gaps + stored > MAX_RECORD_LETTERS
+            }
+        });
+        if let Some(current) = self.current.as_ref().filter(|_| too_long) {
             let record = current.header_offset;
             self.fail(ScanError::Refused {
                 message: reader_error(record_too_long(&self.config)),

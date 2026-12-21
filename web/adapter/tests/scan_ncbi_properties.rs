@@ -1252,6 +1252,17 @@ fn edge_cases() -> Vec<Vec<u8>> {
     .iter()
     .map(|case| case.to_vec())
     .collect();
+    // A record's first data line of more than 70 bytes, white space after its third: whether a
+    // byte after the 70th is other than white space decides the check (`CheckDataLine`).
+    for tail in [&b"\n"[..], b" X\n", b"X\n"] {
+        let mut case = b">a\nAB!".to_vec();
+        case.extend(std::iter::repeat_n(
+            b' ',
+            if tail == b"X\n" { 67 } else { 68 },
+        ));
+        case.extend_from_slice(tail);
+        cases.push(case);
+    }
     for window in 1..=2 {
         for offset in 1..=4 {
             for tail in [0, 1, 2, 23, 255, 256, 257, 4100] {

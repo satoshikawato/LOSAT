@@ -16,7 +16,7 @@ COLUMNS = ["case", "program", "input", "enc", "kind", "depth", "ncbi_8MiB rc x3/
 NOTES = {
     "ss_set_rpsblast": "LOSAT refuses the import by name (docs/manual/src/refusals.md:53)",
     "ss_set_rpstblastn": "LOSAT refuses the import by name (docs/manual/src/refusals.md:53)",
-    "rpsbproc_align_text": "LOSAT refuses disc segments (docs/manual/src/refusals-edge-cases.md:278)",
+    "rpsbproc_align_text": "LOSAT refuses disc segments (docs/manual/src/refusals-edge-cases.md#rpsbproc)",
 }
 
 

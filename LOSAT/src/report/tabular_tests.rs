@@ -1434,7 +1434,7 @@ fn a_lookup_failing_after_the_first_definition_line_keeps_its_ids() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:174-185 (`FindBestChoice` of the empty `m_SubjectId`, a null pointer:
-// NCBI BLAST+ 2.17.0 exits 255) and :262-268 (`staxid` of an `m_SubjectTaxId` that no row set:
+// NCBI BLAST+ 2.17.0 exits 255) and :266-273 (`staxid` of an `m_SubjectTaxId` that no row set:
 // a different number in each run, probe of line RG T7 `6 qseqid sseqid staxid`).
 #[test]
 fn failed_lookups_stop_where_ncbi_has_no_result() {

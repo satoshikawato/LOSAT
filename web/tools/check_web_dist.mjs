@@ -3,18 +3,37 @@
 //
 // Checks performed before uploading static files:
 //   1. Required site assets and license notices exist and are non-empty.
-//   2. Both real Wasm reactors (`losat-web-serial-<hash>.wasm`, `losat-web-threads-<hash>.wasm`)
-//      are present with valid Wasm headers and referenced by the built JS (no FakeEngine build).
-//   3. Every file is under Cloudflare's 25 MiB static-asset limit (warn at >= 85%) and total file
-//      count is under the Free-tier 20,000-file limit.
+//   2. Both real engine modules are present, each compressed with gzip as
+//      `engine/losat-web-<serial|threads>-<16 hex>.wasm.gzip` (app/build/reactors.ts), and referenced
+//      by the built JS (no FakeEngine build): each file decompresses as gzip to a Wasm module whose
+//      SHA-256 starts with the 16 hex digits of its name, and dist/engine/ holds no other file (no
+//      `.wasm` module that is not compressed).
+//   3. Every file, the engine files included, is under Cloudflare's 25 MiB static-asset limit
+//      (warn at >= 85%) and total file count is under the Free-tier 20,000-file limit. The limit
+//      is on the file as stored and served: an engine file is the compressed module.
 //   4. `dist/_headers` matches `web/app/public/_headers` byte for byte and stays within
-//      Cloudflare's `_headers` rule and line-length limits.
-//   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm, or manifest files.
+//      Cloudflare's `_headers` rule and line-length limits; it lets browsers keep `/assets/*` and
+//      `/engine/*` for good (`immutable`), and no file whose name carries no digest of its content.
+//   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm (the decompressed engine
+//      modules), or manifest files.
+//   6. `release.json` lists exactly the files of dist (but `_headers`, `sw.js` and itself), each with its
+//      SHA-256 and size, and the rules of `_headers`; its id is the one that these give and that `index.html`
+//      names (app/build/release-list.ts, the check that the build makes of itself); `sw.js` is one classic script.
+//   7. A file that the site loads by itself carries a digest of its content in its name, so that no page can
+//      load a file of another release under a name of its own. The exceptions are the icons and the manifest
+//      that `index.html` links.
+//   8. `index.html` holds one measurement ID of Google Analytics, as a build that counts visits writes it
+//      (app/build/analytics.ts), or none.
 
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, posix, relative, resolve } from 'node:path';
+import { dirname, extname, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Script } from 'node:vm';
+import { gunzipSync } from 'node:zlib';
+import { analyticsTagError } from '../app/build/analytics.ts';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
+import { filesUnder, OUTSIDE_THE_LIST, releaseErrors } from '../app/build/release-list.ts';
 
 export { parseHeadersFile, pathHeaders };
 
@@ -31,6 +50,8 @@ export const CLOUDFLARE_HEADERS_MAX_LINE_CHARS = 2_000;
 export const REQUIRED_DIST_FILES = [
   'index.html',
   '_headers',
+  'release.json',
+  'sw.js',
   'manifest.webmanifest',
   'favicon.svg',
   'favicon-32.png',
@@ -41,12 +62,21 @@ export const REQUIRED_DIST_FILES = [
   'LICENSE.txt',
   'THIRD_PARTY_NOTICES.txt',
   'THIRD_PARTY_LICENSES.txt',
+  'THIRD_PARTY_LICENSES_FONTS.txt',
   'THIRD_PARTY_LICENSES_NPM.txt',
 ];
 
 const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
-const SERIAL_RE = /^losat-web-serial-[0-9a-f]{16}\.wasm$/;
-const THREADS_RE = /^losat-web-threads-[0-9a-f]{16}\.wasm$/;
+const GZIP_MAGIC = Buffer.from([0x1f, 0x8b]);
+// The engine files (app/build/reactors.ts): `<kind>-` and the first 16 hex digits of the SHA-256
+// of the module, which the file holds compressed with gzip.
+const ENGINE_NAME_RE = /^losat-web-(serial|threads)-([0-9a-f]{16})\.wasm\.gzip$/;
+// A name that carries a digest of its content: Vite's end in `-`, 8 characters of it and one
+// extension, the engine files' in `-`, 16 hex digits of their module's SHA-256 and `.wasm.gzip`
+// (app/build/reactors.ts), the only tail of two extensions taken. An English word of 8 letters
+// fits too (`inter-variable.woff2`), so a file that the build copies from public/ under its own
+// name is judged by where it comes from, not by this.
+const DIGEST_NAME_RE = /-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{16})(?:\.[A-Za-z0-9]+|\.wasm\.gzip)$/;
 const PRIVACY_SCAN_EXTS = new Set(['.js', '.mjs', '.css', '.html', '.wasm', '.webmanifest']);
 const GENERIC_HOST_PATH_PATTERNS = [
   /(?<![A-Za-z0-9._~%-])\/home\/[A-Za-z0-9._-]+\//,
@@ -56,18 +86,18 @@ const GENERIC_HOST_PATH_PATTERNS = [
   /(?<![A-Za-z0-9._~%-])[A-Za-z]:\\{1,2}Users\\{1,2}[A-Za-z0-9._-]+\\{1,2}/,
 ];
 
-function walkFiles(rootDir, currentDir = rootDir, out = []) {
-  const entries = readdirSync(currentDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    const abs = join(currentDir, entry.name);
-    if (entry.isDirectory()) {
-      walkFiles(rootDir, abs, out);
-    } else if (entry.isFile()) {
-      const rel = relative(rootDir, abs).split('\\').join(posix.sep);
-      out.push({ abs, rel, size: statSync(abs).size });
-    }
-  }
-  return out;
+/** The `<link>` relations of index.html whose files keep their names: a browser shows them, no page runs them. */
+const NAMED_LINKS = new Set(['icon', 'apple-touch-icon', 'manifest']);
+
+/** An HTML text without its links to icons and the manifest. */
+function withoutNamedLinks(html) {
+  return html.replace(/<link\b[^>]*>/gi, (tag) => (NAMED_LINKS.has(/\brel="([^"]*)"/i.exec(tag)?.[1] ?? '') ? '' : tag));
+}
+
+/** Whether `text` (HTML, CSS or JavaScript) names the file `rel` of the site. */
+function namesFile(text, rel) {
+  const name = rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![A-Za-z0-9_.-])${name}(?![A-Za-z0-9_-])`).test(text);
 }
 
 function normalizeForbidPaths(paths) {
@@ -83,13 +113,26 @@ function normalizeForbidPaths(paths) {
   return out;
 }
 
+/** The module that an engine file holds, or the reason it holds none. */
+function engineModule(bytes) {
+  if (bytes.length < 2 || !bytes.subarray(0, 2).equals(GZIP_MAGIC)) return { why: 'is not gzip data (it does not start with the gzip magic bytes)' };
+  let module;
+  try {
+    module = gunzipSync(bytes);
+  } catch (error) {
+    return { why: `does not decompress as gzip (${error instanceof Error ? error.message : String(error)})` };
+  }
+  if (module.length < 8 || !module.subarray(0, 4).equals(WASM_MAGIC)) return { why: 'does not decompress to a WebAssembly module (no WebAssembly magic header)' };
+  return { module };
+}
+
 function formatMiB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
 /**
  * Checks a built `web/app/dist/` directory for Cloudflare Workers Static Assets deployment.
- * Returns `{ ok, errors, warnings, filesCount, largestFiles, engineFiles }`.
+ * Returns `{ ok, errors, warnings, filesCount, largestFiles, engineFiles, engineModules }`.
  */
 export function checkWebDist(distDir, options = {}) {
   const maxBytes = options.maxBytes ?? CLOUDFLARE_ASSET_MAX_BYTES;
@@ -109,10 +152,11 @@ export function checkWebDist(distDir, options = {}) {
       filesCount: 0,
       largestFiles: [],
       engineFiles: { serial: null, threads: null },
+      engineModules: { serial: null, threads: null },
     };
   }
 
-  const files = walkFiles(distDir);
+  const files = filesUnder(distDir);
   if (files.length === 0) {
     errors.push(`dist directory is empty: ${distDir}`);
   }
@@ -130,32 +174,48 @@ export function checkWebDist(distDir, options = {}) {
     }
   }
 
-  // 2. Real engine Wasm modules present (reject FakeEngine builds).
+  // 2. Real engine modules present, compressed with gzip (reject FakeEngine builds).
   const engineDir = join(distDir, 'engine');
   let serialFile = null;
   let threadsFile = null;
+  // The decompressed modules by file (`engine/...`), for their sizes and the scan of section 5, and
+  // the engine files that hold none (an error already).
+  const modules = new Map();
+  const noModule = new Set();
   if (!existsSync(engineDir) || !statSync(engineDir).isDirectory()) {
     errors.push('missing dist/engine/ directory (build likely used FakeEngine instead of LOSAT_WEB_REACTORS)');
   } else {
     const engineEntries = readdirSync(engineDir).sort();
-    const serials = engineEntries.filter((name) => SERIAL_RE.test(name));
-    const threads = engineEntries.filter((name) => THREADS_RE.test(name));
+    for (const name of engineEntries) {
+      if (!ENGINE_NAME_RE.test(name)) {
+        errors.push(`dist/engine/${name} is not an engine file of this build (losat-web-<serial|threads>-<16 hex>.wasm.gzip)`);
+      }
+    }
+    const serials = engineEntries.filter((name) => ENGINE_NAME_RE.exec(name)?.[1] === 'serial');
+    const threads = engineEntries.filter((name) => ENGINE_NAME_RE.exec(name)?.[1] === 'threads');
     if (serials.length !== 1) {
-      errors.push(`expected exactly 1 serial Wasm reactor in dist/engine/, found ${serials.length}`);
+      errors.push(`expected exactly 1 serial engine file in dist/engine/, found ${serials.length}`);
     } else {
       serialFile = `engine/${serials[0]}`;
     }
     if (threads.length !== 1) {
-      errors.push(`expected exactly 1 threaded Wasm reactor in dist/engine/, found ${threads.length}`);
+      errors.push(`expected exactly 1 threaded engine file in dist/engine/, found ${threads.length}`);
     } else {
       threadsFile = `engine/${threads[0]}`;
     }
 
     for (const rel of [serialFile, threadsFile]) {
       if (!rel) continue;
-      const bytes = readFileSync(join(distDir, rel));
-      if (bytes.length < 8 || !bytes.subarray(0, 4).equals(WASM_MAGIC)) {
-        errors.push(`${rel} does not start with the WebAssembly magic header`);
+      const { module, why } = engineModule(readFileSync(join(distDir, rel)));
+      if (!module) {
+        errors.push(`${rel} ${why}`);
+        noModule.add(rel);
+        continue;
+      }
+      modules.set(rel, module);
+      const digest = createHash('sha256').update(module).digest('hex');
+      if (!digest.startsWith(ENGINE_NAME_RE.exec(posix.basename(rel))[2])) {
+        errors.push(`${rel} holds a module whose SHA-256 (${digest}) does not start with the digest in its name`);
       }
     }
   }
@@ -174,16 +234,22 @@ export function checkWebDist(distDir, options = {}) {
     }
   }
 
-  // 3. Per-file size limit (25 MiB on Cloudflare Workers Static Assets).
+  // 3. Per-file size limit (25 MiB on Cloudflare Workers Static Assets), on every file as stored:
+  //    an engine file counts compressed, as the host stores and serves it.
   const largestFiles = [...files].sort((a, b) => b.size - a.size).slice(0, 5);
   for (const file of files) {
     if (file.size > maxBytes) {
-      errors.push(`${file.rel} is ${file.size} bytes (${formatMiB(file.size)}), exceeding limit ${maxBytes} bytes (${formatMiB(maxBytes)})`);
+      errors.push(`${file.rel} is ${file.size} bytes (${formatMiB(file.size)}), exceeding the per-file limit of ${maxBytes} bytes (${formatMiB(maxBytes)})`);
     } else if (file.size >= warnBytes) {
       const pct = ((file.size / maxBytes) * 100).toFixed(1);
       warnings.push(`${file.rel} is ${formatMiB(file.size)} (${pct}% of the ${formatMiB(maxBytes)} single-file limit)`);
     }
   }
+
+  // The files of public/ (the folder of the source `_headers`) keep their names, whatever those look like.
+  const publicDir = sourceHeadersPath ? dirname(sourceHeadersPath) : undefined;
+  const carriesDigest = (rel) =>
+    DIGEST_NAME_RE.test(posix.basename(rel)) && !(publicDir !== undefined && existsSync(join(publicDir, rel)));
 
   // 4. `_headers` exact match and Cloudflare limits.
   const distHeadersPath = join(distDir, '_headers');
@@ -225,9 +291,25 @@ export function checkWebDist(distDir, options = {}) {
       if (!rootHeaders['Content-Security-Policy']) {
         errors.push('dist/_headers must set Content-Security-Policy on /*');
       }
-      const engineHeaders = pathHeaders('/engine/losat-web-threads-0000000000000000.wasm', rules);
+      const engineHeaders = pathHeaders('/engine/losat-web-threads-0000000000000000.wasm.gzip', rules);
       if (!engineHeaders['Cache-Control'] || !engineHeaders['Cache-Control'].includes('immutable')) {
         errors.push('dist/_headers must set an immutable Cache-Control rule on /engine/*');
+      }
+      const assetsHeaders = pathHeaders('/assets/index-00000000.js', rules);
+      if (!assetsHeaders['Cache-Control'] || !assetsHeaders['Cache-Control'].includes('immutable')) {
+        errors.push('dist/_headers must set an immutable Cache-Control rule on /assets/*');
+      }
+      // A browser never asks again for a file it was told is immutable, so only a file whose URL
+      // changes with its content may be: one whose name carries its digest. `release.json` and
+      // `sw.js` must show a new release at once.
+      if (rootHeaders['Cache-Control']?.includes('immutable')) {
+        errors.push('dist/_headers must not mark / immutable');
+      }
+      for (const file of files) {
+        if (!pathHeaders(`/${file.rel}`, rules)['Cache-Control']?.includes('immutable')) continue;
+        if (!carriesDigest(file.rel)) {
+          errors.push(`dist/_headers marks ${file.rel} immutable, but its name carries no digest of its content`);
+        }
       }
     } catch (error) {
       errors.push(`dist/_headers failed to parse: ${error instanceof Error ? error.message : String(error)}`);
@@ -236,14 +318,24 @@ export function checkWebDist(distDir, options = {}) {
 
   // 5. Build-machine path leak scan (TD-11 / V-PRIV).
   // Exact caller-supplied host paths (`--forbid-path`: workspace, HOME, CARGO_HOME, RUNNER_TEMP)
-  // are rejected in every scanned file including `.wasm`. Generic `/home/<user>/` regexes apply
-  // only to web text assets (`.js`, `.css`, `.html`, `.webmanifest`), because the Wasm engine
-  // embeds NCBI's static `rpsbproc` version strings that contain `/home/tomcat/` and `/home/coremake/`.
+  // are rejected in every scanned file including the Wasm modules, which are scanned decompressed
+  // (the gzip data of an engine file shows no path). Generic `/home/<user>/` regexes apply only to
+  // web text assets (`.js`, `.css`, `.html`, `.webmanifest`), because the Wasm engine embeds NCBI's
+  // static `rpsbproc` version strings that contain `/home/tomcat/` and `/home/coremake/`.
   const forbidBuffers = forbidPaths.map((p) => ({ text: p, buf: Buffer.from(p, 'utf8') }));
   for (const file of files) {
-    const ext = extname(file.rel).toLowerCase();
-    if (!PRIVACY_SCAN_EXTS.has(ext)) continue;
-    const buf = readFileSync(file.abs);
+    const compressed = file.rel.toLowerCase().endsWith('.wasm.gzip');
+    const ext = compressed ? '.wasm' : extname(file.rel).toLowerCase();
+    if (!PRIVACY_SCAN_EXTS.has(ext) || noModule.has(file.rel)) continue;
+    let buf = compressed ? modules.get(file.rel) : readFileSync(file.abs);
+    if (buf === undefined) {
+      const { module, why } = engineModule(readFileSync(file.abs));
+      if (!module) {
+        errors.push(`${file.rel} could not be scanned for build-machine paths: it ${why}`);
+        continue;
+      }
+      buf = module;
+    }
     for (const needle of forbidBuffers) {
       if (buf.includes(needle.buf)) {
         errors.push(`build-machine path leaked into ${file.rel}: ${needle.text}`);
@@ -259,6 +351,38 @@ export function checkWebDist(distDir, options = {}) {
     }
   }
 
+  // 6. The release: its list, its id and the service worker. A missing file is an error of section 1.
+  const has = (rel) => files.some((file) => file.rel === rel);
+  if (has('release.json')) errors.push(...releaseErrors(distDir));
+  if (has('sw.js')) {
+    try {
+      // Compiled, not run: `import` and `export` are syntax errors in a classic script.
+      new Script(readFileSync(join(distDir, 'sw.js'), 'utf8'), { filename: 'sw.js' });
+    } catch (error) {
+      errors.push(`sw.js is not a classic script: ${String(error)}`);
+    }
+  }
+
+  // 7. What the site loads by itself. A `.txt` file (a license or a notice) is only linked, for the reader to open.
+  const texts = files
+    .filter((file) => /\.(?:html|css|m?js)$/.test(file.rel) && !OUTSIDE_THE_LIST.includes(file.rel))
+    .map((file) => {
+      const text = readFileSync(file.abs, 'utf8');
+      return { rel: file.rel, text: file.rel.endsWith('.html') ? withoutNamedLinks(text) : text };
+    });
+  for (const file of files) {
+    if (file.rel === 'index.html' || file.rel.endsWith('.txt') || OUTSIDE_THE_LIST.includes(file.rel) || carriesDigest(file.rel)) continue;
+    for (const { rel, text } of texts) {
+      if (namesFile(text, file.rel)) errors.push(`${rel} loads ${file.rel}, whose name carries no digest of its content`);
+    }
+  }
+
+  // 8. The measurement ID of Google Analytics.
+  if (has('index.html')) {
+    const wrong = analyticsTagError(readFileSync(join(distDir, 'index.html'), 'utf8'));
+    if (wrong !== undefined) errors.push(`index.html ${wrong}`);
+  }
+
   return {
     ok: errors.length === 0,
     errors,
@@ -266,6 +390,11 @@ export function checkWebDist(distDir, options = {}) {
     filesCount: files.length,
     largestFiles: largestFiles.map((f) => ({ rel: f.rel, size: f.size })),
     engineFiles: { serial: serialFile, threads: threadsFile },
+    // The sizes of the decompressed modules (what the browser compiles); the files' sizes are in `largestFiles`.
+    engineModules: {
+      serial: serialFile && modules.has(serialFile) ? { rel: serialFile, moduleSize: modules.get(serialFile).length } : null,
+      threads: threadsFile && modules.has(threadsFile) ? { rel: threadsFile, moduleSize: modules.get(threadsFile).length } : null,
+    },
   };
 }
 
@@ -299,7 +428,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   console.log(`Checked ${result.filesCount} files in ${cli.dist}`);
   for (const file of result.largestFiles) {
     const pct = ((file.size / CLOUDFLARE_ASSET_MAX_BYTES) * 100).toFixed(1);
-    console.log(`  ${file.rel}: ${formatMiB(file.size)} (${pct}% of 25 MiB limit)`);
+    console.log(`  ${file.rel}: ${formatMiB(file.size)} (${pct}% of the 25 MiB file limit)`);
+  }
+  for (const engine of [result.engineModules.serial, result.engineModules.threads]) {
+    if (engine) console.log(`  ${engine.rel} decompresses to a module of ${engine.moduleSize} bytes (${formatMiB(engine.moduleSize)})`);
   }
   for (const warning of result.warnings) {
     console.warn(`WARNING: ${warning}`);

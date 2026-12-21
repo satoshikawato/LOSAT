@@ -1,26 +1,47 @@
-// The letters of one record from the adapter's serial reactor (ABI v2 `letters_begin` / `letters_chunk` / `letters_end`,
-// docs/web/abi_v2.md §4, §9; version 20): the RecordLetterReader of the Data worker. A failure is the reader's error text.
-import type { LettersRequest, RecordLetterReader } from '../../ports/letters.js';
+// The letters of records from the adapter's serial reactor (ABI v2 `letters_begin` / `letters_chunk` / `letters_end`,
+// docs/web/abi_v2.md §4, §5; version 21): the RecordLetterReader of the Data worker. A failure is the reader's error text.
+import type { LettersRequest, RecordLetterReader, RecordLetters } from '../../ports/letters.js';
 import type { ReactorAbi } from './abi.js';
 
 export class ReactorLetterReader implements RecordLetterReader {
   /** `reactor` gives the session's shared instance (`reopening`), as the scanner takes it. */
   constructor(private readonly reactor: () => Promise<ReactorAbi>) {}
 
-  async *letters(request: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array, void, void> {
-    const { reader, record, length } = request;
+  async *letters({ reader, records }: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<RecordLetters, void, void> {
     const abi = await this.reactor();
-    const reading = abi.lettersBegin(reader, record);
+    const reading = abi.lettersBegin(reader, records.map(({ record }) => record));
+    let parts: RecordLetters[] = [];
+    /** The record of `records` whose letters come, and how many of them came. */
+    let at = 0;
     let count = 0;
-    let parts: Uint8Array[] = [];
-    // The engine's bytes are valid only during the call. Letters past `length` are counted, not kept: a gap line may give
-    // 2,147,483,647 of them in one call.
-    const keep = (bytes: Uint8Array) => {
-      count += bytes.length;
-      if (count <= length) parts.push(bytes.slice());
+    /** The first record with another number of letters than its length. An error thrown inside the engine's call would stop the instance. */
+    let wrong: string | undefined;
+    // The engine's bytes are valid only during the call. Letters past a record's length are counted, not kept: a gap line
+    // may give 2,147,483,647 of them in one call.
+    const keep = (record: number, letters: Uint8Array) => {
+      endBefore(record);
+      const wanted = records[at];
+      if (wanted?.record !== record) {
+        wrong ??= `the engine read letters of record ${record}, which are not wanted`;
+        return;
+      }
+      const { length } = wanted;
+      count += letters.length;
+      if (count <= length) parts.push({ record, letters: letters.slice() });
+      else wrong ??= `the engine read at least ${count} letters in a record of ${length}`;
     };
-    const checkCount = () => {
-      if (count > length) throw new Error(`the engine read at least ${count} letters in a record of ${length}`);
+    /** The records before `record` have all their letters. */
+    const endBefore = (record: number) => {
+      for (; at < records.length && records[at]!.record < record; at++, count = 0) {
+        const { length } = records[at]!;
+        if (count !== length) wrong ??= `the engine read ${count} letters in a record of ${length}`;
+      }
+    };
+    const checked = () => {
+      if (wrong !== undefined) throw new Error(wrong);
+      const ready = parts;
+      parts = [];
+      return ready;
     };
     let open = true;
     try {
@@ -33,17 +54,13 @@ export class ReactorLetterReader implements RecordLetterReader {
           open = false;
           throw error;
         }
-        checkCount();
-        const ready = parts;
-        parts = [];
-        yield* ready;
         if (ended) break;
+        yield* checked();
       }
       open = false;
-      const total = abi.lettersEnd(reading, keep);
-      checkCount();
-      if (total !== length || count !== length) throw new Error(`the engine read ${count} letters in a record of ${length}`);
-      yield* parts;
+      abi.lettersEnd(reading, keep);
+      endBefore(Infinity);
+      yield* checked();
     } finally {
       // A reading that stops early (the caller's break, an error of `chunks`) still leaves the engine.
       if (open && abi.stoppedBy === undefined) {

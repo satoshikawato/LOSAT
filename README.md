@@ -19,16 +19,16 @@
 
 **LOSAT** is a fast, drop-in Rust implementation of the local search programs and database tools of NCBI BLAST+ 2.17.0, and `rpsbproc`, in one standalone executable—no BLAST+ installation or NCBI libraries needed. Run `losat --install-shims` to put it in place of `blastn` or `makeblastdb` so existing pipelines work unchanged.
 
-On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17.0, apart from the [differences in the manual](docs/manual/src/differences.md) (notably the version line, `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), and the same output at every `-num_threads`. Unlike NCBI BLAST+, it searches `-subject` FASTA on all requested threads, and its search programs—like `makeblastdb`—read `.gz`, `.bz2`, and `.zst` FASTA directly. On large databases resident memory stays small: searching `core_nt` (319.4 GB) peaked at 407 MiB vs. NCBI BLAST+'s 257.4 GiB (0.15% (1/647); LOSAT `095ff0c16`, an earlier development build; NCBI's figure includes memory-mapped database pages).
+On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17.0, apart from the [differences in the manual](docs/manual/src/differences.md) (notably the version line, `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), and the same output at every `-num_threads`. Unlike NCBI BLAST+, it searches `-subject` FASTA on all requested threads, and its search programs—like `makeblastdb`—read `.gz`, `.bz2`, and `.zst` FASTA directly. In `megablast` its memory stays small on large databases: a search of `core_nt` (319 GB) peaked at 393 MiB in LOSAT `6739af03d` and at 245 GiB in NCBI BLAST+, nearly all of it database pages mapped from disk.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="benchmarks/v0.2.0/figures/fig1_suite_overview_dark.png">
-    <img alt="Wall-time speedup (16 and 1 threads) and peak memory as LOSAT's share of BLAST+ for LOSAT 0.2.0 vs NCBI BLAST+ 2.17.0 across all 12 search modes and 3 utilities" src="benchmarks/v0.2.0/figures/fig1_suite_overview.png" width="100%">
+    <img alt="Speedup and peak memory of LOSAT versus BLAST+ across 12 modes and utilities" src="benchmarks/v0.2.0/figures/fig1_suite_overview.png" width="100%">
   </picture>
 </p>
 
-*12 search modes and 3 single-threaded utilities (`makeblastdb`, `rpsbproc`) on a 64-core dual Xeon Gold 6338 workstation, LOSAT `93ca2f652` vs. NCBI BLAST+ 2.17.0 and `rpsbproc` 0.5.1. At 16 threads LOSAT ran 1.02× faster on `psiblast`, 1.7× to 18.3× faster on ten modes, and 629× faster on `tblastx` (4.72 s vs. 2,971 s), using 4.1% (1/24.6) to 77% (1/1.3) of BLAST+'s peak resident memory (FASTA subjects: LOSAT `-subject`, NCBI BLAST+ `-db` on the same file; [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md)).*
+*At 16 threads, LOSAT was 1.5× (`psiblast`) to 85× (`tblastn`) faster than NCBI BLAST+ 2.17.0 in 12 searches, one per mode, with 1.4% (1/70) to 87% (1/1.2) of its peak memory and the same output; the bottom rows are `makeblastdb` and `rpsbproc` at 1 thread. Across 126 searches in the benchmark report, the median speedup was 3.1×; LOSAT was slower in one and used more memory in two. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and more figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
 
 ---
 
@@ -77,11 +77,11 @@ The search programs and `blast_formatter` write `-outfmt` `0`–`18` and `20` (`
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="benchmarks/v0.2.0/figures/fig2_real_pipelines_dark.png">
-    <img alt="Wall-time speedup and peak memory as LOSAT's share of BLAST+ for large reference workflows and published bioinformatics tools with LOSAT 0.2.0 vs NCBI BLAST+ 2.17.0" src="benchmarks/v0.2.0/figures/fig2_real_pipelines.png" width="100%">
+    <img alt="Run time and peak memory of published tools using LOSAT or BLAST+" src="benchmarks/v0.2.0/figures/fig2_real_pipelines.png" width="100%">
   </picture>
 </p>
 
-*Large reference workflows (9) and published tools (≥ 1 s/run from 28 tested) run via `losat --install-shims` (LOSAT `095ff0c16`, `e04e79480`, `d9527a7da`, and `1855cad86` vs. NCBI BLAST+ 2.17.0). Every compared BLAST step wrote NCBI BLAST+ 2.17.0's output apart from the version line (NCBI's 1-thread output where NCBI drifts across threads, as in BUSCO and QIIME 2); all six figures, inputs, and TSVs are in [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
+*With LOSAT in BLAST+'s place (`losat --install-shims`), 21 complete runs of 14 published bioinformatics tools ran faster, from 1.02× for BUSCO (test eukaryota) to 21× for AMRFinderPlus (full E. coli); the gain depends on how much of its time a tool spends in BLAST. Results were the same as with NCBI BLAST+ 2.17.0 in every run, with dates, folder names, version lines and orthogroup numbers masked, and peak memory was 18% (1/5.7) to 100.4% of BLAST+'s. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and all seven figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
 
 ---
 

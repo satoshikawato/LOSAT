@@ -10,6 +10,7 @@ const scope = self as unknown as {
 };
 
 scope.onmessage = (event) => void answer(event.data);
+scope.postMessage({ type: 'started' });
 
 async function answer(command: LoaderCommand): Promise<void> {
   let loaded: Awaited<ReturnType<typeof loadReactor>>;

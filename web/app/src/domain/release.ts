@@ -32,11 +32,18 @@ export interface ReleaseFile {
 /** A rule of the site's response headers (public/_headers): a path, or how it starts before a final "*", and the headers that such paths get. */
 export type HeaderRule = readonly [pattern: string, headers: Readonly<Record<string, string>>];
 
-/** The headers that `rules` give `path`: those of every rule that matches it, in order. */
+export function matchesPattern(pattern: string, path: string): boolean {
+  return pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern;
+}
+
+/**
+ * The headers that `rules` give `path`: those of every rule that matches it. It reads the part of Cloudflare's rules that
+ * a build may use (web/app/build/headers.ts, headerRuleErrors).
+ */
 export function headersOf(rules: Iterable<HeaderRule>, path: string): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [pattern, values] of rules) {
-    if (pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern) Object.assign(headers, values);
+    if (matchesPattern(pattern, path)) Object.assign(headers, values);
   }
   return headers;
 }

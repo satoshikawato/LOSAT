@@ -24,7 +24,8 @@
 //      conditional request that gets 404, is asked again (the host may not yet serve a file that it has just
 //      uploaded), with the backoff of `/`, but within one bound shared by the whole check: the waits after 404s add
 //      up to at most the waits of `/` (90 s by default; the one race of a deploy is one event), so a deploy that
-//      really lacks files fails within the job's 15 minutes (web-deploy.yml). Any other status is an error at once.
+//      really lacks files fails within the job's 15 minutes (web-deploy.yml). Any other status than 200 (304 for a
+//      conditional request) is an error at once.
 //   4. Both engine files `/engine/losat-web-{serial,threads}-*.wasm.gzip` (each a module compressed
 //      with gzip, app/build/reactors.ts) return 200, asked for as a browser asks (it accepts gzip),
 //      with the Content-Type `_headers` gives them (the host knows no type for `.gzip`),
@@ -369,9 +370,9 @@ async function checkRevalidation304(context, sitePath, etag, expectedHeaders) {
 
 /**
  * Checks a live deployed LOSAT Web URL against `web/app/public/_headers`.
- * Returns `{ ok, url, errors, checkedPaths }`. `/` is tried up to `retries` times (waitForRoot). After `/`, a request
- * for a file of this release that gets 404 is asked again, within one bound of
- * `retryDelayMs * retries * (retries - 1) / 2` for the waits of all (getRetrying404). After `/`, a request that
+ * Returns `{ ok, url, errors, checkedPaths }`. `/` is tried up to `retries` times (waitForRoot). After `/`, a GET of
+ * the bundle, an engine file or a public file, or a conditional request, that gets 404 is asked again, within one
+ * bound of `retryDelayMs * retries * (retries - 1) / 2` for the waits of all (getRetrying404). After `/`, a request that
  * fails (no complete answer within `timeoutMs`, or a network error) ends the check: the result is not ok, and its
  * errors are those found so far followed by that request's error, which names its path and cause.
  */
@@ -461,7 +462,8 @@ function pageErrors(list, page, html) {
 /**
  * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the release's list and service worker,
  * the bundle, the engine files, the public files and the 404 route. Adds what it finds to `errors`; a failed request
- * throws (getUnderDeadline). The requests for the release's own files are asked again on 404 (getRetrying404).
+ * throws (getUnderDeadline). The GETs of the bundle, the engine files and the public files, and the conditional
+ * requests, are asked again on 404 (getRetrying404).
  */
 async function checkServedBuild(context) {
   const { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths } = context;

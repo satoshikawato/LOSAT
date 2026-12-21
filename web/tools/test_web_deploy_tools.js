@@ -1296,7 +1296,7 @@ test('checkDeployedSite waits for the 404s of the whole check within one bound',
     ]);
   });
   // A file that recovers uses only the waits that it needs: 404, 404, then 200 (waits 1 + 2 ms), and the next file,
-  // which gets one 404, would wait 1 ms more and does not (the bound is 6 ms: 3 + 1 fits). Both pass.
+  // which gets one 404, waits 1 ms more (3 + 1 = 4 fits in the bound of 6 ms) and passes at its second request.
   await withMockSite({ plainStatuses: { [paths[0]]: [404, 404], [paths[1]]: [404] } }, async (url, site) => {
     const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 4, retryDelayMs: 1 });
     assert.equal(result.ok, true, result.errors.join('\n'));

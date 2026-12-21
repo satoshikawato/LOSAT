@@ -74,8 +74,11 @@ event gets the 404 of a path that is no file, and nothing is counted.
 - In the browser: the choice, with its client ID, stays until the visitor withdraws the consent or clears the
   site's data. It has no end date.
 - At Google: an event and its client ID stay as long as the property's data retention says, 2 or 14 months, and
-  are then deleted once a month; the standard reports keep their totals. "Do not allow" ends the sending, but
-  deletes nothing that Google already has.
+  are then deleted once a month. The setting "only affects explorations and funnel reports": the standard
+  reports keep their totals, and in an exploration a date range longer than the retention shows nothing for the
+  extra time ([Data retention](https://support.google.com/analytics/answer/7667196), read on 2026-12-21). So with
+  2 months, Total users per release, if read in an exploration (["Reading the numbers"](#reading-the-numbers)),
+  go back 2 months only. "Do not allow" ends the sending, but deletes nothing that Google already has.
 - With GA4's switch "Reset user data on new activity" on, each visit starts the time of the client ID again: that
   of a visitor who keeps coming back is never deleted
   ([Data retention](https://support.google.com/analytics/answer/7667196), read on 2026-12-21).
@@ -84,10 +87,12 @@ event gets the 404 of a path that is no file, and nothing is counted.
 
 To settle before the site asks anybody (["The site"](#3-the-site)):
 
-- The data retention in GA4, 2 or 14 months, and "Reset user data on new activity", on or off.
+- The data retention in GA4, 2 or 14 months, and "Reset user data on new activity", on or off. With 2 months,
+  an exploration reaches back 2 months only.
 - The words of the notice. They say nothing of how long the data are kept.
 - A legal check of the words and of this way to ask: none was made.
-- What of the visitor's address reaches Google: to be looked at (["The visitor's address"](#the-visitors-address)).
+- What of the visitor's address reaches Google: to be looked at (["The visitor's address"](#the-visitors-address)),
+  and whether the data centre that `Cf-Ray` names is acceptable.
 - A limit on the requests to the path (["The visit counter"](#the-visit-counter)).
 
 ## Where the page asks
@@ -137,7 +142,7 @@ site itself stays a set of files without code on the server, and neither deploym
   Nothing limits the requests yet. Cloudflare's rate limiting rules could: the free plan has one, on a path,
   that counts over 10 seconds and then blocks an address for 10 seconds
   ([Rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/), read on 2026-12-21).
-  It was not tried.
+  It counts by address, so it stops a flood from a few addresses, not one from many. It was not tried.
 
 [`web-visit-deploy.yml`](../../.github/workflows/web-visit-deploy.yml) deploys it, by hand only: a dry run
 by default, production only from `main` or a `v*` tag. After a production deployment it asks the live
@@ -152,6 +157,13 @@ so for a host outside Cloudflare
 but **what arrives there has not been looked at yet**. Until it has, do not say that Google does not get the
 address, and do not let the site ask: the notice names everything that is sent, and an address is not named.
 How to look is step 3 of ["Cloudflare"](#2-cloudflare).
+
+Two more headers come with every request of a Worker to a host, and are expected there: `CF-Worker`, the name
+of the zone that owns the Worker (`losat.app`), and `Cf-Ray`, which ends with the code of the data centre that
+handled the request, such as `SJC`
+([HTTP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/), read on 2026-12-21).
+The data centre is near the visitor but is no address and no country; the same two headers reach Google's host.
+Whether that is acceptable is for the maintainer to decide.
 
 ## What the maintainer sets up
 
@@ -183,11 +195,16 @@ variable `LOSAT_WEB_DOMAINS`): the route needs the DNS record that the custom do
    zone `losat.app`. Cloudflare's token template "Edit Cloudflare Workers" has it.
 2. GitHub > Actions > "Web visit counter deploy" > Run workflow, on `main`: once with `dry-run`, then with
    `production`. The run ends with the check of the live route.
-3. Look at what arrives. This needs a host of our own that Cloudflare does not proxy and that writes down the
-   headers of each request.
-   1. In a clone, and without a commit, put that host's https address into `MEASUREMENT_PROTOCOL_URL` of
-      `web/visit/worker.ts`, and deploy it with `npx wrangler deploy` in `web/visit`. Set both secrets as in
-      step 4, with the value `test`.
+3. Look at what arrives. This needs three things: the maintainer's Cloudflare login (a token of the account,
+   in the shell as `CLOUDFLARE_API_TOKEN`; without a login or a token `wrangler deploy` stops and asks for
+   it), a clone, and a host that shows the request it got, run by us: a server with an https address that
+   Cloudflare does not proxy and that writes down the headers of each request (not a public request-bin
+   service, which keeps them).
+   1. In the clone, and without a commit, put the host's https address into `MEASUREMENT_PROTOCOL_URL` of
+      `web/visit/worker.ts`, and deploy it in `web/visit` with the version that the workflow uses
+      (`WRANGLER_VERSION` in `web-visit-deploy.yml`): `npx wrangler@4.176.0 deploy`. Set both secrets as in
+      step 4, with the value `test`. From now on the changed Worker is live on `losat.app/api/visit` and sends
+      every event posted to it to the test host. No page posts to it yet (the repository variable is not set).
    2. From a computer whose public address you know, post one event:
 
       ```bash
@@ -196,10 +213,14 @@ variable `LOSAT_WEB_DOMAINS`): the route needs the DNS record that the custom do
       ```
 
       The answer is 204.
-   3. No header that the host wrote down may hold the computer's address, `curl` or a country. If one does, stop
-      here: the Worker has to change first.
-   4. Run the workflow with `production` again: it puts the repository's Worker back. Step 4 then replaces the
-      two values.
+   3. Read the headers that the host wrote down. Expected: `Content-Type`, `Content-Length`, `Host`,
+      `CF-Connecting-IP` with an address of Cloudflare's own, `CF-Worker: losat.app` and a `Cf-Ray` that ends
+      with a data centre code. No header may hold the computer's address (also not in `X-Forwarded-For` or
+      `X-Real-IP`), `curl`, a cookie, a referrer or a country code. The code in `Cf-Ray` is a data centre
+      near the computer, not a country. If something else is there, the Worker has to change.
+   4. Run the workflow with `production` again, in either case: it puts the repository's Worker back, so that
+      the changed one does not stay live. Step 4 then replaces the two values. Judge what arrived
+      (["Not decided"](#not-decided)) after that.
 4. <https://dash.cloudflare.com/> > Workers & Pages > `losat-web-visit` > Settings > Variables and Secrets >
    Add: type **Secret**, name `GA4_MEASUREMENT_ID`, and its value; Add variable, type **Secret**, name
    `GA4_API_SECRET`, and its value; Deploy.
@@ -236,16 +257,20 @@ are updated.
 
 ## Reading the numbers
 
-Read the event count of `app_visit` and **Total users**, per `release_id`. Not Active users, which many
-reports show as "users": GA4 counts a visitor of a website there only with an engaged session, a `first_visit`
-event or an `engagement_time_msec` parameter
+Read the event count of `app_visit` per `release_id`, and for visitors **Total users**, not Active users: GA4
+counts a visitor of a website as active only with an engaged session, a `first_visit` event or an
+`engagement_time_msec` parameter
 ([User metrics](https://support.google.com/analytics/answer/12253918), read on 2026-12-21), and `app_visit`
-brings none of them, so that number can stay at 0. GA4 is made for pages that carry
+brings none of them, so that number can stay at 0. Google's page also says that "in Google Analytics, you'll
+only see active users in your reporting", so Total users needs a place of its own, an exploration or a report
+that the maintainer changes; neither was tried. An exploration is bound by the data retention (["How long the
+data are kept"](#how-long-the-data-are-kept)). GA4 is made for pages that carry
 Google's own script, and Google says that with the Measurement Protocol alone "only partial reporting may
 be available"
 ([Measurement Protocol](https://developers.google.com/analytics/devguides/collection/protocol/ga4), read on
-2026-12-21): sessions, engagement, traffic sources, countries and devices stay empty or incomplete, and the
-Realtime report may not count every user. Visitors who do not allow it are not counted at all.
+2026-12-21): sessions, engagement, traffic sources and countries stay empty or incomplete, every device counts
+as a desktop (Google's default for web streams when no device information comes), and the Realtime report may
+not count every user. Visitors who do not allow it are not counted at all.
 
 ## Code and tests
 

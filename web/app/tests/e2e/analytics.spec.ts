@@ -142,6 +142,26 @@ test('"Allow" sends one event, and each page load one more; the footer takes the
   await visits(site, page, 3);
 });
 
+test('the random number holds the two random numbers of the browser and nothing else, no time', async ({ page, site }) => {
+  // The browser's random numbers are fixed: 2 gives 2 and 2^31 gives 2^30 + 1, so the number is "2.1073741825" and a clock cannot be in it.
+  await page.addInitScript(() => {
+    const original = crypto.getRandomValues.bind(crypto);
+    Object.defineProperty(crypto, 'getRandomValues', {
+      configurable: true,
+      value: (array: ArrayBufferView) => {
+        if (!(array instanceof Uint32Array) || array.length !== 2) return original(array as Uint8Array<ArrayBuffer>);
+        array[0] = 2;
+        array[1] = 0x80000000;
+        return array;
+      },
+    });
+  });
+  await open(site, page);
+  await allow(page).click();
+  expect(await visit(site, 1)).toBe('2.1073741825');
+  expect(await stored(page)).toBe('{"v":1,"consent":"granted","client":"2.1073741825"}');
+});
+
 test('a site that does not measure shows and sends nothing, also with a consent from before', async ({ page, unmeasured }) => {
   await page.addInitScript(
     ([key, choice]) => localStorage.setItem(key, choice),

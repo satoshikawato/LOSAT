@@ -1082,6 +1082,19 @@ refused until line DBID hr-2, which writes the holder that the lookup gives firs
 hold r10 with taxid 9606 and a second definition line `lcl|loc10`, which the outfmt 0 heading under `-taxids 9606
 -no_taxid_expansion` hides where each copy has one HSP.
 
+Copies of one record that only `-sorthits` puts next to each other (line WPUB SORT; rows `db.sortjoin.*`, files
+`db_search_manifest/<program>.sortjoin.tsv`): `make_ids.py --sortjoin-only` writes, from the FASTA of
+`ids/make_sortjoin_fasta.py`, `ids/psort_a`, `ids/psort_b` and `ids/nsort_a`, `ids/nsort_b` (version 5) and the aliases
+`ids/psort_ab.pal` and `ids/nsort_ab.nal` (queries `psort_q.faa` and `nsort_q.fna`). s1 (`gb|JHS00001.1|`) is in a and
+b; s2, in a after s1, has s1's best HSP (the same score and E-value) and a second one, so NCBI's hit list orders the
+three by their ordinal ids (s1 of b, s2, s1 of a) and `-sorthits 2` (total score) and `-sorthits 4` (query cover) put
+s2 first and the copies next to each other. NCBI's pairwise reports (`SortSeqalignForSortableFormat` flattens the
+sorted hits into one Seq-align set, whose table, cuts and alignments join a Seq-align whose id matches the one before
+it) then show the copies as one hit: one description line with the scores and the cover of the HSPs of both, one
+heading. The rows hold that in the five programs (BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX, `-sorthits 2`; BLASTP
+also `-sorthits 4` and outfmt 3), and the Web engine's values of each copy are compared with their tables
+(`web/adapter/src/run_subject_scores_tests.rs`).
+
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then
 `gnl|BL_ORD_ID|2`, its own number, `gnl|BL_ORD_ID|6`, the number of no sequence, and `gnl|BL_ORD_ID|1`, the

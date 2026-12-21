@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Write the FASTA of the line WPUB SORT databases (`make_ids.py --sortjoin-only` builds them) and their queries.
+
+Copies of one record that only `-sorthits` puts next to each other, which NCBI's pairwise reports then show as one hit.
+A random protein Q1 of 320 residues (seed 20261222) and its back-translation N1 (960 nucleotides, the queries
+`psort_q.faa` and `nsort_q.fna`); the protein records in `psort_a.faa`, `psort_b.faa` and the nucleotide records of the
+same layout in `nsort_a.fna`, `nsort_b.fna` (each residue that a record keeps from Q1 has N1's codon, each other one a
+codon of its own):
+  s1 gb|JHS00001.1|  in a and b (two copies): P, a piece of Q1 (residues 151-260, 8 % substitutions), a spacer S of
+                     150 other residues, then R, the residues of X's second piece in another order (the same
+                     composition, no hit)
+  s3 gb|JHS00003.1|  in b, before s1's copy: residues 31-300 of Q1 with 45 % substitutions (a hit with other scores)
+  s2 gb|JHS00002.1|  in a, after s1: P, S, then a second piece of Q1 (residues 21-80, 12 % substitutions; before P's
+                     piece in the query, after it in the record, so the two HSPs are never linked)
+s2's best HSP is that of s1's copies (the same score and E-value, the records of one length), so NCBI orders the three
+by their ordinal ids, the later first: s1 of b, s2, s1 of a. Its second HSP gives s2 the higher total score and query
+cover, so `-sorthits 2` and `-sorthits 4` put it first and the copies next to each other.
+
+usage: make_sortjoin_fasta.py [--out LOSAT/tests/db_search/ids]
+"""
+import argparse
+import random
+from pathlib import Path
+
+AA = "ACDEFGHIKLMNPQRSTVWY"
+CODONS = {
+    "A": ["GCT", "GCC", "GCA", "GCG"], "C": ["TGT", "TGC"], "D": ["GAT", "GAC"], "E": ["GAA", "GAG"],
+    "F": ["TTT", "TTC"], "G": ["GGT", "GGC", "GGA", "GGG"], "H": ["CAT", "CAC"], "I": ["ATT", "ATC", "ATA"],
+    "K": ["AAA", "AAG"], "L": ["TTA", "TTG", "CTT", "CTC", "CTA", "CTG"], "M": ["ATG"], "N": ["AAT", "AAC"],
+    "P": ["CCT", "CCC", "CCA", "CCG"], "Q": ["CAA", "CAG"], "R": ["CGT", "CGC", "CGA", "CGG", "AGA", "AGG"],
+    "S": ["TCT", "TCC", "TCA", "TCG", "AGT", "AGC"], "T": ["ACT", "ACC", "ACA", "ACG"],
+    "V": ["GTT", "GTC", "GTA", "GTG"], "W": ["TGG"], "Y": ["TAT", "TAC"],
+}
+TITLES = {
+    "s1": "gb|JHS00001.1| copied record one",
+    "s2": "gb|JHS00002.1| two-piece record two",
+    "s3": "gb|JHS00003.1| other record three",
+}
+LAYOUT = {"a": ["s1", "s2"], "b": ["s3", "s1"]}
+
+
+def wrap(seq: str) -> str:
+    return "\n".join(seq[i:i + 60] for i in range(0, len(seq), 60)) + "\n"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parent)
+    out = ap.parse_args().out
+    rng = random.Random(20261222)
+    q1 = "M" + "".join(rng.choice(AA) for _ in range(319))
+    n1 = [rng.choice(CODONS[a]) for a in q1]
+
+    def piece(start: int, end: int, rate: float) -> list[tuple[str, str]]:
+        """Residues start..end of Q1 with substitutions, each with its codon."""
+        kept = []
+        for at in range(start, end):
+            if rng.random() < rate:
+                residue = rng.choice([a for a in AA if a != q1[at]])
+                kept.append((residue, rng.choice(CODONS[residue])))
+            else:
+                kept.append((q1[at], n1[at]))
+        return kept
+
+    p = piece(150, 260, 0.08)
+    spacer = [(a, rng.choice(CODONS[a])) for a in (rng.choice(AA) for _ in range(150))]
+    second = piece(20, 80, 0.12)
+    shuffled = second[:]
+    rng.shuffle(shuffled)
+    records = {"s1": p + spacer + shuffled, "s2": p + spacer + second, "s3": piece(30, 300, 0.45)}
+    (out / "psort_q.faa").write_text(f">psq1 query one\n{wrap(q1)}")
+    (out / "nsort_q.fna").write_text(f">nsq1 query one\n{wrap(''.join(n1))}")
+    for db, names in LAYOUT.items():
+        for kind, column, extension in (("psort", 0, "faa"), ("nsort", 1, "fna")):
+            (out / f"{kind}_{db}.{extension}").write_text("".join(
+                f">{TITLES[name]}\n{wrap(''.join(pair[column] for pair in records[name]))}" for name in names))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

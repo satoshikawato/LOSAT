@@ -59,7 +59,6 @@ const RELEASE_FILES = [
   { path: SERVICE_WORKER_PATH, types: ['text/javascript', 'application/javascript'] },
 ];
 
-
 const ENGINE_FILENAME_RE = /engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm\.gzip/g;
 const ENGINE_PATH_RE = /^\/engine\/losat-web-(?:serial|threads)-([0-9a-f]{16})\.wasm\.gzip$/;
 /** What a browser sends: it would take a response compressed with any of these. */
@@ -359,17 +358,19 @@ function pageErrors(list, page, html) {
     return [`${RELEASE_LIST_PATH}: not JSON (${error instanceof Error ? error.message : String(error)})`];
   }
   const id = releaseOfPage(html);
-  if (!id || release.id !== id) {
-    return [`${RELEASE_LIST_PATH}: is of release ${JSON.stringify(release.id)}, but / ${id ? `is of release ${id}` : 'names no release'}`];
+  if (!id || release?.id !== id) {
+    return [`${RELEASE_LIST_PATH}: is of release ${JSON.stringify(release?.id)}, but / ${id ? `is of release ${id}` : 'names no release'}`];
   }
-  const listed = release.files?.find((file) => file.path === '/')?.sha256;
+  const listed = Array.isArray(release.files) ? release.files.find((file) => file?.path === '/')?.sha256 : undefined;
+  if (listed === undefined) return [`${RELEASE_LIST_PATH}: does not list /`];
   const served = sha256Hex(page);
   return served === listed ? [] : [`/: the page has SHA-256 ${served}, but ${RELEASE_LIST_PATH} lists ${listed}: the host changed it`];
 }
 
 /**
  * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the release's list and service worker,
- * the bundle, the engine files, the public files and the 404 route. Adds what it finds to `errors`; a failed request throws (getUnderDeadline).
+ * the bundle, the engine files, the public files and the 404 route. Adds what it finds to `errors`; a failed request
+ * throws (getUnderDeadline).
  */
 async function checkServedBuild(context) {
   const { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths } = context;
@@ -414,7 +415,11 @@ async function checkServedBuild(context) {
     if (/\bimmutable\b/i.test(caching) || !/\b(?:no-cache|no-store|max-age=0)\b/i.test(caching)) {
       errors.push(`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`);
     }
-    if (distDir && !resp.body.equals(readFileSync(join(distDir, path.slice(1))))) errors.push(`${path}: the body is not the file in ${distDir}`);
+    if (distDir) {
+      const distFile = join(distDir, path.slice(1));
+      if (!existsSync(distFile)) errors.push(`${path}: ${distFile} does not exist, so the body cannot be compared`);
+      else if (!resp.body.equals(readFileSync(distFile))) errors.push(`${path}: the body is not that of ${distFile}`);
+    }
     if (path === RELEASE_LIST_PATH) errors.push(...pageErrors(resp.body, rootResponse.body, rootHtml));
   }
 

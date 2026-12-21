@@ -10,10 +10,10 @@
 const assert = require('node:assert/strict');
 const { execFile, spawnSync } = require('node:child_process');
 const { createHash, randomBytes } = require('node:crypto');
-const { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { appendFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
-const { join, resolve } = require('node:path');
+const { extname, join, resolve } = require('node:path');
 const test = require('node:test');
 const { promisify } = require('node:util');
 const { gzipSync } = require('node:zlib');
@@ -26,26 +26,42 @@ const WORKFLOW_PATH = join(REPO_ROOT, '.github', 'workflows', 'web-deploy.yml');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const BUNDLE = 'assets/index-B2QqZQDy.js';
+/** The engine version that the test dist's release.json names. */
+const ENGINE_VERSION = '0.0.0';
+/** The release of the page that a host serves before it has the new one. */
+const OLDER_RELEASE = '01de401de401de40';
 
 const headersToolPromise = import('../app/build/headers.ts');
 const distToolPromise = import('./check_web_dist.mjs');
 const deployToolPromise = import('./check_deploy_headers.mjs');
 const reactorsToolPromise = import('../app/build/reactors.ts');
+const releaseToolPromise = import('../app/build/release-list.ts');
 
 /** The build's reactorFile (app/build/reactors.ts), set before the tests. */
 let buildReactorFile;
+/** The build's writeRelease (app/build/release-list.ts), set before the tests. */
+let buildWriteRelease;
 /** The engine files of the test dist and the mock site, by kind (engineFixture), set before the tests. */
 const ENGINES = {};
 /** Their names in engine/. */
 let SERIAL_GZ;
 let THREADS_GZ;
+/** What the mock site serves: the bytes of the files of a test dist by their paths on the site, set before the tests. */
+let SITE;
 
 test.before(async () => {
   buildReactorFile = (await reactorsToolPromise).reactorFile;
+  const { filesUnder, sitePath, writeRelease } = await releaseToolPromise;
+  buildWriteRelease = writeRelease;
   ENGINES.serial = engineFixture('serial', Buffer.concat([WASM_HEADER, Buffer.from('the serial module')]));
   ENGINES.threads = engineFixture('threads', Buffer.concat([WASM_HEADER, Buffer.from('the threaded module')]));
   SERIAL_GZ = ENGINES.serial.name;
   THREADS_GZ = ENGINES.threads.name;
+  const { REQUIRED_DIST_FILES } = await distToolPromise;
+  SITE = withTempDir((dir) => {
+    const files = filesUnder(makeValidDist(dir, REQUIRED_DIST_FILES)).filter((file) => file.rel !== '_headers');
+    return new Map(files.map((file) => [sitePath(file.rel), readFileSync(file.abs)]));
+  });
 });
 
 function sha256Hex(bytes) {
@@ -63,12 +79,33 @@ function engineFixture(kind, module) {
   return { name: built.name, file: Buffer.from(built.file), module };
 }
 
-/** Writes the JS bundle of the test dist: it names the two engine files, after `prefix`. */
+/**
+ * The HTML of a page of `release` that loads `script`, with the icons and the manifest that the site links. The build
+ * puts the id in; a page of no release has none ('').
+ */
+function indexHtml(release = '', script = BUNDLE) {
+  return [
+    '<!doctype html><html><head>',
+    `<meta name="losat-release" content="${release}" />`,
+    '<link rel="icon" href="/favicon.svg" type="image/svg+xml" />',
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
+    '<link rel="manifest" href="/manifest.webmanifest" />',
+    `</head><body><div id="app"></div><script type="module" src="/${script}"></script></body></html>\n`,
+  ].join('');
+}
+
+/** Makes the release of the test dist (release.json, and its id in index.html) that of the files it has now, as the build does last. */
+function listRelease(distDir) {
+  return buildWriteRelease(distDir, ENGINE_VERSION);
+}
+
+/** Writes the JS bundle of the test dist: it names the two engine files, after `prefix`. Then lists the release. */
 function writeBundle(distDir, serialName, threadsName, prefix = '') {
   writeFileSync(
     join(distDir, BUNDLE),
     `${prefix}export const ENGINE_ASSETS = { serial: { url: "/engine/${serialName}" }, threads: { url: "/engine/${threadsName}" } };\n`,
   );
+  listRelease(distDir);
 }
 
 /**
@@ -98,11 +135,10 @@ function makeValidDist(baseDir, requiredFiles) {
     if (rel === '_headers') {
       writeFileSync(join(distDir, rel), headersBytes);
     } else if (rel === 'index.html') {
-      writeFileSync(
-        join(distDir, rel),
-        '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-B2QqZQDy.js"></script></body></html>\n',
-      );
-    } else {
+      writeFileSync(join(distDir, rel), indexHtml());
+    } else if (rel === 'sw.js') {
+      writeFileSync(join(distDir, rel), '(function(){self.addEventListener("fetch",()=>{})})();\n');
+    } else if (rel !== 'release.json') {
       writeFileSync(join(distDir, rel), `placeholder:${rel}\n`);
     }
   }
@@ -111,6 +147,12 @@ function makeValidDist(baseDir, requiredFiles) {
   writeFileSync(join(distDir, 'engine', THREADS_GZ), ENGINES.threads.file);
   writeBundle(distDir, SERIAL_GZ, THREADS_GZ);
   return distDir;
+}
+
+/** Asserts that `errors` are the `expected` ones, in order: each a string that is the error, or a pattern that it matches. */
+function assertErrors(errors, expected) {
+  assert.equal(errors.length, expected.length, errors.join('\n'));
+  expected.forEach((want, i) => (want instanceof RegExp ? assert.match(errors[i], want) : assert.equal(errors[i], want)));
 }
 
 function withTempDir(fn) {
@@ -200,12 +242,14 @@ test('checkWebDist wants each engine module compressed with gzip under the diges
     // A module that is not compressed, beside the engine files.
     const plain = `losat-web-serial-${digest}.wasm`;
     writeFileSync(join(distDir, 'engine', plain), ENGINES.serial.module);
+    listRelease(distDir);
     const withPlain = check(distDir);
     assert.equal(withPlain.ok, false);
     assert.deepEqual(withPlain.errors, [
       `dist/engine/${plain} is not an engine file of this build (losat-web-<serial|threads>-<16 hex>.wasm.gzip)`,
     ]);
     rmSync(join(distDir, 'engine', plain));
+    listRelease(distDir);
     assert.equal(check(distDir).ok, true);
 
     // A file under another module's name.
@@ -311,6 +355,7 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
       join(distDir, 'assets', 'index-B2QqZQDy.js'),
       `export const note = ${JSON.stringify(refseqSentence)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_GZ}", threads: "/engine/${THREADS_GZ}" };\n`,
     );
+    listRelease(distDir);
     const clean = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
     assert.equal(clean.ok, true, clean.errors.join('\n'));
 
@@ -357,8 +402,6 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
 
   withTempDir((dir) => {
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
-    mkdirSync(join(distDir, 'fonts', 'inter'), { recursive: true });
-    writeFileSync(join(distDir, 'fonts', 'inter', 'inter-latin-400-normal.woff2'), 'wOF2');
     const ok = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
     assert.equal(ok.ok, true, ok.errors.join('\n'));
 
@@ -370,15 +413,14 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     assert.equal(missing.ok, false);
     assert.ok(missing.errors.some((e) => e.includes('immutable Cache-Control rule on /assets/*')));
 
-    // A file of public/ keeps its name when it changes: a browser that was told it is immutable
-    // would keep the old one.
-    writeFileSync(join(distDir, '_headers'), `${source}/fonts/*\n${immutable}\n`);
-    const fonts = checkWebDist(distDir);
-    assert.equal(fonts.ok, false);
-    assert.deepEqual(
-      fonts.errors.filter((e) => e.includes('carries no digest')),
-      ['dist/_headers marks fonts/inter/inter-latin-400-normal.woff2 immutable, but its name carries no digest of its content'],
-    );
+    // A file of public/ keeps its name when it changes, and so do the release's list and the service worker:
+    // a browser that was told such a file is immutable would keep the old one.
+    for (const rel of ['favicon.svg', 'release.json', 'sw.js']) {
+      writeFileSync(join(distDir, '_headers'), `${source}/${rel}\n${immutable}\n`);
+      assert.deepEqual(checkWebDist(distDir).errors, [
+        `dist/_headers marks ${rel} immutable, but its name carries no digest of its content`,
+      ]);
+    }
 
     // So does a file that public/assets/ would put among Vite's.
     writeFileSync(join(distDir, '_headers'), source);
@@ -434,6 +476,130 @@ test('checkWebDist judges a file of public/ by where it comes from, even when it
     );
     // What Vite wrote next to them is not public/'s, and its name carries its digest.
     assert.ok(!result.errors.some((e) => e.includes('marks assets/index-')));
+
+    // Nor may the page load such a file under its own name.
+    appendFileSync(join(distDir, BUNDLE), 'new Image().src = "/assets/logo-portrait.png";\n');
+    listRelease(distDir);
+    const loaded = checkWebDist(distDir, { headersPath: join(publicDir, '_headers') });
+    assert.ok(
+      loaded.errors.includes(`${BUNDLE} loads assets/logo-portrait.png, whose name carries no digest of its content`),
+      loaded.errors.join('\n'),
+    );
+  });
+});
+
+test('checkWebDist wants release.json to list exactly the files of dist, under the id that index.html names', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const list = join(distDir, 'release.json');
+    const index = join(distDir, 'index.html');
+    const page = readFileSync(index, 'utf8');
+    const { id, files } = listRelease(distDir);
+    assert.match(id, /^[0-9a-f]{16}$/);
+    const relist = (change) => writeFileSync(list, JSON.stringify({ format: 1, id, version: ENGINE_VERSION, files, ...change }));
+    const listed = (path) => files.find((file) => file.path === path);
+    // Of a file whose bytes are now `text`, and of the id that follows from the changed files.
+    const differs = (path, text) =>
+      `release.json lists ${path} as ${listed(path).size} bytes with SHA-256 ${listed(path).sha256}, but the file has ${Buffer.byteLength(text)} with ${sha256Hex(text)}`;
+    const otherId = /^release\.json has the id "[0-9a-f]{16}", but the site's files give [0-9a-f]{16}$/;
+    const otherPage = page.replace(id, OLDER_RELEASE);
+    const noMeta = page.replace(/<meta name="losat-release"[^>]*>/, '');
+
+    const cases = [
+      [() => rmSync(list), ['missing required file in dist: release.json']],
+      [() => writeFileSync(list, '<!doctype html>'), [/^release\.json is not JSON: SyntaxError: /]],
+      [() => relist({ format: 2 }), ['release.json has format 2, not 1']],
+      [() => relist({ version: '' }), ['release.json names no engine version']],
+      [() => relist({ files: files.toReversed() }), ['release.json is not sorted by path, or lists a path twice']],
+      [() => relist({ files: [files[0], ...files] }), ['release.json is not sorted by path, or lists a path twice']],
+      [
+        () => relist({ files: [...files, { path: '/zz.js', sha256: sha256Hex(''), size: 0 }] }),
+        ['release.json lists /zz.js, which the site does not have'],
+      ],
+      [() => relist({ files: files.filter((file) => file.path !== '/LICENSE.txt') }), ['/LICENSE.txt is missing from release.json']],
+      // A file that came, and one that changed, after the list was written.
+      [() => writeFileSync(join(distDir, 'extra.txt'), 'extra'), ['/extra.txt is missing from release.json', otherId]],
+      [() => writeFileSync(join(distDir, 'LICENSE.txt'), 'MIT'), [differs('/LICENSE.txt', 'MIT'), otherId]],
+      [
+        () => relist({ id: OLDER_RELEASE }),
+        [
+          `release.json has the id "${OLDER_RELEASE}", but the site's files give ${id}`,
+          `index.html names the release "${id}", and release.json "${OLDER_RELEASE}"`,
+        ],
+      ],
+      [
+        () => writeFileSync(index, otherPage),
+        [differs('/', otherPage), `index.html names the release "${OLDER_RELEASE}", and release.json "${id}"`],
+      ],
+      [
+        () => writeFileSync(index, noMeta),
+        [differs('/', noMeta), 'index.html has no <meta name="losat-release">, which names its release'],
+      ],
+    ];
+    for (const [change, expected] of cases) {
+      makeValidDist(dir, REQUIRED_DIST_FILES);
+      assert.deepEqual(checkWebDist(distDir, { headersPath: SOURCE_HEADERS }).errors, []);
+      change();
+      const { ok, errors } = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
+      rmSync(join(distDir, 'extra.txt'), { force: true });
+      assert.equal(ok, false, String(change));
+      assertErrors(errors, expected);
+    }
+  });
+});
+
+test('checkWebDist wants sw.js to be one classic script', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    // release.json does not list the service worker, so another one leaves the release as it is.
+    for (const script of ['import "./assets/rules-AbCdEf12.js";', 'export {};', 'self.addEventListener(']) {
+      writeFileSync(join(distDir, 'sw.js'), script);
+      assertErrors(checkWebDist(distDir, { headersPath: SOURCE_HEADERS }).errors, [/^sw\.js is not a classic script: SyntaxError: /]);
+    }
+    rmSync(join(distDir, 'sw.js'));
+    assertErrors(checkWebDist(distDir, { headersPath: SOURCE_HEADERS }).errors, ['missing required file in dist: sw.js']);
+  });
+});
+
+test('checkWebDist wants a digest in the name of a file that the site loads by itself', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  const css = 'assets/index-AbCdEf12.css';
+  const font = 'fonts/inter/inter-latin-400-normal.woff2';
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const bundle = readFileSync(join(distDir, BUNDLE), 'utf8');
+    const put = (rel, text) => {
+      mkdirSync(join(distDir, rel, '..'), { recursive: true });
+      writeFileSync(join(distDir, rel), text);
+    };
+    const errorsNow = () => {
+      listRelease(distDir);
+      return checkWebDist(distDir, { headersPath: SOURCE_HEADERS }).errors;
+    };
+    const noDigest = (by, rel) => `${by} loads ${rel}, whose name carries no digest of its content`;
+
+    // The icons and the manifest that index.html links (indexHtml), a licence that the page links, a font that
+    // carries its digest, and a file that nothing names.
+    put(css, '@font-face{src:url(/assets/inter-latin-400-normal-Zz_9aB-c.woff2)}');
+    put('assets/inter-latin-400-normal-Zz_9aB-c.woff2', 'wOF2');
+    put(font, 'wOF2');
+    put(BUNDLE, `${bundle}export const licence = "/LICENSE.txt";\n`);
+    assert.deepEqual(errorsNow(), []);
+
+    // A font of public/ that the CSS names, and an icon that the code loads.
+    put(css, `@font-face{src:url(/${font})}`);
+    put(BUNDLE, `${bundle}new Image().src = "/icon-192.png";\n`);
+    assert.deepEqual(errorsNow(), [noDigest(css, font), noDigest(BUNDLE, 'icon-192.png')]);
+    rmSync(join(distDir, css));
+    put(BUNDLE, bundle);
+
+    // A script and a style sheet of index.html: only its links to icons and the manifest are exempt.
+    put('theme.css', 'body{}');
+    put('theme.js', '0;');
+    put('index.html', indexHtml().replace('</head>', '<link rel="stylesheet" href="/theme.css" /><script src="/theme.js"></script></head>'));
+    assert.deepEqual(errorsNow(), [noDigest('index.html', 'theme.css'), noDigest('index.html', 'theme.js')]);
   });
 });
 
@@ -492,50 +658,45 @@ test('preview JSON parsing and production URL resolution handle domain, workers.
   });
 });
 
+const CONTENT_TYPES = {
+  '': 'text/html; charset=utf-8',
+  '.gzip': 'application/gzip',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+};
+
+/**
+ * The headers of the host's answer with `body` to a request of `path`: those of `_headers` (`rules`), over the host's
+ * own `Cache-Control`, with a type and an ETag. An engine file is served as it is, without Content-Encoding.
+ */
+function hostHeaders(pathHeaders, path, body, rules) {
+  return {
+    'Cache-Control': 'public, max-age=0, must-revalidate',
+    ...pathHeaders(path, rules),
+    'Content-Type': CONTENT_TYPES[extname(path)],
+    ETag: `"${sha256Hex(body).slice(0, 16)}"`,
+  };
+}
+
 async function withMockSite(options, fn) {
   const { parseHeadersFile, pathHeaders } = await headersToolPromise;
   const rules = parseHeadersFile(readFileSync(SOURCE_HEADERS, 'utf8'));
-  const routes = new Map([
-    [
-      '/',
-      {
-        body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-B2QqZQDy.js"></script></body></html>',
-        contentType: 'text/html; charset=utf-8',
-        etag: '"root-v1"',
-      },
-    ],
-    [
-      '/assets/index-B2QqZQDy.js',
-      {
-        body: `export const assets = ["/engine/${SERIAL_GZ}", "/engine/${THREADS_GZ}"];`,
-        contentType: 'application/javascript; charset=utf-8',
-        etag: '"js-v1"',
-      },
-    ],
-    // As the site serves an engine file: as it is, typed application/gzip by `_headers`, without Content-Encoding.
-    [
-      `/engine/${SERIAL_GZ}`,
-      { body: options.serialBody ?? ENGINES.serial.file, contentType: options.engineType ?? 'application/gzip', etag: '"serial-v1"' },
-    ],
-    [
-      `/engine/${THREADS_GZ}`,
-      { body: ENGINES.threads.file, contentType: options.engineType ?? 'application/gzip', etag: '"threads-v1"' },
-    ],
-    ['/manifest.webmanifest', { body: '{}', contentType: 'application/manifest+json', etag: '"mf-v1"' }],
-    ['/favicon.svg', { body: '<svg/>', contentType: 'image/svg+xml', etag: '"fav-v1"' }],
-    ['/LICENSE.txt', { body: 'MIT', contentType: 'text/plain', etag: '"lic-v1"' }],
-    ['/THIRD_PARTY_NOTICES.txt', { body: 'notices', contentType: 'text/plain', etag: '"not-v1"' }],
-    ['/THIRD_PARTY_LICENSES.txt', { body: 'licenses', contentType: 'text/plain', etag: '"tpl-v1"' }],
-    ['/THIRD_PARTY_LICENSES_NPM.txt', { body: 'npm', contentType: 'text/plain', etag: '"npm-v1"' }],
-  ]);
-  // As a host serves for a few seconds after a deploy: the previous version, whose root loads another bundle and
-  // which has none of the new engine files, for the first `options.olderRoots` requests of `/` (Infinity: always).
+  // The files of a test dist. `options.changed` has by path what the site serves otherwise: `body`, `headers` (an
+  // undefined one is not sent), or null for a file that it does not have.
+  const routes = new Map([...SITE].map(([path, body]) => [path, { body }]));
+  for (const [path, change] of Object.entries(options.changed ?? {})) {
+    if (change === null) routes.delete(path);
+    else routes.set(path, { ...routes.get(path), ...change });
+  }
+  // As a host serves for a few seconds after a deploy: the previous version, whose root (`options.olderPage`) is of
+  // another release and loads another bundle, and which has none of the new engine files, for the first
+  // `options.olderRoots` requests of `/` (Infinity: always).
   const site = { rootRequests: 0, requests: [] };
-  const olderRoot = {
-    body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-0ldBu1ld.js"></script></body></html>',
-    contentType: 'text/html; charset=utf-8',
-    etag: '"root-v0"',
-  };
+  const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
 
   const server = createServer((req, res) => {
     const reqPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -556,15 +717,17 @@ async function withMockSite(options, fn) {
       return;
     }
 
-    const headers = { ...pathHeaders(reqPath, rules), 'Content-Type': entry.contentType, ETag: entry.etag };
+    const headers = { ...hostHeaders(pathHeaders, reqPath, entry.body, rules), ...entry.headers };
+    for (const name of Object.keys(headers)) if (headers[name] === undefined) delete headers[name];
     if (options.sendNoindex) headers['X-Robots-Tag'] = 'noindex';
     if (options.dropEngineImmutable && reqPath.startsWith('/engine/')) delete headers['Cache-Control'];
     if (options.dropEngineEtag && reqPath.startsWith('/engine/')) delete headers.ETag;
+    if (options.engineType && reqPath.startsWith('/engine/')) headers['Content-Type'] = options.engineType;
     // A host that marks the file compressed for the transfer (as it would a `.wasm` that it compressed itself).
     if (options.engineContentEncoding && reqPath.startsWith('/engine/')) headers['Content-Encoding'] = options.engineContentEncoding;
     if (options.dropAssetsImmutable && reqPath.startsWith('/assets/')) delete headers['Cache-Control'];
 
-    if (req.headers['if-none-match'] === entry.etag) {
+    if (headers.ETag !== undefined && req.headers['if-none-match'] === headers.ETag) {
       const h304 = { ...headers };
       delete h304['Content-Type'];
       if (options.dropCoepOn304) delete h304['Cross-Origin-Embedder-Policy'];
@@ -638,7 +801,7 @@ test('checkDeployedSite wants each engine file as built: its module, gzip withou
 
   // A body that holds another module than the name says.
   const otherModule = Buffer.concat([WASM_HEADER, Buffer.from('another module')]);
-  await withMockSite({ serialBody: engineFixture('serial', otherModule).file }, async (url) => {
+  await withMockSite({ changed: { [serialPath]: { body: engineFixture('serial', otherModule).file } } }, async (url) => {
     assert.deepEqual(engineErrors(await check(url)), [
       `${serialPath}: the body decompresses to a module whose SHA-256 (${sha256Hex(otherModule)}) does not start with the digest in its name`,
     ]);
@@ -704,6 +867,7 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
   const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-dist-'));
   try {
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const { id: release } = listRelease(distDir);
     const check = (url, retries) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, distDir, retries, retryDelayMs: 1 });
     const enginePaths = [`/engine/${SERIAL_GZ}`, `/engine/${THREADS_GZ}`];
 
@@ -719,33 +883,122 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
       }
     });
 
-    // A site that never serves the new build: no header check runs, and the message names the expected script.
-    await withMockSite({ olderRoots: Infinity }, async (url, site) => {
-      const result = await check(url, 3);
-      assert.equal(result.ok, false);
-      assert.equal(result.errors.length, 1, result.errors.join('\n'));
-      assert.match(
-        result.errors[0],
-        /^the live site does not serve the build of .*index\.html after 3 attempts over \d+ s: GET \/ loads \/assets\/index-0ldBu1ld\.js, not \/assets\/index-B2QqZQDy\.js$/,
-      );
-      assert.deepEqual(result.checkedPaths, []);
-      assert.deepEqual(site.requests, ['/', '/', '/']);
-    });
+    // A site that never serves the new build: no header check runs, and the message names the expected release and the
+    // one that the site serves (or none: a version from before the releases had names).
+    const page = indexHtml(OLDER_RELEASE);
+    for (const [olderPage, is] of [
+      [page, `is of release ${OLDER_RELEASE}`],
+      [page.replace(/<meta name="losat-release"[^>]*>/, ''), 'names no release'],
+      [indexHtml(''), 'names no release'],
+    ]) {
+      await withMockSite({ olderRoots: Infinity, olderPage }, async (url, site) => {
+        const result = await check(url, 3);
+        assert.equal(result.ok, false);
+        assertErrors(result.errors, [
+          new RegExp(`^the live site does not serve release ${release} after 3 attempts over \\d+ s: GET / ${is}$`),
+        ]);
+        assert.deepEqual(result.checkedPaths, []);
+        assert.deepEqual(site.requests, ['/', '/', '/']);
+      });
+    }
 
     // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose
-    // bundle the site no longer has.
+    // bundle the site no longer has, and whose release is not the one that the site lists.
     await withMockSite({ olderRoots: Infinity }, async (url) => {
       const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
-      assert.ok(result.errors.includes('/assets/index-0ldBu1ld.js: expected HTTP 200, got 404'), result.errors.join('\n'));
+      assert.deepEqual(result.errors.slice(0, 2), [
+        `/release.json: is of release "${release}", but / is of release ${OLDER_RELEASE}`,
+        '/assets/index-0ldBu1ld.js: expected HTTP 200, got 404',
+      ]);
     });
 
-    // A dist whose index.html loads no module script cannot name the build to wait for.
-    writeFileSync(join(distDir, 'index.html'), '<!doctype html><html><body><div id="app"></div></body></html>\n');
-    await withMockSite({}, async (url, site) => {
-      const result = await check(url, 3);
-      assert.deepEqual(result.errors, [`${join(distDir, 'index.html')}: no module <script src="..."> names the build to check`]);
-      assert.deepEqual(site.requests, []);
+    // A dist whose index.html names no release, or that has none, cannot say what to wait for.
+    const index = join(distDir, 'index.html');
+    for (const change of [() => writeFileSync(index, indexHtml('')), () => writeFileSync(index, '<!doctype html>\n'), () => rmSync(index)]) {
+      change();
+      await withMockSite({}, async (url, site) => {
+        assert.deepEqual((await check(url, 3)).errors, [`${index} names no release to check`]);
+        assert.deepEqual(site.requests, []);
+      });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkDeployedSite wants /release.json and /sw.js of the page it serves, asked for again at every use', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const { REQUIRED_DIST_FILES } = await distToolPromise;
+  const check = (changed, distDir) =>
+    withMockSite({ changed }, async (url) => {
+      const { ok, errors } = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, distDir, retries: 1, retryDelayMs: 10 });
+      assert.equal(ok, errors.length === 0);
+      return errors;
     });
+  const list = JSON.parse(SITE.get('/release.json').toString('utf8'));
+  const page = SITE.get('/').toString('utf8');
+  const [listType, workerType] = ['application/json', 'text/javascript or application/javascript'];
+  const askAgain = (path, value) => `${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(value)}`;
+  const rewritten = page.replace('</body>', '<script src="https://host.invalid/beacon.js"></script></body>');
+  const changedPage = (html, listed) =>
+    `/: the page has SHA-256 ${sha256Hex(html)}, but /release.json lists ${listed}: the host changed it`;
+
+  for (const [changed, expected] of [
+    // Two forms that a host may use.
+    [{ '/sw.js': { headers: { 'Content-Type': 'application/javascript', 'Cache-Control': 'no-cache' } } }, []],
+
+    [{ '/release.json': null, '/sw.js': null }, ['/release.json: expected HTTP 200, got 404', '/sw.js: expected HTTP 200, got 404']],
+    [
+      { '/release.json': { headers: { 'Content-Type': 'text/plain' } }, '/sw.js': { headers: { 'Content-Type': undefined } } },
+      [`/release.json: expected Content-Type ${listType}, got "text/plain"`, `/sw.js: expected Content-Type ${workerType}, got ""`],
+    ],
+    [
+      { '/sw.js': { headers: { 'Cross-Origin-Embedder-Policy': undefined } } },
+      ['/sw.js: missing header Cross-Origin-Embedder-Policy'],
+    ],
+    // Kept for good, for some hours, and for as long as the browser likes.
+    [
+      { '/release.json': { headers: { 'Cache-Control': 'public, max-age=0, immutable' } }, '/sw.js': { headers: { 'Cache-Control': 'public, max-age=14400' } } },
+      [askAgain('/release.json', 'public, max-age=0, immutable'), askAgain('/sw.js', 'public, max-age=14400')],
+    ],
+    [{ '/sw.js': { headers: { 'Cache-Control': undefined } } }, [askAgain('/sw.js', '')]],
+
+    // A list that is none, that is of another release, and that does not list the page.
+    [{ '/release.json': { body: '<!doctype html>' } }, [/^\/release\.json: not JSON \(.+\)$/]],
+    [{ '/release.json': { body: 'null' } }, [`/release.json: is of release undefined, but / is of release ${list.id}`]],
+    [
+      { '/release.json': { body: JSON.stringify({ ...list, id: OLDER_RELEASE }) } },
+      [`/release.json: is of release "${OLDER_RELEASE}", but / is of release ${list.id}`],
+    ],
+    [{ '/release.json': { body: JSON.stringify({ ...list, files: {} }) } }, ['/release.json: does not list /']],
+    [
+      { '/release.json': { body: JSON.stringify({ ...list, files: list.files.filter((file) => file.path !== '/') }) } },
+      ['/release.json: does not list /'],
+    ],
+
+    // A page that the host rewrote, and one of no release.
+    [{ '/': { body: rewritten } }, [changedPage(rewritten, sha256Hex(page))]],
+    [{ '/': { body: indexHtml('') } }, [`/release.json: is of release "${list.id}", but / names no release`]],
+    [
+      { '/': { body: indexHtml('') }, '/release.json': { body: JSON.stringify({ ...list, id: '' }) } },
+      ['/release.json: is of release "", but / names no release'],
+    ],
+  ]) {
+    assertErrors(await check(changed), expected);
+  }
+
+  // With a dist, both files are the dist's, to the byte.
+  const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-dist-'));
+  try {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const changed = { '/release.json': { body: JSON.stringify(list) }, '/sw.js': { body: 'self.skipWaiting();\n' } };
+    assert.deepEqual(await check(changed), []);
+    assert.deepEqual(await check(changed, distDir), [
+      `/release.json: the body is not that of ${join(distDir, 'release.json')}`,
+      `/sw.js: the body is not that of ${join(distDir, 'sw.js')}`,
+    ]);
+    rmSync(join(distDir, 'sw.js'));
+    assert.deepEqual(await check({}, distDir), [`/sw.js: ${join(distDir, 'sw.js')} does not exist, so the body cannot be compared`]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -799,11 +1052,7 @@ test('checkDeployedSite keeps the errors found before a request that fails after
   const { parseHeadersFile, pathHeaders } = await headersToolPromise;
   const rules = parseHeadersFile(readFileSync(SOURCE_HEADERS, 'utf8'));
   const enginePath = `/engine/${SERIAL_GZ}`;
-  const bodies = new Map([
-    ['/', `<!doctype html><html><body><div id="app"></div><script type="module" src="/${BUNDLE}"></script></body></html>`],
-    [`/${BUNDLE}`, `export const assets = ["${enginePath}", "/engine/${THREADS_GZ}"];`],
-  ]);
-  // A host that answers `/` (with a wrong header) and the bundle, then resets the connection on an engine file.
+  // A host that answers `/` (with a wrong header) and what comes after it, then resets the connection on an engine file.
   const requests = [];
   const fetchImpl = async (url, init) => {
     const path = new URL(url).pathname;
@@ -811,10 +1060,10 @@ test('checkDeployedSite keeps the errors found before a request that fails after
     if (path === enginePath) {
       throw new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
     }
-    const headers = { ...pathHeaders(path, rules), ETag: `"${path}"` };
+    const headers = hostHeaders(pathHeaders, path, SITE.get(path), rules);
     if (path === '/') headers['Referrer-Policy'] = 'origin';
     if (init.headers?.['If-None-Match'] === headers.ETag) return new Response(null, { status: 304, headers });
-    return new Response(bodies.get(path), { status: 200, headers });
+    return new Response(SITE.get(path), { status: 200, headers });
   };
   const result = await checkDeployedSite('https://losat.invalid', {
     headersPath: SOURCE_HEADERS,
@@ -827,8 +1076,8 @@ test('checkDeployedSite keeps the errors found before a request that fails after
     '/: header Referrer-Policy expected "no-referrer", got "origin"',
     `GET ${enginePath}: fetch failed (read ECONNRESET)`,
   ]);
-  assert.deepEqual(result.checkedPaths, ['/', `/${BUNDLE}`, enginePath]);
-  assert.deepEqual(requests, ['/', '/', `/${BUNDLE}`, `/${BUNDLE}`, enginePath]);
+  assert.deepEqual(result.checkedPaths, ['/', '/release.json', '/sw.js', `/${BUNDLE}`, enginePath]);
+  assert.deepEqual(requests, ['/', '/', '/release.json', '/sw.js', `/${BUNDLE}`, `/${BUNDLE}`, enginePath]);
 
   // The CLI prints every error, those found before and that of the request (with undici's cause), and exits 1.
   await withMockSite({ resetEngine: true, testContext: t }, async (url) => {

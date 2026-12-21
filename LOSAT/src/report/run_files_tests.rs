@@ -2422,11 +2422,21 @@ fn a_numbered_pssm_file_that_is_the_query_file_is_refused() {
     );
 }
 
-/// A receiver of a psiblast run of LOSAT Web with the databases `db` and `in/p` (`-db`), whose
-/// alias file names the volume `vol/x`.
+/// A receiver of a psiblast run of LOSAT Web: `present` are the files that the run has, `files`
+/// those that it opens or looks for of its databases and of the taxonomy database.
 struct Databases {
-    bases: Vec<Vec<u8>>,
+    present: Vec<Vec<u8>>,
     files: Vec<Vec<u8>>,
+}
+
+impl Databases {
+    fn run_files(present: &[&str], files: &[&str]) -> RunFiles {
+        let names = |names: &[&str]| names.iter().map(|&name| name.into()).collect();
+        RunFiles::receiver(Arc::new(Databases {
+            present: names(present),
+            files: names(files),
+        }))
+    }
 }
 
 impl FileReceiver for Databases {
@@ -2434,8 +2444,8 @@ impl FileReceiver for Databases {
         Ok(())
     }
 
-    fn database_bases(&self) -> &[Vec<u8>] {
-        &self.bases
+    fn registered_files(&self) -> &[Vec<u8>] {
+        &self.present
     }
 
     fn database_files(&self) -> &[Vec<u8>] {
@@ -2443,39 +2453,62 @@ impl FileReceiver for Databases {
     }
 }
 
-/// A PSSM file named as a file of the run's database, of one of its volumes or of the taxonomy
-/// database is refused (`names_database_file`), whichever way the name is typed; no numbered file
-/// of `-save_each_pssm` is one, and the command line refuses none.
+/// A PSSM file named as a file that the run has of its databases, of one of their volumes or of the
+/// taxonomy database is refused (`is_database_file`), whichever way the name is typed, also one that
+/// the run does not look for (`db.pog`, `vol/x.pos`). A name that no file has is a new file, as are
+/// all where the run has no file; no numbered file of `-save_each_pssm` is one of the database's,
+/// and the command line refuses none.
 #[test]
 fn a_pssm_file_that_is_a_database_file_is_refused() {
-    let files = RunFiles::receiver(Arc::new(Databases {
-        bases: vec![b"db".to_vec(), b"in/../in/p".to_vec()],
-        files: vec![b"taxdb.btd".to_vec(), b"vol/x.psq".to_vec()],
-    }));
+    let looked_for = [
+        "db.pal",
+        "db.pin",
+        "db.phr",
+        "db.psq",
+        "in/../in/p.pin",
+        "vol/x.psq",
+        "ids.txt",
+        "taxdb.bti",
+        "taxdb.btd",
+        "taxonomy4blast.sqlite3",
+    ];
+    let of_the_databases = [
+        "db.pal",
+        "db.phr",
+        "db.pog",
+        "db.pdb",
+        "db.pdb-lock",
+        "db.00.phr",
+        "db.00.pin",
+        "in/p.pin",
+        "vol/x.psq",
+        "vol/x.pos",
+        "taxdb.btd",
+    ];
+    let others = [
+        "ids.txt",
+        "taxonomy4blast.sqlite3",
+        "db.asn",
+        "db.nhr",
+        "xdb.phr",
+        "in/db.phr",
+        "x.psq",
+        "vol/x1.phr",
+        "vol/taxdb.btd",
+    ];
+    let present = [&of_the_databases[..], &others].concat();
+    let files = Databases::run_files(&present, &[&looked_for[..], &["db.00.pin"]].concat());
+    let none_present = Databases::run_files(&[], &looked_for);
     let refusal = |files: &RunFiles, name: &str, save_each: bool| {
         files.pssm_refusal(RunFileOption::OutAsciiPssm, Path::new(name), save_each)
     };
-    let extensions = [
-        "pal", "pin", "phr", "psq", "pni", "pnd", "psi", "psd", "ppi", "ppd", "pjs", "paa", "pab",
-        "pac", "pog", "phi", "phd", "pti", "ptd", "pxm", "pdb", "pos", "pot", "ptf", "pto",
-        "pdb-lock", "ptf-lock",
-    ];
-    let of_database = extensions.map(|extension| format!("db.{extension}"));
-    for name in of_database.iter().map(String::as_str).chain([
-        "db.00.phr",
-        "db.123.psq",
+    for name in of_the_databases.into_iter().chain([
         "./db.phr",
         "in/../db.phr",
         "/proc/self/cwd/db.phr",
-        "in/p.pin",
-        "in/p.01.pin",
         "./in/p.pin",
-        "taxdb.btd",
         "./taxdb.btd",
-        "vol/x.psq",
         "vol/../vol/x.psq",
-        "vol/x.pos",
-        "vol/x.phr",
     ]) {
         assert_eq!(
             refusal(&files, name, false),
@@ -2488,32 +2521,46 @@ fn a_pssm_file_that_is_a_database_file_is_refused() {
         );
         assert_eq!(refusal(&files, name, true), None, "{name}");
         assert_eq!(refusal(&RunFiles::Disk, name, false), None, "{name}");
-        assert_eq!(
-            refusal(&Queries::run_files("q"), name, false),
-            None,
-            "{name}"
-        );
+        // The same file in a run without that database.
+        let of_no_database = Databases::run_files(&present, &["other.pin"]);
+        assert_eq!(refusal(&of_no_database, name, false), None, "{name}");
     }
-    for name in [
+    for name in of_the_databases {
+        if !name.contains('/') {
+            assert_eq!(refusal(&none_present, name, false), None, "{name}");
+        }
+    }
+    // Files of the run that are none of the databases', and names that no file has: `db.pin` and
+    // `taxdb.bti` are looked for and missing, `db.01.phr` is of no volume.
+    for name in others.into_iter().chain([
         "db",
-        "db.asn",
-        "db.nhr",
-        "db.phrx",
+        "db.pin",
+        "db.psq",
+        "db.01.phr",
         "db.phr.1",
-        "db..phr",
-        "db.x1.phr",
-        "db.00.00.phr",
-        "xdb.phr",
-        "in/db.phr",
-        "p.pin",
         "taxdb.bti",
-        "vol/x.nhr",
-        "vol/x1.phr",
-        "vol/taxdb.btd",
-        "x.psq",
-    ] {
+        "vol/x.phr",
+        "in/p.phr",
+    ]) {
         assert_eq!(refusal(&files, name, false), None, "{name}");
     }
+}
+
+/// A file beside a database's name is none of its files while the run has no file of the database
+/// at that path: a stray `db.phr` of the working directory while the database lies in `dbs`.
+#[test]
+fn a_pssm_file_with_the_name_of_a_database_of_another_folder_is_a_file_of_the_run() {
+    let files = Databases::run_files(
+        &["db.phr", "dbs/db.phr", "dbs/db.pin"],
+        &["db.pin", "db.pal", "dbs/db.pin", "dbs/db.phr"],
+    );
+    let refused = |name: &str| {
+        files
+            .pssm_refusal(RunFileOption::OutPssm, Path::new(name), false)
+            .is_some()
+    };
+    assert!(!refused("db.phr"));
+    assert!(refused("dbs/db.phr"));
 }
 
 /// One path is one file of a run's table (line RG item F1w-r3; NCBI BLAST+ 2.17.0 and LOSAT's

@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "tool_blastdbcmd_tests.rs"]
+mod blastdbcmd;
+
 /// The emitted calls, in order, taken.
 fn emitted() -> Vec<(u32, Vec<u8>)> {
     crate::emit::EMITTED.with(|emitted| std::mem::take(&mut *emitted.borrow_mut()))
@@ -500,7 +503,10 @@ fn a_tool_s_argv_is_checked_as_the_command_line_checks_it() {
 fn a_tool_run_runs_the_tools_of_losat_web_alone() {
     emitted();
     let refused = |name: &str| Err(format!("{name} is not available in the browser (ABI v2)"));
-    assert_eq!(run(&["makeprofiledb", "-in", "x"]), refused("makeprofiledb"));
+    assert_eq!(
+        run(&["makeprofiledb", "-in", "x"]),
+        refused("makeprofiledb")
+    );
     assert_eq!(run(&["blastn"]), refused("blastn"));
     assert_eq!(validate(&["blastn"]), refused("blastn"));
     assert_eq!(

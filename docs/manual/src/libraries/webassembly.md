@@ -21,7 +21,7 @@ See [Platforms and WebAssembly](../platforms.md#wasi-losatwasm) (what a WASI hos
 
 ## The npm package `losat`
 
-Bundles a TypeScript host with `losat-web-serial.wasm` (1 thread; any browser and Node.js) and `losat-web-threads.wasm` (multi-threaded).
+Bundles a TypeScript host with `reactors/losat-web-serial.wasm.gzip` (1 thread; any page and Node.js) and `reactors/losat-web-threads.wasm.gzip` (multi-threaded), the two engine modules compressed with gzip.
 
 Searches take CLI `argv` and FASTA sequences (or `-in_pssm`/`-in_msa` files in the run directory), writing byte-for-byte CLI `-outfmt 0`, `6`, and `7`, any requested CLI `-outfmt` (`1` to `5`, `8` to `18`, `20`, or custom-field `6`/`7`), and an HSP record per hit. For `-db` and BLASTN `-filtering_db`, the WebAssembly engine, the npm package, and LOSAT Web read local BLAST databases in place from `EngineRunRequest.files` (`files`); `-remote` and `-entrez_query` are refused.
 
@@ -37,7 +37,7 @@ Not published on npm; build from the repository (Node.js 22.18 or later, Python 
 
 ### What a page must do
 
-- **Serve as `application/wasm`:** Host checks module SHA-256 digests before running.
+- **Serve the files as stored:** The host decompresses each file as it arrives (`DecompressionStream`: Chrome and Edge 80, Firefox 113, Safari 16.4 or later) and checks the module's SHA-256 before running it. Any `Content-Type` works; send no `Content-Encoding`.
 - **Isolate for threads:** `losat-web-threads.wasm` needs `SharedArrayBuffer`, requiring cross-origin isolation headers on the page and scripts:
 
   ```text

@@ -402,14 +402,20 @@ jobs:
       # comparisons. In one process, one reactor after the other, the step took 11.6 min (p50 of
       # 69 runs, 2026-11-12/13; serial 43 %, threaded 57 %) and was the longest path of the
       # workflow in 46 of them. The first process to fail ends the step and stops the other.
+      # The package carries each module compressed with gzip (build/reactors.ts, engineFile); the
+      # modules that V-ABI runs are those files decompressed.
       - name: V-ABI (quick suite) on the package's reactors
         run: |
-          python3 web/adapter/tools/v_abi_cases.py --suite quick --out ${{ runner.temp }}/v-abi-cases.json
+          python3 web/adapter/tools/v_abi_cases.py --suite quick --out "$RUNNER_TEMP/v-abi-cases.json"
+          mkdir -p "$RUNNER_TEMP/package-reactors"
+          for kind in serial threads; do
+            gzip -dc "web/packages/losat/dist/reactors/losat-web-$kind.wasm.gzip" > "$RUNNER_TEMP/package-reactors/losat-web-$kind.wasm"
+          done
           for engine in serial threads; do
-            node web/adapter/tests/v_abi.js --native ${{ runner.temp }}/native/losat \
-              --serial web/packages/losat/dist/reactors/losat-web-serial.wasm \
-              --threads web/packages/losat/dist/reactors/losat-web-threads.wasm \
-              --cases ${{ runner.temp }}/v-abi-cases.json --engines "$engine" &
+            node web/adapter/tests/v_abi.js --native "$RUNNER_TEMP/native/losat" \
+              --serial "$RUNNER_TEMP/package-reactors/losat-web-serial.wasm" \
+              --threads "$RUNNER_TEMP/package-reactors/losat-web-threads.wasm" \
+              --cases "$RUNNER_TEMP/v-abi-cases.json" --engines "$engine" &
           done
           wait -n || { kill $(jobs -p) 2>/dev/null; exit 1; }
           wait -n
@@ -490,7 +496,18 @@ jobs:
         if: matrix.project == 'chromium' && matrix.shard == '1/2'
         run: npx vitest run
       - name: V-BR and every E2E test with the engine in the build (${{ matrix.project }} ${{ matrix.shard }})
+        id: e2e
         run: npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}
+      # The site that Playwright's web server built above, with the engine in it (so only after the
+      # step ran, whatever its result; a skipped step built nothing): each engine file
+      # (engine/*.wasm.gzip) must decompress to the module its name carries and stay under the host's
+      # per-file limit, so a pull request whose engine outgrows it fails here, not at deployment
+      # (web-deploy.yml runs the same check before it uploads). One shard is enough: every shard
+      # builds the same site.
+      - name: Check the built site (engine files, per-file limit, _headers)
+        if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' && matrix.project == 'chromium' && matrix.shard == '1/2' }}
+        working-directory: .
+        run: node web/tools/check_web_dist.mjs --dist web/app/dist --headers web/app/public/_headers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

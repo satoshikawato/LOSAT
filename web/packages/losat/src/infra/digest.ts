@@ -16,8 +16,9 @@ const rotl = (x: number, bits: number): number => (x << bits) | (x >>> (32 - bit
  */
 export function blockDigest(bytes: Uint8Array): string {
   const whole = bytes.length & ~15;
-  // The bytes as words of 32 bits, the low byte first (as every machine that runs a browser has them).
-  const aligned = bytes.byteOffset % 4 === 0 ? bytes : bytes.slice();
+  // The bytes as words of 32 bits, the low byte first (as every machine that runs a browser has them). `slice` is no copy of a
+  // Node Buffer's bytes.
+  const aligned = bytes.byteOffset % 4 === 0 ? bytes : new Uint8Array(bytes);
   const words = new Uint32Array(aligned.buffer, aligned.byteOffset, whole >>> 2);
   const mul = Math.imul;
   let h1 = 0;

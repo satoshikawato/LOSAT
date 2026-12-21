@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The page's footer: the version of LOSAT that this tab runs, its use without a network (requirement REQ-17), and the
-// licenses. The release's id is cut to 8 digits; a press shows it whole, as touch screens show no title.
+// The page's footer: the version of LOSAT that this tab runs, its use without a network (requirement REQ-17), the licenses,
+// and on a site that counts visits that it does. The release's id is cut to 8 digits; a press shows it whole, as touch screens show no title.
 import { computed, nextTick, ref, watch } from 'vue';
 import type { OfflineState } from '../application/release';
 import { announce } from './announcer';
@@ -12,6 +12,8 @@ const props = defineProps<{
   /** Undefined in a page of no release (`vite dev`). */
   release: string | undefined;
   offline: OfflineState;
+  /** Google Analytics counts the visits of this build. */
+  countsVisits: boolean;
 }>();
 const emit = defineEmits<{ 'try-again': [] }>();
 
@@ -64,5 +66,8 @@ watch(
         <li v-for="link in LICENSE_LINKS" :key="link.path"><a :href="link.path" target="_blank" rel="noopener">{{ link.label }}</a></li>
       </ul>
     </details>
+    <p v-if="countsVisits" data-testid="analytics">
+      This site uses Google Analytics to count visits (<a href="https://www.google.com/policies/privacy/partners/" target="_blank" rel="noopener">how Google uses the data</a>).
+    </p>
   </footer>
 </template>

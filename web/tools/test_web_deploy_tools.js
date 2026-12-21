@@ -36,6 +36,7 @@ const distToolPromise = import('./check_web_dist.mjs');
 const deployToolPromise = import('./check_deploy_headers.mjs');
 const reactorsToolPromise = import('../app/build/reactors.ts');
 const releaseToolPromise = import('../app/build/release-list.ts');
+const analyticsToolPromise = import('../app/build/analytics.ts');
 
 /** The build's reactorFile (app/build/reactors.ts), set before the tests. */
 let buildReactorFile;
@@ -602,6 +603,29 @@ test('checkWebDist wants a digest in the name of a file that the site loads by i
     put('theme.js', '0;');
     put('index.html', indexHtml().replace('</head>', '<link rel="stylesheet" href="/theme.css" /><script src="/theme.js"></script></head>'));
     assert.deepEqual(errorsNow(), [noDigest('index.html', 'theme.css'), noDigest('index.html', 'theme.js')]);
+  });
+});
+
+test('checkWebDist takes one measurement ID of Google Analytics in index.html, as the build writes it, or none', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  const { analyticsTag } = await analyticsToolPromise;
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const tag = analyticsTag('G-TEST000000');
+    const wrong = 'index.html may hold the measurement ID of Google Analytics only once, as <meta name="losat-analytics" content="G-...">';
+    for (const [tags, expected] of [
+      ['', []],
+      [tag, []],
+      [tag + tag, [wrong]],
+      [tag + analyticsTag('G-TEST000001'), [wrong]],
+      [analyticsTag(''), [wrong]],
+      [analyticsTag('UA-12345-6'), [wrong]],
+      [tag.replaceAll('"', "'"), [wrong]],
+    ]) {
+      writeFileSync(join(distDir, 'index.html'), indexHtml().replace('</head>', `${tags}</head>`));
+      listRelease(distDir);
+      assert.deepEqual(checkWebDist(distDir, { headersPath: SOURCE_HEADERS }).errors, expected, tags);
+    }
   });
 });
 
@@ -1179,4 +1203,19 @@ test('web-deploy.yml follows workflow security and pinning invariants', () => {
     'production cf deploy writes no JSON to stdout and must not be redirected to a JSON file',
   );
   assert.match(workflow, /--url\s+"\$PROD_URL"/, 'production post-deploy check must pass --url directly');
+});
+
+// To stop the counting, the ID (or the line) goes out of the workflow: this test passes then too.
+test('web-deploy.yml never gives a measurement ID of Google Analytics to a preview, and the dry run gets what production gets', async () => {
+  const lines = readFileSync(WORKFLOW_PATH, 'utf8').split('\n').filter((line) => /LOSAT_WEB_GA_MEASUREMENT_ID|G-[A-Z0-9]{4}/.test(line));
+  assert.ok(lines.length <= 1, lines.join('\n'));
+  if (lines.length === 0) return;
+  const [, expression] = /^ {10}LOSAT_WEB_GA_MEASUREMENT_ID: \$\{\{ (.+) \}\}$/.exec(lines[0]);
+  // The expression gives the same in JavaScript as in GitHub Actions.
+  const given = (target, repository = 'satoshikawato/LOSAT') => new Function('inputs', 'github', `return ${expression};`)({ target }, { repository });
+  const { losatAnalytics } = await analyticsToolPromise;
+  assert.equal(given('preview'), '');
+  assert.equal(given('production', 'somebody/LOSAT'), '', 'the site of a fork');
+  assert.equal(given('dry-run'), given('production'));
+  assert.doesNotThrow(() => losatAnalytics(given('production')));
 });

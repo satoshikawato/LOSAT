@@ -1,10 +1,11 @@
-// V-PRIV, the routes of a search (the head of privacy.spec.ts): completed with its views, filters and downloads, cancelled,
-// failed, input and options that are refused, and a reload that leaves the page. The markers are in all that the user gives:
+// V-PRIV, the routes of a search (the head of privacy.spec.ts): completed with its views, filters and downloads, its settings
+// saved to a file and loaded from one, its inputs back in the form with "Edit Search", a search strategy exported and used,
+// cancelled, failed, input and options that are refused, and a reload that leaves the page. The markers are in all that the user gives:
 // file names, FASTA IDs, titles, sequences, the job title, options and filters.
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { reload } from './support/navigate';
-import { downloaded, jobTitle, MARKER, nucleotides, record, test } from './support/privacy';
+import { downloaded, jobTitle, MARKER, markedFile, nucleotides, record, test } from './support/privacy';
 import {
   chooseRun,
   described,
@@ -15,6 +16,7 @@ import {
   paste,
   program,
   runMessage,
+  settled,
   showDotPlot,
   showOutput,
   showRecords,
@@ -125,6 +127,100 @@ test('a completed search: its views, filters and downloads', async ({ page, net 
     await page.getByTestId('results-download-all').click();
     await downloaded(page, menu.getByRole('button').nth(item));
   }
+  expect(net.take()).toEqual([]);
+});
+
+test('"Save settings", "Load settings" and "Edit Search"', async ({ page, net }) => {
+  const message = page.getByTestId('settings-message');
+  const load = page.getByTestId('settings-file');
+  await openSearch(page);
+  await program(page, 'blastn');
+  await paste(page, 'query', QUERY);
+  await openFiles(page, 'subject', SUBJECTS);
+  await jobTitle(page);
+  await options(page, `-outfmt "7 qacc sacc ${MARKER.word}"`);
+  const saved = await downloaded(page, page.getByTestId('settings-save'));
+  // The file has the options, and nothing of the inputs.
+  expect(saved).toContain(`7 qacc sacc ${MARKER.word}`);
+  expect(saved).toContain(MARKER.number);
+  for (const input of [MARKER.nucleotide, `${MARKER.word}_`, `${MARKER.word}-subject`, `${MARKER.word} job`]) expect(saved).not.toContain(input);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  expect(net.take()).toEqual([]);
+
+  // The form has a query that was not searched: "Edit Search" asks before it puts the run's in its place.
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('query-source-0-remove').click();
+  await paste(page, 'query', record('other', nucleotides(2000)));
+  await chooseRun(page, 1);
+  await page.getByTestId('results-edit-search').click();
+  await page.getByTestId('replace-input-confirm').click();
+  await expect(page.getByTestId('tab-search')).toHaveAttribute('aria-selected', 'true');
+  await settled(page, 'query');
+  await showRecords(page, 'query');
+  await expect(page.getByTestId('query-source-0-record-0')).toHaveAccessibleName(`Include record 1, ${MARKER.word}_q1`);
+  await expect(page.getByTestId('param-perc_identity')).toHaveValue(MARKER.number);
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  expect(net.take()).toEqual([]);
+
+  // A file with an option that is not one, and a file that is no settings file: the page names what it does not take.
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('param-perc_identity').fill('');
+  const settings = JSON.parse(saved) as { options: string[] };
+  settings.options.push(`-${MARKER.word}`, MARKER.number);
+  await load.setInputFiles(markedFile('json', JSON.stringify(settings)));
+  await expect(message).toContainText(`Loaded ${MARKER.word}.json.`);
+  await expect(message).toContainText(`-${MARKER.word} ${MARKER.number}`);
+  await expect(page.getByTestId('param-perc_identity')).toHaveValue(MARKER.number);
+  await load.setInputFiles(markedFile('fna', QUERY));
+  await expect(message).toContainText(`${MARKER.word}.fna was not loaded.`);
+  expect(net.take()).toEqual([]);
+});
+
+test('a search strategy: written by a search, chosen for another one, and "Edit Search" of that', async ({ page, net }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'only the engine writes and reads a search strategy (engine build)');
+  const file = `${MARKER.word}.ss`;
+  const extra = page.getByTestId('param-extra');
+  await openSearch(page);
+  await program(page, 'blastn');
+  await paste(page, 'query', QUERY);
+  await openFiles(page, 'subject', SUBJECTS);
+  await jobTitle(page);
+  await options(page, `-export_search_strategy ${file}`);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-outputs').click();
+  await page.getByTestId('format-run-files').click();
+  // The titles of the user's sequences are in the file.
+  const strategy = await downloaded(page, page.getByTestId('run-file-download-0'));
+  expect(strategy).toContain(`${MARKER.word}_q1`);
+  expect(net.take()).toEqual([]);
+
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('restore-defaults').click();
+  await extra.fill(`-import_search_strategy ${file}`);
+  await expect(page.getByTestId('param-strategy-missing')).toContainText(file);
+  await page.getByTestId('param-strategy-file').setInputFiles(markedFile('asn', strategy));
+  await expect(page.getByTestId('param-strategy-name')).toContainText(`${MARKER.word}.asn`);
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  await chooseRun(page, 2);
+  await expect(page.getByTestId('results-program')).toContainText(`${MARKER.word}.asn`);
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-strategy')).toContainText(`${file}: ${MARKER.word}.asn`);
+  expect(net.take()).toEqual([]);
+
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('param-strategy-remove').click();
+  await chooseRun(page, 2);
+  await page.getByTestId('results-edit-search').click();
+  await expect(extra).toHaveValue(`-import_search_strategy ${file}`);
+  await expect(page.getByTestId('settings-message')).toContainText(file);
+  await expect(page.getByTestId('param-strategy-missing')).toContainText(file);
   expect(net.take()).toEqual([]);
 });
 

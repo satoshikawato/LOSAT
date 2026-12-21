@@ -235,6 +235,14 @@ describe('the letters of records', () => {
     await data.closeResidues(reading);
   });
 
+  it('gives a short interval without the rest of the chunk that it was cut from', async () => {
+    const data = service();
+    const input = await data.buildRunInput([await source(data, `>a\n${'ACGT'.repeat(1000)}\n`)]);
+    const part = await data.nextResidues(await data.openResidues([recordRead(input, 0, [{ from: 6, to: 8 }])]));
+    // A view of a larger buffer would cross to the page with the whole of it.
+    expect([text(part!), part!.buffer.byteLength]).toEqual(['CGT', 3]);
+  });
+
   it('ends the reading of a record when the caller leaves the letters, or closes the reading', async () => {
     const reader = new LineReader();
     const data = service({ readChunkBytes: 256 * 1024, letters: reader });

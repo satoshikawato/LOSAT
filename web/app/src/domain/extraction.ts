@@ -195,6 +195,10 @@ export function foundQuery(index: number, queries: readonly RecordKey[], shown: 
   return found.length === 1 ? found[0]! : null;
 }
 
+/** A record in a sentence, as the headers count it: "query record 3", "subject OID 40312". */
+const recordWords = ({ role, position, source }: Pick<ExtractionTarget, 'role' | 'position' | 'source'>): string =>
+  source === 'database' ? `subject OID ${position}` : `${role} record ${position + 1}`;
+
 const sourceOf = (run: RunRef, role: InputRole, foundAs?: number): ResidueSource =>
   role === 'query' || foundAs !== undefined ? 'query' : run.database === true ? 'database' : 'subject';
 
@@ -222,7 +226,7 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
   const groups = new Map<string, ExtractionTarget[]>();
   for (const target of targets) {
     if (!withinRecord(target.span, target.recordLength)) {
-      throw new RangeError(`HSP ${target.hsp} at ${intervalText(target.span)} is not within ${target.role} record ${target.position + 1} (${target.recordLength} ${target.unit})`);
+      throw new RangeError(`HSP ${target.hsp} at ${intervalText(target.span)} is not within ${recordWords(target)} (${target.recordLength} ${target.unit})`);
     }
     const key = JSON.stringify([target.runId, target.round, target.role, target.position]);
     const group = groups.get(key);
@@ -231,7 +235,7 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
     } else {
       const first = group[0]!;
       if (first.recordId !== target.recordId || first.recordLength !== target.recordLength || first.source !== target.source || first.foundAs !== target.foundAs) {
-        throw new Error(`the HSPs on ${target.role} record ${target.position + 1} of run ${target.runNumber} disagree about the record`);
+        throw new Error(`the HSPs on ${recordWords(target)} of run ${target.runNumber} disagree about the record`);
       }
       group.push(target);
     }
@@ -268,7 +272,7 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
 
 function unknownStrandNote(target: ExtractionTarget): string {
   return (
-    `HSP ${target.hsp} of run ${target.runNumber} covers one letter of ${target.role} record ${target.position + 1}, ` +
+    `HSP ${target.hsp} of run ${target.runNumber} covers one letter of ${recordWords(target)}, ` +
     'so its HSP record does not give its strand and the extraction does not decide it (hit_strand=unknown); ' +
     'the Strand= line of its outfmt 0 section shows it.'
   );
@@ -288,7 +292,10 @@ export function residueRequests(plan: ExtractionPlan): { readonly requests: read
       wanted.push({ runId: piece.runId, source: piece.source, position, length: piece.recordLength, intervals: [] });
     }
     const request = wanted[index]!;
-    if (request.length !== piece.recordLength) throw new Error(`the sequences of ${piece.source} record ${position + 1} of run ${piece.runNumber} disagree about its length`);
+    if (request.length !== piece.recordLength) {
+      const read = recordWords({ role: piece.foundAs === undefined ? piece.role : 'query', position, source: piece.source });
+      throw new Error(`the sequences of ${read} of run ${piece.runNumber} disagree about its length`);
+    }
     request.intervals.push(piece.interval.actual);
     return index;
   });

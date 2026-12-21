@@ -1,17 +1,17 @@
 // REQ-19 (docs/web/fetch_design.md §9): "Small example", the first set of each mode's Example line, is part of the site. It
 // puts the mode's query and its subject set in the inputs without a request to another site, and offers nothing to save or
 // delete. In a build with the engine, the -outfmt 6 bytes that LOSAT stores for it with no option set are those of NCBI
-// BLAST+ (support/small-example-digests.ts, which scripts/small-example-digests.mjs writes from NCBI BLAST+'s own output).
+// BLAST+ (domain/small-example-digests.ts, which scripts/small-example-digests.mjs writes from NCBI BLAST+'s own output).
 import { createHash } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
 import { programById, PROGRAMS } from '../../src/domain/programs';
 import { exampleQuery, examplesFor, type BundledExample } from '../../src/domain/examples';
+import { SMALL_EXAMPLE_DIGESTS } from '../../src/domain/small-example-digests';
 import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import type { ProgramId } from 'losat/domain';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { E2E_ORIGIN } from './support/origin';
 import { inputNames, openSearch, program, settled, showOutput, storedOutputs, submit, waitStatus } from './support/search';
-import { SMALL_EXAMPLE_DIGESTS } from './support/small-example-digests';
 import { test } from './support/test';
 
 function smallExample(mode: ProgramId): BundledExample {
@@ -81,7 +81,7 @@ for (const { id: mode } of PROGRAMS) {
     const { outputs, warnings } = await storedOutputs(page, 1);
     const output = outputs[6].toString('latin1');
     const { lines, sha256 } = SMALL_EXAMPLE_DIGESTS[mode];
-    expect(createHash('sha256').update(outputs[6]).digest('hex'), `the output differs from NCBI BLAST+'s:\n${output}`).toBe(sha256);
+    expect(createHash('sha256').update(outputs[6]).digest('hex'), `the output differs from NCBI BLAST+'s:\n${output}`).toBe(sha256[6]);
     expect(output.split('\n').length - 1).toBe(lines);
     expect(warnings).toBe('');
     // At least one subject has no hit.

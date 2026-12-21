@@ -15,8 +15,8 @@ import type { Compression } from '../../ports/inflate.js';
 import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
-export const ABI_VERSION = 20;
-/** Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end. */
+export const ABI_VERSION = 21;
+/** Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, letters_end, inflate_begin, start and file_end. */
 export const RESPONSE_STREAM = 2;
 /** Stream 5: the inflated bytes of inflate_chunk and inflate_end. */
 export const INFLATED_STREAM = 5;
@@ -48,6 +48,8 @@ export const PRINTED_STREAM = 11;
  * each as it is written: every `emit` is one frame (domain/tool-frames.ts, `parseToolFrame`).
  */
 export const TOOL_FILES_STREAM = 12;
+/** Stream 14: the letters of letters_chunk and letters_end (ABI v2 §5, version 20). */
+export const LETTERS_STREAM = 14;
 /** The place "nowhere" in the signals of streams 9 and 10 (ABI v2 §5): TBLASTX's `-logfile ""` or `-logfile /dev/null`. */
 export const PLACE_NOWHERE = 0xffff_ffff;
 /**
@@ -121,6 +123,9 @@ export interface AbiExports {
   readonly losat_web2_scan_begin: Export;
   readonly losat_web2_scan_chunk: Export;
   readonly losat_web2_scan_end: Export;
+  readonly losat_web2_letters_begin: Export;
+  readonly losat_web2_letters_chunk: Export;
+  readonly losat_web2_letters_end: Export;
   readonly losat_web2_inflate_begin: Export;
   readonly losat_web2_inflate_chunk: Export;
   readonly losat_web2_inflate_end: Export;
@@ -205,6 +210,11 @@ type RecordsResponse = {
   records: Array<{ id: string; length: number; shown_id?: string | null }>;
   reader_error?: string;
 };
+
+/** The arguments of `scan_begin` and of `letters_begin` that name the reader of an input. */
+function readerArguments(reader: FastaReader): [Uint8Array, number, number, number] {
+  return [encoder.encode(reader.program), reader.role === 'query' ? ROLE_QUERY : ROLE_SUBJECT, reader.dataLoaders ? 1 : 0, reader.parseDeflines ? 1 : 0];
+}
 
 /** Whether a value of an engine's JSON is an index or a count: an integer of 0 or more. */
 function isCount(value: unknown): value is number {
@@ -469,14 +479,7 @@ export class ReactorAbi {
 
   /** Starts an index scan with the engine's reader `reader` (ABI v2 §4, version 15). */
   scanBegin(reader: FastaReader): number {
-    return this.check(
-      this.call(this.exports.losat_web2_scan_begin, [
-        encoder.encode(reader.program),
-        reader.role === 'query' ? ROLE_QUERY : ROLE_SUBJECT,
-        reader.dataLoaders ? 1 : 0,
-        reader.parseDeflines ? 1 : 0,
-      ]),
-    );
+    return this.check(this.call(this.exports.losat_web2_scan_begin, readerArguments(reader)));
   }
 
   scanChunk(scanner: number, bytes: Uint8Array): void {
@@ -487,6 +490,26 @@ export class ReactorAbi {
   scanEnd(scanner: number): unknown {
     this.check(this.call(this.exports.losat_web2_scan_end, [scanner]));
     return this.response();
+  }
+
+  /** Starts the reading of the letters of record `record` (from 0) of the bytes given next, with the engine's reader `reader` (ABI v2 §4, version 20). */
+  lettersBegin(reader: FastaReader, record: number): number {
+    // The engine's record number is a 32-bit unsigned number: another one would wrap.
+    if (!isCount(record) || record > 0xffff_ffff) throw new EngineCallError(`there is no record ${record}`);
+    return this.check(this.call(this.exports.losat_web2_letters_begin, [...readerArguments(reader), record]));
+  }
+
+  /** Reads the next bytes; the letters go to `sink` during the call. Returns whether the record has ended: no more bytes are needed. */
+  lettersChunk(reading: number, bytes: Uint8Array, sink: (bytes: Uint8Array) => void): boolean {
+    return this.receiving(LETTERS_STREAM, sink, () => this.check(this.call(this.exports.losat_web2_letters_chunk, [reading, bytes]))) === 1;
+  }
+
+  /** Ends the bytes: the letters that are left go to `sink`; returns the record's number of letters, or throws in the reader's words. */
+  lettersEnd(reading: number, sink: (bytes: Uint8Array) => void): number {
+    this.receiving(LETTERS_STREAM, sink, () => this.check(this.call(this.exports.losat_web2_letters_end, [reading])));
+    const { length } = (this.response() ?? {}) as { length?: unknown };
+    if (!isCount(length)) throw new EngineCallError('the engine sent letters without their number');
+    return length;
   }
 
   /** Starts a named input file of `size` bytes; returns its handle. `name` is the value the argv gives its option. */
@@ -565,12 +588,12 @@ export class ReactorAbi {
 
   /** Inflates the next bytes of a file; the inflated bytes go to `sink` during the call. */
   inflateChunk(inflation: number, bytes: Uint8Array, sink: (bytes: Uint8Array) => void): void {
-    this.inflating(sink, () => this.check(this.call(this.exports.losat_web2_inflate_chunk, [inflation, bytes])));
+    this.receiving(INFLATED_STREAM, sink, () => this.check(this.call(this.exports.losat_web2_inflate_chunk, [inflation, bytes])));
   }
 
   /** Ends a file: the rest of its inflated bytes go to `sink`; throws the engine's sentence for data cut short. */
   inflateEnd(inflation: number, sink: (bytes: Uint8Array) => void): void {
-    this.inflating(sink, () => this.check(this.call(this.exports.losat_web2_inflate_end, [inflation])));
+    this.receiving(INFLATED_STREAM, sink, () => this.check(this.call(this.exports.losat_web2_inflate_end, [inflation])));
   }
 
   /**
@@ -622,12 +645,13 @@ export class ReactorAbi {
     return status;
   }
 
-  private inflating(sink: (bytes: Uint8Array) => void, body: () => void): void {
-    this.sink = (stream, bytes) => {
-      if (stream === INFLATED_STREAM) sink(bytes);
+  /** Runs `body`, one call of the engine, with `sink` taking what it sends on `stream`. */
+  private receiving<T>(stream: number, sink: (bytes: Uint8Array) => void, body: () => T): T {
+    this.sink = (from, bytes) => {
+      if (from === stream) sink(bytes);
     };
     try {
-      body();
+      return body();
     } finally {
       this.sink = undefined;
     }

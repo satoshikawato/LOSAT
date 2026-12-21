@@ -2,6 +2,7 @@ import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { blockDigest, sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
+import type { FileInflater } from 'losat/ports';
 import { ChangedFileError, changedFileMessage, currentFile } from '../../src/domain/chosen-file';
 import { withUnit } from '../../src/domain/units';
 import { DataService } from '../../src/infra/data/data-service';
@@ -15,12 +16,12 @@ const decoder = new TextDecoder();
 const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
 const PARSED: FastaReader = { ...NUCLEOTIDE, parseDeflines: true };
 
-function service(readChunkBytes?: number): DataService {
+function service(readChunkBytes?: number, inflater: FileInflater = new NodeInflater()): DataService {
   let token = 0;
   return new DataService({
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
+    inflater,
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
@@ -193,6 +194,94 @@ describe.each([
     expect(await data.checkRunInput([revisionId])).toEqual([]);
     await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage('q.fa.gz', 'card'));
   });
+});
+
+/**
+ * NodeInflater with at most `places` inflations at once, as the engine's (MAX_INFLATIONS in losat's reactor/inflater.ts): a file
+ * waits for its turn before any byte of it is read. `most` is the most that ran at once.
+ */
+function fewAtOnce(places: number): { readonly inflater: FileInflater; readonly most: () => number } {
+  const node = new NodeInflater();
+  const waiting: Array<() => void> = [];
+  let open = 0;
+  let most = 0;
+  return {
+    most: () => most,
+    inflater: {
+      open: async (name, sink) => {
+        while (open >= places) await new Promise<void>((resolve) => waiting.push(resolve));
+        open++;
+        most = Math.max(most, open);
+        let held = true;
+        const leave = () => {
+          if (!held) return;
+          held = false;
+          open--;
+          waiting.shift()?.();
+        };
+        const inflation = await node.open(name, sink);
+        if (inflation === undefined) {
+          leave();
+          return undefined;
+        }
+        return {
+          ...inflation,
+          end: () => inflation.end().finally(leave),
+          cancel: () => inflation.cancel().finally(leave),
+        };
+      },
+    },
+  };
+}
+
+// WPUB-BIGFA (#2152, #2154): a .gz is unpacked in one pass with the scan of its records, at most 8 at a time. The pass reads
+// the file through its SourceFile, so that "Make database" on the file as given is checked against the bytes that the pass read.
+it('many .gz files given at once, unpacked a few at a time with their scan, go to makeblastdb only while they are the files that were read', async () => {
+  const { inflater, most } = fewAtOnce(3);
+  const data = service(5, inflater);
+  const texts = Array.from({ length: 12 }, (_, i) => `>s${i}\n${'ACGT'.repeat(i + 1)}\n`);
+  const files = texts.map((text, i) => new DiskFile(gzipSync(text), `s${i}.fa.gz`));
+  const reads = files.map((file) => {
+    const count = { n: 0 };
+    const slice = file.slice.bind(file);
+    file.slice = (start, end) => {
+      count.n++;
+      return slice(start, end);
+    };
+    return count;
+  });
+  const sources = await Promise.all(files.map((file) => data.addSource(file, NUCLEOTIDE)));
+  expect(most()).toBe(3);
+  // s9 changes after its pass, before anything else reads it, and after its first block.
+  const s9 = files[9]!.now;
+  files[9]!.now = gzipSync(`>s9\n${'TTTT'.repeat(10)}\n`);
+  const revisions: string[] = [];
+  for (const [i, { sourceId, name }] of sources.entries()) {
+    expect(name).toBe(`s${i}.fa`);
+    const { revisionId, records } = await data.indexSource(sourceId, NUCLEOTIDE);
+    expect(records.map((record) => record.id)).toEqual([`s${i}`]);
+    revisions.push(revisionId);
+    if (i === 9) {
+      await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage('s9.fa.gz', 'card'));
+      files[9]!.now = s9;
+    }
+    const bytes = files[i]!.now as Uint8Array;
+    const digests = Array.from({ length: Math.ceil(bytes.length / 5) }, (_, b) => blockDigest(bytes.subarray(b * 5, (b + 1) * 5)));
+    const before = reads[i]!.n;
+    expect((await data.givenFile(sourceId)).blocks).toEqual({ blockBytes: 5, digests });
+    // At the press only the first block is read again: the digests of the others are those of the pass.
+    expect(reads[i]!.n - before).toBe(1);
+  }
+  // s4 changes after its first block, and the browser refuses to read s7 (Chromium, WebKit).
+  files[4]!.now = gzipSync(`>s4\n${'TTTT'.repeat(5)}\n`);
+  files[7]!.refuse = 'all';
+  for (const [i, { sourceId }] of sources.entries()) {
+    if (i === 4) await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage('s4.fa.gz', 'card'));
+    else if (i === 7) await expect(data.givenFile(sourceId)).rejects.toThrow(changedFileMessage('s7.fa.gz', 'card'));
+    else await given(data, sourceId);
+  }
+  // Their searches read what was unpacked.
+  expect(decoder.decode((await data.buildRunInput([revisions[4]!, revisions[7]!])).bytes)).toBe(texts[4]! + texts[7]!);
 });
 
 it('the sentence for a changed file says what to do where the form keeps it', () => {

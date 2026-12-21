@@ -12,11 +12,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
+import { axeViolations } from './support/axe';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { chooseRun, openFiles, openParameters, openSearch, paste, pickRun, program, runInputNames, storedOutputs, submit, waitStatus } from './support/search';
+import { chooseRun, openFiles, openParameters, openSearch, paste, pickRun, program, runInputNames, showDotPlot, storedOutputs, submit, waitStatus } from './support/search';
 
 const SCREENS = process.env['LOSAT_WEB_SCREENS'] || undefined;
 
@@ -31,6 +32,21 @@ async function shoot(target: Locator | Page, name: string, browserName: string):
   if (SCREENS === undefined) return;
   mkdirSync(join(SCREENS, browserName), { recursive: true });
   await target.screenshot({ path: join(SCREENS, browserName, `${name}.png`) });
+}
+
+/**
+ * `target` at 1280 and 390 px: the page is no wider than the window and axe finds nothing; a picture of each width. The results
+ * draw only what is near the view, so their pictures take a window of their `height`, once `drawn` settles.
+ */
+async function look(page: Page, target: Locator, name: string, browserName: string, height = 900, drawn: () => Promise<void> = async () => undefined): Promise<void> {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height });
+    await drawn();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width} px`).toBeLessThanOrEqual(0);
+    expect(await axeViolations(page, ['main']), `axe: ${name} at ${width} px`).toEqual([]);
+    await shoot(target, `${name}-${width}`, browserName);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
 }
 
 /** Pseudo-random nucleotides (a linear congruential generator): the same letters in every run. */
@@ -630,7 +646,7 @@ test('the file that -import_search_strategy names is chosen in the form and the 
   await expect(page.getByTestId('param-strategy-note')).toHaveCount(0);
   await expect(validation).toHaveAttribute('data-state', 'invalid');
   await expect(validation).toContainText('Argument "import_search_strategy". File is not accessible:  `saved.ss\'');
-  await shoot(page.getByTestId('parameter-form'), '09-strategy-missing', browserName);
+  await look(page, page.getByTestId('parameter-form'), '09-strategy-missing', browserName);
 
   // A file that is no search strategy: the CLI's error.
   await page.getByTestId('param-strategy-file').setInputFiles({ name: 'broken.ss', mimeType: 'text/plain', buffer: Buffer.from('not a strategy') });
@@ -642,13 +658,21 @@ test('the file that -import_search_strategy names is chosen in the form and the 
   await expect(page.getByTestId('param-strategy-name')).toContainText('my search.ss (');
   await expect(page.getByTestId('param-strategy-note')).toBeVisible();
   await expect(validation).toHaveAttribute('data-state', 'ok');
-  await shoot(page.getByTestId('parameter-form'), '10-strategy-chosen', browserName);
+  await look(page, page.getByTestId('parameter-form'), '10-strategy-chosen', browserName);
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await expect(page.getByTestId('results-program')).toHaveText('BLASTN (search strategy my search.ss)');
   await expect(page.getByTestId('run-1-option')).toContainText('BLASTN (search strategy my search.ss)');
-  await shoot(page.getByTestId('results-panel'), '11-strategy-results', browserName);
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+  await expect(page.getByTestId('detail-section')).toContainText('Identities = 245/247 (99%)');
+  await showDotPlot(page);
+  await expect(page.getByTestId('dotplot-canvas')).toHaveAttribute('data-segments', '1');
+  await look(page, page.getByTestId('results-panel'), '11-strategy-results', browserName, 3600, async () => {
+    for (const id of ['graphic-canvas', 'dotplot-canvas']) {
+      await expect.poll(() => page.getByTestId(id).evaluate((c: HTMLCanvasElement) => Math.abs(c.width - c.clientWidth * devicePixelRatio)), id).toBeLessThanOrEqual(1);
+    }
+  });
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-program')).toHaveText('BLASTN (search strategy my search.ss)');
   await expect(page.getByTestId('run-strategy')).toContainText('saved.ss: my search.ss, ');

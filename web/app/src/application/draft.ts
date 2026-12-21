@@ -2023,7 +2023,7 @@ export class SearchDraft {
         ...(extra.length === 0 ? {} : { extra }),
         requestedThreads: threads,
         ...(conffile === undefined ? {} : { conffile }),
-      ...(strategy === undefined ? {} : { strategy }),
+        ...(strategy === undefined ? {} : { strategy }),
         ...(title.trim() === '' ? {} : { title }),
       },
     ]);

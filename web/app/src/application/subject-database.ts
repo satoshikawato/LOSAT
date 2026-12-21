@@ -125,8 +125,8 @@ export class SubjectDatabase {
       return;
     }
     if (job.cancelled || this.job !== job) return;
-    // The job follows its run from the step that queues it, so that the page never takes the job's own run, once started, for
-    // one that it waits for (it said "Waiting for run 1" of its own run 1 until the result came).
+    // The job follows its run from the step that queues it, before the run can start: otherwise the page would take the job's
+    // own run, once started, for one that the job waits for.
     const queued = await this.deps.enqueueTool(request, (runId) => {
       if (job.cancelled || this.job !== job) return;
       job.runId = runId;

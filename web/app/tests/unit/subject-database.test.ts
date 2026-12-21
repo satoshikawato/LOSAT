@@ -465,6 +465,26 @@ describe('Make database: the hand-over', () => {
     expectNoSubs(ctx);
   });
 
+  it('superseding make() while the coordinator queues the request leaves nothing of the first job watching the runs', async () => {
+    const ctx = setup();
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    let second: Promise<boolean> | undefined;
+    // The second press comes after the first job has handed its request over and before the coordinator queues it: the first
+    // job is replaced before its run gets an id.
+    ctx.hooks.onEnqueue = () => {
+      ctx.hooks.onEnqueue = undefined;
+      second = ctx.service.make();
+    };
+    const first = ctx.service.make();
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(ctx.requests).toHaveLength(2);
+    // The first run goes on as an ordinary run, unwatched.
+    const firstRunId = ctx.coordinator.state.get().runs[0]!.snapshot.runId;
+    expect((await runEnd(ctx.coordinator, firstRunId)).status).toBe('completed');
+    expectNoSubs(ctx);
+  });
+
   it('Remove on the input cancels the run', async () => {
     const ctx = setup(new FakeEngine({ phaseDelayMs: 20 }));
     await subjectOf(ctx, 'blastp', PROTEIN);

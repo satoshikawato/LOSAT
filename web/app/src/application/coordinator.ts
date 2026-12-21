@@ -562,8 +562,12 @@ export class Coordinator {
       this.queue.push(snapshot.runId);
     }
     const runIds = snapshots.map((snapshot) => snapshot.runId);
-    onQueued?.(runIds);
-    this.pump();
+    // The runs are in the queue now: they start even if the caller's code throws (the enqueue then rejects).
+    try {
+      onQueued?.(runIds);
+    } finally {
+      this.pump();
+    }
     return { ok: true, runIds };
   }
 

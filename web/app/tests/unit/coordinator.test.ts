@@ -2114,4 +2114,19 @@ describe('Coordinator.enqueueTool: onQueued', () => {
     await waitFor(coordinator, runId, 'completed');
     expect(seen).toHaveLength(1);
   });
+
+  it('a callback that throws does not leave its run queued with nothing to start it: the enqueue rejects, the run runs', async () => {
+    const { coordinator } = setup(new FakeEngine({ phaseDelayMs: 20 }));
+    let runId: string | undefined;
+    await expect(
+      coordinator.enqueueTool(toolRequest, (id) => {
+        runId = id;
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    expect(statusOf(coordinator, runId!)).toBeDefined();
+    expect(coordinator.isBusy()).toBe(true);
+    await waitFor(coordinator, runId!, 'completed');
+    expect(coordinator.isBusy()).toBe(false);
+  });
 });

@@ -4,7 +4,7 @@
 // the Outputs make the other formats from it, for a run whose own -outfmt is 11 and for a default run alike.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { expect, type Download, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
@@ -314,7 +314,7 @@ function proteinDatabase(directory: string): string[] {
     join(REPOSITORY, 'LOSAT/tests/seqdb/taxdb/good/taxdb.btd'),
   ];
   return sources.map((source) => {
-    const target = join(directory, source.slice(source.lastIndexOf('/') + 1));
+    const target = join(directory, basename(source));
     copyFileSync(source, target);
     return target;
   });

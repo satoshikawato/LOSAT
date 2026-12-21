@@ -5841,19 +5841,26 @@ pub fn run_local(
         .map(|handle| outputs.with_archive_outfmt(handle));
     }
     let archive = args.archive.clone();
+    let import = args.import.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input() && !pssm_query(&args);
-    outputs.run_records(strategy.as_ref(), archive.as_ref(), no_query, |outputs| {
-        run_local_formats(
-            args,
-            query_records,
-            query_end,
-            subject_records,
-            query_label,
-            subject_label,
-            outputs,
-        )
-    })
+    outputs.run_records(
+        import.as_ref(),
+        strategy.as_ref(),
+        archive.as_ref(),
+        no_query,
+        |outputs| {
+            run_local_formats(
+                args,
+                query_records,
+                query_end,
+                subject_records,
+                query_label,
+                subject_label,
+                outputs,
+            )
+        },
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:534-543
@@ -6336,15 +6343,24 @@ fn run_local_database_call(
     .map(|handle| outputs.with_archive_outfmt(handle));
     crate::utils::threading::validate_threads(args.num_threads)?;
     let archive = args.archive.clone();
+    let import = args.import.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input() && !pssm_query(&args);
-    outputs.run_records(strategy.as_ref(), archive.as_ref(), no_query, |outputs| {
-        let called = search_database(args, query_records, query_end, settings, outputs);
-        match alone {
-            Some(alone) => alone_stop_errors(called, outputs, alone, (query_records, query_end)),
-            None => called,
-        }
-    })
+    outputs.run_records(
+        import.as_ref(),
+        strategy.as_ref(),
+        archive.as_ref(),
+        no_query,
+        |outputs| {
+            let called = search_database(args, query_records, query_end, settings, outputs);
+            match alone {
+                Some(alone) => {
+                    alone_stop_errors(called, outputs, alone, (query_records, query_end))
+                }
+                None => called,
+            }
+        },
+    )
 }
 
 /// The taxid or seqid list of `-db` as the handler of the database arguments reads it

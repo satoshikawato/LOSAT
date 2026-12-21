@@ -193,12 +193,14 @@ fn with_frames_a_non_visible_byte_is_replaced_at_its_offset() {
                 byte: b'\t',
                 position: StreamPosition::Byte(first),
                 string: std::sync::Arc::from(&b"b\tc"[..]),
+                fixed: 0,
             },
             ReplacedChar {
                 trace: "Seq-loc.x".to_string(),
                 byte: 0xff,
                 position: StreamPosition::Byte(last),
                 string: std::sync::Arc::from(&b"\xff"[..]),
+                fixed: 0,
             },
         ]
     );

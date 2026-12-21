@@ -239,6 +239,18 @@ test('an Example that loads is told, and its button keeps the focus', async ({ p
   expect(await focused(page)).toBe(`example-${SIXTEEN_S.id}`);
 });
 
+test('the small example that loads is told by its name, and its button keeps the focus', async ({ page }) => {
+  await start(page);
+  await forget(page);
+  await page.getByTestId('example-small-16s').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
+  await settled(page, 'subject');
+  const words = async () => (await told(page, 'status')).filter((text) => text.includes('xample'));
+  await expect.poll(words).toContainEqual(expect.stringMatching(/^Small example loaded\./));
+  expect(await focused(page)).toBe('example-small-16s');
+});
+
 test("Delete of an Example's saved copy leaves with the copy; the focus goes to the set's button", async ({ page }) => {
   await stubSixteenS(page);
   await start(page);

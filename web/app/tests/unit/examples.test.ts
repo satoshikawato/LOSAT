@@ -7,7 +7,7 @@ import type { AvailabilityState } from '../../src/application/availability';
 import { SearchDraft } from '../../src/application/draft';
 import { ExampleLoader, type ExamplesDeps, type ExamplesState } from '../../src/application/examples';
 import { Store } from '../../src/application/store';
-import { EXAMPLE_BYTE_LIMIT, EXAMPLE_SETS, exampleById, exampleHost, exampleName, exampleQuery, exampleQuerySources, examplesFor } from '../../src/domain/examples';
+import { EXAMPLE_BYTE_LIMIT, EXAMPLE_SETS, exampleById, exampleHost, exampleName, exampleQuery, exampleQuerySources, examplesFor, exampleTerms } from '../../src/domain/examples';
 import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import { PROGRAMS, programById, sequenceKind } from '../../src/domain/programs';
 import { BrowserFileDownloader } from '../../src/infra/browser/example-downloader';
@@ -114,6 +114,19 @@ describe('Example table', () => {
     }
     // UniProt's CC BY 4.0 asks for the credit.
     expect(exampleQuerySources('blastp')).toEqual(['UniProtKB P16971 (UniProt, CC BY 4.0)']);
+  });
+
+  it('says the terms that the sets of a mode share once', () => {
+    const refseq = 'NCBI places no restrictions on the use of RefSeq (ncbi.nlm.nih.gov/home/about/policies).';
+    expect(PROGRAMS.map(({ id }) => [id, exampleTerms(id)])).toEqual([
+      ['blastn', [refseq]],
+      ['blastp', []],
+      ['blastx', []],
+      ['psiblast', []],
+      ['tblastn', [refseq]],
+      ['tblastx', [refseq]],
+    ]);
+    for (const set of EXAMPLE_SETS) expect(set.provenance, set.id).not.toContain('no restrictions');
   });
 
   it('downloads only from hosts that the CSP names, over HTTPS, without anything of the user in the URL', () => {

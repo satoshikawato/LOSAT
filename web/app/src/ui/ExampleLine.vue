@@ -17,6 +17,7 @@ import {
   exampleName,
   exampleQuerySources,
   examplesFor,
+  exampleTerms,
   type DownloadExample,
   type ExampleId,
   type ExampleSet,
@@ -50,7 +51,7 @@ const help = computed(
       ? ''
       : `${props.examples.copyTo === 'folder' ? 'Save to folder…' : 'Download'} writes that file outside this browser's storage, ` +
         'which clearing the site data empties; "Open FASTA files…" opens it again. ') +
-    sets.value.map((set) => `${set.label}: ${set.provenance}`).join(' ') +
+    [...sets.value.map((set) => `${set.label}: ${set.provenance}`), ...exampleTerms(props.program)].join(' ') +
     querySources(exampleQuerySources(props.program)),
 );
 

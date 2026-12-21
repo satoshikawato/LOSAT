@@ -23,8 +23,10 @@ interface ExampleCommon {
   readonly programs: readonly ProgramId[];
   /** The name of the subject source (of a set downloaded, the file's name without ".gz"). */
   readonly fileName: string;
-  /** Where the set comes from and on what terms, for the help. */
+  /** Where the set comes from, for the help, with its terms if no other source shares them. */
   readonly provenance: string;
+  /** The terms of a source that several sets come from: the help says them once (exampleTerms). */
+  readonly terms?: string;
   /** The query of each kind that the set's modes search with, as FASTA. */
   readonly queries: Readonly<Partial<Record<SequenceKind, string>>>;
 }
@@ -148,7 +150,8 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     provenance:
       'RefSeq 16S rRNA (NCBI) of Bacillus licheniformis (NR_118996.1), Staphylococcus aureus (NR_118997.2), ' +
       'Streptococcus pneumoniae (NR_028665.1), Clostridium botulinum (NR_036786.1), Escherichia coli (NR_024570.1) and ' +
-      `Blastopirellula marina (NR_029226.2). ${REFSEQ_TERMS}`,
+      'Blastopirellula marina (NR_029226.2).',
+    terms: REFSEQ_TERMS,
     queries: { nucleotide: BSU_16S },
   },
   {
@@ -172,8 +175,8 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     sequences: 4,
     provenance:
       'The recA gene with 500 nt on each side from the RefSeq genomes (NCBI) of Staphylococcus aureus (NC_007795.1), ' +
-      'Escherichia coli K-12 (NC_000913.3) and Synechocystis sp. PCC 6803 (NC_000911.1), and the thyA gene of E. coli K-12. ' +
-      REFSEQ_TERMS,
+      'Escherichia coli K-12 (NC_000913.3) and Synechocystis sp. PCC 6803 (NC_000911.1), and the thyA gene of E. coli K-12.',
+    terms: REFSEQ_TERMS,
     queries: { protein: BSU_RECA_PROTEIN, nucleotide: BSU_RECA_CDS },
   },
   {
@@ -184,7 +187,8 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     url: `${NCBI_FTP}/refseq/TargetedLoci/Bacteria/bacteria.16SrRNA.fna.gz`,
     fileName: 'bacteria.16SrRNA.fna',
     downloadBytes: 8_038_469,
-    provenance: `RefSeq Targeted Loci, bacterial 16S rRNA (NCBI). ${REFSEQ_TERMS}`,
+    provenance: 'RefSeq Targeted Loci, bacterial 16S rRNA (NCBI).',
+    terms: REFSEQ_TERMS,
     queries: { nucleotide: BSU_16S },
   },
   {
@@ -195,7 +199,8 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     url: `${NCBI_FTP}/refseq/TargetedLoci/Fungi/fungi.ITS.fna.gz`,
     fileName: 'fungi.ITS.fna',
     downloadBytes: 2_956_620,
-    provenance: `RefSeq Targeted Loci, fungal ITS (NCBI). ${REFSEQ_TERMS}`,
+    provenance: 'RefSeq Targeted Loci, fungal ITS (NCBI).',
+    terms: REFSEQ_TERMS,
     queries: { nucleotide: SCE_ITS },
   },
   {
@@ -228,7 +233,8 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     url: `${NCBI_FTP}/genomes/all/GCF/000/005/845/GCF_000005845.2_ASM584v2/GCF_000005845.2_ASM584v2_genomic.fna.gz`,
     fileName: 'GCF_000005845.2_ASM584v2_genomic.fna',
     downloadBytes: 1_379_902,
-    provenance: `Escherichia coli K-12 MG1655, RefSeq assembly GCF_000005845.2 (NCBI). ${REFSEQ_TERMS}`,
+    provenance: 'Escherichia coli K-12 MG1655, RefSeq assembly GCF_000005845.2 (NCBI).',
+    terms: REFSEQ_TERMS,
     queries: { protein: BSU_RECA_PROTEIN, nucleotide: BSU_RECA_CDS },
   },
 ] satisfies ExampleSet[]);
@@ -262,6 +268,11 @@ export function exampleQuerySources(program: ProgramId): readonly string[] {
     return source;
   });
   return [...new Set(sources)];
+}
+
+/** The terms of the sources that a mode's sets share, once each. */
+export function exampleTerms(program: ProgramId): readonly string[] {
+  return [...new Set(examplesFor(program).flatMap((set) => set.terms ?? []))];
 }
 
 /** The host that a set is downloaded from, as the in-place sentence names it. */

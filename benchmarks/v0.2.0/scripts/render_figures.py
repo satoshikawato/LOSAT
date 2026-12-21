@@ -2408,7 +2408,8 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     losat_v, ncbi_v = need_meta(meta, "losat_version", "fig6"), need_meta(meta, "ncbi_version", "fig6")
     n = len(rows)
     # An asterisk marks a mode whose v0.1.0 output differs from BLAST+'s (v010_parity), named in the footer.
-    lbl = {r["mode_label"]: r["mode_label"] + ("*" if r["v010_parity"] == "diff" else "") for r in rows}
+    # The asterisk marks a v0.1.0 output that differed (footer), so only the v0.1.0 labels carry it.
+    v010_lbl = {r["mode_label"]: r["mode_label"] + ("*" if r["v010_parity"] == "diff" else "") for r in rows}
 
     def num(r: dict[str, str], k: str) -> float:
         return float(r[k])
@@ -2456,12 +2457,12 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             y0, yn, yl = num(r, k0), num(r, kn), num(r, kl)
             ax.plot(xs, [y0, yn, yl], color=col, lw=2.3, alpha=0.90, zorder=3)
             ax.scatter(xs, [y0, yn, yl], marker=mk, s=[48, 42, 62], color=col, edgecolors=theme["surface"], linewidths=0.8, zorder=5)
-            ax.text(-0.07, 10.0 ** yp_l, f"{lbl[r['mode_label']]}\n{fmt_fn(y0)}", ha="right", va="center", fontsize=7.4, fontweight="semibold", color=col)
+            ax.text(-0.07, 10.0 ** yp_l, f"{v010_lbl[r['mode_label']]}\n{fmt_fn(y0)}", ha="right", va="center", fontsize=7.4, fontweight="semibold", color=col)
             ratio_lbl = fmt_frac(y0 / yl, True) if is_mem else fmt_fold(y0 / yl, True)
             # The leader ends at its label's left middle (relpos), not at the text centre: every anchor is at x = 2.0 and
             # every label starts at x = 2.14, so each leader stays left of every label, whatever spread_labels moves.
             ax.annotate(
-                f"{lbl[r['mode_label']]}: {fmt_fn(yl)} ({ratio_lbl})",
+                f"{r['mode_label']}: {fmt_fn(yl)} ({ratio_lbl})",
                 xy=(2.0, yl), xytext=(2.14, 10.0 ** yp_r), ha="left", va="center",
                 fontsize=7.4, fontweight="bold", color=col,
                 arrowprops=dict(arrowstyle="-", color=col, alpha=0.45, lw=0.8, shrinkA=2, shrinkB=4, relpos=(0.0, 0.5)),

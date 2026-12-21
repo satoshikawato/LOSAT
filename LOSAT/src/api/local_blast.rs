@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
+use crate::report::subject_scores::SubjectScores;
 use crate::report::PairwiseHit;
 
 /// What every program's `run_local` returns when its arguments name `-db` (no NCBI counterpart:
@@ -1116,6 +1117,19 @@ pub trait FormatObserver {
     /// `ReportOutputs::hits` only, and only from a search with such subjects.
     fn found_subjects(&mut self, _subjects: Vec<FoundSubject>) {}
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
+    /// Whether the observer reads `subject_scores`: the program does not make them otherwise.
+    fn wants_subject_scores(&self) -> bool {
+        false
+    }
+
+    /// The values of NCBI's description table (`-sorthits`) of each subject of the final hit list
+    /// (`ReportOutputs::hits`), in the order of the subjects' first HSPs, whatever the formats and
+    /// `-num_descriptions` are. The call comes once for a hit list, after it, with
+    /// `ReportOutputs::hits` and `wants_subject_scores` only, and not in a PHI-BLAST call, whose
+    /// queries have a table per pattern occurrence.
+    fn subject_scores(&mut self, _scores: Vec<SubjectScores>) {}
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537-543
     // A PSSM search's query is the PSSM's Bioseq, which the inputs do not hold
     // (`api::Inputs::pssm`): the search reads it with the options.
@@ -1431,6 +1445,14 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.found_subjects(subjects);
     }
 
+    fn wants_subject_scores(&self) -> bool {
+        self.observer.wants_subject_scores()
+    }
+
+    fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        self.observer.subject_scores(scores);
+    }
+
     fn pssm_query(&mut self, query: &FastaRecord) {
         self.observer.pssm_query(query);
     }
@@ -1446,6 +1468,15 @@ impl FormatObserver for PlacedObserver<'_> {
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.observer.phi_occurrences(occurrences);
     }
+}
+
+/// Whether a call hands `FormatObserver::subject_scores` over: `hits`: whether it hands the final
+/// hit list over (`ReportOutputs::hits`).
+pub(crate) fn wants_subject_scores(
+    hits: bool,
+    observer: Option<&(dyn FormatObserver + Send + '_)>,
+) -> bool {
+    hits && observer.is_some_and(FormatObserver::wants_subject_scores)
 }
 
 /// The receiver of the final hit list (`ReportOutputs::hits`).

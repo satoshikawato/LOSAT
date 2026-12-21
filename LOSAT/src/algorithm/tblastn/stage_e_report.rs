@@ -682,6 +682,32 @@ pub(super) fn render(
                 }
             }
         }
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            if observer.wants_subject_scores() {
+                // The `Length=` of each query, as the outfmt 0 report shows it.
+                let records: Vec<usize> = query_records
+                    .iter()
+                    .enumerate()
+                    .map(|(q_idx, query)| ranges.queries.length(q_idx, query.seq().len()))
+                    .collect();
+                let lengths = crate::blastinput::query_batch::shown_lengths(
+                    ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
+                    &records,
+                );
+                observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
+                    pairwise_hits,
+                    &crate::report::subject_scores::TableReport {
+                        sort: formatting.report_sort(),
+                        tblastx: false,
+                        reads: crate::report::subject_scores::RowReads::StdSegs {
+                            remaps: matches!(shown, ShownSubjects::Fasta { .. }),
+                        },
+                        parsed: shown.parsed_subjects(),
+                    },
+                    |q_idx| lengths[q_idx],
+                ));
+            }
+        }
     }
     // Before any format of the call is written, the refusals of each pairwise format (outfmt 0 to
     // 4, `FormatRefusal`: it fails the call, or that format alone;

@@ -994,6 +994,7 @@ pub use crate::api::local_blast::{
     ReportedSubject,
 };
 pub use crate::report::blast_xml2::SideFileSink;
+pub use crate::report::subject_scores::{SubjectScores, TableRow, TableRowText};
 pub use crate::report::PairwiseHit;
 
 // LOSAT's words of NCBI's messages (`wording.rs`, PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12):

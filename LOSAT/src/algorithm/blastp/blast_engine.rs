@@ -14444,6 +14444,30 @@ fn prefetch_call<'a>(
                 observer.found_subjects(subjects);
             }
         }
+        if let (Some(observer), None) = (outputs.observer.as_deref_mut(), phi_call.as_ref()) {
+            if observer.wants_subject_scores() {
+                let placements = &ranges.query_input.placements;
+                let records: Vec<usize> = query_lengths
+                    .iter()
+                    .enumerate()
+                    .map(|(q_idx, &length)| placements.length(q_idx, length))
+                    .collect();
+                let lengths =
+                    crate::blastinput::query_batch::shown_lengths(reports.query_scopes, &records);
+                observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
+                    pairwise_hits,
+                    &crate::report::subject_scores::TableReport {
+                        sort: args.sort,
+                        tblastx: false,
+                        reads: crate::report::subject_scores::RowReads::All,
+                        parsed: listed_titles
+                            .as_ref()
+                            .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice()),
+                    },
+                    |q_idx| lengths[q_idx],
+                ));
+            }
+        }
     }
     // The subject IDs of the tabular formats, checked for the subjects with rows before any
     // format is written (`tabular_subject_ids`). EXPERIMENT (LOSAT_X_BPQBLOCK): the block

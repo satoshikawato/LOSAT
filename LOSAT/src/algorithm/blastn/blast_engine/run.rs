@@ -5252,6 +5252,40 @@ impl BlastnReportInputs<'_> {
 /// The per-query and run-level data of the pairwise report.
 // Kept out of line: this runs only for outfmt 0 or hit records, and inlining it into the
 // shared post-processing makes every BLASTN run compile it in Wasm hosts.
+// The values of the description table of each subject of `hits`, the report's rows, for the
+// caller (`FormatObserver::subject_scores`).
+#[cold]
+#[inline(never)]
+fn blastn_subject_scores(
+    report: &BlastnReportInputs<'_>,
+    hits: &[crate::report::PairwiseHit],
+) -> Vec<crate::report::subject_scores::SubjectScores> {
+    use crate::report::subject_scores::{RowReads, SubjectScores, TableReport};
+    // The `Length=` of each query, as `blastn_pairwise_report` shows it.
+    let placements = &report.ranges.queries.placements;
+    let records: Vec<usize> = report
+        .queries
+        .iter()
+        .enumerate()
+        .map(|(q_idx, query)| placements.length(q_idx, query.seq().len()))
+        .collect();
+    let lengths = crate::blastinput::query_batch::shown_lengths(report.query_scopes, &records);
+    SubjectScores::of_hits(
+        hits,
+        &TableReport {
+            sort: report.formatting.report_sort(),
+            tblastx: false,
+            reads: if report.ungapped {
+                RowReads::All
+            } else {
+                RowReads::DenseSegs
+            },
+            parsed: report.database_parsed,
+        },
+        |q_idx| lengths[q_idx],
+    )
+}
+
 #[inline(never)]
 fn blastn_pairwise_report(
     report: &BlastnReportInputs<'_>,
@@ -5931,6 +5965,11 @@ fn post_process_hits_and_write(
             });
             if !subjects.is_empty() {
                 observer.found_subjects(subjects);
+            }
+        }
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            if observer.wants_subject_scores() {
+                observer.subject_scores(blastn_subject_scores(report, hits));
             }
         }
     }

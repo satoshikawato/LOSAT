@@ -1,0 +1,83 @@
+use super::*;
+use crate::common::Hit;
+
+/// An HSP of query `q_idx` and subject `s_idx` over the query's letters `query` (1-based, closed).
+fn hsp(
+    ids: (u32, u32),
+    query: (usize, usize),
+    bits: f64,
+    e_value: f64,
+    idents: usize,
+) -> PairwiseHit {
+    let length = query.1 + 1 - query.0;
+    PairwiseHit::from(Hit {
+        identity: 100.0 * idents as f64 / length as f64,
+        length,
+        mismatch: length - idents,
+        gapopen: 0,
+        q_start: query.0,
+        q_end: query.1,
+        s_start: 1,
+        s_end: length,
+        e_value,
+        bit_score: bits,
+        num_ident: idents,
+        query_frame: 1,
+        query_length: 0,
+        q_idx: ids.0,
+        s_idx: ids.1,
+        raw_score: 25,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: None,
+        num_positives: idents,
+    })
+}
+
+fn of_hits(hits: &[PairwiseHit], tblastx: bool) -> Vec<SubjectScores> {
+    let report = TableReport {
+        sort: ReportSort::default(),
+        tblastx,
+        reads: RowReads::All,
+        parsed: &[],
+    };
+    SubjectScores::of_hits(hits, &report, |_| 200)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4261-4309
+#[test]
+fn each_subject_shows_its_best_hsp_and_what_its_hsps_cover_together() {
+    let hits = [
+        // The first HSP has the lower E-value; the second the higher bits, which the row shows.
+        hsp((0, 7), (1, 100), 50.0, 1e-9, 90),
+        hsp((0, 7), (51, 150), 60.5, 1e-7, 99),
+        hsp((0, 3), (1, 20), 40.1, 0.5, 20),
+        hsp((2, 7), (1, 200), 400.0, 0.0, 200),
+    ];
+    let scores = of_hits(&hits, false);
+    let pairs: Vec<_> = scores.iter().map(|s| (s.q_idx, s.s_idx)).collect();
+    assert_eq!(pairs, [(0, 7), (0, 3), (2, 7)]);
+    let row = scores[0].row.expect("a row");
+    assert_eq!((row.max_score, row.total_score), (60.5, 110.5));
+    assert_eq!((row.query_cover, row.e_value), (75, 1e-7));
+    let text = row.text();
+    assert_eq!(
+        (&*text.max_score, &*text.total_score, &*text.query_cover),
+        ("60.5", "110", "75%")
+    );
+    assert_eq!(
+        (&*text.e_value, &*text.percent_identity),
+        ("1e-07", "99.00%")
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
+#[test]
+fn a_tblastx_identity_is_over_nucleotides_as_blast_shows_it() {
+    let scores = of_hits(&[hsp((0, 0), (1, 90), 60.5, 1e-7, 60)], true);
+    let row = scores[0].row.expect("a row");
+    assert_eq!(row.text().percent_identity, "22.22%");
+}

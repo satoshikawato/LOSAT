@@ -4399,13 +4399,47 @@ fn described_row_range(
     descriptions: &[u32],
     grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
 ) -> Option<RowRangeError> {
-    descriptions.iter().find_map(|oid| {
-        let hits = &grouped[oid];
-        hits.iter().find_map(|hit| {
-            seen_row_range(remaps, hits, hit, AlignRow::Query)
-                .or_else(|| seen_row_range(remaps, hits, hit, AlignRow::Subject))
-        })
+    descriptions
+        .iter()
+        .find_map(|oid| table_row_range(remaps, &grouped[oid]))
+}
+
+/// `described_row_range` of the one subject whose HSPs are `hits`.
+fn table_row_range(remaps: bool, hits: &[&PairwiseHit]) -> Option<RowRangeError> {
+    hits.iter().find_map(|hit| {
+        seen_row_range(remaps, hits, hit, AlignRow::Query)
+            .or_else(|| seen_row_range(remaps, hits, hit, AlignRow::Subject))
     })
+}
+
+/// Whether the description table's reads of the subject whose HSPs are `hits` throw, so that NCBI
+/// writes no row for it: the predicates of the writers' stops, of one subject (BLASTX's and
+/// TBLASTN's `described_row_range` and Std-segs without lengths, BLASTN's `left_of_query`).
+pub(super) fn table_reads_throw(
+    reads: super::subject_scores::RowReads,
+    hits: &[&PairwiseHit],
+) -> bool {
+    use super::subject_scores::RowReads;
+    match reads {
+        RowReads::All => false,
+        RowReads::DenseSegs => reads_left_of_record(hits),
+        RowReads::StdSegs { remaps } => {
+            table_row_range(remaps, hits).is_some() || std_seg_lengths_throw(hits)
+        }
+    }
+}
+
+/// Whether a subject's HSPs `hits` hold a BLASTN one whose query row lies left of the record
+/// (`PairwiseHit::query_left_of_record`), whose gapped Dense-seg throws where its range is read.
+fn reads_left_of_record(hits: &[&PairwiseHit]) -> bool {
+    hits.iter().any(|hit| hit.query_left_of_record())
+}
+
+/// Whether a subject's HSPs `hits` hold a TBLASTN one whose Std-seg's lengths are not accurate
+/// (`PairwiseEdge::NullbStdSegLengths`), on which the description table throws.
+fn std_seg_lengths_throw(hits: &[&PairwiseHit]) -> bool {
+    hits.iter()
+        .any(|hit| hit.edge == PairwiseEdge::NullbStdSegLengths)
 }
 
 /// Whether a BLASTX subject's HSPs `hits` hold one with empty rows whose Std-seg `-subject`'s
@@ -5234,6 +5268,15 @@ pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
     shown.map_or((0.0, 0.0), |hit| (hit.hit.bit_score, hit.hit.e_value))
 }
 
+/// The total bit score that the description table shows for a subject whose HSPs are `hits`
+/// (`GetSeqAlignSetCalcParams`' `total_bits`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4261-4309
+pub(super) fn total_bits(hits: &[&PairwiseHit]) -> f64 {
+    hits.iter()
+        .fold(0.0, |total, hit| total + hit.hit.bit_score)
+}
+
 // The description table of a report: BLASTN's, BLASTP's, TBLASTN's and TBLASTX's
 // (`write_blastn_description_table`), BLASTX's
 // (`write_subject_summary_table_with_sum_n`), which differ only in the line that names a
@@ -5337,8 +5380,7 @@ fn write_description_table<W: Write>(
             Some((
                 *s_idx,
                 best,
-                hits.iter()
-                    .fold(0.0, |total, hit| total + hit.hit.bit_score),
+                total_bits(hits),
                 sum_n,
                 columns.map(|columns| SortColumnValues::of(hits, best, columns)),
             ))
@@ -5628,22 +5670,7 @@ impl SortColumnValues {
     /// cover is computed without NCBI's `int` product `100*master_covered_length`, which
     /// overflows above about 21 million covered letters.
     fn of(hits: &[&PairwiseHit], best: Option<&PairwiseHit>, columns: SortColumns) -> Self {
-        use super::hit_sort::{percent_identity, query_coverage, HspScores};
-        let scores: Vec<HspScores> = hits.iter().map(|hit| HspScores::of(hit)).collect();
-        let covered = query_coverage(&scores);
-        let mut percent_coverage =
-            (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
-        if percent_coverage > 100 {
-            percent_coverage = percent_coverage.min(99);
-        }
-        let (num_ident, length) = best.map_or((0, 1), |best| {
-            let best = HspScores::of(best);
-            (
-                best.num_ident,
-                best.alignment_length(columns.tblastx, false),
-            )
-        });
-        let identity = percent_identity(num_ident, length);
+        let (percent_coverage, identity) = set_calc_percents(hits, best, columns);
         let mut percent_identity = (0.5 + identity) as i64;
         if percent_identity > 100 {
             percent_identity = percent_identity.min(99);
@@ -5653,6 +5680,30 @@ impl SortColumnValues {
             percent_identity,
         }
     }
+}
+
+/// The `percent_coverage` and the `percent_identity`, not rounded, of the subject of
+/// `SortColumnValues::of` (`GetSeqAlignSetCalcParams`, cited there).
+pub(super) fn set_calc_percents(
+    hits: &[&PairwiseHit],
+    best: Option<&PairwiseHit>,
+    columns: SortColumns,
+) -> (i64, f64) {
+    use super::hit_sort::{percent_identity, query_coverage, HspScores};
+    let scores: Vec<HspScores> = hits.iter().map(|hit| HspScores::of(hit)).collect();
+    let covered = query_coverage(&scores);
+    let mut percent_coverage = (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
+    if percent_coverage > 100 {
+        percent_coverage = percent_coverage.min(99);
+    }
+    let (num_ident, length) = best.map_or((0, 1), |best| {
+        let best = HspScores::of(best);
+        (
+            best.num_ident,
+            best.alignment_length(columns.tblastx, false),
+        )
+    });
+    (percent_coverage, percent_identity(num_ident, length))
 }
 
 /// The subject of `s_idx` among `parsed` when it has parsed Seq-ids (not a `-subject` record shown
@@ -6641,11 +6692,9 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         // lookup.
         let described = group.described(report.num_descriptions);
         if report.gapped
-            && described.iter().any(|s| {
-                group.subject_hits[s]
-                    .iter()
-                    .any(|h| h.query_left_of_record())
-            })
+            && described
+                .iter()
+                .any(|s| reads_left_of_record(&group.subject_hits[s]))
         {
             if self.config.html.is_some() {
                 place.at(
@@ -7794,11 +7843,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             .or_else(|| {
                 descriptions
                     .iter()
-                    .any(|oid| {
-                        grouped[oid]
-                            .iter()
-                            .any(|hit| hit.edge == PairwiseEdge::NullbStdSegLengths)
-                    })
+                    .any(|oid| std_seg_lengths_throw(&grouped[oid]))
                     .then_some(EmptyRowsStop::StdSegLengths)
             });
         write_blastn_description_table(

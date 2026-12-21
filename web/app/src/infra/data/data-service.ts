@@ -8,11 +8,12 @@
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
-import { RunOutputReceiver } from 'losat';
+import { isOutOfMemory, RunOutputReceiver } from 'losat';
 import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   failureText,
+  isInstanceOf,
   OUTPUT_FORMATS,
   toError,
   type FastaReader,
@@ -46,7 +47,7 @@ import {
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
-import { InputTooLargeError } from '../../ports/data';
+import { InputMemoryError, InputTooLargeError } from '../../ports/data';
 import type {
   ArchiveLoss,
   CleanupState,
@@ -259,7 +260,10 @@ export class DataService implements DataGateway {
     signal?: AbortSignal,
   ): Promise<SourceRef> {
     if (!(given instanceof Blob)) throw new TypeError('a source must be a File');
-    const scan = reader === undefined ? undefined : (chunks: AsyncIterable<Uint8Array>) => this.deps.scanner.scan(reader, chunks);
+    const scan =
+      reader === undefined
+        ? undefined
+        : (chunks: AsyncIterable<Uint8Array>, stop?: AbortSignal) => this.deps.scanner.scan(reader, chunks, stop);
     const first = await inflateAndScan(given, this.deps.inflater, { maxBytes: this.maxInputBytes, scan, onRead, signal }).catch(
       (error: unknown) => {
         throw error instanceof InflatedTooLargeError ? new InputTooLargeError() : error;
@@ -281,8 +285,11 @@ export class DataService implements DataGateway {
   ): Promise<DatasetRevision> {
     const file = this.source(sourceId);
     const parser = fastaParser(programById(reader.program), reader.role);
-    const { records, reader_error: stop } =
-      this.firstScan(sourceId, reader) ?? (await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead, signal)));
+    const { records, reader_error: stop } = await withinMemory(
+      async () =>
+        this.firstScan(sourceId, reader) ??
+        (await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead, signal), signal)),
+    );
     const revision = this.keep({
       revisionId: this.deps.newToken(),
       sourceId,
@@ -388,8 +395,12 @@ export class DataService implements DataGateway {
   }
 
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
-    const { bytes } = await this.assembleRunInput(revisionIds);
-    return this.deps.checker.check(reader, bytes);
+    return withinMemory(async () => {
+      const { bytes } = await this.assembleRunInput(revisionIds).catch((error: unknown) => {
+        throw pageMemory(error);
+      });
+      return this.deps.checker.check(reader, bytes);
+    });
   }
 
   async dropSource(sourceId: string): Promise<void> {
@@ -655,12 +666,12 @@ export class DataService implements DataGateway {
     return this.storage.store.readFile(path, fileName, 'application/octet-stream');
   }
 
-  async inflateToSessionFile(file: File): Promise<SessionFileRef> {
+  async inflateToSessionFile(file: File, signal?: AbortSignal): Promise<SessionFileRef> {
     if (!(file instanceof Blob)) throw new TypeError('an input must be a File');
     const token = this.deps.newToken();
     const prefix = sessionFilePrefix(token);
     const path = `${prefix}/data`;
-    const inflated = await inflateToWriter(file, this.deps.inflater, () => this.storage.store.create(path));
+    const inflated = await inflateToWriter(file, this.deps.inflater, () => this.storage.store.create(path), { signal });
     if (inflated === undefined) {
       return { file, name: file.name, size: file.size };
     }
@@ -1074,6 +1085,23 @@ function sessionFilePrefix(token: string): string {
   return `tool-inputs/${token}`;
 }
 
+/** What `read` gives; InputMemoryError when the engine had no memory for the input (isOutOfMemory), or the page (pageMemory). */
+async function withinMemory<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    throw isOutOfMemory(error) ? new InputMemoryError({ cause: error }) : error;
+  }
+}
+
+/**
+ * An error of the page's reads and joins of the bytes of an input: InputMemoryError for a RangeError (a buffer the browser could
+ * not allocate). Only there: a failure to open an instance of the engine is LOSAT's (openInstance of the package), not the input's.
+ */
+function pageMemory(error: unknown): unknown {
+  return isInstanceOf(error, RangeError) ? new InputMemoryError({ cause: error }) : error;
+}
+
 /**
  * The record table of a revision, made in one pass over the index scan's records: each record's fields
  * without its residue counts, and the kind that they suggest (`estimateKind`). Rejects a record table
@@ -1115,7 +1143,7 @@ function recordTable(records: readonly IndexedRecord[], size: number, stop: numb
 /**
  * The bytes of a source in ranges of `chunkBytes`, in order. `onRead` is told, once the reader has taken
  * a range and asks for the next one (or ends), how many bytes it has taken and the source's size. Ends with the reason of
- * `signal` at the range after it was given.
+ * `signal` at the range after it was given, and with InputMemoryError at a range that the page has no memory for (pageMemory).
  */
 async function* readChunks(
   file: Blob,
@@ -1126,7 +1154,9 @@ async function* readChunks(
   for (let offset = 0; offset < file.size; offset += chunkBytes) {
     signal?.throwIfAborted();
     const end = Math.min(file.size, offset + chunkBytes);
-    yield readRange(file, offset, end);
+    yield readRange(file, offset, end).catch((error: unknown) => {
+      throw pageMemory(error);
+    });
     onRead?.(end, file.size);
   }
 }

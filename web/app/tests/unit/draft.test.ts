@@ -8,7 +8,7 @@ import { isToolRun } from '../../src/application/run-kept';
 import { registryName } from '../../src/application/conffile';
 import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, type DraftSource } from '../../src/application/draft';
 import { fastaParser, programById } from '../../src/domain/programs';
-import { InputTooLargeError } from '../../src/ports/data';
+import { InputMemoryError, InputTooLargeError } from '../../src/ports/data';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
@@ -2707,6 +2707,95 @@ describe('SearchDraft submit', () => {
     expect(draft.readiness()).toBeUndefined();
     expect((await draft.submit()).ok).toBe(true);
     expect(requests).toHaveLength(1);
+  });
+
+  // WPUB-BIGFA (2026-12-21): very many short records fit neither the engine's memory nor, as one answer, a string of Chromium.
+  it('says that an input needs more memory than there is when it is checked, what to do, and does not search it', async () => {
+    const SAID = 'This input needs more memory than the browser can give.';
+    let asked = 0;
+    let smaller: string | undefined;
+    const { draft, data, requests } = setup({
+      checkInput: async (_reader, [revisionId]) => {
+        asked++;
+        if (revisionId === smaller) return { ok: true, records: [{ id: 'a', length: 4 }] };
+        throw new InputMemoryError();
+      },
+    });
+    draft.setPaste('query', '>a\nACGT\n>b\nACGT\n');
+    draft.setPaste('subject', '>s\nACGT\n');
+    await draft.idle();
+    const query = `${SAID} Split it into smaller files.`;
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', check: { state: 'error', message: query, tooLarge: true } });
+    expect(sourceOf(draft, 'subject').check).toEqual({ state: 'error', message: `${SAID} Make a BLAST database of it to search it.`, tooLarge: true });
+    expect(draft.readiness()).toBe('Query (pasted) is too large to search as FASTA.');
+    expect(await draft.submit()).toEqual({ ok: false, message: `Query (pasted): ${query}` });
+    expect(requests).toEqual([]);
+    // The browser may have the memory another time: another program and back checks it again.
+    expect(asked).toBe(2);
+    draft.setProgram('tblastx');
+    await draft.idle();
+    draft.setProgram('blastn');
+    await draft.idle();
+    expect(asked).toBe(6);
+    // Records can be left out.
+    const reviseDataset = data.reviseDataset.bind(data);
+    data.reviseDataset = async (...args) => {
+      const revision = await reviseDataset(...args);
+      smaller = revision.revisionId;
+      return revision;
+    };
+    draft.setIncluded('query', 'paste', [1], false);
+    await draft.idle();
+    expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok' });
+    expect(draft.readiness()).toBe('Subject (pasted) is too large to search as FASTA.');
+  });
+
+  it('says that an input needs more memory than there is when it is read, and what to do', async () => {
+    const { draft, data } = setup();
+    let reads = 0;
+    data.indexSource = async () => {
+      reads++;
+      throw new InputMemoryError();
+    };
+    draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
+    draft.addFiles('query', [file('q.fastq', '@r1\nACGT\n+\nIIII\n')]);
+    await draft.idle();
+    expect(sourceOf(draft, 'subject')).toMatchObject({
+      status: 'failed',
+      tooLarge: true,
+      error: 'This input needs more memory than the browser can give. Make a BLAST database of it to search it.',
+    });
+    // One that is no FASTA is told what it is, not what to do with a FASTA file.
+    expect(sourceOf(draft, 'query')).toMatchObject({
+      status: 'failed',
+      tooLarge: true,
+      lead: { format: 'FASTQ' },
+      error: 'This input needs more memory than the browser can give.',
+    });
+    // Another reader may need less: it reads them again.
+    draft.setProgram('blastp');
+    await draft.idle();
+    expect(reads).toBe(4);
+  });
+
+  it('has the records of one reader back after another reader had no memory for them', async () => {
+    const { draft, data } = setup();
+    draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
+    await draft.idle();
+    const { base } = sourceOf(draft, 'subject');
+    expect(base).toBeDefined();
+    data.indexSource = async () => {
+      throw new InputMemoryError();
+    };
+    draft.setProgram('blastp');
+    await draft.idle();
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true });
+    draft.setProgram('blastn');
+    await draft.idle();
+    const back = sourceOf(draft, 'subject');
+    expect(back).toMatchObject({ status: 'ready', base, check: { state: 'ok' } });
+    expect(back.tooLarge).toBeUndefined();
+    expect(back.error).toBeUndefined();
   });
 
   it('checks a selection once: going back to an earlier selection or program uses its verdict', async () => {

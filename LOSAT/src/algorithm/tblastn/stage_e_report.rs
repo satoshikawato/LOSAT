@@ -663,6 +663,8 @@ pub(super) fn render(
     } else {
         None
     };
+    // The scopes of the run's queries, by the run's numbers.
+    let shown_scopes = ranges.query_scopes.map(|scopes| scopes.numbered_from(0));
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
@@ -690,10 +692,7 @@ pub(super) fn render(
                     .enumerate()
                     .map(|(q_idx, query)| ranges.queries.length(q_idx, query.seq().len()))
                     .collect();
-                let lengths = crate::blastinput::query_batch::shown_lengths(
-                    ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
-                    &records,
-                );
+                let lengths = crate::blastinput::query_batch::shown_lengths(shown_scopes, &records);
                 observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
                     pairwise_hits,
                     &crate::report::subject_scores::TableReport {
@@ -813,10 +812,7 @@ pub(super) fn render(
                         |q_idx| Ok(described(view, q_idx)),
                         parsed,
                         oid_of,
-                        (
-                            ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
-                            &*batches,
-                        ),
+                        (shown_scopes, &*batches),
                         program,
                     )
                 }

@@ -145,7 +145,9 @@ fn check_body(
 /// Which of the files that a `blastdbcmd` run with `words` makes it reads (`-entry_batch`,
 /// `-ipg_batch`, `-taxidlist`, the files of the database, a database that `-list` finds):
 /// `(for_logfile, for_out)` (`log_inputs::outputs_read_back`; `-out` is opened first).
-pub(crate) fn read_files<S: AsRef<std::ffi::OsStr>>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+pub(crate) fn read_files<S: AsRef<std::ffi::OsStr> + Clone>(
+    words: &[S],
+) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     crate::report::log_inputs::outputs_read_back(TOOL.program, words)
 }
 

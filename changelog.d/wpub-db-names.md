@@ -7,3 +7,5 @@
   `-negative_seqidlist` with NCBI BLAST+'s error and exit status (2, or 3 for `tblastx` and `-ungapped`),
   not with a message that LOSAT does not support the database. A search with several threads no longer
   fails at a limit of open files that is enough for one thread.
+- A search with a `-db` of many names takes less time: the files of each database are opened once, not a
+  second time for the title, date and counts that the report shows.

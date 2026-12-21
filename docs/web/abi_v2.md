@@ -258,7 +258,8 @@ the WASI imports.
   (`Command line argument error: Argument "import_search_strategy". File is not accessible:  `NAME'`).
   The strategy's queries and subject sequences are the run's inputs when the argv has no `-query` or
   `-subject` of its own (an argv with one overrides the strategy's, with NCBI's `Overriding ...`
-  warning, which stream 3 starts with and the archive of the run holds too): the argv then names no `-query` and no `-subject`, and the host registers the inputs
+  warning, with which the run's messages start and which the run's archive holds too): the argv then
+  names no `-query` and no `-subject`, and the host registers the inputs
   with `losat_web2_register_inputs` (the *start* response's `register_inputs` is true), giving
   empty bytes for an input that the strategy supplies; the engine takes the strategy's FASTA in its
   place and returns the *inputs* JSON of those records. A strategy's subjects are searched
@@ -776,8 +777,8 @@ its form.
 2026-12-21 (no ABI version bump): the archive of a run that imports a search strategy (stream 13, and stream 4 for an
 argv of `-outfmt 11`) holds the import's warnings (`Overriding database/subject in saved strategy`, `Overriding query in
 saved strategy`, BLASTN's `Overriding megablast BLAST DB indexed options in saved strategy`) as the CLI's and NCBI's
-archives do; earlier modules wrote them on stream 3 alone. The messages of a run that fails are those of earlier
-modules: stream 3 has these warnings where the CLI writes them before the error (a `-query_loc` past the query's end) and
-not where the CLI does not (`-outfmt 99`). An error of `losat_web2_validate` or of the inputs' registration comes
-without them, also where the CLI writes them before it (`-query_loc 9-1`, an empty `-subject`), and so does the run's
-refusal of `-outfmt 17` outside BLASTN. No field, stream or call changes its form.
+archives do; earlier modules wrote them with the run's messages alone. A run that fails writes them before its error
+where the CLI does (a `-query_loc` past the query's end) and not where the CLI does not (`-outfmt 99`, a refused
+`-num_threads`, where earlier modules wrote them), but for its refusal of `-outfmt 17` outside BLASTN, which comes
+without them. An error of `losat_web2_validate` or of the inputs' registration also comes without them where the CLI
+writes them before it (`-query_loc 9-1`, an empty `-subject`). No field, stream or call changes its form.

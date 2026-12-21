@@ -170,9 +170,9 @@ pub struct Strategy {
     /// read: each of the search's calls takes a copy (`command`). The sequence texts are not here
     /// (they became the records below), and each copy has the import's warnings, which the call's
     /// run writes first (`ReportOutputs::run_records`). Nothing changes them after the read, so a
-    /// call that panics leaves them whole: the strategy stays unwind-safe, as [`Inputs`](super::Inputs) and
-    /// [`Batches`](super::Batches) that refer to it are, although the arguments hold trait objects
-    /// (the window masker's counts source).
+    /// call that panics leaves them whole: the strategy stays unwind-safe, as
+    /// [`Inputs`](super::Inputs) and [`Batches`](super::Batches) that refer to it are, although the
+    /// arguments hold trait objects (the window masker's counts source).
     applied: std::panic::AssertUnwindSafe<Commands>,
     queries: Vec<FastaRecord>,
     /// How the reading of the strategy's queries ended (`InputRecords::query_end`), which the

@@ -81,6 +81,7 @@ import {
 import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, QueryFileSnapshot, ToolFileOrigin } from '../domain/run';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
+import { currentFile } from '../domain/chosen-file';
 import {
   endsInput,
   excludedIndicesFor,
@@ -1705,14 +1706,23 @@ export class SearchDraft {
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
 
     // Assemble local BLAST database metadata and read-only run directory files (WQA D12b + RG-D4 W2).
-    const activeFilterFiles = this.activeDatabaseFilterFiles(state);
+    // The lists of its filters and the query's PSSM or alignment are read as they are on the disk now (`currentFile`).
+    const activeFilterFiles: Record<string, File> = {};
+    let queryFileNow: File | undefined;
+    try {
+      for (const [flag, file] of Object.entries(this.activeDatabaseFilterFiles(state))) activeFilterFiles[flag] = await currentFile(file);
+      if (querySource !== 'fasta' && queryFile.file !== undefined) queryFileNow = await currentFile(queryFile.file);
+    } catch (error) {
+      return { ok: false, message: failureText(error).message };
+    }
     const filterFileSnapshots: DatabaseFilterFileSnapshot[] = Object.entries(activeFilterFiles).map(([flag, file]) =>
       Object.freeze({ flag, name: normalizeRunPath(file.name) ?? file.name, size: file.size }),
     );
     const usesFilteringDb = program === 'blastn' && parameters.some(([flag]) => flag === FILTERING_DB_FLAG);
     let assembled: AssembledSearchDirectory;
     try {
-      assembled = this.assembleRunDirectory(state, activeFilterFiles, usesFilteringDb);
+      const current = queryFileNow === undefined ? state : { ...state, queryFile: { ...queryFile, file: queryFileNow } };
+      assembled = this.assembleRunDirectory(current, activeFilterFiles, usesFilteringDb);
     } catch (error) {
       return { ok: false, message: failureText(error).message };
     }
@@ -1751,13 +1761,13 @@ export class SearchDraft {
     }
 
     let queryFileSnapshot: QueryFileSnapshot | undefined;
-    if (querySource !== 'fasta' && queryFile.file !== undefined) {
-      const name = normalizeRunPath(queryFile.file.name);
-      if (name === undefined) return { ok: false, message: `Invalid file name: "${queryFile.file.name}".` };
+    if (querySource !== 'fasta' && queryFileNow !== undefined) {
+      const name = normalizeRunPath(queryFileNow.name);
+      if (name === undefined) return { ok: false, message: `Invalid file name: "${queryFileNow.name}".` };
       queryFileSnapshot = Object.freeze({
         flag: querySource === 'pssm' ? ('-in_pssm' as const) : ('-in_msa' as const),
         name,
-        size: queryFile.file.size,
+        size: queryFileNow.size,
       });
     }
 

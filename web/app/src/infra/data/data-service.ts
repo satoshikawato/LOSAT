@@ -56,6 +56,7 @@ import type {
 import { concatBytes } from '../bytes';
 import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
 import { inflateFile, inflateToWriter } from './inflate';
+import { SourceFile } from './source-file';
 import { hasEntryBytes } from './zip-entries';
 
 /** The storage of the working session (session.ts, startDataSession). */
@@ -183,7 +184,7 @@ interface CommittedToolRun {
 const TOOL_FILE_KEY = /^file:(\d+)$/;
 
 export class DataService implements DataGateway {
-  private readonly sources = new Map<string, File>();
+  private readonly sources = new Map<string, SourceFile>();
   private readonly revisions = new Map<string, DatasetRevision>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
@@ -229,18 +230,18 @@ export class DataService implements DataGateway {
 
   // --- sources and record tables -------------------------------------------------------
 
-  async addSource(file: File): Promise<SourceRef> {
-    if (!(file instanceof Blob)) throw new TypeError('a source must be a File');
-    file = await inflateFile(file, this.deps.inflater);
+  async addSource(given: File): Promise<SourceRef> {
+    if (!(given instanceof Blob)) throw new TypeError('a source must be a File');
+    const file = await inflateFile(given, this.deps.inflater);
     const sourceId = this.deps.newToken();
-    this.sources.set(sourceId, file);
+    this.sources.set(sourceId, new SourceFile(file, this.chunkBytes, this.deps.digest, file === given));
     return { sourceId, name: file.name, size: file.size };
   }
 
   async indexSource(sourceId: string, reader: FastaReader, onRead?: (read: number, size: number) => void): Promise<DatasetRevision> {
     const file = this.source(sourceId);
     const parser = fastaParser(programById(reader.program), reader.role);
-    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead));
+    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, file.blocks(onRead));
     const revision = this.keep({
       revisionId: this.deps.newToken(),
       sourceId,
@@ -297,8 +298,8 @@ export class DataService implements DataGateway {
       if (revision.excluded.length > 0) assembled = true;
       const bytes =
         revision.excluded.length === 0
-          ? await readRange(file, 0, file.size)
-          : await readRanges(file, [
+          ? await file.whole()
+          : await file.ranges([
               ...included.map((record) => [record.header_offset, record.end_offset] as const),
               ...(stop === undefined ? [] : [[stop, file.size] as const]),
             ]);
@@ -340,8 +341,7 @@ export class DataService implements DataGateway {
   }
 
   async previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array> {
-    const file = this.source(sourceId);
-    return readRange(file, 0, Math.min(file.size, Math.max(0, maxBytes)));
+    return this.source(sourceId).head(maxBytes);
   }
 
   // --- runs -----------------------------------------------------------------------------
@@ -956,7 +956,7 @@ export class DataService implements DataGateway {
     return frozen;
   }
 
-  private source(sourceId: string): File {
+  private source(sourceId: string): SourceFile {
     const file = this.sources.get(sourceId);
     if (file === undefined) throw new Error(`unknown source ${sourceId}`);
     return file;
@@ -1030,35 +1030,6 @@ function recordTable(records: readonly IndexedRecord[], size: number, stop: numb
     throw new Error('the index scan returned an invalid offset of the reader\'s error');
   }
   return Object.freeze(table);
-}
-
-/**
- * The bytes of a source in ranges of `chunkBytes`, in order. `onRead` is told, once the reader has taken
- * a range and asks for the next one (or ends), how many bytes it has taken and the source's size.
- */
-async function* readChunks(file: Blob, chunkBytes: number, onRead?: (read: number, size: number) => void): AsyncGenerator<Uint8Array> {
-  for (let offset = 0; offset < file.size; offset += chunkBytes) {
-    const end = Math.min(file.size, offset + chunkBytes);
-    yield readRange(file, offset, end);
-    onRead?.(end, file.size);
-  }
-}
-
-async function readRange(file: Blob, start: number, end: number): Promise<Uint8Array> {
-  return new Uint8Array(await file.slice(start, end).arrayBuffer());
-}
-
-/** Reads ranges in order, joining ranges that touch into one read. */
-async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, number]>): Promise<Uint8Array> {
-  const joined: Array<[number, number]> = [];
-  for (const [start, end] of ranges) {
-    const last = joined[joined.length - 1];
-    if (last !== undefined && last[1] === start) last[1] = end;
-    else joined.push([start, end]);
-  }
-  const parts: Uint8Array[] = [];
-  for (const [start, end] of joined) parts.push(await readRange(file, start, end));
-  return concatBytes(parts);
 }
 
 /**

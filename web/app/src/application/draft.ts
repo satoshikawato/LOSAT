@@ -85,6 +85,7 @@ import {
   endsInput,
   excludedIndicesFor,
   includedRecords,
+  MAKE_IN_TOOLS,
   recordExclusionKey,
   type DatasetRecord,
   type DatasetRevision,
@@ -96,7 +97,7 @@ import { describedSections, formControlOf, formParameters, setFields, type Field
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
-import { isInputTooLarge, type DataGateway, type SourceRef } from '../ports/data';
+import { INPUTS_TOO_LARGE, isInputTooLarge, type DataGateway, type SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { failureSentence, withRemedy } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
@@ -753,7 +754,8 @@ export class SearchDraft {
    * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed as it is, under its own name (a
    * .gz too, which makeblastdb reads as the command line does); pasted text, several files and a file with records left out are
    * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`. Refused when the subject is no longer that
-   * one. The sources stay held while their bytes are read, also when the form lets them go meanwhile.
+   * one, and when several files hold more together than one input may (MAX_FASTA_BYTES), with where their database is made. The
+   * sources stay held while their bytes are read, also when the form lets them go meanwhile.
    */
   async subjectDatabaseInput(subject: SubjectForDatabase): Promise<SubjectDatabaseInput> {
     const now = subjectForDatabase(this.state.get());
@@ -774,7 +776,9 @@ export class SearchDraft {
     );
     try {
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
-      const { bytes } = await this.deps.data.buildRunInput(revisionIds);
+      const { bytes } = await this.deps.data.buildRunInput(revisionIds).catch((error: unknown) => {
+        throw isInputTooLarge(error) ? new Error(`${INPUTS_TOO_LARGE} ${MAKE_IN_TOOLS}`) : error;
+      });
       const parts = fromOf(group) ?? [];
       const pastedAlone = group.length === 1 && group[0]!.origin === 'paste' && group[0]!.excluded.length === 0;
       return {

@@ -200,6 +200,21 @@ describe('Make database: the makeblastdb request', () => {
     }
   });
 
+  it('says where the database is made of several files that hold more together than one input may', async () => {
+    const ctx = setup(new FakeEngine(), PROTEIN.length + 1);
+    ctx.draft.setProgram('blastp');
+    ctx.draft.addFiles('subject', [new File([PROTEIN], 'a.fa'), new File([PROTEIN], 'b.fa')]);
+    await ctx.draft.idle();
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.service.state.get()).toMatchObject({
+      status: 'failed',
+      message:
+        'These inputs together hold more than 2.1\u00A0GB of FASTA text, the most that the browser can search as FASTA. ' +
+        'Make it in Tools > makeblastdb, then choose Use as Database (-db).',
+    });
+    expect(ctx.requests).toEqual([]);
+  });
+
   it('makes one database of a Combined subject from the bytes -subject reads (subject.fa, no -out), and offers none in Separate', async () => {
     const ctx = setup();
     const a = new File(['>a1\nMKVLAAGIVGLLLAAACSSQ\n'], 'a.fa', { type: 'text/plain' });

@@ -35,13 +35,15 @@ export interface RunInput {
 }
 
 const INPUT_TOO_LARGE = 'InputTooLargeError';
+/** Why the inputs that a run joins cannot be one input of it. */
+export const INPUTS_TOO_LARGE = `These inputs together hold ${OVER_MAX_FASTA}`;
 
 /** An input, or the inputs that a run joins (`joined`), of more than MAX_FASTA_BYTES of FASTA text. */
 export class InputTooLargeError extends Error {
   constructor(joined = false) {
     super(
       joined
-        ? `These inputs together hold ${OVER_MAX_FASTA} Choose Separate to search each input alone.`
+        ? `${INPUTS_TOO_LARGE} Choose Separate to search each input alone.`
         : `This input holds ${OVER_MAX_FASTA}`,
     );
     this.name = INPUT_TOO_LARGE;

@@ -80,6 +80,9 @@ export const MAX_FASTA_BYTES = 2_147_483_647;
 /** What an input over MAX_FASTA_BYTES holds, in the page's words: "This input holds " + this. */
 export const OVER_MAX_FASTA = `more than ${withUnit(Math.floor(MAX_FASTA_BYTES / 1e8) / 10, 'GB')} of FASTA text, the most that the browser can search as FASTA.`;
 
+/** Where a BLAST database of a subject over MAX_FASTA_BYTES is made when `Make database` cannot make it of the form's inputs. */
+export const MAKE_IN_TOOLS = 'Make it in Tools > makeblastdb, then choose Use as Database (-db).';
+
 /** Whether two readers read an input in the same way: the same program, role, data loaders and `-parse_deflines`. */
 export function sameReader(a: FastaReader, b: FastaReader): boolean {
   return a.program === b.program && a.role === b.role && a.dataLoaders === b.dataLoaders && a.parseDeflines === b.parseDeflines;

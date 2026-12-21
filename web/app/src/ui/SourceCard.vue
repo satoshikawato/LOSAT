@@ -9,7 +9,7 @@ import type { DraftSource, DraftState, SearchDraft, SubjectForDatabase } from '.
 import type { SubjectDatabase } from '../application/subject-database';
 import { cannotFollow, cannotFollowText, includedOf, noSequenceOf, queryEndBefore } from '../application/draft';
 import { accessionsOnALine, isSeqIdReason, pointsToFetch } from '../domain/accession';
-import { duplicateIds } from '../domain/dataset';
+import { duplicateIds, MAKE_IN_TOOLS } from '../domain/dataset';
 import { programById, residueUnit, sequenceKind } from '../domain/programs';
 import { looksLikeOtherKind } from '../domain/sequence-kind';
 import { withUnit } from '../domain/units';
@@ -62,9 +62,8 @@ const NO_SEQUENCE_TEXT = {
 } as const;
 /**
  * A subject too large to be searched as FASTA, on a card without `Make database` (several inputs, which one database is not made
- * of while one of them cannot be read): where a database of it is made instead.
+ * of while one of them cannot be read): the card says where a database of it is made instead.
  */
-const LARGE_ELSEWHERE = 'Make it in Tools > makeblastdb, then choose Use as Database (-db).';
 const largeElsewhere = computed(() => props.source.tooLarge === true && props.role === 'subject' && props.databaseOffer === undefined);
 const title = computed(() => (props.source.origin === 'paste' ? `Pasted sequences (${props.source.name})` : props.source.name));
 /** The role's sources when one Combined input reads them in turn (else none). */
@@ -274,7 +273,7 @@ const verdict = computed(() => {
   if (unread.value) {
     parts.push(UNREAD);
   } else if (source.tooLarge === true) {
-    parts.push(source.error ?? '', ...(largeElsewhere.value ? [LARGE_ELSEWHERE] : []));
+    parts.push(source.error ?? '', ...(largeElsewhere.value ? [MAKE_IN_TOOLS] : []));
   } else if (source.status === 'failed') {
     parts.push(`This input cannot be read: ${source.error ?? ''}`, ...hints);
   } else if (check !== undefined) {
@@ -335,7 +334,7 @@ watch(verdict, (now) => {
       <p v-if="unread" class="muted" :data-testid="`${testid}-unread`">{{ UNREAD }}</p>
       <template v-else-if="source.tooLarge">
         <p class="error" :data-testid="`${testid}-error`">{{ source.error }}</p>
-        <p v-if="largeElsewhere" class="hint" :data-testid="`${testid}-large-hint`">{{ LARGE_ELSEWHERE }}</p>
+        <p v-if="largeElsewhere" class="hint" :data-testid="`${testid}-large-hint`">{{ MAKE_IN_TOOLS }}</p>
         <MakeDatabase
           v-if="databaseOffer !== undefined"
           :subject-database="subjectDatabase"

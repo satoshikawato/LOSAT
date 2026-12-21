@@ -75,7 +75,8 @@ describe('DataService sources and record tables', () => {
     const source = await data.addSource(new File([text], 'many.fa'));
     const reads: Array<readonly [number, number]> = [];
     const revision = await data.indexSource(source.sourceId, PROTEIN, (read, size) => reads.push([read, size]));
-    expect(digested).toEqual([]);
+    // One for each range read, which tells a changed file apart (source-file.ts), whatever the number of records.
+    expect(digested).toEqual(Array.from({ length: Math.ceil(source.size / chunk) }, (_, i) => Math.min(chunk, source.size - i * chunk)));
     expect(revision.records).toHaveLength(count);
     expect(revision.records[7]!.id).toBe(long.slice(0, long.indexOf(' ')));
     for (const record of revision.records) {

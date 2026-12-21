@@ -6,7 +6,7 @@ import type { Plugin } from 'vite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { filesUnder, OUTSIDE_THE_LIST, releaseErrors, releaseOfPage, sha256Hex, sitePath, writeRelease } from '../../build/release-list';
 import { engineVersion } from '../../../packages/losat/build/build';
-import type { Release } from '../../src/domain/release';
+import { isNamedByContent, parseRelease, type Release } from '../../src/domain/release';
 import { buildSite, newFolder, removeFolders, writeFiles } from './support/release-site';
 
 afterEach(removeFolders);
@@ -167,4 +167,40 @@ describe('the release plugin', () => {
     };
     await expect(buildSite({}, [broken])).rejects.toThrow('the bundle is broken');
   }, 60_000);
+});
+
+describe('parseRelease', () => {
+  const FILE = { path: '/', sha256: 'a'.repeat(64), size: 1 };
+  const LIST = { format: 1, id: '0123456789abcdef', version: '0.2.0', files: [FILE, { ...FILE, path: '/assets/a-01234567.js' }] };
+
+  it('reads what the build writes, and leaves out what it does not know', () => {
+    const dist = site();
+    writeRelease(dist, engineVersion());
+    expect(parseRelease(releaseOf(dist))).toEqual(releaseOf(dist));
+    expect(parseRelease({ ...LIST, later: true })).toEqual(LIST);
+  });
+
+  it.each<[string, unknown]>([
+    ['no object', 'x'],
+    ['null', null],
+    ['another format', { ...LIST, format: 2 }],
+    ['no id', { ...LIST, id: undefined }],
+    ['an id of another form', { ...LIST, id: '../../losat-pin' }],
+    ['no version', { ...LIST, version: 1 }],
+    ['no files', { ...LIST, files: undefined }],
+    ['no page', { ...LIST, files: LIST.files.slice(1) }],
+    ['a file that is none', { ...LIST, files: [FILE, null] }],
+    ['a relative path', { ...LIST, files: [FILE, { ...FILE, path: 'a.js' }] }],
+    ['a path on another host', { ...LIST, files: [FILE, { ...FILE, path: '//example.org/a.js' }] }],
+    ['a digest of another form', { ...LIST, files: [{ ...FILE, sha256: 'A'.repeat(64) }] }],
+    ['a size below zero', { ...LIST, files: [{ ...FILE, size: -1 }] }],
+    ['a size that is no number', { ...LIST, files: [{ ...FILE, size: '1' }] }],
+  ])('refuses %s', (_, value) => {
+    expect(parseRelease(value)).toBeUndefined();
+  });
+
+  it('takes the names of Vite and of the engine as those of their content, and no other', () => {
+    expect(['/assets/a-01234567.js', '/engine/losat-web-serial-0123456789abcdef.wasm.gzip'].map(isNamedByContent)).toEqual([true, true]);
+    expect(['/', '/favicon.svg', '/LICENSE.txt', '/assets.txt'].map(isNamedByContent)).toEqual([false, false, false, false]);
+  });
 });

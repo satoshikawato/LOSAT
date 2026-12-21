@@ -694,8 +694,8 @@ async function withMockSite(options, fn) {
   }
   // As a host serves for a few seconds after a deploy: the previous version, whose root (`options.olderPage`) is of
   // another release and loads another bundle, and which has none of the new engine files, for the first
-  // `options.olderRoots` requests of `/` (Infinity: always).
-  const site = { rootRequests: 0, requests: [] };
+  // `options.olderRoots` requests of `/` (Infinity: always). `options.olderWorkers`: the same for `/sw.js` alone.
+  const site = { rootRequests: 0, workerRequests: 0, requests: [] };
   const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
 
   const server = createServer((req, res) => {
@@ -706,6 +706,10 @@ async function withMockSite(options, fn) {
     let entry = routes.get(reqPath);
     if (older && reqPath === '/') entry = olderRoot;
     else if (older && reqPath.startsWith('/engine/')) entry = undefined;
+    if (reqPath === '/sw.js') {
+      site.workerRequests += 1;
+      if (site.workerRequests <= (options.olderWorkers ?? 0)) entry = { body: 'self.skipWaiting();\n' };
+    }
     if (!entry) {
       res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
       res.end('Not found');
@@ -901,6 +905,17 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
         assert.deepEqual(site.requests, ['/', '/', '/']);
       });
     }
+
+    // The page is already of the new release, but `/sw.js`, which the release ID does not cover, is still the older one
+    // for two requests: the check waits for it. When it stays the older one, the check of `/sw.js` says so.
+    await withMockSite({ olderWorkers: 2 }, async (url, site) => {
+      const result = await check(url, 5);
+      assert.equal(result.ok, true, result.errors.join('\n'));
+      assert.deepEqual(site.requests.slice(0, 6), ['/', '/sw.js', '/', '/sw.js', '/', '/sw.js']);
+    });
+    await withMockSite({ olderWorkers: Infinity }, async (url) => {
+      assert.deepEqual((await check(url, 3)).errors, [`/sw.js: the body is not that of ${join(distDir, 'sw.js')}`]);
+    });
 
     // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose
     // bundle the site no longer has, and whose release is not the one that the site lists.

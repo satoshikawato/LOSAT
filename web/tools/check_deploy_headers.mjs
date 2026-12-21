@@ -6,7 +6,7 @@
 //      that dist: until its `<meta name="losat-release">` has the id that the dist's `index.html` has
 //      (app/build/release-list.ts). For a few seconds after a deploy the host may still serve the previous
 //      version, whose engine files have other names; a site that still serves it after every attempt fails with
-//      a message that names the expected release.
+//      a message that names the expected release. `/sw.js`, which the id does not cover, is waited for too.
 //   1. `GET /` returns 200 with every `/*` security/isolation header and `<div id="app">`.
 //      `/release.json` and `/sw.js` return 200 with their types and every header `_headers` gives them, and a
 //      `Cache-Control` that makes a browser ask again at every use (a browser that keeps them would learn of a
@@ -246,10 +246,12 @@ class OtherReleaseError extends Error {}
 
 /**
  * Waits until `GET /` returns 200 and, when `release` (the id of the dist's release) is given, until the page is of
- * that release, so that the checks see the build being deployed, not the version the host served before it. Returns
- * the answer (as `getUnderDeadline` gives it) and its HTML.
+ * that release, so that the checks see the build being deployed, not the version the host served before it. The
+ * release ID does not cover `/sw.js`, so with `worker` (the dist's `sw.js`) it also waits until the site serves that
+ * one; at the last attempt it does not ask, and the check of `/sw.js` says what differs. Returns the answer (as
+ * `getUnderDeadline` gives it) and its HTML.
  */
-async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, release) {
+async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, release, worker) {
   const started = Date.now();
   let lastError;
   let other;
@@ -260,8 +262,11 @@ async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs,
       if (response.status === 200) {
         const html = new TextDecoder().decode(response.body);
         const live = releaseOfPage(html);
-        if (release === undefined || live === release) return { response, html };
-        other = live ? `is of release ${live}` : 'names no release';
+        if (release === undefined || live === release) {
+          if (!worker || attempt === retries) return { response, html };
+          const served = await getUnderDeadline(fetchImpl, baseUrl, SERVICE_WORKER_PATH, undefined, timeoutMs);
+          if (served.status === 200 && served.body.equals(worker)) return { response, html };
+        } else other = live ? `is of release ${live}` : 'names no release';
       } else {
         lastError = new Error(`GET / returned HTTP ${response.status}`);
       }
@@ -318,18 +323,21 @@ export async function checkDeployedSite(baseUrl, options = {}) {
 
   // 0. The release to check: the dist's `index.html` names it.
   let release;
+  let worker;
   if (distDir) {
     const indexPath = join(distDir, 'index.html');
     release = existsSync(indexPath) ? releaseOfPage(readFileSync(indexPath, 'utf8')) : undefined;
     if (!release) {
       return { ok: false, url: normalizedBase, errors: [`${indexPath} names no release to check`], checkedPaths };
     }
+    const workerPath = join(distDir, SERVICE_WORKER_PATH.slice(1));
+    if (existsSync(workerPath)) worker = readFileSync(workerPath);
   }
 
   // 1. Root document `/` of that release (200 + headers + optional noindex + 304).
   let root;
   try {
-    root = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs, release);
+    root = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs, release, worker);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {

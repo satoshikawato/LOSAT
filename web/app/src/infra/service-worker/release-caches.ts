@@ -21,27 +21,43 @@ function cachedIn(caches: CacheReader, cacheName: string, path: string): Promise
   return caches.match(path, { cacheName, ignoreVary: true });
 }
 
-async function pinnedCache(caches: CacheReader): Promise<string | undefined> {
-  const pin = await cachedIn(caches, PIN_CACHE, PIN_PATH);
-  return pin === undefined ? undefined : releaseCacheName(await pin.text());
+/** The file at `path` that this browser keeps of the release `id`. */
+export function keptFile(caches: CacheReader, id: string, path: string): Promise<Response | undefined> {
+  return cachedIn(caches, releaseCacheName(id), path);
 }
 
-/**
- * The page of the pinned release; undefined without a pin, or when that release's cache is not complete. The cache's
- * copy of release.json is written after every other file and so marks it complete.
- */
+/** The ids of the releases that this browser keeps, whole or not. */
+export async function keptReleases(caches: CacheReader): Promise<string[]> {
+  return (await caches.keys()).filter((name) => name.startsWith(RELEASE_CACHE_PREFIX)).map((name) => name.slice(RELEASE_CACHE_PREFIX.length));
+}
+
+/** The kept release.json of the release `id`, which is written after every other file and so marks it whole. */
+export function keptList(caches: CacheReader, id: string): Promise<Response | undefined> {
+  return keptFile(caches, id, RELEASE_LIST_PATH);
+}
+
+async function pin(caches: CacheReader): Promise<string | undefined> {
+  return (await cachedIn(caches, PIN_CACHE, PIN_PATH))?.text();
+}
+
+/** The id of the pinned release; undefined without a pin, or when that release is not kept whole. */
+export async function pinnedRelease(caches: CacheReader): Promise<string | undefined> {
+  const id = await pin(caches);
+  return id === undefined || (await keptList(caches, id)) === undefined ? undefined : id;
+}
+
+/** The page of the pinned release, if that is kept whole. */
 export async function pinnedPage(caches: CacheReader): Promise<Response | undefined> {
-  const cacheName = await pinnedCache(caches);
-  if (cacheName === undefined || (await cachedIn(caches, cacheName, RELEASE_LIST_PATH)) === undefined) return undefined;
-  return cachedIn(caches, cacheName, '/');
+  const id = await pinnedRelease(caches);
+  return id === undefined ? undefined : keptFile(caches, id, '/');
 }
 
 /** The file at `path` in a kept release: the pinned one first, then those that other tabs may still run. */
 export async function releaseFile(caches: CacheReader, path: string): Promise<Response | undefined> {
-  const pinned = await pinnedCache(caches);
-  const others = (await caches.keys()).filter((name) => name.startsWith(RELEASE_CACHE_PREFIX) && name !== pinned);
-  for (const cacheName of pinned === undefined ? others : [pinned, ...others]) {
-    const file = await cachedIn(caches, cacheName, path);
+  const pinned = await pin(caches);
+  const others = (await keptReleases(caches)).filter((id) => id !== pinned);
+  for (const id of pinned === undefined ? others : [pinned, ...others]) {
+    const file = await keptFile(caches, id, path);
     if (file !== undefined) return file;
   }
   return undefined;

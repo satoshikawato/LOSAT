@@ -26,6 +26,8 @@ class FakeLock implements WakeLockHandle {
 class FakePage implements PagePort {
   visible = true;
   leaveGuards: boolean[] = [];
+  /** The leave guard at each reload. */
+  reloads: (boolean | undefined)[] = [];
   locks: FakeLock[] = [];
   nextRequestError: Error | undefined;
   handheld = false;
@@ -41,6 +43,9 @@ class FakePage implements PagePort {
 
   setLeaveGuard(on: boolean): void {
     this.leaveGuards.push(on);
+  }
+  reload(): void {
+    this.reloads.push(this.guard);
   }
   isVisible(): boolean {
     return this.visible;
@@ -154,7 +159,7 @@ describe('leave guard', () => {
     const role = (change: Partial<RoleDraft> = {}): RoleDraft => ({ paste: '', sources: [], mode: 'combined', ...change });
     const form = (query: RoleDraft, subject: RoleDraft) => ({ query, subject }) as unknown as DraftState;
     const draft = new Store<DraftState>(form(role(), role()));
-    const { page } = setup({ draft });
+    const { page, attention } = setup({ draft });
     expect(page.guard).toBe(false);
     draft.set(form(role({ paste: '>q\nACGT\n' }), role()));
     expect(page.guard).toBe(true);
@@ -165,10 +170,21 @@ describe('leave guard', () => {
     // A box of accessions only has no source until it is fetched; it is an input too.
     draft.set(form(role({ paste: 'NC_045512.2' }), role()));
     expect(page.guard).toBe(true);
+    expect(attention.state.get().workOpen).toBe(true);
     // A form change that leaves the guard as it is does not set it again.
     const calls = page.leaveGuards.length;
     draft.set(form(role({ paste: 'NC_045512.3' }), role()));
     expect(page.leaveGuards).toHaveLength(calls);
+  });
+
+  it('is off for a reload that the user agreed to, whatever happens until the page is gone', () => {
+    const { page, attention, setRuns, state } = setup({ runs: [run('a', 1, 'running')] });
+    expect(state().workOpen).toBe(true);
+    attention.reload();
+    setRuns([]);
+    setRuns([run('a', 1, 'running')]);
+    expect(page.reloads).toEqual([false]);
+    expect(page.guard).toBe(false);
   });
 });
 

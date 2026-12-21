@@ -3,6 +3,7 @@ import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
+import { CONTENT_NAMED_FOLDERS } from '../../src/domain/release';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 
@@ -55,6 +56,13 @@ describe('_headers', () => {
       expect(headers['Cache-Control']).toBeUndefined();
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
+  });
+
+  it('marks immutable exactly the folders whose files the page takes as named by their content (a kept release)', () => {
+    const immutable = [...parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))]
+      .filter(([, values]) => values['Cache-Control']?.includes('immutable'))
+      .map(([pattern]) => pattern);
+    expect(immutable).toEqual(CONTENT_NAMED_FOLDERS.map((folder) => `${folder}*`));
   });
 
   // Record DW-58 (docs/losat_web_gui_plan.md): an engine file is gzip data that the loader decompresses (instance.ts,

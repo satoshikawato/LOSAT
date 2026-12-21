@@ -289,7 +289,9 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       const router: ToolOutputRouter = new ToolOutputRouter(options.sinks, (error) => this.stopTool(active, error), page);
       const active: ActiveRun = {
         runId,
-        onPhase: () => undefined,
+        onPhase: (phase) => {
+          if (phase === 'running') options.onStart?.();
+        },
         resolve: (result) => {
           finish();
           resolve(result as ToolRunResult);

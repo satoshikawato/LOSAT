@@ -941,12 +941,6 @@ fn run_local_entry(
     outputs: &mut ReportOutputs<'_>,
     start: &mut CallStart,
 ) -> anyhow::Result<()> {
-    // An imported strategy's warnings (`RecoverSearchStrategy`), before the program's own
-    // (`strategy::take_warnings`).
-    if inputs.strategy.is_some() {
-        let warnings = super::strategy::take_warnings(&mut command);
-        outputs.diagnostics.write_all(&warnings)?;
-    }
     let (query, subject) = (inputs.query, inputs.subject);
     // How the reading of the query records ended, which the search meets in its batch
     // (`Inputs::query_end`).

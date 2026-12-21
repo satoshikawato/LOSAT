@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
@@ -953,14 +954,14 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     expect(calls).toEqual(['open three.fa.gzip']);
   });
 
-  it('pushes the file in 8 MiB slices and keeps every inflated byte, copied, under the plain name', async () => {
+  it('pushes the file in 64 KiB pieces and keeps every inflated byte, copied, under the plain name', async () => {
     const { inflater, calls } = scripted({ compression: 'zstd', plainName: 'big.fa' });
     const { data } = service({ inflater });
-    // 17 MiB and 5 bytes: three slices and three Blob parts; each byte tells its MiB.
+    // 17 MiB and 5 bytes: three Blob parts; each byte tells its MiB.
     const text = new Uint8Array(17 * MIB + 5).map((_, i) => 0x41 + ((i / MIB) | 0));
     const source = await data.addSource(new File([text], 'big.fa.zst'));
     expect(source).toEqual({ sourceId: 'token-1', name: 'big.fa', size: text.length });
-    expect(calls).toEqual(['open big.fa.zst', `push ${8 * MIB}`, `push ${8 * MIB}`, `push ${MIB + 5}`, 'end', 'cancel']);
+    expect(calls).toEqual(['open big.fa.zst', ...Array.from({ length: 17 * 16 }, () => 'push 65536'), 'push 5', 'end', 'cancel']);
     const kept = new Uint8Array(await data.previewSource(source.sourceId, text.length));
     expect(kept.length).toBe(text.length);
     expect(kept.every((byte, i) => byte === text[i])).toBe(true);
@@ -998,5 +999,156 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     file.slice = () => ({ arrayBuffer: () => Promise.reject(new Error('the file is gone')) }) as unknown as Blob;
     expect(await rejection(data.addSource(file))).toBe('the file is gone');
     expect(calls).toEqual(['open gone.fa.gz', 'cancel']);
+  });
+
+  // WPUB-BIGFA (2026-12-21): the file was inflated to its end before the scan began, so the card of a large .gz showed no
+  // share, and a file that no run can take was inflated whole.
+  const LARGE = '>first\n' + 'ACGT'.repeat(700_000) + '\n>late one\nGGCCTTAA\n>last\nTT\n';
+
+  it('scans a compressed file in the pass that inflates it, telling the share of its own bytes from the first range', async () => {
+    const { inflater, calls } = scripted({ compression: 'gzip', plainName: 'x.fa' });
+    let scans = 0;
+    const scanner = new FakeScanner();
+    const scan: RecordScanner = {
+      scan: (reader, chunks) => {
+        scans++;
+        return scanner.scan(reader, chunks);
+      },
+    };
+    const { data } = service({ inflater, scanner: scan });
+    const shares: Array<readonly [number, number]> = [];
+    const source = await data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE, (read, size) => shares.push([read, size]));
+    expect(source).toEqual({ sourceId: 'token-1', name: 'x.fa', size: LARGE.length });
+    expect(shares).toEqual([
+      [MIB, LARGE.length],
+      [2 * MIB, LARGE.length],
+      [LARGE.length, LARGE.length],
+    ]);
+    expect(scans).toBe(1);
+    const inOnePass = await data.indexSource(source.sourceId, NUCLEOTIDE);
+    expect(scans).toBe(1);
+    expect(inOnePass.records.map((record) => record.id)).toEqual(['first', 'late', 'last']);
+    // The same table as a scan of the inflated file, which every later index of the source makes; the file is not inflated again.
+    const again = await data.indexSource(source.sourceId, NUCLEOTIDE);
+    expect(scans).toBe(2);
+    expect(again.records).toEqual(inOnePass.records);
+    expect(calls.filter((call) => call.startsWith('open'))).toEqual(['open x.fa.gz']);
+    // The inflated bytes stay readable by their place: the letters of a late record.
+    const late = inOnePass.records[1]!;
+    const { bytes } = await data.buildRunInput([(await data.reviseDataset(inOnePass.revisionId, [0, 2])).revisionId]);
+    expect(decoder.decode(bytes)).toBe(LARGE.slice(late.header_offset, late.end_offset));
+    expect(decoder.decode(bytes)).toBe('>late one\nGGCCTTAA\n');
+  });
+
+  it('scans the inflated file again for another reader than that of the pass', async () => {
+    const { inflater } = scripted({ compression: 'gzip' });
+    const { data } = service({ inflater });
+    const source = await data.addSource(new File([THREE], 'x.fa.gz'), PROTEIN);
+    expect((await data.indexSource(source.sourceId, NUCLEOTIDE)).parser).toBe(1);
+    expect((await data.indexSource(source.sourceId, PROTEIN)).records).toHaveLength(3);
+  });
+
+  it("keeps a source whose scan failed, with the scan's error for its index, unless the file itself is damaged", async () => {
+    const failing: RecordScanner = {
+      scan: async (_reader, chunks) => {
+        for await (const chunk of chunks) if (chunk.length > 0) throw new Error('the reader refuses it');
+        throw new Error('no bytes came');
+      },
+    };
+    const { inflater, calls } = scripted({ compression: 'gzip' });
+    const { data } = service({ inflater, scanner: failing });
+    const source = await data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE);
+    expect(source.size).toBe(LARGE.length);
+    expect(calls.slice(-2)).toEqual(['end', 'cancel']);
+    expect(await rejection(data.indexSource(source.sourceId, NUCLEOTIDE))).toBe('the reader refuses it');
+    const damaged = service({ inflater: scripted({ compression: 'gzip', fail: 'end' }).inflater, scanner: failing });
+    expect(await rejection(damaged.data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE))).toBe("the engine's sentence at end");
+  });
+
+  it('stops reading, compressed or plain, once its signal is given, and keeps no source', async () => {
+    const { inflater, calls } = scripted({ compression: 'gzip', plain: 'x.fa' });
+    const { data } = service({ inflater, readChunkBytes: MIB });
+    const stop = new AbortController();
+    await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE, () => stop.abort(), stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    // One of the file's three ranges was read.
+    expect(calls).toEqual(['open x.fa.gz', ...Array.from({ length: 16 }, () => 'push 65536'), 'cancel']);
+    const source = await data.addSource(new File([LARGE], 'x.fa'));
+    expect(source.sourceId).toBe('token-1');
+    const read: number[] = [];
+    const stopPlain = new AbortController();
+    const onRead = (bytes: number) => {
+      read.push(bytes);
+      stopPlain.abort();
+    };
+    await expect(data.indexSource(source.sourceId, NUCLEOTIDE, onRead, stopPlain.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(read).toEqual([MIB]);
+  });
+
+  it('takes no more FASTA text than one input may hold: a plain file by its size, a compressed one by what comes out of it', async () => {
+    const TOO_LARGE = 'This input holds more than 2.1\u00A0GB of text, the most that the browser can search as FASTA.';
+    const limited = (options: Parameters<typeof scripted>[0], maxInputBytes: number) => {
+      const { inflater, calls } = scripted(options);
+      return { calls, data: service({ inflater, maxInputBytes }).data };
+    };
+    // At the limit, both are read.
+    expect(await limited({}, THREE.length).data.addSource(new File([THREE], 'x.fa'))).toMatchObject({ size: THREE.length });
+    expect(await limited({ compression: 'gzip' }, THREE.length).data.addSource(new File([THREE], 'x.fa.gz'))).toMatchObject({ size: THREE.length });
+    // One byte over it, a plain file is refused without a read.
+    const plain = new File([THREE], 'x.fa');
+    plain.slice = () => {
+      throw new Error('the file was read');
+    };
+    await expect(limited({}, THREE.length - 1).data.addSource(plain, NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError', message: TOO_LARGE });
+    await expect(limited({ compression: 'gzip' }, THREE.length - 1).data.addSource(new File([THREE], 'x.fa.gz'))).rejects.toMatchObject({
+      name: 'InputTooLargeError',
+      message: TOO_LARGE,
+    });
+    // A larger one is stopped at the piece that passes the limit.
+    const { data, calls } = limited({ compression: 'gzip' }, 100_000);
+    await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError' });
+    expect(calls).toEqual(['open x.fa.gz', 'push 65536', 'push 65536', 'cancel']);
+  });
+
+  it('gives the first bytes of a file that is no source, reading no more of a compressed one than they need', async () => {
+    const { inflater, calls } = scripted({ compression: 'gzip', plain: 'x.fa' });
+    const { data } = service({ inflater });
+    expect(await data.previewFile(new File([LARGE], 'x.fa.gz'), 9)).toEqual(encoder.encode(LARGE.slice(0, 9)));
+    expect(calls).toEqual(['open x.fa.gz', 'push 65536', 'cancel']);
+    expect(await data.previewFile(new File([THREE], 'x.fa'), 9)).toEqual(encoder.encode(THREE.slice(0, 9)));
+    // A file shorter than asked for, plain or compressed, gives what it holds.
+    expect(await data.previewFile(new File([THREE], 'x.fa'), 1000)).toEqual(encoder.encode(THREE));
+    expect(await service().data.previewFile(new File([gzipSync(THREE)], 'x.fa.gz'), 1000)).toEqual(encoder.encode(THREE));
+  });
+
+  it('sums the inputs that a run joins, with the line ends between them, before it reads them', async () => {
+    const joined = async (maxInputBytes: number) => {
+      const { data } = service({ maxInputBytes });
+      const ids: string[] = [];
+      for (const text of ['>a\nACGT', '>b\nGG\n']) {
+        const { sourceId } = await data.addSource(new File([text], 'x.fa'));
+        ids.push((await data.indexSource(sourceId, NUCLEOTIDE)).revisionId);
+      }
+      return { data, ids };
+    };
+    // 7 and 6 bytes, and the line end that joins them.
+    const fits = await joined(14);
+    expect((await fits.data.buildRunInput(fits.ids)).bytes).toHaveLength(14);
+    for (const limit of [13, 12]) {
+      const { data, ids } = await joined(limit);
+      const reads: number[] = [];
+      for (const file of (data as unknown as { sources: Map<string, File> }).sources.values()) {
+        const slice = file.slice.bind(file);
+        file.slice = (...range) => {
+          reads.push(limit);
+          return slice(...range);
+        };
+      }
+      await expect(data.buildRunInput(ids)).rejects.toMatchObject({ name: 'InputTooLargeError', message: expect.stringContaining('These inputs together hold more than') });
+      await expect(data.checkInput(NUCLEOTIDE, ids)).rejects.toMatchObject({ name: 'InputTooLargeError' });
+      if (limit === 12) expect(reads).toEqual([]);
+      // What is left out does not count.
+      const less = (await data.reviseDataset(ids[0]!, [0])).revisionId;
+      expect(decoder.decode((await data.buildRunInput([less, ids[1]!])).bytes)).toBe('>b\nGG\n');
+    }
   });
 });

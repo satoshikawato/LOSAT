@@ -16,6 +16,7 @@ import { withFoundSubjects } from '../src/domain/dataset.ts';
 import { ABI_VERSION, EngineCallError, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { compileReactor, instantiateSerial } from '../src/infra/reactor/instance.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
+import { inputPieces } from '../src/infra/engine-worker/input-pieces.ts';
 import { EngineRuntime } from '../src/infra/engine-worker/runtime.ts';
 
 const LOSAT = fileURLToPath(new URL('../../../../LOSAT', import.meta.url));
@@ -153,8 +154,8 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
         program: 'blastn',
         argv,
         threads: 1,
-        query: { bytes: query, records: inputs.query!.records, key: 'q' },
-        subject: { bytes: subject, records: inputs.subject!.records, key: 's' },
+        query: { pieces: inputPieces(query, 1000), records: inputs.query!.records, key: 'q' },
+        subject: { pieces: inputPieces(subject, 1000), records: inputs.subject!.records, key: 's' },
       },
       { postMessage: () => undefined },
       () => undefined,

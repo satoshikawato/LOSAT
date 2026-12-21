@@ -393,7 +393,7 @@ def grow_bottom(fig: plt.Figure, extra_in: float) -> None:
 
 
 def fit_footer(fig: plt.Figure, lines: list[str], theme: dict[str, object], y_rule: float) -> None:
-    """Footer of a fixed-fraction layout (Fig 3, 4, 5): each line wrapped to the figure width (272 characters per 13.4 in,
+    """Footer of a fixed-fraction layout (Fig 3-6): each line wrapped to the figure width (272 characters per 13.4 in,
     as Fig 2 and 7); when the wrapped text needs more room than lies under y_rule, the figure grows at the bottom."""
     txt = "\n".join(textwrap.fill(part, width=int(272 * fig.get_figwidth() / 13.4)) for ln in lines for part in ln.split("\n"))
     n = txt.count("\n") + 1
@@ -2291,10 +2291,14 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 # generations.tsv mode_label -> (theme colour key, marker), in drawing order.
 FIG6_STYLE = {"blastn": ("losat", "o"), "tblastx": ("wasm", "^"), "megablast": ("diamond", "s"), "blastp": ("mmseqs", "D")}
 FIG6_THREADS = 16  # Fig 6 draws the generations.tsv rows at this thread count
-# BLAST+ arm of a generations.tsv row: Tier 1 `-subject` arm (the command line all three tools run) or the J2 arm.
-FIG6_NCBI_ARMS = ("ncbi_subj", "j2_ncbi")
-# Output digest of an arm against ncbi_arm's (SNAPSHOT_SCHEMA_V22 generations.tsv): only `diff` is a difference;
-# `subject_vs_db` = ncbi_arm ran another input form (J2 blastp), "" = a digest is missing; neither draws a mark.
+# Drawn BLAST+ arm of a generations.tsv row: the Tier 1 `-db` arm or the J2 arm (also -db). A -subject arm stops the
+# render: with it BLAST+ runs blastn, megablast and blastp on one thread (MAN DECISIONS 60).
+FIG6_NCBI_ARMS = ("ncbi_db", "j2_ncbi")
+# Tier 1 parity_arm: the BLAST+ run whose output v0.1.0's and LOSAT's must equal -> how the footer names it.
+FIG6_PARITY_ARMS = {"ncbi_subj": "-subject", "ncbi_db": "-db"}
+# Output digest of an arm against parity_arm's (SNAPSHOT_SCHEMA_V22 generations.tsv): only `diff` is a difference;
+# `subject_vs_db` = not compared (J2 blastp: BLAST+ ran -db, and its own -db and -subject outputs differ), "" = a digest
+# is missing; neither draws a mark.
 FIG6_PARITY = ("same_as_ncbi", "diff", "subject_vs_db", "")
 FIG6_FORMS = ("subject", "db")  # generations.tsv `form`: the -subject or -db command line (footer names it)
 # Layout (any data): y limits = data range widened by these factors (log axis); labels at their values, spread apart
@@ -2305,7 +2309,8 @@ FIG6_PAD_LO, FIG6_PAD_HI, FIG6_LABEL_GAP_PT = 1.9, 2.15, 19.0
 def fig6_rows(snap: Path) -> tuple[list[dict[str, str]], list[str]]:
     """The generations.tsv rows Fig 6 draws (FIG6_THREADS, FIG6_STYLE order) and the problems that stop the render
     before anything is written (main's pre-check): a LOSAT output that differs from BLAST+'s, a mode with no style or
-    drawn twice, an unknown parity or input form, and an unknown or mixed BLAST+ arm (one panel, one command-line form)."""
+    drawn twice, an unknown parity, compared BLAST+ run or input form, and an unknown or mixed BLAST+ arm (one panel, one
+    command-line form)."""
     all_rows = read_tsv(snap / "generations.tsv")
     # A LOSAT output that differs from BLAST+'s stops the render at any thread count, drawn or not (P2).
     bad = [f"{r['mode_label']} {r['threads']} threads: LOSAT output differs from NCBI BLAST+'s (losat_parity diff)"
@@ -2321,6 +2326,8 @@ def fig6_rows(snap: Path) -> tuple[list[dict[str, str]], list[str]]:
                 bad.append(f"{m}: unknown {k} {r[k]!r}")
         if r["form"] not in FIG6_FORMS:
             bad.append(f"{m}: unknown form {r['form']!r}")
+        if r["ncbi_arm"] == "ncbi_db" and (r["form"] != "subject" or r.get("parity_arm") not in FIG6_PARITY_ARMS):
+            bad.append(f"{m}: form {r['form']!r}, parity_arm {r.get('parity_arm')!r}: no footer words")
     labels = [r["mode_label"] for r in rows]
     bad += [f"{m}: {labels.count(m)} rows" for m in sorted(set(labels)) if labels.count(m) > 1]
     arms = sorted({r["ncbi_arm"] for r in rows})
@@ -2443,10 +2450,19 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         ax.set_ylabel(ylab, fontsize=8.0, color=theme["ink2"])
         add_panel(ax, let, title, theme, y=1.035)
 
-    # Footer: the BLAST+ command-line form (Tier 1 arm) and every output comparison, from the rows' parity columns.
-    arm = rows[0]["ncbi_arm"]
-    forms = sorted({f"-{r['form']}" for r in rows})  # schema: `subject`
-    form_txt = f" All three tools run the same {_and_list(forms)} command line." if arm == "ncbi_subj" else ""
+    # Footer: the input form of each tool (Tier 1) and every output comparison, from the rows' columns.
+    form_lines, same_txt = [], f"matches NCBI BLAST+ {ncbi_v} form for form"
+    if rows[0]["ncbi_arm"] == "ncbi_db":
+        by_ref = {a: [r["mode_label"] for r in rows if r["parity_arm"] == a] for a in FIG6_PARITY_ARMS}
+        same_txt = f"gives the same output as NCBI BLAST+ {ncbi_v}"
+        form_lines.append("Both LOSAT versions searched the subject as FASTA (-subject). BLAST+ searched the same subject as a "
+                          "database (-db), and the time to build it is not counted"
+                          + (f": with -subject, BLAST+ runs {_and_list(by_ref['ncbi_subj'])} on one thread only."
+                             if by_ref["ncbi_subj"] else "."))
+        cmp_txt = ", and ".join(f"its {FIG6_PARITY_ARMS[a]} output for {_and_list(ms)}" for a, ms in by_ref.items() if ms)
+        form_lines.append(f"LOSAT outputs were compared with BLAST+'s: with {cmp_txt}"
+                          + (", because with -subject BLAST+ translates the subject with genetic code 1 whatever -db_gencode says."
+                             if by_ref["ncbi_db"] else "."))
     v_diff = sorted(r["mode_label"] for r in rows if r["v010_parity"] == "diff")
     v_unk = sorted(r["mode_label"] for r in rows if r["v010_parity"] == "")
     l_unk = sorted(r["mode_label"] for r in rows if r["losat_parity"] == "")
@@ -2458,11 +2474,12 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     if l_unk:
         notes.append(f"v{losat_v} outputs for {_and_list(l_unk)} were not compared with NCBI BLAST+")
     if len(l_unk) < n:
-        notes.append(f"v{losat_v} matches NCBI BLAST+ {ncbi_v} form for form" + (" in the other modes" if l_unk else ""))
-    add_footer(
+        notes.append(f"v{losat_v} {same_txt}" + (" in the other modes" if l_unk else ""))
+    fit_footer(
         fig,
-        f"LOSAT v0.1.0 release binary vs LOSAT {short_sha(meta.get('losat_commit', ''))} (v{losat_v}) and NCBI BLAST+ {ncbi_v}, {short_hw(meta)}, {FIG6_THREADS} threads.{form_txt}\n"
-        f"{'; '.join(notes)} (Table 2 notes).",
+        [f"LOSAT v0.1.0 release binary vs LOSAT {short_sha(meta.get('losat_commit', ''))} (v{losat_v}) and NCBI BLAST+ {ncbi_v}, {short_hw(meta)}, {FIG6_THREADS} threads.",
+         *form_lines,
+         f"{'; '.join(notes)} (Table 2 notes)."],
         theme,
         y_rule=0.072,
     )

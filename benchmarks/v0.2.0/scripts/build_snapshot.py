@@ -811,12 +811,17 @@ SUITE_A_DESC: dict[str, tuple[str, str, str, str]] = {
 SUITE_G1_IDS = ("mb", "dc", "bn", "bns", "bp", "bpff", "bx", "tbn", "tbx")
 # generations.tsv (Fig 6): v0.1.0's four search modes (Suite G2 cases G2_<id>; J2 cases <id>).
 GENERATION_MODES = ("megablast", "blastn", "blastp", "tblastx")
-# J2 standard cases whose NCBI arm ran -db while LOSAT and v0.1.0 ran -subject (parity subject_vs_db).
+# Suite G2: the NCBI arm whose output v0.1.0's and LOSAT's -subject output must equal. ncbi_subj ran their command line
+# (BLAST+'s own blastp outputs with -db and -subject differ); tblastx: ncbi_db, because BLAST+ translates a -subject with
+# genetic code 1 whatever -db_gencode is (AGENTS.md "Benchmark target protocol", PD-TBLASTX-LOCAL-SUBJECT-GENCODE).
+GENERATION_PARITY_ARM = {"megablast": "ncbi_subj", "blastn": "ncbi_subj", "blastp": "ncbi_subj", "tblastx": "ncbi_db"}
+# J2 standard cases whose outputs are not compared: J2's NCBI arm ran -db while LOSAT and v0.1.0 ran -subject, and
+# BLAST+'s own blastp outputs with -db and -subject differ (parity subject_vs_db).
 J2_NCBI_DB_CASES = frozenset({"bp", "bpff"})
 GENERATION_FIELDS = [
     "case", "mode_label", "program", "task", "threads", "form", "v010_wall_s", "v010_rss_mib", "ncbi_arm",
-    "ncbi_wall_s", "ncbi_rss_mib", "ncbi_db_wall_s", "ncbi_db_rss_mib", "losat_wall_s", "losat_rss_mib",
-    "v010_parity", "losat_parity", "runs", "run_set",
+    "ncbi_wall_s", "ncbi_rss_mib", "ncbi_subj_wall_s", "ncbi_subj_rss_mib", "losat_wall_s", "losat_rss_mib",
+    "parity_arm", "v010_parity", "losat_parity", "runs", "run_set",
 ]
 
 # Spec v2.2 case catalog (bench_v2/scripts/run_tier1_bench.py build_catalog) for v2.0-format Tier 1 rows, which carry
@@ -2474,20 +2479,23 @@ def _gen_sha(recs: list[RunRecord], required: bool, ctx: str) -> str:
 
 def make_generation_row(
     *, case: str, mode: str, threads: int, form: str, v010: list[RunRecord], ncbi_arm: str, ncbi: list[RunRecord],
-    ncbi_db: list[RunRecord] | None, losat: list[RunRecord], ncbi_same_form: bool, run_set: str, sha_required: bool,
+    ncbi_subj: list[RunRecord] | None, losat: list[RunRecord], parity_arm: str, comparable: bool, run_set: str,
+    sha_required: bool,
 ) -> dict[str, object]:
     """One generations.tsv row (Fig 6). Values are rounded as in make_standard_row (wall 3 dp, MiB 2 dp), so J2
-    rows equal standard_workloads.tsv's. Parity of v0.1.0 and LOSAT against the plotted NCBI arm: same_as_ncbi /
-    diff; subject_vs_db when that NCBI arm ran another input form; '' when a sha16 is missing."""
+    rows equal standard_workloads.tsv's. ncbi_arm is the plotted NCBI arm; ncbi_subj the -subject arm kept beside it
+    (None: none was run). Parity of v0.1.0 and LOSAT against parity_arm, one of these two: same_as_ncbi / diff;
+    subject_vs_db when not comparable (J2_NCBI_DB_CASES); '' when a sha16 is missing."""
     ctx = f"generations {case} threads={threads}"
-    for arm, recs in (("v010", v010), (ncbi_arm, ncbi), ("losat", losat), ("ncbi_db", ncbi_db)):
-        if recs is not None and not recs:
+    nc_arms = {ncbi_arm: ncbi, **({} if ncbi_subj is None else {"ncbi_subj": ncbi_subj})}
+    for arm, recs in (("v010", v010), *nc_arms.items(), ("losat", losat)):
+        if not recs:
             sys.exit(f"missing {arm} runs for {ctx}")
-    nc_sha = _gen_sha(ncbi, sha_required, f"{ctx} {ncbi_arm}")
+    nc_sha = {a: _gen_sha(recs, sha_required, f"{ctx} {a}") for a, recs in nc_arms.items()}[parity_arm]
 
     def parity(recs: list[RunRecord], arm: str) -> str:
         sha = _gen_sha(recs, sha_required, f"{ctx} {arm}")
-        if not ncbi_same_form:
+        if not comparable:
             return "subject_vs_db"
         return "" if not sha or not nc_sha else ("same_as_ncbi" if sha == nc_sha else "diff")
 
@@ -2501,15 +2509,17 @@ def make_generation_row(
     return {
         "case": case, "mode_label": spec[4], "program": spec[2], "task": spec[3], "threads": threads, "form": form,
         "v010_wall_s": wall(v010), "v010_rss_mib": mib(v010), "ncbi_arm": ncbi_arm,
-        "ncbi_wall_s": wall(ncbi), "ncbi_rss_mib": mib(ncbi), "ncbi_db_wall_s": wall(ncbi_db),
-        "ncbi_db_rss_mib": mib(ncbi_db), "losat_wall_s": wall(losat), "losat_rss_mib": mib(losat),
-        "v010_parity": parity(v010, "v010"), "losat_parity": parity(losat, "losat"),
+        "ncbi_wall_s": wall(ncbi), "ncbi_rss_mib": mib(ncbi), "ncbi_subj_wall_s": wall(ncbi_subj),
+        "ncbi_subj_rss_mib": mib(ncbi_subj), "losat_wall_s": wall(losat), "losat_rss_mib": mib(losat),
+        "parity_arm": parity_arm, "v010_parity": parity(v010, "v010"), "losat_parity": parity(losat, "losat"),
         "runs": f"{len(v010)}/{len(ncbi)}/{len(losat)}", "run_set": run_set,
     }
 
 
 def build_generations_tier1(core: dict[tuple[str, int], CoreArms], label: str) -> list[dict[str, object]]:
-    """generations.tsv from Suite G2: all three plotted tools run the same -subject command line (ncbi_subj)."""
+    """generations.tsv from Suite G2: v0.1.0 and LOSAT ran -subject. BLAST+ is plotted with -db (ncbi_db): with -subject
+    it runs blastn, megablast and blastp on one thread, and tblastx is another search (GENERATION_PARITY_ARM); those
+    times are kept as ncbi_subj_* (MAN DECISIONS 60)."""
     rows: list[dict[str, object]] = []
     for mode in (m for m in V22_MODE_ORDER if m in GENERATION_MODES):
         case = f"G2_{MODE_SPEC[mode][1]}"
@@ -2520,9 +2530,10 @@ def build_generations_tier1(core: dict[tuple[str, int], CoreArms], label: str) -
                 sys.exit(f"{case} threads={th}: form {sorted(forms)}, expected subject (v0.1.0 has no -db)")
             rec = {a: _run_records(agg, f"{case} threads={th} {a}") for a, agg in arms.items()}
             rows.append(make_generation_row(
-                case=case, mode=mode, threads=th, form="subject", v010=rec["v010"], ncbi_arm="ncbi_subj",
-                ncbi=rec["ncbi_subj"], ncbi_db=rec["ncbi_db"], losat=rec["losat"], ncbi_same_form=True,
-                run_set=f"tier1_v22@{label}", sha_required=True,
+                case=case, mode=mode, threads=th, form="subject", v010=rec["v010"], ncbi_arm="ncbi_db",
+                ncbi=rec["ncbi_db"], ncbi_subj=rec["ncbi_subj"], losat=rec["losat"],
+                parity_arm=GENERATION_PARITY_ARM[mode], comparable=True, run_set=f"tier1_v22@{label}",
+                sha_required=True,
             ))
     return rows
 
@@ -2764,7 +2775,7 @@ def main() -> int:
                             )
                         )
 
-        # generations.tsv (Fig 6) from the same J2 arms: v0.1.0 (v010), NCBI (ncbi, which ran -db for bp/bpff), LOSAT (cp)
+        # generations.tsv (Fig 6) from the same J2 arms: v0.1.0 (v010), NCBI (ncbi, which ran -db), LOSAT (cp)
         for _group, cid, _prog, task, _label, _sd, _qd, _sdesc, target, _opts in MODES_ORDER:
             if task not in GENERATION_MODES:
                 continue
@@ -2772,9 +2783,9 @@ def main() -> int:
                 src = j_n1 if th == 1 else j_n16
                 gen_rows.append(make_generation_row(
                     case=cid, mode=task, threads=th, form=target.lstrip("-"), v010=src.get((cid, "v010"), []),
-                    ncbi_arm="j2_ncbi", ncbi=src.get((cid, "ncbi"), []), ncbi_db=None, losat=src.get((cid, "cp"), []),
-                    ncbi_same_form=cid not in J2_NCBI_DB_CASES, run_set=standard_run_set(th, args.losat_commit),
-                    sha_required=False,
+                    ncbi_arm="j2_ncbi", ncbi=src.get((cid, "ncbi"), []), ncbi_subj=None,
+                    losat=src.get((cid, "cp"), []), parity_arm="j2_ncbi", comparable=cid not in J2_NCBI_DB_CASES,
+                    run_set=standard_run_set(th, args.losat_commit), sha_required=False,
                 ))
 
     std_fields = list(std_rows[0].keys())

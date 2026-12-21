@@ -2,8 +2,10 @@
 //!
 //! NCBI maps every database file into memory and hands out pointers into the
 //! mapping. LOSAT copies the requested byte range with a positioned read
-//! instead (`std` only, no memory mapping), so that the same reader code
-//! serves native builds and WebAssembly. Only this file differs by platform.
+//! instead (no memory mapping), so that the same reader code serves native
+//! builds and WebAssembly, and the threads of a search read a file at the same
+//! time: `std`'s positioned read, and WASI's `fd_pread` through `rustix`, which
+//! `std` gives in no stable form. Only this file differs by platform.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};

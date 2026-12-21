@@ -356,13 +356,16 @@ fn the_stream_holds_the_longest_length_and_their_sum() {
             .collect();
         assert_eq!(stream.count(), lengths.len());
         assert_eq!(stream.first_length(), lengths[0]);
-        assert_eq!(
-            stream.longest_and_total(),
-            (
-                lengths.iter().copied().max().unwrap(),
-                lengths.iter().map(|&length| length as u64).sum()
-            )
+        // The index's lengths: 0 to 3 bases above the stored one for each sequence.
+        let (longest, total) = stream.longest_and_total();
+        let stored = lengths.iter().copied().max().unwrap();
+        assert!(
+            (stored..=stored + 3).contains(&longest),
+            "{longest}, {stored}"
         );
+        let stored: u64 = lengths.iter().map(|&length| length as u64).sum();
+        let most = stored + 3 * lengths.len() as u64;
+        assert!((stored..=most).contains(&total), "{total}, {stored}");
     }
 }
 

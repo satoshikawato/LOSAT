@@ -600,28 +600,40 @@ test.describe('FakeEngine build', () => {
     const expected = [oid(0, 1, 250, '1.1', 'plus'), oid(1, 1, 160, '1.2', 'plus'), oid(1, 2, 161, '1.3', 'minus')];
     expectRecords((await saved(page, 'extract-download')).text, expected);
 
-    // Asked while another run has the engine. A FakeEngine run is short: the page itself presses the buttons.
+    // Asked while another run has the engine. A FakeEngine run is short: the page itself presses each button as soon as it is there.
     const askDuringRun = async (run: number, then: 'cancel' | 'wait') => {
       await page.getByTestId('tab-search').click();
       await expect(page.getByTestId('argv-validation')).not.toHaveAttribute('data-state', 'checking');
       await forget(page);
       await page.evaluate(
-        async ({ run, then }) => {
-          const find = (selector: string) => document.querySelector<HTMLElement>(selector);
-          const until = async (selector: string) => {
-            for (let i = 0; find(selector) === null; i++) {
-              if (i === 2_000) throw new Error(`no ${selector}`);
-              await new Promise((resolve) => setTimeout(resolve, 5));
-            }
-            return find(selector)!;
-          };
-          (await until('[data-testid="run-losat"]')).click();
-          await until(`[data-testid="run-status"][data-run="${run}"][data-status="running"]`);
-          (await until('[data-testid="tab-candidates"]')).click();
-          (await until('[data-testid="extract-download"]')).click();
-          if (then === 'cancel') (await until('[data-testid="fasta-progress-cancel"]')).click();
+        async (steps) => {
+          for (const { selector, press } of steps) {
+            const element = await new Promise<HTMLElement>((resolve, reject) => {
+              const look = () => {
+                const found = document.querySelector<HTMLElement>(selector);
+                if (found === null) return;
+                observer.disconnect();
+                clearTimeout(late);
+                resolve(found);
+              };
+              const observer = new MutationObserver(look);
+              const late = setTimeout(() => {
+                observer.disconnect();
+                reject(new Error(`no ${selector}`));
+              }, 10_000);
+              observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+              look();
+            });
+            if (press) element.click();
+          }
         },
-        { run, then },
+        [
+          { selector: '[data-testid="run-losat"]', press: true },
+          { selector: `[data-testid="run-status"][data-run="${run}"][data-status="running"]`, press: false },
+          { selector: '[data-testid="tab-candidates"]', press: true },
+          { selector: '[data-testid="extract-download"]', press: true },
+          ...(then === 'cancel' ? [{ selector: '[data-testid="fasta-progress-cancel"]', press: true }] : []),
+        ],
       );
     };
     const file = page.waitForEvent('download');

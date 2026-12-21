@@ -2473,6 +2473,8 @@ fn a_pssm_file_that_is_a_database_file_is_refused() {
         "./taxdb.btd",
         "vol/x.psq",
         "vol/../vol/x.psq",
+        "vol/x.pos",
+        "vol/x.phr",
     ]) {
         assert_eq!(
             refusal(&files, name, false),
@@ -2504,7 +2506,9 @@ fn a_pssm_file_that_is_a_database_file_is_refused() {
         "in/db.phr",
         "p.pin",
         "taxdb.bti",
-        "vol/x.phr",
+        "vol/x.nhr",
+        "vol/x1.phr",
+        "vol/taxdb.btd",
         "x.psq",
     ] {
         assert_eq!(refusal(&files, name, false), None, "{name}");

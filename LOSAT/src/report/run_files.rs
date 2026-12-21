@@ -83,8 +83,9 @@ pub trait FileReceiver: Send + Sync {
     }
 
     /// The names of the taxonomy files (`seqdb::taxdb::file_names`) and of the files that the run
-    /// found of its databases (an alias file's volumes too), refused as those of `database_bases`.
-    /// Default: none.
+    /// opens or looks for of its databases (an alias file's volumes too): a psiblast PSSM file
+    /// named as one of them, or as another file of the same volume, is refused as one of
+    /// `database_bases` is. Default: none.
     fn database_files(&self) -> &[Vec<u8>] {
         &[]
     }
@@ -1673,14 +1674,22 @@ pub(crate) fn receiver_opens(receiver: &dyn FileReceiver, name: &[u8]) -> bool {
 /// Whether the output file `name` of `receiver`'s run is a file of its databases or a taxonomy
 /// file: by the names of the argv, a file of a `-db` database (its path and a protein database's
 /// extension, `seqdb::alias::bases_of_file`) or of one of its volumes
-/// (`FileReceiver::database_bases`); else one of the files `FileReceiver::database_files`.
+/// (`FileReceiver::database_bases`); else one of the files `FileReceiver::database_files`, or a
+/// file of the same volume as one of them (the run opens only those that its options ask for).
 fn names_database_file(receiver: &dyn FileReceiver, name: &Path) -> bool {
     let Some(file) = output_key(name.as_os_str().as_encoded_bytes()) else {
         return false;
     };
     let bases = path_keys(receiver.database_bases());
-    bases_of_file(&file, SeqType::Protein).any(|base| bases.iter().any(|key| key == base))
-        || path_keys(receiver.database_files()).contains(&file)
+    let files = path_keys(receiver.database_files());
+    // The path of a file without its extension comes first (`bases_of_file`).
+    let volumes: Vec<&[u8]> = files
+        .iter()
+        .filter_map(|file| bases_of_file(file, SeqType::Protein).next())
+        .collect();
+    files.contains(&file)
+        || bases_of_file(&file, SeqType::Protein)
+            .any(|base| volumes.contains(&base) || bases.iter().any(|key| key == base))
 }
 
 /// Same as [`receiver_output_name`], but checks Linux's `NAME_MAX`/`PATH_MAX` limit (`fits`)

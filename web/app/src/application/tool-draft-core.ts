@@ -18,9 +18,10 @@ import { isSeqdbList, listNameRefusal, seqdbNameList, type ListOption } from '..
 import { fileListNames, maskOutfmtDefault, namesOption, runFileNames, toolCommandWords, toolValidationSummary } from '../domain/tool-argv';
 import { TOOL_FILE_LIST_FLAGS, type ToolId } from '../domain/tools';
 import { ArgvAnswers } from './argv-answer';
-import { failureSentence } from './availability';
+import { failureSentence, withRemedy } from './availability';
 import type { EnqueueAllResult, ToolDirectoryFile, ToolRequest } from './coordinator';
 import type { FormMessage, SubmitResult, Validation } from './draft';
+import { withoutEndedMessage } from './press-message';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 
@@ -144,6 +145,12 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   /** The message of an input that could not be read because a part of LOSAT is unavailable. */
   protected inputsUnavailable?(state: S): string | undefined;
 
+  /** Reads again the inputs that could not be read because a part of LOSAT is unavailable; settles once each is read or failed. */
+  protected readInputsAgain?(): Promise<void>;
+
+  /** What a press says while the inputs are being read, which it does not wait for; undefined when none is. */
+  protected inputsReading?(state: S): string | undefined;
+
   /** What else changes when files are added to the run directory (a name of WindowMasker's or makeblastdb's `-in`). */
   protected runFilesAdded?(state: S, runFiles: readonly ToolExtraFile[]): StatePatch<S>;
 
@@ -166,12 +173,17 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     }
   }
 
-  /** Asks for `-xmlhelp` again and checks the argv again when LOSAT became unavailable (Availability.recheck). */
+  /** Asks for `-xmlhelp`, reads the inputs and checks the argv again when LOSAT became unavailable (Availability.recheck). */
   async askAgain(): Promise<void> {
     const state = this.state.get();
     const tasks: Array<Promise<unknown>> = [...this.asking];
     if (state.descriptionUnavailable === true) {
       const task = this.loadDescription(this.describedTool(state), true);
+      this.trackAsking(task);
+      tasks.push(task);
+    }
+    if (this.inputsUnavailable?.(state) !== undefined && this.readInputsAgain !== undefined) {
+      const task = this.readInputsAgain();
       this.trackAsking(task);
       tasks.push(task);
     }
@@ -359,7 +371,14 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     this.patch({ submitting: true, message: undefined });
     try {
       const busy = this.core.isBusy?.() === true;
-      if (!busy) await this.settleValidation();
+      // What a part of LOSAT that could not be loaded left unanswered is asked again first, as Search does: it may load now.
+      if (this.inputsUnavailable?.(this.state.get()) !== undefined) await this.readInputsAgain?.();
+      if (!busy) {
+        if (this.state.get().validation.state === 'unavailable') void this.runValidationNow();
+        await this.settleValidation();
+      }
+      // The check asks this too; while the engine is busy the press waits for it here, before it reads the state.
+      await this.askPrints(this.state.get());
       // Re-read the draft state after awaiting the check (same order as SearchDraft.prepareAndEnqueue),
       // so changes that arrived during the await (an inflate finishing, an option changing) are used.
       const state = this.state.get();
@@ -392,7 +411,8 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         if (requestTokens.length > 0) this.core.sessionFiles?.set(holder, new Set([...stateTokens, ...requestTokens]));
         const result = await this.core.enqueueToolAll(requests);
         if (!result.ok) {
-          if (result.reason === 'counts') {
+          // Neither is a verdict on the options: kept as the check's refusal, it refused every later press unasked.
+          if (result.reason !== 'argv') {
             this.reportError(result.message);
             return { ok: false, message: result.message };
           }
@@ -479,8 +499,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     for (const key of Object.keys(change)) {
       if ((change as Record<string, unknown>)[key] === undefined) delete next[key];
     }
-    this.state.set(next as S);
-    this.askPrintsSoon(next as S);
+    const state = withoutEndedMessage(this.state.get(), next as S, (each) => this.passingMessages(each));
+    this.state.set(state);
+    this.askPrintsSoon(state);
   }
 
   /**
@@ -503,6 +524,12 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   }
 
   // --- internals ----------------------------------------------------------------------------
+
+  /** What a press says that is true only for a while (`withoutEndedMessage`): the inputs being read, a part of LOSAT unavailable. */
+  private passingMessages(state: S): readonly (string | undefined)[] {
+    const problem = this.unavailable(state);
+    return [this.inputsReading?.(state), problem === undefined ? undefined : withRemedy(problem)];
+  }
 
   /** The argv whose start says what a press prints (`printsOf`): the tool shown and the words of Additional options. */
   private printsArgv(state: S, extra: readonly string[]): readonly string[] {

@@ -342,11 +342,12 @@ export interface CoordinatorDeps {
 /**
  * Whether a request was queued, or why not: `'argv'` for an invalid or unstartable request (the engine's
  * validation or start, or missing/unreadable inputs), `'counts'` for a transient saved-counts lock or
- * replaced-file refusal (`holdCounts`, not a property of the draft's argv).
+ * replaced-file refusal (`holdCounts`, not a property of the draft's argv), `'unavailable'` when a part of LOSAT could
+ * not be loaded or stopped, so that nothing was found out about the request.
  */
 type Queued =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: 'argv' | 'counts'; readonly message: string };
+  | { readonly ok: false; readonly reason: 'argv' | 'counts' | 'unavailable'; readonly message: string };
 export type EnqueueResult = Queued & { readonly runId?: string };
 export type EnqueueAllResult = Queued & { readonly runIds?: readonly string[] };
 
@@ -467,7 +468,7 @@ export class Coordinator {
         try {
           verdict = await this.deps.engine.validateTool(request.argv, { directory });
         } catch (error) {
-          return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
+          return uncheckedOptions(error);
         }
         if (!verdict.ok) return { ok: false, reason: 'argv', message: verdict.message };
       }
@@ -575,7 +576,7 @@ export class Coordinator {
       try {
         start = await this.deps.engine.start(argv);
       } catch (error) {
-        return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
+        return uncheckedOptions(error);
       }
       if (!start.ok) return { ok: false, reason: 'argv', message: start.message };
       let conffile: Prepared['conffile'];
@@ -597,7 +598,7 @@ export class Coordinator {
       try {
         validation = await this.deps.engine.validate(argv, conffile === undefined ? undefined : { name: conffile.snapshot.name, file: conffile.file });
       } catch (error) {
-        return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
+        return uncheckedOptions(error);
       }
       if (!validation.ok) return { ok: false, reason: 'argv', message: validation.message };
       prepared.push({
@@ -652,7 +653,7 @@ export class Coordinator {
             ? await this.noInput(subjectName)
             : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made);
       } catch (error) {
-        return { ok: false, reason: 'argv', message: failureSentence(error) };
+        return { ok: false, reason: isUnavailable(error) ? 'unavailable' : 'argv', message: failureSentence(error) };
       }
       const title = request.title?.trim();
       // The run reads the file under the name that its argv gives the option.
@@ -1798,8 +1799,9 @@ function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => 
 }
 
 /** Why the engine could not check the options of a request: a part of LOSAT that is unavailable is said as the page says it. */
-function uncheckedOptions(error: unknown): string {
-  return isUnavailable(error) ? failureSentence(error) : `The options could not be checked: ${failureText(error).message}`;
+function uncheckedOptions(error: unknown): Extract<Queued, { readonly ok: false }> {
+  if (isUnavailable(error)) return { ok: false, reason: 'unavailable', message: failureSentence(error) };
+  return { ok: false, reason: 'argv', message: `The options could not be checked: ${failureText(error).message}` };
 }
 
 /**

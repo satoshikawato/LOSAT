@@ -6,12 +6,12 @@
 // byte of each file so page JS heap never holds the sequences) or one run each, and, for an input
 // that is not FASTA (`-infmt blastdb`), the `-in` name with the files of the run that it names: typed, or
 // worked out from the files of the run, written as SeqDB reads it and refused when it cannot be (WW4d).
-import type { DirectoryFile } from 'losat/domain';
+import { failureText, type DirectoryFile } from 'losat/domain';
 import { isUnavailable } from 'losat/ports';
 import { normalizeRunPath } from '../domain/blast-db';
 import type { ToolId } from '../domain/tools';
 import type { DataGateway } from '../ports/data';
-import { failureSentence } from './availability';
+import { withRemedy } from './availability';
 import type { ToolDirectoryFile } from './coordinator';
 import type { InputMode } from './draft';
 import { SessionFiles } from './session-files';
@@ -130,24 +130,24 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     if (files.length === 0) return;
     const existing = new Set(this.state.get().fastaFiles.map((entry) => entry.name));
     const added: ToolInputFile[] = [];
+    let refusal: string | undefined;
     for (const file of files) {
       const entryName = normalizeRunPath(file.name);
       if (entryName === undefined) {
-        this.reportError(`Invalid file name: "${file.name}".`);
+        refusal ??= `Invalid file name: "${file.name}".`;
         continue;
       }
       if (existing.has(entryName)) {
-        this.reportError(`A file named "${entryName}" is already added.`);
+        refusal ??= `A file named "${entryName}" is already added.`;
         continue;
       }
       existing.add(entryName);
       const key = `fa-${this.nextKey++}`;
       added.push({ key, name: entryName, size: file.size, file, status: 'inflating' });
     }
-    if (added.length === 0) return;
     this.setInput({
       fastaFiles: Object.freeze([...this.state.get().fastaFiles, ...added]),
-      message: undefined,
+      message: refusal === undefined ? undefined : { kind: 'error', text: refusal },
     });
     for (const entry of added) void this.inflateFastaEntry(entry.key, entry.file);
   }
@@ -276,11 +276,12 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
       return [{ name, sessionTokens: [] }];
     }
 
-    if (state.fastaFiles.some((entry) => entry.status === 'inflating')) {
-      throw new Error('Wait until the opened files finish reading.');
-    }
+    const reading = this.inputsReading(state);
+    if (reading !== undefined) throw new Error(reading);
     const failed = state.fastaFiles.find((entry) => entry.status === 'failed');
     if (failed !== undefined) {
+      // LOSAT's own failure, not the input's: what the page says, as Search does.
+      if (failed.unavailable === true) throw new Error(withRemedy(failed.error ?? ''));
       throw new Error(`${failed.name}: ${failed.error ?? 'could not be read'}`);
     }
 
@@ -330,6 +331,21 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
       if (file.status === 'failed' && file.unavailable === true && file.error !== undefined) return file.error;
     }
     return undefined;
+  }
+
+  protected override inputsReading(state: S): string | undefined {
+    const reading = this.usesFastaBox(state) && state.fastaFiles.some((entry) => entry.status === 'inflating');
+    return reading ? 'Wait until the opened files finish reading.' : undefined;
+  }
+
+  protected override async readInputsAgain(): Promise<void> {
+    const missed = this.state.get().fastaFiles.filter((entry) => entry.status === 'failed' && entry.unavailable === true);
+    await Promise.all(
+      missed.map(({ key, name, size, file }) => {
+        this.replaceFastaEntry(key, { key, name, size, file, status: 'inflating' });
+        return this.inflateFastaEntry(key, file);
+      }),
+    );
   }
 
   // --- internals --------------------------------------------------------------------------------
@@ -388,18 +404,19 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     } catch (error) {
       this.updateFastaEntry(key, {
         status: 'failed',
-        error: failureSentence(error),
+        error: failureText(error).message,
         ...(isUnavailable(error) ? { unavailable: true as const } : {}),
       });
     }
   }
 
   private updateFastaEntry(key: string, patch: Partial<ToolInputFile>): void {
-    this.setInput({
-      fastaFiles: Object.freeze(
-        this.state.get().fastaFiles.map((entry) => (entry.key === key ? { ...entry, ...patch } : entry)),
-      ),
-    });
+    const entry = this.state.get().fastaFiles.find((each) => each.key === key);
+    if (entry !== undefined) this.replaceFastaEntry(key, { ...entry, ...patch });
+  }
+
+  private replaceFastaEntry(key: string, next: ToolInputFile): void {
+    this.setInput({ fastaFiles: Object.freeze(this.state.get().fastaFiles.map((entry) => (entry.key === key ? next : entry))) });
   }
 }
 

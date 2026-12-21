@@ -98,10 +98,11 @@ import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
 import type { DataGateway, SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
-import { failureSentence, withRemedy } from './availability';
+import { failureSentence, unavailableOf, withRemedy } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
 import { registryName, unreadableConffile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
+import { withoutEndedMessage } from './press-message';
 import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
@@ -1957,14 +1958,14 @@ export class SearchDraft {
   }
 
   /** A box of accessions only, fetched or not yet: it is not searched. */
-  private accessionProblem(role: InputRole): string | undefined {
-    if (role === 'query' && this.state.get().querySource !== 'fasta') return undefined;
-    if (role === 'subject' && this.state.get().subjectSource === 'database') return undefined;
-    const accessions = accessionLines(this.role(role).paste);
+  private accessionProblem(role: InputRole, state: DraftState = this.state.get()): string | undefined {
+    if (role === 'query' && state.querySource !== 'fasta') return undefined;
+    if (role === 'subject' && state.subjectSource === 'database') return undefined;
+    const accessions = accessionLines(state[role].paste);
     if (accessions === undefined) return undefined;
     const title = role === 'query' ? 'query' : 'subject';
     const noun = accessions.length === 1 ? 'accession' : 'accessions';
-    const fetch = this.role(role).fetch?.state;
+    const fetch = state[role].fetch?.state;
     return fetch === 'fetching' || fetch === 'racing'
       ? `The ${title} ${noun} ${accessions.length === 1 ? 'is' : 'are'} still being fetched.`
       : `Fetch the ${title} ${noun} first.`;
@@ -2733,9 +2734,16 @@ export class SearchDraft {
     for (const key of Object.keys(change) as Array<keyof DraftState>) {
       if (change[key] === undefined) delete next[key];
     }
+    const state = withoutEndedMessage(this.state.get(), next as DraftState, (each) => this.passingMessages(each));
     // Before the listeners, which may change the state again.
-    this.holdFormSources(next as DraftState);
-    this.state.set(next as DraftState);
+    this.holdFormSources(state);
+    this.state.set(state);
+  }
+
+  /** What a press says that is true only for a while (`withoutEndedMessage`): accessions to fetch, a part of LOSAT unavailable. */
+  private passingMessages(state: DraftState): readonly (string | undefined)[] {
+    const problem = unavailableOf(state);
+    return [...ROLES.map((role) => this.accessionProblem(role, state)), problem === undefined ? undefined : withRemedy(problem)];
   }
 
   /** Holds the sources that the form shows; one it no longer shows goes, with the draft's caches of it. */

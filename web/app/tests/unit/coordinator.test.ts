@@ -370,7 +370,7 @@ describe('Coordinator', () => {
     const { coordinator } = setup(engine);
     expect(await coordinator.enqueue(request)).toEqual({
       ok: false,
-      reason: 'argv',
+      reason: 'unavailable',
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error). Reload the page.',
     });
     const reading = new ManualEngine();
@@ -379,7 +379,7 @@ describe('Coordinator', () => {
     );
     expect(await other.enqueue(request)).toEqual({
       ok: false,
-      reason: 'argv',
+      reason: 'unavailable',
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error). Reload the page.',
     });
   });

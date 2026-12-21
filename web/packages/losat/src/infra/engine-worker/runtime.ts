@@ -23,7 +23,7 @@
 import { recordMismatch, withFoundSubjects, type FoundSubject, type RecordKey } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
-import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
+import { InputMismatchError, RunFileChangedError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
 import { DIAGNOSTICS_STREAM, isStoredOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { StoredOutput } from '../../domain/output-format.js';
@@ -221,8 +221,8 @@ export class EngineRuntime {
    * their names, by name in byte order (run-directory.ts).
    * The instance's retained subject and counts file are released first, so that the memory and the names of the instance
    * are the tool's, and the files go back to nothing after the run. Resolves with the exit status, which the engine
-   * returns for every status; an error is the engine's (a name that is not a tool) or a stop of the instance, which the
-   * next run starts again.
+   * returns for every status; an error is the engine's (a name that is not a tool), a stop of the instance, which the
+   * next run starts again, or a file that is not as the page read it (`failureOf`), whatever status the tool ended with.
    */
   async tool(request: WorkerTool, posts: ToolPosts, phase: (phase: EnginePhase) => void = () => undefined): Promise<WorkerToolResult> {
     const loaded = await this.load('serial');
@@ -246,6 +246,8 @@ export class EngineRuntime {
         stderr: (bytes) => posts.chunk('stderr', bytes.slice()),
         file: (frame) => posts.file(ownedFrame(frame)),
       });
+      const { refused } = loaded.directory;
+      if (refused !== undefined) throw refused;
       loaded.directory.giveWritten();
       loaded.runs++;
       return {
@@ -253,6 +255,8 @@ export class EngineRuntime {
         memory: { linearBytesBefore, linearBytesAfter: abi.memoryBytes(), instanceRuns: loaded.runs },
         ...(loaded.counts === undefined ? {} : { countsBytes: loaded.counts.info.size }),
       };
+    } catch (error) {
+      throw failureOf(loaded.directory, error);
     } finally {
       // The run's files are let go (as after a search); a stopped instance is loaded again by the next run.
       if (abi.stoppedBy === undefined) loaded.directory.open([]);
@@ -281,8 +285,13 @@ export class EngineRuntime {
       return inUse(use, () => {
         loaded.directory.open(request.files ?? []);
         loaded.instance.wasi.clear();
-        return abi.validateTool(request.argv);
+        const verdict = abi.validateTool(request.argv);
+        const { refused } = loaded.directory;
+        if (refused !== undefined) throw refused;
+        return verdict;
       });
+    } catch (error) {
+      throw failureOf(loaded.directory, error);
     } finally {
       if (abi.stoppedBy === undefined) loaded.directory.open([]);
       else if (loaded.path === 'serial') this.dispose();
@@ -419,11 +428,13 @@ export class EngineRuntime {
         // A run that the engine failed gives the files that it made (TBLASTX's file of -logfile holds
         // its error), and ends its output with `fail`, so that the Data worker keeps what it wrote to
         // the CLI's standard error before its error (stream 3; line WQA's sweep, D3, 2026-11-19); a
-        // stop does neither (the chunks before a trap are discarded, ABI v2 §4).
-        if (abi.stoppedBy !== undefined) throw error;
+        // stop does neither (the chunks before a trap are discarded, ABI v2 §4), nor does a run that was refused a file.
+        if (abi.stoppedBy !== undefined || loaded.directory.refused !== undefined) throw error;
         writer.fail();
         throw failedWithFiles(error, archive, started.start);
       }
+      const { refused } = loaded.directory;
+      if (refused !== undefined) throw refused;
       const runFiles = readRunFiles(archive, started.start);
       if (messages === undefined) throw new Error(`the engine did not say where the messages of the run go (stream ${MESSAGES_STREAM})`);
       // A subject that the run found as a query is shown as that query in every output of the run: the ID that the run
@@ -455,6 +466,8 @@ export class EngineRuntime {
         ...(prints ? { printed: joined(printed) } : {}),
         ...(readRecords === undefined ? {} : { readRecords }),
       };
+    } catch (error) {
+      throw failureOf(loaded.directory, error);
     } finally {
       if (abi.stoppedBy === undefined) {
         release();
@@ -652,6 +665,15 @@ export class EngineRuntime {
 /** Whether a serial instance was loaded by a check and has run nothing and holds no subject, counts file or warm-up since. */
 function unused(loaded: Loaded): boolean {
   return loaded.checkOnly && loaded.runs === 0 && loaded.ran.size === 0 && loaded.retained === undefined && loaded.counts === undefined;
+}
+
+/**
+ * What a run on the files of `directory` that failed with `error` is told as: the file that it was refused, where there is one
+ * (`RunDirectory.refused`), because the engine's error or stop came of that.
+ */
+function failureOf(directory: RunDirectory, error: unknown): unknown {
+  const { refused } = directory;
+  return refused === undefined || error instanceof RunFileChangedError ? error : new RunFileChangedError(refused.fileName, { cause: error });
 }
 
 /** A runtime that the Gateway ends starts nothing and makes no call into its threaded instance. */

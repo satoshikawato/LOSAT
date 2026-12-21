@@ -23,6 +23,19 @@ export interface RegistryFile {
 export interface DirectoryFile {
   readonly name: string;
   readonly file: Blob;
+  /**
+   * What the page read of `file`, for a file on the user's disk, which can change after that (a browser may then give its bytes
+   * as they are now, without a word): the run compares each block that it reads, and a block with other bytes, or one that
+   * the browser does not give, ends the run with a RunFileChangedError in place of a result. Without it the run takes the bytes
+   * that the browser gives.
+   */
+  readonly blocks?: FileBlocks;
+}
+
+/** The bytes of a file as the digests (`blockDigest`) of its blocks: each of `blockBytes`, the last one of the rest. */
+export interface FileBlocks {
+  readonly blockBytes: number;
+  readonly digests: readonly string[];
 }
 
 /**

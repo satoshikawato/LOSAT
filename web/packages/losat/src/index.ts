@@ -3,7 +3,7 @@
 // rule 5: `domain` depends on nothing, `ports` on the domain, `infra` implements the ports.
 export * from './domain/index.js';
 export * from './ports/index.js';
-export { sha256Hex } from './infra/digest.js';
+export { blockDigest, sha256Hex } from './infra/digest.js';
 export {
   ABI_VERSION,
   discardedStream,

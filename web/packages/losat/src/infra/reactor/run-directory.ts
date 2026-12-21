@@ -63,18 +63,25 @@
 // output (`giveWritten`), and its files are kept whole (the engine reads them back). A name does not leave it (`..` past it is ENOTCAPABLE) and nothing moves between it and the
 // run's directory (EXDEV), as between two file systems.
 //
+// A file that the page gives with the digests of its blocks (`DirectoryFile.blocks`) is one that the page read before the run,
+// and that may be another on the disk by now. The run then takes its bytes from whole blocks, each compared as it is read
+// (`readBlocks`), so that every byte that the engine gets of it is one that the page read; a block that differs, or that the
+// browser does not give, fails the read (EIO), and the run has no result, whatever the engine made of that (`refused`).
+//
 // LOSAT opens a database file when a search needs it (once for a run; the repeat database of BLASTN's -filtering_db at
 // each query batch) (LOSAT/src/seqdb/file.rs: on WASI, positioned reads, `fd_pread`) and
 // reads it from the search's threads. A descriptor that one thread opened must therefore be read on another: each
 // thread worker has a WASI shim of its own, so the descriptors live in a table in memory that every thread of the instance shares (`table`, a
 // SharedArrayBuffer for the threaded module), each entry the number of the file in the run's list (for a
-// folder, its place in the run's list of folders) and its position.
+// folder, its place in the run's list of folders) and its position. The table also says which file the run was refused.
 // The list itself is the same on every thread: the Engine worker gives it to each thread that the run starts
 // (thread-host.ts, `start`), and a File crosses to a worker without its bytes; each thread builds the same files and
 // folders from it, in the same order.
 import { isInstanceOf } from '../../domain/failure.js';
-import type { DirectoryFile } from '../../domain/run-files.js';
+import type { DirectoryFile, FileBlocks } from '../../domain/run-files.js';
 import type { DirectoryFrame } from '../../domain/tool-frames.js';
+import { RunFileChangedError } from '../../ports/engine.js';
+import { blockDigest } from '../digest.js';
 import type { InputShare } from './input-share.js';
 import { KeptStore, makeStore, type PiecePut, type PieceRead } from './kept-store.js';
 
@@ -94,11 +101,14 @@ const OUTSIDE_ID = 1;
 export const FILE_FD_BASE = 0x40000000;
 /** How many files of the directory may be open at once. */
 export const OPEN_FILES = 1024;
+/** Where the table says which file the run was refused (Int32): its number in the run's list plus 1; 0 when none was. */
+const REFUSED = 12 * OPEN_FILES;
 /**
- * The bytes of the table of descriptors (`RunDirectory.table`): per slot the file (Int32) and the position (BigInt64). A
- * slot is 0 when free, the file's number plus 1 for a file, and minus the folder's number plus 1 for a folder.
+ * The bytes of the table of descriptors (`RunDirectory.table`): per slot the file (Int32) and the position (BigInt64), and
+ * after the slots the file that the run was refused. A slot is 0 when free, the file's number plus 1 for a file, and minus
+ * the folder's number plus 1 for a folder.
  */
-export const TABLE_BYTES = 12 * OPEN_FILES;
+export const TABLE_BYTES = REFUSED + 4;
 /** The most bytes that one read takes from a Blob, so that a large read does not hold a second copy of its bytes. */
 const READ_LIMIT = 16 * 1024 * 1024;
 /** The bytes of a chunk of what a run writes (a frame of a tool's file holds one chunk at most). */
@@ -320,6 +330,10 @@ export class RunDirectory {
   private nextIno = 2n;
   private readonly slots: Int32Array;
   private readonly positions: BigInt64Array;
+  /** The word of the table at `REFUSED`. */
+  private readonly refusal: Int32Array;
+  /** The block that this thread read last of a file that has digests (`readBlocks`), by the file's number in the run's list. */
+  private block: { readonly file: number; readonly index: number; readonly bytes: Uint8Array } | undefined;
   /** Per slot of a writable directory, what its descriptor may do (MODE_*); 0 for a read-only directory's. */
   private readonly modes = new Uint8Array(OPEN_FILES);
   /** Per slot of a folder that is being listed, the entries as the listing began (`fd_readdir`). */
@@ -348,12 +362,22 @@ export class RunDirectory {
   ) {
     this.slots = new Int32Array(table, 0, OPEN_FILES);
     this.positions = new BigInt64Array(table, 4 * OPEN_FILES, OPEN_FILES);
+    this.refusal = new Int32Array(table, REFUSED, 1);
     this.take([], undefined);
   }
 
   /** The files that the user gave the directory. */
   get list(): readonly DirectoryFile[] {
     return this.files;
+  }
+
+  /**
+   * The error of the run when a read of it, on any of its threads, did not get the bytes that the page read of a file
+   * (`DirectoryFile.blocks`): the first such file. The run has no result then, whatever the engine made of the failed read.
+   */
+  get refused(): RunFileChangedError | undefined {
+    const file = this.files[Atomics.load(this.refusal, 0) - 1];
+    return file === undefined ? undefined : new RunFileChangedError(file.name);
   }
 
   /**
@@ -375,10 +399,11 @@ export class RunDirectory {
 
   /**
    * The bytes of the user's files that the run's reads keep (`readBase`): the threads' own pieces (their exact bytes) and
-   * the blocks of the pieces that they share, at most KEEP_BYTES per thread.
+   * the blocks of the pieces that they share, at most KEEP_BYTES per thread; and the block that this thread read last of a
+   * file that has digests.
    */
   get keptBytes(): number {
-    return this.store?.keptBytes ?? 0;
+    return (this.store?.keptBytes ?? 0) + (this.block?.bytes.length ?? 0);
   }
 
   /** The bytes that the run's writes hold in this worker's memory (its chunks, also those of removed files still open, and the frames that go next). */
@@ -401,7 +426,8 @@ export class RunDirectory {
    * without it. `share`: the share of the run's input that it has read (input-share.ts), which the reads of this directory
    * are told to (a tool's run: the reads of a search's other threads do not come here). `give`: takes the files that a
    * writable directory's run writes, each frame of bytes the receiver's own (it may move the buffer): those of a large file
-   * while the run goes on, the rest with `giveWritten`.
+   * while the run goes on, the rest with `giveWritten`. A file whose digests are not those of a file of its size is a
+   * RunFileChangedError.
    */
   open(
     files: readonly DirectoryFile[],
@@ -418,12 +444,16 @@ export class RunDirectory {
     if (writable && shared) {
       throw new Error("a directory whose descriptors the instance's threads share is read-only: a tool runs on the serial instance");
     }
+    for (const { name, file, blocks } of files) {
+      if (blocks !== undefined && blocks.digests.length !== Math.ceil(file.size / blocks.blockBytes)) throw new RunFileChangedError(name);
+    }
     this.take(files, files.length === 0 ? undefined : makeStore(options.threads ?? 1, shared));
     this.searchFolders = options.blastdb;
     this.share = options.share;
     this.give = writable ? options.give : undefined;
     this.given = 0;
     this.missed = undefined;
+    Atomics.store(this.refusal, 0, 0);
     this.writable = writable;
     this.slots.fill(0);
     this.positions.fill(0n);
@@ -488,6 +518,7 @@ export class RunDirectory {
       fileNodes.push(node);
     });
     this.files = files;
+    this.block = undefined;
     this.fileNodes = fileNodes;
     this.dirNodes = dirNodes;
     this.store?.leave();
@@ -641,15 +672,51 @@ export class RunDirectory {
    * Each part, kept or just read, goes to `put` as it is found, so that a hit is copied once, from the store into the
    * caller's destination. A file's number in the store is its number in the run's list, the same on every thread. The
    * kept bytes are the Blob's, which never changes; what the run writes is read from its chunks before this (`readNode`),
-   * and a cut file reads none of them past its size.
+   * and a cut file reads none of them past its size. This is the one place that reads a user's file: of one that has digests
+   * it reads whole blocks (`readBlocks`), and the store keeps bytes of blocks that were compared.
    */
   private readBase(node: FileNode, start: number, end: number, put: PiecePut): void {
     const read = this.read;
     if (read === undefined) throw new Error('this thread cannot read a file synchronously');
     if (this.store === undefined) throw new Error("this thread has the run's files without the run's store");
     const blob = node.base!;
-    const fromBlob: PieceRead = (at, stop) => read(blob, at, stop);
+    const asItIs: PieceRead = (at, stop) => read(blob, at, stop);
+    // A user's file has the same number here and in the run's list.
+    const { blocks } = this.files[node.id]!;
+    const fromBlob: PieceRead = blocks === undefined ? asItIs : (at, stop) => this.readBlocks(node.id, blocks, asItIs, at, stop);
     this.store.read(node.id, node.baseSize, start, end, fromBlob, put);
+  }
+
+  /**
+   * The bytes `start` to `end` of the file number `file` of the run's list, a copy, out of its whole `blocks`: each is read and
+   * compared, and the last one stays for the read that goes on in it. A block that `read` does not give, or not as the page
+   * read it (a shorter one has another digest too), refuses the run the file (`refused`), and the read throws.
+   */
+  private readBlocks(file: number, { blockBytes, digests }: FileBlocks, read: PieceRead, start: number, end: number): Uint8Array {
+    const size = this.files[file]!.file.size;
+    const out = new Uint8Array(end - start);
+    for (let index = Math.floor(start / blockBytes); index * blockBytes < end; index++) {
+      const from = index * blockBytes;
+      let block = this.block;
+      if (block?.file !== file || block.index !== index) {
+        // Two blocks are not held at once.
+        this.block = undefined;
+        let bytes: Uint8Array | undefined;
+        try {
+          bytes = read(from, Math.min(size, from + blockBytes));
+        } catch {
+          // The browser refuses a file that changed, or that is gone.
+        }
+        if (bytes === undefined || blockDigest(bytes) !== digests[index]) {
+          Atomics.compareExchange(this.refusal, 0, 0, file + 1);
+          throw new RunFileChangedError(this.files[file]!.name);
+        }
+        this.block = block = { file, index, bytes };
+      }
+      const first = Math.max(start, from);
+      out.set(block.bytes.subarray(first - from, end - from), first - start);
+    }
+    return out;
   }
 
   /** `node`'s kept bytes go (a file that the run removed and that no descriptor has open). */

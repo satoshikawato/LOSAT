@@ -3,7 +3,7 @@
 // that cannot be rebuilt from the Data worker (design D01). This module is the worker's
 // composition root.
 import { failureText } from '../../domain/failure.js';
-import { InputMismatchError, runFilesOf, runOutputFailedOf } from '../../ports/engine.js';
+import { InputMismatchError, RunFileChangedError, runFilesOf, runOutputFailedOf } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage, RunOutputSink } from '../../ports/run-output.js';
 import { EngineStoppedError } from '../reactor/abi.js';
 import { loadReactor } from '../reactor/instance.js';
@@ -146,6 +146,10 @@ function typedWorkerError(error: unknown): WorkerError {
   if (error instanceof InputMismatchError) {
     const prefix = `The ${error.role} records that the engine read differ from the record table: `;
     return { name: error.name, message: error.message, role: error.role, detail: error.message.slice(prefix.length) };
+  }
+  if (error instanceof RunFileChangedError) {
+    const stopped = error.cause instanceof EngineStoppedError;
+    return { name: error.name, message: error.message, fileName: error.fileName, ...(stopped ? { stopped } : {}) };
   }
   if (error instanceof Error) {
     const runFiles = runFilesOf(error);

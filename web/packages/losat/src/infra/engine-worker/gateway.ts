@@ -28,6 +28,7 @@ import { parseToolDescription, type ToolDescription } from '../../domain/tool-de
 import {
   InputMismatchError,
   RunCancelledError,
+  RunFileChangedError,
   UnavailableError,
   withRunFiles,
   withRunOutputFailed,
@@ -834,6 +835,7 @@ function errorOfWorker(error: WorkerError): Error {
   if (error.name === 'InputMismatchError' && error.role !== undefined && error.detail !== undefined) {
     return new InputMismatchError(error.role, error.detail);
   }
+  if (error.name === 'RunFileChangedError' && error.fileName !== undefined) return new RunFileChangedError(error.fileName);
   const rebuilt = new Error(error.message);
   rebuilt.name = error.name;
   const failed = error.outputFailed === true ? withRunOutputFailed(rebuilt) : rebuilt;

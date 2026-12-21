@@ -251,6 +251,8 @@ export interface WorkerError {
   /** InputMismatchError: the role and the difference. */
   readonly role?: 'query' | 'subject';
   readonly detail?: string;
+  /** RunFileChangedError: the file's name in the run's directory. */
+  readonly fileName?: string;
   /** The instance stopped; the worker must not be used again. */
   readonly stopped?: boolean;
   /** The files that the failed run made besides its outputs (stream 8; `runFilesOf`). */

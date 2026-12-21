@@ -294,6 +294,22 @@ export function isFileReadError(error: unknown): error is Error {
 }
 
 /**
+ * Thrown (as a rejection) by `run`, `runTool` and `validateTool` when the engine did not get the bytes that the page read of
+ * a file of the run's directory (`DirectoryFile.blocks`): the file on the disk is another now, or is gone. It comes in place of
+ * the result, and of the error or the stop that the failed read led the engine to (`cause`, in the Engine worker).
+ */
+export class RunFileChangedError extends Error {
+  constructor(
+    /** The file's name in the run's directory (`DirectoryFile.name`). */
+    readonly fileName: string,
+    options?: { cause?: unknown },
+  ) {
+    super(`The file ${fileName} is not as the page read it: it was changed, moved or deleted`, options);
+    this.name = 'RunFileChangedError';
+  }
+}
+
+/**
  * A part of LOSAT could not be loaded, or stopped: an engine file that could not be downloaded, a worker that could not
  * start or that ended (line WQA's sweep, D1 and D2, 2026-11-19). It is no verdict on the inputs or the options, and a
  * page says it as LOSAT's own failure. Its message names the part and why, as a clause. An error that crosses a worker

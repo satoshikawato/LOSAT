@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use super::error::{after_lines, chain_bytes, Error};
+use super::error::{chain_bytes, input_after_lines, Error};
 use super::input::read_search_inputs;
 use super::program::Program;
 use super::search::Search;
@@ -80,7 +80,7 @@ pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, Error> {
     // first in the error's text, as the two come on a terminal.
     let mut posted = Vec::new();
     let command = import::apply(command, Some(bytes), &mut posted)
-        .map_err(|error| Error::Input(after_lines(&posted, chain_bytes(&error))))?;
+        .map_err(|error| input_after_lines(&posted, chain_bytes(&error)))?;
     let text = |held: Option<&std::sync::Arc<import::StrategyText>>| {
         held.map_or(Ok(Vec::new()), |text| text.take())
             .map_err(|error| Error::Input(format!("{error:#}").into_bytes()))

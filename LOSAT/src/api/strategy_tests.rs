@@ -265,9 +265,6 @@ fn a_refusal_of_a_strategy_comes_after_the_imports_warnings_as_the_command_line_
         assert!(alone.contains(says), "{alone}");
         assert!(!alone.contains("Error: "), "{alone}");
         let warned = error_of(&["-parse_deflines", "-use_index", "true"], &strategy);
-        assert_eq!(
-            warned.trim_end_matches('\n'),
-            format!("{INDEX_WARNING}Error: {alone}")
-        );
+        assert_eq!(warned, format!("{INDEX_WARNING}Error: {alone}"));
     }
 }

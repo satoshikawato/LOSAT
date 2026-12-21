@@ -256,10 +256,7 @@ impl InputError {
     /// The error after `lines`, the warnings that the command line has written before it
     /// (`super::error::after_lines`).
     pub(crate) fn after(&self, lines: &[u8]) -> Error {
-        Error::Input(super::error::without_line_feeds(super::error::after_lines(
-            lines,
-            self.text(),
-        )))
+        super::error::input_after_lines(lines, self.text())
     }
 }
 

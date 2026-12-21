@@ -7,7 +7,8 @@
 # of 2026-11-27; the rows I.*.own.f11 and B.blastn.db.useidx_name.f11: archives of runs whose command line
 # overrides the strategy's inputs or index options, official build, frozen 2026-12-21; the rows O.*: errors
 # of the command line's own arguments after an import, in NCBI's order and after the import's warnings,
-# official build, frozen 2026-12-21).
+# official build, frozen 2026-12-21). A row with {out}, a new file that -out names (O.*.out*): the out column
+# is that file, "absent" where the run makes none, and the standard output is empty.
 name	program	args	rc	out	err
 I.blastn.db.alone	blastn	-import_search_strategy {ss}/blastn.db.ss	0	18d4dad5d024ef63	c7d9e175b47ef7bc
 I.blastn.db.q2	blastn	-import_search_strategy {ss}/blastn.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna	0	d3756404cf373675	5fb617f6dbc5f542
@@ -887,3 +888,23 @@ O.tblastx.sub.queryloc.noquery.f11	tblastx	-import_search_strategy {ss}/tblastx.
 O.tblastx.db.noquery.nogilist	tblastx	-import_search_strategy {ss}/tblastx.db.ss -query nosuch_q.fa -db nosuch_db -gilist nosuch_list	1	-	c3fff9cd5f33c63f
 O.tblastx.db.noquery.nogilist.f11	tblastx	-import_search_strategy {ss}/tblastx.db.ss -query nosuch_q.fa -db nosuch_db -gilist nosuch_list -outfmt 11	1	f1f97cbb013f5b81	c3fff9cd5f33c63f
 O.blastn.db.useidx_noname.f11	blastn	-import_search_strategy {ss}/blastn.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna -use_index true -outfmt 11	1	5c51f980866144de	ff6d1e36aee96c7b
+O.blastn.sub.out.nosubject	blastn	-import_search_strategy {ss}/blastn.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject nosuch_s.fa -out {out}	1	-	f02fff359858cf55
+O.blastn.sub.out.nosubject.f11	blastn	-import_search_strategy {ss}/blastn.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject nosuch_s.fa -out {out} -outfmt 11	1	7f37dc62a37bcdf7	f02fff359858cf55
+O.blastn.sub.out.noquery	blastn	-import_search_strategy {ss}/blastn.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out}	1	absent	521c4ca95b16c186
+O.blastn.sub.out.noquery.f11	blastn	-import_search_strategy {ss}/blastn.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out} -outfmt 11	1	150fcd112d5285b1	521c4ca95b16c186
+O.blastp.sub.out.nosubject	blastp	-import_search_strategy {ss}/blastp.sub.ss -query tests/fixtures/strategy/import/in/q2_p.faa -subject nosuch_s.fa -out {out}	1	-	1930cdf613d5f231
+O.blastp.sub.out.nosubject.f11	blastp	-import_search_strategy {ss}/blastp.sub.ss -query tests/fixtures/strategy/import/in/q2_p.faa -subject nosuch_s.fa -out {out} -outfmt 11	1	86c48d8e8e3d7b1f	1930cdf613d5f231
+O.blastp.sub.out.noquery	blastp	-import_search_strategy {ss}/blastp.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out}	1	absent	05029b4fbbc7f6f6
+O.blastp.sub.out.noquery.f11	blastp	-import_search_strategy {ss}/blastp.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out} -outfmt 11	1	746c76c340c354bd	05029b4fbbc7f6f6
+O.blastx.sub.out.nosubject	blastx	-import_search_strategy {ss}/blastx.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject nosuch_s.fa -out {out}	1	-	aca1672a4229f839
+O.blastx.sub.out.nosubject.f11	blastx	-import_search_strategy {ss}/blastx.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject nosuch_s.fa -out {out} -outfmt 11	1	e2926c8c2ab9b78f	aca1672a4229f839
+O.blastx.sub.out.noquery	blastx	-import_search_strategy {ss}/blastx.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out}	1	absent	2af4db4c24e1e48d
+O.blastx.sub.out.noquery.f11	blastx	-import_search_strategy {ss}/blastx.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out} -outfmt 11	1	69dfae4a2b2b5470	2af4db4c24e1e48d
+O.tblastn.sub.out.nosubject	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -query tests/fixtures/strategy/import/in/q2_p.faa -subject nosuch_s.fa -out {out}	1	-	b365a6abb6d54c3f
+O.tblastn.sub.out.nosubject.f11	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -query tests/fixtures/strategy/import/in/q2_p.faa -subject nosuch_s.fa -out {out} -outfmt 11	1	2a6ad2a934cdc1fb	b365a6abb6d54c3f
+O.tblastn.sub.out.noquery	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out}	1	absent	8dca2d2a22bfa98d
+O.tblastn.sub.out.noquery.f11	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out} -outfmt 11	1	1f8a053a83a60709	8dca2d2a22bfa98d
+O.tblastx.sub.out.nosubject	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject nosuch_s.fa -out {out}	1	-	2b38157bed7ac322
+O.tblastx.sub.out.nosubject.f11	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject nosuch_s.fa -out {out} -outfmt 11	1	fd0ba8f4c254fe17	2b38157bed7ac322
+O.tblastx.sub.out.noquery	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out}	1	absent	c3fff9cd5f33c63f
+O.tblastx.sub.out.noquery.f11	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out} -outfmt 11	1	f1f97cbb013f5b81	c3fff9cd5f33c63f

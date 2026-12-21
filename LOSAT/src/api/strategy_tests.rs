@@ -1,5 +1,5 @@
 use super::{after_database, before_inputs, Commands};
-use crate::api::{run, run_collect, run_to_file, validate, Inputs, Program};
+use crate::api::{run, run_collect, run_to_file, validate, Error, Inputs, Program};
 use std::cell::Cell;
 
 thread_local! {
@@ -210,4 +210,34 @@ fn a_refusal_of_a_strategys_records_comes_after_the_lines_before_the_inputs() {
     let (written, error) = call(&["-query_loc", "9-1"]);
     assert_eq!(written, INDEX_WARNING);
     assert!(!error.contains("Seq-id with a range"), "{error}");
+}
+
+/// An error of the reading of a strategy's sequences (a first subject of digits, which the reader
+/// refuses) has the import's warnings before it, as the command line writes them.
+#[test]
+fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
+    let text = String::from_utf8(strategy_file("blastn.sub.ss")).unwrap();
+    let subjects = text.find("subject sequences").expect("the subjects");
+    let start = subjects + text[subjects..].find("length ").expect("a length");
+    let end = start + text[start..].find("'H").expect("a sequence") + "'H".len();
+    let strategy = format!(
+        "{}length 60, seq-data iupacna \"{}\"{}",
+        &text[..start],
+        "1234567890".repeat(6),
+        &text[end..]
+    );
+    let error_of = |argv: &[&str]| {
+        let search = validate(Program::Blastn, argv).unwrap();
+        match search.read_strategy(strategy.as_bytes()) {
+            Err(Error::Input(message)) => String::from_utf8(message).unwrap(),
+            Err(error) => panic!("{error:?}"),
+            Ok(_) => panic!("the strategy was read"),
+        }
+    };
+    let alone = error_of(&[]);
+    assert!(alone.contains("plausible data"), "{alone}");
+    assert_eq!(
+        error_of(&["-use_index", "true"]),
+        format!("{INDEX_WARNING}{alone}")
+    );
 }

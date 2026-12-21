@@ -7,13 +7,16 @@ import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
 import { Availability, SUPPORT_STATUS } from './application/availability';
 import { BlastFormatterDraft } from './application/blast-formatter-draft';
+import { Candidates } from './application/candidates';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
 import { CountsLoader } from './application/counts';
 import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
+import { readRunResidues } from './application/residues';
 import { ResultsBrowser } from './application/results';
+import { isToolRun } from './application/run-kept';
 import { SessionFiles } from './application/session-files';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
@@ -49,6 +52,8 @@ export interface App {
   readonly subjectDatabase: SubjectDatabase;
   /** What the results screen shows (application/results.ts). */
   readonly results: ResultsBrowser;
+  /** HSPs collected from the results of completed runs, and the two FASTA files made of them (application/candidates.ts). */
+  readonly candidates: Candidates;
   /** Wake lock, the warning before leaving, and the check after the page was hidden. */
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
@@ -90,10 +95,11 @@ export function createApp(options: AppOptions = {}): App {
     ENGINE_ASSETS === null
       ? { path: 'fake' as const, engineBuild: 'fake-engine' }
       : { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS.serial) };
+  const downloader = options.downloader ?? browserDownloader;
   const coordinator = new Coordinator({
     engine,
     data,
-    downloader: options.downloader ?? browserDownloader,
+    downloader,
     now: () => Date.now(),
     newRunId: () => crypto.randomUUID(),
     digest: sha256Hex,
@@ -186,13 +192,31 @@ export function createApp(options: AppOptions = {}): App {
         },
       ),
   });
+  const candidates = new Candidates({
+    runs: coordinator.state,
+    read: readRunResidues({
+      run: (runId) => {
+        const run = coordinator.state.get().runs.find((each) => each.snapshot.runId === runId);
+        return run === undefined || isToolRun(run) ? undefined : run;
+      },
+      databaseLetters: (runId, reads, signal) => coordinator.databaseLetters(runId, reads, signal),
+      data,
+    }),
+    data,
+    downloader,
+    now: () => Date.now(),
+  });
   const attention = new Attention({
     page: browserPage,
     runs: coordinator.state,
     draft: draft.state,
     tools,
     probe: () => data.storageInfo(),
-    checkStored: () => data.checkStoredResults(),
+    checkStored: async () => {
+      const check = await data.checkStoredResults();
+      candidates.resultsLost(check);
+      return check;
+    },
     now: () => Date.now(),
   });
   return {
@@ -206,6 +230,7 @@ export function createApp(options: AppOptions = {}): App {
     counts,
     subjectDatabase,
     results,
+    candidates,
     attention,
     availability,
     usesFakeEngine: ENGINE_ASSETS === null,

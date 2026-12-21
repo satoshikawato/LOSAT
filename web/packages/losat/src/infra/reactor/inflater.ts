@@ -12,7 +12,7 @@ import type { BegunInflation, ReactorAbi } from './abi.js';
 
 export class ReactorInflater implements FileInflater {
   /**
-   * `shared` is the session's instance (the scanner's and the checker's too); it only reads the
+   * `shared` is the session's instance (the scanner's too); it only reads the
    * engine's name rule, so that a plain name opens no instance. `instantiate` opens a new
    * instance of the serial module; each inflation takes one.
    */

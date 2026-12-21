@@ -318,6 +318,7 @@ describe('the Data worker while the storage opens', () => {
       buildRunInput: [[]],
       checkInput: [NUCLEOTIDE, []],
       previewSource: ['source-0', 6],
+      previewFile: [file, 6],
       dropSource: ['source-0'],
       openRun: ['run-1', [6]],
       commitRun: ['run-0'],

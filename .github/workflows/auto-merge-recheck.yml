@@ -6,9 +6,10 @@ name: Auto-merge recheck
 # looked at here. The maintainer reviews the change and turns auto-merge on again.
 #
 # - It runs when a run of ci.yml starts, except for a push run (dev and main only). The rulesets of
-#   dev and main require ci.yml's `rust`, which ends many minutes after this job, so a head merges
-#   without a recheck only when its own push renames ci.yml's workflow or gives another one a job
-#   named `rust`.
+#   dev and main require ci.yml's `rust`, which ends many minutes after this job. A head can merge
+#   before its recheck only when its push changes what makes `rust` pass (it edits or renames
+#   ci.yml's workflow, or gives another one a job named `rust`), or when that commit already has the
+#   required checks (a push back to an earlier head).
 # - It compares the pull request's change of `.github/` (merge base with the base branch against
 #   head, file by file) at its head and at the commit that was the head when auto-merge was turned
 #   on (the repository's activity log has each push with its time). Nothing happens when they are
@@ -129,7 +130,15 @@ jobs:
           def turn_off(number: int) -> None:
               for wait in WAITS:
                   run = subprocess.run(["gh", "pr", "merge", "--disable-auto", "--repo", REPO, str(number)])
-                  if run.returncode == 0 or api(f"repos/{REPO}/pulls/{number}")["auto_merge"] is None:
+                  if run.returncode == 0:
+                      return
+                  # It may be off already. A read that fails says nothing, so the call is tried again.
+                  armed = subprocess.run(
+                      ["gh", "api", f"repos/{REPO}/pulls/{number}", "--jq", ".auto_merge != null"],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if armed.returncode == 0 and armed.stdout.strip() == "false":
                       return
                   if wait is None:
                       run.check_returncode()

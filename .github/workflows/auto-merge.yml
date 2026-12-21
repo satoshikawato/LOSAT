@@ -245,7 +245,7 @@ jobs:
                   return 0
               merge_token, source = select_merge_token(api_url, repo)
               env = {**os.environ, "GH_TOKEN": merge_token, "GH_PROMPT_DISABLED": "1"}
-              # A push after the files were listed is refused, not armed unseen.
+              # GitHub refuses to turn it on when a push came after the files were listed.
               listed = ["--match-head-commit", os.environ["WR_HEAD_SHA"].strip()] if event_name == "workflow_run" else []
               for pr_num in to_arm:
                   subprocess.run(

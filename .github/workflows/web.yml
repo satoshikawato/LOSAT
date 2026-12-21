@@ -630,7 +630,7 @@ jobs:
       - name: The runner and the commands that the tests use
         run: |
           node -p "const os = require('node:os'); JSON.stringify({ version: os.version(), release: os.release(), arch: os.arch(), cpus: os.cpus().length, cpu: os.cpus()[0].model, memoryGiB: Math.round(os.totalmem() / 2 ** 30) })"
-          "$LOSAT_WEB_NATIVE" -version
+          "$LOSAT_WEB_NATIVE" --version || echo "::warning::the native LOSAT does not start"
           for command in python3 bzip2; do command -v "$command" || echo "::warning::$command is missing"; done
       - name: V-BR and every E2E test with the engine in the build (${{ matrix.id }} ${{ matrix.project }} ${{ matrix.shard }})
         # Below the job's limit, so that a run that hangs still uploads what it has.

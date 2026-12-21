@@ -45,11 +45,18 @@ describe('the README and the versions', () => {
     expect(README).toContain(`| ${VERSION} | ${engineVersion()} | `);
   });
 
-  it('has a page example that typechecks against the package', () => {
-    const [page] = readmeExamples();
+  /** The README's examples for a page that typecheck by themselves: "Use", windowmasker's two in a row, makeblastdb's two. */
+  const pages: Array<[string, () => string]> = [
+    ['of "Use"', () => readmeExamples()[0]!],
+    ['of windowmasker, with its sinks', () => readmeExamples().slice(3, 5).join('')],
+    ["of makeblastdb's `onDirectoryFile`", () => readmeExamples()[5]!],
+    ['of makeblastdb', () => readmeExamples()[6]!],
+  ];
+  it.each(pages)('has a page example (%s) that typechecks against the package', (_, source) => {
+    const page = source();
     const options = ts.parseJsonConfigFileContent(ts.readConfigFile(join(PACKAGE, 'tsconfig.json'), ts.sys.readFile).config, ts.sys, PACKAGE).options;
     const virtual = new Map([
-      [join(PACKAGE, 'readme-page.ts'), page!],
+      [join(PACKAGE, 'readme-page.ts'), page],
       [join(PACKAGE, 'readme-reactors.d.ts'), "import type { EngineAssets } from 'losat';\nexport declare const ENGINE_ASSETS: EngineAssets;\n"],
     ]);
     const host = ts.createCompilerHost(options);

@@ -5,6 +5,7 @@
 // the keyboard, have the 2 px outline of the other controls. WA2-AX-14: in forced colours (Windows'
 // high contrast), the selected mode, tab and row are marked in a system colour.
 import { expect, type Locator, type Page } from '@playwright/test';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
@@ -162,14 +163,14 @@ test('the "?" help closes with Escape wherever the focus is, which stays there',
   await toggle.click();
   await expect(help).toHaveAttribute('data-pinned', 'true');
   await page.mouse.move(0, 0);
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   const after = await focused(page);
   expect(after).not.toBe('param-task-help-toggle');
   await page.keyboard.press('Escape');
   await expect(help).toHaveCount(0);
   expect(await focused(page)).toBe(after);
   // Reached with the keyboard: Escape closes it, the focus stays on the "?".
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   await expect(toggle).toBeFocused();
   await expect(help).toBeVisible();
   await page.keyboard.press('Escape');
@@ -358,16 +359,16 @@ test('a text box and a select focused with the keyboard have a mark of 3:1 or mo
   await openSearch(page);
   // Reached with Tab, as a keyboard user reaches them.
   await page.getByTestId('run-losat').focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(await focused(page)).toBe('threads');
   expect(await focusMarkContrast(page)).toBeGreaterThanOrEqual(3);
   await page.getByTestId('query-clear').focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(await focused(page)).toBe('query-input');
   expect(await focusMarkContrast(page)).toBeGreaterThanOrEqual(3);
   await page.getByTestId('job-title').focus();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
+  await tabBack(page);
+  await tabForward(page);
   expect(await focused(page)).toBe('job-title');
   expect(await focusMarkContrast(page)).toBeGreaterThanOrEqual(3);
   // Forced colours (Windows' high contrast) draw no shadows: the mark is an outline there.

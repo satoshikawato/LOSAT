@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DownloadProgress } from '../../src/ports/release';
 import { browserReleases, OPENING_MS, ReleaseStore } from '../../src/infra/browser/release-store';
-import { PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-worker/release-caches';
+import { PIN_CACHE, PIN_PATH, PINNED_AT, releaseCacheName } from '../../src/infra/service-worker/release-caches';
 import { keptAnswer, ruleOf } from '../../src/infra/service-worker/rules';
 import { FakeBrowser, ORIGIN, release } from './support/release-browser';
 
@@ -315,8 +315,8 @@ describe('cleanUp', () => {
 
   it.each<[string, (now: number) => Record<string, string>]>([
     ['not known', () => ({})],
-    ['no time', () => ({ 'Losat-Pinned-At': 'today' })],
-    ['ahead, as the clock was set back', (now) => ({ 'Losat-Pinned-At': String(now + 1) })],
+    ['no time', () => ({ [PINNED_AT]: 'today' })],
+    ['ahead, as the clock was set back', (now) => ({ [PINNED_AT]: String(now + 1) })],
   ])('counts the ten minutes from now when the time of the pin is %s', async (_, headers) => {
     const { browser, tab, b } = await updated();
     await tab.store.keep(b);

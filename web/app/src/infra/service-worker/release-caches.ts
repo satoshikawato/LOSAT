@@ -9,7 +9,7 @@ const RELEASE_CACHE_PREFIX = 'losat-release-';
 export const PIN_CACHE = 'losat-pin';
 export const PIN_PATH = '/pin';
 /** The header of that response with the time at which the release was pinned, and so the one before it no longer was: ms since 1970. */
-const PINNED_AT = 'Losat-Pinned-At';
+export const PINNED_AT = 'Losat-Pinned-At';
 
 export function releaseCacheName(id: string): string {
   return `${RELEASE_CACHE_PREFIX}${id}`;

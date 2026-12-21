@@ -38,6 +38,12 @@ const TAXID_LIST = taxidList(9606);
 /** What blastp finds of `q.faa` in the sequences of each list's taxon. */
 const TAXON_HITS = { 9606: ['P69905.2', 'P09105.2', 'P02008.2'], 9598: ['P01935.1'] } as const;
 
+/** WindowMasker counts of taxonomy ID 562, and the same with other thresholds: as many bytes, and the search below finds more. */
+const COUNTS = readFileSync(join(REPOSITORY, 'LOSAT/tests/winmask/counts/mg1655_u9.obinary'));
+const OTHER_COUNTS = Buffer.from(COUNTS);
+const THRESHOLDS = 4151;
+for (let i = 0; i < 4; i++) OTHER_COUNTS.writeUInt32LE(5000 + i, THRESHOLDS + 4 * i);
+
 test.setTimeout(300_000);
 
 const message = (page: Page) => page.getByTestId('settings-message');
@@ -87,6 +93,25 @@ async function openTaxaSearch(page: Page): Promise<void> {
   await page.getByTestId('subject-db-filters-toggle').click();
 }
 
+/** The form of a blastn search that the counts change, with the box of "Species-specific repeats filter for:" checked. */
+async function openCountsSearch(page: Page): Promise<void> {
+  const input = (name: string) => ({ name, text: readFileSync(join(REPOSITORY, 'LOSAT/tests/fixtures/blastn_regression/inputs', name)) });
+  await openSearch(page);
+  await openFiles(page, 'query', [input('wm_query.fa')]);
+  await openFiles(page, 'subject', [input('s60k.fa')]);
+  await task(page, 'blastn');
+  await openParameters(page);
+  await page.getByTestId('param-window_masker_db').check();
+}
+
+/** Runs the search of the form under this title, as Run `run`: its hits. */
+async function hitsOf(page: Page, run: number, title: string): Promise<string> {
+  await page.getByTestId('job-title').fill(title);
+  await submit(page);
+  await waitStatus(page, run, 'completed');
+  return (await result(page, run, 6)).output;
+}
+
 /** The run has the hits of the list's taxon; the test engine has no hits of its own. */
 async function hasHitsOf(page: Page, run: number, taxid: keyof typeof TAXON_HITS): Promise<void> {
   if (!BUILD_HAS_ENGINE) return;
@@ -95,13 +120,13 @@ async function hasHitsOf(page: Page, run: number, taxid: keyof typeof TAXON_HITS
 }
 
 /** A folder of files that the browser reads from the disk, unlike those of `openFiles`: writes one, or writes it anew. */
-function filesOnDisk(info: TestInfo): (name: string, text: string) => string {
+function filesOnDisk(info: TestInfo): (name: string, content: string | Buffer) => string {
   const folder = info.outputPath('files');
   mkdirSync(folder, { recursive: true });
   let written = 0;
-  return (name, text) => {
+  return (name, content) => {
     const path = join(folder, name);
-    writeFileSync(path, text);
+    writeFileSync(path, content);
     // WebKit tells a changed file by the second of its time.
     const time = Date.now() / 1000 - 1000 + 10 * written++;
     utimesSync(path, time, time);
@@ -591,6 +616,95 @@ test('Edit Search asks for the list file of the run where the form has another o
   await submit(page);
   await waitStatus(page, 3, 'completed');
   await hasHitsOf(page, 3, 9606);
+});
+
+test('Edit Search asks for the WindowMasker counts file of the run where it was changed on the disk', async ({ page }, testInfo) => {
+  const write = filesOnDisk(testInfo);
+  const counts = page.getByTestId('param-window_masker_db-file');
+  const missing = 'Choose the WindowMasker counts file.';
+  await openCountsSearch(page);
+  await page.getByTestId('param-window_masker_db-by').selectOption('file');
+  await counts.setInputFiles(write('c.ob', COUNTS));
+  const output = await hitsOf(page, 1, 'masked');
+
+  // The file is as it was: nothing to say.
+  await editSearch(page, 1);
+  await expect(page.getByTestId('param-window_masker_db-name')).toContainText('c.ob');
+  await expect(message(page)).toHaveCount(0);
+
+  write('c.ob', OTHER_COUNTS);
+  await editSearch(page, 1);
+  await expect(page.getByTestId('job-title')).toHaveValue('masked');
+  await expect(message(page)).toContainText('Loaded Run 1.');
+  await expect(page.getByTestId('settings-not-applied').getByRole('listitem')).toHaveText(['-window_masker_db c.ob (choose the file)']);
+  await expect(page.getByTestId('param-window_masker_db')).toBeChecked();
+  await expect(page.getByTestId('param-window_masker_db-missing')).toHaveText(missing);
+  await look(page, 'counts-again', 'settings-message');
+  await page.getByTestId('run-losat').click();
+  await expect(page.getByTestId('search-message')).toHaveText(missing);
+  await expect(page.getByTestId('run-2-option')).toHaveCount(0);
+
+  await counts.setInputFiles(write('c.ob', COUNTS));
+  await expect(message(page)).toHaveCount(0);
+  expect(await hitsOf(page, 2, 'masked again')).toBe(output);
+  // What the other counts give, which nothing said was another search.
+  await counts.setInputFiles(write('c.ob', OTHER_COUNTS));
+  const other = await hitsOf(page, 3, 'other counts');
+  if (BUILD_HAS_ENGINE) expect(other).not.toBe(output);
+});
+
+test('Edit Search says that the WindowMasker counts of the run are no longer kept where those of its taxonomy ID were downloaded anew', async ({ page }) => {
+  let site = { body: COUNTS, modified: 'Thu, 01 Oct 2026 08:00:00 GMT' };
+  await page.route('https://ftp.ncbi.nlm.nih.gov/**', (route) =>
+    route.fulfill({
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Last-Modified',
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(site.body.length),
+        'Last-Modified': site.modified,
+      },
+      body: site.body,
+    }),
+  );
+  const taxid = page.getByTestId('param-window_masker_db-taxid');
+  const download = async () => {
+    await page.getByTestId('counts-download').click();
+    await expect(page.getByTestId('counts-delete')).toBeVisible();
+  };
+  await openCountsSearch(page);
+  await taxid.fill('562');
+  await download();
+  const output = await hitsOf(page, 1, 'October');
+
+  // The browser keeps the counts of the run: nothing to say.
+  await taxid.fill('');
+  await editSearch(page, 1);
+  await expect(taxid).toHaveValue('562');
+  await expect(message(page)).toHaveCount(0);
+
+  await page.getByTestId('counts-delete').click();
+  site = { body: OTHER_COUNTS, modified: 'Fri, 11 Dec 2026 08:00:00 GMT' };
+  await download();
+  const other = await hitsOf(page, 2, 'December');
+  if (BUILD_HAS_ENGINE) expect(other).not.toBe(output);
+
+  await editSearch(page, 1);
+  await expect(page.getByTestId('job-title')).toHaveValue('October');
+  await expect(message(page)).toContainText('Loaded Run 1.');
+  await expect(page.getByTestId('settings-not-applied').getByRole('listitem')).toHaveText(['-window_masker_taxid 562 (its counts are no longer kept)']);
+  await expect(page.getByTestId('param-window_masker_db')).toBeChecked();
+  await expect(taxid).toHaveValue('');
+  await look(page, 'counts-gone', 'settings-message');
+  await page.getByTestId('run-losat').click();
+  await expect(page.getByTestId('search-message')).toHaveText('Enter a taxonomy ID.');
+  await expect(page.getByTestId('run-3-option')).toHaveCount(0);
+
+  // The ID typed again is a choice of the counts of now.
+  await taxid.fill('562');
+  await expect(message(page)).toHaveCount(0);
+  await expect(page.getByTestId('counts-delete')).toBeVisible();
+  expect(await hitsOf(page, 3, 'December again')).toBe(other);
 });
 
 test('Edit Search of a PSI-BLAST run from an alignment asks for the alignment that the form no longer has', async ({ page }) => {

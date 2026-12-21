@@ -47,7 +47,8 @@ export function unseenApis(): string[] {
 /**
  * The names of the headers that the three browsers (Playwright 1.65) put on the requests of the site by themselves: those
  * that the tests of V-PRIV saw, no others. Any other name fails, Cookie and Referer (public/_headers: no-referrer) among
- * them. A test's context has no HTTP cache (`watch` routes its requests), so none asks whether a file has changed.
+ * them. A test's context has no HTTP cache (`watch` routes its requests), so none asks whether a file has changed, but for
+ * the service worker's script.
  */
 const BROWSER_HEADERS = new Set([
   'accept',
@@ -71,8 +72,17 @@ const BROWSER_HEADERS = new Set([
   'user-agent',
 ]);
 
-/** Those that they put on the request of the service worker's script only; the last two ask whether it has changed. */
-const SERVICE_WORKER_HEADERS = new Set(['service-worker', 'if-modified-since', 'if-none-match']);
+/**
+ * Those that they put on the request of the service worker's script only, with the values that they may have. After a visit
+ * the browser asks by itself whether the script has changed: from the site or from the script, never from a page's address.
+ */
+const SERVICE_WORKER_HEADERS: Readonly<Record<string, readonly string[] | 'any'>> = {
+  'service-worker': ['script'],
+  referer: [`${E2E_ORIGIN}/`, `${E2E_ORIGIN}${SERVICE_WORKER_PATH}`],
+  // What the site said of the script that the browser has.
+  'if-modified-since': 'any',
+  'if-none-match': 'any',
+};
 
 /** Where a request was read (the head of this file). */
 export type Source = 'proxy' | 'events' | 'policy';
@@ -300,9 +310,10 @@ export class NetworkLog {
     if (request.method !== 'GET' && request.method !== 'HEAD') reasons.push(`its method is ${request.method}`);
     if (request.body.length > 0) reasons.push('it has a body');
     const asks = site ? undefined : this.standIns.get(request.url)?.asks;
-    const own = (name: string): boolean =>
-      BROWSER_HEADERS.has(name) || (site && new URL(request.url).pathname === SERVICE_WORKER_PATH && SERVICE_WORKER_HEADERS.has(name));
-    const names = request.headers.map(([name, value]) => [name.toLowerCase(), value] as const).filter(([name, value]) => !own(name) && asks?.[name] !== value).map(([name]) => name);
+    const script = site && new URL(request.url).pathname === SERVICE_WORKER_PATH ? SERVICE_WORKER_HEADERS : undefined;
+    const allowed = (name: string, value: string): boolean =>
+      BROWSER_HEADERS.has(name) || asks?.[name] === value || script?.[name] === 'any' || script?.[name]?.includes(value) === true;
+    const names = request.headers.filter(([name, value]) => !allowed(name.toLowerCase(), value)).map(([name]) => name.toLowerCase());
     if (names.length > 0) reasons.push(`it has the header ${[...new Set(names)].join(', ')}`);
     return reasons.length === 0 ? [] : [{ check: 'allow-list', seenBy: request.seenBy, what: `${describe(request)}: ${reasons.join(', ')}` }];
   }

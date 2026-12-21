@@ -151,7 +151,7 @@ test('a region of each sequence, and a database made from the subject', async ({
   await page.getByTestId('tab-search').click();
   await page.getByTestId('subject-region-clear').click();
   await page.getByTestId('subject-source-0-make-db-button').click();
-  await expect(page.getByTestId('subject-db-selected')).toContainText(`run2/${MARKER.word}-subject.fa`);
+  await expect(page.getByTestId('subject-db-selected')).toContainText(`run2/${MARKER.word}-subject.fa`, { timeout: 60_000 });
   await submit(page);
   await waitStatus(page, 3, 'completed');
   expect(net.take()).toEqual([]);

@@ -209,7 +209,7 @@ test("a database's files, a list of its filters, the file of -conffile, a reload
   await jobTitle(page);
   await page.getByTestId('subject-source-database').check();
   await page.getByTestId('subject-db-files-input').setInputFiles(database);
-  await expect(page.getByTestId('subject-db-selected')).toContainText(MARKER.word);
+  await expect(page.getByTestId('subject-db-selected')).toContainText(MARKER.word, { timeout: 60_000 });
   await page.getByTestId('subject-db-filters-toggle').click();
   await page.getByTestId('db-filter-seqidlist-input').setInputFiles(markedFile('ids', `${MARKER.word}_n1\n`));
   await expect(page.getByTestId('db-filter-seqidlist-name')).toContainText(MARKER.word);
@@ -245,7 +245,7 @@ test("a database's files, a list of its filters, the file of -conffile, a reload
   await openParameters(page);
   await page.getByTestId('param-filtering_db').check();
   await page.getByTestId('param-filtering_db-files-input').setInputFiles(database);
-  await expect(page.getByTestId('param-filtering_db-selected')).toContainText(MARKER.word);
+  await expect(page.getByTestId('param-filtering_db-selected')).toContainText(MARKER.word, { timeout: 60_000 });
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);

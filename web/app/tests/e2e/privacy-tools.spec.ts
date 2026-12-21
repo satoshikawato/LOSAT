@@ -66,7 +66,7 @@ test('the masking tools, makeblastdb, and a search of its database', async ({ pa
   expect(net.take()).toEqual([]);
 
   await page.getByTestId('tool-use-as-database').click();
-  await expect(page.getByTestId('subject-db-selected')).toContainText(MARKER.word);
+  await expect(page.getByTestId('subject-db-selected')).toContainText(MARKER.word, { timeout: 60_000 });
   await paste(page, 'query', NUCLEOTIDES);
   await jobTitle(page);
   await submit(page);

@@ -38,14 +38,16 @@ const slice = (letters: string, from: number, to: number) => letters.slice(from 
 /** A FASTA record with its letters in lines of `width`. */
 const record = (title: string, letters: string, width = 30) => `>${title}\n${letters.match(new RegExp(`.{1,${width}}`, 'g'))!.join('\n')}\n`;
 
-/** Subject letters with a lower-case stretch: the extraction keeps the case of the file. */
-const S = {
+/** Subject letters as the file has them, with lower-case stretches. */
+const S_FILE = {
   s1: dna(31, 10) + dna(32, 10).toLowerCase() + dna(33, 30),
   s2: dna(34, 37),
   s3: dna(35, 50) + dna(36, 30).toLowerCase(),
 };
+/** Subject letters as LOSAT reads them, which the saved files have: upper case. */
+const S = { s1: S_FILE.s1.toUpperCase(), s2: S_FILE.s2, s3: S_FILE.s3.toUpperCase() };
 const Q = { q1: dna(41, 40), q2: dna(42, 30), q3: dna(43, 24) };
-const SUBJECTS = record('s1 first subject', S.s1) + record('s2', S.s2) + record('s3 third subject', S.s3);
+const SUBJECTS = record('s1 first subject', S_FILE.s1) + record('s2', S_FILE.s2) + record('s3 third subject', S_FILE.s3);
 const QUERIES = record('q1 first query', Q.q1) + record('q2', Q.q2) + record('q3', Q.q3);
 const PROTEIN = 'MKVLAAGIVGLLLAHHKKEEDDPPWWRRSS';
 
@@ -67,9 +69,9 @@ function parseFasta(text: string): FastaRecord[] {
     });
 }
 
-/** The records of a FASTA file of the repository, by position: ID and letters. */
+/** The records of a FASTA file of the repository, by position: ID and letters, in upper case as LOSAT reads them. */
 function fileRecords(text: string): { id: string; letters: string }[] {
-  return parseFasta(text).map(({ header, lines }) => ({ id: header.trim().split(/\s+/)[0]!, letters: lines.join('').replace(/\s/g, '') }));
+  return parseFasta(text).map(({ header, lines }) => ({ id: header.trim().split(/\s+/)[0]!, letters: lines.join('').replace(/\s/g, '').toUpperCase() }));
 }
 
 /** The text of the file that clicking a button saves (the browser's download). */
@@ -97,7 +99,7 @@ function outfmt6Rows(text: string): string[][] {
 const reverseComplement = (letters: string) =>
   [...letters]
     .reverse()
-    .map((letter) => ({ A: 'T', C: 'G', G: 'C', T: 'A', a: 't', c: 'g', g: 'c', t: 'a' })[letter] ?? letter)
+    .map((letter) => ({ A: 'T', C: 'G', G: 'C', T: 'A' })[letter] ?? letter)
     .join('');
 
 // --- the application -----------------------------------------------------------------------------
@@ -388,7 +390,7 @@ test.describe('FakeEngine build', () => {
     await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-hsp', '0:3');
     await expect(cleared).toContainText('The view filters hid HSP 1.4 of run 1, so these were cleared: ');
     await expect(cleared).toContainText('q3');
-    await expect(page.getByTestId('query-row-0')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('query-row-0')).toHaveAttribute('aria-pressed', 'true');
 
     // From one run to the other, where no filter hides it.
     await openCandidates(page, 5);
@@ -422,9 +424,9 @@ test.describe('FakeEngine build', () => {
       { header: header('s2', 1, 37, 'subject', 2, 37, '1.2,1.3', 'mixed'), letters: S.s2 },
     ]);
     const band = page.getByTestId('section-descriptions');
-    await expect(band.getByTestId('fasta-saved')).toHaveText(`Saved ${file.name}: 2 sequences, ${file.text.length} B`);
+    await expect(band.getByTestId('fasta-saved')).toHaveText(`Saved ${file.name}: 2 sequences, ${file.text.length} bytes`);
     await expect(button).toBeFocused();
-    await expect.poll(() => told(page)).toContain(`Saved ${file.name}: 2 sequences, ${file.text.length} B`);
+    await expect.poll(() => told(page)).toContain(`Saved ${file.name}: 2 sequences, ${file.text.length} bytes`);
 
     await button.click();
     file = await saved(page, 'subject-download-aligned');
@@ -457,7 +459,7 @@ test.describe('FakeEngine build', () => {
     expectRecords(file.text, [...Q1_HITS, one]);
     const summary = page.getByTestId('fasta-summary');
     await expect(summary).toHaveAttribute('data-output', 'sequences');
-    await expect(page.getByTestId('fasta-saved')).toHaveText(`Saved losat-candidates.fa: 5 sequences, ${file.text.length} B`);
+    await expect(page.getByTestId('fasta-saved')).toHaveText(`Saved losat-candidates.fa: 5 sequences, ${file.text.length} bytes`);
     await expect(page.getByTestId('fasta-clipped')).toHaveCount(0);
     await expect(page.getByTestId('fasta-note')).toHaveCount(1);
     await expect(page.getByTestId('fasta-note')).toContainText('HSP 3.1 of run 1 covers one letter of subject record 1');
@@ -532,7 +534,7 @@ test.describe('FakeEngine build', () => {
       ...aligned([1, 1], [1, 1], '3.1', 'q3', 3, 's1', 1),
     ]);
     await expect(summary).toHaveAttribute('data-output', 'alignments');
-    await expect(page.getByTestId('fasta-saved')).toHaveText(`Saved losat-candidates-aligned.fa: 4 alignments, ${file.text.length} B`);
+    await expect(page.getByTestId('fasta-saved')).toHaveText(`Saved losat-candidates-aligned.fa: 4 alignments, ${file.text.length} bytes`);
     await expect(page.getByTestId('fasta-not-written')).toHaveText(['Run 1, HSP 1.3: The HSP record has no aligned sequences.']);
   });
 
@@ -628,6 +630,8 @@ test.describe('FakeEngine build', () => {
     await expect(page.getByTestId('fasta-saved')).toContainText('Saved losat-candidates.fa: 3 sequences');
     const words = await told(page);
     expect(words.filter((text) => text.startsWith('Waiting for') || text.startsWith('Reading the seq'))).toEqual(['Waiting for run 2', 'Reading the sequences…']);
+    // The runs are listed in the results.
+    await page.getByTestId('tab-results').click();
     await waitStatus(page, 2, 'completed');
 
     const names: string[] = [];
@@ -635,7 +639,9 @@ test.describe('FakeEngine build', () => {
     await askDuringRun(3, 'cancel');
     await expect(page.getByTestId('fasta-progress')).toHaveCount(0);
     await expect.poll(() => told(page)).toContain('Cancelled');
+    await page.getByTestId('tab-results').click();
     await waitStatus(page, 3, 'completed');
+    await openCandidates(page, 3);
     await expect(page.getByTestId('fasta-summary')).toHaveCount(0);
     expect(names).toEqual([]);
   });
@@ -766,13 +772,14 @@ test.describe('engine build', () => {
     page,
   }) => {
     // The query lies forward in the first "dup" record and reverse-complemented in the second;
-    // the third record is unrelated. The flanks are lower case in the file.
+    // the third record is unrelated. The flanks are lower case in the file, and upper case in what is saved.
     const query = dna(51, 150);
     const records = [
       { title: 'dup first copy', letters: dna(52, 90) + dna(53, 10).toLowerCase() + query + dna(54, 10).toLowerCase() + dna(55, 90) },
       { title: 'dup second copy', letters: dna(56, 70) + reverseComplement(query) + dna(57, 130) },
       { title: 'other', letters: dna(58, 300) },
     ];
+    const saves = (piece: { k: number; from: number; to: number }) => slice(records[piece.k - 1]!.letters, piece.from, piece.to).toUpperCase();
     await openSearch(page);
     await program(page, 'blastn');
     await openFiles(page, 'query', [{ name: 'query.fa', text: record('q1', query, 70) }]);
@@ -789,23 +796,24 @@ test.describe('engine build', () => {
     let pieces = parseFasta(file.text).map((piece) => ({ ...parseHeader(piece.header), letters: piece.letters }));
     expect(pieces.map((p) => [p.id, p.from, p.to].join(' ')).sort()).toEqual(hits.map((h) => [h[1], ...span(h[8]!, h[9]!)].join(' ')).sort());
     for (const piece of pieces) {
-      expect(piece.letters, `${piece.id} record ${piece.k}`).toBe(slice(records[piece.k - 1]!.letters, piece.from, piece.to));
+      expect(piece.letters, `${piece.id} record ${piece.k}`).toBe(saves(piece));
     }
     const forward = pieces.find((p) => p.k === 1)!;
     const reverse = pieces.find((p) => p.k === 2)!;
     expect(forward.strand).toBe('plus');
     expect(reverse.strand).toBe('minus');
     // The right record of the two with the ID "dup": the query's letters, forward and reverse-complemented.
-    expect(query).toContain(forward.letters.toUpperCase());
-    expect(query).toContain(reverseComplement(reverse.letters).toUpperCase());
+    expect(query).toContain(forward.letters);
+    expect(query).toContain(reverseComplement(reverse.letters));
 
-    // With flanks of 10: the lower-case letters of the file come with the first record's hit.
+    // With flanks of 10: the letters beside the hits, those of the first record lower case in the file.
     await page.getByTestId('extract-flank-left').fill('10');
     await page.getByTestId('extract-flank-right').fill('10');
     file = await saved(page, 'extract-download');
     pieces = parseFasta(file.text).map((piece) => ({ ...parseHeader(piece.header), letters: piece.letters }));
-    for (const piece of pieces) expect(piece.letters).toBe(slice(records[piece.k - 1]!.letters, piece.from, piece.to));
-    expect(pieces.find((p) => p.k === 1)!.letters).toMatch(/[acgt]{10}$/);
+    for (const piece of pieces) expect(piece.letters).toBe(saves(piece));
+    const flanked = pieces.find((p) => p.k === 1)!;
+    expect([flanked.from, flanked.to]).toEqual([forward.from - 10, forward.to + 10]);
 
     // The aligned rows: the HSP records' rows, as the outfmt 0 section shows them (Query and Sbjct lines).
     file = await saved(page, 'extract-aligned');
@@ -832,7 +840,7 @@ test.describe('engine build', () => {
     const subjects = fileRecords(subjectFile.toString('utf8'));
     const hits = await outfmt6(page, 1);
     // The query that the results screen selects first: its rows.
-    const qid = (await page.getByTestId('query-list').locator('[aria-selected="true"]').getAttribute('data-testid'))!;
+    const qid = (await page.getByTestId('query-list').locator('[aria-pressed="true"]').getAttribute('data-testid'))!;
     const qIdx = Number(qid.replace('query-row-', ''));
     const ofQuery = hits.filter((h) => h[0] === queries[qIdx]!.id);
     expect(ofQuery.length).toBeGreaterThan(0);

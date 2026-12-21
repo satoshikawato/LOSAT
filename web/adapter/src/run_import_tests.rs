@@ -844,6 +844,50 @@ fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// The archive of a run that searches the strategy's own subjects lists them as the file has them
+/// (their ids, descriptors and letter coding), with `-parse_deflines` too, as NCBI's does: stream
+/// 4 of an argv of `-outfmt 11` and stream 13 of one without it are NCBI's `-outfmt 11`, and
+/// stream 3 NCBI's standard error (the rows `D.*` that name no `-query`).
+#[test]
+fn the_archive_holds_the_strategys_own_subjects() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let (mut rows, mut failed) = (0, Vec::new());
+    for line in table.lines() {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let args: Vec<&str> = cells
+            .get(2)
+            .map_or_else(Vec::new, |args| args.split(' ').collect());
+        if !cells[0].starts_with("D.") || args.contains(&"-query") {
+            continue;
+        }
+        rows += 1;
+        assert_eq!(args[2..4], ["-outfmt", "11"], "{line}");
+        let file = args[1].strip_prefix("{ss}/").unwrap();
+        let bytes = std::fs::read(format!("{}/ss/{file}", fixtures())).unwrap();
+        let handle = register_strategy(file, &bytes);
+        let (archive, diagnostics) = (frozen(cells[4]), frozen(cells[5]));
+        for (own, place) in [(&args[2..], STREAM_CUSTOM), (&args[4..], STREAM_ARCHIVE)] {
+            let words = [&[cells[1], args[0], file][..], own].concat();
+            let streams =
+                run_imported(&words, b"", b"").unwrap_or_else(|error| panic!("{words:?}: {error}"));
+            let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
+            if stream(place) != archive {
+                failed.push(format!("{words:?}: stream {place} is NCBI's -outfmt 11"));
+            }
+            if stream(STREAM_DIAGNOSTICS) != diagnostics {
+                let stderr = String::from_utf8_lossy(stream(STREAM_DIAGNOSTICS));
+                failed.push(format!("{words:?}: stream 3 is NCBI's: {stderr}"));
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert_eq!(
+        rows, 15,
+        "the rows D.<program>.<sub.pd, subown or subown.pd>"
+    );
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// The import's warnings are the first lines of stream 3, and come there once, also where the
 /// run's formats are searched in two groups (a strategy of `-max_target_seqs 1000`, whose size
 /// outfmt 0 alone keeps): each group's search posts them, and the archive of the one that writes

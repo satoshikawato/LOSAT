@@ -5,11 +5,12 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex, UnavailableError } from 'losat';
 import { isFileReadError, isUnavailable, type ProgramDescription, type StartResult } from 'losat/ports';
-import { Availability, failureSentence, SUPPORT_STATUS, unavailableOf, withRemedy } from '../../src/application/availability';
+import { Availability, failureSentence, unavailableOf, withRemedy } from '../../src/application/availability';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { SearchDraft, type DraftSource } from '../../src/application/draft';
 import { ExampleLoader } from '../../src/application/examples';
 import { exampleById } from '../../src/domain/examples';
+import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeFileDownloader, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
@@ -391,7 +392,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
       const availability = new Availability({ draft, dataWorkerEnded: never });
       const downloader = new FakeFileDownloader({ [SIXTEEN_S.url]: SET, [ITS.url]: SET });
       const store = new MemoryExampleStore({ persistent: true, now: () => Date.UTC(2026, 10, 19) });
-      const examples = new ExampleLoader({ downloader, store, draft, availability });
+      const examples = new ExampleLoader({ bundled: async () => SMALL_EXAMPLES, downloader, store, draft, availability });
       draft.setPaste('query', '>q\nACGT\n');
       draft.setPaste('subject', '>s\nACGT\n');
       await draft.idle();
@@ -487,7 +488,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     const { fail, draft } = await pastedWhileUnavailable();
     const availability = new Availability({ draft, dataWorkerEnded: never });
     const downloader = new FakeFileDownloader({});
-    const examples = new ExampleLoader({ downloader, store: new MemoryExampleStore({ persistent: true, now: () => 0 }), draft, availability });
+    const examples = new ExampleLoader({ bundled: async () => SMALL_EXAMPLES, downloader, store: new MemoryExampleStore({ persistent: true, now: () => 0 }), draft, availability });
     examples.load('refseq-16s-bacteria');
     await examples.idle();
     expect(examples.state.get().load).toEqual({
@@ -524,6 +525,15 @@ describe('the remedy', () => {
     );
   });
 
+  it('comes after a first step that costs nothing, when there is one', () => {
+    expect(withRemedy('It could not be loaded', false, 'Press it again.')).toBe(
+      'It could not be loaded. Press it again. If that does not help, reload the page.',
+    );
+    expect(withRemedy('It could not be loaded', true, 'Press it again.')).toBe(
+      'It could not be loaded. Press it again. If that does not help, reload the page; the results of this session are then lost.',
+    );
+  });
+
   it('is given only for a part of LOSAT that is unavailable, also after the error crossed a worker', () => {
     const crossed = new Error(SERIAL);
     crossed.name = 'UnavailableError';
@@ -548,30 +558,26 @@ describe('the remedy', () => {
   });
 });
 
-// The code of the Results tab, of the tool tabs and of the support status loads apart from the page's first code
-// (AppView, composition.ts): a part that could not be loaded is said on the page, and refuses nothing else.
+// The code of the Results tab and of the tool tabs loads apart from the page's first code (AppView): a part that could
+// not be loaded is said on the page, and refuses nothing else.
 describe('a part of the page whose code could not be loaded', () => {
   const never = new Promise<Error>(() => undefined);
 
   it('is said once, until it loads, apart from what of LOSAT is unavailable', async () => {
     const { draft } = setup({ index: true });
     const availability = new Availability({ draft, dataWorkerEnded: never });
-    availability.partMissing({ name: 'The makeblastdb tab' });
-    availability.partMissing({ name: 'The Results tab' });
-    availability.partMissing({ name: 'The makeblastdb tab' });
+    availability.partMissing('The makeblastdb tab');
+    availability.partMissing('The Results tab');
+    availability.partMissing('The makeblastdb tab');
     expect(availability.state.get()).toEqual({ missingPart: 'The makeblastdb tab could not be loaded.' });
     draft.setPaste('query', '>q\nACGT\n');
     await draft.idle();
     // An Example reads `problem` only: a missing tab does not refuse it.
     expect(availability.state.get()).toEqual({ problem: SERIAL, missingPart: 'The makeblastdb tab could not be loaded.' });
     draft.removeSource('query', 'paste');
-    availability.partLoaded({ name: 'The makeblastdb tab' });
+    availability.partLoaded('The makeblastdb tab');
     expect(availability.state.get()).toEqual({ missingPart: 'The Results tab could not be loaded.' });
-    availability.partLoaded({ name: 'The Results tab' });
-    // A part that the rest works without says so: the support status, which the page loads with SUPPORT_STATUS (composition.ts).
-    availability.partMissing(SUPPORT_STATUS);
-    expect(availability.state.get()).toEqual({ missingPart: 'The support status of runs could not be loaded; results show without it.' });
-    availability.partLoaded(SUPPORT_STATUS);
+    availability.partLoaded('The Results tab');
     expect(availability.state.get()).toEqual({});
   });
 });

@@ -58,6 +58,8 @@ export interface ToolForm {
   unavailable(): string | undefined;
   /** Whether the form holds inputs or files that a reload would lose. */
   holdsInputs(): boolean;
+  /** Whether options, Additional options or a name of the form differ from those of a new form. */
+  holdsOptions(): boolean;
 }
 
 export interface ToolDraftCoreDeps {
@@ -137,6 +139,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
 
   /** Whether the form holds inputs or files that a reload would lose. */
   abstract holdsInputs(state?: S): boolean;
+
+  /** Whether options, Additional options or a name of the form differ from those of a new form. */
+  abstract holdsOptions(state?: S): boolean;
 
   /** The inflated session files that the draft's inputs hold (held while a submit builds its runs). */
   protected heldTokens?(state: S): readonly string[];

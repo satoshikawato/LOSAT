@@ -12,7 +12,7 @@
 //   finds it kept, instead of downloading it too, or of losing it when the first one fails and deletes what is incomplete.
 import { failureName, isInstanceOf } from 'losat/domain';
 import { sha256Hex } from 'losat';
-import { isNamedByContent, parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release, type ReleaseFile } from '../../domain/release';
+import { headersOf, isNamedByContent, parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release, type ReleaseFile } from '../../domain/release';
 import type { DownloadProgress, KeepOptions, Outcome, ReleaseFailure, ReleasePort } from '../../ports/release';
 import { isStorageFull } from '../data/block-store';
 import { keptFile, keptList, keptReleases, newPin, PIN_CACHE, PIN_PATH, pinnedRelease, readPin, releaseCacheName } from '../service-worker/release-caches';
@@ -30,12 +30,6 @@ const IN_FLIGHT = 4;
 const ALONE_BYTES = 1024 * 1024;
 /** How long the service worker may take to start after it is registered. */
 const WORKER_START_MS = 30_000;
-/**
- * The headers of an answer that do not hold for its stored copy: those of the transfer, as the copy is the decompressed
- * file, and Vary, which could keep a cache from storing or finding it. The others stay: with COOP, COEP and the CSP the
- * page opens from the cache as it does from the site.
- */
-const TRANSFER_HEADERS: readonly string[] = ['Content-Encoding', 'Content-Length', 'Transfer-Encoding', 'Vary'];
 
 /** The part of the Web Locks API used here. */
 export interface ReleaseLocks {
@@ -260,7 +254,7 @@ export class ReleaseStore implements ReleasePort {
       signal?.throwIfAborted();
       const kept = from === undefined ? undefined : await keptFile(caches, from, file.path);
       if (kept === undefined) downloads.push(file);
-      else await cache.put(file.path, kept);
+      else await cache.put(file.path, storedCopy(release, file, kept.body, kept));
     }
 
     const left = downloads.reduce((sum, file) => sum + file.size, 0);
@@ -271,7 +265,7 @@ export class ReleaseStore implements ReleasePort {
       onProgress?.({ ...progress } satisfies DownloadProgress);
     };
     count(0);
-    const store = async (file: ReleaseFile, stop: AbortSignal) => cache.put(file.path, await this.download(file, stop, count));
+    const store = async (file: ReleaseFile, stop: AbortSignal) => cache.put(file.path, await this.download(release, file, stop, count));
     await inTurns(downloads.filter((file) => file.size < ALONE_BYTES), IN_FLIGHT, signal, store);
     await inTurns(downloads.filter((file) => file.size >= ALONE_BYTES), 1, signal, store);
 
@@ -279,7 +273,7 @@ export class ReleaseStore implements ReleasePort {
   }
 
   /** The file as the release lists it, to be stored. `count` is told the bytes that arrive, and takes them back when they were not the file's. */
-  private async download(file: ReleaseFile, signal: AbortSignal, count: (bytes: number) => void): Promise<Response> {
+  private async download(release: Release, file: ReleaseFile, signal: AbortSignal, count: (bytes: number) => void): Promise<Response> {
     // A name without a digest: the browser's HTTP cache and the service worker may hold another release's file under it,
     // so the site is asked past both. The others come from the HTTP cache where the page has just loaded them, and are
     // asked for once more past it when that has something else, such as an answer "not found" that it kept.
@@ -287,7 +281,7 @@ export class ReleaseStore implements ReleasePort {
     for (const mode of modes) {
       let counted = 0;
       const copy = await this.request(file.path, mode, signal, (response, arrived) =>
-        checkedCopy(file, response, (bytes) => {
+        checkedCopy(release, file, response, (bytes) => {
           arrived();
           counted += bytes;
           count(bytes);
@@ -379,7 +373,7 @@ async function missingFiles(caches: CacheStorage, release: Release): Promise<Mis
  * The answer of the site as a copy to be stored, or undefined when it is not `file`: it is missing, or it has another
  * size or SHA-256. Holds the file once in memory: its size is known.
  */
-async function checkedCopy(file: ReleaseFile, response: Response, count: (bytes: number) => void): Promise<Response | undefined> {
+async function checkedCopy(release: Release, file: ReleaseFile, response: Response, count: (bytes: number) => void): Promise<Response | undefined> {
   if (response.status === 404 || response.status === 410) return undefined;
   if (!response.ok) throw new Failure('network');
   const bytes = new Uint8Array(file.size);
@@ -397,9 +391,20 @@ async function checkedCopy(file: ReleaseFile, response: Response, count: (bytes:
     count(value.byteLength);
   }
   if (length !== file.size || (await sha256Hex(bytes)) !== file.sha256) return undefined;
-  const headers = new Headers(response.headers);
-  for (const name of TRANSFER_HEADERS) headers.delete(name);
-  return new Response(bytes, { headers });
+  return storedCopy(release, file, bytes, response);
+}
+
+/**
+ * What is stored of `file`: its bytes, with the type that `answer` has and the headers that the release gives it, so that
+ * with COOP, COEP and the CSP the page opens from the cache as it does from the site. The other headers of `answer` are
+ * those of its transfer, or of the time when it was made: a file that two releases share comes from the cache of the older
+ * one, or from the browser's HTTP cache, and either has the headers of then.
+ */
+function storedCopy(release: Release, { path }: ReleaseFile, body: BodyInit | null, answer: Response): Response {
+  const headers = new Headers(headersOf(release.headers, path));
+  const type = answer.headers.get('Content-Type');
+  if (type !== null && !headers.has('Content-Type')) headers.set('Content-Type', type);
+  return new Response(body, { headers });
 }
 
 /** Does `work` on every item, `width` at a time. The first failure ends the others, and is thrown once they have ended. */

@@ -1,18 +1,20 @@
 // The list of a release (src/domain/release.ts) of a built site: how it is made (the plugin of release.ts) and how it is
 // checked, by the build itself and by web/tools/check_web_dist.mjs, both with releaseErrors. The tools run without
-// node_modules, so this module imports only Node's own modules and the application's domain.
+// node_modules, so this module and headers.ts import only Node's own modules and the application's domain.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RELEASE_FORMAT, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release, type ReleaseFile } from '../src/domain/release.ts';
+import { RELEASE_FORMAT, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type HeaderRule, type Release, type ReleaseFile } from '../src/domain/release.ts';
+import { parseHeadersFile } from './headers.ts';
 
 const INDEX = 'index.html';
 const LIST = RELEASE_LIST_PATH.slice(1);
+const HEADERS = '_headers';
 /**
- * The files of a built site that belong to no release: the host's own configuration, which it does not serve, the
- * service worker, which serves every release, and the list itself.
+ * The files of a built site that a release does not list: the host's own configuration, which it does not serve and whose
+ * rules the release has by themselves, the service worker, which serves every release, and the list itself.
  */
-export const OUTSIDE_THE_LIST: readonly string[] = ['_headers', SERVICE_WORKER_PATH.slice(1), LIST];
+export const OUTSIDE_THE_LIST: readonly string[] = [HEADERS, SERVICE_WORKER_PATH.slice(1), LIST];
 
 export interface SiteFile {
   readonly abs: string;
@@ -57,14 +59,21 @@ function withReleaseId(html: string, id: string): string {
   return html.replace(META, `$1${id}$3`);
 }
 
+/** The rules of the site's `_headers`, in its order. */
+function headerRules(dist: string): HeaderRule[] {
+  const path = join(dist, HEADERS);
+  return existsSync(path) ? [...parseHeadersFile(readFileSync(path, 'utf8'))] : [];
+}
+
 /**
- * The id of a release: the first 16 hex digits of the SHA-256 of the JSON of its files, in the order of the list, with
- * index.html as it is before the id is put into it (`page`).
+ * The id of a release: the first 16 hex digits of the SHA-256 of the JSON of its files, in the order of the list and with
+ * index.html as it is before the id is put into it (`page`), and of its headers: a site that changes only these, such as
+ * its CSP, is another release, or no browser that keeps one would get them.
  */
-function releaseId(files: readonly ReleaseFile[], page: string): string {
+function releaseId(files: readonly ReleaseFile[], headers: readonly HeaderRule[], page: string): string {
   const bytes = Buffer.from(withReleaseId(page, ''));
-  const listed = files.map((file) => (file.path === '/' ? { path: '/', sha256: sha256Hex(bytes), size: bytes.length } : file));
-  return sha256Hex(JSON.stringify(listed)).slice(0, 16);
+  const inId = files.map((file) => (file.path === '/' ? { path: '/', sha256: sha256Hex(bytes), size: bytes.length } : file));
+  return sha256Hex(JSON.stringify({ files: inId, headers })).slice(0, 16);
 }
 
 /** The files of the built site in `dist` that its release lists, sorted by path. */
@@ -79,9 +88,10 @@ function listed(dist: string): ReleaseFile[] {
 export function writeRelease(dist: string, version: string): Release {
   const index = join(dist, INDEX);
   const page = readFileSync(index, 'utf8');
-  const id = releaseId(listed(dist), page);
+  const headers = headerRules(dist);
+  const id = releaseId(listed(dist), headers, page);
   writeFileSync(index, withReleaseId(page, id));
-  const release: Release = { format: RELEASE_FORMAT, id, version, files: listed(dist) };
+  const release: Release = { format: RELEASE_FORMAT, id, version, files: listed(dist), headers };
   writeFileSync(join(dist, LIST), `${JSON.stringify(release, null, 1)}\n`);
   return release;
 }
@@ -92,8 +102,8 @@ function isObject<T>(value: T): value is T & object {
 
 /**
  * What is wrong with the release of the site in `dist` (nothing: []): release.json lists exactly the site's files but
- * those of OUTSIDE_THE_LIST, each with its SHA-256 and size, and its id is the one that follows from them and that
- * index.html names.
+ * those of OUTSIDE_THE_LIST, each with its SHA-256 and size, and the rules of its `_headers`, and its id is the one that
+ * follows from them and that index.html names.
  */
 export function releaseErrors(dist: string): string[] {
   const path = join(dist, LIST);
@@ -125,14 +135,21 @@ export function releaseErrors(dist: string): string[] {
   }
   const inList = new Set(names);
   for (const file of found) if (!inList.has(file.path)) errors.push(`${file.path} is missing from ${LIST}`);
+  let headers: HeaderRule[];
+  try {
+    headers = headerRules(dist);
+  } catch (error) {
+    return [...errors, `${HEADERS} cannot be read: ${String(error)}`];
+  }
+  if (JSON.stringify(release.headers) !== JSON.stringify(headers)) errors.push(`${LIST} has other headers than ${HEADERS}`);
 
   const index = join(dist, INDEX);
   if (!existsSync(index)) return errors;
   const page = readFileSync(index, 'utf8');
   const named = releaseOfPage(page);
   if (named === undefined) return [...errors, `${INDEX} has no <meta name="${RELEASE_META}">, which names its release`];
-  const id = releaseId(found, page);
-  if (release.id !== id) errors.push(`${LIST} has the id ${JSON.stringify(release.id)}, but the site's files give ${id}`);
+  const id = releaseId(found, headers, page);
+  if (release.id !== id) errors.push(`${LIST} has the id ${JSON.stringify(release.id)}, but the site's files and headers give ${id}`);
   if (named !== release.id) errors.push(`${INDEX} names the release ${JSON.stringify(named)}, and ${LIST} ${JSON.stringify(release.id)}`);
   return errors;
 }

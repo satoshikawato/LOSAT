@@ -18,7 +18,7 @@ import {
 } from 'vue';
 import type { Analytics } from '../application/analytics';
 import { holdsResults, type Attention } from '../application/attention';
-import { withRemedy, type Availability, type PagePart } from '../application/availability';
+import { withRemedy, type Availability } from '../application/availability';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { SearchDraft } from '../application/draft';
@@ -89,7 +89,7 @@ const TOOL_TABS = [
  */
 function lazyPanel<T extends Component>(tab: MainTab, loader: () => Promise<{ default: T }>) {
   const label = [...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label;
-  const part: PagePart = { name: `The ${label} tab` };
+  const part = `The ${label} tab`;
   // The panel's place (its id, role and label, which the tab points to), with `content` only.
   const place = (content: () => VNodeArrayChildren) =>
     defineComponent({
@@ -126,6 +126,8 @@ const state = useStore(props.coordinator.state);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
 const releaseState = useStore(props.releases.state);
+/** Whether runs hold results, which a reload loses. */
+const resultsHeld = computed(() => state.value.runs.some(holdsResults));
 /**
  * What of LOSAT could not be loaded or stopped, else a part of the page whose code could not be loaded, and the remedy,
  * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results of this session, which the page
@@ -134,7 +136,7 @@ const releaseState = useStore(props.releases.state);
 const unavailable = computed(() => {
   const { problem, missingPart } = availabilityState.value;
   const message = problem ?? missingPart;
-  return message === undefined ? undefined : withRemedy(message, state.value.runs.some(holdsResults));
+  return message === undefined ? undefined : withRemedy(message, resultsHeld.value);
 });
 type ToolTab = Exclude<MainTab, 'search' | 'results'>;
 type TopTab = 'search' | 'results' | 'tools';
@@ -449,15 +451,13 @@ const keep = (event: DragEvent) => {
   if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
 };
 /**
- * After the page's first paint, the code of the Results tab, of the tool panels and the table of supported option
- * sets loads, and the tool panels go into the page: the first code is smaller, and the first visit of a tab shows it
- * at once.
+ * After the page's first paint, the code of the Results tab and of the tool panels loads, and the tool panels go into
+ * the page: the first code is smaller, and the first visit of a tab shows it at once.
  */
 function warmUp(): void {
   if (unmounted) return;
   toolPanelsMounted.value = true;
   resultsLazy.load().catch(() => undefined);
-  props.results.preload();
 }
 onMounted(() => {
   requestAnimationFrame(() => setTimeout(warmUp, 0));
@@ -519,6 +519,7 @@ onUnmounted(() => {
         :aria-labelledby="MAIN_TABS[0].id"
         :draft="draft"
         :examples="examples"
+        :results-held="resultsHeld"
         :counts="counts"
         :subject-database="subjectDatabase"
         :attention="attention"

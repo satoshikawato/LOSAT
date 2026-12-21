@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // "Example" under the mode tabs (line WF-2, docs/web/fetch_design.md §9): a button per set of the
-// mode, each with its in-place sentence: what pressing it sends ("Downloads 8.0 MB from
+// mode, each with its in-place sentence: that it needs no download ("6 sequences, no download", the
+// small example, which is part of the site); or what pressing it sends ("Downloads 8.0 MB from
 // ftp.ncbi.nlm.nih.gov"), or the copy saved in this browser with "Save to folder…" (or
 // "Download", line WF-3) and Delete, or the download's progress with Cancel; until the storage
 // has looked the set up, that it looks for a saved copy. The rest waits
@@ -9,19 +10,39 @@
 // keeps the focus (WA2-AX-04).
 import { computed, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import type { ProgramId } from 'losat/domain';
-import type { ExampleLoader } from '../application/examples';
-import { exampleById, exampleHost, exampleQuerySources, examplesFor, type ExampleId, type ExampleSet } from '../domain/examples';
-import { answerBox, boxHeight, type AnswerBox } from './answer-box';
+import { failedSentence, type ExampleLoader } from '../application/examples';
+import {
+  exampleById,
+  exampleHost,
+  exampleName,
+  exampleQuerySources,
+  examplesFor,
+  exampleTerms,
+  type DownloadExample,
+  type ExampleId,
+  type ExampleSet,
+} from '../domain/examples';
+import { answerBox, heldBox, type AnswerBox } from './answer-box';
 import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
 import LosatLoader from './LosatLoader.vue';
 import { useStore } from './useStore';
 
-const props = defineProps<{ examples: ExampleLoader; program: ProgramId }>();
+const props = defineProps<{
+  examples: ExampleLoader;
+  program: ProgramId;
+  /** Whether runs hold results, which a reload loses. */
+  resultsHeld: boolean;
+}>();
 const state = useStore(props.examples.state);
 const sets = computed(() => examplesFor(props.program));
 const load = computed(() => state.value.load);
+/** What the line says of a load that failed; undefined while none did. */
+const failed = computed(() => {
+  const progress = load.value?.progress;
+  return progress?.state === 'failed' ? failedSentence(progress, props.resultsHeld) : undefined;
+});
 /** A note on a set of this mode. */
 const note = computed(() => (sets.value.some((set) => set.id === state.value.note?.id) ? state.value.note : undefined));
 
@@ -33,13 +54,14 @@ watch(
 
 const help = computed(
   () =>
-    'Example puts a query in the query box and a public set in the subject list. It asks only for the file named, ' +
-    'from the site named, and keeps the file in this browser: the next time, it is read from there without a request. ' +
+    'Example puts a query in the query box and a public set in the subject list. The small example comes with this page. ' +
+    'Any other asks only for the file named, from the site named, and keeps the file in this browser: the next time, it is ' +
+    'read from there without a request. ' +
     (props.examples.copyTo === undefined
       ? ''
       : `${props.examples.copyTo === 'folder' ? 'Save to folder…' : 'Download'} writes that file outside this browser's storage, ` +
         'which clearing the site data empties; "Open FASTA files…" opens it again. ') +
-    sets.value.map((set) => `${set.label}: ${set.provenance}`).join(' ') +
+    [...sets.value.map((set) => `${set.label}: ${set.provenance}`), ...exampleTerms(props.program)].join(' ') +
     querySources(exampleQuerySources(props.program)),
 );
 
@@ -53,16 +75,16 @@ function querySources(sources: readonly string[]): string {
  * it looks for a saved copy, which is true whether one is found or not: drawn as "nothing saved", a saved set read
  * "Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov" without Delete for as long as the browser took to open its storage after a
  * page load, as the counts line did. Only the set's button comes before the sentence, and it always does, so no place is
- * kept meanwhile (CountsLine.vue, kept): Save and Delete come after the words.
+ * kept meanwhile (CountsLine.vue, kept): Save and Delete come after the words. A set that is part of the site has no copy.
  */
-const lookedUp = (set: ExampleSet) => state.value.saved[set.id] !== undefined;
+const lookedUp = (set: ExampleSet) => set.kind === 'bundled' || state.value.saved[set.id] !== undefined;
 /**
  * This tab's Delete of the set's copy runs: the copy in the state is the one before the Delete, which the line neither
  * opens nor offers (Save, Delete) until the store has answered (review r3 L2 of #2023; dev said "Opening the saved copy…"
  * of it when the set was pressed meanwhile). The set's button cannot be pressed meanwhile: pressed, it showed "Deleting
  * the saved copy…" with Cancel, which stopped the press but not the Delete (review r4 L1 of #2023).
  */
-const deleting = (set: ExampleSet) => state.value.deleting[set.id] === true;
+const deleting = (set: ExampleSet) => set.kind === 'download' && state.value.deleting[set.id] === true;
 /** The row shows the storage's answer for the set: looked up, and no Delete of it running. */
 const answered = (set: ExampleSet) => lookedUp(set) && !deleting(set);
 
@@ -84,6 +106,9 @@ function sentence(set: ExampleSet): string {
     case 'asking':
     case 'inflating':
       return 'Waiting for LOSAT…';
+  }
+  if (set.kind === 'bundled') return `${set.sequences} sequences, no download`;
+  switch (progress?.state) {
     case 'downloading':
       if (progress.bytes === 0 && progress.total === undefined) return `Downloading from ${exampleHost(set)}…`;
       return `Downloading ${formatBytes(progress.bytes)}${progress.total === undefined ? '' : ` of ${formatBytes(progress.total)}`} from ${exampleHost(set)}…`;
@@ -108,13 +133,19 @@ const busy = (set: ExampleSet) => {
 };
 const copying = (set: ExampleSet) => state.value.copying === set.id || undefined;
 
+/** The row rests on an answer: the storage's for the set, with no load and no Delete of it running. */
+const rests = (set: ExampleSet) => answered(set) && !busy(set);
+
 /**
- * The height of each set's last drawn answer, kept as the row's least height while its Delete runs, as the counts line
- * keeps its box (CountsLine.vue, kept): at 390 px a saved set's row ("Saved in this browser (…)", Save to folder…, Delete)
- * wraps to two or three rows and "Deleting the saved copy…" takes one, so the rows below rose at the Delete and fell back
- * at its answer. Taken as the row leaves its answer, before it is drawn again: the page still holds the answer. The height
- * holds at the page width it was taken at: a page resized while the Delete runs gives the row its own height (answer-box.ts,
- * boxHeight; review r4 L2 of #2023).
+ * The box of each row that waits for its next answer (answer-box.ts): from its answer's box on, it only grows until the
+ * next answer is drawn. The words of a load or a Delete come and go in a moment, some shorter and some longer than the
+ * answers around them. Drawn each with its own box, they moved what the user was looking at at every step (dev,
+ * 2026-12-21): at 412 px "Waiting for LOSAT…", "Saving in this browser…" and "Deleting the saved copy…" went up beside
+ * the set's button and the next words came back down, and the rows below rose and fell; at 520 and 600 px the whole list,
+ * as wide as its longest row, went up beside "Example" and fell back under it; at 1280 px the "?" after the list went
+ * to and fro. Taken as the row leaves each state, before it is drawn again: the page still holds that state. The box
+ * holds at the page width it was taken at: a page resized meanwhile gives the row its own (heldBox; review r4 L2 of
+ * #2023).
  */
 const rows: Partial<Record<ExampleId, HTMLElement>> = {};
 function keepRow(id: ExampleId, element: unknown): void {
@@ -123,29 +154,37 @@ function keepRow(id: ExampleId, element: unknown): void {
 }
 const kept = ref<Partial<Record<ExampleId, AnswerBox>>>({});
 watch(
-  () => sets.value.filter(answered).map((set) => set.id),
+  () => sets.value.map((set) => ({ id: set.id, rests: rests(set), words: sentence(set) })),
   (now, before) => {
-    for (const set of sets.value) {
-      const row = rows[set.id];
-      if (before.includes(set.id) && !now.includes(set.id) && row !== undefined) kept.value = { ...kept.value, [set.id]: answerBox(row) };
+    const boxes: Partial<Record<ExampleId, AnswerBox>> = {};
+    for (const { id, rests: resting, words } of now) {
+      if (resting) continue;
+      const was = before.find((state) => state.id === id);
+      const row = rows[id];
+      const left = was !== undefined && (was.rests || was.words !== words);
+      const box = left && row !== undefined ? answerBox(row, kept.value[id]) : kept.value[id];
+      if (box !== undefined) boxes[id] = box;
     }
+    kept.value = boxes;
   },
 );
-/** A row's least height: its last answer's while it waits for the next (none while busy: a load draws its own rows). */
-function keptHeight(set: ExampleSet): { minHeight: string } | undefined {
-  const height = answered(set) || busy(set) ? undefined : boxHeight(kept.value[set.id]);
-  return height === undefined ? undefined : { minHeight: `${height}px` };
+/** The box that a row keeps while it waits for its next answer. */
+const keptBox = (set: ExampleSet): AnswerBox | undefined => heldBox(kept.value[set.id]);
+/** A row's least height and width, from keptBox. */
+function keptSize(set: ExampleSet): { minHeight: string; minWidth: string } | undefined {
+  const box = keptBox(set);
+  return box && { minHeight: `${box.height}px`, minWidth: `${box.width}px` };
 }
 
 // A set put into the inputs, and a load that failed, are told (with the note on the set, if any).
 watch(
   () => state.value.loaded,
   (loaded) => {
-    if (loaded !== undefined) announce(`Example ${exampleById(loaded.id).label} loaded. ${note.value?.id === loaded.id ? note.value.text : ''}`);
+    if (loaded !== undefined) announce(`${exampleName(exampleById(loaded.id))} loaded. ${note.value?.id === loaded.id ? note.value.text : ''}`);
   },
 );
-watch(load, (now) => {
-  if (now?.progress.state === 'failed') announce(now.progress.message, 'alert');
+watch(load, () => {
+  if (failed.value !== undefined) announce(failed.value, 'alert');
 });
 
 const buttons: Partial<Record<ExampleId, HTMLButtonElement>> = {};
@@ -173,10 +212,10 @@ onUpdated(() => {
   if (focusedSet !== undefined && (active === null || active === document.body)) buttons[focusedSet as ExampleId]?.focus();
   focusedSet = undefined;
 });
-function save(set: ExampleSet): void {
+function save(set: DownloadExample): void {
   if (state.value.copying !== set.id) props.examples.saveCopy(set.id);
 }
-function remove(set: ExampleSet): void {
+function remove(set: DownloadExample): void {
   if (state.value.copying !== set.id) void props.examples.delete(set.id);
 }
 </script>
@@ -190,7 +229,7 @@ function remove(set: ExampleSet): void {
           v-for="set in sets"
           :key="set.id"
           :ref="(element) => keepRow(set.id, element)"
-          :style="keptHeight(set)"
+          :style="keptSize(set)"
           :data-testid="`example-${set.id}-row`"
           :data-example-set="set.id"
         >
@@ -203,44 +242,44 @@ function remove(set: ExampleSet): void {
           >
             {{ set.label }}
           </button>
-          <span class="hint" :data-testid="`example-${set.id}-note`"><LosatLoader v-if="busy(set) || !answered(set)" />{{ sentence(set) }}</span>
-          <button
-            v-if="busy(set)"
-            type="button"
-            class="link"
-            :data-testid="`example-${set.id}-cancel`"
-            @click="examples.cancel()"
-          >
-            Cancel
-          </button>
-          <template v-else-if="answered(set) && state.saved[set.id]">
+          <span class="example-answer" :class="{ 'own-row': keptBox(set)?.ownRow }">
+            <span class="hint" :data-testid="`example-${set.id}-note`"><LosatLoader v-if="busy(set) || !answered(set)" />{{ sentence(set) }}</span>
             <button
-              v-if="examples.copyTo"
+              v-if="busy(set)"
               type="button"
               class="link"
-              :aria-disabled="copying(set)"
-              :data-testid="`example-${set.id}-save`"
-              @click="save(set)"
+              :data-testid="`example-${set.id}-cancel`"
+              @click="examples.cancel()"
             >
-              {{ examples.copyTo === 'folder' ? 'Save to folder…' : 'Download' }}
+              Cancel
             </button>
-            <button
-              type="button"
-              class="link"
-              :aria-disabled="copying(set)"
-              :data-testid="`example-${set.id}-delete`"
-              @click="remove(set)"
-            >
-              Delete
-            </button>
-          </template>
+            <template v-else-if="set.kind === 'download' && answered(set) && state.saved[set.id]">
+              <button
+                v-if="examples.copyTo"
+                type="button"
+                class="link"
+                :aria-disabled="copying(set)"
+                :data-testid="`example-${set.id}-save`"
+                @click="save(set)"
+              >
+                {{ examples.copyTo === 'folder' ? 'Save to folder…' : 'Download' }}
+              </button>
+              <button
+                type="button"
+                class="link"
+                :aria-disabled="copying(set)"
+                :data-testid="`example-${set.id}-delete`"
+                @click="remove(set)"
+              >
+                Delete
+              </button>
+            </template>
+          </span>
         </li>
       </ul>
       <HelpTip id="example" label="About the examples" :text="help" />
     </div>
-    <p v-if="load?.progress.state === 'failed'" class="error" data-testid="example-error">
-      {{ load.progress.message }}
-    </p>
+    <p v-if="failed !== undefined" class="error" data-testid="example-error">{{ failed }}</p>
     <p v-if="note" class="muted" data-testid="example-note">{{ note.text }}</p>
   </div>
 </template>

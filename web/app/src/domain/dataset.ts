@@ -71,13 +71,14 @@ export function recordKey(record: RecordKey): RecordKey {
 }
 
 /**
- * The most bytes of text that one input of a run may hold (2,147,352,576): the engine takes an input as one allocation
- * (`losat_web2_alloc`, web/adapter/src/lib.rs), and in 32-bit WebAssembly one allocation, with the 64 KiB pages that the engine's
- * allocator adds for it, stays under 2^31 bytes. What fits depends on what the instance holds already: from 2^31 - 65,604 to
- * 2^31 - 100 bytes, measured 2026-12-21. Two pages less fit in every state. It counts the text itself: a compressed file's
- * inflated bytes, and the inputs that a run joins together.
+ * The most bytes of text that one input of a run may hold (2,145,386,496): the lower of two limits, measured 2026-12-21.
+ * - Chromium reads no more than 2^31 - 2 MiB of a file or a Blob at once ("The requested file could not be read ..." for one
+ *   byte more); Firefox and WebKit read 2^31 bytes.
+ * - The engine takes an input as one allocation (`losat_web2_alloc`, web/adapter/src/lib.rs), which in 32-bit WebAssembly stays
+ *   under 2^31 bytes with the 64 KiB pages that the allocator adds for it: 2^31 - 65,604 bytes fit whatever the instance holds.
+ * It counts the text itself: a compressed file's inflated bytes, and the inputs that a run joins together.
  */
-export const MAX_FASTA_BYTES = 2 ** 31 - 2 * 65_536;
+export const MAX_FASTA_BYTES = 2 ** 31 - 2 * 1024 * 1024;
 
 /** What an input over MAX_FASTA_BYTES holds, in the page's words: "This input holds " + this. */
 export const OVER_MAX_FASTA = `more than ${withUnit(Math.floor(MAX_FASTA_BYTES / 1e8) / 10, 'GB')} of text, the most that the browser can search as FASTA.`;

@@ -90,7 +90,7 @@ export class ReleaseUpdates {
   private refused = false;
   /** When the site last answered with its newest release. */
   private askedAt = Number.NEGATIVE_INFINITY;
-  /** The release that the user updated to, for the next visit: it is not offered again. */
+  /** The release that the user updated to in this tab: not offered again while a visit opens it. */
   private next: string | undefined;
   private download: AbortController | undefined;
 
@@ -116,7 +116,7 @@ export class ReleaseUpdates {
   async update(): Promise<void> {
     const { update } = this.state.get();
     if (update.kind !== 'available' && update.kind !== 'failed') return;
-    const offered: OfferedRelease = { release: update.release, bytes: update.bytes };
+    let offered: OfferedRelease = { release: update.release, bytes: update.bytes };
     const download = new AbortController();
     this.download = download;
     const { signal } = download;
@@ -130,10 +130,12 @@ export class ReleaseUpdates {
     const kept = await this.deps.releases.keep(release, {
       signal,
       onProgress: (progress) => {
-        if (!signal.aborted) this.set({ update: { kind: 'downloading', release: release.id, bytes: progress.total, progress } });
+        if (signal.aborted) return;
+        offered = { release: release.id, bytes: progress.total };
+        this.set({ update: { kind: 'downloading', ...offered, progress } });
       },
     });
-    if (!kept.ok) return this.notUpdated({ ...offered, release: release.id }, kept.why);
+    if (!kept.ok) return this.notUpdated(offered, kept.why);
 
     this.next = release.id;
     this.set({ offline: { kind: 'ready' } });
@@ -141,7 +143,6 @@ export class ReleaseUpdates {
     // A cancel that came too late: the user did not expect a reload any more, so the page asks.
     if (!signal.aborted && !this.deps.attention.state.get().workOpen) return this.leave(release.id);
     this.set({ update: { kind: 'downloaded', release: release.id } });
-    await this.cleanUp();
   }
 
   /** "Cancel", while an update downloads. */
@@ -171,7 +172,6 @@ export class ReleaseUpdates {
     await this.noRunIsPreparing();
     const hold = await held;
     if (!hold.ok) return this.notReady(hold.why);
-    await this.cleanUp();
     this.deps.page.onVisibilityChange((visible) => {
       if (visible && this.deps.now() - this.askedAt >= (this.deps.askEveryMs ?? HOUR_MS)) void this.check();
     });
@@ -191,9 +191,15 @@ export class ReleaseUpdates {
 
   private async checkOnce(): Promise<void> {
     const { releases } = this.deps;
+    // Here, and not right after an update, which would leave no time to a page that was opened from the release pinned
+    // until then: it holds that release only once its script runs (`begin`). A page that takes even longer loses the
+    // files that it loads later; it is offered the pinned release, which is here already and which a reload opens.
+    const deleted = await releases.cleanUp();
+    if (deleted.ok && deleted.value) this.deps.onStored?.();
     // Also where a release was kept before: the browser may have deleted the site's data since.
     const pinned = await releases.pinned();
     if (!pinned.ok) return this.notReady(pinned.why);
+    if (pinned.value !== this.next) this.next = undefined;
     this.set({ offline: pinned.value === undefined ? { kind: 'preparing', share: 0 } : { kind: 'ready' } });
 
     const latest = await releases.latest();
@@ -236,11 +242,6 @@ export class ReleaseUpdates {
   private leave(release: string): void {
     this.set({ update: { kind: 'reloading', release } });
     this.deps.attention.reload();
-  }
-
-  private async cleanUp(): Promise<void> {
-    const deleted = await this.deps.releases.cleanUp();
-    if (deleted.ok && deleted.value) this.deps.onStored?.();
   }
 
   private noRunIsPreparing(): Promise<void> {

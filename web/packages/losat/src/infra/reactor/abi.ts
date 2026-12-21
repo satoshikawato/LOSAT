@@ -6,17 +6,21 @@
 // Pointers and lengths are unsigned 32-bit values (ABI v2 §6). JavaScript receives a Wasm
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer
 // and length is converted with `>>> 0` before it is used as an offset into the memory.
-import type { FastaReader, FoundSubject, RecordKey, ShownIds } from '../../domain/dataset.js';
+import type { FastaReader, FoundSubject, RecordColumns, RecordKey, ShownIds } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { isPrintedKind } from '../../domain/run-files.js';
 import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import { FileReadError, type StartResult, type ToolValidation, type ValidationResult } from '../../ports/engine.js';
 import type { Compression } from '../../ports/inflate.js';
 import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
+import type { ReaderStop, ScanResponse } from '../../ports/scan.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
-export const ABI_VERSION = 20;
-/** Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end. */
+export const ABI_VERSION = 21;
+/**
+ * Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end; the
+ * records of register, register_inputs and scan_end go on stream 15.
+ */
 export const RESPONSE_STREAM = 2;
 /** Stream 5: the inflated bytes of inflate_chunk and inflate_end. */
 export const INFLATED_STREAM = 5;
@@ -50,6 +54,23 @@ export const PRINTED_STREAM = 11;
 export const TOOL_FILES_STREAM = 12;
 /** Stream 14: the letters of letters_chunk and letters_end, each `emit` a record's number (u32 LE), then letters of it (ABI v2 §5, version 20). */
 export const LETTERS_STREAM = 14;
+/**
+ * Stream 15: the records of scan_end, register and register_inputs as columns (ABI v2 §5, version 21). Each `emit` is one frame:
+ * its field (input * 16 + column, u32 LE), then the next values of that field (`RecordFrames`).
+ */
+export const RECORD_COLUMNS_STREAM = 15;
+/** The fields of an input's columns on stream 15: input 0 (the input of scan_end or register, the query of register_inputs) and input 1 (the subject of register_inputs). */
+const FIELDS_OF_INPUT = 16;
+const SUBJECT_FIELDS = FIELDS_OF_INPUT;
+const IDS = 0;
+const LENGTHS = 1;
+const HEADER_OFFSETS = 2;
+const SEQUENCE_OFFSETS = 3;
+const END_OFFSETS = 4;
+const COUNT_ENDS = 5;
+const COUNT_LETTERS = 6;
+const COUNT_VALUES = 7;
+const SHOWN_IDS = 8;
 /** The place "nowhere" in the signals of streams 9 and 10 (ABI v2 §5): TBLASTX's `-logfile ""` or `-logfile /dev/null`. */
 export const PLACE_NOWHERE = 0xffff_ffff;
 /**
@@ -218,11 +239,185 @@ export interface RegisteredInputs {
   readonly shownIds: ShownIds;
 }
 
-type RecordsResponse = {
+/** An input of the *register* and *inputs* responses (ABI v2 §9, version 21): its records are on stream 15. */
+type InputResponse = {
   handle: number;
-  records: Array<{ id: string; length: number; shown_id?: string | null }>;
+  record_count: unknown;
   reader_error?: string;
 };
+
+const LF = 0x0a;
+/** Decodes IDs as the engine wrote them: an ID that starts with U+FEFF keeps it. */
+const idDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
+/** Whether this host keeps a Float64Array's values in little-endian bytes, as the engine writes them (every browser's does). */
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
+/**
+ * The float64 values of little-endian bytes. A copy that starts at a multiple of 8 bytes (a new buffer) is viewed as it is; else,
+ * or on a big-endian host, each value is read.
+ */
+export function float64Values(bytes: Uint8Array, littleEndian = LITTLE_ENDIAN): Float64Array {
+  const count = bytes.length / 8;
+  if (littleEndian && bytes.byteOffset % 8 === 0) return new Float64Array(bytes.buffer, bytes.byteOffset, count);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const values = new Float64Array(count);
+  for (let i = 0; i < count; i++) values[i] = view.getFloat64(8 * i, true);
+  return values;
+}
+
+/**
+ * The frames of stream 15 of one call (ABI v2 §5, version 21), copied as they come and kept by field. `keep` never throws, as it
+ * runs within the engine's call; a copy that the browser could not make, or a frame without its field, fails the answer when a
+ * field is taken. Taking a field checks its frames and forgets them; `checkTaken` refuses the fields that the answer has no use for.
+ */
+class RecordFrames {
+  private readonly fields = new Map<number, Uint8Array[]>();
+  /** Bytes of every frame, for the message of an answer that the browser could not hold. */
+  bytes = 0;
+  private unheld: { readonly cause: unknown } | undefined;
+  private short: number | undefined;
+
+  keep(frame: Uint8Array): void {
+    this.bytes += frame.length;
+    if (this.unheld !== undefined || this.short !== undefined) return;
+    if (frame.length < 4) {
+      this.short = frame.length;
+      return;
+    }
+    try {
+      const field = (frame[0]! | (frame[1]! << 8) | (frame[2]! << 16) | (frame[3]! << 24)) >>> 0;
+      // A new buffer: the values of a numeric frame start aligned for a Float64Array.
+      const values = frame.slice(4);
+      const frames = this.fields.get(field);
+      if (frames === undefined) this.fields.set(field, [values]);
+      else frames.push(values);
+    } catch (error) {
+      this.fields.clear();
+      this.unheld = { cause: error };
+    }
+  }
+
+  /** Throws why the frames are not all here: a copy that the browser could not make, or a frame without its field. */
+  private held(): void {
+    if (this.unheld !== undefined) {
+      throw new EngineAllocationError(`the browser could not hold the engine's answer of ${this.bytes} bytes of records`, { cause: this.unheld.cause });
+    }
+    if (this.short !== undefined) throw new EngineCallError(`the engine's answer has a frame of records of ${this.short} bytes, without its field`);
+  }
+
+  private take(field: number): Uint8Array[] {
+    this.held();
+    const frames = this.fields.get(field) ?? [];
+    this.fields.delete(field);
+    return frames;
+  }
+
+  /** The bytes of a field's values, its frames joined (a new buffer), and that each frame holds whole values of `size` bytes. */
+  private joined(field: number, size: number): Uint8Array {
+    const frames = this.take(field);
+    let length = 0;
+    for (const frame of frames) {
+      if (frame.length % size !== 0) throw new EngineCallError(`the engine's answer has a frame of field ${field} of ${frame.length} bytes, not whole values of ${size}`);
+      length += frame.length;
+    }
+    if (frames.length === 1) return frames[0]!;
+    const bytes = new Uint8Array(length);
+    let at = 0;
+    for (const frame of frames) {
+      bytes.set(frame, at);
+      at += frame.length;
+    }
+    return bytes;
+  }
+
+  /** The float64 values of a field; there must be `count` of them. */
+  numbers(field: number, count: number): Float64Array {
+    const values = float64Values(this.joined(field, 8));
+    if (values.length !== count) throw new EngineCallError(`the engine's answer has ${values.length} values of field ${field} for ${count} records`);
+    return values;
+  }
+
+  /** The bytes of a field; there must be `count` of them. */
+  letters(field: number, count: number): Uint8Array {
+    const bytes = this.joined(field, 1);
+    if (bytes.length !== count) throw new EngineCallError(`the engine's answer has ${bytes.length} values of field ${field}, not ${count}`);
+    return bytes;
+  }
+
+  /** The IDs of a field, each followed by LF in its frame; there must be `count` of them, or at most `count` where `upTo`. */
+  ids(field: number, count: number, upTo = false): string[] {
+    const parts: string[][] = [];
+    for (const frame of this.take(field)) {
+      if (frame[frame.length - 1] !== LF) throw new EngineCallError(`the engine's answer has a frame of IDs of field ${field} that does not end with LF`);
+      // A frame holds whole IDs, so no character spans two frames.
+      const ids = idDecoder.decode(frame).split('\n');
+      ids.pop();
+      parts.push(ids);
+    }
+    const ids = parts.length === 1 ? parts[0]! : parts.flat();
+    if (upTo ? ids.length > count : ids.length !== count) {
+      throw new EngineCallError(`the engine's answer has ${ids.length} IDs of field ${field} for ${count} records`);
+    }
+    return ids;
+  }
+
+  /** Refuses the fields that are left: the answer has no records for them. */
+  checkTaken(): void {
+    this.held();
+    for (const field of this.fields.keys()) throw new EngineCallError(`the engine's answer has values of field ${field}, which has no records`);
+  }
+}
+
+/** The number of records of an input of an answer (`record_count`). */
+function recordCount(input: { readonly record_count?: unknown }): number {
+  const count = input.record_count;
+  if (!isCount(count)) throw new EngineCallError(`the engine's answer gives ${JSON.stringify(count)} as its number of records`);
+  return count;
+}
+
+/** The *scan* response (ABI v2 §9, version 21): its small JSON and the columns of input 0. */
+function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop }, frames: RecordFrames): ScanResponse {
+  const count = recordCount(json);
+  const ids = frames.ids(IDS, count);
+  const lengths = frames.numbers(LENGTHS, count);
+  const headerOffsets = frames.numbers(HEADER_OFFSETS, count);
+  const sequenceOffsets = frames.numbers(SEQUENCE_OFFSETS, count);
+  const endOffsets = frames.numbers(END_OFFSETS, count);
+  const countEnds = frames.numbers(COUNT_ENDS, count);
+  let previous = 0;
+  for (const end of countEnds) {
+    if (!(Number.isSafeInteger(end) && end >= previous)) throw new EngineCallError(`the engine's answer has letter counts that end at ${end} after ${previous}`);
+    previous = end;
+  }
+  const countLetters = frames.letters(COUNT_LETTERS, previous);
+  const countValues = frames.numbers(COUNT_VALUES, previous);
+  frames.checkTaken();
+  const records: RecordColumns = { count, ids, lengths, headerOffsets, sequenceOffsets, endOffsets, countEnds, countLetters, countValues };
+  return json.reader_error === undefined ? { records } : { records, reader_error: json.reader_error };
+}
+
+/** The records of an input of a *register* or *inputs* response (ABI v2 §9, version 21), from its IDs and its lengths. */
+function recordKeys(input: InputResponse, frames: RecordFrames, fields: number): readonly RecordKey[] {
+  const count = recordCount(input);
+  const ids = frames.ids(fields + IDS, count);
+  const lengths = frames.numbers(fields + LENGTHS, count);
+  const records = new Array<RecordKey>(count);
+  for (let i = 0; i < count; i++) records[i] = { id: ids[i]!, length: lengths[i]! };
+  return Object.freeze(records);
+}
+
+/**
+ * Decodes an answer's columns. A failure of the browser's memory (an array or a string it could not make) is EngineAllocationError,
+ * as for the JSON (`response`); a refusal of the columns stays EngineCallError.
+ */
+function holding<T>(frames: RecordFrames, body: () => T): T {
+  try {
+    return body();
+  } catch (error) {
+    if (isInstanceOf(error, EngineCallError)) throw error;
+    throw new EngineAllocationError(`the browser could not hold the engine's answer of ${frames.bytes} bytes of records`, { cause: error });
+  }
+}
 
 /** The arguments of `scan_begin` and of `letters_begin` that name the reader of an input. */
 function readerArguments(reader: FastaReader): [Uint8Array, number, number, number] {
@@ -234,11 +429,11 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-/** A registered input of a *register* or *inputs* response. */
-function registeredInput(input: RecordsResponse): RegisteredInput {
+/** A registered input of a *register* or *inputs* response, with its records of `fields` on stream 15. */
+function registeredInput(input: InputResponse, frames: RecordFrames, fields: number): RegisteredInput {
   return {
     handle: input.handle,
-    records: Object.freeze(input.records.map(({ id, length }) => ({ id, length }))),
+    records: recordKeys(input, frames, fields),
     ...(typeof input.reader_error === 'string' ? { readerError: input.reader_error } : {}),
   };
 }
@@ -321,6 +516,8 @@ export class ReactorAbi {
   private responses: Uint8Array[] = [];
   private responseBytes = 0;
   private unheld: { readonly cause: unknown } | undefined;
+  /** The frames of records of the last call (stream 15). */
+  private frames = new RecordFrames();
   private stopped: EngineStoppedError | undefined;
 
   /**
@@ -337,6 +534,7 @@ export class ReactorAbi {
   readonly emit = (stream: number, ptr: number, len: number): void => {
     const view = new Uint8Array(this.exports.memory.buffer, ptr >>> 0, len >>> 0);
     if (stream === RESPONSE_STREAM) this.keepResponse(view);
+    else if (stream === RECORD_COLUMNS_STREAM) this.frames.keep(view);
     else this.sink?.(stream, view);
   };
 
@@ -352,10 +550,12 @@ export class ReactorAbi {
     }
   }
 
+  /** Forgets the response of the last call and its frames of records. */
   private dropResponse(): void {
     this.responses = [];
     this.responseBytes = 0;
     this.unheld = undefined;
+    this.frames = new RecordFrames();
   }
 
   /** The error that stopped the instance, if it stopped. */
@@ -466,7 +666,13 @@ export class ReactorAbi {
       this.call(this.exports.losat_web2_register, [encoder.encode(program), role, dataLoaders ? 1 : 0, parseDeflines ? 1 : 0, bytes]),
     );
     try {
-      return { ...registeredInput(this.response() as RecordsResponse), handle };
+      const { json, frames } = this.answer();
+      const input = holding(frames, () => {
+        const read = registeredInput((json ?? {}) as InputResponse, frames, 0);
+        frames.checkTaken();
+        return read;
+      });
+      return { ...input, handle };
     } catch (error) {
       // A handle whose response cannot be read is not used: give its copy of the input back.
       if (this.stopped === undefined) this.release(handle);
@@ -483,29 +689,34 @@ export class ReactorAbi {
    */
   registerInputs(argv: readonly string[], query: Uint8Array | InputPieces, subject: Uint8Array | InputPieces): RegisteredInputs {
     this.check(this.call(this.exports.losat_web2_register_inputs, [encodeArgv(argv), query, subject]));
-    const response = this.response() as { query: RecordsResponse | null; subject: RecordsResponse | null };
-    const handles = [response?.query?.handle, response?.subject?.handle].filter((handle) => typeof handle === 'number');
+    const { json, frames } = this.answer();
+    const response = (json ?? {}) as { query?: InputResponse | null; subject?: InputResponse | null };
+    const handles = [response.query?.handle, response.subject?.handle].filter((handle) => typeof handle === 'number');
     try {
-      // A record past the reader's error that ends the query's records has no shown ID (`null`): no
-      // run reads it, and its name is its ID (line WQA's D10, 2026-11-19).
-      const shown = (input: RecordsResponse) =>
-        Object.freeze(
-          input.records.map(({ id, shown_id }) => {
-            if (shown_id === null && input.reader_error !== undefined) return id;
-            if (typeof shown_id !== 'string') throw new Error('a record of register_inputs has no shown_id');
-            return shown_id;
-          }),
-        );
-      const queries = response.query;
-      const subjects = response.subject;
-      return {
-        query: queries === null ? undefined : registeredInput(queries),
-        subject: subjects === null ? undefined : registeredInput(subjects),
-        shownIds: Object.freeze({
-          query: queries === null ? Object.freeze([]) : shown(queries),
-          subject: subjects === null ? Object.freeze([]) : shown(subjects),
-        }),
-      };
+      return holding(frames, () => {
+        const read = (input: InputResponse | null | undefined, fields: number) => {
+          if (input === undefined) throw new EngineCallError(`the engine's answer has no ${fields === 0 ? 'query' : 'subject'}`);
+          if (input === null) return { registered: undefined, shown: Object.freeze([]) };
+          const registered = registeredInput(input, frames, fields);
+          const { records } = registered;
+          const shown = frames.ids(fields + SHOWN_IDS, records.length, true);
+          // The shown IDs are those of the first records. A record past the reader's error that ends the query's records has
+          // none: no run reads it, and its name is its ID (line WQA's D10, 2026-11-19).
+          if (shown.length < records.length && input.reader_error === undefined) {
+            throw new EngineCallError(`the engine's answer has no shown ID of record ${shown.length + 1}`);
+          }
+          for (let i = shown.length; i < records.length; i++) shown.push(records[i]!.id);
+          return { registered, shown: Object.freeze(shown) };
+        };
+        const queries = read(response.query, 0);
+        const subjects = read(response.subject, SUBJECT_FIELDS);
+        frames.checkTaken();
+        return {
+          query: queries.registered,
+          subject: subjects.registered,
+          shownIds: Object.freeze({ query: queries.shown, subject: subjects.shown }),
+        };
+      });
     } catch (error) {
       // Handles whose response cannot be read are not used: give their copies of the inputs back.
       if (this.stopped === undefined) for (const handle of handles) this.release(handle);
@@ -526,10 +737,11 @@ export class ReactorAbi {
     this.check(this.call(this.exports.losat_web2_scan_chunk, [scanner, bytes]));
   }
 
-  /** Ends a scan and returns its *scan* JSON; rejects with the parser's error. */
-  scanEnd(scanner: number): unknown {
+  /** Ends a scan and returns its *scan* response, its records from their columns; rejects with the parser's error. */
+  scanEnd(scanner: number): ScanResponse {
     this.check(this.call(this.exports.losat_web2_scan_end, [scanner]));
-    return this.response();
+    const { json, frames } = this.answer();
+    return holding(frames, () => scanResponse((json ?? {}) as { record_count?: unknown; reader_error?: ReaderStop }, frames));
   }
 
   /**
@@ -719,10 +931,10 @@ export class ReactorAbi {
 
   /**
    * The stream 2 response of the last call. The adapter sends every stream in chunks of
-   * at most 1 MiB (ABI v2 §5), so a large response (the scan of thousands of records)
-   * arrives in several `emit` calls. A response that the browser cannot hold is an EngineAllocationError. So is one longer
-   * than a string of the browser may be (Chromium: 536,870,888 characters, the scan of about 3 million reads or 1.8 million
-   * proteins, as a record takes 170 to 305; Firefox: about 2^30): Chromium's decoder gives an empty text for it, Firefox's throws.
+   * at most 1 MiB (ABI v2 §5), so a large response (the *describe* of a program) arrives in several `emit` calls; the records of
+   * an input come on stream 15, not here. A response that the browser cannot hold is an EngineAllocationError. So is one longer
+   * than a string of the browser may be (Chromium: 536,870,888 characters; Firefox: about 2^30): Chromium's decoder gives an
+   * empty text for it, Firefox's throws.
    */
   private response(): unknown {
     const { responses, responseBytes: size, unheld } = this;
@@ -744,6 +956,12 @@ export class ReactorAbi {
       if (isInstanceOf(error, SyntaxError)) throw error;
       throw new EngineAllocationError(`the browser could not hold the engine's answer of ${size} bytes`, { cause: error });
     }
+  }
+
+  /** The stream 2 response of the last call (`response`) and its frames of records (stream 15). */
+  private answer(): { readonly json: unknown; readonly frames: RecordFrames } {
+    const frames = this.frames;
+    return { json: this.response(), frames };
   }
 
   private lastError(): string {

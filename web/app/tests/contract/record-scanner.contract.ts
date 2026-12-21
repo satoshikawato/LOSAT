@@ -6,7 +6,7 @@
 // tests/unit/engine-runtime.test.ts runs them against the adapter's serial reactor. The cases are
 // those that the FakeScanner follows too (its simplifications are listed in
 // src/infra/fake/fake-fasta.ts).
-import type { FastaParserKind, FastaReader } from 'losat/domain';
+import { recordAt, type FastaParserKind, type FastaReader, type IndexedRecord } from 'losat/domain';
 import type { RecordScanner, ScanResponse } from 'losat/ports';
 import { check, same, sameValue, type ContractCase } from './contract';
 
@@ -367,9 +367,34 @@ function countBytes(bytes: Uint8Array): Record<string, number> {
   return counts;
 }
 
+/** The records of a response one object each (`recordAt`), after checking that every column holds them all. */
+function plainRecords({ records }: ScanResponse): IndexedRecord[] {
+  const { count } = records;
+  for (const [name, column] of Object.entries({
+    ids: records.ids,
+    lengths: records.lengths,
+    headerOffsets: records.headerOffsets,
+    sequenceOffsets: records.sequenceOffsets,
+    endOffsets: records.endOffsets,
+    countEnds: records.countEnds,
+  })) {
+    same(column.length, count, `values of the column ${name}`);
+  }
+  const counts = count === 0 ? 0 : records.countEnds[count - 1]!;
+  same(records.countLetters.length, counts, 'values of the column countLetters');
+  same(records.countValues.length, counts, 'values of the column countValues');
+  return Array.from({ length: count }, (_, i) => recordAt(records, i));
+}
+
+/** A response as plain values, to compare two responses. */
+function plainResponse(response: ScanResponse): unknown {
+  return { records: plainRecords(response), reader_error: response.reader_error };
+}
+
 function checkResponse(response: ScanResponse, expected: readonly ExpectedRecord[]): void {
-  same(response.records.length, expected.length, 'record count');
-  response.records.forEach((record, i) => {
+  const records = plainRecords(response);
+  same(records.length, expected.length, 'record count');
+  records.forEach((record, i) => {
     const want = expected[i]!;
     const residues = encoder.encode(want.residues);
     same(record.index, i, `record ${i + 1} index`);
@@ -392,7 +417,8 @@ export const RECORD_SCANNER_CASES: readonly ContractCase<RecordScannerEnv>[] = [
           const whole = await scanner.scan(READERS[kind], chunked(bytes, 0));
           checkResponse(whole, corpus.expected(kind));
           for (const size of CHUNKINGS.slice(1)) {
-            sameValue(await scanner.scan(READERS[kind], chunked(bytes, size)), whole, `kind ${kind}: the response for chunks of ${size} bytes`);
+            const response = await scanner.scan(READERS[kind], chunked(bytes, size));
+            sameValue(plainResponse(response), plainResponse(whole), `kind ${kind}: the response for chunks of ${size} bytes`);
           }
         }
       },
@@ -406,7 +432,7 @@ export const RECORD_SCANNER_CASES: readonly ContractCase<RecordScannerEnv>[] = [
           for (const size of CHUNKINGS) {
             const label = `kind ${kind}, chunks of ${size} bytes`;
             const response = await scanner.scan(READERS[kind], chunked(stop.input, size));
-            same(response.records.length, stop.records, `${label}: records before the error`);
+            same(plainRecords(response).length, stop.records, `${label}: records before the error`);
             same(response.reader_error?.offset, stop.offset, `${label}: the offset of the record`);
             same(response.reader_error?.defline, stop.defline, `${label}: whether the record starts with a defline`);
             const message = response.reader_error?.message ?? '';
@@ -423,7 +449,7 @@ export const RECORD_SCANNER_CASES: readonly ContractCase<RecordScannerEnv>[] = [
       for (const kind of KINDS) {
         for (const size of [1, 2, 3]) {
           const response = await scanner.scan(READERS[kind], chunked(bytes, size));
-          same(response.records[0]?.id, 'éé', `kind ${kind}: id with chunks of ${size} bytes`);
+          same(plainRecords(response)[0]?.id, 'éé', `kind ${kind}: id with chunks of ${size} bytes`);
         }
       }
     },

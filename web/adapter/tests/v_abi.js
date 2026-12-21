@@ -10,7 +10,8 @@
 // reactor with 1, 2 and 4 (the host appends -num_threads, docs/web/abi_v2.md §7). A search whose
 // *start* JSON says `register_inputs` (-parse_deflines) reads its query and subject together for
 // each run's argv (`losat_web2_register_inputs`, abi_v2.md §4; line WQA's sweep, D7, 2026-11-19),
-// and the IDs that the response shows for the records are the first two columns of outfmt 6.
+// and the IDs that its *inputs* answer shows for the records (stream 15, `recordAnswer`) are the first two columns of
+// outfmt 6.
 //
 // The searches come from web/adapter/tools/v_abi_cases.py; where a frozen SHA-256
 // exists (Gate A, the Stage G matrix, NCBI's fixtures) the match is recorded as well, for a
@@ -112,6 +113,8 @@ const DISCARD_STREAM = 9;
 // The BLAST archive (outfmt 11) that a run of a search writes besides its outputs (abi_v2.md §5, version 19).
 const ARCHIVE_STREAM = 13;
 const ARCHIVE_FORMAT = 11;
+// The records of the *scan*, *register* and *inputs* answers, as columns (abi_v2.md §5, §9, version 21).
+const RECORD_COLUMNS_STREAM = 15;
 const WITH_HITS = new Set(["blastp", "psiblast", "tblastn", "blastn", "tblastx", "blastx"]);
 
 function sha256(bytes) {
@@ -289,7 +292,9 @@ class Reactor {
     }
     try {
       const status = e[name](...flat);
-      return { status, error: status < 0 ? this.error() : "", streams: this.take() };
+      const error = status < 0 ? this.error() : "", streams = this.take();
+      // The frames of stream 15, one emit each, which `streams` joins.
+      return { status, error, streams, frames: this.chunks.get(RECORD_COLUMNS_STREAM) ?? [] };
     } finally {
       for (const [ptr, len] of allocations) e.losat_web2_dealloc(ptr, len);
     }
@@ -300,6 +305,99 @@ class Reactor {
 // web/packages/losat/src/infra/reactor/abi.ts): each word ends with NUL, so a last empty word is kept.
 function argvOf(words) {
   return words.map((word) => `${word}\0`).join("");
+}
+
+// The columns of stream 15 (abi_v2.md §5; version 21; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22): column
+// `c` of input `n` is field `16 n + c`. Each frame is checked: a field of input 0 or 1 and a known column, values in it,
+// at most 1 MiB (but for an ID frame of one ID alone), ID frames of whole UTF-8 IDs that end with LF, numeric frames of
+// whole float64 values. Returns the bytes of each field, its frames joined in order.
+const ID_COLUMNS = new Set([0, 8]), NUMBER_COLUMNS = new Set([1, 2, 3, 4, 5, 7]), LETTER_COLUMN = 6;
+const FRAME_LIMIT = 1 << 20;
+function recordFields(frames, label) {
+  const parts = new Map();
+  for (const frame of frames) {
+    assert.ok(frame.length > 4, `${label}: a frame of stream 15 holds values`);
+    const field = frame.readUInt32LE(0), column = field % 16, values = frame.subarray(4);
+    assert.ok(field < 32, `${label}: field ${field} is of input 0 or 1`);
+    if (ID_COLUMNS.has(column)) {
+      assert.equal(values[values.length - 1], 0x0a, `${label}: field ${field}: a frame of whole IDs ends with LF`);
+      assert.ok(frame.length <= FRAME_LIMIT || values.indexOf(0x0a) === values.length - 1,
+                `${label}: field ${field}: a frame over 1 MiB holds one ID`);
+      assert.doesNotThrow(() => new TextDecoder("utf-8", { fatal: true }).decode(values), `${label}: field ${field}: UTF-8`);
+    } else {
+      assert.ok(NUMBER_COLUMNS.has(column) || column === LETTER_COLUMN, `${label}: field ${field}: a known column`);
+      assert.ok(frame.length <= FRAME_LIMIT, `${label}: field ${field}: a frame of at most 1 MiB`);
+      if (column !== LETTER_COLUMN) assert.equal(values.length % 8, 0, `${label}: field ${field}: whole float64 values`);
+    }
+    if (!parts.has(field)) parts.set(field, []);
+    parts.get(field).push(values);
+  }
+  return new Map([...parts].map(([field, list]) => [field, Buffer.concat(list)]));
+}
+
+// The answer of `scan_end`, `register` or `register_inputs` (`kind` "scan", "register" or "inputs", abi_v2.md §9) in
+// the form of version 20: its JSON of stream 2 with each input's `records` made from the columns of stream 15, after the
+// host's checks (a value of each column per record, as many letter counts as the last count end, at most a shown ID
+// per record, no field of another input or column) and the scan's own (a record's letters in byte order, no count 0).
+// A letter is its own key in `residue_counts` from 0x21 to 0x7e, another byte `0xNN`, as version 20 wrote them.
+function recordAnswer(result, kind, label) {
+  assert.ok(result.status >= 0, `${label}: ${result.error}`);
+  const answer = JSON.parse(result.streams.get(2).toString());
+  const fields = recordFields(result.frames, label), read = new Set();
+  const column = (input, number) => {
+    read.add(16 * input + number);
+    return fields.get(16 * input + number) ?? Buffer.alloc(0);
+  };
+  const ids = (input, number) => {
+    const text = column(input, number).toString("utf8");
+    return text === "" ? [] : text.slice(0, -1).split("\n");
+  };
+  const numbers = (input, number) => {
+    const bytes = column(input, number), values = [];
+    for (let at = 0; at < bytes.length; at += 8) {
+      const value = bytes.readDoubleLE(at);
+      assert.ok(Number.isSafeInteger(value) && value >= 0, `${label}: field ${16 * input + number}: ${value} is an integer below 2^53`);
+      values.push(value);
+    }
+    return values;
+  };
+  const parts = kind === "inputs" ? [[answer.query, 0], [answer.subject, 1]] : [[answer, 0]];
+  for (const [part, input] of parts) {
+    if (part === null) continue;
+    const count = part.record_count;
+    assert.ok(Number.isSafeInteger(count) && count >= 0, `${label}: record_count of input ${input}`);
+    assert.ok(!("records" in part), `${label}: no records in the JSON`);
+    const recordIds = ids(input, 0), lengths = numbers(input, 1);
+    const [headers, sequences, ends, countEnds] = kind === "scan" ? [2, 3, 4, 5].map((number) => numbers(input, number)) : [];
+    for (const [number, values] of [recordIds, lengths, headers, sequences, ends, countEnds].entries()) {
+      if (values !== undefined) assert.equal(values.length, count, `${label}: column ${number} of input ${input}: a value per record`);
+    }
+    let records = recordIds.map((id, index) => ({ index, id, length: lengths[index] }));
+    if (kind === "scan") {
+      const letters = column(input, LETTER_COLUMN), values = numbers(input, 7), total = count === 0 ? 0 : countEnds[count - 1];
+      assert.equal(letters.length, total, `${label}: a letter per count`);
+      assert.equal(values.length, total, `${label}: a value per count`);
+      records = records.map(({ index, id, length }) => {
+        const from = index === 0 ? 0 : countEnds[index - 1], to = countEnds[index], residue_counts = {};
+        assert.ok(from <= to, `${label}: count ends rise at record ${index}`);
+        for (let at = from; at < to; at++) {
+          if (at > from) assert.ok(letters[at - 1] < letters[at], `${label}: the letters of record ${index} in byte order`);
+          assert.ok(values[at] > 0, `${label}: a count of record ${index} is not 0`);
+          const letter = letters[at];
+          residue_counts[letter >= 0x21 && letter <= 0x7e ? String.fromCharCode(letter) : `0x${letter.toString(16).padStart(2, "0")}`] = values[at];
+        }
+        return { index, id, header_offset: headers[index], sequence_offset: sequences[index], end_offset: ends[index], length, residue_counts };
+      });
+    }
+    if (kind === "inputs") {
+      const shown = ids(input, 8);
+      assert.ok(shown.length <= count, `${label}: at most a shown ID per record of input ${input}`);
+      records = records.map((record, index) => ({ ...record, shown_id: index < shown.length ? shown[index] : null }));
+    }
+    part.records = records;
+  }
+  for (const field of fields.keys()) assert.ok(read.has(field), `${label}: field ${field} is no column of the ${kind} answer`);
+  return answer;
 }
 
 // Registers the file at `file` under `name` in chunks of `chunkSize` bytes through one buffer of
@@ -974,7 +1072,7 @@ function checkSurface(reactor, native) {
   const input = fs.readFileSync(path.join(ROOT, "docs/evidence/tlosan_stage_c/multi_query_20260924/query.faa"));
   const registered = reactor.call("losat_web2_register", "tblastn", 0, 1, 0, input);
   assert.ok(registered.status > 0, registered.error);
-  const records = JSON.parse(registered.streams.get(2).toString()).records;
+  const records = recordAnswer(registered, "register", "register of a TBLASTN query").records;
   const scanner = reactor.call("losat_web2_scan_begin", "tblastn", 0, 1, 0).status;
   assert.ok(scanner > 0);
   for (let at = 0; at < input.length; at += 37) {
@@ -982,20 +1080,55 @@ function checkSurface(reactor, native) {
   }
   const scanned = reactor.call("losat_web2_scan_end", scanner);
   assert.equal(scanned.status, 0, scanned.error);
-  const index = JSON.parse(scanned.streams.get(2).toString()).records;
+  const index = recordAnswer(scanned, "scan", "scan of a TBLASTN query").records;
   assert.deepEqual(index.map((r) => [r.id, r.length]), records.map((r) => [r.id, r.length]), "scan and register agree");
   assert.equal(reactor.call("losat_web2_release", registered.status).status, 0);
   assert.equal(reactor.call("losat_web2_release", registered.status).status, -1, "a released handle is gone");
+  // The columns of stream 15 (abi_v2.md §5; version 21; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22). Many
+  // records: their IDs (1.4 MB) and letter counts (2.8 MB of float64) span several frames, and each record keeps its
+  // ID, offsets, letters and counts. IDs with a byte-order mark, bytes that are not UTF-8, other letters, and none.
+  // An input without records: none, and no frame.
+  const scanOf = (program, bytes, label) => {
+    const scanner = reactor.call("losat_web2_scan_begin", program, 0, 1, 0).status;
+    if (bytes.length > 0) assert.equal(reactor.call("losat_web2_scan_chunk", scanner, bytes).status, 0, label);
+    const ended = reactor.call("losat_web2_scan_end", scanner);
+    return { ended, records: recordAnswer(ended, "scan", label).records };
+  };
+  const recordText = (at) => `>record-${String(at).padStart(12, "0")} x\nACGTN\n`, step = recordText(0).length;
+  const many = Buffer.from(Array.from({ length: 70000 }, (_, at) => recordText(at)).join(""));
+  const manyScan = scanOf("blastn", many, "many records");
+  const framesOf = (field) => manyScan.ended.frames.filter((frame) => frame.readUInt32LE(0) === field).length;
+  assert.ok(framesOf(0) >= 2 && framesOf(7) >= 3, `many records: the IDs in ${framesOf(0)} frames, the counts in ${framesOf(7)}`);
+  assert.deepEqual(manyScan.records, Array.from({ length: 70000 }, (_, index) => ({
+    index, id: `record-${String(index).padStart(12, "0")}`, header_offset: step * index, sequence_offset: step * index + step - 6,
+    end_offset: step * (index + 1), length: 5, residue_counts: { A: 1, C: 1, G: 1, N: 1, T: 1 },
+  })), "many records: the scan");
+  const manyRegistered = reactor.call("losat_web2_register", "blastn", 0, 1, 0, many);
+  assert.deepEqual(recordAnswer(manyRegistered, "register", "many records: register").records.map(({ id, length }) => [id, length]),
+                   manyScan.records.map(({ id, length }) => [id, length]), "many records: scan and register agree");
+  assert.equal(reactor.call("losat_web2_release", manyRegistered.status).status, 0);
+  const odd = Buffer.concat([Buffer.from(">\xef\xbb\xbfbom x\nAC\n>\xff\xfe y\nGT\n>", "latin1"), Buffer.from("é\nAA\n>\nCC\n")]);
+  const oddScan = scanOf("blastn", odd, "odd IDs");
+  assert.deepEqual(oddScan.records.map(({ id, length }) => [id, length]), [["\ufeffbom", 2], ["\ufffd\ufffd", 2], ["é", 2], ["", 2]], "odd IDs: the scan");
+  const oddRegistered = reactor.call("losat_web2_register", "blastn", 0, 1, 0, odd);
+  assert.deepEqual(recordAnswer(oddRegistered, "register", "odd IDs: register").records.map(({ id, length }) => [id, length]),
+                   oddScan.records.map(({ id, length }) => [id, length]), "odd IDs: scan and register agree");
+  assert.equal(reactor.call("losat_web2_release", oddRegistered.status).status, 0);
+  const none = scanOf("blastn", Buffer.alloc(0), "no records");
+  assert.deepEqual([none.records, none.ended.frames.length], [[], 0], "no records: none, and no frame");
+  const blank = reactor.call("losat_web2_register", "blastn", 0, 1, 0, Buffer.from(" \n\t\n"));
+  assert.deepEqual([recordAnswer(blank, "register", "white space").records, blank.frames.length], [[], 0], "white space: no records, and no frame");
+  assert.equal(reactor.call("losat_web2_release", blank.status).status, 0);
   // NCBI's protein reader reads a first record without a defline (its ID is empty), and a gap line's letters
   // are its record's, as the CLI reads them (abi_v2.md §4, §9; line WQA's D13, 2026-11-20).
   const headless = reactor.call("losat_web2_register", "blastp", 0, 1, 0, Buffer.from("ACGT\n>x\nAC\n"));
   assert.ok(headless.status > 0, headless.error);
-  assert.deepEqual(JSON.parse(headless.streams.get(2).toString()).records.map((r) => [r.id, r.length]),
+  assert.deepEqual(recordAnswer(headless, "register", "a first record without a defline").records.map((r) => [r.id, r.length]),
                    [["", 4], ["x", 2]]);
   assert.equal(reactor.call("losat_web2_release", headless.status).status, 0);
   const gap = reactor.call("losat_web2_register", "blastn", 1, 1, 0, Buffer.from(">s\nACGT\n>?10\nACGT\n"));
   assert.ok(gap.status > 0, gap.error);
-  assert.deepEqual(JSON.parse(gap.streams.get(2).toString()).records.map((r) => [r.id, r.length]), [["s", 18]]);
+  assert.deepEqual(recordAnswer(gap, "register", "a gap line").records.map((r) => [r.id, r.length]), [["s", 18]]);
   assert.equal(reactor.call("losat_web2_release", gap.status).status, 0);
   // A first line that may be a Seq-id: the CLI's refusal with the data loaders on, data with them off (D13 (c), D16).
   const seqId = Buffer.from("2HHB\nMKTAYIAKQR\n");
@@ -1007,7 +1140,7 @@ function checkSurface(reactor, native) {
   assert.equal(reactor.call("losat_web2_scan_end", scanRefused).error, refused.error, "the scan refuses in the same words");
   const data = reactor.call("losat_web2_register", "blastp", 0, 0, 0, seqId);
   assert.ok(data.status > 0, data.error);
-  assert.deepEqual(JSON.parse(data.streams.get(2).toString()).records.map((r) => [r.id, r.length]), [["", 13]]);
+  assert.deepEqual(recordAnswer(data, "register", "a first line read as data").records.map((r) => [r.id, r.length]), [["", 13]]);
   assert.equal(reactor.call("losat_web2_release", data.status).status, 0);
   // scan_begin and register with parse_deflines=1 read other-molecule Seq-id records with NCBI's alphabet and
   // encoding, matching register_inputs (line RG-XT item X7-5, ABI version 15).
@@ -1022,10 +1155,10 @@ function checkSurface(reactor, native) {
       assert.equal(reactor.call("losat_web2_scan_chunk", s, bytes).status, 0);
       const done = reactor.call("losat_web2_scan_end", s);
       assert.equal(done.status, 0, done.error);
-      assert.deepEqual(JSON.parse(done.streams.get(2).toString()).records.map((r) => r.length), want, `${file} scan pd=${pd}`);
+      assert.deepEqual(recordAnswer(done, "scan", `${file} scan pd=${pd}`).records.map((r) => r.length), want, `${file} scan pd=${pd}`);
       const reg = reactor.call("losat_web2_register", program, 1, 1, pd, bytes);
       assert.ok(reg.status > 0, `${file} register pd=${pd}: ${reg.error}`);
-      assert.deepEqual(JSON.parse(reg.streams.get(2).toString()).records.map((r) => r.length), want, `${file} register pd=${pd}`);
+      assert.deepEqual(recordAnswer(reg, "register", `${file} register pd=${pd}`).records.map((r) => r.length), want, `${file} register pd=${pd}`);
       assert.equal(reactor.call("losat_web2_release", reg.status).status, 0);
     }
   }
@@ -1036,11 +1169,11 @@ function checkSurface(reactor, native) {
   assert.equal(reactor.call("losat_web2_register", "blastn", 1, 1, 0, spJunk).status, -1);
   const spJunkPd = reactor.call("losat_web2_register", "blastn", 1, 1, 1, spJunk);
   assert.ok(spJunkPd.status > 0, spJunkPd.error);
-  assert.deepEqual(JSON.parse(spJunkPd.streams.get(2).toString()).records.map((r) => r.length), [6]);
+  assert.deepEqual(recordAnswer(spJunkPd, "register", "sp junk, parse_deflines").records.map((r) => r.length), [6]);
   assert.equal(reactor.call("losat_web2_release", spJunkPd.status).status, 0);
   const tiJunkPlain = reactor.call("losat_web2_register", "blastp", 1, 1, 0, tiJunk);
   assert.ok(tiJunkPlain.status > 0, tiJunkPlain.error);
-  assert.deepEqual(JSON.parse(tiJunkPlain.streams.get(2).toString()).records.map((r) => r.length), [6]);
+  assert.deepEqual(recordAnswer(tiJunkPlain, "register", "ti junk").records.map((r) => r.length), [6]);
   assert.equal(reactor.call("losat_web2_release", tiJunkPlain.status).status, 0);
   assert.equal(reactor.call("losat_web2_register", "blastp", 1, 1, 1, tiJunk).status, -1);
   assert.match(reactor.call("losat_web2_register", "blastp", 1, 1, 2, tiJunk).error, /^parse_deflines must be 0 or 1, not 2$/);
@@ -1101,7 +1234,7 @@ function checkLetters(reactor) {
     const bytes = Buffer.from(input);
     const begun = reactor.call("losat_web2_scan_begin", ...reader).status;
     assert.equal(reactor.call("losat_web2_scan_chunk", begun, bytes).status, 0);
-    const { records } = JSON.parse(reactor.call("losat_web2_scan_end", begun).streams.get(2).toString());
+    const { records } = recordAnswer(reactor.call("losat_web2_scan_end", begun), "scan", `letters, ${label}`);
     assert.deepEqual(records.map((record) => record.length), want.map((letters) => letters.length), `letters, ${label}: the scan`);
     for (const size of [1, 7, bytes.length]) {
       want.forEach((letters, record) => {
@@ -1714,7 +1847,7 @@ async function checkStrategyImports(engine, native, scratch) {
           const words = argvOf([...argv, ...(outfmt === undefined ? [] : ["-outfmt", outfmt]), "-num_threads", String(threads)]);
           const inputs = reactor.call("losat_web2_register_inputs", words, input("-query"), input("-subject"));
           assert.equal(inputs.status, 0, `${label}: register_inputs: ${inputs.error}`);
-          const { query, subject } = JSON.parse(inputs.streams.get(2).toString());
+          const { query, subject } = recordAnswer(inputs, "inputs", label);
           const handles = [query.handle, subject === null ? 0 : subject.handle];
           const run = reactor.call("losat_web2_run", words, ...handles);
           if (waitForWorkers) await waitForWorkers();
@@ -2492,7 +2625,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       const registerPair = (argvStr, ctxLabel) => {
         const reg = reactor.call("losat_web2_register_inputs", argvStr, queryBytes, subjectBytes);
         assert.equal(reg.status, 0, `${ctxLabel}: register_inputs: ${reg.error}`);
-        return JSON.parse(reg.streams.get(2).toString());
+        return recordAnswer(reg, "inputs", ctxLabel);
       };
       let qHandle = 0, qIds, sHandle = 0, shownIds;
       if (start.register_inputs) {
@@ -2511,7 +2644,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
           const regQ = reactor.call("losat_web2_register", c.program, 0, 1, 0, queryBytes);
           assert.ok(regQ.status > 0, `${c.id}: register query: ${regQ.error}`);
           qHandle = regQ.status;
-          qIds = JSON.parse(regQ.streams.get(2).toString()).records.map((r) => r.id);
+          qIds = recordAnswer(regQ, "register", `${c.id}: register query`).records.map((r) => r.id);
         }
         if (!c.db) {
           const regS = reactor.call("losat_web2_register", c.program, 1, 1, 0, subjectBytes);
@@ -2586,7 +2719,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 20);
+    assert.equal(own.exports.losat_web2_abi_version(), 21);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);
@@ -2678,7 +2811,7 @@ async function main() {
         refusedInput(q, "query");
         continue;
       }
-      let queryIds = q && JSON.parse(q.streams.get(2).toString()).records.map((record) => record.id);
+      let queryIds = q && recordAnswer(q, "register", `${search.cases.join(",")}: the query`).records.map((record) => record.id);
       const taxid = registerTaxidCounts(reactor, countsOn(reactor), search);
       const named = registerCounts(reactor, countsOn(reactor), search) ?? taxid;
       if (named) named.held === "registered" ? countsRegistered++ : countsKept++;
@@ -2708,7 +2841,7 @@ async function main() {
             console.log(`ok ${label} (fails as the CLI, reading the inputs)`);
             continue;
           }
-          const response = JSON.parse(inputs.streams.get(2).toString());
+          const response = recordAnswer(inputs, "inputs", label);
           handles = [response.query.handle, response.subject === null ? 0 : response.subject.handle];
           queryIds = response.query.records.map((record) => record.id);
           shownIds = { query: response.query.records.map((record) => record.shown_id), subject: (response.subject?.records ?? []).map((record) => record.shown_id) };

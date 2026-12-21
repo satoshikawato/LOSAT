@@ -1,5 +1,5 @@
 // The records of an engine input, as the engine's index scan and `register` report them
-// (docs/web/abi_v2.md §9). The fields are those of the ABI v2 responses, so no mapping layer is needed.
+// (docs/web/abi_v2.md §5 stream 15, §9): the scan's as columns (`RecordColumns`), one record of them as `IndexedRecord`.
 import type { InputRole, ProgramId } from './programs.js';
 
 /**
@@ -40,6 +40,92 @@ export interface IndexedRecord {
   readonly length: number;
   /** Count of each stored residue, upper case (kind 1: `U` as `T`): `A`-`Z` and `*`; a gap's letters are `N` (kind 1) or `X` (kind 2). */
   readonly residue_counts: Readonly<Record<string, number>>;
+}
+
+/**
+ * The records of an index scan as columns (ABI v2 §5, stream 15, version 21): record `i` has the `i`-th value of each column,
+ * and its letter counts are `countLetters` and `countValues` from `countEnds[i - 1]` (0 for the first record) to `countEnds[i]`,
+ * in byte order. Every number is an integer below 2^53. `IndexedRecord` is one record of them (`recordAt`).
+ */
+export interface RecordColumns {
+  readonly count: number;
+  readonly ids: readonly string[];
+  readonly lengths: Float64Array;
+  readonly headerOffsets: Float64Array;
+  readonly sequenceOffsets: Float64Array;
+  readonly endOffsets: Float64Array;
+  /** The number of letter counts of each record and of every record before it. */
+  readonly countEnds: Float64Array;
+  /** The letter of each count: the stored letter, upper case, as one byte. */
+  readonly countLetters: Uint8Array;
+  readonly countValues: Float64Array;
+}
+
+/** The key of a letter in `IndexedRecord.residue_counts`: the letter itself in 0x21-0x7E, else `0x` and its byte in two hex digits. */
+function letterKey(byte: number): string {
+  return byte >= 0x21 && byte <= 0x7e ? String.fromCharCode(byte) : `0x${byte.toString(16).padStart(2, '0')}`;
+}
+
+/** The byte of a key of `IndexedRecord.residue_counts` (`letterKey`), or undefined for a key of no byte. */
+function letterByte(key: string): number | undefined {
+  const byte = key.length === 1 ? key.charCodeAt(0) : /^0x[0-9a-f]{2}$/.test(key) ? parseInt(key.slice(2), 16) : undefined;
+  return byte !== undefined && letterKey(byte) === key ? byte : undefined;
+}
+
+/** Record `i` of the columns as one object (tests and the FakeScanner; the record table reads the columns). */
+export function recordAt(columns: RecordColumns, i: number): IndexedRecord {
+  if (!Number.isInteger(i) || i < 0 || i >= columns.count) throw new RangeError(`there is no record ${i}`);
+  const residueCounts: Record<string, number> = {};
+  for (let at = i === 0 ? 0 : columns.countEnds[i - 1]!; at < columns.countEnds[i]!; at++) {
+    residueCounts[letterKey(columns.countLetters[at]!)] = columns.countValues[at]!;
+  }
+  return {
+    index: i,
+    id: columns.ids[i]!,
+    header_offset: columns.headerOffsets[i]!,
+    sequence_offset: columns.sequenceOffsets[i]!,
+    end_offset: columns.endOffsets[i]!,
+    length: columns.lengths[i]!,
+    residue_counts: residueCounts,
+  };
+}
+
+/**
+ * The columns of records given as objects (the FakeScanner; tests). Record `i` must have the index `i`, and each key of its
+ * counts must name one byte, as `recordAt` writes it; the counts go in byte order.
+ */
+export function recordColumns(records: readonly IndexedRecord[]): RecordColumns {
+  const count = records.length;
+  const column = () => new Float64Array(count);
+  const columns = {
+    count,
+    ids: Object.freeze(records.map((record) => record.id)),
+    lengths: column(),
+    headerOffsets: column(),
+    sequenceOffsets: column(),
+    endOffsets: column(),
+    countEnds: column(),
+  };
+  const letters: number[] = [];
+  const values: number[] = [];
+  records.forEach((record, i) => {
+    if (record.index !== i) throw new Error(`record ${i} has the index ${record.index}`);
+    columns.lengths[i] = record.length;
+    columns.headerOffsets[i] = record.header_offset;
+    columns.sequenceOffsets[i] = record.sequence_offset;
+    columns.endOffsets[i] = record.end_offset;
+    const counts = Object.entries(record.residue_counts).map(([key, value]) => {
+      const byte = letterByte(key);
+      if (byte === undefined) throw new Error(`record ${i} counts ${JSON.stringify(key)}, which names no byte`);
+      return [byte, value] as const;
+    });
+    for (const [byte, value] of counts.sort(([a], [b]) => a - b)) {
+      letters.push(byte);
+      values.push(value);
+    }
+    columns.countEnds[i] = letters.length;
+  });
+  return { ...columns, countLetters: Uint8Array.from(letters), countValues: Float64Array.from(values) };
 }
 
 /** What the engine's `register` reports for each record (ABI v2 §9 *register*). */

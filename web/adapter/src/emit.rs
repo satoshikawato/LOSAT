@@ -59,6 +59,12 @@ pub const STREAM_ARCHIVE: u32 = 13;
 /// §5, version 20), as the reader of the input stores them: every `emit` is one frame, the record's
 /// number in the input (unsigned 32-bit little-endian), then its next letters, one or more.
 pub const STREAM_LETTERS: u32 = 14;
+/// The records of the *scan*, *register* and *inputs* answers (`scan_end`, `register`,
+/// `register_inputs`) as columns (`columns::ColumnWriter`; docs/web/abi_v2.md §5, §9, version 21):
+/// every `emit` is one frame, a field number (unsigned 32-bit little-endian: the input times 16 plus
+/// the column), then the field's next values. A frame is at most `CHUNK` bytes, but for one that
+/// holds a single ID longer than that. Line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22.
+pub const STREAM_RECORD_COLUMNS: u32 = 15;
 /// The frame kinds of `STREAM_TOOL_FILES`.
 pub const FRAME_BEGIN: u32 = 0;
 pub const FRAME_BYTES: u32 = 1;
@@ -88,14 +94,20 @@ thread_local! {
 /// Sends `bytes` to the host in chunks of at most `CHUNK` bytes.
 pub fn emit(stream: u32, bytes: &[u8]) {
     for chunk in bytes.chunks(CHUNK) {
-        #[cfg(target_arch = "wasm32")]
-        // SAFETY: the host copies the bytes during the call (docs/web/abi_v2.md §5).
-        unsafe {
-            host_emit(stream, chunk.as_ptr(), chunk.len() as u32)
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        EMITTED.with(|emitted| emitted.borrow_mut().push((stream, chunk.to_vec())));
+        frame(stream, chunk);
     }
+}
+
+/// Sends `bytes` to the host in one `emit` call, whatever their length: one frame of a stream
+/// whose every `emit` is a frame (`STREAM_RECORD_COLUMNS`).
+pub fn frame(stream: u32, bytes: &[u8]) {
+    #[cfg(target_arch = "wasm32")]
+    // SAFETY: the host copies the bytes during the call (docs/web/abi_v2.md §5).
+    unsafe {
+        host_emit(stream, bytes.as_ptr(), bytes.len() as u32)
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    EMITTED.with(|emitted| emitted.borrow_mut().push((stream, bytes.to_vec())));
 }
 
 /// Tells the host that `stream` failed in this run, that it discards what it received of it, and

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { DataService, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
@@ -64,6 +64,18 @@ describe('DataService sources and record tables', () => {
   // between the titles) stayed on "Reading the records…" with no change for 11-19 s: the data layer took a SHA-256 of
   // every record, which nothing read, and kept and sent every record's residue counts, where the page reads only the kind
   // that they suggest.
+  it('gives each record the kind of its own letter counts', async () => {
+    const { data } = service({ readChunkBytes: 7 });
+    const source = await data.addSource(new File(['>a\nACGT\n>b\nMKLV\n>c\n*\n>d\nACGTN\n'], 'mixed.fa'));
+    const revision = await data.indexSource(source.sourceId, PROTEIN);
+    expect(revision.records).toEqual([
+      { index: 0, id: 'a', header_offset: 0, sequence_offset: 3, end_offset: 8, length: 4, kind: 'nucleotide' },
+      { index: 1, id: 'b', header_offset: 8, sequence_offset: 11, end_offset: 16, length: 4, kind: 'protein' },
+      { index: 2, id: 'c', header_offset: 16, sequence_offset: 19, end_offset: 21, length: 1 },
+      { index: 3, id: 'd', header_offset: 21, sequence_offset: 24, end_offset: 30, length: 5, kind: 'nucleotide' },
+    ]);
+  });
+
   it('reads many records with long deflines without a digest per record, keeps the kind of each, and tells how much it has read', async () => {
     const digested: number[] = [];
     const chunk = 64 * 1024;
@@ -186,7 +198,7 @@ describe('DataService sources and record tables', () => {
           length: 1,
           residue_counts: { A: 1 },
         };
-        return { records: [record] };
+        return { records: recordColumns([record]) };
       },
     };
     const { data } = service({ scanner: broken });
@@ -1095,7 +1107,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       },
     };
     let scans = 0;
-    const { data } = service({ inflater: waited, scanner: { scan: async () => (scans++, { records: [] }) } });
+    const { data } = service({ inflater: waited, scanner: { scan: async () => (scans++, { records: recordColumns([]) }) } });
     await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE, undefined, stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(scans).toBe(0);
     expect(calls).toEqual(['open x.fa.gz', 'cancel']);
@@ -1209,7 +1221,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
         return part;
       }
     }
-    const { data } = service({ scanner: { scan: async () => ({ records: [] }) } });
+    const { data } = service({ scanner: { scan: async () => ({ records: recordColumns([]) }) } });
     const source = await data.addSource(new Unheld([THREE], 'x.fa'));
     const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
     await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);

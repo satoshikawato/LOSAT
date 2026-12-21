@@ -979,46 +979,86 @@ describe('region value, range and positions', () => {
   });
 });
 
+/** `estimateKind` of counts keyed by one character each, whose code is the letter's byte (below 256). */
+function kind(counts: Readonly<Record<string, number>>): SequenceKind | undefined {
+  const letters: number[] = [];
+  const values: number[] = [];
+  for (const [key, value] of Object.entries(counts)) {
+    if (key.length !== 1 || key.charCodeAt(0) > 0xff) throw new Error(`the key ${JSON.stringify(key)} is not one byte`);
+    letters.push(key.charCodeAt(0));
+    values.push(value);
+  }
+  return estimateKind(Uint8Array.from(letters), Float64Array.from(values));
+}
+
 describe('estimateKind', () => {
   it('estimates a nucleotide sequence from a share of at least 90% of A C G T U N', () => {
-    expect(estimateKind({ A: 30, C: 30, G: 20, T: 10, N: 10 })).toBe('nucleotide');
-    expect(estimateKind({ a: 9, c: 9, g: 9, t: 9, u: 9, n: 9 })).toBe('nucleotide');
-    expect(estimateKind({ A: 90, L: 10 })).toBe('nucleotide');
+    expect(kind({ A: 30, C: 30, G: 20, T: 10, N: 10 })).toBe('nucleotide');
+    expect(kind({ a: 9, c: 9, g: 9, t: 9, u: 9, n: 9 })).toBe('nucleotide');
+  });
+
+  it('estimates a nucleotide sequence at exactly 90% and a protein just below', () => {
+    expect(kind({ A: 90, L: 10 })).toBe('nucleotide');
+    expect(kind({ A: 89, L: 11 })).toBe('protein');
+    expect(kind({ G: 27, Q: 3 })).toBe('nucleotide');
+    expect(kind({ G: 26, Q: 4 })).toBe('protein');
+    expect(kind({ n: 9, x: 1 })).toBe('nucleotide');
+    expect(kind({ n: 8, x: 2 })).toBe('protein');
+    expect(kind({ T: 900_000_000, E: 100_000_000 })).toBe('nucleotide');
+    expect(kind({ T: 899_999_999, E: 100_000_001 })).toBe('protein');
   });
 
   it('estimates a protein below that share', () => {
-    expect(estimateKind({ A: 89, L: 11 })).toBe('protein');
-    expect(estimateKind({ M: 5, K: 5, L: 5, A: 1 })).toBe('protein');
+    expect(kind({ M: 5, K: 5, L: 5, A: 1 })).toBe('protein');
   });
 
   it('gives no estimate without letters', () => {
-    expect(estimateKind({})).toBeUndefined();
-    expect(estimateKind({ '*': 3, '-': 2 })).toBeUndefined();
-    expect(estimateKind({ A: 0 })).toBeUndefined();
+    expect(kind({})).toBeUndefined();
+    expect(kind({ '*': 3, '-': 2 })).toBeUndefined();
+    expect(kind({ A: 0 })).toBeUndefined();
   });
 
   it('counts only the letters A-Z and a-z', () => {
-    expect(estimateKind({ A: 10, '0x00': 1000, '*': 1000, '-': 1000 })).toBe('nucleotide');
-    expect(estimateKind({ L: 10, '0x00': 1000, '-': 1000 })).toBe('protein');
-    expect(estimateKind({ AC: 100, L: 10 })).toBe('protein');
+    expect(kind({ A: 10, '\x00': 1000, '*': 1000, '-': 1000 })).toBe('nucleotide');
+    expect(kind({ L: 10, '\x00': 1000, '-': 1000 })).toBe('protein');
   });
 
-  it('counts the letters of every case and the keys of the bytes outside 0x21-0x7E as the scan names them', () => {
-    expect(estimateKind({ a: 5, C: 4, '0x20': 50, '0xc3': 50, '0x41': 50, '`': 50, '@': 50, '[': 50, '{': 50, Á: 50 })).toBe('nucleotide');
-    expect(estimateKind({ n: 9, x: 1 })).toBe('nucleotide');
-    expect(estimateKind({ n: 8, x: 2 })).toBe('protein');
+  it('counts the letters of either case and ignores the bytes outside 0x21-0x7E', () => {
+    expect(kind({ a: 5, C: 4, ' ': 50, '\xc3': 50, '`': 50, '@': 50, '[': 50, '{': 50, '\xc1': 50, '\xe1': 50, '\x7f': 50 })).toBe(
+      'nucleotide',
+    );
+    expect(kind({ l: 5, ' ': 50, '\xff': 50, '\x01': 50 })).toBe('protein');
+  });
+
+  it('follows one rule for every byte', () => {
+    for (let byte = 0; byte < 256; byte++) {
+      const letter = String.fromCharCode(byte).toUpperCase();
+      const expected = byte >= 0x80 || !/^[A-Z]$/.test(letter) ? undefined : 'ACGTUN'.includes(letter) ? 'nucleotide' : 'protein';
+      expect(estimateKind(Uint8Array.of(byte), Float64Array.of(1)), `byte ${byte}`).toBe(expected);
+    }
+  });
+
+  it("reads only a record's range of the counts", () => {
+    const letters = Uint8Array.from('LLACGLL', (letter) => letter.charCodeAt(0));
+    const counts = Float64Array.of(100, 100, 1, 1, 1, 100, 100);
+    expect(estimateKind(letters, counts, 2, 5)).toBe('nucleotide');
+    expect(estimateKind(letters, counts, 0, 2)).toBe('protein');
+    expect(estimateKind(letters, counts, 1, 4)).toBe('protein');
+    expect(estimateKind(letters, counts, 2, 2)).toBeUndefined();
+    expect(estimateKind(letters, counts, 5)).toBe('protein');
+    expect(estimateKind(letters.subarray(2, 5), counts.subarray(2, 5))).toBe('nucleotide');
   });
 
   it('looks for a kind other than the expected one', () => {
-    expect(looksLikeOtherKind(estimateKind({ A: 10, C: 10 }), 'protein')).toBe(true);
-    expect(looksLikeOtherKind(estimateKind({ A: 10, C: 10 }), 'nucleotide')).toBe(false);
-    expect(looksLikeOtherKind(estimateKind({ M: 10, L: 10 }), 'nucleotide')).toBe(true);
-    expect(looksLikeOtherKind(estimateKind({ M: 10, L: 10 }), 'protein')).toBe(false);
+    expect(looksLikeOtherKind(kind({ A: 10, C: 10 }), 'protein')).toBe(true);
+    expect(looksLikeOtherKind(kind({ A: 10, C: 10 }), 'nucleotide')).toBe(false);
+    expect(looksLikeOtherKind(kind({ M: 10, L: 10 }), 'nucleotide')).toBe(true);
+    expect(looksLikeOtherKind(kind({ M: 10, L: 10 }), 'protein')).toBe(false);
   });
 
   it('does not warn about a record without letters', () => {
-    expect(looksLikeOtherKind(estimateKind({}), 'protein')).toBe(false);
-    expect(looksLikeOtherKind(estimateKind({ '*': 4 }), 'nucleotide')).toBe(false);
+    expect(looksLikeOtherKind(kind({}), 'protein')).toBe(false);
+    expect(looksLikeOtherKind(kind({ '*': 4 }), 'nucleotide')).toBe(false);
     expect(looksLikeOtherKind(undefined, 'protein')).toBe(false);
   });
 });

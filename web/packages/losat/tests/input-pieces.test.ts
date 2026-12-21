@@ -64,7 +64,7 @@ describe('an input in pieces in the engine\'s memory', () => {
       losat_web2_dealloc: (ptr: number, length: number) => void freed.push([ptr, length]),
       losat_web2_register: (...args: number[]) => {
         given.push(new Uint8Array(memory.buffer, args[5], args[6]).slice());
-        const response = new TextEncoder().encode('{"handle":1,"records":[]}');
+        const response = new TextEncoder().encode('{"handle":1,"record_count":0}');
         new Uint8Array(memory.buffer, 200_000, response.length).set(response);
         ref.abi!.emit(2, 200_000, response.length);
         return 1;

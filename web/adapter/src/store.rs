@@ -4,6 +4,7 @@
 //! the inputs of one run read together for its argv (`register_inputs`, a run with
 //! `-parse_deflines`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,7 @@ use losat::web_adapter::{
     ReadError, ReaderConfig, RecordSource,
 };
 
+use crate::columns::{ColumnWriter, IDS, LENGTHS, SHOWN_IDS};
 use crate::imported::Supplied;
 use crate::json;
 use crate::run::Program;
@@ -205,8 +207,8 @@ fn read_all_deflines(
 
 /// Reads `bytes` with the program's reader for `role`, with NCBI's data loaders on or off
 /// (`data_loaders`, the run's setting: `[BLAST] DATA_LOADERS` of its registry), checks the records
-/// against the index scan of the same bytes (plan TD-8), keeps them, and returns the handle and the
-/// *register* JSON.
+/// against the index scan of the same bytes (plan TD-8), keeps them, writes their columns on stream
+/// 15 (`write_columns`), and returns the handle and the *register* JSON.
 ///
 /// The scan (`scan/ncbi.rs`, with the same reader) comes first: it fails on the reader's refusals,
 /// in the CLI's words (a first line that NCBI's data loaders would fetch as a Seq-id, a record
@@ -254,17 +256,17 @@ pub fn register(
         &records,
     )
     .map_err(reader_error)?;
+    write_columns(
+        &mut ColumnWriter::new(),
+        0,
+        &scanned.records,
+        &records,
+        None,
+    )?;
     let mut response = String::new();
     let mut store = store().lock().expect("input store");
     let handle = store.next_handle()?;
-    write_records(
-        &mut response,
-        handle,
-        &scanned.records,
-        &records,
-        &end,
-        None,
-    );
+    write_answer(&mut response, handle, scanned.records.len(), &end);
     store.entries.insert(
         handle,
         Registered {
@@ -305,41 +307,44 @@ impl Store {
     }
 }
 
-/// The handle and the records of a *register* response (docs/web/abi_v2.md §9), `{"handle":…,
-/// "records":[…]}`: each record's index, ID (the index scan's: the title up to its first space) and
-/// length, and with `shown` (`register_inputs`) the ID that the tabular outputs show for it
-/// (`tabular_id`). The records are the scan's: past a reader's error that the scan does not meet
-/// (an id under `-parse_deflines`), the scan's records that no run reads, with the scan's length and
-/// no `shown_id` (`null`), as the host's record table lists them. A reader's error that ends the
-/// query's records is `reader_error`, the CLI's text (line WQA's D10, 2026-11-19).
-fn write_records(
-    out: &mut String,
-    handle: u32,
+/// The records of one input of a *register* or *inputs* answer as the columns of `input` on stream
+/// 15 (docs/web/abi_v2.md §5, §9, version 21): each record's ID (column 0, the index scan's: the
+/// title up to its first space) and length (column 1), and with `shown` (`register_inputs`) the ID
+/// that the tabular outputs show (column 8, `tabular_id`) for each record that the reader read. The
+/// records are the scan's: past a reader's error that the scan does not meet (an id under
+/// `-parse_deflines`), the scan's records that no run reads, with the scan's length and no shown
+/// ID, as the host's record table lists them.
+fn write_columns(
+    columns: &mut ColumnWriter,
+    input: u32,
     scanned: &[scan::ScanRecord],
     records: &[FastaRecord],
-    end: &QueryEnd,
     shown: Option<(u32, bool)>,
-) {
-    let _ = write!(out, "{{\"handle\":{handle},\"records\":[");
-    for (index, scan) in scanned.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
-        }
-        let record = records.get(index);
-        let _ = write!(out, "{{\"index\":{index},\"id\":");
-        json::string(out, &scan.id);
-        let length = record.map_or(scan.length, |record| record.seq().len() as u64);
-        let _ = write!(out, ",\"length\":{length}");
-        if let Some((role, protein)) = shown {
-            out.push_str(",\"shown_id\":");
-            match record {
-                Some(record) => json::string(out, &tabular_id(record, role, protein)),
-                None => out.push_str("null"),
-            }
-        }
-        out.push('}');
+) -> Result<(), String> {
+    columns.ids(input, IDS, scanned.iter().map(|scan| &scan.id))?;
+    let lengths = scanned.iter().enumerate().map(|(index, scan)| {
+        records
+            .get(index)
+            .map_or(scan.length, |record| record.seq().len() as u64)
+    });
+    columns.numbers(input, LENGTHS, lengths);
+    if let Some((role, protein)) = shown {
+        let read = records.iter().take(scanned.len());
+        columns.ids(
+            input,
+            SHOWN_IDS,
+            read.map(|record| tabular_id(record, role, protein)),
+        )?;
     }
-    out.push(']');
+    Ok(())
+}
+
+/// The JSON of one input of a *register* or *inputs* answer (docs/web/abi_v2.md §9),
+/// `{"handle":…,"record_count":…}`: the handle and the number of records of its columns. A reader's
+/// error that ends the query's records is `reader_error`, the CLI's text (line WQA's D10,
+/// 2026-11-19).
+fn write_answer(out: &mut String, handle: u32, count: usize, end: &QueryEnd) {
+    let _ = write!(out, "{{\"handle\":{handle},\"record_count\":{count}");
     if let QueryEnd::Error(error) = end {
         out.push_str(",\"reader_error\":");
         json::string(out, &String::from_utf8_lossy(error.message()));
@@ -358,14 +363,14 @@ fn write_records(
 /// search from the run's first query batch: this reading, before the search, gives the record's own
 /// id, and the run reports the other (*found*, `run::found_response`; decision D-53-1). Bytes that
 /// are not UTF-8 become U+FFFD.
-fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
+fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> Cow<'_, str> {
     let saccver = match role {
         ROLE_SUBJECT => record.subject_tabular_id(protein).ok().flatten(),
         _ => None,
     };
     match saccver {
-        Some(id) => String::from_utf8_lossy(&id).into_owned(),
-        None => String::from_utf8_lossy(record.shown_id()).into_owned(),
+        Some(id) => Cow::Owned(String::from_utf8_lossy(&id).into_owned()),
+        None => String::from_utf8_lossy(record.shown_id()),
     }
 }
 
@@ -380,8 +385,9 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// every run writes (stream 13) too (`run::record_files`). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
-/// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* response of each, with
-/// each record's `shown_id` (`tabular_id`).
+/// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* answer of each, the query
+/// as input 0 and the subject as input 1 of the columns on stream 15, with each record's shown ID
+/// (`tabular_id`).
 ///
 /// The errors are the CLI's texts, in the CLI's order. A subject's error fails here, as the CLI
 /// reads every subject before any query. The query's records are those that the CLI's query
@@ -522,35 +528,32 @@ pub fn register_inputs(
         check_scan("subject", &subject_scan, &subjects, &QueryEnd::Input)?;
     }
     let run: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+    let shown = |role: u32| Some((role, reader_of(program, role).1));
+    let mut columns = ColumnWriter::new();
+    if !file_query {
+        let (scanned, shown) = (&query_scan.records, shown(ROLE_QUERY));
+        write_columns(&mut columns, 0, scanned, &queries, shown)?;
+    }
+    if !database {
+        let (scanned, shown) = (&subject_scan.records, shown(ROLE_SUBJECT));
+        write_columns(&mut columns, 1, scanned, &subjects, shown)?;
+    }
     let mut store = store().lock().expect("input store");
     let query_handle = if file_query { 0 } else { store.next_handle()? };
     let subject_handle = if database { 0 } else { store.next_handle()? };
     let mut response = String::from("{\"query\":");
-    let shown = |role: u32| Some((role, reader_of(program, role).1));
     if file_query {
         response.push_str("null");
     } else {
-        write_records(
-            &mut response,
-            query_handle,
-            &query_scan.records,
-            &queries,
-            &query_end,
-            shown(ROLE_QUERY),
-        );
+        let count = query_scan.records.len();
+        write_answer(&mut response, query_handle, count, &query_end);
     }
     response.push_str(",\"subject\":");
     if database {
         response.push_str("null");
     } else {
-        write_records(
-            &mut response,
-            subject_handle,
-            &subject_scan.records,
-            &subjects,
-            &QueryEnd::Input,
-            shown(ROLE_SUBJECT),
-        );
+        let count = subject_scan.records.len();
+        write_answer(&mut response, subject_handle, count, &QueryEnd::Input);
     }
     response.push('}');
     let inputs = [
@@ -800,6 +803,10 @@ fn set_sources(store: &mut Store, handles: &[u32], give: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::columns::captured;
+    // The answers with their records as version 20 gave them on stream 2: the tests below state
+    // the records in that form.
+    use crate::columns::captured::{register, register_inputs};
 
     /// NCBI's text in LOSAT's words (`losat::web_adapter::losat_text`): the tests state what NCBI
     /// writes and compare it with what LOSAT writes.
@@ -914,6 +921,65 @@ mod tests {
             r#""records":[]}"#
         );
         assert_eq!(records("blastp", ROLE_QUERY, b";c\n\n"), r#""records":[]}"#);
+    }
+
+    // The answers of version 21 (docs/web/abi_v2.md §5, §9): stream 2 gives the handle and the
+    // number of records, and the records go as columns on stream 15, field `input * 16 + column`:
+    // the input of `register` and the query of `register_inputs` are input 0, the subject of
+    // `register_inputs` input 1. An input without records has no frame, and an input that is not
+    // registered (a `-db` run's subject) has no field.
+    #[test]
+    fn answers_give_the_records_as_columns_of_their_input() {
+        captured::take();
+        let (handle, answer) =
+            super::register("blastn", ROLE_QUERY, true, false, b" \n\t\n").unwrap();
+        release(handle).unwrap();
+        assert_eq!(answer, format!(r#"{{"handle":{handle},"record_count":0}}"#));
+        assert!(captured::take().fields().is_empty());
+        let bytes = b">s1 t\nACGTN\n>s2\nAC\n";
+        let (handle, answer) = super::register("blastn", ROLE_SUBJECT, true, false, bytes).unwrap();
+        release(handle).unwrap();
+        assert_eq!(answer, format!(r#"{{"handle":{handle},"record_count":2}}"#));
+        let columns = captured::take();
+        assert_eq!(columns.fields(), [0, 1]);
+        assert_eq!(columns.ids(0, IDS), ["s1", "s2"]);
+        assert_eq!(columns.numbers(0, LENGTHS), [5, 2]);
+
+        let words = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
+        // Test protein: the first residues of E. coli AsnA (RefSeq NP_418200.1).
+        let (query_bytes, subject_bytes) = (
+            b">gb|AB000001.1| q\nMKTAYIAKQR\n",
+            b">s1 t\nMKTAYIAKQR\n>s2\nMK\n",
+        );
+        let (query, subject, answer) =
+            super::register_inputs(&words, query_bytes, subject_bytes).unwrap();
+        release(query).unwrap();
+        release(subject).unwrap();
+        assert_eq!(
+            answer,
+            format!(
+                r#"{{"query":{{"handle":{query},"record_count":1}},"subject":{{"handle":{subject},"record_count":2}}}}"#
+            )
+        );
+        let columns = captured::take();
+        // IDs, lengths and shown IDs: fields 0, 1, 8 of the query and 16, 17, 24 of the subject.
+        assert_eq!(columns.fields(), [0, 1, 8, 16, 17, 24]);
+        assert_eq!(columns.ids(0, IDS), ["gb|AB000001.1|"]);
+        assert_eq!(columns.ids(0, SHOWN_IDS), ["AB000001.1"]);
+        assert_eq!(columns.numbers(0, LENGTHS), [10]);
+        assert_eq!(columns.ids(1, IDS), ["s1", "s2"]);
+        assert_eq!(columns.ids(1, SHOWN_IDS), ["s1", "s2"]);
+        assert_eq!(columns.numbers(1, LENGTHS), [10, 2]);
+
+        let db = ["blastp", "-db", "d", "-query", "q", "-parse_deflines"];
+        let (query, subject, answer) = super::register_inputs(&db, query_bytes, b"").unwrap();
+        release(query).unwrap();
+        assert_eq!(subject, 0);
+        assert_eq!(
+            answer,
+            format!(r#"{{"query":{{"handle":{query},"record_count":1}},"subject":null}}"#)
+        );
+        assert_eq!(captured::take().fields(), [0, 1, 8]);
     }
 
     // A `>?` gap line and the lines that NCBI's line reader joins are read as the CLI reads them,

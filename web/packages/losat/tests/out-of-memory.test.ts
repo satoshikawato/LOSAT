@@ -1,27 +1,35 @@
 // What an instance says when an input needs more memory than there is (line WPUB, item WPUB-BIGFA, 2026-12-21): the host tells
 // it from every other failure by `isOutOfMemory`, so that LOSAT Web can say what to do with such an input. A file of very many
-// records does so below the largest input: its record table is one answer, too long for a string of Chromium from about 3 million
-// reads or 1.8 million proteins on, and too large for the engine's memory at 13 million reads.
+// records does so below the largest input: its record table is too large for the engine's memory at 13 million reads (before ABI
+// version 21, whose answer gives the records as columns, the answer was one text, too long for a string of Chromium from about 3
+// million reads or 1.8 million proteins on).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineAllocationError, EngineCallError, EngineStoppedError, isOutOfMemory, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
 import { Places } from '../src/infra/reactor/places.ts';
 import { MAX_SCANS, ReactorScanner } from '../src/infra/reactor/scanner.ts';
 import { UnavailableError } from '../src/ports/engine.ts';
+import { answer as answerOf, keyFrames, send } from './support/record-frames.ts';
 
 const READER = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
 const INPUT = new TextEncoder().encode('>a\nACGT\n');
 
-/** An engine whose scan and register answer `answer`, unless its memory is `full` or they stop it with `trap` on its standard error. */
-function engine({ answer = '{"handle":7,"records":[]}', full = false, trap }: { answer?: string; full?: boolean; trap?: string } = {}) {
+/**
+ * An engine whose scan and register answer `answer` after the frames of records `frames`, unless its memory is `full` or they stop
+ * it with `trap` on its standard error.
+ */
+function engine({
+  answer = '{"handle":7,"record_count":0}',
+  frames = [],
+  full = false,
+  trap,
+}: { answer?: string; frames?: readonly Uint8Array[]; full?: boolean; trap?: string } = {}) {
   const memory = new WebAssembly.Memory({ initial: 1 });
   const released: number[] = [];
   const ref: { abi?: ReactorAbi } = {};
   const says = () => {
     if (trap !== undefined) throw new WebAssembly.RuntimeError('unreachable');
-    const bytes = new TextEncoder().encode(answer);
-    new Uint8Array(memory.buffer).set(bytes, 1024);
-    ref.abi!.emit(2, 1024, bytes.length);
+    send(memory, 1024, ref.abi!.emit, answerOf(answer, frames));
     return 7;
   };
   const exports = {
@@ -109,7 +117,7 @@ describe('ReactorScanner', () => {
       })(),
     );
     expect(isOutOfMemory(await full)).toBe(true);
-    expect(await fits).toMatchObject({ records: [] });
+    expect(await fits).toMatchObject({ records: { count: 0 } });
     expect(opened).toBe(2);
   });
 
@@ -253,9 +261,25 @@ describe('isOutOfMemory', () => {
         throw new RangeError('Array buffer allocation failed');
       });
       const error = await failure(work(abi));
-      expect(error).toMatchObject({ name: 'EngineAllocationError', message: "the browser could not hold the engine's answer of 25 bytes" });
+      expect(error).toMatchObject({ name: 'EngineAllocationError', message: "the browser could not hold the engine's answer of 29 bytes" });
       expect(isOutOfMemory(error)).toBe(true);
       expect(abi.stoppedBy).toBeUndefined();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('is true of an answer whose frames of records the browser cannot keep, and the handle of register goes back', async () => {
+    const frames = keyFrames([{ id: 'a', length: 4 }]);
+    for (const work of [check, scan]) {
+      const { abi, released } = engine({ answer: '{"handle":7,"record_count":1}', frames });
+      vi.spyOn(Uint8Array.prototype, 'slice').mockImplementationOnce(() => {
+        throw new RangeError('Array buffer allocation failed');
+      });
+      const error = await failure(work(abi));
+      expect(error).toMatchObject({ name: 'EngineAllocationError', message: "the browser could not hold the engine's answer of 18 bytes of records" });
+      expect(isOutOfMemory(error)).toBe(true);
+      expect(abi.stoppedBy).toBeUndefined();
+      expect(released).toEqual(work === check ? [7] : []);
       vi.restoreAllMocks();
     }
   });
@@ -271,7 +295,7 @@ describe('isOutOfMemory', () => {
       vi.spyOn(TextDecoder.prototype, 'decode').mockImplementation(decode);
       const checked = engine();
       for (const error of [await failure(check(checked.abi)), await failure(scan(engine().abi))]) {
-        expect(error).toMatchObject({ name: 'EngineAllocationError', message: "the browser could not hold the engine's answer of 25 bytes" });
+        expect(error).toMatchObject({ name: 'EngineAllocationError', message: "the browser could not hold the engine's answer of 29 bytes" });
         expect(isOutOfMemory(error)).toBe(true);
       }
       // The engine's copy of the input is given back.
@@ -287,6 +311,15 @@ describe('isOutOfMemory', () => {
     // So it is after a check that ends well.
     const accepted = engine();
     expect(await check(accepted.abi)).toEqual({ ok: true, records: [] });
+    // And a column of records that the browser cannot make: the IDs (their decoder keeps a first U+FEFF).
+    const decode = TextDecoder.prototype.decode;
+    vi.spyOn(TextDecoder.prototype, 'decode').mockImplementation(function (this: TextDecoder, input) {
+      if (this.ignoreBOM) throw new RangeError('Invalid string length');
+      return decode.call(this, input);
+    });
+    const columns = engine({ answer: '{"handle":7,"record_count":1}', frames: keyFrames([{ id: 'a', length: 4 }]) });
+    expect(await failure(check(columns.abi))).toMatchObject({ name: 'EngineAllocationError', message: "the browser could not hold the engine's answer of 18 bytes of records" });
+    expect(columns.released).toEqual([7]);
     expect(accepted.released).toEqual([7]);
   });
 });

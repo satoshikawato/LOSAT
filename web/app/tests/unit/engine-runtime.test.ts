@@ -18,7 +18,7 @@ import {
   toProgramDescription,
 } from 'losat';
 import { INFLATED_TOO_LARGE, InputMismatchError } from 'losat/ports';
-import { parseToolDescription } from 'losat/domain';
+import { parseToolDescription, recordAt } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
@@ -525,7 +525,7 @@ describe('ReactorAbi', () => {
   });
 
   it('releases a registered handle whose response cannot be read', () => {
-    const { abi, released } = fakeReactor('{"handle": 7, "records": [', 4);
+    const { abi, released } = fakeReactor('{"handle": 7, "record_count": ', 4);
     expect(() => abi.register('blastn', 1, true, false, new Uint8Array([62, 115]))).toThrow(SyntaxError);
     expect(released).toEqual([7]);
   });
@@ -717,11 +717,11 @@ describe.skipIf(reactors === undefined)('the built reactors', () => {
 });
 
 describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the serial reactor', () => {
-  // 25,000 records: the scan response (about 330 bytes a record) and the register response
-  // (about 50 bytes a record) are sent in several 1 MiB chunks (ABI v2 §5).
-  const fasta = new TextEncoder().encode(
-    Array.from({ length: 25_000 }, (_, i) => `>record_${i} description ${i}\nACGTACGTACGTACGTACGTACGTACGTACGT\n`).join(''),
-  );
+  // 140,000 records: every column of the scan and of register (stream 15) but the count letters (560,000 bytes) is more
+  // than 1 MiB, so the engine sends it in several frames (ABI v2 §5). Record i has 32 + i % 5 letters, so a column whose frames are joined out of place shows.
+  const COUNT = 140_000;
+  const entries = Array.from({ length: COUNT }, (_, i) => `>record_${i} description ${i}\n${'ACGT'.repeat(8)}${'A'.repeat(i % 5)}\n`);
+  const fasta = new TextEncoder().encode(entries.join(''));
 
   it('scans and registers thousands of records', async () => {
     const instance = await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource));
@@ -729,11 +729,36 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     const scan = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, (async function* () {
       yield fasta;
     })());
-    expect(scan.records).toHaveLength(25_000);
-    expect(scan.records[24_999]).toMatchObject({ id: 'record_24999', length: 32 });
+    const { records } = scan;
+    expect(records.count).toBe(COUNT);
+    expect(recordAt(records, COUNT - 1)).toEqual({
+      index: COUNT - 1,
+      id: `record_${COUNT - 1}`,
+      header_offset: fasta.length - entries[COUNT - 1]!.length,
+      // Its 36 letters and LF follow the defline.
+      sequence_offset: fasta.length - 37,
+      end_offset: fasta.length,
+      length: 36,
+      residue_counts: { A: 12, C: 8, G: 8, T: 8 },
+    });
+    let offset = 0;
+    let wrong: number | undefined;
+    for (let i = 0; i < COUNT && wrong === undefined; i++) {
+      const length = 32 + (i % 5);
+      const ordered =
+        records.ids[i] === `record_${i}` &&
+        records.lengths[i] === length &&
+        records.headerOffsets[i] === offset &&
+        records.endOffsets[i] === offset + entries[i]!.length &&
+        records.countEnds[i] === 4 * (i + 1) &&
+        records.countValues[4 * i] === 8 + (i % 5);
+      if (!ordered) wrong = i;
+      offset += entries[i]!.length;
+    }
+    expect(wrong).toBeUndefined();
     const registered = instance.abi.register('blastn', 1, true, false, fasta);
-    expect(registered.records).toHaveLength(25_000);
-    expect(registered.records[24_999]).toEqual({ id: 'record_24999', length: 32 });
+    expect(registered.records).toHaveLength(COUNT);
+    expect(registered.records.findIndex(({ id, length }, i) => id !== `record_${i}` || length !== 32 + (i % 5))).toBe(-1);
     instance.abi.release(registered.handle);
   }, 60_000);
 
@@ -805,10 +830,8 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
     ['blastp', 'subject'],
   ] as const)("scans a small input with the reader of %s's %s", async (program, role) => {
     const scan = await scanner.scan({ program, role, dataLoaders: true, parseDeflines: false }, bytes());
-    expect(scan.records.map(({ id, length }) => ({ id, length }))).toEqual([
-      { id: 'a', length: 4 },
-      { id: 'b', length: 6 },
-    ]);
+    expect(scan.records.ids).toEqual(['a', 'b']);
+    expect(Array.from(scan.records.lengths)).toEqual([4, 6]);
   });
 
   it('scans opposite-molecule -parse_deflines records with NCBI lengths only when parseDeflines is on', async () => {
@@ -821,12 +844,12 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
       })();
     const spOff = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(sp));
     const spOn = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(sp));
-    expect(spOff.records.map((r) => r.length)).toEqual([287]);
-    expect(spOn.records.map((r) => r.length)).toEqual([300]);
+    expect(Array.from(spOff.records.lengths)).toEqual([287]);
+    expect(Array.from(spOn.records.lengths)).toEqual([300]);
     const tiOff = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(ti));
     const tiOn = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(ti));
-    expect(tiOff.records.map((r) => r.length)).toEqual([150, 110]);
-    expect(tiOn.records.map((r) => r.length)).toEqual([107, 110]);
+    expect(Array.from(tiOff.records.lengths)).toEqual([150, 110]);
+    expect(Array.from(tiOn.records.lengths)).toEqual([107, 110]);
   });
 });
 

@@ -20,11 +20,11 @@ import { Places } from './places.js';
  * rejected, under which an input pasted beside 2 long reads waited for one of them to end).
  *
  * Memory: an ordinary input's instance stays at a few MiB (3.9 MiB at its start, and about 330 bytes a record). In the worst
- * case, an input of millions of records, a scan in Chromium holds its instance's 4 GiB and about 1 GB of copies of its answer
- * (up to Chromium's string limit); Firefox and WebKit keep answers past that limit, so there the copies can be 2 to 3 GB
- * beyond the instance (0.9 GB of 5.6 million reads: largest page process 12.8 GB in Firefox, 16.4 GB in WebKit). MAX_SCANS
- * such inputs read at once hold MAX_SCANS times as much (on one shared instance, which the scans had before, 4 GiB in all).
- * The answer given in parts would lower this without a wait (line WPUB-DB-READ, item WPUB-DBREAD-COLS).
+ * case, an input of millions of records, a scan holds its instance's 4 GiB and the copies of its answer: its records as columns
+ * (stream 15, ABI version 21; @@MEASURE@@ bytes a record), each column joined once from its frames, and no text of the whole
+ * answer (line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22; before it, about 1 GB of copies in Chromium and 2 to 3 GB in
+ * Firefox and WebKit). MAX_SCANS such inputs read at once hold MAX_SCANS times as much (on one shared instance, which the
+ * scans had before, 4 GiB in all).
  */
 export const MAX_SCANS = 8;
 
@@ -56,7 +56,7 @@ export class ReactorScanner implements RecordScanner {
       const scanner = abi.scanBegin(reader);
       for (; chunk.done !== true; chunk = await next()) abi.scanChunk(scanner, chunk.value);
       // A scan that stops before this goes with its instance: its end would make the whole answer first.
-      return abi.scanEnd(scanner) as ScanResponse;
+      return abi.scanEnd(scanner);
     } catch (error) {
       if (!ended) {
         try {

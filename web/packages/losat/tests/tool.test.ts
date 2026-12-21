@@ -19,6 +19,7 @@ import { WasmEngine } from '../src/infra/engine-worker/gateway.ts';
 import { BLOB_FOLD_BYTES, ToolOutputRouter } from '../src/infra/engine-worker/tool-output.ts';
 import type { EngineCommand, EngineEvent, WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
 import { ENGINE_ENDED, ENGINE_NOT_STARTED } from '../src/infra/engine-worker/gateway.ts';
+import { answer, keyFrames, send } from './support/record-frames.ts';
 
 const encode = (text: string) => new TextEncoder().encode(text);
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -525,8 +526,8 @@ function fakeEngine(options: { tool?: (emit: Emit, argv: string[]) => number; va
 }
 
 describe('ReactorAbi.tool and validateTool', () => {
-  it('speaks ABI version 20 and the module check wants losat_web2_tool', () => {
-    expect(ABI_VERSION).toBe(20);
+  it('speaks ABI version 21 and the module check wants losat_web2_tool', () => {
+    expect(ABI_VERSION).toBe(21);
     expect(ABI_EXPORTS).toContain('losat_web2_tool');
   });
 
@@ -669,11 +670,9 @@ describe('ReactorAbi.tool and validateTool', () => {
       losat_web2_register: (ptr: number, len: number, role: number, dataLoaders: number, parseDeflines: number, _bPtr: number, bLen: number) => {
         const program = text(new Uint8Array(memory.buffer, ptr, len).slice());
         registerCalls.push([program, role, dataLoaders, parseDeflines, bLen]);
-        const resp = encode('{"handle":1,"records":[{"id":"s","length":6}]}');
         const outPtr = next;
-        next += resp.length;
-        new Uint8Array(memory.buffer, outPtr, resp.length).set(resp);
-        ref.abi!.emit(2, outPtr, resp.length);
+        next += 1000;
+        send(memory, outPtr, ref.abi!.emit, answer('{"handle":1,"record_count":1}', keyFrames([{ id: 's', length: 6 }])));
         return registerCalls.length;
       },
       losat_web2_release: () => 0,

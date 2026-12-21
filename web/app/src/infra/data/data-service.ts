@@ -17,7 +17,7 @@ import {
   OUTPUT_FORMATS,
   toError,
   type FastaReader,
-  type IndexedRecord,
+  type RecordColumns,
   type OutputPlace,
   type RecordKey,
   type RunOutput,
@@ -1103,34 +1103,36 @@ function pageMemory(error: unknown): unknown {
 }
 
 /**
- * The record table of a revision, made in one pass over the index scan's records: each record's fields
- * without its residue counts, and the kind that they suggest (`estimateKind`). Rejects a record table
+ * The record table of a revision, made in one pass over the index scan's columns: each record's fields
+ * without its letter counts, and the kind that they suggest (`estimateKind`). Rejects a record table
  * whose offsets do not describe ordered records inside the source, and the offset of a reader's error
  * (`stop`) that is not after them inside the source. Only a first record without a defline starts its
  * sequence at its header offset (both 0).
  */
-function recordTable(records: readonly IndexedRecord[], size: number, stop: number | undefined): readonly DatasetRecord[] {
+function recordTable(columns: RecordColumns, size: number, stop: number | undefined): readonly DatasetRecord[] {
+  const { ids, lengths, headerOffsets, sequenceOffsets, endOffsets, countEnds, countLetters, countValues } = columns;
   const table: DatasetRecord[] = [];
   let previousEnd = 0;
-  for (let i = 0; i < records.length; i++) {
-    const record = records[i]!;
+  let countStart = 0;
+  for (let i = 0; i < columns.count; i++) {
+    const header = headerOffsets[i]!;
+    const sequence = sequenceOffsets[i]!;
+    const end = endOffsets[i]!;
     const ordered =
-      record.index === i &&
-      previousEnd <= record.header_offset &&
-      (record.header_offset < record.sequence_offset || (i === 0 && record.header_offset === 0 && record.sequence_offset === 0)) &&
-      record.sequence_offset <= record.end_offset &&
-      record.end_offset <= size;
+      previousEnd <= header && (header < sequence || (i === 0 && header === 0 && sequence === 0)) && sequence <= end && end <= size;
     if (!ordered) throw new Error(`the index scan returned an invalid record table (record ${i + 1})`);
-    previousEnd = record.end_offset;
+    previousEnd = end;
     const entry: { -readonly [K in keyof DatasetRecord]: DatasetRecord[K] } = {
-      index: record.index,
-      id: record.id,
-      header_offset: record.header_offset,
-      sequence_offset: record.sequence_offset,
-      end_offset: record.end_offset,
-      length: record.length,
+      index: i,
+      id: ids[i]!,
+      header_offset: header,
+      sequence_offset: sequence,
+      end_offset: end,
+      length: lengths[i]!,
     };
-    const kind = estimateKind(record.residue_counts);
+    const countEnd = countEnds[i]!;
+    const kind = estimateKind(countLetters, countValues, countStart, countEnd);
+    countStart = countEnd;
     if (kind !== undefined) entry.kind = kind;
     table.push(Object.freeze(entry));
   }

@@ -17,6 +17,7 @@ import { readReactors, sha256Hex } from '../../../packages/losat/build/reactors'
 import { MemoryKeeper } from '../../../packages/losat/src/infra/engine-worker/memory-keeper';
 import { EngineSignals, SIGNAL_BYTES } from '../../../packages/losat/src/infra/engine-worker/signals';
 import { ReactorAbi, ROLE_QUERY, ROLE_SUBJECT, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
+import { answer, keyFrames } from '../../../packages/losat/tests/support/record-frames';
 import {
   candidateMaximums,
   createSharedMemory,
@@ -432,7 +433,8 @@ describe('pointers of 2 GiB or more', () => {
     const input = TWO_GIB + 1024;
     const response = TWO_GIB + PAGE;
     const failure = TWO_GIB + 2 * PAGE;
-    const json = new TextEncoder().encode('{"handle": 7, "records": [{"id": "a", "length": 4}]}');
+    // The small JSON on stream 2 and the record's ID and length on stream 15 (ABI v2 §5, version 21).
+    const sent = answer('{"handle": 7, "record_count": 1}', keyFrames([{ id: 'a', length: 4 }]));
     const message = new TextEncoder().encode('LOSAT query error');
     const calls: number[][] = [];
     const ref: { abi?: ReactorAbi } = {};
@@ -445,8 +447,10 @@ describe('pointers of 2 GiB or more', () => {
       },
       losat_web2_register: (programPtr: number, programLen: number, role: number, dataLoaders: number, parseDeflines: number, ptr: number, len: number) => {
         calls.push([programPtr, programLen, role, dataLoaders, parseDeflines, ptr, len]);
-        new Uint8Array(memory.buffer, response, json.length).set(json);
-        ref.abi!.emit(2, signed(response), json.length);
+        for (const [stream, bytes] of sent) {
+          new Uint8Array(memory.buffer, response, bytes.length).set(bytes);
+          ref.abi!.emit(stream, signed(response), bytes.length);
+        }
         return 7;
       },
       losat_web2_release: () => 0,

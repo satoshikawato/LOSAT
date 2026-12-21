@@ -6,6 +6,7 @@
 //! message in `losat_web2_last_error_ptr/len`. Responses and outputs go to the host
 //! through `losat_host.emit` (`emit.rs`).
 
+pub mod columns;
 pub mod defaults;
 pub mod describe;
 pub mod emit;
@@ -77,7 +78,10 @@ fn words(argv: &str) -> Vec<&str> {
     words
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 20 since `losat_web2_letters_begin`, `_chunk` and
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 21 since the *scan*, *register* and *inputs*
+/// answers give their records as columns on stream 15 (`emit::STREAM_RECORD_COLUMNS`,
+/// `columns::ColumnWriter`) and only their number and the reader's error on stream 2 (line
+/// WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22); 20 since `losat_web2_letters_begin`, `_chunk` and
 /// `_end`, which give the letters of records of a FASTA input on stream 14
 /// (`emit::STREAM_LETTERS`), and since `losat_web2_tool` and `losat_web2_validate` run and check
 /// `blastdbcmd` (line WPUB item S14, 2026-12-21); 19 since every run that searches writes its
@@ -127,7 +131,7 @@ fn words(argv: &str) -> Vec<&str> {
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    20
+    21
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {
@@ -234,8 +238,8 @@ fn flag(value: u32, name: &str) -> Result<bool, String> {
 
 /// Reads the FASTA `bytes` of `program`'s input of `role` (`0` query, `1` subject) with NCBI's
 /// data loaders on (`data_loaders` 1) or off (0) and `-parse_deflines` on (`parse_deflines` 1) or
-/// off (0), as the run's *validation* gives them (`store::register`); emits the *register* JSON on
-/// stream 2 and returns the handle.
+/// off (0), as the run's *validation* gives them (`store::register`); emits the records on stream 15
+/// and the *register* JSON on stream 2, and returns the handle.
 ///
 /// # Safety
 /// The pointer arguments must describe readable buffers of the given lengths.
@@ -268,8 +272,8 @@ pub unsafe extern "C" fn losat_web2_register(
 /// Reads the query and the subject FASTA of the run of `argv` together, as the CLI reads its
 /// `-query` and `-subject` files for that argv (`store::register_inputs`): the inputs of a run with
 /// `-parse_deflines`, whose ids are read in one scope for the query and the subjects. Emits the
-/// *inputs* JSON (both handles and their records) on stream 2; only the run of `argv` takes the
-/// handles.
+/// records of both inputs on stream 15 and the *inputs* JSON (both handles) on stream 2; only the
+/// run of `argv` takes the handles.
 ///
 /// # Safety
 /// The pointer arguments must describe readable buffers of the given lengths.
@@ -419,7 +423,8 @@ pub extern "C" fn losat_web2_scan_end(scanner: u32) -> i32 {
         let scanned = state
             .finish()
             .map_err(|error| error.message().to_string())?;
-        emit(STREAM_RESPONSE, scan::to_json(&scanned).as_bytes());
+        let response = scan::write_answer(&scanned)?;
+        emit(STREAM_RESPONSE, response.as_bytes());
         Ok(0)
     })
 }

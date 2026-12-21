@@ -5,8 +5,9 @@
 //! Seq-id, with the loaders on) agree with the reader; the offsets agree with a reference walk
 //! (a pull-based model of NCBI's line reader over the same bytes, itself checked against the
 //! reader's records); scanning in chunks of any size gives the same result as scanning at
-//! once; and the *scan* JSON is byte for byte the one written from a 256-entry count array per
-//! record, while a record keeps one count per letter it has. The letters of every record
+//! once; and the *scan* answer (the records as columns on stream 15 with the JSON of stream 2,
+//! rendered as the JSON of ABI version 20) is byte for byte the one written from a 256-entry count
+//! array per record, while a record keeps one count per letter it has. The letters of every record
 //! (`LetterReading`) are those of the engine's reader of the whole input, read with any others from
 //! the whole input, and from the record's bytes alone where the host gives those,
 //! `-parse_deflines` on and off.
@@ -19,10 +20,11 @@
 
 use losat::api::FastaRecord;
 use losat::web_adapter::{FastaInputSource, ParseErrorCode, ReadError, ReaderConfig};
+use losat_web_adapter::columns::captured;
 use losat_web_adapter::emit::{EMITTED, STREAM_LETTERS};
 use losat_web_adapter::letters::LetterReading;
 use losat_web_adapter::scan::{
-    scan_ncbi, to_json, NcbiScanner, ReaderStop, ScanError, ScanRecord, Scanned,
+    scan_ncbi, write_answer, NcbiScanner, ReaderStop, ScanError, ScanRecord, Scanned,
 };
 
 /// A long record's length in the generated inputs (the old checkpoint spacing of the index's
@@ -770,10 +772,12 @@ fn check(input: &[u8], random: &mut Random, context: &str, coverage: &mut Covera
                         }
                     }
                     let counts: Vec<[u64; 256]> = records.iter().map(dense_counts).collect();
+                    captured::take_frames();
+                    let answer = write_answer(scanned).unwrap();
                     assert_eq!(
-                        to_json(scanned),
+                        captured::take().scan_json(&answer),
                         dense_json(scanned, &counts),
-                        "{context}: scan JSON"
+                        "{context}: scan answer"
                     );
                 }
                 (Expected::SeqId(message), Err(error)) => {
@@ -860,9 +864,10 @@ fn dense_counts(record: &RefRecord) -> [u64; 256] {
     counts
 }
 
-/// The *scan* JSON as the scan wrote it while each record kept the count of every byte
-/// (`counts[index]`, a 256-entry array per record), before the records kept only the counts of
-/// their letters (line WUX, 2026-12-01): the JSON must stay byte for byte the same.
+/// The *scan* JSON of ABI version 20 as the scan wrote it while each record kept the count of every
+/// byte (`counts[index]`, a 256-entry array per record), before the records kept only the counts of
+/// their letters (line WUX, 2026-12-01): the answer, its columns rendered in this form
+/// (`captured::Captured::scan_json`), must stay byte for byte the same.
 fn dense_json(scanned: &Scanned, counts: &[[u64; 256]]) -> String {
     use losat_web_adapter::json::string;
     use std::fmt::Write as _;

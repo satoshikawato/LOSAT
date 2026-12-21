@@ -57,6 +57,7 @@ import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
+import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 
@@ -1661,7 +1662,7 @@ describe('the saved counts of a taxonomy ID, held by the runs that read them', (
     const opfs = new MemoryOpfs();
     const s = setup(engine, undefined, undefined, webCountsLocks(opfs));
     // The counts store of the Data worker, on the same origin's locks.
-    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs);
+    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing);
     const held = async () => {
       await settle();
       return (await opfs.query()).held.filter((entry) => entry.name === countsLockName(TAXID) && entry.mode === 'shared').length;

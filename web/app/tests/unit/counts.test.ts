@@ -17,7 +17,7 @@ import { programById } from '../../src/domain/programs';
 import { Sha256 } from '../../src/domain/sha256';
 import { BrowserCountsDownloader } from '../../src/infra/browser/counts-downloader';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
-import { OpfsCountsStore } from '../../src/infra/data/counts-store';
+import { OpfsCountsStore, type StartHashing } from '../../src/infra/data/counts-store';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { warmUp } from '../../../packages/losat/src/infra/engine-worker/warm-up';
@@ -27,6 +27,7 @@ import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_BUSY, COUNTS_CHANGED, COUNTS_EXISTS, COUNTS_IN_USE, type CountsCopy, type CountsStore, type SavedCountsEntry } from '../../src/ports/counts';
 import type { DownloadProgress } from '../../src/ports/example';
+import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
@@ -1753,7 +1754,7 @@ describe('OpfsCountsStore', () => {
     const opfs = new MemoryOpfs();
     const root = opfs.root as unknown as FileSystemDirectoryHandle;
     let tokens = 0;
-    const store = new OpfsCountsStore(root, opfs, () => `t${++tokens}`, () => Date.UTC(2026, 10, 22));
+    const store = new OpfsCountsStore(root, opfs, servedHashing, () => `t${++tokens}`, () => Date.UTC(2026, 10, 22));
     return { opfs, store };
   }
   const start = (from = 0) => ({ url: countsUrl(HUMAN), lastModified: LAST_MODIFIED, size: 5000, from });
@@ -1762,6 +1763,8 @@ describe('OpfsCountsStore', () => {
     const { opfs, store } = await make();
     const token = (await store.beginCounts(HUMAN, start()))!;
     await store.appendCounts(token, COUNTS.bytes.slice(0, 3000));
+    // The part's SHA-256 has come back (servedHashing answers in this thread), and with it its place in meta.json.
+    await settle();
     const meta = () => JSON.parse(new TextDecoder().decode(opfs.read(['9606', 'meta.json'])));
     expect(meta()).toMatchObject({ taxid: HUMAN, url: countsUrl(HUMAN), lastModified: LAST_MODIFIED, size: 5000, savedBytes: 3000, complete: false });
     expect(meta().made).toBeUndefined();
@@ -1782,14 +1785,17 @@ describe('OpfsCountsStore', () => {
     const whole = await sha256Hex(COUNTS.bytes);
     const token = (await store.beginCounts(HUMAN, start()))!;
     await store.appendCounts(token, COUNTS.bytes.slice(0, 1000));
+    await settle();
     expect(meta()).toMatchObject({ savedBytes: 1000, complete: false, hashState: stateAt(1000) });
     await store.appendCounts(token, COUNTS.bytes.slice(1000, 3000));
+    await settle();
     expect(meta()).toMatchObject({ savedBytes: 3000, complete: false, hashState: stateAt(3000) });
     expect((await store.readCounts(HUMAN))!.copy).toMatchObject({ savedBytes: 3000, hashState: stateAt(3000) });
     await store.closeCounts(token);
     // Continue goes on with the saved state.
     const rest = (await store.beginCounts(HUMAN, start(3000)))!;
     await store.appendCounts(rest, COUNTS.bytes.slice(3000, 4000));
+    await settle();
     expect(meta()).toMatchObject({ savedBytes: 4000, hashState: stateAt(4000) });
     await store.appendCounts(rest, COUNTS.bytes.slice(4000));
     expect((await store.finishCounts(rest)).copy).toMatchObject({ complete: true, sha256: whole });
@@ -1799,6 +1805,7 @@ describe('OpfsCountsStore', () => {
     // A made copy, in one writing.
     const made = (await store.beginCounts(HUMAN, { made: madeMeta(5), size: 5000, from: 0, replace: true }))!;
     await store.appendCounts(made, COUNTS.bytes.slice(0, 2500));
+    await settle();
     expect(meta()).toMatchObject({ savedBytes: 2500, hashState: stateAt(2500) });
     await store.appendCounts(made, COUNTS.bytes.slice(2500));
     expect((await store.finishCounts(made)).copy).toMatchObject({ complete: true, made: madeMeta(5), sha256: whole });
@@ -1823,6 +1830,7 @@ describe('OpfsCountsStore', () => {
       opfs.write(['9606', 'meta.json'], new TextEncoder().encode(JSON.stringify({ ...saved, ...fields })));
       const rest = (await store.beginCounts(HUMAN, start(from)))!;
       await store.appendCounts(rest, COUNTS.bytes.slice(from));
+      await settle();
       // A part without a state leaves none for a later Continue.
       expect(meta().hashState, what).toBeUndefined();
       expect((await store.finishCounts(rest)).copy, what).toMatchObject({ complete: true, savedBytes: 5000 });
@@ -1867,6 +1875,184 @@ describe('OpfsCountsStore', () => {
     expect((await store.readCounts(HUMAN))!.copy.sha256).toBe(whole);
     await write({ savedBytes: 3000, complete: false, hashState: state });
     expect((await store.readCounts(HUMAN))!.copy.hashState).toBe(state);
+  });
+
+  /**
+   * A SHA-256 beside the writing whose answers the test gives: each part handed over waits in `held`, with the state of
+   * the bytes up to its end (taken as it is handed over, so that the parts can be answered in any order).
+   */
+  function heldHashing() {
+    const held: Array<{ readonly bytes: number; answer(): void; fail(): void }> = [];
+    let most = 0;
+    let closed = 0;
+    const start: StartHashing = (state) => {
+      const hash = Sha256.from(state)!;
+      return {
+        update: (bytes) =>
+          new Promise<string>((resolve, reject) => {
+            const after = hash.update(bytes).state();
+            held.push({ bytes: hash.length, answer: () => resolve(after), fail: () => reject(new Error('the SHA-256 stopped')) });
+            most = Math.max(most, held.length);
+          }),
+        close: () => void closed++,
+      };
+    };
+    /** Answers the held part that ends at byte `bytes`. */
+    const answer = (bytes: number, fail = false) => {
+      const at = held.findIndex((part) => part.bytes === bytes);
+      expect(at, `a part that ends at ${bytes} is held`).toBeGreaterThanOrEqual(0);
+      const [part] = held.splice(at, 1);
+      if (fail) part!.fail();
+      else part!.answer();
+    };
+    return { start, held, answer, most: () => most, closed: () => closed };
+  }
+  const stateAt = (bytes: number) => new Sha256().update(COUNTS.bytes.subarray(0, bytes)).state();
+  /** Whether `promise` has settled by now. */
+  const settled = (promise: Promise<unknown>) => {
+    let done = false;
+    promise.then(
+      () => (done = true),
+      () => (done = true),
+    );
+    return async () => {
+      await settle();
+      return done;
+    };
+  };
+
+  it("writes a part while the SHA-256 of the one before is taken, and gives the parts their place in meta.json in their order as their states come back", async () => {
+    const opfs = new MemoryOpfs();
+    const hashing = heldHashing();
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, hashing.start, () => 't1', () => Date.UTC(2026, 10, 22));
+    const meta = () => JSON.parse(new TextDecoder().decode(opfs.read(['9606', 'meta.json'])));
+    const token = (await store.beginCounts(HUMAN, start()))!;
+    // The first part: in the file at once, in meta.json with its state.
+    await store.appendCounts(token, COUNTS.bytes.slice(0, 1000));
+    expect(opfs.read(['9606', 'wmasker.obinary'])).toEqual(COUNTS.bytes.subarray(0, 1000));
+    expect(meta()).toMatchObject({ savedBytes: 0, complete: false });
+    expect(meta().hashState).toBeUndefined();
+    // The second part is written while the first is hashed, and waits for the first.
+    const second = settled(store.appendCounts(token, COUNTS.bytes.slice(1000, 3000)));
+    expect(opfs.read(['9606', 'wmasker.obinary'])).toEqual(COUNTS.bytes.subarray(0, 3000));
+    expect(hashing.held.map((part) => part.bytes)).toEqual([1000, 3000]);
+    expect(await second()).toBe(false);
+    // A state that comes back before that of the part before it waits for it.
+    hashing.answer(3000);
+    expect(await second()).toBe(false);
+    expect(meta()).toMatchObject({ savedBytes: 0 });
+    hashing.answer(1000);
+    expect(await second()).toBe(true);
+    expect(meta()).toMatchObject({ savedBytes: 3000, hashState: stateAt(3000) });
+    // A third part, and the end of the writing: Close waits for its state, and Continue goes on from it.
+    await store.appendCounts(token, COUNTS.bytes.slice(3000, 4000));
+    expect(meta()).toMatchObject({ savedBytes: 3000, hashState: stateAt(3000) });
+    const close = settled(store.closeCounts(token));
+    expect(await close()).toBe(false);
+    hashing.answer(4000);
+    expect(await close()).toBe(true);
+    expect(meta()).toMatchObject({ savedBytes: 4000, hashState: stateAt(4000) });
+    expect(hashing.closed()).toBe(1);
+    const rest = (await store.beginCounts(HUMAN, start(4000)))!;
+    await store.appendCounts(rest, COUNTS.bytes.slice(4000));
+    const finish = settled(store.finishCounts(rest));
+    expect(await finish()).toBe(false);
+    hashing.answer(5000);
+    expect(await finish()).toBe(true);
+    expect(meta()).toMatchObject({ savedBytes: 5000, complete: true, sha256: await sha256Hex(COUNTS.bytes) });
+    expect(hashing.closed()).toBe(2);
+  });
+
+  it('hands the SHA-256 at most two parts at a time: the one just written and the one before it', async () => {
+    const opfs = new MemoryOpfs();
+    const hashing = heldHashing();
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, hashing.start, () => 't1', () => Date.UTC(2026, 10, 22));
+    const token = (await store.beginCounts(HUMAN, start()))!;
+    // A download: each part after the call for the one before has settled; the states come back a little later.
+    let answering = true;
+    void (async () => {
+      while (answering) {
+        if (hashing.held.length > 0) hashing.answer(hashing.held[0]!.bytes);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+    })();
+    for (let at = 0; at < 5000; at += 500) await store.appendCounts(token, COUNTS.bytes.slice(at, at + 500));
+    const saved = await store.finishCounts(token);
+    answering = false;
+    expect(saved.copy).toMatchObject({ complete: true, sha256: await sha256Hex(COUNTS.bytes) });
+    expect(hashing.most()).toBe(2);
+  });
+
+  it('keeps a copy without a SHA-256 from a part whose SHA-256 failed, also when a later state comes back, or when it cannot start', async () => {
+    const opfs = new MemoryOpfs();
+    const hashing = heldHashing();
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, hashing.start, () => 't1', () => Date.UTC(2026, 10, 22));
+    const meta = () => JSON.parse(new TextDecoder().decode(opfs.read(['9606', 'meta.json'])));
+    const token = (await store.beginCounts(HUMAN, start()))!;
+    await store.appendCounts(token, COUNTS.bytes.slice(0, 1000));
+    hashing.answer(1000);
+    await store.appendCounts(token, COUNTS.bytes.slice(1000, 2000));
+    expect(meta()).toMatchObject({ savedBytes: 1000, hashState: stateAt(1000) });
+    hashing.answer(2000, true);
+    await store.appendCounts(token, COUNTS.bytes.slice(2000));
+    expect(meta()).toMatchObject({ savedBytes: 2000 });
+    expect(meta().hashState).toBeUndefined();
+    hashing.answer(5000);
+    const saved = await store.finishCounts(token);
+    expect(saved.copy).toMatchObject({ complete: true, savedBytes: 5000 });
+    expect(saved.copy.sha256).toBeUndefined();
+    expect(meta().sha256).toBeUndefined();
+    expect(new Uint8Array(await saved.file!.arrayBuffer())).toEqual(COUNTS.bytes);
+    // A SHA-256 that cannot start (a browser whose workers cannot start a worker): the copy is kept without one.
+    const none = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, () => {
+      throw new ReferenceError('Worker is not defined');
+    });
+    const again = (await none.beginCounts(HUMAN, start()))!;
+    await none.appendCounts(again, COUNTS.bytes.slice(0, 3000));
+    await none.closeCounts(again);
+    expect(meta()).toMatchObject({ savedBytes: 3000 });
+    expect(meta().hashState).toBeUndefined();
+  });
+
+  it('refuses the next part, or the end, when meta.json cannot take a part whose state came back, and the writing still ends', async () => {
+    const opfs = new MemoryOpfs();
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, () => 't1', () => Date.UTC(2026, 10, 22));
+    // meta.json refuses its writes once `full`, as a full storage does.
+    const directory = await opfs.root.getDirectoryHandle('9606', { create: true });
+    const getFileHandle = directory.getFileHandle.bind(directory);
+    let full = false;
+    directory.getFileHandle = async (name: string, options?: { create?: boolean }) => {
+      const file = await getFileHandle(name, options);
+      if (name !== 'meta.json') return file;
+      const open = file.createSyncAccessHandle.bind(file);
+      return Object.assign(Object.create(Object.getPrototypeOf(file) as object) as typeof file, file, {
+        createSyncAccessHandle: async () => {
+          const handle = await open();
+          const write = handle.write.bind(handle);
+          handle.write = (buffer: Uint8Array, at?: { at?: number }) => {
+            if (full) throw new DOMException('the storage is full', 'QuotaExceededError');
+            return write(buffer, at);
+          };
+          return handle;
+        },
+      });
+    };
+    const refusal = 'The browser refused to keep the counts: its storage is full.';
+    // The next part.
+    const first = (await store.beginCounts(HUMAN, start()))!;
+    full = true;
+    await store.appendCounts(first, COUNTS.bytes.slice(0, 2500));
+    await expect(store.appendCounts(first, COUNTS.bytes.slice(2500))).rejects.toThrow(refusal);
+    full = false;
+    await store.closeCounts(first);
+    // The end; the lock of the writing before was let go.
+    const second = (await store.beginCounts(HUMAN, start()))!;
+    full = true;
+    await store.appendCounts(second, COUNTS.bytes.slice());
+    await expect(store.finishCounts(second)).rejects.toThrow(refusal);
+    full = false;
+    await store.closeCounts(second);
+    expect(await store.beginCounts(HUMAN, start())).toBe('t1');
   });
 
   it('opens the file and meta.json once per writing, however many parts, and closes both at its end', async () => {
@@ -1958,7 +2144,7 @@ describe('OpfsCountsStore', () => {
     expect(saved.copy).toMatchObject({ size: 200, made: madeMeta(2) });
     // Complete download replaced by made copy.
     const dl2 = (await store.beginCounts(562, { url: countsUrl(562), lastModified: LAST_MODIFIED, size: 5000, from: 0 }))!;
-    await store.appendCounts(dl2, COUNTS.bytes);
+    await store.appendCounts(dl2, COUNTS.bytes.slice());
     await store.finishCounts(dl2);
     await expect(store.beginCounts(562, { made: madeMeta(3), size: 300, from: 0, replace: false })).rejects.toMatchObject({ name: COUNTS_EXISTS });
     const m3 = (await store.beginCounts(562, { made: madeMeta(3), size: 300, from: 0, replace: true }))!;
@@ -1985,7 +2171,7 @@ describe('OpfsCountsStore', () => {
       const opfs = new MemoryOpfs();
       let verdict!: (keeps: boolean) => void;
       const kept = new Promise<boolean>((resolve) => (verdict = resolve));
-      const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, undefined, undefined, kept);
+      const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, undefined, undefined, kept);
       const token = (await store.beginCounts(562, { made: madeMeta(4), size: 1000, from: 0 }))!;
       await store.appendCounts(token, bytesOf(400, 3));
       await store.closeCounts(token);
@@ -2007,7 +2193,7 @@ describe('OpfsCountsStore', () => {
     const { opfs, store } = await make();
     // Complete download for 9606.
     const d1 = (await store.beginCounts(HUMAN, start()))!;
-    await store.appendCounts(d1, COUNTS.bytes);
+    await store.appendCounts(d1, COUNTS.bytes.slice());
     await store.finishCounts(d1);
     // Complete made copy for 562.
     const m1 = (await store.beginCounts(562, { made: madeMeta(4), size: 700, from: 0 }))!;
@@ -2047,7 +2233,7 @@ describe('OpfsCountsStore', () => {
   it('begins the file again from 0: what was saved is no longer read as a whole file', async () => {
     const { store } = await make();
     const token = (await store.beginCounts(HUMAN, start()))!;
-    await store.appendCounts(token, COUNTS.bytes);
+    await store.appendCounts(token, COUNTS.bytes.slice());
     await store.finishCounts(token);
     const again = (await store.beginCounts(HUMAN, { ...start(), size: 6000 }))!;
     expect(await store.readCounts(HUMAN)).toMatchObject({ copy: { savedBytes: 0, size: 6000, complete: false } });
@@ -2069,7 +2255,7 @@ describe('OpfsCountsStore', () => {
   it('deletes the copy, also one that is not whole, and the storage of another ID stays', async () => {
     const { opfs, store } = await make();
     const a = (await store.beginCounts(HUMAN, start()))!;
-    await store.appendCounts(a, COUNTS.bytes);
+    await store.appendCounts(a, COUNTS.bytes.slice());
     await store.finishCounts(a);
     const b = (await store.beginCounts(562, { ...start(), url: countsUrl(562) }))!;
     await store.appendCounts(b, COUNTS.bytes.slice(0, 5));
@@ -2095,7 +2281,7 @@ describe('OpfsCountsStore', () => {
   it('refuses a made copy, a download and a deletion with COUNTS_IN_USE while searches hold the ID in shared mode, and leaves the copy', async () => {
     const { opfs, store } = await make();
     const a = (await store.beginCounts(HUMAN, start()))!;
-    await store.appendCounts(a, COUNTS.bytes);
+    await store.appendCounts(a, COUNTS.bytes.slice());
     await store.finishCounts(a);
     const locks = webCountsLocks(opfs);
     const first = (await locks.holdShared(HUMAN))!;
@@ -2145,6 +2331,7 @@ describe('OpfsCountsStore', () => {
     const store = new OpfsCountsStore(
       opfs.root as unknown as FileSystemDirectoryHandle,
       opfs,
+      servedHashing,
       () => `t${++tokens}`,
       () => Date.UTC(2026, 10, 22),
       async () => estimate,

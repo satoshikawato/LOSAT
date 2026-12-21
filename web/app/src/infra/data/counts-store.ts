@@ -6,9 +6,12 @@
 // `wmasker.obinary` and `meta.json`; the body is appended to the file part by part (the file of a
 // human is 724 MB: it is never held in memory), and the meta file is rewritten after each part
 // with the bytes that are saved, which is where "Continue" starts. The store takes the SHA-256 of the
-// bytes as it writes them (here, in the Data worker, not on the page's main thread): the meta file
-// keeps its state with a part (`hashState`), from which a Continue goes on, and a whole file keeps
-// its SHA-256 (`sha256`). Both files stay open from
+// bytes as it writes them, in a worker of its own beside the writing (`StartHashing`; line WPUB DECISIONS 58): a part
+// goes there once it is in the file, and the next part is written while it is hashed, so a download takes the longer
+// of the two, not their sum. The meta file keeps the state of a part's bytes (`hashState`), from which a Continue goes
+// on, and a whole file keeps its SHA-256 (`sha256`). A part's place in the meta file comes with its state, so it may
+// come after the next part is written (the file then holds more than the meta file says, which `readCounts` allows);
+// `appendCounts` waits for the part before it, `finishCounts` and `closeCounts` for all. Both files stay open from
 // `beginCounts` to the writing's end: each is opened once per writing, not once per part (in a
 // loaded Firefox an open and a close took up to 2.6 s and 1.8 s). A writing holds the Web Lock
 // `losat-web:windowmasker:<taxid>` from `beginCounts` to its end (or the tab's), so two tabs never
@@ -44,16 +47,36 @@ type IterableDirectoryHandle = FileSystemDirectoryHandle & {
   entries?: () => AsyncIterableIterator<[string, FileSystemHandle]>;
 };
 
-/** A file being written: its handle and the meta file's, the next byte, the SHA-256 of the bytes before it, and the lock to let go. */
+/**
+ * The SHA-256 of one file that is written part by part, taken beside the writing (in the Data worker: a worker of its
+ * own, infra/data-worker/hashing.ts). Parts are hashed in the order they are handed over.
+ */
+export interface PartHashing {
+  /** Hands over the next part, whose buffer moves to the hashing, and resolves with the state after it (`Sha256.state()`). */
+  update(bytes: Uint8Array<ArrayBuffer>): Promise<string>;
+  /** Ends the hashing: a part still in it rejects. */
+  close(): void;
+}
+
+/** Starts the SHA-256 of a file at a state (`Sha256.state()`: of no bytes for a file from its start). */
+export type StartHashing = (state: string) => PartHashing;
+
+/** A file being written: its handle and the meta file's, the next byte, its SHA-256, and the lock to let go. */
 interface Writing {
   readonly taxid: number;
   readonly handle: SyncAccessHandle;
   readonly meta: SyncAccessHandle;
   readonly start: CountsStart;
   readonly release: () => void;
+  /** The bytes in the file. */
   offset: number;
-  /** Undefined where the saved part has no state for its bytes (`hashOfSavedPart`). */
-  readonly hash: Sha256 | undefined;
+  /** Undefined where the saved part has no state for its bytes (`hashOfSavedPart`), or the hashing could not start. */
+  readonly hashing: PartHashing | undefined;
+  /**
+   * Settles once the last part written has its place in the meta file, with the state of the bytes up to its end, or
+   * undefined where that is not known. Rejects with a refusal of the meta file, which the next call gets.
+   */
+  saved: Promise<string | undefined>;
 }
 
 export class OpfsCountsStore implements CountsStore {
@@ -62,6 +85,8 @@ export class OpfsCountsStore implements CountsStore {
   constructor(
     private readonly root: FileSystemDirectoryHandle,
     private readonly locks: SessionLocks,
+    /** The SHA-256 beside a writing (infra/data-worker/hashing.ts, `workerHashing`). */
+    private readonly startHashing: StartHashing,
     private readonly newToken: () => string = () => crypto.randomUUID(),
     private readonly now: () => number = () => Date.now(),
     /** The browser's estimate for the site (`navigator.storage.estimate`), read before a made copy is written. */
@@ -195,8 +220,18 @@ export class OpfsCountsStore implements CountsStore {
       }
       handle = await openSyncHandle(directory, DATA_NAME);
       handle.truncate(start.from);
+      const state = hash?.state();
       const token = this.newToken();
-      this.writings.set(token, { taxid, handle, meta, start, release, offset: start.from, hash });
+      this.writings.set(token, {
+        taxid,
+        handle,
+        meta,
+        start,
+        release,
+        offset: start.from,
+        hashing: state === undefined ? undefined : this.hashingFrom(state),
+        saved: Promise.resolve(state),
+      });
       return token;
     } catch (error) {
       closeAndRelease([handle, meta], release);
@@ -206,12 +241,30 @@ export class OpfsCountsStore implements CountsStore {
 
   async appendCounts(token: string, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
     const writing = this.writing(token);
+    const before = writing.saved;
     try {
       writeAt(writing.handle, bytes, writing.offset);
       writing.handle.flush();
-      writing.offset += bytes.length;
-      const hash = writing.hash === undefined ? {} : { hashState: writing.hash.update(bytes).state() };
-      writeMeta(writing.meta, { ...metaOf(writing.taxid, writing.start, writing.offset, false, this.now()), ...hash });
+    } catch (error) {
+      throw refusal(error);
+    }
+    writing.offset += bytes.length;
+    const savedBytes = writing.offset;
+    // The part goes to the SHA-256 once it is in the file (its buffer moves there); the next part is written while it is
+    // hashed. A hashing that failed leaves the copy without a SHA-256.
+    const state = writing.hashing?.update(bytes).catch(() => undefined);
+    writing.saved = Promise.all([before, state]).then(([previous, next]) => {
+      // The state of the bytes up to this part's end: not known once that of a part before it is not.
+      const hashState = previous === undefined ? undefined : next;
+      const copy = metaOf(writing.taxid, writing.start, savedBytes, false, this.now());
+      writeMeta(writing.meta, hashState === undefined ? copy : { ...copy, hashState });
+      return hashState;
+    });
+    // A refusal of the meta file is taken by the next call; until then it is not unhandled.
+    writing.saved.catch(() => undefined);
+    // At most two parts are with the SHA-256: this one, and the one before it, which this call waits for.
+    try {
+      await before;
     } catch (error) {
       throw refusal(error);
     }
@@ -221,8 +274,11 @@ export class OpfsCountsStore implements CountsStore {
     const writing = this.writing(token);
     try {
       if (writing.offset !== writing.start.size) throw new Error('the file is not whole');
-      const hash = writing.hash === undefined ? {} : { sha256: writing.hash.digest() };
-      writeMeta(writing.meta, { ...metaOf(writing.taxid, writing.start, writing.offset, true, this.now()), ...hash });
+      const state = await writing.saved;
+      const copy = metaOf(writing.taxid, writing.start, writing.offset, true, this.now());
+      // The SHA-256 of the whole file where the state of all its bytes is known.
+      const hash = state === undefined ? undefined : hashOfSavedPart({ ...copy, hashState: state }, writing.offset);
+      writeMeta(writing.meta, hash === undefined ? copy : { ...copy, sha256: hash.digest() });
     } catch (error) {
       throw refusal(error);
     }
@@ -234,7 +290,10 @@ export class OpfsCountsStore implements CountsStore {
 
   async closeCounts(token: string): Promise<void> {
     const writing = this.writings.get(token);
-    if (writing !== undefined) this.end(token, writing);
+    if (writing === undefined) return;
+    // The parts written take their place in the meta file first: Continue goes on after them.
+    await writing.saved.catch(() => undefined);
+    if (this.writings.get(token) === writing) this.end(token, writing);
   }
 
   async deleteCounts(taxid: number): Promise<void> {
@@ -281,9 +340,19 @@ export class OpfsCountsStore implements CountsStore {
     return writing;
   }
 
-  /** Closes the file and the meta file, and lets the lock go. */
+  /** The SHA-256 of a writing from `state`; none where it cannot start (a browser whose workers cannot start a worker). */
+  private hashingFrom(state: string): PartHashing | undefined {
+    try {
+      return this.startHashing(state);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Ends the SHA-256, closes the file and the meta file, and lets the lock go. */
   private end(token: string, writing: Writing): void {
     this.writings.delete(token);
+    writing.hashing?.close();
     closeAndRelease([writing.handle, writing.meta], writing.release);
   }
 
@@ -328,12 +397,13 @@ export class OpfsCountsStore implements CountsStore {
 export async function opfsCountsStore(
   locks: SessionLocks,
   kept: Promise<boolean>,
+  startHashing: StartHashing,
   estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>,
 ): Promise<OpfsCountsStore> {
   const storage = (globalThis.navigator as Navigator | undefined)?.storage;
   if (typeof storage?.getDirectory !== 'function') throw new Error('this browser has no Origin Private File System');
   const root = await (await storage.getDirectory()).getDirectoryHandle(COUNTS_DIRECTORY, { create: true });
-  return new OpfsCountsStore(root, locks, undefined, undefined, estimate, kept);
+  return new OpfsCountsStore(root, locks, startHashing, undefined, undefined, estimate, kept);
 }
 
 function metaOf(taxid: number, start: CountsStart, savedBytes: number, complete: boolean, savedAt: number): CountsCopy {

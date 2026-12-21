@@ -6,7 +6,8 @@
 // Continue asks for `Range: bytes=<saved>-`; the saved part is dropped, and the file asked from its
 // start, when the answer is not a 206, its Content-Range starts elsewhere, or its Last-Modified is
 // not the first answer's (the file changed on the site). There is no automatic retry. The SHA-256 of the file is taken by the
-// store as it writes the parts (in the Data worker, counts-store.ts); a copy that this tab holds is hashed here as it arrives.
+// store as it writes the parts (beside the Data worker's writing, counts-store.ts); a copy that this tab holds is hashed here
+// as it arrives.
 import { failureName, failureText } from 'losat/domain';
 import { Sha256 } from '../../domain/sha256';
 import { COUNTS_BUSY, COUNTS_CHANGED, COUNTS_IN_USE, type CountsCopy, type CountsDownloader, type CountsRequest, type CountsResult, type CountsStore } from '../../ports/counts';
@@ -130,7 +131,7 @@ export class BrowserCountsDownloader implements CountsDownloader {
     let failure: Extract<CountsResult, { ok: false }> | undefined;
     // The SHA-256 of a copy that this tab holds (the store takes that of a copy it keeps).
     const hash = token === undefined && body.from === 0 ? new Sha256() : undefined;
-    // The part that the store is writing (and hashing, in the Data worker) while the next one arrives: one at a time, in order.
+    // The part that the store is writing (and hashing, beside the writing) while the next one arrives: one at a time, in order.
     let writing: Promise<void> | undefined;
     const flush = async () => {
       if (chunkBytes === 0) return;

@@ -26,6 +26,7 @@ import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
 import { FakeCountsDownloader } from '../../src/infra/fake/fake-counts';
 import type { CountsLocks } from '../../src/ports/counts';
+import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
 import { runEnd } from './support/run-end';
 import { ToolDraft } from '../../src/application/tool-draft';
@@ -1556,7 +1557,7 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
 
   it('keeps validation ok on a saved-counts lock refusal so the next submit queues the run', async () => {
     const opfs = new MemoryOpfs();
-    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
     const made: CountsMadeMeta = { run: 1, argv: ['windowmasker', '-mk_counts'], inputs: [], engineBuild: 'test', madeAt: 10_000 };
     const initTok = (await counts.beginCounts(562, { made, size: 6, from: 0, replace: true }))!;
     await counts.appendCounts(initTok, new TextEncoder().encode('counts'));
@@ -1617,7 +1618,7 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
 
   it('reads the new saved copy on Run again after a Replace invalidated the earlier handle', async () => {
     const opfs = new MemoryOpfs();
-    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
     const loader = new CountsLoader({
       downloader: new FakeCountsDownloader(store, {}),
       store,

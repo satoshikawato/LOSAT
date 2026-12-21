@@ -37,6 +37,7 @@ describe('layer boundaries', () => {
     ['src/application/probe.ts', 'losat'],
     ['src/infra/probe.ts', '../application/coordinator'],
     ['src/infra/probe.ts', 'vue'],
+    ['src/infra/service-worker/probe.ts', '../../application/coordinator'],
     ['src/ui/probe.ts', '../infra/fake/fake-engine'],
     ['src/ui/probe.ts', 'losat'],
   ])('%s may not import %s', async (filePath, specifier) => {
@@ -52,6 +53,7 @@ describe('layer boundaries', () => {
     ['src/application/probe.ts', 'losat/domain'],
     ['src/infra/probe.ts', '../ports/data'],
     ['src/infra/probe.ts', 'losat'],
+    ['src/infra/service-worker/probe.ts', '../../domain/release'],
     ['src/ui/probe.ts', 'losat/domain'],
     ['src/ui/probe.ts', 'losat/ports'],
     ['src/ui/probe.ts', '../application/coordinator'],

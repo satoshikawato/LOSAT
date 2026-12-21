@@ -6,11 +6,13 @@
 // no frame of stream 12, so the reactors of an earlier frame layout serve as well. The makeblastdb rows (ABI version 17, line
 // NP WW4b1, 2026-11-27) need reactors of version 17: makeblastdb writes its database into the run's writable directory, and the
 // files that the run left there come after the run as frames, by name; a database given in the directory is replaced as the
-// command line replaces it, and the directory goes back to nothing after the run. The directory reads a file's bytes through
+// command line replaces it, and the directory goes back to nothing after the run; the share of the input read (`WorkerTool.input`)
+// is told while the run goes on. The directory reads a file's bytes through
 // the `FileReaderSync` that a worker has, which Node lacks: the test gives it Blobs that carry their bytes.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFile } from '../src/domain/run-files.ts';
 import type { ToolFrame } from '../src/domain/tool-frames.ts';
@@ -47,13 +49,14 @@ const corpus = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/
  * What a run posted. The bytes are taken as the Engine worker's posts take them (tool-posts.ts): their buffer is transferred
  * (here to a copy that the test keeps), which leaves the runtime's array empty, as the main thread's receipt of a post does.
  */
-function posts(): ToolPosts & { stdout: Uint8Array[]; stderr: Uint8Array[]; frames: ToolFrame[] } {
-  const posted = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[], frames: [] as ToolFrame[] };
+function posts(): ToolPosts & { stdout: Uint8Array[]; stderr: Uint8Array[]; frames: ToolFrame[]; percents: number[] } {
+  const posted = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[], frames: [] as ToolFrame[], percents: [] as number[] };
   const taken = (bytes: Uint8Array) => structuredClone(bytes, { transfer: [bytes.buffer as ArrayBuffer] });
   return {
     ...posted,
     chunk: (stream, bytes) => posted[stream].push(taken(bytes)),
     file: (frame) => posted.frames.push(frame.kind === 'bytes' ? { ...frame, bytes: taken(frame.bytes) } : frame),
+    inputRead: (percent) => posted.percents.push(percent),
   };
 }
 const joined = (chunks: Uint8Array[]) => Buffer.concat(chunks);
@@ -189,6 +192,45 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     const again = await worker.tool(toolOf(['makeblastdb', '-in', 'dbs/db', '-input_type', 'blastdb', '-dbtype', 'nucl', '-out', 'copy']), after);
     expect(again.status).not.toBe(0);
     expect(after.frames).toEqual([]);
+  });
+
+  it('tells the share of the input read as whole percents that only rise, a compressed file in its own bytes, to 100', async () => {
+    const worker = runtime();
+    // 3 MB of letters that do not compress away, so that the file is read in several reads, plain and as .gz.
+    let state = 1;
+    let fasta = '';
+    for (let i = 0; i < 30; i++) {
+      let sequence = '';
+      for (let j = 0; j < 100_000; j++) sequence += 'ACGT'[(state = (state * 48271) % 2147483647) & 3];
+      fasta += `>s${i}\n${sequence}\n`;
+    }
+    const files = [memoryFile('a.fa', fasta), memoryFile('b.fa.gz', new Uint8Array(gzipSync(fasta)))];
+    const share = async (argv: string[], input: readonly string[]) => {
+      const run = posts();
+      expect((await worker.tool({ ...toolOf(argv, files), input }, run)).status).toBe(0);
+      expect(run.percents).toEqual([...new Set(run.percents)].sort((a, b) => a - b));
+      return run.percents;
+    };
+    const makeblastdb = (input: string) => ['makeblastdb', '-in', input, '-dbtype', 'nucl', '-out', 'db'];
+    for (const name of ['a.fa', 'b.fa.gz']) {
+      const percents = await share(makeblastdb(name), [name]);
+      expect(percents.length, name).toBeGreaterThan(5);
+      expect(percents.at(-1), name).toBe(100);
+    }
+    // Two files are one share: the first is the larger part of it, not the whole.
+    const both = await share(makeblastdb('a.fa b.fa.gz'), ['a.fa', 'b.fa.gz']);
+    expect(both.at(-1)).toBe(100);
+    expect(both.filter((percent) => percent > 80 && percent < 100).length).toBeGreaterThan(1);
+    expect((await share(['dustmasker', '-in', 'a.fa', '-out', 'm'], ['a.fa'])).at(-1)).toBe(100);
+    // None is told of a run that names no input, nor of one that does not ask, whatever the run before it asked: that one
+    // asked for a file that it did not read, so a share left over from it would be told by the next run's reads.
+    expect(await share(makeblastdb('a.fa'), [])).toEqual([]);
+    const asked = posts();
+    expect((await worker.tool({ ...toolOf(makeblastdb('a.fa'), files), input: ['b.fa.gz'] }, asked)).status).toBe(0);
+    const unasked = posts();
+    expect((await worker.tool(toolOf(makeblastdb('b.fa.gz'), files), unasked)).status).toBe(0);
+    expect(unasked.percents).toEqual([]);
+    expect(asked.percents).toEqual([]);
   });
 
   it('posts a database file larger than a chunk in frames one after another, each at its offset (their buffers transferred)', async () => {

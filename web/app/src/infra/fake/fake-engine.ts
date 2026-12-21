@@ -328,8 +328,12 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       }
     };
 
+    // The fake engine reads no input: it says half of it, then all, a pause apart, so that the run's status shows both.
+    const input = options.input !== undefined && options.input.names.length > 0 ? options.input : undefined;
+    input?.onRead(50);
     await pause();
     checkAborted();
+    input?.onRead(100);
 
     if (toolName === 'makeblastdb') {
       // makeblastdb also opens its log as an output file, the name as the system opens it (`AsOutputFile`): where that

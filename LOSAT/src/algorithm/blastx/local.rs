@@ -82,6 +82,7 @@ pub fn run_local(
     .map(|handle| outputs.with_archive_outfmt(handle));
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
+        args.import.as_ref(),
         args.strategy.as_ref(),
         archive.as_ref(),
         no_query,
@@ -1529,6 +1530,7 @@ fn search_formats_database(
     crate::utils::threading::validate_threads(args.num_threads as usize)?;
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
+        args.import.as_ref(),
         args.strategy.as_ref(),
         archive.as_ref(),
         no_query,

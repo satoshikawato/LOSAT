@@ -1892,24 +1892,33 @@ impl<'a> ReportOutputs<'a> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:250-262 (cited at
     // `strategy::check_report_stream`): the report stream before NCBI's first request.
     /// A run of records (each program's `run_local` and `run_local_database`) as the command
-    /// line's run of the argv ends: `run` searches and reports, with the BLAST archive (outfmt 11)
-    /// of `archive`, whose diagnostics stream saves the messages (`with_archive_diagnostics`); the
-    /// run ends with the search strategy file of the arguments (`strategy`,
-    /// `strategy::end_run`, LOSAT Web's: `strategy::open_strategy_file_in`), and then the archive's
-    /// error archive (`finish_archive`; `no_query`: the run has no query, NCBI's `Query is
-    /// Empty!`). Each format's writer takes the run's bytes as the command line's report stream
-    /// takes them: where LOSAT refuses the strategy file at NCBI's first request
-    /// (`strategy::check_report_stream`), what a format was written before that point (NCBI's
-    /// prolog) stays before the refusal, and a run that NCBI ends before it keeps what each format
-    /// was written. The run sees each `File` sink as its file, kept from the run's first write to
-    /// its end (`with_kept_files`).
+    /// line's run of the argv starts and ends: `run` searches and reports, with the BLAST archive
+    /// (outfmt 11) of `archive`, whose diagnostics stream saves the messages
+    /// (`with_archive_diagnostics`). The warnings of an imported search strategy (`import`,
+    /// `RecoverSearchStrategy`'s: `ImportRun::warning_lines`) are the first of them, before the
+    /// program's own, so the archive holds them too. The run ends with the search strategy file of
+    /// the arguments (`strategy`, `strategy::end_run`, LOSAT Web's:
+    /// `strategy::open_strategy_file_in`), and then the archive's error archive (`finish_archive`;
+    /// `no_query`: the run has no query, NCBI's `Query is Empty!`). Each format's writer takes the
+    /// run's bytes as the command line's report stream takes them: where LOSAT refuses the strategy
+    /// file at NCBI's first request (`strategy::check_report_stream`), what a format was written
+    /// before that point (NCBI's prolog) stays before the refusal, and a run that NCBI ends before
+    /// it keeps what each format was written. The run sees each `File` sink as its file, kept from
+    /// the run's first write to its end (`with_kept_files`).
     pub(crate) fn run_records(
         &mut self,
+        import: Option<&crate::report::archive::read::import::ImportRun>,
         strategy: Option<&crate::report::archive::strategy::StrategyExport>,
         archive: Option<&crate::report::archive::ArchiveHandle>,
         no_query: bool,
         run: impl FnOnce(&mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        let run = |outputs: &mut ReportOutputs<'_>| {
+            if let Some(import) = import {
+                outputs.diagnostics.write_all(&import.warning_lines())?;
+            }
+            run(outputs)
+        };
         self.with_kept_files(|outputs| {
             let result = match archive {
                 Some(handle) => outputs.with_archive_diagnostics(handle.clone(), run),

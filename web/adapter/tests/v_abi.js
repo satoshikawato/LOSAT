@@ -1685,6 +1685,64 @@ async function checkStrategyFiles(reactor, native, scratch, engine, waitForWorke
   return rows;
 }
 
+// -import_search_strategy with inputs of the argv's own over the strategy's (NCBI's `Overriding database/subject in saved
+// strategy`, `Overriding query in saved strategy`): the rows I.<program>.sub.own.f11 and I.<program>.db.own.f11 of
+// LOSAT/tests/fixtures/strategy/import, each with its -outfmt 11 (the archive is stream 4) and without it (stream 13).
+// Each stream is the CLI's, so the archive holds the warnings as the CLI's does (line WPUB, 2026-12-21). The instance's
+// `/work` is `LOSAT/`, where the strategies of a database name theirs.
+async function checkStrategyImports(engine, native, scratch) {
+  const cwd = path.join(ROOT, "LOSAT"), fixtures = "tests/fixtures/strategy/import";
+  const table = fs.readFileSync(path.join(cwd, fixtures, "import_cases.tsv"), "utf8").split("\n").map((line) => line.split("\t"));
+  const cases = table.filter(([name]) => name.endsWith(".own.f11"));
+  assert.equal(cases.length, 10, "the rows I.<program>.<sub or db>.own.f11");
+  const { reactor, close, waitForWorkers } = await engine.open(cwd);
+  let rows = 0;
+  try {
+    for (const [name, program, args] of cases) {
+      const words = args.replace("{ss}", `${fixtures}/ss`).split(" ");
+      assert.deepEqual(words.slice(-2), ["-outfmt", "11"], name);
+      const argv = [program, ...words.slice(0, -2)];
+      const strategy = words[words.indexOf("-import_search_strategy") + 1];
+      const input = (option) => (words.includes(option) ? fs.readFileSync(path.join(cwd, words[words.indexOf(option) + 1])) : Buffer.alloc(0));
+      const bytes = fs.readFileSync(path.join(cwd, strategy));
+      const file = reactor.call("losat_web2_file_begin", 3, strategy, bytes.length);
+      assert.ok(file.status > 0, `${name}: file_begin: ${file.error}`);
+      assert.equal(reactor.call("losat_web2_file_chunk", file.status, bytes).status, 0);
+      assert.equal(reactor.call("losat_web2_file_end", file.status).status, 0);
+      for (const outfmt of [undefined, "11"]) {
+        const expected = nativeOutputs(native, { program, argv, outfmt, cwd }, scratch);
+        const warnings = expected.own.toString().split("\n").filter((line) => line.includes(" Overriding ")).map((line) => line.split("] ")[1]);
+        assert.equal(warnings.length, name.includes(".sub.") ? 2 : 1, `${name}: the CLI's warnings: ${expected.own}`);
+        const place = outfmt === undefined ? ARCHIVE_STREAM : CUSTOM_STREAM;
+        for (const threads of engine.threads) {
+          const label = `${engine.name} n${threads} ${name}${outfmt === undefined ? " without -outfmt 11" : ""}`;
+          const words = argvOf([...argv, ...(outfmt === undefined ? [] : ["-outfmt", outfmt]), "-num_threads", String(threads)]);
+          const inputs = reactor.call("losat_web2_register_inputs", words, input("-query"), input("-subject"));
+          assert.equal(inputs.status, 0, `${label}: register_inputs: ${inputs.error}`);
+          const { query, subject } = JSON.parse(inputs.streams.get(2).toString());
+          const handles = [query.handle, subject === null ? 0 : subject.handle];
+          const run = reactor.call("losat_web2_run", words, ...handles);
+          if (waitForWorkers) await waitForWorkers();
+          assert.equal(run.status, 0, `${label}: ${run.error}`);
+          const archive = run.streams.get(place) || Buffer.alloc(0);
+          assert.equal(sha256(archive), sha256(expected.outputs.get(place)), `${label}: the archive is the CLI's`);
+          for (const warning of warnings) assert.ok(archive.toString().replaceAll("\n", "").includes(warning), `${label}: the archive holds: ${warning}`);
+          assert.equal((run.streams.get(3) || "").toString(), expected.stderr.toString(), `${label}: stream 3`);
+          for (const format of FORMATS[program]) {
+            assert.equal(sha256(run.streams.get(format) || Buffer.alloc(0)), sha256(expected.outputs.get(format)), `${label}: outfmt ${format}`);
+          }
+          for (const handle of handles) if (handle !== 0) assert.equal(reactor.call("losat_web2_release", handle).status, 0);
+          rows++;
+        }
+      }
+      assert.equal(reactor.call("losat_web2_file_release", file.status).status, 0);
+    }
+  } finally {
+    await close();
+  }
+  return rows;
+}
+
 // -logfile against the run's real files (D19, probe cases s0-* through s4-* plus registered -conffile and
 // -window_masker_db): each row gives the Web reactor the exact `/work` files plus registered inputs, and compares
 // against the CLI in a folder holding all of those files (`s2-*` assert LOSAT Web's refusal at validate and run).
@@ -2519,6 +2577,8 @@ async function main() {
     console.log(`ok ${engine.name} -logfile run files: ${runFileLogRows} runs as the CLI's or refused`);
     const strategyRows = await checkStrategyFiles(own, options.native, scratch, engine, waitForWorkers);
     console.log(`ok ${engine.name} -export_search_strategy: ${strategyRows} runs of two or more batches as the CLI's`);
+    const importRows = await checkStrategyImports(engine, options.native, scratch);
+    console.log(`ok ${engine.name} -import_search_strategy: ${importRows} runs with inputs of their own as the CLI's`);
     console.log(`ok ${engine.name} help and version: ${await checkPrints(engine, own, options.native)} argvs as the CLI`);
     const subjects = new Map(); // "program subject data_loaders" -> handle, kept across runs
     const subjectReactors = new Map(); // the same key -> the reactor that holds the handle (a run directory's instance has its own)

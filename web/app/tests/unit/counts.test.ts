@@ -617,6 +617,63 @@ describe('BrowserCountsDownloader', () => {
     expect(Math.max(...appended)).toBeLessThan(9 * 1024 * 1024);
     expect(appended.length).toBeGreaterThanOrEqual(3);
   });
+
+  it('reads the next part while the store writes one, hands the parts over one at a time and in order, and stops at a refused part', async () => {
+    const big = { bytes: bytesOf(20 * 1024 * 1024, 3), lastModified: LAST_MODIFIED };
+    let received = 0;
+    const spyOn = (store: CountsStore, refuse?: number) => {
+      const events: string[] = [];
+      const parts: Uint8Array[] = [];
+      const read: number[] = [];
+      let writing = 0;
+      let most = 0;
+      const spy: CountsStore = {
+        readCounts: (t) => store.readCounts(t),
+        listCounts: () => store.listCounts(),
+        beginCounts: (t, st) => store.beginCounts(t, st),
+        appendCounts: async (token, bytes) => {
+          const n = parts.length + 1;
+          events.push(`append ${n}`);
+          most = Math.max(most, ++writing);
+          const at = received;
+          parts.push(bytes.slice());
+          // A store that takes its time over a part: the body goes on arriving meanwhile.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          read.push(received - at);
+          writing--;
+          events.push(`appended ${n}`);
+          if (n === refuse) throw new Error('The browser refused to keep the counts: its storage is full.');
+          return store.appendCounts(token, bytes);
+        },
+        finishCounts: (token) => (events.push('finish'), store.finishCounts(token)),
+        closeCounts: (token) => (events.push('close'), store.closeCounts(token)),
+        deleteCounts: (t) => store.deleteCounts(t),
+      };
+      return { spy, events, parts, read, most: () => most };
+    };
+    const go = (store: CountsStore) =>
+      new BrowserCountsDownloader({ store, fetch: site({ file: big }).fetchImpl }).download(request(), (p) => void (received = p.bytes), new AbortController().signal);
+
+    const kept = spyOn(new MemoryCountsStore());
+    received = 0;
+    expect(await go(kept.spy)).toMatchObject({ ok: true, kept: true, copy: { complete: true } });
+    expect(kept.most()).toBe(1);
+    const joinedParts = new Uint8Array(big.bytes.length);
+    let at = 0;
+    for (const part of kept.parts) joinedParts.set(part, (at += part.length) - part.length);
+    expect(at).toBe(big.bytes.length);
+    expect(joinedParts).toEqual(big.bytes);
+    // While the first part is written, the body goes on (up to the next part, no further).
+    expect(kept.read[0]).toBeGreaterThan(0);
+    expect(Math.max(...kept.read)).toBeLessThan(9 * 1024 * 1024);
+    expect(kept.events.at(-1)).toBe('finish');
+
+    const refused = spyOn(new MemoryCountsStore(), 2);
+    received = 0;
+    expect(await go(refused.spy)).toEqual({ ok: false, reason: 'not-kept', detail: 'The browser refused to keep the counts: its storage is full.' });
+    // Nothing is handed over after the refused part, and the writing ends only after it.
+    expect(refused.events).toEqual(['append 1', 'appended 1', 'append 2', 'appended 2', 'close']);
+  });
 });
 
 // --- the loader ---------------------------------------------------------------------------------

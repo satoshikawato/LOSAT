@@ -1,7 +1,8 @@
 // The browser's download of WindowMasker counts (ports/counts.ts, docs/web/fetch_design.md §10): the
 // file is asked straight from the page (NCBI's FTP sends CORS headers and accepts a Range; the CSP's
 // connect-src names it), with no cookies and no referrer, and only when the user asks. The body is
-// handed to the store in parts of about 8 MiB as it arrives, so the 724 MB of a human is never held.
+// handed to the store in parts of about 8 MiB as it arrives, so the 724 MB of a human is never held; the store
+// writes one part while the next arrives.
 // Continue asks for `Range: bytes=<saved>-`; the saved part is dropped, and the file asked from its
 // start, when the answer is not a 206, its Content-Range starts elsewhere, or its Last-Modified is
 // not the first answer's (the file changed on the site). There is no automatic retry. The SHA-256 of the file is taken by the
@@ -129,13 +130,21 @@ export class BrowserCountsDownloader implements CountsDownloader {
     let failure: Extract<CountsResult, { ok: false }> | undefined;
     // The SHA-256 of a copy that this tab holds (the store takes that of a copy it keeps).
     const hash = token === undefined && body.from === 0 ? new Sha256() : undefined;
+    // The part that the store is writing (and hashing, in the Data worker) while the next one arrives: one at a time, in order.
+    let writing: Promise<void> | undefined;
     const flush = async () => {
       if (chunkBytes === 0) return;
       const part = joined(chunks, chunkBytes);
       chunks = [];
       chunkBytes = 0;
-      if (token === undefined) kept.push(new Blob([part]));
-      else await store.appendCounts(token, part);
+      if (token === undefined) {
+        kept.push(new Blob([part]));
+        return;
+      }
+      await writing;
+      writing = store.appendCounts(token, part);
+      // A refusal is taken where the part is waited for (the next part, or the end); until then it is not unhandled.
+      writing.catch(() => undefined);
     };
     const total = body.size;
     try {
@@ -159,8 +168,10 @@ export class BrowserCountsDownloader implements CountsDownloader {
       }
       // What came is kept, also when the download stops: Continue asks for the rest.
       await flush();
+      await writing;
     } catch (error) {
-      // The storage refused a part (it is full), or could not be written.
+      // The storage refused a part (it is full), or could not be written; the store ends the part it is writing first.
+      await writing?.catch(() => undefined);
       await reader.cancel().catch(() => undefined);
       if (token !== undefined) await store.closeCounts(token).catch(() => undefined);
       return { ok: false, reason: 'not-kept', detail: failureText(error).message };

@@ -16,7 +16,7 @@ import {
   withPaste,
   type ModelSource,
 } from '../e2e/walk/model';
-import { BARRIER_KINDS, coverageOf, coverageTargets, createRandom, OPENING, planWalk, PR_SEED, stepCount, WALK_KINDS } from '../e2e/walk/plan';
+import { BARRIER_KINDS, coverageOf, coverageTargets, createRandom, FULL_ONLY_KINDS, OPENING, planWalk, PR_KINDS, PR_SEED, stepCount, WALK_KINDS } from '../e2e/walk/plan';
 import { pairPhaseBudget, shrinkWalk } from '../e2e/walk/shrink';
 import { shellWords } from '../../src/domain/argv';
 
@@ -32,6 +32,14 @@ describe('walk plan', () => {
     const plan = planWalk(PR_SEED, { level: 'full' });
     expect(coverageOf(plan, 'full').missing).toEqual([]);
     expect(coverageTargets('full').adjacent!.size).toBe(WALK_KINDS.length ** 2);
+  });
+
+  it('keeps the full-only kinds out of the pull-request walk, and the full walk draws every kind', () => {
+    const drawn = (level: 'pr' | 'full') => new Set(planWalk(PR_SEED, { level }).walks.flatMap(({ steps }) => steps.map(({ kind }) => kind)));
+    expect([...drawn('pr')].sort()).toEqual([...PR_KINDS].sort());
+    expect([...drawn('full')].sort()).toEqual([...WALK_KINDS].sort());
+    expect(FULL_ONLY_KINDS.length).toBeGreaterThan(0);
+    expect(coverageTargets('pr').sequence!.size).toBe(PR_KINDS.length ** 2);
   });
 
   it('starts every walk by running the inputs it starts with', () => {

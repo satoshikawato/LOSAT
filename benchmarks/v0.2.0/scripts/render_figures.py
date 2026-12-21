@@ -2049,6 +2049,17 @@ def _silva_pos(r: dict[str, str], metric: str) -> float | None:
     return limit_or_value(_f4_status(r), r[metric], metric == "max_rss_mib", 1024.0)
 
 
+def _scop_days_words(scop: list[dict[str, str]]) -> str:
+    """Fig 4 a: the days of the runs when LOSAT's and the other programs' differ (`; LOSAT ran on 2026-12-21, the other
+    programs on 2026-11-25 and 2026-11-26`); '' when they are the same or the table does not say (no `run_days`)."""
+    days: dict[bool, set[str]] = {True: set(), False: set()}
+    for r in scop:
+        days[r["tool"] == "LOSAT"] |= {d for d in r.get("run_days", "").split(",") if d}
+    if not days[True] or not days[False] or days[True] == days[False]:
+        return ""
+    return f"; LOSAT ran on {_and_list(sorted(days[True]))}, the other programs on {_and_list(sorted(days[False]))}"
+
+
 def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> Path:
     scop = read_tsv(snap / "scop_auc1.tsv")
     ur50_all = read_tsv(snap / "vs_heuristics_uniref50.tsv")
@@ -2324,7 +2335,7 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     fit_footer(
         fig,
         # one run each: build_snapshot.py build_scop_auc1 takes the round 1 row of every setting
-        [f"a  SCOPe40 ({base['threads']} threads; LOSAT {', '.join(lo_scop)}; one run each): timed on {int(base['n_queries']):,} queries, or on [N] queries where given; "
+        [f"a  SCOPe40 ({base['threads']} threads; LOSAT {', '.join(lo_scop)}; one run each{_scop_days_words(scop)}): timed on {int(base['n_queries']):,} queries, or on [N] queries where given; "
          f"faint marker + dashed arrow = the same setting on {fmt_count(int(base['n_queries']))} queries. Speedup = BLAST+ blastp's wall time per query \u00f7 the program's.",
          f"b  UniRef50: {ur_builds}{ur_runs}; agreement counted over the queries whose hit list -max_target_seqs does not cut; peak memory is shown as a share of BLAST+ blastp's on the same queries"
          f"{retimed_txt}{_row_notes(ur50, _ur_name)}.",

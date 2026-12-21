@@ -1762,8 +1762,22 @@ def build_scop_auc1(path: Path, build_label: str | None = None) -> list[dict[str
             "from_speedup_vs_blastp": f"{base_spq / spq(tail):.4f}" if tail else "",
             "source": path.stem, "build": build,
         })
+        if build_label is not None:  # the programs' runs can lie weeks apart: Fig 4's footer names the days
+            rec["run_days"] = ",".join(sorted({d for x in (r, tail) if x is not None for d in _scop_days(x, rows, path)}))
         out.append(rec)
     return out
+
+
+def _scop_days(r: dict[str, str], rows: list[dict[str, str]], path: Path) -> set[str]:
+    """Days a SCOPe row ran on; a row joined from parts of the query set (started = joined) has its parts' days."""
+    parts = [r]
+    if r.get("started") == "joined":
+        same = ("tool", "mode", "threads", "round")
+        parts = [x for x in rows if re.fullmatch(re.escape(r["query_set"]) + r"c\d+", x["query_set"]) and all(x[k] == r[k] for k in same)]
+    days = {x.get("started", "")[:10] for x in parts}
+    if not days or not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in days):
+        sys.exit(f"SCOPe row {r['tool']} {r['mode']} {r['query_set']} has no start day ({sorted(days)}) in {path}")
+    return days
 
 
 # Spec v2.2 Suite F2 / F4 rows (run_tier1_bench.py suite_f2 / suite_f4, passed with --tier1) -> the two heuristics
@@ -2957,7 +2971,7 @@ def main() -> int:
         v22_sources["whole_tool.tsv"] = [{"input": sanitize_input_key(p, base), "build": lb} for lb, p in suite_e_specs]
     if args.scop_tsv is not None:
         scop_rows = build_scop_auc1(args.scop_tsv, core_label if args.tier1_only else None)
-        v22_tables["scop_auc1"] = (SCOP_FIELDS, scop_rows)
+        v22_tables["scop_auc1"] = (SCOP_FIELDS + ["run_days"] if args.tier1_only else SCOP_FIELDS, scop_rows)
         v22_sources["scop_auc1.tsv"] = [{"input": sanitize_input_key(args.scop_tsv, base), "build": str(scop_rows[0]["build"])}]
     for name, (_fields, rows) in v22_tables.items():
         v22_counts.append(f"{name}={len(rows)}")

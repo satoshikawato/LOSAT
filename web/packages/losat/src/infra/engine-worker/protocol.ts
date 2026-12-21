@@ -71,14 +71,15 @@ export interface WorkerThreads {
 }
 
 export interface WorkerInput {
-  readonly bytes: Uint8Array;
+  /** The input's bytes, in pieces whose buffers the message moves (input-pieces.ts): they are taken once, by the search. */
+  readonly pieces: readonly Uint8Array[];
   readonly records: readonly RecordKey[];
   /**
    * Program, SHA-256 and dataset revisions of the input. A subject whose key equals the
    * one the worker holds is not registered again (plan §4.6 R1).
    */
   readonly key: string;
-  /** Whether `bytes` was assembled from parts (`EngineInput.assembled`, line WQA's D17). */
+  /** Whether the input was assembled from parts (`EngineInput.assembled`, line WQA's D17). */
   readonly assembled?: boolean;
 }
 

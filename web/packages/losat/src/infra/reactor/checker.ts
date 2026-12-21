@@ -1,17 +1,23 @@
 // The input check of the Data worker (ports/input-check.ts): `register` of the program on
-// the serial reactor, then `release` (docs/web/abi_v2.md §4). The engine's refusal (an
+// the serial reactor (docs/web/abi_v2.md §4). The engine's refusal (an
 // export that returned -1) is the verdict with the engine's message; an input that does not
 // fit in the instance's memory, or a stopped instance, is a failure of the check itself.
+//
+// Each check runs on an instance of its own, dropped when it ends, as each inflation does (inflater.ts): the linear memory
+// holds the text and its records, about twice the input, and cannot shrink. On the session's shared instance a checked
+// input of 2.1 GB left 4 GiB in the Data worker, beside the 4 GiB of the search that followed, and the tab ended in
+// Chromium (2026-12-21).
 import type { FastaReader } from '../../domain/dataset.js';
 import { isInstanceOf } from '../../domain/failure.js';
 import type { InputCheck, InputChecker } from '../../ports/input-check.js';
 import { EngineAllocationError, EngineCallError, ROLE_QUERY, ROLE_SUBJECT, type ReactorAbi } from './abi.js';
 
 export class ReactorInputChecker implements InputChecker {
-  constructor(private readonly reactor: () => Promise<ReactorAbi>) {}
+  /** `instantiate` opens a new instance of the serial module; each check takes one. */
+  constructor(private readonly instantiate: () => Promise<ReactorAbi>) {}
 
   async check(reader: FastaReader, bytes: Uint8Array): Promise<InputCheck> {
-    const abi = await this.reactor();
+    const abi = await this.instantiate();
     let registered;
     try {
       registered = abi.register(
@@ -27,7 +33,6 @@ export class ReactorInputChecker implements InputChecker {
       if (isInstanceOf(error, EngineCallError)) return { ok: false, message: error.message };
       throw error;
     }
-    abi.release(registered.handle);
     const { readerError } = registered;
     return { ok: true, records: registered.records, ...(readerError === undefined ? {} : { readerError }) };
   }

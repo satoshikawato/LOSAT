@@ -36,6 +36,7 @@ import {
   DEFAULT_RENEWAL,
   renewalReason,
 } from '../../../packages/losat/src/infra/engine-worker/policy';
+import { inputPieces } from '../../../packages/losat/src/infra/engine-worker/input-pieces';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
 import { warmUp, warmUpInputs } from '../../../packages/losat/src/infra/engine-worker/warm-up';
@@ -721,8 +722,8 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
           program: 'blastn',
           argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'],
           threads: 1,
-          query: { bytes: queryBytes, records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
-          subject: { bytes: subjectBytes, records: [{ id: 's1', length: 20 }], key: 's' },
+          query: { pieces: inputPieces(queryBytes, 7), records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
+          subject: { pieces: inputPieces(subjectBytes, 7), records: [{ id: 's1', length: 20 }], key: 's' },
         },
         sink,
         () => undefined,
@@ -874,8 +875,24 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     }
   });
 
+  // The linear memory of an instance cannot shrink: a check on the shared one left up to 4 GiB beside the search (line WPUB, 2026-12-21).
+  it('checks each input on an instance of its own', async () => {
+    const grown: Array<() => number> = [];
+    const checker = new ReactorInputChecker(async () => {
+      const abi = await open();
+      grown.push(() => abi.memoryBytes());
+      return abi;
+    });
+    const reader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
+    expect(await checker.check(reader, new TextEncoder().encode(`>a\n${'ACGT'.repeat(2_000_000)}\n`))).toMatchObject({ ok: true });
+    expect(await checker.check(reader, new TextEncoder().encode('>a\nACGT\n'))).toMatchObject({ ok: true });
+    expect(grown).toHaveLength(2);
+    expect(grown[0]!()).toBeGreaterThan(16_000_000);
+    expect(grown[1]!()).toBeLessThan(8_000_000);
+  });
+
   it("checks an input with the engine's register: the verdict and the message", async () => {
-    const checker = new ReactorInputChecker(reopening(open));
+    const checker = new ReactorInputChecker(open);
     const reader = (program: 'blastn' | 'blastp' | 'tblastx', role: 'query' | 'subject', dataLoaders = true, parseDeflines = false) => ({
       program,
       role,
@@ -1082,7 +1099,7 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
         session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
         scanner: new ReactorScanner(abi),
         inflater,
-        checker: new ReactorInputChecker(abi),
+        checker: new ReactorInputChecker(instantiate),
         digest: sha256Hex,
         newToken: () => `token-${++token}`,
       });

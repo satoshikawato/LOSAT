@@ -295,7 +295,8 @@ fn a_cut_record_is_marked_with_its_whole_letters() {
             &search,
             Inputs::new(&cut, &subjects),
             &[crate::blastinput::app::output_format::TABULAR],
-        );
+        )
+        .map_err(|(refusal, _)| refusal);
         assert_eq!(one.is_err(), refused, "{context}: {one:?}");
         assert_eq!(
             two.map_err(|error| error.to_string()),

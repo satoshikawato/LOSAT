@@ -1090,7 +1090,7 @@ impl<S: Sink> Records<S> {
         }
         // The reader checks the record's length after each data line and gap line, after
         // `CheckDataLine` (`FastaReader::check_length`). The letters are counted only where the
-        // bytes read are more than a record's letters can be: once from the tables, then by run.
+        // bytes read are more than a record's letters can be: once from the Tally, then by run.
         let too_long = self.current.as_mut().is_some_and(|current| {
             current.gaps + current.data > MAX_RECORD_LETTERS && {
                 let stored = *current

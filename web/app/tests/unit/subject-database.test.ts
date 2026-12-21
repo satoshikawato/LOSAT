@@ -500,7 +500,7 @@ describe('Make database: the hand-over', () => {
     // The second press comes after the first job has handed its request over and before the coordinator queues it: the first
     // job is replaced before its run gets an id.
     ctx.hooks.onEnqueue = () => {
-      ctx.hooks.onEnqueue = undefined;
+      delete ctx.hooks.onEnqueue;
       second = ctx.service.make();
     };
     const first = ctx.service.make();

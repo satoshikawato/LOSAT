@@ -224,6 +224,20 @@ test.describe('the self-test on the engine', () => {
     await expect(page.getByTestId('format-progress')).toHaveCount(0);
   });
 
+  test('Make database pressed meanwhile says that it waits for the self-test, and makes the database when the self-test has ended', async ({ page }) => {
+    await holdAfter(page, 0);
+    await openSearch(page);
+    await paste(page, 'subject', '>s1\nACGTTGCAAGGCTTACGATCGATTGCA\n');
+    await openSelfTest(page);
+    await page.getByTestId('self-test-start').click();
+    await expect(page.getByTestId('self-test-cases').locator('tr[data-outcome="running"]')).toHaveCount(1);
+    await page.getByTestId('subject-source-0-make-db-button').click();
+    await expect(page.getByTestId('subject-source-0-make-db-status')).toHaveText('Waiting for the self-test…');
+    await page.getByTestId('self-test-cancel').click();
+    await expect(page.getByTestId('subject-source-database')).toBeChecked({ timeout: WHOLE });
+    await expect(page.getByTestId('subject-db-selected')).toContainText('run1/');
+  });
+
   test('does not start while a search runs, says why, and keeps what it showed', async ({ page }) => {
     await holdAfter(page, 1);
     await listen(page);

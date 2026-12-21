@@ -14,6 +14,7 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { waitingFor } from '../../src/ui/run-phase';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
 import { until } from './support/wait';
@@ -126,6 +127,11 @@ const runOf = (ctx: ReturnType<typeof setup>, runId: string) => ctx.coordinator.
 /** The run of the request that `Make database` queued last. */
 const lastRunId = (ctx: ReturnType<typeof setup>) => ctx.coordinator.state.get().runs.at(-1)!.snapshot.runId;
 const offerOf = (ctx: ReturnType<typeof setup>) => subjectForDatabase(ctx.draft.state.get());
+/** What MakeDatabase.vue says that a queued job waits for, from the state that the job gives the page. */
+const waitingWords = (ctx: ReturnType<typeof setup>) => {
+  const app = ctx.service.runs.get();
+  return waitingFor(app.runs, app.formats, app.selfTest);
+};
 const expectNoSubs = (ctx: ReturnType<typeof setup>) => expect(ctx.activeSubs()).toEqual({ draft: 0, runs: 0 });
 const expectIdle = (ctx: ReturnType<typeof setup>) => expect(ctx.service.state.get()).toEqual({ status: 'idle' });
 const expectFasta = (ctx: ReturnType<typeof setup>) => expect(ctx.draft.state.get().subjectSource).toBe('fasta');
@@ -453,11 +459,36 @@ describe('Make database: the hand-over', () => {
     const made = ctx.service.make();
     await until(() => {
       const state = ctx.service.state.get();
-      return state.status === 'making' && state.waitingFor === 1;
+      return state.status === 'making' && state.queued === true;
     });
+    expect(waitingWords(ctx)).toBe('Waiting for run 1');
     expect(await made).toBe(true);
     expect(runOf(ctx, first.runId!)?.status).toBe('completed');
     expect(ctx.draft.state.get().database.selected).toBe('run2/subject.fa');
+  });
+
+  it('says that it waits for the self-test while the self-test has the engine, and makes the database when it has ended', async () => {
+    const ctx = setup();
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    const selfTest = ctx.coordinator.withEngine(new AbortController(), async (onStart) => {
+      onStart();
+      await ended;
+    });
+    const made = ctx.service.make();
+    await until(() => {
+      const state = ctx.service.state.get();
+      return state.status === 'making' && state.runId !== undefined;
+    });
+    // Before, only a run ahead was looked for: none is, so the page said "Making the database…" while the self-test searched.
+    expect(ctx.service.state.get()).toMatchObject({ status: 'making', queued: true });
+    expect(waitingWords(ctx)).toBe('Waiting for the self-test');
+    end();
+    expect(await selfTest).toBe(true);
+    expect(await made).toBe(true);
+    expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+    expect(ctx.draft.state.get().database.selected).toBe('run1/subject.fa');
   });
 });
 

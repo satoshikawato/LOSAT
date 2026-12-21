@@ -26,12 +26,14 @@ const STDERR_BYTES = 4096;
 
 /**
  * What the page shows of `Make database`: nothing (`idle`), a database being made of `subject` (`runId` once it is queued,
- * `waitingFor` the run ahead of it while it waits), or why the last one was not made. The page shows a job only beside the
- * subject it is for (sameSubject).
+ * `queued` while its run waits for the engine), or why the last one was not made. The page shows a job only beside the
+ * subject it is for (sameSubject), and says what a queued one waits for from the coordinator's state (`runs`) by
+ * ui/run-phase.ts `waitingFor`, as a waiting run and output say it: a run, an output being made from an archive, or the
+ * self-test.
  */
 export type SubjectDatabaseState =
   | { readonly status: 'idle' }
-  | { readonly status: 'making'; readonly subject: SubjectForDatabase; readonly runId?: string; readonly waitingFor?: number }
+  | { readonly status: 'making'; readonly subject: SubjectForDatabase; readonly runId?: string; readonly queued?: true }
   | { readonly status: 'failed'; readonly subject: SubjectForDatabase; readonly message: string };
 
 export interface SubjectDatabaseDeps {
@@ -74,6 +76,11 @@ export class SubjectDatabase {
   private job: Job | undefined;
 
   constructor(private readonly deps: SubjectDatabaseDeps) {}
+
+  /** The coordinator's state (`SubjectDatabaseDeps.runs`): what has the engine while the job's run is queued. */
+  get runs(): Pick<Store<AppState>, 'get' | 'subscribe'> {
+    return this.deps.runs;
+  }
 
   /**
    * Makes a database of the subject that the form offers it for (subjectForDatabase) and, when the run completes with that
@@ -132,7 +139,7 @@ export class SubjectDatabase {
     this.follow(job, this.deps.runs.get());
   }
 
-  /** Follows the job's run: the run ahead while it waits, then its end. */
+  /** Follows the job's run: whether it waits, then its end. */
   private follow(job: Job, app: AppState): void {
     if (this.job !== job) return;
     const view = app.runs.find((run) => run.snapshot.runId === job.runId);
@@ -145,11 +152,10 @@ export class SubjectDatabase {
       void (view.status === 'completed' ? this.completed(job) : this.failed(job, view.record));
       return;
     }
-    const ahead = view.status === 'queued' ? app.runs.find((other) => !isTerminal(other.status) && other.status !== 'queued') : undefined;
-    const waitingFor = ahead?.snapshot.number;
+    const queued = view.status === 'queued';
     const shown = this.state.get();
-    if (shown.status === 'making' && shown.runId === job.runId && shown.waitingFor === waitingFor) return;
-    this.state.set({ status: 'making', subject: job.subject, runId: job.runId!, ...(waitingFor === undefined ? {} : { waitingFor }) });
+    if (shown.status === 'making' && shown.runId === job.runId && (shown.queued === true) === queued) return;
+    this.state.set({ status: 'making', subject: job.subject, runId: job.runId!, ...(queued ? { queued } : {}) });
   }
 
   /** The run completed: the database replaces the subject in the form if the subject is still the one it was made of. */

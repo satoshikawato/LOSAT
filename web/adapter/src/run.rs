@@ -4594,6 +4594,151 @@ pub(crate) mod tests {
         .unwrap();
     }
 
+    // The *database* response (docs/web/abi_v2.md §9; line WPUB item S14, 2026-12-22): a run of
+    // `-db` ends with whether its list restricted the database, as the search that applied the
+    // list knows it (`SeqDb::is_restricted`), from each program's producer of
+    // `FormatObserver::database_subjects`. A list that gives no id restricts nothing, as NCBI then
+    // searches the whole database: an empty list file, and `-taxids` without
+    // `-no_taxid_expansion` where no taxonomy4blast.sqlite3 is found (row db.tf.bp.nosql.6); a list
+    // that keeps no sequence was still applied. A run of `-subject` sends no such response.
+    #[test]
+    fn a_database_run_says_whether_its_list_restricted_the_database() {
+        let tfp = "tests/db_search/taxfilter/tfp";
+        let tfn = "tests/db_search/taxfilter/tfn";
+        let protein = "tests/db_search/taxfilter/q.faa";
+        let nucleotide = "tests/db_search/taxfilter/q.fna";
+        let sl_tfp = "tests/db_search/seqidlist/sl_tfp.txt";
+        let sl_tfn = "tests/db_search/seqidlist/sl_tfn.txt";
+        for (label, words, query, applied) in [
+            (
+                "blastp without a list",
+                &["blastp", "-db", tfp, "-query", "q"][..],
+                protein,
+                false,
+            ),
+            (
+                "blastp -seqidlist",
+                &["blastp", "-db", tfp, "-query", "q", "-seqidlist", sl_tfp],
+                protein,
+                true,
+            ),
+            (
+                "blastp -seqidlist of a binary list",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-seqidlist",
+                    "tests/db_search/seqidlist/sl_tfp.bsl",
+                ],
+                protein,
+                true,
+            ),
+            (
+                "blastp -negative_seqidlist",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-negative_seqidlist",
+                    "tests/db_search/seqidlist/sl_tfp_neg.txt",
+                ],
+                protein,
+                true,
+            ),
+            (
+                "blastp -seqidlist of an empty file",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-seqidlist",
+                    "tests/db_search/seqidlist/sl_empty.txt",
+                ],
+                protein,
+                false,
+            ),
+            (
+                "blastp -taxids without the taxonomy file",
+                &["blastp", "-db", tfp, "-query", "q", "-taxids", "40674"],
+                protein,
+                false,
+            ),
+            (
+                "blastp -negative_taxids -no_taxid_expansion",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-negative_taxids",
+                    "9606",
+                    "-no_taxid_expansion",
+                ],
+                protein,
+                true,
+            ),
+            (
+                "blastn without a list",
+                &["blastn", "-db", tfn, "-query", "q"],
+                nucleotide,
+                false,
+            ),
+            (
+                "blastn -seqidlist",
+                &["blastn", "-db", tfn, "-query", "q", "-seqidlist", sl_tfn],
+                nucleotide,
+                true,
+            ),
+            (
+                "tblastx -seqidlist",
+                &["tblastx", "-db", tfn, "-query", "q", "-seqidlist", sl_tfn],
+                nucleotide,
+                true,
+            ),
+            (
+                "blastx -seqidlist",
+                &["blastx", "-db", tfp, "-query", "q", "-seqidlist", sl_tfp],
+                nucleotide,
+                true,
+            ),
+            (
+                "tblastn -seqidlist",
+                &["tblastn", "-db", tfn, "-query", "q", "-seqidlist", sl_tfn],
+                protein,
+                true,
+            ),
+        ] {
+            let streams = database_streams(words, query).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let response = streams
+                .get(&STREAM_RESPONSE)
+                .unwrap_or_else(|| panic!("{label}: no database response"));
+            assert_eq!(
+                text(response),
+                format!("{{\"list_applied\":{applied}}}"),
+                "{label}"
+            );
+        }
+        // A run of -subject: no database, no such response.
+        // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1).
+        let protein = fasta(b">q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n");
+        let streams = streams(
+            &["blastp", "-query", "q", "-subject", "s"],
+            &protein,
+            &protein,
+        )
+        .unwrap();
+        assert!(!streams[&6].is_empty(), "the -subject run found hits");
+        assert!(!streams.contains_key(&STREAM_RESPONSE), "{streams:?}");
+    }
+
     // The HSP records give the registered index of a query where `-query_loc` skips
     // an earlier record (its interval starts past its end), and records without residues
     // are registered records too.

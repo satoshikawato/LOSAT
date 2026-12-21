@@ -20,7 +20,7 @@ import { TOOL_FILE_LIST_FLAGS, type ToolId } from '../domain/tools';
 import { ArgvAnswers } from './argv-answer';
 import { failureSentence } from './availability';
 import type { EnqueueAllResult, ToolDirectoryFile, ToolRequest } from './coordinator';
-import type { SubmitResult, Validation } from './draft';
+import type { FormMessage, SubmitResult, Validation } from './draft';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 
@@ -46,7 +46,7 @@ export interface ToolFormState {
   readonly descriptionUnavailable?: true;
   readonly validation: Validation;
   readonly submitting: boolean;
-  readonly message?: { readonly kind: 'info' | 'error'; readonly text: string };
+  readonly message?: FormMessage;
 }
 
 /** What Availability and Attention read of each tool tab's form. */

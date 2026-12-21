@@ -91,7 +91,7 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     const state = this.state.get();
     const { stage, values, outNames, outEdited } = state;
     const nextValues = this.patchStageValues(values, stage, (next) => {
-      if (value === undefined || value === '' || value === false) delete next[flag];
+      if (value === undefined || value === false) delete next[flag];
       else next[flag] = value;
     });
 

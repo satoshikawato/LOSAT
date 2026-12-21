@@ -208,6 +208,9 @@ pub struct Strategy {
     query_end: super::QueryEnd,
     subjects: Vec<FastaRecord>,
     database: Option<String>,
+    /// The ids of the reading of the records under `-parse_deflines` (`InputRecords::id_scope`),
+    /// which the search of them keeps (`Inputs::strategy`).
+    id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
 }
 
 impl Strategy {
@@ -229,6 +232,11 @@ impl Strategy {
     /// The strategy's database name.
     pub(crate) fn database(&self) -> Option<&str> {
         self.database.as_deref()
+    }
+
+    /// The ids of the reading of the strategy's records (`InputRecords::id_scope`).
+    pub(crate) fn id_scope(&self) -> Option<&std::sync::Arc<crate::seqid::id_scope::IdScope>> {
+        self.id_scope.as_ref()
     }
 
     /// What the strategy makes a search read (its import's `ImportRun::reads`): the input set of
@@ -300,6 +308,7 @@ impl Search {
             query_end: records.query_end,
             subjects: records.subject,
             database: applied.database,
+            id_scope: records.id_scope,
         })
     }
 }

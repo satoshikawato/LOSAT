@@ -419,9 +419,9 @@ test("TBLASTX with -logfile: the outputs that could not be written point to wher
     await chooseRun(page, run);
     await expect(notice(kind)).toHaveText(text);
     await page.getByTestId('results-view-outputs').click();
-    await page.getByTestId('format-6').click();
+    await page.getByTestId('output-format').selectOption('6');
     await expect(page.getByTestId('outputs-not-written')).toHaveText(`outfmt 6 could not be written: its error is ${place}.`);
-    await page.getByTestId('format-0').click();
+    await page.getByTestId('output-format').selectOption('0');
     await expect(page.getByTestId('outputs-not-written')).toHaveCount(0);
     if (file === undefined) {
       await expect(page.getByTestId('format-run-files')).toHaveCount(0);

@@ -29,7 +29,9 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
+import { makeblastdbFormModel } from '../../src/ui/form-model';
 import { NodeInflater } from './support/node-inflater';
+import { shownField } from './support/ssr';
 
 const MK_DESC = parseToolDescription(MAKEBLASTDB_XMLHELP_DOC.xml);
 
@@ -241,6 +243,23 @@ describe('MakeblastdbDraft', () => {
       ['taxmap.txt', 'picked'],
     ]);
     expect(await queued[0]!.directory[0]!.file.text()).toBe('>s1\nACGT\n');
+  });
+
+  it('keeps an option box that the user empties empty, the default as its placeholder, until a value is typed (B-1)', async () => {
+    const { draft } = setup();
+    await loaded(draft);
+    const shown = () => shownField(makeblastdbFormModel(draft, draft.state.get()), '-max_file_sz', 'mk-param-max_file_sz');
+    expect(await shown()).toEqual({ value: '3GB', placeholder: '3GB', changed: false });
+    // Emptied, the box stays empty (it showed 3GB again, and typing 1GB gave 3GB1GB), and the argv keeps the default.
+    draft.setField('-max_file_sz', '');
+    expect(await shown()).toEqual({ value: '', placeholder: '3GB', changed: false });
+    expect(draft.previewArgv()).not.toContain('-max_file_sz');
+    draft.setField('-max_file_sz', '1GB');
+    expect(await shown()).toEqual({ value: '1GB', placeholder: '3GB', changed: true });
+    expect(draft.previewArgv().join(' ')).toContain('-max_file_sz 1GB');
+    // Restore default options shows the default again.
+    draft.resetOptions();
+    expect(await shown()).toEqual({ value: '3GB', placeholder: '3GB', changed: false });
   });
 
   it('says what is missing before a run', async () => {

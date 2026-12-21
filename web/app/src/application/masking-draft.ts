@@ -63,7 +63,7 @@ export class MaskingDraft extends FastaToolDraft<MaskingDraftState> {
   setField(flag: string, value: FieldValue): void {
     const { tool, values } = this.state.get();
     const next: Record<string, FieldValue> = { ...values[tool] };
-    if (value === undefined || value === '' || value === false) delete next[flag];
+    if (value === undefined || value === false) delete next[flag];
     else next[flag] = value;
     this.set({ values: { ...values, [tool]: Object.freeze(next) }, message: undefined });
     this.scheduleValidation();

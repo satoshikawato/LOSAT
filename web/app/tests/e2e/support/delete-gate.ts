@@ -1,0 +1,56 @@
+// Holds the Data worker's removal of a saved file while a step looks at the page (review r3 L2 of #2023): a Delete then
+// runs for as long as the step needs, as one does in a browser whose storage is slow to answer.
+import type { Locator, Page } from '@playwright/test';
+
+/** The BroadcastChannel that holds and releases a removal (holdDeletes, deletes). */
+const DELETE_GATE = 'losat-e2e-delete-gate';
+
+/**
+ * Serves the Data worker with a gate in front of `FileSystemDirectoryHandle.prototype.removeEntry`: while a name is held
+ * (deletes(page, 'hold', name)), its removal waits until deletes(page, 'release', name). The saved counts of a taxonomy ID
+ * are the folder named by the ID, an Example set's copy the entry named by the set's id. Call it before the page loads, as
+ * holdStorage (window-masker-taxid.spec.ts) is.
+ */
+export async function holdDeletes(page: Page): Promise<void> {
+  await page.context().route('**/assets/data-worker-*.js', async (route) => {
+    const response = await route.fetch();
+    const gate =
+      `{ const held = new Map(); const channel = new BroadcastChannel('${DELETE_GATE}'); ` +
+      'channel.onmessage = ({ data }) => { ' +
+      "if (data.what === 'hold' && !held.has(data.name)) { let release; const until = new Promise((resolve) => { release = resolve; }); held.set(data.name, { until, release }); } " +
+      "else if (data.what === 'release') { held.get(data.name)?.release(); held.delete(data.name); } " +
+      'channel.postMessage({ done: data.what, name: data.name }); }; ' +
+      "if (typeof FileSystemDirectoryHandle === 'function') { const remove = FileSystemDirectoryHandle.prototype.removeEntry; " +
+      'FileSystemDirectoryHandle.prototype.removeEntry = function (name, ...rest) { const hold = held.get(String(name)); ' +
+      'return hold ? hold.until.then(() => remove.call(this, name, ...rest)) : remove.call(this, name, ...rest); }; } }\n';
+    await route.fulfill({ response, body: gate + (await response.text()) });
+  });
+}
+
+/** Holds, or releases, the removal of the entry `name`; resolves once the Data worker has done so. */
+export async function deletes(page: Page, what: 'hold' | 'release', name: string): Promise<void> {
+  await page.evaluate(
+    ([channelName, message]) =>
+      new Promise<void>((resolve) => {
+        const channel = new BroadcastChannel(channelName);
+        channel.onmessage = ({ data }: MessageEvent<{ done: string; name: string }>) => {
+          if (data.done !== message.what || data.name !== message.name) return;
+          channel.close();
+          resolve();
+        };
+        channel.postMessage(message);
+      }),
+    [DELETE_GATE, { what, name }] as const,
+  );
+}
+
+/**
+ * The blank height under a line's rows: the line's height less that of its rows, from its top to its lowest child's
+ * bottom. A line that keeps a least height taller than its rows has one (review r4 L2 of #2023).
+ */
+export function bandBelow(line: Locator): Promise<number> {
+  return line.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return box.bottom - Math.max(box.top, ...[...element.children].map((child) => child.getBoundingClientRect().bottom));
+  });
+}

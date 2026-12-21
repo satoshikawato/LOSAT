@@ -1,1 +1,0 @@
-- Tests: on macOS, as on Linux and Windows, the pinned `stats::spouge` rows (`LOSAT/src/stats/spouge_tests.rs`) are checked to the last bit and the `blastx -outfmt 11` archives (`LOSAT/tests/outfmt11_blastx.rs`) byte for byte; the platform record `PD-LOSAT-PLATFORM-LIBM` (`docs/product_decisions/PD-LOSAT-PLATFORM-LIBM.md`) has no macOS clause in effect. No engine change.

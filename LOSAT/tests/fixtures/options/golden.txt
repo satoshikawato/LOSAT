@@ -27,6 +27,7 @@ dbsize = None
 show_gis = false
 html = false
 parse_deflines = false
+id_scope = None
 searchsp = None
 out = None
 export_search_strategy = None
@@ -67,6 +68,7 @@ formatting.line_length = None
 formatting.sort_hits = None
 formatting.sort_hsps = None
 formatting.hitlist_start = None
+formatting.counts_given = false
 num_threads = 1
 mt_mode = None
 comp_based_stats = "2"
@@ -235,10 +237,14 @@ batch_scope = None
 + show_gis = true
 [blastx -num_descriptions 2]
 - num_descriptions = None
+- formatting.counts_given = false
 + num_descriptions = 2
++ formatting.counts_given = true
 [blastx -num_alignments 2]
 - num_alignments = None
+- formatting.counts_given = false
 + num_alignments = 2
++ formatting.counts_given = true
 [blastx -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2
@@ -311,6 +317,7 @@ formatting.line_length = None
 formatting.sort_hits = None
 formatting.sort_hsps = None
 formatting.hitlist_start = None
+formatting.counts_given = false
 report_counts.hitlist_size = 500
 report_counts.num_descriptions = 500
 report_counts.num_alignments = 250
@@ -551,10 +558,14 @@ batch_scope = None
 + show_gis = true
 [blastn -num_descriptions 2]
 - num_descriptions = None
+- formatting.counts_given = false
 + num_descriptions = 2
++ formatting.counts_given = true
 [blastn -num_alignments 2]
 - num_alignments = None
+- formatting.counts_given = false
 + num_alignments = 2
++ formatting.counts_given = true
 [blastn -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2
@@ -619,6 +630,7 @@ formatting.line_length = None
 formatting.sort_hits = None
 formatting.sort_hsps = None
 formatting.hitlist_start = None
+formatting.counts_given = false
 max_hsps_per_subject = None
 qcov_hsp_perc = None
 culling_limit = None
@@ -799,10 +811,14 @@ delta = None
 + show_gis = true
 [blastp -num_descriptions 2]
 - num_descriptions = None
+- formatting.counts_given = false
 + num_descriptions = 2
++ formatting.counts_given = true
 [blastp -num_alignments 2]
 - num_alignments = None
+- formatting.counts_given = false
 + num_alignments = 2
++ formatting.counts_given = true
 [blastp -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2
@@ -878,6 +894,7 @@ formatting.line_length = None
 formatting.sort_hits = None
 formatting.sort_hsps = None
 formatting.hitlist_start = None
+formatting.counts_given = false
 report_counts.hitlist_size = 500
 report_counts.num_descriptions = 500
 report_counts.num_alignments = 250
@@ -1045,10 +1062,14 @@ command_line = None
 + show_gis = true
 [tblastx -num_descriptions 2]
 - num_descriptions = None
+- formatting.counts_given = false
 + num_descriptions = 2
++ formatting.counts_given = true
 [tblastx -num_alignments 2]
 - num_alignments = None
+- formatting.counts_given = false
 + num_alignments = 2
++ formatting.counts_given = true
 [tblastx -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2
@@ -1124,6 +1145,7 @@ formatting.line_length = None
 formatting.sort_hits = None
 formatting.sort_hsps = None
 formatting.hitlist_start = None
+formatting.counts_given = false
 max_hsps = None
 qcov_hsp_perc = None
 culling_limit = None
@@ -1291,10 +1313,14 @@ batch_scope = None
 + show_gis = true
 [tblastn -num_descriptions 2]
 - num_descriptions = None
+- formatting.counts_given = false
 + num_descriptions = 2
++ formatting.counts_given = true
 [tblastn -num_alignments 2]
 - num_alignments = None
+- formatting.counts_given = false
 + num_alignments = 2
++ formatting.counts_given = true
 [tblastn -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2
@@ -1346,6 +1372,7 @@ dbsize = None
 show_gis = false
 html = false
 parse_deflines = false
+id_scope = None
 searchsp = None
 sum_stats = None
 evalue = None
@@ -1361,6 +1388,7 @@ formatting.line_length = None
 formatting.sort_hits = None
 formatting.sort_hsps = None
 formatting.hitlist_start = None
+formatting.counts_given = false
 max_hsps_per_subject = None
 qcov_hsp_perc = None
 culling_limit = None
@@ -1401,6 +1429,7 @@ batch_scope = None
 pssm_versions.asn = 1
 pssm_versions.ascii = 1
 pssm_check = Call
+pssm_run_files = Disk
 [psiblast -export_search_strategy x]
 - export_search_strategy = None
 + export_search_strategy = "x"
@@ -1532,10 +1561,14 @@ pssm_check = Call
 + show_gis = true
 [psiblast -num_descriptions 2]
 - num_descriptions = None
+- formatting.counts_given = false
 + num_descriptions = 2
++ formatting.counts_given = true
 [psiblast -num_alignments 2]
 - num_alignments = None
+- formatting.counts_given = false
 + num_alignments = 2
++ formatting.counts_given = true
 [psiblast -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2
@@ -1637,6 +1670,7 @@ formatting.line_length = None
 formatting.sort_hits = None
 formatting.sort_hsps = None
 formatting.hitlist_start = None
+formatting.counts_given = false
 max_hsps_per_subject = None
 qcov_hsp_perc = None
 culling_limit = None
@@ -1799,10 +1833,14 @@ show_domain_hits = false
 + show_gis = true
 [deltablast -num_descriptions 2]
 - num_descriptions = None
+- formatting.counts_given = false
 + num_descriptions = 2
++ formatting.counts_given = true
 [deltablast -num_alignments 2]
 - num_alignments = None
+- formatting.counts_given = false
 + num_alignments = 2
++ formatting.counts_given = true
 [deltablast -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2
@@ -1878,6 +1916,7 @@ formatting.line_length = None
 formatting.sort_hits = None
 formatting.sort_hsps = None
 formatting.hitlist_start = None
+formatting.counts_given = false
 max_target_seqs = None
 max_hsps_per_subject = None
 qcov_hsp_perc = None
@@ -1959,10 +1998,14 @@ mt_mode = None
 + show_gis = true
 [rpsblast -num_descriptions 2]
 - num_descriptions = None
+- formatting.counts_given = false
 + num_descriptions = 2
++ formatting.counts_given = true
 [rpsblast -num_alignments 2]
 - num_alignments = None
+- formatting.counts_given = false
 + num_alignments = 2
++ formatting.counts_given = true
 [rpsblast -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2
@@ -2009,6 +2052,7 @@ formatting.line_length = None
 formatting.sort_hits = None
 formatting.sort_hsps = None
 formatting.hitlist_start = None
+formatting.counts_given = false
 seg = None
 soft_masking = None
 lcase_masking = false
@@ -2101,10 +2145,14 @@ use_sw_tback = false
 + show_gis = true
 [rpstblastn -num_descriptions 2]
 - num_descriptions = None
+- formatting.counts_given = false
 + num_descriptions = 2
++ formatting.counts_given = true
 [rpstblastn -num_alignments 2]
 - num_alignments = None
+- formatting.counts_given = false
 + num_alignments = 2
++ formatting.counts_given = true
 [rpstblastn -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2

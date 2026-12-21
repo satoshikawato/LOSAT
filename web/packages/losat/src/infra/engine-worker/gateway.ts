@@ -302,7 +302,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       };
       this.active = active;
       signal?.addEventListener('abort', stop, { once: true });
-      this.launchTool(active, argv, options.directory).catch((error: unknown) => this.settle(active, toError(error)));
+      this.launchTool(active, argv, options.directory, options.blastdb).catch((error: unknown) => this.settle(active, toError(error)));
     });
   }
 
@@ -351,7 +351,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     this.settle(active, new RunCancelledError(runId));
   }
 
-  private async launchTool(active: ActiveRun, argv: readonly string[], files: ToolRunOptions['directory']): Promise<void> {
+  private async launchTool(active: ActiveRun, argv: readonly string[], files: ToolRunOptions['directory'], blastdb: ToolRunOptions['blastdb']): Promise<void> {
     const { serial } = await this.modulesFor(1);
     if (active.settled) return;
     if (this.current?.renew !== undefined) this.retire();
@@ -364,6 +364,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       runId: active.runId,
       argv,
       ...(files === undefined ? {} : { files }),
+      ...(blastdb === undefined ? {} : { blastdb }),
       ...(active.credit === undefined ? {} : { credit: active.credit.buffer }),
     };
     this.post(generation.worker, command);

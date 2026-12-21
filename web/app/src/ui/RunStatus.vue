@@ -6,13 +6,15 @@
 // time, nor the phase of a run that the page just shows, unless it waits for another run: that
 // says why it has not started); a run that ends is told by run-announcements.ts.
 import { computed, onBeforeUnmount, onBeforeUpdate, onUnmounted, onUpdated, ref, watch, watchEffect } from 'vue';
-import { isToolRun, type AnyRunView, type Coordinator } from '../application/coordinator';
+import type { AnyRunView, Coordinator } from '../application/coordinator';
+import { isToolRun } from '../application/run-kept';
 import { isTerminal, type RunStatus } from '../domain/run';
 import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatDuration } from './format';
 import LosatLoader from './LosatLoader.vue';
-import { phaseLabel, tabWarning } from './run-phase';
+import { phaseLabel, tabWarning, waitingFor } from './run-phase';
+import { useStore } from './useStore';
 
 const props = defineProps<{ coordinator: Coordinator; run: AnyRunView; runs: readonly AnyRunView[] }>();
 /** The focus was on a button that left (Cancel, or the whole block as the run ended): the panel moves it (WA2-AX-04). */
@@ -45,11 +47,12 @@ const elapsed = computed(() => {
 /** Until it ends: a run whose results the Data worker does not commit can be ended too (line WQA's sweep, D2). */
 const cancellable = (run: AnyRunView) => !isTerminal(run.status);
 
-/** The run that searches while this one waits (runs search one at a time). */
-const ahead = computed(() => {
-  if (props.run.status !== 'queued') return undefined;
-  return props.runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');
-});
+const app = useStore(props.coordinator.state);
+/**
+ * What has the engine while this run waits (runs, and the outputs made from runs' archives, take it one at a time;
+ * `waitingFor`): `Waiting for run 3`, or `Waiting for outfmt 5 of run 3`.
+ */
+const waiting = computed(() => (props.run.status === 'queued' ? waitingFor(props.runs, app.value.formats) : undefined));
 /** A run of a group shows the group's cancel while another of its runs can still be cancelled. */
 const groupCancellable = computed(() => {
   const group = props.run.snapshot.group;
@@ -57,11 +60,11 @@ const groupCancellable = computed(() => {
   return props.runs.some((other) => other.snapshot.group?.groupId === group.groupId && other !== props.run && cancellable(other));
 });
 
-const phase = computed(() => (ahead.value ? `Waiting for run ${ahead.value.snapshot.number}` : label(props.run.status)));
+const phase = computed(() => waiting.value ?? label(props.run.status));
 watch(
   [() => props.run.snapshot.runId, phase],
   ([runId, text], [before]) => {
-    const shown = before === undefined ? ahead.value !== undefined : runId === before;
+    const shown = before === undefined ? waiting.value !== undefined : runId === before;
     if (shown && !isTerminal(props.run.status)) announce(`Status: ${text}`);
   },
   { immediate: true },

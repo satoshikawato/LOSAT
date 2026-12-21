@@ -262,21 +262,37 @@ impl HtmlHeading<'_> {
     /// (`<a name=BL_ORD_ID:<oid>></a>`, `<a name=Subject_<s_idx + 1>></a>`; such an id has no
     /// version, so a definition line's `GetSeqIdString` with versions and a `-subject` Bioseq's
     /// `GetSeqIdString` without them agree) and a space; neither id is shown. The registry's
-    /// exception as `line_id`'s.
-    pub(crate) fn unparsed_start(&self, out: &mut Vec<u8>) -> io::Result<()> {
-        let id = self.report.unparsed_id(self.s_idx);
+    /// exception as `line_id`'s. `shown`: the id of a record shown by its title in the subject's
+    /// place (`pairwise::titled_record`), NCBI's Bioseq of the Seq-align id: a found query's
+    /// `lcl|Subject_N` also in a database report, where `unparsed_id` is the database sequence's.
+    pub(crate) fn unparsed_start(
+        &self,
+        shown: Option<&ParsedSeqId>,
+        out: &mut Vec<u8>,
+    ) -> io::Result<()> {
+        let own;
+        let id = match shown {
+            Some(id) => id,
+            None => {
+                own = self.report.unparsed_id(self.s_idx);
+                &own
+            }
+        };
         out.push(b'>');
-        self.line_id(std::slice::from_ref(&id), &id, 0, 0, true, |_| {}, out)?;
+        self.line_id(std::slice::from_ref(id), id, 0, 0, true, |_| {}, out)?;
         out.push(b' ');
         Ok(())
     }
 
     /// `GetSeqIdString()` of the subject without parsed Seq-ids (`BL_ORD_ID:<oid>`,
-    /// `Subject_` and the subject's number, `s_idx` plus one): the id of NCBI's line in place of
-    /// each of its alignments where the registry throws (`skips`).
-    pub(crate) fn unparsed_skipped_id(&self) -> Vec<u8> {
+    /// `Subject_` and the subject's number, `s_idx` plus one; `shown` as `unparsed_start`'s): the
+    /// id of NCBI's line in place of each of its alignments where the registry throws (`skips`).
+    pub(crate) fn unparsed_skipped_id(&self, shown: Option<&ParsedSeqId>) -> Vec<u8> {
         let mut id = Vec::new();
-        label::content(&self.report.unparsed_id(self.s_idx), false, &mut id);
+        match shown {
+            Some(shown) => label::content(shown, false, &mut id),
+            None => label::content(&self.report.unparsed_id(self.s_idx), false, &mut id),
+        }
         id
     }
 

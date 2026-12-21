@@ -10,7 +10,8 @@ import { buildMakeblastdbArgv } from '../domain/tool-argv';
 import { seqdbNameList } from '../domain/list-flags';
 import { isTerminal, type ToolRunRecord } from '../domain/run';
 import { failureSentence } from './availability';
-import { isToolRun, type AppState, type EnqueueResult, type MadeDatabase, type ToolRequest } from './coordinator';
+import type { AppState, EnqueueResult, MadeDatabase, ToolRequest } from './coordinator';
+import { isToolRun } from './run-kept';
 import { sameSubject, subjectForDatabase, type SearchDraft, type SubjectDatabaseInput, type SubjectForDatabase } from './draft';
 import { Store } from './store';
 

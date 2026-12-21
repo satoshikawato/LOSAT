@@ -14,7 +14,22 @@ import type { ToolForm } from './tool-draft-core';
 export interface AvailabilityState {
   /** What of LOSAT could not be loaded or stopped (an UnavailableError's message); undefined while LOSAT works. */
   readonly problem?: string;
+  /**
+   * A part of the page whose code could not be loaded (the code of the Results tab, of a tool tab or of the support
+   * status loads apart from the page's first code), as a sentence; undefined while every part loaded. It refuses
+   * nothing (an Example reads `problem` only): the rest of the page works, and a reload loads the part again.
+   */
+  readonly missingPart?: string;
 }
+
+/** A part of the page whose code loads apart from the page's first code: its name on the page, and what works without it. */
+export interface PagePart {
+  readonly name: string;
+  readonly meanwhile?: string;
+}
+
+/** The support status of runs (the badge of a run on the Results tab): the results show without it. */
+export const SUPPORT_STATUS: PagePart = { name: 'The support status of runs', meanwhile: 'results show without it' };
 
 export interface AvailabilityDeps {
   /**
@@ -32,6 +47,8 @@ export class Availability {
   readonly state = new Store<AvailabilityState>({});
   private ended: string | undefined;
   private draftWasUnavailable = false;
+  /** The parts of the page whose code could not be loaded, in the order they failed, each with its sentence. */
+  private readonly missing: { readonly part: string; readonly sentence: string }[] = [];
 
   constructor(private readonly deps: AvailabilityDeps) {
     deps.draft.state.subscribe(() => this.update());
@@ -58,6 +75,25 @@ export class Availability {
     return this.state.get().problem;
   }
 
+  /**
+   * `part` (as "The Results tab") could not be loaded: the page says so, and what works without it, with the remedy,
+   * until it loads.
+   */
+  partMissing({ name, meanwhile }: PagePart): void {
+    if (!this.missing.some((each) => each.part === name)) {
+      this.missing.push({ part: name, sentence: `${name} could not be loaded${meanwhile === undefined ? '' : `; ${meanwhile}`}.` });
+    }
+    this.update();
+  }
+
+  /** `part` loaded, also when an earlier load of it failed. */
+  partLoaded({ name }: PagePart): void {
+    const index = this.missing.findIndex((each) => each.part === name);
+    if (index < 0) return;
+    this.missing.splice(index, 1);
+    this.update();
+  }
+
   private update(): void {
     const draftProblem = unavailableOf(this.deps.draft.state.get());
     const tools = this.deps.tools ?? [];
@@ -69,8 +105,10 @@ export class Availability {
     }
     this.draftWasUnavailable = draftProblem !== undefined;
     const problem = this.ended ?? draftProblem ?? toolProblems.find((message) => message !== undefined);
-    if (problem === this.state.get().problem) return;
-    this.state.set(problem === undefined ? {} : { problem });
+    const missingPart = this.missing[0]?.sentence;
+    const current = this.state.get();
+    if (problem === current.problem && missingPart === current.missingPart) return;
+    this.state.set({ ...(problem === undefined ? {} : { problem }), ...(missingPart === undefined ? {} : { missingPart }) });
   }
 }
 

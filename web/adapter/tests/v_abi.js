@@ -109,6 +109,9 @@ const FORMATS = { blastp: [0, 6, 7], psiblast: [0, 6, 7], tblastn: [0, 6, 7], bl
 const CUSTOM_STREAM = 4;
 // The signals that discard what the host received of an output stream (abi_v2.md §5).
 const DISCARD_STREAM = 9;
+// The BLAST archive (outfmt 11) that a run of a search writes besides its outputs (abi_v2.md §5, version 19).
+const ARCHIVE_STREAM = 13;
+const ARCHIVE_FORMAT = 11;
 const WITH_HITS = new Set(["blastp", "psiblast", "tblastn", "blastn", "tblastx", "blastx"]);
 
 function sha256(bytes) {
@@ -510,7 +513,9 @@ function searchOrder(formats) {
 // up to 4). A structured -outfmt's run does not write the queries' warnings, which the other
 // formats' runs add (line WQA's sweep, D3 review r3 M2, 2026-11-19: this harness kept only the
 // formatting handler's lines of the other formats there, and so took their loss), as they add the
-// error of a format that fails alone (§7).
+// error of a format that fails alone (§7). The run's archive (stream 13, version 19; line WUX's WUX-3 W1) is one of
+// the other formats, the CLI's run of the argv with -outfmt 11 (`nativeArchive`): its text has its place among them,
+// and where that run fails, the archive fails alone as they do.
 function nativeOutputs(native, search, scratch) {
   const outputs = new Map();
   const stderrs = new Map(), failed = new Map();
@@ -561,6 +566,14 @@ function nativeOutputs(native, search, scratch) {
     const number = parseInt(outfmt, 10);
     const size = hitListSize(search.argv, number);
     const others = FORMATS[search.program].filter((format) => format !== ownFormat);
+    // An argv whose own -outfmt is 11 writes the archive on stream 4, and no stream 13.
+    if (number !== ARCHIVE_FORMAT) {
+      const archive = nativeArchive(native, search.argv, scratch, { cwd: search.cwd, env: nativeEnv(search) });
+      outputs.set(ARCHIVE_STREAM, archive.bytes);
+      stderrs.set(ARCHIVE_FORMAT, archive.stderr);
+      failed.set(ARCHIVE_FORMAT, archive.bytes === null);
+      others.push(ARCHIVE_FORMAT);
+    }
     const same = searchOrder(others.filter((format) => hitListSize(search.argv, format) === size));
     const other = searchOrder(others.filter((format) => hitListSize(search.argv, format) !== size));
     const held = new Map();
@@ -569,9 +582,29 @@ function nativeOutputs(native, search, scratch) {
     let text = linesAfter(held, own.toString("latin1"));
     for (const format of [...same, ...other]) text += linesAfter(held, stderrs.get(format).toString("latin1"));
     stderr = Buffer.from(text, "latin1");
-    failedStreams = others.filter((format) => failed.get(format)).sort((a, b) => a - b);
+    failedStreams = others.filter((format) => failed.get(format)).map((format) => (format === ARCHIVE_FORMAT ? ARCHIVE_STREAM : format)).sort((a, b) => a - b);
   }
   return { outputs, stderr, status, own, failedStreams };
+}
+
+// The CLI's run of `argv` with -outfmt 11, whose file is the run's archive (stream 13, abi_v2.md §5): its bytes, or
+// null where that run fails (LOSAT's refusals of the archive; NCBI's error of a -subject PSSM search and of psiblast's
+// rounds after the first), the archive that fails alone: it is discarded, and its error is on stream 3.
+function nativeArchive(native, argv, scratch, options) {
+  const out = path.join(scratch, "native.archive.out");
+  const result = require("node:child_process").spawnSync(native, [...argv, "-outfmt", String(ARCHIVE_FORMAT), "-num_threads", "1", "-out", out], { ...options, maxBuffer: 1 << 30 });
+  const bytes = result.status === 0 ? fs.readFileSync(out) : null;
+  fs.rmSync(out, { force: true });
+  // A failed run writes its error on standard error, or in the file of -logfile where the argv names one
+  // (`logfile.tblastx.na0.devnull`: the archive's "No hits are being saved" goes to /dev/null).
+  assert.ok(bytes !== null || result.stderr.length > 0 || argv.includes("-logfile"), `native ${argv.join(" ")} -outfmt ${ARCHIVE_FORMAT}: exit ${result.status} without an error: ${result.error ?? ""}`);
+  return { bytes, stderr: result.stderr };
+}
+
+// The run's archive is the CLI's (`nativeArchive`), or is not sent where it failed alone.
+function checkArchive(run, archive, label) {
+  if (archive === null) assert.ok(!run.streams.has(ARCHIVE_STREAM), `${label}: the archive that failed alone is discarded`);
+  else assert.equal(sha256(run.streams.get(ARCHIVE_STREAM) || Buffer.alloc(0)), sha256(archive), `${label}: the archive (stream ${ARCHIVE_STREAM}) is the CLI's -outfmt ${ARCHIVE_FORMAT}`);
 }
 
 // Whether the search's `"outfmt"` writes stream 4: a format besides 0, 6 and 7, or 6 or 7 with
@@ -631,7 +664,10 @@ function checkFailure(run, expected, search, label) {
     assert.equal(signals.readUInt32LE(8 * i + 4), 0xfffffffe, `${label}: the place of the error of a dropped output is the run's`);
     return signals.readUInt32LE(8 * i);
   }).sort((a, b) => a - b);
+  // The run's archive (stream 13, version 19; line WUX's WUX-3 W1) is dropped with them, unless the argv's own
+  // -outfmt is 11, whose output is the archive.
   const others = FORMATS[program].filter((format) => format !== own);
+  if (parseInt(outfmt, 10) !== 11) others.push(ARCHIVE_STREAM);
   if (dropped.length > 0) assert.deepEqual(dropped, others, `${label}: the outputs that the failed run drops (stream 9)`);
   for (const format of others) assert.ok(!run.streams.has(format), `${label}: nothing of the dropped outfmt ${format}`);
   assert.ok(!run.streams.has(1), `${label}: no HSP records`);
@@ -645,6 +681,26 @@ function checkFailure(run, expected, search, label) {
   } else {
     assert.ok(expected.outputs.get(0).length > 0, `${label}: the CLI's outfmt 0 file has the prolog`);
   }
+}
+
+// The IDs that the outputs of `run` show for its records: those that register_inputs read (`shownIds`), each subject that
+// the run found as a query (`-parse_deflines`) with the found query's ID, which every row of the run shows for it, and
+// its letters (`subjectLengths`), which every output shows for it (the run's *found* response on stream 2, abi_v2.md §9;
+// decisions D-53-1 and D-53-2). Only a run that read its inputs with their IDs finds one.
+function withFound(shownIds, run, label) {
+  if (!run.streams.has(2)) return shownIds;
+  assert.ok(shownIds, `${label}: a found response from a run that read no IDs of its inputs`);
+  const { subjects } = JSON.parse(run.streams.get(2).toString());
+  const subject = [...shownIds.subject];
+  const subjectLengths = new Map();
+  for (const { index, shown_id, length } of subjects) {
+    assert.ok(Number.isInteger(index) && index >= 0 && index < subject.length, `${label}: the found subject ${index} is a record of the subject`);
+    assert.equal(typeof shown_id, "string", `${label}: the found subject ${index} has its shown ID`);
+    assert.ok(Number.isInteger(length) && length >= 0, `${label}: the found subject ${index} has its letters`);
+    subject[index] = shown_id;
+    subjectLengths.set(index, length);
+  }
+  return { query: shownIds.query, subject, subjectLengths };
 }
 
 function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false) {
@@ -690,6 +746,7 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
       assert.equal(fields[1], shown, `${label}: the subject ID of OID ${record.s_idx} at HSP ${index}`);
       subjectOf.set(record.s_idx, shown);
     } else if (shownIds) {
+      // Every row of a subject record shows the run's one ID for it (`withFound`; decision D-53-1).
       assert.equal(fields[1], shownIds.subject[record.s_idx], `${label}: the shown subject ID of HSP ${index}`);
     }
     // A subject beyond the alignments that outfmt 0 shows (for example BLASTN's 250) has
@@ -718,6 +775,12 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
     // the bytes of html.bp.s.f0): the raw prefix is "><a ", not "> " (line RG T4a2, 2026-11-23).
     const prefix = shownIds || database ? ">" : html ? "><a " : "> ";
     assert.ok(heading.startsWith(prefix) && record.out0_subject[1] <= record.out0[0], `${label}: out0_subject of HSP ${index}`);
+    // A subject that the run found as a query has the found query's letters in its heading (`Length=`), those that its
+    // *found* response gives (`withFound`; decision D-53-2).
+    const foundLength = database ? undefined : shownIds?.subjectLengths?.get(record.s_idx);
+    if (foundLength !== undefined) {
+      assert.equal(heading.match(/\nLength=(\d+)\n/)?.[1], String(foundLength), `${label}: the found subject's Length= of HSP ${index}`);
+    }
   });
   return records.length;
 }
@@ -1026,7 +1089,7 @@ async function checkPrints(engine, reactor, native) {
     const printed = run.streams.get(11) || Buffer.alloc(0);
     assert.equal(sha256(printed), sha256(expected.stdout), `${label}: stream 11 is the CLI's standard output`);
     assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString(), expected.stderr.toString(), `${label}: stream 3 is the CLI's standard error`);
-    for (const stream of [0, 1, 4, 5, 6, 7, 9]) assert.ok(!(run.streams.get(stream)?.length), `${label}: nothing on stream ${stream}`);
+    for (const stream of [0, 1, 4, 5, 6, 7, 9, ARCHIVE_STREAM]) assert.ok(!(run.streams.get(stream)?.length), `${label}: nothing on stream ${stream}`);
     assert.equal((run.streams.get(10) || Buffer.alloc(0)).length, 4, `${label}: one signal of where the messages go (stream 10)`);
     return { json, run };
   };
@@ -2238,16 +2301,14 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         ...(c.db ? ["-db", c.db] : ["-subject", c.subject]),
         ...c.extra,
       ];
+      // The CLI writes the argv's files in its own folder.
+      const cliArgv = baseArgv.map((w, i, arr) => (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1]) ? path.join(cliDir, w) : w));
       const formats = FORMATS[c.program];
       const cliOut = new Map();
       let cliStderr = null;
       let cliPssmFiles = [];
       for (const format of formats) {
         const out = path.join(cliDir, `out.${format}`);
-        const cliArgv = baseArgv.map((w, i, arr) => {
-          if (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1])) return path.join(cliDir, w);
-          return w;
-        });
         const res = require("node:child_process").spawnSync(native, [...cliArgv, "-outfmt", String(format), "-num_threads", "1", "-out", out], {
           cwd: losatDir,
           maxBuffer: 1 << 28,
@@ -2261,6 +2322,10 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         }
         for (const name of fs.readdirSync(cliDir)) fs.rmSync(path.join(cliDir, name), { force: true });
       }
+      // What the archive adds to stream 3 (its error where it fails alone) follows the CLI's standard error of the argv.
+      const archive = nativeArchive(native, cliArgv, cliDir, { cwd: losatDir });
+      const held = new Map();
+      cliStderr = Buffer.from([cliStderr, archive.stderr].map((text) => linesAfter(held, text.toString("latin1"))).join(""), "latin1");
       fs.rmSync(cliDir, { recursive: true, force: true });
       const started = reactor.call("losat_web2_start", argvOf(baseArgv));
       assert.equal(started.status, 0, `${c.id}: start: ${started.error}`);
@@ -2317,7 +2382,8 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (const fmt of formats) {
           assert.equal(sha256(run.streams.get(fmt) || Buffer.alloc(0)), sha256(cliOut.get(fmt)), `${label}: outfmt ${fmt}`);
         }
-        assert.equal(sha256(run.streams.get(3) || Buffer.alloc(0)), sha256(cliStderr), `${label}: diagnostics`);
+        assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString("latin1"), cliStderr.toString("latin1"), `${label}: diagnostics`);
+        checkArchive(run, archive.bytes, label);
         const sentFiles = run.streams.has(8) ? storedZipEntries(run.streams.get(8)).sort((a, b) => a[0].localeCompare(b[0])) : [];
         assert.deepEqual(sentFiles.map(([n]) => n), cliPssmFiles.map(([n]) => n), `${label}: stream 8 PSSM files`);
         // Each file's option, the comment of its entry: the option whose name the file has (`F` or `F.<round>`).
@@ -2329,7 +2395,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (let i = 0; i < sentFiles.length; i++) {
           assert.equal(sha256(sentFiles[i][1]), sha256(cliPssmFiles[i][1]), `${label}: PSSM file ${sentFiles[i][0]}`);
         }
-        checkHits(run.streams, c.program, label, qIds, shownIds, Boolean(c.db), false);
+        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false);
         if (releasePerThread) {
           if (runQHandle > 0) assert.equal(reactor.call("losat_web2_release", runQHandle).status, 0);
           if (runSHandle > 0) assert.equal(reactor.call("losat_web2_release", runSHandle).status, 0);
@@ -2362,7 +2428,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 18);
+    assert.equal(own.exports.losat_web2_abi_version(), 19);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);
@@ -2536,6 +2602,7 @@ async function main() {
         } else {
           assert.ok(!run.streams.has(CUSTOM_STREAM), `${label}: no stream ${CUSTOM_STREAM} without an -outfmt of its own`);
         }
+        checkArchive(run, expected.outputs.get(ARCHIVE_STREAM) ?? null, label);
         const diagnostics = run.streams.get(3) || Buffer.alloc(0);
         assert.equal(sha256(diagnostics), sha256(expected.stderr), `${label}: diagnostics\n${diagnostics}`);
         row.diagnostics = sha256(expected.stderr);
@@ -2565,7 +2632,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, shownIds, search.database, search.argv.includes("-html")) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html")) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);

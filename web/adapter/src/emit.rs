@@ -48,6 +48,13 @@ pub const STREAM_PRINTED: u32 = 11;
 /// that opens one file twice writes it through each opening at its own offset); its end comes when
 /// the run ends, the files' in the order of their numbers; the frames of two files may alternate.
 pub const STREAM_TOOL_FILES: u32 = 12;
+/// The BLAST archive of a search (`-outfmt 11`) that the run writes besides its outputs: the bytes of
+/// the command line's `losat <argv> -outfmt 11`, plain bytes like those of `STREAM_CUSTOM`, from
+/// every run that searches, unless the argv's own `-outfmt` is 11 (its output on `STREAM_CUSTOM` is
+/// the archive then). A run that searches nothing (help, version, a dry run) writes none; a run
+/// that fails, or whose archive's search or report failed, discards it (`STREAM_DISCARD`;
+/// docs/web/abi_v2.md §5, version 19; line WUX's WUX-3 W1).
+pub const STREAM_ARCHIVE: u32 = 13;
 /// The frame kinds of `STREAM_TOOL_FILES`.
 pub const FRAME_BEGIN: u32 = 0;
 pub const FRAME_BYTES: u32 = 1;

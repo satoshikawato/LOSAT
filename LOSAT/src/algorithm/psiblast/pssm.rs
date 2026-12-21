@@ -51,7 +51,8 @@ pub struct PsiblastPssmOptions {
     /// PSSM is written before round 1); `None` for the one search of today's call.
     pub rounds: Option<u32>,
     /// Where the run writes its PSSM output files (`RunFiles::Disk` on CLI/library,
-    /// `RunFiles::Receiver` in LOSAT Web). No NCBI counterpart: NCBI writes files.
+    /// `RunFiles::Receiver` in LOSAT Web, `RunFiles::unkept` in the rerun of a joined archive).
+    /// No NCBI counterpart: NCBI writes files.
     pub run_files: crate::report::run_files::RunFiles,
     /// `-phi_pattern`: the pattern file of a PHI-BLAST round 1 (`algorithm::phi_search`), read
     /// with the options (`BlastpArgs::check_options`).
@@ -94,7 +95,8 @@ pub struct PssmRequest {
     /// The run's numbers of the files of `-save_each_pssm` (`PssmVersions`).
     pub versions: PssmVersions,
     /// Where the run writes its PSSM output files (`RunFiles::Disk` on CLI/library,
-    /// `RunFiles::Receiver` in LOSAT Web). No NCBI counterpart: NCBI writes files.
+    /// `RunFiles::Receiver` in LOSAT Web, `RunFiles::unkept` in the rerun of a joined archive).
+    /// No NCBI counterpart: NCBI writes files.
     pub run_files: crate::report::run_files::RunFiles,
 }
 
@@ -451,6 +453,18 @@ impl PssmSeqAligns {
             });
         }
         aligns
+    }
+
+    /// The subjects that the PSSM includes (`input_msa`'s rule, `inclusion_ethresh`), whose
+    /// letters it reads: each once, by subject index.
+    pub(crate) fn included_subjects(&self, inclusion_ethresh: f64) -> Vec<u32> {
+        self.kept
+            .iter()
+            .filter(|kept| seqalign_pssm_evalue(kept.e_value) < inclusion_ethresh)
+            .map(|kept| kept.subject)
+            .collect::<std::collections::BTreeSet<u32>>()
+            .into_iter()
+            .collect()
     }
 
     /// The Seq-aligns, in their order.

@@ -68,6 +68,11 @@ export interface ExamplesState {
   readonly copying?: ExampleId;
   /** The set put into the inputs last, and how many sets were put there (the screen tells each; WA2-AX-03). */
   readonly loaded?: { readonly id: ExampleId; readonly count: number };
+  /**
+   * The sets whose copy this tab's Delete is removing, from the press until the store has answered: the copy in `saved`
+   * is the one before the Delete, so the line neither opens nor offers it meanwhile (review r3 L2 of #2023).
+   */
+  readonly deleting: Readonly<Partial<Record<ExampleId, true>>>;
 }
 
 export interface ExamplesDeps {
@@ -86,11 +91,11 @@ export interface ExamplesDeps {
 }
 
 export class ExampleLoader {
-  readonly state = new Store<ExamplesState>({ saved: {} });
+  readonly state = new Store<ExamplesState>({ saved: {}, deleting: {} });
   private running: AbortController | undefined;
   private readonly pending = new Set<Promise<unknown>>();
   /** Deletions in progress; a load of the same set waits for its deletion. */
-  private readonly deleting = new Map<ExampleId, Promise<void>>();
+  private readonly deleting = new Map<ExampleId, Promise<unknown>>();
 
   constructor(private readonly deps: ExamplesDeps) {
     deps.deletions?.subscribe((id) => {
@@ -149,24 +154,43 @@ export class ExampleLoader {
     this.deps.draft.dropExample(id);
     const deletion = this.deleteCopy(id);
     this.deleting.set(id, deletion);
+    // The press marks the set and takes away its note (an earlier Delete that failed, a save to a folder) in one change,
+    // so that "Deleting the saved copy…" never stands beside it; this Delete tells its own.
+    this.update({ deleting: this.deletingWith(id, true), ...(this.state.get().note?.id === id ? { note: undefined } : {}) });
+    let told: Pick<ExamplesState, 'note'> = {};
     try {
-      await deletion;
+      told = await deletion;
     } finally {
-      if (this.deleting.get(id) === deletion) this.deleting.delete(id);
+      // A Delete pressed again waits for this one: the set stays marked until the last has ended, which alone tells why it
+      // failed, in the change that ends the mark, so that "Deleting the saved copy…" never stands beside it. An earlier
+      // Delete's word goes unsaid: the later one tells its own (review r4 nit 1 of #2023).
+      if (this.deleting.get(id) === deletion) {
+        this.deleting.delete(id);
+        this.update({ ...told, deleting: this.deletingWith(id, false) });
+      }
     }
   }
 
-  private async deleteCopy(id: ExampleId): Promise<void> {
+  /** The sets that this tab's Deletes remove, with `id` marked or not. */
+  private deletingWith(id: ExampleId, on: boolean): ExamplesState['deleting'] {
+    const deleting = { ...this.state.get().deleting };
+    if (on) deleting[id] = true;
+    else delete deleting[id];
+    return deleting;
+  }
+
+  /** Removes the copy; returns why it stays, if the store failed (delete tells it). */
+  private async deleteCopy(id: ExampleId): Promise<Pick<ExamplesState, 'note'>> {
     await this.deleting.get(id);
     try {
       await this.deps.store.deleteExample(id);
     } catch (error) {
-      this.update({ note: { id, text: `The saved copy could not be removed: ${failureText(error).message}` } });
-      return;
+      return { note: { id, text: `The saved copy could not be removed: ${failureText(error).message}` } };
     }
     this.deps.deletions?.announce(id);
     this.setSaved(id, null);
     if (this.state.get().note?.id === id) this.update({ note: undefined });
+    return {};
   }
 
   /** How a saved copy leaves the browser's storage: a folder that the user picks, the browser's download, or not at all. */

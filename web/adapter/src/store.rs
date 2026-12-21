@@ -6,12 +6,12 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use losat::api::{FastaRecord, QueryEnd};
 use losat::web_adapter::{
-    read_all, read_query_records, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig,
-    RecordSource,
+    input_id_scope, read_all, read_query_records, FastaInputSource, IdScope, ParseErrorCode,
+    ReadError, ReaderConfig, RecordSource,
 };
 
 use crate::imported::Supplied;
@@ -49,6 +49,11 @@ pub struct Registered {
     /// Whether the reader read the records with `-parse_deflines` on: a handle from `register`
     /// with `parse_deflines` on is used by the form's input check and refused by a plain run.
     pub parse_deflines: bool,
+    /// With `-parse_deflines`, the ids of the one reading of `register_inputs` (`read_search_inputs`),
+    /// the same on its query handle and its subject handle: their run resolves a query that the
+    /// reading found as a subject record with other contents in them, as the CLI does
+    /// (`with_inputs`, `run::run_with_ids`; line RG-XT item X7-6). `None` for `register`.
+    pub id_scope: Option<Arc<IdScope>>,
 }
 
 #[derive(Default)]
@@ -271,6 +276,7 @@ pub fn register(
             run: None,
             data_loaders,
             parse_deflines,
+            id_scope: None,
         },
     );
     Ok((handle, response))
@@ -347,7 +353,11 @@ fn write_records(
 /// `>gb|AB000001.1| ...`) and the `saccver` of a subject (`FastaRecord::subject_tabular_id`), the
 /// first two columns of the CLI's default fields. Where the engine gives no `saccver` (a record
 /// whose title NCBI cannot decode, or whose ids LOSAT refuses, which a report of it shows or refuses
-/// as the CLI does), the subject's `shown_id`. Bytes that are not UTF-8 become U+FFFD.
+/// as the CLI does), the subject's `shown_id`. A subject that the engine finds as a query under
+/// `-parse_deflines` is shown as that query in every row of the run, which the engine resolves in the
+/// search from the run's first query batch: this reading, before the search, gives the record's own
+/// id, and the run reports the other (*found*, `run::found_response`; decision D-53-1). Bytes that
+/// are not UTF-8 become U+FFFD.
 fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
     let saccver = match role {
         ROLE_SUBJECT => record.subject_tabular_id(protein).ok().flatten(),
@@ -364,9 +374,10 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// the CLI reads its `-query` and `-subject` files for that argv: the library's reading of the
 /// inputs of a search (`read_search_inputs`, which the library API's `read_inputs` reads with):
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
-/// and the query's `-strand`; and as the argv's reader, which keeps the deflines when the argv
-/// writes the BLAST archive or a search strategy and then refuses a ranged id as it reads it, and
-/// reads two subject records of one weak id family only for the archive (`run::record_files`). The records are checked
+/// and the query's `-strand`; and as the argv's reader, which refuses a ranged id as it reads it
+/// when the argv writes the BLAST archive or a search strategy, and reads two subject records of
+/// one weak id family only for the archive; the records keep the deflines for the archive that
+/// every run writes (stream 13) too (`run::record_files`). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* response of each, with
@@ -496,11 +507,14 @@ pub fn register_inputs(
             });
         }
     };
+    let records = read(query, subject)?;
+    let id_scope = input_id_scope(&records);
     let losat::api::InputRecords {
         query: queries,
         query_end,
         subject: subjects,
-    } = read(query, subject)?;
+        ..
+    } = records;
     if !file_query {
         check_scan("query", &query_scan, &queries, &query_end)?;
     }
@@ -555,6 +569,7 @@ pub fn register_inputs(
                 run: Some(run.clone()),
                 data_loaders,
                 parse_deflines,
+                id_scope: id_scope.clone(),
             },
         );
     }
@@ -615,13 +630,14 @@ pub fn release(handle: u32) -> Result<(), String> {
 }
 
 /// Calls `work` with the records of a query handle and a subject handle registered for
-/// `program`, for the run of the argv `words`. For a run that writes the BLAST archive or a search
-/// strategy file (`run::record_files`), every record of `register` has a source while
-/// `work` runs, as the CLI's reader gives each record when the run writes either
-/// (`ReaderConfig::with_defline`): its defline where `>` and the title do not give it
-/// (`read_deflines`), and a record that a range cuts keeps its whole letters for the Bioseq of the
-/// archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`). Afterwards the records have no source again, as
-/// every other run sees them.
+/// `program`, for the run of the argv `words`. The run writes the BLAST archive, as its argv's own
+/// output or besides it (stream 13), and maybe a search strategy file (`run::record_files`), so
+/// every record of `register` has a source while `work` runs, as the CLI's reader gives each record
+/// when the run writes either (`ReaderConfig::with_defline`): its defline where `>` and the title
+/// do not give it (`read_deflines`), and a record that a range cuts keeps its whole letters for the
+/// Bioseq of the archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`).
+/// Afterwards the records have no source again: between runs the store holds the deflines that the
+/// titles do not give, and none for the others.
 ///
 /// The handles of `register_inputs` are the inputs of the run of their argv alone, both of them,
 /// and the records are as its reader gave them; a run that reads the ids of the deflines
@@ -629,7 +645,10 @@ pub fn release(handle: u32) -> Result<(), String> {
 /// A run with NCBI's data loaders on (`data_loaders`, `run::data_loaders` of the argv) takes no
 /// records read with them off, which may hold a first line that its reader refuses as a Seq-id
 /// (line WQA's D13 and D16, 2026-11-20); `None` where the argv's start fails, which fails the run.
-/// `work` takes the query's end with its records (`Registered::end`).
+/// `work` takes the query's end with its records (`Registered::end`), and the ids of the reading
+/// of both handles (`Registered::id_scope`) when they hold the same, from one `register_inputs`:
+/// a run of the handles of two readings of the argv is refused, as a run of one of them with a
+/// handle of `register` is; a run of one handle (`-db`, `-in_pssm`, `-in_msa`) gets none.
 ///
 /// A run of `-db` (`run::searches_database`) takes the subject handle 0: the engine reads the
 /// database, and `work` gets no subject records (line WQA D12a, 2026-11-20).
@@ -639,7 +658,7 @@ pub fn with_inputs<R>(
     subject: u32,
     words: &[&str],
     data_loaders: Option<bool>,
-    work: impl FnOnce(&[FastaRecord], &QueryEnd, &[FastaRecord]) -> R,
+    work: impl FnOnce(&[FastaRecord], &QueryEnd, &[FastaRecord], Option<&Arc<IdScope>>) -> R,
 ) -> Result<R, String> {
     let database = crate::run::searches_database(words);
     let file_query = crate::run::has_file_query(words);
@@ -654,7 +673,7 @@ pub fn with_inputs<R>(
         ));
     }
     if database && file_query {
-        return Ok(work(&[], &QueryEnd::Input, &[]));
+        return Ok(work(&[], &QueryEnd::Input, &[], None));
     }
     let mut store = store().lock().expect("input store");
     let roles = [
@@ -699,6 +718,11 @@ pub fn with_inputs<R>(
     } else {
         read_for(subject)
     };
+    let not_read_together = || {
+        format!(
+            "query handle {query} and subject handle {subject} are not the inputs that register_inputs read for this argv"
+        )
+    };
     let read_together = match (query_read, subject_read) {
         (None, None) if crate::run::inputs_together(words) => {
             return Err(
@@ -708,11 +732,20 @@ pub fn with_inputs<R>(
         }
         (None, None) => false,
         (Some(query_run), Some(subject_run)) if query_run == words && subject_run == words => true,
-        _ => {
-            return Err(format!(
-                "query handle {query} and subject handle {subject} are not the inputs that register_inputs read for this argv"
-            ))
+        _ => return Err(not_read_together()),
+    };
+    // The ids of the one reading of both handles: two readings of the argv hold two.
+    let id_scope = if read_together && !file_query && !database {
+        let scope_of = |handle: u32| store.entries[&handle].id_scope.as_ref();
+        match (scope_of(query), scope_of(subject)) {
+            (None, None) => None,
+            (Some(query_ids), Some(subject_ids)) if Arc::ptr_eq(query_ids, subject_ids) => {
+                Some(Arc::clone(query_ids))
+            }
+            _ => return Err(not_read_together()),
         }
+    } else {
+        None
     };
     let whole = !read_together && crate::run::record_files(words).keeps_deflines();
     let mut handles: Vec<u32> = Vec::with_capacity(2);
@@ -737,7 +770,7 @@ pub fn with_inputs<R>(
     } else {
         &store.entries[&subject].records
     };
-    let result = work(queries, query_end, subjects);
+    let result = work(queries, query_end, subjects, id_scope.as_ref());
     if whole {
         set_sources(&mut store, &handles, false);
     }
@@ -1038,7 +1071,7 @@ mod tests {
             subject_handle,
             &plain,
             Some(true),
-            |_, _, _| (),
+            |_, _, _, _| (),
         )
         .unwrap_err();
         assert!(
@@ -1051,7 +1084,7 @@ mod tests {
             subject_handle,
             &plain,
             Some(false),
-            |_, _, _| ()
+            |_, _, _, _| ()
         )
         .is_ok());
         release(query_handle).unwrap();
@@ -1060,7 +1093,9 @@ mod tests {
 
     // The handles of `register_inputs` are the inputs of the run of their argv alone, and a run with
     // `-parse_deflines` takes no others (line WQA's sweep, D7, 2026-11-19): handles of `register`
-    // would bring records without the ids, a mix would pair inputs read apart.
+    // would bring records without the ids, a mix would pair inputs read apart, also the handles of
+    // two readings of the argv, whose ids are two (line RG-XT item X7-6). The run of one reading
+    // gets the ids of that reading.
     #[test]
     fn inputs_read_together_belong_to_their_argv() {
         let words = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
@@ -1077,16 +1112,41 @@ mod tests {
             response.contains(r#""id":"s1","length":10,"shown_id":"s1""#),
             "{response}"
         );
-        let ids = |queries: &[FastaRecord], _: &QueryEnd, subjects: &[FastaRecord]| {
+        let ids = |queries: &[FastaRecord],
+                   _: &QueryEnd,
+                   subjects: &[FastaRecord],
+                   id_scope: Option<&Arc<IdScope>>| {
             (
                 queries[0].believed().is_some(),
                 subjects[0].believed().is_some(),
+                id_scope.is_some(),
             )
         };
         assert_eq!(
             with_inputs(Program::Blastp, query, subject, &words, Some(true), ids),
-            Ok((true, true))
+            Ok((true, true, true))
         );
+        let (again_query, again_subject, _) =
+            register_inputs(&words, query_bytes, subject_bytes).unwrap();
+        for (query, subject) in [(query, again_subject), (again_query, subject)] {
+            let error = with_inputs(
+                Program::Blastp,
+                query,
+                subject,
+                &words,
+                Some(true),
+                |_, _, _, _| (),
+            )
+            .unwrap_err();
+            assert_eq!(
+                error,
+                format!(
+                    "query handle {query} and subject handle {subject} are not the inputs that register_inputs read for this argv"
+                )
+            );
+        }
+        release(again_query).unwrap();
+        release(again_subject).unwrap();
         let other = [
             "blastp",
             "-query",
@@ -1103,7 +1163,7 @@ mod tests {
             subject,
             &other,
             Some(true),
-            |_, _, _| (),
+            |_, _, _, _| (),
         )
         .unwrap_err();
         assert!(
@@ -1119,7 +1179,7 @@ mod tests {
             subject,
             &words,
             Some(true),
-            |_, _, _| (),
+            |_, _, _, _| (),
         )
         .unwrap_err();
         assert!(
@@ -1127,7 +1187,7 @@ mod tests {
             "{mixed}"
         );
         assert_eq!(
-            with_inputs(Program::Blastp, plain_query, plain_subject, &words, Some(true), |_, _, _| ()).unwrap_err(),
+            with_inputs(Program::Blastp, plain_query, plain_subject, &words, Some(true), |_, _, _, _| ()).unwrap_err(),
             "-parse_deflines needs the inputs of register_inputs, which reads the ids of the deflines"
         );
         // Without the option the handles of `register` are the inputs, as before.
@@ -1138,7 +1198,7 @@ mod tests {
             plain_subject,
             plain,
             Some(true),
-            |_, _, _| ()
+            |_, _, _, _| ()
         )
         .is_ok());
         for handle in [query, subject, plain_query, plain_subject] {
@@ -1175,9 +1235,10 @@ mod tests {
             let (query_handle, subject_handle, response) =
                 register_inputs(&words, query, subject).unwrap();
             assert!(response.contains(message), "{response}");
-            let read_records = |queries: &[FastaRecord], end: &QueryEnd, _: &[FastaRecord]| {
-                (queries.len(), matches!(end, QueryEnd::Error(_)))
-            };
+            let read_records =
+                |queries: &[FastaRecord], end: &QueryEnd, _: &[FastaRecord], _: Option<&_>| {
+                    (queries.len(), matches!(end, QueryEnd::Error(_)))
+                };
             assert_eq!(
                 with_inputs(
                     Program::Blastp,
@@ -1491,7 +1552,7 @@ mod tests {
             h,
             &plain_words,
             Some(true),
-            |_, _, _| (),
+            |_, _, _, _| (),
         )
         .unwrap_err();
         assert!(refused.contains("read with -parse_deflines"), "{refused}");
@@ -1511,7 +1572,7 @@ mod tests {
             subject,
             &words,
             Some(true),
-            |_, _, _| (),
+            |_, _, _, _| (),
         )
         .unwrap_err();
         assert!(
@@ -1525,7 +1586,7 @@ mod tests {
             subject,
             &words,
             Some(true),
-            |_, _, _| ()
+            |_, _, _, _| ()
         )
         .is_err());
     }
@@ -1587,5 +1648,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    // The archive that every run of a search writes besides its outputs (stream 13, line WUX's
+    // WUX-3 W1) is not the argv's own `-outfmt 11`: the reader keeps dev's reading
+    // (`run::record_files`), so a run of LOSAT Web's outputs (0, 6, 7, no `-outfmt`) refuses the
+    // weak id family with dev's error before any search, and none of its outputs, the archive
+    // included, is written. The argv's own 11 reads it, and its archive is its output (stream 4).
+    #[test]
+    fn the_web_s_archive_does_not_read_a_weak_id_family() {
+        let base = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
+        let query = b">q\nMKVLAAGIVA\n";
+        let subject = b">gb|AB000001.1|LOCN record 0\nMKVLAAGIVA\n>gb||LOCN record 2\nMKVLAAGIVA\n";
+        let streams = |words: &[&str]| -> Vec<u32> {
+            let (program, _, requested) = crate::run::parse_run(words).unwrap();
+            crate::run::outputs(program, &requested)
+                .iter()
+                .map(|output| output.stream)
+                .collect()
+        };
+        assert_eq!(streams(&base), [0, 6, 7, crate::emit::STREAM_ARCHIVE]);
+        assert!(!crate::run::record_files(&base).archive);
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let error = register_inputs(&base, query, subject).unwrap_err();
+        assert!(error.contains("with and without an accession"), "{error}");
+        assert!(crate::emit::EMITTED.with(|emitted| emitted.borrow().is_empty()));
+        let own = [&base[..], &["-outfmt", "11"]].concat();
+        assert_eq!(streams(&own), [crate::emit::STREAM_CUSTOM, 0, 6, 7]);
+        assert!(crate::run::record_files(&own).archive);
+        let (query, subject, _) = register_inputs(&own, query, subject).unwrap();
+        release(query).unwrap();
+        release(subject).unwrap();
     }
 }

@@ -5,7 +5,7 @@
 // thread, which posts each one on to the Data worker with its bytes moved, not copied: the outputs
 // went around it on a MessagePort that the Data worker made and the main thread moved on to the
 // Engine worker, and WebKit could hang the page on a moved port (signals.ts in infra/engine-worker).
-import type { RunOutput } from '../domain/output-format.js';
+import { ARCHIVE_STREAM, type StoredOutput } from '../domain/output-format.js';
 import type { OutputPlace } from '../domain/run-files.js';
 
 export const HITS_STREAM = 1;
@@ -14,11 +14,11 @@ export const DIAGNOSTICS_STREAM = 3;
 /**
  * The ABI v2 `emit` streams of a run (docs/web/abi_v2.md §5): 0, 6 and 7 are the output
  * formats, 4 the output of the argv's -outfmt (another format, or 6 or 7 with fields; only such a
- * run writes it),
+ * run writes it), 13 the run's archive (`ARCHIVE_STREAM`, of a run whose -outfmt is not 11),
  * 1 the HSP records (JSON Lines) and 3 the diagnostics (UTF-8).
  */
-export type OutputStream = RunOutput | typeof HITS_STREAM | typeof DIAGNOSTICS_STREAM;
-export const OUTPUT_STREAMS: readonly OutputStream[] = Object.freeze([0, 6, 7, 4, HITS_STREAM, DIAGNOSTICS_STREAM]);
+export type OutputStream = StoredOutput | typeof HITS_STREAM | typeof DIAGNOSTICS_STREAM;
+export const OUTPUT_STREAMS: readonly OutputStream[] = Object.freeze([0, 6, 7, 4, ARCHIVE_STREAM, HITS_STREAM, DIAGNOSTICS_STREAM]);
 
 /**
  * The messages of one run, in order: any number of chunks and discards, then one `end` that
@@ -38,12 +38,15 @@ export const OUTPUT_STREAMS: readonly OutputStream[] = Object.freeze([0, 6, 7, 4
  */
 export type RunOutputMessage =
   | { readonly type: 'chunk'; readonly stream: OutputStream; readonly bytes: Uint8Array }
-  | { readonly type: 'discard'; readonly stream: RunOutput; readonly error: OutputPlace }
+  | { readonly type: 'discard'; readonly stream: StoredOutput; readonly error: OutputPlace }
   | { readonly type: 'end'; readonly chunks: number; readonly bytes: number }
   | { readonly type: 'fail'; readonly chunks: number; readonly bytes: number };
 
-/** Whether `stream` is an output of a run (not the HSP records or the diagnostics): what a `discard` may name. */
-export function isRunOutput(stream: unknown): stream is RunOutput {
+/**
+ * Whether `stream` is an output that the host stores as a file of the run (one of its outputs or its archive; not the
+ * HSP records or the diagnostics): what a `discard` may name.
+ */
+export function isStoredOutput(stream: unknown): stream is StoredOutput {
   return OUTPUT_STREAMS.includes(stream as OutputStream) && stream !== HITS_STREAM && stream !== DIAGNOSTICS_STREAM;
 }
 

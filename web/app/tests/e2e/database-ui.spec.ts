@@ -5,7 +5,6 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
-import { CUSTOM_OUTPUT } from 'losat/domain';
 import { axeViolations } from './support/axe';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { REPOSITORY } from './support/harness-server';
@@ -335,8 +334,8 @@ test.describe('real engine byte-parity for -db, filter lists, taxonomy, and BLAS
         // Verify custom `sscinames` output (uses taxdb.bti/taxdb.btd) and Run details BLASTDB note.
         await chooseRun(page, 5);
         await page.getByTestId('results-view-outputs').click();
-        await page.getByTestId('format-custom').click();
-        await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `5:${CUSTOM_OUTPUT}`);
+        await page.getByTestId('output-format').selectOption('own');
+        await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '5:6 qseqid sseqid sscinames');
         const customCmd = (await page.getByTestId('result-command').textContent()) ?? '';
         const customOut = (await page.getByTestId('result-output').textContent()) ?? '';
         expect(customCmd.startsWith(cmdPrefix), `custom command prefix: ${customCmd}`).toBe(true);

@@ -648,7 +648,7 @@ function onDrop(event: DragEvent): void {
                     >
                       Change file…
                     </button>
-                    <span :class="dbOptionHelp(field.flag) ? 'hint-line' : undefined">
+                    <span :class="dbOptionHelp(field.flag) ? 'hint-line' : 'text-line'">
                       <span class="file-name" :data-testid="`${dbFilterId(field.flag)}-name`">
                         {{ state.database.filterFiles[field.flag]!.name }} ({{ formatBytes(state.database.filterFiles[field.flag]!.size) }})
                       </span><wbr />

@@ -5,7 +5,7 @@
 // of `openRun`: the outputs of a run go to the sink that `openRun` returns
 // (losat/ports: run-output.ts), not through these methods. In the page, a sink posts each message
 // to the Data worker itself (data-worker/gateway.ts).
-import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput } from 'losat/domain';
+import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
 import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
 import type { DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
@@ -90,7 +90,23 @@ export interface ResultSetRef {
    * and 2026-11-20).
    */
   readonly failed: readonly FailedOutput[];
+  /**
+   * Why the run's archive (stream 13, `archiveOutput` of domain/output-format.ts) is not stored, where the run opened
+   * one and lost it; absent where it is stored, or the run opened none. The run keeps its other outputs.
+   */
+  readonly archiveLost?: ArchiveLoss;
+  /**
+   * The bytes of the run's archive (stream 13) where the run stored it; absent where it opened none, or lost it
+   * (`archiveLost`). An archive of no bytes is none (`archiveOf`, application/run-kept.ts).
+   */
+  readonly archiveByteLength?: number;
 }
+
+/**
+ * Why a run's archive is not stored: the storage was full (it is dropped first, so that the run keeps the outputs that
+ * dev keeps), or the engine discarded it, with where its error is (its signal of stream 9, docs/web/abi_v2.md §5).
+ */
+export type ArchiveLoss = { readonly reason: 'storage-full' } | { readonly reason: 'failed'; readonly error: OutputPlace };
 
 /** An output that a run could not write, and where its error is (`ResultSetRef.failed`). */
 export interface FailedOutput {
@@ -120,11 +136,13 @@ export interface StoredResultsCheck {
  */
 export interface RunStore {
   /**
-   * Stages a run that writes `outputs` (`runOutputs` of its argv; the formats that every run
-   * writes always) and returns the sink that its engine writes to. An output that the run
-   * does not write fails it at the commit.
+   * Stages a run that writes `outputs` (`runStreams` of its argv, domain/output-format.ts: its outputs and its archive;
+   * the formats that every run writes always) and returns the sink that its engine writes to. A stream that the run
+   * did not open fails it as the engine writes it; an output that the run does not write fails it at the commit.
+   * Where the storage runs out, the run's archive (stream 13) is dropped first and the run goes on without it
+   * (`ResultSetRef.archiveLost`).
    */
-  openRun(runId: string, outputs?: readonly RunOutput[]): Promise<RunOutputSink>;
+  openRun(runId: string, outputs: readonly StoredOutput[]): Promise<RunOutputSink>;
   /**
    * Waits for the `end` of the run's output and commits it. Rejects, and discards the run,
    * if the output is incomplete or the storage ran out (the error then says so).
@@ -143,7 +161,14 @@ export interface RunStore {
    * that is not staged.
    */
   keepFailedRun(runId: string): Promise<KeptRun | undefined>;
-  readOutput(runId: string, output: RunOutput): Promise<Uint8Array>;
+  /** One output of a committed run, or its archive (stream 13) where the run stored it. */
+  readOutput(runId: string, output: StoredOutput): Promise<Uint8Array>;
+  /**
+   * One output of a committed run, or its archive, as a `File` named `fileName` of media type `type`: the store's file
+   * (OPFS: on the disk), not a copy of its bytes, as `getToolOutputFile` gives a tool run's (blast_formatter reads the
+   * archive from it: `Coordinator.getArchiveFile`).
+   */
+  getOutputFile(runId: string, output: StoredOutput, fileName: string, type: string): Promise<File>;
   /** Bytes [start, end) of one output of a committed run (an HSP's row or section). */
   readOutputRange(runId: string, output: RunOutput, start: number, end: number): Promise<Uint8Array>;
   readHits(runId: string): Promise<readonly HspRecord[]>;
@@ -247,8 +272,12 @@ export type ToolOutputReply =
   | { readonly id: number; readonly ok: false; readonly error: { readonly name: string; readonly message: string } };
 
 export interface ToolRunStore {
-  /** Stages a tool run in session storage (`tmp/`), whose outputs `toolOutput` writes. */
-  openToolRun(runId: string): Promise<void>;
+  /**
+   * Stages a tool run in session storage (`tmp/`), whose outputs `toolOutput` writes. With `madeFrom`, the run is
+   * blast_formatter making an output from the archive of that committed search run (WUX-3 design §5.3): its outputs are
+   * kept among the search run's, and go with it (`deleteRun` of the search run).
+   */
+  openToolRun(runId: string, madeFrom?: string): Promise<void>;
   /**
    * Runs a command of staged tool run `runId` (ToolStorageSink), after the run's earlier commands, and answers it; a run that
    * is not staged answers with an error. The command's `bytes` are the gateway's from the call on: the Data worker's client

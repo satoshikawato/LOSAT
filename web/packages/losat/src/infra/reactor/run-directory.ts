@@ -286,7 +286,7 @@ export interface WrittenFile {
  */
 export class RunDirectory {
   private files: readonly DirectoryFile[] = [];
-  /** The `BLASTDB` of the run (`open`; EngineRunRequest.blastdb), folders of the directory; none for most runs. */
+  /** The `BLASTDB` of the run (`open`; EngineRunRequest.blastdb, ToolRunOptions.blastdb), folders of the directory; none for most runs. */
   private searchFolders: string | undefined;
   /** Whether a run may make, change and remove names (a tool's run; `open`). */
   private writable = false;

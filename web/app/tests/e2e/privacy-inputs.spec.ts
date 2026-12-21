@@ -50,9 +50,27 @@ const LISTS = ['mk-param-input_type', 'param-window_masker_db-by'];
 /** Where a file can be dropped. */
 const DROP = ['query-panel', 'subject-panel', 'wm-input-block', 'ms-input-block', 'mk-input-block', 'bf-archive-dropzone'];
 
+/** Drops a file on each of the DROP that `panel` shows and that `given` does not name, and adds them to `given`. */
+async function dropAll(panel: Locator, given: Set<string>): Promise<void> {
+  for (const name of DROP) {
+    const zone = panel.getByTestId(name);
+    if (given.has(name) || (await zone.count()) === 0) continue;
+    given.add(name);
+    const dataTransfer = await panel.page().evaluateHandle(
+      ([name, text]) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([text], name));
+        return transfer;
+      },
+      [`${MARKER.word}-dropped.fna`, NUCLEOTIDES] as const,
+    );
+    await zone.dispatchEvent('drop', { dataTransfer });
+  }
+}
+
 /**
  * Gives the marker to every text box and every file picker that `panel` shows and that `given` does not name, those that
- * appear on the way included, and adds their test ids to `given`.
+ * appear on the way included, drops a file on it, and adds their test ids to `given`.
  */
 async function giveAll(panel: Locator, given: Set<string>): Promise<void> {
   for (;;) {
@@ -66,7 +84,7 @@ async function giveAll(panel: Locator, given: Set<string>): Promise<void> {
     );
     expect(fields.map(({ id }) => id), 'fields without a test id').not.toContain('');
     const rest = fields.filter(({ id }) => !given.has(id));
-    if (rest.length === 0) return;
+    if (rest.length === 0) return dropAll(panel, given);
     // A text, such as the format of the input, can take the boxes and pickers of sequences away: these come first.
     for (const { id, type, folder } of [...rest.filter((field) => field.type !== 'text'), ...rest.filter((field) => field.type === 'text')]) {
       const field = panel.getByTestId(id);
@@ -81,7 +99,7 @@ async function giveAll(panel: Locator, given: Set<string>): Promise<void> {
   }
 }
 
-/** `giveAll` in each mode of the panel shown, for each of its sources, and a file dropped on it. Returns the test ids. */
+/** `giveAll` in each mode of the panel shown and for each of its sources. Returns the test ids. */
 async function giveModes(page: Page): Promise<Set<string>> {
   const panel = page.locator('[data-describe]:visible');
   const id = (await panel.getAttribute('data-testid')) as DescribedPanel;
@@ -110,18 +128,6 @@ async function giveModes(page: Page): Promise<Set<string>> {
       await described(page, id);
       await giveAll(panel, given);
     }
-    for (const zone of DROP.map((name) => page.getByTestId(name))) {
-      if ((await zone.count()) === 0) continue;
-      const dataTransfer = await page.evaluateHandle(
-        ([name, text]) => {
-          const transfer = new DataTransfer();
-          transfer.items.add(new File([text], name));
-          return transfer;
-        },
-        [`${MARKER.word}-dropped.fna`, NUCLEOTIDES] as const,
-      );
-      await zone.dispatchEvent('drop', { dataTransfer });
-    }
     // The next mode keeps the sequences: without them its cards do not add up.
     for (const remove of [/^(?:query|subject)-source-0-remove$/, /^(?:wm|ms)-fasta-remove-0$/]) {
       while ((await panel.getByTestId(remove).count()) > 0) await panel.getByTestId(remove).first().click();
@@ -136,6 +142,8 @@ test('every text box and file picker of the Search tab', async ({ page, net }) =
   const given = await giveModes(page);
   // Those that show only with a choice before them.
   for (const id of [
+    'query-panel',
+    'subject-panel',
     'query-file-input',
     'query-msa-master-idx',
     'subject-db-files-input',
@@ -159,7 +167,7 @@ test('every text box and file picker of the tools', async ({ page, net }) => {
     await tool.click();
     for (const id of await giveModes(page)) given.add(id);
   }
-  for (const id of ['wm-ustat-file', 'wm-convert-file', 'ms-in-files', 'mk-db-files', 'mk-param-taxid_map-file', 'bf-archive-file-input', 'bf-archive-paste']) {
+  for (const id of [...DROP.slice(2), 'wm-ustat-file', 'wm-convert-file', 'ms-in-files', 'mk-db-files', 'mk-param-taxid_map-file', 'bf-archive-file-input', 'bf-archive-paste']) {
     expect(given).toContain(id);
   }
   for (const prefix of ['wm', 'ms', 'mk', 'bf']) expect(given).toContain(`${prefix}-run-files-input`);

@@ -13,9 +13,10 @@
 //
 // What no HTTP proxy sees: WebRTC and WebTransport (UDP), and a name looked up without a request (dns-prefetch,
 // preconnect). The served build's code must not name them (`unseenApis`).
+import { lookup } from 'node:dns';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, LookupFunction } from 'node:net';
 import { join, relative, sep } from 'node:path';
 import type { BrowserContext, Request } from '@playwright/test';
 import { siteHeaders } from '../../../build/headers';
@@ -25,6 +26,13 @@ import { E2E_ORIGIN } from './origin';
 
 /** Where the browser sends the reports of the site's policy, as the proxy asks it to. */
 const REPORTS = '/csp-report';
+
+/**
+ * Every address of `localhost`, as a browser tries them. Where a machine has no IPv6 address but `::1`, Node's own
+ * lookup for a connection leaves that one out (AI_ADDRCONFIG), but its lookup for a server does not: in CI's container
+ * `vite preview` listens on `::1` alone.
+ */
+const everyAddress: LookupFunction = (host, options, callback) => lookup(host, { ...options, hints: 0 }, callback);
 
 /** The build that `vite preview` serves (playwright.config.ts builds it before the tests). */
 const DIST = join(REPOSITORY, 'web/app/dist');
@@ -215,7 +223,7 @@ export class NetworkLog {
       const { pathname, search } = new URL(url);
       const onward = httpRequest(
         `${E2E_ORIGIN}${pathname}${search}`,
-        { method: request.method, headers: endToEnd(request.rawHeaders), agent: false },
+        { method: request.method, headers: endToEnd(request.rawHeaders), agent: false, lookup: everyAddress },
         (answer) => {
           if (pathname === SERVICE_WORKER_PATH) {
             const { etag, 'last-modified': modified } = answer.headers;
@@ -226,7 +234,11 @@ export class NetworkLog {
           answer.pipe(response);
         },
       );
-      onward.on('error', () => response.destroy());
+      onward.on('error', (error) => {
+        // The browser says no more than that the answer is empty; a browser that has gone away is no error.
+        if (!response.destroyed) console.warn(`the site did not answer the proxy of the test: ${url}`, error);
+        response.destroy();
+      });
       response.on('close', () => onward.destroy());
       request.pipe(onward);
     });

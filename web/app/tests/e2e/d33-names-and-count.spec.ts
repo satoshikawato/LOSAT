@@ -15,7 +15,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { nativeRun } from './support/makeblastdb-native';
 import { NATIVE } from './support/native';
-import { checked, described, openFiles, openParameters, openSearch, openToolTab, paste, pickRun, program, submit, waitStatus } from './support/search';
+import { checked, described, openFiles, openParameters, openSearch, openToolFasta, openToolTab, paste, pickRun, program, submit, waitStatus } from './support/search';
 
 test.setTimeout(240_000);
 test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine runs no database search and prints no help or version: the engine build runs these tests');
@@ -218,7 +218,7 @@ test('a tool tab names a file whose name starts or ends with a space as the run 
   // WindowMasker: Make counts of 'a.fa ', then Mask with the counts file ' c.ascii' and the -ids file ' ids.txt'.
   await openToolTab(page, 'windowmasker');
   await described(page, 'wm-panel', 'ready');
-  await page.getByTestId('wm-fasta-files').setInputFiles([file('a.fa ', fasta)]);
+  await openToolFasta(page, 'wm', [file('a.fa ', fasta)]);
   await expect(page.getByTestId('wm-command')).toHaveText("losat windowmasker -mk_counts -in 'a.fa ' -out wmasker.ascii");
   await runTool(page, 'wm', 1);
   await openToolTab(page, 'windowmasker');
@@ -238,7 +238,7 @@ test('a tool tab names a file whose name starts or ends with a space as the run 
   // DustMasker: -in ' b.fa'.
   await openToolTab(page, 'masking');
   await described(page, 'ms-panel', 'ready');
-  await page.getByTestId('ms-fasta-files').setInputFiles([file(' b.fa', fasta)]);
+  await openToolFasta(page, 'ms', [file(' b.fa', fasta)]);
   await expect(page.getByTestId('ms-command')).toHaveText("losat dustmasker -in ' b.fa'");
   await runTool(page, 'ms', 3);
   const dust = await standardOutput(page);

@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { Markers, NetworkLog } from './network-log';
-import { fasta } from './search';
+import { checked, fasta, waitStatus, type CheckedPanel } from './search';
 import { test as base } from './test';
 
 /** The strings that the tests plant in all that a user can give the app, and that no request may hold in any form. */
@@ -40,6 +40,19 @@ export const nucleotides = (from: number): string => GENOME.slice(from, from + 2
 /** A FASTA record with the marker in its ID and its title. */
 export const record = (name: string, residues: string): string => `>${MARKER.word}_${name} ${MARKER.word} title\n${residues}\n`;
 
+export const NUCLEOTIDES = record('n1', nucleotides(0)) + record('n2', nucleotides(1000));
+/** Two proteins of one length, so that they are an alignment too. */
+export const PROTEINS = record('p1', MARKER.protein.repeat(3)) + record('p2', MARKER.protein.repeat(3).replace('DEQNRT', 'DEQSRT'));
+
+/** A file whose name has the marker, for a file input. `text` is its bytes (latin1), as `downloaded` gives them. */
+export const markedFile = (extension: string, text: string) => ({
+  name: `${MARKER.word}.${extension}`,
+  mimeType: 'application/octet-stream',
+  buffer: Buffer.from(text, 'latin1'),
+});
+
+export const jobTitle = (page: Page) => page.getByTestId('job-title').fill(`${MARKER.word} job`);
+
 /** When each download of the tests came. */
 const downloads: number[] = [];
 
@@ -50,4 +63,30 @@ export async function downloaded(page: Page, button: Locator): Promise<string> {
   const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), button.click()]);
   downloads.push(Date.now());
   return readFileSync((await file.path())!, 'latin1');
+}
+
+/** Runs the form of a tool tab as run `run` of the session, and shows its results. */
+export async function runTool(page: Page, panel: CheckedPanel, run: number, status: 'completed' | 'failed' = 'completed'): Promise<void> {
+  await checked(page, panel, 'ok');
+  await page.getByTestId(`${panel.slice(0, -'-panel'.length)}-run-losat`).click();
+  await waitStatus(page, run, status);
+  await expect(page.getByTestId('tool-run-view')).toHaveAttribute('data-run', String(run));
+}
+
+/** Saves every file that the results of the tool run shown offer: each output, each file made and the archive of these. */
+export async function saveAll(page: Page): Promise<string[]> {
+  await expect(page.getByTestId('result-command')).toContainText(MARKER.word);
+  const saved: string[] = [];
+  for (const output of await page.getByRole('tablist', { name: 'Tool outputs' }).getByRole('tab').all()) {
+    await output.click();
+    await expect(output).toHaveAttribute('aria-selected', 'true');
+    saved.push(await downloaded(page, page.getByTestId('tool-output-download')));
+  }
+  const made = page.getByTestId('tool-made-files');
+  for (const button of await made.getByRole('button', { name: /^Download/ }).all()) saved.push(await downloaded(page, button));
+  expect(saved.length).toBeGreaterThan(0);
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-details')).toContainText(MARKER.word);
+  await page.getByTestId('results-view-outputs').click();
+  return saved;
 }

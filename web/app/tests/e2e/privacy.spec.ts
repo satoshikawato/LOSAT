@@ -28,6 +28,8 @@
 // - a search completed, cancelled, failed; files and options that are refused, `-remote` among them; every download; a
 //   reload after a run: privacy-search.spec.ts.
 // - the tools, their downloads, a tool run that fails, `-rid` refused, and PSI-BLAST's PSSM files: privacy-tools.spec.ts.
+// - every text box and file picker of each tab and mode, and a file dropped on it; a database's files, a list of its filters,
+//   the repeats, the file of -conffile, the files of a tool's run directory: privacy-inputs.spec.ts.
 // - the fetches (accession, Example, WindowMasker counts of a taxonomy ID): privacy-fetch.spec.ts.
 // - update (offline) and analytics: the app has neither. The step that adds one adds its route in privacy-update.spec.ts.
 // - notes: the app has none.

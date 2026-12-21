@@ -1,74 +1,26 @@
 // V-PRIV, the tools (the head of privacy.spec.ts): the masking tools, makeblastdb and a search of its database, WindowMasker
 // and its counts, an archive formatted again, PSI-BLAST's PSSM files, the help that a run prints, and a tool run that fails.
 // The markers are in all that the user gives, and every file that the page offers is saved.
-import { expect, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { downloaded, MARKER, nucleotides, record, test } from './support/privacy';
+import { downloaded, jobTitle, MARKER, markedFile, NUCLEOTIDES, PROTEINS, runTool, saveAll, test } from './support/privacy';
 import {
   checked,
   chooseRun,
   described,
   openParameters,
   openSearch,
+  openToolFasta,
   openToolTab,
   paste,
   pickRun,
   program,
   submit,
   waitStatus,
-  type CheckedPanel,
 } from './support/search';
 
 // The engine is slower in Firefox and WebKit than in Chromium.
 test.setTimeout(180_000);
-
-const NUCLEOTIDES = record('n1', nucleotides(0)) + record('n2', nucleotides(1000));
-/** Two proteins of one length, so that they are an alignment too. */
-const PROTEINS = record('p1', MARKER.protein.repeat(3)) + record('p2', MARKER.protein.repeat(3).replace('DEQNRT', 'DEQSRT'));
-
-const jobTitle = (page: Page) => page.getByTestId('job-title').fill(`${MARKER.word} job`);
-
-/** A file whose name has the marker, for a file input. */
-const file = (extension: string, text: string) => ({
-  name: `${MARKER.word}.${extension}`,
-  mimeType: 'application/octet-stream',
-  buffer: Buffer.from(text, 'latin1'),
-});
-
-/**
- * Opens a FASTA file in WindowMasker or Masking, and waits until it is read: until then Run LOSAT starts no run and says
- * "Wait until the opened files finish reading." (application/fasta-tool-draft.ts, `runInputs`).
- */
-async function openFasta(page: Page, prefix: 'wm' | 'ms', fasta: ReturnType<typeof file>): Promise<void> {
-  await page.getByTestId(`${prefix}-fasta-files`).setInputFiles(fasta);
-  await expect(page.getByTestId(`${prefix}-fasta-list`).getByRole('listitem')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
-}
-
-/** Runs the form of a tool tab as run `run` of the session, and shows its results. */
-async function runTool(page: Page, panel: CheckedPanel, run: number, status: 'completed' | 'failed' = 'completed'): Promise<void> {
-  await checked(page, panel, 'ok');
-  await page.getByTestId(`${panel.slice(0, -'-panel'.length)}-run-losat`).click();
-  await waitStatus(page, run, status);
-  await expect(page.getByTestId('tool-run-view')).toHaveAttribute('data-run', String(run));
-}
-
-/** Saves every file that the results of the tool run shown offer: each output, each file made and the archive of these. */
-async function saveAll(page: Page): Promise<string[]> {
-  await expect(page.getByTestId('result-command')).toContainText(MARKER.word);
-  const saved: string[] = [];
-  for (const output of await page.getByRole('tablist', { name: 'Tool outputs' }).getByRole('tab').all()) {
-    await output.click();
-    await expect(output).toHaveAttribute('aria-selected', 'true');
-    saved.push(await downloaded(page, page.getByTestId('tool-output-download')));
-  }
-  const made = page.getByTestId('tool-made-files');
-  for (const button of await made.getByRole('button', { name: /^Download/ }).all()) saved.push(await downloaded(page, button));
-  expect(saved.length).toBeGreaterThan(0);
-  await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-details')).toContainText(MARKER.word);
-  await page.getByTestId('results-view-outputs').click();
-  return saved;
-}
 
 test('the masking tools, makeblastdb, and a search of its database', async ({ page, net }) => {
   await openSearch(page);
@@ -79,18 +31,18 @@ test('the masking tools, makeblastdb, and a search of its database', async ({ pa
     await described(page, 'ms-panel', 'ready');
   };
   await tool('dustmasker');
-  await openFasta(page, 'ms', file('fna', NUCLEOTIDES));
+  await openToolFasta(page, 'ms', markedFile('fna', NUCLEOTIDES));
   await page.getByTestId('ms-out').fill(`${MARKER.word}.interval`);
   await runTool(page, 'ms-panel', 1);
   await saveAll(page);
   await tool('segmasker');
   await page.getByTestId('ms-fasta-remove-0').click();
-  await openFasta(page, 'ms', file('faa', PROTEINS));
+  await openToolFasta(page, 'ms', markedFile('faa', PROTEINS));
   await runTool(page, 'ms-panel', 2);
   await saveAll(page);
   await tool('convert2blastmask');
   await page.getByTestId('ms-fasta-remove-0').click();
-  await openFasta(page, 'ms', file('fna', NUCLEOTIDES));
+  await openToolFasta(page, 'ms', markedFile('fna', NUCLEOTIDES));
   await page.getByTestId('ms-param-masking_algorithm').fill(MARKER.word);
   await page.getByTestId('ms-param-masking_options').fill(MARKER.number);
   await page.getByTestId('ms-options-toggle').click();
@@ -134,7 +86,7 @@ test('WindowMasker: counts made, converted, saved for a taxonomy ID and used', a
     await page.getByTestId(`wm-stage-${name}`).check();
   };
   await stage('mk_counts');
-  await openFasta(page, 'wm', file('fna', NUCLEOTIDES));
+  await openToolFasta(page, 'wm', markedFile('fna', NUCLEOTIDES));
   await page.getByTestId('wm-out').fill(`${MARKER.word}.counts`);
   await runTool(page, 'wm-panel', 1);
   await saveAll(page);
@@ -143,12 +95,12 @@ test('WindowMasker: counts made, converted, saved for a taxonomy ID and used', a
 
   // The file that came from the page, opened again under a marked name.
   await stage('convert');
-  await page.getByTestId('wm-convert-file').setInputFiles(file('ascii', counts));
+  await page.getByTestId('wm-convert-file').setInputFiles(markedFile('ascii', counts));
   await page.getByTestId('wm-out').fill(`${MARKER.word}.converted`);
   await runTool(page, 'wm-panel', 2);
   await saveAll(page);
   await stage('mask');
-  await page.getByTestId('wm-ustat-file').setInputFiles(file('ascii', counts));
+  await page.getByTestId('wm-ustat-file').setInputFiles(markedFile('ascii', counts));
   await page.getByTestId('wm-out').fill(`${MARKER.word}.interval`);
   await runTool(page, 'wm-panel', 3);
   expect((await saveAll(page)).join('')).toContain(MARKER.word);
@@ -196,7 +148,7 @@ test('an archive formatted again, from a run, a file and a pasted text', async (
   await format(2);
   await openToolTab(page, 'blast-formatter');
   await page.getByTestId('bf-source-file').check();
-  await page.getByTestId('bf-archive-file-input').setInputFiles(file('asn', archive));
+  await page.getByTestId('bf-archive-file-input').setInputFiles(markedFile('asn', archive));
   await expect(page.getByTestId('bf-archive-chosen')).toContainText(MARKER.word);
   await format(3);
   await openToolTab(page, 'blast-formatter');
@@ -221,7 +173,7 @@ test('PSI-BLAST: an alignment as the query, the PSSM files, and a search with a 
   await openSearch(page);
   await program(page, 'psiblast');
   await page.getByTestId('query-source-msa').check();
-  await page.getByTestId('query-file-input').setInputFiles(file('aln', PROTEINS));
+  await page.getByTestId('query-file-input').setInputFiles(markedFile('aln', PROTEINS));
   await expect(page.getByTestId('query-file-name')).toContainText(MARKER.word);
   await paste(page, 'subject', PROTEINS);
   await jobTitle(page);
@@ -241,7 +193,7 @@ test('PSI-BLAST: an alignment as the query, the PSSM files, and a search with a 
 
   await page.getByTestId('tab-search').click();
   await page.getByTestId('query-source-pssm').check();
-  await page.getByTestId('query-file-input').setInputFiles(file('pssm', pssm));
+  await page.getByTestId('query-file-input').setInputFiles(markedFile('pssm', pssm));
   await expect(page.getByTestId('query-file-name')).toContainText(`${MARKER.word}.pssm`);
   await submit(page);
   await waitStatus(page, 2, 'completed');
@@ -279,7 +231,7 @@ test('a tool run that fails', async ({ page, net }) => {
   await openToolTab(page, 'makeblastdb');
   await described(page, 'mk-panel', 'ready');
   // The three bytes of a byte order mark make the reader take the defline as residues.
-  await page.getByTestId('mk-input-files').setInputFiles(file('fna', `\u00EF\u00BB\u00BF>${MARKER.word}_0123456789\n${NUCLEOTIDES}`));
+  await page.getByTestId('mk-input-files').setInputFiles(markedFile('fna', `\u00EF\u00BB\u00BF>${MARKER.word}_0123456789\n${NUCLEOTIDES}`));
   await page.getByTestId('mk-param-dbtype-nucl').check();
   await page.getByTestId('mk-param-out').fill(MARKER.word);
   await runTool(page, 'mk-panel', 1, 'failed');

@@ -4,7 +4,7 @@
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { reload } from './support/navigate';
-import { downloaded, MARKER, nucleotides, record, test } from './support/privacy';
+import { downloaded, jobTitle, MARKER, nucleotides, record, test } from './support/privacy';
 import {
   chooseRun,
   described,
@@ -36,8 +36,6 @@ const SUBJECTS = [
  * starts a run that fails, as the command line does; as a subject the form refuses it.
  */
 const UNREADABLE = `\uFEFF>${MARKER.word}_0123456789\n${MARKER.nucleotide}\n${QUERY}`;
-
-const jobTitle = (page: Page) => page.getByTestId('job-title').fill(`${MARKER.word} job`);
 
 /** Sets options: Percent identity to the marker number, and `extra` as Additional options. */
 async function options(page: Page, extra = ''): Promise<void> {

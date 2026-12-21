@@ -368,6 +368,14 @@ of the bytes that it posted wait for the sinks, and goes on as they take them. W
 than the engine holds what the engine has written and the sink has not taken. Serve the page isolated to bound it, or take the
 output with a sink that keeps up. A file that no sink takes is collected as a Blob, and does not queue.
 
+`input: { names: ['genome.fna.gz'], onRead: (percent) => … }` tells how much of the run's input the tool has read: the whole
+percent of the bytes of the named files of `directory`, all together, each time that it changes (it only rises, and a large
+read passes over numbers), where a compressed file counts in its own bytes. 100 says that every byte has been read, not that
+the run has ended. The share says how far the run is for files that the tool works through once, from the start to the end (the
+`-in` of `makeblastdb` for FASTA): name none for `windowmasker -mk_counts`, which works through its input several times, or for
+a BLAST database, which is read in parts. `makeblastdb` looks at the start of every file before it works through the first, and
+bytes read again count once: with many small files the share is high early.
+
 `engine.validateTool(argv, { directory })` checks the words as the command line does before the tool opens a file, and reads
 the run's registry files (`-conffile`, `.ncbirc`, `windowmasker.ini`) as the command line does, so it takes the same
 `directory` as `runTool`: it opens the files on the instance that the Engine worker has loaded (a threaded runtime that the

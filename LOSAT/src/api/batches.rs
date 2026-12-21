@@ -526,7 +526,7 @@ impl Batches<'_> {
                     first_searched,
                     |input| {
                         let record = self.inputs.query.get(input)?;
-                        Some((record, !self.skipped.get(input)?))
+                        Some((record, !*self.skipped.get(input)?))
                     },
                 )
             }) {

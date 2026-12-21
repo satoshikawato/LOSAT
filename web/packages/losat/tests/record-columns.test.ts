@@ -3,7 +3,8 @@
 // which it refuses rather than misreading.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { recordAt, recordColumns, type IndexedRecord } from '../src/domain/dataset.ts';
-import { EngineAllocationError, EngineCallError, float64Values, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
+import { EngineAllocationError, EngineAnswerError, EngineCallError, float64Values, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
+import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
 import { answer, frame, idsFrame, keyFrames, numbersFrame, scanFrames, send, type Sent } from './support/record-frames.ts';
 
 /** An engine whose next calls send `calls[0]`, `calls[1]`, … and return their status (a failed call: -1, with an error). */
@@ -131,10 +132,10 @@ describe('the record columns of an answer', () => {
     const stopped = '{"query":{"handle":1,"record_count":2,"reader_error":"LOSAT query error: x"},"subject":null}';
     expect(registerInputs(engine([{ sent: answer(stopped, keyFrames(query, 0, ['A'])) }]).abi).shownIds.query).toEqual(['A', 'b']);
     const { abi, released } = engine([{ sent: answer('{"query":{"handle":1,"record_count":2},"subject":null}', keyFrames(query, 0, ['A'])) }]);
-    expect(thrown(() => registerInputs(abi))).toMatchObject({ name: 'EngineCallError', message: "the engine's answer has no shown ID of record 2" });
+    expect(thrown(() => registerInputs(abi))).toMatchObject({ name: 'EngineAnswerError', message: "the engine's answer has no shown ID of record 2" });
     expect(released).toEqual([1]);
     const more = engine([{ sent: answer('{"query":{"handle":1,"record_count":2},"subject":null}', keyFrames(query, 0, ['A', 'B', 'C'])) }]);
-    expect(thrown(() => registerInputs(more.abi))).toBeInstanceOf(EngineCallError);
+    expect(thrown(() => registerInputs(more.abi))).toBeInstanceOf(EngineAnswerError);
   });
 });
 
@@ -162,19 +163,22 @@ describe('an answer whose columns do not match its JSON', () => {
     ['a field of the subject', [...scan, idsFrame(16, ['s'])]],
     ['a field of shown IDs', [...scan, idsFrame(8, ['', 'a', 'b'])]],
   ])('is refused: %s', (_, frames) => {
-    expect(thrown(() => scanOf(answer('{"record_count":3}', frames)))).toMatchObject({ name: 'EngineCallError', message: expect.stringMatching(/^the engine's answer /) });
+    const error = thrown(() => scanOf(answer('{"record_count":3}', frames)));
+    expect(error).toMatchObject({ name: 'EngineAnswerError', message: expect.stringMatching(/^the engine's answer /) });
+    // A fault of the engine's answer, not the engine's verdict on the input (review round 1 finding 4).
+    expect(error).not.toBeInstanceOf(EngineCallError);
   });
 
   it('is refused for a number of records that is no count', () => {
     for (const json of ['{}', '{"record_count":-1}', '{"record_count":1.5}', 'null']) {
-      expect(thrown(() => scanOf(answer(json)))).toBeInstanceOf(EngineCallError);
+      expect(thrown(() => scanOf(answer(json)))).toBeInstanceOf(EngineAnswerError);
     }
   });
 
   it('of register is refused, and its handle given back', () => {
     for (const frames of [keyFrames([{ id: 'a', length: 1 }]), [...keyFrames([{ id: 'a', length: 1 }, { id: 'b', length: 2 }]), idsFrame(8, ['A'])]]) {
       const { abi, released } = engine([{ sent: answer('{"handle":7,"record_count":2}', frames) }]);
-      expect(thrown(() => register(abi))).toBeInstanceOf(EngineCallError);
+      expect(thrown(() => register(abi))).toBeInstanceOf(EngineAnswerError);
       expect(released).toEqual([7]);
     }
   });
@@ -182,9 +186,32 @@ describe('an answer whose columns do not match its JSON', () => {
   it('of register_inputs is refused for frames of a subject that it does not have', () => {
     const json = '{"query":{"handle":1,"record_count":1},"subject":null}';
     const { abi, released } = engine([{ sent: answer(json, [...keyFrames([{ id: 'a', length: 1 }], 0, ['A']), idsFrame(16, ['s'])]) }]);
-    expect(thrown(() => registerInputs(abi))).toBeInstanceOf(EngineCallError);
+    expect(thrown(() => registerInputs(abi))).toBeInstanceOf(EngineAnswerError);
     expect(released).toEqual([1]);
-    expect(thrown(() => registerInputs(engine([{ sent: answer('{"query":null}') }]).abi))).toBeInstanceOf(EngineCallError);
+    expect(thrown(() => registerInputs(engine([{ sent: answer('{"query":null}') }]).abi))).toBeInstanceOf(EngineAnswerError);
+  });
+});
+
+describe('the input check', () => {
+  const reader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
+  const check = (abi: ReactorAbi) => new ReactorInputChecker(async () => abi).check(reader, bytes);
+
+  // Review round 1 finding 4: an answer whose columns do not match its JSON is LOSAT's failure, as an answer that was no JSON
+  // was before version 22; the card must not show it as a refusal of the user's input.
+  it('fails on an answer whose columns do not match its JSON, and gives the handle back', async () => {
+    const { abi, released } = engine([{ sent: answer('{"handle":7,"record_count":2}', keyFrames([{ id: 'a', length: 1 }])) }]);
+    const error = await check(abi).then(
+      (verdict) => verdict,
+      (failure: unknown) => failure,
+    );
+    expect(error).toMatchObject({ name: 'EngineAnswerError', message: "the engine's answer has 1 IDs of field 0 for 2 records" });
+    expect(released).toEqual([7]);
+  });
+
+  it('refuses the input where the engine sent no response, as before version 22', async () => {
+    const { abi, released } = engine([{ sent: [] }]);
+    expect(await check(abi)).toEqual({ ok: false, message: 'the engine sent no response' });
+    expect(released).toEqual([7]);
   });
 });
 

@@ -1,7 +1,8 @@
 // The input check of the Data worker (ports/input-check.ts): `register` of the program on
 // the serial reactor (docs/web/abi_v2.md §4). The engine's refusal (an
 // export that returned -1) is the verdict with the engine's message; an input that does not
-// fit in the instance's memory, or a stopped instance, is a failure of the check itself.
+// fit in the instance's memory, a stopped instance, or an answer of the engine that does not fit
+// the ABI (EngineAnswerError, which is no EngineCallError) is a failure of the check itself.
 //
 // Each check runs on an instance of its own, dropped when it ends, as each inflation does (inflater.ts): the linear memory
 // holds the text and its records, about twice the input, and cannot shrink. On the session's shared instance a checked
@@ -30,7 +31,8 @@ export class ReactorInputChecker implements InputChecker {
         bytes,
       );
     } catch (error) {
-      // An allocation failure is a failure of the check itself, not a refusal of the input: it propagates.
+      // An allocation failure is a failure of the check itself, not a refusal of the input: it propagates, as does every error
+      // that is no EngineCallError (an EngineAnswerError among them).
       if (isInstanceOf(error, EngineAllocationError)) throw error;
       if (isInstanceOf(error, EngineCallError)) return { ok: false, message: error.message };
       throw error;

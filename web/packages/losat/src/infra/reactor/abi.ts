@@ -192,6 +192,19 @@ export class EngineAllocationError extends EngineCallError {
 }
 
 /**
+ * The engine's answer does not fit ABI v2 (§5, §9): its columns do not match its JSON, or a frame is malformed. Only an engine and
+ * a host that disagree make it (the version check pins them to each other), so it is LOSAT's failure, never the engine's verdict
+ * on an input: unlike an EngineCallError, the input check does not read it as a refusal of the input (line WPUB-DB-READ, item
+ * WPUB-DBREAD-COLS, 2026-12-22, review round 1 finding 4).
+ */
+export class EngineAnswerError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'EngineAnswerError';
+  }
+}
+
+/**
  * A call into the instance threw (a trap, such as a panic, which aborts, or an out of
  * memory condition). The engine's state may be inconsistent, so the instance is not used
  * again.
@@ -302,7 +315,7 @@ class RecordFrames {
     if (this.unheld !== undefined) {
       throw new EngineAllocationError(`the browser could not hold the engine's answer of ${this.bytes} bytes of records`, { cause: this.unheld.cause });
     }
-    if (this.short !== undefined) throw new EngineCallError(`the engine's answer has a frame of records of ${this.short} bytes, without its field`);
+    if (this.short !== undefined) throw new EngineAnswerError(`the engine's answer has a frame of records of ${this.short} bytes, without its field`);
   }
 
   private take(field: number): Uint8Array[] {
@@ -317,7 +330,7 @@ class RecordFrames {
     const frames = this.take(field);
     let length = 0;
     for (const frame of frames) {
-      if (frame.length % size !== 0) throw new EngineCallError(`the engine's answer has a frame of field ${field} of ${frame.length} bytes, not whole values of ${size}`);
+      if (frame.length % size !== 0) throw new EngineAnswerError(`the engine's answer has a frame of field ${field} of ${frame.length} bytes, not whole values of ${size}`);
       length += frame.length;
     }
     if (frames.length === 1) return frames[0]!;
@@ -333,14 +346,14 @@ class RecordFrames {
   /** The float64 values of a field; there must be `count` of them. */
   numbers(field: number, count: number): Float64Array {
     const values = float64Values(this.joined(field, 8));
-    if (values.length !== count) throw new EngineCallError(`the engine's answer has ${values.length} values of field ${field} for ${count} records`);
+    if (values.length !== count) throw new EngineAnswerError(`the engine's answer has ${values.length} values of field ${field} for ${count} records`);
     return values;
   }
 
   /** The bytes of a field; there must be `count` of them. */
   letters(field: number, count: number): Uint8Array {
     const bytes = this.joined(field, 1);
-    if (bytes.length !== count) throw new EngineCallError(`the engine's answer has ${bytes.length} values of field ${field}, not ${count}`);
+    if (bytes.length !== count) throw new EngineAnswerError(`the engine's answer has ${bytes.length} values of field ${field}, not ${count}`);
     return bytes;
   }
 
@@ -348,7 +361,7 @@ class RecordFrames {
   ids(field: number, count: number, upTo = false): string[] {
     const parts: string[][] = [];
     for (const frame of this.take(field)) {
-      if (frame[frame.length - 1] !== LF) throw new EngineCallError(`the engine's answer has a frame of IDs of field ${field} that does not end with LF`);
+      if (frame[frame.length - 1] !== LF) throw new EngineAnswerError(`the engine's answer has a frame of IDs of field ${field} that does not end with LF`);
       // A frame holds whole IDs, so no character spans two frames.
       const ids = idDecoder.decode(frame).split('\n');
       ids.pop();
@@ -356,7 +369,7 @@ class RecordFrames {
     }
     const ids = parts.length === 1 ? parts[0]! : parts.flat();
     if (upTo ? ids.length > count : ids.length !== count) {
-      throw new EngineCallError(`the engine's answer has ${ids.length} IDs of field ${field} for ${count} records`);
+      throw new EngineAnswerError(`the engine's answer has ${ids.length} IDs of field ${field} for ${count} records`);
     }
     return ids;
   }
@@ -364,14 +377,14 @@ class RecordFrames {
   /** Refuses the fields that are left: the answer has no records for them. */
   checkTaken(): void {
     this.held();
-    for (const field of this.fields.keys()) throw new EngineCallError(`the engine's answer has values of field ${field}, which has no records`);
+    for (const field of this.fields.keys()) throw new EngineAnswerError(`the engine's answer has values of field ${field}, which has no records`);
   }
 }
 
 /** The number of records of an input of an answer (`record_count`). */
 function recordCount(input: { readonly record_count?: unknown }): number {
   const count = input.record_count;
-  if (!isCount(count)) throw new EngineCallError(`the engine's answer gives ${JSON.stringify(count)} as its number of records`);
+  if (!isCount(count)) throw new EngineAnswerError(`the engine's answer gives ${JSON.stringify(count)} as its number of records`);
   return count;
 }
 
@@ -386,7 +399,7 @@ function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop 
   const countEnds = frames.numbers(COUNT_ENDS, count);
   let previous = 0;
   for (const end of countEnds) {
-    if (!(Number.isSafeInteger(end) && end >= previous)) throw new EngineCallError(`the engine's answer has letter counts that end at ${end} after ${previous}`);
+    if (!(Number.isSafeInteger(end) && end >= previous)) throw new EngineAnswerError(`the engine's answer has letter counts that end at ${end} after ${previous}`);
     previous = end;
   }
   const countLetters = frames.letters(COUNT_LETTERS, previous);
@@ -408,13 +421,13 @@ function recordKeys(input: InputResponse, frames: RecordFrames, fields: number):
 
 /**
  * Decodes an answer's columns. A failure of the browser's memory (an array or a string it could not make) is EngineAllocationError,
- * as for the JSON (`response`); a refusal of the columns stays EngineCallError.
+ * as for the JSON (`response`); a refusal of the columns stays EngineAnswerError.
  */
 function holding<T>(frames: RecordFrames, body: () => T): T {
   try {
     return body();
   } catch (error) {
-    if (isInstanceOf(error, EngineCallError)) throw error;
+    if (isInstanceOf(error, EngineCallError) || isInstanceOf(error, EngineAnswerError)) throw error;
     throw new EngineAllocationError(`the browser could not hold the engine's answer of ${frames.bytes} bytes of records`, { cause: error });
   }
 }
@@ -695,7 +708,7 @@ export class ReactorAbi {
     try {
       return holding(frames, () => {
         const read = (input: InputResponse | null | undefined, fields: number) => {
-          if (input === undefined) throw new EngineCallError(`the engine's answer has no ${fields === 0 ? 'query' : 'subject'}`);
+          if (input === undefined) throw new EngineAnswerError(`the engine's answer has no ${fields === 0 ? 'query' : 'subject'}`);
           if (input === null) return { registered: undefined, shown: Object.freeze([]) };
           const registered = registeredInput(input, frames, fields);
           const { records } = registered;
@@ -703,7 +716,7 @@ export class ReactorAbi {
           // The shown IDs are those of the first records. A record past the reader's error that ends the query's records has
           // none: no run reads it, and its name is its ID (line WQA's D10, 2026-11-19).
           if (shown.length < records.length && input.reader_error === undefined) {
-            throw new EngineCallError(`the engine's answer has no shown ID of record ${shown.length + 1}`);
+            throw new EngineAnswerError(`the engine's answer has no shown ID of record ${shown.length + 1}`);
           }
           for (let i = shown.length; i < records.length; i++) shown.push(records[i]!.id);
           return { registered, shown: Object.freeze(shown) };

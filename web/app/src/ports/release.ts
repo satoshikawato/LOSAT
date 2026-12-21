@@ -9,6 +9,8 @@ export type ReleaseFailure =
   | 'unsupported'
   /** The browser refuses them to this site: blocked site data, some private windows. */
   | 'blocked'
+  /** The browser stores the files, but its service worker does not find them: a visit opens the site from the network. */
+  | 'unread'
   /** The browser has no space left for the site's files. */
   | 'full'
   /** The browser failed to read or write the files for another reason. */
@@ -48,18 +50,24 @@ export interface ReleasePort {
   hold(): Promise<Outcome>;
   /**
    * The release that a visit opens, also without a network: the pinned one, if it is kept whole and the service worker
-   * runs (it is started if need be); undefined when none is.
+   * runs (it is started if need be) and finds it; undefined when none is pinned.
    */
   pinned(): Promise<Outcome<string | undefined>>;
+  /** Starts the service worker if it does not run yet: whether this browser can keep a release at all, before one is offered. */
+  startWorker(): Promise<Outcome>;
   /** The newest release: the one that the site serves now. */
   latest(signal?: AbortSignal): Promise<Outcome<Release>>;
   /** The bytes that keeping `release` would download: the files that no kept release has. */
   toDownload(release: Release): Promise<number>;
   /**
    * Keeps every file of `release`, each checked against its SHA-256 before it is stored, and pins the release: from then
-   * on a visit opens it. On a failure nothing is pinned and an incomplete release is deleted. Tabs do this in turn.
+   * on a visit opens it. On a failure (but 'unread') nothing is pinned and an incomplete release is deleted. Tabs do this in turn. When
+   * the space runs out, the releases that are neither pinned nor in use go at once, and what is missing is stored again.
    */
   keep(release: Release, options?: KeepOptions): Promise<Outcome>;
-  /** Deletes the releases that are neither pinned nor in use by a tab; whether it deleted one. */
+  /**
+   * Deletes the releases that are neither pinned nor in use by a tab; whether it deleted one. Not in the first minutes
+   * after the pin changed: a page that a visit opened just before may not have come to `hold` yet.
+   */
   cleanUp(): Promise<Outcome<boolean>>;
 }

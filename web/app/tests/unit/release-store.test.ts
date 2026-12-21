@@ -2,8 +2,8 @@
 // Cache Storage, Web Locks and the site, with several tabs of one browser.
 import { describe, expect, it, vi } from 'vitest';
 import type { DownloadProgress } from '../../src/ports/release';
-import { browserReleases, ReleaseStore } from '../../src/infra/browser/release-store';
-import { PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-worker/release-caches';
+import { browserReleases, OPENING_MS, ReleaseStore } from '../../src/infra/browser/release-store';
+import { PIN_CACHE, PIN_PATH, PINNED_AT, releaseCacheName } from '../../src/infra/service-worker/release-caches';
 import { keptAnswer, ruleOf } from '../../src/infra/service-worker/rules';
 import { FakeBrowser, ORIGIN, release } from './support/release-browser';
 
@@ -266,6 +266,7 @@ describe('cleanUp', () => {
     tab.close();
     const next = browser.tab(ID_B);
     await next.store.hold();
+    browser.now += OPENING_MS;
     expect(await next.store.cleanUp()).toEqual({ ok: true, value: false });
     expect(browser.files(A)).toHaveLength(6);
     other.close();
@@ -277,8 +278,59 @@ describe('cleanUp', () => {
     const { browser, tab } = await updated();
     await browser.caches.open(C);
     await browser.caches.open('other');
+    browser.now += OPENING_MS;
     expect(await tab.store.cleanUp()).toEqual({ ok: true, value: true });
     expect([...browser.caches.stored.keys()].sort()).toEqual([A, PIN_CACHE, 'other'].sort());
+  });
+
+  it('deletes at once what a closed tab left in a browser that keeps no release', async () => {
+    const browser = new FakeBrowser();
+    await browser.caches.open(C);
+    expect(await browser.tab(ID_A).store.cleanUp()).toEqual({ ok: true, value: true });
+    expect([...browser.caches.stored.keys()]).toEqual([]);
+  });
+
+  it('leaves the release that lost the pin for ten minutes to a page that was opened from it before', async () => {
+    const { browser, tab, b } = await updated();
+    // Far from the time at which A was pinned: only that of B counts.
+    browser.now += 24 * OPENING_MS;
+    // Opened by the service worker; its script, which takes the lock, has not run yet.
+    const opened = browser.tab(ID_A);
+    await tab.store.keep(b);
+    tab.close();
+    const next = browser.tab(ID_B);
+    browser.now += OPENING_MS - 1;
+    expect(await next.store.cleanUp()).toEqual({ ok: true, value: false });
+    expect(browser.files(A)).toHaveLength(6);
+
+    // Its script runs: from now on its lock keeps the files.
+    await opened.store.hold();
+    browser.now += 1;
+    expect(await next.store.cleanUp()).toEqual({ ok: true, value: false });
+    expect(browser.files(A)).toHaveLength(6);
+    opened.close();
+    expect(await next.store.cleanUp()).toEqual({ ok: true, value: true });
+    expect(browser.files(A)).toBeUndefined();
+  });
+
+  it.each<[string, (now: number) => Record<string, string>]>([
+    ['not known', () => ({})],
+    ['no time', () => ({ [PINNED_AT]: 'today' })],
+    ['ahead, as the clock was set back', (now) => ({ [PINNED_AT]: String(now + 1) })],
+  ])('counts the ten minutes from now when the time of the pin is %s', async (_, headers) => {
+    const { browser, tab, b } = await updated();
+    await tab.store.keep(b);
+    tab.close();
+    await (await browser.caches.open(PIN_CACHE)).put(PIN_PATH, new Response(ID_B, { headers: headers(browser.now) }));
+    const next = browser.tab(ID_B).store;
+    expect(await next.cleanUp()).toEqual({ ok: true, value: false });
+    expect(await next.pinned()).toEqual({ ok: true, value: ID_B });
+    browser.now += OPENING_MS - 1;
+    expect(await next.cleanUp()).toEqual({ ok: true, value: false });
+    expect(browser.files(A)).toHaveLength(6);
+    browser.now += 1;
+    expect(await next.cleanUp()).toEqual({ ok: true, value: true });
+    expect(browser.files(A)).toBeUndefined();
   });
 
   it('leaves everything while another tab keeps a release', async () => {
@@ -291,6 +343,87 @@ describe('cleanUp', () => {
     expect(browser.files(B)).toBeDefined();
     answer(new Response(FILES_B['/']));
     expect((await keeping).ok).toBe(true);
+  });
+
+  it('that ends in the middle leaves no release that looks whole, and the next one deletes the rest', async () => {
+    const { browser, tab, b } = await updated();
+    await tab.store.keep(b);
+    tab.close();
+    browser.now += OPENING_MS;
+    const openCache = browser.caches.open.bind(browser.caches);
+    browser.caches.open = async (name) => {
+      const cache = await openCache(name);
+      const remove = cache.delete.bind(cache);
+      let calls = 0;
+      cache.delete = (file) => ((calls += 1) === 1 ? remove(file) : Promise.reject(new DOMException('disk', 'UnknownError')));
+      return cache;
+    };
+    const { store } = browser.tab(ID_B);
+    expect(await store.cleanUp()).toEqual({ ok: false, why: 'storage' });
+    browser.caches.open = openCache;
+    expect(browser.files(A)?.slice().sort()).toEqual(Object.keys(FILES_A).sort());
+    expect(await store.cleanUp()).toEqual({ ok: true, value: true });
+    expect(browser.files(A)).toBeUndefined();
+  });
+});
+
+describe('an update that has no space beside the old release', () => {
+  /** Release B, just pinned; A, which only a page that still loads can need; and a release C whose app is large. */
+  async function twoReleases() {
+    const { browser, tab, b } = await updated();
+    await tab.store.keep(b);
+    tab.close();
+    const next = browser.tab(ID_B);
+    await next.store.hold();
+    const c = browser.site.publish('c', { ...FILES_B, '/': 'page c', '/assets/app-cccccccc.js': 'app c', '/engine/tools-01.wasm.gzip': `${ENGINE}t` });
+    browser.site.asked.length = 0;
+    return { browser, next, c };
+  }
+
+  it('deletes that release, also in its ten minutes, and downloads nothing twice', async () => {
+    const { browser, next, c } = await twoReleases();
+    // C fits in the place of A and not beside it.
+    browser.caches.quota = browser.caches.used + ENGINE.length + 1000;
+    const progress: DownloadProgress[] = [];
+    expect(await next.store.keep(c, { onProgress: (each) => progress.push(each) })).toEqual({ ok: true, value: undefined });
+    expect([...browser.caches.stored.keys()].sort()).toEqual([B, C, PIN_CACHE].sort());
+    expect(browser.files(C)).toHaveLength(8);
+    expect(await pin(browser)).toBe(ID_C);
+    // The file that found no space is asked for again, and no other.
+    expect(browser.site.downloaded.sort()).toEqual(['/', '/assets/app-cccccccc.js', '/engine/tools-01.wasm.gzip', '/engine/tools-01.wasm.gzip']);
+    const total = c.files.filter(({ path }) => browser.site.downloaded.includes(path)).reduce((sum, { size }) => sum + size, 0);
+    expect(new Set(progress.map((each) => each.total))).toEqual(new Set([total]));
+    expect(Math.max(...progress.map(({ bytes }) => bytes))).toBe(total);
+    expect(progress.at(-1)).toEqual({ bytes: total, total });
+  });
+
+  it('fails when a tab runs that release, whose files stay', async () => {
+    const { browser, next, c } = await twoReleases();
+    await browser.tab(ID_A).store.hold();
+    browser.caches.quota = browser.caches.used + ENGINE.length + 1000;
+    expect(await next.store.keep(c)).toEqual({ ok: false, why: 'full' });
+    expect([A, B, C].map((name) => browser.files(name)?.length)).toEqual([6, 6, undefined]);
+    expect(await pin(browser)).toBe(ID_B);
+    expect(browser.site.downloaded.filter((path) => path === '/engine/tools-01.wasm.gzip')).toHaveLength(1);
+  });
+
+  it('fails when the space is still not enough, and keeps the pinned release', async () => {
+    const { browser, next, c } = await twoReleases();
+    const kept = browser.caches.used;
+    const bytesOfA = [...browser.caches.stored.get(A)!.values()].reduce((sum, { bytes }) => sum + bytes.byteLength, 0);
+    browser.caches.quota = kept;
+    expect(await next.store.keep(c)).toEqual({ ok: false, why: 'full' });
+    expect([A, B, C].map((name) => browser.files(name)?.length)).toEqual([undefined, 6, undefined]);
+    expect(await next.store.pinned()).toEqual({ ok: true, value: ID_B });
+    // Neither what it stored nor the old release takes space any more.
+    expect(browser.caches.used).toBe(kept - bytesOfA);
+  });
+
+  it('that fails for another reason deletes nothing else', async () => {
+    const { browser, next, c } = await twoReleases();
+    browser.site.online = false;
+    expect(await next.store.keep(c)).toEqual({ ok: false, why: 'network' });
+    expect([A, B, C].map((name) => browser.files(name)?.length)).toEqual([6, 6, undefined]);
   });
 });
 
@@ -327,7 +460,9 @@ describe('the service worker', () => {
     const browser = new FakeBrowser();
     browser.workers.behaviour = behaviour;
     const a = browser.site.publish('a', FILES_A);
-    expect(await browser.tab(ID_A, { workerStartMs: 10 }).store.keep(a)).toEqual({ ok: false, why });
+    const { store } = browser.tab(ID_A, { workerStartMs: 10 });
+    expect(await store.startWorker()).toEqual({ ok: false, why });
+    expect(await store.keep(a)).toEqual({ ok: false, why });
     expect(browser.site.asked).toEqual([]);
     expect([...browser.caches.stored.keys()]).toEqual([]);
   });
@@ -342,20 +477,42 @@ describe('the service worker', () => {
   });
 });
 
+describe('a service worker that does not find the pinned release', () => {
+  const lost = { keys: () => Promise.resolve([]), match: () => Promise.resolve(undefined) };
+
+  it('makes a release that looks kept one that no visit opens, for a later page and for the page that keeps it', async () => {
+    const { browser, tab, b } = await updated();
+    browser.workerCaches = lost;
+    expect(await tab.store.pinned()).toEqual({ ok: false, why: 'unread' });
+    expect(await tab.store.keep(b)).toEqual({ ok: false, why: 'unread' });
+    // The browser refuses the worker the caches; the site has no such file.
+    browser.workerCaches = { keys: lost.keys, match: () => Promise.reject(new DOMException('denied', 'SecurityError')) };
+    expect(await tab.store.pinned()).toEqual({ ok: false, why: 'unread' });
+  });
+
+  it('is not asked by a page that was opened past it', async () => {
+    const { browser, tab } = await updated();
+    browser.workerCaches = lost;
+    browser.workers.controller = null;
+    expect(await tab.store.pinned()).toEqual({ ok: true, value: ID_A });
+    expect(browser.site.asked).toEqual([]);
+  });
+});
+
 describe('a browser that cannot keep a release', () => {
   it('asks nothing of the network', async () => {
     const fetched = vi.fn(() => Promise.reject(new Error('no request expected')));
-    const store = new ReleaseStore({ own: ID_A, browser: undefined, fetch: fetched });
+    const store = new ReleaseStore({ own: ID_A, browser: undefined, fetch: fetched, now: () => 0 });
     expect(store.supported).toBe(false);
     const refused = { ok: false, why: 'unsupported' };
-    expect(await Promise.all([store.hold(), store.pinned(), store.latest(), store.keep(release('a', FILES_A)), store.cleanUp()])).toEqual(Array(5).fill(refused));
+    expect(await Promise.all([store.hold(), store.pinned(), store.startWorker(), store.latest(), store.keep(release('a', FILES_A)), store.cleanUp()])).toEqual(Array(6).fill(refused));
     expect(fetched).not.toHaveBeenCalled();
   });
 
   it('is told by the lock of the page where the site\'s data is blocked', async () => {
     const browser = new FakeBrowser();
     const locks = { request: () => Promise.reject(new DOMException('refused', 'SecurityError')) };
-    const store = new ReleaseStore({ own: ID_A, browser: { caches: browser.caches as unknown as CacheStorage, locks, workers: browser.workers }, fetch: browser.site.fetch });
+    const store = new ReleaseStore({ own: ID_A, browser: { caches: browser.caches as unknown as CacheStorage, locks, workers: browser.workers }, fetch: browser.site.fetch, now: () => 0 });
     expect(await store.hold()).toEqual({ ok: false, why: 'blocked' });
   });
 

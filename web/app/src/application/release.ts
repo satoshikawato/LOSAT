@@ -15,6 +15,7 @@ import { Store } from './store';
 export const RELEASE_FAILURES: Readonly<Record<Exclude<ReleaseFailure, 'cancelled'> | 'newer', string>> = {
   unsupported: 'this browser cannot keep a site for use without a network',
   blocked: 'this browser does not let the site store files in this window',
+  unread: 'this browser does not open the stored files in this window',
   full: 'this browser has not enough space left to store the files',
   storage: 'this browser could not store the files',
   worker: 'this browser could not start LOSAT for use without a network',
@@ -73,8 +74,10 @@ export interface ReleaseUpdatesDeps {
 }
 
 const HOUR_MS = 60 * 60 * 1000;
+/** The browser does not open what the site keeps, and will not while the page is open: a visit opens the newest release from the network. */
+const REFUSED = new Set<string>(['blocked', 'unread'] satisfies ReleaseFailure[]);
 /** What does not change while the page is open: the browser refuses, or the site has no more of this page's release. */
-const FINAL: ReadonlySet<string> = new Set<keyof typeof RELEASE_FAILURES>(['unsupported', 'blocked', 'newer']);
+const FINAL = new Set<string>([...REFUSED, 'unsupported', 'newer']);
 
 function unavailable(why: ReleaseFailure | 'newer'): OfflineState {
   // This page cancels only updates, whose failures are not told here.
@@ -86,11 +89,11 @@ export class ReleaseUpdates {
   readonly state: Store<ReleaseState>;
   private started = false;
   private checking = false;
-  /** The browser refuses to keep the site: a visit opens the newest release from the network, so nothing is offered. */
+  /** One of REFUSED: nothing is offered. */
   private refused = false;
   /** When the site last answered with its newest release. */
   private askedAt = Number.NEGATIVE_INFINITY;
-  /** The release that the user updated to, for the next visit: it is not offered again. */
+  /** The release that the user updated to in this tab: not offered again while a visit opens it. */
   private next: string | undefined;
   private download: AbortController | undefined;
 
@@ -116,7 +119,7 @@ export class ReleaseUpdates {
   async update(): Promise<void> {
     const { update } = this.state.get();
     if (update.kind !== 'available' && update.kind !== 'failed') return;
-    const offered: OfferedRelease = { release: update.release, bytes: update.bytes };
+    let offered: OfferedRelease = { release: update.release, bytes: update.bytes };
     const download = new AbortController();
     this.download = download;
     const { signal } = download;
@@ -130,10 +133,11 @@ export class ReleaseUpdates {
     const kept = await this.deps.releases.keep(release, {
       signal,
       onProgress: (progress) => {
-        if (!signal.aborted) this.set({ update: { kind: 'downloading', release: release.id, bytes: progress.total, progress } });
+        offered = { release: release.id, bytes: progress.total };
+        this.set({ update: { kind: 'downloading', ...offered, progress } });
       },
     });
-    if (!kept.ok) return this.notUpdated({ ...offered, release: release.id }, kept.why);
+    if (!kept.ok) return this.notUpdated(offered, kept.why);
 
     this.next = release.id;
     this.set({ offline: { kind: 'ready' } });
@@ -141,7 +145,6 @@ export class ReleaseUpdates {
     // A cancel that came too late: the user did not expect a reload any more, so the page asks.
     if (!signal.aborted && !this.deps.attention.state.get().workOpen) return this.leave(release.id);
     this.set({ update: { kind: 'downloaded', release: release.id } });
-    await this.cleanUp();
   }
 
   /** "Cancel", while an update downloads. */
@@ -171,7 +174,6 @@ export class ReleaseUpdates {
     await this.noRunIsPreparing();
     const hold = await held;
     if (!hold.ok) return this.notReady(hold.why);
-    await this.cleanUp();
     this.deps.page.onVisibilityChange((visible) => {
       if (visible && this.deps.now() - this.askedAt >= (this.deps.askEveryMs ?? HOUR_MS)) void this.check();
     });
@@ -191,14 +193,27 @@ export class ReleaseUpdates {
 
   private async checkOnce(): Promise<void> {
     const { releases } = this.deps;
+    // What an update replaced stays for some minutes, so the first question after them deletes it: of a later page, or
+    // of this one an hour later.
+    const deleted = await releases.cleanUp();
+    if (deleted.ok && deleted.value) this.deps.onStored?.();
     // Also where a release was kept before: the browser may have deleted the site's data since.
+    const { next } = this;
     const pinned = await releases.pinned();
-    if (!pinned.ok) return this.notReady(pinned.why);
-    this.set({ offline: pinned.value === undefined ? { kind: 'preparing', share: 0 } : { kind: 'ready' } });
+    // Not when an update ended meanwhile: this answer may be of before it.
+    if (this.next === next) {
+      if (!pinned.ok) return this.notReady(pinned.why);
+      if (pinned.value !== next) this.next = undefined;
+      this.set({ offline: pinned.value === undefined ? { kind: 'preparing', share: 0 } : { kind: 'ready' } });
+    }
 
     const latest = await releases.latest();
     if (latest.ok) {
       this.askedAt = this.deps.now();
+      // Before any offer: a browser that blocks service workers could not update, and a reload opens the newest release
+      // by itself. (Where a release is kept, the worker runs already.)
+      const started = await releases.startWorker();
+      if (!started.ok) return this.notReady(started.why);
       await this.offer(latest.value);
     }
     // Kept before, or by an update that the user started meanwhile.
@@ -216,31 +231,33 @@ export class ReleaseUpdates {
   }
 
   private notReady(why: ReleaseFailure | 'newer'): void {
-    if (why === 'blocked') this.refused = true;
-    this.set({ offline: unavailable(why) });
+    if (REFUSED.has(why)) this.refused = true;
+    this.set({ offline: unavailable(why), update: this.refused && this.isOffering() ? { kind: 'none' } : this.state.get().update });
+  }
+
+  /** Whether `update` is what the page offers, or could offer. */
+  private isOffering(): boolean {
+    return ['none', 'available', 'failed'].includes(this.state.get().update.kind);
   }
 
   /** Offers the newest release, unless this tab runs it or the next visit opens it. An update that is on its way is left as it is. */
   private async offer(newest: Release): Promise<void> {
-    const offers = () => ['none', 'available', 'failed'].includes(this.state.get().update.kind);
-    if (!offers()) return;
-    if (newest.id === this.state.get().own || newest.id === this.next) return this.set({ update: { kind: 'none' } });
-    const update: UpdateState = { kind: 'available', release: newest.id, bytes: await this.deps.releases.toDownload(newest) };
-    if (offers()) this.set({ update });
+    const isAnother = () => newest.id !== this.state.get().own && newest.id !== this.next;
+    const bytes = isAnother() ? await this.deps.releases.toDownload(newest) : 0;
+    if (!this.isOffering()) return;
+    this.set({ update: isAnother() ? { kind: 'available', release: newest.id, bytes } : { kind: 'none' } });
   }
 
   private notUpdated(offered: OfferedRelease, why: ReleaseFailure): void {
-    this.set({ update: why === 'cancelled' ? { kind: 'available', ...offered } : { kind: 'failed', ...offered, reason: RELEASE_FAILURES[why] } });
+    if (why === 'cancelled') return this.set({ update: { kind: 'available', ...offered } });
+    this.set({ update: { kind: 'failed', ...offered, reason: RELEASE_FAILURES[why] } });
+    // The browser has come to refuse the site since the offer, so trying again cannot help either.
+    if (REFUSED.has(why)) this.notReady(why);
   }
 
   private leave(release: string): void {
     this.set({ update: { kind: 'reloading', release } });
     this.deps.attention.reload();
-  }
-
-  private async cleanUp(): Promise<void> {
-    const deleted = await this.deps.releases.cleanUp();
-    if (deleted.ok && deleted.value) this.deps.onStored?.();
   }
 
   private noRunIsPreparing(): Promise<void> {

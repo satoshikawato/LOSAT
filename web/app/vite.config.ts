@@ -8,6 +8,7 @@ import { losatVerification } from './build/verification.ts';
 import { losatNotices } from './build/notices.ts';
 import { losatRelease } from './build/release.ts';
 import { losatAnalytics } from './build/analytics.ts';
+import { engineVersion } from '../packages/losat/build/build.ts';
 
 const headers = siteHeaders();
 const rules = parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'));
@@ -62,7 +63,7 @@ export default defineConfig({
     losatAnalytics(),
     losatRelease({ workerPlugins: () => [notices.worker()] }),
   ],
-  define: { __LOSAT_TEST_HOOKS__: 'false' },
+  define: { __LOSAT_TEST_HOOKS__: 'false', __LOSAT_VERSION__: JSON.stringify(engineVersion()) },
   server: { headers: devHeaders },
   preview: { headers },
   worker: { format: 'es', plugins: () => [losatEngine({ reactors, emit: false }), notices.worker()] },

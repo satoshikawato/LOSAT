@@ -3,6 +3,8 @@
 import { createHash } from 'node:crypto';
 import { RELEASE_FORMAT, type Release } from '../../../src/domain/release';
 import { ReleaseStore, type ReleaseLocks, type WorkerContainer } from '../../../src/infra/browser/release-store';
+import { PIN_PATH, type CacheReader } from '../../../src/infra/service-worker/release-caches';
+import { keptAnswer, ruleOf } from '../../../src/infra/service-worker/rules';
 
 export const ORIGIN = 'https://losat.example';
 
@@ -11,16 +13,25 @@ interface StoredFile {
   readonly headers: readonly (readonly [string, string])[];
 }
 
+const bytesOf = (files: ReadonlyMap<string, StoredFile>) => [...files.values()].reduce((sum, { bytes }) => sum + bytes.byteLength, 0);
+
 /** Cache Storage: the files by cache name and path. */
 export class FakeCaches {
   readonly stored = new Map<string, Map<string, StoredFile>>();
   /** The bytes that fit; QuotaExceededError beyond. */
   quota = Number.POSITIVE_INFINITY;
+  /** The bytes of the deleted caches: still in use, as in Chromium while something refers to them. */
+  private deletedBytes = 0;
   /** What every call is refused with. */
   refusal: DOMException | undefined;
 
   private check(): void {
     if (this.refusal !== undefined) throw this.refusal;
+  }
+
+  /** The bytes in use. */
+  get used(): number {
+    return this.deletedBytes + [...this.stored.values()].map(bytesOf).reduce((sum, bytes) => sum + bytes, 0);
   }
 
   async open(name: string): Promise<Cache> {
@@ -30,12 +41,12 @@ export class FakeCaches {
     const cache = {
       put: async (path: string, response: Response) => {
         const bytes = await response.arrayBuffer();
-        const used = [...this.stored.values()].flatMap((each) => [...each.values()]).reduce((sum, file) => sum + file.bytes.byteLength, 0);
-        if (used + bytes.byteLength > this.quota) throw new DOMException('no space', 'QuotaExceededError');
+        if (this.used + bytes.byteLength > this.quota) throw new DOMException('no space', 'QuotaExceededError');
         // Into this cache, also when it was deleted meanwhile: then nobody finds the file, as in a browser.
         files.set(path, { bytes, headers: [...response.headers] });
       },
       keys: () => Promise.resolve([...files.keys()].map((path) => ({ url: ORIGIN + path }))),
+      delete: (file: string | { readonly url: string }) => Promise.resolve(files.delete(typeof file === 'string' ? file : new URL(file.url).pathname)),
     };
     return cache as unknown as Cache;
   }
@@ -58,6 +69,7 @@ export class FakeCaches {
 
   async delete(name: string): Promise<boolean> {
     this.check();
+    this.deletedBytes += bytesOf(this.stored.get(name) ?? new Map());
     return this.stored.delete(name);
   }
 }
@@ -132,6 +144,8 @@ export class FakeLocks {
 /** `navigator.serviceWorker`: how a registration goes. */
 export class FakeWorkers implements WorkerContainer {
   registered = 0;
+  /** What answers a page: the worker, once it runs; null as in a page that was opened past it. */
+  controller: object | null = null;
   private started: () => void = () => undefined;
   readonly ready = new Promise<void>((resolve) => (this.started = resolve));
 
@@ -148,6 +162,7 @@ export class FakeWorkers implements WorkerContainer {
     if (this.behaviour === 'replaced') return Promise.resolve(undefined);
     if (this.behaviour === 'works') {
       this.registered += 1;
+      this.controller = {};
       setTimeout(this.started);
     }
     return Promise.resolve({ active: null });
@@ -232,12 +247,21 @@ export class FakeBrowser {
   readonly locks = new FakeLocks();
   readonly workers = new FakeWorkers();
   readonly site = new FakeSite();
+  /** What the service worker reads: the browser's caches, unless a test sets others. */
+  workerCaches: CacheReader = this.caches as unknown as CacheStorage;
+  /** The browser's clock. */
+  now = Date.UTC(2026, 11, 21);
 
   /** A tab that opened the site's page of the release `own`. */
   tab(own: string | undefined, limits: { readonly stalledMs?: number; readonly workerStartMs?: number } = {}): { readonly store: ReleaseStore; close(): void } {
     const { locks, close } = this.locks.tab();
     const browser = { caches: this.caches as unknown as CacheStorage, locks, workers: this.workers };
-    return { store: new ReleaseStore({ own, browser, fetch: this.site.fetch, ...limits }), close };
+    // Of what a page asks through its worker, only the question for the pin: the others are asked of the site.
+    const fetch = async (path: string, init: RequestInit) =>
+      (path === PIN_PATH && this.workers.controller !== null
+        ? await keptAnswer(ruleOf({ method: 'GET', url: ORIGIN + path, mode: 'cors', cache: init.cache ?? 'default' }, ORIGIN), this.workerCaches)
+        : undefined) ?? this.site.fetch(path, init);
+    return { store: new ReleaseStore({ own, browser, fetch, now: () => this.now, ...limits }), close };
   }
 
   /** The paths stored under a cache name; undefined when there is no such cache. */

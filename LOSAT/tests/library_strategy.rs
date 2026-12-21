@@ -21,6 +21,9 @@ const Y_ROWS: usize = 33;
 /// The rows `I.*.f11` and `B.*.f11` whose options give no input.
 const F11_ROWS: usize = 22;
 
+/// The rows `D.*` whose options give no input: three of each program.
+const D_ROWS: usize = 15;
+
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/strategy/import")
 }
@@ -197,6 +200,20 @@ fn the_archive_of_an_imported_run_holds_its_warnings() {
     for name in ["I.blastp.sub.f11", "B.blastn.db.useidx_name.f11"] {
         assert!(rows.iter().any(|row| row.name == name), "{name}");
     }
+    let failed = differing(&rows, &[]);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The archive (outfmt 11) of an imported run lists the strategy's subject Bioseqs as the file has
+/// them (their ids, descriptors and letter coding), with `-parse_deflines` too (the rows `D.*`
+/// that name no `-query`, an input of the library's call).
+#[test]
+fn the_archive_of_an_imported_run_holds_the_strategys_subjects() {
+    let rows: Vec<Row> = rows_named(|name| name.starts_with("D."))
+        .into_iter()
+        .filter(|row| !row.options.iter().any(|word| word == "-query"))
+        .collect();
+    assert_eq!(rows.len(), D_ROWS, "the rows D.*");
     let failed = differing(&rows, &[]);
     assert!(failed.is_empty(), "{failed:#?}");
 }

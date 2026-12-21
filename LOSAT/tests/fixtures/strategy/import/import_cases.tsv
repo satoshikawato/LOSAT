@@ -8,7 +8,9 @@
 # overrides the strategy's inputs or index options, official build, frozen 2026-12-21; the rows O.*: errors
 # of the command line's own arguments after an import, in NCBI's order and after the import's warnings,
 # official build, frozen 2026-12-21; the rows D.*: the archive's subjects are the strategy's own Bioseqs, with
-# -parse_deflines too, official build, frozen 2026-12-21). A row with {out}, a new file that -out names (O.*.out*): the out column
+# -parse_deflines too, official build, frozen 2026-12-21; the rows E.*.f11*: a strategy that cannot be read or run, with
+# -outfmt 11: NCBI's error archive is the output, official build, frozen 2026-12-22). A row with {out}, a new file that -out names
+# (O.*.out*, E.*.out): the out column
 # is that file, "absent" where the run makes none, and the standard output is empty.
 name	program	args	rc	out	err
 I.blastn.db.alone	blastn	-import_search_strategy {ss}/blastn.db.ss	0	18d4dad5d024ef63	c7d9e175b47ef7bc
@@ -926,3 +928,28 @@ D.tblastx.subown	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 
 D.tblastx.subown.pd	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11 -parse_deflines	0	cf4026fc5e13b845	d6dbca01209bf9a6
 D.blastn.subown.found.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.fna -outfmt 11 -parse_deflines	0	6a643ccee00a5b44	5fb617f6dbc5f542
 D.blastp.subown.found.pd	blastp	-import_search_strategy {ss}/blastp.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.faa -outfmt 11 -parse_deflines	0	59ac2375132bd724	e5bce639ec191b67
+E.blastn.trunc_half.f11	blastn	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11	1	c994855b1cccf991	4b99724f194e543c
+E.blastn.badservice.f11	blastn	-import_search_strategy {ss}/craft/blastn.badservice -outfmt 11	3	149957b1269fe99d	a11af125f2e4f727
+E.blastn.nofile.f11	blastn	-import_search_strategy nosuch.ss -outfmt 11	1	b125bf8c006b8c1e	36a42b9d4533f25d
+E.blastn.trunc_half.f11.out	blastn	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11 -out {out}	1	c994855b1cccf991	4b99724f194e543c
+E.blastn.trunc_half.f11spec	blastn	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11%20qseqid	1	-	4b99724f194e543c
+E.blastp.trunc_half.f11	blastp	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11	1	c994855b1cccf991	4b99724f194e543c
+E.blastp.badservice.f11	blastp	-import_search_strategy {ss}/craft/blastn.badservice -outfmt 11	3	149957b1269fe99d	a11af125f2e4f727
+E.blastp.nofile.f11	blastp	-import_search_strategy nosuch.ss -outfmt 11	1	b125bf8c006b8c1e	36a42b9d4533f25d
+E.blastp.trunc_half.f11.out	blastp	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11 -out {out}	1	c994855b1cccf991	4b99724f194e543c
+E.blastp.trunc_half.f11spec	blastp	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11%20qseqid	1	-	4b99724f194e543c
+E.blastx.trunc_half.f11	blastx	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11	1	c994855b1cccf991	4b99724f194e543c
+E.blastx.badservice.f11	blastx	-import_search_strategy {ss}/craft/blastn.badservice -outfmt 11	3	149957b1269fe99d	a11af125f2e4f727
+E.blastx.nofile.f11	blastx	-import_search_strategy nosuch.ss -outfmt 11	1	b125bf8c006b8c1e	36a42b9d4533f25d
+E.blastx.trunc_half.f11.out	blastx	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11 -out {out}	1	c994855b1cccf991	4b99724f194e543c
+E.blastx.trunc_half.f11spec	blastx	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11%20qseqid	1	-	4b99724f194e543c
+E.tblastn.trunc_half.f11	tblastn	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11	1	c994855b1cccf991	4b99724f194e543c
+E.tblastn.badservice.f11	tblastn	-import_search_strategy {ss}/craft/blastn.badservice -outfmt 11	3	149957b1269fe99d	a11af125f2e4f727
+E.tblastn.nofile.f11	tblastn	-import_search_strategy nosuch.ss -outfmt 11	1	b125bf8c006b8c1e	36a42b9d4533f25d
+E.tblastn.trunc_half.f11.out	tblastn	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11 -out {out}	1	c994855b1cccf991	4b99724f194e543c
+E.tblastn.trunc_half.f11spec	tblastn	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11%20qseqid	1	-	4b99724f194e543c
+E.tblastx.trunc_half.f11	tblastx	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11	1	c994855b1cccf991	4b99724f194e543c
+E.tblastx.badservice.f11	tblastx	-import_search_strategy {ss}/craft/blastn.badservice -outfmt 11	3	149957b1269fe99d	a11af125f2e4f727
+E.tblastx.nofile.f11	tblastx	-import_search_strategy nosuch.ss -outfmt 11	1	b125bf8c006b8c1e	36a42b9d4533f25d
+E.tblastx.trunc_half.f11.out	tblastx	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11 -out {out}	1	c994855b1cccf991	4b99724f194e543c
+E.tblastx.trunc_half.f11spec	tblastx	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11%20qseqid	1	-	4b99724f194e543c

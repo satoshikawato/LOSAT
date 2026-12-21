@@ -1698,6 +1698,38 @@ fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_steps() {
     assert!(pass.most <= bound, "the pass held {} > {bound}", pass.most);
 }
 
+/// The archive text that `handle` writes for the batch `queries` of `requests`, without Seq-aligns.
+fn archive_text(
+    handle: &ArchiveHandle,
+    requests: &requests::RunRequests<'_>,
+    queries: &[FastaRecord],
+) -> String {
+    struct NoAligns;
+    impl AlignSource for NoAligns {
+        fn write<E: crate::report::serial::encoder::Encoder>(
+            &mut self,
+            _enc: &mut E,
+            _flush: &mut dyn FnMut(&mut E),
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    requests.with_batch(queries, None, |request| {
+        let batch = BatchArchive {
+            request: *request,
+            masks: &[],
+            ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+            search_space: 0,
+            length_adjustment: 0,
+            searched_space: None,
+            round: None,
+        };
+        let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
+        write_archive(handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
+        String::from_utf8(sink).unwrap()
+    })
+}
+
 /// The archive of a `-subject` search writes the Bioseq of every subject record in its slot, and
 /// where the scope finds a record as a query (`RunRequests::with_found`) that query's Bioseq in
 /// that slot (line RG-XT item X7-6c); with none found the archive is the one of the records' own,
@@ -1733,32 +1765,8 @@ fn a_found_subject_slot_holds_the_found_querys_bioseq() {
         },
         OptionsHandle::default(),
     );
-    struct NoAligns;
-    impl AlignSource for NoAligns {
-        fn write<E: crate::report::serial::encoder::Encoder>(
-            &mut self,
-            _enc: &mut E,
-            _flush: &mut dyn FnMut(&mut E),
-        ) -> anyhow::Result<()> {
-            Ok(())
-        }
-    }
-    let written = |requests: &RunRequests<'_>, batch: &[FastaRecord]| {
-        requests.with_batch(batch, None, |request| {
-            let batch = BatchArchive {
-                request: *request,
-                masks: &[],
-                ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
-                search_space: 0,
-                length_adjustment: 0,
-                searched_space: None,
-                round: None,
-            };
-            let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
-            write_archive(&handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
-            String::from_utf8(sink).unwrap()
-        })
-    };
+    let written =
+        |requests: &RunRequests<'_>, batch: &[FastaRecord]| archive_text(&handle, requests, batch);
     let own = written(
         &RunRequests::new(policy, Some(&subjects[..])),
         &queries[..1],
@@ -1828,4 +1836,60 @@ fn a_found_subject_slot_holds_the_found_querys_bioseq() {
     let none =
         RunRequests::new(policy, Some(&subjects[..])).with_found(&[], |item| queries.get(item));
     assert_eq!(written(&none, &queries[..1]), own);
+}
+
+/// The subjects of an imported strategy (`ArchiveRequest::subjects`) are written as the file has
+/// them, whatever the records that the search reads hold (the `lcl|Subject_N` line of
+/// `-parse_deflines`), except where the scope finds a query under the subject's id
+/// (`RunRequests::with_found`).
+#[test]
+fn an_imported_strategys_subjects_are_written_as_read() {
+    use crate::report::archive::requests::{RequestPolicy, RunRequests};
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let policy = RequestPolicy {
+        query_protein: true,
+        subject_protein: true,
+        lcase: None,
+    };
+    let bioseq = |text: &str| {
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    let inst = "inst { repr raw, mol aa, length 3, topology linear, seq-data iupacaa \"MKV\" }";
+    let own = vec![
+        bioseq(&format!(
+            "Bioseq ::= {{ id {{ local str \"Subject_1\" }}, {inst} }}"
+        )),
+        bioseq(&format!(
+            "Bioseq ::= {{ id {{ local str \"Subject_2\" }}, descr {{ title \"own\" }}, {inst} }}"
+        )),
+    ];
+    let mut inputs = OptionInputs::new(Program::Blastp, "blastp");
+    inputs.imported_subjects = Some(Arc::new(own));
+    let options = OptionsHandle::default();
+    let handle = ArchiveHandle::for_encoding(ArchiveEncoding::Text, &inputs, None, &options);
+    let records = [
+        FastaRecord::new("Subject_1", b"lcl|Subject_1 record", b"MKV"),
+        FastaRecord::new("Subject_2", b"lcl|Subject_2 record", b"MKV"),
+    ];
+    let queries = [FastaRecord::new("Query_1", b"the query", b"MKT")];
+    let subjects_of = |requests: RunRequests<'_>| {
+        let text = archive_text(&handle, &requests, &queries);
+        let (_, subjects) = text.split_once("subject sequences").expect("subjects");
+        subjects.to_string()
+    };
+    let subjects = subjects_of(RunRequests::new(policy, Some(&records[..])));
+    assert!(!subjects.contains("record"), "{subjects}");
+    assert!(!subjects.contains("DefLine"), "{subjects}");
+    assert_eq!(subjects.matches("title \"own\"").count(), 1, "{subjects}");
+    assert_eq!(subjects.matches("topology linear").count(), 2, "{subjects}");
+    assert_eq!(subjects.matches("iupacaa \"MKV\"").count(), 2, "{subjects}");
+    let found = RunRequests::new(policy, Some(&records[..]))
+        .with_found(&[(1, 0)], |item| queries.get(item));
+    let subjects = subjects_of(found);
+    assert!(subjects.contains("title \"the query\""), "{subjects}");
+    assert!(!subjects.contains("title \"own\""), "{subjects}");
+    assert_eq!(subjects.matches("topology linear").count(), 1, "{subjects}");
 }

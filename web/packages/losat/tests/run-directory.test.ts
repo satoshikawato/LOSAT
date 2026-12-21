@@ -902,7 +902,7 @@ function writtenOf({ directory, frames }: { readonly directory: RunDirectory; re
 const textOf = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /** A tool run's directory over `files` (writable), with the calls that Rust's `std::fs` makes on WASI. */
-function writableOf(files: Record<string, string | Uint8Array>) {
+function writableOf(files: Record<string, string | Uint8Array>, pages?: number) {
   const contents = new Map<Blob, Uint8Array>();
   const list = Object.entries(files).map(([name, value]) => {
     const data = typeof value === 'string' ? new TextEncoder().encode(value) : value;
@@ -914,7 +914,7 @@ function writableOf(files: Record<string, string | Uint8Array>) {
   const directory = new RunDirectory(undefined, reader.read);
   const frames: DirectoryFrame[] = [];
   directory.open(list, { writable: true, give: (frame) => frames.push(frame) });
-  const g = guest(directory);
+  const g = guest(directory, pages);
   const OUT = 2048;
   const IOVS = 3072;
   const DATA = 4096;
@@ -1292,6 +1292,47 @@ describe('the files that a tool run writes, on their way to the receiver while t
     expect(same(bytes, data)).toBe(true);
     expect(kinds(w.frames).slice(-2)).toEqual([[0, 4 * CHUNK_BYTES, 5000], [0, 'end']]);
     expect(w.directory.writtenBytes).toBe(0);
+  });
+
+  it('gives a file that one long write takes past a chunk at once, from its start, and holds its first chunk alone (the sequence of a long record)', () => {
+    const data = pattern(5 * CHUNK_BYTES + 5000);
+    // The file's first write, and one after a few bytes (`.nsq` begins with a NUL).
+    for (const before of [0, 1]) {
+      const w = writableOf({}, 100);
+      const { fd } = w.openWith('db.nsq', { write: true, create: true });
+      if (before > 0) w.write(fd, data.subarray(0, before));
+      expect(w.frames).toEqual([]);
+      expect(w.write(fd, data.subarray(before)).errno).toBe(ERRNO.SUCCESS);
+      expect(kinds(w.frames)).toEqual([[0, 'begin'], ...[0, 1, 2, 3, 4].map((i) => [0, i * CHUNK_BYTES, CHUNK_BYTES])]);
+      expect(w.directory.writtenBytes).toBeLessThanOrEqual(CHUNK_BYTES + 8192);
+      const [[name, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+      expect(name).toBe('db.nsq');
+      expect(same(bytes, data)).toBe(true);
+    }
+  });
+
+  it('gives what it holds of such a file with the close of its last descriptor, and goes on after it when the file is opened again', () => {
+    const w = writableOf({});
+    const data = pattern(CHUNK_BYTES + 3 * PART);
+    const first = w.openWith('a', { write: true, create: true });
+    const second = w.openWith('a', { write: true, append: true });
+    writeAll(w, first.fd, data);
+    w.wasi.fd_close!(first.fd);
+    expect(kinds(w.frames)).toEqual([[0, 'begin'], [0, 0, CHUNK_BYTES]]);
+    w.wasi.fd_close!(second.fd);
+    expect(kinds(w.frames).slice(2)).toEqual([[0, CHUNK_BYTES, 3 * PART]]);
+    expect(w.directory.writtenBytes).toBe(CHUNK_BYTES);
+    w.write(w.openWith('a', { write: true, append: true }).fd, 'more');
+    const [[, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+    expect(same(bytes, Buffer.concat([data, Buffer.from('more')]))).toBe(true);
+  });
+
+  it("throws for a tool run's directory that was opened without a receiver: its files would be lost", () => {
+    const { directory } = writableOf({});
+    directory.open([], { writable: true });
+    expect(() => directory.giveWritten()).toThrow('opened without `give`');
+    directory.open([]);
+    expect(() => directory.giveWritten()).not.toThrow();
   });
 
   it('gives a write before the end of such a file at its offset, writes that follow each other in one frame, and goes on at the end', () => {

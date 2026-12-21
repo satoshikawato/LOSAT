@@ -44,16 +44,16 @@
 // are possible only on the serial instance, whose table is its own: tool runs are serial (runtime.ts).
 //
 // A file that the run made and has open for writing only does not stay in this worker's memory as it grows
-// (2026-12-21: a database of 2.5 GB took 2.5 GB here until the run ended): from the write at its end that finds
-// `CHUNK_BYTES` of it or more, its bytes go to the run's receiver (`open`, `give`) as frames, writes that follow each other
-// joined into one frame of a chunk at most (`Sent`). A write before the end of such a file is a frame at its offset (the
+// (2026-12-21: a database of 2.5 GB took 2.5 GB here until the run ended): from the write at its end that takes it past
+// `CHUNK_BYTES`, however long that write is (makeblastdb writes a record's sequence in one), its bytes go to the run's receiver (`open`, `give`) as frames, writes that follow each other
+// joined into one frame of a chunk at most (`Sent`), which goes when its last descriptor closes too. A write before the end of such a file is a frame at its offset (the
 // seek back to the table of a `.not`), a cut a frame too. Its first chunk stays here as well, for the reads of its start:
 // makeblastdb opens the database that it finished once more, for the `.njs`, and reads the header of each volume's index
 // file (traced over 28 sets of options, 2026-12-21: 72 bytes and the title; of what it wrote, it reads nothing else but the
 // LMDB files and the alias file). A read past the first chunk finds nothing here: it is EIO, and `giveWritten` then
 // throws, so that the run fails and does not end with files that lack what the read was for. A file that a descriptor opens
 // for reading before that (makeblastdb's `.ndb` and `.ntf`, LMDB files, and their locks) is kept whole until the run ends,
-// as every file below a chunk is. `giveWritten` then gives the rest of each file and, with the end, its name.
+// as a file of a chunk or less is, and a user's file that the run changes. `giveWritten` then gives the rest of each file and, with the end, its name.
 //
 // The directory has a second preopen, `/outside` (descriptor 4, `OUTSIDE_DIRECTORY`; line NP WW4i, 2026-11-28): a folder
 // that is empty at the start of each run, where a tool run that writes through the file system makes the files that the
@@ -506,7 +506,11 @@ export class RunDirectory {
    */
   giveWritten(): void {
     const give = this.give;
-    if (give === undefined) return;
+    if (give === undefined) {
+      // A search's directory has no output; a tool's would be lost without a word.
+      if (this.writable) throw new Error('the directory of a tool run was opened without `give`, which takes its files');
+      return;
+    }
     if (this.missed !== undefined) throw new Error(`the run read ${this.missed} back after its bytes had left the engine's worker`);
     const found: Array<{ readonly node: FileNode; readonly name: string; readonly bytes: Uint8Array }> = [];
     const walk = (folder: DirNode, prefix: string) => {
@@ -547,11 +551,11 @@ export class RunDirectory {
   }
 
   /**
-   * Whether the bytes of `node` go to the receiver from the write at `offset` on: a file that the run made in its directory,
-   * that no descriptor opened for reading, and that has a chunk or more when it is appended to.
+   * Whether the bytes of `node` go to the receiver from the write of `offset` to `end` on: a file that the run made in its
+   * directory, that no descriptor opened for reading, and that this write at its end takes past a chunk.
    */
-  private goes(node: FileNode, offset: number): boolean {
-    if (node.size < CHUNK_BYTES || offset !== node.size || node.read || node.base !== undefined) return false;
+  private goes(node: FileNode, offset: number, end: number): boolean {
+    if (end <= CHUNK_BYTES || offset !== node.size || node.read || node.base !== undefined) return false;
     let top: DirNode | undefined = node.parent;
     while (top?.parent !== undefined) top = top.parent;
     return top?.id === 0;
@@ -709,7 +713,7 @@ export class RunDirectory {
   private writeNode(node: FileNode, offset: number, data: Uint8Array): void {
     const end = offset + data.length;
     const { give } = this;
-    if (give !== undefined && node.sent === undefined && this.goes(node, offset)) this.beginEarly(node, give);
+    if (give !== undefined && node.sent === undefined && this.goes(node, offset, end)) this.beginEarly(node, give);
     if (give !== undefined && node.sent !== undefined) {
       this.send(node.sent, offset, data, give);
       if (offset < CHUNK_BYTES) this.keep(node, offset, data.subarray(0, CHUNK_BYTES - offset));
@@ -916,12 +920,14 @@ export class RunDirectory {
     };
     /** Whether a descriptor's slot is open for writing (a file of a writable directory opened so). */
     const writes = (fd: number) => (this.modes[slotOf(fd)]! & MODE_WRITE) !== 0;
-    /** Ends the bytes of a removed file once no descriptor has it open. */
-    const dropIfGone = (node: FileNode) => {
-      if (node.parent !== undefined) return;
+    /** Ends what this worker need not hold of a file once no descriptor has it open: a removed one's bytes, and the frame in progress of one that goes. */
+    const letGo = (node: FileNode) => {
+      if (node.parent !== undefined && node.sent === undefined) return;
       for (let slot = 0; slot < OPEN_FILES; slot++) if (Atomics.load(this.slots, slot) === node.id + 1) return;
-      node.chunks.clear();
-      this.forget(node);
+      if (node.parent === undefined) {
+        node.chunks.clear();
+        this.forget(node);
+      } else if (this.give !== undefined) this.flush(node.sent!, this.give);
     };
     /** Takes `node` out of its folder (the folder changes; a file stays readable through its open descriptors). */
     const unlink = (node: DirectoryNode) => {
@@ -933,7 +939,7 @@ export class RunDirectory {
       else {
         node.parent = undefined;
         this.drop(node);
-        dropIfGone(node);
+        letGo(node);
       }
     };
     /**
@@ -1327,7 +1333,7 @@ export class RunDirectory {
       this.modes[slot] = 0;
       this.listings.delete(slot);
       const node = state > 0 ? this.fileNodes[state - 1] : undefined;
-      if (node !== undefined) dropIfGone(node);
+      if (node !== undefined) letGo(node);
       return ERRNO_SUCCESS;
     };
     const merged: WasiImports = { ...fallback };

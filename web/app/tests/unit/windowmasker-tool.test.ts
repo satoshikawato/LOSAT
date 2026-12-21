@@ -1008,6 +1008,18 @@ describe('Coordinator single queue and DataService tool storage', () => {
     expect(store.usage()).toBe(0);
   });
 
+  it('goes on when the browser does not remove the bytes of a file that the run removed: they go with the run', async () => {
+    const { data, store } = makeData();
+    const create = store.create.bind(store);
+    vi.spyOn(store, 'create').mockImplementation(async (...args) => ({ ...(await create(...args)), discard: () => Promise.reject(new Error('the browser refused it')) }));
+    await data.openToolRun('tool-kept');
+    const sink = new ToolStorageSink((command) => data.toolOutput('tool-kept', command));
+    const removed = await sink.sinks.onDirectoryFile!();
+    await removed.write(new Uint8Array(5), 0);
+    await removed.drop();
+    expect((await sink.commit()).files).toEqual([]);
+  });
+
   it('refuses to commit a file whose name never came', async () => {
     const { data } = makeData();
     await data.openToolRun('tool-unnamed');

@@ -421,7 +421,7 @@ export interface ToolFileSink {
    * the sink's own from the call on, as in `ToolSinks.onStdout`: the sink may move its buffer, so a caller reads the
    * chunk's length before the call.
    */
-  write(chunk: Uint8Array, offset: number): void | Promise<void>;
+  write(chunk: Uint8Array<ArrayBuffer>, offset: number): void | Promise<void>;
   /**
    * The file's length becomes `length`: the file is cut, or, when it is shorter, zero bytes are added. The run asks it
    * when it opens a file again for writing, which empties it (`length` 0).
@@ -438,12 +438,12 @@ export interface ToolFileSink {
 
 /**
  * Where the bytes of one file go that a tool run writes in its directory (`ToolSinks.onDirectoryFile`), as in `ToolFileSink`:
- * the bytes of a large file come while the run writes it, those of the others when the run has ended. The file's name is
+ * the bytes of a file that the run makes and that passes 1 MiB come while the run writes it, those of the others when the run has ended. The file's name is
  * known only then (`makeblastdb` renames the files of a database of one volume at its end), so it comes with `close`.
  */
 export interface ToolDirectoryFileSink {
   /** As `ToolFileSink.write`. A write may come before the end of what was written (the seek back to a table of offsets). */
-  write(chunk: Uint8Array, offset: number): void | Promise<void>;
+  write(chunk: Uint8Array<ArrayBuffer>, offset: number): void | Promise<void>;
   /** As `ToolFileSink.truncate`. */
   truncate(length: number): void | Promise<void>;
   /** The run has ended and left the file under `name`, its path in the directory: all its bytes were written. */
@@ -487,11 +487,13 @@ export interface ToolSinks {
    */
   readonly onFile?: (name: string) => ToolFileSink | undefined | Promise<ToolFileSink | undefined>;
   /**
-   * The run has bytes of a new file of its directory: returns the sink that takes them. Called once for each file that
-   * reaches a megabyte, while the run goes on, and for the others that the run leaves when it has ended. Each file ends with
-   * `close` and its name, in the byte order of the names, or with `drop`. With it, no file of the directory comes to
-   * `onFile` or `ToolRunResult.files` (the files that the run sends under a name from the start, such as `-out` of the
-   * other tools, still do), and a database larger than the browser's memory for a page can go straight into storage.
+   * The run has bytes of a new file of its directory: returns the sink that takes them. Called once for each file: while the
+   * run goes on for one that it makes and that passes 1 MiB, and when it has ended for the others that it leaves (those up to
+   * 1 MiB, those that it opens for reading while it writes them, and those of `directory` that it changed). Each file ends
+   * with `close` and its name, in the byte order of the names, or with `drop`. With it, no file of the directory comes to
+   * `onFile` or `ToolRunResult.files`; the files that the run sends under a name from the start still do (`-out` of the other
+   * tools, and `makeblastdb`'s database outside the directory, `-out ../db`). So a database larger than the browser's memory for
+   * a page can go straight into storage.
    */
   readonly onDirectoryFile?: () => ToolDirectoryFileSink | Promise<ToolDirectoryFileSink>;
 }
@@ -526,8 +528,9 @@ export interface ToolRunOptions {
    * `-gi_mask` files, `-taxid_map`, a BLAST database of `-input_type blastdb`, `.ncbirc`), as `EngineRunRequest.files` gives
    * them to a search: the engine reads each in place, never copied whole. A `ToolFile` of an earlier run may be given here.
    * A tool's run may make, change, rename and remove files in this directory as on Linux (a `makeblastdb` that replaces a
-   * database given here), and the given Blobs are never changed. The Engine worker's memory holds of what it writes the
-   * files below 1 MiB, those that the run opens for reading while it writes them, and 1 MiB of the start of every other.
+   * database given here), and the given Blobs are never changed. The Engine worker's memory holds, of what it writes, the
+   * files up to 1 MiB, those that it opens for reading while it writes them, those given here that it changes, those outside
+   * the directory (`-out ../db`), and of every other the first 1 MiB, with up to 1 MiB more while the run has it open.
    */
   readonly directory?: readonly DirectoryFile[];
   /**

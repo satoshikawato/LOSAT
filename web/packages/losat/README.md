@@ -208,7 +208,9 @@ no access to the user's files across a reload, so the user gives them again. `-r
 
 In Node, `instantiateSerial(module, directory)` takes a `RunDirectory`; give it a function that reads a
 `Blob`'s bytes synchronously, since Node has no `FileReaderSync` (the package's tests read each Blob's
-file with `fs.readSync`, `tests/database.test.ts`).
+file with `fs.readSync`, `tests/database.test.ts`). For a tool's run (`abi.tool`), open the directory with
+`{ writable: true, give }` and call `giveWritten()` after the run: `give` takes the files that the run writes there, as
+`DirectoryFrame`s.
 
 ## Calling a module directly
 
@@ -405,11 +407,14 @@ command line writes them, the run reads them back, renames and removes files (a 
 file of `directory` that it left as it was. The standard input is empty (`-in -` reads no sequence, as the command line with
 `< /dev/null`).
 
-The Engine worker's memory does not hold a large database: once a file that the run writes has 1 MiB, its bytes leave the
-worker as the run writes them, and 1 MiB of its start stays for the run to read back. The LMDB files (`.ndb`, `.pdb`), which
-the run reads while it writes them, and the files below 1 MiB stay until the run ends. By default the host collects what has
-left as Blobs, which the browser may keep on disk, and hands them over at the end. `sinks.onDirectoryFile` takes the bytes as
-they come, so that a database can go straight into storage. A file's name is known only when the run ends (the volume
+The Engine worker's memory does not hold the sequences of a large database: once a file that the run makes in its directory
+passes 1 MiB, its bytes leave the worker as the run writes them. 1 MiB of its start stays for the run to read back, and up to
+1 MiB more while the run has the file open. These stay in the worker until the run ends: files up to 1 MiB; the LMDB files
+(`.ndb`, `.ntf`, `.pdb`, `.ptf`), which the run reads while it writes them and which grow with the number of sequences; files of
+`directory` that the run changes; and a database outside the directory (`-out ../db`, `-out /tmp/db`), whose files always
+come to `onFile` or `files`. By default the host collects what has left as Blobs, which the browser may keep on disk, and hands
+them over at the end. `sinks.onDirectoryFile` takes the bytes as they come, so that a database can go straight into storage. A
+file's name is known only when the run ends (the volume
 `db.00.nsq` of a small database becomes `db.nsq`), so the sink gets it with `close`; `drop` says that the run removed the file:
 
 ```ts

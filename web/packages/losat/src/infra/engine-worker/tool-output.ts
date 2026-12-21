@@ -98,6 +98,9 @@ class CollectedBlob {
   }
 }
 
+/** The bytes of a posted frame as a sink takes them: the post moved their buffer, which is never a shared one. */
+const ofSink = (bytes: Uint8Array) => bytes as Uint8Array<ArrayBuffer>;
+
 interface OpenFile {
   readonly name: string;
   readonly sink: ToolFileSink | undefined;
@@ -241,7 +244,7 @@ export class ToolOutputRouter {
     const { sink, collected } = file;
     if (frame.kind === 'bytes') {
       if (sink === undefined) collected!.write(frame.bytes, frame.offset);
-      else await sink.write(frame.bytes, frame.offset);
+      else await sink.write(ofSink(frame.bytes), frame.offset);
       return;
     }
     if (frame.kind === 'truncate') {
@@ -264,13 +267,21 @@ export class ToolOutputRouter {
     }
     try {
       for (let at = 0; at < file.size; at += OFFER_PIECE) {
-        await sink.write(new Uint8Array(await file.slice(at, at + OFFER_PIECE).arrayBuffer()), at);
+        const piece = new Uint8Array(await file.slice(at, at + OFFER_PIECE).arrayBuffer());
+        this.goOn();
+        await sink.write(piece, at);
       }
+      this.goOn();
       await sink.close();
     } catch (error) {
       await Promise.resolve(sink.abort?.(error)).catch(() => undefined);
       throw error;
     }
+  }
+
+  /** Throws the failure that came (a cancel) while a file was on its way to its sink piece by piece. */
+  private goOn(): void {
+    if (this.failure !== undefined) throw this.failure.error;
   }
 
   private async apply(frame: ToolFrame): Promise<void> {
@@ -290,7 +301,7 @@ export class ToolOutputRouter {
     if (file.ended) throw new Error(`the tool run sent a frame of its file ${frame.number} (${file.name}) after its end`);
     if (frame.kind === 'bytes') {
       if (file.sink === undefined) file.collected!.write(frame.bytes, frame.offset);
-      else await file.sink.write(frame.bytes, frame.offset);
+      else await file.sink.write(ofSink(frame.bytes), frame.offset);
       return;
     }
     if (frame.kind === 'truncate') {

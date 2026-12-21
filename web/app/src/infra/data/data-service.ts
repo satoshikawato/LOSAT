@@ -768,7 +768,8 @@ export class DataService implements DataGateway {
       } else if (cmd.op === 'drop') {
         const file = requireOpenFile(cmd.key);
         run.files.delete(cmd.key);
-        await file.writer.discard();
+        // Bytes that the browser does not remove now go with the run's folder: the run's own result or error stands.
+        await file.writer.discard().catch(() => undefined);
         reply({ id: cmd.id, ok: true });
       } else if (cmd.op === 'commit') {
         const unnamed = [...run.files.values()].find((file) => file.name === undefined);

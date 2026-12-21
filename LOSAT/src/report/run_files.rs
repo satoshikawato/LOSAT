@@ -440,21 +440,21 @@ impl RunFiles {
         let RunFiles::Receiver(table) = self else {
             return None;
         };
+        let (flag, shown) = (option.flag(), name.display());
         let first = if save_each {
             numbered_pssm_path(name, 1)
         } else {
             name.to_path_buf()
         };
-        if let PssmTarget::Refused(reason) = self.pssm_target(option.flag(), first.as_os_str()) {
+        if let PssmTarget::Refused(reason) = self.pssm_target(flag, first.as_os_str()) {
             return Some(reason);
         }
         if !save_each {
             return names_database_file(table.receiver.as_ref(), name).then(|| {
-                let (option, name) = (option.flag(), name.display());
                 format!(
-                    "an {option} file '{name}' that is a file of the run's database or of the \
+                    "an {flag} file '{shown}' that is a file of the run's database or of the \
                      taxonomy database (the command line replaces the file, and then may read the \
-                     PSSM as the database); give another {option} name"
+                     PSSM as the database); give another {flag} name"
                 )
             });
         }
@@ -466,11 +466,10 @@ impl RunFiles {
             let file = numbered_pssm_path(name, number);
             let key = output_key(file.as_os_str().as_encoded_bytes())?;
             (output_key(query)? == key).then(|| {
-                let (option, name) = (option.flag(), name.display());
                 format!(
-                    "an {option} file '{name}' with -save_each_pssm, whose file '{name}.{number}' \
+                    "an {flag} file '{shown}' with -save_each_pssm, whose file '{shown}.{number}' \
                      is the -query file (the command line writes it while it still reads the \
-                     queries from it); give another {option} name"
+                     queries from it); give another {flag} name"
                 )
             })
         })

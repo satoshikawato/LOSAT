@@ -2,7 +2,7 @@
 // run-directory path normalization, duplicate checks and run-directory assembly
 // (WQA D12b + RG-D4 W2). Single owner reused by Subject "Database" (-db),
 // BLASTN "Repeats database" (-filtering_db), and WindowMasker (-infmt blastdb).
-import { WINDOW_MASKER_TAXID_FLAG, type DirectoryFile, type ProgramId, type SequenceKind } from 'losat/domain';
+import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG, type DirectoryFile, type ProgramId, type SequenceKind } from 'losat/domain';
 import { seqdbNames } from './list-flags';
 
 export const DB_FLAG = '-db';
@@ -122,10 +122,6 @@ export const NO_TAXID_EXPANSION_INCOMPATIBLE_LIST_FLAGS: readonly string[] = Obj
   '-negative_seqidlist',
 ]);
 
-/** User-facing incompatibility message when both `-window_masker_taxid` and `-no_taxid_expansion` are active. */
-export const NO_TAXID_EXPANSION_WM_CONFLICT =
-  '-window_masker_taxid is incompatible with -no_taxid_expansion. Switch WindowMasker to Counts file (-window_masker_db) or clear -no_taxid_expansion.';
-
 /** Active database masking selection (`-db_soft_mask` vs `-db_hard_mask`, mutually exclusive). */
 export function dbMaskState(filterValues: Readonly<Record<string, string | boolean>>): DbMaskState {
   const soft = filterValues[DB_SOFT_MASK_FLAG];
@@ -151,6 +147,19 @@ export function dbMaskMissingMessage(mode: 'soft' | 'hard'): string {
     : 'Enter a database hard mask algorithm ID or name.';
 }
 
+/** The database filters of the form: a text or a checked box per option, and the chosen list files. */
+export interface DatabaseFilterValues {
+  readonly filterValues: Readonly<Record<string, string | boolean>>;
+  readonly filterFiles: Readonly<Record<string, unknown>>;
+}
+
+/** Whether a database filter is set, so that the command line has its option: a chosen file, a checked box, or text. */
+export function isDatabaseFilterSet({ flag, kind }: DatabaseFilterField, { filterValues, filterFiles }: DatabaseFilterValues): boolean {
+  if (kind === 'file') return filterFiles[flag] !== undefined;
+  const value = filterValues[flag];
+  return kind === 'flag' ? value === true : typeof value === 'string' && value.trim() !== '';
+}
+
 /** Whether BLASTN's `-window_masker_taxid` mode is currently active in the search form (checked or filled). */
 export function isWindowMaskerTaxidActive(
   program: ProgramId,
@@ -159,6 +168,35 @@ export function isWindowMaskerTaxidActive(
   if (program !== 'blastn') return false;
   const val = values[WINDOW_MASKER_TAXID_FLAG];
   return val === true || (typeof val === 'string' && val.trim() !== '');
+}
+
+/**
+ * The database filters set in the form beside which a BLASTN database search with `-window_masker_taxid` ends with an
+ * error in NCBI BLAST+ 2.17.0: a taxonomy list, which reads the flag `-no_taxid_expansion` whether or not it is given
+ * (`blast_args.cpp:2493-2504`), and that flag itself. `-window_masker_taxid` excludes the flag (`blast_args.cpp:2285`).
+ */
+export function windowMaskerTaxidBlockers(form: {
+  readonly program: ProgramId;
+  readonly subjectSource: 'fasta' | 'database';
+  readonly database: DatabaseFilterValues;
+}): readonly string[] {
+  if (form.program !== 'blastn' || form.subjectSource !== 'database') return [];
+  return Object.freeze(
+    [...DB_TAXONOMY_TEXT_FIELDS, ...DB_TAXONOMY_FILE_FIELDS, ...DB_BOOL_FILTER_FIELDS]
+      .filter((field) => isDatabaseFilterSet(field, form.database))
+      .map((field) => field.flag),
+  );
+}
+
+/** Whether `-window_masker_taxid` can stay when `-no_taxid_expansion` is cleared: no taxonomy list is set beside it. */
+export function clearingNoTaxidExpansionHelps(blockers: readonly string[]): boolean {
+  return blockers.length === 1 && blockers[0] === NO_TAXID_EXPANSION_FLAG;
+}
+
+/** What the form says while `-window_masker_taxid` meets `blockers` (`windowMaskerTaxidBlockers`), with the steps that its buttons take. */
+export function windowMaskerTaxidConflictMessage(blockers: readonly string[]): string {
+  const clear = clearingNoTaxidExpansionHelps(blockers) ? ` or clear ${NO_TAXID_EXPANSION_FLAG}` : '';
+  return `${WINDOW_MASKER_TAXID_FLAG} is incompatible with ${blockers.join(', ')}. Switch WindowMasker to Counts file (${WINDOW_MASKER_FLAG})${clear}.`;
 }
 
 /**

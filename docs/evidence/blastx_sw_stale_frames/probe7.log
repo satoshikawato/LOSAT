@@ -1,0 +1,6 @@
+wsq: untimed request 15273 rl4sites-c45: 2 CPUs on node 0
+wsq: lease 15273 rl4sites-c45: node 0 CPUs 13,16 (waited 1 s)
+12
+n1 rc 3 out 0 err BLAST engine error: Traceback failed
+n2 rc 3 out 0 err BLAST engine error: Traceback failed
+losat rc 3 out 0 err LOSAT engine error: Traceback failed

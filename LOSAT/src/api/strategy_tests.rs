@@ -243,8 +243,9 @@ fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
 }
 
 /// LOSAT's own refusal of a strategy after the import's warnings has the command line's `Error: `
-/// before it: of a strategy of a program that blastn does not run, and of a subject whose Seq-id
-/// LOSAT does not read under `-parse_deflines`. Without a warning it is the refusal alone.
+/// before it: of a strategy of a program that blastn does not run, and of a strategy whose subject
+/// has a `giim` Seq-id, which LOSAT refuses where it writes the stored sequences as FASTA text.
+/// Without a warning it is the refusal alone.
 #[test]
 fn a_refusal_of_a_strategy_comes_after_the_imports_warnings_as_the_command_line_writes_it() {
     let error_of = |argv: &[&str], strategy: &[u8]| {
@@ -258,7 +259,7 @@ fn a_refusal_of_a_strategy_comes_after_the_imports_warnings_as_the_command_line_
     let imported_id = edited_strategy("local str \"Subject_1\"", "giim { id 5 }");
     for (strategy, says) in [
         (strategy_bytes(), "a search strategy of blastp"),
-        (imported_id, "a Geninfo import id"),
+        (imported_id, "a giim Seq-id"),
     ] {
         let alone = error_of(&["-parse_deflines"], &strategy);
         assert!(alone.contains(says), "{alone}");

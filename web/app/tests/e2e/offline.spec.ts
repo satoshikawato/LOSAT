@@ -342,7 +342,8 @@ test('each step of an update is told once and keeps the focus; Cancel and a fail
   await fits(page);
 
   await pressEnter(page, 'update');
-  await expect(notice(page)).toContainText(/Downloading .+ of .+…/);
+  // The files that both releases have, the engine among them, are copied before the first byte arrives.
+  await expect(notice(page)).toContainText(/Downloading .+ of .+…/, { timeout: KEEP_MS });
   await expect.poll(() => focused(page)).toBe('update-cancel');
   await fits(page);
   await page.keyboard.press('Enter');
@@ -502,17 +503,11 @@ test('the emergency service worker of web/deploy opens the page of the site agai
   expect(await releaseOf(page)).toBeUndefined();
   await search(page, 1);
   // Where there is nothing to remove it does not install, so that a page does not take it for the real one.
-  const installed = await page.evaluate(async (path) => {
+  const refused = await page.evaluateHandle(async (path) => {
     const { installing, waiting, active } = await navigator.serviceWorker.register(path);
-    const worker = installing ?? waiting ?? active;
-    if (worker !== null) await new Promise<void>((resolve) => {
-      const settled = () => void (['activated', 'redundant'].includes(worker.state) && resolve());
-      worker.addEventListener('statechange', settled);
-      settled();
-    });
-    return worker?.state ?? 'redundant';
+    return installing ?? waiting ?? active;
   }, SERVICE_WORKER_PATH);
-  expect(installed).toBe('redundant');
+  await expect.poll(() => refused.evaluate((worker) => worker?.state ?? 'redundant')).toBe('redundant');
 
   site.instead.clear();
   site.dist = next;

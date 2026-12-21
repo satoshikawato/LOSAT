@@ -410,8 +410,8 @@ export function formParameters(
 
 /**
  * The fields of the form whose values differ from the defaults ("♦"), at one place of the
- * screen ("(n changed)") or, without `placement`, at all of them: the parameters of the argv, without the `together` options written
- * at their defaults.
+ * screen ("(n changed)") or, without `placement`, at all of them: the parameters of the argv,
+ * without the `together` options written at their defaults.
  */
 export function changedFields(program: ProgramDescriptor, values: FormValues, options: readonly EngineOption[] | undefined, placement?: SectionPlacement): number {
   return describedSections(program, options)

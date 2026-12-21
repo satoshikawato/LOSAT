@@ -944,8 +944,8 @@ export class ReactorAbi {
 
   /**
    * The stream 2 response of the last call. The adapter sends every stream in chunks of
-   * at most 1 MiB (ABI v2 §5), so a large response (the *describe* of a program) arrives in several `emit` calls; the records of
-   * an input come on stream 16, not here. A response that the browser cannot hold is an EngineAllocationError. So is one longer
+   * at most 1 MiB (ABI v2 §5), so a response longer than that arrives in several `emit` calls, joined here; the records of an
+   * input come on stream 16, not here. A response that the browser cannot hold is an EngineAllocationError. So is one longer
    * than a string of the browser may be (Chromium: 536,870,888 characters; Firefox: about 2^30): Chromium's decoder gives an
    * empty text for it, Firefox's throws.
    */

@@ -1,7 +1,7 @@
 // The index scan of the adapter's serial reactor (ABI v2 `scan_begin` / `scan_chunk` /
 // `scan_end`, docs/web/abi_v2.md §4, §9; plan TD-8): the RecordScanner of the Data worker.
-// The response is the *scan* JSON as the adapter writes it, and a failure is the parser's
-// error text.
+// The response is the input's records as columns (RecordColumns, from stream 16) and the reader's error of the scan JSON
+// (`reader_error`; its `record_count` checks the columns), and a failure is the parser's error text.
 //
 // Each scan runs on an instance of its own, dropped when it ends, as each inflation and each check does (inflater.ts,
 // checker.ts). On one instance the scans that run together shared its 4 GiB: an input of too many records stopped the instance
@@ -19,12 +19,13 @@ import { Places } from './places.js';
  * fewer than MAX_SCANS are read (line WPUB, 2026-12-22, rule of 2026-11-05: memory is not bought with time; 2 at once was
  * rejected, under which an input pasted beside 2 long reads waited for one of them to end).
  *
- * Memory: an ordinary input's instance stays at a few MiB (3.9 MiB at its start, and about 330 bytes a record). In the worst
- * case, an input of millions of records, a scan holds its instance's 4 GiB and the copies of its answer: its records as columns
- * (stream 16, ABI version 22; @@MEASURE@@ bytes a record), each column joined once from its frames, and no text of the whole
- * answer (line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22; before it, about 1 GB of copies in Chromium and 2 to 3 GB in
- * Firefox and WebKit). MAX_SCANS such inputs read at once hold MAX_SCANS times as much (on one shared instance, which the
- * scans had before, 4 GiB in all).
+ * Memory: an ordinary input's instance stays at a few MiB: 3.9 MiB at its start, and about 166 bytes a record at the end of its
+ * scan (Node, the serial reactor, 500,000 reads of 150 nt given in chunks of 8 MiB; 556 bytes a record before this item, when the
+ * scan JSON held the records). In the worst case, an input of millions of records, a scan holds its instance's 4 GiB and the
+ * copies of its answer: its records as columns (stream 16, ABI version 22; about 84 bytes a record of frames for those reads),
+ * each column joined once from its frames, and no text of the whole answer (line WPUB-DB-READ, item WPUB-DBREAD-COLS,
+ * 2026-12-22; before it, about 1 GB of copies in Chromium and 2 to 3 GB in Firefox and WebKit). MAX_SCANS such inputs read at
+ * once hold MAX_SCANS times as much (on one shared instance, which the scans had before, 4 GiB in all).
  */
 export const MAX_SCANS = 8;
 

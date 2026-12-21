@@ -1,0 +1,235 @@
+// "Save settings", "Load settings…" and "Edit Search" (line WPUB, S15B; REQ-15) through the real application: the search
+// conditions of the form as a file, those of a file back in a new tab, a file that is not one, and a run's search back in the
+// form with its inputs. The tests run with the FakeEngine build and with the engine build (LOSAT_WEB_REACTORS).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, type Page } from '@playwright/test';
+import { axeViolations } from './support/axe';
+import { REPOSITORY } from './support/harness-server';
+import { described, openFiles, openParameters, openSearch, paste, pickRun, program, settled, submit, task, waitStatus } from './support/search';
+import { test } from './support/test';
+
+/** A folder for the pictures of the screens; none are taken without it. */
+const SCREENS = process.env['LOSAT_WEB_SCREENS'];
+
+const QUERY = '>q1 first\nTTGACCGATCAAGGCATTCGGATCCATGCAAGTTCGACCTGAAGTCCATTGACGGTACCA\n>q2 second\nGGCATTCGGATCCATGCAAGTTCGACCTGAAG\n';
+const SUBJECT = '>s1\nACGTTTGACCGATCAAGGCATTCGGATCCATGCAAGTTCGACCTGAAGTCCATTGACGGTACCATTGG\n';
+const PROTEIN_QUERY = '>p1\nTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV\n';
+const DATABASE = 'cpXg';
+const DATABASE_FILES = ['phr', 'pin', 'psq', 'pdb', 'pog', 'pos', 'pot', 'ptf', 'pto'].map((extension) => ({
+  name: `${DATABASE}.${extension}`,
+  mimeType: 'application/octet-stream',
+  buffer: readFileSync(join(REPOSITORY, 'LOSAT/tests/db_search/multidb', `${DATABASE}.${extension}`)),
+}));
+
+test.setTimeout(300_000);
+
+const message = (page: Page) => page.getByTestId('settings-message');
+
+async function saveSettings(page: Page): Promise<{ name: string; bytes: Buffer }> {
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('settings-save').click()]);
+  return { name: download.suggestedFilename(), bytes: readFileSync((await download.path())!) };
+}
+
+async function loadSettings(page: Page, name: string, content: string | Buffer): Promise<void> {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('settings-load').click()]);
+  await chooser.setFiles({ name, mimeType: 'application/json', buffer: Buffer.from(content) });
+}
+
+/** A settings file with these fields in place of a saved one's. */
+const settingsText = (fields: Record<string, unknown>): string =>
+  JSON.stringify({ format: 'LOSAT Web search settings', schema: 1, program: 'blastn', options: [], threads: 'auto', ...fields });
+
+/** The run's options as the results page shows them. */
+async function runOptions(page: Page, run: number): Promise<string> {
+  await pickRun(page, run);
+  return ((await page.getByTestId('results-run-options').textContent()) ?? '').replace(/\s+/g, ' ').trim();
+}
+
+async function editSearch(page: Page, run: number): Promise<void> {
+  await pickRun(page, run);
+  await page.getByTestId('results-edit-search').click();
+  await expect(page.getByTestId('tab-search')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('tab-search')).toBeFocused();
+}
+
+/** The page at 1280 and 390 px: no wider than the window, nothing for axe; a picture where LOSAT_WEB_SCREENS names a folder. */
+async function look(page: Page, name: string, target: string): Promise<void> {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width} px`).toBeLessThanOrEqual(0);
+    expect(await axeViolations(page, ['main']), `axe: ${name} at ${width} px`).toEqual([]);
+    if (SCREENS !== undefined) {
+      await page.getByTestId(target).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(SCREENS, `${name}-${width}.png`) });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
+
+test('Save settings writes a file without the inputs; Load settings gives the same search in a new tab', async ({ page, context }) => {
+  await openSearch(page);
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', SUBJECT);
+  await task(page, 'blastn');
+  await page.getByTestId('threads').selectOption('1');
+  await openParameters(page);
+  await page.getByTestId('param-evalue').fill('1e-3');
+  await page.getByTestId('param-word_size').selectOption('7');
+  await look(page, 'form', 'settings-save');
+  const { name, bytes } = await saveSettings(page);
+  expect(name).toBe('losat-settings-blastn.json');
+  const saved = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
+  expect(saved).toMatchObject({ format: 'LOSAT Web search settings', schema: 1, program: 'blastn', threads: 1 });
+  expect(saved.options).toEqual(expect.arrayContaining(['-task', 'blastn', '-evalue', '1e-3', '-word_size', '7']));
+  expect(bytes.toString('utf8')).not.toMatch(/TTGACCGATC|q1|-query|-subject/);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  const options = await runOptions(page, 1);
+
+  const other = await context.newPage();
+  await openSearch(other);
+  await program(other, 'blastp');
+  await openParameters(other);
+  await loadSettings(other, name, bytes);
+  await expect(message(other)).toHaveText(`Loaded ${name}.`);
+  await expect(message(other)).toHaveAttribute('data-kind', 'info');
+  await expect(other.getByTestId('announce-status')).toHaveText(`Loaded ${name}.`);
+  await expect(other.getByTestId('program-blastn')).toBeChecked();
+  await expect(other.getByTestId('param-task-blastn')).toBeChecked();
+  await expect(other.getByTestId('param-evalue')).toHaveValue('1e-3');
+  await expect(other.getByTestId('threads')).toHaveValue('1');
+  await paste(other, 'query', QUERY);
+  await paste(other, 'subject', SUBJECT);
+  await submit(other);
+  await waitStatus(other, 1, 'completed');
+  expect(await runOptions(other, 1)).toBe(options);
+  // A search that was started ends what was said of the file.
+  await other.getByTestId('tab-search').click();
+  await expect(message(other)).toHaveCount(0);
+});
+
+test('Load settings names each option that the form did not take, and refuses a file that is not one without a change', async ({ page }) => {
+  await openSearch(page);
+  await paste(page, 'query', QUERY);
+  await openParameters(page);
+  await loadSettings(page, 'other.json', settingsText({ options: ['-evalue', '0.5', '-query_loc', '5-900', '-no_such_option', 'x'] }));
+  await expect(message(page)).toHaveAttribute('data-kind', 'partial');
+  await expect(message(page)).toContainText('Loaded other.json.');
+  await expect(message(page)).toContainText('Not applied:');
+  await expect(page.getByTestId('settings-not-applied')).toContainText('-query_loc 5-900 (');
+  await expect(page.getByTestId('param-evalue')).toHaveValue('0.5');
+  await expect(page.getByTestId('query-source-0')).toBeVisible();
+  await look(page, 'not-applied', 'settings-message');
+
+  for (const [name, content, why] of [
+    ['notes.txt', 'my notes', 'It is not a LOSAT Web settings file: it is not JSON.'],
+    ['newer.json', settingsText({ schema: 2 }), 'A newer LOSAT Web saved it: its "schema" is 2, and this one reads 1.'],
+    ['blastz.json', settingsText({ program: 'blastz' }), '"program" must be one of '],
+  ] as const) {
+    await loadSettings(page, name, content);
+    await expect(message(page)).toHaveAttribute('data-kind', 'error');
+    await expect(message(page)).toContainText(`${name} was not loaded. ${why}`);
+    await expect(page.getByTestId('announce-alert')).toContainText(`${name} was not loaded. ${why}`);
+    await expect(page.getByTestId('param-evalue')).toHaveValue('0.5');
+  }
+  await look(page, 'refused', 'settings-message');
+});
+
+test('Edit Search gives a FASTA run back to the form, with the inputs that the form no longer has', async ({ page }) => {
+  await openSearch(page);
+  await openFiles(page, 'query', [{ name: 'reads.fna', text: QUERY }]);
+  await openFiles(page, 'subject', [{ name: 'genome.fna', text: SUBJECT }]);
+  await page.getByTestId('job-title').fill('First look');
+  await task(page, 'dc-megablast');
+  await openParameters(page);
+  await page.getByTestId('param-evalue').fill('0.01');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  const options = await runOptions(page, 1);
+  await look(page, 'results', 'results-edit-search');
+
+  // Another search in the form: other inputs, another mode.
+  await page.getByTestId('tab-search').click();
+  for (const role of ['query', 'subject']) await page.getByTestId(`${role}-source-0-remove`).click();
+  await program(page, 'blastp');
+  await paste(page, 'query', PROTEIN_QUERY);
+  await page.getByTestId('job-title').fill('Other');
+
+  await editSearch(page, 1);
+  await expect(page.getByTestId('program-blastn')).toBeChecked();
+  await described(page);
+  await expect(page.getByTestId('job-title')).toHaveValue('First look');
+  await expect(page.getByTestId('param-task-dc-megablast')).toBeChecked();
+  await expect(page.getByTestId('param-evalue')).toHaveValue('0.01');
+  await settled(page, 'query');
+  await settled(page, 'subject');
+  await expect(page.getByTestId('query-source-0')).toContainText('reads.fna');
+  await expect(page.getByTestId('subject-source-0')).toContainText('genome.fna');
+  await expect(page.getByTestId('query-source-1')).toHaveCount(0);
+  await expect(message(page)).toHaveCount(0);
+  await look(page, 'edited', 'program-tabs');
+
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  expect(await runOptions(page, 2)).toBe(options);
+});
+
+test('Edit Search of a -db run asks for the database that the form no longer has', async ({ page }) => {
+  await openSearch(page);
+  await program(page, 'blastp');
+  await paste(page, 'query', PROTEIN_QUERY);
+  await page.getByTestId('subject-source-database').check();
+  await page.getByTestId('subject-db-files-input').setInputFiles(DATABASE_FILES);
+  await expect(page.getByTestId('subject-db-selected')).toContainText(DATABASE);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+
+  // The form still has it: nothing to say.
+  await editSearch(page, 1);
+  await expect(page.getByTestId('subject-db-selected')).toContainText(DATABASE);
+  await expect(message(page)).toHaveCount(0);
+
+  await page.getByTestId('subject-db-clear').click();
+  await editSearch(page, 1);
+  await expect(message(page)).toHaveText(`Loaded Run 1. Choose the database ${DATABASE} again.`);
+  await expect(message(page)).toHaveAttribute('data-from', 'run');
+  await expect(message(page)).toBeInViewport();
+  await expect(page.getByTestId('subject-db-reload')).toContainText(`Previous database: ${DATABASE}.`);
+  await look(page, 'database-again', 'settings-message');
+  await page.getByTestId('run-losat').click();
+  await expect(page.getByTestId('search-message')).toBeVisible();
+  await expect(message(page)).toBeVisible();
+  await page.getByTestId('subject-db-files-input').setInputFiles(DATABASE_FILES);
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+});
+
+test('Edit Search of a PSI-BLAST run from an alignment asks for the alignment that the form no longer has', async ({ page }) => {
+  const alignment = { name: 'seed.aln', mimeType: 'text/plain', buffer: readFileSync(join(REPOSITORY, 'LOSAT/tests/fixtures/msa/ps6_b_db_0.aln')) };
+  await openSearch(page);
+  await program(page, 'psiblast');
+  await page.getByTestId('query-source-msa').check();
+  await page.getByTestId('query-file-input').setInputFiles(alignment);
+  await paste(page, 'subject', PROTEIN_QUERY);
+  await openParameters(page);
+  await page.getByTestId('param-num_iterations').fill('2');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  const options = await runOptions(page, 1);
+
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('query-file-remove').click();
+  await program(page, 'blastn');
+  await editSearch(page, 1);
+  await expect(message(page)).toHaveText('Loaded Run 1. Choose the query file seed.aln again.');
+  await expect(page.getByTestId('param-task-psiblast')).toBeChecked();
+  await expect(page.getByTestId('query-source-msa')).toBeChecked();
+  await expect(page.getByTestId('param-num_iterations')).toHaveValue('2');
+  await settled(page, 'subject');
+  await look(page, 'alignment-again', 'settings-message');
+  await page.getByTestId('query-file-input').setInputFiles(alignment);
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  expect(await runOptions(page, 2)).toBe(options);
+});

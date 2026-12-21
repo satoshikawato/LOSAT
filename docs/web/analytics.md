@@ -61,10 +61,26 @@ does, its event gets the 404 of a path that is no file, and nothing is counted.
 - A refusal, also one that withdraws a consent, replaces the stored text and with it the client ID;
   nothing more is sent. A new consent makes a new client ID.
 - When the browser cannot store the choice (storage disabled or full, some private windows), nothing is
-  sent, the page can say so, and the next visit asks again.
+  sent, the footer says so, and the next visit asks again.
 
-The parts of the page that ask and that show the choice are not in the site yet. Until they are, no
-build sends anything, with or without the variable.
+## Where the page asks
+
+- **The notice**, above the tabs, until the visitor answers. It reads: "May LOSAT count your visits? If you
+  allow it, each time you open this page it sends three things through this site to Google Analytics: that
+  the page was opened, its version, and a random number that this browser keeps, so that your visits count
+  as those of one visitor." and "Your inputs, your results and the names of your files are never sent with
+  them. You can change your answer at any time under "Usage statistics" at the bottom of this page.", with
+  the buttons "Allow" and "Do not allow". It stands in the page's flow, covers nothing and takes no focus.
+- **The footer**, only after an answer: "Usage statistics: on" or "Usage statistics: off". Opened, it shows
+  the same question, text and buttons (without "You can change your answer ..."), so that the answer can be
+  changed at any time. A screen reader is told the footer's line after each answer.
+- **Other tabs** follow: an answer given in one tab (the browser's `storage` event) holds in the others,
+  and "Allow" in a second tab makes no second client ID.
+- **When the browser cannot keep the answer**, the footer reads "Usage statistics: off. This browser could
+  not keep your answer, so LOSAT will ask again at your next visit."
+- A build without the tag shows none of this: no notice, no footer line.
+
+The words are in [`web/app/src/ui/analytics-text.ts`](../../web/app/src/ui/analytics-text.ts).
 
 ## The visit counter
 
@@ -165,7 +181,8 @@ Realtime report may not count every user. Visitors who do not allow it are not c
 | The event, the stored choice | `web/app/src/domain/analytics.ts` |
 | When the page asks and sends | `web/app/src/application/analytics.ts` |
 | Storage, the tags of the page, the request | `web/app/src/infra/browser/analytics.ts` (port: `web/app/src/ports/analytics.ts`) |
+| The notice, the footer's setting, their question and words | `web/app/src/ui/AnalyticsConsent.vue`, `AnalyticsSetting.vue`, `AnalyticsChoice.vue`, `analytics-text.ts` |
 | The tag of a build | `web/app/build/analytics.ts` |
 | The visit counter | `web/visit/worker.ts`, `web/visit/wrangler.json` |
 | The check of the live route | `web/tools/check_visit_counter.mjs` |
-| Tests | `web/app/tests/unit/analytics.test.ts`, `analytics-build.test.ts`, `visit-worker.test.ts`; `web/tools/test_web_deploy_tools.js` |
+| Tests | `web/app/tests/unit/analytics.test.ts`, `analytics-build.test.ts`, `visit-worker.test.ts`; `web/app/tests/e2e/analytics.spec.ts`; `web/tools/test_web_deploy_tools.js` |

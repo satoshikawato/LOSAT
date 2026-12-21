@@ -37,6 +37,9 @@ function start(): { loader: FakeLoader; loading: Promise<unknown> } {
   return { loader, loading };
 }
 
+/** Lets every promise that can settle now settle. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 describe('the module loader', () => {
   it('asks its worker for the asset and gives the compiled module, then ends the worker', async () => {
     const { loader, loading } = start();
@@ -104,6 +107,52 @@ describe('the module loader', () => {
     expect((error as Error).message).toBe(NOT_STARTED);
     expect(prevented).toBe(true);
     expect(loader.terminated).toBe(true);
+  });
+
+  it('starts a loader only once the script of the one before it runs, and at once when none is starting', async () => {
+    const first = start();
+    const second = new FakeLoader();
+    const third = new FakeLoader();
+    const created: string[] = [];
+    const next = (name: string, loader: FakeLoader) =>
+      loadInWorker(ASSET, NOT_STARTED, () => {
+        created.push(name);
+        return loader as unknown as Worker;
+      });
+    const loading = [next('second', second), next('third', third)];
+    await settled();
+    expect(created).toEqual([]);
+    // The first one still loads its module.
+    first.loader.answer({ type: 'started' });
+    await settled();
+    expect(created).toEqual(['second']);
+    expect(first.loader.terminated).toBe(false);
+    expect(second.posted).toEqual([{ asset: ASSET }]);
+    // A script that cannot be loaded holds no other loader back.
+    second.onerror?.({ preventDefault: () => undefined } as unknown as ErrorEvent);
+    await expect(loading[0]).rejects.toThrow(NOT_STARTED);
+    await settled();
+    expect(created).toEqual(['second', 'third']);
+    third.answer({ type: 'started' });
+    third.answer({ type: 'checked' });
+    await expect(loading[1]).resolves.toEqual({ asset: ASSET });
+    first.loader.answer({ type: 'checked' });
+    await expect(first.loading).resolves.toEqual({ asset: ASSET });
+    const last = start();
+    expect(last.loader.posted).toEqual([{ asset: ASSET }]);
+    last.loader.answer({ type: 'checked' });
+    await last.loading;
+  });
+
+  it('holds no loader back when the worker of the one before it cannot be created', async () => {
+    const refused = loadInWorker(ASSET, NOT_STARTED, () => {
+      throw new DOMException('refused', 'SecurityError');
+    });
+    const { loader, loading } = start();
+    await expect(refused).rejects.toThrow('refused');
+    await settled();
+    loader.answer({ type: 'checked' });
+    await expect(loading).resolves.toEqual({ asset: ASSET });
   });
 
   it('fails with the reason when its worker cannot be created', async () => {

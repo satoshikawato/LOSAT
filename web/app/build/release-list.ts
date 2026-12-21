@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RELEASE_FORMAT, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type HeaderRule, type Release, type ReleaseFile } from '../src/domain/release.ts';
-import { parseHeadersFile } from './headers.ts';
+import { headerRuleErrors, parseHeadersFile } from './headers.ts';
 
 const INDEX = 'index.html';
 const LIST = RELEASE_LIST_PATH.slice(1);
@@ -102,8 +102,8 @@ function isObject<T>(value: T): value is T & object {
 
 /**
  * What is wrong with the release of the site in `dist` (nothing: []): release.json lists exactly the site's files but
- * those of OUTSIDE_THE_LIST, each with its SHA-256 and size, and the rules of its `_headers`, and its id is the one that
- * follows from them and that index.html names.
+ * those of OUTSIDE_THE_LIST, each with its SHA-256 and size, and the rules of its `_headers`, which a kept page can read
+ * (headerRuleErrors), and its id is the one that follows from them and that index.html names.
  */
 export function releaseErrors(dist: string): string[] {
   const path = join(dist, LIST);
@@ -141,6 +141,7 @@ export function releaseErrors(dist: string): string[] {
   } catch (error) {
     return [...errors, `${HEADERS} cannot be read: ${String(error)}`];
   }
+  errors.push(...headerRuleErrors(headers));
   if (JSON.stringify(release.headers) !== JSON.stringify(headers)) errors.push(`${LIST} has other headers than ${HEADERS}`);
 
   const index = join(dist, INDEX);

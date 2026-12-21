@@ -9,11 +9,23 @@ self.addEventListener('install', (event) => {
   else self.skipWaiting();
 });
 
+/** How long the browser may take to delete what it keeps. */
+const DELETE_MS = 10_000;
+
+async function deleteKept() {
+  await Promise.allSettled((await caches.keys()).map((name) => caches.delete(name)));
+}
+
+// Storage that is broken can be why this script is needed, so the service worker goes whether or not the browser deletes
+// what it keeps, or even answers.
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      for (const name of await caches.keys()) await caches.delete(name);
-      await self.registration.unregister();
+      try {
+        await Promise.race([deleteKept(), new Promise((resolve) => setTimeout(resolve, DELETE_MS))]);
+      } finally {
+        await self.registration.unregister();
+      }
     })(),
   );
 });

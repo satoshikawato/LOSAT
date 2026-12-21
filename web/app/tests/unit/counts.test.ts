@@ -1113,6 +1113,21 @@ describe('CountsLoader', () => {
     expect(await loader.savedPart(HUMAN)).toBe(false);
   });
 
+  it('says that a part of a stopped download is saved when the download of another ID shows its line before the read-back', async () => {
+    const { loader, startAndStop } = setupStoppedDownload();
+    loader.refresh(HUMAN);
+    await loader.idle();
+    const release = await startAndStop();
+    const mouse = 10090;
+    loader.download(mouse);
+    expect(loader.state.get().load?.taxid).toBe(mouse);
+    const asked = loader.savedPart(HUMAN);
+    release();
+    expect(await asked).toBe(true);
+    await loader.idle();
+    expect(loader.state.get().saved[HUMAN]).toMatchObject({ complete: false, savedBytes: 5000 });
+  });
+
   it('takes the line away at once on Cancel while the download still looks for the saved copy, and sends nothing', async () => {
     const { loader, store, downloader } = setup();
     loader.refresh(HUMAN);

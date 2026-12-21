@@ -133,6 +133,11 @@ export class CountsLoader {
   private readonly deleting = new Map<number, Promise<unknown>>();
   /** Active writes in this tab, keyed by taxonomy ID: 'save' from writeMade begin to end, 'download' from load start to end. */
   private readonly writing = new Map<number, ActiveWrite>();
+  /**
+   * The latest download of each taxonomy ID until it has ended: one that was stopped lets go of `writing` before it reads back
+   * what it saved, and `savedPart` waits for that read.
+   */
+  private readonly downloads = new Map<number, { readonly op: AbortController; readonly done: Promise<void> }>();
   /** The files that this tab holds and the browser does not keep. */
   private readonly local = new Map<number, { readonly copy: CountsCopy; readonly file: File }>();
   /** The number of the latest read of the list (reloadList): an earlier read that ends later is dropped. */
@@ -234,6 +239,11 @@ export class CountsLoader {
       }
     })();
     this.writing.set(taxid, { kind: 'download', op: controller, done });
+    this.downloads.set(taxid, { op: controller, done });
+    const over = () => {
+      if (this.downloads.get(taxid)?.op === controller) this.downloads.delete(taxid);
+    };
+    void done.then(over, over);
     this.track(done);
   }
 
@@ -266,18 +276,13 @@ export class CountsLoader {
     return load === undefined || load.stopped === true || load.progress.state === 'failed' ? undefined : load.taxid;
   }
 
-  /** Whether a part of a taxonomy ID's file is saved, for "Continue": known once a download of it that was stopped has read it back. */
+  /**
+   * Whether a part of a taxonomy ID's file is saved, for "Continue": known once a download of it that was stopped has read it
+   * back, also when another ID's download shows its line by then.
+   */
   async savedPart(taxid: number): Promise<boolean> {
-    const reads = ({ load }: CountsState) => load?.taxid === taxid && load.stopped === true;
-    if (reads(this.state.get())) {
-      await new Promise<void>((resolve) => {
-        const stop = this.state.subscribe((state) => {
-          if (reads(state)) return;
-          stop();
-          resolve();
-        });
-      });
-    }
+    const download = this.downloads.get(taxid);
+    if (download?.op.signal.aborted === true) await download.done.catch(() => undefined);
     const copy = this.state.get().saved[taxid];
     return copy !== undefined && copy !== null && !copy.complete && copy.savedBytes > 0;
   }

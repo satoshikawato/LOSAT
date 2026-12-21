@@ -1480,7 +1480,7 @@ def _fig3_query_panel(fig: plt.Figure, rect_t: list[float], rect_r: list[float],
     ax_r.set_ylabel("Peak memory", fontsize=7.4, color=theme["ink2"])
     r0 = rows[0]
     ax_r.set_xlabel(f"Query sequences ({fmt_count(min(qs))}\u2013{fmt_count(max(qs))}, nested; log)", fontsize=7.6, color=theme["ink2"])
-    add_panel(ax_t, letter, f"Query volume: {r0['series_label']}", theme, y=1.06, sub=f"{r0['threads']} threads, warm")
+    add_panel(ax_t, letter, f"Query volume: {r0['series_label']}", theme, y=1.06, sub=f"{r0['threads']} threads, warm cache")
 
 
 def _fig3_thread_grid(n: int) -> tuple[int, int]:
@@ -1718,7 +1718,7 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     add_panel(ax_b, "b", "Database size \u2192 wall time", theme, y=1.04, sub="label at line end: LOSAT N\u00d7 faster")
     if cold:
         ctxt = "Cold cache, BLAST+ vs LOSAT:\n" + "\n".join(
-            f"{r['label']}{'*' if r['anchor'] == 'yes' else ''}: {fmt_sec(float(r['ncbi_wall_s']))} vs {fmt_sec(float(r['losat_wall_s']))} "
+            f"{r['label'].removesuffix(' (cold)')}{'*' if r['anchor'] == 'yes' else ''}: {fmt_sec(float(r['ncbi_wall_s']))} vs {fmt_sec(float(r['losat_wall_s']))} "
             f"({fmt_fold(float(r['ncbi_wall_s']) / float(r['losat_wall_s']))} faster)" for r in cold)
         ax_b.text(0.015, 0.965, ctxt, transform=ax_b.transAxes, ha="left", va="top", fontsize=6.7, color=theme["ink2"], linespacing=1.3,
                   bbox=dict(boxstyle="round,pad=0.25", facecolor=theme["surface"], edgecolor=theme["grid"], lw=0.6))
@@ -1747,7 +1747,7 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ax.set_facecolor(theme["surface"])
             ax.set_xticks([])
             ax.set_yticks([])
-            ax.text(0.5, 0.5, "no complete thread series in this snapshot", transform=ax.transAxes, ha="center", va="center",
+            ax.text(0.5, 0.5, "no complete thread series in these data", transform=ax.transAxes, ha="center", va="center",
                     fontsize=8.4, style="italic", color=theme["muted"])
             add_panel(ax, letter, f"Threads \u2192 {what}", theme, y=1.04)
 

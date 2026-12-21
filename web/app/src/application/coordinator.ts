@@ -25,11 +25,13 @@ import {
   type RunOutput,
   type SequenceKind,
   type StoredOutput,
+  toError,
   type ToolDescription,
 } from 'losat/domain';
 import {
   isUnavailable,
   RunCancelledError,
+  RunFileChangedError,
   runFilesOf,
   runOutputFailedOf,
   type EngineGateway,
@@ -45,6 +47,7 @@ import {
   type ValidationResult,
 } from 'losat/ports';
 import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv } from '../domain/argv';
+import { ChangedFileError, type FileAsRead } from '../domain/chosen-file';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
 import {
   archiveFileName,
@@ -148,6 +151,11 @@ export interface SearchRequest {
 export interface ToolDirectoryFile {
   readonly name: string;
   readonly file: Blob;
+  /**
+   * The user's `file` as the page read it, for a run that must be one of those bytes: a file that changed fails the run
+   * (domain/chosen-file.ts). Absent for a file that the engine reads as the browser gives it.
+   */
+  readonly asRead?: FileAsRead;
   readonly origin: ToolFileOrigin;
 }
 
@@ -398,6 +406,11 @@ export class Coordinator {
   private readonly outfmtsAsked = new Map<ProgramId, Promise<ProgramOutfmts | undefined>>();
   /** Working directory files held for queued/running tool runs; cleared when the run finishes or is cancelled. */
   private readonly toolDirectories = new Map<string, readonly DirectoryFile[]>();
+  /**
+   * The checks of each queued or running run that uses files read before (domain/chosen-file.ts): that they still are what was
+   * read. They start at the run's turn (`checkFilesOf`), and run beside it.
+   */
+  private readonly fileChecks = new Map<string, readonly FileCheck[]>();
   /** The database of each completed makeblastdb run handed over (`madeDatabase`), by run: its Files, read once. */
   private readonly madeDatabases = new Map<string, Promise<MadeDatabase>>();
   /** The releases of the saved-counts locks that each queued or running run holds (holdCounts), by run. */
@@ -407,8 +420,8 @@ export class Coordinator {
   private started: string | undefined;
   /**
    * Ends the active run's wait for the staging of its outputs, for its search or for the commit of its results with an
-   * error: a cancel while it is preparing or its results are organized (cancel), or the end of the Data worker
-   * (dataWorkerEnded).
+   * error: a cancel while it is preparing or its results are organized (cancel), or the end of the Data worker or a
+   * changed file (failActive).
    */
   private stopActive: ((error: Error) => void) | undefined;
   private toolAbort: AbortController | undefined;
@@ -475,12 +488,13 @@ export class Coordinator {
     // the new run enters the shared queue (`Waiting for run N`) instead of blocking on the worker.
     const validateNow = this.active === undefined;
     for (const request of requests) {
-      const directory: DirectoryFile[] = request.directory.map((entry) => ({ name: entry.name, file: entry.file }));
+      const directory: DirectoryFile[] = request.directory.map(({ name, file, asRead }) => ({ name, file, ...(asRead === undefined ? {} : { blocks: asRead.blocks }) }));
       if (validateNow) {
         let verdict: ToolValidation;
         try {
           verdict = await this.deps.engine.validateTool(request.argv, { directory });
         } catch (error) {
+          if (error instanceof RunFileChangedError) return { ok: false, reason: 'argv', message: changedFile(error).message };
           return uncheckedOptions(error);
         }
         if (!verdict.ok) return { ok: false, reason: 'argv', message: verdict.message };
@@ -525,6 +539,8 @@ export class Coordinator {
       const tokens = requests[index]!.sessionTokens;
       if (tokens !== undefined && tokens.length > 0) this.deps.sessionFiles?.set(`run:${snapshot.runId}`, tokens);
       this.toolDirectories.set(snapshot.runId, directories[index]!);
+      const read = requests[index]!.directory.flatMap(({ asRead }) => asRead ?? []);
+      if (read.length > 0) this.fileChecks.set(snapshot.runId, [() => this.deps.data.checkFiles(read)]);
       this.queue.push(snapshot.runId);
     }
     this.pump();
@@ -647,10 +663,13 @@ export class Coordinator {
     const snapshots: RunSnapshot[] = [];
     /** The bytes of the registry file of each snapshot, in their order. */
     const conffiles: Array<Blob | undefined> = [];
+    /** The checks of the files of each snapshot's inputs, in their order (`fileChecks`). */
+    const checks: Array<readonly FileCheck[]> = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
     for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
       let query: InputSnapshot;
       let subject: InputSnapshot;
+      const inputChecks: FileCheck[] = [];
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
       const reader = (role: 'query' | 'subject'): FastaReader => ({ program: request.program, role, dataLoaders, parseDeflines });
       try {
@@ -660,11 +679,11 @@ export class Coordinator {
         query =
           prints !== null || request.queryFile !== undefined
             ? await this.noInput(queryName)
-            : await this.snapshotInput('Query', request.query!, queryName, reader('query'), made);
+            : await this.snapshotInput('Query', request.query!, queryName, reader('query'), made, inputChecks);
         subject =
           prints !== null || request.database !== undefined
             ? await this.noInput(subjectName)
-            : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made);
+            : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made, inputChecks);
       } catch (error) {
         return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: failureText(error).message };
       }
@@ -705,6 +724,7 @@ export class Coordinator {
         }),
       );
       conffiles.push(conffile?.file);
+      checks.push(inputChecks);
     }
     const refused = await this.holdCounts(
       snapshots.flatMap((snapshot, index) => {
@@ -726,6 +746,7 @@ export class Coordinator {
       if (file !== undefined) this.conffiles.set(snapshot.runId, file);
       const directory = prepared[index]!.request.files;
       if (directory !== undefined && directory.length > 0) this.runDirectories.set(snapshot.runId, directory);
+      if (checks[index]!.length > 0) this.fileChecks.set(snapshot.runId, checks[index]!);
       this.queue.push(snapshot.runId);
     }
     this.pump();
@@ -753,6 +774,7 @@ export class Coordinator {
       this.conffiles.delete(runId);
       this.runDirectories.delete(runId);
       this.toolDirectories.delete(runId);
+      this.fileChecks.delete(runId);
       this.deps.sessionFiles?.release(`run:${runId}`);
       this.releaseCounts(runId);
       if (isToolRun(view)) {
@@ -775,12 +797,27 @@ export class Coordinator {
    * The runs queued behind it fail when they start, as each call of the Data worker fails at once.
    */
   private dataWorkerEnded(error: Error): void {
-    const runId = this.active;
-    if (runId === undefined) return;
+    if (this.active !== undefined) this.failActive(this.active, error);
+  }
+
+  /** Ends the active run `runId` with `error`, and its search. */
+  private failActive(runId: string, error: Error): void {
     // First the run's wait, so that it ends with this error rather than with the cancel of its search.
     this.stopActive?.(error);
     this.toolAbort?.abort();
     this.deps.engine.cancel(runId);
+  }
+
+  /**
+   * Starts the checks of the files of the active run `runId` (`fileChecks`) and gives their end, which the run waits for before
+   * it keeps what it made: a file that is no longer the one that was read fails the run at once.
+   */
+  private checkFilesOf(runId: string): Promise<unknown> {
+    const checked = Promise.all((this.fileChecks.get(runId) ?? []).map((check) => check()));
+    checked.catch((error: unknown) => {
+      if (this.active === runId) this.failActive(runId, toError(error));
+    });
+    return checked;
   }
 
   /**
@@ -1194,8 +1231,9 @@ export class Coordinator {
    * and files first become a source with a record table, which `made` lists to be dropped. The
    * run input of the same dataset revisions is built once and shared by the snapshots that
    * use it (a subject kept for many searches is held once), as long as the files on the disk
-   * are the ones that it was built of (`checkRunInput`); the revisions of text and files
-   * are never used again.
+   * are the ones that it was built of: the first block of each is read again now
+   * (`checkRunInput`), and what is left to read goes into `checks`, for the run (`fileChecks`).
+   * The revisions of text and files are never used again.
    */
   private async snapshotInput(
     role: string,
@@ -1203,6 +1241,7 @@ export class Coordinator {
     name: string,
     reader: FastaReader,
     made: Made,
+    checks: FileCheck[],
   ): Promise<InputSnapshot> {
     try {
       let runInput: Promise<RunInput>;
@@ -1220,13 +1259,9 @@ export class Coordinator {
           runInput = cached;
           // Its file can have changed since an earlier "Run LOSAT" read it; what this one read is read once.
           if (!made.runInputs.includes(key)) {
-            if (!made.checked.has(key)) made.checked.set(key, this.deps.data.checkRunInput(revisionIds));
-            try {
-              await made.checked.get(key);
-            } catch (error) {
-              this.runInputs.delete(key);
-              throw error;
-            }
+            if (!made.checked.has(key)) made.checked.set(key, this.recheck(key, revisionIds));
+            const rest = await made.checked.get(key);
+            if (rest !== undefined) checks.push(rest);
           }
         }
       } else {
@@ -1254,6 +1289,25 @@ export class Coordinator {
       if (isUnavailable(error)) throw error;
       throw new Error(`${role} FASTA: ${failureText(error).message}`, { cause: error });
     }
+  }
+
+  /**
+   * Reads the first block of each file of the kept run input `key` again, and gives the check of the rest, which the runs of one
+   * "Run LOSAT" share (it starts with the first of them); undefined where nothing is left. A run input whose file changed is not
+   * kept: the next "Run LOSAT" reads the file, and says so in the form.
+   */
+  private async recheck(key: string, revisionIds: readonly string[]): Promise<FileCheck | undefined> {
+    const orForget = async <T>(check: Promise<T>): Promise<T> => {
+      try {
+        return await check;
+      } catch (error) {
+        this.runInputs.delete(key);
+        throw error;
+      }
+    };
+    const files = await orForget(this.deps.data.checkRunInput(revisionIds));
+    let rest: Promise<void> | undefined;
+    return files.length === 0 ? undefined : () => (rest ??= orForget(this.deps.data.checkFiles(files)));
   }
 
   /**
@@ -1340,6 +1394,7 @@ export class Coordinator {
     stopped.catch(() => undefined);
     try {
       this.update(runId, { status: 'preparing', record: { startedAt } });
+      const checked = this.checkFilesOf(runId);
       // The run's outputs and its archive (runStreams).
       const output = await stageOutputs(this.deps.data.openRun(runId, runStreams(snapshot.argv)), stopped, () => this.deps.data.discardRun(runId));
       staged = true;
@@ -1360,11 +1415,14 @@ export class Coordinator {
         },
         output,
         (phase) => this.onPhase(runId, phase),
-      ).catch((error: unknown) => {
-        runFiles = runFilesOf(error);
-        outputFailed = runOutputFailedOf(error);
-        throw error;
-      });
+      )
+        // Also a search that failed waits: what it wrote before its error is kept (below).
+        .finally(() => checked)
+        .catch((error: unknown) => {
+          runFiles = runFilesOf(error);
+          outputFailed = runOutputFailedOf(error);
+          throw error;
+        });
       const runtime = await Promise.race([search, stopped]);
       runFiles = runtime.runFiles;
       if (stop !== undefined) throw stop;
@@ -1434,6 +1492,7 @@ export class Coordinator {
         this.conffiles.delete(runId);
         this.runDirectories.delete(runId);
       }
+      this.fileChecks.delete(runId);
       this.releaseCounts(runId);
       this.cancelRequested.delete(runId);
       this.active = undefined;
@@ -1508,6 +1567,7 @@ export class Coordinator {
       });
     } finally {
       this.toolDirectories.delete(runId);
+      this.fileChecks.delete(runId);
       this.deps.sessionFiles?.release(`run:${runId}`);
       this.releaseCounts(runId);
       this.cancelRequested.delete(runId);
@@ -1613,6 +1673,7 @@ export class Coordinator {
     let staged = false;
     let committing = false;
     let sink: ToolStorageSink | undefined;
+    const checked = this.checkFilesOf(id);
     try {
       // As a search's outputs: a stop ends the wait at once, and a run staged later is deleted.
       await stageOutputs(this.deps.data.openToolRun(id, madeFrom), stopped, () => this.deps.data.deleteRun(id));
@@ -1632,6 +1693,7 @@ export class Coordinator {
         signal: controller.signal,
       });
       const result = await Promise.race([runPromise, stopped]);
+      await Promise.race([checked, stopped]);
       if (stop !== undefined) throw stop;
       phase('finalizing');
       committing = true;
@@ -1646,7 +1708,7 @@ export class Coordinator {
       if (!committing) sink?.fail(error);
       // When committing is in progress, leave the port open so commit settles and its .then(deleteRun) removes the run.
       if (staged && !committing) void this.deps.data.deleteRun(id).catch(() => undefined);
-      throw error;
+      throw error instanceof RunFileChangedError ? changedFile(error) : error;
     } finally {
       this.stopActive = undefined;
       this.toolAbort = undefined;
@@ -1787,12 +1849,15 @@ interface Prepared {
   readonly parseDeflines: boolean;
 }
 
+/** Reads files again and rejects unless they are what was read of them (`DataGateway.checkFiles`). */
+type FileCheck = () => Promise<void>;
+
 /** What one enqueueAll made: sources of text and files, and the cached run inputs of dataset revisions. */
 interface Made {
   readonly sources: string[];
   readonly runInputs: string[];
-  /** The run inputs of earlier ones that it uses, each with the check that its files are the same still (`checkRunInput`). */
-  readonly checked: Map<string, Promise<void>>;
+  /** The run inputs of earlier ones that it uses, each with the check that its files are the same still (`recheck`). */
+  readonly checked: Map<string, Promise<FileCheck | undefined>>;
 }
 
 /**
@@ -1838,6 +1903,11 @@ type Refusal = Extract<Queued, { readonly ok: false }>;
 /** Why the engine could not check the options of a request. */
 function uncheckedOptions(error: unknown): Refusal {
   return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: `The options could not be checked: ${failureText(error).message}` };
+}
+
+/** The engine's refusal of a file that is no longer what the page read (`DirectoryFile.blocks`), said as the page says it. */
+function changedFile(error: RunFileChangedError): ChangedFileError {
+  return new ChangedFileError(error.fileName, 'card', { cause: error });
 }
 
 /** The refusal of a request for a part of LOSAT that is unavailable, said as the page says it; undefined for another failure. */

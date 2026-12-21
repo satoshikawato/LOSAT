@@ -33,6 +33,7 @@ import {
   type RecordScanner,
   type RunOutputSink,
 } from 'losat/ports';
+import type { FileAsRead } from '../../domain/chosen-file';
 import { includedRecords, normalizeExclusion, recordKey, type DatasetRecord, type DatasetRevision } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
@@ -250,10 +251,10 @@ export class DataService implements DataGateway {
 
   async addSource(given: File): Promise<SourceRef> {
     if (!(given instanceof Blob)) throw new TypeError('a source must be a File');
-    const own = new SourceFile(given, this.chunkBytes, this.deps.digest, true);
+    const own = new SourceFile(given, this.chunkBytes, true);
     const file = await inflateFile(given, this.deps.inflater, undefined, own.blocks());
     const sourceId = this.deps.newToken();
-    this.sources.set(sourceId, { given: own, read: file === given ? own : new SourceFile(file, this.chunkBytes, this.deps.digest, false) });
+    this.sources.set(sourceId, { given: own, read: file === given ? own : new SourceFile(file, this.chunkBytes, false) });
     return { sourceId, name: file.name, size: file.size };
   }
 
@@ -292,8 +293,13 @@ export class DataService implements DataGateway {
     };
   }
 
-  async checkRunInput(revisionIds: readonly string[]): Promise<void> {
-    for (const { file, ranges } of this.inputParts(revisionIds)) await file.unchanged(ranges);
+  async checkRunInput(revisionIds: readonly string[]): Promise<readonly FileAsRead[]> {
+    const rest: FileAsRead[] = [];
+    for (const { file, ranges } of this.inputParts(revisionIds)) {
+      const left = await file.checkStart(ranges);
+      if (left !== undefined) rest.push(left);
+    }
+    return rest;
   }
 
   /**
@@ -375,8 +381,14 @@ export class DataService implements DataGateway {
     return this.source(sourceId).read.head(maxBytes);
   }
 
-  async givenFile(sourceId: string): Promise<File> {
-    return this.source(sourceId).given.copy();
+  async givenFile(sourceId: string): Promise<FileAsRead> {
+    const { given } = this.source(sourceId);
+    await given.checkStart();
+    return given.asRead();
+  }
+
+  async checkFiles(files: readonly FileAsRead[]): Promise<void> {
+    for (const file of files) await SourceFile.of(file).unchanged(file.ranges);
   }
 
   // --- runs -----------------------------------------------------------------------------

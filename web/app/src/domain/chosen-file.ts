@@ -4,7 +4,11 @@
 // the same in each browser: they use what the page read of the file, or the whole file as it is now where the page read none of
 // it, else they stop with `changedFileMessage`. The files of a database (`-db`), a counts file of WindowMasker and the files of
 // the Tools pages are given to the engine as the browser gives them.
-import { failureText } from 'losat/domain';
+//
+// A FASTA file is told apart by the digests of its blocks (`FileAsRead`). When "Run LOSAT" or "Make database" uses it again, the
+// form reads its first block, and the rest is read beside the run, whose results are kept only after that (coordinator.ts):
+// a large file does not hold up the form.
+import { failureText, type FileBlocks } from 'losat/domain';
 import { formatBytes } from './units';
 
 /** What to do about a changed file, by where the form keeps it. */
@@ -27,6 +31,14 @@ export class ChangedFileError extends Error {
     super(changedFileMessage(name, chosenIn), options);
     this.name = 'ChangedFileError';
   }
+}
+
+/** A chosen file with what the page read of it: the digests of its blocks, by which a later reader tells that it changed. */
+export interface FileAsRead {
+  readonly file: File;
+  readonly blocks: FileBlocks;
+  /** The ranges of the file that are used, in its order; absent for the whole file. */
+  readonly ranges?: ReadonlyArray<readonly [number, number]>;
 }
 
 /**

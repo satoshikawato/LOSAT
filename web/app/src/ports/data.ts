@@ -7,6 +7,7 @@
 // to the Data worker itself (data-worker/gateway.ts).
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
 import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
+import type { FileAsRead } from '../domain/chosen-file';
 import type { DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import { withUnit } from '../domain/units';
@@ -38,7 +39,7 @@ export interface DatasetStore {
    * Keeps a reference to `file`. Its bytes are read when needed and are never copied into storage
    * (design §6.1). The file on the disk can change meanwhile: a later call that reads it and finds
    * other bytes than the first reading did rejects with a ChangedFileError (src/domain/chosen-file.ts),
-   * `indexSource`, `buildRunInput`, `checkInput`, `checkRunInput` and `givenFile`. A File named `.gz`, `.bz2` or `.zst` is inflated first
+   * `indexSource`, `buildRunInput`, `checkInput`, `checkRunInput`, `givenFile` and `checkFiles`. A File named `.gz`, `.bz2` or `.zst` is inflated first
    * by the engine's decoders (losat/ports: inflate.ts) and kept under its name without the suffix; its ref
    * carries that name and the inflated size. A file whose bytes are not what its name says is
    * refused with the engine's sentence.
@@ -65,10 +66,10 @@ export interface DatasetStore {
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
-   * Reads again what `buildRunInput` of the revisions reads, a block at a time, and keeps none of it: rejects as it would,
-   * for a run input that was built before and is used again.
+   * For a run input that was built before and is used again: reads again the first block of what `buildRunInput` of the
+   * revisions reads of each file, and rejects as it would. Gives the files of which there is more to check (`checkFiles`).
    */
-  checkRunInput(revisionIds: readonly string[]): Promise<void>;
+  checkRunInput(revisionIds: readonly string[]): Promise<readonly FileAsRead[]>;
   /**
    * The engine's reading of the run input of the revisions with the reader `reader` (its program,
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;
@@ -78,10 +79,15 @@ export interface DatasetStore {
   /** The first `maxBytes` bytes of a source, for its preview. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
   /**
-   * The file that `addSource` was given (a .gz before its inflation), under its own name: a copy in memory of the bytes that
-   * were read of it, which no later change of the file on the disk reaches.
+   * The file that `addSource` was given (a .gz before its inflation), under its own name, with what was read of it. Its first
+   * block is read again now; the rest is for its reader to compare, and for `checkFiles`.
    */
-  givenFile(sourceId: string): Promise<File>;
+  givenFile(sourceId: string): Promise<FileAsRead>;
+  /**
+   * Reads the files again, a block at a time, and rejects unless they still are what was read, also where a file only grew
+   * (which a reader of its blocks does not see in Firefox). The files' sources may be dropped before.
+   */
+  checkFiles(files: readonly FileAsRead[]): Promise<void>;
   /**
    * Forgets a source and every revision of it, giving back their memory; later calls that
    * name them reject as for an unknown id. The caller drops only what no one uses

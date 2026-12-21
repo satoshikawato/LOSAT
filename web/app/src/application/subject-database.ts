@@ -66,7 +66,7 @@ export function subjectDatabaseRequest(input: SubjectDatabaseInput, kind: Subjec
     ...(input.name.includes(' ') ? { '-out': SUBJECT_DB_NAME } : {}),
   };
   const argv = buildMakeblastdbArgv({ input: seqdbNameList('-in', [input.name], 'file'), values, description });
-  return { tool: 'makeblastdb', stage: 'build', argv, directory: [{ name: input.name, file: input.file, origin: input.origin }] };
+  return { tool: 'makeblastdb', stage: 'build', argv, directory: [input] };
 }
 
 export class SubjectDatabase {

@@ -81,7 +81,7 @@ import {
 import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, QueryFileSnapshot, ToolFileOrigin } from '../domain/run';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
-import { currentFile } from '../domain/chosen-file';
+import { currentFile, type FileAsRead } from '../domain/chosen-file';
 import {
   endsInput,
   excludedIndicesFor,
@@ -174,6 +174,8 @@ export interface SubjectSourceForDatabase {
 export interface SubjectDatabaseInput {
   readonly name: string;
   readonly file: Blob;
+  /** The user's file as the page read it (`ToolDirectoryFile.asRead`). */
+  readonly asRead?: FileAsRead;
   readonly origin: ToolFileOrigin;
 }
 
@@ -742,7 +744,7 @@ export class SearchDraft {
   /**
    * The file that makeblastdb reads for `Make database` (SubjectDatabaseInput), for the subject that `subjectForDatabase` gave:
    * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed whole, under its own name (a
-   * .gz too, which makeblastdb reads as the command line does), as a copy of what the page read (`givenFile`); pasted text, several files and a file with records left out are
+   * .gz too, which makeblastdb reads as the command line does), with what the page read of it (`givenFile`); pasted text, several files and a file with records left out are
    * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`. Refused when the subject is no longer that
    * one, or when its file changed on the disk. The sources stay held while their bytes are read, also when the form lets them go meanwhile.
    */
@@ -758,8 +760,8 @@ export class SearchDraft {
     );
     try {
       if (isFileAsGiven(group)) {
-        const file = await this.deps.data.givenFile(group[0]!.sourceId!);
-        return { name: file.name, file, origin: { kind: 'picked' } };
+        const asRead = await this.deps.data.givenFile(group[0]!.sourceId!);
+        return { name: asRead.file.name, file: asRead.file, asRead, origin: { kind: 'picked' } };
       }
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
       const { bytes } = await this.deps.data.buildRunInput(revisionIds);

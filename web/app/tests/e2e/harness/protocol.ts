@@ -15,6 +15,7 @@ export function pageUnavailable(): Partial<Record<Need, string>> {
 
 export type BlockStoreWorkerMessage =
   | { readonly type: 'exhaust' | 'restore'; readonly id: number }
+  | { readonly type: 'quota'; readonly id: number; readonly bytes: number }
   | { readonly type: 'progress'; readonly result: CaseResult }
   | { readonly type: 'results'; readonly results: CaseResult[] };
 

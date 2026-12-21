@@ -72,6 +72,7 @@ impl Search {
             query: queries,
             query_end,
             subject: subjects,
+            id_scope,
         } = crate::api::input::read_search_inputs(
             program,
             &command(),
@@ -103,7 +104,10 @@ impl Search {
             hits: None,
             observer: None,
         };
-        let result = match command() {
+        // The ids of the reading, as `api::run::run_local_entry` sets them.
+        let mut command = command();
+        crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
+        let result = match command {
             Commands::Blastn(args) => {
                 run_local_blastn(args, &queries, &query_end, &subjects, &mut outputs)
             }
@@ -128,7 +132,8 @@ impl Search {
             .map(|format| format.refusal.take_refused().is_some())
             .collect();
         drop(outputs);
-        let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("UTF-8");
+        // A replaced byte's post repeats the title's bytes, which need not be UTF-8.
+        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
         Given {
             diagnostics: text(diagnostics),
             later: later.into_iter().map(text).collect(),
@@ -313,6 +318,50 @@ fn formats_that_share_the_diagnostics_write_a_warning_once_where_one_stops_after
         assert_eq!(given.refused, [true, true, true]);
         assert_eq!(given.diagnostics.matches(warning).count(), 1, "{given:?}");
         assert_eq!(given.later, ["", "", ""]);
+    }
+}
+
+// NCBI's archive writer posts each byte of a title that its stream replaces (`Bad char`) and
+// writes the archive. The archive after the call's first format gives the post to its own
+// receiver, not to the shared diagnostics, which hold the first format's run: the command line's
+// run of the archive alone writes it to standard error, and LOSAT Web adds it after the argv's
+// own text (line WUX D-42-2, 2026-12-15). Without receivers (the command line, whose one format is
+// the first) it goes to the diagnostics, as before.
+#[test]
+fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
+    let post = "Bad char [0x81] in string at line ";
+    for program in PROGRAMS {
+        let search = search(program, "s1", &[]);
+        let subject = std::fs::read(&search.subject.0).expect("subject");
+        let subject = [
+            &b">Subject_9 bad x\x81y title"[..],
+            &subject[b">s1".len()..],
+        ]
+        .concat();
+        std::fs::write(&search.subject.0, subject).expect("subject");
+        let alone = search.run(&["11"], false);
+        assert!(alone.diagnostics.contains(post), "{program}: {alone:?}");
+        let given = search.run(&["0", "6", "7", "11"], true);
+        assert!(!given.diagnostics.contains(post), "{program}: {given:?}");
+        assert!(
+            given.later[..3].iter().all(String::is_empty),
+            "{program}: {given:?}"
+        );
+        let posted = &given.later[3];
+        assert!(
+            posted.starts_with("Error: (803.7) [") && posted.contains(post),
+            "{program}: {given:?}"
+        );
+        assert!(
+            alone.diagnostics.contains(posted.as_str()),
+            "{program}: {alone:?}"
+        );
+        assert!(!given.refused[3], "{program}: {given:?}");
+        let dropped = search.run(&["0", "6", "7", "11"], false);
+        assert!(
+            dropped.diagnostics.contains(posted.as_str()),
+            "{program}: {dropped:?}"
+        );
     }
 }
 

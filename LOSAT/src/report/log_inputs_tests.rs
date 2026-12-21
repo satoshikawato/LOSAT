@@ -700,7 +700,10 @@ fn new_style_index_volumes_are_refused_only_where_the_run_reads_them() {
             num_seq: 1,
             num_vol: 3
         }
-        .save(shd.as_os_str().as_encoded_bytes()),
+        .save(
+            shd.as_os_str().as_encoded_bytes(),
+            crate::ncbi_app::files::LineEnds::HOST
+        ),
         crate::report::ostream::StreamEnd::Written
     );
     std::fs::write(dir.join("v1.00.idx"), b"x").unwrap();
@@ -1262,12 +1265,8 @@ fn tools_refuse_the_database_files_that_they_read() {
     assert_allowed("blastdb_aliastool", &prot_seqid, &["m.nal", "v.nin"]);
     // LOSAT Web's tool runs read the same files (`FileReceiver::read_files`); dustmasker opens
     // `-out` before its database, which then counts the files that the resolution looks up only.
-    let has = |files: &[Vec<u8>], name: &str| {
-        let want = dir.join(name);
-        files
-            .iter()
-            .any(|file| file.as_slice() == want.as_os_str().as_encoded_bytes())
-    };
+    let has =
+        |files: &[Vec<u8>], name: &str| crate::utils::test_dir::lists_file(files, &dir.join(name));
     let (dust_log, dust_out) = crate::dustmasker::read_files(&readers[0].1);
     let (wm_log, _) = crate::windowmasker::read_files(&readers[1].1);
     for name in sequences {
@@ -1580,10 +1579,7 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
         "0",
         false,
     );
-    let has = |name: &str| {
-        read.iter()
-            .any(|file| file.as_slice() == dir.join(name).as_os_str().as_encoded_bytes())
-    };
+    let has = |name: &str| crate::utils::test_dir::lists_file(&read, &dir.join(name));
     for name in ["v.naa", "f.nin", "f.nhr", "f.nsq"] {
         assert!(has(name), "Web {name} in {read:?}");
     }
@@ -1649,9 +1645,7 @@ fn strategy_and_archive_databases_are_refused() {
     // LOSAT Web's blast_formatter run reads the same files.
     let web_reads = |argv: &[OsString], name: &str| {
         let (for_log, _) = crate::blast_formatter::read_files(argv);
-        for_log
-            .iter()
-            .any(|file| file.as_slice() == dir.join(name).as_os_str().as_encoded_bytes())
+        crate::utils::test_dir::lists_file(&for_log, &dir.join(name))
     };
     // The pairwise report shows the subjects and looks the ids of its alignments up in the id
     // indexes that the volume has.
@@ -1912,6 +1906,60 @@ fn makeprofiledb_output_name_is_resolved_like_a_database_name() {
         assert!(refused("makeprofiledb", &nested, &dir.join(name)), "{name}");
     }
     assert!(refused("makeprofiledb", &nested, &cwd.join("x.pin")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
+// makeprofiledb's removal looks for a relative `-out` along the whole search path, as NCBI 2.17.0
+// does, and keeps a database of the name that it finds beyond the working directory (in the
+// folder of the registry's `[BLAST] BLASTDB` here, where NCBI removes its volume files): the run
+// still reads the files of that database to find it, so a `-logfile` at one of them is refused, as
+// are the working directory's files of the name and a name from the root.
+#[test]
+fn makeprofiledb_relative_output_is_looked_for_in_the_registry_folder() {
+    let dir = fresh_dir("output-db-profile-registry");
+    let cwd = std::env::current_dir().unwrap();
+    assert!(!cwd.join("d41oa-kept.pin").exists());
+    let list = dir.join("l.lst");
+    std::fs::write(&list, b"a.smp\n").unwrap();
+    write_volume_files(&dir, "d41oa-kept", &["pin", "phr", "psq"]);
+    let conf = dir.join("blastdb.ini");
+    std::fs::write(
+        &conf,
+        format!("[BLAST]\nBLASTDB={}\n", registry_value(&dir)),
+    )
+    .unwrap();
+    let words = |out: &std::path::Path| -> Vec<OsString> {
+        vec![
+            "-conffile".into(),
+            conf.clone().into_os_string(),
+            "-in".into(),
+            list.clone().into_os_string(),
+            "-out".into(),
+            out.as_os_str().to_os_string(),
+            "-dbtype".into(),
+            "rps".into(),
+        ]
+    };
+    let relative = words(std::path::Path::new("d41oa-kept"));
+    for name in ["d41oa-kept.pin", "d41oa-kept.pal"] {
+        assert!(
+            refused("makeprofiledb", &relative, &dir.join(name)),
+            "{name}"
+        );
+    }
+    assert!(refused(
+        "makeprofiledb",
+        &relative,
+        &cwd.join("d41oa-kept.pal")
+    ));
+    let rooted = words(&dir.join("d41oa-kept"));
+    assert!(refused(
+        "makeprofiledb",
+        &rooted,
+        &dir.join("d41oa-kept.pin")
+    ));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2282,5 +2330,41 @@ fn a_gi_file_out_that_cannot_be_made_reads_no_gi_file_in() {
         );
     }
     assert!(!dir.join("o.bgl").exists(), "the check made -gi_file_out");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// PD-LOSAT-NCBI-DEFECTS #2047: a super header whose number of index volumes NCBI's text-mode read
+// leaves partly unset (on Windows a Ctrl-Z, 26 index volumes) is refused before the loader looks
+// for any index volume: only the super header is read; elsewhere its index volumes are.
+#[test]
+fn a_super_header_cut_by_the_text_read_names_no_index_volume_that_is_read() {
+    let dir = fresh_dir("2047-shd-text");
+    let words: Vec<u8> = [0u32, 1, 1, 26]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    std::fs::write(dir.join("v.shd"), words).unwrap();
+    std::fs::write(dir.join("v.00.idx"), b"x").unwrap();
+    let volumes = [crate::utils::os_bytes::path_bytes(&dir.join("v")).into_owned()];
+    let search_path = SearchPath::new(&dir, None, None);
+    let shd = [LogTarget::new(dir.join("v.shd"))];
+    let idx = [LogTarget::new(dir.join("v.00.idx"))];
+    for text_mode in [
+        files::LineEnds::Unix,
+        files::LineEnds::Darwin,
+        files::LineEnds::Windows,
+    ] {
+        assert!(matches_new_style_index(
+            &shd,
+            &volumes,
+            &search_path,
+            text_mode
+        ));
+        assert_eq!(
+            matches_new_style_index(&idx, &volumes, &search_path, text_mode),
+            text_mode != files::LineEnds::Windows,
+            "{text_mode:?}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

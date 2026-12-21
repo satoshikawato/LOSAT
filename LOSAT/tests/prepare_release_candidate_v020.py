@@ -773,8 +773,9 @@ def handoff_markdown(
     lines += [
         "",
         "Artifact hashes are in `SHA256SUMS`; the machine-readable record of this handoff is in `RC-HANDOFF.json`.",
-        "The workflow's job `handoff` then adds `LOSAT-0.2.0.cdx.json` (CycloneDX SBOM) and GitHub artifact "
-        "attestations (build provenance, SBOM): `gh attestation verify <file> --repo satoshikawato/LOSAT`.",
+        "The workflow's job `handoff` then adds `LOSAT-0.2.0.cdx.json` (CycloneDX SBOM) and two GitHub artifact "
+        "attestations: the build provenance, checked with `gh attestation verify <file> --repo satoshikawato/LOSAT`, "
+        "and the SBOM, checked with the same command and `--predicate-type https://cyclonedx.org/bom`.",
         "",
     ]
     return "\n".join(lines)

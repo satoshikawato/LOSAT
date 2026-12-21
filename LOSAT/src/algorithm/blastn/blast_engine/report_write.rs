@@ -1,10 +1,10 @@
-//! Parts of `post_process_hits_and_write` (the report of one call): the refusals of the query-anchored
-//! formats (outfmt 1 to 4), the SAM writer (outfmt 17), the structured documents (outfmt 5, 13 to 16)
+//! Parts of `post_process_hits_and_write` (the report of one call): the refusals of the pairwise
+//! formats (outfmt 0 to 4), the SAM writer (outfmt 17), the structured documents (outfmt 5, 13 to 16)
 //! and the subjects' names that the Seq-align, archive and SAM writers take.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-755 (the XML, XML2 and
 //! SAM branches of `CBlastFormat::x_PrintStructuredReport`, cited in `write_structured_xml` and
-//! `write_sam`). The refusals have no NCBI counterpart (see `refuse_anchored_reports`).
+//! `write_sam`). The refusals have no NCBI counterpart (see `refuse_pairwise_reports`).
 //!
 //! This module is a child of `run` for what `run` keeps private (the types `BlastnReportInputs` and
 //! `SamTarget`, the module `database`). Each function holds the statements of one part of
@@ -24,21 +24,27 @@ use crate::report::sam::SamFinds;
 use anyhow::Result;
 use std::sync::Arc;
 
-/// Refuses the call, before any format of it is written, when a description line of its outfmt 0
-/// to 4 shows what LOSAT does not write as NCBI (`common::database::refuse_described_lines`), or
-/// when one of its query-anchored reports (outfmt 1 to 4) is a report that NCBI BLAST+ aborts: a
-/// query whose own record is one of the subjects (`-subject`) or whose own Bioseq NCBI's scope
-/// finds for a reported database sequence (`rows`, `pairwise::Rows::found_at`). `rows_of` renders
-/// the hits of a range of queries; `pairwise_hits` holds those of every query when the call made
-/// them already.
+/// The refusals of the pairwise formats of the call (outfmt 0 to 4), before any format of it is
+/// written, each format's (`FormatRefusal`, `query_bioseq::refuse_pairwise_formats`; line RG item
+/// X7-2h, review RV2H-1 A-F5), in the order of its command line alone: a description line that
+/// shows what LOSAT does not write as NCBI (`common::database::refuse_described_lines`, of a
+/// database search; of the `-subject` records whose ids `-parse_deflines` read,
+/// `refuse_described_records`), a reported database sequence whose display id NCBI's scope finds
+/// as a query (`refuse_display_ids_in_run_scopes`), and in a query-anchored report (outfmt 1 to 4)
+/// one that NCBI BLAST+ aborts: a query whose own record is one of the subjects (`-subject`) or
+/// whose own Bioseq NCBI's scope finds for a reported database sequence (`rows`,
+/// `pairwise::Rows::found_at`). `rows_of` renders the hits of a range of queries; `pairwise_hits`
+/// holds those of every query when the call made them already. `output_formats` are the call's
+/// formats, 1:1 with `formats`.
 ///
 /// No NCBI counterpart: the refusal is LOSAT's (PD-LOSAT-NCBI-DEFECTS rule 3); NCBI writes bytes before
 /// the abort that depend on its buffers. It runs once per call, after `subject_titles` is made.
 /// The pairwise report and the query-anchored formats (outfmt 0 to 4) write a found query's record
 /// or title where `found` holds one (`found_records`, line RG item X7-3), as BLASTP's.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn refuse_anchored_reports(
+pub(super) fn refuse_pairwise_reports(
     output_formats: &[BlastnOutputFormat],
+    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
     report: &BlastnReportInputs<'_>,
     hit_lists: &[Option<BlastnHitList>],
     pairwise_hits: Option<&[PairwiseHit]>,
@@ -58,10 +64,13 @@ pub(super) fn refuse_anchored_reports(
     // report does not write that query's title or record
     // (`common::database::refuse_display_ids_of_queries`, line RG item X7-1). The Seq-align ids
     // are checked per batch (`report::query_bioseq::check`). NCBI's bytes before an abort depend
-    // on its buffers, so LOSAT writes none of the call's.
+    // on its buffers, so LOSAT writes none of the format's.
     let sort = report.formatting.report_sort();
     let rows_of_query = |q_idx: usize| query_rows(pairwise_hits, rows_of, q_idx);
     let reported_ranks = |q_idx: usize| reported_subjects(hit_lists, q_idx);
+    // The subjects whose description lines the reports of query `q_idx` show (`view`'s
+    // `-sorthits` and `-sorthsps`, `PairwiseView::report_sort`). The records shown in one hit
+    // (`db_subject::joins_in_hit`) show one description line, the first's.
     let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
         let rows = rows_of_query(q_idx)?;
         Ok(crate::report::pairwise::blastp_described_subjects(
@@ -79,110 +88,47 @@ pub(super) fn refuse_anchored_reports(
             },
         ))
     };
-    // The description lines of outfmt 0 to 4 (line RG-KB item 12 review 1) and the display id
-    // lookup of outfmt 0 too (`refuse_display_ids_of_queries`).
-    if let (Some(ordinals), Some(reader)) = (report.database_ordinals, report.database_reader) {
-        let oids = reader.oid_map();
-        let mut pairwise_batches = None;
-        for format in output_formats {
-            if let BlastnOutputFormat::Pairwise(view) = format {
-                crate::algorithm::common::database::refuse_described_lines(
-                    hit_lists.len(),
-                    reported_ranks,
-                    |q_idx| described(*view, q_idx),
-                    report.database_parsed,
-                    |rank| report.database_loads.load(rank as usize),
-                    |rank| oids.oid(ordinals[rank as usize]),
-                    false,
-                    report.app.name(),
-                )?;
-                let batches = pairwise_batches.get_or_insert_with(|| {
-                    crate::blastinput::query_batch::AnchoredBatchScopes::new(
-                        report.queries,
-                        if report.batch_spans.is_empty() {
-                            vec![0..report.queries.len()]
-                        } else {
-                            report.batch_spans.to_vec()
-                        },
-                    )
-                });
-                // The pairwise report and the query-anchored formats (whose description tables
-                // are the pairwise report's) write the found query's record or title
-                // (`found_records`), checked here as a shown title; the subjects whose letters
-                // are another sequence's (`SubjectLetters::held`) stay refused.
-                let unshown = |q_idx: usize, ranks: Vec<u32>| {
-                    crate::algorithm::common::database::pairwise_unshown_ranks(
-                        ranks,
-                        |rank| report.subjects.held(rank as usize),
-                        |rank| found.record(q_idx, rank).map(Arc::as_ref),
-                        (false, reader.taxdb_found()),
-                        |rank| oids.oid(ordinals[rank as usize]),
-                        report.app.name(),
-                    )
-                };
-                crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
-                    0..hit_lists.len(),
-                    // The scope is asked of the subjects that the description lines may refuse
-                    // (line RG item X7-3 b-6b P4): those that the pairwise report and the
-                    // anchored formats write with a found query's record are shown, so a query
-                    // whose other subjects' display ids the scope does not find makes no
-                    // description table (`described`, which renders the query's rows; the report
-                    // renders them again where it writes them). The table's subjects are some of
-                    // these (its cut), so the refusals are the same; where a found record fails
-                    // its check as a shown title, every subject is asked, and the table's order
-                    // gives the refusal, as before.
-                    |q_idx| {
-                        if found.is_empty() {
-                            return reported_ranks(q_idx);
-                        }
-                        unshown(q_idx, reported_ranks(q_idx))
-                            .unwrap_or_else(|_| reported_ranks(q_idx))
-                    },
-                    |q_idx| {
-                        let ranks = described(*view, q_idx)?;
-                        unshown(q_idx, ranks)
-                    },
-                    report.database_parsed,
-                    |rank| oids.oid(ordinals[rank as usize]),
-                    (report.query_scopes, &*batches),
-                    report.app.name(),
-                )?;
-            }
-        }
-    }
-    let anchored_view = output_formats.iter().find_map(|format| match format {
-        BlastnOutputFormat::Pairwise(view)
-            if *view != crate::report::pairwise::PairwiseView::Pairwise =>
-        {
-            Some(*view)
-        }
-        _ => None,
-    });
+    let database = report.database_ordinals.zip(report.database_reader);
+    let oids = database.map(|(_, reader)| reader.oid_map());
+    let mut pairwise_batches = None;
     // Outfmt 1 to 4 of a database search likewise, for a query whose scope finds its own Bioseq
     // for a reported sequence (line RG item X7-3, `pairwise::Rows::found_at`, which the rows of
     // outfmt 0 to 4 read: that sequence's rows in the query's section are the query's,
     // `anchored::AnchoredSequences`); asked only where the scope finds some reported sequence
-    // (`found`, the records of those sequences). The model reads `found` in those sequences'
-    // places as the section's writer does (`blastn_section_hsps`): a sequence whose own record
-    // finds no Bioseq but whose Bioseq the scope finds as the query is in the section.
-    let own_found = report
-        .database_ordinals
-        .and(rows)
-        .filter(|_| !found.is_empty());
-    if let Some(view) = anchored_view {
+    // (`found`, the records of those sequences). A `-subject` record likewise where the scope
+    // finds a query for it (line RG-XT item X7-6), else where it is the query's record. The model
+    // reads `found` in those sequences' places as the section's writer does
+    // (`blastn_section_hsps`): a sequence whose own record finds no Bioseq but whose Bioseq the
+    // scope finds as the query is in the section. The formats 1 to 4 merge one section (their
+    // views differ in the letters they show, and sort the hits alike), so the first query whose
+    // section aborts is found once, for the first query-anchored format that asks.
+    let own_found = rows.filter(|_| !found.is_empty());
+    let aborting_query = |view: crate::report::pairwise::PairwiseView| -> Result<Option<usize>> {
         for (q_idx, record) in report.queries.iter().enumerate() {
-            let is_query = |s_idx: u32| match own_found {
-                Some(rows) => rows.found_at(q_idx, s_idx).is_some_and(|(_, own)| own),
-                None => report
+            let is_query = |s_idx: u32| match (report.database_ordinals, own_found) {
+                (Some(_), Some(rows)) => rows.found_at(q_idx, s_idx).is_some_and(|(_, own)| own),
+                _ => report
                     .subjects
                     .records()
                     .get(s_idx as usize)
                     .is_some_and(|subject| {
-                        crate::report::query_anchored::subject_is_query_record(record, subject)
+                        crate::report::query_anchored::subject_is_query_record(
+                            record,
+                            subject,
+                            own_found.and_then(|rows| rows.found_at(q_idx, s_idx)),
+                        )
                     }),
             };
             let asked = match report.database_ordinals {
-                None => record.believed().is_some_and(|ids| ids.shared.is_some()),
+                None => crate::report::query_anchored::subject_section_asked(
+                    record,
+                    own_found.is_some(),
+                    || {
+                        reported_subjects(hit_lists, q_idx)
+                            .into_iter()
+                            .any(is_query)
+                    },
+                ),
                 Some(_) => {
                     own_found.is_some()
                         && reported_subjects(hit_lists, q_idx)
@@ -199,7 +145,7 @@ pub(super) fn refuse_anchored_reports(
                 sort,
                 report.num_alignments,
                 q_idx,
-                &rows,
+                (&rows, &[]),
                 subject_titles,
                 report.database_parsed,
                 is_query,
@@ -214,14 +160,109 @@ pub(super) fn refuse_anchored_reports(
                 },
             )?;
             if aborts {
+                return Ok(Some(q_idx));
+            }
+        }
+        Ok(None)
+    };
+    let mut aborting: Option<Option<usize>> = None;
+    let views = output_formats.iter().map(|format| match format {
+        BlastnOutputFormat::Pairwise(view) => Some(*view),
+        _ => None,
+    });
+    crate::report::query_bioseq::refuse_pairwise_formats(formats, views, |view| {
+        // The description lines of outfmt 0 to 4 (line RG-KB item 12 review 1) and the display id
+        // lookup of outfmt 0 too (`refuse_display_ids_of_queries`).
+        if let (Some((ordinals, reader)), Some(oids)) = (database, &oids) {
+            crate::algorithm::common::database::refuse_described_lines(
+                hit_lists.len(),
+                reported_ranks,
+                |q_idx| described(view, q_idx),
+                report.database_parsed,
+                |rank| report.database_loads.load(rank as usize),
+                |rank| oids.oid(ordinals[rank as usize]),
+                false,
+                report.app.name(),
+            )?;
+            let batches = pairwise_batches.get_or_insert_with(|| {
+                crate::blastinput::query_batch::AnchoredBatchScopes::new(
+                    report.queries,
+                    if report.batch_spans.is_empty() {
+                        vec![0..report.queries.len()]
+                    } else {
+                        report.batch_spans.to_vec()
+                    },
+                )
+            });
+            // The pairwise report and the query-anchored formats (whose description tables
+            // are the pairwise report's) write the found query's record or title
+            // (`found_records`), checked here as a shown title; the subjects whose letters
+            // are another sequence's (`SubjectLetters::held`) stay refused.
+            let unshown = |q_idx: usize, ranks: Vec<u32>| {
+                crate::algorithm::common::database::pairwise_unshown_ranks(
+                    ranks,
+                    |rank| report.subjects.held(rank as usize),
+                    |rank| found.record(q_idx, rank).map(Arc::as_ref),
+                    (false, reader.taxdb_found()),
+                    |rank| oids.oid(ordinals[rank as usize]),
+                    report.app.name(),
+                )
+            };
+            crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
+                0..hit_lists.len(),
+                // The scope is asked of the subjects that the description lines may refuse
+                // (line RG item X7-3 b-6b P4): those that the pairwise report and the
+                // anchored formats write with a found query's record are shown, so a query
+                // whose other subjects' display ids the scope does not find makes no
+                // description table (`described`, which renders the query's rows; the report
+                // renders them again where it writes them). The table's subjects are some of
+                // these (its cut), so the refusals are the same; where a found record fails
+                // its check as a shown title, every subject is asked, and the table's order
+                // gives the refusal, as before.
+                |q_idx| {
+                    if found.is_empty() {
+                        return reported_ranks(q_idx);
+                    }
+                    unshown(q_idx, reported_ranks(q_idx)).unwrap_or_else(|_| reported_ranks(q_idx))
+                },
+                |q_idx| {
+                    let ranks = described(view, q_idx)?;
+                    unshown(q_idx, ranks)
+                },
+                report.database_parsed,
+                |rank| oids.oid(ordinals[rank as usize]),
+                (report.query_scopes, &*batches),
+                report.app.name(),
+            )?;
+        }
+        if view != crate::report::pairwise::PairwiseView::Pairwise {
+            let aborts = match aborting {
+                Some(aborts) => aborts,
+                None => *aborting.insert(aborting_query(view)?),
+            };
+            if let Some(q_idx) = aborts {
                 return Err(crate::report::query_anchored::aborted_section(
-                    record,
+                    &report.queries[q_idx],
                     report.app.name(),
                 ));
             }
         }
-    }
-    Ok(())
+        // The description lines of the `-subject` records whose ids `-parse_deflines` read
+        // (`report.database_parsed` of a call without `-db`;
+        // `common::database::refuse_described_records`, review 2 of line RG-KB item 12, N2), as
+        // the refusal of their titles (`db_subject::check_pairwise_records`).
+        if report.database_reader.is_none() && !report.database_parsed.is_empty() {
+            crate::algorithm::common::database::refuse_described_records(
+                hit_lists.len(),
+                reported_ranks,
+                |q_idx| described(view, q_idx),
+                report.database_parsed,
+                false,
+                report.app.name(),
+            )?;
+        }
+        Ok(())
+    })
 }
 
 /// The rows of the hits that the reports of query `q_idx` show: every query's where the call made
@@ -247,16 +288,18 @@ fn query_rows<'h>(
 /// (`report::query_bioseq::FoundFrom::of`, `pairwise::found_record`), or the sequence's own with
 /// the title of the query that its display id names (`FoundFrom::described_query`,
 /// `pairwise::described_record`; not where its letters are another sequence's,
-/// `SubjectLetters::held`). Empty for a subject set and where the scope finds none.
+/// `SubjectLetters::held`). Empty where the scope finds none. A subject set's records are numbered
+/// by subject index (line RG-XT item X7-6).
 pub(super) fn found_records(
     report: &BlastnReportInputs<'_>,
     hit_lists: &[Option<BlastnHitList>],
 ) -> Vec<crate::report::pairwise::FoundRecord> {
     // A run whose scope finds and describes no reported sequence walks no hit list.
     let seen = report.database_seen;
-    let Some(ordinals) = report.database_ordinals.filter(|_| seen.shows_any()) else {
+    if !seen.shows_any() {
         return Vec::new();
-    };
+    }
+    let ordinals = report.database_ordinals;
     let mut records = Vec::new();
     for hsp_list in hit_lists
         .iter()
@@ -267,8 +310,12 @@ pub(super) fn found_records(
             continue;
         };
         let (q_idx, rank) = (hsp.q_idx as usize, hsp.s_idx as usize);
-        let Some(&ordinal) = ordinals.get(rank) else {
-            continue;
+        let ordinal = match ordinals {
+            Some(ordinals) => match ordinals.get(rank) {
+                Some(&ordinal) => ordinal,
+                None => continue,
+            },
+            None => hsp.s_idx,
         };
         let record = match seen.shown_query(q_idx, ordinal) {
             None => continue,
@@ -301,58 +348,6 @@ fn reported_subjects(hit_lists: &[Option<BlastnHitList>], q_idx: usize) -> Vec<u
         .flat_map(|hit_list| &hit_list.hsplist_array)
         .filter_map(|list| list.hsps.first().map(|hsp| hsp.s_idx))
         .collect()
-}
-
-/// The refusals of the description lines of the `-subject` records whose ids `-parse_deflines`
-/// read (`report.database_parsed` of a call without `-db`;
-/// `common::database::refuse_described_records`, review 2 of line RG-KB item 12, N2), before any
-/// format of the call is written: each pairwise format's own (`FormatRefusal`), as the refusal of
-/// their titles (`db_subject::check_pairwise_records`). The records shown in one hit
-/// (`db_subject::joins_in_hit`) show one description line, the first's.
-pub(super) fn refuse_described_records(
-    output_formats: &[BlastnOutputFormat],
-    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
-    report: &BlastnReportInputs<'_>,
-    hit_lists: &[Option<BlastnHitList>],
-    pairwise_hits: Option<&[PairwiseHit]>,
-    rows_of: &dyn Fn(std::ops::Range<usize>) -> Result<Vec<PairwiseHit>>,
-) -> Result<()> {
-    if report.database_reader.is_some() || report.database_parsed.is_empty() {
-        return Ok(());
-    }
-    let sort = report.formatting.report_sort();
-    for (format, output_format) in formats.iter_mut().zip(output_formats) {
-        let BlastnOutputFormat::Pairwise(view) = output_format else {
-            continue;
-        };
-        format.refusal.check(
-            crate::algorithm::common::database::refuse_described_records(
-                hit_lists.len(),
-                |q_idx| reported_subjects(hit_lists, q_idx),
-                |q_idx| {
-                    let rows = query_rows(pairwise_hits, rows_of, q_idx)?;
-                    Ok(crate::report::pairwise::blastp_described_subjects(
-                        view.report_sort(sort),
-                        None,
-                        report.num_descriptions,
-                        q_idx,
-                        &rows,
-                        |previous, s_idx| {
-                            crate::report::db_subject::rank_joins_in_hit(
-                                report.database_parsed,
-                                previous as usize,
-                                s_idx as usize,
-                            )
-                        },
-                    ))
-                },
-                report.database_parsed,
-                false,
-                report.app.name(),
-            ),
-        )?;
-    }
-    Ok(())
 }
 
 /// Adds the queries of the call to the run's SAM document (outfmt 17) and, in the call that ends the
@@ -405,7 +400,7 @@ pub(super) fn write_sam(
                 report.queries_before,
                 report.query_scopes,
                 subject_names_of(report),
-                report.ranges.subjects.placements,
+                (report.ranges.subjects.placements, &report.subject_kept),
                 (
                     &sam::SubjectLengths {
                         searched: &|rank| lengths[rank],
@@ -430,6 +425,17 @@ pub(super) fn write_sam(
                 Some(records) => SubjectLetters::new(records, None),
                 None => report.subjects,
             };
+            // The `-subject` records that the scope finds as a query (line RG-XT item X7-6), by
+            // subject index; an ordinary run asks nothing.
+            let found_of = |q_idx: usize, s_idx: usize| {
+                report.database_seen.of(q_idx, u32::try_from(s_idx).ok()?)
+            };
+            let found_none = |_: usize, _: usize| None;
+            let found: &dyn Fn(usize, usize) -> Option<_> = if report.database_seen.any() {
+                &found_of
+            } else {
+                &found_none
+            };
             sam::add_blastn_sam(
                 target.document,
                 report.ungapped,
@@ -438,7 +444,7 @@ pub(super) fn write_sam(
                 report.queries_before,
                 report.query_scopes,
                 SubjectNames::Records(report.subjects.records()),
-                report.ranges.subjects.placements,
+                (report.ranges.subjects.placements, &report.subject_kept),
                 (
                     &sam::SubjectLengths {
                         searched: &|s_idx| report.subjects.len(s_idx),
@@ -450,7 +456,7 @@ pub(super) fn write_sam(
                                 .length(s_idx, report.subjects.len(s_idx))
                         },
                     },
-                    SamFinds { of: &|_, _| None },
+                    SamFinds { of: found },
                 ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,
@@ -611,6 +617,12 @@ pub(super) fn write_structured_xml(
             records: subject_records,
             length: &record_length,
             protein: false,
+            // The `-subject` records that the scope finds as a query (line RG-XT item X7-6),
+            // numbered by subject index; none in an ordinary run.
+            found: crate::report::blast_xml::FoundHits {
+                query_bioseqs: report.database_seen,
+                protein: false,
+            },
         },
     };
     // EXPERIMENT (LOSAT_X_RPTSTREAM): a batch's call takes up what the calls before it handed on

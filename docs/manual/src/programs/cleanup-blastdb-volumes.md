@@ -1,39 +1,28 @@
 # cleanup-blastdb-volumes.py
 
-`losat cleanup-blastdb-volumes.py` removes orphaned BLAST database volume files that are no longer listed in a database's `.pal` (protein) or `.nal` (nucleotide) alias file. It is a pure-Rust implementation of NCBI BLAST+ 2.17.0's `cleanup-blastdb-volumes.py` utility and needs no Python runtime.
+`losat cleanup-blastdb-volumes.py` (`cleanup-blastdb-volumes.py` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) deletes orphaned BLAST database volume files omitted from a `.pal` (protein) or `.nal` (nucleotide) alias file. It is a pure-Rust port of NCBI BLAST+ 2.17.0's script and needs no Python runtime.
 
 ## Synopsis
 
 ```bash
 losat cleanup-blastdb-volumes.py -db DB -dbtype {prot,nucl} [-dry-run] [-verbose]
-losat cleanup-blastdb-volumes.py -h
-losat cleanup-blastdb-volumes.py -version
+losat cleanup-blastdb-volumes.py -h | -version
 ```
 
-With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.md)): `cleanup-blastdb-volumes.py ...`.
-
-## Options
+## Options and behavior
 
 | Option | Meaning |
 | --- | --- |
-| `-h`, `--help` | Print the help text and exit with status `0`. |
-| `-db DB` | Required. BLAST database name (searched directly, then in `BLASTDB`, then via `[BLAST] BLASTDB` in `.ncbirc` or `ncbi.ini` under the working directory, home directory, and `$NCBI`). |
-| `-dbtype {prot,nucl}` | Required. Molecule type (`prot` for `.pal`/`.pin`/`.p??`, `nucl` for `.nal`/`.nin`/`.n??`). |
-| `-dry-run` | Do not delete any files; print each extra volume (`Will remove extra volume ...`). |
-| `-verbose` | With `-dry-run`, also print each file that would be removed (`Will remove ...`). |
-| `-version` | Print the version line (`cleanup-blastdb-volumes.py LOSAT 0.2.0`) and exit with status `0`. |
+| `-db DB` | Required. Database name, searched directly, in `BLASTDB`, and via `[BLAST] BLASTDB` in `.ncbirc` or `ncbi.ini` under the working directory, home directory and `$NCBI`. |
+| `-dbtype {prot,nucl}` | Required. `prot` (`.pal`/`.pin`/`.p??`) or `nucl` (`.nal`/`.nin`/`.n??`). |
+| `-dry-run` | Keep files; print `Will remove extra volume <vol>` for each unlisted volume. |
+| `-verbose` | With `-dry-run`, also print `Will remove <path>` for each file. |
+| `-h`, `--help` / `-version` | Print help or `cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)` and exit `0`. |
 
-## What it removes
-
-1. The database is located by checking `{db}.pal`/`.pin` (or `.nal`/`.nin`) directly, under the `BLASTDB` environment variable, and under `[BLAST] BLASTDB` from `.ncbirc` or `ncbi.ini` in the current working directory, the user's home directory, and `$NCBI`. If no alias or index file is found, it writes `Cannot find protein|nucleotide <db> BLAST database` to standard error and exits with status `1`.
-2. If the database has no `.pal` (protein) or `.nal` (nucleotide) alias file (for example, a single-volume database), it exits silently with status `1`, matching NCBI's script.
-3. For each `DBLIST` line in the alias file, every volume matching `{db}.*.pin` (or `.nin`) whose base name is not listed on that line is treated as an extra volume.
-4. For each extra volume, it removes every matching `{vol}.p??` (or `.n??`) file and `{vol}.tar.gz.md5`, printing `Removed <path>` for each removed file (or, with `-dry-run`, printing `Will remove extra volume <vol>` and, when `-verbose` is also given, `Will remove <path>`).
+If neither `{db}.pal` nor `{db}.pin` (`-dbtype prot`; `.nal`/`.nin` for `nucl`) is found, it writes `Cannot find protein|nucleotide <db> BLAST database` to standard error and exits `1`; if no `.pal`/`.nal` alias exists (such as a single-volume database), it exits silently with `1`. For each `DBLIST` line in the alias, any `{db}.*.pin` (or `.nin`) volume base name absent from that line has its `{vol}.p??` (or `.n??`) files and `{vol}.tar.gz.md5` deleted, printing `Removed <path>`.
 
 ## Differences from NCBI BLAST+
 
-- **`-version`**: prints `cleanup-blastdb-volumes.py LOSAT 0.2.0` where NCBI's script prints `cleanup-blastdb-volumes.py 1.0`.
-- **Python version**: LOSAT matches NCBI BLAST+ 2.17.0's `cleanup-blastdb-volumes.py` running under Python 3.13 (including `argparse` wording and terminal-width wrapping). Under Python 3.12, `argparse` quotes invalid `-dbtype` choices (`(choose from 'prot', 'nucl')`), whereas Python 3.13 and LOSAT print `(choose from prot, nucl)`.
-- **Not a C++ Toolkit application**: like NCBI's `cleanup-blastdb-volumes.py`, this subcommand uses Python `argparse`-style options (exit status `2` on argument errors) and does not take NCBI C++ Toolkit flags such as `-logfile`, `-conffile`, `-dryrun`, `-xmlhelp`, or `-version-full`.
-- **Windows**: Windows path joining and invariant case folding follow Python 3.13's `ntpath` rules (`LCMapStringEx` on Windows), but live parity against NCBI BLAST+ on Windows has not been checked yet.
-- **Error inputs**: inputs where NCBI's Python script exits with a Python traceback (status `1`) are listed in [What LOSAT refuses](../refusals.md#cleanup-blastdb-volumespy).
+- **`-version`**: prints `cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)` instead of `cleanup-blastdb-volumes.py 1.0`.
+- **`argparse` and Python 3.13**: matches NCBI's script on Python 3.13 (wrapping, wording such as `(choose from prot, nucl)` vs Python 3.12's `(choose from 'prot', 'nucl')`, exit status `2` on argument errors) and takes no C++ Toolkit flags (`-logfile`, `-conffile`, `-dryrun`, `-xmlhelp`, `-version-full`).
+- **Windows and error inputs**: Windows paths follow Python 3.13 `ntpath` and `LCMapStringEx` case folding (live Windows runs against NCBI BLAST+ have not been compared); inputs where Python prints a traceback (status `1`) are documented in [What LOSAT refuses](../refusals.md#cleanup-blastdb-volumespy).

@@ -276,7 +276,7 @@ fn the_formatter_s_constructor_throws_on_a_stream_that_failed() {
         stdout: None,
         files: &files,
         stream: Some(OutStream::Report(ReportStream::formatter_output(
-            Some(Box::new(FullFile)),
+            Some((Box::new(FullFile), crate::cli::NcbiStdio::File)),
             Box::new(posts.clone()),
             false,
         ))),

@@ -541,7 +541,7 @@ fn block(set: &DeflineSet, protein: bool, show_gis: bool) -> String {
         if title.is_empty() && protein {
             title = b"unnamed protein product".to_vec();
         }
-        let id = with(|out| alignment_line_id(defline, show_gis, out));
+        let id = with(|out| alignment_line_id(defline, show_gis, false, out));
         let prefix = if i == 0 { ">" } else { " " };
         lines.push(format!("{prefix}{id} {}", wrap60(&text(&title))));
     }
@@ -2067,7 +2067,8 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
         ParsedSeqId::Swissprot(text(accession, version, Some("NAMEA_HUMAN"), Some(release)))
     };
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
-    // Whether `subject` is refused beside `query` (other records), in both orders of reading.
+    // Whether `subject` is found as `query` (other records, `Collision::Differs`, which a search
+    // resolves or refuses), in both orders of reading.
     let refused = |query: &ParsedSeqId, subject: &ParsedSeqId| {
         let orders = [
             [("query", query), ("subject", subject)],
@@ -2077,9 +2078,10 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
             let scope = IdScope::default();
             order.iter().enumerate().any(|(n, (role, id))| {
                 let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
-                scope
-                    .add_record(std::slice::from_ref(*id), mark(letters), role, "BLASTP")
-                    .is_err()
+                matches!(
+                    scope.add_record(std::slice::from_ref(*id), mark(letters), role),
+                    super::id_scope::Collision::Differs { .. }
+                )
             })
         });
         assert_eq!(refused[0], refused[1], "{query:?} / {subject:?}");
@@ -2183,23 +2185,22 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
         .enumerate()
     {
         let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
-        assert!(scope
-            .add_record(std::slice::from_ref(id), mark(letters), "subject", "BLASTP")
-            .is_ok());
+        assert_eq!(
+            scope.add_record(std::slice::from_ref(id), mark(letters), "subject"),
+            super::id_scope::Collision::None
+        );
     }
     // The same record in both roles is one record.
     let scope = IdScope::default();
     let id = name("gb", "LOCUSY", None);
     assert_eq!(
-        scope
-            .add_record(std::slice::from_ref(&id), mark(b"MKV"), "query", "BLASTP")
-            .unwrap(),
-        None
+        scope.add_record(std::slice::from_ref(&id), mark(b"MKV"), "query"),
+        super::id_scope::Collision::None
     );
-    assert!(scope
-        .add_record(std::slice::from_ref(&id), mark(b"MKV"), "subject", "BLASTP")
-        .unwrap()
-        .is_some());
+    assert!(matches!(
+        scope.add_record(std::slice::from_ref(&id), mark(b"MKV"), "subject"),
+        super::id_scope::Collision::Shared(_)
+    ));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
@@ -2210,7 +2211,7 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
 // every program runs (BLASTX and TBLASTN stop at the report, `serial::seqalign::subject_remap_stop`).
 #[test]
 fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_query_runs() {
-    use super::id_scope::{IdScope, RecordMark};
+    use super::id_scope::{Collision, IdScope, RecordMark};
     let refseq = |version| {
         ParsedSeqId::Other(TextseqId {
             name: None,
@@ -2219,21 +2220,19 @@ fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_q
             version,
         })
     };
+    // The words of the refusal of `subject` found as `query` (`Collision::Differs`), where the
+    // program refuses the find.
     let refused = |query: &ParsedSeqId, subject: &ParsedSeqId, program: &str| {
         let scope = IdScope::default();
         let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
-        scope
-            .add_record(std::slice::from_ref(query), mark(b"MKV"), "query", program)
-            .and_then(|_| {
-                scope.add_record(
-                    std::slice::from_ref(subject),
-                    mark(b"MKW"),
-                    "subject",
-                    program,
-                )
-            })
-            .err()
-            .map(|error| error.to_string())
+        scope.add_record(std::slice::from_ref(query), mark(b"MKV"), "query");
+        let subjects = std::slice::from_ref(subject);
+        match scope.add_record(subjects, mark(b"MKW"), "subject") {
+            Collision::Differs { id } => {
+                Some(super::id_scope::subject_find_refusal(&subjects[id], program).to_string())
+            }
+            _ => None,
+        }
     };
     let (bare, versioned) = (refseq(None), refseq(Some(1)));
     for program in ["BLASTX", "TBLASTN", "BLASTP", "BLASTN", "TBLASTX"] {
@@ -2254,6 +2253,147 @@ fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_q
         version: Some(1),
     });
     assert_eq!(refused(&bare, &other, "BLASTX"), None);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`)
+// Line RG-XT item X7-6: what the scope finds for each pair of the probe (`x76/fx`, subjects read
+// first as in `-subject` searches): a record found as another (`Collision::Differs`, the index of
+// the first such id) is kept and marked (`differs`) for the search to resolve; `collision` answers
+// the same, adding nothing.
+#[test]
+fn the_scope_tells_a_record_found_as_another_from_the_same_record() {
+    use super::id_scope::{Collision, IdScope, RecordMark};
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("ids")
+            .into_iter()
+            .map(|id| id.expect("a Seq-id"))
+            .collect()
+    };
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    // (subject, query, the query's collision); the subject's collision after the query is
+    // checked below each row.
+    let rows = [
+        ("lcl|kco1", "lcl|kco1", Collision::Differs { id: 0 }),
+        (
+            "gb|KCW91004|",
+            "gb|KCW91004.1|",
+            Collision::Differs { id: 0 },
+        ),
+        ("pir|KCPIR7|", "pir||KCPIR7", Collision::Differs { id: 0 }),
+        (
+            "gi|91008|lcl|kcd8",
+            "lcl|kcd8",
+            Collision::Differs { id: 0 },
+        ),
+        ("ref|NP_000001.1|", "ref|NP_000001|", Collision::None),
+        ("lcl|kco2", "lcl|kco3", Collision::None),
+    ];
+    for (subject, query, want) in rows {
+        let (subject, query) = (ids(subject), ids(query));
+        // The record is kept.
+        let scope = IdScope::new();
+        assert_eq!(
+            scope.add_record(&subject, mark(b"MKW"), "subject"),
+            Collision::None,
+            "{subject:?}"
+        );
+        assert_eq!(
+            scope.add_record(&query, mark(b"MKV"), "query"),
+            want,
+            "{query:?}"
+        );
+        assert_eq!(scope.differs(), want != Collision::None, "{query:?}");
+        // Read-only: the same answer for the query, and the subject's side of the pair.
+        let subject_side = scope.collision(&subject, "subject");
+        for _ in 0..2 {
+            assert_eq!(scope.collision(&query, "query"), want, "{query:?}");
+            assert_eq!(
+                scope.collision(&subject, "subject"),
+                subject_side,
+                "{subject:?}"
+            );
+        }
+        if want != Collision::None {
+            assert!(
+                matches!(subject_side, Collision::Differs { .. }),
+                "{subject:?}: {subject_side:?}"
+            );
+        }
+    }
+    // The display id: the record's second id is the one found.
+    let scope = IdScope::new();
+    scope.add_record(&ids("lcl|kcd8"), mark(b"MKV"), "query");
+    assert_eq!(
+        scope.add_record(&ids("gi|91008|lcl|kcd8"), mark(b"MKW"), "subject"),
+        Collision::Differs { id: 1 }
+    );
+    // The same record in both roles (one mark) is shared, not found as another; nothing differs.
+    let scope = IdScope::new();
+    for (role, want) in [
+        ("subject", Collision::None),
+        ("query", Collision::Shared(super::id_scope::SharedRecord)),
+    ] {
+        assert_eq!(scope.add_record(&ids("lcl|kco1"), mark(b"MKV"), role), want);
+    }
+    assert!(!scope.differs());
+    assert_eq!(
+        scope.collision(&ids("lcl|kco1"), "subject"),
+        Collision::Shared(super::id_scope::SharedRecord)
+    );
+    assert_eq!(
+        scope.collision(&ids("lcl|kco1"), "query"),
+        Collision::Shared(super::id_scope::SharedRecord)
+    );
+    // Two queries with the subject record's id (review R-a2 of #1991, F3): the scope keeps the
+    // first query's mark for the id, so the subject's side follows the first query. The record
+    // first (G1, then a query that differs): shared, no find, NCBI's scope finds the first query,
+    // of the record's contents. A query that differs first (G2): found as another, which the
+    // search resolves (`query_batch::SubjectFinds::resolve`: several queries, refused at
+    // `report::query_bioseq::check`).
+    for (letters, subject_side) in [
+        (
+            [b"MKW", b"MKV"],
+            Collision::Shared(super::id_scope::SharedRecord),
+        ),
+        ([b"MKV", b"MKW"], Collision::Differs { id: 0 }),
+    ] {
+        let scope = IdScope::new();
+        scope.add_record(&ids("lcl|kco1"), mark(b"MKW"), "subject");
+        let first = scope.add_record(&ids("lcl|kco1"), mark(letters[0]), "query");
+        let second = scope.add_record(&ids("lcl|kco1"), mark(letters[1]), "query");
+        assert_eq!(
+            (first, second),
+            if letters[0] == b"MKW" {
+                (
+                    Collision::Shared(super::id_scope::SharedRecord),
+                    Collision::Differs { id: 0 },
+                )
+            } else {
+                (
+                    Collision::Differs { id: 0 },
+                    Collision::Shared(super::id_scope::SharedRecord),
+                )
+            },
+            "{letters:?}"
+        );
+        assert!(scope.differs(), "{letters:?}");
+        assert_eq!(
+            scope.collision(&ids("lcl|kco1"), "subject"),
+            subject_side,
+            "{letters:?}"
+        );
+    }
+    // A record of a role that the scope never read has no mark: found as another, if found.
+    let scope = IdScope::new();
+    assert_eq!(scope.collision(&ids("lcl|kco1"), "query"), Collision::None);
+    scope.add_record(&ids("lcl|kco1"), mark(b"MKV"), "subject");
+    assert_eq!(
+        scope.collision(&ids("lcl|kco1"), "query"),
+        Collision::Differs { id: 0 }
+    );
+    assert!(!scope.differs());
 }
 
 /// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a
@@ -2434,6 +2574,51 @@ fn the_remap_mapper_takes_ids_for_one_sequence_by_handle_and_matching_ids() {
     }
 }
 
+/// `-subject_loc`'s remap keeps the Seq-align of a query's and a `-subject`'s Seq-align ids at the
+/// searched coordinates exactly where the subject's handle is among the query's matching ids and
+/// not the other way (`subject_remap_kept`): the 22 kinds of line WUX item D-59-3's probe
+/// (`wux59/sloc/rule`, NCBI BLAST+ 2.17.0 blastp, `-subject_loc 5-100 -parse_deflines`), `true`
+/// where NCBI writes `sstart 1 send 96`, `false` where it writes `5 100`. Query first, then
+/// subject.
+#[test]
+fn the_subject_remap_keeps_a_pair_whose_subject_is_among_the_querys_matching_ids() {
+    use super::relation::subject_remap_kept;
+    let id = |text: &str| -> ParsedSeqId {
+        let mut ids = super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).expect("an id");
+        ids.remove(0).expect("a Seq-id")
+    };
+    for (query, subject, kept) in [
+        ("gb|KCW1.1|", "gb|KCW1|", true),
+        ("gb|KCW2.1|NAMEA", "gb||NAMEA", true),
+        ("gb||NAMEB", "gb|KCW3.1|NAMEB", false),
+        ("pir||PIRA", "pir|PIRA|", false),
+        ("gb|KCW5.1|NAMEC", "gb|KCW5.1|", true),
+        ("gb|KCW6.1|NAMED", "gb|KCW6|NAMED", true),
+        ("gb|KCW7|NAMEE", "gb||NAMEE", true),
+        ("gb|KCW8|NAMEF", "gb|KCW8|", true),
+        ("emb|AB000007.1|", "gb|AB000007|", true),
+        ("prf|PRFA1|PNAME", "prf||PNAME", true),
+        ("sp|P12345.1|NAME_HUMAN", "sp|P12345|", false),
+        ("pdb|1ABC|A", "pdb|1ABC|A", false),
+        ("lcl|123", "lcl|123", false),
+        ("gi|1234", "gi|1234", false),
+        ("ref|NP_1.1|", "ref|NP_1|", true),
+        ("gb|AB000008.2|", "gb|AB000008.1|", false),
+        ("gb|KCW9.1|", "gb|kcw9|", true),
+        ("gb|AB000010.1|", "emb|AB000010|", true),
+        ("gb|KCW11.1|NAMEG", "gb|KCW11|", true),
+        ("sp|P54321.1|NAME2_HUMAN", "sp||NAME2_HUMAN", true),
+        ("tpg|KCT1.1|", "tpg|KCT1|", true),
+        ("gb|KCW12|", "gb|KCW12.1|", false),
+    ] {
+        assert_eq!(
+            subject_remap_kept(&id(query), &id(subject)),
+            kept,
+            "query {query} subject {subject}"
+        );
+    }
+}
+
 /// `handle_tree` + `MapperHandleHashes::may_match` agrees with `mapper_synonyms` across every
 /// Seq-id alternative, Textseq-id `(accession, version, name, release)` combination, and long keys
 /// that spill past the inline stack buffer, with no false negatives.
@@ -2603,4 +2788,22 @@ fn collapsed_name_held_keys_preserve_ncbi_release_rules_and_key_count() {
             );
         }
     }
+}
+
+// Fix round F3 of #1991 (review RR-c3, N5): a record's mark takes its letters in upper case (and a
+// nucleotide record's `U` as `T`) without a copy of them: the marks of the letters in either case
+// are one, and other letters are another.
+#[test]
+fn a_record_mark_takes_its_letters_in_upper_case() {
+    use super::id_scope::RecordMark;
+    let mark = |protein: bool, letters: &[u8]| {
+        RecordMark::new(b">lcl|k1 s", protein, letters, std::iter::empty())
+    };
+    assert_eq!(mark(true, b"mkTAyiak"), mark(true, b"MKTAYIAK"));
+    assert_eq!(mark(false, b"acgUuT"), mark(false, b"ACGTTT"));
+    assert_ne!(mark(true, b"MKTAYIAU"), mark(true, b"MKTAYIAT"));
+    assert_ne!(mark(true, b"MKTAYIAK"), mark(true, b"MKTAYIAR"));
+    // More letters than one piece of the hash's stream.
+    let long: Vec<u8> = (0..10_000).map(|at| b"acgt"[at % 4]).collect();
+    assert_eq!(mark(false, &long), mark(false, &long.to_ascii_uppercase()));
 }

@@ -697,9 +697,44 @@ impl StrategyExport {
         options: OptionsHandle,
         refusal: Option<String>,
     ) -> Self {
+        Self::of_request(
+            sink,
+            ArchiveRequest::for_inputs(inputs, database),
+            options,
+            refusal,
+        )
+    }
+
+    // No NCBI counterpart: NCBI's command line runs one search, whose file this is.
+    /// The export of a later search of the run's call, which reads its queries apart from the
+    /// call's first (`api::local_blast::ReportOutputs::search_spans_apart`): the same request and
+    /// refusal (LOSAT's, raised at the search's first request as the run alone raises it), written
+    /// nowhere (`NoSink`), with an options handle of its own, which the later search's archive
+    /// shares. The call's strategy file is its first search's.
+    fn nowhere(&self) -> Self {
+        Self::of_request(
+            Box::new(NoSink),
+            self.0.request.clone(),
+            OptionsHandle::default(),
+            self.0.refusal.clone(),
+        )
+    }
+
+    /// The export `strategy` of a run (`None` without `-export_search_strategy`) for a later
+    /// search of its call (`nowhere`).
+    pub(crate) fn later_search(strategy: &mut Option<Self>) {
+        *strategy = strategy.as_ref().map(Self::nowhere);
+    }
+
+    fn of_request(
+        sink: Box<dyn StrategySink>,
+        request: ArchiveRequest,
+        options: OptionsHandle,
+        refusal: Option<String>,
+    ) -> Self {
         let requests = std::collections::VecDeque::new();
         let export = Self(Arc::new(Shared {
-            request: ArchiveRequest::for_inputs(inputs, database),
+            request,
             options,
             refusal,
             state: Mutex::new(State {
@@ -738,15 +773,20 @@ impl StrategyExport {
         }
         // A refused file gets no request (`check_report_stream`, `write_with`).
         let sink: Box<dyn StrategySink> = match file.target {
-            StrategyTarget::Disk(file) => Box::new(StrategyStream::new(
-                Box::new(file),
-                inputs.kind.application(),
-            )),
+            StrategyTarget::Disk(file) => {
+                let stdio = crate::cli::NcbiStdio::of_file(&file);
+                Box::new(StrategyStream::new(
+                    Box::new(file),
+                    stdio,
+                    inputs.kind.application(),
+                ))
+            }
             StrategyTarget::StandardOutput => {
                 Box::new(CoutStrategy::new(inputs.kind.application()))
             }
             StrategyTarget::Received(file) => Box::new(ReceivedFile(Some(StrategyStream::new(
                 Box::new(file),
+                crate::cli::NcbiStdio::receiver(),
                 inputs.kind.application(),
             )))),
             StrategyTarget::None => Box::new(NoSink),

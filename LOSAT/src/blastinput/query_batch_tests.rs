@@ -2290,6 +2290,171 @@ fn a_scope_without_batch_keys_answers_as_of_query() {
     assert!(by_batch.of_query_batch(2).found(&local_keys("c")).is_some());
 }
 
+// Line RG item X7-2h (lead answer L17): a call of a database search has both spans where outfmt 5,
+// whose scope NCBI keeps for the run, is beside a format whose scope holds one batch (outfmt 13 to
+// 16 among them, whose maker asks its batch's scope).
+#[test]
+fn a_call_has_both_spans_where_outfmt_5_is_beside_another_format() {
+    use super::outfmts_have_both_spans;
+    for outfmts in [
+        &["5", "6"][..],
+        &["0", "5"],
+        &["5", "16"],
+        &["13", "5", "5"],
+        &["7 qseqid sseqid", "5"],
+    ] {
+        assert!(outfmts_have_both_spans(outfmts), "{outfmts:?}");
+    }
+    for outfmts in [&["5"][..], &["5", "5"], &["6", "13"], &["0"], &[]] {
+        assert!(!outfmts_have_both_spans(outfmts), "{outfmts:?}");
+    }
+}
+
+// Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope keeps
+// each batch's first searched query and first record (`with_batch_starts`), and `batch_of_find`
+// says of which batch a record that the scope finds is (its number in the scope, which counts the
+// records that a `-query_loc` range skips): the searched query's, one before or one after it,
+// where the scope's records or the run's (`with_whole_run_of`) hold it; of several records it
+// tells none. `batch_span_of` is the searched query's batch in the run's scope too. A run's scope
+// without the starts and a scope of one batch keep none: every find is of the batch that reports.
+#[test]
+fn a_runs_scope_with_batch_starts_knows_the_batch_of_a_find() {
+    use super::BatchOfFind::{self, Earlier, Later, Reporting, Untold};
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::seqid::relation::Found;
+    // Records a, b | c | d, e (b of the id `pir||KCPIR7`); the searched queries 0 to 4.
+    let batches: [&[u8]; 3] = [
+        b">a x\nAC\n>pir||KCPIR7 x\nAC\n",
+        b">c x\nAC\n",
+        b">d x\nAC\n>e x\nAC\n",
+    ];
+    let scopes_of = |span, both_spans: bool, skip_first: bool| {
+        let mut scopes = QueryScopes::new(span, "BLASTP").with_batch_starts(both_spans);
+        let mut first = 0;
+        for (batch, fasta) in batches.iter().enumerate() {
+            let records = parsed_records(fasta);
+            let mut skipped = vec![false; records.len()];
+            skipped[0] = skip_first && batch == 0;
+            let searched = skipped.iter().filter(|&&skipped| !skipped).count();
+            scopes.add_batch(&records, &skipped, first).unwrap();
+            first += searched;
+        }
+        scopes
+    };
+    let of = |scopes: &QueryScopes, query: usize, item: usize| -> BatchOfFind {
+        [false, true]
+            .map(|weak| scopes.batch_of_find(query, Found::Query { item, weak }))
+            .into_iter()
+            .reduce(|own, weak| {
+                assert_eq!(own, weak, "{query} {item}");
+                own
+            })
+            .unwrap()
+    };
+    let run = scopes_of(QueryScopeSpan::Run, true, false);
+    for (query, batches) in [
+        (0, [Reporting, Reporting, Later, Later, Later, Later]),
+        (1, [Reporting, Reporting, Later, Later, Later, Later]),
+        (2, [Earlier, Earlier, Reporting, Later, Later, Later]),
+        // Record 5 is of a batch that the search has not added (`with_whole_run_of`).
+        (3, [Earlier, Earlier, Earlier, Reporting, Reporting, Later]),
+        (4, [Earlier, Earlier, Earlier, Reporting, Reporting, Later]),
+    ] {
+        for (item, batch) in batches.into_iter().enumerate() {
+            assert_eq!(of(&run, query, item), batch, "{query} {item}");
+        }
+        for weak in [false, true] {
+            let several = Found::Several { weak };
+            assert_eq!(run.batch_of_find(query, several), Untold, "{query}");
+            // The keys of one batch's scope do not number its queries.
+            let unnumbered = Found::Unnumbered { weak };
+            assert_eq!(run.batch_of_find(query, unnumbered), Reporting, "{query}");
+        }
+        assert_eq!(run.batch_of_find(query, Found::Later), Later, "{query}");
+    }
+    // The span of the batch alone is that of a scope of one batch (`batch_span_of`), where the
+    // run's scope spans the run.
+    let one_batch = scopes_of(QueryScopeSpan::Batch, true, false);
+    for (query, span) in [
+        (0, 0..2),
+        (1, 0..2),
+        (2, 2..3),
+        (3, 3..usize::MAX),
+        (4, 3..usize::MAX),
+    ] {
+        assert_eq!(run.batch_span_of(query), span, "{query}");
+        assert_eq!(one_batch.batch_span_of(query), span, "{query}");
+        assert_eq!(one_batch.span_of(query), span, "{query}");
+        assert_eq!(run.span_of(query), 0..usize::MAX, "{query}");
+    }
+    // The call's queries from 2 on (`numbered_from`): its query 1 is the run's query 3.
+    for (item, batch) in [(2, Earlier), (3, Reporting)] {
+        let found = Found::Query { item, weak: true };
+        let from_2 = run.numbered_from(2);
+        assert_eq!(
+            from_2.batch_of_display_find(1, &local_keys("a"), found),
+            (found, batch)
+        );
+    }
+    // The run's scope finds an earlier batch's record by its own id and weakly (a reported
+    // `pir|KCPIR7|` finds b, `weak_pir_keys`).
+    assert_eq!(
+        run.of_query(3).found(&local_keys("a")),
+        Some(Found::Query {
+            item: 0,
+            weak: false
+        })
+    );
+    assert_eq!(
+        run.of_query(3).found(&weak_pir_keys()),
+        Some(Found::Query {
+            item: 1,
+            weak: true
+        })
+    );
+    // That record is of a batch before query 3's (`batch_of_find`): a format whose scope holds one
+    // batch does not find it.
+    assert_eq!(
+        run.batch_of_find(
+            3,
+            Found::Query {
+                item: 1,
+                weak: true
+            }
+        ),
+        Earlier
+    );
+    // The first record skipped (`-query_loc`): b is query 0, c query 1; the records keep their
+    // numbers in the scope.
+    let skipping = scopes_of(QueryScopeSpan::Run, true, true);
+    for (query, batches) in [
+        (0, [Reporting, Reporting, Later, Later, Later]),
+        (1, [Earlier, Earlier, Reporting, Later, Later]),
+        (2, [Earlier, Earlier, Earlier, Reporting, Reporting]),
+    ] {
+        for (item, batch) in batches.into_iter().enumerate() {
+            assert_eq!(of(&skipping, query, item), batch, "skipped {query} {item}");
+        }
+    }
+    for (name, scopes) in [
+        ("run", scopes_of(QueryScopeSpan::Run, false, false)),
+        ("batch", scopes_of(QueryScopeSpan::Batch, true, false)),
+        (
+            "batch alone",
+            scopes_of(QueryScopeSpan::Batch, false, false),
+        ),
+    ] {
+        for query in 0..5 {
+            for item in 0..5 {
+                let batch = of(&scopes, query, item);
+                assert_eq!(batch, Reporting, "{name} {query} {item}");
+            }
+            let several = scopes.batch_of_find(query, Found::Several { weak: false });
+            assert_eq!(several, Reporting, "{name} {query}");
+        }
+    }
+}
+
 // The last query of a batch and the first query of the next map to their own batches
 // (`partition_point` of the batches' first searched queries), in the middle of three batches and
 // at the ends.
@@ -3153,4 +3318,152 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     let batches = scoped_batches(one, 1);
     assert!(!batches.rounds_join(0..1));
     assert!(!batches.rounds_join(1..2));
+}
+
+// Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, B2): deltablast's round 1 reports each
+// record of a `-subject` set as a call of its own, whose HSP lists name it as subject 0
+// (`psi_round::subject_results`): each call's finds are its record's alone, at index 0, so a
+// found record that is not the set's first is checked, and no other record's find is read for it.
+#[test]
+fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
+    use super::SubjectFinds;
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    let local = |id: &str| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));
+    let set = SubjectFinds {
+        finds: vec![1, 3],
+        named: vec![local("s1"), local("s3")],
+        queries: vec![0, 2],
+        archived: vec![(1, 0), (3, 2)],
+    };
+    assert_eq!(set.queries(), &[0, 2]);
+    assert_eq!(set.archived(), &[(1, 0), (3, 2)]);
+    let one = set.of_one(3);
+    assert_eq!(one.finds(), &[0]);
+    assert!(one.queries().is_empty() && one.archived().is_empty());
+    assert_eq!(one.named(0), Some(&local("s3")));
+    assert_eq!(one.named(3), None);
+    assert_eq!(set.of_one(1).named(0), Some(&local("s1")));
+    for subject in [0, 2, 4, usize::MAX] {
+        let none = set.of_one(subject);
+        assert!(none.finds().is_empty(), "{subject}");
+        assert_eq!(none.named(0), None, "{subject}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
+// `QueryScopeSpan`): outfmt 5 keeps the run's scope, the other formats one batch's.
+// Line RG-XT item X7-2h V1: a database search's reader meets in a later batch a record whose ids
+// meet an earlier batch's record (`BatchCount::later_batch_meets_earlier`), the one condition on
+// which a call of outfmt 5 and a format of one batch's scope searches them apart
+// (`api::local_blast::ReportOutputs::search_spans_apart`): own, weak and several finds across
+// batches (several and other-kind finds in any batch after the first); none within a batch,
+// with generated ids, without ids of the deflines, or without a repeat; BLASTN's mixed sizes past
+// their first batch; a record that `-query_loc` skips adds nothing to its batch.
+#[test]
+fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
+    use super::{BatchCount, BatchSizeMixer, LoopBatchSizes};
+    use crate::blastinput::seq_range::SequenceRange;
+    let meets_in = |program, fasta: &[u8], sizes: LoopBatchSizes, range| {
+        BatchCount::later_batch_meets_earlier(program, true, &parsed_records(fasta), range, || {
+            Ok(sizes)
+        })
+    };
+    let meets = |fasta: &[u8], sizes: LoopBatchSizes, range: Option<SequenceRange>| {
+        meets_in("BLASTP", fasta, sizes, range)
+    };
+    let fixed = LoopBatchSizes::Fixed;
+    let own = b">q1 a\nMKVLA\n>q2\nMKV\n>q1 b\nMK\n";
+    // q1 fills the first batch of 5 letters: the second q1 is a later batch's.
+    assert!(meets(own, fixed(5), None));
+    // One batch: the repeat meets a record of its own batch.
+    assert!(!meets(own, fixed(100), None));
+    // No repeated id, each record a batch; the sizes are not read (BLASTN's would open the
+    // database).
+    assert!(!meets(b">q1\nMKVLA\n>q2\nMKV\n>q3\nMK\n", fixed(1), None));
+    assert!(!BatchCount::later_batch_meets_earlier(
+        "BLASTP",
+        true,
+        &parsed_records(b">q1\nMKVLA\n>q2\nMKV\n>q3\nMK\n"),
+        None,
+        || -> anyhow::Result<LoopBatchSizes> { panic!("the sizes of a run without a repeat") },
+    ));
+    // Without ids of the deflines no record meets another.
+    let records = parsed_records(own);
+    assert!(!BatchCount::later_batch_meets_earlier(
+        "BLASTP",
+        false,
+        &records,
+        None,
+        || Ok(fixed(1)),
+    ));
+    // A size that does not convert: the search fails before its batches.
+    assert!(!BatchCount::later_batch_meets_earlier(
+        "BLASTP",
+        true,
+        &records,
+        None,
+        || Err(anyhow::anyhow!("BATCH_SIZE")),
+    ));
+    // (Each first record fills a batch of 5 letters alone.) A meeting that finds no one earlier
+    // record counts in a later batch (the call searches
+    // apart, each format's run alone), not in the first, which no earlier batch precedes:
+    // BLASTN's accession without its version meets the earlier record with one (`Meets::Other`;
+    // another Bioseq to the other programs' scope), a name without its accession the earlier
+    // record with both, and the ids of the third record find the records of two batches before
+    // (several).
+    let version = b">ref|NM_000001.1| a\nMKVLAMKVLA\n>ref|NM_000001| b\nMKV\n";
+    assert!(meets_in("BLASTN", version, fixed(5), None));
+    assert!(!meets_in("BLASTN", version, fixed(100), None));
+    assert!(!meets(version, fixed(5), None));
+    let name = b">sp|P12345|NAMEA_HUMAN a\nMKVLAMKVLA\n>sp||NAMEA_HUMAN b\nMKV\n";
+    assert!(meets(name, fixed(5), None));
+    assert!(!meets(name, fixed(100), None));
+    let several = b">lcl|q1 a\nMKVLAMKVLA\n>gi|5 b\nMKVLAMKVLA\n>gi|5|lcl|q1 c\nMK\n";
+    assert!(meets(several, fixed(5), None));
+    assert!(!meets(several, fixed(100), None));
+    // A superset-only meeting: the other-kind keys find `gb||NAMEA_HUMAN` for the name of
+    // `sp|P0C000|NAMEA_HUMAN`, which NCBI's weak match does not take (`relation::weak_match_holds`):
+    // it counts too, in a later batch, so the call searches apart, which writes each format as its
+    // run alone in either case.
+    let superset = b">sp|P0C000|NAMEA_HUMAN a\nMKVLAMKVLA\n>gb||NAMEA_HUMAN b\nMKV\n";
+    assert!(meets(superset, fixed(5), None));
+    assert!(!meets(superset, fixed(100), None));
+    // Generated ids: records whose deflines have no id of their own (`Query_N`, believed none)
+    // meet no record, under -parse_deflines too, and records read without it have no ids.
+    assert!(!meets(b">\nMKVLA\n>\nMKV\n", fixed(1), None));
+    let unparsed = {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false);
+        let mut source = FastaInputSource::from_bytes(b">q1 a\nMKVLA\n>q1 b\nMKV\n", config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    assert!(!BatchCount::later_batch_meets_earlier(
+        "BLASTP",
+        true,
+        &unparsed,
+        None,
+        || Ok(fixed(1)),
+    ));
+    // BLASTN's application's sizes follow the search past the first batch (6 letters here):
+    // a repeat within it is of one batch; one past it may be of a later batch.
+    let mixed = || LoopBatchSizes::Mixed {
+        size: 6,
+        mixer: BatchSizeMixer::new(100),
+    };
+    assert!(!meets(
+        b">q1 a\nMKV\n>q1 b\nMK\n>q2\nMKVLAMKVLA\n",
+        mixed(),
+        None
+    ));
+    assert!(meets(
+        b">q2\nMKVLAMK\n>q1 a\nMKV\n>q1 b\nMK\n",
+        mixed(),
+        None
+    ));
+    // A record that `-query_loc` skips (its range starts past its end) joins the scope and adds
+    // nothing: q1's repeat after q2 fills one batch of 6 with them; counted, q1 and q2 fill it.
+    let skipping = b">q1 a\nM\n>q2\nMKVLA\n>q1 b\nMKVLAMKVLA\n";
+    let range = Some(SequenceRange { from: 2, to: 3 });
+    assert!(!meets(skipping, fixed(6), range));
+    assert!(meets(skipping, fixed(6), None));
 }

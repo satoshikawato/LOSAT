@@ -9,12 +9,12 @@ use super::*;
 use std::collections::BTreeMap;
 
 /// The repository's `LOSAT/` directory, where the paths of the rows start.
-fn losat_dir() -> std::path::PathBuf {
+pub(super) fn losat_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../LOSAT")
 }
 
 /// The file `path` of `LOSAT/`.
-fn read(path: &str) -> Vec<u8> {
+pub(super) fn read(path: &str) -> Vec<u8> {
     std::fs::read(losat_dir().join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
@@ -55,7 +55,7 @@ fn subject_run(
         subject,
         words,
         Some(true),
-        |queries, end, subjects| run(words, queries, end, subjects),
+        |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
     );
     crate::store::release(query).unwrap();
     crate::store::release(subject).unwrap();
@@ -65,7 +65,10 @@ fn subject_run(
 /// The result and streams of `run` of `words` (`-db`), whose paths starting with `tests/` name
 /// files of `LOSAT/` (the run's working directory, as the host's preopened `.` gives it), with the
 /// query file `query` of `LOSAT/` and no subject (line WQA D12a).
-fn database_run(words: &[&str], query: &str) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
+pub(super) fn database_run(
+    words: &[&str],
+    query: &str,
+) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
     let dir = losat_dir();
     let words: Vec<String> = words
         .iter()
@@ -88,7 +91,7 @@ fn database_run(words: &[&str], query: &str) -> (Result<(), String>, BTreeMap<u3
         0,
         &words,
         Some(loaders),
-        |queries, end, subjects| {
+        |queries, end, subjects, _| {
             assert!(subjects.is_empty());
             run(&words, queries, end, subjects)
         },
@@ -209,7 +212,7 @@ fn psiblast_writes_ncbis_xml2_and_json_of_a_database_search() {
             assert!(!expected.is_empty(), "{row}: side files");
             let master =
                 text(&frozen(&format!("{row}.out"))).replace(&format!("{row}.out_"), "results_");
-            expected.push((master_name(number), master.into_bytes()));
+            expected.push((master_name(SIDE_FILE_BASE, number), master.into_bytes()));
             let files = crate::zip::read(&stream);
             assert_eq!(files.len(), expected.len(), "{row}: entries");
             for ((name, bytes), (want_name, want)) in files.iter().zip(&expected) {

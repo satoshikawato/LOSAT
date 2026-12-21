@@ -6,6 +6,8 @@ use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod temp_support;
+#[cfg(target_os = "linux")]
+use temp_support::empty_home;
 use temp_support::TempPath;
 
 /// The files `<base>.<extension>` of a database that `makeblastdb` wrote, removed when dropped
@@ -375,6 +377,93 @@ fn blastp_ungapped_length_zero_hsp_at_subject_start_ends_with_ncbi_exception() {
             assert_eq!(String::from_utf8_lossy(&output.stderr), expected);
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:459-463
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1437
+// The search above with `-parse_deflines` and a subject that the scope finds weakly as the query
+// (`gb|KCW1|` for `gb|KCW1.1|`): NCBI remaps every `-subject` pair, also without `-subject_loc`
+// or with an interval from the first letter, and its mapper keeps this pair at the searched
+// coordinates, so the HSP of length 0 at the subject's first letter throws nothing (line WUX
+// items D-59-3, D-59-11; review 7 Medium-1). The official NCBI BLAST+ 2.17.0 binary exits 0 with
+// the same 701 rows (fixture `bp.len0.kept.6.out`) with no `-subject_loc`, with `1-134`, and
+// with one letter put before the subject and `2-135`; a subject that the remap moves (`lcl|other`)
+// still throws (exit 255, nothing on stdout).
+#[test]
+fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothing() {
+    let rows = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outfmt0/bp.len0.kept.6.out"),
+    )
+    .expect("read NCBI's rows");
+    let query = temp_path("ungapped_len0_kept_query", "faa");
+    std::fs::write(
+        &query,
+        ">gb|KCW1.1| q\nNNYYFHDQPAKTWDMITVPYRPVIRQYEFCFLETFCAQWWAASFSGSHEYFIRCNKFWVP\nHTVFVADAGGSMRWCLEAWLNDSKNLECVEGDMETSDGF\n",
+    )
+    .unwrap();
+    let letters = "TLFYTYTTNWAVREVYEGEKANDINDQPATYRSVNSFCQLDGSTNFARNLMCHMTEFWCC\nYKKTSQRKEVGQQNLQVMCGPPVVKIDIWYNTEGCMIWCNFCPNPMRNCLHMHYNVSNFS\nTCLDVVKERDELPQ\n";
+    let subject = |stem: &str, header: &str, lead: &str| {
+        let path = temp_path(stem, "faa");
+        std::fs::write(&path, format!(">{header} s\n{lead}{letters}")).unwrap();
+        path
+    };
+    let kept = subject("ungapped_len0_kept_subject", "gb|KCW1|", "");
+    let kept_m = subject("ungapped_len0_kept_m_subject", "gb|KCW1|", "M");
+    let other_m = subject("ungapped_len0_other_m_subject", "lcl|other", "M");
+    let run = |subject: &PathBuf, location: Option<&str>, threads: &str| {
+        let mut command = clean_losat_command();
+        command
+            .args(["blastp", "-query"])
+            .arg(&query)
+            .arg("-subject")
+            .arg(subject)
+            .args([
+                "-window_size",
+                "0",
+                "-word_size",
+                "3",
+                "-threshold",
+                "1",
+                "-matrix",
+                "BLOSUM62",
+                "-evalue",
+                "1e5",
+                "-seg",
+                "no",
+                "-ungapped",
+                "-comp_based_stats",
+                "0",
+                "-parse_deflines",
+                "-outfmt",
+                "6",
+                "-num_threads",
+                threads,
+            ]);
+        if let Some(location) = location {
+            command.args(["-subject_loc", location]);
+        }
+        command
+            .output()
+            .expect("run blastp -ungapped -parse_deflines")
+    };
+    let outputs = [
+        ("no -subject_loc", run(&kept, None, "1")),
+        ("no -subject_loc, 4 threads", run(&kept, None, "4")),
+        ("1-134", run(&kept, Some("1-134"), "1")),
+        ("2-135 past a letter", run(&kept_m, Some("2-135"), "1")),
+    ];
+    let moved = run(&other_m, Some("2-135"), "1");
+    for path in [&query, &kept, &kept_m, &other_m] {
+        let _ = std::fs::remove_file(path);
+    }
+    for (case, output) in outputs {
+        assert_eq!(output.status.code(), Some(0), "{case}: {output:?}");
+        assert!(output.stderr.is_empty(), "{case}: {output:?}");
+        assert!(output.stdout == rows, "{case}: the rows differ from NCBI's");
+    }
+    assert_eq!(moved.status.code(), Some(255), "{moved:?}");
+    assert!(moved.stdout.is_empty(), "{moved:?}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:242-246
@@ -1304,9 +1393,9 @@ fn a_failed_write_of_blastdbcheck_s_report_ends_with_status_6() {
     let database = fixtures.join("blastdb_aliastool/in/p5");
     let run = |words: &[&str], device: Option<FailingDevice>| {
         let mut command = clean_losat_command();
+        command.current_dir(work.path());
+        empty_home(&mut command, work.path());
         command
-            .current_dir(work.path())
-            .env("HOME", work.path())
             .env("NCBI_CONFIG_PATH", work.path())
             .env_remove("BLASTDB")
             .args(["blastdbcheck", "-db"])
@@ -1402,7 +1491,13 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
     let config = TempPath::new(temp_path("search_logfile_rc", "d"));
     fs::create_dir_all(config.join("malformed")).expect("make the configuration dirs");
     fs::create_dir_all(config.join("plain")).expect("make the configuration dirs");
-    fs::write(config.join("malformed/.ncbirc"), "[BLAST]\ngarbage\n").expect("write .ncbirc");
+    fs::write(
+        config
+            .join("malformed")
+            .join(temp_support::SYSTEM_WIDE_REGISTRY),
+        "[BLAST]\ngarbage\n",
+    )
+    .expect("write the registry file");
     let out = TempPath::new(temp_path("search_logfile_out", "tsv"));
     let log = TempPath::new(temp_path("search_logfile_control", "log"));
     // `words`: the program, its inputs and options, then `-out` and `out`; `rc`: the malformed
@@ -1414,8 +1509,9 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
             .args(words.split(' ').map(word))
             .arg("-out")
             .arg(out)
-            .args(["-logfile", logfile])
-            .env("HOME", &home)
+            .args(["-logfile", logfile]);
+        empty_home(&mut command, &home);
+        command
             .env("NCBI_CONFIG_PATH", &home)
             .env_remove("BLASTDB")
             .current_dir(env!("CARGO_TARGET_TMPDIR"));
@@ -1516,12 +1612,20 @@ fn a_failed_write_of_a_search_s_logfile_ends_a_silent_end_with_status_6() {
     let config = TempPath::new(temp_path("search_logfile_silent", "d"));
     fs::create_dir_all(config.join("malformed")).expect("make the configuration dirs");
     fs::create_dir_all(config.join("plain")).expect("make the configuration dirs");
-    fs::write(config.join("malformed/.ncbirc"), "[BLAST]\ngarbage\n").expect("write .ncbirc");
+    fs::write(
+        config
+            .join("malformed")
+            .join(temp_support::SYSTEM_WIDE_REGISTRY),
+        "[BLAST]\ngarbage\n",
+    )
+    .expect("write the registry file");
     let out = TempPath::new(temp_path("search_logfile_silent_out", "tsv"));
     let log = TempPath::new(temp_path("search_logfile_silent_control", "log"));
     let run = |rc: bool, logfile: &std::path::Path| {
         let home = config.join(if rc { "malformed" } else { "plain" });
-        clean_losat_command()
+        let mut command = clean_losat_command();
+        empty_home(&mut command, &home);
+        command
             .arg("psiblast")
             .arg("-in_pssm")
             .arg(&*cut)
@@ -1531,7 +1635,6 @@ fn a_failed_write_of_a_search_s_logfile_ends_a_silent_end_with_status_6() {
             .arg(&*out)
             .arg("-logfile")
             .arg(logfile)
-            .env("HOME", &home)
             .env("NCBI_CONFIG_PATH", &home)
             .env_remove("BLASTDB")
             .current_dir(env!("CARGO_TARGET_TMPDIR"))
@@ -1738,7 +1841,10 @@ fn ncbi_version_is_two_lines_for_every_program() {
         ("psiblast", "psiblast"),
         ("makeblastdb", "makeblastdb"),
     ] {
-        let expected = format!("{printed}: LOSAT {}\n{package}", env!("CARGO_PKG_VERSION"));
+        let expected = format!(
+            "{printed}: 2.17.0+ compatible (LOSAT {})\n{package}",
+            env!("CARGO_PKG_VERSION")
+        );
         for words in [
             vec![name, "-version"],
             vec![name, "-out", "-version"],

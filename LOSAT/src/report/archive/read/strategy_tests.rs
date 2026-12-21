@@ -512,7 +512,7 @@ fn the_warnings_of_a_cross_program_run_name_the_running_application() {
     };
     let (_, warnings) = crate::algorithm::blastn::scoring::report_counts_of(&args, &[6]).unwrap();
     assert_eq!(
-        String::from_utf8(warnings).unwrap(),
+        String::from_utf8(warnings.shown).unwrap(),
         "Warning: [tblastx] The parameter -line_length is not applicable for output formats > 4 .\n\
          Warning: [tblastx] Examining 5 or more matches is recommended\n"
     );

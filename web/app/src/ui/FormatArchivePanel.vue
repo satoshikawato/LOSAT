@@ -13,7 +13,7 @@ import {
   toolParameterHelpText,
   toolTakesValue,
 } from '../domain/tools';
-import { announce } from './announcer';
+import { announceMessages } from './announcer';
 import { formatBytes, optionHelp } from './format';
 import { BF_REFUSAL_ID, blastFormatterFormModel } from './form-model';
 import HelpTip from './HelpTip.vue';
@@ -79,7 +79,7 @@ const summary = computed(
 
 const sessionArchives = computed(() => {
   void appState.value.runs;
-  return props.coordinator.sessionOutfmt11Archives();
+  return props.coordinator.sessionArchives();
 });
 
 watch(
@@ -119,17 +119,16 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
-watch(
-  () => state.value.message,
-  (message) => {
-    if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
-  },
-);
+announceMessages(() => state.value.message);
 
 const ARCHIVE_SOURCES: readonly { readonly id: ArchiveSourceKind; readonly label: string }[] = [
   { id: 'file', label: 'Archive file' },
   { id: 'paste', label: 'Paste archive' },
-  { id: 'session', label: 'Session outfmt 11' },
+  // A search of the session that keeps its archive (WUX-3 design §5.6, `sessionArchiveOf`; `archiveOf`), not only one that
+  // asked for -outfmt 11: the engine writes every search's archive (ABI v2 stream 13, since version 19; one with no bytes is
+  // none, line WUX's D-33-1, 2026-12-09): the source is a search of the session, and its count is the searches whose archive
+  // is stored.
+  { id: 'session', label: 'Session search' },
 ];
 
 function pickArchive(file: File | undefined): void {
@@ -244,16 +243,19 @@ function onSessionChange(event: Event): void {
       <div v-else class="param-row">
         <label class="param-label" for="bf-session-select">Search run</label>
         <div class="param-control">
-          <select
-            id="bf-session-select"
-            :value="state.sessionArchive?.runId ?? ''"
-            data-testid="bf-session-select"
-            @change="onSessionChange"
-          >
-            <option v-for="entry in sessionArchives" :key="entry.runId" :value="entry.runId">
-              Run {{ entry.runNumber }} · {{ entry.program }} ({{ entry.name }})
-            </option>
-          </select>
+          <!-- The archive's name is long (`losat-run3-blastn-megablast-<time>.outfmt11.asn`): the select is clipped to the row. -->
+          <span class="select-clip">
+            <select
+              id="bf-session-select"
+              :value="state.sessionArchive?.runId ?? ''"
+              data-testid="bf-session-select"
+              @change="onSessionChange"
+            >
+              <option v-for="entry in sessionArchives" :key="entry.runId" :value="entry.runId">
+                Run {{ entry.runNumber }} · {{ entry.program }} ({{ entry.name }})
+              </option>
+            </select>
+          </span>
         </div>
       </div>
 
@@ -270,17 +272,19 @@ function onSessionChange(event: Event): void {
         </label>
         <div class="param-control">
           <div class="control-tip bf-outfmt-row" :class="{ custom: customOutfmt }">
-            <select
-              id="bf-outfmt"
-              :value="outfmtSelectValue"
-              data-testid="bf-outfmt-select"
-              @change="onOutfmtSelect(($event.target as HTMLSelectElement).value)"
-            >
-              <option v-for="choice in BLAST_FORMATTER_OUTFMT_CHOICES" :key="choice.value" :value="choice.value">
-                {{ choice.label }}
-              </option>
-              <option :value="OTHER_OUTFMT">Other / custom format…</option>
-            </select>
+            <span class="select-clip">
+              <select
+                id="bf-outfmt"
+                :value="outfmtSelectValue"
+                data-testid="bf-outfmt-select"
+                @change="onOutfmtSelect(($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="choice in BLAST_FORMATTER_OUTFMT_CHOICES" :key="choice.value" :value="choice.value">
+                  {{ choice.label }}
+                </option>
+                <option :value="OTHER_OUTFMT">Other / custom format…</option>
+              </select>
+            </span>
             <div class="control-tip bf-outfmt-tail">
               <input
                 v-if="customOutfmt"

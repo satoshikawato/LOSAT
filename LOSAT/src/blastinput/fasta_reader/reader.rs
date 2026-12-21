@@ -679,14 +679,19 @@ impl<R: Read> FastaReader<R> {
                 text: defline[title_start..end].to_vec(),
             });
         }
-        if parsed.range && self.config.keep_defline && self.config.archive_known {
+        if parsed.range
+            && self.config.keep_defline
+            && self.config.archive_known
+            && !self.config.unasked_archive
+        {
             return Err(ReadError::Unsupported(refuse_range_in_archive(
                 self.config.role,
                 self.config.program,
             )));
         }
         self.believed_molecule = named_molecule(&parsed.ids);
-        let written_ids = !parsed.ids.is_empty() && !parsed.range;
+        let ranged = parsed.range;
+        let written_ids = !parsed.ids.is_empty() && !ranged;
         self.believed_written.clear();
         if self.id_scope.is_some() && written_ids {
             self.believed_written.extend_from_slice(defline);
@@ -727,6 +732,7 @@ impl<R: Read> FastaReader<R> {
         let mut believed =
             BelievedIds::new(ids, self.config.strand).with_named_molecule(self.believed_molecule);
         believed.written_ids = written_ids && !believed.subject_local();
+        believed.ranged = ranged;
         self.local_id = Some(believed.bare_id());
         self.believed = Some(std::sync::Arc::new(believed));
         Ok(())
@@ -942,7 +948,7 @@ impl<R: Read> FastaReader<R> {
         if !self.config.protein && self.believed_molecule == Some(true) {
             pack_protein_read_nucleotide(&mut self.seq_data);
         }
-        self.add_to_id_scope()?;
+        self.add_to_id_scope();
         let gap_char = if self.config.protein { b'X' } else { b'N' };
         // EXPERIMENT (LOSAT_X_BNQPACK): the letters the branches below would give, packed from the
         // buffer (`U` as `T` first, the mask as lower-case intervals) instead of copied out of it.
@@ -1044,11 +1050,13 @@ impl<R: Read> FastaReader<R> {
 
     /// `-parse_deflines` (`IdScope::add_record`): the record's letters are complete and its letters
     /// in `seq_data` are in upper case, whether or not they are packed next. Cold: no reader without
-    /// the option has an id scope.
-    fn add_to_id_scope(&mut self) -> Result<(), ReadError> {
-        use crate::seqid::id_scope::RecordMark;
+    /// the option has an id scope. A record that the scope finds as another record of the other
+    /// role is read as a record of its own (`Collision::Differs`; the search resolves it,
+    /// `query_batch::SubjectFinds::resolve`).
+    fn add_to_id_scope(&mut self) {
+        use crate::seqid::id_scope::{Collision, RecordMark};
         let (Some(scope), Some(believed)) = (&self.id_scope, &mut self.believed) else {
-            return Ok(());
+            return;
         };
         let mark = (believed.written_ids && !self.believed_written.is_empty()).then(|| {
             RecordMark::new(
@@ -1058,14 +1066,15 @@ impl<R: Read> FastaReader<R> {
                 self.gaps.iter().map(|gap| (gap.position, gap.length)),
             )
         });
-        let shared = scope
-            .add_record(&believed.ids, mark, self.config.role, self.config.program)
-            .map_err(ReadError::Unsupported)?;
+        let collision = scope.add_record(&believed.ids, mark, self.config.role);
+        let shared = match collision {
+            Collision::Shared(shared) => Some(shared),
+            Collision::None | Collision::Differs { .. } => None,
+        };
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {
             ids.shared = shared;
         }
-        Ok(())
     }
 
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:670-686

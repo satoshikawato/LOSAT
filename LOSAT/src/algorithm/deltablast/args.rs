@@ -267,6 +267,7 @@ impl DeltablastArgs {
             dbsize: self.dbsize,
             show_gis: self.show_gis,
             parse_deflines: self.parse_deflines,
+            id_scope: None,
             searchsp: self.searchsp,
             sum_stats: self.sum_stats,
             evalue: self.evalue,
@@ -319,6 +320,7 @@ impl DeltablastArgs {
             batch_scope: self.batch_scope,
             pssm_versions: self.pssm_versions,
             pssm_check: self.pssm_check,
+            pssm_run_files: Default::default(),
         };
         let mut args = psi.into_blastp_args()?;
         args.app = BlastpApp::Deltablast;

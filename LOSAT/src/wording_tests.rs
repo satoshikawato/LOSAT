@@ -50,8 +50,8 @@ pub(crate) fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The lines of `text` that are code outside the tests: comment lines and the top-level
-/// `#[cfg(test)] mod name { ... }` blocks are left out (rustfmt puts the closing brace of a
-/// top-level module at the start of a line).
+/// `#[cfg(test)] mod name { ... }` blocks, of any visibility (`pub(crate) mod tests {`), are left
+/// out (rustfmt puts the closing brace of a top-level module at the start of a line).
 pub(crate) fn code_lines(text: &str) -> Vec<(usize, &str)> {
     let mut lines = Vec::new();
     let mut in_tests = false;
@@ -70,13 +70,14 @@ pub(crate) fn code_lines(text: &str) -> Vec<(usize, &str)> {
                 continue;
             }
             after_cfg_test = false;
-            if line.starts_with("mod ") && line.ends_with('{') {
+            let item = without_visibility(line);
+            if item.starts_with("mod ") && item.ends_with('{') {
                 in_tests = true;
                 continue;
             }
         }
         // A top-level test module under another attribute (`#[cfg(all(test, ...))]`).
-        if line == "mod tests {" {
+        if without_visibility(line) == "mod tests {" {
             in_tests = true;
             continue;
         }
@@ -87,18 +88,30 @@ pub(crate) fn code_lines(text: &str) -> Vec<(usize, &str)> {
     lines
 }
 
+/// `line` without a leading visibility (`pub`, `pub(crate)`, `pub(super)`, `pub(in path)`).
+fn without_visibility(line: &str) -> &str {
+    match line.strip_prefix("pub") {
+        Some(rest) if rest.starts_with(' ') => rest.trim_start(),
+        Some(rest) if rest.starts_with('(') => rest.find(") ").map_or(line, |end| &rest[end + 2..]),
+        _ => line,
+    }
+}
+
 #[test]
 fn code_lines_leave_out_comments_and_test_modules() {
     let text =
         "fn a() {}\n// \"NCBI C++ Exception:\\n\"\n#[cfg(test)]\n#[path = \"x.rs\"]\nmod x;\n\
-                    fn b() {}\n#[cfg(test)]\nmod tests {\n    fn c() {}\n}\nfn d() {}\n";
+                    fn b() {}\n#[cfg(test)]\nmod tests {\n    fn c() {}\n}\nfn d() {}\n\
+                    #[cfg(test)]\npub(crate) mod more_tests {\n    fn e() {}\n}\n\
+                    pub(crate) mod used_by_tests;\n";
     assert_eq!(
         code_lines(text),
         [
             (1, "fn a() {}"),
             (5, "mod x;"),
             (6, "fn b() {}"),
-            (11, "fn d() {}")
+            (11, "fn d() {}"),
+            (16, "pub(crate) mod used_by_tests;")
         ]
     );
 }
@@ -887,6 +900,84 @@ fn internal_names_are_one_to_one_and_losats_words() {
     }
 }
 
+// `internal_name` (the entries of the text's first two bytes, `INTERNAL_NAMES_BY_PAIR`) finds
+// the entry that the first match over the whole table in its order finds: on each cut of each
+// NCBI text, each NCBI text with bytes after it or with another NCBI text after it, and at each
+// byte of a post line and of those texts.
+#[test]
+fn internal_name_is_the_tables_first_match() {
+    let pairs: Vec<&(&str, &str)> = INTERNAL_NAMES.iter().flat_map(|s| s.iter()).collect();
+    assert_eq!(INTERNAL_NAMES_BY_PAIR.len(), pairs.len());
+    // Each entry once (the list is as long as the table and rises strictly), by its two bytes
+    // and, within a pair, in the table's order.
+    assert!(INTERNAL_NAMES_BY_PAIR.iter().all(|&(pair, s, k)| {
+        let ncbi = INTERNAL_NAMES[usize::from(s)][usize::from(k)].0;
+        pair.to_be_bytes() == ncbi.as_bytes()[..2]
+    }));
+    assert!(INTERNAL_NAMES_BY_PAIR.windows(2).all(|w| w[0] < w[1]));
+    let first_match = |text: &[u8]| {
+        pairs
+            .iter()
+            .copied()
+            .find(|(ncbi, _)| text.starts_with(ncbi.as_bytes()))
+    };
+    let mut every_byte: Vec<Vec<u8>> = vec![
+        b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in string at byte 20\n"
+            .to_vec(),
+    ];
+    let mut first_byte: Vec<Vec<u8>> = vec![Vec::new(), b"x".to_vec()];
+    for (ncbi, losat) in &pairs {
+        let ncbi = ncbi.as_bytes();
+        first_byte.extend((0..ncbi.len()).map(|cut| ncbi[..cut].to_vec()));
+        first_byte.extend(
+            pairs
+                .iter()
+                .map(|(other, _)| [ncbi, other.as_bytes()].concat()),
+        );
+        every_byte.push([&b"a "[..], ncbi, b" after"].concat());
+        every_byte.push(losat.as_bytes().to_vec());
+    }
+    for text in &first_byte {
+        let text = text.as_slice();
+        assert_eq!(internal_name(text), first_match(text), "{text:?}");
+    }
+    for text in &every_byte {
+        for at in 0..text.len() {
+            let rest = &text[at..];
+            assert_eq!(internal_name(rest), first_match(rest), "{rest:?}");
+        }
+    }
+}
+
+// On every pair of first bytes, with nothing after it, one byte after it or the bytes after the
+// first two of each NCBI text of the table, `internal_name` finds the entry that the plain scan
+// of every entry in the table's order finds.
+#[test]
+fn internal_name_is_the_plain_scan_on_every_byte_pair() {
+    let entries: Vec<&(&str, &str)> = INTERNAL_NAMES.iter().flat_map(|s| s.iter()).collect();
+    let mut tails: Vec<&[u8]> = vec![b"", b"x"];
+    tails.extend(entries.iter().map(|(ncbi, _)| &ncbi.as_bytes()[2..]));
+    tails.sort_unstable();
+    tails.dedup();
+    let mut text = Vec::new();
+    let mut found = 0;
+    for pair in 0..=u16::MAX {
+        for tail in &tails {
+            text.clear();
+            text.extend_from_slice(&pair.to_be_bytes());
+            text.extend_from_slice(tail);
+            let plain = entries
+                .iter()
+                .copied()
+                .find(|(ncbi, _)| text.starts_with(ncbi.as_bytes()));
+            assert_eq!(internal_name(&text), plain, "{text:?}");
+            found += usize::from(plain.is_some());
+        }
+    }
+    // Each NCBI text is one of the texts, and the texts of the table differ from one another.
+    assert!(found >= entries.len(), "{found} texts found");
+}
+
 /// A kind of frozen file whose messages the guard reads.
 enum Freeze {
     /// A standard error (`*.err`, `*.stderr`, a name with `stderr`, a file without an extension
@@ -1373,9 +1464,15 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     ));
     rendered.push((
         "blast_formatter::pairwise::check_bioseq_record_title",
-        check_bioseq_record_title(punct, true)
-            .unwrap_err()
-            .to_string(),
+        check_bioseq_record_title(
+            &crate::report::defline::BioseqTitles::new(
+                crate::report::defline::generate_defline(punct, true, false),
+                crate::report::defline::generate_defline(punct, true, true),
+            ),
+            true,
+        )
+        .unwrap_err()
+        .to_string(),
     ));
     let descr = [Value::Choice(
         u16::try_from(member::seqdesc::TITLE.index()).unwrap(),

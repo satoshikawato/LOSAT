@@ -20,13 +20,13 @@
 // run (line WQA's sweep, D3, 2026-11-19). A run's files (`files`: the database of -db, the lists of its
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
-import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
+import { recordMismatch, withFoundSubjects, type FoundSubject, type RecordKey } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
-import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
+import { DIAGNOSTICS_STREAM, isStoredOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
 import type { CountsUse } from '../../domain/counts.js';
-import type { RunOutput } from '../../domain/output-format.js';
+import type { StoredOutput } from '../../domain/output-format.js';
 import { ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import {
   discardSignal,
@@ -224,7 +224,7 @@ export class EngineRuntime {
     try {
       this.releaseRetained(loaded);
       this.releaseCounts(loaded, undefined);
-      loaded.directory.open(request.files ?? [], { writable: true });
+      loaded.directory.open(request.files ?? [], request.blastdb === undefined ? { writable: true } : { writable: true, blastdb: request.blastdb });
       // The engine's standard error of this run only, for a stop message.
       loaded.instance.wasi.clear();
       const linearBytesBefore = abi.memoryBytes();
@@ -395,7 +395,7 @@ export class EngineRuntime {
         readQuery === undefined && readSubject === undefined
           ? undefined
           : { ...(readQuery === undefined ? {} : { query: readQuery }), ...(readSubject === undefined ? {} : { subject: readSubject }) };
-      const shownIds = together?.shownIds;
+      const readIds = together?.shownIds;
 
       const writer = new RunOutputWriter(output);
       const linearBytesBefore = abi.memoryBytes();
@@ -407,8 +407,9 @@ export class EngineRuntime {
       const archive: Uint8Array[] = [];
       const printed: Uint8Array[] = [];
       let messages: MessagePlace | undefined;
+      let found: readonly FoundSubject[];
       try {
-        abi.run(argv, ...handles, (stream, bytes) => {
+        found = abi.run(argv, ...handles, (stream, bytes) => {
           this.options.beforeOutput?.();
           if (stream === RUN_FILES_STREAM) archive.push(bytes.slice());
           else if (stream === PRINTED_STREAM) printed.push(bytes.slice());
@@ -427,6 +428,11 @@ export class EngineRuntime {
       }
       const runFiles = readRunFiles(archive, started.start);
       if (messages === undefined) throw new Error(`the engine did not say where the messages of the run go (stream ${MESSAGES_STREAM})`);
+      // A subject that the run found as a query is shown as that query in every output of the run: the ID that the run
+      // reported replaces the one read before the search, and its letters the record's (ABI v2 §9 *found*; decisions
+      // D-53-1 and D-53-2). Only a run that read its inputs with their IDs (-parse_deflines) finds one.
+      if (found.length > 0 && readIds === undefined) throw new Error('the run reported found subjects without reading the IDs of its inputs');
+      const shownIds = readIds === undefined ? undefined : withFoundSubjects(readIds, found);
       const linearBytesAfter = abi.memoryBytes();
       loaded.runs++;
       loaded.ran.add(request.argv.join('\0'));
@@ -626,7 +632,14 @@ export class EngineRuntime {
     const { memory, maximumPages } = createSharedMemory(artifact.memory);
     // The table of the directory's descriptors, which every thread of the instance shares.
     const directory = new RunDirectory(new SharedArrayBuffer(TABLE_BYTES));
-    const threads = new ThreadHost({ module, memory, maximumPages, use, directory });
+    const threads = new ThreadHost({
+      module,
+      memory,
+      maximumPages,
+      ...(artifact.guardCellsBase === undefined ? {} : { guardCellsBase: artifact.guardCellsBase }),
+      use,
+      directory,
+    });
     try {
       const instance = await instantiateThreadedMain(module, memory, threads.spawn, directory);
       this.loaded = { path, instance, directory, threads, runs: 0, retained: undefined, counts: undefined, ran: new Set(), checkOnly: false };
@@ -665,9 +678,9 @@ function inUse<T>(use: InstanceUse | undefined, body: () => T): T {
  * file of -logfile), nowhere, or the error that ended the run (an output that a failed run does not keep, version 7). Another
  * number breaks the ABI.
  */
-function discardedOutput(bytes: Uint8Array): [RunOutput, OutputPlace] {
+function discardedOutput(bytes: Uint8Array): [StoredOutput, OutputPlace] {
   const { stream, errorStream, ended } = discardSignal(bytes);
-  if (!isRunOutput(stream)) throw new Error(`the engine discarded stream ${stream}, which is not an output of a run`);
+  if (!isStoredOutput(stream)) throw new Error(`the engine discarded stream ${stream}, which is not an output of a run`);
   const error: OutputPlace | undefined = ended ? 'run' : errorStream === undefined ? 'nowhere' : PLACES.get(errorStream);
   if (error === undefined) throw new Error(`the engine put the error of output stream ${stream} on stream ${errorStream}, which holds no error`);
   return [stream, error];

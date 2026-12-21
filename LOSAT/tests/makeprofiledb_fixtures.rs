@@ -5,7 +5,7 @@
 //! FNV-1a digest (`ncbi/<row>.files`; the date of a `.pin` or `.pal` file replaced by `<DATE>`,
 //! its size `*`; on Windows the files read back to Linux's, `as_on_linux`; where LMDB's pages are
 //! not Linux's 4096 bytes, as on macOS on Apple silicon, an LMDB file is checked for whole pages
-//! of the host's size, `losat_lmdb_line` and `ncbi_lmdb_line`), frozen from the oracle of row
+//! of the host's size, `lmdb_pages::losat_lmdb_line` and `ncbi_lmdb_line`), frozen from the oracle of row
 //! PS10a (2026-11-21; README.md of the directory) and subsequent PS10/PS14 rows. NCBI is not run
 //! here. Then `losat rpsblast` on databases that `losat makeprofiledb` built gives NCBI rpsblast's
 //! bytes on NCBI makeprofiledb's databases (`rps/`).
@@ -13,6 +13,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use crate::lmdb_pages::{host_lmdb_page, losat_lmdb_line, ncbi_lmdb_line, recorded_page_size};
+use crate::ncbi_windows_paths::text_file_as_on_linux_or_marked;
 
 /// `tests/fixtures/makeprofiledb`.
 fn fixtures() -> PathBuf {
@@ -106,6 +109,8 @@ fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 
 // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:3979-4003 (mdb_env_map)
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:438-448
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:743
 /// The bytes `bytes` of the file `name` that a run wrote, as LOSAT writes them on Linux, the
 /// platform of NCBI's frozen files. On Windows LOSAT writes what NCBI's code writes there
 /// (`writedb::platform`; not checked against a makeprofiledb.exe): an LMDB file (`.pdb`, `.ptf`)
@@ -114,10 +119,17 @@ fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 /// last `\`. The bytes are read back to Linux's after the check that the file is as long as the
 /// map of its newer meta page: the file ends after that meta page's last page, and the map size
 /// of both meta pages is Linux's (700000000 bytes for `.pdb`, 300000000 for `.ptf`); the LMDB name
-/// is the database's name after its last `/`.
+/// is the database's name after its last `/`. The alias file (`.pal`) and `.aux` are written
+/// through NCBI's `ofstream` in text mode (makeprofiledb.cpp:743 opens `.aux` without
+/// `ios::binary`), whose lines end in `\r\n` on Windows: they end in `\n` again here, and a file
+/// with a line that does not end so gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front
+/// (`text_file_as_on_linux_or_marked`).
 fn as_on_linux(name: &str, bytes: Vec<u8>) -> Vec<u8> {
     if !cfg!(windows) {
         return bytes;
+    }
+    if name.ends_with(".pal") || name.ends_with(".aux") {
+        return text_file_as_on_linux_or_marked(&bytes);
     }
     if name.ends_with(".pin") {
         let int4 = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
@@ -170,73 +182,6 @@ fn as_on_linux(name: &str, bytes: Vec<u8>) -> Vec<u8> {
         out[page * PAGE + MAP_SIZE..][..8].copy_from_slice(&linux_map_size.to_le_bytes());
     }
     out
-}
-
-/// The page size of the LMDB files of NCBI's frozen runs (Linux x86-64).
-const LINUX_PAGE: usize = 4096;
-
-/// Whether `name` is an LMDB file of a database (`.pdb`, `.ptf`, also of a volume).
-fn is_lmdb(name: &str) -> bool {
-    name.ends_with(".pdb") || name.ends_with(".ptf")
-}
-
-// LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:321,395 (GET_PAGESIZE)
-// LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:4400-4402 (the page size of a new file)
-/// The page size of the LMDB files that NCBI's makeprofiledb and LOSAT's write on this host
-/// (`writedb::platform::host_page_size`): the operating system's page size, `sysconf` of
-/// `_SC_PAGE_SIZE` off Windows (16384 bytes on macOS on Apple silicon), up to 32768; on Windows
-/// 4096 bytes (`as_on_linux`).
-fn host_lmdb_page() -> usize {
-    #[cfg(unix)]
-    let os = rustix::param::page_size();
-    #[cfg(not(unix))]
-    let os = LINUX_PAGE;
-    os.min(32768)
-}
-
-// LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:1036-1054 (MDB_meta, mm_psize)
-// LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:3747 (the meta page records it)
-/// The page size that the LMDB file `bytes` records in its first meta page: after the page's
-/// header of 16 bytes, the magic number and the version (4 bytes each), the address and the map
-/// size (8 each), the `md_pad` of the first `MDB_db`.
-fn recorded_page_size(bytes: &[u8]) -> Option<usize> {
-    let field = bytes.get(40..44)?;
-    Some(u32::from_le_bytes(field.try_into().unwrap()) as usize)
-}
-
-/// The line of the LMDB file `name` where LMDB's pages are not Linux's (`host_lmdb_page`): such a
-/// file cannot be read back to NCBI's Linux file, whose B-trees fill pages of 4096 bytes, so the
-/// line says whether the file is made of whole pages of `page` bytes, in place of its length and
-/// digest.
-fn pages_line(name: &str, whole: bool, page: usize) -> String {
-    let made_of = if whole { "whole" } else { "not whole" };
-    format!("{name}\tLMDB file of {made_of} pages of {page} bytes\n")
-}
-
-/// The line of LOSAT's LMDB file `name` (`bytes`) on a host of other pages than Linux's: whole
-/// pages of the size the file records (`recorded_page_size`), which is the host's in NCBI's
-/// (`ncbi_lmdb_line`). `None` for another file, on a host of Linux's pages, and for a file
-/// shorter than two pages (no environment: the empty file of a refused run, whose line stays
-/// exact).
-fn losat_lmdb_line(name: &str, bytes: &[u8]) -> Option<String> {
-    let host = host_lmdb_page();
-    if host == LINUX_PAGE || !is_lmdb(name) || bytes.len() < 2 * host {
-        return None;
-    }
-    let page = recorded_page_size(bytes)?;
-    Some(pages_line(name, bytes.len().is_multiple_of(page), page))
-}
-
-/// The line of NCBI's LMDB file `name` of `length` bytes (frozen on Linux) on a host of other
-/// pages: NCBI's makeprofiledb writes it here in whole pages of the host's size (LMDB's page
-/// size, `host_lmdb_page`). `None` as for `losat_lmdb_line`.
-fn ncbi_lmdb_line(name: &str, length: &str) -> Option<String> {
-    let host = host_lmdb_page();
-    let length: usize = length.parse().ok()?;
-    if host == LINUX_PAGE || !is_lmdb(name) || length < 2 * LINUX_PAGE {
-        return None;
-    }
-    Some(pages_line(name, true, host))
 }
 
 /// A command of `binary` with no LOSAT, NCBI or BLAST variable, run in `dir`.
@@ -346,7 +291,11 @@ fn expected(name: &str) -> Run {
             .map(|line| {
                 let mut fields = line.split('\t');
                 let (path, length) = (fields.next().unwrap(), fields.next().unwrap_or(""));
-                ncbi_lmdb_line(path, length).unwrap_or_else(|| format!("{line}\n"))
+                length
+                    .parse()
+                    .ok()
+                    .and_then(|length| ncbi_lmdb_line(path, length))
+                    .unwrap_or_else(|| format!("{line}\n"))
             })
             .collect(),
     )
@@ -634,6 +583,47 @@ fn makeprofiledb_refuses_binary_and_iupacna_high_byte_defects() {
     }
 }
 
+/// Writes `bytes` to `path`, whose name is not UTF-8: `false` where the file system refuses such a
+/// name (`EILSEQ`: APFS, macOS's), which then refuses LOSAT's and NCBI's names alike.
+#[cfg(unix)]
+fn write_non_utf8_name(path: &Path, bytes: &[u8]) -> bool {
+    match fs::write(path, bytes) {
+        Ok(()) => true,
+        Err(error)
+            if rustix::io::Errno::from_io_error(&error) == Some(rustix::io::Errno::ILSEQ) =>
+        {
+            false
+        }
+        Err(error) => panic!("write {}: {error}", path.display()),
+    }
+}
+
+/// Checks the run `output` in `dir` of a file system that refuses names that are not UTF-8
+/// (`write_non_utf8_name`) against NCBI's on such a file system (NCBI BLAST+ 2.17.0's official
+/// macOS binaries, arm64 and x64, probe run 48470506653 of 2026-12-10, where LOSAT's runs gave
+/// the same): the exit status `status`, the error `stderr` byte for byte (the name's bytes that
+/// are not UTF-8 written as they are), nothing on the standard output and no file but `in`.
+#[cfg(unix)]
+fn assert_names_refused(dir: &Path, output: &std::process::Output, status: i32, stderr: &[u8]) {
+    assert_eq!(
+        (
+            output.status.code(),
+            output.stdout.as_slice(),
+            output.stderr.as_slice()
+        ),
+        (Some(status), &b""[..], stderr),
+        "stdout {:?}, stderr {:?}, NCBI's stderr {:?}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(stderr),
+    );
+    let names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["in"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn makeprofiledb_binary_handles_non_utf8_paths() {
@@ -645,7 +635,7 @@ fn makeprofiledb_binary_handles_non_utf8_paths() {
     fs::create_dir_all(dir.join("in")).unwrap();
     let smp_bytes = fs::read(fixtures().join("in/nv01.smp.bin")).unwrap();
     let bad_name = OsStr::from_bytes(b"bad_\xff_name.smp.bin");
-    fs::write(dir.join("in").join(bad_name), &smp_bytes).unwrap();
+    let names_kept = write_non_utf8_name(&dir.join("in").join(bad_name), &smp_bytes);
     fs::write(dir.join("in/list.lst"), b"in/bad_\xff_name.smp.bin\n").unwrap();
     let out_name = OsStr::from_bytes(b"db_\xfe_out");
     let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
@@ -660,6 +650,21 @@ fn makeprofiledb_binary_handles_non_utf8_paths() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
+    if !names_kept {
+        // NCBI's makeprofiledb opens the volume's `.rps` before it reads a profile and stops
+        // where `db_\xfe_out.rps` is refused (`x_InitRPSDbInfo`, a `CSeqDBException`: exit
+        // status 2).
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:732-735, 1366-1381
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1886-1888
+        assert_names_refused(
+            &dir,
+            &output,
+            2,
+            b"Error: ERROR: Failed to open output .rps file \n",
+        );
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -782,7 +787,7 @@ fn makeprofiledb_delta_handles_non_utf8_paths() {
     fs::create_dir_all(dir.join("in")).unwrap();
     let smp_bytes = fs::read(fixtures().join("in/c1.smp")).unwrap();
     let bad_name = OsStr::from_bytes(b"delta_\xff_name.smp");
-    fs::write(dir.join("in").join(bad_name), &smp_bytes).unwrap();
+    let names_kept = write_non_utf8_name(&dir.join("in").join(bad_name), &smp_bytes);
     fs::write(dir.join("in/list.lst"), b"in/delta_\xff_name.smp\n").unwrap();
     let out_name = OsStr::from_bytes(b"db_\xfe_delta");
     let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
@@ -798,6 +803,20 @@ fn makeprofiledb_delta_handles_non_utf8_paths() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
+    if !names_kept {
+        // NCBI's makeprofiledb `-dbtype delta` looks for every profile of the list before it
+        // opens a file (`x_CreateDeltaList`, a `CInputException`: exit status 1).
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1334, 1511-1524
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1882-1884
+        assert_names_refused(
+            &dir,
+            &output,
+            1,
+            b"Error: INPUT ERROR: in/delta_\xff_name.smp does not exists\n",
+        );
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -1119,6 +1138,725 @@ fn rpsblast_on_losat_databases_gives_ncbis_bytes() {
                     &losat::wording::losat_output_bytes(&ncbi)
                 )),
                 "{row} outfmt {fmt}"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
+// Probe aux-dir of line RL4 (2026-12-10): NCBI rpsblast 2.17.0 on Linux, `-query q3.faa -db db
+// -outfmt 6` on row O00's database whose `db.aux` is a directory, exits 3 with no standard
+// output and writes on standard error what it writes for an empty `db.aux`: `BLAST engine
+// error: ` and `Error: Unknown error code -1 ` once per query (3), then a newline. Its stream
+// opens the directory and its first read fails; on Windows a directory does not open.
+/// An `.aux` that is a directory is read as NCBI's stream reads it: off Windows as an empty
+/// `.aux` (NCBI's bytes), on Windows as a missing one.
+#[test]
+fn rpsblast_reads_an_aux_that_is_a_directory_as_ncbis_stream_does() {
+    let (_, words) = cases().into_iter().find(|(name, _)| name == "O00").unwrap();
+    let dir = scratch("rps-aux-dir");
+    let (_, err, status, _) = run(&dir, &words);
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
+    fs::copy(fixtures().join("rps/q3.faa"), dir.join("q3.faa")).unwrap();
+    let rpsblast = || {
+        let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+            .args(["rpsblast", "-query", "q3.faa", "-db", "db", "-outfmt", "6"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (output.stdout, output.stderr, output.status.code())
+    };
+    let aux = dir.join("db.aux");
+    fs::remove_file(&aux).unwrap();
+    fs::create_dir(&aux).unwrap();
+    let directory = rpsblast();
+    fs::remove_dir(&aux).unwrap();
+    if !cfg!(windows) {
+        fs::write(&aux, b"").unwrap();
+        let ncbi = format!(
+            "BLAST engine error: {}\n",
+            "Error: Unknown error code -1 ".repeat(3)
+        );
+        assert_eq!(
+            (directory.0.as_slice(), directory.2),
+            (b"".as_slice(), Some(3))
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&directory.1),
+            String::from_utf8_lossy(&losat::wording::losat_bytes(ncbi.as_bytes()))
+        );
+    }
+    assert_eq!(directory, rpsblast());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+/// makeprofiledb keeps a database of its relative `-out` name that only a folder of `BLASTDB` or
+/// of the registry's `[BLAST] BLASTDB` holds (PD-LOSAT-NCBI-DEFECTS exception #2082): no file of
+/// it changes and nothing is written about it; the new database is built in the working
+/// directory. NCBI's `DeleteBlastDb` finds such a database along its search path (working
+/// directory, `BLASTDB`, registry) and removes its volume files: makeprofiledb 2.17.0 (probe of
+/// 2026-12-13, line WQA-LOG item D41-OA, a version 4 protein database and a version 5 profile
+/// database in the folder of `BLASTDB`, a version 5 profile database in the registry's) logs
+/// "Deleted existing BLAST database with identical name." and ends with exit status 0, and of a
+/// profile database it leaves the RPS and LMDB files, which rpsblast then no longer opens (exit
+/// status 3). The control names the folder (`-out b/db`): its database is removed and replaced
+/// there with that line, as NCBI's is.
+#[test]
+fn makeprofiledb_keeps_a_database_that_only_blastdb_or_the_registry_finds() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    // The files of `db` in `dir`, with their bytes, in order.
+    let db_files = |dir: &Path| -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("db."))
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                (name, fs::read(entry.path()).unwrap())
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let names = |files: &[(String, Vec<u8>)]| -> Vec<String> {
+        files.iter().map(|(name, _)| name.clone()).collect()
+    };
+    for (case, road, profile, out) in [
+        ("blastdb-protein", "BLASTDB", false, "db"),
+        ("blastdb-profile", "BLASTDB", true, "db"),
+        ("registry-profile", "registry", true, "db"),
+        ("control-named-folder", "BLASTDB", true, "b/db"),
+    ] {
+        let dir = reset_fixture_dir(&format!("keep-{case}"));
+        let blastdb = dir.join("b");
+        fs::create_dir(&blastdb).unwrap();
+        let old = if profile {
+            fs::copy(dir.join("in/pc.smp"), blastdb.join("pc.smp")).unwrap();
+            fs::write(blastdb.join("l0.lst"), b"pc.smp\n").unwrap();
+            let old = command(losat, &blastdb)
+                .args(["makeprofiledb", "-in", "l0.lst", "-out", "db"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            fs::remove_file(blastdb.join("pc.smp")).unwrap();
+            fs::remove_file(blastdb.join("l0.lst")).unwrap();
+            old
+        } else {
+            command(losat, &blastdb)
+                .args(["makeblastdb", "-in"])
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/prot.faa"))
+                .args(["-dbtype", "prot", "-blastdb_version", "4", "-out", "db"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        assert_eq!(old.status.code(), Some(0), "{case}: {old:?}");
+        let before = db_files(&blastdb);
+        let profile_files = [
+            "db.aux", "db.freq", "db.loo", "db.pdb", "db.phr", "db.pin", "db.pos", "db.pot",
+            "db.psq", "db.ptf", "db.pto", "db.rps",
+        ];
+        if profile {
+            assert_eq!(names(&before), profile_files, "{case}");
+        } else {
+            assert_eq!(
+                names(&before),
+                ["db.phr", "db.pin", "db.pjs", "db.psq"],
+                "{case}"
+            );
+        }
+        fs::write(dir.join("in/l_keep.lst"), b"in/pc.smp\n").unwrap();
+        let mut run = command(losat, &dir);
+        if road == "registry" {
+            // The registry file that `NCBI_CONFIG_PATH` (the run's folder, `command`) names:
+            // `.ncbirc`, and `ncbi.ini` on Windows, whose reader takes the escapes of a value.
+            let registry = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
+            let value = blastdb.to_str().unwrap().replace('\\', "\\\\");
+            fs::write(dir.join(registry), format!("[BLAST]\nBLASTDB={value}\n")).unwrap();
+        } else {
+            run.env("BLASTDB", &blastdb);
+        }
+        let output = run
+            .args(["makeprofiledb", "-in", "in/l_keep.lst", "-out", out])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let streams = (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        );
+        if out == "db" {
+            assert_eq!(streams, (Some(0), String::new(), String::new()), "{case}");
+            assert!(
+                db_files(&blastdb) == before,
+                "{case}: the folder's database changed"
+            );
+            assert_eq!(names(&db_files(&dir)), profile_files, "{case}");
+        } else {
+            assert_eq!(
+                streams,
+                (
+                    Some(0),
+                    "Deleted existing BLAST database with identical name.\n".to_string(),
+                    String::new()
+                ),
+                "{case}"
+            );
+            assert_eq!(names(&db_files(&blastdb)), profile_files, "{case}");
+            assert_eq!(names(&db_files(&dir)), Vec::<String>::new(), "{case}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1359-1360,1865-1876
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeprofiledb of two volumes (`-max_smp_vol 2` of two profiles, 40 residues) where the working
+/// directory holds the volumes `db.00` and `db.01` of an old profile database `db` (version 4 or
+/// 5) and the folder of `BLASTDB` holds its alias file, whose `DBLIST` names those volumes from
+/// the root (makeprofiledb 2.17.0, probe of 2026-12-14, line WQA-LOG item D41-OA, cases A4-f4 and
+/// A5-f4). NCBI finds `db` in the folder of `BLASTDB`, removes the alias file there and the volume
+/// files in the working directory, writes "Deleted existing BLAST database with identical name.",
+/// builds the new volumes and their alias file in the working directory and ends with exit status
+/// 0. LOSAT removes the files in the output's folder, as NCBI does, and gives NCBI's bytes and
+/// files there; it keeps the alias file in the folder of `BLASTDB` (PD-LOSAT-NCBI-DEFECTS
+/// exception #2082), which its open of the new alias file does not read.
+#[cfg(target_os = "linux")]
+#[test]
+fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let db_files = |dir: &Path| -> Vec<String> {
+        let mut files: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("db."))
+            .collect();
+        files.sort();
+        files
+    };
+    let volumes = |extensions: &[&str]| -> Vec<String> {
+        ["00", "01"]
+            .into_iter()
+            .flat_map(|vol| extensions.iter().map(move |ext| format!("db.{vol}.{ext}")))
+            .collect()
+    };
+    let v5 = [
+        "aux", "freq", "loo", "pdb", "phr", "pin", "pos", "pot", "psq", "ptf", "pto", "rps",
+    ];
+    let v4 = [
+        "aux", "freq", "loo", "phr", "pin", "psd", "psi", "psq", "rps",
+    ];
+    let args = ["-in", "l.lst", "-out", "db", "-max_smp_vol", "2"];
+    for (version, old_files) in [("4", &v4[..]), ("5", &v5[..])] {
+        let case = format!("A{version}-f4");
+        let dir = reset_fixture_dir(&format!("split-a{version}"));
+        let blastdb = dir.join("b");
+        fs::create_dir(&blastdb).unwrap();
+        fs::write(dir.join("l.lst"), b"in/c1.smp\nin/c2.smp\n").unwrap();
+        // The old database, built in the working directory; its alias file moved to `b`, its
+        // `DBLIST` naming the volumes in the working directory from the root.
+        let old = command(losat, &dir)
+            .arg("makeprofiledb")
+            .args(args)
+            .args(["-blastdb_version", version, "-title", "old"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(old.status.code(), Some(0), "{case}: {old:?}");
+        let mut made = volumes(old_files);
+        made.push("db.pal".to_string());
+        assert_eq!(db_files(&dir), made, "{case}");
+        let text = fs::read_to_string(dir.join("db.pal")).unwrap();
+        let folder = dir.to_str().unwrap();
+        let rooted = format!("DBLIST \"{folder}/db.00\" \"{folder}/db.01\" ");
+        let alias: String = text
+            .split_inclusive('\n')
+            .map(|line| {
+                if line.starts_with("DBLIST") {
+                    format!("{rooted}\n")
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        assert!(alias.contains(&rooted), "{case}: {text}");
+        fs::write(blastdb.join("db.pal"), &alias).unwrap();
+        fs::remove_file(dir.join("db.pal")).unwrap();
+
+        let output = command(losat, &dir)
+            .env("BLASTDB", &blastdb)
+            .arg("makeprofiledb")
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(0),
+                "Deleted existing BLAST database with identical name.\n".to_string(),
+                "Created protein BLAST (alias) database db with 2 sequences\n".to_string(),
+            ),
+            "{case}"
+        );
+        let mut made = volumes(&v5);
+        made.push("db.pal".to_string());
+        assert_eq!(db_files(&dir), made, "{case}");
+        let new = fs::read_to_string(dir.join("db.pal")).unwrap();
+        assert_eq!(
+            new.find("TITLE ").map(|at| &new[at..]),
+            Some("TITLE l.lst\nDBLIST \"db.00\" \"db.01\" \nNSEQ 2\nLENGTH 40\n"),
+            "{case}"
+        );
+        // NCBI removes it: PD-LOSAT-NCBI-DEFECTS exception #2082.
+        assert_eq!(db_files(&blastdb), ["db.pal"], "{case}");
+        assert!(
+            fs::read_to_string(blastdb.join("db.pal")).unwrap() == alias,
+            "{case}: the alias file in the folder of BLASTDB changed"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// The names of the files (not the folders) of `dir`, sorted, but the list of profiles `l.lst`.
+#[cfg(target_os = "linux")]
+fn file_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().unwrap().is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "l.lst")
+        .collect();
+    names.sort();
+    names
+}
+
+/// The names `<base>.<extension>` of each base and each extension of the space-separated list,
+/// sorted.
+#[cfg(target_os = "linux")]
+fn named(bases: &[&str], extensions: &str) -> Vec<String> {
+    let mut names: Vec<String> = bases
+        .iter()
+        .flat_map(|base| {
+            extensions
+                .split(' ')
+                .map(move |extension| format!("{base}.{extension}"))
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-97
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:284-295
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeprofiledb with `-out 'b\db'` on Linux where the working directory holds an old profile
+/// database `b/db` of two profiles: version 5 (L5-f7), version 4 (L4-f7), and version 5 of two
+/// volumes built and replaced with `-max_smp_vol 2` (L5m-f7) (makeprofiledb 2.17.0, probe of
+/// 2026-12-14, line WQA-LOG item D41-OA). NCBI's look-up reads `\` as a folder separator, so it
+/// finds `b/db` in the output's folder: its removal takes the volume and alias files of `b/db` and
+/// writes "Deleted existing BLAST database with identical name."; it removes the RPS and LMDB files
+/// by the name as given, `b\db.*` in the working directory, so those of `b/db` stay. The new
+/// database is written as `b\db.*` in the working directory; L5m-f7 makes no alias file of its two
+/// volumes ("BLASTDB alias file creation failed", exit status 2). LOSAT gives NCBI's standard
+/// output, standard error, exit status and files.
+#[cfg(target_os = "linux")]
+#[test]
+fn makeprofiledb_removes_the_database_b_db_that_out_b_backslash_db_names() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let v5 = "aux freq loo pdb phr pin pos pot psq ptf pto rps";
+    let kept = "aux freq loo pdb pos pot ptf pto rps";
+    let two = ["db.00", "db.01"];
+    let two_new = ["b\\db.00", "b\\db.01"];
+    let alias_failed =
+        "Error: ERROR: BLASTDB alias file creation failed.  Some referenced files may be missing\n";
+    let mut l5m_before = named(&two, v5);
+    l5m_before.push("db.pal".to_string());
+    for (case, old_args, new_args, status, stderr, old, new, left) in [
+        (
+            "L5-f7",
+            &[][..],
+            &[][..],
+            0,
+            "",
+            named(&["db"], v5),
+            named(&["b\\db"], v5),
+            named(&["db"], kept),
+        ),
+        (
+            "L4-f7",
+            &["-blastdb_version", "4"][..],
+            &[][..],
+            0,
+            "",
+            named(&["db"], "aux freq loo phr pin psd psi psq rps"),
+            named(&["b\\db"], v5),
+            named(&["db"], "aux freq loo rps"),
+        ),
+        (
+            "L5m-f7",
+            &["-max_smp_vol", "2"][..],
+            &["-max_smp_vol", "2"][..],
+            2,
+            alias_failed,
+            l5m_before,
+            named(&two_new, "pdb phr pin pog pos pot psq ptf pto"),
+            named(&two, kept),
+        ),
+    ] {
+        let dir = reset_fixture_dir(&format!("backslash-{case}"));
+        let folder = dir.join("b");
+        fs::create_dir(&folder).unwrap();
+        fs::write(dir.join("l.lst"), b"in/c1.smp\nin/c2.smp\n").unwrap();
+        let built = command(losat, &dir)
+            .args([
+                "makeprofiledb",
+                "-in",
+                "l.lst",
+                "-out",
+                "b/db",
+                "-title",
+                "old",
+            ])
+            .args(old_args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(built.status.code(), Some(0), "{case}: {built:?}");
+        assert_eq!(file_names(&folder), old, "{case}: the old database");
+        assert_eq!(file_names(&dir), Vec::<String>::new(), "{case}");
+
+        let output = command(losat, &dir)
+            .args(["makeprofiledb", "-in", "l.lst", "-out", "b\\db"])
+            .args(new_args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(status),
+                "Deleted existing BLAST database with identical name.\n".to_string(),
+                stderr.to_string(),
+            ),
+            "{case}"
+        );
+        assert_eq!(file_names(&dir), new, "{case}: the working directory");
+        assert_eq!(file_names(&folder), left, "{case}: b");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:284-295
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeprofiledb with `-out db` on Linux in a working directory whose name NCBI's look-up spells
+/// otherwise (makeprofiledb 2.17.0, probe of 2026-12-15, line WQA-LOG item D41-OA, F7R-1):
+/// `s_SeqDB_TryPaths` splits the search path at `:` and spells each piece with `SeqDB_MakeOSPath`,
+/// so a working directory `c\d` is searched as the folder `c/d` (C1-f7f version 5, C1v4-f7f
+/// version 4, C1m-f7f two volumes built and replaced with `-max_smp_vol 2`), and one named `a:b`
+/// as `a` (C2-f7f) and then as `b` relative to it (C3-f7f). Its removal takes the volume and alias
+/// files of the database `db` found there and writes "Deleted existing BLAST database with
+/// identical name."; the RPS and LMDB files there stay (removed by the name as given, in the
+/// working directory). The Owner's exception #2082 is about a folder of `BLASTDB` or of the
+/// registry's entry, so LOSAT removes it too, and gives NCBI's standard output, standard error,
+/// exit status and files: the new database in the working directory, and for C1m-f7f no alias
+/// file of its two volumes, which the open looks for in `c/d` ("BLASTDB alias file creation
+/// failed", exit status 2).
+#[cfg(target_os = "linux")]
+#[test]
+fn makeprofiledb_removes_the_database_that_its_spelling_of_the_working_directory_finds() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let v5 = "aux freq loo pdb phr pin pos pot psq ptf pto rps";
+    let kept = "aux freq loo pdb pos pot ptf pto rps";
+    let two = ["db.00", "db.01"];
+    let alias_failed =
+        "Error: ERROR: BLASTDB alias file creation failed.  Some referenced files may be missing\n";
+    let mut c1m_before = named(&two, v5);
+    c1m_before.push("db.pal".to_string());
+    for (case, cwd, old_folder, args, status, stderr, old, new, left) in [
+        (
+            "C1-f7f",
+            "c\\d",
+            "c/d",
+            &[][..],
+            0,
+            "",
+            named(&["db"], v5),
+            named(&["db"], v5),
+            named(&["db"], kept),
+        ),
+        (
+            "C1v4-f7f",
+            "c\\d",
+            "c/d",
+            &["-blastdb_version", "4"][..],
+            0,
+            "",
+            named(&["db"], "aux freq loo phr pin psd psi psq rps"),
+            named(&["db"], v5),
+            named(&["db"], "aux freq loo rps"),
+        ),
+        (
+            "C1m-f7f",
+            "c\\d",
+            "c/d",
+            &["-max_smp_vol", "2"][..],
+            2,
+            alias_failed,
+            c1m_before,
+            named(&two, "pdb phr pin pog pos pot psq ptf pto"),
+            named(&two, kept),
+        ),
+        (
+            "C2-f7f",
+            "a:b",
+            "a",
+            &[][..],
+            0,
+            "",
+            named(&["db"], v5),
+            named(&["db"], v5),
+            named(&["db"], kept),
+        ),
+        (
+            "C3-f7f",
+            "a:b",
+            "a:b/b",
+            &[][..],
+            0,
+            "",
+            named(&["db"], v5),
+            named(&["db"], v5),
+            named(&["db"], kept),
+        ),
+    ] {
+        let dir = reset_fixture_dir(&format!("cwd-spelling-{case}"));
+        let (cwd, old_folder) = (dir.join(cwd), dir.join(old_folder));
+        let list = format!(
+            "{}\n{}\n",
+            dir.join("in/c1.smp").display(),
+            dir.join("in/c2.smp").display()
+        );
+        for folder in [&cwd, &old_folder] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("l.lst"), &list).unwrap();
+        }
+        // The old database is built with the options of the case (`-max_smp_vol 2` for C1m-f7f
+        // is given again to the new run).
+        let built = command(losat, &old_folder)
+            .args([
+                "makeprofiledb",
+                "-in",
+                "l.lst",
+                "-out",
+                "db",
+                "-title",
+                "old",
+            ])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(built.status.code(), Some(0), "{case}: {built:?}");
+        assert_eq!(file_names(&old_folder), old, "{case}: the old database");
+        assert_eq!(file_names(&cwd), Vec::<String>::new(), "{case}");
+
+        let new_args: &[&str] = if case == "C1m-f7f" { args } else { &[] };
+        let output = command(losat, &cwd)
+            .args(["makeprofiledb", "-in", "l.lst", "-out", "db"])
+            .args(new_args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(status),
+                "Deleted existing BLAST database with identical name.\n".to_string(),
+                stderr.to_string(),
+            ),
+            "{case}"
+        );
+        assert_eq!(file_names(&cwd), new, "{case}: the working directory");
+        assert_eq!(
+            file_names(&old_folder),
+            left,
+            "{case}: the old database's folder"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:548-650
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// An old database `db` with an empty group alias file `index.alx` beside it (makeprofiledb and
+/// makeblastdb 2.17.0, probe of 2026-12-14, line WQA-LOG item D41-OA): in the folder of `BLASTDB`
+/// for makeprofiledb (G1-f7), in the working directory for makeprofiledb (G2-f7) and makeblastdb
+/// (G4-f7). NCBI's removal reads the file as a group alias file and ends in a segmentation fault
+/// (G1-f7 with no file removed; G2-f7 and G4-f7 after the LMDB files of the name, G2-f7 also after
+/// its RPS files). LOSAT does not read group alias files (PD-LOSAT-DATABASE-SEARCH) and refuses to
+/// replace a database whose files it cannot list, before it removes a volume, LMDB or alias file:
+/// makeprofiledb with exit status 1, its text saying, for a database outside the output's folder
+/// only (G1-f7), that it is in a folder of `BLASTDB` and that another name leaves it as it is;
+/// makeblastdb, after its opening lines, with exit status 255. G2-f7 has removed the RPS files of
+/// the name, which makeprofiledb removes before it looks the database up (NCBI's makeprofiledb
+/// too).
+#[cfg(target_os = "linux")]
+#[test]
+fn makeprofiledb_and_makeblastdb_refuse_a_database_beside_a_group_alias_file() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let fasta = b">s1\nMKVLAAGIVGLLLAQSTPAAEAKTEEPKQ\n>s2\nMSTNPKPQRKTKRNTNRRPQDVKFPGG\n";
+    let refusal = |group: &Path, out: &str| {
+        format!(
+            "an existing database is in the way and LOSAT cannot list its files ({}: the \
+             directory has a group alias file; LOSAT does not read group alias files); remove it \
+             before building {out}",
+            group.join("index.alx").display()
+        )
+    };
+    let profile = named(&["db"], "aux freq loo pdb phr pin pos pot psq ptf pto rps");
+    for case in ["G1-f7", "G2-f7", "G4-f7"] {
+        let dir = reset_fixture_dir(&format!("group-{case}"));
+        let dir = fs::canonicalize(&dir).unwrap();
+        let blastdb = dir.join("b");
+        fs::create_dir(&blastdb).unwrap();
+        let folder = if case == "G1-f7" { &blastdb } else { &dir };
+        let (program, args): (&str, Vec<String>) = if case == "G4-f7" {
+            fs::write(dir.join("x.fa"), fasta).unwrap();
+            let words = ["-in", "x.fa", "-dbtype", "prot", "-out", "db"];
+            (
+                "makeblastdb",
+                words.iter().map(|word| word.to_string()).collect(),
+            )
+        } else {
+            let list = format!(
+                "{}\n{}\n",
+                dir.join("in/c1.smp").display(),
+                dir.join("in/c2.smp").display()
+            );
+            fs::write(folder.join("l.lst"), &list).unwrap();
+            fs::write(dir.join("l.lst"), &list).unwrap();
+            let words = ["-in", "l.lst", "-out", "db"];
+            (
+                "makeprofiledb",
+                words.iter().map(|word| word.to_string()).collect(),
+            )
+        };
+        let built = command(losat, folder)
+            .arg(program)
+            .args(&args)
+            .args(["-title", "old"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(built.status.code(), Some(0), "{case}: {built:?}");
+        fs::write(folder.join("index.alx"), b"").unwrap();
+        let mut before = if case == "G4-f7" {
+            named(&["db"], "pdb phr pin pjs pot psq ptf pto")
+        } else {
+            profile.clone()
+        };
+        before.push("index.alx".to_string());
+        before.sort();
+        if case == "G4-f7" {
+            before.push("x.fa".to_string());
+        }
+        assert_eq!(file_names(folder), before, "{case}: the old database");
+
+        let mut run = command(losat, &dir);
+        if case == "G1-f7" {
+            run.env("BLASTDB", &blastdb);
+        }
+        let output = run
+            .arg(program)
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stdout: String = String::from_utf8_lossy(&output.stdout)
+            .split_inclusive('\n')
+            .map(|line| {
+                if line.starts_with("Building a new DB, current time: ") {
+                    "Building a new DB, current time: <DATE>\n"
+                } else {
+                    line
+                }
+            })
+            .collect();
+        let (status, out, err) = match case {
+            "G1-f7" => (
+                1,
+                String::new(),
+                format!(
+                    "Error: the database error '{} (it is in a folder of BLASTDB or of the \
+                     registry's [BLAST] BLASTDB: building under another name leaves it as it \
+                     is)' is not supported by LOSAT's MAKEPROFILEDB\n",
+                    refusal(&blastdb, "db")
+                ),
+            ),
+            "G2-f7" => (
+                1,
+                String::new(),
+                format!(
+                    "Error: the database error '{}' is not supported by LOSAT's MAKEPROFILEDB\n",
+                    refusal(&dir, "db")
+                ),
+            ),
+            _ => (
+                255,
+                format!(
+                    "\n\nBuilding a new DB, current time: <DATE>\nNew DB name:   {}\nNew DB \
+                     title:  x.fa\nSequence type: Protein\n",
+                    dir.join("db").display()
+                ),
+                format!(
+                    "Error: {}\n",
+                    refusal(&dir, &dir.join("db").display().to_string())
+                ),
+            ),
+        };
+        assert_eq!(
+            (
+                output.status.code(),
+                stdout,
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (Some(status), out, err),
+            "{case}"
+        );
+        if case == "G2-f7" {
+            before
+                .retain(|name| !["db.aux", "db.freq", "db.loo", "db.rps"].contains(&name.as_str()));
+        }
+        assert_eq!(file_names(folder), before, "{case}: the old database");
+        if case == "G1-f7" {
+            assert_eq!(
+                file_names(&dir),
+                Vec::<String>::new(),
+                "{case}: the working directory"
             );
         }
         let _ = fs::remove_dir_all(&dir);

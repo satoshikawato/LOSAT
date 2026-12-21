@@ -5,7 +5,7 @@
 // -logfile took them).
 import { computed } from 'vue';
 import { CUSTOM_OUTPUT } from 'losat/domain';
-import type { RunView } from '../application/coordinator';
+import { runCommandEnv, type RunView } from '../application/coordinator';
 import { optionGrammar, type LoadedRun } from '../application/results';
 import { commandWords, shellWords, userArgv } from '../domain/argv';
 import { COUNTS_FILE } from '../domain/counts';
@@ -32,9 +32,7 @@ const record = computed(() => props.run.record);
  */
 const searched = computed(() => props.run.snapshot.prints === undefined);
 const takesValue = computed(() => optionGrammar(props.loaded.description).takesValue);
-const commandEnv = computed(() =>
-  snapshot.value.database?.blastdbEnv ? { blastdb: snapshot.value.database.blastdbEnv } : undefined,
-);
+const commandEnv = computed(() => runCommandEnv(snapshot.value));
 /** The run's own output for the single command line. */
 const ownOutput = computed(() => ownRunOutput(snapshot.value.argv));
 const ownOutputTestId = computed(() => (ownOutput.value === CUSTOM_OUTPUT ? 'run-command-custom' : `run-command-${ownOutput.value}`));

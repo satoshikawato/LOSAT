@@ -78,8 +78,8 @@ export async function checked(page: Page, panel: CheckedPanel, answer: CheckAnsw
 }
 
 /** Opens the application at its search form, once the form no longer moves (`described`). */
-export async function openSearch(page: Page): Promise<void> {
-  await navigate(page, '/');
+export async function openSearch(page: Page, waitUntil?: 'load' | 'domcontentloaded'): Promise<void> {
+  await navigate(page, '/', waitUntil);
   await described(page);
 }
 
@@ -224,7 +224,7 @@ export async function chooseRun(page: Page, run: number): Promise<void> {
 export async function showOutput(page: Page, run: number, format: 0 | 6 | 7, choose = true): Promise<void> {
   if (choose) await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId(`format-${format}`).click();
+  await page.getByTestId('output-format').selectOption(String(format));
   await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:${format}`);
 }
 

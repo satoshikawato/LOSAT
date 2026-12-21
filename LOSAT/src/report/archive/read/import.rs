@@ -720,6 +720,22 @@ pub(crate) struct ImportRun {
 }
 
 impl ImportRun {
+    /// The query range of a search of the import `import` and the argument `query_loc`
+    /// (`-query_loc`): the strategy's, which stands for `-query_loc`'s (`import::apply`), else
+    /// `-query_loc`'s; `None` for a value that does not parse, which stops the search before it
+    /// reads a query batch.
+    pub(crate) fn query_range_of(
+        import: Option<&ImportRun>,
+        query_loc: Option<&std::ffi::OsStr>,
+    ) -> Option<crate::blastinput::seq_range::SequenceRange> {
+        use crate::blastinput::seq_range::{parse_optional_range, RangeRole};
+        import.and_then(|import| import.query_range).or_else(|| {
+            parse_optional_range(query_loc, RangeRole::Query)
+                .ok()
+                .flatten()
+        })
+    }
+
     /// `RecoverSearchStrategy`'s warnings as the running program posts them.
     pub(crate) fn warning_lines(&self) -> Vec<u8> {
         Self::lines(&self.warnings, self.app.ncbi_name())
@@ -1123,37 +1139,6 @@ pub(crate) enum DbMaskAlgorithm {
     Key(String),
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2908
-/// The formatting handler's early return for an imported hit list size that it keeps
-/// (`report_counts::kept_hitlist_counts`): it reads none of the options after it, so
-/// `-line_length`, `-sorthits` and `-sorthsps` keep their defaults and post no warning (probes
-/// `I.blastn.mts600.ll`, `Y.*.imp.*`); the report counts take the same rule
-/// (`report_counts_from`).
-pub(crate) fn formatting_early_return(
-    formatting: &mut crate::blastinput::report_counts::FormattingArgs,
-    num_descriptions_given: bool,
-    num_alignments_given: bool,
-    outfmt: &std::ffi::OsStr,
-) {
-    let kept = match crate::blastinput::app::parse_formatting_string(
-        crate::utils::os_bytes::os_str_bytes(outfmt).as_ref(),
-    ) {
-        Ok(format) => crate::blastinput::report_counts::kept_hitlist_counts(
-            formatting.hitlist_start_count(),
-            format.number,
-            num_descriptions_given,
-            num_alignments_given,
-        )
-        .is_some(),
-        Err(_) => false,
-    };
-    if kept {
-        formatting.line_length = None;
-        formatting.sort_hits = None;
-        formatting.sort_hsps = None;
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_local_priv.hpp:759-791,841-874
 /// The DUST or SEG options as a strategy's setters leave them, in the file's order:
 /// `SetDustFiltering`/`SetSegFiltering` drop the options and, when true, make them again with
@@ -1392,9 +1377,6 @@ pub(crate) struct Fields<'a> {
     pub(crate) dbsize: &'a mut Option<i64>,
     pub(crate) searchsp: &'a mut Option<i64>,
     pub(crate) formatting: &'a mut crate::blastinput::report_counts::FormattingArgs,
-    pub(crate) num_descriptions: Option<usize>,
-    pub(crate) num_alignments: Option<usize>,
-    pub(crate) outfmt: &'a std::ffi::OsStr,
     pub(crate) import: &'a mut Option<ImportRun>,
 }
 
@@ -1889,12 +1871,6 @@ fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Com
             *fields.dbsize = Some(size);
         }
     }
-    formatting_early_return(
-        fields.formatting,
-        fields.num_descriptions.is_some(),
-        fields.num_alignments.is_some(),
-        fields.outfmt,
-    );
     *fields.import = Some(run);
     Ok(out.into_command())
 }

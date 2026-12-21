@@ -1,6 +1,7 @@
 //! Whether two names are one file: the check that a `-logfile` file is not one of the run's
-//! input files ([`same_file_target`], [`LogTarget`]: `report::log_inputs`), and the canonical
-//! path of a directory ([`canonical_path`], `writedb::gi_mask`).
+//! input files ([`same_file_target`], [`LogTarget`]: `report::log_inputs`), the canonical
+//! path of a directory ([`canonical_path`], `writedb::gi_mask`), and the identity of a folder
+//! ([`folder_identity`], `seqdb::alias`: the files of makeprofiledb's removal).
 //!
 //! Unix compares the device and inode of existing files. Elsewhere (Windows, WASI) two names
 //! are the same file when they have the same canonical path ([`canonical_path`]:
@@ -29,12 +30,49 @@ pub(crate) fn path_identity(path: &Path) -> Option<PathBuf> {
 /// ([`std::fs::canonicalize`]), or `None` where that fails. Where the platform has no
 /// `canonicalize` (WASI preview 1, whose files a host gives: LOSAT Web's engine), the same
 /// resolution made name by name ([`resolved_by_names`]), so that two names of one file or
-/// directory are one path there too.
+/// directory are one path there too. On macOS also `None` where the kernel's own lookup of
+/// `path` fails (`stat(2)`; NCBI's code opens files through the kernel): macOS's
+/// `realpath(3)` resolves `..`, `.` or a final `/` after a file (`a/file/..` is `a`), which the
+/// kernel refuses (`ENOTDIR`) as Linux's does (Platform checks probe 48481441905).
 pub(crate) fn canonical_path(path: &Path) -> Option<PathBuf> {
     match std::fs::canonicalize(path) {
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:196-201
+        // NCBI's code opens a file through the kernel, never through `realpath(3)`
+        // (`CWriteDB_File::Create`: `ofstream::open`, which fails with `ENOTDIR` where a file stands
+        // before `..`, `.` or a final `/`, and writes nothing): a path the kernel does not find is
+        // no file there.
+        #[cfg(target_os = "macos")]
+        Ok(_) if std::fs::metadata(path).is_err() => None,
         Ok(canonical) => Some(canonical),
         Err(error) if error.kind() == ErrorKind::Unsupported => resolved_by_names(path),
         Err(_) => None,
+    }
+}
+
+/// What every name of one existing folder shares ([`folder_identity`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FolderIdentity(FolderKey);
+
+#[cfg(unix)]
+type FolderKey = (u64, u64);
+#[cfg(not(unix))]
+type FolderKey = PathBuf;
+
+/// The identity of the existing folder `folder`, through symbolic links: on Unix its device and
+/// inode numbers (`stat(2)`, which reads a relative name in a working directory of any length,
+/// also one that `realpath(3)` cannot read), elsewhere its canonical path ([`canonical_path`]);
+/// `None` where it cannot be read. A folder has one entry in its parent, so two names with the
+/// same identity name one folder.
+pub(crate) fn folder_identity(folder: &Path) -> Option<FolderIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(folder).ok()?;
+        Some(FolderIdentity((meta.dev(), meta.ino())))
+    }
+    #[cfg(not(unix))]
+    {
+        canonical_path(folder).map(FolderIdentity)
     }
 }
 

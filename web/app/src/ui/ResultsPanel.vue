@@ -8,24 +8,16 @@
 // (RunStatus) until it completes. Every view follows one selection, held by the HSP's identity
 // (application/results.ts).
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
-import { CUSTOM_OUTPUT, runFileOption, type RunOutput } from 'losat/domain';
-import {
-  isToolRun,
-  type AnyRunView,
-  type Coordinator,
-  type MadeDatabase,
-  type MaskDataHandover,
-  type RunView,
-  type SessionArchiveEntry,
-  type SessionCountsEntry,
-} from '../application/coordinator';
+import { runFileOption } from 'losat/domain';
+import type { AnyRunView, Coordinator, MadeDatabase, MaskDataHandover, RunView, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { CountsLoader } from '../application/counts';
+import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
-import { keptOutputsWritten, type HspId, type ResultsBrowser } from '../application/results';
+import type { HspId, ResultsBrowser } from '../application/results';
+import { archiveOf, isToolRun, keptOutputOf, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
-import { recordName } from '../domain/dataset';
+import { recordName, subjectLength } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
-import { customOutfmt, FORMAT_NAMES, formatNumber } from '../domain/output-format';
 import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecords } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
@@ -36,8 +28,10 @@ import AlignmentsView from './AlignmentsView.vue';
 import CommandText from './CommandText.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
+import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
 import LosatLoader from './LosatLoader.vue';
+import { archiveLostParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
 import QueryPicker from './QueryPicker.vue';
 import ResultFilters from './ResultFilters.vue';
@@ -45,6 +39,7 @@ import ResultNotices from './ResultNotices.vue';
 import RunDetails from './RunDetails.vue';
 import RunFiles from './RunFiles.vue';
 import RunStatus from './RunStatus.vue';
+import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
 import SubjectTable from './SubjectTable.vue';
 import TabList from './TabList.vue';
@@ -74,6 +69,7 @@ const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
+const filterForm = ref<InstanceType<typeof ResultFilters>>();
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
@@ -143,44 +139,61 @@ const TABS = (
 const panel = (value: ResultsView) => ({ id: `${ids}-${value}`, role: 'tabpanel', 'aria-labelledby': `${ids}-${value}-tab` });
 
 /**
- * "Download All" lists the outputs of the run, as NCBI's lists its formats, by BLAST+'s names of
- * them (its -outfmt help), the output of the run's own -outfmt with its value (W10, W11), then the
+ * "Download All" lists the formats of the run, as NCBI's lists its formats, by BLAST+'s names of them (its -outfmt help;
+ * `downloadFormats`, WUX-3 design §5.4): those that the run wrote are saved at once, the others are made from its archive
+ * by blast_formatter in turn (`Coordinator.format`, shown by FormatProgress where the list's messages are); where the
+ * archive is lost (`archiveOf`), the formats made from it are disabled and the archive's message is shown once. Then the
  * files that the run made besides its outputs (the file of -logfile; line RG E1w-3b), and the query and subject that are
  * files of LOSAT's, which the command names (pasted, combined, or with records left out; line WQA's D22); the one
  * chosen is saved as one file (WA-RS-05). The list opens in the page's flow, under the run's line,
  * so that it fits a phone's width; an output that is not saved says why there, until the next
  * download or another run (WA2-BR-01).
  */
-type DownloadItem = { readonly key: string; readonly label: string; readonly testid: string } & (
-  | { readonly format: RunOutput }
+type DownloadItem = { readonly key: string; readonly label: string; readonly testid: string; readonly disabled?: true } & (
+  | { readonly value: string }
   | { readonly runFile: number }
   | { readonly input: 'query' | 'subject' }
   | { readonly printed: true }
 );
+const app = useStore(props.coordinator.state);
+/** Why the formats made from the loaded run's archive cannot be had (`archiveOf`'s `lost`), told once under the list. */
+const downloadsLost = computed(() => {
+  const run = loaded.value?.run;
+  const archive = run === undefined || run.snapshot.prints !== undefined ? undefined : archiveOf(run);
+  return run !== undefined && archive !== undefined && 'lost' in archive ? archiveLostParts(archive.lost, run) : undefined;
+});
 const downloads = computed(() => {
+  const run = loaded.value?.run;
   // A run that printed the command line's help or version has that text alone, and the files of the run (line WQA's D14).
-  const prints = loaded.value?.run.snapshot.prints;
-  const items: DownloadItem[] = prints !== undefined ? [{ key: 'printed', printed: true, label: prints === 'help' ? 'Help' : 'Version', testid: 'results-download-printed' }] : ([0, 6, 7] as const).map((format) => ({
-    key: `format-${format}`,
-    format,
-    label: `${FORMAT_NAMES[format]} (outfmt ${format})`,
-    testid: `results-download-${format}`,
-  }));
-  const custom = prints === undefined ? customOutfmt(loaded.value?.run.snapshot.argv ?? []) : undefined;
-  if (custom !== undefined) {
-    const name = FORMAT_NAMES[formatNumber(custom) ?? 0];
-    items.push({ key: 'format-custom', format: CUSTOM_OUTPUT, label: `${name} (outfmt ${custom})`, testid: 'results-download-custom' });
-  }
+  const prints = run?.snapshot.prints;
+  const items: DownloadItem[] =
+    prints !== undefined
+      ? [{ key: 'printed', printed: true, label: prints === 'help' ? 'Help' : 'Version', testid: 'results-download-printed' }]
+      : run === undefined
+        ? []
+        : downloadFormats(run, app.value.outfmts?.[run.snapshot.program]).map((choice): DownloadItem => ({
+            key: `format-${choice.key}`,
+            value: choice.value,
+            label: choice.label,
+            testid: `results-download-${choice.key === 'own' ? 'custom' : choice.key}`,
+            ...(downloadsLost.value !== undefined && keptOutputOf(run, choice.value, app.value.outfmts?.[run.snapshot.program]?.fields) === undefined ? { disabled: true as const } : {}),
+          }));
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {
-    const input = prints === undefined ? loaded.value?.run.snapshot[role] : undefined;
+    const input = prints === undefined ? run?.snapshot[role] : undefined;
     if (input?.from !== undefined) items.push({ key: `input-${role}`, input: role, label: `${input.name} (-${role})`, testid: `results-download-${role}` });
   }
-  (loaded.value?.run.record.runFiles ?? []).forEach((file, index) =>
+  (run?.record.runFiles ?? []).forEach((file, index) =>
     items.push({ key: `file-${index}`, runFile: index, label: `${file.name} (-${runFileOption(file)})`, testid: `results-download-run-file-${index}` }),
   );
   return items;
 });
+/** The formats asked from "Download All" ("<runId>:<value>"): their making is shown under it (the Outputs show their own). */
+const downloadsAsked = ref<readonly string[]>([]);
+/** The outputs of the loaded run asked from "Download All" that are being made from its archive, or wait to be (`AppState.formats`). */
+const downloadJobs = computed(() =>
+  (app.value.formats ?? []).filter((job) => job.runId === loaded.value?.run.snapshot.runId && downloadsAsked.value.includes(`${job.runId}:${job.value}`)),
+);
 const downloadsOpen = ref(false);
 const downloadsId = useId();
 const downloadsButton = ref<HTMLButtonElement>();
@@ -194,7 +207,11 @@ function download(item: DownloadItem): void {
   downloadsButton.value?.focus();
   const run = loaded.value?.run;
   if (run === undefined) return;
-  if ('format' in item) void saver.save(run, item.format);
+  if ('value' in item) {
+    const asked = `${run.snapshot.runId}:${item.value}`;
+    if (!downloadsAsked.value.includes(asked)) downloadsAsked.value = [...downloadsAsked.value, asked];
+    void saver.saveFormat(run, item.value);
+  }
   else if ('printed' in item) void saver.savePrinted(run);
   else if ('input' in item) void saver.saveInput(run, item.input);
   else void saver.saveRunFile(run, item.runFile);
@@ -279,13 +296,14 @@ function runLabel(run: AnyRunView): string {
     const suffix = tool === 'windowmasker' ? ` · ${toolStageLabel(tool, stage)}` : '';
     return `Run ${number} · ${toolLabel(tool)}${suffix}${status}`;
   }
-  const { number, program, query, subject, database, prints } = run.snapshot;
+  const { number, program, query, subject, database, prints, title } = run.snapshot;
   const status = run.status === 'completed' ? '' : ` (${run.status === 'queued' ? 'waiting' : run.status})`;
   // The inputs are named as the user gave them (a compressed file by its own name), a file that LOSAT made by what it is made of. A run that prints the command line's help
   // or version reads none, so it names none (line WQA's D21, the review of D20's F2, 2026-11-23).
   const target = database !== undefined ? `${database.name} (database)` : inputLabel(subject);
   const files = prints === undefined ? ` · ${inputLabel(query)} vs ${target}` : '';
-  return `Run ${number} · ${programById(program).label}${files}${status}`;
+  const jobTitle = title !== undefined && title.trim() !== '' ? ` · ${title.trim()}` : '';
+  return `Run ${number}${jobTitle} · ${programById(program).label}${files}${status}`;
 }
 
 /**
@@ -296,7 +314,7 @@ function options(run: RunView): readonly string[] {
   return run.snapshot.argv.slice(5);
 }
 
-/** The program and the task that the search used (the argv's, or the engine's default once the run is read). */
+/** The program and the task that the search used (the run's, `RunSnapshot.task`: the argv's, or the engine's default), once the run is read. */
 const programText = computed(() => {
   const run = selectedSearch.value;
   if (run === undefined) return '';
@@ -322,6 +340,15 @@ async function toAlignments(id: HspId): Promise<void> {
   view.value = 'hits';
   await nextTick();
   alignments.value?.reveal(id, true);
+}
+
+/**
+ * "Clear the filters" of the notice: no view filter but "With hits only", and every box of Filter
+ * Results empty, also of text typed and not applied yet.
+ */
+function clearFilters(): void {
+  filterForm.value?.emptyBoxes();
+  props.results.setFilters({ queriesWithHitsOnly: state.value.filters.queriesWithHitsOnly ?? false });
 }
 </script>
 
@@ -373,9 +400,13 @@ async function toAlignments(id: HspId): Promise<void> {
             </button>
             <ul v-if="state.phase === 'ready' && loaded && downloadsOpen" :id="downloadsId" ref="downloadsList" class="download-list" data-testid="results-download-menu">
               <li v-for="item in downloads" :key="item.key">
-                <button type="button" :data-testid="item.testid" @click="download(item)">{{ item.label }}</button>
+                <button type="button" :data-testid="item.testid" :disabled="item.disabled" @click="download(item)">{{ item.label }}</button>
               </li>
             </ul>
+            <p v-if="state.phase === 'ready' && loaded && downloadsOpen && downloadsLost" class="results-message" data-testid="results-download-archive-lost">
+              <PlaceWords :parts="downloadsLost" />
+            </p>
+            <FormatProgress v-for="job in state.phase === 'ready' && loaded ? downloadJobs : []" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" />
             <p v-if="state.phase === 'ready' && loaded && downloadProblem" class="results-message error" role="alert" data-testid="results-download-problem">
               {{ downloadProblem }}
             </p>
@@ -445,7 +476,7 @@ async function toAlignments(id: HspId): Promise<void> {
                 <dt>Subject ID</dt>
                 <dd data-testid="results-subject-id">{{ recordName(subjectRecords[0]!.id, 'subject', 0, selectedSearch.record.shownIds) }}</dd>
                 <dt>Subject Length</dt>
-                <dd data-testid="results-subject-length">{{ withUnit(formatCount(subjectRecords[0]!.length), units.subject) }}</dd>
+                <dd data-testid="results-subject-length">{{ withUnit(formatCount(subjectLength(subjectRecords[0]!.length, 0, selectedSearch.record.shownIds)), units.subject) }}</dd>
               </template>
               <template v-else>
                 <dt>Subjects</dt>
@@ -473,7 +504,7 @@ async function toAlignments(id: HspId): Promise<void> {
             </template>
           </template>
         </dl>
-        <ResultFilters v-if="state.phase === 'ready' && loaded" :results="results" :filters="state.filters" />
+        <ResultFilters v-if="state.phase === 'ready' && loaded" ref="filterForm" :results="results" :filters="state.filters" />
       </div>
 
       <p v-if="state.phase === 'loading'" class="muted" data-testid="results-status" data-phase="loading"><LosatLoader />Reading the results…</p>
@@ -543,7 +574,7 @@ async function toAlignments(id: HspId): Promise<void> {
       <template v-if="state.phase === 'ready' && loaded">
         <!-- A dry run (-dryrun), and a run that printed the command line's help or version, searched no query: its notice says so. -->
         <QueryPicker v-if="multiQuery && !loaded.run.snapshot.dryRun && !loaded.run.snapshot.prints" :results="results" :state="state" />
-        <ResultNotices :state="state" @clear="results.setFilters({ queriesWithHitsOnly: state.filters.queriesWithHitsOnly ?? false })" />
+        <ResultNotices :state="state" @clear="clearFilters" />
 
         <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
@@ -575,7 +606,7 @@ async function toAlignments(id: HspId): Promise<void> {
           </template>
         </div>
         <div v-if="view === 'outputs'" v-bind="panel('outputs')" class="results-group">
-          <OutputsView :coordinator="coordinator" :run="loaded.run" @format-archive="emit('format-archive', $event)" />
+          <OutputsView :key="loaded.run.snapshot.runId" :coordinator="coordinator" :run="loaded.run" @format-archive="emit('format-archive', $event)" />
         </div>
         <div v-if="view === 'details'" v-bind="panel('details')" class="results-group">
           <RunDetails :run="loaded.run" :loaded="loaded" />

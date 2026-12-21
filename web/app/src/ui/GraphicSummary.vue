@@ -19,7 +19,6 @@ import { placeBox } from '../domain/plot-geometry';
 import { rulerTicks, scoreBin, SCORE_BINS } from '../domain/plot-scale';
 import { runInputRecords } from '../domain/run';
 import { formatCount } from './format';
-import './plots.css';
 
 const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
 const emit = defineEmits<{ 'show-alignment': [id: HspId] }>();

@@ -29,6 +29,21 @@ pub enum ListCut {
     BeforePssm,
 }
 
+/// How psiblast's archives (outfmt 11) take part, at rounds, in a search whose first format is
+/// another (`BlastpArgs::archive_share`, LOSAT_X_PSIARCH): that format's reads of the subjects
+/// make each next round's PSSM, which can differ from the archive's own run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveShare {
+    /// The rule of `BlastpArgs::archive_joins` holds: the archives share the search while each
+    /// round's reads are those of their own run (the round driver's check at each round
+    /// boundary, `blast_engine::archive_reads`) and stop at the first where they may differ.
+    Checked,
+    /// The rule refuses (the search is the organism report's, outfmt 18, which keeps the lists as
+    /// the archive's does): the archives stop before round 1, writing nothing, and the caller runs
+    /// them alone (`api::archive_rerun`).
+    Alone,
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:877-886
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:44-56
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:418-421
@@ -129,38 +144,36 @@ impl BlastpApp {
     /// (`api::run::search_groups`, the Web adapter's `search_groups`, the engine's check in
     /// `resolve_for_formats`). It is the format's `list_cut`, except that the archive (outfmt 11)
     /// joins the formats that cut a copy of the lists after the round's PSSM where one of them
-    /// comes before it and `joins` says so of the first of them (`BlastpArgs::archive_joins`,
-    /// LOSAT_X_PSIARCH; asked once, and only there): such a search keeps the lists before the cut
-    /// for the archive (`report_prep::report_values`). The first of them is the search's first
-    /// format, which decides its reads of the subjects and its warnings, so an archive that comes
-    /// first keeps its own search; and the archive does not join where the organism report
-    /// (outfmt 18) is asked, whose search keeps the lists as the archive's does (the two stay one
-    /// search, which keeps no copy). `joins` false gives each format's `list_cut`.
-    pub fn search_cuts(self, numbers: &[i32], joins: impl FnOnce(i32) -> bool) -> Vec<ListCut> {
+    /// comes before it and `joins` says so (`BlastpArgs::archive_joins`, LOSAT_X_PSIARCH; asked
+    /// once, and only there): such a search keeps the lists before the cut for the archive
+    /// (`report_prep::report_values`). The first of them is the search's first format, which
+    /// decides its reads of the subjects, so an archive that comes first keeps its own search;
+    /// and the archive does not join where the organism report (outfmt 18) is asked, whose search
+    /// keeps the lists as the archive's does (the two stay one search, which keeps no copy).
+    /// `joins` false gives each format's `list_cut`.
+    pub fn search_cuts(self, numbers: &[i32], joins: impl FnOnce() -> bool) -> Vec<ListCut> {
         use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TAX_FORMAT};
         let organism_report = numbers.contains(&TAX_FORMAT);
         let mut joins = Some(joins);
         let mut joined: Option<bool> = None;
-        let mut first_after_pssm: Option<i32> = None;
+        let mut after_pssm = false;
         numbers
             .iter()
             .map(|&number| {
                 let cut = self.list_cut(number);
-                if cut == ListCut::AfterPssm {
-                    first_after_pssm.get_or_insert(number);
-                }
-                match (cut, first_after_pssm) {
-                    (ListCut::Uncut, Some(first))
-                        if number == ARCHIVE_FORMAT && !organism_report =>
+                after_pssm |= cut == ListCut::AfterPssm;
+                match cut {
+                    ListCut::Uncut
+                        if after_pssm && number == ARCHIVE_FORMAT && !organism_report =>
                     {
                         let joined = *joined
-                            .get_or_insert_with(|| joins.take().is_some_and(|joins| joins(first)));
+                            .get_or_insert_with(|| joins.take().is_some_and(|joins| joins()));
                         match joined {
                             true => ListCut::AfterPssm,
                             false => ListCut::Uncut,
                         }
                     }
-                    (cut, _) => cut,
+                    cut => cut,
                 }
             })
             .collect()
@@ -482,6 +495,29 @@ pub struct DeltaOptions {
 }
 
 impl BlastpArgs {
+    // No NCBI counterpart: NCBI's command line runs one search of one format.
+    /// These arguments for a later search of their call, which reads its queries apart from the
+    /// call's first (`api::local_blast::ReportOutputs::search_spans_apart`): its search strategy
+    /// written nowhere (`StrategyExport::later_search`) and none of its PSSM files kept
+    /// (`keep_no_pssm_files`): the call's files are its first search's.
+    pub(crate) fn later_search(&mut self) {
+        crate::report::archive::strategy::StrategyExport::later_search(&mut self.strategy);
+        self.keep_no_pssm_files();
+    }
+
+    /// None of psiblast's PSSM files kept (`-out_pssm`, `-out_ascii_pssm`; `RunFiles::unkept`), and
+    /// numbered in streams of their own (`PssmVersions`), for a search of the call after the one
+    /// that writes them (`later_search`; the rerun of a joined archive,
+    /// `api::archive_rerun::rerun_command`): it neither writes them again nor moves on the numbers
+    /// of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
+    /// arguments share with its other searches.
+    pub(crate) fn keep_no_pssm_files(&mut self) {
+        if let Some(pssm) = self.psiblast_pssm.as_mut() {
+            pssm.run_files = crate::report::run_files::RunFiles::unkept();
+            pssm.versions = crate::algorithm::psiblast::pssm::PssmVersions::default();
+        }
+    }
+
     // No NCBI counterpart: NCBI's programs read `CArgs` where their option handles take each value
     // (line RG DECISIONS K4i-3-1).
     /// The options of `args`, blastp's arguments as NCBI's argument reader read them
@@ -750,6 +786,11 @@ pub struct ResolvedBlastpArgs {
     pub outfmt: std::ffi::OsString,
     /// The run's BLAST archive (outfmt 11), shared by the blocks and batches of the run.
     pub archive: Option<crate::report::archive::ArchiveHandle>,
+    /// LOSAT_X_PSIARCH: how the archives of the call share the search of its first format at
+    /// rounds (`BlastpArgs::archive_share` of the call's formats, set by the engine with them):
+    /// the round driver checks their reads at each round boundary (`ArchiveShare::Checked`,
+    /// `blast_engine::archive_reads`) or stops them before round 1 (`ArchiveShare::Alone`).
+    pub archive_share: Option<ArchiveShare>,
     /// The run's search strategy export (`BlastpArgs::strategy`), shared as the archive is.
     pub strategy: Option<crate::report::archive::strategy::StrategyExport>,
     /// The application whose search this is (`BlastpArgs::app`).
@@ -761,6 +802,12 @@ pub struct ResolvedBlastpArgs {
     pub first_query_ordinal: usize,
     /// `BlastpArgs::batch_scope`.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
+    /// The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
+    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search` after the queries are read;
+    /// `None` in an ordinary run.
+    pub(crate) subject_finds: Option<std::sync::Arc<crate::blastinput::query_batch::SubjectFinds>>,
+    /// `BlastpArgs::id_scope`, which `subject_finds` is resolved in.
+    pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// The ASCII PSSMs that psiblast writes after its round (`algorithm::psiblast::pssm`).
     pub psi_pssm: Option<crate::algorithm::psiblast::pssm::PssmRequest>,
     /// psiblast `-in_pssm`: the query given as a PSSM, read with the options
@@ -1057,53 +1104,97 @@ impl ResolvedBlastpArgs {
 impl BlastpArgs {
     // No NCBI counterpart: NCBI's psiblast writes one format per run; LOSAT's library writes
     // several from one call (`api::run`).
-    /// Whether the archive (outfmt 11) joins the search whose first format is `first`, one that
-    /// cuts a copy of the lists after the round's PSSM (`BlastpApp::search_cuts`, which asks this
-    /// only where the archive follows such a format): the one owner of the rule under which that
-    /// search writes the bytes of the archive's own search (LOSAT_X_PSIARCH; psiblast only).
-    /// The search's first format decides the reads of its subjects and the formatting handler's
-    /// lines, so the archive joins where neither can change what it writes:
-    /// - one round (`-num_iterations 1`) that writes no PSSM file (`writes_files`: `-out_pssm` or
-    ///   `-out_ascii_pssm` writes one at one round only with `-save_pssm_after_last_round`, or
-    ///   with `-in_pssm` or `-in_msa`, whose PSSM is written before the round) and no
-    ///   `-phi_pattern`: the PSSM of a next round or of a file is made of the reads of the
-    ///   database's subjects that the first format's prefetch and reports leave (the holders of a
-    ///   Seq-align id, the taxonomy texts of the PSSM's loads), as NCBI's own runs of each format
-    ///   make them, so the rounds after the first can differ from the archive's own run; a
-    ///   PHI-BLAST round is written of the lists that the first format reads;
+    /// Whether the archive (outfmt 11) joins a search that cuts a copy of the lists after the
+    /// round's PSSM (`BlastpApp::search_cuts`, which asks this only where the archive follows a
+    /// format of such a search): the one owner of the rule under which that search writes the
+    /// bytes of the archive's own search (LOSAT_X_PSIARCH; psiblast only), at any number of
+    /// rounds. The search's first format decides the reads of its subjects, so the archive joins
+    /// where they cannot change what it writes. The first format's formatting handler lines are
+    /// not what the archive saves (it saves those of `-outfmt 11` alone,
+    /// `blastinput::report_counts::HandlerLines`), and the formats of a search share one hit
+    /// list size (`common_report_counts`; the callers group the formats by it,
+    /// `api::run::search_groups`), so neither is a term of the rule:
+    /// - no PSSM file written (`writes_files`: `-out_pssm` or `-out_ascii_pssm` writes one at
+    ///   one round only with `-save_pssm_after_last_round`, or with `-in_pssm` or `-in_msa`,
+    ///   whose PSSM is written before the round) and no `-phi_pattern`: a PHI-BLAST round is
+    ///   written of the lists that the first format reads;
     /// - not `-subject` with `-in_pssm` or `-in_msa`: the archive of a PSSM search without a
-    ///   database is an error, which in the joined search would stop the other formats;
-    /// - a first format above 4, where `-num_descriptions`, `-line_length`, `-sorthits` or
-    ///   `-sorthsps` is given: the handler's warnings of those options for formats 0 to 4 are not
-    ///   the archive's.
+    ///   database is an error, which in the joined search would stop the other formats.
+    ///
+    /// With rounds the PSSM of a next round is made of the reads of the database's subjects that
+    /// the first format's prefetch and reports leave (the holders of a Seq-align id, the taxonomy
+    /// texts of the PSSM's loads), which can differ from the archive's own run. The archive
+    /// shares the search while each round's reads are those of its own run (a check at every
+    /// round boundary, `blast_engine::archive_reads`) and stops at the first boundary where they
+    /// may differ (`api::archive_rerun::ArchiveDiverged`): the caller then runs the archive
+    /// alone and skips the bytes already written. `-subject` rounds share round 1 and the
+    /// archive fails alone at round 2 (NCBI's `Empty reference for CSearchDatabase.`). The
+    /// archive after the organism report (outfmt 18), whose search keeps the lists as the
+    /// archive's does, is in that search whatever the rule; at rounds where the rule refuses, it
+    /// stops before round 1 and the caller runs it alone (`archive_share`, `ArchiveShare::Alone`).
     ///
     /// Records the side taken while the switch is on (`x_reach!`).
-    pub fn archive_joins(&self, first: i32) -> bool {
-        if self.app != BlastpApp::Psiblast || !crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
-            return false;
-        }
-        let joins = self.archive_join_rule(first);
-        crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", joins);
-        joins
+    pub fn archive_joins(&self) -> bool {
+        self.archive_join() == Some(true)
     }
 
-    /// The rule of `archive_joins` for a psiblast search whose first format is `first`.
-    fn archive_join_rule(&self, first: i32) -> bool {
-        use crate::blastinput::app::output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES;
-        let one_round = self.psiblast_pssm.as_ref().is_some_and(|pssm| {
-            pssm.rounds.is_none()
-                && !pssm.writes_files()
+    /// The decision of `archive_joins` while the switch is on (psiblast): `Some(true)` where the
+    /// archive may share a search whose first format is another, `Some(false)` where it keeps a
+    /// search of its own (or, in the organism report's search at rounds, runs alone after it,
+    /// `archive_share`); `None` with the switch off and for the other apps, whose archive keeps
+    /// the search of its cut (`BlastpApp::list_cut`). Records the side taken (`x_reach!`).
+    pub fn archive_join(&self) -> Option<bool> {
+        if self.app != BlastpApp::Psiblast || !crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
+            return None;
+        }
+        let joins = self.archive_join_rule();
+        crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", joins);
+        Some(joins)
+    }
+
+    /// How the archives (outfmt 11) of one search of the formats `numbers` (in the order in which
+    /// it writes them) share it at rounds, where its first format is not an archive and the search
+    /// has rounds (`archive_has_rounds`): under the rule of `archive_joins` (asked last, so that
+    /// it records its side only where it decides), `Checked`, else `Alone`; `None` otherwise (the
+    /// archive keeps the search of its formats, or the switch is off). The one owner of that fact
+    /// for the library (`api::run::joined_archives`: each such archive fails alone) and the
+    /// engine, whose round driver checks at each round boundary whether the archive's own run
+    /// would make the same PSSM (`Checked`, `blast_engine::archive_reads`) or stops the archives
+    /// before round 1 (`Alone`), whatever the archive's `FormatRefusal`: that decides only what
+    /// follows where they stop (`FailsAlone`: the archive stops alone; `FailsCall`: the call
+    /// fails). The search is the organism report's (outfmt 18) or one that cuts a copy of the
+    /// lists after the round's PSSM (`BlastpApp::search_cuts`, which groups the archive with
+    /// such a format only under the rule).
+    pub fn archive_share(&self, numbers: &[i32]) -> Option<ArchiveShare> {
+        use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+        let shares = numbers
+            .first()
+            .is_some_and(|&first| first != ARCHIVE_FORMAT)
+            && numbers.contains(&ARCHIVE_FORMAT)
+            && self.archive_has_rounds();
+        match shares.then(|| self.archive_join()).flatten()? {
+            true => Some(ArchiveShare::Checked),
+            false => Some(ArchiveShare::Alone),
+        }
+    }
+
+    /// Whether the search runs rounds after the first (`-num_iterations` other than 1, with
+    /// `-in_pssm` a PSSM file's one round too): the joined archive then gets `FailsAlone`
+    /// (`api::archive_rerun`), and keeps `FailsCall` for one round.
+    pub fn archive_has_rounds(&self) -> bool {
+        self.psiblast_pssm
+            .as_ref()
+            .is_some_and(|pssm| pssm.rounds.is_some())
+    }
+
+    /// The rule of `archive_joins` for a psiblast search.
+    fn archive_join_rule(&self) -> bool {
+        self.psiblast_pssm.as_ref().is_some_and(|pssm| {
+            !pssm.writes_files()
                 && pssm.phi_pattern.is_none()
                 && pssm.phi_pattern_bytes.is_none()
                 && !(self.subject.is_some() && (pssm.in_pssm.is_some() || pssm.in_msa.is_some()))
-        });
-        let formatting = &self.formatting;
-        let handler_lines = first > FLAT_QUERY_ANCHORED_NO_IDENTITIES
-            || (self.num_descriptions.is_none()
-                && formatting.line_length.is_none()
-                && formatting.sort_hits.is_none()
-                && formatting.sort_hsps.is_none());
-        one_round && handler_lines
+        })
     }
 
     /// `-culling_limit`, 0 (no culling) when it is not given. The BLAST archive records
@@ -1142,7 +1233,39 @@ impl BlastpArgs {
     /// `resolve` without opening `-in_pssm` or `-in_msa` from disk (for web ABI v2's `validate`,
     /// which checks options alone without the run's working directory).
     pub(crate) fn resolve_without_files(&self) -> Result<ResolvedBlastpArgs> {
-        self.check_options_with(false, &mut std::io::sink())
+        self.check_options_with(None, OptionFiles::Unread, &mut std::io::sink(), None)
+    }
+
+    /// `check_options` of the first of the output formats `outfmts` (their numbers) of a
+    /// `run_local` call, which writes the formatting handler's lines of the run
+    /// (`report_counts::HandlerLines`: the archive's own where the archive comes later). With
+    /// `keep` (a call of later formats), the PSSM query as read is kept there for them
+    /// (`resolve_later_format`).
+    pub(crate) fn check_options_for_formats(
+        &self,
+        outfmts: &[i32],
+        diagnostics: &mut dyn std::io::Write,
+        keep: Option<&mut Option<PssmQueryRead>>,
+    ) -> Result<ResolvedBlastpArgs> {
+        self.check_options_with(Some(outfmts), OptionFiles::Read { keep }, diagnostics, None)
+    }
+
+    /// `resolve` of a later output format of a `run_local` call, with the PSSM query that its
+    /// first format read (`first`, `check_options_for_formats`; the call's last format takes it,
+    /// `take`, the others a copy): NCBI's run alone reads `-in_pssm` once, and its archive saves
+    /// each post of the reader once (line RG-XT item X7-2h, LIST cause V2: the call read the file
+    /// again for each later format, whose posts the archive saved again).
+    pub(crate) fn resolve_later_format(
+        &self,
+        first: &mut Option<PssmQueryRead>,
+        take: bool,
+    ) -> Result<ResolvedBlastpArgs> {
+        self.check_options_with(
+            None,
+            OptionFiles::Later { first, take },
+            &mut std::io::sink(),
+            None,
+        )
     }
 
     /// NCBI's `CBlastAppArgs::SetOptions` for blastp after the files are opened: the task's
@@ -1154,13 +1277,18 @@ impl BlastpArgs {
         &self,
         diagnostics: &mut dyn std::io::Write,
     ) -> Result<ResolvedBlastpArgs> {
-        self.check_options_with(true, diagnostics)
+        self.check_options_with(None, OptionFiles::Read { keep: None }, diagnostics, None)
     }
 
+    /// `check_options` of a run of the formats `run_formats` (this format alone when none):
+    /// the formatting handler's lines are written to `diagnostics`, or kept in `kept` for a
+    /// later write (`PhiRounds::handler`).
     fn check_options_with(
         &self,
-        read_files: bool,
+        run_formats: Option<&[i32]>,
+        files: OptionFiles<'_>,
         diagnostics: &mut dyn std::io::Write,
+        kept: Option<&mut crate::blastinput::report_counts::HandlerLines>,
     ) -> Result<ResolvedBlastpArgs> {
         use crate::blastinput::app::CompositionMode;
         use crate::blastinput::protein_options_check::{
@@ -1170,6 +1298,7 @@ impl BlastpArgs {
             protein_gap_existence_extend_params, suggested_threshold, suggested_window_size,
             SuggestionProgram,
         };
+        let read_files = files.reads();
         let mut options = BlastpTaskOptions::create(&self.task)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:251-301
         if let Some(evalue) = self.evalue {
@@ -1300,16 +1429,21 @@ impl BlastpArgs {
             html_formats,
         )?;
         // The hit list size and the counts of the pairwise report
-        // (`blastinput::report_counts`), with the handler's warnings.
-        let (counts, warnings) = crate::blastinput::report_counts::run_report_counts_with(
+        // (`blastinput::report_counts`), with the handler's warnings: this format's, and the
+        // archive's alone where the run has the archive after it (`HandlerLines`).
+        let (counts, lines) = crate::blastinput::report_counts::report_counts_in_run(
             self.app.ncbi_name(),
             &[choice.number],
+            run_formats.unwrap_or(&[choice.number]),
             self.max_target_seqs,
             self.num_descriptions,
             self.num_alignments,
             &self.formatting,
         )?;
-        diagnostics.write_all(&warnings)?;
+        match kept {
+            Some(kept) => *kept = lines,
+            None => lines.write(diagnostics, self.archive.as_ref())?,
+        }
         // An imported strategy's warnings for the options it replaces
         // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
         if let Some(import) = &self.import {
@@ -1351,47 +1485,7 @@ impl BlastpArgs {
             archive: self.archive.as_ref(),
             ..crate::algorithm::pssm_search::in_pssm::PssmReader::PSIBLAST
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1319-1328
-        // `-in_msa`'s PSSM is made first, with the matrix and gap costs that the generic search
-        // handler has set by then (`algorithm::psiblast::in_msa`); the search of it is `-in_pssm`'s.
-        let msa_read = match self
-            .psiblast_pssm
-            .as_ref()
-            .filter(|_| read_files)
-            .and_then(|pssm| pssm.in_msa.as_ref())
-        {
-            Some(input) => Some(crate::algorithm::psiblast::in_msa::read_in_msa(
-                input,
-                &crate::algorithm::psiblast::in_msa::MsaScoring {
-                    matrix_name: &options.matrix_name,
-                    gap_open: options.gap_open,
-                    gap_extend: options.gap_extend,
-                    save_ascii_pssm: self
-                        .psiblast_pssm
-                        .as_ref()
-                        .is_some_and(|pssm| pssm.out_ascii_pssm.is_some()),
-                },
-                pssm_reader,
-                diagnostics,
-            )?),
-            None => None,
-        };
-        let pssm_read = match msa_read {
-            Some(read) => Some(read),
-            None => match self
-                .psiblast_pssm
-                .as_ref()
-                .filter(|_| read_files)
-                .and_then(|pssm| pssm.in_pssm.as_deref())
-            {
-                Some(path) => Some(crate::algorithm::pssm_search::in_pssm::read_in_pssm(
-                    path,
-                    pssm_reader,
-                    diagnostics,
-                )?),
-                None => None,
-            },
-        };
+        let pssm_read = self.read_pssm_query(files, pssm_reader, diagnostics)?;
         let psi_search = match pssm_read {
             Some((mut search, mut file)) => {
                 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:340
@@ -1705,9 +1799,12 @@ impl BlastpArgs {
             query_range,
             outfmt: self.outfmt.clone(),
             archive: self.archive.clone(),
+            archive_share: None,
             strategy: self.strategy.clone(),
             first_query_ordinal: self.first_query_ordinal,
             batch_scope: self.batch_scope.clone(),
+            subject_finds: None,
+            id_scope: self.id_scope.clone(),
             psi_pssm,
             psi_search,
             rps_search: self.rps.clone().map(std::sync::Arc::new),
@@ -1741,10 +1838,58 @@ impl BlastpArgs {
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
         // psiblast `-phi_pattern` with rounds (item PS8b): the options of the later rounds.
         if has_phi && resolved.psi_rounds.is_some() {
-            resolved.phi_rounds =
-                Some(std::sync::Arc::new(self.phi_second_set_options(read_files)));
+            resolved.phi_rounds = Some(std::sync::Arc::new(
+                self.phi_second_set_options(run_formats, read_files),
+            ));
         }
         Ok(resolved)
+    }
+
+    /// psiblast's PSSM query as the options' handler reads it, with its reader's posts (to
+    /// `diagnostics` and the run's archive, `reader.archive`): `-in_msa`'s PSSM, made first with
+    /// the matrix and gap costs that the generic search handler has set by then
+    /// (`algorithm::psiblast::in_msa`), or `-in_pssm`'s file (`pssm_search::in_pssm`). `files`
+    /// says whether the files are read, and a later format of a call takes the first format's read
+    /// (`OptionFiles::Later`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1319-1328
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1338-1340
+    fn read_pssm_query(
+        &self,
+        files: OptionFiles<'_>,
+        reader: crate::algorithm::pssm_search::in_pssm::PssmReader<'_>,
+        diagnostics: &mut dyn std::io::Write,
+    ) -> Result<Option<PssmQueryRead>> {
+        let keep = match files {
+            OptionFiles::Unread => return Ok(None),
+            OptionFiles::Later { first, take: true } => return Ok(first.take()),
+            OptionFiles::Later { first, take: false } => return Ok(first.clone()),
+            OptionFiles::Read { keep } => keep,
+        };
+        let Some(pssm) = self.psiblast_pssm.as_ref() else {
+            return Ok(None);
+        };
+        let read = match (&pssm.in_msa, pssm.in_pssm.as_deref()) {
+            (Some(input), _) => crate::algorithm::psiblast::in_msa::read_in_msa(
+                input,
+                &crate::algorithm::psiblast::in_msa::MsaScoring {
+                    matrix_name: reader.matrix_name,
+                    gap_open: reader.gap_open,
+                    gap_extend: reader.gap_extend,
+                    save_ascii_pssm: pssm.out_ascii_pssm.is_some(),
+                },
+                reader,
+                diagnostics,
+            )?,
+            (None, Some(path)) => {
+                crate::algorithm::pssm_search::in_pssm::read_in_pssm(path, reader, diagnostics)?
+            }
+            (None, None) => return Ok(None),
+        };
+        if let Some(keep) = keep {
+            *keep = Some(read.clone());
+        }
+        Ok(Some(read))
     }
 
     /// NCBI's second `SetOptions` of a PHI-BLAST search with rounds (item PS8b): psiblast removes
@@ -1759,14 +1904,21 @@ impl BlastpArgs {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2464-2512
     #[cold]
     #[inline(never)]
-    fn phi_second_set_options(&self, read_files: bool) -> PhiRounds {
+    fn phi_second_set_options(&self, run_formats: Option<&[i32]>, read_files: bool) -> PhiRounds {
         let mut psi = self.clone();
         if let Some(pssm) = psi.psiblast_pssm.as_mut() {
             pssm.phi_pattern = None;
         }
+        // The handler's lines of a `SetOptions` that fails before them are none.
+        let mut handler = crate::blastinput::report_counts::HandlerLines::default();
         let mut posts = Vec::new();
         let later = psi
-            .check_options_with(read_files, &mut posts)
+            .check_options_with(
+                run_formats,
+                OptionFiles::all(read_files),
+                &mut posts,
+                Some(&mut handler),
+            )
             .map(|resolved| PhiLaterOptions {
                 comp_based_stats: resolved.comp_based_stats,
                 identity_cbs_reset: resolved.identity_cbs_reset,
@@ -1779,9 +1931,53 @@ impl BlastpArgs {
             });
         PhiRounds {
             db_handler: self.db_handler_writes.clone(),
+            handler,
             posts,
             later,
         }
+    }
+}
+
+/// psiblast's PSSM query as the options' handler reads it (`-in_pssm`, or `-in_msa`'s PSSM): the
+/// search and the file as read, before what each output format makes of them
+/// (`BlastpArgs::check_options_with`).
+pub(crate) type PssmQueryRead = (
+    crate::algorithm::pssm_search::PsiSearch,
+    crate::algorithm::pssm_search::in_pssm::InPssmFile,
+);
+
+/// The files that `BlastpArgs::check_options_with` reads where the options' handlers read them:
+/// psiblast's PSSM query (`-in_pssm`, `-in_msa`) and PHI-BLAST pattern (`-phi_pattern`).
+enum OptionFiles<'a> {
+    /// None (`BlastpArgs::resolve_without_files`).
+    Unread,
+    /// Each from its file; the PSSM query's read is also kept in `keep`, where given, for the
+    /// later formats of a call (`BlastpArgs::check_options_for_formats`).
+    Read {
+        keep: Option<&'a mut Option<PssmQueryRead>>,
+    },
+    /// The PSSM query that the first format of a call read (`first`), not read or posted again:
+    /// the call's last format takes it (`take`), the others a copy; the pattern from its file
+    /// (`BlastpArgs::resolve_later_format`).
+    Later {
+        first: &'a mut Option<PssmQueryRead>,
+        take: bool,
+    },
+}
+
+impl OptionFiles<'_> {
+    /// Each file read (`read`), or none.
+    fn all(read: bool) -> Self {
+        if read {
+            Self::Read { keep: None }
+        } else {
+            Self::Unread
+        }
+    }
+
+    /// Whether the files are read (the first format's PSSM query standing for its read).
+    fn reads(&self) -> bool {
+        !matches!(self, Self::Unread)
     }
 }
 
@@ -1799,8 +1995,12 @@ pub(crate) struct PhiRounds {
     /// The second `SetOptions`' writes of the database handler (`BlastpArgs::db_handler_writes`),
     /// written first, each as its kind (a post saved in the archive, a standard error line not).
     pub(crate) db_handler: crate::report::archive::DiagnosticWrites,
-    /// The second `SetOptions`' posts of the other handlers (the formatting handler's warnings),
-    /// written after the database handler's.
+    /// The second `SetOptions`' formatting handler's lines, written after the database handler's
+    /// (`HandlerLines::write`: the archive saves its own alone where it comes after the first
+    /// format).
+    pub(crate) handler: crate::blastinput::report_counts::HandlerLines,
+    /// The second `SetOptions`' posts after the formatting handler's (an imported strategy's
+    /// warnings, the PSSM reader's), written after them.
     pub(crate) posts: Vec<u8>,
     /// The PSI-BLAST options of the later rounds, or the second `SetOptions`' error.
     pub(crate) later: std::result::Result<PhiLaterOptions, PhiRoundsError>,

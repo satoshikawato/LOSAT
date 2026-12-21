@@ -19,8 +19,11 @@ use super::x_two_hit_fast;
     target_feature = "simd128",
     not(feature = "tblastx-wasm-scalar")
 )))]
+/// # Safety
+///
+/// `q_off <= q_seq.len()` and `s_off <= s_seq.len()` (`extend_left_ungapped`'s).
 #[inline(always)]
-fn extend_left_ungapped_scalar<S: TbxScore>(
+unsafe fn extend_left_ungapped_scalar<S: TbxScore>(
     sc: S,
     q_seq: &[u8],
     qb: InBatch<'_>,
@@ -39,8 +42,8 @@ fn extend_left_ungapped_scalar<S: TbxScore>(
     // letter), its `best_k` NCBI's `best_i` and `n - best_k` NCBI's length.
     let n = q_off.min(s_off);
     debug_assert!(q_off <= q_seq.len() && s_off <= s_seq.len());
-    // SAFETY: both callers' offsets are at most the word's end in each sequence, where the word
-    // fits (`two_hit_walks`, `one_hit_walks`); the walk reads the `n` letters before them.
+    // SAFETY: `q_off <= q_seq.len()` and `s_off <= s_seq.len()` (the caller's), and
+    // `n <= q_off` and `n <= s_off`.
     let (q, s) = unsafe {
         (
             q_seq.get_unchecked(q_off - n..q_off),
@@ -84,6 +87,9 @@ fn extend_left_ungapped_scalar<S: TbxScore>(
     target_feature = "simd128",
     not(feature = "tblastx-wasm-scalar")
 ))]
+/// # Safety
+///
+/// `q_off <= q_seq.len()` and `s_off <= s_seq.len()` (`extend_left_ungapped`'s).
 #[target_feature(enable = "simd128")]
 unsafe fn extend_left_ungapped_simd128<S: TbxScore>(
     sc: S,
@@ -97,6 +103,7 @@ unsafe fn extend_left_ungapped_simd128<S: TbxScore>(
 ) -> (i32, usize, Option<i32>) {
     use std::arch::wasm32::*;
 
+    debug_assert!(q_off <= q_seq.len() && s_off <= s_seq.len());
     let max_left = q_off.min(s_off);
 
     let mut score = initial_score;
@@ -177,8 +184,16 @@ unsafe fn extend_left_ungapped_simd128<S: TbxScore>(
 /// sum and length, and where the search is to go on on the query batch, the walk's sum at its end
 /// (on `InBatch::ALONE`, which stops at the context's start, where NCBI's walk could go on past
 /// it; a walk of `QueryBatch::at` goes on into the batch as NCBI's, `InBatch::left_at_bound`).
+///
+/// # Safety
+///
+/// `q_off <= q_seq.len()` and `s_off <= s_seq.len()`: the walk reads the letters before the
+/// offsets unchecked. Each caller proves it where it sets the offsets (`one_hit_walks`,
+/// `two_hit_walks`) or checks it before the call (the cold `extend_hit_one_hit_outside`,
+/// `extend_hit_two_hit_outside`); a check here cost the one-hit search 0.66 % more
+/// instructions (one per extension).
 #[inline(always)]
-pub(super) fn extend_left_ungapped<S: TbxScore>(
+pub(super) unsafe fn extend_left_ungapped<S: TbxScore>(
     sc: S,
     q_seq: &[u8],
     qb: InBatch<'_>,
@@ -198,6 +213,8 @@ pub(super) fn extend_left_ungapped<S: TbxScore>(
         // The `tblastx-wasm-scalar` feature is diagnostic-only: it keeps this
         // exact scalar NCBI control flow available for native-vs-Wasm parity
         // isolation while leaving production SIMD builds unchanged.
+        // SAFETY: compiled with `target_feature = "simd128"`; `q_off <= q_seq.len()` and
+        // `s_off <= s_seq.len()` are this function's precondition.
         unsafe {
             extend_left_ungapped_simd128(sc, q_seq, qb, s_seq, q_off, s_off, initial_score, x_drop)
         }
@@ -208,7 +225,11 @@ pub(super) fn extend_left_ungapped<S: TbxScore>(
         not(feature = "tblastx-wasm-scalar")
     )))]
     {
-        extend_left_ungapped_scalar(sc, q_seq, qb, s_seq, q_off, s_off, initial_score, x_drop)
+        // SAFETY: `q_off <= q_seq.len()` and `s_off <= s_seq.len()` are this function's
+        // precondition.
+        unsafe {
+            extend_left_ungapped_scalar(sc, q_seq, qb, s_seq, q_off, s_off, initial_score, x_drop)
+        }
     }
 }
 
@@ -422,6 +443,9 @@ pub(super) fn extend_right_ungapped<S: TbxScore>(
         // The `tblastx-wasm-scalar` feature is diagnostic-only: it keeps this
         // exact scalar NCBI control flow available for native-vs-Wasm parity
         // isolation while leaving production SIMD builds unchanged.
+        // SAFETY: compiled with `target_feature = "simd128"`; `extend_right_ungapped_simd128`
+        // bounds `n` with `saturating_sub` so pointer loads only run when `q_start + j < q_seq.len()`
+        // and `s_start + j < s_seq.len()`.
         unsafe {
             extend_right_ungapped_simd128(
                 sc,
@@ -741,8 +765,12 @@ pub(super) fn two_hit_walks<S: TbxScore>(
     // Note: NCBI BLAST does NOT explicitly check for stop codons in s_BlastAaExtendLeft.
     // Stop codons have very negative scores in BLOSUM62 (-4 to -5), so X-drop handles them.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921
+    debug_assert!(q_right_off <= q_seq.len() && s_right_off <= s_seq.len());
+    // SAFETY: the word at the offsets fits in both sequences (this function's callers', on which
+    // the word's unchecked reads above already rely: `extend_hit_two_hit_fitting`), and
+    // `right_d <= k_size`, so `q_right_off <= q_seq.len()` and `s_right_off <= s_seq.len()`.
     let (left_score, left_disp, left_again) =
-        extend_left_ungapped(sc, q_seq, qb, s_seq, q_right_off, s_right_off, 0, x_drop);
+        unsafe { extend_left_ungapped(sc, q_seq, qb, s_seq, q_right_off, s_right_off, 0, x_drop) };
     if first && left_again.is_some() {
         return ((0, 0, 0, 0, 0, false, 0), true);
     }
@@ -894,16 +922,25 @@ pub(crate) fn extend_hit_two_hit_outside<S: TbxScore>(
     let q_right_off = q_right_off + right_d;
     let s_right_off = s_right_off + right_d as i32;
     let (left_score, left_disp) = if s_right_off > 0 {
-        let (max_score, disp, _) = extend_left_ungapped(
-            sc,
-            q_seq,
-            qb,
-            chunk.chunk_onward(),
-            q_right_off,
-            s_right_off as usize,
-            0,
-            x_drop,
+        let onward = chunk.chunk_onward();
+        // Checked here, on this cold path: the word's checked reads above bound the offsets too.
+        assert!(
+            q_right_off <= q_seq.len() && s_right_off as usize <= onward.len(),
+            "left extension offset exceeds sequence slice"
         );
+        // SAFETY: checked just above.
+        let (max_score, disp, _) = unsafe {
+            extend_left_ungapped(
+                sc,
+                q_seq,
+                qb,
+                onward,
+                q_right_off,
+                s_right_off as usize,
+                0,
+                x_drop,
+            )
+        };
         (max_score, disp as i32)
     } else {
         (0, 0)

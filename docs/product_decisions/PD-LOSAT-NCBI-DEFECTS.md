@@ -1528,11 +1528,12 @@ the decisions D11 to D15 of `docs/evidence/losat_web_e2e/AUTHORITY.md` §M as re
    BLASTP and BLASTX with `-db_hard_mask` (version 1.83, decided by the Owner on 2026-11-23 13:49 JST,
    line NP item M4b-AX; question Q-ALIGNEX, recommended option A, the Owner's words 「推奨通り」):
    NCBI's traceback fetches a masked copy of each subject that has masks
-   (`seqsrc_seqdb.cpp:326-330, 346-353`), allocated at the sequence's length with no sentinel byte
-   for a protein (`seqdbvol.cpp:1633-1635`, `:1488`), where the mapped volume holds a NULLB before
-   and after every sequence. `ALIGN_EX` reads one letter past each end of its subject when a row
-   of its dynamic program reaches that end (`blast_gapalign.c:481-492, 555-578, 671-675`): the byte
-   before the copy (the allocator's header, 0 with glibc) and the byte after it (stale heap data).
+   (`seqsrc_seqdb.cpp:326-330, 346-353`), allocated at the sequence's length plus 16 bytes that
+   are never written, with no sentinel byte for a protein (`seqdbvol.cpp:1482-1488, 1633-1635`),
+   where the mapped volume holds a NULLB before and after every sequence. `ALIGN_EX` reads one
+   letter past each end of its subject when a row of its dynamic program reaches that end
+   (`blast_gapalign.c:481-492, 555-578, 671-675`): the byte before the copy (the allocator's
+   header, 0 with glibc) and the byte after it (the first of those 16 bytes: stale heap data).
    That byte feeds only the fence test (`:571-576`) and a score that no cell uses. Where it equals
    the fence byte (`FENCE_SENTRY`, 201; `blast_util.h:364`), the traceback is rolled back and
    retried once (`blast_traceback.c:516-520, 701-709, 1651-1688`); where the retry reads that byte
@@ -3305,11 +3306,25 @@ file would differ, and NCBI's programs still could not open the database).
 - Defects without an effect on the output that LOSAT follows: the negative `Int4`
   offset of `BlastGetStartForGappedAlignmentNucl`, the out-of-range read of
   `hard_ranges[n]` after the last chunk (version 1.83; version 1.82 and before named `[1]`; for a
-  masked subject `n` is the number of hard ranges, a read 4 bytes past the array of
-  `CSeqDB`; the overlap it chooses only merges HSPs that intersect across a chunk boundary, and
-  hard chunks are disjoint), and the catch in `BlastSetupPreliminarySearchEx` that never
-  matches. (BLASTN's out-of-range `double`-to-`Int4` conversion in `BLAST_Cutoffs`, previously
-  reproduced under rule 2, moved to approved exception 8 in version 1.130 by Owner decision
+  masked subject `n` is the number of hard ranges, a 4-byte read one range past the array: in
+  BLASTN, BLASTP and BLASTX the array of `CSeqDB`, in TBLASTN and TBLASTX the engine's own copy of
+  the frame's ranges, allocated at their exact count (`blast_engine.c:184-198`, `:751`); the
+  overlap it chooses only merges HSPs that intersect across a chunk boundary, and hard chunks are
+  disjoint except where a final chunk starts before the end of an earlier chunk, for example
+  after an out-of-order protein mask, in a final range longer than 5,000,000 letters, or at
+  BLASTN's final chunk, which starts with the packed byte of its first letter, up to 3 letters
+  before its range; there LOSAT refuses where the read would decide a merge (version 1.122,
+  `LastRangeOverlap`; BLASTN's last mask, PD-LOSAT-DATABASE-SEARCH) and keeps the overlap of
+  100 within a long final range), the two-hit scan's one word (of 3
+  letters) of a final hard chunk of one letter at the end of frame -3 in TBLASTN and TBLASTX
+  (`aa_ungapped.c:495-500` places a scan position in a chunk shorter than the word), which reads
+  the byte after the frame's closing NULLB, a byte the translation buffer allocates and never
+  sets (`blast_util.c:1058-1064, 1098-1101`; its hits lie at the chunk's one scan position and
+  are never extended, `aa_ungapped.c:516-551`; LOSAT reads it as a NULLB,
+  `common::hard_chunk_scan::OneWord`; rows `db.tmask.{tn,tx}.hard.te.12.6`), and the catch in
+  `BlastSetupPreliminarySearchEx` that never matches. (BLASTN's out-of-range `double`-to-`Int4`
+  conversion in `BLAST_Cutoffs`, previously reproduced under rule 2, moved to approved exception 8
+  in version 1.130 by Owner decision
   `Q-ETOS8=B` on 2026-11-28.)
 - `losat windowmasker -mk_counts`, `-convert` and `-checkdup` (version 1.72, 2026-11-22, line NP
   item M5b, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07): NCBI's defined
@@ -4203,7 +4218,7 @@ file would differ, and NCBI's programs still could not open the database).
   `CCoreException::eNullPtr`, `ncbiobj.cpp:1010`), and stops with exit status 255 and a stack trace
   of its build after the row's earlier fields. Also `staxid` of such a row when it is the first row
   of its query's (or round's) report: `m_SubjectTaxId` is printed before any row set it
-  (`tabular.cpp:262-268`; the member is not initialised, a different number in each run), and
+  (`tabular.cpp:266-273`; the member is not initialised, a different number in each run), and
   `sallacc` of a database sequence with a definition line without a Seq-id (`tabular.cpp:257-264`,
   same null pointer after earlier lines' accessions and `;`). Since
   version 1.123 (line RG-KB item 18b) LOSAT writes NCBI's bytes up to the stop, in every program:
@@ -5097,8 +5112,10 @@ file would differ, and NCBI's programs still could not open the database).
     sequence whose `hard_ranges[3].left == 130`, official NCBI BLAST+ 2.17.0 at 1 thread writes 50
     rows (`0e5f2d460c84`), while the control database and 4-thread run write 33 rows
     (`f4b4cf155cea`; `POISON_DIFF=True`, `T1_T4_DIFF=True`). Matching BLASTN's decision B-d
-    (`ShortLastMask`, `PD-LOSAT-DATABASE-SEARCH.md`), LOSAT refuses before the search where the
-    final chunk scans a word and starts before the end of an earlier chunk from another hard range
+    (its refusal of a last mask, `PD-LOSAT-DATABASE-SEARCH.md` section "BLASTN database masks";
+    `HardMaskShape::ShortLastMask`, `LOSAT/src/blastinput/db_mask.rs`), LOSAT refuses before the
+    search where the final chunk scans a word and starts before the end of an earlier chunk from
+    another hard range
     (`LastRangeOverlap`, fixture rows `db.pmask.{bp,bx}.hard.rej.pe_unsorted.*`), and during the
     search where an HSP from an earlier hard range (such as a short `OneWord` chunk) meets an HSP of
     the final chunk across that out-of-bounds overlap (`last_range_overlap_merge_refusal`); merges
@@ -6699,6 +6716,25 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153), and in psiblast's and deltablast's next
   PSSM, or the one they save, where the found query's letters differ over an HSP (item X7-2d, row
   `db.ps15b4.r.msaq.it2.16`).
+  With `-subject` and `-parse_deflines` (line RG-XT item X7-6, Owner: 「Q-X76-15=A」 2026-11-30, decisions XT-X7-6-1 to
+  XT-X7-6-3 of the line's record), a subject record that differs from a query of the run and that NCBI's scope finds as that
+  query (by its own id, weakly, or by the display id of its description line) is no longer refused as a whole:
+  LOSAT writes the found query in the subject's place, as NCBI does, through the same checks and writers as `-db`
+  (the paragraphs above), in BLASTP, psiblast, deltablast, BLASTN and TBLASTX (except `-outfmt 0` to `4` of TBLASTX). BLASTX and
+  TBLASTN write only the formats in which NCBI's output does not change with the find (its bytes there equal those of
+  the same search with distinct ids), where NCBI writes them: every format but `-outfmt` 0 to 4 for a subject found by the display id of its description line, and the organism
+  report and `-outfmt` 8, 9 and 12 for the others. It refuses, with the words it had, these cases (the fragment
+  `PD-LOSAT-NCBI-DEFECTS.d/1991.md` lists the cases of the fix rounds besides), each where NCBI does as follows: BLASTX and TBLASTN where the remap's mapper takes the record
+  and the found query for one sequence (NCBI stops with `CAnnotMapperException`, exit 255, where the search aligns them;
+  LOSAT refuses when it reads the subjects, also where the two never align, no wider than before, decision XT-X7-6-2 (3));
+  BLASTX and TBLASTN in the formats whose Seq-align conversion throws for a found Bioseq of the other molecule (the
+  tables, exit 255; `-outfmt 5`, `15` and `16`, exit 0 without the result; `-outfmt 13` and `14`, exit 255); TBLASTX
+  `-outfmt 1` to `4` where NCBI's merge ends in `CAlnMixSegments`' infinite loop (exit 255, decision XT-X7-6-2 (2));
+  `-outfmt 0` to `4` of TBLASTX, BLASTX and TBLASTN where NCBI writes the found query, until X7-6 PR 2 writes it
+  through RG-KB's X7-3 PR-D writers; `-outfmt 11` of an own or weak find, where NCBI writes the query's Bioseq in the
+  subject's place of the archive, until X7-6 PR 3, after DBID #1936 (decision XT-X7-6-2 (1)); psiblast's next PSSM or
+  the one it saves where the found query's letters differ over an HSP, as with `-db`; and a record that several
+  queries of the run give, for which NCBI's pick of the Bioseq is not determined.
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
   `psiblast`, `rpsblast` and `rpstblastn`; more than one format unless each writes the Seq-aligns

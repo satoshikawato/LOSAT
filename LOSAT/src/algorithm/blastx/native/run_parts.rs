@@ -1,13 +1,14 @@
-//! Three parts of a BLASTX run (`native::run_inner`), each called once at its place: the set-up of
+//! Four parts of a BLASTX run (`native::run_inner`), each called once at its place: the set-up of
 //! the run's options, with the search strategy file and the requests of the BLAST archive and of
-//! the search strategy (`RunSetup::open`), the read of the `-subject` file (`read_subjects`), and
-//! the BLAST archive of one query batch (`ArchiveBatch::write`, outfmt 11).
+//! the search strategy (`RunSetup::open`), the read of the `-subject` file (`read_subjects`), the
+//! open of the database of `-db` (`open_database`), and the BLAST archive of one query batch
+//! (`ArchiveBatch::write`, outfmt 11).
 //!
 //! The NCBI reference for the set-up of the options (`CBlastAppArgs::SetOptions`, whose argument
 //! handlers process the options and read the `-subject` file) is at `RunSetup::open`.
 //!
 //! This module is a child of `native` for the functions of that file it calls (`reported_error`,
-//! `archive_error`, `batch_titles`, `ReportedAsks`). Each
+//! `archive_error`, `batch_titles`, `ReportedAsks`, `check_subject_finds`). Each
 //! function is the statements of `run_inner` at its place, in their order.
 
 use super::{archive_error, batch_titles, reported_error, ReportedAsks};
@@ -187,10 +188,10 @@ pub(super) fn read_subjects(
                     true,
                     settings.data_loaders,
                 )
-                .with_record_files(crate::api::input::RecordFiles {
-                    archive: archive.is_some(),
-                    strategy: strategy.is_some(),
-                })
+                .with_record_files(crate::api::input::RecordFiles::new(
+                    archive.is_some(),
+                    strategy.is_some(),
+                ))
                 .with_parse_deflines(args.parse_deflines),
             );
             source.set_id_scope(id_scope.clone());
@@ -206,6 +207,86 @@ pub(super) fn read_subjects(
         None => Vec::new(),
     };
     Ok((subject_range, subjects))
+}
+
+/// Open the database of `-db` (`None` without one) once the options are processed: restricted to
+/// the taxid or seqid list `list`, its posts written to `stderr` (and the message log of the BLAST
+/// archive `archive`), its list and statistics noted in the requests of the archive and of the
+/// search strategy `strategy`, and the command line's format `outfmt_bytes` checked against its
+/// report sums.
+pub(super) fn open_database(
+    args: &BlastxArgs,
+    settings: &ApplicationSettings,
+    list: Option<&crate::seqdb::DbList>,
+    (stderr, archive, strategy): (
+        &mut dyn Write,
+        Option<&ArchiveHandle>,
+        Option<&StrategyExport>,
+    ),
+    program: ProgramName,
+    options: &ResolvedOptions,
+    outfmt_bytes: &[u8],
+) -> Result<Option<BlastxDatabase>> {
+    let Some(name) = args.database_name() else {
+        return Ok(None);
+    };
+    let (keeps_scope, separate_xml2) =
+        crate::report::db_subject::FormatThrow::scope_flags(Some(outfmt_bytes));
+    let database = BlastxDatabase::open_restricted(
+        &name,
+        settings,
+        list,
+        args.db_mask.option().as_ref(),
+        &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive),
+        program,
+    )?
+    .showing_gis(args.show_gis)
+    .after_calls(args.first_query_ordinal > 0)
+    .keeping_scope(
+        keeps_scope,
+        separate_xml2,
+        crate::report::db_subject::FormatThrow::record_keeps_scope(std::iter::once(
+            crate::utils::os_bytes::os_str_bytes(&args.outfmt),
+        )),
+    );
+    // RPSTBLASTN: each batch's `EffectiveSearchSpace` option is its last search unit's own
+    // (`BatchResults::request_space`), and its units read `-dbsize` themselves
+    // (`rps_search::volumes::RpsUnits`): no program of RPS-BLAST takes a list.
+    let rps = options.rpstblastn.is_some();
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    let mt_stop = !rps
+        && crate::algorithm::common::database::ncbi_mt_splits_db(
+            options.num_threads.max(1) as usize,
+            args.mt_mode,
+            database.x_seqdb().total_length(),
+            Some(args.query.as_path()),
+            900_000_000,
+            1_250_000,
+        );
+    let database = database.with_mt_stop_at_negative(mt_stop);
+    crate::algorithm::common::database::note_archive_database_filter(
+        archive,
+        strategy,
+        &args.db_filter,
+        database.list_gis(),
+        database.list_taxids(),
+        &database.statistics(),
+        false,
+        rps || args.searchsp.is_some_and(|space| space != 0),
+        !rps && args.dbsize.is_some_and(|size| size > 0),
+        program.refusal,
+    )?;
+    crate::algorithm::common::database::check_formats_report_sums(
+        || database.pairwise_database(),
+        // The command line's one format fails the call.
+        [(
+            outfmt_bytes,
+            &mut crate::api::local_blast::FormatRefusal::FailsCall,
+        )],
+        program.refusal,
+    )?;
+    Ok(Some(database))
 }
 
 /// What the BLAST archive of a query batch (outfmt 11) reads of the run: the archive's handle and
@@ -225,6 +306,43 @@ pub(super) struct ArchiveBatch<'a> {
 }
 
 impl ArchiveBatch<'_> {
+    /// Under `-query_loc`, checks the finds `finds` of the `-subject` records `found_subjects` in
+    /// the query batch `queries` (after `queries_before` queries of the run) before its archive,
+    /// as TBLASTN's. The archive writes the finds that `SubjectRecords::resolve` decided, which it
+    /// does not check again, but under `-query_loc` a reported pair of a found record keeps LOSAT's
+    /// refusal (item qloc-ownid; a ranged format shows no find, `report::shows_query_bioseqs_in`).
+    /// The command line's one format fails the run (`FormatRefusal::FailsCall`).
+    pub(super) fn check_ranged_finds(
+        &self,
+        finds: &crate::blastinput::query_batch::SubjectFinds,
+        found_subjects: (
+            &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+            Option<&super::SubjectRecords<'_>>,
+        ),
+        results: &[BatchResults],
+        queries: &[FastaRecord],
+        queries_before: usize,
+    ) -> Result<()> {
+        if self.options.query_range.is_none() {
+            return Ok(());
+        }
+        super::check_subject_finds(
+            finds,
+            found_subjects,
+            results,
+            queries,
+            self.query_scopes
+                .borrow()
+                .as_ref()
+                .map(|scopes| scopes.numbered_from(queries_before)),
+            (
+                self.options,
+                &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
+            ),
+        )
+        .map(|_| ())
+    }
+
     /// Write the BLAST archive of the query batch `queries` (after `queries_before` queries of the
     /// run) with its results `results` to `writer`: the hit lists sorted by e-value, with `-db`
     /// the titles of the reported sequences read first.

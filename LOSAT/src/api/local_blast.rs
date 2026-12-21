@@ -592,12 +592,111 @@ pub enum FormatRefusal {
     #[default]
     FailsCall,
     /// The error fails this format alone: the call writes no more of its report and writes the
-    /// other formats (LOSAT Web's formats that the argv does not ask for, docs/web/abi_v2.md §7).
-    /// What the call wrote of it before (outfmt 0's prolog to a writer before the search, the
-    /// rows before the error, those of BLASTX's earlier query batches) is the caller's to drop.
+    /// other formats (LOSAT Web's formats that the argv does not ask for, docs/web/abi_v2.md §7);
+    /// an archive (outfmt 11) ends with the error archive of its own refusal, as its run alone
+    /// does, whatever the call's result (`ReportOutputs::finish_archive`). What the call wrote of
+    /// it (outfmt 0's prolog to a writer before the search, the rows before the error, those of
+    /// BLASTX's earlier query batches, an archive's error archive) is the caller's to drop.
     FailsAlone,
-    /// The error of a format that failed alone.
+    /// The error of a format that failed alone. One that `check` made carries the place of its
+    /// refusal in the order of the process's refusals inside it (`OrderedRefusal`), which the
+    /// methods below take off.
     Refused(anyhow::Error),
+    /// `FailsCall` of a format of a call whose formats are searched apart, where both searches have
+    /// a format that fails the call (`ReportOutputs::search_apart`, `SpanCalls`): the error fails
+    /// the call as `FailsCall`'s, and `check` notes it with the format's place in the call
+    /// (`CallPlace`), by which the call takes, of its searches' errors, that of the formats' lowest
+    /// place. The call gives the format `FailsCall` back after the search; a caller never sees it.
+    #[doc(hidden)]
+    FailsCallAt(CallPlace),
+}
+
+/// The place of a format in a call whose formats are searched apart (`FormatRefusal::FailsCallAt`)
+/// and the errors that the checks of the call's formats failed the call with, each noted with its
+/// format's place (`CallPlace::note`). One pointer, so that a refusal keeps the size of its error
+/// and tag.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct CallPlace(std::sync::Arc<PlacedFormat>);
+
+/// What a `CallPlace` points to.
+#[derive(Debug)]
+struct PlacedFormat {
+    place: usize,
+    failed: CallFailures,
+}
+
+/// The errors with which the checks of a call's formats failed it (`CallPlace`): each error's
+/// object, by its address and text, and its format's place in the call.
+type CallFailures = std::sync::Arc<std::sync::Mutex<Vec<(usize, String, usize)>>>;
+
+impl CallPlace {
+    /// Notes that `error` fails the call at this format's place.
+    fn note(&self, error: &anyhow::Error) {
+        let cause: &(dyn std::error::Error + 'static) = &**error;
+        let mut failed = self
+            .0
+            .failed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // An error whose object took the place of a dropped one replaces its note.
+        failed.retain(|(at, ..)| *at != error_address(cause));
+        failed.push((error_address(cause), cause.to_string(), self.0.place));
+    }
+
+    /// The place of the format whose check failed the call with `error` (`note`; the error, or a
+    /// cause of it that a context wraps), `None` for an error that no format's check gave.
+    fn of(failed: &CallFailures, error: &anyhow::Error) -> Option<usize> {
+        let failed = failed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        error.chain().find_map(|cause| {
+            failed
+                .iter()
+                .find(|(at, text, _)| *at == error_address(cause) && *text == cause.to_string())
+                .map(|&(.., place)| place)
+        })
+    }
+}
+
+/// The address of the error object `error` (in its allocation, which stays where the
+/// `anyhow::Error` that holds it moves).
+fn error_address(error: &(dyn std::error::Error + 'static)) -> usize {
+    (error as *const dyn std::error::Error).cast::<()>() as usize
+}
+
+/// The count of the formats that failed alone so far in the process (`FormatRefusal::check`): the
+/// order of the refusals, by which a caller of several formats that fail alone takes the error
+/// that the first of them failed with (`take_refusal`; the joined archives of `api::run`, whose
+/// own search, under `LOSAT_X_PSIARCH=0`, stops at the first). It starts at 1: 0 is the place of a
+/// refusal that the caller made before the call (a `Refused` that `check` did not make).
+static REFUSALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The error of a format that `FormatRefusal::check` refused, with the place of the refusal in
+/// the order of the process's refusals (`REFUSALS`). It is made only where a format fails alone,
+/// so the variant keeps the size of the error that it holds and the formats of a call that fails
+/// nothing do no work for the order.
+struct OrderedRefusal {
+    order: u64,
+    error: anyhow::Error,
+}
+
+impl std::fmt::Debug for OrderedRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.error, f)
+    }
+}
+
+impl std::fmt::Display for OrderedRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, f)
+    }
+}
+
+impl std::error::Error for OrderedRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.error.source()
+    }
 }
 
 impl FormatRefusal {
@@ -605,34 +704,154 @@ impl FormatRefusal {
     /// of) its report (`Err`: the error that stops the format): `Ok(true)` where the report is
     /// written, `Ok(false)` where it is not (the format fails alone, now or earlier: `Refused`
     /// keeps the first error), and the error itself where it fails the call.
+    ///
+    /// A refusal made before and given to this check (`query_bioseq::HeldRefusals`, whose walks
+    /// make the refusals of a call's formats and `apply_alone` gives them to the formats) keeps
+    /// its place in the order of the refusals: it is not ordered again, so that `refused_error`
+    /// gives its own error.
     pub(crate) fn check(&mut self, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
         match (checked, &*self) {
             (_, FormatRefusal::Refused(_)) => Ok(false),
             (Ok(()), _) => Ok(true),
             (Err(error), FormatRefusal::FailsCall) => Err(error),
-            (Err(error), FormatRefusal::FailsAlone) => {
+            (Err(error), FormatRefusal::FailsCallAt(place)) => {
+                place.note(&error);
+                Err(error)
+            }
+            (Err(error), FormatRefusal::FailsAlone) if error.is::<OrderedRefusal>() => {
                 *self = FormatRefusal::Refused(error);
+                Ok(false)
+            }
+            (Err(error), FormatRefusal::FailsAlone) => {
+                let order = REFUSALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                *self = FormatRefusal::Refused(anyhow::Error::new(OrderedRefusal { order, error }));
                 Ok(false)
             }
         }
     }
 
-    /// Whether the format failed alone (`Refused`): the call writes no more of it.
+    /// Whether the format failed alone (`Refused`): the call writes no more of its report
+    /// (`FailsAlone`).
     pub(crate) fn refused(&self) -> bool {
         matches!(self, FormatRefusal::Refused(_))
     }
 
+    /// Whether an error of the format fails the call (`FailsCall`, and `FailsCallAt` of a format
+    /// of a call whose formats are searched apart): `check` gives the error back.
+    pub(crate) fn fails_call(&self) -> bool {
+        matches!(
+            self,
+            FormatRefusal::FailsCall | FormatRefusal::FailsCallAt(_)
+        )
+    }
+
+    /// The error of a format that failed alone (`Refused`), before the caller takes it.
+    pub(crate) fn refused_error(&self) -> Option<&anyhow::Error> {
+        match self {
+            FormatRefusal::Refused(error) => Some(
+                error
+                    .downcast_ref::<OrderedRefusal>()
+                    .map_or(error, |ordered| &ordered.error),
+            ),
+            _ => None,
+        }
+    }
+
+    /// `refused_error`, to replace before the caller takes it (blastp's error of a format's run
+    /// alone in place of LOSAT's refusal of its stop, `blast_engine::alone_stop_errors`), the place
+    /// of the refusal kept.
+    pub(crate) fn refused_error_mut(&mut self) -> Option<&mut anyhow::Error> {
+        let FormatRefusal::Refused(error) = self else {
+            return None;
+        };
+        if error.is::<OrderedRefusal>() {
+            return (error.downcast_mut::<OrderedRefusal>()).map(|ordered| &mut ordered.error);
+        }
+        Some(error)
+    }
+
     /// The refusal of a format that failed alone, taken by the caller after the call.
     pub fn take_refused(&mut self) -> Option<anyhow::Error> {
+        self.take_refusal().map(|(_, error)| error)
+    }
+
+    /// `take_refused` with the place of the refusal in the order of the process's refusals (0 for
+    /// one that the caller made before the call): of several formats of a call that failed alone,
+    /// the first failed with the error of the least.
+    pub(crate) fn take_refusal(&mut self) -> Option<(u64, anyhow::Error)> {
         match std::mem::take(self) {
-            FormatRefusal::Refused(error) => Some(error),
+            FormatRefusal::Refused(error) => Some(match error.downcast::<OrderedRefusal>() {
+                Ok(OrderedRefusal { order, error }) => (order, error),
+                Err(error) => (0, error),
+            }),
             other => {
                 *self = other;
                 None
             }
         }
     }
+
+    /// Whether every one of `refusals`, those of a call's formats, has failed alone (`refused`),
+    /// at this point of the call or before: each format's run alone ended with its refusal there,
+    /// so the call writes, reads and searches nothing more (line RG item X7-2h, review RV2H-1 A3).
+    /// A call without formats (a library call of hits only) is not one; neither is the command
+    /// line's, whose one format fails the call (`FailsCall`, never `Refused`). One pass, which
+    /// stops at the first format that is still written.
+    pub(crate) fn all_failed<'r>(refusals: impl IntoIterator<Item = &'r FormatRefusal>) -> bool {
+        FormatRefusal::all_refused(refusals.into_iter().map(FormatRefusal::refused))
+    }
+
+    /// [`Self::all_failed`] of the formats' answers to `refused`, in their order
+    /// ([`Self::end_if_all_refused`]).
+    pub(crate) fn all_refused(refused: impl IntoIterator<Item = bool>) -> bool {
+        let mut refused = refused.into_iter().peekable();
+        refused.peek().is_some() && refused.all(std::convert::identity)
+    }
+
+    /// The end of a call whose formats have all failed alone (`all_failed`): `FormatsAllFailed`,
+    /// which each program returns as the error that its format's run alone stopped with there,
+    /// and which the run of the call ends well with (`ReportOutputs::run_records`); `Ok` otherwise.
+    pub(crate) fn end_if_all_failed<'r>(
+        refusals: impl IntoIterator<Item = &'r FormatRefusal>,
+    ) -> anyhow::Result<()> {
+        FormatRefusal::end_if_all_refused(refusals.into_iter().map(FormatRefusal::refused))
+    }
+
+    /// [`Self::end_if_all_failed`] of the formats' answers to `refused`, in their order (a walk's
+    /// refusals, `report::query_bioseq::FormatRefusals::end_if_all_failed`).
+    pub(crate) fn end_if_all_refused(
+        refused: impl IntoIterator<Item = bool>,
+    ) -> anyhow::Result<()> {
+        if FormatRefusal::all_refused(refused) {
+            return Err(FormatsAllFailed.into());
+        }
+        Ok(())
+    }
 }
+
+/// Whether every format of a call (`outputs`) has failed alone (`FormatRefusal::all_failed`):
+/// the call writes no report and does not prefetch (BLASTP's `prefetch_call`).
+pub(crate) fn formats_all_failed(outputs: &[FormatOutput<'_>]) -> bool {
+    FormatRefusal::all_failed(outputs.iter().map(|output| &output.refusal))
+}
+
+/// The end of a call whose formats have all failed alone (`FormatRefusal::end_if_all_failed`),
+/// at the point where the last of them failed or after it, before anything that the run of each
+/// format alone, ended there by its refusal, does not write or post (the reader messages of a
+/// batch, its error, the search of a later batch): each program returns it where its format's run
+/// alone returns the refusal, so it takes the refusal's way out of the program, and the call's run
+/// ends well with it (`ReportOutputs::run_records`), each format holding its refusal. Never the
+/// error of a run: the command line's one format fails the call (`FormatRefusal::FailsCall`).
+#[derive(Debug)]
+pub(crate) struct FormatsAllFailed;
+
+impl std::fmt::Display for FormatsAllFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("every format of the call failed alone")
+    }
+}
+
+impl std::error::Error for FormatsAllFailed {}
 
 impl FormatOutput<'_> {
     /// The `-out` of this format: the one that the caller's receiver of side files names them by
@@ -659,29 +878,75 @@ impl FormatOutput<'_> {
             .is_none_or(crate::blastinput::app::ReportFormat::writes_query_warnings)
     }
 
-    /// This format's receiver, among the caller's (`later`, `ReportOutputs::later_warnings`; the
-    /// format is the call's `index`th), of the queries' result warnings that its reports write:
-    /// `None` where they are not kept for the later formats (`keeps`,
-    /// `ReportOutputs::keeps_later_query_warnings`) or this format's report writes none. The
-    /// format's writer writes them there before each query's report
-    /// (`QueryWarnings::with_later`).
-    ///
-    /// NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    pub(crate) fn later_warnings<'s>(
+    /// This format's receivers among the caller's (`later_receivers` of its report).
+    pub(crate) fn later_receivers<'s>(
         &self,
         keeps: bool,
         later: &'s mut Option<&mut [Vec<u8>]>,
         index: usize,
-    ) -> Option<&'s mut Vec<u8>> {
-        match keeps && self.writes_query_warnings() {
-            true => later.as_deref_mut()?.get_mut(index),
-            false => None,
-        }
+        later_search: bool,
+    ) -> LaterReceivers<'s> {
+        later_receivers(|| self.report_format(), keeps, later, index, later_search)
     }
 
     /// Whether this output is the BLAST archive (outfmt 11).
-    fn is_archive(&self) -> bool {
+    pub(crate) fn is_archive(&self) -> bool {
         self.report_format() == Some(crate::blastinput::app::ReportFormat::ArchiveFormat)
+    }
+}
+
+/// A format's receivers among the caller's (`ReportOutputs::later_warnings`), `later_receivers`:
+/// at most one of them is the format's place.
+#[derive(Default)]
+pub(crate) struct LaterReceivers<'s> {
+    /// Of the queries' result warnings that the format's reports write
+    /// (`QueryWarnings::with_later`).
+    pub(crate) warnings: Option<&'s mut Vec<u8>>,
+    /// Of the posts that the BLAST archive's writer makes while it writes the archive
+    /// (`report::archive::write_archive`'s diagnostics, `QueryWarnings::with_archive_posts`).
+    pub(crate) archive_posts: Option<&'s mut Vec<u8>>,
+}
+
+// NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
+/// The receivers, among the caller's (`later`, `ReportOutputs::later_warnings`; the format is the
+/// call's `index`th), of a format whose report is `report_format` (`None`: a value that NCBI's
+/// reading refuses): what the format's writer writes there is what the command line's run of the
+/// format alone writes to standard error and the call's shared diagnostics do not have, which
+/// the caller adds after them (LOSAT Web: after the argv's own text, stream 3). A run calls this
+/// at every batch's report, so the format's value is read only where the caller has a receiver
+/// (the command line has none).
+/// - `warnings`: the queries' result warnings that its reports write, before each query's report:
+///   `None` where they are not kept for the later formats (`keeps`,
+///   `ReportOutputs::keeps_later_query_warnings`) or the format's report writes none.
+/// - `archive_posts`: where the format is the BLAST archive (outfmt 11) and not the call's first
+///   format, the posts that its writer makes while it writes the archive (NCBI's posts of the
+///   bytes that the archive's stream replaces), as a later format's own lines; the archive's
+///   handle saves them as it saves them on the command line (`ArchiveHandle::write_post`). The
+///   first format's go to the diagnostics, as the command line's (coordinator decision D-42-2 of
+///   line WUX, 2026-12-15, Owner-delegated). In the later search of a call
+///   (`ReportOutputs::later_search`), every format is a later format of the call, the archive at
+///   the later search's first place too (`index` counts from 0 there).
+pub(crate) fn later_receivers<'s>(
+    report_format: impl FnOnce() -> Option<crate::blastinput::app::ReportFormat>,
+    keeps: bool,
+    later: &'s mut Option<&mut [Vec<u8>]>,
+    index: usize,
+    later_search: bool,
+) -> LaterReceivers<'s> {
+    use crate::blastinput::app::ReportFormat;
+    let Some(place) = later.as_deref_mut().and_then(|later| later.get_mut(index)) else {
+        return LaterReceivers::default();
+    };
+    match report_format() {
+        Some(ReportFormat::ArchiveFormat) => LaterReceivers {
+            warnings: None,
+            archive_posts: (index > 0 || later_search).then_some(place),
+        },
+        report_format => LaterReceivers {
+            warnings: (keeps && report_format.is_none_or(ReportFormat::writes_query_warnings))
+                .then_some(place),
+            archive_posts: None,
+        },
     }
 }
 
@@ -727,6 +992,62 @@ pub struct ReportedSubject {
     pub length: usize,
 }
 
+/// A subject of a search's final hit list that NCBI's scope finds as a query, whose rows the
+/// reports read from that query's Bioseq (`FormatObserver::found_subjects`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundSubject {
+    /// The pair's `Hit::q_idx` and `Hit::s_idx` in the hit list.
+    pub pair: (u32, u32),
+    /// The found query's `saccver`, as the tables write it for the subject.
+    pub id: crate::api::Id,
+    /// The found query's letters, the tables' `slen`.
+    pub length: usize,
+}
+
+impl FoundSubject {
+    /// The found subjects of the distinct pairs of `hits` (`found(q_idx, s_idx)`), sorted by
+    /// pair for `FoundSubject::of`.
+    pub(crate) fn of_hits<'f>(
+        hits: &[crate::report::PairwiseHit],
+        found: impl Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
+    ) -> Vec<FoundSubject> {
+        let mut subjects: Vec<FoundSubject> = Vec::new();
+        for row in hits {
+            let pair = (row.hit.q_idx, row.hit.s_idx);
+            if subjects.last().is_some_and(|last| last.pair == pair) {
+                continue;
+            }
+            if let Some(bioseq) = found(pair.0 as usize, pair.1 as usize) {
+                subjects.push(FoundSubject::of_bioseq(pair, bioseq));
+            }
+        }
+        subjects.sort_by_key(|subject| subject.pair);
+        subjects.dedup_by_key(|subject| subject.pair);
+        subjects
+    }
+
+    /// The found subject of the pair `pair` whose found query is `bioseq`: its `saccver` and
+    /// letters, as the tables write them.
+    pub(crate) fn of_bioseq(
+        pair: (u32, u32),
+        bioseq: &crate::report::shown_bioseq::FoundBioseq,
+    ) -> FoundSubject {
+        FoundSubject {
+            pair,
+            id: crate::api::Id::new(&bioseq.tabular_ids()[2]),
+            length: bioseq.length(),
+        }
+    }
+
+    /// The found subject of the pair (`q_idx`, `s_idx`) of `subjects` (sorted, `of_hits`).
+    pub(crate) fn of(subjects: &[FoundSubject], q_idx: u32, s_idx: u32) -> Option<&FoundSubject> {
+        subjects
+            .binary_search_by_key(&(q_idx, s_idx), |subject| subject.pair)
+            .ok()
+            .map(|at| &subjects[at])
+    }
+}
+
 /// Reports which HSP a formatter is writing, so that a caller can relate each HSP to its
 /// bytes in every output, and the statistics of each query of the search. The written bytes do
 /// not change. The query-anchored reports (outfmt 1 to 4) write one section of all of a query's
@@ -761,7 +1082,10 @@ pub trait FormatObserver {
     /// `Iteration` in outfmt 5 shows (`XmlStats::NONE` for a query without a valid context).
     /// `q_idx` counts as `Hit::q_idx` of the final hit list. The call comes once per query,
     /// before the reports of the query are written, and only with an observer (the program does
-    /// not make these values otherwise).
+    /// not make these values otherwise). Where a call searches the formats of outfmt 5's scope
+    /// apart from those of one batch's (`ReportOutputs::search_spans_apart`), they are the
+    /// statistics of the search of the latter formats, whose events the observer gets, and
+    /// outfmt 5 may show others.
     fn query_stats(&mut self, _q_idx: usize, _stats: XmlStats) {}
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259
@@ -783,6 +1107,14 @@ pub trait FormatObserver {
     /// names, by that index. The call comes once, with `ReportOutputs::hits` only (the program
     /// does not make these values otherwise).
     fn database_subjects(&mut self, _subjects: Vec<ReportedSubject>) {}
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
+    // NCBI's tables read a subject's id and length from the Bioseq that the scope finds for the
+    // Seq-align's id, a query's where the scope holds one of that id.
+    /// The subjects of the final hit list (`ReportOutputs::hits`) that the scope finds as queries,
+    /// whose ids and lengths the tables write for them. The call comes once, with
+    /// `ReportOutputs::hits` only, and only from a search with such subjects.
+    fn found_subjects(&mut self, _subjects: Vec<FoundSubject>) {}
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537-543
     // A PSSM search's query is the PSSM's Bioseq, which the inputs do not hold
@@ -891,6 +1223,231 @@ impl FormatObserver for FromHsp<'_> {
     }
 }
 
+/// The posts of `later` (a later search's diagnostics, `ReportOutputs::search_apart`) that do
+/// not repeat a post of `first` (the first search's), whole (`Posted::posts`: a post of several
+/// lines is one): each post of `first` matches one repeat of it, so a post that the later search
+/// makes more often than the first keeps the rest, and a post that shares lines with one of the
+/// first's but is not it (the title post of another title) stays whole.
+fn new_posts(first: &Posted, later: &Posted) -> Vec<u8> {
+    let mut repeats: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();
+    for post in first.posts() {
+        *repeats.entry(post).or_default() += 1;
+    }
+    let mut posts = Vec::new();
+    for post in later.posts() {
+        match repeats.get_mut(post).filter(|count| **count > 0) {
+            Some(count) => *count -= 1,
+            None => posts.extend_from_slice(post),
+        }
+    }
+    posts
+}
+
+/// A search's diagnostics as `ReportOutputs::search_apart` compares them (`new_posts`): what the
+/// search wrote, and where each of its writes that ended a line ended (a post is written whole,
+/// or in pieces of a line; `diag_log::Posts::write`).
+#[derive(Default)]
+struct Posted {
+    bytes: Vec<u8>,
+    ends: Vec<usize>,
+}
+
+impl Posted {
+    /// Notes `written`, the bytes of one write.
+    fn note(&mut self, written: &[u8]) {
+        self.bytes.extend_from_slice(written);
+        if written.ends_with(b"\n") {
+            self.ends.push(self.bytes.len());
+        }
+    }
+
+    /// The posts, in their order: a write that ends a line ends a post, and a line that starts
+    /// with a post's header (`diag_log::severity_header`: `Warning: `, `Error: `, `Critical: `)
+    /// starts one, but where it follows the line of a replaced byte (`Bad char [0x..] in string at
+    /// ..`), whose post's string it is (`serial::encoder::ReplacedChar::message`). Lines end at
+    /// `\n` (a last line without one is a line).
+    fn posts(&self) -> Vec<&[u8]> {
+        let mut posts = Vec::new();
+        let (mut start, mut at, mut ends) = (0, 0, self.ends.iter().peekable());
+        let mut previous: &[u8] = b"";
+        for line in self.bytes.split_inclusive(|&byte| byte == b'\n') {
+            let ended = ends.next_if_eq(&&at).is_some();
+            let header = crate::report::diag_log::severity_header(line).is_some()
+                && !previous.starts_with(b"Bad char [0x");
+            if at > start && (ended || header) {
+                posts.push(&self.bytes[start..at]);
+                start = at;
+            }
+            at += line.len();
+            previous = line;
+        }
+        if at > start {
+            posts.push(&self.bytes[start..at]);
+        }
+        posts
+    }
+}
+
+impl Write for Posted {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.note(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The formats that fail the call (`FormatRefusal::FailsCall`) in both searches of
+/// `ReportOutputs::search_apart`: each one's place in the call goes into its search
+/// (`FormatRefusal::FailsCallAt`), and the errors with which their checks fail the call are noted
+/// by place (`failed`), so that the call fails with the error of the lowest place, as one
+/// search's `query_bioseq::per_format` (a refusal before the round's reports before one after
+/// them). `lowest_later`: the lowest place of such a format of the later search. A call whose
+/// later search has none (LOSAT Web's, whose own format fails the call and is the first) or
+/// whose first search has none has no `SpanCalls`: its searches see their refusals as they are.
+struct SpanCalls {
+    failed: CallFailures,
+    lowest_later: usize,
+}
+
+impl SpanCalls {
+    /// The `SpanCalls` of `formats`, whose span is `run_span` (that of the first format the first
+    /// search's), where both searches have a format that fails the call.
+    fn of(formats: &[FormatOutput<'_>], run_span: &[bool]) -> Option<Self> {
+        let fails_call = |at: &usize| formats[*at].refusal.fails_call();
+        let mut places = (0..formats.len()).filter(fails_call);
+        places.clone().find(|&at| run_span[at] == run_span[0])?;
+        let lowest_later = places.find(|&at| run_span[at] != run_span[0])?;
+        Some(Self {
+            failed: CallFailures::default(),
+            lowest_later,
+        })
+    }
+
+    /// The refusal of the format at `place` of the call in its search: `FailsCallAt` for
+    /// `FailsCall` where `calls` notes the errors, else `refusal`.
+    fn refusal(calls: Option<&Self>, place: usize, refusal: FormatRefusal) -> FormatRefusal {
+        match (calls, refusal) {
+            (Some(calls), FormatRefusal::FailsCall) => {
+                FormatRefusal::FailsCallAt(CallPlace(std::sync::Arc::new(PlacedFormat {
+                    place,
+                    failed: calls.failed.clone(),
+                })))
+            }
+            (_, refusal) => refusal,
+        }
+    }
+
+    /// The order of the call's error `error`: whether it comes after the round's reports, and its
+    /// format's place; `None` for an error that no format's check gave.
+    fn key(&self, error: &anyhow::Error) -> Option<(bool, usize)> {
+        let place = CallPlace::of(&self.failed, error)?;
+        Some((
+            error.is::<crate::report::query_bioseq::AfterRoundReport>(),
+            place,
+        ))
+    }
+
+    /// Whether a format of the later search that fails the call may come before the first
+    /// search's error of order `key`.
+    fn later_before(&self, key: (bool, usize)) -> bool {
+        (false, self.lowest_later) < key
+    }
+}
+
+/// The diagnostics of the first search of `ReportOutputs::search_apart`: the call's, and a copy
+/// of what that search writes there, which the later search's repeats match (`new_posts`).
+struct Copied<'a> {
+    inner: &'a mut (dyn Write + Send),
+    copy: &'a mut Posted,
+}
+
+impl Write for Copied<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.copy.note(&buf[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// The observer of the search of the formats of one batch's scope in
+/// `ReportOutputs::search_apart`: the events of its format `i` are those of the call's format
+/// `places[i]`.
+struct PlacedObserver<'a> {
+    observer: &'a mut (dyn FormatObserver + Send),
+    places: &'a [usize],
+}
+
+impl PlacedObserver<'_> {
+    fn place(&self, format: usize) -> usize {
+        self.places.get(format).copied().unwrap_or(format)
+    }
+}
+
+impl FormatObserver for PlacedObserver<'_> {
+    fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
+        let format = self.place(format);
+        self.observer.hsp_begin(format, hsp);
+    }
+
+    fn hsp_end(&mut self, format: usize, hsp: HspIndex) {
+        let format = self.place(format);
+        self.observer.hsp_end(format, hsp);
+    }
+
+    fn subject_begin(&mut self, format: usize, first_hsp: HspIndex) {
+        let format = self.place(format);
+        self.observer.subject_begin(format, first_hsp);
+    }
+
+    fn subject_end(&mut self, format: usize, first_hsp: HspIndex) {
+        let format = self.place(format);
+        self.observer.subject_end(format, first_hsp);
+    }
+
+    fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
+        self.observer.query_stats(q_idx, stats);
+    }
+
+    fn queries_begin(&mut self) {
+        self.observer.queries_begin();
+    }
+
+    fn batch_extensions(&mut self, extensions: i32) {
+        self.observer.batch_extensions(extensions);
+    }
+
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+        self.observer.database_subjects(subjects);
+    }
+
+    fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
+        self.observer.found_subjects(subjects);
+    }
+
+    fn pssm_query(&mut self, query: &FastaRecord) {
+        self.observer.pssm_query(query);
+    }
+
+    fn round_begin(&mut self, query: usize, round: u32) {
+        self.observer.round_begin(query, round);
+    }
+
+    fn rounds_converged(&mut self, query: usize) {
+        self.observer.rounds_converged(query);
+    }
+
+    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+        self.observer.phi_occurrences(occurrences);
+    }
+}
+
 /// The receiver of the final hit list (`ReportOutputs::hits`).
 pub type HitsSink<'a> = dyn FnMut(std::sync::Arc<Vec<PairwiseHit>>) + Send + 'a;
 
@@ -923,29 +1480,45 @@ pub struct ReportOutputs<'a> {
     /// lookups of a tabular field list, outfmt 20's prolog warning), and they go to the
     /// diagnostics, not to its receiver, so receivers can add lines to the diagnostics there;
     /// BLASTX gives them to the receiver. LOSAT Web's later formats are the plain outfmt 0, 6
-    /// and 7, which write none (reviews r2 L1 and r3 L2 of 2026-11-20).
+    /// and 7, which write none (reviews r2 L1 and r3 L2 of 2026-11-20). The BLAST archive (outfmt
+    /// 11) after the first format writes its writer's posts (the bytes that its stream replaces)
+    /// to its receiver, also where the first format writes the queries' warnings
+    /// (`later_receivers`; line WUX D-42-2, 2026-12-15).
+    /// In the later search of a call whose formats of the two scope spans are searched apart
+    /// (`search_spans_apart`), every format is a later format of the call, its first too
+    /// (`later_search`), the archive among them.
     pub later_warnings: Option<&'a mut [Vec<u8>]>,
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the
     /// last block, `LOSAT_X_BPQBLOCK`). The list is shared, not copied: it holds an alignment's
     /// rows for every HSP, which the reports read while the caller keeps it for its records.
+    /// Where a call searches the formats of outfmt 5's scope apart from those of one batch's
+    /// (`search_spans_apart`), it is the list of the search of the formats of one batch's scope,
+    /// whose rows the observer marks.
     pub hits: Option<&'a mut HitsSink<'a>>,
     /// Receives the row and section boundaries of each HSP in each format. The events of one
     /// format come in that format's write order; those of different formats may interleave in
-    /// any order (blastp's query blocks write every format block by block).
+    /// any order (blastp's query blocks write every format block by block). Where a call
+    /// searches the formats of outfmt 5's scope apart from those of one batch's
+    /// (`search_spans_apart`), its events are the latter search's, each query's statistics among
+    /// them (`FormatObserver::query_stats`; outfmt 5 marks no row and may show other statistics).
     pub observer: Option<&'a mut (dyn FormatObserver + Send)>,
     /// The `-outfmt` values of the call's other searches (`api::run`'s searches, one for each
     /// hit list size, `search_groups`), which this search does not write: the refusal of a
     /// subject whose lookup throws where its batch's prefetch is off is the call's, decided over
     /// all of its formats (`report::db_subject::FormatThrow::of_search`; review 3 of line DBID
-    /// pfoff-3, N2). Empty where the call is one search (the command line, every other caller).
+    /// pfoff-3, N2). Empty where the call is one search (the command line, every other caller),
+    /// and in the rerun of a joined archive, the archive's call alone (`api::archive_rerun`).
     pub other_outfmts: &'a [&'a str],
     /// Receives the posts of the `-html` reports' reads of NCBI's formatter registries
     /// (`report::html_ids::HtmlPost`: `./.ncbirc` and `InitConfig`'s file) where `diagnostics`
     /// takes the repeats of an earlier search of the same call (`api::run`'s searches after the
     /// first, `search_groups`): such a report posts what a run of its format alone posts, and
-    /// only its search writes it (line RG T4a2 fix round 2, review c C3 = review d D5). `None`
-    /// writes them to `diagnostics` (the command line, every other caller).
+    /// only its search writes it (line RG T4a2 fix round 2, review c C3 = review d D5); so does
+    /// the later search of a call whose formats of the two scope spans are searched apart
+    /// (`search_spans_apart`). `None` writes them to `diagnostics` (the command line, every other
+    /// caller). Given exactly to a later search of its call (`later_search`), none of whose
+    /// formats is the call's first.
     pub html_posts: Option<&'a mut (dyn Write + Send)>,
 }
 
@@ -955,19 +1528,57 @@ impl<'a> ReportOutputs<'a> {
         self.formats.iter().any(FormatOutput::is_archive)
     }
 
+    /// `FormatsAllFailed` where every format of the outputs has failed alone
+    /// (`FormatRefusal::end_if_all_failed`), else `Ok`: called by each program after a report of
+    /// its formats and before what follows it, so a call whose formats all failed alone ends
+    /// where each one's run alone ended.
+    pub(crate) fn end_if_all_failed(&self) -> anyhow::Result<()> {
+        FormatRefusal::end_if_all_failed(self.formats.iter().map(|format| &format.refusal))
+    }
+
+    /// [`Self::end_if_all_failed`] on the way to the messages and the error `ends` of the batch
+    /// that ends the run (`None`: the run's end without one): `Ok` where `ends` is itself the end
+    /// of a call whose formats have all failed alone (`FormatsAllFailed`), raised where the last
+    /// of them failed alone at that batch's own check, after which each format's run alone wrote
+    /// the batch's messages before its refusal (line RG item X7-2h PR 1, audit of the `-subject`
+    /// finds checks).
+    pub(crate) fn end_if_all_failed_before(
+        &self,
+        ends: Option<&anyhow::Error>,
+    ) -> anyhow::Result<()> {
+        match ends {
+            Some(error) if error.is::<FormatsAllFailed>() => Ok(()),
+            _ => self.end_if_all_failed(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452 (cited at
     // `FormatOutput::writes_query_warnings`): a structured report returns before the warnings.
     /// Whether the first format writes the queries' result warnings with its reports (a call
-    /// without formats too): a structured format does not (`ReportFormat::writes_query_warnings`).
+    /// without formats too): a structured format does not (`ReportFormat::writes_query_warnings`),
+    /// nor does a later search of its call (`later_search`), none of whose formats is the call's
+    /// first.
     pub(crate) fn first_writes_query_warnings(&self) -> bool {
-        self.formats
-            .first()
-            .is_none_or(FormatOutput::writes_query_warnings)
+        !self.later_search()
+            && self
+                .formats
+                .first()
+                .is_none_or(FormatOutput::writes_query_warnings)
+    }
+
+    /// Whether these outputs are a later search of their call (`html_posts` is given: `api::run`'s
+    /// searches after the first, and the later search of `search_spans_apart`): the call's first
+    /// format is an earlier search's, so every format here is a later format of the call, which
+    /// writes the queries' warnings to its receiver (`later_warnings`) or nowhere, as the
+    /// command line's run of a format after the first does, and none to the diagnostics, which
+    /// repeat the earlier search's.
+    pub(crate) fn later_search(&self) -> bool {
+        self.html_posts.is_some()
     }
 
     /// Whether the queries' result warnings are kept for the formats after the first
     /// (`Posts::later`), each of which writes them to its own receiver
-    /// (`FormatOutput::later_warnings`): the first format writes none and the caller takes the
+    /// (`FormatOutput::later_receivers`): the first format writes none and the caller takes the
     /// later formats' (`later_warnings`).
     ///
     /// NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
@@ -1071,13 +1682,22 @@ impl<'a> ReportOutputs<'a> {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:913-916
     /// `handle` with the `-outfmt` text of the requested archive format: an error archive
-    /// follows that text (`ArchiveHandle::with_outfmt_text`).
+    /// follows that text (`ArchiveHandle::with_outfmt_text`). Each archive format of the call
+    /// takes the messages of a run of it alone (`ArchiveHandle::with_archives`).
     pub(crate) fn with_archive_outfmt(
         &self,
         handle: crate::report::archive::ArchiveHandle,
     ) -> crate::report::archive::ArchiveHandle {
+        let archives = self
+            .formats
+            .iter()
+            .enumerate()
+            .filter(|(_, format)| format.is_archive())
+            .map(|(index, _)| index);
         match self.formats.iter().find(|format| format.is_archive()) {
-            Some(format) => handle.with_outfmt_text(format.outfmt),
+            Some(format) => handle
+                .with_outfmt_text(format.outfmt)
+                .with_archives(archives),
             None => handle,
         }
     }
@@ -1102,18 +1722,42 @@ impl<'a> ReportOutputs<'a> {
     ) -> anyhow::Result<()> {
         let mut result = self.finish_out(result);
         let _ = self.diagnostics.flush();
-        let lines = match &result {
-            // The errors of `Run`, the files' among them (`run_local_database` opens no file
-            // that the argument handling opens).
-            Err(error) => crate::report::archive::error_lines(error, true)
-                .or_else(|| crate::report::archive::silent_end_lines(handle, error)),
-            Ok(()) if no_query => None,
-            Ok(()) => handle.has_messages().then(Vec::new),
-        };
-        if let (Some(lines), Some(format)) = (
-            lines,
-            self.formats.iter_mut().find(|format| format.is_archive()),
-        ) {
+        // Each archive format ends as a run of it alone (`ArchiveHandle::with_archives`), in the
+        // order of the formats; a failed write of an error archive is the call's error where the
+        // call ended whole, the first in that order.
+        let archives: Vec<usize> = self
+            .formats
+            .iter()
+            .enumerate()
+            .filter(|(_, format)| format.is_archive())
+            .map(|(index, _)| index)
+            .collect();
+        let mut write_error = None;
+        for index in archives {
+            handle.set_format(index, true);
+            let format = &mut self.formats[index];
+            // `PrintErrorArchive` reads this archive's `-outfmt` text.
+            let handle = &handle.clone().with_outfmt_text(format.outfmt);
+            // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined
+            // archive of psiblast's rounds, `api::archive_rerun`) ended the archive's own run
+            // there: the error archive is that run's, whatever `result` is (another format's, or a
+            // later query's). An archive that the round driver stopped writes none
+            // (`ArchiveDiverged` is no error of a run, so it has no lines): its own run does.
+            let refused = format.refusal.refused_error();
+            let failed_alone = refused.is_some();
+            let lines = match (refused, &result) {
+                // The errors of `Run`, the files' among them (`run_local_database` opens no file
+                // that the argument handling opens).
+                (Some(error), _) | (None, Err(error)) => {
+                    crate::report::archive::error_lines(error, true)
+                        .or_else(|| crate::report::archive::silent_end_lines(handle, error))
+                }
+                (None, Ok(())) if no_query => None,
+                (None, Ok(())) => handle.has_messages().then(Vec::new),
+            };
+            let Some(lines) = lines else {
+                continue;
+            };
             // `PrintErrorArchive` opens `-out` before the archive's encoding is read
             // (`ARCHIVE_FORMAT`, which can write nothing), and ignores a file it cannot open: the
             // file of `run_to_file` is made here when the search ended before making it.
@@ -1132,9 +1776,16 @@ impl<'a> ReportOutputs<'a> {
                     native.message.extend_from_slice(&after);
                 }
             }
-            if result.is_ok() {
-                written?;
+            // The archive that failed alone ends with its own error (the caller takes it from the
+            // refusal), not with a failed write after it.
+            if result.is_ok() && !failed_alone {
+                if let Err(error) = written {
+                    write_error.get_or_insert(error);
+                }
             }
+        }
+        if let Some(error) = write_error {
+            return Err(error);
         }
         result
     }
@@ -1233,6 +1884,12 @@ impl<'a> ReportOutputs<'a> {
                 Some(handle) => outputs.with_archive_diagnostics(handle.clone(), run),
                 None => run(outputs),
             };
+            // A call whose formats have all failed alone has ended (`FormatsAllFailed`): its run
+            // ends as one that searched every batch to the end, each format holding its refusal.
+            let result = match result {
+                Err(error) if error.is::<FormatsAllFailed>() => Ok(()),
+                result => result,
+            };
             let result = crate::report::archive::strategy::end_run(
                 strategy,
                 &mut *outputs.diagnostics,
@@ -1244,6 +1901,228 @@ impl<'a> ReportOutputs<'a> {
                 None => result,
             }
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
+    // `query_batch::QueryScopeSpan`): NCBI's formatter empties its scope after each query batch,
+    // but in outfmt 5, whose scope holds every batch's queries.
+    /// A database search of these outputs (each program's `run_local_database`): `search` runs the
+    /// program with its arguments `args` (the call's, with its settings) and outputs. Where the
+    /// formats have both scope spans (outfmt 5, whose scope NCBI keeps for the run, beside a
+    /// format whose scope holds one batch, `query_batch::outfmts_have_both_spans`) and `apart` of
+    /// the arguments (the program's `query_batch::BatchCount::later_batch_meets_earlier`: a later
+    /// batch reads a record that meets an earlier batch's), the formats of each span are searched
+    /// apart (`search_apart`), as each one's command line alone reads its queries (line RG-XT item
+    /// X7-2h V1), the later search with the arguments that `later` makes of a copy (its search
+    /// strategy written nowhere, `StrategyExport::nowhere`, and no PSSM file kept). Else one
+    /// search, as before: the arguments are not copied, and `apart` is not asked of a call
+    /// without both spans.
+    pub(crate) fn search_spans_apart<A: Clone>(
+        &mut self,
+        args: A,
+        apart: impl FnOnce(&A) -> bool,
+        later: impl FnOnce(&mut A),
+        mut search: impl FnMut(A, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        if self.formats.len() < 2
+            || !crate::blastinput::query_batch::outfmts_have_both_spans(
+                self.formats.iter().map(|format| format.outfmt),
+            )
+            || !apart(&args)
+        {
+            return search(args, self);
+        }
+        let mut later_args = args.clone();
+        later(&mut later_args);
+        let mut searches = [Some(args), Some(later_args)];
+        // The files of the call are kept across its searches (`KeptFile`).
+        self.with_kept_files(|outputs| {
+            outputs.search_apart(&mut |at: usize, outputs: &mut ReportOutputs<'_>| {
+                let args = searches[at].take().expect("each search runs once");
+                search(args, outputs)
+            })
+        })
+    }
+
+    /// `search_spans_apart`'s two searches, one of the formats of each span. The search of the
+    /// call's first format has the call's diagnostics; the other is a later search of the call
+    /// (`later_search`: its `-html` posts kept apart, `html_posts`, and its formats' queries'
+    /// warnings going to their receivers, `later_warnings`, or nowhere), whose diagnostics repeat
+    /// the first's but for the posts that only its formats make (a later format's writer's own
+    /// lines, the archive's posts where it has no receiver): those follow the first search's in
+    /// the call's diagnostics, each post of the first search's matching one repeat (`new_posts`),
+    /// then its `-html` posts. The hit list and the observer's events, each query's statistics
+    /// among them (`FormatObserver::query_stats`), are those of the search of the formats of one
+    /// batch's scope, whose rows they mark. Each format's refusal is its own search's. The search
+    /// of the call's first format runs first. The call fails with the error of the formats' lowest
+    /// place that fails it, as one search's (`query_bioseq::per_format`: a refusal before the
+    /// round's reports before one after them), of its two searches (`SpanCalls`): an error of the
+    /// first search where no format of the later one that fails the call comes before it (the
+    /// later search does not run then), else the later search runs too and its error is the
+    /// call's where it comes before; an error that no format's check gave (the run's) is the
+    /// call's where it comes first.
+    fn search_apart(
+        &mut self,
+        search: &mut dyn FnMut(usize, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let run_span: Vec<bool> = self
+            .formats
+            .iter()
+            .map(|format| crate::blastinput::query_batch::outfmts_have_xml([format.outfmt]))
+            .collect();
+        let calls = SpanCalls::of(&self.formats, &run_span);
+        let ReportOutputs {
+            other_outfmts,
+            formats,
+            diagnostics,
+            later_warnings,
+            hits,
+            observer,
+            html_posts,
+        } = self;
+        // The first search's diagnostics, and the later search's diagnostics and `-html` posts.
+        let mut first_copy = Posted::default();
+        let (mut later_lines, mut later_posts) = (Posted::default(), Vec::new());
+        // The first search's error, which a format of the later search may come before.
+        let mut first_failed: Option<((bool, usize), anyhow::Error)> = None;
+        for later in [false, true] {
+            // The formats of this search: those of the first format's span, then the others.
+            let span = run_span[0] != later;
+            let places: Vec<usize> = (0..formats.len())
+                .filter(|&at| run_span[at] == span)
+                .collect();
+            // The call's other searches, of which its refusals are decided
+            // (`ReportOutputs::other_outfmts`): its caller's and the formats of the other span.
+            let others: Vec<&str> = other_outfmts
+                .iter()
+                .copied()
+                .chain(
+                    formats
+                        .iter()
+                        .zip(&run_span)
+                        .filter(|&(_, &run)| run != span)
+                        .filter_map(|(format, _)| std::str::from_utf8(format.outfmt).ok()),
+                )
+                .collect();
+            let mut warnings: Vec<Vec<u8>> = vec![Vec::new(); places.len()];
+            let mut copied = Copied {
+                inner: &mut **diagnostics,
+                copy: &mut first_copy,
+            };
+            let (result, refusals) = {
+                let mut placed =
+                    observer
+                        .as_deref_mut()
+                        .filter(|_| !span)
+                        .map(|observer| PlacedObserver {
+                            observer,
+                            places: &places,
+                        });
+                let mut view = ReportOutputs {
+                    other_outfmts: &others,
+                    formats: formats
+                        .iter_mut()
+                        .enumerate()
+                        .zip(&run_span)
+                        .filter(|&(_, &run)| run == span)
+                        .map(|((at, format), _)| FormatOutput {
+                            outfmt: format.outfmt,
+                            sink: format.sink.reborrow(),
+                            // Moved into the view and back after the search, with its place
+                            // where the call notes it (`SpanCalls::refusal`).
+                            refusal: SpanCalls::refusal(
+                                calls.as_ref(),
+                                at,
+                                std::mem::take(&mut format.refusal),
+                            ),
+                        })
+                        .collect(),
+                    diagnostics: match later {
+                        false => &mut copied,
+                        true => &mut later_lines as &mut (dyn Write + Send),
+                    },
+                    later_warnings: later_warnings.as_ref().map(|_| warnings.as_mut_slice()),
+                    hits: hits
+                        .as_mut()
+                        .filter(|_| !span)
+                        .map(|hits| &mut **hits as &mut HitsSink<'_>),
+                    observer: placed
+                        .as_mut()
+                        .map(|placed| placed as &mut (dyn FormatObserver + Send)),
+                    html_posts: match later {
+                        false => html_posts
+                            .as_deref_mut()
+                            .map(|posts| posts as &mut (dyn Write + Send)),
+                        true => Some(&mut later_posts as &mut (dyn Write + Send)),
+                    },
+                };
+                let result = search(usize::from(later), &mut view);
+                (result, view.into_refusals())
+            };
+            for (&at, refusal) in places.iter().zip(refusals) {
+                formats[at].refusal = match refusal {
+                    FormatRefusal::FailsCallAt(_) => FormatRefusal::FailsCall,
+                    refusal => refusal,
+                };
+            }
+            if let Some(receivers) = later_warnings.as_deref_mut() {
+                for (&at, text) in places.iter().zip(warnings) {
+                    if let Some(receiver) = receivers.get_mut(at) {
+                        receiver.extend_from_slice(&text);
+                    }
+                }
+            }
+            // The later search's lines, after its search and before its error.
+            if later {
+                Self::later_lines(
+                    &mut **diagnostics,
+                    html_posts,
+                    &first_copy,
+                    &later_lines,
+                    &later_posts,
+                )?;
+            }
+            let Err(error) = result else {
+                continue;
+            };
+            let key = calls.as_ref().and_then(|calls| calls.key(&error));
+            match (first_failed.take(), key) {
+                (None, Some(key))
+                    if !later && calls.as_ref().is_some_and(|calls| calls.later_before(key)) =>
+                {
+                    first_failed = Some((key, error));
+                }
+                (Some((first_key, first)), key) => {
+                    return Err(match key {
+                        Some(key) if key < first_key => error,
+                        _ => first,
+                    });
+                }
+                (None, _) => return Err(error),
+            }
+        }
+        first_failed.map_or(Ok(()), |(_, error)| Err(error))
+    }
+
+    /// The later search's posts that the call's diagnostics take after the first search's
+    /// (`first`, what it wrote there): those of `later` that do not repeat one of the first's
+    /// (`new_posts`), then its `-html` posts `posts`, which go to the call's receiver of them
+    /// where it has one (`html_posts`).
+    fn later_lines(
+        diagnostics: &mut (dyn Write + Send),
+        html_posts: &mut Option<&mut (dyn Write + Send)>,
+        first: &Posted,
+        later: &Posted,
+        posts: &[u8],
+    ) -> anyhow::Result<()> {
+        diagnostics.write_all(&new_posts(first, later))?;
+        if !posts.is_empty() {
+            match html_posts.as_deref_mut() {
+                Some(earlier) => earlier.write_all(posts)?,
+                None => diagnostics.write_all(posts)?,
+            }
+        }
+        Ok(())
     }
 
     /// Runs `f` with the same outputs, each `File` sink seen as its file kept for the run

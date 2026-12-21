@@ -583,3 +583,106 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
     }
     assert!(failed.is_empty(), "mismatches:\n{}", failed.join("\n"));
 }
+
+/// The one record's letters of `path` (as `write_fasta` writes it).
+fn fasta_letters(path: &Path) -> Vec<u8> {
+    let text = std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    text.split(|&byte| byte == b'\n')
+        .skip(1)
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// `write_merge_inputs`, then `pz_q3`'s letters as `q_kept.faa` (`gb|PZQ3.1|`) and `pz_r_end`'s as
+/// `s_kept.faa` (`gb|PZQ3|`), and with one letter `A` put before them as `s_kept_a.faa`
+/// (`gb|PZQ3|`) and `s_moved_a.faa` (`lcl|pzr`).
+fn write_kept_inputs(dir: &Path) {
+    write_merge_inputs(dir);
+    let q3 = fasta_letters(&dir.join("pz_q3.faa"));
+    let end = fasta_letters(&dir.join("pz_r_end.faa"));
+    let after_a = [b"A".as_slice(), &end].concat();
+    write_fasta(&dir.join("q_kept.faa"), &[("gb|PZQ3.1|", &q3[..])]);
+    write_fasta(&dir.join("s_kept.faa"), &[("gb|PZQ3|", &end[..])]);
+    write_fasta(&dir.join("s_kept_a.faa"), &[("gb|PZQ3|", &after_a[..])]);
+    write_fasta(&dir.join("s_moved_a.faa"), &[("lcl|pzr", &after_a[..])]);
+}
+
+/// Line WUX item D-59-11 (review 8 Low-2 of #2072): `pz_q3`'s merged HSP on `pz_r_end` runs past
+/// the subject's end (`phi_merge.q3.end.sub.6.out`, where NCBI's `s_RemapToSubjectLoc` clips it
+/// to `send` 5,000,013 with the invalidated score `-1`). With `-parse_deflines` and the query
+/// `gb|PZQ3.1|` on the subject `gb|PZQ3|`, NCBI's remap keeps the pair at the searched
+/// coordinates (`serial::seqalign::subject_remap_keeps`), so that clip does not apply: `send`
+/// 5,000,024 and score 417, without `-subject_loc`, with `1-5000013` and, on the subject with one
+/// letter put before it, with `2-5000014` (the same rows). The moved control `lcl|pzr` with that
+/// letter at `2-5000014` is clipped and shifted (`send` 5,000,014). Expected bytes frozen from
+/// official NCBI BLAST+ 2.17.0 on the inputs `write_kept_inputs` writes (`PHI_KEPT_DIR=<dir>`
+/// keeps them), with `P="-phi_pattern zf.pat -num_iterations 1 -num_threads 1 -parse_deflines"`
+/// and `F` = `KEPT_OUTFMT`:
+///
+/// ```text
+/// psiblast -query q_kept.faa -subject s_kept.faa $P -outfmt "$F" > phi_kept.kept.6.out
+/// psiblast -query q_kept.faa -subject s_kept.faa -subject_loc 1-5000013 $P -outfmt "$F"
+/// psiblast -query q_kept.faa -subject s_kept_a.faa -subject_loc 2-5000014 $P -outfmt "$F"
+/// psiblast -query q_kept.faa -subject s_moved_a.faa -subject_loc 2-5000014 $P -outfmt "$F" \
+///     > phi_kept.moved_a.6.out
+/// ```
+#[test]
+fn phi_hsp_past_the_subjects_end_of_a_pair_the_remap_keeps_matches_ncbi() {
+    const KEPT_OUTFMT: &str = "6 qseqid sseqid length gapopen qstart qend sstart send evalue \
+bitscore score gaps qcovhsp qcovs slen";
+    let run_dir = match std::env::var_os("PHI_KEPT_DIR") {
+        Some(dir) => RunDir {
+            path: PathBuf::from(dir),
+            keep: true,
+        },
+        None => RunDir {
+            path: std::env::temp_dir()
+                .join(format!("losat-psiblast-phi-kept-{}", std::process::id())),
+            keep: false,
+        },
+    };
+    let dir = run_dir.path.as_path();
+    std::fs::create_dir_all(dir).unwrap();
+    write_kept_inputs(dir);
+    const NONE: &[&str] = &[];
+    const LOC_1: &[&str] = &["-subject_loc", "1-5000013"];
+    const LOC_2: &[&str] = &["-subject_loc", "2-5000014"];
+    let mut failed = Vec::new();
+    for (label, subject, location, frozen) in [
+        ("kept", "s_kept.faa", NONE, "kept"),
+        ("kept 1-5000013", "s_kept.faa", LOC_1, "kept"),
+        ("kept_a 2-5000014", "s_kept_a.faa", LOC_2, "kept"),
+        ("moved_a 2-5000014", "s_moved_a.faa", LOC_2, "moved_a"),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/db_search_long")
+            .join(format!("phi_kept.{frozen}.6.out"));
+        let want =
+            std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        for threads in [1, 4] {
+            let output = losat()
+                .current_dir(dir)
+                .args(["psiblast", "-query", "q_kept.faa", "-subject", subject])
+                .args(location)
+                .args(["-phi_pattern", "zf.pat", "-num_iterations", "1"])
+                .args(["-parse_deflines", "-outfmt", KEPT_OUTFMT])
+                .args(["-num_threads", &threads.to_string()])
+                .output()
+                .expect("run losat psiblast");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if !output.status.success() || !stderr.is_empty() {
+                failed.push(format!(
+                    "{label} t{threads}: status {:?}, stderr {stderr:?}",
+                    output.status.code(),
+                ));
+            } else if output.stdout != want {
+                failed.push(format!(
+                    "{label} t{threads}:\n{}",
+                    String::from_utf8_lossy(&output.stdout)
+                ));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "mismatches:\n{}", failed.join("\n"));
+}

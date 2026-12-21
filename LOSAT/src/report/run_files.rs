@@ -176,6 +176,16 @@ impl RunFiles {
         RunFiles::Receiver(Arc::new(FileTable::new(receiver)))
     }
 
+    /// The files of a run that keeps none of its PSSM files (`-out_pssm`, `-out_ascii_pssm`): each
+    /// is written to the null device, whatever its name, which is not read (`pssm_target`). The
+    /// rerun of a joined archive (`api::archive_rerun::rerun_command`), whose call's PSSM files
+    /// are those of the search before it. No NCBI counterpart: NCBI's runs write one format each.
+    pub(crate) fn unkept() -> Self {
+        let mut table = FileTable::new(Arc::new(Unkept));
+        table.unkept = true;
+        RunFiles::Receiver(Arc::new(table))
+    }
+
     /// The receiver of a `Receiver`'s files; `None` on `Disk`.
     pub fn received(&self) -> Option<&dyn FileReceiver> {
         match self {
@@ -333,13 +343,17 @@ impl RunFiles {
 
     /// What a psiblast PSSM output file (`-out_pssm` or `-out_ascii_pssm`) named `name` resolves
     /// to for a `Receiver` (`PssmTarget`): uses the same working-directory output-name rules as
-    /// `OpenFiles::create` (`receiver_output_name`). No NCBI counterpart: NCBI writes files.
+    /// `OpenFiles::create` (`receiver_output_name`); the null device in a run that keeps none of
+    /// its PSSM files (`unkept`). No NCBI counterpart: NCBI writes files.
     pub(crate) fn pssm_target(&self, option: &str, name: &OsStr) -> PssmTarget {
         let RunFiles::Receiver(table) = self else {
             // A disk's names are opened by the system, which gives its own error; no caller asks
             // a disk for more than `Refused`.
             return PssmTarget::Unopened(OpenFailure::NotFound);
         };
+        if table.unkept {
+            return PssmTarget::Discard;
+        }
         match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
             OutputName::File { name, key } => PssmTarget::File(RunFile { name, key }),
             OutputName::Discard => PssmTarget::Discard,
@@ -640,6 +654,9 @@ pub(crate) struct OpenFiles {
     /// The run is the command line's process (`ncbi_app::run`, `of_command_line`): its output
     /// streams are NCBI's and tied to its standard error (`ncbi_app::files::tool_stream`).
     command_line: bool,
+    /// The command line of a run of LOSAT Web (`with_words`), which the run's SAM `@PG` line
+    /// writes (`cmdline_args`); `None` for the command line's process and a library call.
+    line: Option<Arc<[u8]>>,
     /// The run's `-logfile` shares standard output on a `Receiver` (`ToolLog::Stdout`):
     /// `OutputFile::Caller` forwards NCBI's cuts and flushes to the shared buffered stdout stream
     /// so interleaving matches the CLI's `Cout` stream.
@@ -679,6 +696,8 @@ pub struct FileTable {
     /// path NCBI opens (`m_OutputDbName` + suffix for a database, typed name + suffix for GI masks)
     /// rather than the shorter host folder path.
     placed_prefixes: Mutex<Vec<PlacedPrefix>>,
+    /// The run keeps none of its PSSM files (`RunFiles::unkept`): each name is the null device.
+    unkept: bool,
 }
 
 /// A folder outside the run's working directory whose files a tool makes through the file system
@@ -735,6 +754,7 @@ impl OpenFiles {
             },
             streams: Arc::default(),
             command_line: false,
+            line: None,
             tool_log_stdout: false,
         }
     }
@@ -746,15 +766,34 @@ impl OpenFiles {
         self
     }
 
+    /// The run's files as those of LOSAT Web's run (`ncbi_app::run_in` with a `Receiver`) of
+    /// `program` with `words` (the words after `losat <program>`): the run's command line
+    /// (`cmdline_args`) is `losat`, `program` and each word, each followed by one space, as the
+    /// command line's process writes its own (`cli::command_line_bytes`).
+    pub(crate) fn with_words(mut self, program: &str, words: &[std::ffi::OsString]) -> Self {
+        let mut line = Vec::new();
+        let head = [OsStr::new("losat"), OsStr::new(program)];
+        for word in head
+            .into_iter()
+            .chain(words.iter().map(|word| word.as_os_str()))
+        {
+            line.extend_from_slice(&crate::utils::os_bytes::os_str_bytes(word));
+            line.push(b' ');
+        }
+        self.line = Some(line.into());
+        self
+    }
+
     /// The side-file sink of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) when this run
-    /// writes its files to a `FileReceiver` (LOSAT Web); `None` on `Disk` (where the files are
-    /// written next to `out` on the file system).
+    /// writes its files to a `FileReceiver` (LOSAT Web), whose side files open as the command line
+    /// opens them (`SideFileSink::of_out`); `None` on `Disk` (where the files are written next to
+    /// `out` on the file system).
     pub(crate) fn side_file_sink(
         &self,
         out: &std::path::Path,
     ) -> Option<crate::report::blast_xml2::SideFileSink> {
         let table = self.table.as_ref()?;
-        Some(crate::report::blast_xml2::SideFileSink::new(
+        Some(crate::report::blast_xml2::SideFileSink::of_out(
             out,
             table.receiver.clone(),
         ))
@@ -773,6 +812,17 @@ impl OpenFiles {
         self.command_line
     }
 
+    /// The run's command line as NCBI's `GetCmdlineArgs` joins it for the `@PG` line of a SAM
+    /// report: the command line's process's arguments (`of_command_line`:
+    /// `cli::command_line_bytes`), the words of LOSAT Web's run (`with_words`), or none (a
+    /// library call, which has no command line).
+    pub(crate) fn cmdline_args(&self) -> Option<Vec<u8>> {
+        if self.command_line {
+            return Some(crate::cli::command_line_bytes());
+        }
+        self.line.as_deref().map(<[u8]>::to_vec)
+    }
+
     /// Whether `-logfile` writes to the run's shared standard output (`with_tool_log_stdout`).
     pub(crate) fn tool_log_stdout(&self) -> bool {
         self.tool_log_stdout
@@ -784,6 +834,7 @@ impl OpenFiles {
             table: None,
             streams: Arc::default(),
             command_line: false,
+            line: None,
             tool_log_stdout: false,
         }
     }
@@ -1508,6 +1559,17 @@ fn receiver_output_name(receiver: &dyn FileReceiver, bytes: &[u8]) -> OutputName
     receiver_output_name_with_limit(receiver, bytes, bytes)
 }
 
+/// Whether the command line's open of the output file `name` for writing succeeds in `receiver`'s
+/// run (`receiver_output_name`: not `OutputName::Unopened`), as `OpenFiles::can_create` asks it:
+/// a side file of outfmt 13 or 14 named after a tool run's `-out` (`blast_xml2::SideFileSink`;
+/// `/dev/stdout_1.xml`, in a directory of root's, does not open, as on the command line).
+pub(crate) fn receiver_opens(receiver: &dyn FileReceiver, name: &[u8]) -> bool {
+    !matches!(
+        receiver_output_name(receiver, name),
+        OutputName::Unopened(_)
+    )
+}
+
 /// Same as [`receiver_output_name`], but checks Linux's `NAME_MAX`/`PATH_MAX` limit (`fits`)
 /// against `limit_bytes` (NCBI's opened path) rather than `bytes` (the typed name).
 fn receiver_output_name_with_limit(
@@ -1989,6 +2051,15 @@ fn walked_folder(view: &RunView<'_>, d: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((path, cwd))
 }
 
+/// The receiver of `RunFiles::unkept`, whose run opens no file in its table.
+struct Unkept;
+
+impl FileReceiver for Unkept {
+    fn receive(&self, _name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 impl FileTable {
     /// The table of a run whose files go to `receiver`, without files yet.
     fn new(receiver: Arc<dyn FileReceiver>) -> Self {
@@ -1999,6 +2070,7 @@ impl FileTable {
             ended: std::sync::atomic::AtomicBool::new(false),
             placed: Mutex::new(Vec::new()),
             placed_prefixes: Mutex::new(Vec::new()),
+            unkept: false,
         }
     }
 
@@ -2362,6 +2434,17 @@ pub(crate) enum OpenedFile {
     Discard,
     /// A `Receiver`'s file whose writes fail for want of space (`/dev/full`).
     Full,
+}
+
+impl OpenedFile {
+    /// NCBI's file buffer of the file (`NcbiStdio::of_file`); a `Receiver`'s file is no file of
+    /// the process (`NcbiStdio::receiver`).
+    pub(crate) fn stdio(&self) -> crate::cli::NcbiStdio {
+        match self {
+            OpenedFile::Disk(file) => crate::cli::NcbiStdio::of_file(file),
+            _ => crate::cli::NcbiStdio::receiver(),
+        }
+    }
 }
 
 impl Write for OpenedFile {

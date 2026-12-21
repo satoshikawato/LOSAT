@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use super::alias::SearchPath;
 use super::volume::SequenceBlock;
 use super::{RebuildDna, SeqDb, SeqDbError, SeqType};
-use crate::utils::test_dir::TempDir;
+use crate::utils::test_dir::{ncbi_path, TempDir};
 
 /// Seeded rounds of damage per target file, after the cuts.
 const ROUNDS: usize = 1000;
@@ -667,6 +667,17 @@ fn index_readers(
     ]
 }
 
+/// The index file `index` as the reader `reader` of [`index_readers`] names it in a refusal: the
+/// open of the database by name names its volumes' files as NCBI's database reader names them
+/// ([`ncbi_path`]: under `/private/var` for macOS's temporary directory); the readers given the
+/// file or the volume's path name it as given.
+fn named_by(reader: &str, index: &Path) -> PathBuf {
+    match reader {
+        "database" => ncbi_path(index),
+        _ => index.to_path_buf(),
+    }
+}
+
 /// An index file of no bytes (line RG item T8h): NCBI maps it as a null pointer and crashes at
 /// its first read (SIGSEGV in every program that opens the database), and every reader of LOSAT's
 /// gives the one refusal (`IndexFile::read_header`, readers as `index_readers` names them). Both
@@ -687,13 +698,13 @@ fn an_empty_index_file_is_one_refusal_for_every_reader() {
                 }
             }
             let index = dir.join(format!("{stem}.{ext}"));
-            let want = format!(
-                "{}: unsupported database: the index file has no bytes, which NCBI maps as a \
-                 null pointer {}",
-                index.display(),
-                super::NCBI_CRASHES_ON_IT
-            );
             for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+                let want = format!(
+                    "{}: unsupported database: the index file has no bytes, which NCBI maps as a \
+                     null pointer {}",
+                    named_by(reader, &index).display(),
+                    super::NCBI_CRASHES_ON_IT
+                );
                 let error = result.expect_err(reader);
                 assert!(
                     error.ncbi_crashes(),
@@ -798,12 +809,12 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         // the next length), so the title is known; every field after it is not.
         let (dir, index) = index_with_u32(stem, ext, title_at, 5000);
         let want = header_past_text(&index, 5000, title, file_len);
+        let want_db = header_past_text(&ncbi_path(&index), 5000, title, file_len);
         for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
             let case = format!("{stem} title {reader}");
             match reader {
-                "read_mapped_header" | "database" => {
-                    unsupported(&result.expect_err(&case), &want, &case)
-                }
+                "read_mapped_header" => unsupported(&result.expect_err(&case), &want, &case),
+                "database" => unsupported(&result.expect_err(&case), &want_db, &case),
                 _ => result.unwrap_or_else(|error| panic!("{case}: {error:?}")),
             }
         }
@@ -825,15 +836,15 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         let titled = using(&dir, Some(HeaderField::Title));
         let named = using(&dir, None);
         if v5 {
-            unsupported(&titled.err().unwrap(), &want, stem);
-            unsupported(&named.err().unwrap(), &want, stem);
+            unsupported(&titled.err().unwrap(), &want_db, stem);
+            unsupported(&named.err().unwrap(), &want_db, stem);
         } else {
             assert_eq!(titled.unwrap().title(), plain.title(), "{stem}");
             assert!(!named.unwrap().is_version5(), "{stem}");
         }
         unsupported(
             &using(&dir, Some(HeaderField::Date)).err().unwrap(),
-            &want,
+            &want_db,
             stem,
         );
 
@@ -843,6 +854,7 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         bytes_a.resize(4096, b'A');
         std::fs::write(&index, &bytes_a).unwrap();
         let want_a = header_past_text(&index, 5000, title, 4096);
+        let want_a_db = header_past_text(&ncbi_path(&index), 5000, title, 4096);
         let header = parsed(&index);
         assert!(header.title.is_empty(), "{stem}");
         unsupported(
@@ -852,14 +864,14 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         );
         unsupported(
             &using(&dir, Some(HeaderField::Title)).err().unwrap(),
-            &want_a,
+            &want_a_db,
             stem,
         );
         match using(&dir, None) {
             Ok(db) => assert!(!v5 && !db.is_version5(), "{stem}"),
             Err(error) => {
                 assert!(v5, "{stem}");
-                unsupported(&error, &want_a, stem)
+                unsupported(&error, &want_a_db, stem)
             }
         }
         drop(dir);
@@ -869,12 +881,12 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         // are not.
         let (dir, index) = index_with_u32(stem, ext, date_at, 5000);
         let want = header_past_text(&index, 5000, date_at + 4, file_len);
+        let want_db = header_past_text(&ncbi_path(&index), 5000, date_at + 4, file_len);
         for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
             let case = format!("{stem} date {reader}");
             match reader {
-                "read_mapped_header" | "database" => {
-                    unsupported(&result.expect_err(&case), &want, &case)
-                }
+                "read_mapped_header" => unsupported(&result.expect_err(&case), &want, &case),
+                "database" => unsupported(&result.expect_err(&case), &want_db, &case),
                 _ => result.unwrap_or_else(|error| panic!("{case}: {error:?}")),
             }
         }
@@ -903,7 +915,7 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         );
         unsupported(
             &using(&dir, Some(HeaderField::NumOids)).err().unwrap(),
-            &want,
+            &want_db,
             stem,
         );
         drop(dir);
@@ -914,6 +926,7 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         let after = 4 * (strings - 1) + 16;
         let (dir, index) = index_with_u32(stem, ext, title_at, (4097 - title - after) as u32);
         let want = header_past_text(&index, 4, 4093, file_len);
+        let want_db = header_past_text(&ncbi_path(&index), 4, 4093, file_len);
         for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
             result.unwrap_or_else(|error| panic!("{stem} longest {reader}: {error:?}"));
         }
@@ -923,8 +936,8 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         unsupported(&header.max_length().unwrap_err(), &want, stem);
         let db = using(&dir, super::OPEN_USES).unwrap();
         assert_eq!((db.num_seqs(), db.total_length()), (0, 0), "{stem}");
-        unsupported(&db.max_length().unwrap_err(), &want, stem);
-        unsupported(&db.exact_totals().unwrap_err(), &want, stem);
+        unsupported(&db.max_length().unwrap_err(), &want_db, stem);
+        unsupported(&db.exact_totals().unwrap_err(), &want_db, stem);
     }
 }
 
@@ -1330,7 +1343,7 @@ fn an_index_count_2_32_minus_1_that_makes_two_volumes_overlap_is_refused() {
         .expect_err("overlap");
     assert!(
         matches!(&error, SeqDbError::Unsupported { path, message }
-            if path == &dir.join("prot_mv.03")
+            if path == &ncbi_path(&dir.join("prot_mv.03"))
                 && message == "a volume of 2^31 sequences or more before it makes its OIDs \
                                overlap those of an earlier volume"),
         "{error:?}"
@@ -1446,7 +1459,7 @@ fn an_index_whose_arrays_lie_past_its_page_opens_and_refuses_them_where_read() {
             }
             assert_eq!(
                 db.deflines(0).unwrap_err().to_string(),
-                arrays(4096),
+                arrays_past_the_page(&ncbi_path(&index), 2, 4096),
                 "{stem}"
             );
             let error = db.read_sequence(0).unwrap_err();
@@ -1526,7 +1539,7 @@ fn an_index_with_a_total_length_of_0_reads_oid_0_only_in_the_statistics() {
             match oid_at {
                 Some(at) => assert_eq!(
                     db.statistics().unwrap_err().to_string(),
-                    arrays_past_the_page(&index, oid_entries, at),
+                    arrays_past_the_page(&ncbi_path(&index), oid_entries, at),
                     "{case}"
                 ),
                 None => assert_eq!(db.statistics_numbers().unwrap(), (first, 1), "{case}"),

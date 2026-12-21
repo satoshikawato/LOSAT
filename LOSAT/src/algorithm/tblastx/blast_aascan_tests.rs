@@ -1,5 +1,5 @@
 use super::*;
-use crate::algorithm::tblastx::lookup::build_ncbi_lookup;
+use crate::algorithm::tblastx::lookup::{build_ncbi_lookup, x_pv_ncbi_words, x_pv_words};
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
@@ -139,4 +139,219 @@ fn scan_order_refuses_hits_the_scan_cannot_give_next() {
     assert!(order.takes(&[(5, 6), (10, 20)], 3, 5));
     assert!(!order.takes(&[(5, 6), (10, 20)], 3, 6));
     assert!(order.takes(&[(5, 6), (10, 20)], 3, 10));
+}
+
+#[test]
+fn out_of_alphabet_residues_above_27_do_not_read_past_pv_or_backbone() {
+    let lookup = make_poly_a_lookup();
+    // The words of 0xFF letters have the index `mask`, past NCBI's presence vector, in the
+    // entries `x_pv_words` adds for the masked words, whose bits are clear: no hit.
+    assert!(
+        (lookup.mask as usize) >> PV_ARRAY_BTS > lookup.backbone.len() >> PV_ARRAY_BTS,
+        "the test word must lie past NCBI's presence vector"
+    );
+    let subject = vec![0xFFu8; 12];
+    let seq_ranges = [(0, subject.len() as i32)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, subject.len() as i32 - lookup.word_length];
+    let hits = s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+    assert_eq!(hits, 0);
+
+    let mut one_range = [0, 0, subject.len() as i32 - lookup.word_length];
+    let one_hits =
+        s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 8, &mut one_range);
+    assert_eq!(one_hits, 0);
+}
+
+#[test]
+#[should_panic(expected = "array_size exceeds offset_pairs slice")]
+fn scan_subject_rejects_array_size_larger_than_output_slice() {
+    let lookup = make_poly_a_lookup();
+    let subject = vec![ncbistdaa::A; 6];
+    let seq_ranges = [(0, 6)];
+    let mut pairs = vec![OffsetPair::default(); 2];
+    let mut range = [0, 0, 3];
+    let _ = s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 5, &mut range);
+}
+
+#[test]
+#[should_panic(expected = "subject scan range exceeds subject slice")]
+fn scan_subject_one_range_rejects_range_past_subject_slice() {
+    let lookup = make_poly_a_lookup();
+    let subject = vec![ncbistdaa::A; 4];
+    let mut pairs = vec![OffsetPair::default(); 4];
+    let mut range = [0, 0, 4];
+    let _ = s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 4, &mut range);
+}
+
+/// A poly-A table with the presence bit of the first index past its backbone set (a broken
+/// table), and the one-word subject of that index.
+fn make_lookup_with_bit_past_backbone() -> (BlastAaLookupTable, Vec<u8>) {
+    let mut lookup = make_poly_a_lookup();
+    let index = lookup.backbone.len();
+    assert!(
+        index >> PV_ARRAY_BTS < lookup.pv.len(),
+        "the bit must lie in the presence vector"
+    );
+    lookup.pv[index >> PV_ARRAY_BTS] |= 1u32 << (index & PV_ARRAY_MASK);
+    let subject = word_of_index(&lookup, index);
+    (lookup, subject)
+}
+
+#[test]
+#[should_panic(expected = "set past the lookup backbone")]
+fn scan_subject_stops_on_presence_bit_past_backbone() {
+    let (lookup, subject) = make_lookup_with_bit_past_backbone();
+    let seq_ranges = [(0, subject.len() as i32)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 0];
+    let _ = s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+}
+
+#[test]
+#[should_panic(expected = "set past the lookup backbone")]
+fn scan_subject_one_range_stops_on_presence_bit_past_backbone() {
+    let (lookup, subject) = make_lookup_with_bit_past_backbone();
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 0];
+    let _ = s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 8, &mut range);
+}
+
+/// The subject of one word: the letters of the lookup index `index`.
+fn word_of_index(lookup: &BlastAaLookupTable, index: usize) -> Vec<u8> {
+    let charsize = lookup.charsize as usize;
+    let word_length = lookup.word_length as usize;
+    let letter_mask = (1usize << charsize) - 1;
+    (0..word_length)
+        .map(|i| ((index >> (charsize * (word_length - 1 - i))) & letter_mask) as u8)
+        .collect()
+}
+
+/// Whether the presence vector of `lookup` has the bit of the word `index` (a checked read).
+fn presence_bit(lookup: &BlastAaLookupTable, index: usize) -> bool {
+    lookup
+        .pv
+        .get(index >> PV_ARRAY_BTS)
+        .is_some_and(|&bits| bits & (1u32 << (index & PV_ARRAY_MASK)) != 0)
+}
+
+#[test]
+fn scans_find_a_hit_in_the_last_backbone_cell() {
+    // The last cell of the backbone (28,540 cells for words of 3, not a multiple of 32): the
+    // entry of its bit also holds the bits of words past the backbone.
+    let mut lookup = make_poly_a_lookup();
+    let index = lookup.backbone.len() - 1;
+    assert_ne!(
+        lookup.backbone.len() % 32,
+        0,
+        "the cell must share its entry with words past it"
+    );
+    lookup.pv[index >> PV_ARRAY_BTS] |= 1u32 << (index & PV_ARRAY_MASK);
+    lookup.backbone[index].num_used = 1;
+    lookup.backbone[index].entries[0] = 2;
+    let subject = word_of_index(&lookup, index);
+
+    let seq_ranges = [(0, subject.len() as i32)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 0];
+    let hits = s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+    assert_eq!((hits, pairs[0].q_off, pairs[0].s_off), (1, 2, 0));
+
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 0];
+    let hits = s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 8, &mut range);
+    assert_eq!((hits, pairs[0].q_off, pairs[0].s_off), (1, 2, 0));
+}
+
+#[test]
+fn builders_size_the_presence_vector_to_the_mask() {
+    // NCBI's `(backbone_size >> 5) + 1` entries end before the words of 3 letters the mask allows
+    // (892 of 1,024 entries); the scans read the entry of every masked word unchecked.
+    let lookup = make_poly_a_lookup();
+    let mask = lookup.mask as usize;
+    assert_eq!(lookup.pv.len(), x_pv_words(lookup.backbone.len(), mask));
+    assert_eq!(lookup.pv.len(), (mask >> PV_ARRAY_BTS) + 1);
+    assert!((lookup.backbone.len() >> PV_ARRAY_BTS) + 1 < lookup.pv.len());
+    assert_eq!(x_pv_words(32, 31), 2, "NCBI's entries where they are more");
+    // The readers of the whole vector read NCBI's entries only; they hold every set bit.
+    let ncbi = lookup.x_backbone_pv();
+    assert_eq!(ncbi.len(), x_pv_ncbi_words(lookup.backbone.len()));
+    assert!(lookup.pv[ncbi.len()..].iter().all(|&word| word == 0));
+    assert!(ncbi.iter().any(|&word| word != 0));
+}
+
+/// A poly-A table with its presence vector one entry short of the mask's words (a broken table).
+fn make_lookup_with_short_pv() -> BlastAaLookupTable {
+    let mut lookup = make_poly_a_lookup();
+    lookup.pv.truncate((lookup.mask as usize) >> PV_ARRAY_BTS);
+    lookup
+}
+
+#[test]
+#[should_panic(expected = "does not cover the lookup mask")]
+fn scan_subject_stops_on_a_presence_vector_short_of_the_mask() {
+    let lookup = make_lookup_with_short_pv();
+    let subject = vec![ncbistdaa::A; 6];
+    let seq_ranges = [(0, 6)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 3];
+    let _ = s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+}
+
+#[test]
+#[should_panic(expected = "does not cover the lookup mask")]
+fn scan_subject_one_range_stops_on_a_presence_vector_short_of_the_mask() {
+    let lookup = make_lookup_with_short_pv();
+    let subject = vec![ncbistdaa::A; 6];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 3];
+    let _ = s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 8, &mut range);
+}
+
+#[test]
+fn scans_read_the_bits_and_cells_of_the_checked_reads() {
+    // The scans' read of a word (`x_scan_words`) on every word the mask allows equals a checked
+    // read of its bit, then of its cell, on the builder's presence vector and on a longer one.
+    // Each cell holds its own index as its one hit, so the hit a word gives names the cell read.
+    let mut lookup = make_poly_a_lookup();
+    for (index, cell) in lookup.backbone.iter_mut().enumerate() {
+        cell.num_used = 1;
+        cell.entries[0] = index as i32;
+    }
+    let backbone_len = lookup.backbone.len();
+    let mut pv = lookup.pv.clone();
+    pv.resize(pv.len() + 3, 0);
+    for (w, bits) in pv.iter_mut().enumerate() {
+        *bits |= 0x8000_0001u32.rotate_left(w as u32);
+        // The bits past the backbone (a broken table: `x_hit_cell` panics on them) stay clear.
+        for b in 0..32 {
+            if w * 32 + b >= backbone_len {
+                *bits &= !(1u32 << b);
+            }
+        }
+    }
+    let builder = pv[..lookup.pv.len()].to_vec();
+    for pv in [builder, pv] {
+        lookup.pv = pv;
+        for index in 0..=lookup.mask as usize {
+            let want = presence_bit(&lookup, index)
+                .then(|| x_hit_cell(&lookup.backbone, index).entries[0] as u32);
+            let subject = word_of_index(&lookup, index);
+            let seq_ranges = [(0, subject.len() as i32)];
+            let mut pairs = vec![OffsetPair::default(); 4];
+            let mut range = [0, 0, 0];
+            let hits =
+                s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 4, &mut range);
+            assert_eq!((hits == 1).then_some(pairs[0].q_off), want, "word {index}");
+            let mut pairs = vec![OffsetPair::default(); 4];
+            let mut range = [0, 0, 0];
+            let hits =
+                s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 4, &mut range);
+            assert_eq!(
+                (hits == 1).then_some(pairs[0].q_off),
+                want,
+                "word {index}, one range"
+            );
+        }
+    }
 }

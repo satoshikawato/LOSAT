@@ -535,6 +535,119 @@ fn test_merge_blastp_subject_results_replays_subject_index_order() {
     assert_eq!(oids, vec![0, 1, 2]);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// Line RG item X7-2h, lead decision L19 (1): an answer's key is what its formats do at a throw and
+// whether their batches prefetch as the first format's. For each call (formats, the limit, the
+// formats of the call's other searches): the answer of each format, and whether the answer's
+// batches are the other's.
+#[test]
+fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    use crate::report::db_subject::{FormatAnswers, FormatThrow};
+    let resolved = make_blastp_args().resolve().expect("resolved");
+    let answers_of = |formats: &[&str], limit: Option<i32>, others: &[&str]| -> FormatAnswers {
+        let mut diagnostics: Vec<u8> = Vec::new();
+        let mut sinks = vec![Vec::new(); formats.len()];
+        let outputs = ReportOutputs {
+            other_outfmts: others,
+            html_posts: None,
+            formats: formats
+                .iter()
+                .zip(&mut sinks)
+                .map(|(outfmt, sink)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    refusal: FormatRefusal::FailsCall,
+                    sink: OutputSink::Writer(sink),
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            hits: None,
+            observer: None,
+            later_warnings: None,
+        };
+        answers_at_open(&resolved, &outputs, || limit).expect("the formats parse")
+    };
+    let of = |formats: &[&str], limit, others: &[&str]| -> (Vec<usize>, Vec<bool>) {
+        let answers = answers_of(formats, limit, others);
+        (
+            (0..formats.len())
+                .map(|format| answers.answer_of(format))
+                .collect(),
+            answers
+                .answers()
+                .iter()
+                .map(|answer| answer.by_other)
+                .collect(),
+        )
+    };
+    // A table that reads nothing of the subject does nothing at a throw, as outfmt 8, but its
+    // batches prefetch.
+    const NO_READ: &str = "6 qseqid evalue";
+    for (formats, limit, (of_format, by_other)) in [
+        // One format: one answer, whatever its batches.
+        (&["6"][..], None, (&[0][..], &[false][..])),
+        (&["8"], None, (&[0], &[false])),
+        (&["8", NO_READ], None, (&[0, 1], &[false, true])),
+        (&[NO_READ, "8"], None, (&[0, 1], &[false, true])),
+        // At the limit INT_MAX every format prefetches but an archive that blastp writes first.
+        (&["8", NO_READ], Some(i32::MAX), (&[0, 0], &[false])),
+        (&["8", "11"], Some(i32::MAX), (&[0, 1], &[false, true])),
+        (&["8", "11"], None, (&[0, 0], &[false])),
+        (&["6", "7"], None, (&[0, 0], &[false])),
+    ] {
+        assert_eq!(
+            of(formats, limit, &[]),
+            (of_format.to_vec(), by_other.to_vec()),
+            "{formats:?} {limit:?}"
+        );
+    }
+    // LOSAT Web's call: the batches add no answer (the archive's throw is its own).
+    let web = answers_of(&["0", "6", "7", "11"], None, &[]);
+    let throws: Vec<FormatThrow> = web.answers().iter().map(|answer| answer.throw).collect();
+    assert_eq!(
+        web.answers().iter().map(|a| a.by_other).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    assert!(throws[0] != throws[1] && throws[1] != throws[2] && throws[0] != throws[2]);
+    // A call whose searches' formats refuse the throw together: the refusal is every format's
+    // throw, each kind of batches still an answer of its own, but an answer none of whose formats
+    // reads the subjects (outfmt 8 by its own batches) keeps its own; one that shares the batches
+    // of formats that read (outfmt 8 at the limit INT_MAX, `NO_READ`) takes the refusal with
+    // them. The call's answer to a throw is the refusal (`FormatAnswers::run_throw`).
+    for (formats, limit, of_format, refused) in [
+        (&["6", "0"][..], None, &[0, 0][..], &[true][..]),
+        (&["6", "0", "8"], None, &[0, 0, 1], &[true, false]),
+        (&["8", "6", "0"], None, &[0, 1, 1], &[false, true]),
+        (&["6", NO_READ, "0"], None, &[0, 0, 0], &[true]),
+        (&["6", "0", "8"], Some(i32::MAX), &[0, 0, 0], &[true]),
+    ] {
+        let answers = answers_of(formats, limit, &["13"]);
+        let (positions, refusals) = (
+            (0..formats.len())
+                .map(|format| answers.answer_of(format))
+                .collect::<Vec<_>>(),
+            (answers.answers().iter())
+                .map(|a| matches!(a.throw, FormatThrow::Refused(_)))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            (&positions[..], &refusals[..]),
+            (of_format, refused),
+            "{formats:?} {limit:?}"
+        );
+        assert!(
+            (answers.answers().iter())
+                .filter(|a| !matches!(a.throw, FormatThrow::Refused(_)))
+                .all(|a| a.throw == FormatThrow::Unread),
+            "{formats:?} {limit:?}"
+        );
+        assert!(
+            matches!(answers.run_throw(), FormatThrow::Refused(_)),
+            "{formats:?} {limit:?}"
+        );
+    }
+}
+
 fn make_blastp_args() -> BlastpArgs {
     BlastpArgs {
         query: PathBuf::from("query.faa"),
@@ -4252,6 +4365,61 @@ fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead
     assert_eq!(batches.report_query(batches.held_lead(1)), 0);
 }
 
+// A refused `-subject` find stops the run at the batch of its found query, where the read's
+// refusal of the record stopped it, after the reports of the batches before (line RG-XT item
+// X7-6, `QueryBatches::stop_at_refused_find`): two batches of one query each, the refused query
+// in the second.
+#[test]
+fn refused_subject_find_stops_at_its_query_batch() {
+    let batches = || crate::blastinput::query_batch::QueryBatches {
+        warnings: vec![b"first".to_vec(), b"second".to_vec()],
+        input_done: 2,
+        searched_done: 2,
+        starts: vec![(0, 0), (1, 1)],
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
+    let mut second = batches();
+    second.stop_at_refused_find(1, anyhow::anyhow!("refused"));
+    assert_eq!(second.starts, vec![(0, 0)]);
+    assert_eq!((second.input_done, second.searched_done), (1, 1));
+    assert_eq!(second.warnings[0], b"first");
+    let (warnings, error) = second.stop.expect("the second batch stops the run");
+    assert_eq!(
+        (warnings.as_slice(), error.to_string()),
+        (&b"second"[..], "refused".to_string())
+    );
+    // In the first batch, no batch is reported.
+    let mut first = batches();
+    first.stop_at_refused_find(0, anyhow::anyhow!("refused"));
+    assert!(first.starts.is_empty());
+    assert_eq!((first.input_done, first.searched_done), (0, 0));
+    // A query past the searched batches changes nothing.
+    let mut past = batches();
+    past.stop_at_refused_find(2, anyhow::anyhow!("refused"));
+    assert_eq!(past.starts, vec![(0, 0), (1, 1)]);
+    assert!(past.stop.is_none());
+}
+
+// Outfmt 11 of a run whose `-subject` records have finds is the `-subject` archive (line RG-XT item
+// X7-6, `FoundWriter::SubjectArchive`); otherwise, and against a database, it stays `Annots`.
+#[test]
+fn subject_archive_is_its_found_writer_only_with_finds() {
+    use crate::report::query_bioseq::FoundWriter;
+    let args = make_blastp_args().resolve().expect("resolved blastp args");
+    let formats = [BlastpReport::Archive];
+    let with = BlastpReport::found_writers_of(&args, &formats, None, true);
+    assert!(matches!(with.writers[..], [FoundWriter::SubjectArchive]));
+    let without = BlastpReport::found_writers_of(&args, &formats, None, false);
+    assert!(matches!(without.writers[..], [FoundWriter::Annots]));
+    // `found_writers` reads the run's finds (none here).
+    let run = BlastpReport::found_writers(&args, &formats, None);
+    assert!(matches!(run.writers[..], [FoundWriter::Annots]));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
 /// With rounds (one query per batch), the held report that a batch's call hands on is made by the
@@ -4297,4 +4465,81 @@ fn a_report_joined_by_the_next_batch_is_made_by_the_first_later_query_of_another
     );
     let next = NextBatch::after(&batches, &searched, 2).unwrap();
     assert_eq!((next.query, next.start, next.end), (4, 3, 6));
+}
+
+// A call whose formats have all failed alone writes no report, and psiblast's rounds end after it
+// (`formats_all_failed`, line RG item X7-2h, review RV2H-1 A3): only where it has formats and
+// each of them failed alone; a library call of hits only has none and goes on.
+#[test]
+fn a_call_ends_only_where_every_one_of_its_formats_failed_alone() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let output = |refused: bool| FormatOutput {
+        outfmt: b"5",
+        sink: OutputSink::Stdout,
+        refusal: if refused {
+            FormatRefusal::Refused(anyhow::anyhow!("refused alone"))
+        } else {
+            FormatRefusal::FailsAlone
+        },
+    };
+    assert!(!formats_all_failed(&[]), "a call of hits only");
+    assert!(!formats_all_failed(&[output(false)]));
+    assert!(formats_all_failed(&[output(true)]));
+    assert!(!formats_all_failed(&[output(true), output(false)]));
+    assert!(!formats_all_failed(&[output(false), output(true)]));
+    assert!(formats_all_failed(&[output(true), output(true)]));
+}
+
+// A stop's guard of a call whose formats have all failed alone
+// (`ReportOutputs::end_if_all_failed_before`, line RG item X7-2h PR 1, audit of the `-subject`
+// finds checks): it ends the call there (`FormatsAllFailed`), unless the stop's own error is that
+// end, made at the stopping batch's own check, after which each format's run alone wrote the
+// batch's messages; a call with a format still written goes on.
+#[test]
+fn a_stop_ended_at_its_own_check_goes_on_to_its_messages() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, FormatsAllFailed, OutputSink};
+    let ended = |refused: &[bool], ends: Option<&anyhow::Error>| {
+        let mut diagnostics = Vec::new();
+        let outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: refused
+                .iter()
+                .map(|&refused| FormatOutput {
+                    outfmt: b"0",
+                    sink: OutputSink::Stdout,
+                    refusal: if refused {
+                        FormatRefusal::Refused(anyhow::anyhow!("refused alone"))
+                    } else {
+                        FormatRefusal::FailsAlone
+                    },
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        match outputs.end_if_all_failed_before(ends) {
+            Ok(()) => false,
+            Err(error) => {
+                assert!(error.is::<FormatsAllFailed>(), "{error}");
+                true
+            }
+        }
+    };
+    let (own_end, other) = (
+        anyhow::Error::from(FormatsAllFailed),
+        anyhow::anyhow!("the batch's error"),
+    );
+    for refused in [&[true][..], &[true, true]] {
+        assert!(!ended(refused, Some(&own_end)), "the stop's own end");
+        assert!(ended(refused, Some(&other)), "another stop");
+        assert!(ended(refused, None), "the run's end");
+    }
+    for refused in [&[false][..], &[true, false], &[]] {
+        for ends in [Some(&own_end), Some(&other), None] {
+            assert!(!ended(refused, ends), "a format still written, or none");
+        }
+    }
 }

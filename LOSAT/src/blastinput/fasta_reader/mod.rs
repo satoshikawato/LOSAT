@@ -61,6 +61,10 @@ pub struct ReaderConfig {
     /// without an accession (`report::db_subject::archive_listed`): the subject reader leaves them
     /// to it (`believed::duplicate_id`).
     pub writes_archive: bool,
+    /// Whether the deflines are kept for an archive that the argv does not ask for and for nothing
+    /// else (`RecordFiles::for_unasked_archive_only`), which fails alone where it cannot write a
+    /// record: the reader refuses nothing for it.
+    pub unasked_archive: bool,
 }
 
 impl ReaderConfig {
@@ -90,8 +94,12 @@ impl ReaderConfig {
     /// and the strategy (`RecordFiles::keeps_deflines`), and the archive's checks
     /// (`with_archive`).
     pub fn with_record_files(self, files: crate::api::input::RecordFiles) -> Self {
-        self.with_defline(files.keeps_deflines())
-            .with_archive(files.archive)
+        Self {
+            unasked_archive: files.for_unasked_archive_only(),
+            ..self
+                .with_defline(files.keeps_deflines())
+                .with_archive(files.archive)
+        }
     }
 
     /// The reader with `-parse_deflines` or without it (`believed`).
@@ -119,6 +127,7 @@ impl ReaderConfig {
             keep_defline: false,
             archive_known: true,
             writes_archive: false,
+            unasked_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -141,6 +150,7 @@ impl ReaderConfig {
             keep_defline: false,
             archive_known: true,
             writes_archive: false,
+            unasked_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown

@@ -3519,6 +3519,42 @@ fn records_read_with_parse_deflines_follow_the_ncbi_oracle() {
     }
 }
 
+// NCBI BLAST+ 2.17.0 -parse_deflines (review RR3-a B1 of line RG X7-6, probes `E3.multi*`,
+// `E3.multi2*`, `E3.multiown*`, `E3.multidb*`, 2026-12-09): a sequence without definition lines
+// (a `-subject` record, or a query found in a subject's place) whose display id is
+// `lcl|Subject_1` among other ids, in either order, has the heading `> later`, `>gi|5| later`
+// with `-show_gis`: the id is left out (showalign.cpp:2335-2336). A database sequence with the
+// same ids keeps its `lcl|Subject_` label (showalign.cpp:2421-2422).
+#[test]
+fn a_record_heading_leaves_out_a_subject_id_among_others() {
+    let heading = |subject: &ParsedSubject| {
+        text(&subject.heading(true, false, None).unwrap().unwrap()).to_owned()
+    };
+    for defline in [">gi|5|lcl|Subject_1 later", ">lcl|Subject_1|gi|5 later"] {
+        let record = record_subject(defline, true);
+        assert!(!record.shown_as_record(), "{defline}");
+        assert_eq!(heading(&record), "> later\n", "{defline}");
+        assert_eq!(
+            heading(&record.showing_gis(true)),
+            ">gi|5| later\n",
+            "{defline}"
+        );
+    }
+    let stored = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![
+                ParsedSeqId::Gi(5),
+                ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec())),
+            ],
+            title: Some(b"later".to_vec()),
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    assert_eq!(heading(&stored), ">Subject_1 later\n");
+}
+
 // NCBI BLAST+ 2.17.0 `blastp -num_threads 1` on the version 5 database `psfx` of line RG
 // T5c (`tests/db_search/t5/make_t5.py --suffix-only`; rows `db.t5.sfx.blastp.*`): the heading
 // of an untitled line, outfmt 18 and the tabular word of `lcl|Subject_9nn` show the target's
@@ -11588,4 +11624,95 @@ fn batch_end_gives_what_the_rescan_of_the_reports_between_gave() {
         let one_by_one: Vec<bool> = (0..len).map(|_| next() % 4 == 0).collect();
         check(&batches, &one_by_one);
     }
+}
+
+// Line RG item X7-2h, lead answer L14: each format's own throw answer, equal answers kept once
+// at their first format; one answer (a call of one format, or of formats that answer alike, or
+// with no format) is every format's.
+#[test]
+fn a_calls_answers_are_its_formats_own_in_the_order_of_their_first_format() {
+    use crate::blastinput::app::Program;
+    let answer = |outfmt: &str| {
+        FormatAnswer::from(FormatThrow::of_outfmt(
+            outfmt,
+            Program::Blastp,
+            RequestKind::Blastp,
+            false,
+        ))
+    };
+    let (table, pairwise, json) = (answer("6"), answer("0"), answer("15"));
+    assert!(table != pairwise && table != json && pairwise != json);
+    // [6, 0, 7, 15, 0]: outfmt 7's default answer is outfmt 6's.
+    let answers = FormatAnswers::of_formats([table, pairwise, answer("7"), json, answer("0")]);
+    assert_eq!(answers.answers(), [table, pairwise, json]);
+    assert_eq!(answers.run_throw(), table.throw);
+    let of_format: Vec<usize> = (0..5).map(|format| answers.answer_of(format)).collect();
+    assert_eq!(of_format, [0, 1, 0, 2, 1]);
+    // [0, 6]: the first format's answer comes first.
+    assert_eq!(
+        FormatAnswers::of_formats([pairwise, table]).answers(),
+        [pairwise, table]
+    );
+    // One answer: every format's, whatever its position.
+    for one in [
+        FormatAnswers::of_formats([table, answer("7"), table]),
+        FormatAnswers::one(table.throw),
+    ] {
+        assert_eq!(one.answers(), [table]);
+        assert!((0..8).all(|format| one.answer_of(format) == FormatAnswers::FIRST));
+    }
+    assert_eq!(
+        FormatAnswers::of_formats(std::iter::empty()),
+        FormatAnswers::one(FormatThrow::Unread)
+    );
+    // Formats of one throw whose batches prefetch apart (lead decision L19 (1)): two answers; a
+    // later format of the first's batches shares the first.
+    let other = FormatAnswer {
+        by_other: true,
+        ..table
+    };
+    let answers = FormatAnswers::of_formats([table, other, table, other]);
+    assert_eq!(answers.answers(), [table, other]);
+    let of_format: Vec<usize> = (0..4).map(|format| answers.answer_of(format)).collect();
+    assert_eq!(of_format, [0, 1, 0, 1]);
+}
+
+// Line RG item X7-2h, lead answer L14: an answer's record set is put in the places before its
+// formats are written, the set entered before taken back first; answers with equal lists share
+// one set, and a call of one set enters it once.
+#[test]
+fn a_record_set_takes_back_what_the_set_before_put() {
+    let places = || vec!['a', 'b', 'c', 'd'];
+    // Answers 0 and 2 have equal lists; place 9 is none of the places.
+    let mut sets = RecordSets::of_answers([
+        vec![(0, 'x'), (2, 'y')],
+        vec![(1, 'z'), (2, 'w'), (9, 'q')],
+        vec![(0, 'x'), (2, 'y')],
+    ]);
+    assert_eq!(sets.sets(), 2);
+    let mut now = places();
+    sets.enter(0, &mut now[..]);
+    assert_eq!(now, ['x', 'b', 'y', 'd']);
+    sets.enter(1, &mut now[..]);
+    assert_eq!(now, ['a', 'z', 'w', 'd']);
+    sets.enter(2, &mut now[..]);
+    assert_eq!(now, ['x', 'b', 'y', 'd']);
+    sets.enter(0, &mut now[..]);
+    assert_eq!(now, ['x', 'b', 'y', 'd']);
+    sets.enter(1, &mut now[..]);
+    assert_eq!(now, ['a', 'z', 'w', 'd']);
+    // A place that one set names twice is taken back to what it held before the set.
+    let mut twice = RecordSets::of_answers([vec![(1, 'x'), (1, 'y')], vec![(3, 'z')]]);
+    let mut now = places();
+    twice.enter(0, &mut now[..]);
+    assert_eq!(now, ['a', 'y', 'c', 'd']);
+    twice.enter(1, &mut now[..]);
+    assert_eq!(now, ['a', 'b', 'c', 'z']);
+    // One set: entered once, as the call's one walk puts its records today.
+    let mut one = RecordSets::of_answers([vec![(1, 'x')]]);
+    let mut now = places();
+    one.enter(FormatAnswers::FIRST, &mut now[..]);
+    one.enter(FormatAnswers::FIRST, &mut now[..]);
+    assert_eq!(now, ['a', 'x', 'c', 'd']);
+    assert!(one.kept.is_empty());
 }

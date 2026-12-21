@@ -1,13 +1,13 @@
 # WebAssembly and Browser
 
-LOSAT runs as WebAssembly in two forms, built from the same code as the native `losat`:
+LOSAT builds two WebAssembly forms from the native `losat` source:
 
-1. **WASI command modules (`losat.wasm`).** The command line for WASI runtimes such as Node.js, in a serial (`wasm32-wasip1`) and a threaded (`wasm32-wasip1-threads`) build. Both are release files on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases).
-2. **The npm package `losat`, for web pages.** It runs `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` in the user's browser, so sequences never leave the user's machine. LOSAT Web runs its searches through this package, and the browser version of [gbdraw](https://github.com/satoshikawato/gbdraw) uses the same WebAssembly engine.
+1. **WASI command modules (`losat.wasm`):** Serial (`wasm32-wasip1`) and threaded (`wasm32-wasip1-threads`) CLI modules for WASI runtimes such as Node.js, on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases).
+2. **Browser npm package `losat`:** Runs `blastn`, `blastp`, `blastx`, `psiblast`, `tblastn`, and `tblastx` locally in the browser (sequences stay on the user's machine); powers LOSAT Web, while browser [gbdraw](https://github.com/satoshikawato/gbdraw) uses the same WebAssembly engine.
 
 ## WASI command modules (`losat.wasm`)
 
-The modules take the same arguments as the native `losat`. The repository's Node.js runners in `LOSAT/tests` give a module what it needs from its host (files, the working directory, the time zone, and memory past 2 GiB):
+Modules take native `losat` arguments; the `LOSAT/tests` Node.js runners pass host files, working directory, time zone, and memory past 2 GiB:
 
 ```bash
 # serial module
@@ -17,40 +17,35 @@ node LOSAT/tests/run_losat_wasi.js losat.wasm blastn -query query.fna -subject s
 node LOSAT/tests/run_losat_wasi_threads.js losat-threads.wasm blastn -query query.fna -subject subject.fna -num_threads 4 -outfmt 6
 ```
 
-[Platforms and WebAssembly](../platforms.md#wasi-losatwasm) lists what a WASI host must pass, the limits of WASI (such as compressed inputs), and other hosts. [Threads, speed and memory](../performance.md#webassembly) compares their speed with the native binary.
+See [Platforms and WebAssembly](../platforms.md#wasi-losatwasm) (what a WASI host must pass, WASI limits such as compressed inputs, other hosts) and [Threads, speed and memory](../performance.md#webassembly) (speed vs native).
 
 ## The npm package `losat`
 
-The package holds two WebAssembly builds of the engine and the TypeScript host that runs them:
+Bundles a TypeScript host with `losat-web-serial.wasm` (1 thread; any browser and Node.js) and `losat-web-threads.wasm` (multi-threaded).
 
-- `losat-web-serial.wasm` runs one thread and works in any browser and in Node.js.
-- `losat-web-threads.wasm` runs a search on several threads. It needs a cross-origin isolated page.
+Searches take CLI `argv` and FASTA sequences (or `-in_pssm`/`-in_msa` files in the run directory), writing byte-for-byte CLI `-outfmt 0`, `6`, and `7`, any requested CLI `-outfmt` (`1` to `5`, `8` to `18`, `20`, or custom-field `6`/`7`), and an HSP record per hit. For `-db` and BLASTN `-filtering_db`, the WebAssembly engine, the npm package, and LOSAT Web read local BLAST databases in place from `EngineRunRequest.files` (`files`); `-remote` and `-entrez_query` are refused.
 
-A search takes an argv, as on the command line, and FASTA sequences that the page gives it. It writes `-outfmt 0`, `6` and `7` byte for byte as the command line does, and an HSP record for each hit. For `-db` and BLASTN `-filtering_db`, the WebAssembly engine and the npm package read BLAST databases from the run's `files` (`EngineRunRequest.files`), while LOSAT Web's browser form refuses both.
-
-`engine.runTool(argv, options)` runs `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker` and `convert2blastmask` with the command line's words on the files of `options.directory`, and gives the exit status, standard output, standard error and the files that the command line writes (for `makeblastdb`, the database files that it leaves in the run's directory, dated in the browser's time zone as the command line dates them in the user's).
+`engine.runTool(argv, options)` runs `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, and `convert2blastmask` on `options.directory`, returning exit status, stdout, stderr, and written files (`makeblastdb` outputs remain in the run directory, dated in the browser's time zone).
 
 ### Getting the package
 
-The package is not on npm. Build it from the repository:
+Not published on npm; build from the repository (Node.js 22.18 or later, Python 3.11 or later, Rust 1.92 with `wasm32-wasip1` and `wasm32-wasip1-threads`):
 
-1. Build the two WebAssembly modules: `python3 web/adapter/tools/build_reactors.py --target-dir <build directory> --output-dir <modules directory>`.
-2. Install the web workspace's dependencies with `npm ci` in `web/`.
-3. In `web/packages/losat`, run `LOSAT_WEB_REACTORS=<modules directory> npm run build`. The package is written to `dist/`; `npm pack` there makes a file you can install.
-
-The build needs Node.js 22.18 or later, Python 3.11 or later, and Rust 1.92 with the `wasm32-wasip1` and `wasm32-wasip1-threads` targets.
+1. `python3 web/adapter/tools/build_reactors.py --target-dir <build directory> --output-dir <modules directory>`
+2. `npm ci` in `web/`
+3. `LOSAT_WEB_REACTORS=<modules directory> npm run build` in `web/packages/losat` (writes `dist/`; `npm pack` creates an installable archive)
 
 ### What a page must do
 
-- **Serve the modules** as `application/wasm`. The host checks their SHA-256 before it runs them.
-- **Isolate the page for threads.** The threaded module needs `SharedArrayBuffer`, which a browser gives only to a cross-origin isolated page. Serve the page and its scripts with:
+- **Serve as `application/wasm`:** Host checks module SHA-256 digests before running.
+- **Isolate for threads:** `losat-web-threads.wasm` needs `SharedArrayBuffer`, requiring cross-origin isolation headers on the page and scripts:
 
   ```text
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   ```
 
-  On a page that is not isolated, a search that asks for more than one thread runs on the serial module with one thread, and `RuntimeInfo.fallbackReason` says why.
-- **Drop the outputs that the engine discards.** When an output cannot be written, the engine tells the host to drop what arrived of it (stream 9). The outputs are the command line's bytes only for a host that does this. `RunOutputReceiver` reports each such signal through its `onDiscard` callback.
+  On a page that is not isolated, a search that asks for more than one thread runs on `losat-web-serial.wasm` with one thread, and `RuntimeInfo.fallbackReason` says why.
+- **Drop discarded outputs:** Failed outputs emit a stream 9 signal (`RunOutputReceiver` `onDiscard` callback); drop prior chunks of that output to preserve CLI byte parity.
 
-The package's [README](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/web/packages/losat/README.md) shows how to start `WasmEngine`, how the outputs arrive, how memory is reserved, and how to call the serial module directly. The [ABI v2 specification](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/web/abi_v2.md) describes the interface between the host and the modules.
+See the package [README](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/web/packages/losat/README.md) (`WasmEngine` startup, output streaming, memory reservation, direct serial calls) and the [ABI v2 specification](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/web/abi_v2.md).

@@ -3,6 +3,7 @@
 // application layer and UI can be built and tested against the EngineGateway contract.
 import { RunOutputWriter, sha256Hex, toProgramDescription } from 'losat';
 import {
+  ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   OUTPUT_FORMATS,
   parseToolDescription,
@@ -36,7 +37,7 @@ import {
 } from 'losat/ports';
 import { optionValue } from '../../domain/argv';
 import { seqdbNames } from '../../domain/list-flags';
-import { customOutfmt, OUTFMT_FLAG, outfmtOption } from '../../domain/output-format';
+import { archiveOutput, customOutfmt, OUTFMT_FLAG, outfmtOption } from '../../domain/output-format';
 import { PROGRAMS } from '../../domain/programs';
 import { isStandardOutputName, runFileName, toolOptionValue } from '../../domain/tool-argv';
 import { WINDOWMASKER_HELP_FLAGS, WINDOWMASKER_VERSION_FLAGS } from '../../domain/tools';
@@ -186,7 +187,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
    */
   async describe(program: ProgramId): Promise<ProgramDescription> {
     const json = (DESCRIBE as Readonly<Record<string, unknown>>)[program];
-    if (json === undefined) return { program, formats: OUTPUT_FORMATS, parameters: [] };
+    if (json === undefined) throw new Error(`unknown program: ${program}`);
     return toProgramDescription(json);
   }
 
@@ -363,7 +364,16 @@ export class FakeEngine implements EngineGateway, ToolEngine {
         return finish(1);
       }
     }
-    if (outFile !== undefined && outFile === logFile) {
+    // blast_formatter's -outfmt 13 and 14 write several files under -out's name, which the engine gives as one ZIP file of
+    // them, `<out>.zip` (`.zip` again while that names the file of -logfile; ABI v2 §5 row 12): here the marker.
+    const formatValue = toolName === 'blast_formatter' ? toolOptionValue(argv, '-outfmt')?.trim() : undefined;
+    if (outFile !== undefined && (formatValue === '13' || formatValue === '14')) {
+      let zipName = `${outFile}.zip`;
+      while (zipName === logFile) zipName = `${zipName}.zip`;
+      await writeFile(zipName, [bodyText]);
+      if (logFile !== undefined) await writeFile(logFile, [logText]);
+      else if (!logLost) await writeStderr(logText);
+    } else if (outFile !== undefined && outFile === logFile) {
       await writeFile(outFile, [bodyText, logText]);
     } else {
       if (outFile !== undefined) await writeFile(outFile, [bodyText]);
@@ -464,6 +474,8 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       const own = ownOutput(request.argv);
       writer.write(own, encoder.encode(`# ${FAKE_MARKER}\n`));
       for (const format of OUTPUT_FORMATS) if (format !== own) writer.discard(format, 'run');
+      // The archive goes too, as the adapter discards it; an own -outfmt 11 is the archive, kept above.
+      if (archiveOutput(request.argv) === ARCHIVE_STREAM) writer.discard(ARCHIVE_STREAM, 'run');
       writer.write(DIAGNOSTICS_STREAM, encoder.encode(`Warning: ${FAKE_MARKER}\n`));
       writer.fail();
       throw withRunOutputFailed(new Error('No sequence input was provided'));
@@ -624,7 +636,11 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     // The output of the argv's -outfmt (a format besides 0, 6 and 7, or 6 or 7 with fields): the
     // rows of outfmt 6, marked.
     const custom = customOutfmt(request.argv);
-    if (custom !== undefined) writer.write(CUSTOM_OUTPUT, encoder.encode(`# ${FAKE_MARKER}\n# ${OUTFMT_FLAG} ${custom}\n${out6.slice(out6.indexOf('\n') + 1)}`));
+    const marked = (value: string) => encoder.encode(`# ${FAKE_MARKER}\n# ${OUTFMT_FLAG} ${value}\n${out6.slice(out6.indexOf('\n') + 1)}`);
+    if (custom !== undefined) writer.write(CUSTOM_OUTPUT, marked(custom));
+    // The run's archive, as the engine writes it beside the outputs (stream 13): what its -outfmt 11 would write. An own
+    // -outfmt 11 is the archive, written above.
+    if (archiveOutput(request.argv) === ARCHIVE_STREAM) writer.write(ARCHIVE_STREAM, marked('11'));
     writer.write(HITS_STREAM, encoder.encode(hits));
     writer.write(DIAGNOSTICS_STREAM, encoder.encode(`Warning: ${FAKE_MARKER}\n`));
   }

@@ -46,6 +46,9 @@ pub struct PsiblastArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1961-1962
     // (`CQueryOptionsArgs`, psiblast_args.cpp:86)
     pub parse_deflines: bool,
+    /// The ids of the search's records under `-parse_deflines`: the library's reading
+    /// (`api::set_id_scope`), carried to blastp's arguments (`into_blastp_args`).
+    pub id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:234-238
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:303-307
     // psiblast's arguments include `CGenericSearchArgs` (psiblast_args.cpp:66-67). The value is
@@ -185,6 +188,10 @@ pub struct PsiblastArgs {
     /// (`pssm::PssmCheckScope`): the call's on the command line; the run's in the first of the
     /// library's query batches, none in the later ones (`api::batches`).
     pub pssm_check: crate::algorithm::psiblast::pssm::PssmCheckScope,
+    /// Where the run's PSSM files go (`PsiblastPssmOptions::run_files`): the file system, but in
+    /// the rerun of a joined archive, which keeps none (`api::archive_rerun::rerun_command`). Not
+    /// a public option.
+    pub(crate) pssm_run_files: crate::report::run_files::RunFiles,
 }
 
 impl PsiblastArgs {
@@ -206,6 +213,7 @@ impl PsiblastArgs {
             show_gis: args.flag("show_gis"),
             html: args.flag("html"),
             parse_deflines: args.flag("parse_deflines"),
+            id_scope: None,
             searchsp: args.given_option("searchsp")?,
             sum_stats: args.given_option("sum_stats")?,
             evalue: args.given_option("evalue")?,
@@ -257,6 +265,7 @@ impl PsiblastArgs {
             batch_scope: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
+            pssm_run_files: Default::default(),
         })
     }
 }
@@ -300,7 +309,7 @@ impl PsiblastArgs {
             show_gis: self.show_gis,
             html: self.html,
             parse_deflines: self.parse_deflines,
-            id_scope: None,
+            id_scope: self.id_scope,
             searchsp: self.searchsp,
             lcase_masking: self.lcase_masking,
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_options.cpp:46-50
@@ -371,7 +380,7 @@ impl PsiblastArgs {
                     }),
                 versions: self.pssm_versions,
                 check_scope: self.pssm_check,
-                run_files: crate::report::run_files::RunFiles::Disk,
+                run_files: self.pssm_run_files,
                 phi_pattern: self.phi_pattern,
                 phi_pattern_bytes: self.phi_pattern_bytes,
             }),

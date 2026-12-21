@@ -710,6 +710,26 @@ fn zero_entries_per_transaction_is_refused() {
     assert!(write(&c, &dir).is_err());
 }
 
+#[test]
+fn leading_and_trailing_gi_only_oids_write_the_pos_and_pot_files() {
+    // A GI-only OID (no key) before the first OID with keys and after the last one: the `.pos`
+    // and `.pot` files are written (only a GI-only OID between two with keys stops the `.pos`).
+    let lead_gi = Content {
+        dbtype: 'p',
+        volumes: vec![("db".to_string(), 3)],
+        oids: vec![
+            (Vec::new(), vec![0]),
+            (text_id("NP_000002", 1), vec![9606]),
+            (Vec::new(), vec![0]),
+        ],
+        ..Default::default()
+    };
+    let lead_dir = TempDir::unique("lmdb-lead-gi-ok");
+    write(&lead_gi, &lead_dir).unwrap();
+    assert!(lead_dir.join("db.pos").exists());
+    assert!(lead_dir.join("db.pot").exists());
+}
+
 // ---- the gate of the makedb-v5 line (scripts/s1_gate.py) -----------------------------------
 
 /// Parse a manifest of `s1_gate.py`: the content and the oracle files (extension, path).

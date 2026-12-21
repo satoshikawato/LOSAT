@@ -44,6 +44,7 @@ jobs:
       pull-requests: read
     outputs:
       relevant: ${{ steps.filter.outputs.relevant }}
+      adapter: ${{ steps.filter.outputs.adapter }}
     steps:
       - id: filter
         env:
@@ -59,11 +60,13 @@ jobs:
             if [ -n "${prs// /}" ]; then
               echo "Open pull request(s) $prs cover branch $REF_NAME: the jobs run in the pull_request run."
               echo "relevant=false" >> "$GITHUB_OUTPUT"
+              echo "adapter=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
           if [ "$EVENT_NAME" != pull_request ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
+            echo "adapter=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Pattern = the former `pull_request: paths:` list, as anchored extended regular
@@ -77,18 +80,31 @@ jobs:
           #   LOSAT/tests/wasi_*.js
           #   LOSAT/tests/outfmt0_manifest.tsv
           #   LOSAT/tests/fixtures/web_v1_*/** (the vectors of the Web API v1 tests)
-          #   LOSAT/tests/compressed/** (the zstd CLI files that web/adapter/tests/inflate.rs reads)
           #   docs/assets/losat-logo*.svg (the README's logos; tests/unit/logo.test.ts reads them)
           #   .github/workflows/web.yml
-          pattern='^(web/.*|LOSAT/src/.*|LOSAT/build\.rs|LOSAT/Cargo\.toml|LOSAT/Cargo\.lock|LOSAT/\.cargo/.*|LOSAT/tests/wasi_[^/]*\.js|LOSAT/tests/outfmt0_manifest\.tsv|LOSAT/tests/fixtures/web_v1_[^/]*/.*|LOSAT/tests/compressed/.*|docs/assets/losat-logo[^/]*\.svg|\.github/workflows/web\.yml)$'
+          pattern='^(web/.*|LOSAT/src/.*|LOSAT/build\.rs|LOSAT/Cargo\.toml|LOSAT/Cargo\.lock|LOSAT/\.cargo/.*|LOSAT/tests/wasi_[^/]*\.js|LOSAT/tests/outfmt0_manifest\.tsv|LOSAT/tests/fixtures/web_v1_[^/]*/.*|docs/assets/losat-logo[^/]*\.svg|\.github/workflows/web\.yml)$'
+          # The adapter job (`adapter`) runs on `pattern` and on LOSAT/tests/**: its tests (web/adapter
+          # src and tests) read files all over LOSAT/tests, from LOSAT/ (strategy_batches.rs,
+          # subject_archive_finds.rs: the rows of tests/fixtures/strategy/cases.tsv and of
+          # tests/db_search_manifest/*.x76.tsv and the files they name, NCBI's outputs in
+          # tests/fixtures/db_search) and from web/adapter (shared_run_files.rs, start_registry.rs:
+          # tests/fasta; inflate.rs: tests/compressed; src: tests/db_search, tests/fixtures/outfmt0,
+          # tests/seqdb, tests/winmask and others). One directory, not a list of its parts that a new
+          # test would outgrow; a change there runs this one job, not the whole set.
+          adapter_inputs='^LOSAT/tests/.*$'
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
           echo "Changed files:"
           printf '%s\n' "$files"
+          relevant=false
           if grep -Eq "$pattern" <<< "$files"; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
+            relevant=true
           fi
+          adapter=$relevant
+          if grep -Eq "$adapter_inputs" <<< "$files"; then
+            adapter=true
+          fi
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+          echo "adapter=$adapter" >> "$GITHUB_OUTPUT"
 
   # The application built with the FakeEngine: its unit tests, lint and build (`npm run check`,
   # in the Chromium job), and the E2E tests in one job per browser. Until 2026-11-12 one job ran
@@ -139,7 +155,7 @@ jobs:
         working-directory: web/app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -176,15 +192,15 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.92.0
-          targets: wasm32-wasip1
+          targets: wasm32-wasip1, wasm32-wasip1-threads
           components: clippy
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - name: Web API v1 tests on wasm32-wasip1
@@ -233,6 +249,12 @@ jobs:
       - name: WASI command line without ABI v1 (clippy)
         working-directory: LOSAT
         run: cargo clippy --locked --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1 -- -D warnings
+      # The threaded Web engine (feature `wasm-threads`, the reactor losat-web-threads.wasm) compiles
+      # items that no other clippy run here or in ci.yml compiles (lib.rs `wasm_guard_cells`, whose
+      # lint error reached dev on 2026-12-11 unseen); the losat-gates skill runs the same command.
+      - name: Threaded Wasm library (clippy)
+        working-directory: LOSAT
+        run: cargo clippy --locked --lib --target wasm32-wasip1-threads --features wasm-threads -- -D warnings
 
   # The engine adapter (web/adapter) over five jobs that run side by side: the build identity
   # with the certified engine builds (plan TD-6) and the index-scan property tests (TD-8) here;
@@ -245,7 +267,7 @@ jobs:
   # nothing was shared between the steps.
   adapter:
     needs: [changes]
-    if: needs.changes.outputs.relevant == 'true'
+    if: needs.changes.outputs.adapter == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -254,14 +276,23 @@ jobs:
         with:
           toolchain: 1.92.0
           targets: wasm32-wasip1, wasm32-wasip1-threads
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          components: clippy, rustfmt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - name: Build identity (plan TD-6)
         run: python3 web/adapter/tools/check_build_identity.py
+      # The adapter crate's own format and lint: ci.yml's `rust lint` and dev-quick.yml run them on
+      # LOSAT/ only, and the clippy steps of `engine-web-api` lint the engine's wasm targets.
+      - name: Adapter format
+        working-directory: web/adapter
+        run: cargo fmt --check
       - name: Adapter tests
         working-directory: web/adapter
         run: cargo test --locked
+      - name: Adapter lint
+        working-directory: web/adapter
+        run: cargo clippy --locked --all-targets -- -D warnings
 
   reactors:
     needs: [changes]
@@ -274,7 +305,7 @@ jobs:
         with:
           toolchain: 1.92.0
           targets: wasm32-wasip1, wasm32-wasip1-threads
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       # build_reactors.py runs the build identity check (plan TD-6) itself before it builds.
@@ -328,7 +359,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -427,7 +458,7 @@ jobs:
         working-directory: web/app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm

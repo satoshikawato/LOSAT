@@ -12,6 +12,7 @@ import { COMPOSITION_MODES, MATRICES, PROTEIN_GAP_COSTS, PROTEIN_WORD_SIZES } fr
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { accent, expectAccent, rgba } from './support/colour';
 import { focused } from './support/live';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
@@ -320,6 +321,54 @@ test('cancel a running search; the next one runs', async ({ page }) => {
   await chooseRun(page, 2);
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-record')).toHaveAttribute('data-subject-retained', 'false');
+});
+
+// Numbers shown in columns or that change in place keep the width of each figure (tabular figures):
+// the records' numbers line up, and the Example line's sizes do not shift.
+test("the records' numbers and the Example line use figures of one width", async ({ page }) => {
+  await openFiles(page, 'query', [{ name: 'q.fa', text: '>q1\nACGT\n>q2\nACGTACGTACGT\n' }]);
+  await showRecords(page, 'query');
+  for (const element of [page.getByTestId('example-line'), page.getByTestId('query-source-0').locator('.record-number').first()]) {
+    expect(await element.evaluate((node) => getComputedStyle(node).fontVariantNumeric)).toBe('tabular-nums');
+  }
+});
+
+// The bar has a 1 px frame and the selection is drawn inside it: the pointer is measured inside the
+// frame too, in the frame's exact width, so the selection starts and ends under the pointer. Measured on
+// the whole box, it began about 1 px to the right of the pointer; measured in the frame's width rounded to
+// whole pixels, on a bar whose width is not a whole number of pixels (as on a zoomed page), its far end
+// was off by up to 0.5 px, here 10 letters.
+test("a drag on the region bar selects the letters under the pointer, in the accent colour", async ({ page }) => {
+  await program(page, 'blastn');
+  await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTT\n');
+  const length = 10_000;
+  await paste(page, 'subject', `>s1\n${'ACGTACGTAC'.repeat(length / 10)}\n`);
+  const bar = page.getByTestId('subject-region-bar');
+  await bar.scrollIntoViewIfNeeded();
+  await bar.evaluate((element) => {
+    element.style.width = '400.4px';
+  });
+  const inner = await bar.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const border = parseFloat(style.borderLeftWidth);
+    return { left: box.left + border, width: box.width - border - parseFloat(style.borderRightWidth), y: box.top + box.height / 2 };
+  });
+  // Firefox and WebKit give the pointer whole pixels: the drag goes between whole pixels.
+  const from = Math.ceil(inner.left) + 3;
+  const to = Math.floor(inner.left + inner.width) - 3;
+  await page.mouse.move(from, inner.y);
+  await page.mouse.down();
+  await page.mouse.move(to, inner.y, { steps: 5 });
+  await page.mouse.up();
+  const selection = bar.locator('.region-selection');
+  const left = await selection.evaluate((element) => element.getBoundingClientRect().left);
+  expect(Math.abs(left - from)).toBeLessThanOrEqual(0.5);
+  const letter = Math.round(1 + ((to - inner.left) / inner.width) * (length - 1));
+  const stop = Number(await page.getByTestId('subject-region-stop').inputValue());
+  expect(Math.abs(stop - letter), `To ${stop}, the letter under the pointer ${letter}`).toBeLessThanOrEqual(1);
+  const fill = await selection.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expectAccent(await rgba(page, fill), await accent(page), 0.4, 'selection');
 });
 
 test('the region of a role with one record: the drag, the fields, the limits and the argv', async ({ page }) => {

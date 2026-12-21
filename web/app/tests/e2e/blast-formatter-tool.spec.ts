@@ -40,11 +40,15 @@ function runNativeBf(
 }
 
 /**
- * SAM (`-outfmt 17`) of the command line without its `@PG` line's `CL:` tag: the command line writes the
- * process's own command line there (NCBI's `CL:`, before `PN:`) and a run of LOSAT Web has none.
+ * SAM (`-outfmt 17`) of the command line with `line` in its `@PG` line's `CL:` tag (NCBI's `CL:`, before `PN:`): the
+ * command line writes the process's own command line there, a run of LOSAT Web `losat blast_formatter` and the run's
+ * words, each followed by one space.
  */
-function withoutSamCommandLine(bytes: Buffer): Buffer {
-  return Buffer.from(bytes.toString('latin1').replace(/^(@PG\t[^\n]*?)\tCL:[^\n]*?(\tPN:)/m, '$1$2'), 'latin1');
+function withSamCommandLine(bytes: Buffer, line: string): Buffer {
+  const text = bytes.toString('latin1');
+  const replaced = text.replace(/^(@PG\t[^\n]*?\tCL:)[^\n]*?(\tPN:)/m, (_match, head: string, tail: string) => `${head}${line}${tail}`);
+  expect(replaced, 'the @PG line of the command line has a CL: tag').not.toBe(text);
+  return Buffer.from(replaced, 'latin1');
 }
 
 function trackNet(page: Page): string[] {
@@ -176,6 +180,33 @@ async function assertLayoutAndHelpTips(page: Page, viewport: { width: number; he
   expect(report.orphanedTips, `orphaned ? help tips at ${viewport.width}px`).toEqual([]);
 }
 
+// The pasted archive is shown in the monospace face of the page's other code (`--mono` was not
+// defined, so the box took the page's Inter).
+test('a pasted ASN.1 archive is shown in a monospace face', async ({ page }) => {
+  await openFormatArchive(page);
+  await page.getByTestId('bf-source-paste').check();
+  const family = await page.getByTestId('bf-archive-paste').evaluate((element) => getComputedStyle(element).fontFamily);
+  expect(family).toMatch(/^ui-monospace,/);
+});
+
+// Code in a sentence (here "Type `-` for standard output") takes the monospace face at the sentence's size.
+test('code in a hint is in the monospace face, at the size of the hint', async ({ page }) => {
+  await openFormatArchive(page);
+  const codes = await page
+    .getByTestId('bf-panel')
+    .locator('code')
+    .evaluateAll((elements) =>
+      elements
+        .filter((element) => element.getClientRects().length > 0)
+        .map((element) => ({ text: element.textContent, family: getComputedStyle(element).fontFamily, size: getComputedStyle(element).fontSize, around: getComputedStyle(element.parentElement!).fontSize })),
+    );
+  expect(codes.length).toBeGreaterThan(0);
+  for (const code of codes) {
+    expect(code.family, code.text!).toMatch(/^ui-monospace,/);
+    expect(code.size, code.text!).toBe(code.around);
+  }
+});
+
 test('Format Archive tab layout, -xmlhelp options, responsive viewports and -rid refusal', async ({ page }) => {
   const external = trackNet(page);
   await openFormatArchive(page);
@@ -236,7 +267,14 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
     const webBytes = await downloadActiveToolOutput(page);
     const native = runNativeBf(['-archive', 'in/bn.asn', '-outfmt', outfmt], BF_DIR);
     expect(native.status).toBe(0);
-    expect(sha256(webBytes), `bn.asn outfmt ${outfmt}`).toBe(sha256(outfmt === '17' ? withoutSamCommandLine(native.stdout) : native.stdout));
+    let expected = native.stdout;
+    if (outfmt === '17') {
+      // The Web's command line (`CL:`) is `losat blast_formatter` and the run's words, as a Web search's SAM.
+      const line = `losat blast_formatter -archive bn.asn -outfmt ${outfmt} `;
+      expect(webBytes.toString('latin1'), 'bn.asn outfmt 17 CL:').toContain(`\tCL:${line}\tPN:`);
+      expected = withSamCommandLine(native.stdout, line);
+    }
+    expect(sha256(webBytes), `bn.asn outfmt ${outfmt}`).toBe(sha256(expected));
   }
 
   // Capture results view screenshot at 1280 px and 390 px if requested.
@@ -331,11 +369,11 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
   await submit(page);
   await waitStatus(page, ++run, 'completed');
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId('format-custom').click();
+  await expect(page.getByTestId('output-format')).toHaveValue('own');
   await expect(page.getByTestId('format-archive-action')).toBeVisible();
   const archiveText = await page.getByTestId('result-output').textContent();
   expect(archiveText).toContain('Blast4-archive');
-  // "Format archive…" beside Export fits a phone's width.
+  // "Format archive…" beside Download fits a phone's width.
   await maybeShot(page, 'bf-outputs-1280.png', DESKTOP_VIEWPORT);
   await page.setViewportSize(MOBILE_VIEWPORT);
   expect(await pageOverflow(page), 'Outputs at 390px').toBeLessThanOrEqual(1);

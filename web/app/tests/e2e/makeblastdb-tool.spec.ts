@@ -1,7 +1,8 @@
 // The makeblastdb main tab (line WW, WW4b2): its form from `-xmlhelp` (the options in its groups, the command beside Run
 // LOSAT, a missing -dbtype marked in its field), the layout at 1280 and 390 px (no horizontal scroll, no "?" alone on a
 // line), a run's made files (each downloads, or all as one tar), "Use as Database (-db)" and "Use as Repeats database
-// (-filtering_db)", which open Search with the database chosen, and a WindowMasker run's mask data handed to -mask_data
+// (-filtering_db)", which open Search with the database chosen ("Use as Database (-db)" in the program chosen when it
+// searches that kind of database, else in BLASTN or BLASTP), and a WindowMasker run's mask data handed to -mask_data
 // ("Use as -mask_data in makeblastdb"), all without a request outside the page's origin.
 //
 // With the real engine (LOSAT_WEB_REACTORS) and the native binary (LOSAT_WEB_NATIVE): a nucleotide version 5 database
@@ -16,7 +17,7 @@
 // windowmasker and makeblastdb make on the same files.
 //
 // LOSAT_E2E_SCREENSHOT_DIR=<dir> saves the screens (empty tab, filled form, finished run, Search after "Use as Database
-// (-db)") at 1280 and 390 px, in the light and the dark colour scheme.
+// (-db)" in BLASTN and in TBLASTN) at 1280 and 390 px, in the light and the dark colour scheme.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -260,12 +261,23 @@ test('makeblastdb run: the files it made, Download all, Use as Database (-db), U
   await expect(page.getByTestId('subject-db-selected')).toContainText('run1/db/mydb');
   await shots(page, 'mk-search-after-use-as-database');
 
+  // TBLASTN searches nucleotide databases: Use as Database (-db) keeps it.
+  await page.getByTestId('program-tblastn').check();
+  await pickRun(page, 1);
+  await page.getByTestId('tool-use-as-database').click();
+  await expect(page.getByTestId('search-panel')).toBeVisible();
+  await expect(page.getByTestId('program-tblastn')).toBeChecked();
+  await expect(page.getByTestId('subject-source-database')).toBeChecked();
+  await expect(page.getByTestId('subject-db-selected')).toContainText('run1/db/mydb');
+  await shots(page, 'mk-search-tblastn-after-use-as-database');
+
   await pickRun(page, 1);
   await page.getByTestId('tool-use-as-repeats-database').click();
   await expect(page.getByTestId('search-panel')).toBeVisible();
   await expect(page.getByTestId('param-filtering_db-selected')).toContainText('run1/db/mydb');
 
-  // A protein database: Use as Database (-db) chooses blastp, and there is no Repeats database button.
+  // A protein database: from BLASTN (Use as Repeats database chose it), Use as Database (-db) chooses blastp, and there is
+  // no Repeats database button; BLASTX, which searches protein databases, stays.
   await openToolTab(page, 'makeblastdb');
   await page.getByTestId('mk-fasta-input').fill('>p1\nMKVLAAGIVGLLLAGCSSHE\n');
   await page.getByTestId('mk-param-dbtype-prot').check();
@@ -274,6 +286,11 @@ test('makeblastdb run: the files it made, Download all, Use as Database (-db), U
   await expect(page.getByTestId('tool-use-as-repeats-database')).toHaveCount(0);
   await page.getByTestId('tool-use-as-database').click();
   await expect(page.getByTestId('program-blastp')).toBeChecked();
+  await expect(page.getByTestId('subject-db-selected')).toContainText('run2/pdb');
+  await page.getByTestId('program-blastx').check();
+  await pickRun(page, 2);
+  await page.getByTestId('tool-use-as-database').click();
+  await expect(page.getByTestId('program-blastx')).toBeChecked();
   await expect(page.getByTestId('subject-db-selected')).toContainText('run2/pdb');
 
   expect(external, 'requests outside the origin').toEqual([]);

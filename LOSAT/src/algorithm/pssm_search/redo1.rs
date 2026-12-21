@@ -7,10 +7,14 @@
 //! scaling factor and the K of the factor-1 PSSM (`PosMatrixInfo::gapped_k`); the report's
 //! footer keeps the file's values (`s_RestoreSearch`).
 //!
-//! The matches are redone in the order of the preliminary hit list, one after the other, at
-//! every thread count: NCBI's one-thread loop, whose early termination test and heap insertions
-//! read the matches before (DECISIONS 13 of line PS). The PSSM that the last adjustment left
-//! stays for the next match, as NCBI's thread-local copy does.
+//! The output is NCBI's one-thread loop's at every thread count: the early termination test and
+//! the heap insertions read the matches before (DECISIONS 13 of line PS), and the PSSM that the
+//! last adjustment left stays for the next match, as NCBI's thread-local copy does. A query's
+//! matches are redone in windows on the search's pool and replayed in the loop's order on the
+//! calling thread (`windows.rs`, where the proof is): the replay runs the test again where an
+//! insertion of the window may have changed it, drops what the test ends (errors included),
+//! reports the first error left, and redoes again, on the loop's matrix, a match that read
+//! another matrix than the loop's. At one thread a window holds one match: the loop itself.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3058-3066
 
@@ -45,6 +49,7 @@ use crate::core::composition_adjustment::redo_alignment::{
 use crate::core::link_hsps::{link_in_place, EvenGapLinkParams, LinkContext, LinkHsp};
 use crate::stats::KarlinParams;
 use crate::utils::matrix::ncbistdaa;
+use crate::utils::threading::SearchPool;
 use crate::utils::x_mapped::X_BYTES;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:676
@@ -94,12 +99,14 @@ pub(crate) struct PssmRedo1<'a> {
     pub(crate) inclusion_ethresh: f64,
     /// psiblast's `-sum_stats true` (`do_link_hsps`), `None` without sum statistics.
     pub(crate) link: Option<RedoLink>,
-    /// Called with the heaps as the redo leaves them (the queries' batch is all of them), before
-    /// they become the final hit lists: the search notes there which subjects the redo's fetches
-    /// read (`blastp::blast_engine::database::ListedSubjects::note_fetched`), and refuses the
-    /// search where one of them has a header that cannot be read.
-    pub(crate) redone: &'a dyn Fn(&[BlastCompoHeap]) -> anyhow::Result<()>,
 }
+
+/// Called with the heaps as the redo leaves them (the queries' batch is all of them), before they
+/// become the final hit lists: the search notes there which subjects the redo's fetches read
+/// (`blastp::blast_engine::database::ListedSubjects::note_fetched`), and refuses the search where
+/// one of them has a header that cannot be read. It runs on the calling thread (`PssmRedo1` is
+/// shared by the threads of the redo, the callback is not).
+pub(crate) type RedoneHeaps<'a> = &'a dyn Fn(&[BlastCompoHeap]) -> anyhow::Result<()>;
 
 /// psiblast's `-sum_stats true` in the redo (`do_link_hsps`): the redone alignments' cutoff and
 /// the linking of `s_HitlistEvaluateAndPurge` in the place of the e-values.
@@ -182,6 +189,13 @@ pub(crate) struct RedoRun<'a> {
     /// RPS-BLAST: what the redo asks of its profile where NCBI's reads leave the data
     /// (`with_profile_reads`).
     profile_reads: Option<&'a dyn TraceReads>,
+    /// psiblast's windows (`windows.rs`): the subject probabilities of the adjustment that left
+    /// `matrix`, `None` where no adjustment did since `windows::RunJobs` last took it (the matrix
+    /// is the one the match found).
+    adjusted: windows::MatrixOf,
+    /// Whether an alignment of the match was redone on the matrix that the match found (before an
+    /// adjustment of its own succeeded); `windows::RunJobs` clears it before each match.
+    read_found: bool,
 }
 
 /// `BlastCompo_Alignment`: an incoming (preliminary) alignment, scaled, or a redone one with its
@@ -315,6 +329,8 @@ impl<'a> RedoRun<'a> {
             bound_check: false,
             bound_exceeded: None,
             profile_reads: None,
+            adjusted: None,
+            read_found: false,
         }
     }
 
@@ -490,7 +506,8 @@ impl<'a> RedoRun<'a> {
 }
 
 impl PssmRedo1<'_> {
-    /// The final hit lists of the queries from their preliminary lists, which it takes.
+    /// The final hit lists of the queries from their preliminary lists, which it takes: each
+    /// query's matches in windows on `pool` (`windows::redo_query`), then `redone` on the heaps.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3093-3110
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3770-3789
@@ -498,40 +515,36 @@ impl PssmRedo1<'_> {
         &self,
         preliminary_hit_lists: &mut [Option<BlastpHitList>],
         compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+        pool: &SearchPool<'_>,
+        redone: RedoneHeaps<'_>,
     ) -> Result<Vec<Option<BlastpHitList>>> {
-        let mut run = self.redo_run();
         let mut heaps: Vec<BlastCompoHeap> = preliminary_hit_lists
             .iter()
             .map(|_| BlastCompoHeap::new(self.hitlist_size, self.inclusion_ethresh))
             .collect();
+        let limits = windows::WindowLimits::of_threads(pool.threads());
+        let mut jobs = windows::RunJobs::new(self, pool);
+        // The matrix of the one-thread loop's run, from one query to the next.
+        let mut carried: windows::MatrixOf = None;
+        let mut window = windows::Window::default();
         for q_idx in 0..preliminary_hit_lists.len() {
             // A list's HSPs as the redo reads them (`s_ResultHspToDistinctAlign`), with its
             // subject and best e-value, in the order of the sorted preliminary hit list.
-            let matches = take_preliminary_matches(
+            let mut matches = take_preliminary_matches(
                 &mut preliminary_hit_lists[q_idx],
                 &mut compact_hit_lists[q_idx],
             );
-            for (oid, best_evalue, hsps) in matches {
-                if hsps.is_empty() {
-                    continue;
-                }
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3532
-                if early_termination(best_evalue, &heaps) {
-                    continue;
-                }
-                let Some((hsp_list, best_score, best_evalue)) =
-                    self.redo_match(&mut run, oid, &hsps)?
-                else {
-                    continue;
-                };
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3705-3720
-                let heap = &mut heaps[q_idx];
-                if heap.would_insert(best_evalue, best_score, oid) {
-                    heap.insert(hsp_list, best_evalue, best_score, oid);
-                }
-            }
+            windows::redo_query(
+                &mut matches,
+                q_idx,
+                &mut heaps,
+                limits,
+                &mut carried,
+                &mut window,
+                &mut jobs,
+            )?;
         }
-        (self.redone)(&heaps)?;
+        redone(&heaps)?;
         Ok(fill_results_from_compo_heaps(self.hitlist_size, &mut heaps))
     }
 
@@ -1132,6 +1145,7 @@ impl RedoMatch<'_> {
                             self.info,
                             &subject_composition.prob,
                         );
+                        run.adjusted = Some(subject_composition.prob);
                         if run.bound_check && run.bound_exceeded.is_none() {
                             let bound: i64 = run
                                 .matrix
@@ -1147,6 +1161,8 @@ impl RedoMatch<'_> {
                     num_adjustments += 1;
                 }
                 if !adjust_search_failed {
+                    // The matrix that the match found, where no adjustment of its own succeeded.
+                    run.read_found |= matrix_adjust_rule == EMatrixAdjustRule::DontAdjustMatrix;
                     let new_align = self.redo_one_alignment(
                         run,
                         &hsps[hsp_index],
@@ -2037,6 +2053,11 @@ fn reap_contained<C: RedoInstance>(redone: &mut Vec<Redone>) {
 // `Blast_RedoOneMatchSmithWaterman` in the place of `Blast_RedoOneMatch` (series PR, item
 // PS11c-3: RPS-BLAST's redo).
 pub(crate) mod smith_waterman;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3398-3399,3447-3449,3735-3738
+// (cited in the module): NCBI splits the loop over the matches between its threads; the windows
+// give the one-thread loop's output at every thread count.
+mod windows;
 
 #[cfg(test)]
 mod frame_tests;

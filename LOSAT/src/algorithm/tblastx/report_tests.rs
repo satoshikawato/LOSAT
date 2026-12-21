@@ -59,7 +59,10 @@ fn rows_keep_the_seqalign_identities_of_their_hsps() {
         &code,
         &placements,
         &[],
-        &placements,
+        (
+            &placements,
+            crate::blastinput::seq_range::KeptSearched::none(),
+        ),
         Default::default,
         None,
     );
@@ -827,33 +830,77 @@ fn only_a_field_list_a_delimiter_and_10_and_20_take_the_shared_writer() {
     }
 }
 
+/// Line RG item X7-2h, review RV2H-1 F2: each format's writer answers alone whether it translates
+/// the found query's rows (`translates_found_rows`): the tables that read the rows and BLAST XML,
+/// XML2 and JSON; not the pairwise and query-anchored reports, a table without a row field, the
+/// organism report, the Seq-annots, the archive (of a `-db` or a `-subject` search) or SAM.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,970-986
 // The tables that read the alignment's rows, where a found query's Bioseq that ends inside a
 // plus-strand HSP throws (probe `x72b/txprobe11` `own.*`: default 6 and 7, `sseq`, `pident`,
 // `nident`, `qseq` throw; `qstart`, `length gaps`, `sframe` and the organism report do not).
 #[test]
-fn the_tables_that_read_the_rows() {
-    for (outfmt, reads) in [
+fn each_formats_writer_says_whether_it_translates_the_found_querys_rows() {
+    for (outfmt, translates) in [
         ("6", true),
         ("7", true),
         ("10", true),
         ("20 qseqid sseqid pident", true),
+        ("6 qseqid sseqid pident", true),
         ("6 qseqid sseqid sseq", true),
         ("6 qseqid sseqid qseq", true),
         ("6 qseqid sseqid nident", true),
         ("6 qseqid sseqid nident qstart", true),
         ("6 qseqid sseqid btop", true),
         ("6 qseqid sseqid positive ppos mismatch", true),
+        ("5", true),
+        ("13", true),
+        ("14", true),
+        ("15", true),
+        ("16", true),
         ("6 qseqid sseqid qstart qend sstart send", false),
         ("6 qseqid sseqid length gaps", false),
         ("6 qseqid sseqid sframe", false),
         ("6 qseqid sseqid stitle slen evalue", false),
         ("18", false),
         ("0", false),
-        ("5", false),
+        ("1", false),
         ("8", false),
+        ("9", false),
         ("11", false),
+        ("17", false),
     ] {
-        assert_eq!(output_format(outfmt).reads_rows(), reads, "{outfmt}");
+        for subject_records in [false, true] {
+            assert_eq!(
+                translates_found_rows(&output_format(outfmt).found_writer(subject_records)),
+                translates,
+                "{outfmt} (-subject {subject_records})"
+            );
+        }
     }
+}
+
+/// Line RG-XT item X7-6: a `-subject` search's finds are read by the subject index, a `-db`
+/// search's by the reported sequence's ordinal id (`FoundIds::of_pair`); none where none is noted.
+#[test]
+fn found_ids_read_a_subject_search_by_subject_index() {
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let mut seen = FoundShown::default();
+    let record = QueryRecordRef {
+        believed: None,
+        local_id: "Query_1",
+        title: b"query one",
+        length: 179,
+        letters: &[],
+    };
+    seen.note_generated((0, 2), Some(record), false);
+    let subjects = FoundIds::of(None, seen.numbered_from(0));
+    assert!(subjects.any());
+    assert_eq!(subjects.of_pair(0, 2).map(FoundBioseq::length), Some(179));
+    assert!(subjects.of_pair(0, 1).is_none());
+    assert!(subjects.of_pair(1, 2).is_none());
+    let database = FoundIds::of(Some(&[5, 9, 2]), seen.numbered_from(0));
+    assert_eq!(database.of_pair(0, 2).map(FoundBioseq::length), Some(179));
+    assert!(database.of_pair(0, 0).is_none());
+    assert!(database.of_pair(0, 3).is_none());
+    assert!(!FoundIds::of(None, FoundShown::default().numbered_from(0)).any());
 }

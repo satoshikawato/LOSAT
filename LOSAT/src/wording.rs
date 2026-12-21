@@ -5,11 +5,15 @@
 //!
 //! This module is the one producer of those words:
 //! - LOSAT's version ([`LOSAT_VERSION`], `LOSAT 0.2.0`, from the crate's version) where NCBI's
-//!   programs write `2.17.0+` alone (an archive's `ident`, SAM's `@PG VN:`, `-version`), and
+//!   programs write `2.17.0+` alone (an archive's `ident`, SAM's `@PG VN:`), and
 //!   [`REPORT_VERSION`] (`(LOSAT 0.2.0)`) where NCBI's follows the program's name: a report's
 //!   header `BLASTP (LOSAT 0.2.0)` (outfmt 0 and 7, `BlastOutput_version`, the JSON and XML2
 //!   `version`), NCBI's `BLASTP 2.17.0+`. The program's name stays first, so readers that take the
 //!   first word as the program keep reading it.
+//! - The first line of `-version` ([`VERSION_LINE_SUFFIX`]): NCBI's line, then
+//!   ` compatible (LOSAT 0.2.0)` (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`, NCBI's
+//!   `blastn: 2.17.0+`), so that tools that read BLAST's version from that line (ABRicate, Prokka)
+//!   read NCBI's number; the Owner, 2026-12-10 「Q-VERLINE=A」.
 //! - The prefixes of the error reports ([`ERROR_PREFIXES`]: `LOSAT engine error:` and the others,
 //!   NCBI's `BLAST engine error:` ...).
 //! - The user-manual footer of the query and options errors ([`USER_MANUAL_FOOTER`]) and the text
@@ -53,10 +57,14 @@
 //!   `Invalid choice selection: NCBI-General::Object-id.str (expected id)`).
 //! - NCBI's version [`NCBI_VERSION`] (`2.17.0+`) as the VisibleString of a binary (BER) archive's
 //!   `ident` (its tag and length byte before it) becomes [`LOSAT_VERSION`] with LOSAT's length byte.
-//!   After a start of line, a tab, `"`, `>`, `:` or a
+//!   As the whole version of the first line of `-version` (`<program>: ` at the start of the line
+//!   before it, white space or the text's end after it: the line's end, or the space that joins
+//!   the lines of a collapsed message) it stays and [`VERSION_LINE_SUFFIX`] follows it
+//!   (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`); followed by [`VERSION_LINE_SUFFIX`] already, it
+//!   is LOSAT's and stays. Otherwise, after a start of line, a tab, `"`, `>`, `:` or a
 //!   space it becomes [`REPORT_VERSION`] when a program's name in capitals (`BLASTP`, `PSITBLASTN`,
-//!   `BLAST`) and a space come before it, and [`LOSAT_VERSION`] otherwise (`blastn: 2.17.0+`,
-//!   `VN:2.17.0+`, `ident "2.17.0+"`, `version 2.17.0+`); rpsbproc's banner
+//!   `BLAST`) and a space come before it, and [`LOSAT_VERSION`] otherwise (`VN:2.17.0+`,
+//!   `ident "2.17.0+"`, `version 2.17.0+`); rpsbproc's banner
 //!   [`RPSBPROC_TITLE`]` v`[`NCBI_RPSBPROC_VERSION`] ends with ` `[`REPORT_VERSION`] instead.
 //! - The version of `-xmlhelp`'s program (`<version>2.17.0</version>` after `<program type="...">`
 //!   and its `<name>`; dustmasker's and segmasker's `1.0.0`, rpsbproc's `0.5.1`) becomes
@@ -119,14 +127,25 @@ macro_rules! report_version {
 pub(crate) use losat_version;
 pub(crate) use report_version;
 
-/// LOSAT's version where NCBI's programs write `2.17.0+` (or their own version) alone: an
-/// archive's or a search strategy's `ident`, SAM's `@PG VN:`, the first line of `-version`
-/// (`blastn: LOSAT 0.2.0`).
+/// LOSAT's version where NCBI's programs write `2.17.0+` alone: an archive's or a search
+/// strategy's `ident`, SAM's `@PG VN:`.
 pub const LOSAT_VERSION: &str = losat_version!();
 
 /// LOSAT's version after a program's name: a report's header `BLASTP (LOSAT 0.2.0)` (NCBI's
 /// `BLASTP 2.17.0+`), which the writers join as `<PROGRAM> <version>`.
 pub const REPORT_VERSION: &str = report_version!();
+
+// No NCBI counterpart: LOSAT's words after NCBI's version on the first line of `-version` (the
+// Owner, 2026-12-10 「Q-VERLINE=A」, docs/decisions/OWNER_DECISIONS.d/2043.md). Tools read BLAST's
+// version from that line and stop when it holds none (ABRicate 1.4.0, Prokka 1.15.6), so the
+// line keeps NCBI's version and names LOSAT after it; the Owner's 2026-11-21 「Q1=B」 had LOSAT's
+// version alone there.
+/// What follows NCBI's version on the first line of `-version` (` compatible (LOSAT 0.2.0)`):
+/// `blastn: 2.17.0+ compatible (LOSAT 0.2.0)` where NCBI's is `blastn: 2.17.0+`, and
+/// `dustmasker: 1.0.0 compatible (LOSAT 0.2.0)` where NCBI's states its own version
+/// (`ncbi_version::print`, `Tool::ncbi_version`; `cleanup-blastdb-volumes.py 1.0 compatible
+/// (LOSAT 0.2.0)`, NCBI's script's `%(prog)s 1.0`).
+pub const VERSION_LINE_SUFFIX: &str = concat!(" compatible ", report_version!());
 
 /// LOSAT's version number (`0.2.0`) where NCBI's `-xmlhelp` writes its program's
 /// (`<version>2.17.0</version>`): the element holds a number, as `-version-full-xml`'s
@@ -576,18 +595,75 @@ const INTERNAL_NAME_STARTS: [u64; 1024] = {
     starts
 };
 
-/// The entry of [`INTERNAL_NAMES`] whose NCBI text starts `text`.
+/// The number of entries of [`INTERNAL_NAMES`].
+const INTERNAL_NAME_COUNT: usize = {
+    let mut count = 0;
+    let mut s = 0;
+    while s < INTERNAL_NAMES.len() {
+        count += INTERNAL_NAMES[s].len();
+        s += 1;
+    }
+    count
+};
+
+/// The entries of [`INTERNAL_NAMES`] as (the first two bytes of the NCBI text, `first * 256 +
+/// second` as in [`INTERNAL_NAME_STARTS`]; the section; the entry in the section), in the order of
+/// those two bytes and, among the entries of one pair, in the table's order: the entries that can
+/// start a text are those of its two bytes, one run of this list.
+static INTERNAL_NAMES_BY_PAIR: [(u16, u16, u16); INTERNAL_NAME_COUNT] = {
+    let mut by_pair = [(0u16, 0u16, 0u16); INTERNAL_NAME_COUNT];
+    let mut placed = 0;
+    let mut s = 0;
+    while s < INTERNAL_NAMES.len() {
+        let mut k = 0;
+        while k < INTERNAL_NAMES[s].len() {
+            let ncbi = INTERNAL_NAMES[s][k].0.as_bytes();
+            let pair = u16::from_be_bytes([ncbi[0], ncbi[1]]);
+            assert!(s <= u16::MAX as usize && k <= u16::MAX as usize);
+            // Placed after every entry of a lower or the same pair: the table's order stays
+            // within a pair.
+            let mut at = placed;
+            while at > 0 && by_pair[at - 1].0 > pair {
+                by_pair[at] = by_pair[at - 1];
+                at -= 1;
+            }
+            by_pair[at] = (pair, s as u16, k as u16);
+            placed += 1;
+            k += 1;
+        }
+        s += 1;
+    }
+    by_pair
+};
+
+/// The entry of [`INTERNAL_NAMES`] whose NCBI text starts `text`: the first in the table's order.
+/// [`maps`] asks at each byte of a post's line, so the bit of the text's first two bytes is read
+/// here and the entries are compared only for a pair that starts one
+/// ([`internal_name_of_pair`]).
+#[inline]
 fn internal_name(text: &[u8]) -> Option<&'static (&'static str, &'static str)> {
     let [first, second, ..] = *text else {
         return None;
     };
-    let bit = first as usize * 256 + second as usize;
+    let pair = u16::from_be_bytes([first, second]);
+    let bit = usize::from(pair);
     if INTERNAL_NAME_STARTS[bit / 64] & (1 << (bit % 64)) == 0 {
         return None;
     }
-    INTERNAL_NAMES
+    internal_name_of_pair(text, pair)
+}
+
+/// [`internal_name`] of a text whose first two bytes are `pair`. Only an entry of those two bytes
+/// can start the text (each NCBI text has two bytes or more, [`INTERNAL_NAME_STARTS`]), so the
+/// entries of that pair are compared, in the table's order ([`INTERNAL_NAMES_BY_PAIR`]), and no
+/// other.
+#[inline(never)]
+fn internal_name_of_pair(text: &[u8], pair: u16) -> Option<&'static (&'static str, &'static str)> {
+    let from = INTERNAL_NAMES_BY_PAIR.partition_point(|&(other, ..)| other < pair);
+    INTERNAL_NAMES_BY_PAIR[from..]
         .iter()
-        .flat_map(|section| section.iter())
+        .take_while(|&&(other, ..)| other == pair)
+        .map(|&(_, s, k)| &INTERNAL_NAMES[usize::from(s)][usize::from(k)])
         .find(|(ncbi, _)| text.starts_with(ncbi.as_bytes()))
 }
 
@@ -851,6 +927,24 @@ pub fn losat_bytes(text: &[u8]) -> Cow<'_, [u8]> {
             i += version.len();
             changed = true;
             continue;
+        }
+        // The first line of `-version`: NCBI's version stays, LOSAT's words follow it; a line
+        // that has them already is LOSAT's.
+        if rest.starts_with(version) && version_line_head(&out) {
+            let after = &rest[version.len()..];
+            let suffix = VERSION_LINE_SUFFIX.as_bytes();
+            if after.starts_with(suffix) {
+                out.extend_from_slice(&rest[..version.len() + suffix.len()]);
+                i += version.len() + suffix.len();
+                continue;
+            }
+            if after.first().is_none_or(u8::is_ascii_whitespace) {
+                out.extend_from_slice(version);
+                out.extend_from_slice(suffix);
+                i += version.len();
+                changed = true;
+                continue;
+            }
         }
         if rest.starts_with(version)
             && matches!(
@@ -1454,6 +1548,20 @@ fn after_program_name(out: &[u8]) -> bool {
         .count();
     let word = &before[before.len() - word..];
     word.iter().any(u8::is_ascii_uppercase) && !word.iter().any(u8::is_ascii_lowercase)
+}
+
+/// Whether `out` ends with the start of the first line of `-version`, `<program>: ` at the start
+/// of a line (`CVersionAPI::Print`, `ncbi_version::print`): a program's name is lower case
+/// letters, digits, `_`, `-` and `.`.
+fn version_line_head(out: &[u8]) -> bool {
+    let Some(before) = out.strip_suffix(b": ") else {
+        return false;
+    };
+    let line = before.rsplit(|&b| b == b'\n').next().unwrap_or(before);
+    !line.is_empty()
+        && line.iter().all(|&b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'.')
+        })
 }
 
 /// The start of the program's element in `-xmlhelp` (`ncbi_xmlhelp`).

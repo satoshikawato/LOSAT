@@ -137,6 +137,12 @@ export interface RunSnapshot {
   readonly number: number;
   readonly program: ProgramId;
   /**
+   * The run's task: the argv's -task, else the engine's default; absent for a program without tasks, and where the engine
+   * could not describe the program when the run was queued. Resolved once, when the run is queued, and read by every name
+   * of the run's files (`exportPrefix`) and by the Results label, so that they all carry the same task (WUX-3).
+   */
+  readonly task?: string;
+  /**
    * The run's name (NCBI's "Job Title"), without the white space around it; absent when
    * none was given. It is never part of the argv.
    */
@@ -199,7 +205,9 @@ export interface RunRecord {
   readonly messages?: MessagePlace;
   /**
    * The IDs that the run's outputs show for its records, where the engine read them from the
-   * deflines (-parse_deflines; line WQA's sweep, D7, 2026-11-19): the names of the records in the results.
+   * deflines (-parse_deflines; line WQA's sweep, D7, 2026-11-19): the names of the records in the results; and the
+   * letters that the outputs show for a subject that the run found as a query, its length in the results (`subjectLength`,
+   * decision D-53-2).
    */
   readonly shownIds?: ShownIds;
   /** What the run did with its WindowMasker counts file. */

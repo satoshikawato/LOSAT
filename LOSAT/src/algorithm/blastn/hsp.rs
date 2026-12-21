@@ -240,7 +240,8 @@ impl BlastnOutputFormat {
             }
             BlastnOutputFormat::CustomTabular(spec) => FoundWriter::Table(Some(spec)),
             BlastnOutputFormat::Seqalign(_) | BlastnOutputFormat::Archive => FoundWriter::Annots,
-            BlastnOutputFormat::Xml | BlastnOutputFormat::Xml2(_) => FoundWriter::Structured,
+            BlastnOutputFormat::Xml => FoundWriter::Xml,
+            BlastnOutputFormat::Xml2(_) => FoundWriter::Structured,
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:90-96
             // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
             // The scope's Bioseq of the subject gives `@SQ LN:` (`SR`) or the target's trailing
@@ -292,15 +293,17 @@ impl BlastnOutputFormat {
     /// sequence (by a generated id, or its own under `-parse_deflines`) beyond
     /// `reads_query_letters`: SAM's SEQ of the target (`SQ` without `SR`), which NCBI reads from
     /// that query's Bioseq, as LOSAT's SAM does (line RG item X7-2b, `sam::add_blastn_sam`).
-    /// Only a database with parsed Seq-ids can hold such a sequence
-    /// (`x_query_drop::Rule::found_queries`; review 2 of X7-1, S2).
+    /// Only a database with parsed Seq-ids (`x_query_drop::Rule::found_queries`; review 2 of X7-1,
+    /// S2), or `-subject` records read under `-parse_deflines` (line RG-XT item X7-6, whose batch
+    /// keeps the letters of the queries found alone: `x_query_drop::BatchQueries::Held`), can hold
+    /// such a sequence.
     pub(crate) fn reads_found_letters(self) -> bool {
         matches!(self, BlastnOutputFormat::Sam(spec) if spec.sequence && !spec.subject_as_reference)
     }
 
     /// Whether the report reads a query's letters after the search (`reads_query_letters`), or,
-    /// where the database can hold a sequence that NCBI's scope finds as a query
-    /// (`found_queries`), that query's letters (`reads_found_letters`): the one rule of the
+    /// where the database or the `-subject` records can hold a sequence that NCBI's scope finds as
+    /// a query (`found_queries`), that query's letters (`reads_found_letters`): the one rule of the
     /// letters that a run keeps for its reports, the query records' (`x_query_drop::Rule::acts`)
     /// and the found queries' Bioseqs' (`report::shown_bioseq::FoundBioseq::letters`, which a run
     /// whose reports read none makes without letters: X7-2b P4-2).
@@ -426,6 +429,25 @@ impl BlastnHsp {
         } else {
             start
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
+    /// How far the HSP's subject range in the subject's record (its reported offsets, lowest
+    /// `min(s_start, s_end)`) lies past its searched offsets (`internal_s_offset_0`): the start of
+    /// the subject's `-subject_loc` interval once `run::shift_to_records` has moved the reported
+    /// offsets to the record, else 0 (`adjust_blastn_offsets` makes the reported offsets from the
+    /// searched ones), also 0 for a pair that `-subject_loc`'s remap keeps at the searched
+    /// coordinates (`Placements::remap_offset`, line WUX item D-59-3). A Bioseq that the rows read
+    /// whole in the subject's place (a found query's, `pairwise::found_rows_into`) is read at the
+    /// searched offsets plus this shift: at the Seq-align's coordinates (line WUX item D-59-1).
+    #[inline]
+    pub fn subject_record_shift(&self) -> usize {
+        let record_start = self.s_start.min(self.s_end);
+        debug_assert!(
+            record_start > self.internal_s_offset_0,
+            "a BLASTN HSP's reported subject start lies before its searched offset"
+        );
+        record_start.saturating_sub(1 + self.internal_s_offset_0)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1126-1129

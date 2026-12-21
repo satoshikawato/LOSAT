@@ -1,0 +1,2 @@
+qaccver,saccver,pident,length,mismatch,gapopen,qstart,qend,sstart,send,evalue,bitscore
+KCPIR7,KCPIR7,100.000,360,0,0,1,360,1,360,0.0,665

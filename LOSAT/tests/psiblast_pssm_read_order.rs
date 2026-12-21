@@ -13,6 +13,9 @@
 
 use std::process::{Command, Stdio};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// `losat psiblast -db tests/db_search/ids/prd_mb -query tests/db_search/ids/prd_q3.faa` with one
@@ -59,7 +62,7 @@ fn merged(name: &str, outfmt: &str) -> String {
             command.env_remove(variable);
         }
     }
-    command.env("HOME", &dir).env("USERPROFILE", &dir);
+    empty_home(&mut command, &dir);
     let status = command.status().expect("run LOSAT CLI");
     let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();

@@ -1,0 +1,23 @@
+wsq: untimed request 15265 rl4sites-c45: 2 CPUs on node 0
+wsq: lease 15265 rl4sites-c45: node 0 CPUs 16,88 (waited 1 s)
+db.x4b2.fail.qok1w12.sw.6 frozen rc 3
+  native1 rc 3 len 0 same True err b'BLAST engine error: Traceback failed\n'
+  native2 rc 3 len 0 same True err b'BLAST engine error: Traceback failed\n'
+  native3 rc 3 len 0 same True err b'BLAST engine error: Traceback failed\n'
+  perturb170 rc 3 len 0 same True err b'BLAST engine error: Traceback failed\n'
+  vgfull rc 3 len 0 same True err b'BLAST engine error: Traceback failed\n'
+  gdb lines 1
+db.x4b2.ev.s.pre20w12.sw.6 frozen rc 0
+  native1 rc 0 len 53 same True err b''
+  native2 rc 0 len 53 same True err b''
+  native3 rc 0 len 53 same True err b''
+  perturb170 rc 0 len 53 same True err b''
+  vgfull rc 0 len 53 same True err b''
+  gdb lines 1
+db.x4b2.ev.s.pre20w12.sw.0 frozen rc 0
+  native1 rc 0 len 2859 same True err b''
+  native2 rc 0 len 2859 same True err b''
+  native3 rc 0 len 2859 same True err b''
+  perturb170 rc 0 len 2859 same True err b''
+  vgfull rc 0 len 2859 same True err b''
+  gdb lines 1

@@ -50,6 +50,9 @@ use std::process::Command;
 
 use crate::closed_pipe::closed_pipe;
 
+mod temp_support;
+use temp_support::empty_home;
+
 /// The input of the kind n4: 6 nucleotide sequences of 300 bases (the input of the frozen run).
 const NUC: &str = include_str!("fixtures/makeblastdb_failure/n4_input.fa");
 
@@ -327,9 +330,9 @@ fn a_full_disk_leaves_the_index_as_ncbi_reads_it() {
         std::fs::write(tmp.join("in.fa"), input).unwrap();
         let command = || {
             let mut command = Command::new("sh");
+            command.current_dir(&tmp);
+            empty_home(&mut command, &tmp);
             command
-                .current_dir(&tmp)
-                .env("HOME", &tmp)
                 .env("TZ", &zone)
                 .env_remove("BLASTDB")
                 .arg("-c")
@@ -438,9 +441,10 @@ fn a_refusal_after_the_failed_diagnostic_stream_keeps_its_words() {
         include_str!("fixtures/asn1/makeblastdb/in/om/x47_failed_parse_minus_wrap.asn"),
     )
     .unwrap();
-    let output = Command::new("sh")
-        .current_dir(&tmp)
-        .env("HOME", &tmp)
+    let mut command = Command::new("sh");
+    command.current_dir(&tmp);
+    empty_home(&mut command, &tmp);
+    let output = command
         .env_remove("BLASTDB")
         .arg("-c")
         .arg("trap '' XFSZ; exec prlimit --fsize=0 -- \"$@\"")

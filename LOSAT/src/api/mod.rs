@@ -180,6 +180,7 @@
 //! - The failures: [`Error`]
 //! - The engine's version: [`VERSION`]
 
+pub(crate) mod archive_rerun;
 mod batches;
 mod describe;
 mod error;
@@ -208,7 +209,7 @@ pub use input::{
     QueryError, Role,
 };
 pub use program::Program;
-pub(crate) use run::search_cuts;
+pub(crate) use run::{report_counts_of, search_cuts};
 pub use run::{
     run, run_collect, run_to_file, HspRecord, Outcome, QueryRounds, QueryStats, Report, Strand,
 };

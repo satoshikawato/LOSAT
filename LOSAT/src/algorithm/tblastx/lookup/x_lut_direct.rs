@@ -348,8 +348,8 @@ pub(super) fn x_build_direct_pooled(
 /// empty).
 pub(crate) fn x_give_back_pooled(table: &mut BlastAaLookupTable) {
     let vectors = XAaVectors {
-        backbone: std::mem::take(&mut table.backbone),
-        overflow: std::mem::take(&mut table.overflow),
+        backbone: std::mem::take(&mut table.backbone).into_vec(),
+        overflow: std::mem::take(&mut table.overflow).into_vec(),
         pv: std::mem::take(&mut table.pv),
         grow: false,
         ..XAaVectors::default()
@@ -363,8 +363,8 @@ pub(crate) fn x_give_back_pooled(table: &mut BlastAaLookupTable) {
 /// [`x_give_back_pooled`] for a table of 16-bit hits (its padding goes with its vectors).
 pub(crate) fn x_give_back_pooled16(table: &mut BlastAaLookupTable<BackboneCell16>) {
     let vectors = XAaVectors {
-        backbone16: std::mem::take(&mut table.backbone),
-        overflow16: std::mem::take(&mut table.overflow),
+        backbone16: std::mem::take(&mut table.backbone).into_vec(),
+        overflow16: std::mem::take(&mut table.overflow).into_vec(),
         pv: std::mem::take(&mut table.pv),
         grow: false,
         ..XAaVectors::default()
@@ -607,8 +607,8 @@ impl XAaSpares {
     /// next block's own build (`x_build_on_block_spare`) takes them.
     pub(crate) fn give(&self, table: BlastAaLookupTable) {
         *x_locked(&self.block) = XAaVectors {
-            backbone: table.backbone,
-            overflow: table.overflow,
+            backbone: table.backbone.into_vec(),
+            overflow: table.overflow.into_vec(),
             pv: table.pv,
             grow: false,
             ..XAaVectors::default()
@@ -620,8 +620,8 @@ impl XAaSpares {
     /// the vectors; the next build of that width clears and fills them to its own sizes).
     pub(crate) fn give16(&self, table: BlastAaLookupTable<BackboneCell16>) {
         *x_locked(&self.block) = XAaVectors {
-            backbone16: table.backbone,
-            overflow16: table.overflow,
+            backbone16: table.backbone.into_vec(),
+            overflow16: table.overflow.into_vec(),
             pv: table.pv,
             grow: false,
             ..XAaVectors::default()
@@ -1431,8 +1431,8 @@ enum XBuilt {
 impl XTableMeta {
     fn table<C: XCell>(self, vectors: XVectors<C>) -> BlastAaLookupTable<C> {
         BlastAaLookupTable {
-            backbone: vectors.backbone,
-            overflow: vectors.overflow,
+            backbone: vectors.backbone.into(),
+            overflow: vectors.overflow.into(),
             pv: vectors.pv,
             frame_bases: self.frame_bases,
             num_contexts: self.num_contexts,
@@ -1505,6 +1505,7 @@ fn x_build_direct_sel(
     }
     let mask = compute_mask(word_length, charsize);
     let backbone_size = compute_backbone_size(word_length, alphabet_size, charsize);
+    let pv_size = x_pv_words(backbone_size, mask);
     let PreparedLookupQuery {
         concat_query,
         lookup_locations,
@@ -1564,7 +1565,7 @@ fn x_build_direct_sel(
         let shared = x_shared_memo(key, backbone_size);
         let built = x_partitioned_passes(
             parts,
-            backbone_size,
+            (backbone_size, pv_size),
             &shared.lists,
             &|first: usize| {
                 x_target_list(
@@ -1653,7 +1654,6 @@ fn x_build_direct_sel(
     }
 
     // Layout: BlastAaLookupFinalize's rule applied to the counts.
-    let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
     let mut overflow_size = 0usize;
     let mut longest_chain: i32 = 0;
     let (mut hits, mut used) = (0u64, 0u64);
@@ -1716,18 +1716,7 @@ fn x_laid_out<C: XVec>(
         ),
         Some(room) => room.x_take_zeroed::<C>(backbone_size, pv_size, overflow_size)?,
     };
-    let mut overflow_cursor = 0usize;
-    for (idx, &count) in counts.iter().enumerate() {
-        if count == 0 {
-            continue;
-        }
-        pv_set(&mut pv, idx);
-        backbone[idx].set_count(count as usize);
-        if count as usize > AA_HITS_PER_CELL {
-            backbone[idx].set_cursor(overflow_cursor);
-            overflow_cursor += count as usize;
-        }
-    }
+    x_layout_pass(&counts, &mut backbone, &mut pv);
 
     // Fill pass: the reference's appends, in the reference's order.
     let mut fill: Vec<u32> = if pooled {
@@ -1735,14 +1724,84 @@ fn x_laid_out<C: XVec>(
     } else {
         vec![0; backbone_size]
     };
-    for idx in 0..backbone_size {
-        let Some(offset_list) = exact_backbone[idx].as_deref() else {
+    x_fill_pass(
+        &exact_backbone,
+        &lists,
+        &counts,
+        &mut backbone,
+        &mut overflow,
+        &mut fill,
+    );
+
+    if pooled {
+        temps.counts = counts;
+        temps.fill = fill;
+        temps.chains = Some(exact_backbone);
+        x_pool_lock(&X_BX_TEMPS).push(temps);
+    }
+    Some(XVectors {
+        backbone,
+        pv,
+        overflow,
+        longest_chain,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:338-358
+/// The layout pass of [`x_laid_out`], BlastAaLookupFinalize's rule applied to `counts` (one per
+/// cell of the backbone): each used cell's presence bit and count and, past `AA_HITS_PER_CELL`
+/// hits, the start of its run in the overflow array. No NCBI counterpart for the form (time only):
+/// a function of its own over the backbone cut to the counts' length, so that a cell takes no
+/// bounds check and the loop's registers do not depend on the rest of the build.
+#[inline(never)]
+fn x_layout_pass<C: XCell>(counts: &[u32], backbone: &mut [C], pv: &mut [u32]) {
+    let backbone = &mut backbone[..counts.len()];
+    // The bits go through NCBI's entries (`x_pv_ncbi_words`).
+    let pv = &mut pv[..x_pv_ncbi_words(counts.len())];
+    let mut overflow_cursor = 0usize;
+    for (idx, (&count, cell)) in counts.iter().zip(backbone.iter_mut()).enumerate() {
+        if count == 0 {
+            continue;
+        }
+        pv_set(pv, idx);
+        cell.set_count(count as usize);
+        if count as usize > AA_HITS_PER_CELL {
+            cell.set_cursor(overflow_cursor);
+            overflow_cursor += count as usize;
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:461-467
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:338-358
+/// The fill pass of [`x_laid_out`]: the reference's appends of the offsets of each cell of
+/// `exact_backbone`, cells ascending, to the cells of its list, written where the layout put them
+/// (`fill` keeps each cell's next position; `counts` tells a cell's own entries from its run of
+/// `overflow`). No NCBI counterpart for the form (time only): a function of its own over the cells
+/// cut to the counts' length, so that a target cell takes one bounds check for its count, its
+/// fill position and itself, and the loop's registers do not depend on the rest of the build.
+#[inline(never)]
+fn x_fill_pass<C: XCell>(
+    exact_backbone: &[Option<LookupChain>],
+    lists: &XLists<'_>,
+    counts: &[u32],
+    backbone: &mut [C],
+    overflow: &mut [C::Hit],
+    fill: &mut [u32],
+) {
+    let cells = counts.len();
+    let (exact_backbone, backbone, fill) = (
+        &exact_backbone[..cells],
+        &mut backbone[..cells],
+        &mut fill[..cells],
+    );
+    for (idx, offset_list) in exact_backbone.iter().enumerate() {
+        let Some(offset_list) = offset_list.as_deref() else {
             continue;
         };
         // query_bias is 0 here (build_lookup_from_prepared passes 0).
         let offsets = lookup_chain_entries(offset_list);
-        let list = lists.get(idx);
-        for &w in list {
+        for &w in lists.get(idx) {
             let w = w as usize;
             let at = fill[w] as usize;
             if counts[w] as usize <= AA_HITS_PER_CELL {
@@ -1757,19 +1816,6 @@ fn x_laid_out<C: XVec>(
             fill[w] += offsets.len() as u32;
         }
     }
-
-    if pooled {
-        temps.counts = counts;
-        temps.fill = fill;
-        temps.chains = Some(exact_backbone);
-        x_pool_lock(&X_BX_TEMPS).push(temps);
-    }
-    Some(XVectors {
-        backbone,
-        pv,
-        overflow,
-        longest_chain,
-    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:461-467 and 283-358 (cited
@@ -1981,7 +2027,7 @@ pub(super) fn x_build_lean_in(
     };
 
     // Layout: BlastAaLookupFinalize's rule applied to the counts, which become the fill cursors.
-    let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
+    let pv_size = x_pv_words(backbone_size, mask);
     let mut overflow_size = 0usize;
     let mut longest_chain: i32 = 0;
     for &count in &counts {
@@ -2009,21 +2055,11 @@ pub(super) fn x_build_lean_in(
         crate::utils::x_mapped::x_unthresholded_capacity(overflow_size, std::mem::size_of::<i32>()),
     );
     overflow.resize(overflow_size, 0);
-    let mut overflow_cursor = 0usize;
-    for (idx, slot) in counts.iter_mut().enumerate() {
-        let count = *slot as usize;
-        if count == 0 {
-            continue;
-        }
-        pv_set(&mut pv, idx);
-        backbone[idx].num_used = count as i32;
-        if count > AA_HITS_PER_CELL {
-            backbone[idx].set_cursor(overflow_cursor);
-            overflow_cursor += count;
-        }
-        // The fill's position in the cell's entries or its run of the overflow.
-        *slot = 0;
-    }
+    // The layout pass of `x_laid_out` (its own function: the loop's registers do not depend on
+    // the rest of this build). A cell's count then tells how many of its entries the fill has
+    // still to write, so the fill's position in the cell's entries or its run of the overflow is
+    // the cell's `num_used` (its whole count) less that.
+    x_layout_pass(&counts, &mut backbone, &mut pv);
 
     // Fill pass: the reference's appends, in the reference's order.
     let mut from = 0usize;
@@ -2032,21 +2068,22 @@ pub(super) fn x_build_lean_in(
         let to = ends[i] as usize;
         for &w in &targets[from..to] {
             let w = w as usize;
-            let at = counts[w] as usize;
-            if backbone[w].num_used as usize <= AA_HITS_PER_CELL {
+            let used = backbone[w].num_used as usize;
+            let at = used - counts[w] as usize;
+            if used <= AA_HITS_PER_CELL {
                 backbone[w].entries[at..at + source.len()].copy_from_slice(source);
             } else {
                 let at = backbone[w].cursor() + at;
                 overflow[at..at + source.len()].copy_from_slice(source);
             }
-            counts[w] += source.len() as u32;
+            counts[w] -= source.len() as u32;
         }
         from = to;
     }
 
     Ok(BlastAaLookupTable {
-        backbone,
-        overflow,
+        backbone: backbone.into(),
+        overflow: overflow.into(),
         pv,
         frame_bases,
         num_contexts: contexts.len(),
@@ -2398,7 +2435,7 @@ fn x_counted_sources(
 ))]
 fn x_partitioned_passes(
     parts: usize,
-    backbone_size: usize,
+    (backbone_size, pv_size): (usize, usize),
     lists: &[std::sync::OnceLock<Box<[u16]>>],
     target_list: &(dyn Fn(usize) -> Box<[u16]> + Sync),
     temps: &mut XBuildTemps,
@@ -2460,7 +2497,6 @@ fn x_partitioned_passes(
     let list = |i: usize| -> &[u16] { lists[cells[i] as usize].get().expect("made in (a)") };
     // (b) The stripes' counts: their overflow sizes, longest counts, hits and used cells.
     let stripe = backbone_size.div_ceil(parts).next_multiple_of(32);
-    let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
     let columns = x_stripe_columns(&mut per_range, backbone_size, stripe, parts);
     let summed: Vec<_> = x_claimed(columns, &|column: Vec<&mut [u32]>| {
         let (mut overflow_size, mut longest_chain) = (0usize, 0i32);

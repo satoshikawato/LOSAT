@@ -147,10 +147,29 @@ pub(crate) struct RpsAux {
     pub(crate) karlin_k: Vec<f64>,
 }
 
+/// The `.aux` text with the white space of the C locale (`isspace`, which the C++ stream's `>>`
+/// skips) made that of `split_ascii_whitespace`, which takes all of it but `\v`: the text
+/// itself when it holds no `\v` (one scan), else a copy with each `\v` a space.
+fn aux_spaced(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.as_bytes().contains(&b'\x0b') {
+        std::borrow::Cow::Owned(text.replace('\x0b', " "))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
 /// Reads the `.aux` text: the tokens separated by any white space, as the C++ stream's `>>`
-/// reads them. `None` when a token is not of its kind or a pair is incomplete (NCBI's stream
-/// then fails and leaves its values at 0).
+/// reads them. `None` when a token of the header is not of its kind or the header is short (NCBI's
+/// stream then fails and leaves its values unset). The pairs (length, K) that follow are read as
+/// NCBI's loop reads them while its stream has not failed: up to the end of the text or the first
+/// token that does not read (a length that is not a number, a K that is not a number, a last
+/// length without its K), where the stream fails and NCBI goes on with the pairs read; only the K
+/// of the profiles the database has are used. Not yet as NCBI: a token of a number followed by
+/// other bytes (`7.5` as a length, `0.05x`), of which NCBI's `>>` reads the number and leaves the
+/// rest for the next read, does not read here.
 pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
+    let text = aux_spaced(text);
     let mut tokens = text.split_ascii_whitespace();
     let matrix = tokens.next()?.to_string();
     let gap_open = tokens.next()?.parse::<i32>().ok()?;
@@ -163,9 +182,10 @@ pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
     }
     let scale = tokens.next()?.parse::<f64>().ok()?;
     let mut karlin_k = Vec::new();
-    while let Some(length) = tokens.next() {
-        length.parse::<i32>().ok()?;
-        let k = tokens.next()?.parse::<f64>().ok()?;
+    while let (Some(Ok(_)), Some(Ok(k))) = (
+        tokens.next().map(str::parse::<i32>),
+        tokens.next().map(str::parse::<f64>),
+    ) {
         karlin_k.push(k);
     }
     Some(RpsAux {
@@ -665,7 +685,12 @@ impl RpsVolumeFiles {
             path.push(extension);
             PathBuf::from(path)
         };
-        let aux_text = std::fs::read(with(".aux"))
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184
+        // opens `.aux` as an input file stream given only its name: the text mode of the platform
+        // (on Windows each `\r\n` read as `\n`, and nothing after a Ctrl-Z; elsewhere the file's
+        // bytes). Only a stream that does not open is this error: a directory, which opens on
+        // Linux and whose read fails, is an `.aux` of no token (`files::read_text_file`).
+        let aux_text = crate::ncbi_app::files::read_text_file(with(".aux"))
             .map_err(|_| RpsOpenError::Ncbi(aux_open_message(&shown())))?;
         let map = |extension: &str| {
             MappedFile::open(&with(extension))
@@ -705,7 +730,7 @@ impl RpsVolumeFiles {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-209
         // An `.aux` of no token leaves the matrix name empty (the stream fails without throwing):
         // the files open, and the batch's score blocks fail (`RpsVolumeFault::NoMatrix`).
-        if aux_text.is_some_and(|text| text.split_ascii_whitespace().next().is_none()) {
+        if aux_text.is_some_and(|text| text.bytes().all(crate::ncbi_str::is_space)) {
             return Err(RpsVolumeFault::NoMatrix);
         }
         let aux = aux_text

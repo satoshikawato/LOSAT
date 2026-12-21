@@ -28,9 +28,12 @@ async function twice(page: Page, what: string, go: (wait: Wait) => Promise<unkno
   }
 }
 
-/** `page.goto(url)`, made once more if its response never comes. */
-export async function navigate(page: Page, url: string): Promise<void> {
-  await twice(page, url, (wait) => page.goto(url, wait));
+/**
+ * `page.goto(url)`, made once more if its response never comes. It waits for the page's `load` unless `waitUntil` says
+ * otherwise (WebKit holds `load` until the code that the page loads after its first paint has come).
+ */
+export async function navigate(page: Page, url: string, waitUntil?: 'load' | 'domcontentloaded'): Promise<void> {
+  await twice(page, url, (wait) => page.goto(url, { ...wait, ...(waitUntil === undefined ? {} : { waitUntil }) }));
 }
 
 /** `page.reload()`, made once more if its response never comes. */

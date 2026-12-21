@@ -651,11 +651,15 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
         ...PROTEIN_SCORING,
       },
       { title: 'Filters and Masking', placement: 'algorithm', fields: [seg, softMasking, lcaseMasking] },
+      // The number of iterations decides what PSI-BLAST does, so it sits in Task Selection under the
+      // Algorithm radios, not in the closed "Algorithm parameters" (one round is an ordinary BLASTP search).
+      // The placement decides where it is drawn; this order is the command line's, -num_iterations
+      // after the scoring and masking options and before the other PSI-BLAST options.
+      { title: 'Task Selection', placement: 'program', fields: [{ flag: '-num_iterations', label: 'Iterations', ...integer }] },
       {
         title: 'PSI-BLAST Parameters',
         placement: 'algorithm',
         fields: [
-          { flag: '-num_iterations', label: 'Iterations', ...integer },
           { flag: '-inclusion_ethresh', label: 'PSI-BLAST threshold', ...decimal },
           { flag: '-pseudocount', label: 'Pseudocount constant', ...integer },
           { flag: '-gap_trigger', label: 'Gap trigger', ...decimal },
@@ -727,6 +731,18 @@ export function programById(id: ProgramId): ProgramDescriptor {
   const program = PROGRAMS.find((p) => p.id === id);
   if (program === undefined) throw new Error(`unknown program: ${id}`);
   return program;
+}
+
+/** The program that a database of each kind is searched with when the program chosen searches the other kind. */
+const DATABASE_PROGRAMS: Readonly<Record<SequenceKind, ProgramId>> = Object.freeze({ nucleotide: 'blastn', protein: 'blastp' });
+
+/**
+ * The program that searches a database of `kind` handed to Search ("Use as Database (-db)" on a makeblastdb run): the
+ * program chosen (`current`) when its subjects are of that kind (PROGRAM_INPUTS), else BLASTN for a nucleotide database
+ * and BLASTP for a protein one.
+ */
+export function programForDatabase(current: ProgramId, kind: SequenceKind): ProgramId {
+  return PROGRAM_INPUTS[current].subject === kind ? current : DATABASE_PROGRAMS[kind];
 }
 
 /** The program's sequence kind for an input role. */

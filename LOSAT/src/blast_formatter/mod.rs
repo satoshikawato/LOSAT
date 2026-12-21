@@ -61,6 +61,7 @@ pub(crate) static TOOL: Tool = Tool {
     refusal_name: PROGRAM,
     help: HELP,
     post_prefix: None,
+    ncbi_version: crate::wording::NCBI_VERSION,
     components: &[],
     help_full: None,
     short_description: None,
@@ -158,6 +159,27 @@ pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>,
         archive_use,
     ));
     (for_logfile, Vec::new())
+}
+
+/// The XInclude format of a `blast_formatter` run with `words` that writes it to a file, with that
+/// file: `Some((13 or 14, -out))` when `-outfmt` reads as outfmt 13 or 14 (`parse_formatting_string`)
+/// and `-out` names a file (neither empty nor `-`, as the report opens it,
+/// `structured::Document::open`), whose name the side files follow (`blast_xml2::FsSideFiles`).
+/// No NCBI counterpart: LOSAT Web gives the files of such a run as one ZIP archive (web/adapter
+/// `tool::ToolFiles`, line WUX's W5-b, 2026-12-15).
+pub(crate) fn xinclude_output<S: AsRef<OsStr>>(words: &[S]) -> Option<(i32, OsString)> {
+    use crate::blastinput::app::{output_format, parse_formatting_string};
+    let (mut outfmt, mut out) = (None, None);
+    crate::ncbi_app::args::scan_argv(TOOL.program, words, |name, value| match name {
+        "outfmt" => outfmt = value.map(OsStr::to_os_string),
+        "out" => out = value.map(OsStr::to_os_string),
+        _ => {}
+    });
+    let number = parse_formatting_string(outfmt?.as_encoded_bytes())
+        .ok()?
+        .number;
+    let out = out.filter(|out| !out.is_empty() && out != "-")?;
+    matches!(number, output_format::JSON | output_format::XML2).then_some((number, out))
 }
 
 /// The command line of a run that formats an archive (`format_archive`), as `PrintFormattedOutput`

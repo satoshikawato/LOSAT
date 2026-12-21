@@ -87,14 +87,6 @@ describe('keptAnswer', () => {
     expect(await answer(visit('/'), { ...TWO, [A]: { '/release.json': '{}' }, ...PIN_A })).toBeUndefined();
   });
 
-  it('tells the page which pinned release it finds, also past the HTTP cache, and nothing when it finds none', async () => {
-    const pin = request(PIN_PATH, { cache: 'no-store' });
-    expect(ruleOf(pin, ORIGIN)).toEqual({ from: 'pin' });
-    expect(await answer(pin, { ...TWO, ...PIN_B })).toBe('b'.repeat(16));
-    expect(await answer(pin, TWO)).toBe('');
-    expect(await answer(pin, { [B]: TWO[B]!, ...PIN_A })).toBe('');
-  });
-
   it('gives a file of the pinned release first, else that of another release, which another tab may still run', async () => {
     expect(await answer(request('/icon.svg'), { ...TWO, ...PIN_B })).toBe('icon b');
     expect(await answer(request('/assets/a.js'), { ...TWO, ...PIN_B })).toBe('a');
@@ -105,6 +97,7 @@ describe('keptAnswer', () => {
   it('looks into no cache that is not a release', async () => {
     const { caches, asked } = fakeCaches({ other: { '/icon.svg': 'other' }, ...PIN_A });
     expect(await keptAnswer(ruleOf(request('/icon.svg'), ORIGIN), caches)).toBeUndefined();
+    expect(await keptAnswer(ruleOf(request(PIN_PATH), ORIGIN), caches)).toBeUndefined();
     expect(asked.filter((entry) => entry.startsWith('other '))).toEqual([]);
   });
 

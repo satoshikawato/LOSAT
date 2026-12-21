@@ -9,8 +9,6 @@ export type ReleaseFailure =
   | 'unsupported'
   /** The browser refuses them to this site: blocked site data, some private windows. */
   | 'blocked'
-  /** The browser stores the files, but its service worker does not find them: a visit opens the site from the network. */
-  | 'unread'
   /** The browser has no space left for the site's files. */
   | 'full'
   /** The browser failed to read or write the files for another reason. */
@@ -50,7 +48,7 @@ export interface ReleasePort {
   hold(): Promise<Outcome>;
   /**
    * The release that a visit opens, also without a network: the pinned one, if it is kept whole and the service worker
-   * runs (it is started if need be) and finds it; undefined when none is pinned.
+   * runs (it is started if need be); undefined when none is.
    */
   pinned(): Promise<Outcome<string | undefined>>;
   /** Starts the service worker if it does not run yet: whether this browser can keep a release at all, before one is offered. */
@@ -61,7 +59,7 @@ export interface ReleasePort {
   toDownload(release: Release): Promise<number>;
   /**
    * Keeps every file of `release`, each checked against its SHA-256 before it is stored, and pins the release: from then
-   * on a visit opens it. On a failure (but 'unread') nothing is pinned and an incomplete release is deleted. Tabs do this in turn. When
+   * on a visit opens it. On a failure nothing is pinned and an incomplete release is deleted. Tabs do this in turn. When
    * the space runs out, the releases that are neither pinned nor in use go at once, and what is missing is stored again.
    */
   keep(release: Release, options?: KeepOptions): Promise<Outcome>;

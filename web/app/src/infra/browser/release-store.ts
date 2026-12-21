@@ -48,8 +48,6 @@ export interface ReleaseLocks {
 
 /** The part of `navigator.serviceWorker` used here. */
 export interface WorkerContainer {
-  /** The worker that answers this page's requests; null in a page that the browser opened past it (a forced reload). */
-  readonly controller: object | null;
   getRegistration(scope: string): Promise<{ readonly active: object | null } | undefined>;
   /** Something that blocks service workers by replacing `register` may resolve with nothing. */
   register(url: string, options: RegistrationOptions): Promise<{ readonly active: object | null } | undefined>;
@@ -121,10 +119,7 @@ export class ReleaseStore implements ReleasePort {
   pinned(): Promise<Outcome<string | undefined>> {
     return this.outcome(async ({ caches, workers }) => {
       const id = await pinnedRelease(caches);
-      if (id !== undefined) {
-        await this.runWorker(workers);
-        await this.workerFindsPin(workers);
-      }
+      if (id !== undefined) await this.runWorker(workers);
       return id;
     });
   }
@@ -161,7 +156,6 @@ export class ReleaseStore implements ReleasePort {
         signal?.throwIfAborted();
         await this.pin(caches, release.id);
       });
-      await this.workerFindsPin(workers);
     }, signal);
   }
 
@@ -184,7 +178,7 @@ export class ReleaseStore implements ReleasePort {
 
   /** Under WORK_LOCK: from now on a visit opens the release `id`. */
   private async pin(caches: CacheStorage, id: string): Promise<void> {
-    await (await caches.open(PIN_CACHE)).put(PIN_PATH, newPin({ id, at: this.deps.now() }));
+    await (await cacheToFill(caches, PIN_CACHE)).put(PIN_PATH, newPin({ id, at: this.deps.now() }));
   }
 
   /** Under WORK_LOCK: deletes the releases that are neither pinned nor in use by a tab, but not `filling`; whether it deleted one. */
@@ -234,19 +228,6 @@ export class ReleaseStore implements ReleasePort {
     await Promise.race([workers.ready, late]).finally(() => clearTimeout(timer));
   }
 
-  /**
-   * Sees that the service worker finds the pinned release, so that a visit opens it. In a private session of WebKit it
-   * does not once a changed sw.js has taken over: the pin's entry is gone, a new one is not kept although `put` succeeds,
-   * and every visit opens the newest release from the network (a probe, 2026-12-21). A page without a worker cannot ask,
-   * and what is kept there holds for the next visit.
-   */
-  private async workerFindsPin(workers: WorkerContainer): Promise<void> {
-    if (workers.controller === null) return;
-    // Any release: another tab may have moved the pin just now. An answer of the site is not an id.
-    const found = await this.request(PIN_PATH, 'no-store', undefined, async (response) => /^[0-9a-f]{16}$/.test(await response.text())).catch(() => false);
-    if (!found) throw new Failure('unread');
-  }
-
   /** Stores `release` whole; deletes what it stored when that fails. */
   private async fill(browser: ReleaseBrowser, release: Release, signal: AbortSignal | undefined, onProgress: KeepOptions['onProgress']): Promise<void> {
     const { caches } = browser;
@@ -273,7 +254,7 @@ export class ReleaseStore implements ReleasePort {
     progress: { bytes: number; total: number },
     onProgress: KeepOptions['onProgress'],
   ): Promise<void> {
-    const cache = await caches.open(releaseCacheName(release.id));
+    const cache = await cacheToFill(caches, releaseCacheName(release.id));
     const downloads: ReleaseFile[] = [];
     for (const { file, from } of await missingFiles(caches, release)) {
       signal?.throwIfAborted();
@@ -351,6 +332,18 @@ export class ReleaseStore implements ReleasePort {
 
 async function isKept(caches: CacheStorage, id: string): Promise<boolean> {
   return (await keptList(caches, id)) !== undefined;
+}
+
+/**
+ * The cache `cacheName`, to store files in. One without files is made anew: a private window of WebKit empties the site's
+ * caches some seconds after its last tab is closed, and from then on drops every file that is stored under a path that
+ * the cache had, though `put` succeeds (CacheStorageCache::close and the store in memory; probed 2026-12-21).
+ */
+async function cacheToFill(caches: CacheStorage, cacheName: string): Promise<Cache> {
+  const cache = await caches.open(cacheName);
+  if ((await cache.keys()).length > 0) return cache;
+  await caches.delete(cacheName);
+  return caches.open(cacheName);
 }
 
 /**

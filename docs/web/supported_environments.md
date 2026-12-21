@@ -10,6 +10,7 @@ Every browser test of LOSAT Web, with the real search engine, ran on 2026-12-21 
 | | | Microsoft Edge | 159.0.4402.55 | 456 | 38 |
 | | | Firefox | 159.0 | 442 | 52 |
 | macOS 15.8.3 | arm64 (Apple silicon) | WebKit | 27.2 | 430 | 64 |
+| | | Chromium | 159.0.8154.6 | 456 | 38 |
 | Ubuntu 24.04 | x64 | Chromium | 159.0.8154.6 | 457 | 37 |
 | | | Firefox | 159.0 | 442 | 52 |
 | | | WebKit | 27.2 | 430 | 64 |
@@ -21,7 +22,7 @@ Playwright's WebKit is not Safari.
 
 - Searches through the page gave the bytes of the `losat` command, built from the same commit for the same system, at 1 to 32
   threads; so did searches whose engine memory was above 2 GiB.
-- In a normal window (a profile on disk), a search ran on several threads and its results were kept on disk.
+- In a normal window (a profile on disk), a search asked to use 3 or 4 threads ran on them, and its results were kept on disk.
 - In a private window of Firefox and WebKit, and where the browser refuses storage to the site, results were kept in memory, and the
   page said so. A private window of Chromium and Edge kept them on disk.
 - The page fits its window from 320 to 1280 px wide.

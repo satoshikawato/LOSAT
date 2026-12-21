@@ -153,7 +153,7 @@ def _extract_targets(prose: str) -> list[str]:
 def _check_forbidden(label: str, number: int, prose: str, problems: list[str]) -> None:
     cleaned = ATTR_URL.sub("", re.sub(r"\]\([^)]*\)", "]", prose))
     for word in FORBIDDEN.findall(cleaned):
-        problems.append(f"{label}:{number}: says '{word}' (use 'check', 'Supported' or 'Not yet supported')")
+        problems.append(f"{label}:{number}: says '{word}' (use 'check')")
 
 
 def _code_spans(line: str) -> list[str]:

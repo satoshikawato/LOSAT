@@ -468,19 +468,14 @@ test("the options form: the engine's defaults are not written; tasks, templates 
   expect((await result(page, 1, 7)).command).toMatch(
     commandPattern('losat tblastx -query ', { source: madeName(1, 'tblastx', 'query') }, ' -subject ', { source: madeName(1, 'tblastx', 'subject') }, ' -db_gencode 11 -outfmt 7'),
   );
-  // Supported runs show no badge, while keeping approved-exception notices in Run details;
-  // FakeEngine marks runs "Development build".
+  // Run details name the approved difference from NCBI of a local subject's genetic code; the FakeEngine build marks
+  // the run "Development build" instead.
   await chooseRun(page, 1);
-  const badge = page.getByTestId('results-summary').getByTestId('verification-badge');
   if (BUILD_HAS_ENGINE) {
-    if ((await badge.count()) > 0) {
-      await expect(badge).toHaveText('Not yet supported');
-      await expect(badge).toHaveAttribute('title', /Approved exception: LOSAT translates the local subjects with -db_gencode 11\./);
-    }
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('verification-exception')).toContainText('-db_gencode 11');
+    await expect(page.getByTestId('approved-difference')).toContainText('-db_gencode 11');
   } else {
-    await expect(badge).toHaveText('Development build');
+    await expect(page.getByTestId('results-summary').getByTestId('development-build')).toHaveText('Development build');
   }
   await page.getByTestId('tab-search').click();
 

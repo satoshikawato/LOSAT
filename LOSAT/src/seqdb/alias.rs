@@ -305,10 +305,19 @@ fn delete_trailing_path_separator(path: &[u8]) -> &[u8] {
 // link's target too (`CDirEntry::LookupLink`).
 /// `CDirEntry::NormalizePath` of `path` with `eFollowLinks`.
 fn normalize_path(path: &[u8]) -> Vec<u8> {
-    if path.is_empty() {
-        return Vec::new();
-    }
+    normalize_path_settled(path).0
+}
+
+/// [`normalize_path`] of `path`, and whether the result is settled: `normalize_path` gives it back
+/// unchanged while the files stay as they are. That holds outside Windows when every link was
+/// followed to its end (the depth limit not reached): each component of the result was read as no
+/// link under the same leading path, and a `.` or `..` is left only where a second pass leaves it
+/// too, so a second pass reads the same components and keeps them all.
+fn normalize_path_settled(path: &[u8]) -> (Vec<u8>, bool) {
     let windows = cfg!(windows);
+    if path.is_empty() {
+        return (Vec::new(), !windows);
+    }
     let sep = SEPARATOR;
     let disk_separator = b':';
     let has_disk = |piece: &[u8]| piece.contains(&disk_separator);
@@ -324,7 +333,7 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
         delete_trailing_path_separator(path).to_vec()
     };
     if current.is_empty() {
-        return vec![sep];
+        return (vec![sep], !windows);
     }
     if windows {
         for byte in &mut current {
@@ -419,11 +428,12 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
         head.push(next);
     }
 
+    let settled = !windows && follow_links;
     if head.is_empty() || (head.len() == 2 && head[0].as_slice() == b"." && head[1].is_empty()) {
-        return b".".to_vec();
+        return (b".".to_vec(), settled);
     }
     if head.len() == 1 && head[0].is_empty() {
-        return vec![sep];
+        return (vec![sep], settled);
     }
     if windows
         && has_disk(&head[0])
@@ -432,9 +442,9 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
     {
         let mut root = head[0].clone();
         root.push(sep);
-        return root;
+        return (root, settled);
     }
-    head.join(&sep)
+    (head.join(&sep), settled)
 }
 
 /// The separator of the directories of a search path: `s_GetPathSplitter`
@@ -1374,6 +1384,10 @@ struct Resolver<'a, 'r> {
     /// The alias file that the run writes before it opens the database, which the resolution
     /// finds and reads as its bytes (`resolve_in_recording`); `None` on the engine's path.
     written: Option<&'a WrittenAlias<'a>>,
+    /// A directory that [`normalize_path`] gives back unchanged ([`normalize_path_settled`]): the
+    /// normalised directory of the name being expanded (`resolve_in_recording`), so that
+    /// `normal_name` takes the volumes there without normalising the directory a second time.
+    settled_dir: Option<Vec<u8>>,
 }
 
 /// Where the volumes that an alias file names are looked for.
@@ -1465,7 +1479,11 @@ impl Resolver<'_, '_> {
         if self.search.is_none() {
             return base.to_vec();
         }
-        let mut name = normalize_path(dir_name(base));
+        let dir = dir_name(base);
+        let mut name = match &self.settled_dir {
+            Some(settled) if settled.as_slice() == dir => dir.to_vec(),
+            _ => normalize_path(dir),
+        };
         name.push(SEPARATOR);
         name.extend_from_slice(base_name(base));
         name
@@ -2007,11 +2025,15 @@ pub(super) fn resolve_in_recording(
         record,
         display_dir: None,
         written,
+        settled_dir: None,
     };
 
     // Every name is resolved before any is expanded; the first one not found
     // is the error.
     let mut resolved_names = Vec::with_capacity(names.len());
+    // The length of the directory of each resolved name, where it is settled
+    // (`Resolver::settled_dir`).
+    let mut settled_dirs = Vec::with_capacity(names.len());
     let names: Vec<Vec<u8>> = names.into_iter().map(fix_delimiters).collect();
     for name in &names {
         // `db_path` is the name with the extension of an alias file, and
@@ -2031,7 +2053,8 @@ pub(super) fn resolve_in_recording(
         // file; its directory is normalised and its base name loses the extension.
         let resolved_path = resolver.alias_path(&resolved);
         let resolved_path = path_bytes(&resolved_path);
-        let mut resolved_name = normalize_path(dir_name(&resolved_path));
+        let (mut resolved_name, settled) = normalize_path_settled(dir_name(&resolved_path));
+        settled_dirs.push(settled.then_some(resolved_name.len()));
         resolved_name.push(SEPARATOR);
         resolved_name.extend_from_slice(remove_extn(base_name(&resolved_path)));
         resolved_names.push(resolved_name);
@@ -2049,10 +2072,11 @@ pub(super) fn resolve_in_recording(
     // The top node is named "-" (seqdbalias.cpp:106, 127). One `expand` per
     // name: each has its own `m_SkipLocal`, and `expand` keeps no state from
     // one entry to the next but the node's volume list, which `push_unique` joins.
-    for (name, resolved) in names.into_iter().zip(&resolved_names) {
+    for ((name, resolved), settled) in names.into_iter().zip(&resolved_names).zip(settled_dirs) {
         let (db_dir, entry) = top_entry(resolved, common);
         let skip_local = name.contains(&SEPARATOR);
         let mut own = AliasNode::default();
+        resolver.settled_dir = settled.map(|len| resolved[..len].to_vec());
         resolver.expand(&mut own, db_dir, b"-", &[entry.to_vec()], skip_local)?;
         if opened_alone && expands_as_alone(resolved, db_dir, entry) {
             alone.0.insert(name, own.clone());
@@ -2186,6 +2210,7 @@ fn resolve_one_found<T>(
         record: None,
         display_dir,
         written: None,
+        settled_dir: None,
     };
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).
@@ -4621,3 +4646,7 @@ pub(super) fn test_split_quoted(dbname: &[u8], keep_quote: bool) -> Vec<&[u8]> {
 #[cfg(test)]
 #[path = "alias_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "alias_settled_tests.rs"]
+mod settled_tests;

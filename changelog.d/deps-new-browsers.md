@@ -1,2 +1,2 @@
-- LOSAT Web: on a phone, the line under the taxonomy ID box and an Example set's row no longer jump up beside their button
-  while saved data is deleted or looked up, where the shorter words fit there and the answer's did not.
+- LOSAT Web: an Example set's words, and the list of sets, stay in place while a set is looked up, opened, saved or
+  deleted; the words under the taxonomy ID box stay in place on a phone while saved counts are looked up or deleted.

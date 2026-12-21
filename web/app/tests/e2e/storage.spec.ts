@@ -3,7 +3,6 @@
 // quota that runs out. Each test uses its own Chromium profile on disk (support/profile.ts)
 // and the Chrome DevTools Protocol to freeze a tab and to set the quota.
 import { readFile } from 'node:fs/promises';
-import { FULL_QUOTA } from './harness/protocol';
 import {
   expectResult,
   heldSessionLocks,
@@ -152,11 +151,24 @@ test('a run that runs out of storage fails with the reason; earlier results stay
 }) => {
   const page = await openApp(profile.context);
   await runSearch(page, 1);
-  await setQuota(page, FULL_QUOTA);
+  // Room for the run's own files, which it opens before it starts, and not for its results: under a smaller quota (1 byte)
+  // the run fails while it prepares, and no write is refused.
+  const usage = await page.evaluate(async () => (await navigator.storage.estimate()).usage ?? 0);
+  await setQuota(page, usage + 64 * 1024);
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (globalThis as unknown as { __statuses: string[] }).__statuses = seen;
+    new MutationObserver(() => {
+      const status = document.querySelector('[data-testid="run-2-option"]')?.getAttribute('data-status');
+      if (status != null && seen[seen.length - 1] !== status) seen.push(status);
+    }).observe(document, { subtree: true, childList: true, attributes: true });
+  });
   try {
     await startSearch(page);
     await expect(page.getByTestId('run-2-option')).toHaveAttribute('data-status', 'failed');
     expect(await runMessage(page, 2)).toContain('Not enough temporary storage for the results of this run');
+    // The search ran: what the storage refused is the write of its results.
+    expect(await page.evaluate(() => (globalThis as unknown as { __statuses: string[] }).__statuses)).toContain('running');
 
     await expectResult(page, 1);
     const download = page.waitForEvent('download');

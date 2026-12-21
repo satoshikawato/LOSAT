@@ -587,8 +587,9 @@ test('an ID typed before the storage opens: the line looks for saved counts, and
   expect(site.ranges).toHaveLength(backend === 'opfs' ? 1 : 0);
 });
 
-// Two phone widths: "Deleting the saved counts…" fits beside Continue at 412 px in every browser, and at 390 px in Firefox
-// 162 only (by 0.2 px of its 308 px line; in Chromium it is 1.2 px too wide). It went up there from the part's own row.
+// Two phone widths: "Deleting the saved counts…" fits beside Continue at 412 px in Chromium and Firefox, and at 390 px in
+// Firefox 162 only (by 0.2 px of its 308 px line; in Chromium it is 1.2 px too wide). It went up there from the part's own
+// row.
 for (const width of [390, 412]) {
   test(`Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile (${width} px)`, async ({ page }) => {
     const site = await stubSite(page);

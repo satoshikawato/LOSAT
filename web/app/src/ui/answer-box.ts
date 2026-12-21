@@ -14,16 +14,21 @@ export function answerHeight(line: Element): number {
   return Math.max(0, ...answerItems(line).map((child) => child.getBoundingClientRect().bottom - top));
 }
 
-/** The items of a line's answer: its button, its sentence and what follows it, without the messages. */
+/**
+ * The items of a line's answer: its button, its sentence and what follows it, without the messages. A child that has no
+ * box of its own (`display: contents`, an Example set's words and links) stands for the items in it.
+ */
 function answerItems(line: Element): Element[] {
-  return [...line.children].filter((child) => !child.matches('.error, .muted'));
+  return [...line.children]
+    .flatMap((child) => (getComputedStyle(child).display === 'contents' ? [...child.children] : [child]))
+    .filter((child) => !child.matches('.error, .muted'));
 }
 
 /**
  * Whether the line's sentence, its second item, has wrapped to a row under the button, its first. The words of a line
  * that waits are shorter than its answer's: at the widths where they fit beside the button and the answer does not (a
- * counts line whose Delete runs, in Chromium 160: pages of 392 to 465 px, most phones), the sentence went up beside the
- * button and came back down at the next answer.
+ * counts line whose Delete runs, in Chromium 160: pages of 392 to 465 px), the sentence went up beside the button and came
+ * back down at the next answer.
  */
 function sentenceWrapped(line: Element): boolean {
   const [button, sentence] = answerItems(line);
@@ -32,26 +37,34 @@ function sentenceWrapped(line: Element): boolean {
 }
 
 /**
- * The box of a line's last drawn answer: its height, whether its sentence had a row of its own under the button
+ * The box of a line's last drawn answer: its height and width, whether its sentence had a row of its own under the button
  * (`ownRow`, the class that keeps it there), and the width of the page it was laid out at. The box holds only at that
- * width: a line's rows wrap with the page (at 390 px the saved 16S set's row is three rows, 86 px; at 1280 px one,
+ * page width: a line's rows wrap with the page (at 390 px the saved 16S set's row is three rows, 86 px; at 1280 px one,
  * 34 px), so a page that turned or was resized while the line waited kept a blank band under its words until the answer
  * (review r4 L2 of #2023).
  */
 export interface AnswerBox {
   readonly height: number;
-  readonly ownRow: boolean;
   readonly width: number;
+  readonly ownRow: boolean;
+  readonly page: number;
 }
 
 /**
- * The line's answer box now, taken as the line leaves its answer (answerHeight). The page's width is read now too: the
- * kept one follows a resize only when its event comes, after the layout.
+ * The line's box now, taken as the line leaves its answer (answerHeight). A line that goes through several states before
+ * its next answer passes the box it kept so far, `before`, and gets one that holds both. The page's width is read now
+ * too: the kept one follows a resize only when its event comes, after the layout.
  */
-export function answerBox(line: Element): AnswerBox {
+export function answerBox(line: Element, before?: AnswerBox): AnswerBox {
   const page = pageWidth();
   page.value = layoutWidth();
-  return { height: answerHeight(line), ownRow: sentenceWrapped(line), width: page.value };
+  const held = heldBox(before);
+  return {
+    height: Math.max(answerHeight(line), held?.height ?? 0),
+    width: Math.max(line.getBoundingClientRect().width, held?.width ?? 0),
+    ownRow: sentenceWrapped(line) || held?.ownRow === true,
+    page: page.value,
+  };
 }
 
 /**
@@ -60,7 +73,7 @@ export function answerBox(line: Element): AnswerBox {
  * again. Read in a render or a computed, it follows the page's width.
  */
 export function heldBox(box: AnswerBox | undefined): AnswerBox | undefined {
-  return box !== undefined && box.width === pageWidth().value ? box : undefined;
+  return box !== undefined && box.page === pageWidth().value ? box : undefined;
 }
 
 /**

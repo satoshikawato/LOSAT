@@ -638,10 +638,22 @@ input[type='radio'] {
 .example-sets li {
   display: flex;
   flex-wrap: wrap;
-  /* The height a row keeps while its Delete runs (ExampleLine.vue, keptBox) stays below its rows, as in .counts-line. */
+  /* The height a row keeps while it waits for its next answer (ExampleLine.vue, kept) stays below its rows, as in
+     .counts-line. */
   align-content: flex-start;
   align-items: baseline;
   gap: 4px 10px;
+}
+
+/* A set's words and links are items of its row, beside its button. */
+.example-answer {
+  display: contents;
+}
+
+/* A link (24 px high, button.link) does not lower the words of its row: they stay where they are as Cancel, or Save and
+   Delete, come and go. */
+.example-answer > .link {
+  margin-top: -4px;
 }
 
 .example-line > .error,
@@ -1507,11 +1519,18 @@ details > summary {
   margin: 0;
 }
 
-/* A counts line or an Example set's row that waits for its next answer keeps its sentence on the row under the button
-   where the last answer had it (answer-box.ts, sentenceWrapped). */
+/* A counts line or an Example set's row that waits for its next answer keeps its sentence, and the links after it, on
+   the row under the button where the last answer had it (answer-box.ts, sentenceWrapped). */
 .counts-line > .own-row,
 .example-sets li > .own-row {
   flex-basis: 100%;
+}
+
+.example-sets li > .own-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: inherit;
 }
 
 /* While the storage looks a typed ID up, the button of the line's last answer (Download or Continue) is not offered but

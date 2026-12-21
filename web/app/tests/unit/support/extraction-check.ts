@@ -9,17 +9,18 @@ import type { InputRole, ProgramId } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
 import type { CandidateSource, ExtractOptions } from '../../../src/application/candidates';
 import type { SearchRequest } from '../../../src/application/coordinator';
+import { headingTitle } from '../../../src/domain/outfmt0';
 import { reverseComplement, translate } from './genetic-code';
 import type { engineSession } from './node-engine';
 
 export type EngineSession = ReturnType<typeof engineSession>;
 
-/** An HSP's row of outfmt 6 with these fields, for the CLI's own coordinates and aligned letters, and its subject's title. */
+/** An HSP's row of outfmt 6 with these fields, for the CLI's own coordinates and aligned letters, and its subject's title in a database. */
 const FIELDS = '6 qstart qend sstart send qframe sframe qseq sseq stitle';
 interface Row {
   readonly query: Side;
   readonly subject: Side;
-  /** Empty for a record without a title. */
+  /** The subject's definition as the results show it, with its ID or without; empty for a record without a title. */
   readonly title: string;
 }
 interface Side {
@@ -61,13 +62,22 @@ export const TRANSLATED: Readonly<Record<ProgramId, readonly InputRole[]>> = { b
 export async function searched(session: EngineSession, request: Omit<SearchRequest, 'requestedThreads' | 'extra'>, letters: RecordLetters): Promise<Searched> {
   const { snapshot } = await session.search({ ...request, extra: ['-outfmt', FIELDS] });
   const output = new TextDecoder().decode(await session.data.readOutput(snapshot.runId, 4));
+  const hsps = await session.data.readHits(snapshot.runId);
+  const sources = await session.sources(snapshot.runId);
+  // PSI-BLAST ends a round with an empty line, and with a line of words where it found nothing new.
+  const rows = output.split('\n').filter((line) => line.includes('\t')).map(rowOf);
+  if (request.database === undefined) {
+    // stitle is N/A for every subject here. The heading of outfmt 0 has the title, on lines that end with the space before the
+    // next word, or words of its own for a protein without one.
+    for (const [i, { out0_subject: range }] of hsps.entries()) {
+      const heading = new TextDecoder().decode(await session.data.readOutputRange(snapshot.runId, 0, ...range!));
+      rows[i] = { ...rows[i]!, title: headingTitle(heading).replaceAll('\n', '').replace(/(?:^| )unnamed protein product$/, '') };
+    }
+  }
   const code = (flag: string) => Number(request.parameters.find(([option]) => option === flag)?.[1] ?? 1);
   return {
     ...{ session, program: request.program, letters },
-    hsps: await session.data.readHits(snapshot.runId),
-    // PSI-BLAST ends a round with an empty line, and with a line of words where it found nothing new.
-    rows: output.split('\n').filter((line) => line.includes('\t')).map(rowOf),
-    sources: await session.sources(snapshot.runId),
+    ...{ hsps, rows, sources },
     codes: { query: code('-query_gencode'), subject: code('-db_gencode') },
   };
 }
@@ -78,7 +88,8 @@ async function sequences({ session, sources }: Pick<Searched, 'session' | 'sourc
   if (!made.ok) throw new Error(made.message);
   expect(made.summary.notWritten).toEqual([]);
   const file = new TextDecoder().decode(session.saved.at(-1)!.bytes);
-  const records = file.split('>').slice(1).map((record) => {
+  // A title can have a `>` too.
+  const records = file.split(/^>/m).slice(1).map((record) => {
     const [header, ...lines] = record.split('\n');
     return { header: header!, letters: lines.join('') };
   });
@@ -149,8 +160,8 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       const numbered = role === 'subject' && database === true ? `subject_oid=${position(i)}` : `${role}_record=${position(i) + 1}${foundAs == null ? '' : ` found_as=query_record_${foundAs + 1}`}`;
       const size = `length=${written(i).length} unit=${program === 'blastn' || translated ? 'nt' : 'aa'}`;
       const place = `${origin} ${numbered} ${size} hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} hit_strand=${minus ? 'minus' : 'plus'}`;
-      // The subject's title is the one that the run's stitle has, which begins with the ID in a database without IDs of its
-      // own; stitle has none for a subject found as a query, and there is no such field for the query.
+      // The subject's title is the one that the run's results show, which begins with the ID in outfmt 0, and in stitle for a
+      // database without IDs of its own. They have no title of the query, and that of a subject found as a query is the query's.
       const { title } = rows[i]!;
       const own = title === subject.id ? '' : title.startsWith(`${subject.id} `) ? title.slice(subject.id.length + 1) : title;
       const ends = `${place}${own === '' ? '' : ` ${own}`}`;

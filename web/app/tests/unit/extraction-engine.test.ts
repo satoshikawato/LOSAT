@@ -66,6 +66,17 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
     expect(new Set(run.hsps.map((hsp) => hsp.s_idx))).toEqual(new Set([0, 1, 2, 3]));
   });
 
+  it('BLASTP: the titles of the subjects', async () => {
+    const query = randomLetters(seeded(104), 60, AMINO_ACIDS);
+    const long = 's6 a > sign, "quotes", a | and a title that is longer than one line of the results, which ends here';
+    const subjects = [null, 's2', 's3 one title', '  s4 with spaces around it  ', 's5 first\u0001other second', long, 'lcl|s7 r\u00e9sum\u00e9 of it', 's8\ta tab'];
+    const run = await search('blastp', { query: fasta(2, [['q its title', query]]), subject: fasta(2, subjects.map((title) => [title, query] as const)) });
+    // Each as outfmt 0 has it, which the file is compared with.
+    const shown = ['', 's2', 's3 one title', 's4 with spaces around it', 's5 first', long, 'lcl|s7 r\u00e9sum\u00e9 of it', 's8'];
+    expect(new Set(run.rows.map(({ title }, i) => `${run.hsps[i]!.s_idx} ${title}`))).toEqual(new Set(shown.map((title, i) => `${i} ${title}`)));
+    await checkExtraction(run);
+  });
+
   it('BLASTP: gaps, lower case, and several subjects of one query', async () => {
     const random = seeded(102);
     const protein = (length: number, lower = 0) => randomLetters(random, length, AMINO_ACIDS, lower);

@@ -280,6 +280,43 @@ fn tblastx_has_the_identity_of_the_searched_letters() {
     assert_eq!(values[0][4], "33%");
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:2200-2202
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4274
+/// With `-parse_deflines`, a query whose id repeats an earlier record's of its batch has that
+/// record's length (`Length=`), and its cover is of that length: `q1 b` of 100 letters after
+/// `q1 a` of 400 (tests/db_search/q1c/pf1r_bn.fna) is searched in the first 100 letters of `q1 a`,
+/// and NCBI BLAST+ 2.17.0's table of `-outfmt 0 -sorthits 0` (with this `-subject`, and with
+/// `-db tests/db_search/nslice`) writes 25% for both of its subjects, where its own 100 letters
+/// would give 100% and 98%.
+#[test]
+fn a_repeated_query_id_has_the_cover_of_its_first_records_length() {
+    let (query, subject) = (
+        read("tests/db_search/q1c/pf1r_bn.fna"),
+        read("tests/db_search/nslice.fna"),
+    );
+    let titles: Vec<String> = String::from_utf8(subject.clone())
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix('>'))
+        .map(|title| title.split_whitespace().next().unwrap().to_string())
+        .collect();
+    let words = ["blastn", "-query", "q", "-subject", "s", "-parse_deflines"];
+    let streams = registered_streams(&words, &query, &subject);
+    let values: Vec<(usize, String, [String; 5])> = value_rows(&streams)
+        .into_iter()
+        .map(|(q_idx, s_idx, values)| (q_idx, titles[s_idx as usize].clone(), values))
+        .collect();
+    let ncbi = [
+        (0, "a_l6k", ["739", "739", "100%", "0.0", "100%"]),
+        (0, "a_mut_8pct", ["538", "538", "100%", "8e-156", "91%"]),
+        (0, "b_p6k", ["516", "516", "100%", "4e-149", "91%"]),
+        (1, "a_l6k", ["185", "185", "25%", "3e-50", "100%"]),
+        (1, "a_mut_8pct", ["132", "132", "25%", "4e-34", "91%"]),
+    ]
+    .map(|(q_idx, title, values)| (q_idx, title.to_string(), values.map(str::to_string)));
+    assert_eq!(values, ncbi);
+}
+
 /// Copies of one database record that follow each other in the hit list have one row in the
 /// table, of the HSPs of all of them: each of the copies has its values. The rows are those of
 /// NCBI BLAST+ 2.17.0 (`db.id.join.*.sh0.0` of LOSAT/tests/db_search_manifest, `-sorthits 0`), in

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "v0",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "v0",
+  "number-of-letters": 3931,
+  "number-of-sequences": 25,
+  "last-updated": "2026-12-17T03:04:00",
+  "number-of-volumes": 1,
+  "bytes-total": 56322,
+  "bytes-to-cache": 4237,
+  "files": [
+    "v0.pdb",
+    "v0.phr",
+    "v0.pin",
+    "v0.pog",
+    "v0.pos",
+    "v0.pot",
+    "v0.psq",
+    "v0.ptf",
+    "v0.pto"
+  ]
+}

@@ -2665,7 +2665,7 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
 
 // Line DBID-HLB hlb-pb2 (review rv2 P-B2 of PR #1992): BLASTN's query-anchored section, which its
 // writer (`BlastnSections::alignments`) and the model asked before the reports
-// (`report_write::refuse_anchored_reports`) both make with `blastn_section_hsps`, reads the
+// (`report_write::refuse_pairwise_reports`) both make with `blastn_section_hsps`, reads the
 // records that the query's report writes in its subjects' places (`FoundRecords`), as BLASTP's
 // (P-B1). A subject whose own record NCBI's scope finds no Bioseq for, but whose Bioseq the
 // query's scope finds as the query (case (b), the found query's record in its place), is in the

@@ -40,6 +40,7 @@ import {
   type RuntimeInfo,
   type StartResult,
   type ToolEngine,
+  type ToolInputShare,
   type ToolRunOptions,
   type ToolRunResult,
   type ToolValidateOptions,
@@ -50,6 +51,7 @@ import type { RunOutputSink } from '../../ports/run-output.js';
 import { engineBuildName, type EngineAssets } from '../reactor/assets.js';
 import type { EngineControl, ToolControl } from '../reactor/control.js';
 import { watchLife, webLocks, type LifeLocks } from '../worker-life.js';
+import { inputPieces } from './input-pieces.js';
 import { InstanceUse } from './instance-use.js';
 import { loadInWorker } from './module-loader.js';
 import { chooseThreads, DEFAULT_RENEWAL, limitsHolding, renewalReason, type RenewalLimits } from './policy.js';
@@ -156,6 +158,8 @@ interface ActiveRun {
   readonly tool?: ToolOutputRouter;
   /** A tool run where the page can share memory with the worker: the counter of the bytes that the page has not taken. */
   readonly credit?: { readonly page: ToolCreditPage; readonly buffer: SharedArrayBuffer };
+  /** A tool run whose input's share is asked: the files, and who is told (`ToolRunOptions.input`). */
+  readonly input?: ToolInputShare;
   generation: Generation | undefined;
   settled: boolean;
   /** A tool run whose status arrived: it waits for its sinks only, and the end of its worker no longer takes its result. */
@@ -286,7 +290,9 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       const router: ToolOutputRouter = new ToolOutputRouter(options.sinks, (error) => this.stopTool(active, error), page);
       const active: ActiveRun = {
         runId,
-        onPhase: () => undefined,
+        onPhase: (phase) => {
+          if (phase === 'running') options.onStart?.();
+        },
         resolve: (result) => {
           finish();
           resolve(result as ToolRunResult);
@@ -299,10 +305,11 @@ export class WasmEngine implements EngineGateway, ToolEngine {
         settled: false,
         tool: router,
         ...(buffer === undefined || page === undefined ? {} : { credit: { page, buffer } }),
+        ...(options.input === undefined ? {} : { input: options.input }),
       };
       this.active = active;
       signal?.addEventListener('abort', stop, { once: true });
-      this.launchTool(active, argv, options.directory).catch((error: unknown) => this.settle(active, toError(error)));
+      this.launchTool(active, argv, options.directory, options.blastdb).catch((error: unknown) => this.settle(active, toError(error)));
     });
   }
 
@@ -351,7 +358,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     this.settle(active, new RunCancelledError(runId));
   }
 
-  private async launchTool(active: ActiveRun, argv: readonly string[], files: ToolRunOptions['directory']): Promise<void> {
+  private async launchTool(active: ActiveRun, argv: readonly string[], files: ToolRunOptions['directory'], blastdb: ToolRunOptions['blastdb']): Promise<void> {
     const { serial } = await this.modulesFor(1);
     if (active.settled) return;
     if (this.current?.renew !== undefined) this.retire();
@@ -364,7 +371,9 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       runId: active.runId,
       argv,
       ...(files === undefined ? {} : { files }),
+      ...(blastdb === undefined ? {} : { blastdb }),
       ...(active.credit === undefined ? {} : { credit: active.credit.buffer }),
+      ...(active.input === undefined ? {} : { input: active.input.names }),
     };
     this.post(generation.worker, command);
   }
@@ -470,7 +479,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(request.windowMasker === undefined ? {} : { windowMasker: workerCounts(request.windowMasker) }),
       ...(request.conffile === undefined ? {} : { conffile: request.conffile }),
     };
-    generation.worker.postMessage(command);
+    const moved = [command.query, command.subject].flatMap((input) => (input?.pieces ?? []).map((piece) => piece.buffer as ArrayBuffer));
+    generation.worker.postMessage(command, moved);
   }
 
   /**
@@ -639,6 +649,14 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       active.tool?.frame(event.frame);
       return;
     }
+    if (event.type === 'tool-directory-file') {
+      active.tool?.directoryFrame(event.frame);
+      return;
+    }
+    if (event.type === 'tool-input-read') {
+      active.input?.onRead(event.percent);
+      return;
+    }
     if (event.type === 'tool-done') {
       const router = active.tool;
       if (router === undefined) return;
@@ -802,7 +820,7 @@ function workerCounts(counts: CountsFile): WorkerCounts {
 
 function workerInput(program: string, input: EngineInput): WorkerInput {
   return {
-    bytes: input.bytes,
+    pieces: inputPieces(input.bytes),
     records: input.records,
     key: inputKey(program, input),
     ...(input.assembled === true ? { assembled: true } : {}),

@@ -1,0 +1,12 @@
+full rows=16807 ncbi=15329 (files: rows=16807 ncbi=15329) under_valgrind=420 near=408 copies=16 mem=5 groups=16396 timed=343
+full union=all ok: 16807 rows in 8 lanes, ncbi 15329 = files 15329
+full lane01 rows=2059 valgrind=45 mem=0 est_s=1538
+full lane02 rows=2109 valgrind=49 mem=0 est_s=1538
+full lane03 rows=2110 valgrind=50 mem=0 est_s=1538
+full lane04 rows=2111 valgrind=51 mem=0 est_s=1538
+full lane05 rows=2073 valgrind=53 mem=0 est_s=1538
+full lane06 rows=2109 valgrind=55 mem=0 est_s=1538
+full lane07 rows=2115 valgrind=56 mem=5 est_s=1538
+full lane08 rows=2121 valgrind=61 mem=0 est_s=1538
+full lanes=8 sizes=[2059, 2109, 2110, 2111, 2073, 2109, 2115, 2121] est_total_s=12304 est_wall_s=1538
+written /home/losatbench/losat-bench/work/rl4cert-2e965cc30/logs/E_lanes: 16807 ids in 8 files = the lanes

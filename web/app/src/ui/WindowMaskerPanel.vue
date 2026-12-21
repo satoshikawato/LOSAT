@@ -16,7 +16,7 @@ import {
   WINDOWMASKER_STAGES,
   windowMaskerStageSummary,
 } from '../domain/tools';
-import { announce } from './announcer';
+import { announceMessages } from './announcer';
 import { windowMaskerFormModel, WM_REFUSAL_ID } from './form-model';
 import OptionName from './OptionName.vue';
 import ParameterField from './ParameterField.vue';
@@ -95,12 +95,7 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
-watch(
-  () => state.value.message,
-  (message) => {
-    if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
-  },
-);
+announceMessages(() => state.value.message);
 
 </script>
 

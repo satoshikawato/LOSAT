@@ -8,7 +8,7 @@
 // call settled, or when it went into a Blob. A run that ends, fails or is cancelled closes the cell, so that a worker
 // that waits goes on (its instance ends with it). Where there is no `SharedArrayBuffer`, nothing waits: the chunks
 // queue on the page (ports/engine.ts, `ToolSinks`).
-import type { ToolFrame } from '../../domain/tool-frames.js';
+import type { DirectoryFrame, ToolFrame } from '../../domain/tool-frames.js';
 
 /** Bytes that the worker has posted and the page has not taken, above which the worker waits: 64 MiB. */
 export const TOOL_CREDIT_LIMIT = 64 * 1024 * 1024;
@@ -31,7 +31,7 @@ export function createToolCredit(): SharedArrayBuffer | undefined {
 }
 
 /** The bytes of a frame that count toward the backlog: those of a frame of bytes (the others are a few bytes). */
-export function postedBytes(frame: ToolFrame): number {
+export function postedBytes(frame: ToolFrame | DirectoryFrame): number {
   return frame.kind === 'bytes' ? frame.bytes.length : 0;
 }
 

@@ -39,16 +39,24 @@
 // renames (over another name) and removes files and folders, and lists them, and each call answers as Linux answers
 // it. A file that the run removed stays readable through the descriptors that it has open, as on Linux. A rename or a
 // write of a user's file changes the run's view only. After the run, the files that the run made or changed and that
-// are still there are its output (`takeWritten`, by name in byte order): what the command line leaves in its folder.
+// are still there are its output (`giveWritten`, by name in byte order): what the command line leaves in its folder.
 // A file that it removed (a lock, a volume's name before its rename, what a failed run cleans up) is not there. Writes
 // are possible only on the serial instance, whose table is its own: tool runs are serial (runtime.ts).
+//
+// A file that the run made and has open for writing only does not stay in this worker's memory as it grows
+// (2026-12-21: a database of 2.5 GB took 2.5 GB here until the run ended): from the write at its end that finds
+// `CHUNK_BYTES` of it or more, its bytes go to the run's receiver (`open`, `give`) as frames, writes that follow each other
+// joined into one frame of a chunk at most (`Sent`). A write before the end of such a file is a frame at its offset (the
+// seek back to the table of a `.not`), a cut a frame too. Nothing of it can be read back here, so a file that a
+// descriptor opens for reading too (makeblastdb's `.ndb`, an LMDB file, and its lock) is kept whole until the run ends, as
+// every file below a chunk is. `giveWritten` then gives the rest of each file and, with the end, its name.
 //
 // The directory has a second preopen, `/outside` (descriptor 4, `OUTSIDE_DIRECTORY`; line NP WW4i, 2026-11-28): a folder
 // that is empty at the start of each run, where a tool run that writes through the file system makes the files that the
 // engine puts outside the run's directory (makeblastdb's `-out ../db`, `-out /tmp/db`: the engine places them there,
 // reads them back and gives them on stream 12 under their names, leaving the folder empty; abi_v2.md §3, §4). It is
 // writable when the run's directory is, read-only for a search, holds no user's file, and is never part of the run's
-// output (`takeWritten`). A name does not leave it (`..` past it is ENOTCAPABLE) and nothing moves between it and the
+// output (`giveWritten`), and its files are kept whole (the engine reads them back). A name does not leave it (`..` past it is ENOTCAPABLE) and nothing moves between it and the
 // run's directory (EXDEV), as between two file systems.
 //
 // LOSAT opens a database file when a search needs it (once for a run; the repeat database of BLASTN's -filtering_db at
@@ -62,6 +70,7 @@
 // folders from it, in the same order.
 import { isInstanceOf } from '../../domain/failure.js';
 import type { DirectoryFile } from '../../domain/run-files.js';
+import type { DirectoryFrame } from '../../domain/tool-frames.js';
 import type { InputShare } from './input-share.js';
 import { KeptStore, makeStore, type PiecePut, type PieceRead } from './kept-store.js';
 
@@ -166,6 +175,9 @@ const MODE_WRITE = 1;
 const MODE_APPEND = 2;
 const MODE_NO_READ = 4;
 
+/** The length of the buffer that holds `bytes` bytes of a chunk or a frame: a power of two, within the two limits. */
+const roomFor = (bytes: number) => Math.min(CHUNK_BYTES, Math.max(MIN_CHUNK_BYTES, 2 ** Math.ceil(Math.log2(Math.max(1, bytes)))));
+
 /** The order of two names as bytes. */
 function compareBytes(a: Uint8Array, b: Uint8Array): number {
   for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i]! - b[i]!;
@@ -233,9 +245,25 @@ interface FileNode {
   readonly origin: string | undefined;
   /** The run made it, wrote it, cut or extended it. */
   changed: boolean;
+  /** A descriptor of a tool's run opened it for reading: its bytes stay here. */
+  read: boolean;
+  /** Its bytes have gone to the run's receiver, and those that it writes go there too (`begin`); `chunks` is empty then. */
+  sent: Sent | undefined;
   /** The folder that holds it under `name`; undefined once it is removed. */
   parent: DirNode | undefined;
   name: string;
+}
+
+/** What this worker holds of a file whose bytes go to the run's receiver: the frame that its next write may go on with. */
+interface Sent {
+  /** The number of the file's frames. */
+  readonly number: number;
+  /** The bytes of the frame, `length` of them, which stand at `start` of the file. */
+  held: Uint8Array;
+  start: number;
+  length: number;
+  /** The run removed the file: nothing more of it goes. */
+  dropped: boolean;
 }
 
 /** A folder of the directory: the run directory (number 0), a folder of the user's paths, or one that the run made. */
@@ -265,19 +293,6 @@ interface ListEntry {
   readonly bytes: Uint8Array;
   readonly type: number;
   readonly ino: bigint;
-}
-
-/** A file that a tool run left in its directory (`RunDirectory.takeWritten`). */
-export interface WrittenFile {
-  /** Its path in the run's directory (`db.pin`, `sub/db.pin`). */
-  readonly name: string;
-  readonly size: number;
-  /**
-   * Its bytes from the start, in pieces of at most CHUNK_BYTES, each the caller's own: a chunk that the run wrote is
-   * given up as it is given (so the worker's memory falls as the file goes), the user's bytes are read from the Blob,
-   * and a hole is zeros.
-   */
-  pieces(): Generator<Uint8Array>;
 }
 
 /**
@@ -310,6 +325,10 @@ export class RunDirectory {
   private storeBuffer: ArrayBuffer | SharedArrayBuffer | undefined;
   /** Where the run's reads of its input are counted (`open`); undefined for a run whose share is not asked. */
   private share: InputShare | undefined;
+  /** Where the bytes of the files that the run writes go (`open`); undefined for a directory that keeps them all. */
+  private give: ((frame: DirectoryFrame) => void) | undefined;
+  /** How many files have begun to go there. */
+  private given = 0;
 
   /**
    * @param table the table of descriptors (`TABLE_BYTES`), a SharedArrayBuffer that every thread of the threaded
@@ -356,10 +375,13 @@ export class RunDirectory {
     return this.store?.keptBytes ?? 0;
   }
 
-  /** The bytes that the run's writes hold in this worker's memory (its chunks, also those of removed files still open). */
+  /** The bytes that the run's writes hold in this worker's memory (its chunks, also those of removed files still open, and the frames that go next). */
   get writtenBytes(): number {
     let total = 0;
-    for (const node of this.fileNodes) for (const chunk of node.chunks.values()) total += chunk.length;
+    for (const node of this.fileNodes) {
+      for (const chunk of node.chunks.values()) total += chunk.length;
+      total += node.sent?.held.length ?? 0;
+    }
     return total;
   }
 
@@ -371,11 +393,19 @@ export class RunDirectory {
    * serial one) may have. `blastdb`: the `BLASTDB` of the run's command (`blastdb`), folders of `files`; none without it.
    * `threads`: the run's threads (its `-num_threads` on the threaded instance), each of which takes a place in the store; 1
    * without it. `share`: the share of the run's input that it has read (input-share.ts), which the reads of this directory
-   * are told to (a tool's run: the reads of a search's other threads do not come here).
+   * are told to (a tool's run: the reads of a search's other threads do not come here). `give`: takes the files that a
+   * writable directory's run writes, each frame of bytes the receiver's own (it may move the buffer): those of a large file
+   * while the run goes on, the rest with `giveWritten`.
    */
   open(
     files: readonly DirectoryFile[],
-    options: { readonly writable?: boolean; readonly blastdb?: string; readonly threads?: number; readonly share?: InputShare } = {},
+    options: {
+      readonly writable?: boolean;
+      readonly blastdb?: string;
+      readonly threads?: number;
+      readonly share?: InputShare;
+      readonly give?: (frame: DirectoryFrame) => void;
+    } = {},
   ): void {
     const writable = options.writable === true;
     const shared = typeof SharedArrayBuffer === 'function' && this.table instanceof SharedArrayBuffer;
@@ -385,6 +415,8 @@ export class RunDirectory {
     this.take(files, files.length === 0 ? undefined : makeStore(options.threads ?? 1, shared));
     this.searchFolders = options.blastdb;
     this.share = options.share;
+    this.give = writable ? options.give : undefined;
+    this.given = 0;
     this.writable = writable;
     this.slots.fill(0);
     this.positions.fill(0n);
@@ -440,6 +472,8 @@ export class RunDirectory {
         mtime,
         origin: path,
         changed: false,
+        read: false,
+        sent: undefined,
         parent: folder,
         name,
       };
@@ -457,11 +491,14 @@ export class RunDirectory {
   }
 
   /**
-   * The files that the run made or changed (written, cut, extended, or renamed from the user's path) and that are still
-   * in the directory, by their path in byte order; the folders hold no output of their own. A file's chunks are given up
-   * as its pieces are taken, and the directory holds no file of the run once `open` gives it the next run's files.
+   * Gives the receiver of `open` the files that the run made or changed (written, cut, extended, or renamed from the user's
+   * path) and that are still in the directory, once the run has ended, by their path in byte order: what has not gone of
+   * each, then its end with the path (`db.pin`, `sub/db.pin`). The folders hold no output of their own. A file's chunks are
+   * given up as they go, and the directory holds no file of the run once `open` gives it the next run's files.
    */
-  takeWritten(): WrittenFile[] {
+  giveWritten(): void {
+    const give = this.give;
+    if (give === undefined) return;
     const found: Array<{ readonly node: FileNode; readonly name: string; readonly bytes: Uint8Array }> = [];
     const walk = (folder: DirNode, prefix: string) => {
       for (const [name, child] of folder.children) {
@@ -472,10 +509,77 @@ export class RunDirectory {
     };
     walk(this.dirNodes[0]!, '');
     found.sort((a, b) => compareBytes(a.bytes, b.bytes));
-    return found.map(({ node, name }) => ({ name, size: node.size, pieces: () => this.pieces(node) }));
+    for (const { node, name } of found) {
+      const sent = node.sent ?? this.begin(node, give);
+      this.flush(sent, give);
+      give({ number: sent.number, kind: 'end', name });
+    }
   }
 
-  /** The bytes of `node` from the start in pieces of at most CHUNK_BYTES (`WrittenFile.pieces`). */
+  /** From here on the bytes of `node` go to the receiver `give`: its full chunks at once, the rest as the frame that its next write goes on with. */
+  private begin(node: FileNode, give: (frame: DirectoryFrame) => void): Sent {
+    const sent: Sent = { number: this.given++, held: new Uint8Array(0), start: node.size, length: 0, dropped: false };
+    give({ number: sent.number, kind: 'begin' });
+    let offset = 0;
+    for (const bytes of this.pieces(node)) {
+      // The receiver may move the chunk's buffer, which leaves `bytes` empty: its length is read first.
+      const length = bytes.length;
+      if (length === CHUNK_BYTES) give({ number: sent.number, kind: 'bytes', offset, bytes });
+      else {
+        sent.held = bytes;
+        sent.start = offset;
+        sent.length = length;
+      }
+      offset += length;
+    }
+    node.sent = sent;
+    return sent;
+  }
+
+  /**
+   * Whether the bytes of `node` go to the receiver from the write at `offset` on: a file that the run made in its directory,
+   * that no descriptor opened for reading, and that has a chunk or more when it is appended to.
+   */
+  private goes(node: FileNode, offset: number): boolean {
+    if (node.size < CHUNK_BYTES || offset !== node.size || node.read || node.base !== undefined) return false;
+    let top: DirNode | undefined = node.parent;
+    while (top?.parent !== undefined) top = top.parent;
+    return top?.id === 0;
+  }
+
+  /** Writes `data` at `offset` of a file whose bytes go to the receiver: with the frame that it goes on from, or in one of its own. */
+  private send(sent: Sent, offset: number, data: Uint8Array, give: (frame: DirectoryFrame) => void): void {
+    if (sent.dropped) return;
+    if (offset !== sent.start + sent.length) {
+      this.flush(sent, give);
+      sent.start = offset;
+    }
+    for (let at = 0; at < data.length; ) {
+      const part = Math.min(data.length - at, CHUNK_BYTES - sent.length);
+      const needed = sent.length + part;
+      if (sent.held.length < needed) {
+        const grown = new Uint8Array(roomFor(needed));
+        grown.set(sent.held.subarray(0, sent.length));
+        sent.held = grown;
+      }
+      sent.held.set(data.subarray(at, at + part), sent.length);
+      sent.length = needed;
+      at += part;
+      if (needed === CHUNK_BYTES) this.flush(sent, give);
+    }
+  }
+
+  /** The frame that `sent` holds goes; the next one begins after it. */
+  private flush(sent: Sent, give: (frame: DirectoryFrame) => void): void {
+    const { number, start: offset, held, length } = sent;
+    if (length === 0) return;
+    sent.held = new Uint8Array(0);
+    sent.start = offset + length;
+    sent.length = 0;
+    give({ number, kind: 'bytes', offset, bytes: length === held.length ? held : held.slice(0, length) });
+  }
+
+  /** The bytes of `node` from the start in pieces of at most CHUNK_BYTES: a chunk that the run wrote is given up as it is given. */
   private *pieces(node: FileNode): Generator<Uint8Array> {
     for (let start = 0; start < node.size; start += CHUNK_BYTES) {
       const index = start / CHUNK_BYTES;
@@ -536,6 +640,7 @@ export class RunDirectory {
    * the run's store where they are kept, else from the Blob), with no buffer of the whole read in between.
    */
   private readNode(node: FileNode, start: number, length: number, put: PiecePut): void {
+    if (node.sent !== undefined) throw new Error(`the bytes of ${node.name} have left this worker`);
     const end = start + length;
     if (node.chunks.size === 0 && end <= node.baseSize) {
       this.readBase(node, start, end, put);
@@ -566,18 +671,17 @@ export class RunDirectory {
 
   /** The chunk `index` of `node` with room for its first `needed` bytes: made from the user's bytes of its range, or grown. */
   private chunkFor(node: FileNode, index: number, needed: number): Uint8Array {
-    const room = (bytes: number) => Math.min(CHUNK_BYTES, Math.max(MIN_CHUNK_BYTES, 2 ** Math.ceil(Math.log2(Math.max(1, bytes)))));
     const held = node.chunks.get(index);
     if (held === undefined) {
       const chunkStart = index * CHUNK_BYTES;
       const fromBase = Math.max(0, Math.min(node.baseSize, chunkStart + CHUNK_BYTES) - chunkStart);
-      const chunk = new Uint8Array(room(Math.max(needed, fromBase)));
+      const chunk = new Uint8Array(roomFor(Math.max(needed, fromBase)));
       if (fromBase > 0) this.readBase(node, chunkStart, chunkStart + fromBase, into(chunk));
       node.chunks.set(index, chunk);
       return chunk;
     }
     if (held.length >= needed) return held;
-    const grown = new Uint8Array(room(needed));
+    const grown = new Uint8Array(roomFor(needed));
     grown.set(held);
     node.chunks.set(index, grown);
     return grown;
@@ -586,6 +690,18 @@ export class RunDirectory {
   /** Writes `data` into `node` at `offset`, past its end too (a hole between reads as zeros). */
   private writeNode(node: FileNode, offset: number, data: Uint8Array): void {
     const end = offset + data.length;
+    const { give } = this;
+    if (give !== undefined && node.sent === undefined && this.goes(node, offset)) this.begin(node, give);
+    if (give !== undefined && node.sent !== undefined) this.send(node.sent, offset, data, give);
+    else this.keep(node, offset, data);
+    if (end > node.size) node.size = end;
+    node.changed = true;
+    node.mtime = nowNs();
+  }
+
+  /** Puts `data` into the chunks of `node` from `offset`. */
+  private keep(node: FileNode, offset: number, data: Uint8Array): void {
+    const end = offset + data.length;
     for (let at = offset; at < end; ) {
       const index = Math.floor(at / CHUNK_BYTES);
       const chunkStart = index * CHUNK_BYTES;
@@ -593,13 +709,15 @@ export class RunDirectory {
       this.chunkFor(node, index, pieceEnd - chunkStart).set(data.subarray(at - offset, pieceEnd - offset), at - chunkStart);
       at = pieceEnd;
     }
-    if (end > node.size) node.size = end;
-    node.changed = true;
-    node.mtime = nowNs();
   }
 
   /** Makes `node` `size` bytes long: cut (the user's bytes and the chunks past it go), or extended with zeros. */
   private resize(node: FileNode, size: number): void {
+    const { sent } = node;
+    if (sent !== undefined && this.give !== undefined && !sent.dropped) {
+      this.flush(sent, this.give);
+      this.give({ number: sent.number, kind: 'truncate', length: size });
+    }
     if (size < node.size) {
       node.baseSize = Math.min(node.baseSize, size);
       for (const [index, chunk] of node.chunks) {
@@ -611,6 +729,16 @@ export class RunDirectory {
     node.size = size;
     node.changed = true;
     node.mtime = nowNs();
+  }
+
+  /** The run removed `node`: the receiver gives up what it took of it, and gets no more (its open descriptors write to nothing). */
+  private drop(node: FileNode): void {
+    const { sent } = node;
+    if (sent === undefined || sent.dropped) return;
+    sent.dropped = true;
+    sent.held = new Uint8Array(0);
+    sent.length = 0;
+    this.give?.({ number: sent.number, kind: 'drop' });
   }
 
   /** The folder `folder` and every folder in it are no longer in the directory. */
@@ -778,6 +906,7 @@ export class RunDirectory {
       if (node.kind === 'dir') RunDirectory.removeTree(node);
       else {
         node.parent = undefined;
+        this.drop(node);
         dropIfGone(node);
       }
     };
@@ -857,6 +986,8 @@ export class RunDirectory {
           mtime: nowNs(),
           origin: undefined,
           changed: true,
+          read: false,
+          sent: undefined,
           parent: found.parent,
           name: found.name,
         };
@@ -876,6 +1007,7 @@ export class RunDirectory {
           if (flags & OFLAGS_TRUNC && node.size > 0) this.resize(node, 0);
         }
       }
+      if (node.kind === 'file' && this.writable && (BigInt(rightsBase!) & RIGHT_FD_READ) !== 0n) node.read = true;
       const state = node.kind === 'dir' ? -(node.id + 1) : node.id + 1;
       for (let slot = 0; slot < OPEN_FILES; slot++) {
         if (Atomics.compareExchange(this.slots, slot, 0, state) !== 0) continue;

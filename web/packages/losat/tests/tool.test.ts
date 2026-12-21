@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { parseToolDescription } from '../src/domain/tool-description.ts';
-import { FRAME_BEGIN, FRAME_BYTES, FRAME_END, FRAME_TRUNCATE, ownedFrame, parseToolFrame, type ToolFrame } from '../src/domain/tool-frames.ts';
+import { FRAME_BEGIN, FRAME_BYTES, FRAME_END, FRAME_TRUNCATE, ownedFrame, parseToolFrame, type DirectoryFrame, type ToolFrame } from '../src/domain/tool-frames.ts';
 import { RunCancelledError, type EngineGateway, type EngineRunRequest, type ToolFileSink } from '../src/ports/engine.ts';
 import { ABI_VERSION, EngineCallError, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
@@ -316,6 +316,114 @@ describe('the output router of a tool run', () => {
     await expect(run([{ number: 3, kind: 'end' }])).rejects.toThrow(/file 3, which it did not begin/);
     await expect(run([begin(0), { number: 0, kind: 'end' }, { number: 0, kind: 'bytes', offset: 0, bytes: encode('x') }])).rejects.toThrow(/after its end/);
     await expect(run([begin(0)])).rejects.toThrow(/file 0 \(f\) still open/);
+  });
+
+  /** The frames of a run's directory: a file that is cut, one that the run removes, and one that it writes at an offset. */
+  const directoryFrames: DirectoryFrame[] = [
+    { number: 0, kind: 'begin' },
+    { number: 0, kind: 'bytes', offset: 0, bytes: encode('abcdef') },
+    { number: 1, kind: 'begin' },
+    { number: 1, kind: 'bytes', offset: 0, bytes: encode('gone') },
+    { number: 0, kind: 'truncate', length: 4 },
+    { number: 1, kind: 'drop' },
+    { number: 2, kind: 'begin' },
+    { number: 2, kind: 'bytes', offset: 0, bytes: encode('12345678') },
+    { number: 2, kind: 'bytes', offset: 2, bytes: encode('XY') },
+    { number: 2, kind: 'end', name: 'db.nin' },
+    { number: 0, kind: 'end', name: 'db.nsq' },
+  ];
+
+  it('gives the files of the directory to `onDirectoryFile` as their bytes come, each with its name at its end or a drop', async () => {
+    const log: string[] = [];
+    let opened = 0;
+    const onFile = vi.fn();
+    const router = new ToolOutputRouter(
+      {
+        onFile,
+        onDirectoryFile: () => {
+          const id = opened++;
+          return {
+            write: (chunk, offset) => void log.push(`${id} write ${text(chunk)} at ${offset}`),
+            truncate: (length) => void log.push(`${id} truncate ${length}`),
+            close: (name) => void log.push(`${id} close ${name}`),
+            drop: () => void log.push(`${id} drop`),
+            abort: () => void log.push(`${id} abort`),
+          };
+        },
+      },
+      () => undefined,
+    );
+    for (const next of directoryFrames) router.directoryFrame(next);
+    expect((await router.finish()).files).toEqual([]);
+    expect(onFile).not.toHaveBeenCalled();
+    expect(log).toEqual(['0 write abcdef at 0', '1 write gone at 0', '0 truncate 4', '1 drop', '2 write 12345678 at 0', '2 write XY at 2', '2 close db.nin', '0 close db.nsq']);
+  });
+
+  it('without it, offers each file of the directory to `onFile` when its name comes, and collects those that it declines', async () => {
+    const log: string[] = [];
+    const router = new ToolOutputRouter({ onFile: (name) => (name === 'db.nsq' ? loggingSink(log) : undefined) }, () => undefined);
+    // A file of stream 12 with a number that a file of the directory has too.
+    router.frame({ number: 0, kind: 'begin', name: 'out.txt' });
+    for (const next of directoryFrames) router.directoryFrame(next);
+    router.frame({ number: 0, kind: 'end' });
+    const { files } = await router.finish();
+    expect(await Promise.all(files.map(async ({ name, file }) => [name, await file.text()]))).toEqual([
+      ['out.txt', ''],
+      ['db.nin', '12XY5678'],
+    ]);
+    expect(log).toEqual(['write abcd begin', 'write abcd end', 'close begin', 'close end']);
+  });
+
+  it('fails when a sink of the directory fails, tells the open ones, and fails for a file without its name and for unknown ones', async () => {
+    const log: string[] = [];
+    const failed = vi.fn();
+    const sink = (name: string, write: () => void) => ({
+      write,
+      truncate: () => undefined,
+      close: () => void log.push(`${name} close`),
+      drop: () => void log.push(`${name} drop`),
+      abort: (reason: unknown) => void log.push(`${name} ${String(reason)}`),
+    });
+    const sinks = [
+      sink('a', () => undefined),
+      sink('b', () => {
+        throw new Error('disk full');
+      }),
+    ];
+    const router = new ToolOutputRouter({ onDirectoryFile: () => sinks.shift()! }, failed);
+    for (const number of [0, 1]) router.directoryFrame({ number, kind: 'begin' });
+    router.directoryFrame({ number: 1, kind: 'bytes', offset: 0, bytes: encode('x') });
+    router.directoryFrame({ number: 0, kind: 'end', name: 'late' });
+    await expect(router.finish()).rejects.toThrow('disk full');
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(log).toEqual(['a Error: disk full', 'b Error: disk full']);
+
+    const run = (frames: DirectoryFrame[]) => {
+      const other = new ToolOutputRouter(undefined, () => undefined);
+      for (const next of frames) other.directoryFrame(next);
+      return other.finish();
+    };
+    await expect(run([{ number: 0, kind: 'begin' }])).rejects.toThrow(/without the name of file 0 of its directory/);
+    await expect(run([{ number: 0, kind: 'begin' }, { number: 0, kind: 'begin' }])).rejects.toThrow(/began file 0 of its directory twice/);
+    await expect(run([{ number: 7, kind: 'drop' }])).rejects.toThrow(/file 7 of its directory, which is not open/);
+  });
+
+  it("fails with the error of an `onFile` sink that a file of the directory was offered to, and tells it", async () => {
+    const log: string[] = [];
+    const router = new ToolOutputRouter(
+      {
+        onFile: () => ({
+          ...loggingSink(log),
+          write: () => {
+            throw new Error('disk full');
+          },
+        }),
+      },
+      () => undefined,
+    );
+    for (const next of directoryFrames) router.directoryFrame(next);
+    await expect(router.finish()).rejects.toThrow('disk full');
+    expect(log).toEqual(['abort Error: disk full']);
   });
 
   it('aborts: the sinks of open files hear the reason, and what is queued is dropped', async () => {

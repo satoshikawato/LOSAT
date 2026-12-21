@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFile } from '../src/domain/run-files.ts';
-import type { ToolFrame } from '../src/domain/tool-frames.ts';
+import type { DirectoryFrame, ToolFrame } from '../src/domain/tool-frames.ts';
 import { ROLE_SUBJECT, type ReactorAbi } from '../src/infra/reactor/abi.ts';
 import { compileReactor } from '../src/infra/reactor/instance.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
@@ -45,42 +45,65 @@ const memoryFile = (name: string, contents: Uint8Array | string): DirectoryFile 
 const fixture = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/winmask', path)));
 const corpus = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/dropin_corpus', path)));
 
+/** A frame of stream 12, or one of a file of the run's directory. */
+type Posted = ToolFrame | (DirectoryFrame & { readonly directory: true });
+
 /**
  * What a run posted. The bytes are taken as the Engine worker's posts take them (tool-posts.ts): their buffer is transferred
  * (here to a copy that the test keeps), which leaves the runtime's array empty, as the main thread's receipt of a post does.
  */
-function posts(): ToolPosts & { stdout: Uint8Array[]; stderr: Uint8Array[]; frames: ToolFrame[]; percents: number[] } {
-  const posted = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[], frames: [] as ToolFrame[], percents: [] as number[] };
+function posts(): ToolPosts & { stdout: Uint8Array[]; stderr: Uint8Array[]; frames: Posted[]; percents: number[] } {
+  const posted = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[], frames: [] as Posted[], percents: [] as number[] };
   const taken = (bytes: Uint8Array) => structuredClone(bytes, { transfer: [bytes.buffer as ArrayBuffer] });
   return {
     ...posted,
     chunk: (stream, bytes) => posted[stream].push(taken(bytes)),
     file: (frame) => posted.frames.push(frame.kind === 'bytes' ? { ...frame, bytes: taken(frame.bytes) } : frame),
+    directory: (frame) => posted.frames.push({ ...frame, ...(frame.kind === 'bytes' ? { bytes: taken(frame.bytes) } : {}), directory: true } as Posted),
     inputRead: (percent) => posted.percents.push(percent),
   };
 }
 const joined = (chunks: Uint8Array[]) => Buffer.concat(chunks);
 
 /**
- * The files of a run's frames, in the order of their begin frames: each file's bytes as its frames wrote them, and whether
- * its frames came in the form that the overlay's files come in (begin, bytes from offset 0 one after another, end).
+ * The files of a run's frames, those of stream 12 in the order of their begin frames, then those of the directory in the
+ * order of their ends: each file's bytes as its frames wrote them, each at its offset, and whether the bytes came one after
+ * another from offset 0 and the file ended.
  */
-function filesOf(frames: readonly ToolFrame[]): Array<{ name: string; bytes: Buffer; inOrder: boolean }> {
-  const files = new Map<number, { name: string; chunks: Uint8Array[]; length: number; inOrder: boolean; ended: boolean }>();
+function filesOf(frames: readonly Posted[]): Array<{ name: string; bytes: Buffer; inOrder: boolean }> {
+  const files = new Map<string, { name: string; bytes: Buffer; inOrder: boolean; ended: boolean }>();
+  const ends: string[] = [];
   for (const frame of frames) {
+    const key = `${'directory' in frame ? 'directory' : 'stream'} ${frame.number}`;
     if (frame.kind === 'begin') {
-      files.set(frame.number, { name: frame.name, chunks: [], length: 0, inOrder: true, ended: false });
+      files.set(key, { name: 'name' in frame ? frame.name : '', bytes: Buffer.alloc(0), inOrder: true, ended: false });
       continue;
     }
-    const file = files.get(frame.number)!;
+    const file = files.get(key)!;
+    const resized = (length: number) => Buffer.concat([file.bytes.subarray(0, length)], length);
     if (frame.kind === 'bytes') {
-      if (frame.offset !== file.length || file.ended) file.inOrder = false;
-      file.chunks.push(frame.bytes);
-      file.length += frame.bytes.length;
-    } else if (frame.kind === 'end') file.ended = true;
-    else file.inOrder = false;
+      if (frame.offset !== file.bytes.length || file.ended) file.inOrder = false;
+      if (frame.offset === file.bytes.length) file.bytes = Buffer.concat([file.bytes, frame.bytes]);
+      else {
+        file.bytes = resized(Math.max(file.bytes.length, frame.offset + frame.bytes.length));
+        file.bytes.set(frame.bytes, frame.offset);
+      }
+    } else if (frame.kind === 'truncate') {
+      file.bytes = resized(frame.length);
+      file.inOrder = false;
+    } else if (frame.kind === 'drop') files.delete(key);
+    else {
+      file.ended = true;
+      if ('name' in frame) {
+        file.name = frame.name;
+        ends.push(key);
+      }
+    }
   }
-  return [...files.values()].map((file) => ({ name: file.name, bytes: joined(file.chunks), inOrder: file.inOrder && file.ended }));
+  const stream = [...files.keys()].filter((key) => !key.startsWith('directory'));
+  // Every file of the directory that was not dropped has its name.
+  expect(files.size).toBe(stream.length + ends.length);
+  return [...stream, ...ends].map((key) => files.get(key)!).map((file) => ({ name: file.name, bytes: file.bytes, inOrder: file.inOrder && file.ended }));
 }
 
 describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on the built serial reactor', () => {
@@ -250,7 +273,9 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(psq.inOrder).toBe(true);
     // One byte per residue, a 0 between the sequences and one at the start.
     expect(psq.bytes.length).toBe(1500 * 1001 + 1);
-    const number = run.frames.find((frame) => frame.kind === 'begin' && frame.name === 'big.psq')!.number;
+    const number = run.frames.find((frame) => frame.kind === 'end' && 'name' in frame && frame.name === 'big.psq')!.number;
+    // Its first chunk went while the run wrote the rest, before the files that stay below a chunk.
+    expect(run.frames.slice(0, 2)).toMatchObject([{ number, kind: 'begin' }, { number, kind: 'bytes', offset: 0 }]);
     const offsets = run.frames.flatMap((frame) => (frame.kind === 'bytes' && frame.number === number ? [frame.offset] : []));
     expect(offsets).toEqual([0, 1024 * 1024]);
   });

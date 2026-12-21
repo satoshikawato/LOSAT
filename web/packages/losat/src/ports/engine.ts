@@ -437,6 +437,24 @@ export interface ToolFileSink {
 }
 
 /**
+ * Where the bytes of one file go that a tool run writes in its directory (`ToolSinks.onDirectoryFile`), as in `ToolFileSink`:
+ * the bytes of a large file come while the run writes it, those of the others when the run has ended. The file's name is
+ * known only then (`makeblastdb` renames the files of a database of one volume at its end), so it comes with `close`.
+ */
+export interface ToolDirectoryFileSink {
+  /** As `ToolFileSink.write`. A write may come before the end of what was written (the seek back to a table of offsets). */
+  write(chunk: Uint8Array, offset: number): void | Promise<void>;
+  /** As `ToolFileSink.truncate`. */
+  truncate(length: number): void | Promise<void>;
+  /** The run has ended and left the file under `name`, its path in the directory: all its bytes were written. */
+  close(name: string): void | Promise<void>;
+  /** The run removed the file: it is no output, and nothing more of it comes. */
+  drop(): void | Promise<void>;
+  /** As `ToolFileSink.abort`. */
+  abort?(reason: unknown): void | Promise<void>;
+}
+
+/**
  * Where the output of a tool run goes as the run writes it. A stream without a sink is collected: its chunks are kept
  * as a Blob, never joined into one array (`ToolRunResult`). With a sink, that output is not kept: its Blob is empty,
  * and the file is not in `files`. Each call of a sink waits for the promise of the one before.
@@ -465,8 +483,17 @@ export interface ToolSinks {
    * files that the run made or changed and that are there when it ends: a file that it removed or renamed away is not
    * offered, and a file of `directory` that it did not change is not offered either. The name is the file's path in the
    * directory (`db.pin`; `sub/dir/db.pin` for `-out sub/dir/db`, whose folders the run makes as the command line does).
+   * Until then the host keeps them as Blobs: `onDirectoryFile` takes them as the run writes them.
    */
   readonly onFile?: (name: string) => ToolFileSink | undefined | Promise<ToolFileSink | undefined>;
+  /**
+   * The run has bytes of a new file of its directory: returns the sink that takes them. Called once for each file that
+   * reaches a megabyte, while the run goes on, and for the others that the run leaves when it has ended. Each file ends with
+   * `close` and its name, in the byte order of the names, or with `drop`. With it, no file of the directory comes to
+   * `onFile` or `ToolRunResult.files` (the files that the run sends under a name from the start, such as `-out` of the
+   * other tools, still do), and a database larger than the browser's memory for a page can go straight into storage.
+   */
+  readonly onDirectoryFile?: () => ToolDirectoryFileSink | Promise<ToolDirectoryFileSink>;
 }
 
 /** A file that a tool run wrote and the host collected: its name as the argv wrote it, and its bytes as a Blob. */
@@ -528,7 +555,7 @@ export interface ToolRunResult {
   /**
    * The files that the run wrote: those it sent as it wrote them (`-out`, `-logfile` of every tool but `makeblastdb`) in the order it
    * opened them, then those it made or changed in its directory (`makeblastdb`'s) in the byte order of their names; those
-   * that `ToolSinks.onFile` took are not here.
+   * that `ToolSinks.onFile` or `ToolSinks.onDirectoryFile` took are not here.
    */
   readonly files: readonly ToolFile[];
 }

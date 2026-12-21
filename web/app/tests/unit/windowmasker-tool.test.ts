@@ -20,6 +20,7 @@ import { CountsLoader } from '../../src/application/counts';
 import { SearchDraft } from '../../src/application/draft';
 import { developmentBuildNote, ResultsBrowser } from '../../src/application/results';
 import { SessionFiles } from '../../src/application/session-files';
+import { ToolStorageSink } from '../../src/application/tool-storage-sink';
 import { countsLockName, type CountsMadeMeta } from '../../src/domain/counts';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
@@ -976,6 +977,43 @@ describe('Coordinator single queue and DataService tool storage', () => {
     expect(store.usage()).toBe(8);
     await data.dropSessionFile(ref.token!);
     expect(store.usage()).toBe(0);
+  });
+
+  it("stores a file of the run's directory as its bytes come, under the name that its end gives, in the order of the names; a removed one goes", async () => {
+    const { data, store } = makeData();
+    await data.openToolRun('tool-directory');
+    const sink = new ToolStorageSink((command) => data.toolOutput('tool-directory', command));
+    const enc = new TextEncoder();
+    const open = sink.sinks.onDirectoryFile!;
+    const [sequences, removed, index] = [await open(), await open(), await open()];
+    await sequences.write(enc.encode('ACGTACGT'), 0);
+    await removed.write(enc.encode('volume'), 0);
+    await index.write(enc.encode('12345678'), 0);
+    await index.write(enc.encode('XY'), 2);
+    await sequences.truncate(6);
+    expect(store.usage()).toBe(20);
+    await removed.drop();
+    // The bytes of a removed file go at once.
+    expect(store.usage()).toBe(14);
+    await index.close('db.nin');
+    await sequences.close('db.nsq');
+    const summary = await sink.commit();
+    expect(summary.files).toEqual([
+      { key: 'file:2', name: 'db.nin', size: 8 },
+      { key: 'file:0', name: 'db.nsq', size: 6 },
+    ]);
+    const read = async (key: string, size: number) => new TextDecoder().decode(await data.readToolOutputRange('tool-directory', key, 0, size));
+    expect([await read('file:0', 6), await read('file:2', 8)]).toEqual(['ACGTAC', '12XY5678']);
+    await data.deleteRun('tool-directory');
+    expect(store.usage()).toBe(0);
+  });
+
+  it('refuses to commit a file whose name never came', async () => {
+    const { data } = makeData();
+    await data.openToolRun('tool-unnamed');
+    const sink = new ToolStorageSink((command) => data.toolOutput('tool-unnamed', command));
+    await (await sink.sinks.onDirectoryFile!()).write(new Uint8Array(1), 0);
+    await expect(sink.commit()).rejects.toThrow('tool output file:0 has no name');
   });
 
   it('marks the tool runs of the development build, and no others', async () => {

@@ -11,12 +11,18 @@
 //
 // A file has POSIX semantics (D-WW3-9): a frame of bytes carries the offset at which they are written, and a truncate
 // frame sets the file's length. The default collection keeps the file's exact bytes for writes at any offset.
-import type { ToolFrame } from '../../domain/tool-frames.js';
-import type { ToolFile, ToolFileSink, ToolSinks } from '../../ports/engine.js';
+//
+// The files that the run writes in its directory (makeblastdb's) come as frames of their own (`directoryFrame`), whose names
+// come with their ends. They go to `ToolSinks.onDirectoryFile`; without it, each is a Blob until the run has ended, and is
+// then offered to `onFile` under its name, or is one of `files`.
+import type { DirectoryFrame, ToolFrame } from '../../domain/tool-frames.js';
+import type { ToolDirectoryFileSink, ToolFile, ToolFileSink, ToolSinks } from '../../ports/engine.js';
 import { postedBytes } from './tool-credit.js';
 
 /** Bytes that a collected stream holds as chunks before they are folded into its Blob. */
 export const BLOB_FOLD_BYTES = 32 * 1024 * 1024;
+/** The most bytes of a collected file of the directory that one call of an `onFile` sink takes. */
+const OFFER_PIECE = 1024 * 1024;
 /** The most zero bytes that a hole of a collected file puts in one piece. */
 const ZEROS_PIECE = 1024 * 1024;
 const ZEROS = new Uint8Array(ZEROS_PIECE);
@@ -99,6 +105,12 @@ interface OpenFile {
   ended: boolean;
 }
 
+/** A file of the run's directory whose name has not come. */
+interface OpenDirectoryFile {
+  readonly sink: ToolDirectoryFileSink | undefined;
+  readonly collected: CollectedBlob | undefined;
+}
+
 /** What a finished run gave to no sink. */
 export interface ToolCollected {
   readonly stdout: Blob;
@@ -112,6 +124,9 @@ export class ToolOutputRouter {
   private readonly stdoutBlob = new CollectedBlob();
   private readonly stderrBlob = new CollectedBlob();
   private readonly files = new Map<number, OpenFile>();
+  private readonly directoryFiles = new Map<number, OpenDirectoryFile>();
+  /** The files of the directory that went to no `onDirectoryFile`, in the order of their ends (the byte order of their names). */
+  private readonly named: ToolFile[] = [];
 
   /**
    * `failed` is told once, with the first error of a sink or of the frames (the Gateway cancels the run). `credit` takes the
@@ -141,6 +156,11 @@ export class ToolOutputRouter {
     this.queue(() => this.apply(frame), postedBytes(frame));
   }
 
+  /** A frame of a file of the run's directory. */
+  directoryFrame(frame: DirectoryFrame): void {
+    this.queue(() => this.applyDirectory(frame), postedBytes(frame));
+  }
+
   /**
    * Waits until every chunk and frame has been taken, and returns what went to no sink. Rejects with the first error of a sink
    * or of the frames, or when a file is still open (a run that ended in its status closed every file, ABI v2 §5).
@@ -148,11 +168,14 @@ export class ToolOutputRouter {
   async finish(): Promise<ToolCollected> {
     await this.tail;
     if (this.failure !== undefined) throw this.failure.error;
+    const [unnamed] = this.directoryFiles.keys();
+    if (unnamed !== undefined) throw new Error(`the tool run ended without the name of file ${unnamed} of its directory`);
     const open = [...this.files.entries()].find(([, file]) => !file.ended);
     if (open !== undefined) throw new Error(`the tool run ended with its file ${open[0]} (${open[1].name}) still open`);
     const collected = [...this.files.entries()]
       .sort(([a], [b]) => a - b)
-      .flatMap(([, file]) => (file.collected === undefined ? [] : [{ name: file.name, file: file.collected.finish() }]));
+      .flatMap(([, file]) => (file.collected === undefined ? [] : [{ name: file.name, file: file.collected.finish() }]))
+      .concat(this.named);
     return { stdout: this.stdoutBlob.finish(), stderr: this.stderrBlob.finish(), files: collected };
   }
 
@@ -194,6 +217,59 @@ export class ToolOutputRouter {
       } catch {
         // The first error is the one to report.
       }
+    }
+    const directoryFiles = [...this.directoryFiles.values()];
+    this.directoryFiles.clear();
+    for (const { sink } of directoryFiles) {
+      try {
+        await sink?.abort?.(reason);
+      } catch {
+        // As above.
+      }
+    }
+  }
+
+  private async applyDirectory(frame: DirectoryFrame): Promise<void> {
+    if (frame.kind === 'begin') {
+      if (this.directoryFiles.has(frame.number)) throw new Error(`the tool run began file ${frame.number} of its directory twice`);
+      const sink = await this.sinks?.onDirectoryFile?.();
+      this.directoryFiles.set(frame.number, { sink, collected: sink === undefined ? new CollectedBlob() : undefined });
+      return;
+    }
+    const file = this.directoryFiles.get(frame.number);
+    if (file === undefined) throw new Error(`the tool run sent a frame of file ${frame.number} of its directory, which is not open`);
+    const { sink, collected } = file;
+    if (frame.kind === 'bytes') {
+      if (sink === undefined) collected!.write(frame.bytes, frame.offset);
+      else await sink.write(frame.bytes, frame.offset);
+      return;
+    }
+    if (frame.kind === 'truncate') {
+      if (sink === undefined) collected!.truncate(frame.length);
+      else await sink.truncate(frame.length);
+      return;
+    }
+    this.directoryFiles.delete(frame.number);
+    if (frame.kind === 'drop') await sink?.drop();
+    else if (sink === undefined) await this.offer(frame.name, collected!.finish());
+    else await sink.close(frame.name);
+  }
+
+  /** Gives a collected file of the directory to the sink that `onFile` has for its name, or keeps it among the files. */
+  private async offer(name: string, file: Blob): Promise<void> {
+    const sink = await this.sinks?.onFile?.(name);
+    if (sink === undefined) {
+      this.named.push({ name, file });
+      return;
+    }
+    try {
+      for (let at = 0; at < file.size; at += OFFER_PIECE) {
+        await sink.write(new Uint8Array(await file.slice(at, at + OFFER_PIECE).arrayBuffer()), at);
+      }
+      await sink.close();
+    } catch (error) {
+      await Promise.resolve(sink.abort?.(error)).catch(() => undefined);
+      throw error;
     }
   }
 

@@ -1199,11 +1199,13 @@ def ring_spots(anchors: list[tuple[float, float]], reach: int = 3) -> list[Spot]
     return [(xy, off, ha, va, True) for _d, off, ha, va in offs for xy in anchors]
 
 
-def end_label_spots(x: float, yn: float, yl: float) -> list[Spot]:
-    """Spots for a line-end label at x (BLAST+ value yn, LOSAT value yl): END_LABEL_SPOTS, then leader spots around
-    LOSAT's end point."""
-    anchor = {"mid": math.sqrt(yn * yl), "lo": min(yn, yl), "hi": max(yn, yl)}
-    return [((x, anchor[a]), (float(dx), float(dy)), ha, va, False) for a, dx, dy, ha, va in END_LABEL_SPOTS] + ring_spots([(x, yl)])
+def end_label_spots(x: float, yns: list[float], yls: list[float]) -> list[Spot]:
+    """Spots for a line-end label at x, where one or more pairs of lines end (BLAST+ values yns, LOSAT values yls):
+    END_LABEL_SPOTS, then leader spots around LOSAT's end points."""
+    lo, hi = min(yns + yls), max(yns + yls)
+    anchor = {"mid": math.sqrt(lo * hi), "lo": lo, "hi": hi}
+    return ([((x, anchor[a]), (float(dx), float(dy)), ha, va, False) for a, dx, dy, ha, va in END_LABEL_SPOTS]
+            + ring_spots([(x, yl) for yl in dict.fromkeys(yls)]))
 
 
 def _seg_hits_box(p: tuple[float, float], q: tuple[float, float], bb: object) -> bool:
@@ -1460,11 +1462,8 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
             marks.append((float(x), y, status_marker(r[f"{arm}_status"]), nc_c if arm == "ncbi" else lo_c))
 
     ends = set()
-    end_items: list[LabelItem] = []
-    ends_at: dict[int, int] = defaultdict(int)  # disk_bytes of a labelled line end -> families that end there
-    for rs in fams.values():
-        if ok := [r for r in rs if both_ok(r)]:
-            ends_at[int(ok[-1]["disk_bytes"])] += 1
+    # disk_bytes of a line end -> the families that end there: (mode, BLAST+ value, LOSAT value, own points)
+    line_ends: dict[int, list[tuple[str, float, float, list[tuple[float, float]]]]] = defaultdict(list)
     for (fam, mode), rs in fams.items():
         mk = MODE_MARKER.get(mode, "o")
         for arm, key in (("ncbi", kn), ("losat", kl)):
@@ -1505,12 +1504,16 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
                                  spots, dict(fontsize=6.9, fontweight="semibold", color=theme["ink2"]), own))
         pair = [r for r in rs if both_ok(r)]
         if pair:  # line-end label at the largest subset with both arms ok
-            e = pair[-1]
-            yn, yl = float(e[kn]), float(e[kl])
-            # Families that end at the same database can end on the same spot, so their labels name the mode.
-            whose = f"{mode} " if ends_at[int(e["disk_bytes"])] > 1 else ""
-            end_items.append((whose + (fmt_mem_share(yl, yn, compact=True) if is_mem else fmt_fold(yn / yl)),
-                              end_label_spots(float(e["disk_bytes"]), yn, yl), dict(fontsize=7.6, fontweight="bold", color=lo_c, zorder=7), own))
+            line_ends[int(pair[-1]["disk_bytes"])].append((mode, float(pair[-1][kn]), float(pair[-1][kl]), own))
+    # One label per database where lines end. Families that end at the same database can end on the same spot, so they
+    # share it: a line of text each, with the mode, in the order of their ends from top to bottom.
+    end_items: list[LabelItem] = []
+    for x, es in line_ends.items():
+        es.sort(key=lambda e: -e[1] * e[2])
+        end_items.append(("\n".join((f"{mode} " if len(es) > 1 else "") + (fmt_mem_share(yl, yn, compact=True) if is_mem else fmt_fold(yn / yl))
+                                    for mode, yn, yl, _own in es),
+                          end_label_spots(float(x), [e[1] for e in es], [e[2] for e in es]),
+                          dict(fontsize=7.6, fontweight="bold", color=lo_c, zorder=7), [xy for e in es for xy in e[3]]))
     groups: dict[int, list[dict[str, str]]] = defaultdict(list)
     for r in pts:
         x = int(r["db_bytes"])
@@ -1604,7 +1607,7 @@ def _fig3_query_panel(fig: plt.Figure, rect_t: list[float], rect_r: list[float],
         r = pair[-1]
         ln, ll = float(r["ncbi_rss_mib"]), float(r["losat_rss_mib"])
         own = [(float(int(q["n_queries"])), float(q[f"{a}_rss_mib"])) for q in rows for a in ("ncbi", "losat") if q[f"{a}_status"] == "ok"]
-        place_labels(ax_r, [(fmt_mem_share(ll, ln, compact=True), end_label_spots(float(r["n_queries"]), ln, ll),
+        place_labels(ax_r, [(fmt_mem_share(ll, ln, compact=True), end_label_spots(float(r["n_queries"]), [ln], [ll]),
                              dict(fontsize=7.4, fontweight="bold", color=lo_c), own)], theme)
     ax_t.set_ylabel("Wall time (s, log)", fontsize=7.4, color=theme["ink2"])
     ax_r.set_ylabel("Peak memory (log)", fontsize=7.4, color=theme["ink2"])

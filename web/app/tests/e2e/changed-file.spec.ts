@@ -7,7 +7,7 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { openSearch, paste, pickRun, program, result, settled, submit, waitStatus, type Role } from './support/search';
+import { openSearch, paste, pickRun, program, result, runMessage, settled, submit, waitStatus, type Role } from './support/search';
 
 test.setTimeout(120_000);
 
@@ -169,7 +169,7 @@ test('a list of -seqidlist that changes while its run waits in the queue is the 
   expect(await subjects(page, 2)).toEqual(['P69905.2', 'P01942.2']);
 });
 
-test('"Make database" makes the database of the file of the click when the file changes while its run waits', async ({ page }, info) => {
+test('"Make database" makes no database of a file that changes while its run waits', async ({ page }, info) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine makes no database');
   await openSearch(page);
   await holdQueue(page, info);
@@ -181,11 +181,10 @@ test('"Make database" makes the database of the file of the click when the file 
   await expect(page.getByTestId('subject-source-0-make-db-status')).toHaveAttribute('data-make-db', 'queued', { timeout: 60_000 });
   write(info, 'subject.fa', EDITS['one record less'], 10);
   await release(page);
-  await waitStatus(page, 2, 'completed');
+  await waitStatus(page, 2, 'failed');
+  expect(await runMessage(page, 2)).toContain(CHANGED('subject.fa'));
   await page.getByTestId('tab-search').click();
-  await expect(page.getByTestId('subject-source-database')).toBeChecked({ timeout: 60_000 });
-  await paste(page, 'query', QUERY);
-  await submit(page);
-  await waitStatus(page, 3, 'completed');
-  expect([...new Set(await subjects(page, 3))].sort()).toEqual(['q1', 'q2']);
+  await expect(page.getByTestId('subject-source-0-make-db-error')).toHaveText(`Database not made: ${CHANGED('subject.fa')}`);
+  await expect(page.getByTestId('subject-source-database')).not.toBeChecked();
 });
+

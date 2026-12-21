@@ -124,6 +124,8 @@ const draftState = useStore(props.draft.state);
 const settingsState = useStore(props.searchSettings.state);
 /** The form is being filled, or its search is starting: "Edit Search" waits, so that it changes neither. */
 const editBusy = computed(() => draftState.value.submitting || settingsState.value.busy);
+/** Whether runs hold results, which a reload loses. */
+const resultsHeld = computed(() => state.value.runs.some(holdsResults));
 /**
  * What of LOSAT could not be loaded or stopped, else a part of the page whose code could not be loaded, and the remedy,
  * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results of this session, which the page
@@ -132,7 +134,7 @@ const editBusy = computed(() => draftState.value.submitting || settingsState.val
 const unavailable = computed(() => {
   const { problem, missingPart } = availabilityState.value;
   const message = problem ?? missingPart;
-  return message === undefined ? undefined : withRemedy(message, state.value.runs.some(holdsResults));
+  return message === undefined ? undefined : withRemedy(message, resultsHeld.value);
 });
 type ToolTab = Exclude<MainTab, 'search' | 'results'>;
 type TopTab = 'search' | 'results' | 'tools';
@@ -515,6 +517,7 @@ onUnmounted(() => {
         :draft="draft"
         :settings="searchSettings"
         :examples="examples"
+        :results-held="resultsHeld"
         :counts="counts"
         :subject-database="subjectDatabase"
         :attention="attention"

@@ -110,9 +110,9 @@ function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number) {
     },
     runs: runState,
     describeTool: (tool) => engine.describeTool(tool),
-    enqueueTool: (request) => {
+    enqueueTool: (request, onQueued) => {
       requests.push(request);
-      const queued = coordinator.enqueueTool(request);
+      const queued = coordinator.enqueueTool(request, onQueued);
       hooks.onEnqueue?.();
       return queued;
     },
@@ -144,15 +144,23 @@ const waitingWords = (ctx: ReturnType<typeof setup>) => {
   return job.status === 'making' ? makeDatabaseWaiting(job, ctx.service.runs.get()) : undefined;
 };
 /**
- * Every line that MakeDatabase.vue shows while the job makes its database, in order and once each time it changes, from
- * the press on (each change of the job or of the coordinator's state): what it waits for, else "Making the database".
+ * Every line that MakeDatabase.vue shows while the job makes its database, from the press on, in order and once each time it
+ * changes: what it waits for, else "Making the database". Read as the page reads it: after a change of the job or of the
+ * coordinator's state, once the step that made it has ended (Vue updates the page in a microtask).
  */
 function linesShown(ctx: ReturnType<typeof setup>): { readonly lines: readonly string[]; readonly stop: () => void } {
   const lines: string[] = [];
-  const look = () => {
+  let due = false;
+  const read = () => {
+    due = false;
     if (ctx.service.state.get().status !== 'making') return;
     const line = waitingWords(ctx) ?? 'Making the database';
     if (lines.at(-1) !== line) lines.push(line);
+  };
+  const look = () => {
+    if (due) return;
+    due = true;
+    queueMicrotask(read);
   };
   const stops = [ctx.service.state.subscribe(look), ctx.coordinator.state.subscribe(look)];
   return { lines, stop: () => stops.forEach((stop) => stop()) };
@@ -470,6 +478,16 @@ describe('Make database: the hand-over', () => {
     expect(await made).toBe(false);
     expect((await runEnd(ctx.coordinator, runId)).status).toBe('cancelled');
     expectIdleFasta(ctx);
+  });
+
+  it('says only that it makes the database while nothing else has the engine, never that it waits for its own run', async () => {
+    const ctx = setup(new FakeEngine({ phaseDelayMs: 20 }));
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const shown = linesShown(ctx);
+    expect(await ctx.service.make()).toBe(true);
+    shown.stop();
+    expect(shown.lines).toEqual(['Making the database']);
+    expect(ctx.draft.state.get().database.selected).toBe('run1/subject.fa');
   });
 
   it('says which run it waits for while another runs', async () => {

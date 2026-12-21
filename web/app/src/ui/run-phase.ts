@@ -50,7 +50,8 @@ export function waitingFor(runs: readonly AnyRunView[], formats: readonly Format
 /**
  * What `Make database` waits for (MakeDatabase.vue), else undefined ("Making the database…"): what has the engine
  * (`waitingFor`) while the job's run is queued, and also from the press, before the job has a run, since a run asked for while
- * anything has the engine is queued (`Coordinator.enqueueTool`). Once its run has the engine, it waits for nothing.
+ * anything has the engine is queued (`Coordinator.enqueueTool`). The job has its run from the step that queues it (`onQueued`),
+ * so what has the engine before is never its own run. Once its run has the engine, it waits for nothing.
  */
 export function makeDatabaseWaiting(
   job: { readonly runId?: string; readonly queued?: true },

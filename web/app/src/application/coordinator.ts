@@ -443,16 +443,20 @@ export class Coordinator {
     return turn;
   }
 
-  /** Validates and queues one tool run in the shared queue. */
-  async enqueueTool(request: ToolRequest): Promise<EnqueueResult> {
-    const result = await this.enqueueToolAll([request]);
+  /** Validates and queues one tool run in the shared queue (`onQueued`: as in enqueueToolAll). */
+  async enqueueTool(request: ToolRequest, onQueued?: (runId: string) => void): Promise<EnqueueResult> {
+    const result = await this.enqueueToolAll([request], onQueued === undefined ? undefined : (runIds) => onQueued(runIds[0]!));
     return result.ok ? { ok: true, runId: result.runIds![0]! } : result;
   }
 
-  /** Validates every tool request and queues them together in the single queue shared with searches. */
-  async enqueueToolAll(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {
+  /**
+   * Validates every tool request and queues them together in the single queue shared with searches. `onQueued` gets the runs'
+   * ids in the step that puts them into the state, before the first can start, so that the caller follows its runs from their
+   * first state (Make database, which must not take its own run for one that it waits for); the result comes later.
+   */
+  async enqueueToolAll(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to run.' };
-    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests));
+    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests, onQueued));
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }
@@ -495,7 +499,7 @@ export class Coordinator {
     return true;
   }
 
-  private async enqueueToolInTurn(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {
+  private async enqueueToolInTurn(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
     if (this.deps.engine.validateTool === undefined || this.deps.engine.runTool === undefined) {
       return { ok: false, reason: 'argv', message: 'This engine does not support running tools.' };
     }
@@ -557,8 +561,10 @@ export class Coordinator {
       this.toolDirectories.set(snapshot.runId, directories[index]!);
       this.queue.push(snapshot.runId);
     }
+    const runIds = snapshots.map((snapshot) => snapshot.runId);
+    onQueued?.(runIds);
     this.pump();
-    return { ok: true, runIds: snapshots.map((snapshot) => snapshot.runId) };
+    return { ok: true, runIds };
   }
 
   private async enqueueInTurn(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {

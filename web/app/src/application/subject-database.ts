@@ -42,7 +42,8 @@ export interface SubjectDatabaseDeps {
   readonly runs: Pick<Store<AppState>, 'get' | 'subscribe'>;
   /** makeblastdb's options (`ToolEngine.describeTool`), for the Tools builder's order. */
   readonly describeTool: (tool: 'makeblastdb') => Promise<ToolDescription>;
-  readonly enqueueTool: (request: ToolRequest) => Promise<EnqueueResult>;
+  /** `Coordinator.enqueueTool`: `onQueued` gets the run's id in the step that puts the run into `runs`. */
+  readonly enqueueTool: (request: ToolRequest, onQueued: (runId: string) => void) => Promise<EnqueueResult>;
   readonly cancel: (runId: string) => void;
   readonly madeDatabase: (runId: string) => Promise<MadeDatabase>;
   readonly readToolOutputPreview: (runId: string, key: string, maxBytes: number) => Promise<{ readonly bytes: Uint8Array }>;
@@ -124,19 +125,20 @@ export class SubjectDatabase {
       return;
     }
     if (job.cancelled || this.job !== job) return;
-    const queued = await this.deps.enqueueTool(request);
+    // The job follows its run from the step that queues it, so that the page never takes the job's own run, once started, for
+    // one that it waits for (it said "Waiting for run 1" of its own run 1 until the result came).
+    const queued = await this.deps.enqueueTool(request, (runId) => {
+      if (job.cancelled || this.job !== job) return;
+      job.runId = runId;
+      job.stops.push(this.deps.runs.subscribe((app) => this.follow(job, app)));
+      this.follow(job, this.deps.runs.get());
+    });
     if (job.cancelled) {
-      if (queued.ok) this.deps.cancel(queued.runId!);
+      // Cancelled before its run was queued: Cancel could not end it then.
+      if (queued.ok && job.runId === undefined) this.deps.cancel(queued.runId!);
       return;
     }
-    if (this.job !== job) return;
-    if (!queued.ok) {
-      this.fail(job, queued.message);
-      return;
-    }
-    job.runId = queued.runId!;
-    job.stops.push(this.deps.runs.subscribe((app) => this.follow(job, app)));
-    this.follow(job, this.deps.runs.get());
+    if (this.job === job && !queued.ok) this.fail(job, queued.message);
   }
 
   /** Follows the job's run: whether it waits, then its end. */

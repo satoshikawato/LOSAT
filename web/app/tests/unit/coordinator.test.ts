@@ -2096,3 +2096,22 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     expect(formatCommand(snapshot, made)).toEqual(before.command);
   });
 });
+
+// Make database follows its run from the step that queues it (subject-database.ts), so the page never takes that run, once it
+// has started, for one that the job waits for.
+describe('Coordinator.enqueueTool: onQueued', () => {
+  it('gives the run its id in the step that puts it into the state, before it starts and before the result', async () => {
+    const { coordinator } = setup();
+    let settled = false;
+    const seen: Array<{ readonly runId: string; readonly status: RunStatus | undefined; readonly settled: boolean }> = [];
+    const queued = coordinator.enqueueTool(toolRequest, (runId) =>
+      seen.push({ runId, status: coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)?.status, settled }),
+    );
+    void queued.then(() => (settled = true));
+    const runId = (await queued).runId!;
+    expect(settled).toBe(true);
+    expect(seen).toEqual([{ runId, status: 'queued', settled: false }]);
+    await waitFor(coordinator, runId, 'completed');
+    expect(seen).toHaveLength(1);
+  });
+});

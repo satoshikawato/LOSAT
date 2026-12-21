@@ -34,7 +34,7 @@ v0.1.0 compared FASTA pairs with `blastn`, `blastp`, and `tblastx`. v0.2.0 adds 
 
 ### Speed and memory since v0.1.0
 
-At 16 threads, v0.1.0's four search modes ran 5.4× (`blastp`) to 45.9× (`blastn`) faster in v0.2.0, with 1.9% (1/53.9) to 37% (1/2.7) of v0.1.0's peak memory. v0.2.0's output was the same as BLAST+'s in all four; v0.1.0's differed in `tblastx`, `megablast`. BLAST+ ran with `-db`, because with `-subject` it runs on one thread and its `tblastx` translates the subject with genetic code 1. `tblastx` ran once, the others three times. [Threads, speed and memory](performance.md) explains the numbers.
+At 16 threads, v0.1.0's four search modes ran 5.4× (`blastp`) to 45.9× (`blastn`) faster in v0.2.0, with 1.9% (1/53.9) to 37% (1/2.7) of v0.1.0's peak memory. v0.2.0's output was the same as BLAST+'s in all four; v0.1.0's differed in `tblastx`, `megablast`. BLAST+ ran with `-db` (so Figure 6's time and memory comparisons are against BLAST+ `-db`), because with `-subject` it runs on one thread and its `tblastx` translates the subject with genetic code 1. In `tblastx`, v0.2.0 peaked at 556 MiB, below BLAST+ `-db`'s 728 MiB (76%, same output), but above 1-thread BLAST+ `-subject`'s 280 MiB (199%, different output); the other three modes stayed below both BLAST+ forms. `tblastx` ran once, the others three times. [Threads, speed and memory](performance.md) explains the numbers.
 
 <img class="figure-for-light" src="images/fig6_v01_to_v02.png" alt="Wall time and peak memory of LOSAT v0.1.0, BLAST+, and LOSAT v0.2.0" width="100%">
 <img class="figure-for-dark" src="images/fig6_v01_to_v02_dark.png" alt="Wall time and peak memory of LOSAT v0.1.0, BLAST+, and LOSAT v0.2.0" width="100%">

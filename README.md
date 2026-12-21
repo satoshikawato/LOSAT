@@ -28,7 +28,7 @@ On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17
   </picture>
 </p>
 
-*At 16 threads, LOSAT was 1.5× (`psiblast`) to 85× (`tblastn`) faster than NCBI BLAST+ 2.17.0 in one search of each of 12 modes, with 1.4% (1/70) to 87% (1/1.2) of its peak memory and the same output. Over 126 searches the median speedup was 3.1×; LOSAT was slower in one and used more memory in two. The bottom rows are `makeblastdb` and `rpsbproc` at 1 thread. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and more figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
+*At 16 threads, LOSAT was 1.5× (`psiblast`) to 85× (`tblastn`) faster than NCBI BLAST+ 2.17.0 in 12 searches, one per mode, with 1.4% (1/70) to 87% (1/1.2) of its peak memory and the same output; the bottom rows are `makeblastdb` and `rpsbproc` at 1 thread. Across 126 searches in the benchmark report, the median speedup was 3.1×; LOSAT was slower in one and used more memory in two. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and more figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
 
 ---
 

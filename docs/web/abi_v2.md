@@ -274,7 +274,11 @@ the WASI imports.
   engine does not run yet (a PSSM query, standard XML, a query by Seq-id) is refused as the CLI
   refuses it. The engine reads the strategy from the registered
   bytes (no file system is used, so the browser's WASI runs the option); the warnings that the CLI
-  posts before an error of the import come first in that error's text.
+  posts before an error of the import come first in that error's text. An import that fails ends
+  the argv as it ends the CLI's run: `validate` passes it when its `-outfmt` is 11 (else it fails
+  with the import's error), `register_inputs` reads no bytes and returns no records, and `run`
+  sends the CLI's error archive on stream 4 and then fails with the import's error; with
+  `-dryrun` the run ends before the import, as on the command line.
 - `-out` is rejected: the adapter writes every format the program supports (`describe` lists
   them).
 - `-outfmt` (once, as on the command line; `-outfmt=value` too) is read as the CLI reads it, with

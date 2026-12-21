@@ -299,14 +299,16 @@ fn parse_printing(words: &[&str], started: Option<&mut CallerStart>) -> Result<P
     // The import is the run's, made once (`imported`): a reading of the same argv over the same
     // file takes a copy of its arguments, or its failure. The strategy's program reads the inputs
     // and runs (`losat::web_adapter::program_of`).
-    Ok(match Supplied::of(words, program, command, bytes.as_ref()) {
-        Ok(supplied) => Parsed::Command(
-            supplied.program(),
-            Box::new(supplied.command()),
-            Some(supplied),
-        ),
-        Err(failure) => Parsed::ImportFailed(failure),
-    })
+    Ok(
+        match Supplied::of(words, program, command, bytes.as_ref()) {
+            Ok(supplied) => Parsed::Command(
+                supplied.program(),
+                Box::new(supplied.command()),
+                Some(supplied),
+            ),
+            Err(failure) => Parsed::ImportFailed(failure),
+        },
+    )
 }
 
 /// `parse` with the inputs that the argv's search strategy supplies (`parse_printing`).

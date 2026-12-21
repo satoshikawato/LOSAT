@@ -41,6 +41,15 @@ pub struct Failure {
     pub archive: Vec<u8>,
 }
 
+impl From<losat::web_adapter::ImportFailed> for Failure {
+    fn from(failed: losat::web_adapter::ImportFailed) -> Self {
+        Self {
+            message: failed.error.to_string(),
+            archive: failed.archive,
+        }
+    }
+}
+
 /// The import of one argv over one registered strategy file.
 struct Imported {
     words: Vec<String>,
@@ -71,10 +80,7 @@ thread_local! {
 fn import_once(command: Commands, file: Option<&[u8]>) -> Result<(Commands, Texts), Failure> {
     #[cfg(test)]
     IMPORTS.with(|count| count.set(count.get() + 1));
-    let applied = losat::web_adapter::import_strategy(command, file).map_err(|failed| Failure {
-        message: failed.error.to_string(),
-        archive: failed.archive,
-    })?;
+    let applied = losat::web_adapter::import_strategy(command, file).map_err(Failure::from)?;
     Ok((
         applied.command,
         Texts {
@@ -99,9 +105,7 @@ fn imported(
     let held = HELD.with(|held| held.borrow().clone());
     if let Some(entry) = held {
         let same_file = match (&entry.file, file) {
-            (Some(held), Some(file)) => held
-                .upgrade()
-                .is_some_and(|held| Arc::ptr_eq(&held, file)),
+            (Some(held), Some(file)) => held.upgrade().is_some_and(|held| Arc::ptr_eq(&held, file)),
             (None, None) => true,
             _ => false,
         };

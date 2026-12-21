@@ -162,7 +162,7 @@ fn a_strategy_that_is_not_registered_is_a_file_that_is_not_accessible() {
     let error = crate::run::parse_imported(&words).err().unwrap();
     assert_eq!(
         error,
-        "Command line argument error: Argument \"import_search_strategy\". File is not accessible:  `missing.ss'"
+        "Command line argument error: Argument \"import_search_strategy\". File is not accessible:  `missing.ss'\n"
     );
     // The standard input is no registered file either.
     let error = crate::run::parse_imported(&["blastp", "-import_search_strategy", "-"])
@@ -235,7 +235,10 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
         let error = String::from_utf8(frozen(&err)).unwrap();
         assert!(crate::run::import_failure(&argv).is_some(), "{name}");
         match crate::run::validate(&argv) {
-            Ok(_) => assert!(!archive.is_empty(), "{name}: validate passes the archive's run"),
+            Ok(_) => assert!(
+                !archive.is_empty(),
+                "{name}: validate passes the archive's run"
+            ),
             Err(message) => {
                 assert!(archive.is_empty(), "{name}: validate refuses {message}");
                 assert_eq!(message, error, "{name}: validate");
@@ -269,7 +272,11 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
         assert!(crate::run::validate(&dry).is_ok(), "{name}: dry run");
         assert!(!crate::run::inputs_together(&dry), "{name}: dry run");
         crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
-        assert_eq!(run(&dry, &[], &QueryEnd::Input, &[]), Ok(()), "{name}: dry run");
+        assert_eq!(
+            run(&dry, &[], &QueryEnd::Input, &[]),
+            Ok(()),
+            "{name}: dry run"
+        );
         crate::emit::EMITTED.with(|emitted| {
             assert!(
                 emitted

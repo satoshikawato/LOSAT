@@ -722,7 +722,7 @@ export class ReactorAbi {
    * at most 1 MiB (ABI v2 §5), so a large response (the scan of thousands of records)
    * arrives in several `emit` calls. A response that the browser cannot hold is an EngineAllocationError. So is one longer
    * than a string of the browser may be (Chromium: 536,870,888 characters, the scan of about 3 million reads or 1.8 million
-   * proteins, as a record takes 170 to 300; Firefox: about 2^30): Chromium's decoder gives an empty text for it, Firefox's throws.
+   * proteins, as a record takes 170 to 305; Firefox: about 2^30): Chromium's decoder gives an empty text for it, Firefox's throws.
    */
   private response(): unknown {
     const { responses, responseBytes: size, unheld } = this;

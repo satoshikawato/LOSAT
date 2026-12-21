@@ -359,6 +359,7 @@ fn an_imported_strategys_subjects_are_written_as_read() {
         let options = OptionsHandle::default();
         let export = StrategyExport::new(Box::new(sink.clone()), &inputs, None, options);
         requests.write(&export, 0, &queries, None).unwrap();
+        export.write_posts(&mut std::io::sink(), None).unwrap();
         let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
         let (_, subjects) = text.split_once("subject sequences").expect("subjects");
         subjects.to_string()

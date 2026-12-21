@@ -16,6 +16,7 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import type { LettersRequest, RecordLetterReader } from '../../src/ports/letters';
 import { FastaWriter, randomLetters, seeded, type LineEnd } from './support/fasta-writer';
 import { NodeInflater } from './support/node-inflater';
+import { until } from './support/wait';
 
 /** The FakeEngine with its searches and tool runs recorded, each held until the test releases it where `hold` says so. */
 class Engine extends FakeEngine {
@@ -105,15 +106,15 @@ function setup() {
 const find = (coordinator: Coordinator, runId: string) =>
   coordinator.state.get().runs.find((run) => run.snapshot.runId === runId) as SearchRunView | undefined;
 
-async function until(coordinator: Coordinator, runId: string, status: RunStatus): Promise<SearchRunView> {
-  await vi.waitFor(() => expect(find(coordinator, runId)?.status).toBe(status), { timeout: 20_000 });
+async function reached(coordinator: Coordinator, runId: string, status: RunStatus): Promise<SearchRunView> {
+  await until(() => find(coordinator, runId)?.status === status, 20_000);
   return find(coordinator, runId)!;
 }
 
 async function search(coordinator: Coordinator, request: SearchRequest, status: RunStatus = 'completed'): Promise<string> {
   const queued = await coordinator.enqueue(request);
   expect(queued.ok).toBe(true);
-  await until(coordinator, queued.runId!, status);
+  await reached(coordinator, queued.runId!, status);
   return queued.runId!;
 }
 
@@ -333,7 +334,7 @@ describe('the letters of the subjects of a -db run', () => {
     engine.holdSearches = false;
     engine.release();
     expect(await letters).toBe('FAKE');
-    await until(coordinator, waiting, 'completed');
+    await reached(coordinator, waiting, 'completed');
     expect(engine.order).toEqual([runId, running, 'blastdbcmd', waiting]);
   });
 
@@ -350,7 +351,7 @@ describe('the letters of the subjects of a -db run', () => {
     expect(coordinator.state.get().letters).toEqual([]);
     engine.holdSearches = false;
     engine.release();
-    await until(coordinator, running, 'completed');
+    await reached(coordinator, running, 'completed');
     expect(engine.tools).toEqual([]);
 
     engine.holdTools = true;

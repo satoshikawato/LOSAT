@@ -130,7 +130,6 @@ export class ReleaseUpdates {
     const kept = await this.deps.releases.keep(release, {
       signal,
       onProgress: (progress) => {
-        if (signal.aborted) return;
         offered = { release: release.id, bytes: progress.total };
         this.set({ update: { kind: 'downloading', ...offered, progress } });
       },
@@ -197,10 +196,14 @@ export class ReleaseUpdates {
     const deleted = await releases.cleanUp();
     if (deleted.ok && deleted.value) this.deps.onStored?.();
     // Also where a release was kept before: the browser may have deleted the site's data since.
+    const { next } = this;
     const pinned = await releases.pinned();
-    if (!pinned.ok) return this.notReady(pinned.why);
-    if (pinned.value !== this.next) this.next = undefined;
-    this.set({ offline: pinned.value === undefined ? { kind: 'preparing', share: 0 } : { kind: 'ready' } });
+    // Not when an update ended meanwhile: this answer may be of before it.
+    if (this.next === next) {
+      if (!pinned.ok) return this.notReady(pinned.why);
+      if (pinned.value !== next) this.next = undefined;
+      this.set({ offline: pinned.value === undefined ? { kind: 'preparing', share: 0 } : { kind: 'ready' } });
+    }
 
     const latest = await releases.latest();
     if (latest.ok) {
@@ -228,11 +231,10 @@ export class ReleaseUpdates {
 
   /** Offers the newest release, unless this tab runs it or the next visit opens it. An update that is on its way is left as it is. */
   private async offer(newest: Release): Promise<void> {
-    const offers = () => ['none', 'available', 'failed'].includes(this.state.get().update.kind);
-    if (!offers()) return;
-    if (newest.id === this.state.get().own || newest.id === this.next) return this.set({ update: { kind: 'none' } });
-    const update: UpdateState = { kind: 'available', release: newest.id, bytes: await this.deps.releases.toDownload(newest) };
-    if (offers()) this.set({ update });
+    const isAnother = () => newest.id !== this.state.get().own && newest.id !== this.next;
+    const bytes = isAnother() ? await this.deps.releases.toDownload(newest) : 0;
+    if (!['none', 'available', 'failed'].includes(this.state.get().update.kind)) return;
+    this.set({ update: isAnother() ? { kind: 'available', release: newest.id, bytes } : { kind: 'none' } });
   }
 
   private notUpdated(offered: OfferedRelease, why: ReleaseFailure): void {

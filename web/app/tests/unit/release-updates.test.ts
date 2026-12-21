@@ -200,6 +200,23 @@ describe('the first visit', () => {
     expect(await opens(browser)).toBe(ID_B);
   });
 
+  it('leaves the release that another tab made the one of the next visit meanwhile', async () => {
+    const browser = newBrowser();
+    const app = heldBack(browser, '/assets/app-bbbbbbbb.js', FILES.b['/assets/app-bbbbbbbb.js']);
+    const other = browser.tab(ID_B).store.keep(browser.site.publish('b', FILES.b));
+    await until(() => browser.site.downloaded.includes('/assets/app-bbbbbbbb.js'));
+    browser.site.publish('a', FILES.a);
+    const tab = open(browser, ID_A);
+    tab.updates.start();
+    await until(() => tab.state().offline.kind === 'preparing' && browser.site.asked.at(-1)?.path === '/release.json');
+    await settle();
+    app.go();
+    expect(await other).toMatchObject({ ok: true });
+    await tab.quiet();
+    expect(tab.state()).toEqual({ own: ID_A, offline: { kind: 'ready' }, update: { kind: 'none' } });
+    expect(await opens(browser)).toBe(ID_B);
+  });
+
   it('says so when the site changes during the download; trying again then offers the newer release', async () => {
     const browser = newBrowser();
     const app = heldBack(browser, '/assets/app-aaaaaaaa.js', 'another app');
@@ -252,16 +269,20 @@ describe('a later visit', () => {
 });
 
 describe('the question for the newest release', () => {
-  it('is asked when the page is shown again an hour after the last answer, and not before', async () => {
+  it('is asked once when the page is shown again an hour after the last answer, and not before', async () => {
     const browser = newBrowser();
     const tab = open(browser, ID_A);
     await tab.start();
     browser.site.publish('b', FILES.b);
     browser.site.asked.length = 0;
     await tab.shownAfter(HOUR - 1);
+    tab.page.now += 1;
+    tab.listeners[0]!(false);
+    await tab.quiet();
     expect(browser.site.asked).toEqual([]);
     expect(tab.state().update).toEqual({ kind: 'none' });
-    await tab.shownAfter(1);
+    tab.listeners[0]!(true);
+    await tab.shownAfter(0);
     expect(browser.site.asked.map(({ path }) => path)).toEqual(['/release.json']);
     expect(tab.state().update).toEqual({ kind: 'available', release: ID_B, bytes: BYTES_B });
     await tab.shownAfter(HOUR - 1);
@@ -292,6 +313,10 @@ describe('the question for the newest release', () => {
 describe('an update', () => {
   it('downloads the new files, reloads the tab, and the next page deletes the old release', async () => {
     const { browser, tab } = await offered();
+    // The answers to the question that follows a download do nothing before it.
+    tab.updates.reload();
+    tab.updates.later();
+    expect(tab.states).toEqual([]);
     // The second click does nothing.
     await Promise.all([tab.updates.update(), tab.updates.update()]);
     expect(browser.site.downloaded.sort()).toEqual(NEW_FILES_B);
@@ -461,6 +486,39 @@ describe('an update', () => {
     expect(tab.state().update).toEqual({ kind: 'reloading', release: ID_B });
   });
 
+  it.each(['a', 'b'] as const)('is not undone by a question that read before it what a visit opens (the site had %s at first)', async (first) => {
+    const browser = new FakeBrowser();
+    browser.site.publish(first, FILES[first]);
+    const own = browser.tab(ID_A);
+    const tab = open(browser, ID_A, {}, own);
+    tab.page.workOpen = true;
+    await tab.start();
+    browser.site.publish('b', FILES.b);
+    await tab.shownAfter(HOUR);
+    expect(tab.state()).toMatchObject({ offline: { kind: first === 'a' ? 'ready' : 'unavailable' }, update: { kind: 'available', release: ID_B } });
+
+    const pinned = own.store.pinned.bind(own.store);
+    let answer: () => void = () => undefined;
+    let read = false;
+    own.store.pinned = async () => {
+      const before = await pinned();
+      read = true;
+      await new Promise<void>((resolve) => (answer = resolve));
+      return before;
+    };
+    tab.page.now += HOUR;
+    tab.listeners[0]!(true);
+    await until(() => read);
+    own.store.pinned = pinned;
+    await tab.updates.update();
+    answer();
+    await tab.quiet();
+    expect(tab.state()).toEqual({ own: ID_A, offline: { kind: 'ready' }, update: { kind: 'downloaded', release: ID_B } });
+    tab.updates.later();
+    await tab.shownAfter(HOUR);
+    expect(tab.state()).toEqual({ own: ID_A, offline: { kind: 'ready' }, update: { kind: 'none' } });
+  });
+
   it('that another tab made is offered with nothing to download', async () => {
     const { browser, tab } = await offered();
     const other = open(browser, ID_A);
@@ -526,17 +584,19 @@ describe('"Try again"', () => {
 });
 
 describe('a browser that keeps no release', () => {
-  it.each<[string, (browser: FakeBrowser) => void]>([
-    ["the site's files", ({ caches }) => (caches.refusal = new DOMException('denied', 'SecurityError'))],
-    ['service workers', ({ workers }) => (workers.behaviour = 'blocked')],
-  ])('as it blocks %s says so, and is offered nothing: it opens the newest release', async (_, blocks) => {
+  it.each<[string, readonly string[], (browser: FakeBrowser) => void]>([
+    ["the site's files", [], ({ caches }) => (caches.refusal = new DOMException('denied', 'SecurityError'))],
+    // The store learns this when it registers the worker, once it has a release to keep.
+    ['service workers', ['/release.json'], ({ workers }) => (workers.behaviour = 'blocked')],
+    ['Web Locks', [], ({ locks }) => (locks.tab = () => ({ locks: { request: () => Promise.reject(new DOMException('denied', 'SecurityError')) }, close: () => undefined }))],
+  ])('as it blocks %s says so, and is offered nothing: it opens the newest release', async (_, asked, blocks) => {
     const browser = newBrowser();
     blocks(browser);
     const tab = open(browser, ID_A);
     await tab.start();
     const refused = { own: ID_A, offline: { kind: 'unavailable', reason: RELEASE_FAILURES.blocked, retry: false }, update: { kind: 'none' } };
     expect(tab.state()).toEqual(refused);
-    expect(browser.site.downloaded).toEqual([]);
+    expect(browser.site.asked.map(({ path }) => path)).toEqual(asked);
     browser.site.publish('b', FILES.b);
     browser.site.asked.length = 0;
     await tab.shownAfter(HOUR);

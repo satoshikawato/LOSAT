@@ -133,7 +133,7 @@ export function withNcbiVersion(program: ProgramId, format: OutputFormat, bytes:
   // A byte order mark is a difference too: without `ignoreBOM` the decoder drops it.
   const line = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes.subarray(0, end));
   if (end < 0 || !line.startsWith(name) || !/^\(LOSAT [^()]+\)$/.test(line.slice(name.length))) return bytes;
-  return joined([new TextEncoder().encode(name + NCBI_BLAST_VERSION), bytes.subarray(end)]);
+  return joined([new TextEncoder().encode(`${name}${NCBI_BLAST_VERSION}+`), bytes.subarray(end)]);
 }
 
 function joined(chunks: readonly Uint8Array[]): Uint8Array {
@@ -146,7 +146,7 @@ function joined(chunks: readonly Uint8Array[]): Uint8Array {
   return all;
 }
 
-const NCBI_BLAST = `NCBI BLAST+ ${NCBI_BLAST_VERSION.replace('+', '')}`;
+const NCBI_BLAST = `NCBI BLAST+ ${NCBI_BLAST_VERSION}`;
 
 /** How the self-test ended, in words: what the searches gave, and why those for many threads ran on one, if they did. */
 function summaryOf(cases: readonly SelfTestCase[]): string {

@@ -26,7 +26,7 @@ const test = base.extend<{ processors: number }>({
   },
 });
 
-const NCBI = `NCBI BLAST+ ${NCBI_BLAST_VERSION.replace('+', '')}`;
+const NCBI = `NCBI BLAST+ ${NCBI_BLAST_VERSION}`;
 const ALL_SAME = `All 12 searches gave the outputs of ${NCBI}.`;
 const IN_USE = problemSentence('in-use', false);
 /** A whole self-test, on a CI machine whose other browser searches too. */

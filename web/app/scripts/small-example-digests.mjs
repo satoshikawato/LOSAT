@@ -45,8 +45,8 @@ writeFileSync(
 // line that names the program (LOSAT/src/wording.rs), where these outputs have NCBI's.
 import type { OutputFormat, ProgramId } from 'losat/domain';
 
-/** The version of NCBI BLAST+ that made the outputs, as they name it. */
-export const NCBI_BLAST_VERSION = '${VERSION}';
+/** The release of NCBI BLAST+ that made the outputs (\`NCBI BLAST+ 2.17.0\`); their first lines write it with a \`+\` after it. */
+export const NCBI_BLAST_VERSION = '${VERSION.replace('+', '')}';
 
 /** The outputs of NCBI BLAST+ for the small example of each mode with no option set: their SHA-256, and the lines of outfmt 6. */
 export const SMALL_EXAMPLE_DIGESTS = {

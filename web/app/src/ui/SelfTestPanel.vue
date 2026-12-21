@@ -21,7 +21,7 @@ const props = defineProps<{
   resultsHeld: boolean;
 }>();
 defineEmits<{ close: [] }>();
-const NCBI_BLAST = `NCBI BLAST+ ${NCBI_BLAST_VERSION.replace('+', '')}`;
+const NCBI_BLAST = `NCBI BLAST+ ${NCBI_BLAST_VERSION}`;
 const ISSUES = 'https://github.com/satoshikawato/LOSAT/issues';
 
 const titleId = useId();

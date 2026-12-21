@@ -403,6 +403,8 @@ export class Coordinator {
   /** The releases of the saved-counts locks that each queued or running run holds (holdCounts), by run. */
   private readonly countsHolds = new Map<string, () => void>();
   private active: string | undefined;
+  /** The job that the engine started last: the active one, once the engine is loaded for it. */
+  private started: string | undefined;
   /**
    * Ends the active run's wait for the staging of its outputs, for its search or for the commit of its results with an
    * error: a cancel while it is preparing or its results are organized (cancel), or the end of the Data worker
@@ -456,6 +458,11 @@ export class Coordinator {
   /** Whether a search or tool run is currently executing on the Engine worker. */
   isBusy(): boolean {
     return this.active !== undefined;
+  }
+
+  /** Whether the engine has started that run, which shows that LOSAT works: until then its engine file may still not download. */
+  hasStarted(): boolean {
+    return this.active !== undefined && this.active === this.started;
   }
 
   private async enqueueToolInTurn(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {
@@ -1601,12 +1608,15 @@ export class Coordinator {
       staged = true;
       if (stop !== undefined) throw stop;
       sink = new ToolStorageSink((command) => this.deps.data.toolOutput(id, command));
-      phase('running');
       const runTool = this.deps.engine.runTool;
       if (runTool === undefined) throw new Error('This engine does not support running tools.');
       const runPromise = runTool.call(this.deps.engine, argv, {
         directory,
         ...options,
+        onStart: () => {
+          this.started = id;
+          phase('running');
+        },
         sinks: sink.sinks,
         signal: controller.signal,
       });
@@ -1637,6 +1647,7 @@ export class Coordinator {
     if (this.active !== runId || this.cancelRequested.has(runId)) return;
     const view = this.find(runId);
     if (view === undefined || isTerminal(view.status) || view.status === 'finalizing') return;
+    if (phase === 'running') this.started = runId;
     const phaseTimes = { ...view.record.phaseTimes, [phase]: this.deps.now() };
     this.update(runId, { status: PHASE_STATUS[phase], record: { phaseTimes } });
   }

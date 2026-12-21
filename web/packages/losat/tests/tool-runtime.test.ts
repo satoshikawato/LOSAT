@@ -132,6 +132,22 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(joined(third.stdout).equals(counts)).toBe(true);
   });
 
+  it('says that the tool runs once the engine is loaded, before the tool writes anything, and not when it cannot be loaded', async () => {
+    const said: string[] = [];
+    const run = posts();
+    await runtime().tool(toolOf(['windowmasker', '-version']), run, (phase) => said.push(`${phase} ${run.stdout.length}`));
+    expect(said).toEqual(['running 0']);
+    expect(run.stdout.length).toBeGreaterThan(0);
+    const away = new EngineRuntime({
+      serial: () => Promise.reject(new Error('no engine file')),
+      threads: () => Promise.reject(new Error('no engine file')),
+      builds: { serial: 'serial', threads: 'threads' },
+      use: undefined,
+    });
+    await expect(away.tool(toolOf(['windowmasker', '-version']), posts(), (phase) => said.push(phase))).rejects.toThrow('no engine file');
+    expect(said).toEqual(['running 0']);
+  });
+
   it('releases the subject that the instance retained for searches before it runs a tool', async () => {
     const worker = runtime();
     await worker.tool(toolOf(['windowmasker', '-version']), posts());

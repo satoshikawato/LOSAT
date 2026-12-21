@@ -513,6 +513,8 @@ export interface ToolRunOptions {
   readonly sinks?: ToolSinks;
   /** Tells how much of the run's input the tool has read. */
   readonly input?: ToolInputShare;
+  /** Told once the engine is loaded and starts the tool; never for a run whose engine could not be loaded. */
+  readonly onStart?: () => void;
   /** Aborting it cancels the run: the promise rejects with a RunCancelledError. */
   readonly signal?: AbortSignal;
 }

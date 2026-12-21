@@ -933,6 +933,23 @@ describe('WasmEngine.runTool', () => {
     expect(told).toEqual([14, 29]);
   });
 
+  it('tells the caller that the engine started the tool once the worker has loaded it, and not after a cancel', async () => {
+    const { engine, workers } = setup();
+    const controller = new AbortController();
+    const onStart = vi.fn();
+    const run = await started(engine, workers, ['windowmasker'], { onStart, signal: controller.signal });
+    const { runId, generation } = run.worker.tools[0]!;
+    expect(onStart).not.toHaveBeenCalled();
+    run.worker.send({ type: 'phase', generation, runId: 'another run', phase: 'running' });
+    expect(onStart).not.toHaveBeenCalled();
+    run.worker.send({ type: 'phase', generation, runId, phase: 'running' });
+    expect(onStart).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await expect(run.promise).rejects.toBeInstanceOf(RunCancelledError);
+    run.worker.send({ type: 'phase', generation, runId, phase: 'running' });
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
   it('asks for no share of the input when the caller does not', async () => {
     const { engine, workers } = setup();
     const run = await started(engine, workers, ['makeblastdb', '-in', 'x.fa']);

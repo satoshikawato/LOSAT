@@ -72,6 +72,8 @@ export interface ToolDraftCoreDeps {
   readonly sessionFiles?: SessionFiles;
   /** True while the Engine worker is running another job (so `validateTool` would wait behind it). */
   readonly isBusy?: () => boolean;
+  /** True once the engine has started that job, which shows that LOSAT works (`Coordinator.hasStarted`). */
+  readonly hasStarted?: () => boolean;
   readonly debounceMs?: number;
 }
 
@@ -524,10 +526,11 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
 
   /**
    * What the form asks LOSAT. A check asked while the engine runs a job waits for the job's end (the Engine worker's
-   * `validateTool`), and the job shows that the engine works: it leaves nothing open.
+   * `validateTool`), and the job shows that the engine works: it leaves nothing open. A job that the engine has not started
+   * shows nothing yet: the engine file may still not download for it.
    */
   private questions(state: S): readonly Question[] {
-    const checkAsked = state.validation.state === 'checking' && this.core.isBusy?.() !== true;
+    const checkAsked = state.validation.state === 'checking' && this.core.hasStarted?.() !== true;
     return [...formQuestions(state, checkAsked), ...(this.inputQuestions?.(state) ?? [])];
   }
 
@@ -674,6 +677,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
       // it comes at the run's end, and leaves nothing open meanwhile (`questions`).
       this.patch({ validation: { state: 'checking' } });
       void this.runValidationNow();
+    } else if (check && state.validation.state === 'checking') {
+      // Asked before the engine started the run that it waits for: from the start on it leaves nothing open.
+      this.patch({});
     }
     return asked;
   }

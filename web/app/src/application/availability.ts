@@ -9,6 +9,7 @@ import { isUnavailable } from 'losat/ports';
 import { failureText } from 'losat/domain';
 import type { AppState } from './coordinator';
 import type { DraftState, SearchDraft, Validation } from './draft';
+import type { RunStatus } from '../domain/run';
 import { Store } from './store';
 import type { ToolForm } from './tool-draft-core';
 
@@ -31,18 +32,21 @@ export interface AvailabilityDeps {
   readonly draft: { readonly state: Store<DraftState> } & Pick<SearchDraft, 'askAgain'>;
   /** The tool tabs' forms (WindowMasker, Masking, Format Archive), whose describeTool and validateTool can also observe an unavailable engine. */
   readonly tools?: readonly ToolForm[];
-  /** The runs that the queue took (`Coordinator.state`): a new one shows that LOSAT works. */
+  /** The runs of the queue (`Coordinator.state`): one that the engine has started shows that LOSAT works. */
   readonly runs?: Pick<Store<AppState>, 'subscribe'>;
   /** Settles when the Data worker could not start or ended: for good, as no call of it can succeed again. */
   readonly dataWorkerEnded: Promise<Error>;
 }
+
+/** The states of a run that the engine has started, which shows that LOSAT works. */
+const STARTED: ReadonlySet<RunStatus> = new Set(['running', 'finalizing', 'completed']);
 
 export class Availability {
   readonly state = new Store<AvailabilityState>({});
   private ended: string | undefined;
   /** What each form found unavailable at the last update: the search form, then the tools. */
   private problems: ReadonlyArray<string | undefined> = [];
-  /** The number of the last run that the queue took. */
+  /** The number of the last run that the engine started. */
   private lastRun = 0;
   /** The parts of the page whose code could not be loaded, in the order they failed, each with its sentence. */
   private readonly missing: { readonly part: string; readonly sentence: string }[] = [];
@@ -50,10 +54,11 @@ export class Availability {
   constructor(private readonly deps: AvailabilityDeps) {
     deps.draft.state.subscribe(() => this.update());
     for (const tool of deps.tools ?? []) tool.state.subscribe(() => this.update());
-    // The queue took a run: LOSAT checked its words, or runs another job. The form that made it may have had no problem, and then
-    // no answer of its own made the others ask: "Reload the page" stood above the results that a reload loses.
+    // The engine started a run. The form that made it may have had no problem, and then no answer of its own made the others ask:
+    // "Reload the page" stood above the results that a reload loses. A run that the queue took shows nothing yet: the Data worker
+    // checked its words, or nothing did, and the engine file may still not download for the Engine worker.
     deps.runs?.subscribe(({ runs }) => {
-      const last = runs.at(-1)?.snapshot.number ?? 0;
+      const last = runs.findLast(({ status }) => STARTED.has(status))?.snapshot.number ?? 0;
       if (last <= this.lastRun) return;
       this.lastRun = last;
       this.askForms();
@@ -72,7 +77,7 @@ export class Availability {
    * review of line WQA's D1 and D2, M1, 2026-11-19). It waits for the answers to what the form asked again, not for
    * the rest of the form's work (its fourth review, M1), also for those still on their way when nothing reads as
    * unavailable meanwhile: a second press was refused at once, or downloaded at once (its fifth review, M1). A tool's
-   * check that stands behind a run is no answer to wait for: the run shows that LOSAT works.
+   * check that stands behind a run which the engine has started is no answer to wait for: the run shows that LOSAT works.
    */
   async recheck(): Promise<string | undefined> {
     if (this.ended === undefined) {

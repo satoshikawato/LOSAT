@@ -52,7 +52,7 @@ function dataService(): DataService {
 function toolDeps() {
   const fake = new FakeEngine();
   const reads: Array<{ readonly name: string; readonly read: () => void; readonly fail: (error: Error) => void }> = [];
-  const world = { down: false, checkDown: false, queueDown: false, busy: false, queued: 0, checks: 0, onQueued: (): void => undefined };
+  const world = { down: false, checkDown: false, queueDown: false, busy: false, started: false, queued: 0, checks: 0, onQueued: (): void => undefined };
   const deps = {
     engine: {
       describeTool: (tool: ToolId) => fake.describeTool(tool),
@@ -78,6 +78,7 @@ function toolDeps() {
       return { ok: true, runIds: ['run'] };
     },
     isBusy: () => world.busy,
+    hasStarted: () => world.started,
     debounceMs: 0,
   };
   return { deps, reads, world, fake };
@@ -455,7 +456,7 @@ describe('a tool refused while a part of LOSAT is unavailable', () => {
     ['the engine runs nothing else', false],
     ['the engine runs another job', true],
   ] as const) {
-    it(`asks again once the queue took a press that the form could not check, while ${when}, and waits for no answer to say so`, async () => {
+    it(`asks again once the engine started the run of a press that the form could not check, while ${when}, and waits for no answer to say so`, async () => {
       const { deps, world, fake } = toolDeps();
       const draft = new MaskingDraft(deps);
       const runs = newRuns();
@@ -469,9 +470,9 @@ describe('a tool refused while a part of LOSAT is unavailable', () => {
       // form's check after it.
       let runEnds = (): void => undefined;
       world.onQueued = () => {
-        runs.take();
-        world.busy = true;
         deps.engine.validateTool = (argv) => new Promise<void>((resolve) => (runEnds = resolve)).then(() => fake.validateTool(argv));
+        world.busy = world.started = true;
+        runs.run();
       };
       world.busy = busy;
       expect(await draft.submit()).toEqual({ ok: true, runIds: ['run'] });
@@ -600,7 +601,7 @@ describe('the message of a press, on the Search tab', () => {
     expect(draft.state.get().message).toBeUndefined();
   });
 
-  it('asks again once the queue took a press that the form could not check', async () => {
+  it('asks again once the engine started the run of a press that the form could not check', async () => {
     const { draft, world, paste, page } = setup();
     const runs = newRuns();
     new Availability({ draft, runs: runs.state, dataWorkerEnded: never });
@@ -610,7 +611,7 @@ describe('the message of a press, on the Search tab', () => {
     // The connection comes back before the queue's own check.
     world.onQueued = () => {
       world.checkDown = false;
-      runs.take();
+      runs.run();
     };
     expect(await draft.submit()).toEqual({ ok: true, runIds: ['run'] });
     await draft.idle();

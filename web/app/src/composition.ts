@@ -138,6 +138,7 @@ export function createApp(options: AppOptions = {}): App {
     data,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     isBusy: () => coordinator.isBusy(),
+    hasStarted: () => coordinator.hasStarted(),
     readSavedCounts: async (taxid) => (await counts.readSavedFile(taxid))?.file,
     sessionFiles,
   });
@@ -147,6 +148,7 @@ export function createApp(options: AppOptions = {}): App {
     data,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     isBusy: () => coordinator.isBusy(),
+    hasStarted: () => coordinator.hasStarted(),
     sessionFiles,
   });
   const blastFormatterDraft = new BlastFormatterDraft({
@@ -155,12 +157,14 @@ export function createApp(options: AppOptions = {}): App {
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     getSessionArchiveFile: (runId, fileName) => coordinator.getArchiveFile(runId, fileName),
     isBusy: () => coordinator.isBusy(),
+    hasStarted: () => coordinator.hasStarted(),
   });
   const makeblastdbDraft = new MakeblastdbDraft({
     engine,
     answers,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     isBusy: () => coordinator.isBusy(),
+    hasStarted: () => coordinator.hasStarted(),
   });
   const tools = [toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft];
   const availability = new Availability({ draft, tools, runs: coordinator.state, dataWorkerEnded });

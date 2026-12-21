@@ -514,8 +514,8 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
 
   /**
    * The search form, WindowMasker's and Masking's, whose questions fail while `fail.tools` (the search form's: its flags) is
-   * set, and the queue's runs. `worker` is the Engine worker, which checks the tools' words: `busy` while it runs a job, and
-   * what is asked while its `gate` is on is answered at the release.
+   * set, and the queue's runs: the engine starts each that a press makes. `worker` is the Engine worker, which checks the
+   * tools' words: `busy` while the queue holds a job, and what is asked while its `gate` is on is answered at the release.
    */
   function forms(fail: { describe?: boolean; validate?: boolean; tools?: boolean }) {
     const fake = new FakeEngine();
@@ -543,14 +543,15 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
         },
         enqueueToolAll: async (): Promise<EnqueueAllResult> => {
           if (fail.tools === true) return { ok: false, reason: 'unavailable', message: withRemedy(SERIAL), problem: SERIAL };
-          runs.take();
+          runs.run();
           return { ok: true, runIds: ['run'] };
         },
         isBusy: () => worker.busy,
+        hasStarted: () => worker.busy && runs.hasStarted(),
         debounceMs: 0,
       };
     };
-    const { draft } = setup(fail, newGate(), {}, runs.take);
+    const { draft } = setup(fail, newGate(), {}, runs.run);
     const tools = [new ToolDraft(deps('windowmasker')), new MaskingDraft(deps('masking'))] as const;
     return { draft, tools, asked, runs, worker, availability: new Availability({ draft, tools, runs: runs.state, dataWorkerEnded: never }) };
   }
@@ -603,9 +604,9 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
   for (const [what, run] of [
     ['a search', ({ draft }) => draft.submit()],
     ['a run of Masking', ({ masking }) => masking.submit()],
-    ['a run that no form made (Make database)', ({ runs }) => runs.take()],
+    ['a run that no form made (Make database)', ({ runs }) => runs.run()],
   ] as const satisfies ReadonlyArray<readonly [string, (all: Awaited<ReturnType<typeof windowMaskerUnavailable>>) => unknown]>) {
-    it(`once the queue took ${what}, a form that still has a problem asks again, and the page no longer says to reload`, async () => {
+    it(`once the engine started ${what}, a form that still has a problem asks again, and the page no longer says to reload`, async () => {
       const all = await windowMaskerUnavailable();
       await run(all);
       await until(() => all.windowMasker.state.get().validation.state === 'ok');
@@ -614,16 +615,17 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     });
   }
 
-  it('the changes of a run that the queue took before ask nothing, and the answer to a change of a form makes the others ask', async () => {
+  it('the changes of a run that the engine started before ask nothing; the answer to a change of a form and the next run do', async () => {
     const { draft, windowMasker, masking, fail, asked, runs, availability } = await windowMaskerUnavailable();
-    runs.take();
+    runs.run();
     await until(() => windowMasker.state.get().validation.state === 'ok');
     fail.tools = true;
     windowMasker.setFastaPaste('>q\nACGTACGT\n');
     masking.setFastaPaste('>q\nACGTACGT\n');
     await until(() => [windowMasker, masking].every((form) => form.state.get().validation.state === 'unavailable'));
     const before = { ...asked };
-    runs.state.set({ ...runs.state.get() });
+    runs.becomes('finalizing');
+    runs.becomes('completed');
     await later(20);
     expect(asked).toEqual(before);
     expect(availability.state.get()).toEqual({ problem: SERIAL });
@@ -633,6 +635,65 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     await until(() => windowMasker.state.get().validation.state === 'ok');
     await draft.idle();
     expect(availability.state.get()).toEqual({});
+
+    // LOSAT is away once more, and only the second run says that it works again.
+    fail.tools = true;
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => windowMasker.state.get().validation.state === 'unavailable');
+    fail.tools = false;
+    runs.run();
+    await until(() => windowMasker.state.get().validation.state === 'ok');
+    expect(availability.state.get()).toEqual({});
+  });
+
+  // The queue checks a search on the Data worker, and a tool's run behind another not at all; the run needs the Engine worker's
+  // own download of the engine file. "Reload the page" went as the queue took the run, and came back as the run failed (line
+  // WPUB's third review, finding 1, 2026-12-21).
+  it('a run that the engine cannot start, as its file still does not download, changes nothing that the page says', async () => {
+    const { windowMasker, worker, runs, fail, asked, availability } = await windowMaskerUnavailable();
+    fail.tools = true;
+    const said: unknown[] = [];
+    availability.state.subscribe((state) => said.push(state));
+    const before = asked.windowmasker;
+    runs.take();
+    worker.busy = worker.gate.on = true;
+    // An edit and an Example ask during that run: their checks wait for it.
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => worker.gate.held.length === 1);
+    let answer: string | undefined = 'none yet';
+    const rechecked = availability.recheck().then((problem) => (answer = problem));
+    await later(20);
+    expect(answer).toBe('none yet');
+    expect(said).toEqual([]);
+
+    runs.becomes('failed');
+    worker.busy = false;
+    worker.gate.release();
+    await rechecked;
+    expect(answer).toBe(SERIAL);
+    expect(windowMasker.state.get().validation).toEqual({ state: 'unavailable', message: SERIAL });
+    // The edit's check alone: the failed run asked nothing.
+    expect(asked.windowmasker - before).toBe(1);
+    expect(said).toEqual([]);
+  });
+
+  it('a check asked before the engine started the run in front of it leaves nothing open once the run starts', async () => {
+    const { windowMasker, worker, runs, availability } = await windowMaskerUnavailable();
+    runs.take();
+    worker.busy = worker.gate.on = true;
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => worker.gate.held.length === 1);
+    const rechecked = availability.recheck();
+    await settle();
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
+
+    runs.becomes('running');
+    expect(await rechecked).toBeUndefined();
+    expect(windowMasker.state.get().validation).toEqual({ state: 'checking' });
+    expect(availability.state.get()).toEqual({});
+    worker.busy = false;
+    worker.gate.release();
+    await until(() => windowMasker.state.get().validation.state === 'ok');
   });
 
   // An Example pressed then was refused with "Reload the page", though the check answered a moment later.
@@ -649,14 +710,15 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
   });
 
   // The Engine worker answers the check at the end of the run, which may take hours; the run itself shows that LOSAT works.
-  for (const [when, runs] of [
+  for (const [when, starts] of [
     ['asked during a run', false],
-    ['asked as the queue took the run', true],
+    ['asked as the engine started the run', true],
   ] as const) {
     it(`the problem that an Example decides on does not wait for a check behind a run (${when})`, async () => {
       const all = await windowMaskerUnavailable();
-      if (runs) all.runs.take();
       all.worker.busy = all.worker.gate.on = true;
+      if (starts) all.runs.run();
+      else all.runs.hasStarted = () => true;
       let answer: string | undefined = 'none yet';
       void all.availability.recheck().then((problem) => (answer = problem));
       await until(() => answer !== 'none yet');

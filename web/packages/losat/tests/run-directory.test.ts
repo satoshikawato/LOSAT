@@ -1687,6 +1687,38 @@ describe("a user's file that comes with the digests of its blocks", () => {
     expect(directory.refused).toBeUndefined();
   });
 
+  it('gives of two files that have digests the bytes of the one that is read, also of a block with the same number', () => {
+    const list = [pageRead('a.fa', bytes), pageRead('b.fa', letters(bytes.length, 11))];
+    const disk = diskOf([[list[0]!, bytes], [list[1]!, letters(bytes.length, 11)]]);
+    const directory = new RunDirectory(undefined, disk.reader);
+    directory.open(list);
+    const g = guest(directory);
+    const [a, b] = [g.open('a.fa').fd, g.open('b.fa').fd];
+    for (const offset of [BLOCK + 50, BLOCK + 2000]) {
+      expect(g.pread(a, 10, BigInt(offset))).toEqual({ errno: 0, bytes: textOf(bytes.subarray(offset, offset + 10)) });
+      expect(g.pread(b, 10, BigInt(offset))).toEqual({ errno: 0, bytes: textOf(letters(bytes.length, 11).subarray(offset, offset + 10)) });
+    }
+    expect(directory.refused).toBeUndefined();
+  });
+
+  it('holds one block at a time: the last one goes before the next is read', () => {
+    const file = pageRead('a.fa', bytes);
+    const held: number[] = [];
+    const disk = diskOf([[file, bytes]]);
+    const directory: RunDirectory = new RunDirectory(undefined, (blob, start, end) => {
+      held.push(directory.keptBytes);
+      return disk.reader(blob, start, end);
+    });
+    directory.open([file]);
+    const g = guest(directory);
+    const { fd } = g.open('a.fa');
+    expect(g.pread(fd, 10, BigInt(BLOCK + 50)).errno).toBe(ERRNO.SUCCESS);
+    expect(g.pread(fd, 10, BigInt(3 * BLOCK + 50)).errno).toBe(ERRNO.SUCCESS);
+    // At the second read, only the ten bytes that the first one gave.
+    expect(held).toEqual([0, 10]);
+    expect(directory.keptBytes).toBe(20 + BLOCK);
+  });
+
   it('refuses the run a file that a thread of it could not read, the first one of them', () => {
     const table = new SharedArrayBuffer(TABLE_BYTES);
     const list = [pageRead('db.nin', bytes), pageRead('db.nsq', letters(3 * BLOCK, 11))];

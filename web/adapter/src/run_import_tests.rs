@@ -9,6 +9,8 @@ use super::*;
 use crate::emit::STREAM_DIAGNOSTICS;
 use crate::files::{self, KIND_SEARCH_STRATEGY};
 use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::thread::ThreadId;
 
 fn fixtures() -> String {
     concat!(
@@ -49,7 +51,18 @@ fn rows() -> Vec<(String, String, String, String)> {
 }
 
 /// Registers `bytes` as the strategy file `name` (chunks of 1,000 bytes) and returns its handle.
+/// The registry is the process's, the tests run side by side, and it refuses a name that is
+/// registered: a name is one test's (its thread's), which this checks whether or not the two run
+/// at the same time.
 fn register_strategy(name: &str, bytes: &[u8]) -> u32 {
+    static OWNERS: Mutex<BTreeMap<String, ThreadId>> = Mutex::new(BTreeMap::new());
+    let test = std::thread::current().id();
+    let owner = *OWNERS
+        .lock()
+        .unwrap()
+        .entry(name.to_string())
+        .or_insert(test);
+    assert_eq!(owner, test, "{name} is the strategy file of another test");
     let handle = files::begin(KIND_SEARCH_STRATEGY, name, bytes.len()).unwrap();
     for part in bytes.chunks(1000) {
         files::chunk(handle, part).unwrap();
@@ -170,8 +183,8 @@ fn a_strategy_of_another_program_runs_as_on_the_command_line() {
         .split('\t')
         .collect();
     let bytes = std::fs::read(format!("{}/ss/tblastx.sub.ss", fixtures())).unwrap();
-    let handle = register_strategy("tblastx.sub.ss", &bytes);
-    let words = ["blastn", "-import_search_strategy", "tblastx.sub.ss"];
+    let handle = register_strategy("another.ss", &bytes);
+    let words = ["blastn", "-import_search_strategy", "another.ss"];
     let (program, _, _) = crate::run::parse_imported(&words).unwrap();
     assert_eq!(program.name(), "tblastx", "the strategy's program runs");
     let streams = run_imported(&words, b"", b"").unwrap();
@@ -283,8 +296,8 @@ fn a_strategy_of_a_database_is_a_run_of_db() {
     );
     assert!(text.contains("\"tests/db_search/arch_snucl\""));
     let text = text.replace("\"tests/db_search/arch_snucl\"", &format!("\"{database}\""));
-    let handle = register_strategy("blastn.db.ss", text.as_bytes());
-    let words = ["blastn", "-import_search_strategy", "blastn.db.ss"];
+    let handle = register_strategy("database.ss", text.as_bytes());
+    let words = ["blastn", "-import_search_strategy", "database.ss"];
     assert!(crate::run::searches_database(&words));
     assert!(crate::run::start_json(&words)
         .unwrap()
@@ -814,7 +827,8 @@ fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
         let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
         let database = cells[0].contains(".db.");
         assert_eq!(text.contains(relative), database, "{file}");
-        let handle = register_strategy(file, text.replace(relative, &absolute).as_bytes());
+        let name = format!("overridden/{file}");
+        let handle = register_strategy(&name, text.replace(relative, &absolute).as_bytes());
         let (archive, diagnostics) = (frozen(cells[4]), frozen(cells[5]));
         // The archive's text wraps its strings, the longer name at another place.
         let unwrapped = |bytes: &[u8]| {
@@ -825,7 +839,7 @@ fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
             (&args[2..], STREAM_CUSTOM),
             (&args[2..args.len() - 2], STREAM_ARCHIVE),
         ] {
-            let words = [&[cells[1], args[0], file][..], own].concat();
+            let words = [&[cells[1], args[0], &name][..], own].concat();
             let streams = run_imported(&words, &input("-query"), &input("-subject"))
                 .unwrap_or_else(|error| panic!("{words:?}: {error}"));
             let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
@@ -864,10 +878,11 @@ fn the_archive_holds_the_strategys_own_subjects() {
         assert_eq!(args[2..4], ["-outfmt", "11"], "{line}");
         let file = args[1].strip_prefix("{ss}/").unwrap();
         let bytes = std::fs::read(format!("{}/ss/{file}", fixtures())).unwrap();
-        let handle = register_strategy(file, &bytes);
+        let name = format!("subjects/{file}");
+        let handle = register_strategy(&name, &bytes);
         let (archive, diagnostics) = (frozen(cells[4]), frozen(cells[5]));
         for (own, place) in [(&args[2..], STREAM_CUSTOM), (&args[4..], STREAM_ARCHIVE)] {
-            let words = [&[cells[1], args[0], file][..], own].concat();
+            let words = [&[cells[1], args[0], &name][..], own].concat();
             let streams =
                 run_imported(&words, b"", b"").unwrap_or_else(|error| panic!("{words:?}: {error}"));
             let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);

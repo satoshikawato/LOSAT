@@ -3,10 +3,14 @@
 // thread opened read on another, and a search's directory that writes nothing (line WQA D12a, 2026-11-20); a tool's
 // writable directory, the overlay of the run's files on the user's (line NP WW4b1, D-WW4b-1, 2026-11-27): each call
 // that makeblastdb's `std::fs` makes, answered as Linux answers it, and the files that the run leaves. The bytes that the
-// reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
+// reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30). A user's file that comes with the
+// digests of its blocks: the run gets the bytes that the page read of it, or none (line WPUB, 2026-12-22).
 import { describe, expect, it } from 'vitest';
+import type { DirectoryFile, FileBlocks } from '../src/domain/run-files.ts';
 import type { DirectoryFrame } from '../src/domain/tool-frames.ts';
+import { blockDigest } from '../src/infra/digest.ts';
 import { AHEAD_BYTES, BLOCK_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES, type BlobReader } from '../src/infra/reactor/run-directory.ts';
+import { RunFileChangedError } from '../src/ports/engine.ts';
 
 const ERRNO = {
   SUCCESS: 0,
@@ -1546,5 +1550,223 @@ describe('the folder outside the run directory (`/outside`, line NP WW4i)', () =
       expect(w.wasi.path_rename!(dirfd, fromAt, fromLength, dirfd, 1536, targetBytes.length)).toBe(ERRNO.NAMETOOLONG);
     }
     expect(writtenOf(w).map(([name]) => name)).toEqual([ascii255, utf8_255]);
+  });
+});
+
+describe("a user's file that comes with the digests of its blocks", () => {
+  const BLOCK = 4096;
+  /** `length` letters, not the same ones in any two blocks. */
+  const letters = (length: number, step = 7) => new Uint8Array(length).map((_, i) => 65 + ((i * step + Math.floor(i / 256)) % 26));
+  const digestsOf = (bytes: Uint8Array, blockBytes = BLOCK): FileBlocks => ({
+    blockBytes,
+    digests: Array.from({ length: Math.ceil(bytes.length / blockBytes) }, (_, i) => blockDigest(bytes.subarray(i * blockBytes, (i + 1) * blockBytes))),
+  });
+  /** The file `name` as the page read it, with its digests. */
+  const pageRead = (name: string, bytes: Uint8Array, blockBytes = BLOCK): DirectoryFile => ({ name, file: new Blob([bytes as BlobPart]), blocks: digestsOf(bytes, blockBytes) });
+  const changedAt = (bytes: Uint8Array, at: number) => bytes.map((byte, i) => (i === at ? byte ^ 1 : byte));
+
+  /** What the browser gives now for each File: its bytes (or fewer), or the error of its read. */
+  function diskOf(given: Array<[DirectoryFile, Uint8Array | DOMException]>) {
+    const contents = new Map<Blob, Uint8Array>();
+    const failing = new Map<Blob, DOMException>();
+    const put = (file: DirectoryFile, now: Uint8Array | DOMException) => {
+      failing.delete(file.file);
+      if (now instanceof DOMException) failing.set(file.file, now);
+      else contents.set(file.file, now);
+    };
+    for (const [file, now] of given) put(file, now);
+    const { read, reads } = syncReader(contents);
+    const reader: BlobReader = (blob, start, end) => {
+      const error = failing.get(blob);
+      if (error !== undefined) throw error;
+      return read(blob, start, end);
+    };
+    return { put, reads, reader };
+  }
+
+  /** A run's directory of one file, `db/a.fa` as the page read it, on a disk that holds `now`. */
+  function oneFile(bytes: Uint8Array, now: Uint8Array | DOMException = bytes, blockBytes = BLOCK) {
+    const file = pageRead('db/a.fa', bytes, blockBytes);
+    const disk = diskOf([[file, now]]);
+    const directory = new RunDirectory(undefined, disk.reader);
+    directory.open([file]);
+    return { file, disk, directory, g: guest(directory) };
+  }
+
+  it('gives a file that is as the page read it byte for byte, and reads each of its blocks once for reads in order', () => {
+    // Blocks larger than the first reads ahead (64, 128 and 256 KiB): each read ahead goes on in the block of the one before.
+    const bytes = letters(1_000_000);
+    const { directory, disk, g } = oneFile(bytes, bytes, 300_000);
+    const { fd } = g.open('db/a.fa');
+    let text = '';
+    for (;;) {
+      const part = g.read(fd, 20_000, 10_000);
+      expect(part.errno).toBe(ERRNO.SUCCESS);
+      if (part.bytes === '') break;
+      text += part.bytes;
+    }
+    expect(text === textOf(bytes)).toBe(true);
+    expect(disk.reads).toEqual([[0, 300_000], [300_000, 600_000], [600_000, 900_000], [900_000, 1_000_000]]);
+    expect(directory.refused).toBeUndefined();
+  });
+
+  it('reads the whole blocks that a read elsewhere lies in, keeps the last one, and counts it in what the reads keep', () => {
+    const bytes = letters(5 * BLOCK + 100);
+    const { directory, disk, g } = oneFile(bytes);
+    const { fd } = g.open('db/a.fa');
+    const at = (offset: number, length: number) => expect(g.pread(fd, length, BigInt(offset))).toEqual({ errno: 0, bytes: textOf(bytes.subarray(offset, offset + length)) });
+    at(BLOCK + 50, 10);
+    expect(directory.keptBytes).toBe(10 + BLOCK);
+    at(BLOCK + 2000, 10);
+    expect(disk.reads).toEqual([[BLOCK, 2 * BLOCK]]);
+    // Over the end of a block and two whole ones, to the last block, which is what is left of the file.
+    at(3 * BLOCK - 5, 10);
+    at(4 * BLOCK - 1, BLOCK + 101);
+    expect(disk.reads.slice(1)).toEqual([[2 * BLOCK, 3 * BLOCK], [3 * BLOCK, 4 * BLOCK], [4 * BLOCK, 5 * BLOCK], [5 * BLOCK, 5 * BLOCK + 100]]);
+    directory.open([]);
+    expect(directory.keptBytes).toBe(0);
+  });
+
+  const bytes = letters(5 * BLOCK + 100);
+  it.each<[string, Uint8Array | DOMException, number]>([
+    ['another letter in the block', changedAt(bytes, 3 * BLOCK + 4000), 3 * BLOCK],
+    ['another letter in the last block, which is shorter', changedAt(bytes, bytes.length - 1), 5 * BLOCK],
+    ['a file cut in the block', bytes.slice(0, 3 * BLOCK + 4000), 3 * BLOCK],
+    ['a file cut before the block', bytes.slice(0, 2 * BLOCK), 3 * BLOCK],
+    ['a read that the browser refuses', new DOMException('the file changed', 'NotReadableError'), 3 * BLOCK],
+    ['a file that is gone', new DOMException('no such file', 'NotFoundError'), 3 * BLOCK],
+  ])('refuses the run the file: %s', (_, now, offset) => {
+    const { file, disk, directory, g } = oneFile(bytes);
+    const { fd } = g.open('db/a.fa');
+    expect(g.pread(fd, 10, BigInt(BLOCK)).errno).toBe(ERRNO.SUCCESS);
+    disk.put(file, now);
+    // The bytes that the engine asks for are the same: the block that they lie in is not.
+    expect(g.pread(fd, 10, BigInt(offset))).toEqual({ errno: ERRNO.IO, bytes: '' });
+    const { refused } = directory;
+    expect(refused).toBeInstanceOf(RunFileChangedError);
+    expect(refused).toMatchObject({ name: 'RunFileChangedError', fileName: 'db/a.fa', message: 'The file db/a.fa is not as the page read it: it was changed, moved or deleted' });
+    // Nothing of the failed read is kept, and a file that is as it was again gives its bytes; the run stays without a result.
+    expect(g.pread(fd, 10, BigInt(offset)).errno).toBe(ERRNO.IO);
+    disk.put(file, bytes);
+    expect(g.pread(fd, 10, BigInt(offset))).toEqual({ errno: 0, bytes: textOf(bytes.subarray(offset, offset + 10)) });
+    expect(directory.refused?.fileName).toBe('db/a.fa');
+  });
+
+  it('does not open a file of another size than its digests are of', () => {
+    const directory = new RunDirectory(undefined, () => new Uint8Array(0));
+    const { blocks } = pageRead('a.fa', bytes);
+    for (const length of [0, 5 * BLOCK, 6 * BLOCK + 1]) {
+      const other = { name: 'a.fa', file: new Blob([letters(length) as BlobPart]), blocks: blocks! };
+      let error: unknown;
+      try {
+        directory.open([other]);
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error, String(length)).toBeInstanceOf(RunFileChangedError);
+      expect((error as RunFileChangedError).fileName).toBe('a.fa');
+    }
+    // A file without a byte has no block.
+    directory.open([pageRead('none.fa', new Uint8Array(0))]);
+    const g = guest(directory);
+    expect(g.read(g.open('none.fa').fd, 10)).toEqual({ errno: 0, bytes: '' });
+    expect(directory.refused).toBeUndefined();
+  });
+
+  it('gives a file without digests as the browser gives it, also beside one that has them', () => {
+    const plain: DirectoryFile = { name: 'b.fa', file: new Blob([bytes as BlobPart]) };
+    const checked = pageRead('a.fa', bytes);
+    const now = changedAt(bytes, 5);
+    const disk = diskOf([[checked, bytes], [plain, now]]);
+    const directory = new RunDirectory(undefined, disk.reader);
+    directory.open([checked, plain]);
+    const g = guest(directory);
+    expect(g.pread(g.open('b.fa').fd, 10, 1n)).toEqual({ errno: 0, bytes: textOf(now.subarray(1, 11)) });
+    expect(disk.reads).toEqual([[1, 11]]);
+    expect(g.pread(g.open('a.fa').fd, 10, 1n)).toEqual({ errno: 0, bytes: textOf(bytes.subarray(1, 11)) });
+    expect(directory.refused).toBeUndefined();
+  });
+
+  it('refuses the run a file that a thread of it could not read, the first one of them', () => {
+    const table = new SharedArrayBuffer(TABLE_BYTES);
+    const list = [pageRead('db.nin', bytes), pageRead('db.nsq', letters(3 * BLOCK, 11))];
+    const disk = diskOf([[list[0]!, changedAt(bytes, 0)], [list[1]!, new DOMException('the file changed', 'NotReadableError')]]);
+    const main = new RunDirectory(table, disk.reader);
+    main.open(list, { threads: 2 });
+    const thread = new RunDirectory(table, disk.reader);
+    thread.take(list, main.kept);
+    const a = guest(main);
+    const b = guest(thread);
+    expect(b.pread(a.open('db.nsq').fd, 10, 0n).errno).toBe(ERRNO.IO);
+    expect(main.refused?.fileName).toBe('db.nsq');
+    expect(a.pread(a.open('db.nin').fd, 10, 0n).errno).toBe(ERRNO.IO);
+    expect(main.refused?.fileName).toBe('db.nsq');
+    // A thread that starts after that, and one that has returned, leave it as it is.
+    const late = new RunDirectory(table, disk.reader);
+    late.take(list, main.kept);
+    late.take([], undefined);
+    expect(main.refused?.fileName).toBe('db.nsq');
+  });
+
+  it('gives the next run neither the refusal nor the block of the run before', () => {
+    const { directory, disk, g } = oneFile(bytes);
+    // Reads elsewhere than at the file's start, which take their own block and no more.
+    expect(g.pread(g.open('db/a.fa').fd, 10, 5n).bytes).toBe(textOf(bytes.subarray(5, 15)));
+    // The next run's file has the same number and the same blocks to read.
+    const other = letters(bytes.length, 11);
+    const next = pageRead('db/a.fa', other);
+    disk.put(next, other);
+    directory.open([next]);
+    expect(g.pread(g.open('db/a.fa').fd, 10, 5n)).toEqual({ errno: 0, bytes: textOf(other.subarray(5, 15)) });
+    disk.put(next, bytes);
+    expect(g.pread(g.open('db/a.fa').fd, 10, BigInt(BLOCK + 5)).errno).toBe(ERRNO.IO);
+    expect(directory.refused?.fileName).toBe('db/a.fa');
+    directory.open([next]);
+    expect(directory.refused).toBeUndefined();
+    directory.open([]);
+    expect(directory.refused).toBeUndefined();
+  });
+
+  it("gives a user's file that a tool's run renamed or wrote into with the bytes that the page read, or not at all", () => {
+    const tool = (now: Uint8Array) => {
+      const file = pageRead('in.fa', bytes);
+      const disk = diskOf([[file, bytes]]);
+      const directory = new RunDirectory(undefined, disk.reader);
+      const frames: DirectoryFrame[] = [];
+      directory.open([file], { writable: true, give: (frame) => frames.push(frame) });
+      const g = guest(directory);
+      const append = () => {
+        expect(g.wasi.path_open!(PREOPEN_FD, 0, ...g.path('in.fa'), 0, RIGHT_FD_WRITE, 0n, 1, 2048)).toBe(ERRNO.SUCCESS);
+        const fd = g.view().getUint32(2048, true);
+        new Uint8Array(g.view().buffer).set(new TextEncoder().encode('END'), 4096);
+        g.view().setUint32(3072, 4096, true);
+        g.view().setUint32(3076, 3, true);
+        return g.wasi.fd_write!(fd, 3072, 1, 2048);
+      };
+      const rename = () => {
+        const [at, length] = g.path('in.fa');
+        new Uint8Array(g.view().buffer).set(new TextEncoder().encode('out.fa'), 1536);
+        return g.wasi.path_rename!(PREOPEN_FD, at, length, PREOPEN_FD, 1536, 6);
+      };
+      disk.put(file, now);
+      return { directory, frames, append, rename };
+    };
+    const changed = changedAt(bytes, 2 * BLOCK);
+
+    const good = tool(bytes);
+    expect(good.append()).toBe(ERRNO.SUCCESS);
+    expect(good.rename()).toBe(ERRNO.SUCCESS);
+    expect(writtenOf(good).map(([name, held]) => [name, textOf(held)])).toEqual([['out.fa', `${textOf(bytes)}END`]]);
+
+    // A write into a chunk of the file reads the file's bytes of that chunk.
+    const written = tool(changed);
+    expect(written.append()).toBe(ERRNO.IO);
+    expect(written.directory.refused?.fileName).toBe('in.fa');
+
+    const renamed = tool(changed);
+    expect(renamed.rename()).toBe(ERRNO.SUCCESS);
+    expect(() => renamed.directory.giveWritten()).toThrow(RunFileChangedError);
+    expect(renamed.directory.refused?.fileName).toBe('in.fa');
+    expect(renamed.frames.filter((frame) => frame.kind === 'end')).toEqual([]);
   });
 });

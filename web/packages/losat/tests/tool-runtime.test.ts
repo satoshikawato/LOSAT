@@ -9,6 +9,8 @@
 // command line replaces it, and the directory goes back to nothing after the run; the share of the input read (`WorkerTool.input`)
 // is told while the run goes on. The directory reads a file's bytes through
 // the `FileReaderSync` that a worker has, which Node lacks: the test gives it Blobs that carry their bytes.
+// A file that comes with the digests of its blocks (`DirectoryFile.blocks`; line WPUB, 2026-12-22): a tool, a check or a search
+// that did not get the bytes that the page read of it ends with that error, whatever the engine made of the failed read.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,12 +18,15 @@ import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFile } from '../src/domain/run-files.ts';
 import type { DirectoryFrame, ToolFrame } from '../src/domain/tool-frames.ts';
-import { ROLE_SUBJECT, type ReactorAbi } from '../src/infra/reactor/abi.ts';
+import { blockDigest } from '../src/infra/digest.ts';
+import { EngineStoppedError, ROLE_SUBJECT, type ReactorAbi } from '../src/infra/reactor/abi.ts';
 import { compileReactor } from '../src/infra/reactor/instance.ts';
-import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
-import type { WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
+import { RunDirectory, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
+import type { WorkerRun, WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
 import { InstanceUse } from '../src/infra/engine-worker/instance-use.ts';
-import { EngineRuntime, type ToolPosts } from '../src/infra/engine-worker/runtime.ts';
+import { EngineRuntime, type RuntimeOptions, type ToolPosts } from '../src/infra/engine-worker/runtime.ts';
+import { RunFileChangedError } from '../src/ports/engine.ts';
+import type { RunOutputMessage } from '../src/ports/run-output.ts';
 
 const LOSAT = fileURLToPath(new URL('../../../../LOSAT', import.meta.url));
 const REACTORS = process.env['LOSAT_WEB_REACTORS'];
@@ -41,6 +46,23 @@ const memoryFile = (name: string, contents: Uint8Array | string): DirectoryFile 
   name,
   file: new MemoryBlob(typeof contents === 'string' ? new TextEncoder().encode(contents) : contents),
 });
+
+/** The bytes of a block of the files that the page read before the run. */
+const BLOCK = 4096;
+
+/** `name` as the page read it (`contents`), with the digests of its blocks; the disk holds `now`. */
+function pageRead(name: string, contents: Uint8Array, now: Uint8Array = contents): DirectoryFile {
+  const digests = Array.from({ length: Math.ceil(contents.length / BLOCK) }, (_, i) => blockDigest(contents.subarray(i * BLOCK, (i + 1) * BLOCK)));
+  return { ...memoryFile(name, now), blocks: { blockBytes: BLOCK, digests } };
+}
+
+/** `contents` with the letter at `at` (from its end, below 0) another one. */
+function changedAt(contents: Uint8Array, at: number): Uint8Array {
+  const changed = contents.slice();
+  const index = at < 0 ? contents.length + at : at;
+  changed[index] = contents[index] === 65 ? 67 : 65;
+  return changed;
+}
 
 const fixture = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/winmask', path)));
 const corpus = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/dropin_corpus', path)));
@@ -121,12 +143,13 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     delete (globalThis as { FileReaderSync?: unknown }).FileReaderSync;
   });
 
-  const runtime = () =>
+  const runtime = (extra: Partial<RuntimeOptions> = {}) =>
     new EngineRuntime({
       serial: async () => module,
       threads: () => Promise.reject(new Error('unused')),
       builds: { serial: 'serial', threads: 'threads' },
       use: undefined,
+      ...extra,
     });
   const toolOf = (argv: string[], files?: DirectoryFile[]): WorkerTool => ({ type: 'tool', generation: 1, runId: 't', argv, ...(files === undefined ? {} : { files }) });
   const validateOf = (argv: string[], files?: DirectoryFile[]): WorkerToolValidate => ({ type: 'tool-validate', generation: 1, id: 'v', argv, ...(files === undefined ? {} : { files }) });
@@ -593,6 +616,193 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
       expect(filesOf(run.frames).map((file) => file.name)).toEqual([`../${long249}.nal`]);
     }
   });
+
+  // --- files that the page read before the run (`DirectoryFile.blocks`) ------------------------------------------------------
+
+  /** 400 records of 300 letters: 30 blocks. */
+  const GENOME = new TextEncoder().encode(Array.from({ length: 400 }, (_, i) => `>s${i}\n${'ACGTTGCAACGGATCCTAGACCTAGGATTT'.repeat(10)}\n`).join(''));
+  const PROTEINS = new TextEncoder().encode(Array.from({ length: 400 }, (_, i) => `>s${i}\n${'MKVLAARDEWG'.repeat(10)}\n`).join(''));
+  const makeblastdb = ['makeblastdb', '-in', 'g.fa', '-dbtype', 'nucl', '-parse_seqids', '-out', 'db'];
+  /** The instance that `worker` holds, and its run directory. */
+  const loadedOf = (worker: EngineRuntime) => (worker as unknown as { loaded: { directory: RunDirectory } | undefined }).loaded;
+  /** Refuses the run its first file, as a thread of the instance does on the table that they share (run-directory.test.ts). */
+  const refuseFirst = (worker: EngineRuntime) => {
+    new Int32Array(loadedOf(worker)!.directory.table, TABLE_BYTES - 4, 1)[0] = 1;
+  };
+  const refusal = (fileName: string) => ({ name: 'RunFileChangedError', fileName, message: `The file ${fileName} is not as the page read it: it was changed, moved or deleted` });
+
+  it('makes the database of a file that comes with the digests of its blocks as of one without, and tells the same share of it read', async () => {
+    // One time for both runs: makeblastdb writes it into its files.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 22) });
+    try {
+      const made = async (file: DirectoryFile) => {
+        const run = posts();
+        const { status } = await runtime().tool({ ...toolOf(makeblastdb, [file]), input: ['g.fa'] }, run);
+        // The seconds that the run took are its own.
+        return { status, stdout: joined(run.stdout).toString().replace(/ in [\d.e-]+ seconds/, ''), stderr: joined(run.stderr).toString(), files: filesOf(run.frames), percents: run.percents };
+      };
+      const plain = await made(memoryFile('g.fa', GENOME));
+      const checked = await made(pageRead('g.fa', GENOME));
+      expect(checked).toEqual(plain);
+      expect(checked.status).toBe(0);
+      expect(checked.files.map((file) => file.name)).toContain('db.nsq');
+      expect(checked.percents.at(-1)).toBe(100);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['makeblastdb', makeblastdb, GENOME],
+    ['windowmasker', ['windowmasker', '-mk_counts', '-in', 'g.fa', '-out', 'c'], GENOME],
+    ['dustmasker', ['dustmasker', '-in', 'g.fa', '-out', '-'], GENOME],
+    ['segmasker', ['segmasker', '-in', 'g.fa', '-out', '-'], PROTEINS],
+    ['convert2blastmask', ['convert2blastmask', '-in', 'g.fa', '-masking_algorithm', 'x', '-masking_options', 'y', '-out', '-'], GENOME],
+  ])('ends a run of %s on a file that is not as the page read it with that error, in its first or its last block, and the instance runs on', async (_, argv, contents) => {
+    const worker = runtime();
+    expect((await worker.tool(toolOf(argv, [pageRead('g.fa', contents)]), posts())).status).toBe(0);
+    const instance = loadedOf(worker);
+    for (const at of [5, -3]) {
+      const run = posts();
+      const error: unknown = await worker.tool(toolOf(argv, [pageRead('g.fa', contents, changedAt(contents, at))]), run).catch((thrown: unknown) => thrown);
+      expect(error, String(at)).toBeInstanceOf(RunFileChangedError);
+      expect(error, String(at)).toMatchObject(refusal('g.fa'));
+      // No file of the directory is given a name: there is no database.
+      expect(run.frames.filter((frame) => 'directory' in frame && frame.kind === 'end')).toEqual([]);
+    }
+    expect((await worker.tool(toolOf(argv, [pageRead('g.fa', contents)]), posts())).memory.instanceRuns).toBe(2);
+    expect(loadedOf(worker)).toBe(instance);
+  });
+
+  it('gives no database of a run that ended well though it was refused a file', async () => {
+    const worker = runtime();
+    const run = posts();
+    const refusing: ToolPosts = {
+      ...run,
+      chunk: (stream, bytes) => {
+        run.chunk(stream, bytes);
+        refuseFirst(worker);
+      },
+    };
+    await expect(worker.tool(toolOf(makeblastdb, [pageRead('g.fa', GENOME)]), refusing)).rejects.toMatchObject(refusal('g.fa'));
+    // The tool itself did not fail.
+    expect(joined(run.stderr).length).toBe(0);
+    expect(joined(run.stdout).toString()).toMatch(/Adding sequences from FASTA; added 400 sequences/);
+    expect(run.frames).toEqual([]);
+  });
+
+  it('tells a tool that stopped after it was refused a file as that file, with the stop as its cause, and loads the engine again', async () => {
+    const worker = runtime();
+    const run = posts();
+    const stopping: ToolPosts = {
+      ...run,
+      chunk: (stream, bytes) => {
+        run.chunk(stream, bytes);
+        // The tool's words on the failed read: the callback's error stops the instance.
+        if (stream === 'stderr') throw new Error('stopped by the test');
+      },
+    };
+    const error: unknown = await worker.tool(toolOf(makeblastdb, [pageRead('g.fa', GENOME, changedAt(GENOME, -3))]), stopping).catch((thrown: unknown) => thrown);
+    expect(joined(run.stderr).toString()).toContain('I/O error');
+    expect(error).toBeInstanceOf(RunFileChangedError);
+    expect(error).toMatchObject(refusal('g.fa'));
+    expect((error as Error).cause).toBeInstanceOf(EngineStoppedError);
+    expect(loadedOf(worker)).toBeUndefined();
+    expect((await worker.tool(toolOf(makeblastdb, [pageRead('g.fa', GENOME)]), posts())).status).toBe(0);
+  });
+
+  it("ends the check of a tool's words with the file that it could not read as the page read it", async () => {
+    const worker = runtime();
+    const words = ['windowmasker', '-mk_counts', '-in', 'g.fa', '-conffile', 'wm.ini'];
+    const registry = new TextEncoder().encode('[WINDOW_MASKER]\nWINDOW_MASKER_PATH=x\n');
+    const verdict = await worker.validateTool(validateOf(words, [memoryFile('g.fa', GENOME), memoryFile('wm.ini', registry)]));
+    expect(verdict.ok).toBe(true);
+    expect(await worker.validateTool(validateOf(words, [pageRead('g.fa', GENOME), pageRead('wm.ini', registry)]))).toEqual(verdict);
+    await expect(worker.validateTool(validateOf(words, [pageRead('g.fa', GENOME), pageRead('wm.ini', registry, changedAt(registry, 3))]))).rejects.toMatchObject(refusal('wm.ini'));
+    expect(await worker.validateTool(validateOf(words, [pageRead('g.fa', GENOME), pageRead('wm.ini', registry)]))).toEqual(verdict);
+  });
+
+  describe('a search of a database whose files come with the digests of their blocks', () => {
+    let database: Array<{ name: string; bytes: Uint8Array }>;
+    beforeAll(async () => {
+      const run = posts();
+      await runtime().tool(toolOf(['makeblastdb', '-in', 'g.fa', '-dbtype', 'nucl', '-out', 'db'], [memoryFile('g.fa', GENOME)]), run);
+      // Arrays of their own: a Buffer's `slice` (MemoryBlob) is a view of a larger buffer.
+      database = filesOf(run.frames).map(({ name, bytes }) => ({ name, bytes: new Uint8Array(bytes) }));
+    });
+
+    const QUERY = new TextEncoder().encode(`>q\n${'ACGTTGCAACGGATCCTAGACCTAGGATTT'.repeat(3)}\n`);
+    const searchOf = (files: DirectoryFile[]): WorkerRun =>
+      ({
+        type: 'run',
+        generation: 1,
+        runId: 'r',
+        program: 'blastn',
+        argv: ['blastn', '-db', 'db', '-query', 'q.fa', '-dust', 'no', '-max_target_seqs', '5', '-outfmt', '0'],
+        threads: 1,
+        query: { bytes: QUERY, records: [{ id: 'q', length: 90 }], key: 'q' },
+        files,
+      }) as WorkerRun;
+    const search = async (worker: EngineRuntime, files: DirectoryFile[]) => {
+      const messages: RunOutputMessage[] = [];
+      const output = { postMessage: (message: RunOutputMessage) => void messages.push(structuredClone(message)) };
+      const outcome: unknown = await worker.run(searchOf(files), output, () => undefined).then(
+        ({ memory }) => memory.instanceRuns,
+        (error: unknown) => error,
+      );
+      return { outcome, messages, types: messages.map((message) => message.type) };
+    };
+
+    it('gives the output of the same files without digests', async () => {
+      const plain = await search(runtime(), database.map((file) => memoryFile(file.name, file.bytes)));
+      const checked = await search(runtime(), database.map((file) => pageRead(file.name, file.bytes)));
+      expect(checked).toEqual(plain);
+      expect(checked.outcome).toBe(1);
+      expect(checked.types.at(-1)).toBe('end');
+    });
+
+    it.each(['ndb', 'nhr', 'nin', 'nsq'])('ends with the file that is not as the page read it (db.%s), and discards what it wrote; the instance runs on', async (extension) => {
+      const worker = runtime();
+      const name = `db.${extension}`;
+      const good = database.map((file) => pageRead(file.name, file.bytes));
+      const first = await search(worker, good);
+      expect(first.outcome).toBe(1);
+      const instance = loadedOf(worker);
+      const { outcome, types } = await search(worker, database.map((file) => pageRead(file.name, file.bytes, file.name === name ? changedAt(file.bytes, -3) : file.bytes)));
+      expect(outcome).toBeInstanceOf(RunFileChangedError);
+      expect(outcome).toMatchObject({ ...refusal(name), cause: { name: 'EngineCallError' } });
+      // Neither `end` nor `fail`, with which the Data worker would keep an output.
+      expect(types).not.toContain('end');
+      expect(types).not.toContain('fail');
+      expect(await search(worker, good)).toEqual({ ...first, outcome: 2 });
+      expect(loadedOf(worker)).toBe(instance);
+    });
+
+    it('has no result when it ended well though a thread of it was refused a file', async () => {
+      const worker: EngineRuntime = runtime({ beforeOutput: () => refuseFirst(worker) });
+      const { outcome, types } = await search(worker, database.map((file) => pageRead(file.name, file.bytes)));
+      expect(outcome).toBeInstanceOf(RunFileChangedError);
+      expect(outcome).toMatchObject(refusal(database[0]!.name));
+      expect((outcome as Error).cause).toBeUndefined();
+      expect(types).toContain('chunk');
+      expect(types).not.toContain('end');
+    });
+
+    it('is told as the file that it was refused when it stopped after that, with the stop as the cause', async () => {
+      const worker: EngineRuntime = runtime({
+        beforeOutput: () => {
+          refuseFirst(worker);
+          throw new Error('stopped by the test');
+        },
+      });
+      const { outcome, types } = await search(worker, database.map((file) => pageRead(file.name, file.bytes)));
+      expect(outcome).toBeInstanceOf(RunFileChangedError);
+      expect(outcome).toMatchObject(refusal(database[0]!.name));
+      expect((outcome as Error).cause).toBeInstanceOf(EngineStoppedError);
+      expect(types).toEqual([]);
+      expect(loadedOf(worker)).toBeUndefined();
+    });
+  });
 });
 
 // --- the check of a tool's words does not disturb the runtime that the searches use (M2 of the second review) ---------------
@@ -608,7 +818,7 @@ interface FakeLoaded {
   checkOnly: boolean;
   threads?: { terminate: () => boolean };
   instance: { abi: { stoppedBy: Error | undefined; validateTool: (argv: readonly string[]) => unknown }; wasi: { clear: () => void } };
-  directory: { open: (files: readonly DirectoryFile[]) => void };
+  directory: { open: (files: readonly DirectoryFile[]) => void; refused: RunFileChangedError | undefined };
 }
 
 function fakeLoaded(path: 'serial' | 'threaded', log: string[], extra: Partial<FakeLoaded> = {}): FakeLoaded {
@@ -630,7 +840,7 @@ function fakeLoaded(path: 'serial' | 'threaded', log: string[], extra: Partial<F
       },
       wasi: { clear: () => log.push('wasi clear') },
     },
-    directory: { open: (files) => log.push(`directory ${files.map((file) => file.name).join(',')}`) },
+    directory: { open: (files) => log.push(`directory ${files.map((file) => file.name).join(',')}`), refused: undefined },
     ...extra,
   };
   return loaded;
@@ -703,6 +913,24 @@ describe('a check of a tool on the runtime that the searches use', () => {
     const again = runtimeOf(serial);
     await expect(again.validateTool(check(['windowmasker']))).rejects.toThrow('stopped');
     expect((again as unknown as { loaded: FakeLoaded | undefined }).loaded).toBeUndefined();
+  });
+
+  it('tells a check that stopped after it was refused a file as that file, with the stop as its cause', async () => {
+    for (const path of ['serial', 'threaded'] as const) {
+      const loaded = fakeLoaded(path, []);
+      const stop = new EngineStoppedError('stopped');
+      loaded.instance.abi.validateTool = () => {
+        loaded.directory.refused = new RunFileChangedError('wm.ini');
+        loaded.instance.abi.stoppedBy = stop;
+        throw stop;
+      };
+      const runtime = runtimeOf(loaded, path === 'threaded' ? InstanceUse.create() : undefined);
+      const error: unknown = await runtime.validateTool(check(['windowmasker', '-conffile', 'wm.ini'])).catch((thrown: unknown) => thrown);
+      expect(error, path).toBeInstanceOf(RunFileChangedError);
+      expect(error, path).toMatchObject({ fileName: 'wm.ini' });
+      expect((error as Error).cause, path).toBe(stop);
+      expect((runtime as unknown as { loaded: FakeLoaded | undefined }).loaded, path).toBe(path === 'serial' ? undefined : loaded);
+    }
   });
 
   it('does not keep a serial instance that only a check loaded from the preparation for a threaded search, and keeps one that ran a search', async () => {

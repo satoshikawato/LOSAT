@@ -57,6 +57,9 @@ export function losatRelease(options: { readonly workerPlugins?: () => Plugin[] 
   return {
     name: 'losat-release',
     apply: 'build',
+    // Rolldown makes the digest in a chunk's name from code that names each module relative to `cwd`, by default the
+    // folder that the build was started in: one tree would give two releases.
+    config: (user) => ({ build: { rolldownOptions: { cwd: resolve(user.root ?? '.') } } }),
     configResolved(config) {
       ({ root, mode, publicDir } = config);
       if (!config.build.copyPublicDir) publicDir = '';

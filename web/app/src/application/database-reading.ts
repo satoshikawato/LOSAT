@@ -48,7 +48,7 @@ export async function readDatabaseRun(run: DatabaseRun, output: DatabaseOutput, 
     if (title !== undefined) titles.set(oid, title);
   }
   const others = run.sequences.filter(({ oid }) => !titles.has(oid));
-  if (others.length > 0) for (const [oid, title] of await titlesAlone(others, ask)) titles.set(oid, title);
+  if (others.length > 0) for (const [oid, title] of await titlesAlone(others, ask, fasta?.definitions)) titles.set(oid, title);
   return { letters: wantedLetters(run, letters), titles };
 }
 
@@ -67,9 +67,13 @@ async function lettersAlone(run: DatabaseRun, ask: DatabaseOutput): Promise<ByOi
   return letters;
 }
 
-/** The titles of the sequences by their accessions; that of a sequence with a definition line without an ID, for which blastdbcmd refuses that, is its first. */
-function titlesAlone(sequences: DatabaseRun['sequences'], ask: DatabaseOutput): Promise<ByOid> {
-  const read = async (some: DatabaseRun['sequences'], form: 'titles' | 'bareTitles'): Promise<ByOid> => databaseTitles(some, await ask({ sequences: some, wanted: [] }, form), form);
+/**
+ * The titles of the sequences by their accessions; that of a sequence with a definition line without an ID, for which blastdbcmd
+ * refuses that, is its first. The `definitions` of their FASTA tell a title "N/A" from none.
+ */
+function titlesAlone(sequences: DatabaseRun['sequences'], ask: DatabaseOutput, definitions: ByOid | undefined): Promise<ByOid> {
+  const read = async (some: DatabaseRun['sequences'], form: 'titles' | 'bareTitles'): Promise<ByOid> =>
+    databaseTitles(some, await ask({ sequences: some, wanted: [] }, form), form, definitions);
   return together(sequences, (some) => read(some, 'titles'), (some) => read(some, 'bareTitles'));
 }
 

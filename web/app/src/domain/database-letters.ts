@@ -265,31 +265,76 @@ export function onlyTitle(definition: Uint8Array, range: Interval | undefined): 
 
 /**
  * The titles of `sequences` from the whole standard output of the blastdbcmd of their `titles`: of the definition line with the
- * ID that the results show, or of the first; of their `bareTitles`, which have no IDs, of the first.
+ * ID that the results show, or of the first; of their `bareTitles`, which have no IDs, of the first. blastdbcmd gives "N/A" for
+ * a line without a title too; such a line has none unless its FASTA (`definitions`, by OID) has that title (`hasTitleNa`).
  */
-export function databaseTitles(sequences: DatabaseRun['sequences'], output: Uint8Array, form: 'titles' | 'bareTitles'): ByOid {
+export function databaseTitles(sequences: DatabaseRun['sequences'], output: Uint8Array, form: 'titles' | 'bareTitles', definitions?: ByOid): ByOid {
   const titles = new Map<number, Uint8Array>();
   let at = 0;
   for (const { oid, id } of sequences) {
     const head = encoder.encode(`${oid} `);
+    const lines: Uint8Array[] = [];
     let title: Uint8Array | undefined;
-    let shown = false;
+    let [shown, line, ownId] = [false, 0, true];
     while (at < output.length && head.every((byte, i) => output[at + i] === byte)) {
       const end = output.indexOf(LF, at);
       const from = form === 'titles' ? output.indexOf(SPACE, at + head.length) + 1 : at + head.length;
       if (end < from || from === 0) break;
       const own = form === 'titles' ? decoder.decode(output.subarray(at + head.length, from - 1)) : '';
       at = end + 1;
+      const text = output.subarray(from, end);
+      lines.push(text);
       if (title !== undefined && (shown || !isShownAs(own, id))) continue;
       shown = isShownAs(own, id);
-      const text = output.subarray(from, end);
-      title = own.startsWith(NO_ID) && !shown ? firstWord(text).rest : withoutSpaces(text);
+      [line, ownId] = [lines.length - 1, !own.startsWith(NO_ID)];
+      title = ownId || shown ? withoutSpaces(text) : firstWord(text).rest;
     }
     if (title === undefined) throw new Error(`blastdbcmd did not give the title of the sequence of OID ${oid}: ${NOT_THE_DATABASE}`);
-    titles.set(oid, decoder.decode(title) === NO_TITLE ? new Uint8Array() : title.slice());
+    const none = decoder.decode(title) === NO_TITLE && !(ownId && hasTitleNa(definitions?.get(oid), lines, line) === true);
+    titles.set(oid, none ? new Uint8Array() : title.slice());
   }
   checkEnd(output, at);
   return titles;
+}
+
+/**
+ * Whether definition line `line` of a sequence, whose title blastdbcmd's `%t` gives as "N/A", has that title, as its FASTA tells:
+ * `definition`, what -ctrl_a writes after `>`. There each line's part ends at a `^A` or a ` >`, as does each ` >` within a title
+ * (in the sequence's `lines`, the titles of all its lines in order), and the second line begins at a `>` where the first has
+ * no title; a later line's part begins with its ID. NCBI's FASTA writes " N/A" there only for that title. Undefined where the
+ * FASTA is not there, or has another number of parts.
+ */
+export function hasTitleNa(definition: Uint8Array | undefined, lines: readonly Uint8Array[], line: number): boolean | undefined {
+  if (definition === undefined) return undefined;
+  const parts = definitionParts(firstWord(definition).rest);
+  const within = lines.map((title) => separators(title, 0).length);
+  if (line > 0 && parts.length !== within.reduce((sum, count) => sum + count + 1, 0)) return undefined;
+  const part = parts[within.slice(0, line).reduce((sum, count) => sum + count + 1, 0)]!;
+  const title = decoder.decode(line === 0 ? part : firstWord(part).rest);
+  return title === NO_TITLE ? true : title === '' ? false : undefined;
+}
+
+/** Where `text` has a `^A` or a ` >` (from `from`), and its width. */
+function separators(text: Uint8Array, from: number): { readonly at: number; readonly width: number }[] {
+  const found: { readonly at: number; readonly width: number }[] = [];
+  for (let at = from; at < text.length; at++) {
+    if (text[at] === NEXT_DEFINITION) found.push({ at, width: 1 });
+    else if (text[at] === SPACE && text[at + 1] === DEFLINE) found.push({ at: at++, width: 2 });
+  }
+  return found;
+}
+
+/** The parts of what follows the first ID of a FASTA's definition line (-ctrl_a), between its `^A` and ` >`, and a `>` at its start. */
+function definitionParts(rest: Uint8Array): Uint8Array[] {
+  const start = rest[0] === DEFLINE ? 1 : 0;
+  const parts = start === 1 ? [rest.subarray(0, 0)] : [];
+  let from = start;
+  for (const { at, width } of separators(rest, start)) {
+    parts.push(rest.subarray(from, at));
+    from = at + width;
+  }
+  parts.push(rest.subarray(from));
+  return parts;
 }
 
 /** `text` (a view) without the spaces around it. */

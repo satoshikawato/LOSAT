@@ -221,7 +221,7 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
     return (await open(runId)).candidateSources(ids);
   };
   const textOf = (i = saved.length - 1): string => decoder.decode(saved[i]!.bytes);
-  return { runs, made, candidates, saved, reads, hspReads, fail, open, sources, textOf };
+  return { runs, made, candidates, saved, reads, hspReads, fail, signals, closed, open, sources, textOf };
 }
 
 const keys = (candidates: Candidates) => candidates.state.get().candidates.map((candidate) => candidate.key);
@@ -537,6 +537,42 @@ describe('the sequences of the candidates', () => {
     expect(candidates.state.get().candidates).toEqual([]);
   });
 
+  it('says how many of the records it has read, each counted once, and gives the reading back when the file has ended', async () => {
+    const { candidates, sources, signals, closed, fail } = setup(undefined, { readResidueLimit: 60 });
+    candidates.add(await sources('r1'));
+    const shown: unknown[] = [];
+    const stop = candidates.state.subscribe(() => shown.push(candidates.state.get().progress));
+    expect((await candidates.extract()).ok).toBe(true);
+    stop();
+    // Five HSPs on three records.
+    expect(shown).toEqual([undefined, { read: 0, records: 3 }, { read: 1, records: 3 }, { read: 2, records: 3 }, { read: 3, records: 3 }, undefined]);
+    expect(candidates.state.get()).not.toHaveProperty('progress');
+    fail.letters = 'the file is gone';
+    expect((await candidates.extract()).ok).toBe(false);
+    expect(candidates.state.get()).not.toHaveProperty('progress');
+    expect(signals).toHaveLength(2);
+    expect(closed).toEqual(signals);
+  });
+
+  it('is cancelled between two readings: nothing is saved or said, and the next file is written', async () => {
+    const { candidates, sources, saved, reads, signals, closed } = setup(undefined, { readResidueLimit: 60 });
+    candidates.add(await sources('r1'));
+    const before = candidates.state.get();
+    const stop = candidates.state.subscribe(() => {
+      if (candidates.state.get().progress?.read === 1) candidates.cancel();
+    });
+    expect(await candidates.extract()).toEqual({ ok: false, cancelled: true, message: 'The sequences were not written: cancelled.' });
+    stop();
+    expect(reads).toHaveLength(1);
+    expect(saved).toEqual([]);
+    expect(candidates.state.get()).toEqual(before);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(closed).toEqual(signals);
+    candidates.cancel();
+    expect((await candidates.extract()).ok).toBe(true);
+    expect(saved).toHaveLength(1);
+  });
+
   it('saves nothing and keeps the candidates when a read fails, and refuses without a selection or while a file is written', async () => {
     const { candidates, sources, saved, fail } = setup();
     expect(await candidates.extract()).toEqual({ ok: false, message: 'Select one or more candidates.' });
@@ -586,6 +622,27 @@ describe('the gapped alignments of the candidates', () => {
         '>q0:70-100 run=1 query_record=1 hsp=1.2 aligned\nacg\n>s2:120-90 run=1 subject_record=3 hsp=1.2 aligned\nACG\n',
     );
     expect(hspReads).toEqual([['r1', [0, 1, 2, 3, 4]], ['r2', [0]]]);
+  });
+
+  it('says how many HSPs it has read, and is cancelled between two readings', async () => {
+    const { candidates, sources, saved, hspReads } = setup(TWO, { hspRecordBatch: 2 });
+    candidates.add(await sources('r1'));
+    const shown: unknown[] = [];
+    let cancelAt = -1;
+    candidates.state.subscribe(() => {
+      const { progress } = candidates.state.get();
+      shown.push(progress);
+      if (progress?.read === cancelAt) candidates.cancel();
+    });
+    expect((await candidates.exportAlignments()).ok).toBe(true);
+    expect(shown).toEqual([undefined, { read: 0, records: 5 }, { read: 2, records: 5 }, { read: 4, records: 5 }, undefined]);
+    cancelAt = 2;
+    hspReads.length = 0;
+    expect(await candidates.exportAlignments()).toEqual({ ok: false, cancelled: true, message: 'The alignments were not written: cancelled.' });
+    expect(hspReads).toHaveLength(1);
+    expect(saved).toHaveLength(1);
+    expect(candidates.state.get()).not.toHaveProperty('message');
+    expect(candidates.state.get()).not.toHaveProperty('busy');
   });
 
   it('reads the HSP records some at a time, by their number and their aligned letters, with the same bytes', async () => {

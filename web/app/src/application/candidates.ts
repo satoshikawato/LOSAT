@@ -432,6 +432,7 @@ export class Candidates {
       const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
         for (const batch of this.batches(chosen)) {
           this.set({ progress: { read, records: chosen.length } });
+          signal.throwIfAborted();
           const records = await this.hspRecords(batch, unreadable);
           signal.throwIfAborted();
           read += batch.length;

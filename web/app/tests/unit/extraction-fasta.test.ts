@@ -149,6 +149,20 @@ describe('the FASTA file of an extraction', () => {
     expect(EXTRACTION_READ_RECORDS).toBe(1_000);
   });
 
+  it('says how many of the records have all their letters, as they are read', async () => {
+    const told = async (p: ExtractionPlan, chunk: number, maxResidues: number) => {
+      const counts: Array<readonly [read: number, of: number]> = [];
+      await written(extractionFasta(p, reader(chunk).read, maxResidues, undefined, (read, of) => counts.push([read, of])));
+      return counts;
+    };
+    // 660 letters of record 0 and 300 of record 1 are read together, then 61 of record 2.
+    const p = plan([[0, 1, 600], [1, 1, 300], [2, 1, 61], [0, 601, 660]]);
+    expect(await told(p, 659, 1_020)).toEqual([[0, 3], [2, 3], [3, 3]]);
+    expect(await told(p, 660, 1_020)).toEqual([[0, 3], [1, 3], [2, 3], [3, 3]]);
+    // Written as they are read.
+    expect(await told(plan([[0, 1, 10_000], [1, 1, 500]]), 100, 60)).toEqual([[0, 2], [1, 2], [2, 2]]);
+  });
+
   it('writes a sequence as it is read with the same bytes as from held letters', async () => {
     for (const [from, to] of [
       [1, 10_000],

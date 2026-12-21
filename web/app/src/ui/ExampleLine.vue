@@ -11,7 +11,7 @@ import { computed, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import type { ProgramId } from 'losat/domain';
 import type { ExampleLoader } from '../application/examples';
 import { exampleById, exampleHost, exampleQuerySources, examplesFor, type ExampleId, type ExampleSet } from '../domain/examples';
-import { answerBox, boxHeight, type AnswerBox } from './answer-box';
+import { answerBox, boxStyle, type AnswerBox } from './answer-box';
 import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
@@ -109,12 +109,12 @@ const busy = (set: ExampleSet) => {
 const copying = (set: ExampleSet) => state.value.copying === set.id || undefined;
 
 /**
- * The height of each set's last drawn answer, kept as the row's least height while its Delete runs, as the counts line
- * keeps its box (CountsLine.vue, kept): at 390 px a saved set's row ("Saved in this browser (…)", Save to folder…, Delete)
+ * The box of each set's last drawn answer (its height, its sentence's row), kept while its Delete runs, as the counts line
+ * keeps its own (CountsLine.vue, kept): at 390 px a saved set's row ("Saved in this browser (…)", Save to folder…, Delete)
  * wraps to two or three rows and "Deleting the saved copy…" takes one, so the rows below rose at the Delete and fell back
- * at its answer. Taken as the row leaves its answer, before it is drawn again: the page still holds the answer. The height
+ * at its answer. Taken as the row leaves its answer, before it is drawn again: the page still holds the answer. The box
  * holds at the page width it was taken at: a page resized while the Delete runs gives the row its own height (answer-box.ts,
- * boxHeight; review r4 L2 of #2023).
+ * boxStyle; review r4 L2 of #2023).
  */
 const rows: Partial<Record<ExampleId, HTMLElement>> = {};
 function keepRow(id: ExampleId, element: unknown): void {
@@ -131,11 +131,8 @@ watch(
     }
   },
 );
-/** A row's least height: its last answer's while it waits for the next (none while busy: a load draws its own rows). */
-function keptHeight(set: ExampleSet): { minHeight: string } | undefined {
-  const height = answered(set) || busy(set) ? undefined : boxHeight(kept.value[set.id]);
-  return height === undefined ? undefined : { minHeight: `${height}px` };
-}
+/** The box a row keeps while it waits for its next answer (none while busy: a load draws its own rows). */
+const keptStyle = (set: ExampleSet) => (answered(set) || busy(set) ? undefined : boxStyle(kept.value[set.id]));
 
 // A set put into the inputs, and a load that failed, are told (with the note on the set, if any).
 watch(
@@ -190,7 +187,7 @@ function remove(set: ExampleSet): void {
           v-for="set in sets"
           :key="set.id"
           :ref="(element) => keepRow(set.id, element)"
-          :style="keptHeight(set)"
+          :style="keptStyle(set)"
           :data-testid="`example-${set.id}-row`"
           :data-example-set="set.id"
         >

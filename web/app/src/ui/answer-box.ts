@@ -16,13 +16,26 @@ export function answerHeight(line: Element): number {
 }
 
 /**
- * The box of a line's last drawn answer: its height, and the width of the page it was laid out at. The height holds only
- * at that width: a line's rows wrap with the page (at 390 px the saved 16S set's row is three rows, 86 px; at 1280 px one,
- * 34 px), so a page that turned or was resized while the line waited kept a blank band under its words until the answer
- * (review r4 L2 of #2023).
+ * Whether a line's sentence (its first child that is not a button) is drawn on a row below the button before it, as the
+ * browser lays it out now.
+ */
+function sentenceBelow(line: Element): boolean {
+  const sentence = [...line.children].find((child) => !child.matches('button'));
+  const button = sentence?.previousElementSibling;
+  return sentence !== undefined && button != null && sentence.getBoundingClientRect().top >= button.getBoundingClientRect().bottom;
+}
+
+/**
+ * The box of a line's last drawn answer: its height, whether its sentence is on a row below its button (sentenceBelow),
+ * and the width of the page it was laid out at. The words of a line that waits are shorter than its answer's: where only
+ * they fit beside the button, the sentence rose to the button's row at a Delete and fell back at its answer (Windows and
+ * macOS at 390 px, their fonts narrower than Linux's there). The box holds only at that width: a line's rows wrap with the
+ * page (at 390 px the saved 16S set's row is three rows, 86 px; at 1280 px one, 34 px), so a page that turned or was
+ * resized while the line waited kept a blank band under its words until the answer (review r4 L2 of #2023).
  */
 export interface AnswerBox {
   readonly height: number;
+  readonly below: boolean;
   readonly width: number;
 }
 
@@ -33,16 +46,18 @@ export interface AnswerBox {
 export function answerBox(line: Element): AnswerBox {
   const page = pageWidth();
   page.value = layoutWidth();
-  return { height: answerHeight(line), width: page.value };
+  return { height: answerHeight(line), below: sentenceBelow(line), width: page.value };
 }
 
 /**
- * The least height of a line that waits for its next answer: the kept box's, while the page is laid out at the width the
- * box was taken at; at any other width, none, so that the line has its own height. Back at that width the box holds again.
- * Read in a render or a computed, it follows the page's width.
+ * The style of a line that waits for its next answer: the kept box's least height, and its sentence's row (styles.css,
+ * --sentence-basis), while the page is laid out at the width the box was taken at; at any other width, none, so that the
+ * line has its own height and rows. Back at that width the box holds again. Read in a render or a computed, it follows the
+ * page's width.
  */
-export function boxHeight(box: AnswerBox | undefined): number | undefined {
-  return box !== undefined && box.width === pageWidth().value ? box.height : undefined;
+export function boxStyle(box: AnswerBox | undefined): Record<string, string> | undefined {
+  if (box === undefined || box.width !== pageWidth().value) return undefined;
+  return { minHeight: `${box.height}px`, ...(box.below ? { '--sentence-basis': '100%' } : {}) };
 }
 
 /**

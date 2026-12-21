@@ -18,7 +18,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { E2E_ORIGIN } from './support/origin';
-import { bandBelow, deletes, holdDeletes } from './support/delete-gate';
+import { bandBelow, deletes, holdDeletes, narrowUntilBelow, sentenceBelow } from './support/delete-gate';
 import { reload } from './support/navigate';
 import { chooseRun, described, openFiles, openParameters, openSearch, program, storedOutputs, submit, task, waitStatus } from './support/search';
 
@@ -594,12 +594,14 @@ test('Cancel stops the download and keeps what came; Delete removes it, and noth
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
+  // The part's line is two rows: Continue, then its sentence with Delete. At the widest page where it is, the Delete's
+  // shorter sentence fits beside the button, to which it rose (Windows and macOS at 390 px; Linux's fonts are wider).
+  const line = page.getByTestId('counts-line');
+  const width = await narrowUntilBelow(page, line);
   let open!: () => void;
   site.gate = new Promise<void>((resolve) => (open = resolve));
   await page.getByTestId('counts-continue').click();
   await page.getByTestId('counts-cancel').click();
-  // At 390 px the part's line is two rows: Continue, then its sentence with Delete.
-  await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(recordLine);
   open();
   await expect(note(page)).toHaveText(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
@@ -608,7 +610,7 @@ test('Cancel stops the download and keeps what came; Delete removes it, and noth
   // hidden, and a press of it does nothing. Dev said "Opening the saved counts…" of the part being removed (review r3 L2
   // of #2023).
   const asked = site.ranges.length;
-  const line = page.getByTestId('counts-line');
+  expect(await sentenceBelow(line)).toBe(true);
   const answer = (await line.boundingBox())!.height;
   await deletes(page, 'hold', '562');
   await page.getByTestId('counts-delete').click();
@@ -624,11 +626,13 @@ test('Cancel stops the download and keeps what came; Delete removes it, and noth
   expect(states.map((state) => state.text)).not.toContain('Opening the saved counts…');
   expectSteady(states.slice(deleting - 1));
   // The kept height holds at the width it was taken at (review r4 L2 of #2023): turned to 1280 px, the line is one row
-  // with no blank band under it; back at 390 px it keeps the part's height.
+  // with no blank band under it; back at the first width it keeps the part's height and rows.
   await page.setViewportSize({ width: 1280, height: 844 });
   await expect.poll(() => bandBelow(line), { message: 'the blank band under the line at 1280 px' }).toBeLessThan(1);
-  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await sentenceBelow(line)).toBe(false);
+  await page.setViewportSize({ width, height: 844 });
   await expect.poll(async () => Math.abs((await line.boundingBox())!.height - answer)).toBeLessThan(1);
+  await expect.poll(() => sentenceBelow(line)).toBe(true);
   await deletes(page, 'release', '562');
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
   expect(site.ranges).toHaveLength(asked);

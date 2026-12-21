@@ -1,6 +1,6 @@
 // Holds the Data worker's removal of a saved file while a step looks at the page (review r3 L2 of #2023): a Delete then
 // runs for as long as the step needs, as one does in a browser whose storage is slow to answer.
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /** The BroadcastChannel that holds and releases a removal (holdDeletes, deletes). */
 const DELETE_GATE = 'losat-e2e-delete-gate';
@@ -53,4 +53,30 @@ export function bandBelow(line: Locator): Promise<number> {
     const box = element.getBoundingClientRect();
     return box.bottom - Math.max(box.top, ...[...element.children].map((child) => child.getBoundingClientRect().bottom));
   });
+}
+
+/** Whether the line's sentence (its first child that is not a button) is on a row below the button before it. */
+export function sentenceBelow(line: Locator): Promise<boolean> {
+  return line.evaluate((element) => {
+    const sentence = [...element.children].find((child) => !child.matches('button'))!;
+    return sentence.getBoundingClientRect().top >= sentence.previousElementSibling!.getBoundingClientRect().bottom;
+  });
+}
+
+/**
+ * Narrows the page to the widest at which the line's sentence is on the row below its button, and returns that width: the
+ * shorter words of the line's next state have the most room beside the button there, whatever the system's fonts are.
+ */
+export async function narrowUntilBelow(page: Page, line: Locator): Promise<number> {
+  let below = 320;
+  let beside = 800;
+  while (beside - below > 1) {
+    const width = Math.floor((below + beside) / 2);
+    await page.setViewportSize({ width, height: 844 });
+    if (await sentenceBelow(line)) below = width;
+    else beside = width;
+  }
+  await page.setViewportSize({ width: below, height: 844 });
+  expect(await sentenceBelow(line), `the sentence is below the button at ${below} px`).toBe(true);
+  return below;
 }

@@ -55,6 +55,8 @@ watch(
         Try again
       </button>
     </p>
+    <!-- What else the page has here ("Test this browser"). -->
+    <slot />
     <details data-testid="licenses">
       <summary>Licenses</summary>
       <ul>

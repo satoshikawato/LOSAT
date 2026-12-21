@@ -308,6 +308,8 @@ describe('the self-test', () => {
     const running = selfTest.start();
     await expect.poll(() => engine.waiting).toEqual(['self-test-1']);
     expect(coordinator.isBusy()).toBe(true);
+    // What the page says that a run waits for (ui/run-phase.ts).
+    expect(coordinator.state.get().selfTest).toBe(true);
     expect(states(selfTest)).toEqual(['running', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
     const search = await coordinator.enqueue(request);
     const tool = await coordinator.enqueueTool(toolRequest);
@@ -320,6 +322,7 @@ describe('the self-test', () => {
     }
     await running;
     expect(selfTest.state.get().status).toBe('finished');
+    expect(coordinator.state.get().selfTest).toBe(false);
     await expect.poll(() => engine.waiting).toEqual([search.runId]);
     engine.release();
     await expect.poll(() => [statusOf(coordinator, search.runId!), statusOf(coordinator, tool.runId!)]).toEqual(['completed', 'completed']);

@@ -307,6 +307,8 @@ export interface AppState {
   readonly storage?: StorageInfo;
   /** The outputs being made from runs' archives (`format`), in the order of the queue; none when nothing is made. */
   readonly formats?: readonly FormatJobView[];
+  /** Whether the self-test has the engine (`withEngine`): what a run waits for meanwhile. */
+  readonly selfTest?: boolean;
   /**
    * What the engine's *describe* of each program says of its -outfmt (`ProgramOutfmts`: its numbers, its columns, whether
    * it reads `delim=`), once read: recorded from the describe that queueing a run asks (`taskOfArgv`) or that the Outputs
@@ -452,8 +454,8 @@ export class Coordinator {
   }
 
   /**
-   * Runs `task` with the engine to itself: the self-test (application/self-test.ts), which is no run, so that nothing of it
-   * is in `AppState`. It has the engine as a run has it (`active`): what is asked meanwhile waits in the queue, and starts
+   * Runs `task` with the engine to itself: the self-test (application/self-test.ts), which is no run, so that `AppState`
+   * says only that it runs (`selfTest`). It has the engine as a run has it (`active`): what is asked meanwhile waits in the queue, and starts
    * when it ends. False, and nothing runs, while anything has the engine or waits for it: whatever its kind, a job waits
    * only behind an active one (`pump`). The end of the Data worker aborts `stop`, as it ends a run (`dataWorkerEnded`).
    */
@@ -461,11 +463,13 @@ export class Coordinator {
     if (this.isBusy()) return false;
     this.active = this.deps.newRunId();
     this.stopActive = (error) => stop.abort(error);
+    this.state.set({ ...this.state.get(), selfTest: true });
     try {
       await task();
     } finally {
       this.stopActive = undefined;
       this.active = undefined;
+      this.state.set({ ...this.state.get(), selfTest: false });
       this.pump();
     }
     return true;

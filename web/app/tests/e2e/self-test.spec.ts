@@ -1,0 +1,280 @@
+// REQ-19: "Test this browser" in the footer, the self-test's screen (ui/SelfTestPanel.vue), and "Getting started" in the
+// header, the shortest tutorial (ui/GettingStarted.vue). What the self-test runs and compares: tests/unit/self-test.test.ts
+// and self-test-engine.test.ts; here a whole one runs in each browser, on the engine that the site serves.
+import { expect, type Locator, type Page } from '@playwright/test';
+import { SELF_TEST_PROBLEMS } from '../../src/application/self-test-words';
+import { FAKE_ENGINE } from '../../src/application/self-test-run';
+import { TUTORIAL_STEPS, TUTORIAL_TITLE, stepParts } from '../../src/application/tutorial-words';
+import { programById, PROGRAMS } from '../../src/domain/programs';
+import { NCBI_BLAST_VERSION, SMALL_EXAMPLE_DIGESTS } from '../../src/domain/small-example-digests';
+import { axeViolations } from './support/axe';
+import { BUILD_HAS_ENGINE } from './support/browser';
+import { forget, listen, told } from './support/live';
+import { E2E_ORIGIN } from './support/origin';
+import { openFiles, openSearch, program, fasta, paste, settled, submit, waitStatus } from './support/search';
+import { test } from './support/test';
+
+const NCBI = `NCBI BLAST+ ${NCBI_BLAST_VERSION.replace('+', '')}`;
+const ALL_SAME = `All 12 searches gave the outputs of ${NCBI}.`;
+/** A whole self-test, on a CI machine whose other browser searches too. */
+const WHOLE = 120_000;
+
+const panel = (page: Page): Locator => page.getByTestId('self-test-panel');
+const rows = (page: Page): Locator => page.getByTestId('self-test-cases').locator('tbody tr');
+const sameRows = (page: Page): Locator => page.getByTestId('self-test-cases').locator('tr[data-outcome="same"]');
+const ended = (page: Page) => expect(panel(page)).toHaveAttribute('data-status', 'finished', { timeout: WHOLE });
+async function openSelfTest(page: Page): Promise<void> {
+  await page.getByTestId('self-test').click();
+  await expect(panel(page).getByRole('heading')).toBeFocused();
+}
+
+/** Lets the self-test compare the outputs of its first `cases` searches, and holds the next until `letGo`. */
+async function holdAfter(page: Page, cases: number): Promise<void> {
+  await page.addInitScript((digests) => {
+    const digest = SubtleCrypto.prototype.digest;
+    let left = digests;
+    const held = new Promise<void>((resolve) => Object.assign(window, { letGo: resolve }));
+    SubtleCrypto.prototype.digest = async function (...args) {
+      if (--left < 0) await held;
+      return digest.apply(this, args);
+    };
+  }, 3 * cases);
+}
+const letGo = (page: Page): Promise<void> => page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+
+/** axe's violations on the page and what is wider than it. */
+async function expectClean(page: Page): Promise<void> {
+  expect(await axeViolations(page, ['body'], ['[data-testid="fake-engine-banner"]'])).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+}
+
+test.describe('the self-test on the engine', () => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine searches nothing: the engine build runs these tests');
+  test.setTimeout(240_000);
+
+  test('opens and runs from the keyboard, gives the outputs of NCBI BLAST+ in every mode, sends nothing and leaves no run', async ({ page }) => {
+    const away: string[] = [];
+    page.on('request', (request) => {
+      if (/^https?:/.test(request.url()) && !request.url().startsWith(E2E_ORIGIN)) away.push(request.url());
+    });
+    await listen(page);
+    await openSearch(page);
+    const button = page.getByRole('contentinfo').getByRole('button', { name: 'Test this browser' });
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('region', { name: 'Test this browser' }).getByRole('heading')).toBeFocused();
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+    // What it does is said before it starts.
+    await expect(panel(page)).toContainText(`compares the outputs with those of ${NCBI}. It takes some seconds and sends nothing.`);
+    await expect(panel(page)).toContainText('LOSAT states its own version');
+    await expect(rows(page)).toHaveCount(0);
+    await forget(page);
+    await page.getByTestId('self-test-start').focus();
+    await page.keyboard.press('Enter');
+    await expect(rows(page)).toHaveCount(12);
+    await ended(page);
+    await expect(page.getByTestId('self-test-summary')).toHaveText(ALL_SAME);
+    await expect(sameRows(page)).toHaveCount(12);
+    const modes = await rows(page).getByRole('rowheader').allTextContents();
+    expect(modes).toEqual(PROGRAMS.flatMap(({ id }) => [programById(id).label, programById(id).label]));
+    await expect(page.getByTestId('self-test-advice')).toHaveCount(0);
+    // Told once each: the start and the end.
+    await expect.poll(() => told(page)).toEqual(['The self-test started: 12 searches.', ALL_SAME]);
+    await expect(page.getByTestId('self-test-start')).toBeFocused();
+    expect(away).toEqual([]);
+    await page.getByTestId('self-test-close').press('Enter');
+    await expect(panel(page)).toBeHidden();
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await page.getByTestId('tab-results').click();
+    await expect(page.getByTestId('run-1-option')).toHaveCount(0);
+  });
+
+  test('Cancel ends it and gives the focus back to Start; it can be started again', async ({ page }) => {
+    await holdAfter(page, 2);
+    await listen(page);
+    await openSearch(page);
+    await openSelfTest(page);
+    await page.getByTestId('self-test-start').click();
+    await expect(sameRows(page)).toHaveCount(2, { timeout: WHOLE });
+    await expect(page.getByTestId('self-test-summary')).toHaveText('2 of 12 searches done.');
+    await forget(page);
+    await page.getByTestId('self-test-cancel').focus();
+    await page.keyboard.press('Enter');
+    await ended(page);
+    const summary = `The self-test was cancelled after 2 of 12 searches. All 2 searches gave the outputs of ${NCBI}.`;
+    await expect(page.getByTestId('self-test-summary')).toHaveText(summary);
+    await expect(page.getByTestId('self-test-cases').locator('tr[data-outcome="cancelled"]')).toHaveCount(10);
+    await expect(page.getByTestId('self-test-start')).toBeFocused();
+    await expect.poll(() => told(page)).toEqual([summary]);
+    await letGo(page);
+    await page.getByTestId('self-test-start').click();
+    await expect(sameRows(page)).toHaveCount(1, { timeout: WHOLE });
+    // Closed, it does not hold the engine unseen.
+    await page.getByTestId('self-test-close').click();
+    await expect(panel(page)).toHaveAttribute('data-status', 'finished');
+    await expect(page.getByTestId('self-test')).toBeFocused();
+  });
+
+  test('a search asked for meanwhile says what it waits for, and runs when the self-test has ended', async ({ page }) => {
+    await holdAfter(page, 0);
+    await openSearch(page);
+    await paste(page, 'query', '>q1\nACGTTGCAAGGCTTACGATCGATTGCA\n');
+    await paste(page, 'subject', '>s1\nACGTTGCAAGGCTTACGATCGATTGCA\n');
+    await openSelfTest(page);
+    await page.getByTestId('self-test-start').click();
+    await expect(page.getByTestId('self-test-cases').locator('tr[data-outcome="running"]')).toHaveCount(1);
+    await submit(page);
+    await expect(page.getByTestId('run-status-phase')).toHaveText('Waiting for the self-test');
+    await letGo(page);
+    await ended(page);
+    await expect(page.getByTestId('self-test-summary')).toHaveText(ALL_SAME);
+    await waitStatus(page, 1, 'completed');
+  });
+
+  test('does not start while a search runs, says why, and keeps what it showed', async ({ page }) => {
+    await holdAfter(page, 1);
+    await listen(page);
+    await openSearch(page);
+    await openSelfTest(page);
+    await page.getByTestId('self-test-start').click();
+    await expect(sameRows(page)).toHaveCount(1, { timeout: WHOLE });
+    await page.getByTestId('self-test-cancel').click();
+    await ended(page);
+    await letGo(page);
+    await program(page, 'blastp');
+    for (const role of ['query', 'subject'] as const) await openFiles(page, role, [{ name: 'NZ_CP006932.faa', text: fasta('NZ_CP006932.faa') }]);
+    await submit(page);
+    await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'running', { timeout: 60_000 });
+    await forget(page);
+    await page.getByTestId('self-test-start').click();
+    await expect(page.getByTestId('self-test-problem')).toHaveText(SELF_TEST_PROBLEMS['in-use']);
+    await expect.poll(() => told(page, 'alert')).toEqual([SELF_TEST_PROBLEMS['in-use']]);
+    await expect(sameRows(page)).toHaveCount(1);
+    // Pressed again, it says it again.
+    await page.getByTestId('self-test-start').click();
+    await expect.poll(() => told(page, 'alert')).toEqual([SELF_TEST_PROBLEMS['in-use'], SELF_TEST_PROBLEMS['in-use']]);
+    await page.getByTestId('run-status-cancel').click();
+    await waitStatus(page, 1, 'cancelled');
+    await page.getByTestId('self-test-start').click();
+    await expect(page.getByTestId('self-test-problem')).toHaveCount(0);
+    await ended(page);
+    await expect(page.getByTestId('self-test-summary')).toHaveText(ALL_SAME);
+  });
+
+  for (const width of [1280, 390]) {
+    test(`an output that differs is named, with what to do and the text of a report, at ${width} px`, async ({ page }) => {
+      // The site's table of digests with another SHA-256 for one output.
+      const expected = SMALL_EXAMPLE_DIGESTS.tblastn.sha256[6];
+      const other = 'f'.repeat(64);
+      await page.route('**/assets/small-example-digests-*.js', async (route) => {
+        const response = await route.fetch();
+        const table = await response.text();
+        expect(table).toContain(expected);
+        await route.fulfill({ response, body: table.replace(expected, other) });
+      });
+      await page.setViewportSize({ width, height: 900 });
+      await openSearch(page);
+      await openSelfTest(page);
+      await page.getByTestId('self-test-start').click();
+      await ended(page);
+      await expect(page.getByTestId('self-test-summary')).toHaveText(`10 of 12 searches gave the outputs of ${NCBI}; 2 gave other outputs.`);
+      const different = page.getByTestId('self-test-cases').locator('tr[data-outcome="different"]');
+      await expect(different.getByRole('rowheader')).toHaveText(['TBLASTN', 'TBLASTN']);
+      await expect(different.getByRole('cell').last()).toHaveText('Differs from NCBI BLAST+ in outfmt 6');
+      const advice = page.getByTestId('self-test-advice');
+      await expect(advice).toContainText('the results of your own searches can differ');
+      await expect(advice.getByRole('link')).toHaveAttribute('href', 'https://github.com/satoshikawato/LOSAT/issues');
+      const report = page.getByTestId('self-test-report');
+      await expect(report).toContainText('TBLASTN, threads: 1, ');
+      await expect(report).toContainText(`outfmt 6: SHA-256 ${expected}, expected ${other}`);
+      await expectClean(page);
+    });
+  }
+});
+
+test('a build without the engine says that the self-test cannot run', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, 'this build has the engine');
+  await listen(page);
+  await openSearch(page);
+  await openSelfTest(page);
+  await forget(page);
+  await page.getByTestId('self-test-start').click();
+  await expect(page.getByTestId('self-test-summary')).toHaveText(FAKE_ENGINE);
+  await expect(page.getByTestId('self-test-cases')).toHaveCount(0);
+  await expect.poll(() => told(page)).toEqual([FAKE_ENGINE]);
+  await expectClean(page);
+});
+
+test('a self-test whose code could not be loaded says so in its place', async ({ page }) => {
+  await page.route('**/assets/SelfTestPanel-*.js', (route) => route.abort());
+  await listen(page);
+  await openSearch(page);
+  await page.getByTestId('self-test').click();
+  const words = 'The self-test could not be loaded. Reload the page.';
+  await expect(page.getByTestId('part-missing')).toHaveText(words);
+  await expect.poll(() => told(page, 'alert')).toEqual([words]);
+  await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+});
+
+for (const width of [1280, 390]) {
+  test(`"Getting started" and "Test this browser" are closed at a visit, open in their places and fit ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openSearch(page);
+    const button = page.getByRole('banner').getByRole('button', { name: TUTORIAL_TITLE });
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('getting-started-panel')).toHaveCount(0);
+    await expect(panel(page)).toHaveCount(0);
+    await expectClean(page);
+    await button.focus();
+    await page.keyboard.press('Enter');
+    const tutorial = page.getByRole('region', { name: TUTORIAL_TITLE });
+    await expect(tutorial.getByRole('heading')).toBeFocused();
+    await expect(tutorial).toBeInViewport({ ratio: 1 });
+    await openSelfTest(page);
+    await expectClean(page);
+    await page.getByTestId('getting-started-close').click();
+    await expect(tutorial).toBeHidden();
+    await expect(button).toBeFocused();
+  });
+}
+
+test('the steps of "Getting started" name what the page shows, in the order of a first search', async ({ page }) => {
+  await openSearch(page);
+  await page.getByTestId('getting-started').click();
+  await expect(page.getByTestId('getting-started-step')).toHaveText(TUTORIAL_STEPS.map((step) => step.replace(/[[\]]/g, '')));
+  /** Everything that a step may name, and what the user does with it. */
+  const search = page.getByTestId('search-panel');
+  const results = page.getByTestId('results-panel');
+  const named: Readonly<Record<string, readonly [Locator, (() => Promise<unknown>)?]>> = {
+    BLASTN: [page.getByTestId('program-tabs').getByRole('radio', { name: 'BLASTN', exact: true }), () => program(page, 'blastn')],
+    'Small example': [
+      search.getByRole('button', { name: 'Small example', exact: true }),
+      async () => {
+        await search.getByRole('button', { name: 'Small example', exact: true }).click();
+        await settled(page, 'subject');
+      },
+    ],
+    'Run LOSAT': [
+      search.getByRole('button', { name: 'Run LOSAT', exact: true }).first(),
+      async () => {
+        await submit(page);
+        await waitStatus(page, 1, 'completed');
+      },
+    ],
+    'Graphic Summary': [results.getByRole('heading', { name: 'Graphic Summary', exact: true })],
+    Descriptions: [results.getByRole('heading', { name: 'Descriptions', exact: true })],
+    Alignments: [results.getByRole('heading', { name: 'Alignments', exact: true })],
+    'Dot Plot': [results.getByRole('heading', { name: 'Dot Plot', exact: true })],
+    'Download All': [results.getByRole('button', { name: 'Download All', exact: true })],
+  };
+  const names = TUTORIAL_STEPS.flatMap(stepParts).filter((part) => part.named);
+  for (const { text } of names) {
+    const entry = named[text];
+    if (entry === undefined) throw new Error(`"${text}" is not in this test's list of what the page shows`);
+    await expect(entry[0], text).toBeAttached();
+    await entry[1]?.();
+  }
+  // It stays open beside the tabs until it is closed.
+  await expect(page.getByTestId('getting-started-panel')).toBeVisible();
+});

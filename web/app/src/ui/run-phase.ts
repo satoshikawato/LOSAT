@@ -27,10 +27,12 @@ export function tabWarning(printed: boolean, tool = false): string {
 }
 
 /**
- * What waits for the engine waits for (runs and the outputs made from runs' archives take it one at a time): the output
- * being made (`Waiting for outfmt 5 of run 3`), else the run that has it (`Waiting for run 3`); undefined when none has it.
+ * What waits for the engine waits for (runs, the outputs made from runs' archives and the self-test take it one at a time):
+ * the self-test, the output being made (`Waiting for outfmt 5 of run 3`), else the run that has it (`Waiting for run 3`);
+ * undefined when none has it.
  */
-export function waitingFor(runs: readonly AnyRunView[], formats: readonly FormatJobView[] | undefined): string | undefined {
+export function waitingFor(runs: readonly AnyRunView[], formats: readonly FormatJobView[] | undefined, selfTest = false): string | undefined {
+  if (selfTest) return 'Waiting for the self-test';
   const making = formats?.find((job) => job.startedAt !== undefined);
   if (making !== undefined) return `Waiting for outfmt ${making.value} of run ${making.runNumber}`;
   const run = runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');

@@ -29,6 +29,9 @@ describe('waitingFor', () => {
     const making = [{ runId: 'r1', runNumber: 1, value: '6 qseqid', startedAt: 10 }, { runId: 'r1', runNumber: 1, value: '5' }];
     expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making)).toBe('Waiting for outfmt 6 qseqid of run 1');
   });
+  it('names the self-test, which is no run', () => {
+    expect(waitingFor([run(1, 'completed'), run(2, 'queued')], undefined, true)).toBe('Waiting for the self-test');
+  });
   it('is undefined while nothing has the engine', () => {
     expect(waitingFor([run(1, 'completed'), run(2, 'queued')], [{ runId: 'r1', runNumber: 1, value: '5' }])).toBeUndefined();
     expect(waitingFor([], [])).toBeUndefined();

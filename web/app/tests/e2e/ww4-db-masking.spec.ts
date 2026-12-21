@@ -3,15 +3,14 @@
 // narrow-width checks, and real-engine byte parity against native CLI `losat`.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { REPOSITORY } from './support/harness-server';
 import { GI_MASK_INPUTS, GI_MASK_MAKEBLASTDB, giMaskQuery, treeOf } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON } from './support/native';
+import { NATIVE, nativeFolder, NO_NATIVE_REASON } from './support/native';
 import { chooseRun, openParameters, openSearch, paste, program, result, submit, task, waitStatus } from './support/search';
 import { test } from './support/test';
 
@@ -31,7 +30,7 @@ const selectDbMaskMode = (page: Page, mode: 'none' | 'soft' | 'hard') => page.ge
 const expectValidationState = (page: Page, state: 'ok' | 'invalid') =>
   expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', state);
 async function withTempWorkDir(prefix: string, fn: (work: string) => Promise<void>): Promise<void> {
-  const work = mkdtempSync(join(tmpdir(), prefix));
+  const work = nativeFolder(prefix);
   try {
     await fn(work);
   } finally {
@@ -572,7 +571,7 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
       ]);
       const gm2Args = ['-in', 'nucl.fa', '-dbtype', 'nucl', '-parse_seqids', '-mask_data', 'dust10_nucl.asnb', '-gi_mask', '-gi_mask_name', 'gm2', '-out', 'x'];
       for (const path of nativeMakeblastdb(join(work, 'gm2made'), gm2Inputs, gm2Args)) {
-        const name = path.slice(path.lastIndexOf('/') + 1);
+        const name = basename(path);
         if (name.startsWith('gm2.')) copyFileSync(path, join(work, 'proj', name));
       }
       const alias = join(work, 'proj/dbs/mydb.nal');

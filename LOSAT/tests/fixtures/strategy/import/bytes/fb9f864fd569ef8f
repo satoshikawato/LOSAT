@@ -1,0 +1,4 @@
+Warning: [tblastx] Overriding database/subject in saved strategy
+Warning: [tblastx] Overriding query in saved strategy
+Warning: [tblastx] The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output
+Command line argument error: Argument "subject". File is not accessible:  `nosuch_s.fa'

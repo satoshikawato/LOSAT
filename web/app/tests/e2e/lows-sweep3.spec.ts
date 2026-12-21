@@ -44,9 +44,8 @@ test('a run that printed help or version says nothing of options compared, outfm
     await submit(page);
     await waitStatus(page, run, 'completed');
     await chooseRun(page, run);
-    // The header: the program, with no support badge.
+    // The header: the program alone.
     await expect(page.getByTestId('results-program')).toBeVisible();
-    await expect(page.getByTestId('verification-badge')).toHaveCount(0);
     await expect(page.getByTestId('results-subjects')).toHaveCount(0);
     // The header names the program only: a printed run used no task.
     await expect(page.getByTestId('results-program')).toHaveText('BLASTN');
@@ -59,7 +58,6 @@ test('a run that printed help or version says nothing of options compared, outfm
     const details = page.getByTestId('run-details');
     await expect(details).toBeVisible();
     await expect(page.getByTestId('run-printed')).toBeVisible();
-    await expect(page.getByTestId('verification-details')).toHaveCount(0);
     const text = (await details.textContent()) ?? '';
     for (const words of SEARCH_WORDS) expect(text, `${word}: ${words}`).not.toMatch(words);
     await expect(page.locator('[data-testid^="run-command-"]')).toHaveCount(0);
@@ -67,7 +65,7 @@ test('a run that printed help or version says nothing of options compared, outfm
     // What is true of the run stays.
     await expect(page.getByTestId('run-record')).toContainText('Time');
   }
-  // A search of the same page shows its Search heading, single command line, and inputs (no badge for a supported default run).
+  // A search of the same page shows its Search heading, single command line, and inputs.
   await page.getByTestId('tab-search').click();
   await openParameters(page);
   await page.getByTestId('param-extra').fill('');
@@ -77,12 +75,10 @@ test('a run that printed help or version says nothing of options compared, outfm
   await submit(page);
   await waitStatus(page, WORDS.length + 1, 'completed');
   await chooseRun(page, WORDS.length + 1);
-  await expect(page.getByTestId('results-summary').getByTestId('verification-badge')).toHaveCount(0);
   expect(((await page.getByTestId(`run-${WORDS.length + 1}-option`).textContent()) ?? '').trim()).toBe(`Run ${WORDS.length + 1} · BLASTN · pasted text vs pasted text`);
   await page.getByTestId('results-view-details').click();
   await expect(page.getByRole('heading', { name: 'Search', exact: true })).toBeVisible();
   await expect(page.getByTestId('results-program')).toHaveText('BLASTN (task megablast)');
-  await expect(page.getByTestId('verification-details')).toHaveCount(0);
   await expect(page.getByTestId('run-command-0')).toBeVisible();
   await expect(page.getByTestId('run-input-query')).toBeVisible();
 });

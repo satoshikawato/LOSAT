@@ -16,6 +16,7 @@ export {
   FILE_SEARCH_STRATEGY,
   FILE_CHUNK_BYTES,
   FILE_WINDOW_MASKER_COUNTS,
+  isOutOfMemory,
   loadFile,
   MESSAGES_STREAM,
   messagesSignal,
@@ -33,6 +34,7 @@ export {
   type DiscardSignal,
   type FileInfo,
   type FileLoader,
+  type InputPieces,
   type RegistryFileInfo,
   type RegisteredInput,
   type StrategyFileInfo,
@@ -44,9 +46,10 @@ export { engineBuildName, type EngineAssets, type ReactorAsset } from './infra/r
 export { ReactorInputChecker } from './infra/reactor/checker.js';
 export { reactorControl, toProgramDescription, type EngineControl, type ToolControl } from './infra/reactor/control.js';
 export { ReactorInflater } from './infra/reactor/inflater.js';
-export { compileReactor, instantiateSerial, loadReactor, type CompiledReactor, type ReactorInstance } from './infra/reactor/instance.js';
+export { compileReactor, instantiateSerial, loadReactor, reopening, type CompiledReactor, type ReactorInstance } from './infra/reactor/instance.js';
+export { ReactorLetterReader } from './infra/reactor/letters.js';
 export { fileReaderSync, RunDirectory, TABLE_BYTES, type BlobReader } from './infra/reactor/run-directory.js';
-export { ReactorScanner, reopening } from './infra/reactor/scanner.js';
+export { ReactorScanner } from './infra/reactor/scanner.js';
 export { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type RuntimeEnd, type WasmEngineOptions } from './infra/engine-worker/gateway.js';
 export { DEFAULT_RENEWAL, type RenewalLimits } from './infra/engine-worker/policy.js';
 export { RunOutputReceiver, type RunOutputResult } from './infra/run-output/receiver.js';

@@ -1,0 +1,71 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x76/sn_loc.fa).
+           1 sequences; 288 total letters
+
+
+
+Query= kco1 q own_lcl pos1
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kco1 q own_lcl pos1                                                   532     5e-156
+
+
+>kco1 q own_lcl pos1
+Length=480
+
+ Score = 532 bits (288),  Expect = 5e-156
+ Identities = 288/288 (100%), Gaps = 0/288 (0%)
+ Strand=Plus/Plus
+
+Query  13   CCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACCCGTTTCTCTATG  72
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  13   CCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACCCGTTTCTCTATG  72
+
+Query  73   TACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAAC  132
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  73   TACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAAC  132
+
+Query  133  GGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGC  192
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  133  GGTTTCTACGAAATGCGTTGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGC  192
+
+Query  193  GTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTG  252
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  193  GTTATCTGGCAGAAACACTGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTG  252
+
+Query  253  TGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATC  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  253  TGCCAGGTTAAACAGAAACGTGACCGTCTGGCTCCGCGTTCTTCTATC  300
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 130660
+
+
+  Database: User specified sequence set (Input: tests/db_search/x76/sn_loc.fa).
+    Posted date:  Unknown
+  Number of letters in database: 288
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

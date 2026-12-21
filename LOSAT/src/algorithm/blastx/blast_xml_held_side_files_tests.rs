@@ -361,6 +361,7 @@ fn discard_emits_queued_strategy_posts_to_stderr() {
         queries: RequestQueries::Bioseqs(&bad),
         subjects: &[],
         listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+        found_subjects: &[],
         required: None,
         lcase_masks: &[],
     };

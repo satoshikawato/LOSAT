@@ -382,6 +382,7 @@ impl<S: AsnSource> XmlInput<S> {
                 byte,
                 position: StreamPosition::Line(line as u64),
                 string: std::sync::Arc::from(&[][..]),
+                fixed: 0,
             }));
         }
     }

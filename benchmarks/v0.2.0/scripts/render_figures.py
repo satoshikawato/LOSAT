@@ -750,6 +750,27 @@ def left_out_words(rows: list[dict[str, str]]) -> str:
             + "; ".join(f"{', '.join(tools)} ({why})" for why, tools in sorted(by_reason.items())) + ".")
 
 
+def fig2_labels(r: dict[str, str]) -> tuple[str, str]:
+    """The two lines right of a run's bars in Fig 2 a: the whole tool's speedup with BLAST's share of the BLAST+ run, then
+    both times and the BLAST step's own speedup (solid bars). No step number under STARTUP_S per search call, where
+    start-up time dominates."""
+    step = f" \u00b7 BLAST step {fmt_fold(float(r['blast_only_speedup']))}" if _has_step_speedup(r) else ""
+    return (f"{fmt_fold(float(r['whole_tool_speedup']))} tool ({fmt_pct(100.0 * float(r['blast_share_ncbi']))} BLAST)",
+            f"LOSAT {fmt_sec(float(r['losat_tool_wall_s']))} vs BLAST+ {fmt_sec(float(r['ncbi_tool_wall_s']))}{step}")
+
+
+def _has_step_speedup(r: dict[str, str]) -> bool:
+    return r["passes_1s_blast_rule"] == "yes" and r["blast_only_speedup"] != ""
+
+
+def text_width_in(fig: plt.Figure, s: str, **kw: object) -> float:
+    """Width of a text in inches as the figure would draw it."""
+    t = fig.text(0.0, 0.0, s, **kw)
+    w = t.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi
+    t.remove()
+    return w
+
+
 def _fig2_order(rows: list[dict[str, str]]) -> tuple[list[dict[str, str]], int | None]:
     """Runs where BLAST+ took >= 1 s per search call first, then the rest; each by whole-tool speedup, descending.
 
@@ -827,12 +848,13 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         out_txt += f" \u2020 Outputs differ: {', '.join(differ)}."
     if unhashed:
         out_txt += f" \u2021 No output file hashed: {', '.join(unhashed)}."
-    sep_txt = (f" Below a dotted line: runs where BLAST+ took under {STARTUP_S:g} s per search call (start-up dominated)."
-               if any(b[1] is not None for b in bands) else "")
+    step_txt = "; BLAST step = speedup of the time inside BLAST calls (solid bars)" if any(map(_has_step_speedup, ok)) else ""
+    sep_txt = (f" Runs where BLAST+ took under {STARTUP_S:g} s per search call have no BLAST step number: start-up time dominates there."
+               if any(r["passes_1s_blast_rule"] != "yes" for r in ok) else "")
     foot_lines = [
         f"LOSAT {', '.join(builds)} via losat --install-shims vs NCBI BLAST+ {ncbi_v}, {short_hw(meta)}; "
         f"{rounds_txt}. Solid bar = wall time covered by at least one BLAST process (interval union); "
-        f"tinted = the rest of the tool run; label = whole-tool speedup (BLAST+ \u00f7 LOSAT) and BLAST's share of the BLAST+ run.{sep_txt}",
+        f"tinted = the rest of the tool run; label = whole-tool speedup (BLAST+ \u00f7 LOSAT) and BLAST's share of the BLAST+ run{step_txt}.{sep_txt}",
         "Whole-tool memory = peak of the summed VmRSS of the tool's whole process tree, sampled every \u2264 0.2 s (RssAnon and RssFile "
         "recorded alongside); a filled marker means that arm's peak fell inside a BLAST call in at least half the rounds.",
         out_txt,
@@ -894,7 +916,11 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         ax_l.axis("off")
         last = bi == len(bands) - 1
 
-        max_t = max(map(span, ordered)) * 1.42
+        # The time axis ends where the label of every run (0.015 of the axis right of its bars) still fits, with 0.08 in to spare.
+        t_in = 0.428 * fig.get_figwidth()
+        max_t = max(span(r) / (1.0 - 0.015 - (max(text_width_in(fig, a, fontsize=7.6, fontweight="bold"),
+                                                  text_width_in(fig, b, fontsize=6.3)) + 0.08) / t_in)
+                    for r in ordered for a, b in [fig2_labels(r)])
         ax_t.set_xlim(0, max_t)
         ax_t.xaxis.grid(True, color=theme["grid"], linewidth=0.6, zorder=1)
         ax_t.tick_params(axis="x", which="major", color=theme["hairline"], labelcolor=theme["ink2"], labelsize=7.4, length=3.0, width=0.8)
@@ -935,10 +961,10 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                 ax_t.barh([yb], [wall - blast], left=blast, height=0.34, color=tint, edgecolor=solid, linewidth=0.45, zorder=3)
             sp_v = num(r, "whole_tool_speedup")
             x_lbl = span(r) + max_t * 0.015
-            ax_t.text(x_lbl, yv + 0.15, f"{fmt_fold(sp_v)} tool ({fmt_pct(100.0 * num(r, 'blast_share_ncbi'))} BLAST)", ha="left", va="center",
+            lab_tool, lab_times = fig2_labels(r)
+            ax_t.text(x_lbl, yv + 0.15, lab_tool, ha="left", va="center",
                       fontsize=7.6, fontweight="bold" if sp_v >= 1.5 else "semibold", color=theme["losat"] if sp_v >= 1.25 else theme["ink2"], zorder=5)
-            ax_t.text(x_lbl, yv - 0.21, f"LOSAT {fmt_sec(num(r, 'losat_tool_wall_s'))} vs BLAST+ {fmt_sec(num(r, 'ncbi_tool_wall_s'))}",
-                      ha="left", va="center", fontsize=6.3, color=theme["muted"], zorder=5)
+            ax_t.text(x_lbl, yv - 0.21, lab_times, ha="left", va="center", fontsize=6.3, color=theme["muted"], zorder=5)
 
             lm, nm = num(r, "losat_tree_rss_mib"), num(r, "ncbi_tree_rss_mib")
             pct = draw_shrink_mem_bar(ax_m, yv, lm, nm, theme, height=0.52)

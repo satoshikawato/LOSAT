@@ -117,14 +117,16 @@ export class NodeEngine implements EngineGateway {
 export function engineSession(bytes: Uint8Array) {
   const module = new WebAssembly.Module(bytes as BufferSource);
   const engine = new NodeEngine(module);
-  const reactor = reopening(async () => (await instantiateSerial(module)).abi);
+  const instantiate = async () => (await instantiateSerial(module)).abi;
+  // As in the Data worker: the check of an input on an instance of its own, the rest on the shared one.
+  const reactor = reopening(instantiate);
   let token = 0;
   let id = 0;
   const data = new DataService({
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new ReactorScanner(reactor),
     inflater: new NodeInflater(),
-    checker: new ReactorInputChecker(reactor),
+    checker: new ReactorInputChecker(instantiate),
     letters: new ReactorLetterReader(reactor),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,

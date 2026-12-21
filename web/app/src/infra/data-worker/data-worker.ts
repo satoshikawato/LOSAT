@@ -2,10 +2,10 @@
 // and the temporary storage of one working session, and it outlives Engine workers. It also
 // keeps the saved copies of Example sets (OPFS examples/, line WF-2).
 // Only this worker uses OPFS synchronous access handles. It holds its own instance of the
-// serial reactor, separate from the Engine worker's, for the index scan, the input check and the
-// engine's describe/start/validate (web/packages/losat/src/infra/reactor/control.ts); the inflation of compressed sources
-// and of downloaded Example sets (the package's src/infra/reactor/inflater.ts) runs on an instance of its own
-// for each file, dropped at its end. This module is the worker's composition root.
+// serial reactor, separate from the Engine worker's, for the index scan and the engine's
+// describe/start/validate (web/packages/losat/src/infra/reactor/control.ts); each check of an input (checker.ts there)
+// and each inflation of a compressed source or a downloaded Example set (inflater.ts there) runs on an instance of its
+// own, dropped at its end. This module is the worker's composition root.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeDataParts } from 'virtual:losat-fake-data';
 import {
@@ -73,16 +73,16 @@ if (ENGINE_ASSETS === null) {
     return compiled;
   };
   const instantiate = async (): Promise<ReactorAbi> => (await instantiateSerial(await module())).abi;
-  // The shared instance serves the scanner, the reader of letters, the checker and the control calls. An inflation takes
-  // an instance of its own, from the same compiled module, and lets it go at its end: what it grew
-  // in the linear memory (a zstd window of up to 128 MiB) cannot shrink, and goes with it.
+  // The shared instance serves the scanner, the reader of letters and the control calls. An inflation and the check of an
+  // input take an instance of their own, from the same compiled module, and let it go at their end: what they grew
+  // in the linear memory (a zstd window of up to 128 MiB; the input and its records) cannot shrink, and goes with it.
   const reactor: () => Promise<ReactorAbi> = reopening(instantiate);
   scanner = new ReactorScanner(reactor);
   const reactorInflater = new ReactorInflater(reactor, instantiate);
   inflater = reactorInflater;
   // A downloaded Example set takes the path of a source (inflate.ts), on an instance of its own.
   whole = { inflateFile: (file, maxBytes) => inflateFile(file, reactorInflater, maxBytes) };
-  checker = new ReactorInputChecker(reactor);
+  checker = new ReactorInputChecker(instantiate);
   letters = new ReactorLetterReader(reactor);
   // A validation with the registry file of -conffile takes an instance of its own, as an inflation does.
   control = reactorControl(reactor, instantiate);

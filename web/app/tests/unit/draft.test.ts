@@ -8,6 +8,7 @@ import { isToolRun } from '../../src/application/run-kept';
 import { registryName } from '../../src/application/conffile';
 import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, type DraftSource } from '../../src/application/draft';
 import { fastaParser, programById } from '../../src/domain/programs';
+import { InputTooLargeError } from '../../src/ports/data';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
@@ -115,6 +116,67 @@ describe('SearchDraft inputs', () => {
     expect(source.base?.records.map((r) => r.id)).toEqual(['q1', 'q2']);
     expect(source.check).toEqual({ state: 'ok', records: 2 });
     expect(source.head).toBe('>q1\nACGT\n>q2\nGGCC\n');
+  });
+
+  // WPUB-BIGFA (2026-12-21): a 9.4 GB .fna.gz stayed on "Reading the records…" with no share, went on being inflated after it
+  // was removed, and one of 2.5 GB ended with the browser's words on a file that cannot be read.
+  it('shows the share of a compressed file from its first range, and stops reading one that is removed or read anew', async () => {
+    const { draft, data } = setup();
+    const adds: Array<{ readonly program: string; readonly onRead: (read: number, size: number) => void; readonly signal: AbortSignal; end(): void }> = [];
+    const addSource = data.addSource.bind(data);
+    data.addSource = (given, reader, onRead, signal) =>
+      new Promise((resolve, reject) => {
+        signal!.addEventListener('abort', () => reject(signal!.reason as Error));
+        adds.push({ program: reader!.program, onRead: onRead!, signal: signal!, end: () => resolve(addSource(given, reader)) });
+      });
+    const packed = new File([gzipSync('>a\nACGT\n>b\nGG\n')], 'a.fa.gz');
+    draft.addFiles('query', [packed]);
+    await until(() => adds.length === 1);
+    expect(sourceOf(draft, 'query').readPercent).toBeUndefined();
+    adds[0]!.onRead(1, 1000);
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'indexing', name: 'a.fa.gz', size: packed.size, readPercent: 0 });
+    adds[0]!.onRead(1000, 1000);
+    expect(sourceOf(draft, 'query').readPercent).toBe(99);
+    // A program that reads the query with another reader kind starts the file anew, and ends the reading before.
+    draft.setProgram('blastp');
+    await until(() => adds.length === 2);
+    expect(adds.map((add) => [add.program, add.signal.aborted])).toEqual([['blastn', true], ['blastp', false]]);
+    expect(sourceOf(draft, 'query').readPercent).toBeUndefined();
+    adds[1]!.end();
+    await draft.idle();
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', name: 'a.fa', size: 14, head: '>a\nACGT\n>b\nGG\n' });
+    // Once it is read, another program scans the inflated file.
+    draft.setProgram('blastn');
+    await draft.idle();
+    expect(sourceOf(draft, 'query').status).toBe('ready');
+    expect(adds).toHaveLength(2);
+
+    draft.addFiles('subject', [packed]);
+    await until(() => adds.length === 3);
+    draft.removeSource('subject', sourceOf(draft, 'subject').key);
+    expect(adds[2]!.signal.aborted).toBe(true);
+    await draft.idle();
+    expect(draft.state.get().subject.sources).toEqual([]);
+  });
+
+  it('says that an input holds more than the browser can search as FASTA, and what to do, and does not read it again', async () => {
+    const { draft, data } = setup();
+    let adds = 0;
+    data.addSource = async () => {
+      adds++;
+      throw new InputTooLargeError();
+    };
+    const SAID = 'This input holds more than 2.1\u00A0GB of text, the most that the browser can search as FASTA.';
+    draft.addFiles('query', [file('q.fa', '>a\nACGT\n')]);
+    draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
+    await draft.idle();
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', tooLarge: true, error: `${SAID} Split it into smaller files.` });
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true, error: `${SAID} Make a BLAST database of it to search it.` });
+    expect(await draft.submit()).toEqual({ ok: false, message: `Query (file q.fa): ${SAID} Split it into smaller files.` });
+    draft.setProgram('blastp');
+    await draft.idle();
+    expect(adds).toBe(2);
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true, parser: 2 });
   });
 
   // Line WUX (2026-12-01): the card of a large input (NCBI pdbaa, 100.9 MB) said "Reading the records…" with no change for

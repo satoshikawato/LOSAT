@@ -1,14 +1,15 @@
 // Data port (plan §5.4, §5.6): sources and their record tables, the outputs of runs, and
 // the temporary storage that holds them. The implementation runs in the Data worker
 // (src/infra/data-worker), so every argument and result is structured-cloneable, except the
-// callback of `indexSource` (whose calls the worker's channel sends back, rpc.ts) and the sink
+// callback and the signal of `addSource` and `indexSource` (which the worker's channel carries, rpc.ts) and the sink
 // of `openRun`: the outputs of a run go to the sink that `openRun` returns
 // (losat/ports: run-output.ts), not through these methods. In the page, a sink posts each message
 // to the Data worker itself (data-worker/gateway.ts).
+import { failureName } from 'losat/domain';
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
 import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
 import type { Interval } from '../domain/coordinates';
-import type { DatasetRevision } from '../domain/dataset';
+import { OVER_MAX_FASTA, type DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import { withUnit } from '../domain/units';
 
@@ -60,6 +61,27 @@ export interface ResidueRecord {
   readonly intervals: readonly Interval[];
 }
 
+const INPUT_TOO_LARGE = 'InputTooLargeError';
+/** Why the inputs that a run joins cannot be one input of it. */
+export const INPUTS_TOO_LARGE = `These inputs together hold ${OVER_MAX_FASTA}`;
+
+/** An input, or the inputs that a run joins (`joined`), of more than MAX_FASTA_BYTES of text. */
+export class InputTooLargeError extends Error {
+  constructor(joined = false) {
+    super(
+      joined
+        ? `${INPUTS_TOO_LARGE} Choose Separate to search each input alone.`
+        : `This input holds ${OVER_MAX_FASTA}`,
+    );
+    this.name = INPUT_TOO_LARGE;
+  }
+}
+
+/** Whether `error` is an InputTooLargeError; by its name, which it keeps on its way from the Data worker. */
+export function isInputTooLarge(error: unknown): boolean {
+  return failureName(error) === INPUT_TOO_LARGE;
+}
+
 export interface DatasetStore {
   /**
    * Keeps a reference to `file`. Its bytes are read with `File.slice` when needed and are
@@ -67,16 +89,28 @@ export interface DatasetStore {
    * by the engine's decoders (losat/ports: inflate.ts) and kept under its name without the suffix; its ref
    * carries that name and the inflated size. A file whose bytes are not what its name says is
    * refused with the engine's sentence.
+   *
+   * With `reader`, a compressed file is scanned in the pass that inflates it, and the next `indexSource` of the source with
+   * that reader answers from it at once, its error included. `onRead` is told, after each range of the compressed file, how
+   * many of the file's own bytes have been read and its size. `signal` ends the reading at its next range.
+   *
+   * Rejects with InputTooLargeError for more than MAX_FASTA_BYTES of text: a plain file before any byte is read, a
+   * compressed one as soon as that many bytes have come out of it.
    */
-  addSource(file: File): Promise<SourceRef>;
+  addSource(file: File, reader?: FastaReader, onRead?: (read: number, size: number) => void, signal?: AbortSignal): Promise<SourceRef>;
   /**
    * Builds the record table of a source with the index scan of the engine's reader `reader` (its
    * program, role and data loaders), with the kind that each record's residues suggest. `onRead` is
    * told, after each range of the source that the scan has taken, how many bytes it has taken and the
    * source's size; never after the call has settled. Rejects with the reader's error, or its refusal
-   * in the CLI's words.
+   * in the CLI's words. `signal` ends the reading at its next range.
    */
-  indexSource(sourceId: string, reader: FastaReader, onRead?: (read: number, size: number) => void): Promise<DatasetRevision>;
+  indexSource(
+    sourceId: string,
+    reader: FastaReader,
+    onRead?: (read: number, size: number) => void,
+    signal?: AbortSignal,
+  ): Promise<DatasetRevision>;
   /** A new revision of the same record table that leaves out the records `excluded`. */
   reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision>;
   /**
@@ -86,7 +120,9 @@ export interface DatasetStore {
    * keeps CR so NCBI's line reader stays in CR mode, line WQA's D17). `records` comes from
    * the revisions' record tables without rescanning `bytes`; when assembled from multiple
    * sources or a record selection, `assembled` is true so the engine's `register` may report
-   * its own reading if line-reader state across parts changes what it reads.
+   * its own reading if line-reader state across parts changes what it reads. Rejects with InputTooLargeError when the parts
+   * hold more than MAX_FASTA_BYTES together: before any byte is read, or once they are read when only the newlines added
+   * between them pass it.
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
@@ -115,6 +151,11 @@ export interface DatasetStore {
   closeResidues(reading: string): Promise<void>;
   /** The first `maxBytes` bytes of a source, for its preview. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
+  /**
+   * The first `maxBytes` bytes of the text of a file that is no source (one that addSource refused as too large): of a
+   * compressed file, what its start inflates to; no more of the file is read.
+   */
+  previewFile(file: File, maxBytes: number): Promise<Uint8Array>;
   /**
    * Forgets a source and every revision of it, giving back their memory; later calls that
    * name them reject as for an unknown id. The caller drops only what no one uses

@@ -34,6 +34,8 @@ describe("the module loader's worker", () => {
   beforeAll(async () => {
     vi.stubGlobal('self', scope);
     await import('../src/infra/engine-worker/module-loader-worker.ts');
+    // Before any command: the page then starts the next loader (module-loader.ts).
+    expect(scope.posted).toEqual([{ type: 'started' }]);
   });
   afterAll(() => vi.unstubAllGlobals());
   beforeEach(() => {

@@ -18,7 +18,7 @@ const INITIAL = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9
 /**
  * The bytes that one call of `blocks` takes at most (1,024 blocks). Chromium's engine compiles a function at full speed only
  * after it has been called a number of times: a part of 8 MiB in one call left a new worker's hash at less than half its
- * speed for the first eight parts, about 0.4 s more for each download of 800 MB (S15B32). Firefox is the same either way.
+ * speed for the first eight parts, about 0.4 s more for each download of 800 MB. Firefox is the same either way.
  */
 const SLICE = 64 * 1024;
 
@@ -93,7 +93,7 @@ export class Sha256 {
    * The 64-byte blocks of `bytes` from `from` to `to`. The 16 words of a block's message stay in variables, each taken over in
    * its place by the word 16 rounds after it, and the rounds go 16 at a time, each round with the working words named in the
    * order that the round before left them, so that neither a message word nor a working word goes through memory or moves
-   * (in Chromium and in Firefox about 1.3 times as fast as words in an array and eight rounds at a time, S15B32).
+   * (in Chromium and in Firefox about 1.3 times as fast as words in an array and eight rounds at a time).
    */
   private blocks(bytes: Uint8Array, from: number, to: number): void {
     const { h } = this;

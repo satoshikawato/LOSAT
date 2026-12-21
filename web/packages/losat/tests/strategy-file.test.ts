@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type { RecordKey } from '../src/domain/dataset.ts';
 import { InputMismatchError } from '../src/ports/engine.ts';
 import type { RunOutputMessage } from '../src/ports/run-output.ts';
+import { inputPieces } from '../src/infra/engine-worker/input-pieces.ts';
 import { EngineRuntime } from '../src/infra/engine-worker/runtime.ts';
 import { compileReactor, instantiateSerial } from '../src/infra/reactor/instance.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
@@ -45,8 +46,8 @@ describe.skipIf(REACTORS === undefined)('a search strategy file of another progr
             program: 'tblastx',
             argv: ['tblastx', '-query', 'q', '-subject', 's', ...words],
             threads: 1,
-            query: { bytes: query.slice(), records: [{ id: 'n1', length: QUERY.length }], key: 'q' },
-            subject: { bytes: subject.slice(), records, key: 's' },
+            query: { pieces: inputPieces(query), records: [{ id: 'n1', length: QUERY.length }], key: 'q' },
+            subject: { pieces: inputPieces(subject), records, key: 's' },
             ...(words.length === 0 ? {} : { strategy: { name: 's.asn', file: strategy } }),
           },
           { postMessage: (message: RunOutputMessage) => void (message.type === 'chunk' && message.stream === 7 && chunks.push(message.bytes)) },

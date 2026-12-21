@@ -16,7 +16,7 @@ LOSAT v0.2.0 (`6739af03d`), BLAST+ 2.17.0 and NCBI `rpsbproc` 0.5.1 ran on a Lin
 
 Speedup is BLAST+'s time divided by LOSAT's: above `1×`, LOSAT is faster. Peak memory is the largest resident memory, given as LOSAT's share of BLAST+'s.
 
-BLAST+ maps database files into memory, so its peak memory includes database pages the system can drop and read again. In a "warm" run the database was already in the file cache; in a "cold" run it was read from disk. Values are medians: 3 runs for Figure 1's searches, 1 to 3 elsewhere. "Same output" means the same bytes apart from the version line. Both programs searched `-db` databases, except in Figure 2 (each tool decides) and [Figure 6](from-losat-v0-1.md) (LOSAT used `-subject`).
+BLAST+ maps database files into memory, so its peak memory includes database pages the system can drop and read again. In a "warm" run the database was already in the file cache; in a "cold" run it was read from disk. Values are medians: 3 runs for Figure 1's searches, 1 to 3 elsewhere. "Same output" means the same bytes apart from the version line. In the figures, both programs searched `-db` databases, except Figure 2 (each tool decides) and [Figure 6](from-losat-v0-1.md) (LOSAT used `-subject`).
 
 ## Speed and memory by program
 
@@ -106,7 +106,7 @@ With dates, folder names, version lines and OrthoFinder's orthogroup numbers mas
 
 Every search program takes `-num_threads N` (default `1`), and LOSAT uses the threads for `-db` and `-subject` searches alike. BLAST+ runs a `-subject` search on one thread and prints `'num_threads' is currently ignored when 'subject' is specified.` With 16 threads and the same output, LOSAT was 21× faster than BLAST+ in `blastn -subject` of two *E. coli* genomes and 46× faster in `blastp -subject` of 3,000 human against 6,600 yeast proteins.
 
-LOSAT's output does not depend on `-num_threads`: it matches BLAST+ 2.17.0 at one thread, apart from the version line (tested at 1, 2 and 4 threads on the release test set and up to 16 here). You can raise `-num_threads` without checking results again.
+LOSAT's output does not depend on `-num_threads`: it matches BLAST+ 2.17.0's 1-thread output, apart from the version line (tested at 1, 2 and 4 threads on the release test set and up to 16 here). You can raise `-num_threads` without checking results again.
 
 `-mt_mode` is accepted for compatibility and does not change the output either. `blastn`, `blastp`, `blastx` and `tblastn` take `0` (auto), `1` (split by queries) or `2` (split by database); `rpsblast` and `rpstblastn` take `0` (split by database volumes) or `1` (split by queries); `tblastx` and `psiblast` have no `-mt_mode`, as in BLAST+.
 
@@ -121,7 +121,7 @@ With 16 threads instead of 1, LOSAT ran 11× (`psiblast`) to 16× (`megablast`) 
 
 ## Memory
 
-Memory grows with the size of the query batch, the size of a database volume and `-num_threads`. A `-subject` search, which BLAST+ runs on one thread, can use more memory in LOSAT: `tblastx` of three 1.9-Mb genomes used 571 against BLAST+'s 279 MiB at 16 threads (build `6739af03d`); other searches can above 64 threads ([Threads with `-subject`](differences.md#threads-with--subject)). When memory runs out, a LOSAT search aborts, where BLAST+ ends with exit status `4` ([Differences](differences.md#a-write-that-fails-a-closed-pipe-memory)). Then lower `-num_threads` or split the query file.
+Memory grows with the size of the query batch, the size of a database volume and `-num_threads`. A `-subject` search, which BLAST+ runs on one thread, can use more memory in LOSAT: `tblastx` of three 1.9-Mb genomes used 571 against BLAST+'s 279 MiB at 16 threads (build `6739af03d`), others above 64 threads ([Threads with `-subject`](differences.md#threads-with--subject)). When memory runs out, a LOSAT search aborts, where BLAST+ ends with exit status `4` ([Differences](differences.md#a-write-that-fails-a-closed-pipe-memory)). Then lower `-num_threads` or split the query file.
 
 In `megablast`, `blastp` and `blastx`, LOSAT's memory grows little with the database (Figure 3**a**). From 1/128 of `ref_prok_rep_genomes` to all of it, 133× as much data, its `megablast` peak grew 1.6×; BLAST+'s, with its mapped pages, grew 60×. The number of queries matters more (Figure 3**c**, **d**): `megablast` needed 28.5 MiB for 1,000 reads and 750 MiB for 10,000,000; `blastp` 17.0 MiB for 10 proteins and 2.0 GiB for 10,000, more than BLAST+'s 1.3 GiB. LOSAT's output was BLAST+'s in every search of Figure 3. With 20 proteins, `tblastn` needed 19.0 MiB on *E. coli* and 1.2 GiB on GRCh38.
 

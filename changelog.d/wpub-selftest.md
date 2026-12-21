@@ -4,5 +4,6 @@
   states its own). It sends nothing, and it also runs without a network once the page says "Works
   offline".
 - LOSAT Web has "Getting started" at the top of the page: a first search in five steps.
-- In LOSAT Web, "Make database" pressed while an output is made from a run's archive, or while the
-  self-test runs, says what it waits for, as a waiting search does; it said "Making the database…".
+- In LOSAT Web, "Make database" pressed while an output is made from a run's archive says what it
+  waits for, as a waiting search does; it said "Making the database…". Pressed while another run is
+  going on, it says "Waiting for run N…" at once, where it said "Making the database…" first.

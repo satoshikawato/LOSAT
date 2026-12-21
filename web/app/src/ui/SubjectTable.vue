@@ -8,12 +8,13 @@
 // subjects' sequences as FASTA) and "Add to candidates"; both take every HSP of a marked subject that the table lists,
 // also those that a view filter hides.
 import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
-import { candidateKey, type Candidates, type CandidatesState } from '../application/candidates';
+import type { Candidates, CandidatesState } from '../application/candidates';
 import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { ExtractionRegion } from '../domain/extraction';
 import { exportPrefix } from '../domain/output-format';
 import type { SubjectSortKey } from '../domain/result-index';
+import { addToCandidates, allInCandidates } from './add-to-candidates';
 import { announce } from './announcer';
 import type { FastaFiles } from './fasta-files';
 import FastaFileStatus from './FastaFileStatus.vue';
@@ -72,16 +73,13 @@ async function markAll(on: boolean): Promise<void> {
 
 /** Every HSP of the marked subjects. */
 const markedHsps = computed(() => props.results.hspIdsOfSubjects(marked.value.map((subject) => subject.sIdx)));
-const allAdded = computed(() => markedHsps.value.length > 0 && markedHsps.value.every((id) => props.inCandidates.has(candidateKey(id))));
+const allAdded = computed(() => allInCandidates(props.inCandidates, markedHsps.value));
 /** Why the candidates did not take the HSPs, until the marks change. */
 const addProblem = ref<string>();
 watch(marked, () => (addProblem.value = undefined));
 function addMarked(): void {
   if (marked.value.length === 0 || allAdded.value) return;
-  const result = props.candidates.add(props.results.candidateSources(markedHsps.value));
-  addProblem.value = result.ok ? undefined : result.message;
-  if (result.ok) announce(`${formatCounted(result.added, 'HSP')} added to the candidates`);
-  else announce(result.message, 'alert');
+  addProblem.value = addToCandidates(props.candidates, props.results, markedHsps.value);
 }
 
 /** NCBI's items of "Download" above its Descriptions. */

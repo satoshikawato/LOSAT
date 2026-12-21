@@ -2464,6 +2464,18 @@ pre.subject-heading {
   gap: 4px 16px;
 }
 
+.range-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+}
+
+.range-title button.link {
+  min-height: 24px;
+  font-size: 0.9em;
+}
+
 .range-label {
   margin: 0;
   font-size: 0.95em;
@@ -2480,6 +2492,7 @@ pre.subject-heading {
   min-height: 24px;
 }
 
+.range-title button.link[aria-disabled='true'],
 .range-buttons button.link:disabled {
   color: var(--muted);
   text-decoration: none;

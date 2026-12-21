@@ -618,7 +618,7 @@ function clearFilters(): void {
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
-              <AlignmentsView ref="alignments" :results="results" :state="state" />
+              <AlignmentsView ref="alignments" :results="results" :state="state" :candidates="candidates" :in-candidates="inCandidates" />
             </section>
             <section
               v-if="state.hsps.length > 0"
@@ -628,7 +628,14 @@ function clearFilters(): void {
               data-testid="results-dotplot"
             >
               <h3 class="section-heading">Dot Plot</h3>
-              <DotPlot v-if="dotPlotMounted" :results="results" :state="state" @show-alignment="toAlignments" />
+              <DotPlot
+                v-if="dotPlotMounted"
+                :results="results"
+                :state="state"
+                :candidates="candidates"
+                :in-candidates="inCandidates"
+                @show-alignment="toAlignments"
+              />
             </section>
           </template>
         </div>

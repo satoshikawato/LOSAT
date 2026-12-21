@@ -11,7 +11,7 @@ import { Coordinator, type EnqueueAllResult, type SearchRequest } from '../../sr
 import { isToolRun } from '../../src/application/run-kept';
 import { SearchDraft } from '../../src/application/draft';
 import { buildArgv } from '../../src/domain/argv';
-import { COUNTS_FILE, COUNTS_HOST, countsEntryOf, countsName, countsUrl, parseTaxid, type CountsMadeMeta, type CountsOrigin } from '../../src/domain/counts';
+import { COUNTS_FILE, COUNTS_HOST, countsEntryOf, countsName, countsTaxid, countsUrl, parseTaxid, type CountsMadeMeta, type CountsOrigin } from '../../src/domain/counts';
 import { changedFields, formControlOf, formParameters, setFields, type EngineOption } from '../../src/domain/parameters';
 import { programById } from '../../src/domain/programs';
 import { BrowserCountsDownloader } from '../../src/infra/browser/counts-downloader';
@@ -29,6 +29,7 @@ import type { DownloadProgress } from '../../src/ports/example';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
+import { settle } from './support/wait';
 
 const HUMAN = 9606;
 const LAST_MODIFIED = 'Thu, 01 Oct 2026 08:00:00 GMT';
@@ -100,6 +101,18 @@ describe('the taxonomy ID', () => {
     });
     const noDate: CountsCopy = { ...downloaded, lastModified: '' };
     expect(countsEntryOf(noDate).date).toBe('2026-11-25');
+  });
+});
+
+describe('the taxonomy ID of the row', () => {
+  it('is the one in the box, and none where the row has a file, waits for one, or waits for an ID', () => {
+    expect(countsTaxid(undefined, ' 562 ')).toBe(562);
+    expect(countsTaxid('', '562')).toBe(562);
+    expect(countsTaxid('c.obinary', '562')).toBeUndefined();
+    expect(countsTaxid(true, '562')).toBeUndefined();
+    expect(countsTaxid(undefined, true)).toBeUndefined();
+    expect(countsTaxid(undefined, '56x')).toBeUndefined();
+    expect(countsTaxid(undefined, undefined)).toBeUndefined();
   });
 });
 
@@ -1078,6 +1091,26 @@ describe('CountsLoader', () => {
     expect(loader.state.get().saved[HUMAN]).toMatchObject({ complete: false, savedBytes: 5000 });
     expect(cleared.length).toBeGreaterThan(0);
     for (const copy of cleared) expect(copy).toMatchObject({ complete: false, savedBytes: 5000 });
+  });
+
+  it('says whether a part of a stopped download is saved once the download has read it back', async () => {
+    const { loader, startAndStop, expectNoLoad } = setupStoppedDownload();
+    loader.refresh(HUMAN);
+    await loader.idle();
+    expect(await loader.savedPart(HUMAN)).toBe(false);
+    const release = await startAndStop();
+    let answer: boolean | undefined;
+    const asked = loader.savedPart(HUMAN).then((saved) => (answer = saved));
+    await settle();
+    expect(answer).toBeUndefined();
+    release();
+    expect(await asked).toBe(true);
+    expectNoLoad();
+    // The whole file is no part of it.
+    loader.download(HUMAN);
+    await loader.idle();
+    expect(loader.state.get().saved[HUMAN]).toMatchObject({ complete: true });
+    expect(await loader.savedPart(HUMAN)).toBe(false);
   });
 
   it('takes the line away at once on Cancel while the download still looks for the saved copy, and sends nothing', async () => {

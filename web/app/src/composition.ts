@@ -136,7 +136,7 @@ export function createApp(options: AppOptions = {}): App {
     runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
     downloader,
     maxThreads: () => threadLimit(navigator.hardwareConcurrency),
-    downloading: () => counts.downloading(),
+    counts,
   });
   const subjectDatabase = new SubjectDatabase({
     draft,

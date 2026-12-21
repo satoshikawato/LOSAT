@@ -94,7 +94,7 @@ import {
   type DatasetRecord,
   type DatasetRevision,
 } from '../domain/dataset';
-import { parseTaxid, type CountsOrigin } from '../domain/counts';
+import { countsTaxid, parseTaxid, type CountsOrigin } from '../domain/counts';
 import type { ExampleId } from '../domain/examples';
 import { inputLead, type InputLead } from '../domain/input-format';
 import { changedFields, describedSections, formControlOf, formParameters, setFields, type FieldValue, type FormValues } from '../domain/parameters';
@@ -195,6 +195,8 @@ export interface AppliedSettings {
   readonly notApplied: readonly LeftOut[];
   /** The roles whose PSSM, alignment or database the run read and the form does not hold ("Edit Search"). */
   readonly missing: readonly InputRole[];
+  /** The taxonomy ID whose counts were being downloaded, where the form names no counts, or others, now: that stops the download. */
+  readonly stopped?: number;
 }
 
 /** An input of the form that "Edit Search" would replace and that no run has searched (`RunInputs.unsearched`). */
@@ -225,7 +227,7 @@ export interface RunInputs {
 export type ApplyOptions = {
   readonly maxThreads: number;
   /** The taxonomy ID whose WindowMasker counts are being downloaded (`CountsLoader.downloading`). */
-  readonly downloading?: number | undefined;
+  readonly downloading: () => number | undefined;
 } & (
   | { readonly run?: never; readonly inputs?: never }
   | { readonly run: RunSnapshot; readonly inputs: RunInputs }
@@ -1750,6 +1752,7 @@ export class SearchDraft {
 
     // From here to the last change of the form nothing is waited for: what can fail fails before the first one.
     const before = this.state.get();
+    const downloading = options.downloading();
     const plan = planSettings(settings, description, { ...before, program }, options);
     const restored: Array<{ readonly role: InputRole; readonly file: File }> = [];
     let kept: readonly InputRole[] = [];
@@ -1804,6 +1807,8 @@ export class SearchDraft {
     }
     this.scheduleValidation();
     const loaded = this.state.get();
+    const own = loaded.values[program];
+    const stops = downloading !== undefined && countsTaxid(own[WINDOW_MASKER_FLAG], own[WINDOW_MASKER_TAXID_FLAG]) !== downloading;
 
     // A subrange belongs to a record as the program's reader gives it: the program or an option (`-parse_deflines`, which the
     // validation tells) may read the inputs again.
@@ -1827,6 +1832,7 @@ export class SearchDraft {
     return {
       notApplied: notApplied.filter(({ toChoose }) => toChoose === undefined || !given.includes(toChoose)),
       missing: plan.missing.filter((role) => !hasInput(now, role)),
+      ...(stops ? { stopped: downloading } : {}),
     };
   }
 

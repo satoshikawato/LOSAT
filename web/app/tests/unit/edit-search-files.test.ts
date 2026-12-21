@@ -532,6 +532,71 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     expect(form.draft.state.get().values.blastn[COUNTS_ID]).toBe(true);
   });
 
+  const STOPPED = 'The download of the counts for 9606 was stopped.';
+  /** The form downloads the counts of 9606, of which `saved` says whether a part is saved. */
+  const whileDownloading = async (saved: boolean) => {
+    let downloading: number | undefined;
+    const { form, run } = await searched(downloaded(OCTOBER), { downloading: () => downloading, savedPart: () => saved });
+    const start = () => {
+      form.draft.setTaxid('9606');
+      downloading = 9606;
+    };
+    return { form, run, start };
+  };
+
+  it.each<[string, (form: SettingsForm) => void, string[]]>([
+    ['whose counts are there', () => undefined, []],
+    ['whose counts are gone', (form) => form.draft.setCounts(562, undefined), [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`]],
+  ])('says that it stopped the download for another taxonomy ID, for a run %s', async (_, change, notApplied) => {
+    const { form, run, start } = await whileDownloading(true);
+    change(form);
+    start();
+    await edit(form, run);
+    const text = `Loaded Run 1. ${STOPPED} What was saved stays for Continue.`;
+    expect(message(form)).toEqual({ kind: notApplied.length === 0 ? 'info' : 'partial', from: 'run', text, notApplied });
+    // It stays true once the run's ID is typed again.
+    const before = form.draft.state.get();
+    form.draft.setTaxid('562');
+    form.files.given([], givenOptions(before, form.draft.state.get()));
+    expect(message(form)).toEqual({ kind: 'info', from: 'run', text, notApplied: [] });
+  });
+
+  it('says that it stopped the download for a run without counts, for one with a counts file and for one of another program', async () => {
+    const { form, start } = await whileDownloading(false);
+    form.draft.setRepeats('off');
+    const plain = await search(form, 'plain');
+    form.draft.setRepeats('file');
+    form.draft.setFile(COUNTS, new File(['1111'], 'c.obinary', { lastModified: T }));
+    const withFile = await search(form, 'with a file');
+    form.draft.setRepeats('off');
+    form.draft.setProgram('tblastx');
+    const other = await search(form, 'other');
+    for (const run of [plain, withFile, other]) {
+      form.draft.setProgram('blastn');
+      form.draft.setRepeats('taxid');
+      start();
+      await edit(form, run);
+      // Nothing of it was saved: there is nothing to continue.
+      expect(message(form)).toEqual({ kind: 'info', from: 'run', text: `Loaded Run ${run.number}. ${STOPPED}`, notApplied: [] });
+    }
+  });
+
+  it('says that a settings file stopped the download, unless the file has its taxonomy ID', async () => {
+    const { form, start } = await whileDownloading(true);
+    const of562 = form.save();
+    start();
+    const of9606 = form.save();
+    await form.files.load(of9606);
+    expect(message(form)).toEqual({ kind: 'info', from: 'file', text: `Loaded ${of9606.name}.`, notApplied: [] });
+    await form.files.load(of562);
+    expect(message(form)).toEqual({
+      kind: 'info',
+      from: 'file',
+      text: `Loaded ${of562.name}. ${STOPPED} What was saved stays for Continue.`,
+      notApplied: [],
+    });
+  });
+
   /** "Edit Search" and "Replace", with `meanwhile` before the answer. */
   const editWhile = async (form: SettingsForm, run: RunSnapshot, meanwhile: () => void) => {
     form.draft.addFiles('query', [fasta('new.fasta', '>n\nACGTACGTAAAACCCC\n')]);

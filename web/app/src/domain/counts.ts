@@ -43,6 +43,15 @@ export function parseTaxid(text: string): number | undefined {
   return value === 0 || value < INT32_MIN || value > INT32_MAX ? undefined : value;
 }
 
+/**
+ * The taxonomy ID that names the counts of a row that takes a counts file or an ID, from what the form holds for the two: none
+ * while the row has a file, or waits for one. The row shows the line of that ID's counts, and a download runs as long as it does.
+ */
+export function countsTaxid(file: string | boolean | undefined, taxid: string | boolean | undefined): number | undefined {
+  const byFile = file === true || (typeof file === 'string' && file.trim() !== '');
+  return byFile || typeof taxid !== 'string' ? undefined : parseTaxid(taxid);
+}
+
 /** One input file recorded in the metadata of a counts file made in this browser. */
 export interface CountsMadeInput {
   readonly name: string;

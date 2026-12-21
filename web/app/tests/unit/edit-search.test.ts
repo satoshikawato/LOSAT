@@ -1031,7 +1031,7 @@ describe('the question of Edit Search', () => {
     const before = form.draft.state.get();
     const settings = { program: 'blastp', options: [], threads: 1 } as const;
     form.engine.describe = () => Promise.reject(new Error('no answer'));
-    await expect(form.draft.applySettings(settings, { maxThreads: 8, run, inputs })).rejects.toThrow('no answer');
+    await expect(form.draft.applySettings(settings, { maxThreads: 8, downloading: () => undefined, run, inputs })).rejects.toThrow('no answer');
     expect(form.draft.state.get()).toMatchObject({ program: 'tblastx', title: before.title });
     expect(names(form, 'query')).toEqual(['two.fa']);
   });

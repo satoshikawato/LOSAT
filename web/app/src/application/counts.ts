@@ -266,6 +266,22 @@ export class CountsLoader {
     return load === undefined || load.stopped === true || load.progress.state === 'failed' ? undefined : load.taxid;
   }
 
+  /** Whether a part of a taxonomy ID's file is saved, for "Continue": known once a download of it that was stopped has read it back. */
+  async savedPart(taxid: number): Promise<boolean> {
+    const reads = ({ load }: CountsState) => load?.taxid === taxid && load.stopped === true;
+    if (reads(this.state.get())) {
+      await new Promise<void>((resolve) => {
+        const stop = this.state.subscribe((state) => {
+          if (reads(state)) return;
+          stop();
+          resolve();
+        });
+      });
+    }
+    const copy = this.state.get().saved[taxid];
+    return copy !== undefined && copy !== null && !copy.complete && copy.savedBytes > 0;
+  }
+
   /** Removes the saved copy of a taxonomy ID, here and in the other tabs. */
   async delete(taxid: number): Promise<void> {
     if (this.state.get().load?.taxid === taxid) this.cancel();

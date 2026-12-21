@@ -6,7 +6,7 @@
 // NCBI's form shows its values. A field whose value is written to the argv differs from the
 // default, and is marked as NCBI marks it (yellow and "♦"), with words for screen readers.
 import { computed, nextTick, ref, watchEffect } from 'vue';
-import { parseTaxid } from '../domain/counts';
+import { countsTaxid, parseTaxid } from '../domain/counts';
 import { geneticCodeLabel } from '../domain/genetic-codes';
 import { effectiveValue, fieldChoices, normalizeBooleanDefault, writtenValue } from '../domain/parameters';
 import type { ParameterField } from '../domain/programs';
@@ -77,6 +77,8 @@ const countsBy = computed(() => (taxidField.value === undefined || value.value =
 const noTaxidExpansionActive = computed(() => props.model.noTaxidExpansionActive === true);
 const taxidBlockedByDb = computed(() => props.field.kind === 'file' && taxidField.value !== undefined && noTaxidExpansionActive.value);
 const taxidConflict = computed(() => taxidBlockedByDb.value && fileOn.value && countsBy.value === 'taxid');
+/** The taxonomy ID whose counts the row shows. */
+const lineTaxid = computed(() => (props.field.kind === 'file' ? countsTaxid(value.value, taxidValue.value) : undefined));
 /** The option that the row writes: -window_masker_taxid while the counts are named by a taxonomy ID. */
 const shownFlag = computed(() => (taxidField.value !== undefined && countsBy.value === 'taxid' ? taxidField.value.flag : props.field.flag));
 /** The file chosen for the option, which the run reads under the option's value. */
@@ -527,7 +529,7 @@ function onList(next: string): void {
           Taxonomy ID (<code>-window_masker_taxid</code>) is unavailable while <code>-no_taxid_expansion</code> is set in Database masking and filters.
         </p>
         <!-- The line that downloads the counts of the taxonomy ID, under the row's controls (WW2). -->
-        <CountsLine v-if="field.kind === 'file' && fileOn && countsBy === 'taxid' && taxid !== undefined && model.counts" :counts="model.counts" :taxid="taxid" :focus-id="`${id}-taxid`" />
+        <CountsLine v-if="lineTaxid !== undefined && model.counts" :counts="model.counts" :taxid="lineTaxid" :focus-id="`${id}-taxid`" />
         <!-- Shared local BLAST database picker for BLASTN `-filtering_db` (RG-D4 W2). -->
         <DatabasePicker
           v-if="field.kind === 'database' && dbOn && model.filteringDb !== undefined"

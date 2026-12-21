@@ -189,7 +189,7 @@ export function planSettings(
         if (!isSameCopy(state.counts[taxid], inputs?.counts)) {
           // The box waits for an ID: the counts that it has then are the user's choice. So is a download of the run's ID that
           // runs: it stops when the box has another ID or none (CountsLine), and "Run LOSAT" waits for it.
-          values[flag] = downloading === taxid ? text : true;
+          values[flag] = downloading() === taxid ? text : true;
           return countsGone(run);
         }
         values[flag] = text;

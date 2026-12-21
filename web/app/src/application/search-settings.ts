@@ -18,6 +18,7 @@ import {
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import type { RunView } from './coordinator';
+import type { CountsLoader } from './counts';
 import type { AppliedSettings, RunInputs, SearchDraft, UnsearchedInput } from './draft';
 import type { LeftOut } from './settings-plan';
 import { Store } from './store';
@@ -63,8 +64,8 @@ export interface SearchSettingsDeps {
   readonly downloader: Pick<Downloader, 'save'>;
   /** The most threads that the form offers in this browser (`threadLimit`). */
   readonly maxThreads: () => number;
-  /** The taxonomy ID whose WindowMasker counts are being downloaded, which "Edit Search" leaves alone (`CountsLoader.downloading`). */
-  readonly downloading: () => number | undefined;
+  /** The downloads of WindowMasker counts: the settings leave one that runs alone, or the message says that they stopped it. */
+  readonly counts: Pick<CountsLoader, 'downloading' | 'savedPart'>;
 }
 
 export class SearchSettingsFiles {
@@ -96,8 +97,8 @@ export class SearchSettingsFiles {
       const read: SettingsRead =
         file.size > SETTINGS_MAX_BYTES ? { ok: false, message: tooLarge(file.size) } : readSettings(new Uint8Array(await file.arrayBuffer()));
       if (!read.ok) return { kind: 'error', from: 'file', text: `${file.name} was not loaded. ${read.message}`, notApplied: [] };
-      const applied = await this.deps.draft.applySettings(read.settings, { maxThreads: this.deps.maxThreads() });
-      this.loaded = { from: 'file', name: file.name, inputs: [], notApplied: applied.notApplied };
+      const applied = await this.deps.draft.applySettings(read.settings, this.applyOptions());
+      this.loaded = { from: 'file', name: file.name, inputs: [], notApplied: applied.notApplied, stopped: await this.stoppedText(applied) };
       return loadedMessage(this.loaded);
     });
   }
@@ -128,17 +129,33 @@ export class SearchSettingsFiles {
     }
     const work = this.work('run', failed, async () => {
       const applied = await this.deps.draft.applySettings(settingsOfArgv(run.program, run.argv, run.requestedThreads), {
-        maxThreads: this.deps.maxThreads(),
-        downloading: this.deps.downloading(),
+        ...this.applyOptions(),
         run,
         inputs,
       });
-      this.loaded = { from: 'run', name: `Run ${run.number}`, inputs: inputsToChoose(run, applied.missing), notApplied: applied.notApplied };
+      this.loaded = {
+        from: 'run',
+        name: `Run ${run.number}`,
+        inputs: inputsToChoose(run, applied.missing),
+        notApplied: applied.notApplied,
+        stopped: await this.stoppedText(applied),
+      };
       return loadedMessage(this.loaded);
     });
     // "Run LOSAT" of the form that is shown waits for the settings that are on their way.
     show();
     return work;
+  }
+
+  private applyOptions() {
+    return { maxThreads: this.deps.maxThreads(), downloading: () => this.deps.counts.downloading() };
+  }
+
+  /** What the message says of a download that the settings stopped. */
+  private async stoppedText({ stopped: taxid }: AppliedSettings): Promise<string | undefined> {
+    if (taxid === undefined) return undefined;
+    const saved = await this.deps.counts.savedPart(taxid);
+    return `The download of the counts for ${taxid} was stopped.${saved ? ' What was saved stays for Continue.' : ''}`;
   }
 
   /** The user's answer to `question`: "Replace" or "Cancel". */
@@ -210,6 +227,7 @@ interface LoadedSettings {
   /** The inputs of the run that the user has to choose again, as the message names them. */
   readonly inputs: ReadonlyArray<{ readonly role: InputRole; readonly text: string }>;
   readonly notApplied: readonly LeftOut[];
+  readonly stopped: string | undefined;
 }
 
 function inputsToChoose(run: RunSnapshot, missing: AppliedSettings['missing']): LoadedSettings['inputs'] {
@@ -224,14 +242,21 @@ function replaceQuestion(run: RunSnapshot, unsearched: readonly UnsearchedInput[
   };
 }
 
-/** What the settings of a file or a run left to the user; of a run nothing where the form has its whole search again, as it shows. */
-function loadedMessage({ from, name, inputs, notApplied }: LoadedSettings): SettingsMessage | undefined {
+/**
+ * What the settings of a file or a run left to the user, and the download that they stopped; of a run nothing where the form has
+ * its whole search again, as it shows, and no download was stopped.
+ */
+function loadedMessage({ from, name, inputs, notApplied, stopped }: LoadedSettings): SettingsMessage | undefined {
   const whole = inputs.length === 0 && notApplied.length === 0;
-  if (whole && from === 'run') return undefined;
+  if (whole && stopped === undefined && from === 'run') return undefined;
   return {
     kind: whole ? 'info' : 'partial',
     from,
-    text: `Loaded ${name}.${inputs.length === 0 ? '' : ` Choose ${inputs.map(({ text }) => text).join(' and ')} again.`}`,
+    text: [
+      `Loaded ${name}.`,
+      ...(inputs.length === 0 ? [] : [`Choose ${inputs.map(({ text }) => text).join(' and ')} again.`]),
+      ...(stopped === undefined ? [] : [stopped]),
+    ].join(' '),
     notApplied: named(notApplied.map(({ text }) => text)),
   };
 }

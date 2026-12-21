@@ -442,6 +442,8 @@ export class SearchDraft {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly workers = new Map<string, () => void>();
   private readonly pending = new Set<Promise<unknown>>();
+  /** The readings of a database's folder or files that have not ended (`trackScan`). */
+  private readonly databaseScans = new Set<Promise<void>>();
   /**
    * What askAgain asked the engine again that has not answered yet. While it is on its way, the question reads as
    * asked (the options are described, the input indexing, the validation checking), so a later askAgain, which asks
@@ -828,8 +830,7 @@ export class SearchDraft {
       this.set({ database: this.subjectDatabaseWith(pick), message: undefined });
       this.scheduleValidation();
     });
-    this.track(work);
-    await work;
+    await this.trackScan(work);
   }
 
   /** Selects one discovered database name for `-db`. */
@@ -949,8 +950,7 @@ export class SearchDraft {
       this.set({ filteringDb: pick, ...(onBlastn ? { message: undefined } : {}) });
       this.setFilteringDbField(selected);
     });
-    this.track(scan);
-    await scan;
+    await this.trackScan(scan);
   }
 
   /**
@@ -1649,6 +1649,8 @@ export class SearchDraft {
     const { run } = options;
     if (!this.described.has(program)) void this.loadDescription(program);
     const description = this.described.get(program) ?? (await this.descriptions.get(program)!);
+    // The settings may name a database of the folder that is being read.
+    await this.databasesRead();
     this.setProgram(program);
     const plan = planSettings(settings, description, this.state.get(), options);
     if (program === 'blastn' && plan.filteringDb === undefined && this.state.get().values.blastn[FILTERING_DB_FLAG] !== undefined) this.resetFilteringDbPick();
@@ -2863,6 +2865,18 @@ export class SearchDraft {
   private track(work: Promise<unknown>): void {
     this.pending.add(work);
     void work.finally(() => this.pending.delete(work));
+  }
+
+  /** The reading of a database's folder or files, for which settings wait (`databasesRead`). */
+  private trackScan(work: Promise<void>): Promise<void> {
+    this.track(work);
+    this.databaseScans.add(work);
+    return work.finally(() => this.databaseScans.delete(work));
+  }
+
+  /** Settles once no database's folder or files are being read. */
+  private async databasesRead(): Promise<void> {
+    while (this.databaseScans.size > 0) await Promise.all(this.databaseScans);
   }
 
   private role(role: InputRole): RoleDraft {

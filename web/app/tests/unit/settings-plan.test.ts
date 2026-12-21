@@ -156,6 +156,27 @@ describe('a settings file with options that the form does not take', () => {
     await form.files.load(settingsFile('blastn', ['-db', 'dbs/a dbs/b']));
     expect(message(form)!.notApplied).toEqual(["-db 'dbs/a dbs/b' (choose the database)"]);
   });
+
+  it('waits for the folders that the form is reading, and selects the databases of the file there', async () => {
+    const form = await blastnForm();
+    // The alias file of a folder is read while the settings come.
+    const alias = folderFile('dbs/all.nal');
+    let read!: () => void;
+    const reading = new Promise<void>((resolve) => (read = resolve));
+    Object.defineProperty(alias, 'arrayBuffer', { value: () => reading.then(() => new TextEncoder().encode('TITLE all\nDBLIST a b\n').buffer) });
+    const picked = [
+      form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin'), folderFile('dbs/b.nin'), alias]),
+      form.draft.setFilteringDbFiles([folderFile('dbs/a.nin'), folderFile('dbs/b.nin'), alias]),
+    ];
+    const loading = form.files.load(settingsFile('blastn', ['-db', 'dbs/b', '-filtering_db', 'dbs/b']));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(form.files.state.get().busy).toBe(true);
+    expect(form.draft.state.get().database.scanning).toBeDefined();
+    read();
+    await Promise.all([...picked, loading]);
+    expect(message(form)).toMatchObject({ kind: 'info', notApplied: [] });
+    expect(form.draft.state.get()).toMatchObject({ database: { selected: 'dbs/b' }, filteringDb: { selected: 'dbs/b' } });
+  });
 });
 
 describe('a settings file that is refused', () => {

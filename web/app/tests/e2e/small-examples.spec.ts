@@ -65,7 +65,9 @@ test('a small example that cannot be loaded says what to do, leaves the boxes as
   await expect(error).toHaveText(`${says}.`);
   await expect(page.getByTestId('query-input')).toHaveValue(OLD);
   await expect(page.getByTestId('subject-input')).toHaveValue(OLD);
-  await expect(page.getByTestId('subject-source-0')).toHaveCount(0);
+  // The pasted text is the only subject.
+  await expect(page.getByTestId('subject-source-0')).not.toContainText('16S_rRNA.fasta');
+  await expect(page.getByTestId('subject-source-1')).toHaveCount(0);
   // A search that has results now: a reload would lose them.
   await submit(page);
   await waitStatus(page, 1, 'completed');

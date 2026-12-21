@@ -490,9 +490,9 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     expect(await refused(form)).toBe('Choose a PSSM checkpoint file (-in_pssm).');
 
     // Chosen, it is not asked for any more; the other role was not asked for.
-    form.files.given(['subject']);
+    form.files.given(['subject'], []);
     expect(message(form)).toBeDefined();
-    form.files.given(['query', 'subject']);
+    form.files.given(['query', 'subject'], []);
     expect(message(form)).toBeUndefined();
   });
 
@@ -574,11 +574,12 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     const { filterFilesAsked: none } = form.draft.state.get().database;
     expect(none ?? {}).toEqual({});
     const editAgain = async (): Promise<void> => {
-      // The same name, and another size.
-      form.draft.setDatabaseFilterFile('-taxidlist', new File(['9606\n10090'], 'taxa.txt'));
+      form.draft.setDatabaseFilterFile('-taxidlist', new File(['9598'], 'taxa.txt'));
       await form.draft.idle();
       expect(await form.files.edit(run!)).toBe(true);
       expect(message(form)).toEqual({ kind: 'partial', from: 'run', text: 'Loaded Run 2.', notApplied: ['-taxidlist taxa.txt (choose the file)'] });
+      form.files.given([], ['-seqidlist']);
+      expect(message(form)).toBeDefined();
       expect(form.draft.state.get().database).toMatchObject({ filterFiles: {}, filterFilesAsked: { '-taxidlist': 'taxa.txt' } });
       expect(form.draft.readiness()).toBe('Choose the file taxa.txt again (-taxidlist).');
       expect(await refused(form)).toBe('Choose the file taxa.txt again (-taxidlist).');
@@ -685,7 +686,7 @@ describe('the question of Edit Search', () => {
     form.draft.setPaste('query', PASTED);
     const editing = form.files.edit(run);
     const question = await asked(form);
-    form.files.given(['subject']);
+    form.files.given(['subject'], []);
     expect(message(form)).toBeUndefined();
     expect(form.files.state.get().question).toEqual(question);
     form.files.answer(false);
@@ -802,9 +803,9 @@ describe('the question of Edit Search', () => {
 
   /** A file that changed on the disk after it was opened, in a browser that reads it as it is now (Firefox). */
   function readsAs(form: SettingsForm, role: 'query' | 'subject', now: string): void {
-    const { sources } = form.data as unknown as { readonly sources: Map<string, File> };
+    const { sources } = form.data as unknown as { readonly sources: Map<string, { file: File }> };
     const { sourceId, name } = form.sources(role)[0]!;
-    sources.set(sourceId!, fasta(name, now));
+    sources.get(sourceId!)!.file = fasta(name, now);
   }
 
   it('gives the run its own bytes back where a file of the form that was searched cannot be read any more', async () => {
@@ -826,14 +827,15 @@ describe('the question of Edit Search', () => {
     }
   });
 
-  it('searches the query of the run where a file that changed on the disk reads as that query again', async () => {
+  it('gives the run its own query back where the browser reads a file that changed on the disk as it is now', async () => {
     const { form, run } = await searched();
     // The same name, ID and length as the query of Run 1.
     replace(form, 'query', fasta('q.fasta', '>q1\nACGTACGTACGTACGTACGTACGTAAAA\n'));
     form.draft.setTitle('second');
     await form.draft.idle();
     const [second] = await form.search();
-    // The edit is undone. Firefox does not refuse a file that changed after it was opened: it reads the text of now.
+    // The edit is undone. Firefox does not refuse a file that changed after it was opened: LOSAT tells it by its bytes, and the
+    // form gets those of the run, as its options can make the form read its files again.
     readsAs(form, 'query', Q);
     const { key } = form.sources('query')[0]!;
     for (const of of [second!, run]) {
@@ -843,7 +845,7 @@ describe('the question of Edit Search', () => {
       const [again] = await form.search();
       expect(again!.title).toBe(of.title);
       expect(text(again!.query.bytes)).toBe(text(of.query.bytes));
-      expect(kept).toEqual([of === second]);
+      expect(kept).toEqual([false]);
     }
   });
 
@@ -942,7 +944,9 @@ describe('the question of Edit Search', () => {
     await form.draft.idle();
     let reads = 0;
     const { buildRunInput } = form.data;
-    form.data.buildRunInput = (ids) => (reads++, buildRunInput.call(form.data, ids));
+    // The subject is the run's, which is read to see it.
+    const query = form.sources('query')[0]!.base!.revisionId;
+    form.data.buildRunInput = (ids) => ((reads += ids.includes(query) ? 1 : 0), buildRunInput.call(form.data, ids));
     const editing = form.files.edit(run);
     await asked(form);
     expect(reads).toBe(0);

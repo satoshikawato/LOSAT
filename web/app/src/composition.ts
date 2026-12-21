@@ -120,6 +120,7 @@ export function createApp(options: AppOptions = {}): App {
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
     runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: new BrowserAccessionFetcher(),
     databaseMemory: browserDatabaseMemory(),
     now: () => performance.now(),

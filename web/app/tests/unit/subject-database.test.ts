@@ -59,6 +59,7 @@ function setup(engine: FakeEngine = new FakeEngine()) {
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
     runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
     now: () => 0,
     debounceMs: 0,

@@ -18,6 +18,7 @@ import {
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import type { AppliedSettings, RunInputs, SearchDraft, UnsearchedInput } from './draft';
+import type { LeftOut } from './settings-plan';
 import { Store } from './store';
 
 /** The most options and inputs that a message names; the others are counted. */
@@ -64,8 +65,8 @@ export interface SearchSettingsDeps {
 export class SearchSettingsFiles {
   readonly state = new Store<SearchSettingsState>({ busy: false });
 
-  /** What the message of "Edit Search" says. */
-  private asked?: EditedRun;
+  /** What the message says of the settings that came into the form. */
+  private loaded?: LoadedSettings;
   /** Takes the answer to the question that the state shows. */
   private answered?: (replace: boolean) => void;
   /** An "Edit Search" looks for what it would replace, or waits for the answer. */
@@ -93,7 +94,8 @@ export class SearchSettingsFiles {
         file.size > SETTINGS_MAX_BYTES ? { ok: false, message: tooLarge(file.size) } : readSettings(new Uint8Array(await file.arrayBuffer()));
       if (!read.ok) return { kind: 'error', from: 'file', text: `${file.name} was not loaded. ${read.message}`, notApplied: [] };
       const applied = await this.deps.draft.applySettings(read.settings, { maxThreads: this.deps.maxThreads() });
-      return { kind: applied.notApplied.length > 0 ? 'partial' : 'info', from: 'file', text: `Loaded ${file.name}.`, notApplied: named(applied.notApplied) };
+      this.loaded = { from: 'file', name: file.name, inputs: [], notApplied: applied.notApplied };
+      return loadedMessage(this.loaded);
     });
   }
 
@@ -123,8 +125,8 @@ export class SearchSettingsFiles {
         run,
         inputs,
       });
-      this.asked = { run: run.number, inputs: inputsToChoose(run, applied.missing), notApplied: named(applied.notApplied) };
-      return editMessage(this.asked);
+      this.loaded = { from: 'run', name: `Run ${run.number}`, inputs: inputsToChoose(run, applied.missing), notApplied: applied.notApplied };
+      return loadedMessage(this.loaded);
     });
     // "Run LOSAT" of the form that is shown waits for the settings that are on their way.
     show();
@@ -152,14 +154,15 @@ export class SearchSettingsFiles {
     this.state.set({ busy, ...(message === undefined ? {} : { message }), ...(question === undefined ? {} : { question }) });
   }
 
-  /** The form has the inputs of these roles: they are not asked for any more. */
-  given(roles: readonly InputRole[]): void {
+  /** The form has the inputs of these roles, and got a file or a database for these options: they are not asked for any more. */
+  given(roles: readonly InputRole[], options: readonly string[]): void {
     const { message, busy } = this.state.get();
-    if (busy || message?.from !== 'run' || message.kind === 'error' || this.asked === undefined) return;
-    const inputs = this.asked.inputs.filter(({ role }) => !roles.includes(role));
-    if (inputs.length === this.asked.inputs.length) return;
-    this.asked = { ...this.asked, inputs };
-    this.update(busy, editMessage(this.asked));
+    if (busy || message === undefined || message.kind === 'error' || message.saved === true || this.loaded === undefined) return;
+    const inputs = this.loaded.inputs.filter(({ role }) => !roles.includes(role));
+    const notApplied = this.loaded.notApplied.filter(({ toChoose }) => toChoose === undefined || !options.includes(toChoose));
+    if (inputs.length === this.loaded.inputs.length && notApplied.length === this.loaded.notApplied.length) return;
+    this.loaded = { ...this.loaded, inputs, notApplied };
+    this.update(busy, loadedMessage(this.loaded));
   }
 
   /** Takes the message away: the search that it is about was started. */
@@ -190,14 +193,16 @@ export class SearchSettingsFiles {
   }
 }
 
-interface EditedRun {
-  readonly run: number;
-  /** The inputs that the user has to choose again, as the message names them. */
+interface LoadedSettings {
+  readonly from: SettingsMessage['from'];
+  /** The settings file or the run, as the message names it. */
+  readonly name: string;
+  /** The inputs of the run that the user has to choose again, as the message names them. */
   readonly inputs: ReadonlyArray<{ readonly role: InputRole; readonly text: string }>;
-  readonly notApplied: readonly string[];
+  readonly notApplied: readonly LeftOut[];
 }
 
-function inputsToChoose(run: RunSnapshot, missing: AppliedSettings['missing']): EditedRun['inputs'] {
+function inputsToChoose(run: RunSnapshot, missing: AppliedSettings['missing']): LoadedSettings['inputs'] {
   return missing.map((role) => ({ role, text: role === 'query' ? `the query file ${run.queryFile!.name}` : `the database ${databaseText(run.database!)}` }));
 }
 
@@ -209,14 +214,15 @@ function replaceQuestion(run: RunSnapshot, unsearched: readonly UnsearchedInput[
   };
 }
 
-/** What "Edit Search" left to the user; nothing where the form has the whole search again, as it shows. */
-function editMessage({ run, inputs, notApplied }: EditedRun): SettingsMessage | undefined {
-  if (inputs.length === 0 && notApplied.length === 0) return undefined;
+/** What the settings of a file or a run left to the user; of a run nothing where the form has its whole search again, as it shows. */
+function loadedMessage({ from, name, inputs, notApplied }: LoadedSettings): SettingsMessage | undefined {
+  const whole = inputs.length === 0 && notApplied.length === 0;
+  if (whole && from === 'run') return undefined;
   return {
-    kind: 'partial',
-    from: 'run',
-    text: `Loaded Run ${run}.${inputs.length === 0 ? '' : ` Choose ${inputs.map(({ text }) => text).join(' and ')} again.`}`,
-    notApplied,
+    kind: whole ? 'info' : 'partial',
+    from,
+    text: `Loaded ${name}.${inputs.length === 0 ? '' : ` Choose ${inputs.map(({ text }) => text).join(' and ')} again.`}`,
+    notApplied: named(notApplied.map(({ text }) => text)),
   };
 }
 

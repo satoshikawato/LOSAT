@@ -1860,7 +1860,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
   it("gives a made format's blast_formatter the BLASTDB of the run's database", async () => {
     const engine = new ToolEngine();
     const { coordinator } = setup(engine);
-    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 3, totalBytes: 3, taxdb: true, sqlite: false, blastdbEnv: 'mydb' } as const;
+    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 3, totalBytes: 3, files: [], taxdb: true, sqlite: false, blastdbEnv: 'mydb' } as const;
     const withDb = await completedSearch(engine, coordinator, { program: 'blastp', query: { text: '>q\nMKV\n' }, database, parameters: [], requestedThreads: 'auto' });
     const made = (await coordinator.format(withDb, '1')) as MadeOutput;
     expect(engine.toolRuns).toHaveLength(1);

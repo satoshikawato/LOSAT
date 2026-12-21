@@ -170,6 +170,7 @@ function draftSetup() {
       return coordinator.enqueueAll(batch);
     },
     runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: new FakeAccessionFetcher(),
     now: () => 0,
     debounceMs: 0,

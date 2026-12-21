@@ -496,6 +496,8 @@ function onList(next: string): void {
             >
               <option v-if="!defaultChosen" value="">{{ defaultLabel }}</option>
               <option v-for="choice in choices" :key="choice" :value="choice">{{ choiceLabel(choice) }}</option>
+              <!-- Another spelling that BLAST+ reads (`-comp_based_stats T`), as a settings file can give it. -->
+              <option v-if="text !== '' && !choices.includes(text)" :value="text">{{ text }}</option>
             </select>
           </span>
           <!-- The engine's help waits behind "?" (stop-describing-ui: the control shows, the help waits). -->

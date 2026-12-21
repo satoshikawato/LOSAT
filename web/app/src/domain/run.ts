@@ -2,6 +2,7 @@
 // changes; what actually happened is appended to the RunRecord.
 import type { CountsFile, CountsUse, MessagePlace, PrintedKind, ProgramId, RecordKey, RunFile, SequenceKind, ShownIds } from 'losat/domain';
 import type { CountsOrigin } from './counts';
+import type { DatabaseFileMark, FileMark } from './run-file';
 import type { ToolId, ToolStage } from './tools';
 
 export type RunStatus =
@@ -93,10 +94,8 @@ export interface NamedFileSnapshot {
 }
 
 /** Metadata of one database filter list file (`-seqidlist`, `-taxidlist`, etc.) mounted for a `-db` run. */
-export interface DatabaseFilterFileSnapshot {
+export interface DatabaseFilterFileSnapshot extends FileMark {
   readonly flag: string;
-  readonly name: string;
-  readonly size: number;
 }
 
 /** Metadata of a local BLAST database (`-db` or BLASTN `-filtering_db`) fixed when a run is queued. */
@@ -110,6 +109,8 @@ export interface DatabaseSnapshot {
   readonly kind: SequenceKind;
   readonly fileCount: number;
   readonly totalBytes: number;
+  /** What tells the files that the user chose for it from those of another database (`isRunDatabase`). */
+  readonly files: readonly DatabaseFileMark[];
   readonly taxdb: boolean;
   readonly sqlite: boolean;
   /**
@@ -124,10 +125,8 @@ export interface DatabaseSnapshot {
 }
 
 /** Metadata of a file-based query (`-in_pssm` or `-in_msa`) fixed when a run is queued. */
-export interface QueryFileSnapshot {
+export interface QueryFileSnapshot extends FileMark {
   readonly flag: '-in_pssm' | '-in_msa';
-  readonly name: string;
-  readonly size: number;
 }
 
 export interface RunSnapshot {

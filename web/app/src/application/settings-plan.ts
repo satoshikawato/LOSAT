@@ -11,18 +11,20 @@ import {
   DB_FLAG,
   matchingDatabases,
   normalizeRunPath,
-  type BlastDbDiscovery,
 } from '../domain/blast-db';
 import { seqdbNames } from '../domain/list-flags';
 import { describedSections, normalizeBooleanDefault, type FieldValue, type FormValues } from '../domain/parameters';
 import { programById, querySourcesOf, sequenceKind } from '../domain/programs';
 import type { RegionText } from '../domain/region';
-import type { DatabaseSnapshot, NamedFileSnapshot, RunSnapshot } from '../domain/run';
+import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
+import { isRunDatabase } from '../domain/run-file';
 import { cutText, readOptions, type ArgvOption, type SearchSettings } from '../domain/settings-file';
 import { CONFFILE_FLAG, STRATEGY_FLAG } from './conffile';
-import type { DraftState, QuerySource, SubjectSource } from './draft';
+import type { ApplyOptions, DatabasePickDraft, DraftState, QuerySource, SubjectSource } from './draft';
 
 const FILE_QUERY: Readonly<Record<string, Exclude<QuerySource, 'fasta'>>> = { '-in_pssm': 'pssm', '-in_msa': 'msa' };
+const CHOOSE_FILE = 'choose the file';
+const CHOOSE_DATABASE = 'choose the database';
 const MSA_MASTER = '-msa_master_idx';
 const MSA_IGNORE = '-ignore_msa_master';
 /** The options that every program reads and the engine's `describe` does not list, and whether they take a value. */
@@ -53,10 +55,17 @@ export interface SettingsPlan {
   /** The filter list files of the run that the form does not hold, by option: the form asks for each. */
   readonly filterFilesAsked: Readonly<Record<string, string>>;
   readonly regions: Readonly<Partial<Record<InputRole, RegionText>>>;
-  /** Each option left out, as it is written (a long one cut), with the reason. */
-  readonly notApplied: readonly string[];
+  readonly notApplied: readonly LeftOut[];
   /** The roles of the run whose PSSM, alignment or database the form does not hold. */
   readonly missing: readonly InputRole[];
+}
+
+/** An option that the form did not take. */
+export interface LeftOut {
+  /** The option as it is written (a long one cut), with the reason. */
+  readonly text: string;
+  /** Its flag, where only its file or its database has to be chosen. */
+  readonly toChoose?: string;
 }
 
 /** `state` is the draft with the settings' program chosen, and `run` the run whose settings they are. */
@@ -64,9 +73,9 @@ export function planSettings(
   settings: SearchSettings,
   description: ProgramDescription,
   state: DraftState,
-  options: { readonly maxThreads: number; readonly run?: RunSnapshot },
+  options: ApplyOptions,
 ): SettingsPlan {
-  const { run, maxThreads } = options;
+  const { run, inputs, maxThreads } = options;
   const program = programById(settings.program);
   const grammar = new Map(description.parameters.map((parameter) => [parameter.flag, parameter.takesValue]));
   const takesValue = (flag: string) => grammar.get(flag) ?? UNDESCRIBED[flag];
@@ -82,7 +91,7 @@ export function planSettings(
   const filterFiles: Record<string, File> = {};
   const filterFilesAsked: Record<string, string> = {};
   const regions: Partial<Record<InputRole, RegionText>> = {};
-  const notApplied: string[] = [];
+  const notApplied: LeftOut[] = [];
   const missing: InputRole[] = [];
   let querySource: QuerySource | undefined = run !== undefined && run.prints === undefined ? 'fasta' : undefined;
   let subjectSource: SubjectSource | undefined = run !== undefined && run.prints === undefined ? 'fasta' : undefined;
@@ -93,6 +102,13 @@ export function planSettings(
   let ignoreMsaMaster = false;
   let asksConffile = false;
   let asksStrategy = false;
+
+  /**
+   * Whether `file` of the form is the one of an option: where the run `read` a file for it, that very file, else the one that
+   * the form has under the name (`named`).
+   */
+  const holds = (file: File | undefined, read: unknown, named: boolean): file is File =>
+    file !== undefined && (read === undefined ? named : inputs !== undefined && inputs.files.has(file));
 
   /** Puts one option into the form; the reason why it was not applied, or undefined. */
   const apply = ({ flag, value, words }: ArgvOption): string | undefined => {
@@ -105,18 +121,19 @@ export function planSettings(
     if (flag === DB_FLAG) {
       subjectSource = 'database';
       const [name, ...more] = seqdbNames(text);
-      if (name !== undefined && more.length === 0 && holdsDatabase(state.database.discovery, name, sequenceKind(program, 'subject'), run?.database)) {
+      if (name !== undefined && more.length === 0 && holdsDatabase(state.database, name, sequenceKind(program, 'subject'), run?.database)) {
         database = name;
         return undefined;
       }
-      if (run === undefined) return 'choose the database';
+      if (run === undefined) return CHOOSE_DATABASE;
       missing.push('subject');
       return undefined;
     }
     if (fileQuery !== undefined && querySourcesOf(settings.program).includes(fileQuery)) {
       querySource = fileQuery;
-      if (holdsFile(state.queryFile.file, text, run?.queryFile?.size)) return undefined;
-      if (run === undefined) return 'choose the file';
+      const { file } = state.queryFile;
+      if (holds(file, run?.queryFile, isNamed(file, text))) return undefined;
+      if (run === undefined) return CHOOSE_FILE;
       missing.push('query');
       return undefined;
     }
@@ -134,11 +151,10 @@ export function planSettings(
       else if (filter.kind !== 'file') filterValues[flag] = text;
       else {
         const file = state.database.filterFiles[flag];
-        const size = run?.database?.filterFiles?.find((f) => f.flag === flag)?.size;
-        if (file === undefined || !holdsFile(file, text, size)) {
+        if (!holds(file, run?.database?.filterFiles?.find((of) => of.flag === flag), isNamed(file, text))) {
           // The run's search is not one without the list: "Run LOSAT" waits for the file.
           if (run !== undefined) filterFilesAsked[flag] = text;
-          return 'choose the file';
+          return CHOOSE_FILE;
         }
         filterFiles[flag] = file;
       }
@@ -157,17 +173,17 @@ export function planSettings(
       else if (field.kind === 'file') {
         const file = flag === WINDOW_MASKER_FLAG ? countsFile(run) : undefined;
         const held = file ?? state.files[settings.program][flag];
-        if (held === undefined || !holdsFile(held, text)) return 'choose the file';
+        if (held === undefined || !isNamed(held, text)) return CHOOSE_FILE;
         files[flag] = held;
         values[flag] = held.name;
       } else if (field.kind === 'database') {
         const [name, ...more] = seqdbNames(text);
-        if (name === undefined || more.length > 0 || !holdsDatabase(state.filteringDb.discovery, name, field.database!.kind, run?.filteringDb)) {
+        if (name === undefined || more.length > 0 || !holdsDatabase(state.filteringDb, name, field.database!.kind, run?.filteringDb)) {
           if (run?.filteringDb !== undefined) {
             values[flag] = true;
             asksFilteringDb = run.filteringDb;
           }
-          return 'choose the database';
+          return CHOOSE_DATABASE;
         }
         filteringDb = name;
         values[flag] = name;
@@ -178,15 +194,15 @@ export function planSettings(
       return undefined;
     }
     // The option stays: the form asks for the file that its words name.
-    if (flag === CONFFILE_FLAG && !holdsNamedFile(state, flag, state.conffiles[state.program], text, run, run?.conffile)) {
+    if (flag === CONFFILE_FLAG && !holds(state.conffiles[state.program], run?.conffile, namesInExtra(state, flag, text))) {
       extra.push(...words);
       asksConffile = true;
-      return 'choose the file';
+      return CHOOSE_FILE;
     }
-    if (flag === STRATEGY_FLAG && grammar.has(flag) && !holdsNamedFile(state, flag, state.strategies[state.program], text, run, run?.strategy)) {
+    if (flag === STRATEGY_FLAG && grammar.has(flag) && !holds(state.strategies[state.program], run?.strategy, namesInExtra(state, flag, text))) {
       extra.push(...words);
       asksStrategy = true;
-      return 'choose the file';
+      return CHOOSE_FILE;
     }
     if (run === undefined) {
       if (refusedWord(settings.program, flag) !== undefined) return 'managed by LOSAT';
@@ -207,10 +223,12 @@ export function planSettings(
     const alone = takesValue(option.words[0]!) === true ? 'it has no value' : 'not an option';
     const why = option.flag === '' ? alone : seen.has(option.flag) && run === undefined ? 'given more than once' : apply(option);
     seen.add(option.flag);
-    if (why !== undefined) notApplied.push(`${cutText(shellWords(option.words))} (${why})`);
+    if (why === undefined) continue;
+    const text = `${cutText(shellWords(option.words))} (${why})`;
+    notApplied.push(why === CHOOSE_FILE || why === CHOOSE_DATABASE ? { text, toChoose: option.flag } : { text });
   }
   const threads = settings.threads === 'auto' || settings.threads <= maxThreads ? settings.threads : 'auto';
-  if (threads !== settings.threads) notApplied.push(`${settings.threads} threads (this browser has ${maxThreads})`);
+  if (threads !== settings.threads) notApplied.push({ text: `${settings.threads} threads (this browser has ${maxThreads})` });
 
   return {
     values: Object.freeze(values),
@@ -235,33 +253,19 @@ export function planSettings(
   };
 }
 
-/** Whether the file is the one that an option names as the run's argv does (`normalizeRunPath`), and has the run's size where a run says it. */
-export function holdsFile(file: File | undefined, name: string, size?: number): boolean {
-  return file !== undefined && (file.name === name || normalizeRunPath(file.name) === name) && (size === undefined || file.size === size);
+/** Whether the file has the name that an option gives, as the run's argv does (`normalizeRunPath`). */
+function isNamed(file: File | undefined, name: string): boolean {
+  return file !== undefined && (file.name === name || normalizeRunPath(file.name) === name);
 }
 
 /** Whether the files chosen have the database; for a run, whether they are the files that it searched. */
-function holdsDatabase(discovery: BlastDbDiscovery | undefined, name: string, kind: DatabaseSnapshot['kind'], of: DatabaseSnapshot | undefined): boolean {
-  if (discovery === undefined || !matchingDatabases(discovery, kind).some((db) => db.name === name)) return false;
-  return of === undefined || areFilesOf(discovery, of);
+function holdsDatabase(pick: DatabasePickDraft, name: string, kind: DatabaseSnapshot['kind'], of: DatabaseSnapshot | undefined): boolean {
+  if (pick.discovery === undefined || !matchingDatabases(pick.discovery, kind).some((db) => db.name === name)) return false;
+  return of === undefined || isRunDatabase(pick, of);
 }
 
-/** Whether the files chosen are those that a run's database was in. */
-export function areFilesOf(discovery: BlastDbDiscovery, { folder, fileCount, totalBytes }: DatabaseSnapshot): boolean {
-  return discovery.folder === folder && discovery.files.length === fileCount && discovery.totalBytes === totalBytes;
-}
-
-/** Whether `file` of the form is the one of `flag name`: the run's own (`of`), or the one chosen for the same name. */
-function holdsNamedFile(
-  state: DraftState,
-  flag: string,
-  file: File | undefined,
-  name: string,
-  run: RunSnapshot | undefined,
-  of: NamedFileSnapshot | undefined,
-): boolean {
-  if (file === undefined) return false;
-  if (run !== undefined) return of !== undefined && file.name === of.fileName && file.size === of.size;
+/** Whether "Additional options" of the form give the option the same name: the file chosen for it is the one of that name. */
+function namesInExtra(state: DraftState, flag: string, name: string): boolean {
   try {
     return optionValue(splitOptions(state.extra[state.program]), flag) === name;
   } catch {

@@ -57,6 +57,7 @@ function makeHarness() {
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
     runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
     now: () => 1_764_100_000_000,
     debounceMs: 0,
@@ -203,7 +204,7 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     expect(seenRequests).toHaveLength(1);
     expect(seenRequests[0]!.files?.map((f) => f.name)).toEqual(['align.aln']);
     if (run && !isToolRun(run)) {
-      expect(run.snapshot.queryFile).toEqual({ flag: '-in_msa', name: 'align.aln', size: msa.size });
+      expect(run.snapshot.queryFile).toEqual({ flag: '-in_msa', name: 'align.aln', size: msa.size, sha256: await sha256Hex(new Uint8Array(await msa.arrayBuffer())) });
       expect(run.record.runFiles?.map((f) => [f.name, f.option])).toEqual([
         ['out.asn', 'out_pssm'],
         ['out.ascii', 'out_ascii_pssm'],

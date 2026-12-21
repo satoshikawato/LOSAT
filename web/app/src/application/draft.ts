@@ -79,11 +79,12 @@ import {
   type DatabasePickKind,
   type DbMaskMode,
 } from '../domain/blast-db';
-import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, InputSnapshot, QueryFileSnapshot, RunSnapshot, ToolFileOrigin } from '../domain/run';
+import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, InputSnapshot, NamedFileSnapshot, QueryFileSnapshot, RunSnapshot, ToolFileOrigin } from '../domain/run';
 import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
 import { currentFile } from '../domain/chosen-file';
+import { databaseMarks, isRunDatabase, isRunFile, markOf, type FileMark } from '../domain/run-file';
 import {
   endsInput,
   excludedIndicesFor,
@@ -105,7 +106,7 @@ import { failureSentence, withRemedy } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
 import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyNameOf, unreadableFile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
-import { areFilesOf, holdsFile, planSettings } from './settings-plan';
+import { planSettings, type LeftOut } from './settings-plan';
 import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
@@ -187,8 +188,7 @@ export interface SubjectDatabaseDraft extends DatabasePickDraft {
 
 /** What an applied settings file, or a run's settings, left to the user (`SearchDraft.applySettings`). */
 export interface AppliedSettings {
-  /** Each option left out, as it is written, with the reason. */
-  readonly notApplied: readonly string[];
+  readonly notApplied: readonly LeftOut[];
   /** The roles whose PSSM, alignment or database the run read and the form does not hold ("Edit Search"). */
   readonly missing: readonly InputRole[];
 }
@@ -206,13 +206,15 @@ export interface RunInputs {
   readonly kept: readonly InputRole[];
   /** What the form loses for good: the inputs that go and that no search of the session has read. */
   readonly unsearched: readonly UnsearchedInput[];
+  /** The files that the form has for the run's options (its lists too) and that are the ones that the run read. */
+  readonly files: ReadonlySet<File>;
   /** The inputs of the form that this was decided for (`inputsOf`). */
   readonly of: readonly unknown[];
 }
 
 /** `run`: the settings are those of a run ("Edit Search"), and `inputs` what `inputsFor` decided about its inputs. */
 export type ApplyOptions = { readonly maxThreads: number } & (
-  | { readonly run?: never }
+  | { readonly run?: never; readonly inputs?: never }
   | { readonly run: RunSnapshot; readonly inputs: RunInputs }
 );
 
@@ -423,11 +425,13 @@ export interface DraftDeps {
   readonly engine: Pick<EngineGateway, 'describe' | 'start' | 'validate' | 'prepare'>;
   readonly data: Pick<
     DataGateway,
-    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource'
+    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'buildRunInput' | 'previewSource' | 'dropSource'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
   /** The run input that a search of these dataset revisions takes (`Coordinator.runInput`). */
   readonly runInput: (revisionIds: readonly string[]) => Promise<RunInput>;
+  /** The lower-case hex SHA-256 of bytes (the package's `sha256Hex`), for the files that a run's snapshot tells (`FileMark`). */
+  readonly digest: (bytes: Uint8Array) => Promise<string>;
   /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
   readonly answers?: ArgvAnswers;
   readonly fetcher: AccessionFetcher;
@@ -503,6 +507,8 @@ export class SearchDraft {
   private nextKey = 1;
   /** The settings that are being put into the form (applySettings): one at a time, and "Run LOSAT" waits for them. */
   private applying: Promise<unknown> = Promise.resolve();
+  /** The search that "Run LOSAT" is starting (submit): settings for the form (applySettings) wait for it. */
+  private submission: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: DraftDeps) {
     this.answers = deps.answers ?? new ArgvAnswers(deps.engine);
@@ -1714,7 +1720,9 @@ export class SearchDraft {
    * the program, and where the query or the subject is no longer what `inputs` was decided for.
    */
   applySettings(settings: SearchSettings, options: ApplyOptions): Promise<AppliedSettings> {
-    const work = this.applying.then(() => this.apply(settings, options));
+    // A search that is being started takes the form as it was at the press; one started from now on waits for these settings.
+    const { submission } = this;
+    const work = this.applying.then(() => submission).then(() => this.apply(settings, options));
     this.applying = work.catch(() => undefined);
     return work;
   }
@@ -1792,20 +1800,21 @@ export class SearchDraft {
       const fasta = (role === 'query' ? this.state.get().querySource : this.state.get().subjectSource) === 'fasta';
       const record = fasta ? this.regionRecord(role) : undefined;
       const problem = record === undefined ? `the ${role} is not one sequence` : region && regionProblem(region, record.length)?.replace(/\.$/, '');
-      if (region !== undefined && problem !== undefined) notApplied.push(`${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${problem})`);
+      if (region !== undefined && problem !== undefined) notApplied.push({ text: `${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${problem})` });
       if (fasta) this.setRegion(role, problem === undefined ? region : undefined);
     }
     return { notApplied, missing: plan.missing };
   }
 
   /**
-   * What `applySettings` with `run` does with the inputs of the form: which roles keep their FASTA, because it is what the run
-   * read, and what goes for good, which none of `runs`, the searches of the session, has read (a run gives back what it read).
-   * An input that cannot be read (a file that changed on the disk) is neither. Rejects where a part of LOSAT fails.
+   * What `applySettings` with `run` does with the inputs of the form: which roles keep their FASTA and which options their files,
+   * because they are what the run read, and what goes for good, which none of `runs`, the searches of the session, has read (a
+   * run gives back what it read). An input that cannot be read (a file that changed on the disk) is neither. Rejects where a
+   * part of LOSAT fails.
    */
   async inputsFor(run: RunSnapshot, runs: readonly RunSnapshot[]): Promise<RunInputs> {
     // A run that printed the help or the version read no input, so the form keeps its own.
-    if (run.prints !== undefined) return { kept: ROLES, unsearched: [], of: inputsOf(this.state.get()) };
+    if (run.prints !== undefined) return { kept: ROLES, unsearched: [], files: await this.filesOf(run), of: inputsOf(this.state.get()) };
     await this.databasesRead();
     const inputs = [...new Map([run, ...runs].flatMap(({ query, subject }) => [query, subject]).map((input) => [input.sha256, input])).values()].sort(
       (a, b) => a.bytes.length - b.bytes.length,
@@ -1820,7 +1829,7 @@ export class SearchDraft {
     const unsearched: UnsearchedInput[] = [];
     for (const role of ROLES) {
       let parts: readonly string[];
-      if (role === 'query' && run.queryFile !== undefined) parts = unsearchedQueryFile(state, runs);
+      if (role === 'query' && run.queryFile !== undefined) parts = await this.unsearchedQueryFile(state, runs);
       else if (role === 'subject' && run.database !== undefined) parts = unsearchedDatabase(state, runs);
       else if (await this.holdsInput(state[role], run[role], fastaParser(programById(run.program), role))) {
         kept.push(role);
@@ -1828,30 +1837,63 @@ export class SearchDraft {
       } else parts = await this.unsearchedSources(state[role], inputs);
       if (parts.length > 0) unsearched.push({ role, parts });
     }
+    const files = await this.filesOf(run);
     const of = inputsOf(state);
     // What came into the form meanwhile has not been looked at.
-    return isSame(of, inputsOf(this.state.get())) ? { kept, unsearched, of } : this.inputsFor(run, runs);
+    return isSame(of, inputsOf(this.state.get())) ? { kept, unsearched, files, of } : this.inputsFor(run, runs);
+  }
+
+  /** The files that the form has for the options of a run's program and that are the ones that the run read (`isRunFile`). */
+  private async filesOf({ program, queryFile, conffile, strategy, database }: RunSnapshot): Promise<ReadonlySet<File>> {
+    const state = this.state.get();
+    const named = (of: NamedFileSnapshot | undefined) => of && { name: of.fileName, sha256: of.sha256 };
+    const chosen: ReadonlyArray<readonly [File | undefined, Pick<FileMark, 'name' | 'sha256'> | undefined]> = [
+      [state.queryFile.file, queryFile],
+      [state.conffiles[program], named(conffile)],
+      [state.strategies[program], named(strategy)],
+      ...(database?.filterFiles ?? []).map((of) => [state.database.filterFiles[of.flag], of] as const),
+    ];
+    const own = await Promise.all(
+      chosen.map(async ([file, of]) => {
+        const mark = file === undefined || of === undefined ? undefined : await this.markIfReadable(file);
+        return mark !== undefined && isRunFile(mark, of!) ? [file!] : [];
+      }),
+    );
+    return new Set(own.flat());
+  }
+
+  /** The mark of a chosen file as it is now; undefined for one that cannot be read any more, which is no run's. */
+  private markIfReadable(file: File): Promise<FileMark | undefined> {
+    return ifReadable(() => markOf(file, this.deps.digest));
+  }
+
+  /** The PSSM or the alignment of the form, if no search of the session has read it. */
+  private async unsearchedQueryFile({ queryFile: { file } }: DraftState, runs: readonly RunSnapshot[]): Promise<readonly string[]> {
+    if (file === undefined) return [];
+    const searched = runs.flatMap(({ queryFile }) => queryFile ?? []);
+    const mark = searched.length === 0 ? undefined : await this.markIfReadable(file);
+    return mark !== undefined && searched.some((of) => isRunFile(mark, of)) ? [] : [file.name];
   }
 
   /**
    * Whether a search of all that a role of the form has takes the input of a run, whose program reads it with `parser`: the same
-   * bytes (`DraftDeps.runInput`). The sources must still be there to read, as the check of the form reads them again under
-   * another program. A role that no search can start with (a file that could not be read, accessions that are not fetched) does
-   * not have it.
+   * bytes. They are read from the sources and not taken from what the run keeps (`DraftDeps.runInput`): the program and the
+   * options of the run can make the form read its files again, and a file that changed on the disk since cannot be read then.
+   * A role that no search can start with (a file that could not be read, accessions that are not fetched) does not have it.
    */
   private async holdsInput({ paste, sources }: RoleDraft, input: InputSnapshot, parser: FastaParserKind): Promise<boolean> {
     if (sources.length === 0 || accessionLines(paste) !== undefined) return false;
     const read = sources.flatMap((source) => readBy(source, parser, sources.length === 1) ?? []);
     if (read.length < sources.length) return false;
     const searched = readSources(read);
+    // A file after one that the reader ends the input in is not read: the run did not have it.
+    if (searched.length < sources.length) return false;
     // Sources joined have a line end between them where one has none at its end.
     const size = searched.reduce((sum, source) => sum + sizeRead(source), 0);
     if (input.bytes.length < size || input.bytes.length >= size + searched.length) return false;
     const held = await ifReadable(async () => {
       const revisionIds = await Promise.all(searched.map((source) => this.revisionFor(source)));
-      if ((await this.deps.runInput(revisionIds)).sha256 !== input.sha256) return false;
-      await Promise.all(searched.map(({ base }) => this.deps.data.previewSource(base!.sourceId, 1)));
-      return true;
+      return (await this.deps.data.buildRunInput(revisionIds)).sha256 === input.sha256;
     });
     return held === true;
   }
@@ -1934,7 +1976,9 @@ export class SearchDraft {
     try {
       let result: SubmitResult;
       try {
-        result = await this.prepareAndEnqueue();
+        const work = this.prepareAndEnqueue();
+        this.submission = work.catch(() => undefined);
+        result = await work;
       } catch (error) {
         result = { ok: false, message: isUnavailable(error) ? failureSentence(error) : `The search could not be started: ${failureText(error).message}` };
       }
@@ -2036,16 +2080,21 @@ export class SearchDraft {
     // Assemble local BLAST database metadata and read-only run directory files (WQA D12b + RG-D4 W2).
     // The lists of its filters and the query's PSSM or alignment are read as they are on the disk now (`currentFile`).
     const activeFilterFiles: Record<string, File> = {};
+    const filterFileSnapshots: DatabaseFilterFileSnapshot[] = [];
     let queryFileNow: File | undefined;
+    let queryFileMark: FileMark | undefined;
     try {
-      for (const [flag, file] of Object.entries(this.activeDatabaseFilterFiles(state))) activeFilterFiles[flag] = await currentFile(file);
-      if (querySource !== 'fasta' && queryFile.file !== undefined) queryFileNow = await currentFile(queryFile.file);
+      for (const [flag, file] of Object.entries(this.activeDatabaseFilterFiles(state))) {
+        activeFilterFiles[flag] = await currentFile(file);
+        filterFileSnapshots.push(Object.freeze({ flag, ...(await markOf(activeFilterFiles[flag], this.deps.digest)) }));
+      }
+      if (querySource !== 'fasta' && queryFile.file !== undefined) {
+        queryFileNow = await currentFile(queryFile.file);
+        queryFileMark = await markOf(queryFileNow, this.deps.digest);
+      }
     } catch (error) {
       return { ok: false, message: failureText(error).message };
     }
-    const filterFileSnapshots: DatabaseFilterFileSnapshot[] = Object.entries(activeFilterFiles).map(([flag, file]) =>
-      Object.freeze({ flag, name: normalizeRunPath(file.name) ?? file.name, size: file.size }),
-    );
     const usesFilteringDb = program === 'blastn' && parameters.some(([flag]) => flag === FILTERING_DB_FLAG);
     let assembled: AssembledSearchDirectory;
     try {
@@ -2064,6 +2113,7 @@ export class SearchDraft {
         kind: programById(program).subject,
         fileCount: database.discovery.files.length,
         totalBytes: database.discovery.totalBytes,
+        files: databaseMarks(database.discovery),
         taxdb: tax.taxdb,
         sqlite: tax.sqlite,
         ...(assembled.blastdbEnv === undefined ? {} : { blastdbEnv: assembled.blastdbEnv }),
@@ -2081,6 +2131,7 @@ export class SearchDraft {
         kind: 'nucleotide' as const,
         fileCount: filteringDb.discovery.files.length,
         totalBytes: filteringDb.discovery.totalBytes,
+        files: databaseMarks(filteringDb.discovery),
         taxdb: fTax.taxdb,
         sqlite: fTax.sqlite,
         ...(filteringDb.madeBy === undefined ? {} : { madeBy: filteringDb.madeBy }),
@@ -2089,14 +2140,10 @@ export class SearchDraft {
     }
 
     let queryFileSnapshot: QueryFileSnapshot | undefined;
-    if (querySource !== 'fasta' && queryFileNow !== undefined) {
-      const name = normalizeRunPath(queryFileNow.name);
-      if (name === undefined) return { ok: false, message: `Invalid file name: "${queryFileNow.name}".` };
-      queryFileSnapshot = Object.freeze({
-        flag: querySource === 'pssm' ? ('-in_pssm' as const) : ('-in_msa' as const),
-        name,
-        size: queryFileNow.size,
-      });
+    if (querySource !== 'fasta' && queryFileMark !== undefined) {
+      const name = normalizeRunPath(queryFileMark.name);
+      if (name === undefined) return { ok: false, message: `Invalid file name: "${queryFileMark.name}".` };
+      queryFileSnapshot = Object.freeze({ flag: querySource === 'pssm' ? ('-in_pssm' as const) : ('-in_msa' as const), ...queryFileMark, name });
     }
 
     const common = {
@@ -3287,15 +3334,23 @@ async function unsearchedText(source: DraftSource, inputs: readonly InputSnapsho
   return [records.length === 0 ? 'pasted text' : counted(left.length, 'pasted sequence')];
 }
 
-function unsearchedQueryFile({ queryFile: { file } }: DraftState, runs: readonly RunSnapshot[]): readonly string[] {
-  if (file === undefined || runs.some(({ queryFile }) => queryFile !== undefined && holdsFile(file, queryFile.name, queryFile.size))) return [];
-  return [file.name];
+function unsearchedDatabase({ database: pick }: DraftState, runs: readonly RunSnapshot[]): readonly string[] {
+  // One that a makeblastdb run made is still that run's.
+  if (pick.discovery === undefined || pick.selected === undefined || pick.madeBy !== undefined) return [];
+  return runs.some(({ database }) => database !== undefined && isRunDatabase(pick, database)) ? [] : [`database ${pick.selected}`];
 }
 
-function unsearchedDatabase({ database: { discovery, selected, madeBy } }: DraftState, runs: readonly RunSnapshot[]): readonly string[] {
-  // One that a makeblastdb run made is still that run's.
-  if (discovery === undefined || selected === undefined || madeBy !== undefined) return [];
-  return runs.some(({ database }) => database !== undefined && areFilesOf(discovery, database)) ? [] : [`database ${selected}`];
+/** What the form has chosen for the options that take a file or a database, by option; none for an option that has none. */
+export function chosenFor({ program, files, conffiles, strategies, querySource, queryFile, database, filteringDb }: DraftState): Readonly<Record<string, unknown>> {
+  return {
+    ...files[program],
+    ...database.filterFiles,
+    [CONFFILE_FLAG]: conffiles[program],
+    [STRATEGY_FLAG]: strategies[program],
+    ...(querySource === 'fasta' ? {} : { [querySource === 'pssm' ? '-in_pssm' : '-in_msa']: queryFile.file }),
+    [DB_FLAG]: database.selected === undefined ? undefined : database.discovery,
+    [FILTERING_DB_FLAG]: filteringDb.selected === undefined ? undefined : filteringDb.discovery,
+  };
 }
 
 /**

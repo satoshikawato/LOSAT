@@ -4399,32 +4399,31 @@ fn described_row_range(
     descriptions: &[u32],
     grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
 ) -> Option<RowRangeError> {
-    descriptions
-        .iter()
-        .find_map(|oid| table_row_range(remaps, &grouped[oid]))
-}
-
-/// `described_row_range` of the one subject whose HSPs are `hits`.
-fn table_row_range(remaps: bool, hits: &[&PairwiseHit]) -> Option<RowRangeError> {
-    hits.iter().find_map(|hit| {
-        seen_row_range(remaps, hits, hit, AlignRow::Query)
-            .or_else(|| seen_row_range(remaps, hits, hit, AlignRow::Subject))
+    descriptions.iter().find_map(|oid| {
+        let hits = &grouped[oid];
+        hits.iter().find_map(|hit| {
+            seen_row_range(remaps, hits, hit, AlignRow::Query)
+                .or_else(|| seen_row_range(remaps, hits, hit, AlignRow::Subject))
+        })
     })
 }
 
-/// Whether the description table's reads of the subject whose HSPs are `hits` throw, so that NCBI
-/// writes no row for it: the predicates of the writers' stops, of one subject (BLASTX's and
-/// TBLASTN's `described_row_range` and Std-segs without lengths, BLASTN's `left_of_query`).
+/// Whether the description table's reads of the HSPs of subject `s_idx` (in `grouped`) throw, so
+/// that NCBI writes no row for it: the predicates of the writers' stops, of one subject (BLASTX's
+/// and TBLASTN's `described_row_range` and Std-segs without lengths, BLASTN's
+/// `query_left_of_record`).
 pub(super) fn table_reads_throw(
     reads: super::subject_scores::RowReads,
-    hits: &[&PairwiseHit],
+    s_idx: u32,
+    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
 ) -> bool {
     use super::subject_scores::RowReads;
     match reads {
         RowReads::All => false,
-        RowReads::DenseSegs => reads_left_of_record(hits),
+        RowReads::DenseSegs => reads_left_of_record(&grouped[&s_idx]),
         RowReads::StdSegs { remaps } => {
-            table_row_range(remaps, hits).is_some() || std_seg_lengths_throw(hits)
+            described_row_range(remaps, &[s_idx], grouped).is_some()
+                || std_seg_lengths_throw(&grouped[&s_idx])
         }
     }
 }
@@ -5509,7 +5508,7 @@ fn write_description_table<W: Write>(
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-974
         if let Some(Ok(values)) = values {
-            let identity = values.percent_identity.to_string();
+            let identity = values.shown_identity().to_string();
             write!(writer, "  {identity}%")?;
             write_spaces(writer, "Max ident".len().saturating_sub(identity.len()))?;
         }
@@ -5624,12 +5623,12 @@ impl<'a> GivenRows<'a> {
 }
 
 /// The values of one row's columns of `-sorthits` (`SortColumns`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SortColumnValues {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SortColumnValues {
     /// `percent_coverage`.
-    percent_coverage: i64,
-    /// The shown identity: `percent_identity` plus 0.5, cast to `int`, 99 above 100.
-    percent_identity: i64,
+    pub(super) percent_coverage: i64,
+    /// `percent_identity`, not rounded (`shown_identity`).
+    pub(super) percent_identity: f64,
 }
 
 impl SortColumnValues {
@@ -5652,14 +5651,21 @@ impl SortColumnValues {
         if !(-100_000_000.0 < shown && shown < 2_147_483_648.0) {
             return Err(SortColumnRefusal::MaxIdent(values.percent_identity));
         }
-        let mut percent_identity = shown as i64;
-        if percent_identity > 100 {
-            percent_identity = percent_identity.min(99);
-        }
         Ok(Self {
             percent_coverage: values.percent_coverage,
-            percent_identity,
+            percent_identity: values.percent_identity,
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1538-1539
+    /// The identity that the table shows: `percent_identity` plus 0.5, cast to `int`, 99 above 100.
+    fn shown_identity(&self) -> i64 {
+        let shown = (0.5 + self.percent_identity) as i64;
+        if shown > 100 {
+            99
+        } else {
+            shown
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
@@ -5669,41 +5675,31 @@ impl SortColumnValues {
     /// with `m_TranslatedNucAlignment` false (TBLASTX's identities over its nucleotide lengths). The
     /// cover is computed without NCBI's `int` product `100*master_covered_length`, which
     /// overflows above about 21 million covered letters.
-    fn of(hits: &[&PairwiseHit], best: Option<&PairwiseHit>, columns: SortColumns) -> Self {
-        let (percent_coverage, identity) = set_calc_percents(hits, best, columns);
-        let mut percent_identity = (0.5 + identity) as i64;
-        if percent_identity > 100 {
-            percent_identity = percent_identity.min(99);
+    pub(super) fn of(
+        hits: &[&PairwiseHit],
+        best: Option<&PairwiseHit>,
+        columns: SortColumns,
+    ) -> Self {
+        use super::hit_sort::{percent_identity, query_coverage, HspScores};
+        let scores: Vec<HspScores> = hits.iter().map(|hit| HspScores::of(hit)).collect();
+        let covered = query_coverage(&scores);
+        let mut percent_coverage =
+            (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
+        if percent_coverage > 100 {
+            percent_coverage = percent_coverage.min(99);
         }
+        let (num_ident, length) = best.map_or((0, 1), |best| {
+            let best = HspScores::of(best);
+            (
+                best.num_ident,
+                best.alignment_length(columns.tblastx, false),
+            )
+        });
         Self {
             percent_coverage,
-            percent_identity,
+            percent_identity: percent_identity(num_ident, length),
         }
     }
-}
-
-/// The `percent_coverage` and the `percent_identity`, not rounded, of the subject of
-/// `SortColumnValues::of` (`GetSeqAlignSetCalcParams`, cited there).
-pub(super) fn set_calc_percents(
-    hits: &[&PairwiseHit],
-    best: Option<&PairwiseHit>,
-    columns: SortColumns,
-) -> (i64, f64) {
-    use super::hit_sort::{percent_identity, query_coverage, HspScores};
-    let scores: Vec<HspScores> = hits.iter().map(|hit| HspScores::of(hit)).collect();
-    let covered = query_coverage(&scores);
-    let mut percent_coverage = (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
-    if percent_coverage > 100 {
-        percent_coverage = percent_coverage.min(99);
-    }
-    let (num_ident, length) = best.map_or((0, 1), |best| {
-        let best = HspScores::of(best);
-        (
-            best.num_ident,
-            best.alignment_length(columns.tblastx, false),
-        )
-    });
-    (percent_coverage, percent_identity(num_ident, length))
 }
 
 /// The subject of `s_idx` among `parsed` when it has parsed Seq-ids (not a `-subject` record shown

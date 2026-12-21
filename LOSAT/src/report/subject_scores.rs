@@ -5,7 +5,7 @@
 //! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are.
 
 use super::hit_sort::ReportSort;
-use super::pairwise::{self, PairwiseHit, SortColumns};
+use super::pairwise::{self, PairwiseHit, SortColumnValues, SortColumns};
 use super::x_pairwise_par::{shown_subjects, QueryGroup};
 
 /// The values of one subject of a query in NCBI's description table.
@@ -123,7 +123,11 @@ impl SubjectScores {
             let rows: std::collections::HashMap<u32, Option<TableRow>> = group
                 .subject_hits
                 .iter()
-                .map(|(&shown, hsps)| (shown, table_row(hsps, columns, report.reads)))
+                .map(|(&shown, hsps)| {
+                    let throws =
+                        pairwise::table_reads_throw(report.reads, shown, &group.subject_hits);
+                    (shown, (!throws).then(|| table_row(hsps, columns)))
+                })
                 .collect();
             let s_idxs = || query.iter().map(|hit| hit.hit.s_idx);
             let mut listed = std::collections::HashSet::new();
@@ -141,21 +145,18 @@ impl SubjectScores {
     }
 }
 
-/// The row of a subject's HSPs `hsps` in the table's order, `None` where its reads throw.
-fn table_row(hsps: &[&PairwiseHit], columns: SortColumns, reads: RowReads) -> Option<TableRow> {
-    if pairwise::table_reads_throw(reads, hsps) {
-        return None;
-    }
+/// The row of a subject's HSPs `hsps` in the table's order.
+fn table_row(hsps: &[&PairwiseHit], columns: SortColumns) -> TableRow {
     let shown = pairwise::shown_hsp(hsps);
     let (max_score, e_value) = pairwise::table_scores(shown);
-    let (query_cover, percent_identity) = pairwise::set_calc_percents(hsps, shown, columns);
-    Some(TableRow {
+    let values = SortColumnValues::of(hsps, shown, columns);
+    TableRow {
         max_score,
         total_score: pairwise::total_bits(hsps),
-        query_cover,
+        query_cover: values.percent_coverage,
         e_value,
-        percent_identity,
-    })
+        percent_identity: values.percent_identity,
+    }
 }
 
 #[cfg(test)]

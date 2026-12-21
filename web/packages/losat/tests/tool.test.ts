@@ -384,8 +384,8 @@ function fakeEngine(options: { tool?: (emit: Emit, argv: string[]) => number; va
 }
 
 describe('ReactorAbi.tool and validateTool', () => {
-  it('speaks ABI version 19 and the module check wants losat_web2_tool', () => {
-    expect(ABI_VERSION).toBe(19);
+  it('speaks ABI version 20 and the module check wants losat_web2_tool', () => {
+    expect(ABI_VERSION).toBe(20);
     expect(ABI_EXPORTS).toContain('losat_web2_tool');
   });
 

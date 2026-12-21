@@ -25,7 +25,7 @@ import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
 import { DIAGNOSTICS_STREAM, isStoredOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
-import type { CountsUse } from '../../domain/counts.js';
+import { countsEnds, type CountsUse } from '../../domain/counts.js';
 import type { StoredOutput } from '../../domain/output-format.js';
 import { type DirectoryFrame, ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import {
@@ -45,6 +45,7 @@ import {
   type FileInfo,
   type RegisteredInputs,
 } from '../reactor/abi.js';
+import { sha256Hex } from '../digest.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
 import { InputShare } from '../reactor/input-share.js';
 import { instantiateSerial, instantiateThreadedMain, type ReactorInstance } from '../reactor/instance.js';
@@ -562,15 +563,16 @@ export class EngineRuntime {
       return undefined;
     }
     if (wanted === undefined) return undefined;
-    const key = `${wanted.key} ${await edgeDigest(wanted.blob)}`;
+    const ends = await sha256Hex(await countsEnds(wanted.blob));
+    const key = `${wanted.key} ${ends}`;
     const held = loaded.counts;
     if (held?.key === key) {
-      return { name: wanted.name, size: held.info.size, sha256: held.info.sha256, retained: true, loadMs: 0 };
+      return { name: wanted.name, size: held.info.size, sha256: held.info.sha256, ends, retained: true, loadMs: 0 };
     }
     this.releaseCounts(loaded, use);
     const started = performance.now();
     const info = await this.loadCounts(loaded, wanted, key, use);
-    return { name: wanted.name, size: info.size, sha256: info.sha256, retained: false, loadMs: Math.round(performance.now() - started) };
+    return { name: wanted.name, size: info.size, sha256: info.sha256, ends, retained: false, loadMs: Math.round(performance.now() - started) };
   }
 
   private releaseCounts(loaded: Loaded, use: InstanceUse | undefined): void {
@@ -749,21 +751,4 @@ function failedWithFiles(error: unknown, chunks: readonly Uint8Array[], start: S
     return failed;
   }
   return runFiles.length === 0 ? failed : withRunFiles(failed, runFiles);
-}
-
-/** Bytes at each end of a counts file that its key includes (`edgeDigest`). */
-export const COUNTS_EDGE_BYTES = 64 * 1024;
-
-/**
- * The SHA-256 of the first and the last `COUNTS_EDGE_BYTES` of a file, in hex: with the name, size
- * and last-modified time, the key that tells a held counts file from another one without reading
- * it whole (the SHA-256 of the whole file is known only after the engine read it). The ends hold
- * the counts' metadata and parameters, and the end of their last table.
- */
-export async function edgeDigest(blob: Blob): Promise<string> {
-  const head = blob.slice(0, COUNTS_EDGE_BYTES);
-  const tail = blob.slice(Math.max(COUNTS_EDGE_BYTES, blob.size - COUNTS_EDGE_BYTES));
-  const bytes = await new Blob([head, tail]).arrayBuffer();
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

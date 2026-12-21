@@ -93,7 +93,7 @@ export interface WorkerCounts {
   /** The value of `-window_masker_db` in the argv; for `-window_masker_taxid`, windowmasker/<taxid>/wmasker.obinary. */
   readonly name: string;
   readonly blob: Blob;
-  /** Name, size and last-modified time of the file (counts-key); the runtime adds the SHA-256 of its ends (`edgeDigest`). */
+  /** Name, size and last-modified time of the file (counts-key); the runtime adds the SHA-256 of its ends (`countsEnds`). */
   readonly key: string;
 }
 

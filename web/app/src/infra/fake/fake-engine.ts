@@ -3,6 +3,7 @@
 // application layer and UI can be built and tested against the EngineGateway contract.
 import { RunOutputWriter, sha256Hex, toProgramDescription } from 'losat';
 import {
+  countsEnds,
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   OUTPUT_FORMATS,
@@ -489,7 +490,14 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     const windowMasker =
       counts === undefined
         ? undefined
-        : { name: counts.name, size: counts.file.size, sha256: await sha256Hex(new Uint8Array(await counts.file.arrayBuffer())), retained: false, loadMs: 0 };
+        : {
+            name: counts.name,
+            size: counts.file.size,
+            sha256: await sha256Hex(new Uint8Array(await counts.file.arrayBuffer())),
+            ends: await sha256Hex(await countsEnds(counts.file)),
+            retained: false,
+            loadMs: 0,
+          };
     const writer = new RunOutputWriter(output);
     this.writeOutputs(request, writer);
     writer.end();

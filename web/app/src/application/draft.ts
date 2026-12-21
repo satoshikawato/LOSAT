@@ -85,7 +85,7 @@ import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
 import { currentFile } from '../domain/chosen-file';
-import { databaseMarks, isRunCounts, isRunDatabase, isRunFile, isRunOrigin, markOf, type FileMark } from '../domain/run-file';
+import { databaseMarks, isRunCounts, isRunDatabase, isRunFile, isRunName, isRunOrigin, markOf, type FileMark } from '../domain/run-file';
 import {
   endsInput,
   excludedIndicesFor,
@@ -1884,18 +1884,17 @@ export class SearchDraft {
   /** The WindowMasker counts of a run, where they are still to be had (`RunInputs.counts`). */
   private async countsOf({ program, windowMasker: of }: RunSnapshot, read: CountsUse | undefined): Promise<File | undefined> {
     if (of === undefined) return undefined;
+    const isRead = async (file: File) => (await ifReadable(() => isRunCounts(file, of, read, this.deps.digest))) === true;
     const { counts, files } = this.state.get();
     if (of.origin !== undefined) {
       const kept = counts[of.origin.taxid];
       if (kept === undefined || kept.file === of.file || isRunOrigin(kept.origin, of.origin)) return kept?.file;
       // Downloaded or made anew: the same counts if the bytes are the same.
-      const mark = read === undefined ? undefined : await this.markIfReadable(kept.file);
-      return mark !== undefined && isRunFile(mark, { name: mark.name, sha256: read!.sha256 }) ? kept.file : undefined;
+      return read !== undefined && (await isRead(kept.file)) ? kept.file : undefined;
     }
     const own = of.file instanceof File ? of.file : new File([of.file], of.name, { lastModified: of.lastModified });
     for (const file of new Set([files[program][WINDOW_MASKER_FLAG], own])) {
-      const mark = file === undefined ? undefined : await this.markIfReadable(file);
-      if (mark !== undefined && isRunCounts(file!, mark, of, read)) return file;
+      if (file !== undefined && isRunName(file.name, of.name) && (await isRead(file))) return file;
     }
     return undefined;
   }

@@ -259,6 +259,7 @@ describe('the draft and the counts of a taxonomy ID', () => {
       name: 'windowmasker/9606/wmasker.obinary',
       size: 5000,
       sha256: await sha256Hex(COUNTS.bytes),
+      ends: await sha256Hex(COUNTS.bytes),
       retained: false,
       loadMs: 0,
       origin,

@@ -2,6 +2,7 @@
 // keeps no file that the user chose for an option, only what tells it from another one of its name.
 import { describe, expect, it, vi } from 'vitest';
 import { chosenFor, givenOptions } from '../../src/application/draft';
+import { COUNTS_EDGE_BYTES } from 'losat/domain';
 import type { CountsOrigin } from '../../src/domain/counts';
 import type { RunSnapshot } from '../../src/domain/run';
 import { fasta, folderFile, settingsForm, type SettingsForm, type SettingsFormOptions } from './support/settings-form';
@@ -270,10 +271,17 @@ const COUNTS_ID = '-window_masker_taxid';
 
 /** A file that the browser reads as `text` from now on: Firefox does so with one that changed on the disk, name, size and time as before. */
 const changesTo = (file: File, text: string): void => {
-  file.arrayBuffer = () => Promise.resolve(new TextEncoder().encode(text).buffer);
+  const now = new Blob([text]);
+  file.arrayBuffer = () => now.arrayBuffer();
+  file.slice = (start, end) => now.slice(start, end);
 };
 const cannotBeRead = (file: File): void => {
   file.arrayBuffer = () => Promise.reject(new Error('The requested file could not be read'));
+  file.slice = () => {
+    const part = new Blob();
+    part.arrayBuffer = file.arrayBuffer;
+    return part;
+  };
 };
 
 describe(`Edit Search of a run with ${COUNTS}`, () => {
@@ -324,6 +332,49 @@ describe(`Edit Search of a run with ${COUNTS}`, () => {
     await edit(form, run);
     expect(message(form)).toBeUndefined();
     expect(await readNow(form)).toBe('1111');
+  });
+
+  /** Counts of more bytes than the two ends that the page reads, `middle` between them. */
+  const large = (middle: string, lastModified = T, end = 'z') => file('a'.repeat(COUNTS_EDGE_BYTES) + middle + end.repeat(COUNTS_EDGE_BYTES), 'c.obinary', lastModified);
+
+  it('does not read the file of the run whole, nor the same file chosen again, nor one of another size or with other ends', async () => {
+    const form = nucleotide();
+    const mine = large('1');
+    form.draft.setFile(COUNTS, mine);
+    const run = await search(form, 'first');
+    const again = large('1');
+    for (const chosenNow of [mine, again]) {
+      form.draft.setFile(COUNTS, chosenNow);
+      const whole = vi.spyOn(chosenNow, 'arrayBuffer');
+      await edit(form, run);
+      expect(message(form)).toBeUndefined();
+      expect(chosen(form, COUNTS)).toBe(chosenNow);
+      expect(whole).not.toHaveBeenCalled();
+    }
+    cannotBeRead(mine);
+    for (const other of [large('11', T + 1000), large('1', T + 1000, 'y'), large('1', T, 'y')]) {
+      form.draft.setFile(COUNTS, other);
+      const whole = vi.spyOn(other, 'arrayBuffer');
+      await edit(form, run);
+      expect(message(form)).toMatchObject(ASKED);
+      expect(whole).not.toHaveBeenCalled();
+    }
+  });
+
+  it('reads a file with the size and the ends of the run\'s, and another time, whole to tell it', async () => {
+    const form = nucleotide();
+    const mine = large('1');
+    form.draft.setFile(COUNTS, mine);
+    const run = await search(form, 'first');
+    cannotBeRead(mine);
+    form.draft.setFile(COUNTS, large('2', T + 1000));
+    await edit(form, run);
+    expect(message(form)).toMatchObject(ASKED);
+    const copy = large('1', T + 1000);
+    form.draft.setFile(COUNTS, copy);
+    await edit(form, run);
+    expect(message(form)).toBeUndefined();
+    expect(chosen(form, COUNTS)).toBe(copy);
   });
 
   it('tells the file of a run that has not ended by its name, size and time', async () => {

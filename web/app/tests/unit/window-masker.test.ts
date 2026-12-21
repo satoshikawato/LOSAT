@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { instantiateSerial, RunDirectory, sha256Hex } from 'losat';
-import { WINDOW_MASKER_FLAG } from 'losat/domain';
+import { COUNTS_EDGE_BYTES, countsEnds, WINDOW_MASKER_FLAG } from 'losat/domain';
 import type { EngineRunRequest } from 'losat/ports';
 import { findReactors } from '../../build/reactors';
 import { Coordinator, type EnqueueAllResult, type SearchRequest } from '../../src/application/coordinator';
@@ -171,6 +171,7 @@ describe('the draft and the counts file', () => {
       name: 'mg1655_u9.obinary',
       size: 5,
       sha256: await sha256Hex(new Uint8Array([1, 2, 3, 4, 5])),
+      ends: await sha256Hex(new Uint8Array([1, 2, 3, 4, 5])),
       retained: false,
       loadMs: 0,
     });
@@ -232,7 +233,7 @@ describe('the gateway and the counts file', () => {
     const command = posted.find((c): c is WorkerRun => c.type === 'run')!;
     expect(command.windowMasker).toEqual({ name: 'mg1655_u9.obinary', blob: file, key: JSON.stringify(['mg1655_u9.obinary', 5, 1_700_000_000_000]) });
     expect(command.windowMasker!.key).toBe(countsKey(request.windowMasker!));
-    const record = { name: 'mg1655_u9.obinary', size: 5, sha256: '1'.repeat(64), retained: true, loadMs: 0 };
+    const record = { name: 'mg1655_u9.obinary', size: 5, sha256: '1'.repeat(64), ends: '2'.repeat(64), retained: true, loadMs: 0 };
     worker.onmessage!({
       data: {
         type: 'done',
@@ -330,6 +331,22 @@ const counts3 = (name: string, bytes = 3, lastModified = 1): WorkerCounts => {
   return { name, blob, key: JSON.stringify([name, bytes, lastModified]) };
 };
 
+describe('countsEnds', () => {
+  const bytes = (length: number) => Uint8Array.from({ length }, (_, i) => i % 251);
+
+  it.each([0, 5, COUNTS_EDGE_BYTES, COUNTS_EDGE_BYTES + 1, 2 * COUNTS_EDGE_BYTES])('gives each byte of a file of %d once', async (length) => {
+    expect(await countsEnds(new Blob([bytes(length)]))).toEqual(bytes(length));
+  });
+
+  it('leaves out what is between the ends of a larger file', async () => {
+    const all = bytes(2 * COUNTS_EDGE_BYTES + 3);
+    const ends = await countsEnds(new Blob([all]));
+    expect(ends.length).toBe(2 * COUNTS_EDGE_BYTES);
+    expect(ends.subarray(0, COUNTS_EDGE_BYTES)).toEqual(all.subarray(0, COUNTS_EDGE_BYTES));
+    expect(ends.subarray(COUNTS_EDGE_BYTES)).toEqual(all.subarray(COUNTS_EDGE_BYTES + 3));
+  });
+});
+
 const discardSink = { postMessage: () => undefined };
 let runNumber = 0;
 function workerRun(program: string, windowMasker?: WorkerCounts): WorkerRun {
@@ -374,7 +391,7 @@ describe('the counts file in the Engine runtime', () => {
       'register subject',
     ]);
     expect(calls.indexOf('phase running')).toBeGreaterThan(calls.indexOf('register subject'));
-    expect(result.windowMasker).toMatchObject({ name: 'a.obinary', size: 3, sha256: 'sha101', retained: false });
+    expect(result.windowMasker).toMatchObject({ name: 'a.obinary', size: 3, sha256: 'sha101', ends: await sha256Hex(new Uint8Array(2 * COUNTS_EDGE_BYTES)), retained: false });
     expect(result.windowMasker!.loadMs).toBeGreaterThanOrEqual(0);
     // The result tells the gateway how many bytes of counts the instance holds (the renewal's mark allows for them).
     expect(result.countsBytes).toBe(3);
@@ -387,7 +404,7 @@ describe('the counts file in the Engine runtime', () => {
     calls.length = 0;
     const result = await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing);
     expect(calls.filter((call) => /^(begin|chunk|end|file release)/.test(call))).toEqual([]);
-    expect(result.windowMasker).toEqual({ name: 'a.obinary', size: 3, sha256: 'sha101', retained: true, loadMs: 0 });
+    expect(result.windowMasker).toEqual({ name: 'a.obinary', size: 3, sha256: 'sha101', ends: await sha256Hex(new Uint8Array(3)), retained: true, loadMs: 0 });
   });
 
   it('reads a file again whose name, size and time are those of the held one but whose bytes differ', async () => {

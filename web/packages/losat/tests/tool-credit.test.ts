@@ -117,8 +117,10 @@ describe('the posts of a tool run in the Engine worker', () => {
     posts.file({ number: 0, kind: 'bytes', offset: 0, bytes: new Uint8Array(1000) });
     posts.file({ number: 0, kind: 'truncate', length: 0 });
     posts.file({ number: 0, kind: 'end' });
+    posts.inputRead(40);
     expect(cell[0]).toBe(1120);
-    expect(posted.map((event) => event.type)).toEqual(['tool-chunk', 'tool-chunk', 'tool-file', 'tool-file', 'tool-file', 'tool-file']);
+    expect(posted.map((event) => event.type)).toEqual(['tool-chunk', 'tool-chunk', 'tool-file', 'tool-file', 'tool-file', 'tool-file', 'tool-input-read']);
+    expect(posted.at(-1)).toEqual({ type: 'tool-input-read', generation: 4, runId: 'r', percent: 40 });
     expect(posted[0]).toMatchObject({ generation: 4, runId: 'r', stream: 'stdout' });
     // The page counts the same bytes of the same frames when it takes them (the buffer survived the transfer there).
     expect(postedBytes({ number: 0, kind: 'bytes', offset: 0, bytes: new Uint8Array(1000) })).toBe(1000);

@@ -13,12 +13,13 @@ import { findReactors } from '../../build/reactors';
 import type { CandidateSource, ExtractOptions } from '../../src/application/candidates';
 import type { SequenceInput } from '../../src/application/coordinator';
 import { FastaWriter, randomLetters, seeded, type Lines, type ReaderKind } from './support/fasta-writer';
-import { reverseComplement, translate } from './support/genetic-code';
+import { coding, FRAMES, placed, reverseComplement, translate, type Frame } from './support/genetic-code';
 import { engineSession } from './support/node-engine';
 
 const LF: Lines = { width: 60, eol: '\n' };
 /** Every way that a file may lay out its letters, but for a lone CR. */
 const NOISY: Lines = { width: [40, 90], eol: '\r\n', noise: true };
+const AMINO_ACIDS = 'ACDEFGHIKLMNPQRSTVWY';
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /** The records of a file, as the test writes them: title and letters. */
@@ -123,9 +124,11 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
 
   /** What the checks of a run saw. */
   interface Seen {
-    readonly ends: Set<'left' | 'right' | 'both'>;
+    /** Where the record cut the flanks of an HSP. */
+    readonly ends: Record<InputRole, Set<'none' | 'left' | 'right' | 'both'>>;
     readonly strands: Record<InputRole, Set<string>>;
-    readonly frames: Record<InputRole, Set<number>>;
+    /** The frames of the HSPs of 40 aligned letters or more, "query/subject": short ones are chance. */
+    readonly frames: Set<string>;
     gaps: number;
   }
 
@@ -133,7 +136,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
     const { program, hsps, rows, letters, codes } = run;
     expect(hsps.length).toBeGreaterThan(0);
     expect(rows.map(({ query, subject }) => [query.start, query.end, subject.start, subject.end])).toEqual(hsps.map((hsp) => [hsp.q_start, hsp.q_end, hsp.s_start, hsp.s_end]));
-    const seen: Seen = { ends: new Set(), strands: { query: new Set(), subject: new Set() }, frames: { query: new Set(), subject: new Set() }, gaps: 0 };
+    const seen: Seen = { ends: { query: new Set(), subject: new Set() }, strands: { query: new Set(), subject: new Set() }, frames: new Set(rows.filter(({ query }) => query.aligned.length >= 40).map(({ query, subject }) => `${query.frame}/${subject.frame}`)), gaps: 0 };
     for (const role of ['query', 'subject'] as const) {
       const sides = rows.map((row) => row[role]);
       const position = (i: number) => (role === 'query' ? hsps[i]!.q_idx : hsps[i]!.s_idx);
@@ -147,14 +150,14 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
         const got = hits[i]!.letters;
         same(got, written(i).slice(from - 1, to), where(i));
         expect(hits[i]!.header).toContain(`:${from}-${to} run=`);
-        expect(hits[i]!.header).toContain(` hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} `);
         const translated = TRANSLATED[program]!.includes(role);
         const minus = start > end;
+        const unit = program === 'blastn' || translated ? 'nt' : 'aa';
+        expect(hits[i]!.header).toContain(` length=${written(i).length} unit=${unit} hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} hit_strand=${minus ? 'minus' : 'plus'}`);
         expect(minus, where(i)).toBe(translated ? frame < 0 : program === 'blastn' && role === 'subject' && frame < 0);
         const turned = minus ? reverseComplement(got) : got;
         same(translated ? translate(turned, codes[role]) : turned, aligned.replaceAll('-', ''), `${where(i)} aligned`);
         seen.strands[role].add(minus ? 'minus' : 'plus');
-        seen.frames[role].add(frame);
         if (aligned.includes('-')) seen.gaps++;
       });
 
@@ -164,7 +167,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
         const length = written(i).length;
         same(flanked[i]!.letters, written(i).slice(Math.max(from, 1) - 1, to), `${where(i)} with flanks`);
         expect(flanked[i]!.header.match(/ requested=(.*)$/)?.[1]).toBe(from < 1 || to > length ? `${from}-${to}` : undefined);
-        if (from < 1 || to > length) seen.ends.add(from >= 1 ? 'right' : to <= length ? 'left' : 'both');
+        seen.ends[role].add(from < 1 ? (to > length ? 'both' : 'left') : to > length ? 'right' : 'none');
       });
 
       // One sequence for each record, at the place of its first HSP.
@@ -196,8 +199,143 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
     });
     const seen = await check(run);
     expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
-    expect(seen.ends).toEqual(new Set(['left', 'right', 'both']));
+    expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
+    expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
     expect(seen.gaps).toBeGreaterThan(1);
     expect(new Set(run.hsps.map((hsp) => hsp.s_idx))).toEqual(new Set([0, 1, 2, 3]));
   });
+
+  it('BLASTP: gaps, lower case, and several subjects of one query', async () => {
+    const random = seeded(102);
+    const protein = (length: number, lower = 0) => randomLetters(random, length, AMINO_ACIDS, lower);
+    const query = protein(600, 0.1);
+    const other = protein(80);
+    const middle = planted(protein(700), 200, without(query.slice(200, 360), 70, 2));
+    const early = planted(protein(500, 0.3), 3, query.slice(20, 120).toLowerCase());
+    const late = planted(protein(400), 330, query.slice(480, 540));
+    // Two regions of one query on one record, and a record that is shorter than the flanks.
+    const two = planted(planted(protein(900), 100, query.slice(100, 180)), 700, query.slice(400, 480));
+    const run = await search('blastp', {
+      query: fasta(2, [['p1 first', query], ['p2', other]], NOISY),
+      subject: fasta(2, [['late', late], ['early', early], ['two', two], ['middle', middle], ['short', other.slice(5, 70)]], NOISY, 2),
+    });
+    const seen = await check(run);
+    expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
+    expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
+    expect(seen.gaps).toBeGreaterThan(1);
+    expect(new Set(run.hsps.map((hsp) => hsp.s_idx))).toEqual(new Set([0, 1, 2, 3, 4]));
+  });
+
+  // A protein for each frame. A long record has each in its frame, with room for the flanks of the middle ones; a short one
+  // is one protein's codons from end to end, but for the letters that put them in the frame.
+  const proteins = (random: () => number) => FRAMES.map(() => randomLetters(random, 60, AMINO_ACIDS + 'WWWW'));
+  function longCoding(random: () => number, encoded: readonly string[], code: number, frameOf = (i: number) => FRAMES[i]!): string {
+    return encoded.reduce((letters, protein, i) => placed(letters, 20 + 260 * i, coding(random, protein, code), frameOf(i)), randomLetters(random, 1520, 'ACGT', 0.2));
+  }
+  const shortCoding = (random: () => number, protein: string, code: number, frame: Frame) => placed(randomLetters(random, 3 * protein.length + 2, 'ACGT'), 0, coding(random, protein, code), frame);
+
+  for (const code of [1, 4]) {
+    it(`BLASTX: every frame of the query, genetic code ${code}`, async () => {
+      const random = seeded(103 + code);
+      const encoded = proteins(random);
+      const run = await search(
+        'blastx',
+        {
+          query: fasta(1, [['long', longCoding(random, encoded, code)], ...FRAMES.map((frame, i) => [`short${frame}`, shortCoding(random, encoded[i]!, code, frame)] as const)], NOISY),
+          subject: fasta(
+            2,
+            encoded.map((protein, i) => [`s${i}`, i % 2 === 0 ? protein : planted(randomLetters(random, 400, AMINO_ACIDS), 150, without(protein, 30, 1))] as const),
+            NOISY,
+            2,
+          ),
+        },
+        [['-seg', 'no'], ...(code === 1 ? [] : [['-query_gencode', String(code)] as const])],
+      );
+      const seen = await check(run);
+      expect(seen.frames).toEqual(new Set(FRAMES.map((frame) => `${frame}/0`)));
+      expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
+      expect(seen.gaps).toBeGreaterThan(1);
+    });
+
+    it(`TBLASTN: every frame of the subject, genetic code ${code}`, async () => {
+      const random = seeded(113 + code);
+      const encoded = proteins(random);
+      const run = await search(
+        'tblastn',
+        {
+          query: fasta(2, encoded.map((protein, i) => [`q${i}`, i % 2 === 0 ? protein : planted(randomLetters(random, 400, AMINO_ACIDS), 150, without(protein, 30, 1))] as const), NOISY),
+          subject: fasta(1, [...FRAMES.map((frame, i) => [`short${frame}`, shortCoding(random, encoded[i]!, code, frame)] as const), ['long', longCoding(random, encoded, code)]], NOISY, 2),
+        },
+        [['-seg', 'no'], ...(code === 1 ? [] : [['-db_gencode', String(code)] as const])],
+      );
+      const seen = await check(run);
+      expect(seen.frames).toEqual(new Set(FRAMES.map((frame) => `0/${frame}`)));
+      expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
+      expect(seen.gaps).toBeGreaterThan(1);
+    });
+  }
+
+  for (const [query, subject] of [[1, 1], [4, 2]] as const) {
+    it(`TBLASTX: every pair of frames, genetic codes ${query} and ${subject}`, async () => {
+      const random = seeded(123 + query);
+      const encoded = proteins(random);
+      const run = await search(
+        'tblastx',
+        {
+          query: fasta(1, [['long', longCoding(random, encoded, query)], ['short', shortCoding(random, encoded[4]!, query, -2)]], NOISY),
+          subject: fasta(1, [...FRAMES.map((_, j) => [`s${j}`, longCoding(random, encoded, subject, (i) => FRAMES[(i + j) % 6]!)] as const), ['short', shortCoding(random, encoded[2]!, subject, 3)]], NOISY, 2),
+        },
+        [['-seg', 'no'], ['-query_gencode', String(query)], ['-db_gencode', String(subject)]],
+      );
+      const seen = await check(run);
+      for (const q of FRAMES) for (const s of FRAMES) expect(seen.frames).toContain(`${q}/${s}`);
+      expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
+      expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
+    });
+  }
+
+  it('BLASTP: U, O, J, B, Z, X and *', async () => {
+    const random = seeded(131);
+    const protein = (length: number) => randomLetters(random, length, AMINO_ACIDS);
+    const parts = Array.from({ length: 8 }, () => protein(20));
+    const shared = parts.map((part, i) => part + 'UOJBZX*'.charAt(i)).join('');
+    const run = await search('blastp', {
+      query: fasta(2, [['q', protein(30) + shared + protein(200)]], NOISY),
+      subject: fasta(2, [['odd', protein(200) + shared + protein(30)], ['plain', protein(20) + parts.join('A') + protein(20)]], NOISY, 2),
+    });
+    await check(run);
+    // One HSP on each record holds all of these letters, or what stands for them.
+    for (const s of [0, 1]) expect(run.rows.some(({ query }, i) => run.hsps[i]!.s_idx === s && /U.*O.*J.*B.*Z.*X.*\*/.test(query.aligned)), `record ${s}`).toBe(true);
+  });
+
+  // Codons with letters for several bases, and what each is translated to. The run of Q after them is one that the default
+  // -seg masks: an HSP with gaps goes through it, one of TBLASTX ends at it.
+  const CODONS: ReadonlyArray<readonly [codon: string, amino: string]> = [
+    ['RAY', 'B'], ['SAR', 'Z'], ['MTH', 'J'], ['NNN', 'X'], ['GCN', 'A'], ['MGR', 'R'], ['ATH', 'I'], ['TAR', '*'], ['WSS', 'X'],
+  ];
+  for (const program of ['blastx', 'tblastn', 'tblastx'] as const) {
+    it(`${program.toUpperCase()}: codons with letters for several bases, and the default -seg`, async () => {
+      const random = seeded(140);
+      const protein = (length: number) => randomLetters(random, length, AMINO_ACIDS);
+      const parts = [...CODONS, ''].map(() => protein(12));
+      const end = `QQQQQQQQQQQQAQQQQQQQ${protein(30)}`;
+      const nucleotides = (id: string, seed: number) => {
+        const codons = () => parts.map((part, i) => coding(random, part) + (CODONS[i]?.[0] ?? '')).join('') + coding(random, end);
+        const placedIn = (frame: Frame, at: number) => placed(randomLetters(random, 900, 'ACGT'), at, codons(), frame);
+        return fasta(1, [[`${id}1`, placedIn(2, 40)], [`${id}2`, placedIn(-3, 100)]], NOISY, seed);
+      };
+      const amino = fasta(2, [['protein', protein(40) + parts.map((part, i) => part + (CODONS[i]?.[1] ?? '')).join('') + end + protein(130)]], NOISY);
+      const run = await search(program, {
+        query: program === 'tblastn' ? amino : nucleotides('q', 1),
+        subject: program === 'blastx' ? amino : nucleotides('s', 2),
+      });
+      const seen = await check(run);
+      expect(seen.frames.size).toBeGreaterThan(1);
+      for (const role of TRANSLATED[program]!) {
+        const aligned = run.rows.map((row) => row[role].aligned.replaceAll('-', '')).join(' ');
+        for (const [i, [, letter]] of CODONS.entries()) expect(aligned).toContain(parts[i]!.slice(-3) + letter);
+        if (program !== 'tblastx') expect(aligned).toContain(end.slice(0, 25));
+      }
+    });
+  }
 });

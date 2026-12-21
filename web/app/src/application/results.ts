@@ -11,6 +11,7 @@ import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTab
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
 import { customOutfmt } from '../domain/output-format';
 import { translates } from '../domain/coordinates';
+import { foundQueries, hspLabel } from '../domain/extraction';
 import { programById, residueUnit } from '../domain/programs';
 import {
   buildResultIndex,
@@ -44,6 +45,7 @@ import {
 } from '../domain/verification';
 import type { RunStore } from '../ports/data';
 import type { AnyRunView, AppState, RunView, ToolRunView } from './coordinator';
+import type { CandidateRecord, CandidateRun, CandidateSource } from './candidates';
 import { failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
 import { Store } from './store';
 
@@ -595,6 +597,82 @@ export class ResultsBrowser {
       this.rows.set(row, fields);
     }
     return fields;
+  }
+
+  /**
+   * What the candidates take of HSPs of the loaded run (application/candidates.ts), without reading anything: their
+   * records as the results show them, their coordinates and their outfmt 6 rows. Throws for an HSP that it does not have.
+   */
+  candidateSources(ids: readonly HspId[]): readonly CandidateSource[] {
+    const { loaded } = this.state.get();
+    if (loaded === undefined) throw new Error('no run is shown, so it has no HSPs to take');
+    const { snapshot, record } = loaded.run;
+    const { table } = loaded.index;
+    const run: CandidateRun = {
+      runId: snapshot.runId,
+      number: snapshot.number,
+      ...(snapshot.title === undefined ? {} : { title: snapshot.title }),
+      program: snapshot.program,
+      ...(snapshot.database === undefined ? {} : { database: true }),
+      ...(snapshot.queryFile === undefined ? {} : { queryFile: snapshot.queryFile.flag }),
+    };
+    const inputs = { query: runInputRecords(loaded.run, 'query'), subject: runInputRecords(loaded.run, 'subject') };
+    const foundAs = foundQueries(inputs.query, record.shownIds);
+    // One object for each record, which its HSPs share (a subject of thousands of HSPs is one record).
+    const made = { query: new Map<number, CandidateRecord>(), subject: new Map<number, CandidateRecord>() };
+    const recordOf = (role: 'query' | 'subject', position: number, row: number): CandidateRecord => {
+      let found = made[role].get(position);
+      if (found === undefined) {
+        const own = inputs[role][position];
+        const unit = residueUnit(loaded.kinds[role]);
+        if (own === undefined) {
+          // The query of a PSSM or alignment file, and the subject of a database: as the outputs show them.
+          const length = role === 'query' ? table.queryLength[row]! : table.subjectLength[row]!;
+          found = { position, id: this.row(row, loaded)[role === 'query' ? 'qseqid' : 'sseqid'], length, unit };
+        } else {
+          const id = recordName(own.id, role, position, record.shownIds);
+          const query = role === 'subject' ? foundAs(position) : undefined;
+          found =
+            query === undefined
+              ? { position, id, length: own.length, unit }
+              : { position, id, length: subjectLength(own.length, position, record.shownIds), unit, foundAs: query };
+        }
+        made[role].set(position, found);
+      }
+      return found;
+    };
+    return ids.map((id) => {
+      const row = id.runId === snapshot.runId ? this.rowOf(loaded, id.qIdx, id.round, id.rank) : undefined;
+      if (row === undefined) throw new RangeError(`run ${snapshot.number} has no HSP ${hspLabel(id.qIdx, id.rank)}${id.round === 0 ? '' : ` in round ${id.round}`}`);
+      return {
+        id: { runId: id.runId, qIdx: id.qIdx, round: id.round, rank: id.rank },
+        index: table.index[row]!,
+        run,
+        query: recordOf('query', table.qIdx[row]!, row),
+        subject: recordOf('subject', table.sIdx[row]!, row),
+        coordinates: {
+          q_start: table.qStart[row]!,
+          q_end: table.qEnd[row]!,
+          s_start: table.sStart[row]!,
+          s_end: table.sEnd[row]!,
+          query_frame: frame(table.queryFrame, row) ?? null,
+          subject_frame: frame(table.subjectFrame, row) ?? null,
+        },
+        row: this.row(row, loaded),
+      };
+    });
+  }
+
+  /**
+   * Every HSP of a subject in the selected query and round, in the engine's order, whatever the view filters show: a
+   * subject taken as candidates is taken whole. None for a subject without HSPs there.
+   */
+  hspIdsOfSubject(sIdx: number): readonly HspId[] {
+    const { loaded, qIdx, round } = this.state.get();
+    if (loaded === undefined || qIdx === undefined) return [];
+    const { table } = loaded.index;
+    const subject = queryRound(loaded.index.queries.get(qIdx), round)?.subjects.find((each) => each.sIdx === sIdx);
+    return (subject?.rows ?? []).map((row) => ({ runId: loaded.run.snapshot.runId, qIdx, round: table.round[row]!, rank: table.rank[row]! }));
   }
 
   /**

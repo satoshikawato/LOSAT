@@ -1855,6 +1855,12 @@ pre.output {
   padding: 0 0 16px;
 }
 
+/* A new run scrolls to this heading (ResultsPanel.vue, showHeading). It stops below the window's edge, within the heading's own
+   margin: Chromium and WebKit round the scroll to a whole pixel, which cut a heading at a part of a pixel at the edge itself. */
+.results > h2 {
+  scroll-margin-top: 8px;
+}
+
 /* The results' groups: the header block, Filter Results, the sections of Hits and the other views. */
 .results-summary,
 .result-filters,
@@ -2378,7 +2384,6 @@ pre.subject-heading {
 .range-block {
   border-top: 1px solid var(--border);
   padding: 8px 0 4px;
-  scroll-margin-top: 8px;
 }
 
 .range-block.selected {
@@ -2394,9 +2399,11 @@ pre.subject-heading {
   gap: 4px 16px;
 }
 
+/* The Range that is moved to stops at its block's upper line (AlignmentsView.vue, reveal). */
 .range-label {
   margin: 0;
   font-size: 0.95em;
+  scroll-margin-top: 8px;
 }
 
 .range-buttons {

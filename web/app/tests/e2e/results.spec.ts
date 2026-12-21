@@ -2532,6 +2532,32 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await expect(byOrder(509)).toBeInViewport();
 });
 
+// Under load, the last step of the test below failed now and then in WebKit with "viewport ratio 0.98" (line WPUB, 2026-12-21).
+test('"Run LOSAT" shows the results\' heading whole where it lies at a part of a pixel', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const c = PROGRAM_CASES.find((programCase) => programCase.id === 'tblastx')!;
+  await program(page, c.id);
+  await openFiles(page, 'query', [{ name: basename(c.query), text: fasta(c.query) }]);
+  await openFiles(page, 'subject', [{ name: basename(c.subject), text: fasta(c.subject) }]);
+  const heading = page.getByTestId('results-heading');
+  for (const [i, part] of [0, 0.25, 0.5, 0.75].entries()) {
+    await page.getByTestId('tab-search').click();
+    // The page stays taller than the window, so that the end of the page does not move the heading down.
+    await page.evaluate((part) => {
+      document.body.style.minHeight = '3000px';
+      document.body.style.paddingTop = `${part}px`;
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    }, part);
+    await submit(page);
+    await expect(heading).toBeFocused();
+    await waitStatus(page, i + 1, 'completed');
+    const { top } = (await heading.evaluate((element) => element.getBoundingClientRect().toJSON())) as { top: number };
+    expect(top, `the heading's distance from the window's top, ${part} px lower`).toBeGreaterThanOrEqual(0);
+    expect(top).toBeLessThan(12);
+    await expect(heading).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // A translated search (frames) of files with long names: the run's label in the run picker is long.

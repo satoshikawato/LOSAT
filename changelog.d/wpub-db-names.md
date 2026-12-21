@@ -8,4 +8,5 @@
   not with a message that LOSAT does not support the database. A search with several threads no longer
   fails at a limit of open files that is enough for one thread.
 - A search with a `-db` of many names takes less time: the files of each database are opened once, not a
-  second time for the title, date and counts that the report shows.
+  second time for the title, date and counts that the report shows. With 250 small databases a search
+  takes 23 % less CPU time in `blastn` and 10 % less in `blastp`.

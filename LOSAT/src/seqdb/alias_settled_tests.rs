@@ -1,9 +1,10 @@
 //! Tests of `normalize_path_settled`: a settled result is one that `normalize_path` gives back
 //! unchanged, which lets `Resolver::normal_name` take the volumes in the directory of a resolved
-//! name without normalising that directory a second time (`resolve_in_recording`).
+//! name without normalising that directory a second time (`resolve_in_recording`), and read only
+//! the components below it of a directory under it (`normalize_path_under`).
 
 #[cfg(unix)]
-use super::{normalize_path, normalize_path_settled};
+use super::{normalize_path, normalize_path_settled, normalize_path_under};
 
 /// The bytes of `path`, as the resolution holds a path.
 #[cfg(unix)]
@@ -76,4 +77,51 @@ fn a_result_at_the_link_depth_limit_is_not_settled() {
         normalize_path(&normal),
         [bytes(&root), b"/real/sub".to_vec()].concat()
     );
+}
+
+/// A path under a settled directory: `normalize_path_under` gives what `normalize_path` gives of
+/// the whole path, settled or not, for links below the directory, `..` that leaves it, separators
+/// doubled or at the end, nothing below it, and a chain of links past the depth limit (the count
+/// starts below the directory as it starts in the whole path).
+#[cfg(unix)]
+#[test]
+fn a_path_under_a_settled_directory_normalises_as_the_whole_path() {
+    use std::os::unix::fs::symlink;
+    let dir = crate::utils::test_dir::TempDir::unique("alias-under");
+    let root = dir.canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("real/sub")).unwrap();
+    symlink(root.join("real"), root.join("abs")).unwrap();
+    symlink("real", root.join("rel")).unwrap();
+    symlink("rel", root.join("chain")).unwrap();
+    symlink("../real/sub", root.join("real/up")).unwrap();
+    const LINKS: usize = 1_100;
+    for i in 0..LINKS {
+        symlink(format!("l{}", i + 1), root.join(format!("l{i}"))).unwrap();
+    }
+    symlink("real", root.join(format!("l{LINKS}"))).unwrap();
+    let settled = bytes(&root);
+    assert_eq!(normalize_path_settled(&settled), (settled.clone(), true));
+    for rest in [
+        "abs/sub",
+        "rel/./sub/",
+        "chain/up",
+        "chain/../rel/sub",
+        "nothing/../rel",
+        "abs/nothing/x",
+        "real/sub/../..",
+        "../x",
+        "../../..",
+        "/abs",
+        "real//sub",
+        "",
+        "/",
+        "l0/sub",
+    ] {
+        let whole = [settled.as_slice(), b"/", rest.as_bytes()].concat();
+        assert_eq!(
+            normalize_path_under(&settled, rest.as_bytes()),
+            normalize_path_settled(&whole),
+            "{rest}"
+        );
+    }
 }

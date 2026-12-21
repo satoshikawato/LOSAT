@@ -322,11 +322,6 @@ fn normalize_path_settled(path: &[u8]) -> (Vec<u8>, bool) {
     let disk_separator = b':';
     let has_disk = |piece: &[u8]| piece.contains(&disk_separator);
 
-    let mut head: Vec<Vec<u8>> = Vec::new();
-    let mut tail: VecDeque<Vec<u8>> = VecDeque::new();
-    let mut link_depth = 0;
-    let mut follow_links = true;
-
     let mut current = if windows && has_disk(path) {
         path.to_vec()
     } else {
@@ -342,6 +337,37 @@ fn normalize_path_settled(path: &[u8]) -> (Vec<u8>, bool) {
             }
         }
     }
+    follow_pieces(Vec::new(), VecDeque::new(), current)
+}
+
+/// [`normalize_path`] of `settled`, a settled result that is neither `.` nor the root, followed by
+/// a separator and `rest` (as settled as [`normalize_path_settled`] says). The components of
+/// `settled` are taken as they are: a first pass over them would read each as no link and keep
+/// it, with no link followed, so only those of `rest` are read.
+fn normalize_path_under(settled: &[u8], rest: &[u8]) -> (Vec<u8>, bool) {
+    let split = |path: &[u8]| -> Vec<Vec<u8>> {
+        path.split(|&byte| byte == SEPARATOR)
+            .map(<[u8]>::to_vec)
+            .collect()
+    };
+    let head = split(settled);
+    let tail = split(delete_trailing_path_separator(rest)).into();
+    follow_pieces(head, tail, Vec::new())
+}
+
+/// The steps of [`normalize_path_settled`] from the components `head` already taken, the
+/// components `tail` still to take and the path `current` to split before them.
+fn follow_pieces(
+    mut head: Vec<Vec<u8>>,
+    mut tail: VecDeque<Vec<u8>>,
+    mut current: Vec<u8>,
+) -> (Vec<u8>, bool) {
+    let windows = cfg!(windows);
+    let sep = SEPARATOR;
+    let disk_separator = b':';
+    let has_disk = |piece: &[u8]| piece.contains(&disk_separator);
+    let mut link_depth = 0;
+    let mut follow_links = true;
 
     while !current.is_empty() || !tail.is_empty() {
         if !current.is_empty() {
@@ -1386,7 +1412,9 @@ struct Resolver<'a, 'r> {
     written: Option<&'a WrittenAlias<'a>>,
     /// A directory that [`normalize_path`] gives back unchanged ([`normalize_path_settled`]): the
     /// normalised directory of the name being expanded (`resolve_in_recording`), so that
-    /// `normal_name` takes the volumes there without normalising the directory a second time.
+    /// `normal_name` takes the volumes there without normalising the directory a second time,
+    /// and reads only the components below it of a volume in a directory under it
+    /// ([`normalize_path_under`]).
     settled_dir: Option<Vec<u8>>,
 }
 
@@ -1482,6 +1510,15 @@ impl Resolver<'_, '_> {
         let dir = dir_name(base);
         let mut name = match &self.settled_dir {
             Some(settled) if settled.as_slice() == dir => dir.to_vec(),
+            Some(settled)
+                if settled.as_slice() != b"."
+                    && settled.as_slice() != [SEPARATOR]
+                    && dir.len() > settled.len()
+                    && dir.starts_with(settled)
+                    && dir[settled.len()] == SEPARATOR =>
+            {
+                normalize_path_under(settled, &dir[settled.len() + 1..]).0
+            }
             _ => normalize_path(dir),
         };
         name.push(SEPARATOR);

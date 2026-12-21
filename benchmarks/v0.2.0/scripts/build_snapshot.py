@@ -2540,8 +2540,8 @@ def make_generation_row(
 
 def build_generations_tier1(core: dict[tuple[str, int], CoreArms], label: str) -> list[dict[str, object]]:
     """generations.tsv from Suite G2: v0.1.0 and LOSAT ran -subject. BLAST+ is plotted with -db (ncbi_db): with -subject
-    it runs blastn, megablast and blastp on one thread, and tblastx is another search (GENERATION_PARITY_ARM); those
-    times are kept as ncbi_subj_* (MAN DECISIONS 60)."""
+    it runs all four modes on one thread, and tblastx is another search besides (GENERATION_PARITY_ARM); those times are
+    kept as ncbi_subj_* (MAN DECISIONS 60)."""
     rows: list[dict[str, object]] = []
     for mode in (m for m in V22_MODE_ORDER if m in GENERATION_MODES):
         case = f"G2_{MODE_SPEC[mode][1]}"

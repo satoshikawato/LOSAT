@@ -200,10 +200,7 @@ export function createApp(options: AppOptions = {}): App {
     checkStored: () => data.checkStoredResults(),
     now: () => Date.now(),
   });
-  const selfTest = new SelfTest({
-    coordinator,
-    load: () => import('./self-test-parts').then((parts) => parts.makeSelfTestRun(engine, data)),
-  });
+  const selfTest = new SelfTest(() => import('./self-test-parts').then((parts) => parts.makeSelfTestRun({ coordinator, engine, data })));
   return {
     coordinator,
     draft,

@@ -11,9 +11,12 @@ import { NCBI_BLAST_VERSION, SMALL_EXAMPLE_DIGESTS } from '../domain/small-examp
 import { smallExampleSearches, type SmallExampleSearch } from '../domain/small-examples';
 import type { DataGateway } from '../ports/data';
 import { failureSentence } from './availability';
-import type { SelfTestCase, SelfTestOutcome, SelfTestRun } from './self-test';
+import type { Coordinator } from './coordinator';
+import type { SelfTestCase, SelfTestOutcome, SelfTestRun, SelfTestState } from './self-test';
+import type { Store } from './store';
 
 export interface SelfTestParts {
+  readonly coordinator: Pick<Coordinator, 'withEngine'>;
   readonly engine: Pick<EngineGateway, 'run' | 'cancel'>;
   readonly data: Pick<DataGateway, 'addSource' | 'indexSource' | 'buildRunInput' | 'dropSource'>;
   /** The threads of each example's searches, in order. */
@@ -32,28 +35,32 @@ export const selfTestRun =
   async (state, stop) => {
     if (parts.unavailable !== undefined) {
       state.set({ status: 'finished', cases: [], summary: parts.unavailable });
-      return;
+      return undefined;
     }
-    const plan = smallExampleSearches().flatMap((search) => parts.threads.map((threads) => ({ search, threads })));
-    let cases: readonly SelfTestCase[] = plan.map(({ search, threads }) => ({ program: search.program, threads, state: 'waiting' }));
-    const change = (index: number, to: Partial<SelfTestCase>): void => {
-      cases = cases.map((entry, at) => (at === index ? { ...entry, ...to } : entry));
-      state.set({ status: 'running', cases });
-    };
-    for (const [index, { search, threads }] of plan.entries()) {
-      const startedAt = parts.now();
-      if (!stop.aborted) change(index, { state: 'running' });
-      let ended: Partial<SelfTestCase>;
-      try {
-        ended = await runCase(parts, search, threads, stop);
-      } catch (error) {
-        // A stop that is no Cancel is the end of the Data worker, without which no search runs.
-        ended = cancelled(stop) ? { state: 'cancelled' } : { outcome: { kind: 'failed', message: failureSentence(error) } };
-      }
-      change(index, ended.state === 'cancelled' ? ended : { ...ended, state: 'done', ms: parts.now() - startedAt });
-    }
-    state.set({ status: 'finished', cases, summary: summaryOf(cases) });
+    return (await parts.coordinator.withEngine(stop, () => runCases(parts, state, stop.signal))) ? undefined : 'in-use';
   };
+
+async function runCases(parts: SelfTestParts, state: Store<SelfTestState>, stop: AbortSignal): Promise<void> {
+  const plan = smallExampleSearches().flatMap((search) => parts.threads.map((threads) => ({ search, threads })));
+  let cases: readonly SelfTestCase[] = plan.map(({ search, threads }) => ({ program: search.program, threads, state: 'waiting' }));
+  const change = (index: number, to: Partial<SelfTestCase>): void => {
+    cases = cases.map((entry, at) => (at === index ? { ...entry, ...to } : entry));
+    state.set({ status: 'running', cases });
+  };
+  for (const [index, { search, threads }] of plan.entries()) {
+    const startedAt = parts.now();
+    if (!stop.aborted) change(index, { state: 'running' });
+    let ended: Partial<SelfTestCase>;
+    try {
+      ended = await runCase(parts, search, threads, stop);
+    } catch (error) {
+      // A stop that is no Cancel is the end of the Data worker, without which no search runs.
+      ended = cancelled(stop) ? { state: 'cancelled' } : { outcome: { kind: 'failed', message: failureSentence(error) } };
+    }
+    change(index, ended.state === 'cancelled' ? ended : { ...ended, state: 'done', ms: parts.now() - startedAt });
+  }
+  state.set({ status: 'finished', cases, summary: summaryOf(cases) });
+}
 
 const cancelled = (stop: AbortSignal): boolean => stop.aborted && failureName(stop.reason) === 'AbortError';
 
@@ -143,7 +150,7 @@ function summaryOf(cases: readonly SelfTestCase[]): string {
   const sentences = ended < cases.length ? [`The self-test was cancelled after ${ended} of ${searches(cases.length)}.`] : [];
   if (ended > 0) {
     const counts = [
-      same === ended ? `All ${searches(ended)} gave the outputs of ${NCBI_BLAST}` : `${same} of ${searches(ended)} gave the outputs of ${NCBI_BLAST}`,
+      same === ended && ended > 1 ? `All ${searches(ended)} gave the outputs of ${NCBI_BLAST}` : `${same} of ${searches(ended)} gave the outputs of ${NCBI_BLAST}`,
       ...(different === 0 ? [] : [`${different} gave other outputs`]),
       ...(failed === 0 ? [] : [`${failed} failed`]),
     ];

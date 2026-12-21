@@ -6,10 +6,9 @@ import { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, sha256Hex } from 'losat';
 import type { SelfTestRun } from './application/self-test';
 import { FAKE_ENGINE, selfTestRun, type SelfTestParts } from './application/self-test-run';
 
-export function makeSelfTestRun(engine: SelfTestParts['engine'], data: SelfTestParts['data']): SelfTestRun {
+export function makeSelfTestRun(parts: Pick<SelfTestParts, 'coordinator' | 'engine' | 'data'>): SelfTestRun {
   return selfTestRun({
-    engine,
-    data,
+    ...parts,
     // The threads that Auto gives a large search here (the examples are so small that Auto itself takes one), and one.
     threads: [...new Set([chooseThreads('auto', AUTO_MANY_THREADS_FROM_BYTES, navigator.hardwareConcurrency), 1])],
     digest: sha256Hex,

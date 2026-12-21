@@ -2,8 +2,9 @@
 // it is used. Chromium and WebKit then refuse to read it; Firefox reads the file as it is now, a part of it cut at the size
 // that it had when it was chosen. The rule for a search's FASTA inputs, its lists, PSSM and alignment, and for "Make database" is
 // the same in each browser: they use what the page read of the file, or the whole file as it is now where the page read none of
-// it, else they stop with `changedFileMessage`. The files of a database (`-db`), a counts file of WindowMasker and the files of
-// the Tools pages are given to the engine as the browser gives them.
+// it, else they stop with `changedFileMessage`. The files of a database (`-db`), a FASTA file too large to search that "Make
+// database" reads (`DraftSource.tooLarge`: the page keeps none of its bytes), a counts file of WindowMasker and the files of the
+// Tools pages are given to the engine as the browser gives them.
 //
 // A FASTA file is told apart by the digests of its blocks (`FileAsRead`). When "Run LOSAT" or "Make database" uses it again, the
 // form reads its first block, and the rest is read beside the run, whose results are kept only after that (coordinator.ts):

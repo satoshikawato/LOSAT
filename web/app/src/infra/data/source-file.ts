@@ -142,7 +142,8 @@ export class SourceFile {
           }
         }
       }
-      if (filled > 0 || index * this.blockBytes < this.size) throw this.changed();
+      // The stream ended in a block or where one starts: a shorter file.
+      if (index * this.blockBytes < this.size) throw this.changed();
     } finally {
       await reader.cancel().catch(() => undefined);
     }

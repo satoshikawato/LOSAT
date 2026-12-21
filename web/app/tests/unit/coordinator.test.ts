@@ -2176,7 +2176,7 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
     engine.finish(first);
     await waitFor(coordinator, first, 'completed');
     expect(checks).toEqual([]);
-    return { coordinator, data, engine, file, sourceId, one, run, checks, held };
+    return { coordinator, data, engine, file, sourceId, subject, one, run, checks, held };
   }
   const gate = () => {
     let open!: () => void;
@@ -2219,6 +2219,22 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
       engine.finish(again);
       await waitFor(coordinator, again, 'completed');
     }
+  });
+
+  it('lets go of the input that it kept when the first block of its file changed', async () => {
+    const { coordinator, data, engine, file, subject, one, run } = await searched();
+    const spy = vi.spyOn(data, 'buildRunInput');
+    // The query is pasted text, whose input is built for each search.
+    const built = () => spy.mock.calls.filter(([revisionIds]) => revisionIds.join() === subject).length;
+    file.now = FASTA.replace('>s1', '>x1');
+    expect(await coordinator.enqueue(one)).toMatchObject({ ok: false, message: `Subject FASTA: ${CHANGED}` });
+    expect(built()).toBe(0);
+    // The edit undone: the input is built again of the file.
+    file.now = FASTA;
+    const again = await run();
+    expect(built()).toBe(1);
+    engine.finish(again);
+    await waitFor(coordinator, again, 'completed');
   });
 
   it('keeps nothing that the search made or left when the file turns out changed after the search ended', async () => {
@@ -2286,12 +2302,14 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
       const engine: EngineGateway & Partial<ToolPort> = new FakeEngine();
       const given: (readonly DirectoryFile[] | undefined)[] = [];
       let end!: { resolve: (status: number) => void; reject: (error: Error) => void };
+      let signal: AbortSignal | undefined;
       engine.validateTool = (_, options) => {
         given.push(options?.directory);
         return validate();
       };
       engine.runTool = async (_, options = {}) => {
         given.push(options.directory);
+        signal = options.signal;
         const ended = new Promise<number>((resolve, reject) => (end = { resolve, reject }));
         options.onStart?.();
         await options.sinks?.onStdout?.(new TextEncoder().encode('Adding sequences\n'));
@@ -2322,7 +2340,7 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
         directory: [{ name: 's.fa', file: asRead.file, asRead, origin: { kind: 'picked' } }],
       });
       const view = () => coordinator.state.get().runs.find((run) => run.snapshot.runId === queued.runId)!;
-      return { coordinator, file, asRead, queued, view, given, open, ended: () => end };
+      return { coordinator, file, asRead, queued, view, given, open, ended: () => end, signal: () => signal };
     }
 
     it('gives the engine what the page read of the file, and has no result before the whole file is read again', async () => {
@@ -2350,6 +2368,18 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
       expect(view().record).toMatchObject({ error: CHANGED });
       expect(view().record).not.toHaveProperty('stdout');
       await expect(coordinator.readToolOutputPreview(runId, 'stdout', 10)).rejects.toThrow('the run has no outputs');
+    });
+
+    it('stops makeblastdb at once when the file turns out changed while it runs', async () => {
+      const { coordinator, file, queued, view, open, signal } = await made();
+      const runId = queued.runId!;
+      await waitFor(coordinator, runId, 'running');
+      expect(signal()?.aborted).toBe(false);
+      file.now = FASTA.replace('GGCC', 'TTTT');
+      open();
+      await waitFor(coordinator, runId, 'failed');
+      expect(view().record).toMatchObject({ error: CHANGED });
+      expect(signal()?.aborted).toBe(true);
     });
 
     it("says the sentence for the engine's refusal of a block, at its start and in its run", async () => {

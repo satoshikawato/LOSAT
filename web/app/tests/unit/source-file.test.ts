@@ -110,10 +110,21 @@ describe.each([
     const file = new DiskFile(OLD, 'q.fa');
     const { sourceId } = await data.addSource(file);
     const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
+    const asRead = await data.givenFile(sourceId);
     file.refuse = 'all';
     await expect(data.buildRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
     await expect(data.checkRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
     await expect(data.givenFile(sourceId)).rejects.toBeInstanceOf(ChangedFileError);
+    // Beside the run, where the whole file is read as a stream.
+    await expect(data.checkFiles([asRead])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+  });
+
+  it('is changed where it was cut after it was chosen, before its first reading', async () => {
+    const data = service(blockBytes);
+    const file = new DiskFile(OLD, 'q.fa');
+    const { sourceId } = await data.addSource(file);
+    file.now = OLD.slice(0, 10);
+    await expect(data.indexSource(sourceId, NUCLEOTIDE)).rejects.toThrow(changedFileMessage('q.fa', 'card'));
   });
 
   it("gives the browser's reason and the size where it reads the file only in parts", async () => {
@@ -304,6 +315,113 @@ it('a large file is read one block ahead of its reader', async () => {
     expect(starts).toEqual([0, 10, 20].slice(0, seen.length + 1));
   }
   expect([seen.join(''), read]).toEqual([OLD, [10, 20, OLD.length]]);
+});
+
+it('a reader that stops leaves the failure of the block read ahead to nobody', async () => {
+  const file = new DiskFile(OLD, 'q.fa');
+  const asRead = await new SourceFile(file, 5, true).asRead();
+  // The second block (bytes 5 to 9) changes: it fails while the reader, which took the first one, has stopped.
+  file.now = OLD.replace('ACGTACGT', 'ACGTTCGT');
+  const unhandled: unknown[] = [];
+  const note = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    for await (const block of SourceFile.of(asRead).blocks()) {
+      expect(decoder.decode(block)).toBe(OLD.slice(0, 5));
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    process.off('unhandledRejection', note);
+  }
+  expect(unhandled).toEqual([]);
+});
+
+describe('the records that are kept of a file (record a: bytes 0 to 11, b: 12 to 19, c: 20 to 27)', () => {
+  async function kept(excluded: readonly number[], blockBytes = 5) {
+    const data = service(blockBytes);
+    const file = new DiskFile(OLD, 'q.fa');
+    const { sourceId } = await data.addSource(file);
+    const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
+    return { data, file, revisionId: (await data.reviseDataset(revisionId, excluded)).revisionId };
+  }
+
+  it('are checked at the press by the first block that holds them (blocks of 5 bytes)', async () => {
+    const { data, file, revisionId } = await kept([0]);
+    // The first block holds only record a, which the run input does not hold.
+    file.now = OLD.replace('>a', '>x');
+    await recheck(data, [revisionId]);
+    // Record b starts in the third block.
+    file.now = OLD.replace('>b', '>x');
+    await expect(data.checkRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+  });
+
+  it('where none is kept, the file is not read', async () => {
+    const { data, file, revisionId } = await kept([0, 1, 2]);
+    file.refuse = 'all';
+    expect(await data.checkRunInput([revisionId])).toEqual([]);
+  });
+
+  it('read each block that they touch once, where two of them share it', async () => {
+    // In blocks of 8, b and c share the third block (bytes 16 to 23).
+    const { data, file, revisionId } = await kept([0], 8);
+    let reads = 0;
+    const slice = file.slice.bind(file);
+    file.slice = (start, end) => {
+      reads++;
+      return slice(start, end);
+    };
+    const counted = async <T>(read: () => Promise<T>): Promise<[T, number]> => {
+      reads = 0;
+      const value = await read();
+      return [value, reads];
+    };
+    const [input, built] = await counted(() => data.buildRunInput([revisionId]));
+    expect([decoder.decode(input.bytes), built]).toEqual(['>b\nGGCC\n>c\nTTTT\n', 3]);
+    const [rest, pressed] = await counted(() => data.checkRunInput([revisionId]));
+    expect(pressed).toBe(1);
+    expect((await counted(() => data.checkFiles(rest)))[1]).toBe(3);
+  });
+});
+
+it('is changed where it now ends at the end of a block', async () => {
+  const data = service(5);
+  const file = new DiskFile(OLD, 'q.fa');
+  const { sourceId } = await data.addSource(file);
+  await data.indexSource(sourceId, NUCLEOTIDE);
+  const asRead = await data.givenFile(sourceId);
+  for (const cut of [0, 5, 10, 25]) {
+    file.now = OLD.slice(0, cut);
+    await expect(data.checkFiles([asRead]), `${cut} bytes`).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+  }
+  file.now = OLD;
+  await data.checkFiles([asRead]);
+});
+
+it('stops reading the file as a stream at the first block that changed', async () => {
+  const file = new DiskFile(OLD, 'q.fa');
+  const asRead = await new SourceFile(file, 5, true).asRead();
+  file.now = OLD.replace('>a', '>x');
+  const bytes = new TextEncoder().encode(file.now);
+  let pulled = 0;
+  let cancelled = false;
+  // A stream that reads 7 bytes each time that it is asked for more.
+  file.stream = () =>
+    new ReadableStream<Uint8Array<ArrayBuffer>>(
+      {
+        pull: (controller) => {
+          const at = 7 * pulled++;
+          if (at >= bytes.length) return controller.close();
+          controller.enqueue(bytes.slice(at, at + 7));
+        },
+        cancel: () => {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+  await expect(SourceFile.of(asRead).unchanged()).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+  expect([pulled, cancelled]).toEqual([1, true]);
 });
 
 describe('currentFile', () => {

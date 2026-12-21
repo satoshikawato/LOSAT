@@ -35,6 +35,7 @@ fn emitted() -> BTreeMap<u32, Vec<u8>> {
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     streams
 }
 

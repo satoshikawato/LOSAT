@@ -5249,9 +5249,6 @@ impl BlastnReportInputs<'_> {
     }
 }
 
-/// The per-query and run-level data of the pairwise report.
-// Kept out of line: this runs only for outfmt 0 or hit records, and inlining it into the
-// shared post-processing makes every BLASTN run compile it in Wasm hosts.
 // The values of the description table of each subject of `hits`, the report's rows, for the
 // caller (`FormatObserver::subject_scores`).
 #[cold]
@@ -5286,6 +5283,9 @@ fn blastn_subject_scores(
     )
 }
 
+/// The per-query and run-level data of the pairwise report.
+// Kept out of line: this runs only for outfmt 0 or hit records, and inlining it into the
+// shared post-processing makes every BLASTN run compile it in Wasm hosts.
 #[inline(never)]
 fn blastn_pairwise_report(
     report: &BlastnReportInputs<'_>,

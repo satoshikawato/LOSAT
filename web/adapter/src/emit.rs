@@ -58,6 +58,9 @@ pub const STREAM_ARCHIVE: u32 = 13;
 /// The letters of one record of a FASTA input (`letters_chunk`, `letters_end`; docs/web/abi_v2.md
 /// §4, §5, version 20), as the reader of the input stores them.
 pub const STREAM_LETTERS: u32 = 14;
+/// The values of NCBI's description table of each subject of the run's HSP records: JSON Lines, one
+/// object per query and subject (docs/web/abi_v2.md §5, version 21), after `STREAM_HITS`.
+pub const STREAM_SUBJECT_SCORES: u32 = 15;
 /// The frame kinds of `STREAM_TOOL_FILES`.
 pub const FRAME_BEGIN: u32 = 0;
 pub const FRAME_BYTES: u32 = 1;

@@ -13,7 +13,7 @@ fn hsp(
     PairwiseHit::from(Hit {
         identity: 100.0 * idents as f64 / length as f64,
         length,
-        mismatch: length - idents,
+        mismatch: (length - idents) as i64,
         gapopen: 0,
         q_start: query.0,
         q_end: query.1,

@@ -1075,13 +1075,6 @@ function sessionFilePrefix(token: string): string {
   return `tool-inputs/${token}`;
 }
 
-/**
- * The record table of a revision, made in one pass over the index scan's records: each record's fields
- * without its residue counts, and the kind that they suggest (`estimateKind`). Rejects a record table
- * whose offsets do not describe ordered records inside the source, and the offset of a reader's error
- * (`stop`) that is not after them inside the source. Only a first record without a defline starts its
- * sequence at its header offset (both 0).
- */
 /** What the engine reads of an input; a call that fails for want of memory rejects with InputTooLargeError. */
 async function withinMemory<T>(read: () => Promise<T>): Promise<T> {
   try {
@@ -1091,6 +1084,13 @@ async function withinMemory<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The record table of a revision, made in one pass over the index scan's records: each record's fields
+ * without its residue counts, and the kind that they suggest (`estimateKind`). Rejects a record table
+ * whose offsets do not describe ordered records inside the source, and the offset of a reader's error
+ * (`stop`) that is not after them inside the source. Only a first record without a defline starts its
+ * sequence at its header offset (both 0).
+ */
 function recordTable(records: readonly IndexedRecord[], size: number, stop: number | undefined): readonly DatasetRecord[] {
   const table: DatasetRecord[] = [];
   let previousEnd = 0;

@@ -1,5 +1,5 @@
 // build/reactors.ts: a site built with the engine carries none of the development build's fakes, and the code that
-// the page's first paint does not need (the Results tab, the four tools, the support table) loads in later chunks.
+// the page's first paint does not need (the Results tab, the four tools) loads in later chunks.
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import vue from '@vitejs/plugin-vue';
@@ -7,10 +7,9 @@ import { build, type Rollup } from 'vite';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { losatNotices } from '../../build/notices';
 import { losatEngine, reactorFile, type Reactors } from '../../build/reactors';
-import { losatVerification } from '../../build/verification';
 
 const APP_ROOT = resolve(import.meta.dirname, '../..');
-const LATER = ['ResultsPanel.vue', 'WindowMaskerPanel.vue', 'MaskingPanel.vue', 'MakeblastdbPanel.vue', 'FormatArchivePanel.vue', 'losat-verification'];
+const LATER = ['ResultsPanel.vue', 'WindowMaskerPanel.vue', 'MaskingPanel.vue', 'MakeblastdbPanel.vue', 'FormatArchivePanel.vue'];
 
 describe('a site built with the engine', () => {
   let built: Rollup.RollupOutput;
@@ -30,7 +29,7 @@ describe('a site built with the engine', () => {
         mode: 'production',
         configFile: false,
         logLevel: 'silent',
-        plugins: [vue(), losatEngine({ reactors }), losatVerification(), notices.site],
+        plugins: [vue(), losatEngine({ reactors }), notices.site],
         define: { __LOSAT_TEST_HOOKS__: 'false' },
         worker: { format: 'es', plugins: () => [losatEngine({ reactors, emit: false }), notices.worker()] },
         build: { target: 'es2022', modulePreload: { polyfill: false }, write: false },

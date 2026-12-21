@@ -17,7 +17,7 @@ import {
   type VNodeArrayChildren,
 } from 'vue';
 import { holdsResults, type Attention } from '../application/attention';
-import { withRemedy, type Availability, type PagePart } from '../application/availability';
+import { withRemedy, type Availability } from '../application/availability';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { SearchDraft } from '../application/draft';
@@ -80,7 +80,7 @@ const TOOL_TABS = [
  */
 function lazyPanel<T extends Component>(tab: MainTab, loader: () => Promise<{ default: T }>) {
   const label = [...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label;
-  const part: PagePart = { name: `The ${label} tab` };
+  const part = `The ${label} tab`;
   // The panel's place (its id, role and label, which the tab points to), with `content` only.
   const place = (content: () => VNodeArrayChildren) =>
     defineComponent({
@@ -426,15 +426,13 @@ const keep = (event: DragEvent) => {
   if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
 };
 /**
- * After the page's first paint, the code of the Results tab, of the tool panels and the table of supported option
- * sets loads, and the tool panels go into the page: the first code is smaller, and the first visit of a tab shows it
- * at once.
+ * After the page's first paint, the code of the Results tab and of the tool panels loads, and the tool panels go into
+ * the page: the first code is smaller, and the first visit of a tab shows it at once.
  */
 function warmUp(): void {
   if (unmounted) return;
   toolPanelsMounted.value = true;
   resultsLazy.load().catch(() => undefined);
-  props.results.preload();
 }
 onMounted(() => {
   requestAnimationFrame(() => setTimeout(warmUp, 0));

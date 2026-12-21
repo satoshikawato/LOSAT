@@ -40,6 +40,7 @@ import { inputPieces } from '../../../packages/losat/src/infra/engine-worker/inp
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
 import { warmUp, warmUpInputs } from '../../../packages/losat/src/infra/engine-worker/warm-up';
+import { settle } from './support/wait';
 
 // The runtime's calls of the warm-up are counted; the warm-up itself runs as it is.
 vi.mock('../../../packages/losat/src/infra/engine-worker/warm-up', async (importOriginal) => {
@@ -598,6 +599,47 @@ describe('ReactorAbi', () => {
     await open1!.cancel();
     expect(opened.map((instance) => instance.ended)).toEqual([[1, 2, 3], [1], [1], [1]]);
     await expect(open1!.push(new Uint8Array([1]))).rejects.toThrow('the inflation has ended');
+  });
+
+  it('runs at most 8 inflations at once: further files wait in their order until one ends, fails or is cancelled', async () => {
+    const { opened, open } = fakeInstances(1);
+    let failOpen = false;
+    const inflater = new ReactorInflater(
+      reopening(open),
+      async () => (failOpen ? Promise.reject(new Error('no memory for a new instance')) : open()),
+    );
+    const begun: string[] = [];
+    const ask = async (name: string) => {
+      const inflation = await inflater.open(name, () => undefined);
+      begun.push(name);
+      return inflation!;
+    };
+    const asked = Array.from({ length: 13 }, (_, i) => ask(`f${i}.fa.gz`));
+    await settle();
+    expect(begun).toEqual(['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'].map((name) => `${name}.fa.gz`));
+    // The shared instance and the 8 of the files.
+    expect(opened).toHaveLength(9);
+    // A plain name waits for nothing.
+    expect(await inflater.open('plain.fa', () => undefined)).toBeUndefined();
+    // f0 is on the instance that traps.
+    await expect((await asked[0]!).push(new Uint8Array([1]))).rejects.toThrow(EngineStoppedError);
+    await settle();
+    expect(begun.slice(8)).toEqual(['f8.fa.gz']);
+    await (await asked[0]!).cancel();
+    await (await asked[1]!).end();
+    await (await asked[2]!).cancel();
+    await (await asked[2]!).cancel();
+    await settle();
+    expect(begun.slice(8)).toEqual(['f8.fa.gz', 'f9.fa.gz', 'f10.fa.gz']);
+    // An instance that does not open leaves its place too.
+    failOpen = true;
+    await (await asked[3]!).end();
+    await expect(asked[11]).rejects.toThrow('no memory for a new instance');
+    await expect(asked[12]).rejects.toThrow('no memory for a new instance');
+    failOpen = false;
+    const last = await ask('last.fa.gz');
+    await expect((async () => (await asked[4]!).end())()).resolves.toBeUndefined();
+    await last.end();
   });
 
   it('stops the inflation of an instance that traps, ends none on it, and leaves the other inflations and the shared instance as they were', async () => {

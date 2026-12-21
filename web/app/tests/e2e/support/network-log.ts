@@ -3,8 +3,9 @@
 // Where the requests are read. Playwright's events do not report every kind of request in every browser (the head of
 // privacy.spec.ts says which), so there are three sources:
 // - `proxy`: the context goes through an HTTP proxy that the test starts (`NetworkLog.start`), localhost included. It
-//   passes a request for the site on to `vite preview` and keeps its method, URL, headers and whole body as they were on
-//   the wire; it refuses anything else, a tunnel (CONNECT: what https and WebSocket ask of a proxy) included.
+//   passes a request for the site on to `vite preview`, or to a site that the test serves (`serveFrom`), and keeps its
+//   method, URL, headers and whole body as they were on the wire, also when that site is down; it refuses anything else,
+//   a tunnel (CONNECT: what https and WebSocket ask of a proxy) included.
 // - `events`: Playwright's request and websocket events. A request to another site that a test expects is answered by a
 //   stand-in in the browser (`standIn`), so only the events see it, and none may reach the proxy.
 // - `policy`: the reports of the site's Content-Security-Policy, for the requests that it stops in the browser. They
@@ -37,10 +38,10 @@ const everyAddress: LookupFunction = (host, options, callback) => lookup(host, {
 /** The build that `vite preview` serves (playwright.config.ts builds it before the tests). */
 const DIST = join(REPOSITORY, 'web/app/dist');
 
-/** The paths that the served build has as files. `_headers` is the host's configuration, not a file of the site. */
-export function sitePaths(): ReadonlySet<string> {
-  const files = readdirSync(DIST, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
-  const paths = files.map((file) => `/${relative(DIST, join(file.parentPath, file.name)).split(sep).join('/')}`);
+/** The paths that a build (by default the served one) has as files. `_headers` is the host's configuration, not a file of the site. */
+export function sitePaths(dist = DIST): ReadonlySet<string> {
+  const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+  const paths = files.map((file) => `/${relative(dist, join(file.parentPath, file.name)).split(sep).join('/')}`);
   return new Set(paths.filter((path) => path !== '/_headers'));
 }
 
@@ -55,8 +56,8 @@ export function unseenApis(): string[] {
 /**
  * The names of the headers that the three browsers (Playwright 1.65) put on the requests of the site by themselves: those
  * that the tests of V-PRIV saw, no others. Any other name fails, Cookie and Referer (public/_headers: no-referrer) among
- * them. A test's context has no HTTP cache (`watch` routes its requests), so none asks whether a file has changed, but for
- * the service worker's script.
+ * them. A file that the browser has from the site it may ask for again with what the site said of it (`conditions`): its
+ * service worker's script, and in a context whose HTTP cache is on (`watch`) any file.
  */
 const BROWSER_HEADERS = new Set([
   'accept',
@@ -82,8 +83,7 @@ const BROWSER_HEADERS = new Set([
 
 /**
  * Those that they put on the request of the service worker's script only, with the values that they may have. After a visit
- * the browser asks by itself whether the script has changed: from the site or from the script, never from a page's address,
- * and with what the site said of the script that it has (`scriptConditions`).
+ * the browser asks by itself whether the script has changed: from the site or from the script, never from a page's address.
  */
 const SERVICE_WORKER_HEADERS: Readonly<Record<string, readonly string[]>> = {
   'service-worker': ['script'],
@@ -193,9 +193,13 @@ export class NetworkLog {
   private readonly standIns = new Map<string, Answer>();
   /** Files that the proxy serves at the site's address (the control test's workers). */
   private readonly extra = new Map<string, string>();
-  /** The site's ETag and date of the service worker's script: a browser that has it asks with them whether it has changed. */
-  private readonly scriptConditions = { 'if-none-match': [] as string[], 'if-modified-since': [] as string[] };
-  private readonly paths = sitePaths();
+  /** The ETag and date that the site gave each of its files: a browser that has a file asks with them whether it has changed. */
+  private readonly conditions = new Map<string, { readonly 'if-none-match': string[]; readonly 'if-modified-since': string[] }>();
+  /** Whether `watch` routes the requests of the context, which turns its HTTP cache off. */
+  private routed = true;
+  /** Where the proxy sends the requests for the site, and the files that the site has. */
+  private upstream = E2E_ORIGIN;
+  private paths = sitePaths();
   private readonly server: Server;
   private checked = 0;
   private placesChecked = 0;
@@ -222,14 +226,14 @@ export class NetworkLog {
       }
       const { pathname, search } = new URL(url);
       const onward = httpRequest(
-        `${E2E_ORIGIN}${pathname}${search}`,
+        `${this.upstream}${pathname}${search}`,
         { method: request.method, headers: endToEnd(request.rawHeaders), agent: false, lookup: everyAddress },
         (answer) => {
-          if (pathname === SERVICE_WORKER_PATH) {
-            const { etag, 'last-modified': modified } = answer.headers;
-            if (etag !== undefined) this.scriptConditions['if-none-match'].push(etag);
-            if (modified !== undefined) this.scriptConditions['if-modified-since'].push(modified);
-          }
+          const { etag, 'last-modified': modified } = answer.headers;
+          if (!this.conditions.has(pathname)) this.conditions.set(pathname, { 'if-none-match': [], 'if-modified-since': [] });
+          const said = this.conditions.get(pathname)!;
+          if (etag !== undefined) said['if-none-match'].push(etag);
+          if (modified !== undefined) said['if-modified-since'].push(modified);
           response.writeHead(answer.statusCode ?? 502, reporting(answer.rawHeaders));
           answer.pipe(response);
         },
@@ -265,8 +269,17 @@ export class NetworkLog {
     return { server: `http://127.0.0.1:${(this.server.address() as AddressInfo).port}` };
   }
 
-  /** Reads the events of `context`: its requests, its WebSockets, and what its pages put in their title, address and history. */
-  async watch(context: BrowserContext): Promise<void> {
+  /**
+   * Reads the events of `context`: its requests, its WebSockets, and what its pages put in their title, address and history.
+   * It routes the context's requests to other sites to their stand-ins, unless `routed` is false: in Chromium any route turns
+   * the HTTP cache off, so that every request of a page asks past it (cache mode `reload`), and the site's service worker
+   * then leaves all of them to the network (src/infra/service-worker/rules.ts). The routes of the service worker need it
+   * as a user's browser has it. Without a route no request to another site has a stand-in, and Chromium's events give the
+   * headers of a request as the page made it, a Referer that the site's policy then drops among them: check 1 then reads
+   * the headers of what leaves the browser from the proxy alone.
+   */
+  async watch(context: BrowserContext, routed = true): Promise<void> {
+    this.routed = routed;
     context.on('request', (request) => this.event(request));
     context.on('page', (page) => {
       page.on('websocket', (socket) => this.sent.push({ seenBy: 'events', method: 'WebSocket', url: socket.url(), headers: [], body: Buffer.alloc(0) }));
@@ -274,6 +287,7 @@ export class NetworkLog {
     });
     await context.exposeBinding('__privacyPlace', (_, text: string) => void this.places.push(text));
     await context.addInitScript(watchPlaces);
+    if (!routed) return;
     await context.route(
       (url) => /^https?:$/.test(url.protocol) && url.origin !== E2E_ORIGIN,
       async (route) => {
@@ -287,6 +301,15 @@ export class NetworkLog {
   /** From now on a request to exactly `url` is expected, and gets `answer`. */
   standIn(url: string, answer: Answer): void {
     this.standIns.set(url, answer);
+  }
+
+  /**
+   * From now on the requests for the site go to the site at `origin` that the test serves (support/site.ts), which can deploy
+   * another build or be down. The browser still sees them as the site's. A file of any of `builds` is a file of the site.
+   */
+  serveFrom(origin: string, builds: readonly string[]): void {
+    this.upstream = origin;
+    this.paths = new Set(builds.flatMap((build) => [...sitePaths(build)]));
   }
 
   /** Serves `code` as a script at `path` of the site. */
@@ -327,11 +350,13 @@ export class NetworkLog {
     if (request.method !== 'GET' && request.method !== 'HEAD') reasons.push(`its method is ${request.method}`);
     if (request.body.length > 0) reasons.push('it has a body');
     const asks = site ? undefined : this.standIns.get(request.url)?.asks;
-    const script: Readonly<Record<string, readonly string[]>> | undefined =
-      site && new URL(request.url).pathname === SERVICE_WORKER_PATH ? { ...SERVICE_WORKER_HEADERS, ...this.scriptConditions } : undefined;
+    const path = site ? new URL(request.url).pathname : undefined;
+    const file: Readonly<Record<string, readonly string[]>> | undefined =
+      path === undefined ? undefined : { ...(path === SERVICE_WORKER_PATH ? SERVICE_WORKER_HEADERS : {}), ...this.conditions.get(path) };
     const allowed = (name: string, value: string): boolean =>
-      BROWSER_HEADERS.has(name) || asks?.[name] === value || script?.[name]?.includes(value) === true;
-    const names = request.headers.filter(([name, value]) => !allowed(name.toLowerCase(), value)).map(([name]) => name.toLowerCase());
+      BROWSER_HEADERS.has(name) || asks?.[name] === value || file?.[name]?.includes(value) === true;
+    const sent = request.seenBy === 'events' && !this.routed ? [] : request.headers;
+    const names = sent.filter(([name, value]) => !allowed(name.toLowerCase(), value)).map(([name]) => name.toLowerCase());
     if (names.length > 0) reasons.push(`it has the header ${[...new Set(names)].join(', ')}`);
     return reasons.length === 0 ? [] : [{ check: 'allow-list', seenBy: request.seenBy, what: `${describe(request)}: ${reasons.join(', ')}` }];
   }

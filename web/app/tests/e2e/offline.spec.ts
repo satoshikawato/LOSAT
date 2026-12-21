@@ -21,6 +21,7 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, listen, spoken, type Spoken } from './support/live';
 import { navigate, reload } from './support/navigate';
+import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, releaseOf, update, workers } from './support/offline';
 import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
 import { openProfile, test as base } from './support/profile';
 import { buildNextRelease, buildWithoutRelease, buildWithOtherHeaders, DeployedSite, DIST, releaseIn } from './support/site';
@@ -68,16 +69,11 @@ test.use({ serviceWorkers: 'allow' });
 // Firefox waits 20 s before it asks again for a file whose transfer broke off, only while Playwright records its trace.
 test.setTimeout(BUILD_HAS_ENGINE ? 240_000 : 150_000);
 
-/** Keeping a release: with the engine, 18.5 MB are downloaded, checked and stored. */
-const KEEP_MS = 90_000;
 /** The service worker that removes the site's own (web/deploy/README.md). */
 const EMERGENCY_WORKER = fileURLToPath(new URL('../../../deploy/remove-service-worker.js', import.meta.url));
 const NUCLEOTIDES = 'GATTACAGGCTTACGATCGATTGCCATAGCTAGGCTAACGTTAGCCATGCAAGTCCGATAC';
 const PROTEIN = 'MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK';
 
-/** What the page's footer says of use without a network, and the notice of a new version. */
-const offlineState = (page: Page) => page.getByTestId('offline-state');
-const notice = (page: Page) => page.getByTestId('update-notice');
 const unavailable = (reason: string) => `Not available offline: ${reason}.`;
 
 /** Opens LOSAT in `page`, or in a new tab, and waits until its search form is there. */
@@ -92,9 +88,6 @@ async function openAgain(page: Page): Promise<void> {
   await reload(page);
   await described(page, 'search-panel', 'ready');
 }
-
-/** The release that the page belongs to. */
-const releaseOf = (page: Page) => page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="losat-release"]')?.content);
 
 /** The release that a visit of this browser opens. */
 const pinned = (page: Page) =>
@@ -131,29 +124,6 @@ const keptCaches = (page: Page) => page.evaluate(async () => (await caches.keys(
 /** What `kept` gives for the files of `release`, without its list. */
 const filesOf = (release: Release) => Object.fromEntries(release.files.map((file) => [file.path, file.sha256]));
 
-/** Waits until this browser keeps the page's release for use without a network and the service worker answers the page. */
-async function offlineReady(page: Page): Promise<void> {
-  await expect(offlineState(page)).toHaveText('Works offline', { timeout: KEEP_MS });
-  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated');
-}
-
-/** Which service workers the site has in this browser; `look`: after the browser has looked for a new one on the site. */
-const workers = (page: Page, look = false) =>
-  page.evaluate(async (look) => {
-    const found = (await navigator.serviceWorker.getRegistration('/'))!;
-    if (look) await found.update();
-    // The new one is installed before it waits.
-    for (let left = 100; found.installing !== null && left > 0; left--) await new Promise((next) => setTimeout(next, 50));
-    return { active: found.active !== null, waiting: found.waiting !== null };
-  }, look);
-
-/** Waits for the notice of a new version. */
-async function offered(page: Page): Promise<void> {
-  await expect(notice(page)).toContainText('A new version of LOSAT is available.', { timeout: KEEP_MS });
-}
-
-const update = (page: Page) => notice(page).getByRole('button', { name: 'Update' }).click();
-
 /** Moves the focus to the control `testid` and presses Enter, as a user of the keyboard does. */
 async function pressEnter(page: Page, testid: string): Promise<void> {
   await page.getByTestId(testid).focus();
@@ -173,11 +143,6 @@ async function fits(page: Page): Promise<void> {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `at ${width} px`).toBeLessThanOrEqual(0);
     expect(await axeViolations(page, ['[aria-label="System notices"]', 'footer']), `at ${width} px`).toEqual([]);
   }
-}
-
-/** Waits until the page has reloaded with the release `id`. */
-async function opened(page: Page, id: string): Promise<void> {
-  await expect.poll(() => releaseOf(page).catch(() => undefined), { timeout: KEEP_MS }).toBe(id);
 }
 
 /** The scripts that the page has loaded. */

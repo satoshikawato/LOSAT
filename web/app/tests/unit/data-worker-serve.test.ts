@@ -318,6 +318,7 @@ describe('the Data worker while the storage opens', () => {
       reviseDataset: ['revision-0', []],
       buildRunInput: [[]],
       checkInput: [NUCLEOTIDE, []],
+      indexInput: [NUCLEOTIDE, file],
       openResidues: [[]],
       nextResidues: ['reading-0'],
       closeResidues: ['reading-0'],

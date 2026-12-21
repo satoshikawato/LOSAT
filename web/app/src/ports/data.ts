@@ -37,6 +37,9 @@ export interface RunInput {
   readonly assembled?: boolean;
 }
 
+/** The records of a run input as one reading of its bytes finds them (`indexInput`). */
+export type InputIndex = Pick<RunInput, 'records' | 'recordStarts' | 'recordEnds'>;
+
 /** One record to read, and the intervals of it whose letters to give (`openResidues`). */
 export interface ResidueRead {
   /** The engine's reader of the input that the record is of. */
@@ -87,11 +90,17 @@ export interface DatasetStore {
    */
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
   /**
+   * The records of a run input by one index scan of its bytes with the reader of the run, for an input that the engine
+   * read otherwise than the record tables of its files say (`RunRecord.readRecords`): where each of them is.
+   */
+  indexInput(reader: FastaReader, bytes: Blob): Promise<InputIndex>;
+  /**
    * Begins a reading of records with the engine's reader, for the extraction of sequences (domain/extraction.ts):
    * `nextResidues` gives, in parts of about 1 MiB, the letters of the intervals one after another, in the order of
    * `reads`, and undefined at the end. Each record is read once, from its first byte to its last, whatever its
    * intervals, and nothing is read ahead of the calls. A record that the reader does not read as its `length` says
-   * rejects `nextResidues`, and ends the reading. `closeResidues` ends it early; an unknown or ended reading is ignored.
+   * rejects `nextResidues`, and ends the reading. `closeResidues` ends it early, at the next range of bytes where a call
+   * of `nextResidues` is reading, which then rejects; an unknown or ended reading is ignored.
    * `residues` (below) wraps the three.
    */
   openResidues(reads: readonly ResidueRead[]): Promise<string>;
@@ -107,16 +116,47 @@ export interface DatasetStore {
   dropSource(sourceId: string): Promise<void>;
 }
 
-/** The letters of `reads` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends the reading. */
+/**
+ * What `call` of the store answers, unless `signal` is aborted first: then it rejects at once with the signal's reason,
+ * since the Data worker may answer much later, and the answer of the call is ignored.
+ */
+export async function untilAborted<T>(call: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return call;
+  let abort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason as Error);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([aborted, call]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+/**
+ * The letters of `reads` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends the reading, and so
+ * does `signal`, with its reason, also while the Data worker reads.
+ */
 export async function* residues(
   store: Pick<DatasetStore, 'openResidues' | 'nextResidues' | 'closeResidues'>,
   reads: readonly ResidueRead[],
+  signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array, void, void> {
-  const reading = await store.openResidues(reads);
+  const opening = store.openResidues(reads);
   try {
-    for (let part = await store.nextResidues(reading); part !== undefined; part = await store.nextResidues(reading)) yield part;
+    const reading = await untilAborted(opening, signal);
+    for (;;) {
+      const part = await untilAborted(store.nextResidues(reading), signal);
+      if (part === undefined) return;
+      yield part;
+    }
   } finally {
-    await store.closeResidues(reading);
+    const closed = opening.then((reading) => store.closeResidues(reading));
+    // Nobody waits for the end of a reading that was given up.
+    if (signal?.aborted) closed.catch(() => undefined);
+    else await closed;
   }
 }
 

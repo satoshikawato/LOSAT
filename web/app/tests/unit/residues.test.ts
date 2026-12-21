@@ -134,6 +134,16 @@ async function text(chunks: AsyncIterable<Uint8Array>): Promise<string> {
   return out;
 }
 
+/** The input of a search made of several files, as the page adds them. */
+async function joined(data: DataService, texts: readonly string[]) {
+  const revisionIds: string[] = [];
+  for (const text of texts) {
+    const { sourceId } = await data.addSource(new File([text], 'part.fa'));
+    revisionIds.push((await data.indexSource(sourceId, { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false })).revisionId);
+  }
+  return { dataset: { revisionIds, from: texts.map(() => ({ name: 'part.fa', records: 1, leftOut: [], leftOutCount: 0 })) } };
+}
+
 const QUERY = '>q1\nMKVLAAGIVG\n>q2\nMKKK\n';
 const DATABASE: DatabaseSnapshot = { name: 'my dbs/nr', folder: 'my dbs', kind: 'protein', fileCount: 3, totalBytes: 9, taxdb: true, sqlite: false, blastdbEnv: 'my dbs' };
 const FILES: readonly DirectoryFile[] = ['pin', 'phr', 'psq'].map((ext) => ({ name: `my dbs/nr.${ext}`, file: new File([ext], `nr.${ext}`) }));
@@ -191,17 +201,10 @@ describe('the letters of the records of a run\'s inputs', () => {
 
   it('counts the records of an input as the engine read them, where it read them otherwise than the files alone', async () => {
     const { coordinator, read, reader, data } = setup();
-    const joined = async (texts: readonly string[]) => {
-      const revisionIds: string[] = [];
-      for (const text of texts) {
-        const { sourceId } = await data.addSource(new File([text], 'part.fa'));
-        revisionIds.push((await data.indexSource(sourceId, { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false })).revisionId);
-      }
-      return { dataset: { revisionIds, from: texts.map(() => ({ name: 'part.fa', records: 1, leftOut: [], leftOutCount: 0 })) } };
-    };
+    const scan = vi.spyOn(data, 'indexInput');
     // A file without a definition line goes on with the record before it; alone it is a record.
     const texts = { query: ['>a\nAC\n', 'GGGG\n', '>c\nTTTT\n', '>d\nCCCC\n'], subject: ['>x\nTT\n', 'AAA\n', '>y\nGGG\n'] };
-    const runId = await search(coordinator, { program: 'blastn', query: await joined(texts.query), subject: await joined(texts.subject), parameters: [], requestedThreads: 'auto' });
+    const runId = await search(coordinator, { program: 'blastn', query: await joined(data, texts.query), subject: await joined(data, texts.subject), parameters: [], requestedThreads: 'auto' });
     const { snapshot, record } = find(coordinator, runId)!;
     expect([snapshot.query, snapshot.subject].map(({ records }) => records.map(({ length }) => length))).toEqual([[2, 4, 4, 4], [2, 3, 3]]);
     const engineRead = {
@@ -210,6 +213,8 @@ describe('the letters of the records of a run\'s inputs', () => {
     };
     expect(record.readRecords).toEqual(engineRead);
     const letters = { query: ['ACGGGG', 'TTTT', 'CCCC'], subject: ['TTAAA', 'GGG'] };
+    /** The bytes of the engine's records: `>a\nAC\nGGGG\n`, … */
+    const sizes = { query: [11, 8, 8], subject: [10, 7] };
     for (const source of ['query', 'subject'] as const) {
       reader.given.length = 0;
       const request = (position: number, length: number): ResidueRequest => ({ runId, source, position, length, intervals: [{ from: 1, to: length }] });
@@ -217,23 +222,80 @@ describe('the letters of the records of a run\'s inputs', () => {
       // The table's second record is the file without a definition line, as long as the engine's second record.
       expect(await text(read()([request(1, letters[source][1]!.length)]))).toBe(letters[source][1]);
       expect(await text(read()(engineRead[source].map((key, position) => request(position, key.length))))).toBe(letters[source].join(''));
-      const bytes = texts[source].join('').length;
-      expect(reader.given.map(({ request: { record: index }, bytes: given }) => [index, given])).toEqual([1, ...letters[source].keys()].map((index) => [index, bytes]));
+      expect(reader.given.map(({ request: { record: index }, bytes }) => [index, bytes])).toEqual([sizes[source][1], ...sizes[source]].map((bytes) => [0, bytes]));
       await expect(text(read()([request(length, 3)]))).rejects.toThrow(`the ${source} of run 1 has no FASTA record ${length + 1}`);
     }
+    // One index scan of each input gives the places of its records, over all of these files.
+    expect(scan.mock.calls.map(([{ role }, bytes]) => [role, bytes.size])).toEqual([['query', texts.query.join('').length], ['subject', texts.subject.join('').length]]);
+  });
+
+  it('reads the records of the engine from the whole input where that mixes a lone CR with LF', async () => {
+    const { coordinator, read, reader, data } = setup();
+    const texts = ['>a\nAC\n', 'GG\rGG\n', '>c\nTTT\n'];
+    const runId = await search(coordinator, { program: 'blastn', query: { text: '>q\nACGT\n' }, subject: await joined(data, texts), parameters: [], requestedThreads: 'auto' });
+    const lengths = find(coordinator, runId)!.record.readRecords!.subject!.map(({ length }) => length);
+    expect(lengths).toEqual([6, 3]);
+    expect(await text(read()([1, 0].map((position) => ({ runId, source: 'subject', position, length: lengths[position]!, intervals: [{ from: 1, to: lengths[position]! }] }))))).toBe('TTTACGGGG');
+    expect(reader.given.map(({ request, bytes }) => [request.record, bytes])).toEqual([1, 0].map((record) => [record, texts.join('').length]));
+  });
+
+  it('finds the records of the engine again after a scan that failed, and gives no letters where a scan finds others', async () => {
+    const { coordinator, read, data } = setup();
+    const runId = await search(coordinator, { program: 'blastn', query: { text: '>q\nACGT\n' }, subject: await joined(data, ['>a\nAC\n', 'GG\n', '>c\nTTT\n']), parameters: [], requestedThreads: 'auto' });
+    const request: ResidueRequest = { runId, source: 'subject', position: 1, length: 3, intervals: [{ from: 1, to: 3 }] };
+    const scan = vi.spyOn(data, 'indexInput');
+    scan.mockRejectedValueOnce(new Error('the worker is gone'));
+    await expect(text(read()([request]))).rejects.toThrow('the worker is gone');
+    scan.mockResolvedValueOnce({ records: [{ id: 'a', length: 4 }, { id: 'c', length: 2 }], recordStarts: Float64Array.of(0, 9), recordEnds: Float64Array.of(9, 16) });
+    await expect(text(read()([request]))).rejects.toThrow('the input of a sequence to extract is not read as the run read it: record 2 is "c" (length 3)');
+    expect(await text(read()([request, request]))).toBe('TTTTTT');
+    expect(scan).toHaveBeenCalledTimes(3);
+  });
+
+  it('ends at once when its signal is aborted during the index scan, whose places the next file takes', async () => {
+    const { coordinator, read, data } = setup();
+    const runId = await search(coordinator, { program: 'blastn', query: { text: '>q\nACGT\n' }, subject: await joined(data, ['>a\nAC\n', 'GG\n', '>c\nTTT\n']), parameters: [], requestedThreads: 'auto' });
+    const request: ResidueRequest = { runId, source: 'subject', position: 0, length: 4, intervals: [{ from: 2, to: 4 }] };
+    const scan = vi.spyOn(data, 'indexInput');
+    const indexInput = scan.getMockImplementation() ?? DataService.prototype.indexInput.bind(data);
+    let go!: () => void;
+    scan.mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => (go = resolve));
+      return indexInput(...args);
+    });
+    const stop = new AbortController();
+    const first = text(read(stop.signal)([request]));
+    await until(() => scan.mock.calls.length === 1);
+    stop.abort(new Error('stopped'));
+    await expect(first).rejects.toThrow('stopped');
+    const second = text(read()([request]));
+    go();
+    expect(await second).toBe('CGG');
+    expect(scan).toHaveBeenCalledTimes(1);
   });
 
   it('gives an input that is read whole as one Blob, also where its records are read one at a time', async () => {
     const { coordinator, read, data } = setup();
     const runId = await search(coordinator, {
-      program: 'blastn', query: { text: '>q\nACGT\n' }, subject: { text: `>a\nAC\n>b\r${'A'.repeat((8 << 20) + 1)}\n` }, parameters: [], requestedThreads: 'auto',
+      program: 'blastn', query: { text: '>q\nACGT\n' }, subject: { text: `>a\nAC\n>b\r${'A'.repeat((8 << 20) + 1)}\n>c\nGG\n` }, parameters: [], requestedThreads: 'auto',
     });
     const { records } = find(coordinator, runId)!.snapshot.subject;
     const open = vi.spyOn(data, 'openResidues');
     await text(read()(records.map(({ length }, position): ResidueRequest => ({ runId, source: 'subject', position, length, intervals: [{ from: 1, to: 2 }] }))));
     expect(open.mock.calls.map(([reads]) => reads.length)).toEqual(records.map(() => 1));
     expect(new Set(open.mock.calls.map(([reads]) => reads[0]!.bytes)).size).toBe(1);
-  }, 20_000);
+    // So a file of a few letters of each says after each pass that it has read one more, and passes once over the input for two HSPs on one record.
+    open.mockClear();
+    const run = { runId, number: 1, program: 'blastn' } as const;
+    const targets = [0, 1, 0, 2].map((s, rank) =>
+      extractionTarget(run, { q_idx: 0, s_idx: s, rank, q_start: 1, q_end: 2, s_start: 1, s_end: 2, query_frame: null, subject_frame: null }, 'subject', records[s]!),
+    );
+    const shown: string[] = [];
+    const file = extractionFasta(planExtraction(targets, { region: { kind: 'hit' }, join: 'separate' }), read(), undefined, undefined, (count, of) => shown.push(`${count} of ${of}`));
+    expect((await text(file)).split('\n').filter((line) => /^[A-Z]/.test(line))).toEqual(['AC', 'AA', 'AC', 'GG']);
+    expect(shown).toEqual(['0 of 3', '1 of 3', '2 of 3', '3 of 3']);
+    expect(open).toHaveBeenCalledTimes(3);
+  }, 40_000);
 
   it('gives the Data worker records of up to 8 MiB together, and a longer one alone', async () => {
     const { coordinator, read, data } = setup();

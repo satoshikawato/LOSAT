@@ -2,7 +2,7 @@
 // input are in its bytes, the letters of a record's intervals (`openResidues`, `nextResidues`, `closeResidues`), and the
 // HSP records of a committed run by their index (`readHspRecords`). The records are written by the test, which keeps
 // their letters (support/fasta-writer.ts); the readers are the fakes, or stubs that show what they were given.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import { OUTPUT_FORMATS, type FastaReader } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
@@ -15,6 +15,7 @@ import { residues, type ResidueRead, type RunInput } from '../../src/ports/data'
 import type { LettersRequest, RecordLetterReader } from '../../src/ports/letters';
 import { between, FastaWriter, pick, randomLetters, seeded, type LineEnd } from './support/fasta-writer';
 import { NodeInflater } from './support/node-inflater';
+import { until } from './support/wait';
 
 const encoder = new TextEncoder();
 const text = (bytes: Uint8Array) => new TextDecoder('latin1').decode(bytes);
@@ -156,6 +157,30 @@ describe('where the records of a run input are in its bytes', () => {
   });
 });
 
+describe('the records of a run input as one reading finds them', () => {
+  it('gives the number of letters and the place of each, in the bytes of the whole input', async () => {
+    const data = service({ readChunkBytes: 5 });
+    const input = 'AC\n>b one\nGG\n>?3\nTT\r\n>c\n>d\nA';
+    const { records, recordStarts, recordEnds } = await data.indexInput(NUCLEOTIDE, new Blob([input]));
+    expect(records).toEqual([{ id: '', length: 2 }, { id: 'b', length: 7 }, { id: 'c', length: 0 }, { id: 'd', length: 1 }]);
+    expect([...recordStarts].map((start, i) => input.slice(start, recordEnds[i]))).toEqual(['AC\n', '>b one\nGG\n>?3\nTT\r\n', '>c\n', '>d\nA']);
+  });
+
+  it("gives the records before the reader's error, as the run has them", async () => {
+    const data = service();
+    const text = '>a\nACGT\n>b\n%%%%%%%%%%\n>c\nTT\n';
+    const input = await data.buildRunInput([await source(data, text)]);
+    expect(input.records).toHaveLength(1);
+    expect(await data.indexInput(NUCLEOTIDE, new Blob([text]))).toEqual({ records: input.records, recordStarts: input.recordStarts, recordEnds: input.recordEnds });
+  });
+
+  it('refuses a scan whose records are not in their order in the input', async () => {
+    const record = { index: 0, id: 'a', header_offset: 0, sequence_offset: 3, end_offset: 9, length: 4, residue_counts: {} };
+    const data = service({ scanner: { scan: async () => ({ records: [record] }) } });
+    await expect(data.indexInput(NUCLEOTIDE, new Blob(['>a\nACGT\n']))).rejects.toThrow('invalid record table');
+  });
+});
+
 describe('the letters of records', () => {
   it('gives the intervals of the records in their order, across the chunks of the reader and of the file', async () => {
     const random = seeded(5);
@@ -261,6 +286,65 @@ describe('the letters of records', () => {
     await expect(data.nextResidues(unread)).rejects.toThrow('this reading of records has ended');
     expect(reader.events).toHaveLength(2);
     await data.closeResidues('no-such-reading');
+  });
+
+  it('stops within a pass over a record when the reading is closed while a part of it is awaited', async () => {
+    const reader = new LineReader();
+    const chunk = 64 * 1024;
+    const data = service({ readChunkBytes: chunk, letters: reader });
+    const length = 1024 * 1024;
+    let closed: Promise<void> | undefined;
+    /** A record that is closed while its third range of bytes is read. */
+    class ClosingBlob extends CountingBlob {
+      override slice(start?: number, end?: number, type?: string): Blob {
+        if (this.read === 2 * chunk) closed = data.closeResidues(reading);
+        return super.slice(start, end, type);
+      }
+    }
+    const bytes = new ClosingBlob([`>a\n${'A'.repeat(length)}\n`]);
+    // Its only letter is the last one: the part that has it takes the whole pass.
+    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, record: 0, length, intervals: [{ from: length, to: length }] };
+    const reading: string = await data.openResidues([read, read]);
+    await expect(data.nextResidues(reading)).rejects.toThrow('this reading of records has ended');
+    await closed;
+    expect(bytes.read).toBe(3 * chunk);
+    expect(reader.events).toEqual(['open 0', 'close 0']);
+    await expect(data.nextResidues(reading)).rejects.toThrow('this reading of records has ended');
+  });
+
+  it('ends at once when its signal is aborted, also where the Data worker does not answer', async () => {
+    const never = new Promise<never>(() => undefined);
+    const store = { openResidues: vi.fn(async () => 'r'), nextResidues: vi.fn((): Promise<Uint8Array | undefined> => never), closeResidues: vi.fn((): Promise<void> => never) };
+    const stop = new AbortController();
+    const reading = residues(store, [], stop.signal).next();
+    await until(() => store.nextResidues.mock.calls.length === 1);
+    stop.abort(new Error('stopped'));
+    await expect(reading).rejects.toThrow('stopped');
+    await until(() => store.closeResidues.mock.calls.length === 1);
+    expect(store.closeResidues).toHaveBeenCalledWith('r');
+    // A reading that opens after the abort is closed then.
+    let opened!: (reading: string) => void;
+    store.openResidues.mockImplementation(() => new Promise((resolve) => (opened = resolve)));
+    const late = new AbortController();
+    const waiting = residues(store, [], late.signal).next();
+    late.abort(new Error('stopped too'));
+    await expect(waiting).rejects.toThrow('stopped too');
+    expect(store.closeResidues).toHaveBeenCalledTimes(1);
+    opened('late');
+    await until(() => store.closeResidues.mock.calls.length === 2);
+    expect(store.closeResidues).toHaveBeenLastCalledWith('late');
+    expect(store.nextResidues).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps no listener on its signal', async () => {
+    const data = service();
+    const input = await data.buildRunInput([await source(data, '>a\nAAAA\n')]);
+    const { signal } = new AbortController();
+    const [add, remove] = [vi.spyOn(signal, 'addEventListener'), vi.spyOn(signal, 'removeEventListener')];
+    for await (const part of residues(data, [recordRead(input, 0)], signal)) expect(text(part)).toBe('AAAA');
+    // The opening, the part and the end.
+    expect(add).toHaveBeenCalledTimes(3);
+    expect(remove.mock.calls.map(([, listener]) => listener)).toEqual(add.mock.calls.map(([, listener]) => listener));
   });
 
   it('keeps readings that go on at the same time apart', async () => {

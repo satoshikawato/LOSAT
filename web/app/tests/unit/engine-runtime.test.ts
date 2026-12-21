@@ -14,6 +14,7 @@ import {
   ReactorInputChecker,
   ReactorScanner,
   reopening,
+  sha256Hex,
   toProgramDescription,
 } from 'losat';
 import { INFLATED_TOO_LARGE, InputMismatchError } from 'losat/ports';
@@ -22,7 +23,9 @@ import { findReactors } from '../../build/reactors';
 import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
 import { ABI_EXPORTS, inspectReactor } from '../../../packages/losat/src/infra/reactor/artifact';
+import { DataService } from '../../src/infra/data/data-service';
 import { inflateFile } from '../../src/infra/data/inflate';
+import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { PROGRAMS } from '../../src/domain/programs';
 import {
   AUTO_MANY_THREADS_FROM_BYTES,
@@ -1067,6 +1070,50 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
     expect(await failure('', 'e.fa.zst')).toBe(sentence('e.fa.zst', '.zst', 'zstd', 'the file is empty'));
     expect(await failure(A, 'a.fa.bz2')).toBe(sentence('a.fa.bz2', '.bz2', 'bzip2', 'bzip2: bz2 header missing'));
     expect(await inflated(gzipSync(A), 'after.fa.gz')).toEqual({ name: 'after.fa', text: A });
+  });
+
+  it('reads a compressed source in one pass with its scan as in two: the records, the reader errors, the name and the size', async () => {
+    const abi = reopening(instantiate);
+    const reader = { program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: false } as const;
+    const many = Array.from({ length: 30_000 }, (_, i) => `>r${i} title ${i * 7919}\n${'ACGTTGCAAGTC'.repeat(1 + (i % 20))}\n`).join('');
+    const read = async (file: File, onePass: boolean) => {
+      let token = 0;
+      const data = new DataService({
+        session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
+        scanner: new ReactorScanner(abi),
+        inflater,
+        checker: new ReactorInputChecker(abi),
+        digest: sha256Hex,
+        newToken: () => `token-${++token}`,
+      });
+      const shares: number[] = [];
+      try {
+        const source = onePass ? await data.addSource(file, reader, (now) => shares.push(now)) : await data.addSource(file);
+        return { shares, outcome: { source, base: await data.indexSource(source.sourceId, reader) } };
+      } catch (error) {
+        return { shares, outcome: (error as Error).message };
+      }
+    };
+    const gz = gzipSync(many);
+    for (const [name, bytes] of [
+      ['many.fa.gz', gz],
+      ['many.fa.zst', zstdCompressSync(many)],
+      ['two.fa.bz2', Buffer.from(TWO_BZIP2, 'base64')],
+      ['members.fa.gz', Buffer.concat([gzipSync(many), gzipSync(B)])],
+      ['frames.fa.zst', Buffer.concat([zstdCompressSync(A), zstdCompressSync(many)])],
+      ['cut.fa.gz', gz.subarray(0, gz.length >> 1)],
+      ['text.fa.gz', Buffer.from(A)],
+      ['bare.fa.gz', gzipSync('\n\nACGT\n')],
+      ['id.fa.gz', gzipSync('AB000001.1\n')],
+      ['later.fa.gz', gzipSync(`${A}>\n${many}`)],
+      ['empty.fa.gz', gzipSync('')],
+    ] as const) {
+      const file = new File([bytes as BlobPart], name);
+      const one = await read(file, true);
+      expect(one.outcome, name).toEqual((await read(file, false)).outcome);
+      if (typeof one.outcome !== 'string') expect(one.shares.at(-1), name).toBe(bytes.length);
+    }
+    expect((await read(new File([gz as BlobPart], 'many.fa.gz'), true)).outcome).toMatchObject({ source: { name: 'many.fa', size: many.length } });
   });
 
   it('stops a downloaded Example set past its limit of inflated bytes, and goes on', async () => {

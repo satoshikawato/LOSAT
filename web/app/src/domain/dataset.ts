@@ -1,4 +1,5 @@
-import type { FastaParserKind, IndexedRecord, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
+import type { FastaParserKind, FastaReader, IndexedRecord, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
+import { withUnit } from './units';
 // Datasets (plan §5.2, §5.4): the record table of one source FASTA, and immutable
 // revisions of it that say which records a run uses. The record fields are those of the
 // ABI v2 *scan* response (docs/web/abi_v2.md §9), except its residue counts: the data layer
@@ -67,6 +68,21 @@ export function subjectLength(length: number, index: number, shown?: ShownIds): 
 
 export function recordKey(record: RecordKey): RecordKey {
   return { id: record.id, length: record.length };
+}
+
+/**
+ * The most bytes of FASTA text that one input of a run may hold: the engine takes an input as one allocation, and in 32-bit
+ * WebAssembly no allocation is larger (Rust's `isize::MAX`, 2^31 - 1; `losat_web2_alloc`, web/adapter/src/lib.rs). It counts
+ * the text itself: a compressed file's inflated bytes, and the inputs that a run joins together.
+ */
+export const MAX_FASTA_BYTES = 2_147_483_647;
+
+/** What an input over MAX_FASTA_BYTES holds, in the page's words: "This input holds " + this. */
+export const OVER_MAX_FASTA = `more than ${withUnit(Math.floor(MAX_FASTA_BYTES / 1e8) / 10, 'GB')} of FASTA text, the most that the browser can search as FASTA.`;
+
+/** Whether two readers read an input in the same way: the same program, role, data loaders and `-parse_deflines`. */
+export function sameReader(a: FastaReader, b: FastaReader): boolean {
+  return a.program === b.program && a.role === b.role && a.dataLoaders === b.dataLoaders && a.parseDeflines === b.parseDeflines;
 }
 
 /**

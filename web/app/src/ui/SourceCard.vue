@@ -60,6 +60,12 @@ const NO_SEQUENCE_TEXT = {
   excluded:
     'Only records without a sequence are included, so this input adds nothing to the search, and the run may end with an error. Include a record that has a sequence, or remove this input.',
 } as const;
+/**
+ * A subject too large to be searched as FASTA, on a card without `Make database` (several inputs, which one database is not made
+ * of while one of them cannot be read): where a database of it is made instead.
+ */
+const LARGE_ELSEWHERE = 'Make it in Tools > makeblastdb, then choose Use as Database (-db).';
+const largeElsewhere = computed(() => props.source.tooLarge === true && props.role === 'subject' && props.databaseOffer === undefined);
 const title = computed(() => (props.source.origin === 'paste' ? `Pasted sequences (${props.source.name})` : props.source.name));
 /** The role's sources when one Combined input reads them in turn (else none). */
 const combined = computed(() => (props.state[props.role].mode === 'combined' ? props.state[props.role].sources : undefined));
@@ -267,6 +273,8 @@ const verdict = computed(() => {
   ];
   if (unread.value) {
     parts.push(UNREAD);
+  } else if (source.tooLarge === true) {
+    parts.push(source.error ?? '', ...(largeElsewhere.value ? [LARGE_ELSEWHERE] : []));
   } else if (source.status === 'failed') {
     parts.push(`This input cannot be read: ${source.error ?? ''}`, ...hints);
   } else if (check !== undefined) {
@@ -325,6 +333,16 @@ watch(verdict, (now) => {
     </p>
     <template v-else-if="source.status === 'failed'">
       <p v-if="unread" class="muted" :data-testid="`${testid}-unread`">{{ UNREAD }}</p>
+      <template v-else-if="source.tooLarge">
+        <p class="error" :data-testid="`${testid}-error`">{{ source.error }}</p>
+        <p v-if="largeElsewhere" class="hint" :data-testid="`${testid}-large-hint`">{{ LARGE_ELSEWHERE }}</p>
+        <MakeDatabase
+          v-if="databaseOffer !== undefined"
+          :subject-database="subjectDatabase"
+          :offer="databaseOffer"
+          :testid="`${testid}-make-db`"
+        />
+      </template>
       <p v-else class="error" :data-testid="`${testid}-error`">This input cannot be read: {{ source.error }}</p>
     </template>
     <template v-else>

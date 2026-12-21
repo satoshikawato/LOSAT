@@ -35,7 +35,7 @@ class FailingMakeblastdb extends FakeEngine {
   }
 }
 
-function setup(engine: FakeEngine = new FakeEngine()) {
+function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number) {
   let token = 0;
   const data = new DataService({
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
@@ -44,6 +44,7 @@ function setup(engine: FakeEngine = new FakeEngine()) {
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
+    ...(maxInputBytes === undefined ? {} : { maxInputBytes }),
   });
   let id = 0;
   const coordinator = new Coordinator({
@@ -175,6 +176,28 @@ describe('Make database: the makeblastdb request', () => {
     await named.service.make();
     expect(named.requests[0]!.argv).toEqual(['makeblastdb', '-in', '"my prot.fa"', '-dbtype', 'prot', '-out', SUBJECT_DB_NAME]);
     expect(named.draft.state.get().database.selected).toBe(`run1/${SUBJECT_DB_NAME}`);
+  });
+
+  // WPUB-BIGFA (2026-12-21): a subject of more FASTA text than one input may hold; makeblastdb reads the file in place.
+  it('makes a database of the file itself when it is too large to be searched as FASTA, and puts it into the Database field', async () => {
+    for (const given of [new File([gzipSync(PROTEIN)], 'prot.fa.gz'), new File([PROTEIN], 'prot.fa')]) {
+      const ctx = setup(new FakeEngine(), PROTEIN.length - 1);
+      ctx.draft.setProgram('blastp');
+      ctx.draft.addFiles('subject', [given]);
+      await ctx.draft.idle();
+      expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ status: 'failed', tooLarge: true, name: given.name });
+      expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
+      expect(await ctx.service.make()).toBe(true);
+      expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', given.name, '-dbtype', 'prot']);
+      expect(ctx.requests[0]!.directory).toEqual([{ name: given.name, file: given, origin: { kind: 'picked' } }]);
+      expect(ctx.draft.state.get().subjectSource).toBe('database');
+      expectNoSubs(ctx);
+      // Not beside another input: one database is not made of both.
+      ctx.draft.setSubjectSource('fasta');
+      ctx.draft.addFiles('subject', [new File(['>s\nM\n'], 'small.fa')]);
+      await ctx.draft.idle();
+      expect(offerOf(ctx)).toBeUndefined();
+    }
   });
 
   it('makes one database of a Combined subject from the bytes -subject reads (subject.fa, no -out), and offers none in Separate', async () => {

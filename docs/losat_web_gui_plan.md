@@ -56,7 +56,7 @@ LOSAT は、NCBI BLAST+ を純 Rust で再実装したものである。宣言�
 |---|---|---|---|
 | DW-1 | 2026-09-28 | 同一リポジトリで、規約の適用範囲を分ける | `LOSAT/` は現行の `AGENTS.md` のまま。`web/` には `web/AGENTS.md` を置き、`PD-LOSAT-WEB-APP-BOUNDARY` で、検索の意味と出力バイトを変えないアプリ機能を認める |
 | DW-2 | 2026-09-28 | Vue 3 + Vite + TypeScript | gbdraw（Vue 3）と知識を共有する。アプリの状態は Vue に依存しない TS で書き、Vue は表示だけを担う |
-| DW-3 | 2026-09-28 | Cloudflare で配信する | `_headers` で COOP / COEP / CORP を設定する（gbdraw と同じ）。GA4 用の計測文書が必要になれば、別サブドメイン（別 origin）に置く |
+| DW-3 | 2026-09-28 | Cloudflare で配信する | `_headers` で COOP / COEP / CORP を設定する（gbdraw と同じ）。GA4 は 5.10 |
 | DW-4 | 2026-09-28 | パラメーターの初期値は BLAST+ CLI の既定値 | 画面の項目名と並びは NCBI Web BLAST に寄せ、値は CLI の既定値にする |
 | DW-5 | 2026-09-28 | query ごとの途中経過は作らない | 設計書 §2.1「途中結果」行の「完了queryの結果は仮表示」、§3.1 の「完了query数」、§9.3 の仮表示を取り下げる（`REQ-09`）。結果は実行が正常に完了した後にまとめて表示する。取消・失敗した実行の結果を破棄する規則は維持する（`REQ-10`） |
 | DW-6 | 2026-09-28 | outfmt 0 の不足分はこのブランチで整備する | BLASTN の outfmt 0、TBLASTX の outfmt 0 と 7 を NCBI から移植する（§7 の S06〜S08） |
@@ -174,7 +174,7 @@ LOSAT は、NCBI BLAST+ を純 Rust で再実装したものである。宣言�
 | **S** 単一責任 | 変更の理由ごとに 3 つに分ける。`LOSAT/`：NCBI パリティ（変わる理由は NCBI との差だけ）。`web/adapter/`：ABI の契約（ポインタの受け渡し、ハンドル、直列化、FASTA 索引）。`web/app/`：利用者の体験（画面、ジョブ、保存、書き出し） |
 | **O** 開放閉鎖 | program の違いは `ProgramDescriptor` の表に書く。program を足すときは、descriptor 1 行と試験 manifest 1 つを足すだけにし、画面・Worker・書き出しのコードは変えない |
 | **L** 置換可能性 | `BlockStore`（OPFS / Memory）と `EngineRuntime`（threaded / serial）は、同じ契約試験を通る実装どうしとして入れ替えられる。「同じ入力なら同じバイト」を契約試験で保証する |
-| **I** インターフェース分離 | UI は wasm のポインタも Worker のメッセージも知らない。アプリ層が使うのは `EngineGateway`・`DataGateway`・`Downloader` の小さな interface だけ（計測を入れるときに `Analytics` を足す） |
+| **I** インターフェース分離 | UI は wasm のポインタも Worker のメッセージも知らない。アプリ層が使うのは `EngineGateway`・`DataGateway`・`Downloader` の小さな interface だけ |
 | **D** 依存性逆転 | アプリ層は上の interface にだけ依存し、実装は起動時に組み立てる。試験では FakeEngine などを差し込む。これにより、エンジン側が出来る前からアプリ側を進められる |
 | **KISS** | 物理構成は UI・Data worker・Engine worker（＋スレッド用 worker）の 3 種類だけ。検索条件の表現は LOSAT CLI の argv ひとつ。取消は Worker の終了だけ。進捗は段階と経過時間、道具の run では入力を読んだ割合も（DW-61） |
 | **DRY** | ① program ごとに核の入口は `run_local` の 1 本（TD-2）。② argv ひとつで、実行・入力検証・CLI コマンドの表示・セッションをまかなう。③ 既定値・選択肢・help は CLI の定義から取る（2026-11-23 から、選択肢は NCBI の引数の表、既定値は NCBI の XML の `<default>`。線 RG の K4i-2b。2026-11-24 から help・takes_value・option の一覧と順も NCBI の引数の表。線 RG の K4i-3a）。④ 検索に渡す FASTA は各 program のエンジンの解析器が読む（索引用の走査は TD-8 の例外）。⑤ NCBI 形式の数値整形と詳細アラインメントは、既存の formatter の出力をそのまま使い、TS で作り直さない。⑥ 応答ヘッダーは `web/app/public/_headers` の 1 か所で定義する |
@@ -209,7 +209,7 @@ LOSAT は、NCBI BLAST+ を純 Rust で再実装したものである。宣言�
 | 進捗率と残り時間（設計書 §3.1） | 検索では出さず、段階と経過時間だけを出す。道具の run では、入力を読んだ割合も出す（DW-61）。残り時間は出さない | 検索について、エンジンが測定できる進捗を持ったとき |
 | 図と一覧の集約表示（設計書 §11.1） | 仮想化した一覧と Canvas での描画だけ | 描画件数の実測値が、保守者の決める閾値を超えたとき |
 | 複数の計算プール、独立した直列 Wasm の並列実行（設計書 §9.1） | 作らない | 作らない（単一 query の高速化には効かないため） |
-| 別 origin の GA4 計測文書（設計書 §13.2） | S16 まで作らない。CSP は `'self'` だけにしておく | S16 で方式を比べて決める（§5.10） |
+| 別 origin の GA4 計測文書 | 作らない。Google の標準のタグを使う（§5.10） | 作らない |
 
 ---
 
@@ -477,10 +477,11 @@ Combined は、複数ファイルのレコードをつないだ 1 回の実行�
 
 ### 5.10 GA4 と、研究データを送らない境界
 
-- S16 で次の 2 案を比べて決める。(a) 設計書の案：別 origin の計測文書を iframe で埋め込む。COEP の下で埋め込めるか、gtag を読み込めるかを、対象の全ブラウザで確かめる。(b) 代替案：アプリは自分の Cloudflare Worker へ固定のイベントだけを送り、Worker がそれを GA4 の Measurement Protocol へ転送する。どの文書も Google のスクリプトを読み込まない。
-- どちらの案でも、初期のイベントはアプリの訪問と release ID だけ。同意を得る前は何も読み込まず、何も送らない。拡張計測、自由形式の dataLayer、自動のエラー送信は使わない。
-- CSP は `web/app/public/_headers` にある（S01）。(a) を採るときは `frame-src` に計測用の origin を足す。
-- 研究データを送らないことの試験（V-PRIV）：固有の試験文字列を、配列・ヘッダー・ファイル名・メモ・不正な入力に入れる。正常・取消・失敗・書き出し・再読込・更新・計測の各経路で、Playwright がすべての要求を捕まえ、許可した origin とだけ通信していること、どの要求にも試験文字列が含まれないことを確かめる。
+- 決定（2026-12-21）：公開サイトの訪問数は、Google の標準のタグ（gtag.js）を既定の設定のまま読み込んで数える。読み込むのは、測定 ID（環境変数 `LOSAT_WEB_GA_MEASUREMENT_ID`）を渡したビルドだけで、そのページは最後の 1 文でそれを示す。測定 ID は `.github/workflows/web-deploy.yml` にあり、`preview` 以外の配備のビルドに渡る。ほかのビルド（試験、プレビュー、手元）は Google から何も読み込まず、何も示さない。送られるもの、cookie、止め方は [docs/web/analytics.md](web/analytics.md)。
+- LOSAT がタグに渡すのは測定 ID だけ。タグはページの中で動き、ページの URL・タイトルと、押されたリンクを読む。そのため、これらに研究データを入れない。
+- 採らなかった形：別 origin の計測文書を iframe で埋め込む形（もう 1 つのサイトの運用が要る）と、自分の Cloudflare Worker から GA4 の Measurement Protocol へ転送する形（Google の説明では、タグを補うためのもので、これだけでは一部の報告しか出ない）。
+- CSP は `web/app/public/_headers` にあり、どのビルドでも同じ。タグの読み込み元と送り先の Google の host を含む。
+- 研究データを送らないことの試験（V-PRIV）：固有の試験文字列を、配列・ヘッダー・ファイル名・メモ・不正な入力に入れる。正常・取消・失敗・書き出し・再読込・更新・GA4 の各経路で、Playwright がすべての要求を捕まえ、許可した origin とだけ通信していること、どの要求にも試験文字列が含まれないことを確かめる。
 
 ---
 
@@ -561,7 +562,7 @@ NCBI BLAST+（oracle） ─[既存の認証]─► ネイティブ LOSAT の凍�
 | 共有の formatter の変更が、BLASTX の進行中の作業とぶつかる | 衝突、LOSATX の認証の前提が崩れる | BLASTX が使う関数の本体と引数は SX まで変えない（§4.2）。`main` の取り込みのたびに、該当するゲートを再実行する |
 | BLASTN の outfmt 0 の移植が大きい（NCBI の `align_format`） | 公開の時期 | 権威と fixture の固定（S06）と移植（S07）を分ける |
 | BLASTX の認証が HOLD のまま | 5 program での公開 | LOSATX 計画で完了させる。SX と S17 の前提にする |
-| COEP の下で GA4 の iframe が動かない | GA4 の方式 | S16 で (b) 案と比べる |
+| GA4 のタグがページの中で動き、ページの URL・タイトルと、押されたリンクを読む | 研究データが Google へ渡る | これらに研究データを入れない（§5.10）。タグの出す要求に試験文字列が無いことを確かめる |
 | Chromium での共有メモリの境界の問題（Node には `LOSAT/tests/wasi_shared_memory.js` という回避策がある） | threaded の経路 | S09 で判定した：Chromium 149 で起きる（60 回に 1〜2 回）。Node と同じ guard をビルドの時に threaded の module にかける（`build/reactors.ts`） |
 | 304（条件付きの要求への応答）に COOP / COEP / CORP が付かない | WebKit が、作り直す Engine worker の読み込みを拒否する（取消の後の検索が失敗する） | 開発とプレビューのサーバーは、すべての応答に付ける（S12）。本番の Cloudflare は S16 で確かめる |
 | reactor を繰り返し呼ぶとメモリが増える | 長時間の作業 | instance を作り直す方針。メモリの推移を RunRecord に記録する |
@@ -594,14 +595,14 @@ NCBI BLAST+（oracle） ─[既存の認証]─► ネイティブ LOSAT の凍�
 
 ## 10. 未決事項
 
-設計書 §18 から持ち越すもの：表示フィルターと列の定義表、元の核酸文字列を並べて表示する時期、SVG / PNG、トラック、all-vs-all、ダークモード、NCBI との比較用コマンドのシェル形式、外部リンク、GA4 の詳細（同意・保存期間）、オフラインの範囲、モバイルの規模、旧版の提供、担当と期日。
+設計書 §18 から持ち越すもの：表示フィルターと列の定義表、元の核酸文字列を並べて表示する時期、SVG / PNG、トラック、all-vs-all、ダークモード、NCBI との比較用コマンドのシェル形式、外部リンク、オフラインの範囲、モバイルの規模、旧版の提供、担当と期日。
 
 この計画で新しく生じたもの：
 
 | 項目 | 決める時点 |
 |---|---|
 | program の表示名（BLASTN 系か、LOSATN 系か、併記か） | 決定（2026-10-06、DW-21：BLASTN 系。2026-11-02、DW-32：呼び方は mode） |
-| GA4 の方式（(a) iframe か、(b) Measurement Protocol への転送か） | S16 |
+| GA4 の方式 | 決定（2026-12-21：Google の標準のタグ。§5.10） |
 | §2.3 の閾値（取消の後の再準備、描画件数） | 取消の後の再準備は決定（DW-22：1 秒、S17 で対応規模の最大の入力で測り直す）。描画件数は S13 の実測の後 |
 | instance を作り直す条件 | 決定（S09：検索の後の linear memory が 512 MiB 以上。§5.5） |
 | セッションファイルに候補とメモを含めるか | S15 の前 |

@@ -51,10 +51,7 @@ pub struct DbFile {
     /// `.phr`/`.nhr` files (`CSeqDBFileMemMap`, `DbFile::zero_pad_last_page`). Empty files still
     /// have `mapped_length(0) == 0`.
     zero_page: bool,
-    #[cfg(any(unix, windows))]
     file: File,
-    #[cfg(not(any(unix, windows)))]
-    file: std::sync::Mutex<File>,
 }
 
 /// The bytes that a read in OID order takes from a file at once ([`in_order_reads`]), and the
@@ -203,10 +200,7 @@ impl DbFile {
             id: NEXT_FILE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             in_order: false,
             zero_page: false,
-            #[cfg(any(unix, windows))]
             file,
-            #[cfg(not(any(unix, windows)))]
-            file: std::sync::Mutex::new(file),
         };
         if len > 0 {
             opened
@@ -499,11 +493,10 @@ impl DbFile {
         self.file.read_exact_at(buf, offset)
     }
 
-    #[cfg(windows)]
+    #[cfg(not(unix))]
     fn read_exact_at_impl(&self, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
-        use std::os::windows::fs::FileExt;
         while !buf.is_empty() {
-            match self.file.seek_read(buf, offset) {
+            match read_at(&self.file, buf, offset) {
                 Ok(0) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -520,19 +513,26 @@ impl DbFile {
         }
         Ok(())
     }
+}
 
-    // WASI and other targets: `std` has no stable positioned read there, so
-    // the seek and the read are paired under a lock.
-    #[cfg(not(any(unix, windows)))]
-    fn read_exact_at_impl(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
-        use std::io::{Read, Seek, SeekFrom};
-        let mut file = self
-            .file
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(buf)
-    }
+/// One positioned read of `file`: the threads of a search read a file at the same time.
+#[cfg(windows)]
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+}
+
+/// One positioned read of `file` (WASI's `fd_pread`; `std` has no stable form of it): the threads
+/// of a search read a file at the same time. A lock around a seek and a read made them wait for
+/// each other in the browser, where a read takes about a millisecond.
+#[cfg(target_os = "wasi")]
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    Ok(rustix::io::pread(file, buf, offset)?)
+}
+
+/// A target whose `std` opens no file (`wasm32-unknown-unknown`).
+#[cfg(not(any(unix, windows, target_os = "wasi")))]
+fn read_at(_: &File, _: &mut [u8], _: u64) -> std::io::Result<usize> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// The tests' files whose bytes the system does not give: `DbFile::open` of a path listed here

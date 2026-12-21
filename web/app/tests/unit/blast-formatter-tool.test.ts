@@ -221,6 +221,22 @@ describe('BlastFormatterDraft', () => {
     expect(queued[0]!.directory.map((d) => d.name)).toEqual(['db.asn', 'in/db/s3.nin']);
   });
 
+  it.each<[string, boolean, (draft: BlastFormatterDraft) => void]>([
+    ['the format', true, (draft) => draft.setOutfmt('12')],
+    ['the format, taken back', false, (draft) => (draft.setOutfmt('12'), draft.setOutfmt('0'))],
+    ['the name of -out', true, (draft) => draft.setOutName('report.json')],
+    ['an option', true, (draft) => draft.setField('-max_target_seqs', '2')],
+    ['Additional options', true, (draft) => draft.setExtra('-html')],
+  ])('holds options that a reload would clear after a change of %s: %s', async (_name, holds, change) => {
+    const { draft } = setup();
+    draft.ensureLoaded();
+    await waitDescribed(draft);
+    expect(draft.holdsOptions()).toBe(false);
+    change(draft);
+    expect(draft.holdsOptions()).toBe(holds);
+    expect(draft.holdsInputs()).toBe(false);
+  });
+
   it('keeps an option box that the user empties empty, the default as its placeholder, until a value is typed (B-1)', async () => {
     // LOSAT's -xmlhelp gives no default to the options of this form; this one gives -line_length the 60 of its help text.
     const { engine } = setup();

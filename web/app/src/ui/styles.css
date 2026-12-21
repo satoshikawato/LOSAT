@@ -2326,14 +2326,15 @@ label.inline {
 }
 
 /* The candidates: the mark, #, subject and query, subject range, strand, bit score, E value, run and mode, note, buttons.
-   The values have the widths of the other tables; the range holds "123456789 to 234567890" whole, and # the number of the
-   last candidate (--n-digits, by CandidatesPanel). */
+   The E value has the width of the other tables, and the bit score the same, for "1.213e+06"; the range holds
+   "123456789 to 234567890", and # the number of the last candidate (--n-digits, by CandidatesPanel). A digit of
+   tabular-nums is wider than 1ch, by up to an eighth where the browser rounds a letter's width to whole pixels. */
 .candidate-grid {
   --n-width: max(4ch, var(--n-digits, 1) * 1.1ch);
   display: grid;
   gap: 6px;
   align-items: center;
-  grid-template-columns: 24px var(--n-width) minmax(16ch, 1fr) 22ch 6ch 9ch 9.5ch 13ch minmax(12ch, 18ch) 296px;
+  grid-template-columns: 24px var(--n-width) minmax(16ch, 1fr) 23ch 6ch 9.5ch 9.5ch 13ch minmax(12ch, 18ch) 296px;
 }
 
 .candidate-grid > [data-field='range'] {
@@ -2344,7 +2345,7 @@ label.inline {
    useNarrow has the same width), so that nothing lies outside it. */
 @media (min-width: 801px) and (max-width: 1199px) {
   .candidate-grid {
-    grid-template-columns: 24px var(--n-width) minmax(16ch, 1fr) 22ch 6ch 9ch 9.5ch 13ch;
+    grid-template-columns: 24px var(--n-width) minmax(16ch, 1fr) 23ch 6ch 9.5ch 9.5ch 13ch;
   }
 
   .candidate-grid.table-row {
@@ -2823,10 +2824,11 @@ pre.range-text > .output-chunk {
     order: 6;
   }
 
-  /* A candidate is a card: the mark, # and subject with its query; range and strand; bit score and E value; run; note;
-     buttons. */
+  /* A candidate is a card: the mark, # and subject with its query; range, and strand at the right; bit score and E value;
+     run; note; buttons. The range reaches over the column that takes what is left, so its length does not push the
+     E value out of the card. */
   .candidate-grid.table-row {
-    grid-template-columns: 24px 3ch auto minmax(0, 1fr);
+    grid-template-columns: 24px 3ch auto minmax(0, 1fr) auto;
     grid-template-rows: 58px 20px 18px 18px 40px 36px;
     gap: 2px 8px;
     align-items: center;
@@ -2855,9 +2857,16 @@ pre.range-text > .output-chunk {
     line-height: 19px;
   }
 
-  .candidate-grid > [data-field='range'],
+  .candidate-grid > [data-field='range'] {
+    grid-column: 3 / 5;
+  }
+
   .candidate-grid > [data-field='bitscore'] {
     grid-column: 3;
+  }
+
+  .candidate-grid > [data-field='evalue'] {
+    grid-column: 4 / -1;
   }
 
   .candidate-grid > [data-field='bitscore'],

@@ -614,14 +614,16 @@ describe('the letters of the subjects of a -db run', () => {
     says = `0 ${length}\n`;
     const stop = new AbortController();
     const range = data.readToolOutputRange.bind(data);
+    let reads = 0;
     vi.spyOn(data, 'readToolOutputRange').mockImplementation(async (...args) => {
       const output = await range(...args);
-      stop.abort(new Error('not wanted'));
+      // The reading ends with the output of the length, which comes after that of the titles.
+      if (++reads === 2) stop.abort(new Error('not wanted'));
       return output;
     });
     await expect(text(read(stop.signal)([long]))).rejects.toThrow('not wanted');
     await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([]));
-    expect(asked).toEqual(['whole %o %l']);
+    expect(asked).toEqual([`whole ${TITLES}`, 'whole %o %l']);
   });
 
   it('gives no letters, but the reason, where blastdbcmd does not give what was asked for', async () => {

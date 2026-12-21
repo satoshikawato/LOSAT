@@ -160,8 +160,9 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       const seen = await checkExtraction(run);
       expect(seen.records.subject).toEqual(wanted);
       expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
-      // For each of the four files, the FASTA for the letters and %t for the titles.
-      expect(tools).toHaveBeenCalledTimes(8 * runs);
+      // For each of the four files, the titles by the IDs that the results show, which blastdbcmd refuses in a database
+      // without IDs, and then the letters and the titles of each run together.
+      expect(tools.mock.calls.map(([argv]) => argv[argv.indexOf('-outfmt') + 1])).toEqual(Array.from({ length: 4 }, () => ['%o %a %t', ...Array<string>(runs).fill('%o %l %a %t %s')]).flat());
       tools.mockRestore();
     }
   });

@@ -724,7 +724,9 @@ async function withMockSite(options, fn) {
   // another release and loads another bundle, and which has none of the new engine files, for the first
   // `options.olderRoots` requests of `/` (Infinity: always). `options.olderFiles` has by path for how many requests a
   // file is still the older one while `/` is already the new one.
-  const site = { rootRequests: 0, requests: [] };
+  // `options.conditionalStatuses` has by path the statuses that the next conditional requests (with `If-None-Match`) of
+  // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge).
+  const site = { rootRequests: 0, requests: [], conditionalRequests: {} };
   const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
 
   const server = createServer((req, res) => {
@@ -736,6 +738,15 @@ async function withMockSite(options, fn) {
     if (older && reqPath === '/') entry = olderRoot;
     else if (older && reqPath.startsWith('/engine/')) entry = undefined;
     const nth = site.requests.filter((path) => path === reqPath).length;
+    if (req.headers['if-none-match'] !== undefined) {
+      site.conditionalRequests[reqPath] = (site.conditionalRequests[reqPath] ?? 0) + 1;
+      const status = options.conditionalStatuses?.[reqPath]?.shift();
+      if (status !== undefined) {
+        res.writeHead(status, { 'Content-Type': 'text/plain' });
+        res.end();
+        return;
+      }
+    }
     if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
     if (!entry) {
       res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
@@ -1165,6 +1176,37 @@ test('checkDeployedSite catches missing COEP on 304, missing noindex, missing im
     }
     assert.ok(result.errors.some((e) => e.includes('expected HTTP 404')));
   });
+});
+
+test('checkDeployedSite asks again for a 304 that got 404, and only for 404', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const path = `/engine/${THREADS_GZ}`;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+
+  // The host does not yet serve the new file to the first two conditional requests, then it does.
+  await withMockSite({ conditionalStatuses: { [path]: [404, 404] } }, async (url, site) => {
+    const result = await check(url);
+    assert.equal(result.ok, true, result.errors.join('\n'));
+    assert.equal(site.conditionalRequests[path], 3);
+  });
+
+  // 404 at every attempt: the error names the attempts and the seconds, and no attempt is added.
+  await withMockSite({ conditionalStatuses: { [path]: [404, 404, 404] } }, async (url, site) => {
+    const result = await check(url);
+    assert.equal(result.ok, false);
+    assertErrors(result.errors, [new RegExp(`^${path} \\(If-None-Match\\): expected HTTP 304, got 404 after 3 attempts over \\d+ s$`)]);
+    assert.equal(site.conditionalRequests[path], 3);
+  });
+
+  // Any other status is an error at once.
+  for (const status of [200, 500]) {
+    await withMockSite({ conditionalStatuses: { [path]: [status, 404] } }, async (url, site) => {
+      const result = await check(url);
+      assert.equal(result.ok, false);
+      assertErrors(result.errors, [`${path} (If-None-Match): expected HTTP 304, got ${status}`]);
+      assert.equal(site.conditionalRequests[path], 1);
+    });
+  }
 });
 
 test('checkDeployedSite CLI passes in production --url mode without --cf-json', async () => {

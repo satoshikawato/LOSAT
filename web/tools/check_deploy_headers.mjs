@@ -20,6 +20,8 @@
 //      `Cache-Control` included), and conditional `If-None-Match` requests on `/`, that bundle, and
 //      both `/engine/*.wasm.gzip` files return `304 Not Modified` while still carrying COOP, COEP,
 //      CORP, and CSP (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP).
+//      A conditional request that gets 404 is asked again like `/` (the host may not yet serve a file that it
+//      has just answered with 200); any other status than 304 is an error at once.
 //   4. Both engine files `/engine/losat-web-{serial,threads}-*.wasm.gzip` (each a module compressed
 //      with gzip, app/build/reactors.ts) return 200, asked for as a browser asks (it accepts gzip),
 //      with the Content-Type `_headers` gives them (the host knows no type for `.gzip`),
@@ -257,7 +259,7 @@ async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs,
   const started = Date.now();
   let lastError;
   let other;
-  for (let attempt = 1; attempt <= retries; attempt += 1) {
+  const found = await retryUntil(retries, retryDelayMs, async (attempt) => {
     other = undefined;
     try {
       const response = await getUnderDeadline(fetchImpl, baseUrl, '/', undefined, timeoutMs);
@@ -279,25 +281,50 @@ async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs,
     } catch (error) {
       lastError = error;
     }
-    if (attempt < retries) {
-      await new Promise((done) => setTimeout(done, retryDelayMs * attempt));
-    }
-  }
+    return undefined;
+  });
+  if (found) return found;
   if (other) {
-    const seconds = Math.round((Date.now() - started) / 1000);
-    throw new OtherReleaseError(`the live site does not serve release ${release} after ${retries} attempts over ${seconds} s: GET / ${other}`);
+    throw new OtherReleaseError(`the live site does not serve release ${release} after ${retries} attempts over ${secondsSince(started)} s: GET / ${other}`);
   }
   throw lastError ?? new Error(`GET ${baseUrl}/ failed after ${retries} attempts`);
 }
 
-async function checkRevalidation304(fetchImpl, baseUrl, sitePath, etag, expectedHeaders, errors, timeoutMs) {
+/**
+ * Runs `attempt(n)` for n = 1 .. `retries` until it returns something other than undefined, which it returns;
+ * waits `retryDelayMs * n` ms after attempt n (not after the last). Returns undefined when every attempt gave undefined.
+ */
+async function retryUntil(retries, retryDelayMs, attempt) {
+  for (let n = 1; n <= retries; n += 1) {
+    const result = await attempt(n);
+    if (result !== undefined) return result;
+    if (n < retries) await new Promise((done) => setTimeout(done, retryDelayMs * n));
+  }
+  return undefined;
+}
+
+function secondsSince(started) {
+  return Math.round((Date.now() - started) / 1000);
+}
+
+/**
+ * Asks for `sitePath` with `If-None-Match: etag` and checks the 304. A 404 is asked again, up to `retry.retries`
+ * attempts (retryUntil): right after an upload the host may answer 200 to the request for a file and 404 to the next.
+ * Any other status than 304 is an error at once.
+ */
+async function checkRevalidation304(fetchImpl, baseUrl, sitePath, etag, expectedHeaders, errors, timeoutMs, retry) {
   if (!etag) {
     errors.push(`${sitePath}: missing ETag header on 200 response (cannot test 304 revalidation)`);
     return;
   }
-  const response = await getUnderDeadline(fetchImpl, baseUrl, sitePath, { 'If-None-Match': etag }, timeoutMs);
+  const started = Date.now();
+  const response = await retryUntil(retry.retries, retry.retryDelayMs, async (attempt) => {
+    const answer = await getUnderDeadline(fetchImpl, baseUrl, sitePath, { 'If-None-Match': etag }, timeoutMs);
+    return answer.status === 404 && attempt < retry.retries ? undefined : answer;
+  });
   if (response.status !== 304) {
-    errors.push(`${sitePath} (If-None-Match): expected HTTP 304, got ${response.status}`);
+    const again = response.status === 404 && retry.retries > 1 ? ` after ${retry.retries} attempts over ${secondsSince(started)} s` : '';
+    errors.push(`${sitePath} (If-None-Match): expected HTTP 304, got ${response.status}${again}`);
     return;
   }
   const subset = {};
@@ -309,8 +336,8 @@ async function checkRevalidation304(fetchImpl, baseUrl, sitePath, etag, expected
 
 /**
  * Checks a live deployed LOSAT Web URL against `web/app/public/_headers`.
- * Returns `{ ok, url, errors, checkedPaths }`. `/` is tried up to `retries` times (waitForRoot). After `/`, a
- * request that fails (no complete answer within `timeoutMs`, or a network error) ends the check: the result is not
+ * Returns `{ ok, url, errors, checkedPaths }`. `/` is tried up to `retries` times (waitForRoot), and so is a
+ * conditional request that gets 404 (checkRevalidation304). After `/`, a request that fails (no complete answer within `timeoutMs`, or a network error) ends the check: the result is not
  * ok, and its errors are those found so far followed by that request's error, which names its path and cause.
  */
 export async function checkDeployedSite(baseUrl, options = {}) {
@@ -355,7 +382,7 @@ export async function checkDeployedSite(baseUrl, options = {}) {
       checkedPaths,
     };
   }
-  const context = { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths };
+  const context = { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, retry: { retries, retryDelayMs }, root, errors, checkedPaths };
   try {
     await checkServedBuild(context);
   } catch (error) {
@@ -389,7 +416,7 @@ function pageErrors(list, page, html) {
  * throws (getUnderDeadline).
  */
 async function checkServedBuild(context) {
-  const { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths } = context;
+  const { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, retry, root, errors, checkedPaths } = context;
   const { response: rootResponse, html: rootHtml } = root;
 
   checkedPaths.push('/');
@@ -412,6 +439,7 @@ async function checkServedBuild(context) {
     rootExpected,
     errors,
     timeoutMs,
+    retry,
   );
 
   // `/release.json` and `/sw.js` (200 + type + headers + asked for again at every use + the dist's bytes).
@@ -469,6 +497,7 @@ async function checkServedBuild(context) {
         scriptExpected,
         errors,
         timeoutMs,
+        retry,
       );
     }
   }
@@ -519,7 +548,7 @@ async function checkServedBuild(context) {
         errors.push(`${enginePath}: the body decompresses to a module (SHA-256 ${served.digest}) other than the one in ${distFile} (SHA-256 ${built.digest})`);
       }
     }
-    await checkRevalidation304(fetchImpl, normalizedBase, enginePath, resp.headers.get('ETag'), engineExpected, errors, timeoutMs);
+    await checkRevalidation304(fetchImpl, normalizedBase, enginePath, resp.headers.get('ETag'), engineExpected, errors, timeoutMs, retry);
   }
 
   // 4. Required public metadata & license files.

@@ -35,8 +35,9 @@ function rowOf(line: string): Row {
 }
 
 /**
- * The letters of each record as the reader stores them, by its position in the input, or by its OID in the database. Without
- * them for a role, the letters of the whole records that the run's own files give take their place.
+ * The letters of each record as the reader stores them, by its position in the input, or by its OID in the database; for a
+ * subject that the run finds as a query, that query's. Without them for a role, the letters of the whole records that the
+ * run's own files give take their place.
  */
 export type RecordLetters = Readonly<Partial<Record<InputRole, readonly string[]>>>;
 
@@ -61,7 +62,8 @@ export async function searched(session: EngineSession, request: Omit<SearchReque
   return {
     ...{ session, program: request.program, letters },
     hsps: await session.data.readHits(snapshot.runId),
-    rows: output.split('\n').filter((line) => line !== '').map(rowOf),
+    // PSI-BLAST ends a round with an empty line, and with a line of words where it found nothing new.
+    rows: output.split('\n').filter((line) => line.includes('\t')).map(rowOf),
     sources: await session.sources(snapshot.runId),
     codes: { query: code('-query_gencode'), subject: code('-db_gencode') },
   };
@@ -109,14 +111,16 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
     const position = (i: number) => (role === 'query' ? hsps[i]!.q_idx : hsps[i]!.s_idx);
     const where = (i: number) => `${program} HSP ${i} ${role} ${position(i) + 1}`;
 
-    // One sequence for each record, at the place of its first HSP.
-    const records = new Map<number, number[]>();
-    hsps.forEach((_, i) => records.set(position(i), [...(records.get(position(i)) ?? []), i]));
+    // One sequence for each record of a round (0 without rounds), at the place of its first HSP.
+    const round = (i: number) => hsps[i]!.round ?? 0;
+    const record = (i: number) => `${round(i)}/${position(i)}`;
+    const records = new Map<string, number[]>();
+    hsps.forEach((_, i) => records.set(record(i), [...(records.get(record(i)) ?? []), i]));
     const whole = await sequences(run, { role, region: { kind: 'whole' } });
     expect(whole).toHaveLength(records.size);
-    const letters = new Map([...records.keys()].map((record, at) => [record, run.letters[role]?.[record] ?? whole[at]!.letters]));
-    const written = (i: number) => letters.get(position(i))!;
-    for (const record of records.keys()) seen.records[role].add(record);
+    const letters = new Map([...records].map(([key, [first]], at) => [key, run.letters[role]?.[position(first!)] ?? whole[at]!.letters]));
+    const written = (i: number) => letters.get(record(i))!;
+    hsps.forEach((_, i) => seen.records[role].add(position(i)));
 
     const hits = await sequences(run, { role });
     expect(hits).toHaveLength(hsps.length);
@@ -124,8 +128,9 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       const [from, to] = [Math.min(start, end), Math.max(start, end)];
       const got = hits[i]!.letters;
       same(got, written(i).slice(from - 1, to), where(i));
-      expect(hits[i]!.header).toContain(`:${from}-${to} run=`);
-      expect(hits[i]!.header).toContain(` ${role}_${role === 'subject' && run.sources[i]!.run.database === true ? `oid=${position(i)}` : `record=${position(i) + 1}`} length=${written(i).length} `);
+      const { number, database } = run.sources[i]!.run;
+      const foundAs = role === 'subject' ? run.sources[i]!.subject.foundAs : undefined;
+      expect(hits[i]!.header).toContain(`:${from}-${to} run=${number}${round(i) === 0 ? '' : ` round=${round(i)}`} ${role}_${role === 'subject' && database === true ? `oid=${position(i)}` : `record=${position(i) + 1}${foundAs == null ? '' : ` found_as=query_record_${foundAs + 1}`}`} length=${written(i).length} `);
       expect(hits[i]!.header).toContain(` hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} `);
       const translated = TRANSLATED[program].includes(role);
       const minus = start > end;

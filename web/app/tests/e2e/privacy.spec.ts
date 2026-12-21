@@ -7,18 +7,25 @@
 // 1. allow-list: a request to the site is a GET or HEAD of `/` or of a file of the served build, with no query, no body and
 //    no header but the browsers' own; a request to another site is exactly a URL that the test expects, and any header
 //    that the app adds to it is one that the test names with its value (the Range of the rest of a WindowMasker file, no
-//    other). The headers that browsers put on the request of a service worker's script are allowed on that file alone. It
-//    does not depend on how a leak would be written.
+//    other). Two kinds of header are allowed on a file of the site, each with given values only: those that browsers put
+//    on the request of the service worker's script (Service-Worker, and a Referer of the site or of the script), on that
+//    file alone; and If-None-Match or If-Modified-Since, with which a browser asks whether a file that it has has changed,
+//    on any file, with exactly the ETag or date that the site gave that file. It does not depend on how a leak would be
+//    written.
 // 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
-//    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in document.title, the address or history.
+//    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in the texts of a page that Google's tag
+//    reads: document.title, the address, history, a link's address, text and file name, and a form's name, id, address and
+//    the text of its buttons.
 // `control` sends each kind of request with a marker, and each check must report it; the test after it proves that a
 // problem that a test does not read fails that test.
 //
 // What Playwright's events do not say (its browsers of 1.65), and what does:
 // - A service worker's requests, in Firefox and WebKit, and in Firefox the script of a worker that a worker starts: the
 //   proxy has them. Of a service worker's request to another site it sees the site's name, not the path.
-// - What the site's policy stops: the policy's reports say it, for pages and workers. WebKit reports nothing of what the
-//   policy stops in a worker. That request does not leave the browser, and the other two browsers report it.
+// - What the site's policy stops: the policy's reports say it, for pages and workers, also for those that the site's service
+//   worker answers from a kept release, as their build asks for the reports itself (support/privacy.ts, `site`). WebKit
+//   reports nothing of what the policy stops in a worker. That request does not leave the browser, and the other two
+//   browsers report it.
 // - A WebSocket's address is in the events of the three browsers. In Chromium and Firefox the proxy sees only that the
 //   page asks for a tunnel to the site, which check 1 refuses.
 // - WebRTC, WebTransport and names looked up ahead (dns-prefetch, preconnect) are in no source: the build's code must not
@@ -36,8 +43,8 @@
 //   new service worker installs and takes over, and Update opens the new release): privacy-update.spec.ts. Of the site's
 //   service worker, this file reads what opening the page and its reload make it and the page ask for.
 // - analytics: the tests' build has no measurement ID, so it loads no tag and asks Google for nothing; a build given one
-//   loads Google's standard tag (analytics.spec.ts). V-PRIV does not read what that tag sends; check 2 keeps what the user
-//   gives out of the address, the title and the history, which the tag reads.
+//   loads Google's standard tag (analytics.spec.ts). V-PRIV does not run that route: no test reads the requests of the
+//   tag. Check 2 keeps what the user gives out of the texts of the page that the tag reads (docs/web/analytics.md).
 // - notes: the app has none.
 import { expect } from '@playwright/test';
 import { SERVICE_WORKER_PATH } from '../../src/domain/release';
@@ -49,16 +56,17 @@ import { MARKER, test } from './support/privacy';
 import { described, openSearch, type DescribedPanel } from './support/search';
 
 test.setTimeout(120_000);
-// As a user's browser: the page registers the site's service worker and downloads the release to keep. The other files of
-// V-PRIV run without it, as the specs do by default (playwright.config.ts).
+// As a user's browser: the page registers the site's service worker and downloads the release to keep. Of the other files
+// of V-PRIV, privacy-update.spec.ts does too; the rest run without it, as the specs do by default (playwright.config.ts).
 test.use({ serviceWorkers: 'allow' });
 
 // As a user's browser: with its HTTP cache, which any route of the context turns off in Chromium; the service worker then
-// leaves every request to the network (network-log.ts, `watch`). Nothing here asks another site.
+// leaves every request to the network (network-log.ts, `watch`). Nothing here asks another site. The site is the one that
+// the test serves, whose build asks for the reports of its policy, so that the page of the reload reports them too.
 test.describe(() => {
   test.use({ routed: false });
 
-  test('opening the page', async ({ page, net }) => {
+  test('opening the page', async ({ page, net, site }) => {
     /** Chooses each mode of the panel shown (its stage or tool in WindowMasker and Masking), and says how many it has. */
     const chooseModes = async (): Promise<number> => {
       const panel = page.locator('[data-describe]:visible');
@@ -87,10 +95,10 @@ test.describe(() => {
     // Until the whole release is downloaded, the service worker asks the site for a page that reloads, and WebKit puts the
     // address of the worker's script on that request. Then the service worker answers the reload from the kept release.
     await offlineReady(page);
-    const asked = net.askedOfSite().length;
+    const asked = site.asked.length;
     await reload(page);
     await described(page);
-    expect(net.askedOfSite().slice(asked), 'what the reload asked of the site').not.toContain('/');
+    expect(site.asked.slice(asked), 'what the reload asked of the site').not.toContain('/');
     expect(net.take()).toEqual([]);
     expect(unseenApis(), 'code for requests that no source sees').toEqual([]);
   });
@@ -204,6 +212,12 @@ const LEAKS: Readonly<Record<string, Leak>> = {
     names: /\/release\.json: .*header service-worker/,
     send: () => void fetch('/release.json', { headers: { 'Service-Worker': 'script' } }),
   },
+  // A file's ETag is allowed with that file only, and only as the site gave it.
+  'file-condition': {
+    reports: ['allow-list proxy'],
+    names: /\/release\.json: .*header if-none-match/,
+    send: () => void fetch('/release.json', { headers: { 'If-None-Match': 'a note' } }),
+  },
   // Each check alone.
   unmarked: { reports: ['allow-list proxy'], send: ({ address }) => void fetch(address, { method: 'POST' }) },
   language: {
@@ -215,6 +229,42 @@ const LEAKS: Readonly<Record<string, Leak>> = {
   title: { reports: ['marker page'], names: /in the document\.title/, send: ({ marker }) => void (document.title = marker) },
   history: { reports: ['marker page'], names: /in the history\.pushState/, send: ({ marker }) => history.pushState({ marker }, '') },
   hash: { reports: ['marker page'], names: /in the address/, send: ({ marker }) => void (location.hash = marker) },
+  // What Google's tag reads of a link that is pressed, and of a form that is used.
+  'link-address': {
+    reports: ['marker page'],
+    names: /in the link address/,
+    send: ({ address, marker }) => void Object.assign(document.body.appendChild(document.createElement('a')), { href: `${address}?${marker}` }),
+  },
+  'link-text': {
+    reports: ['marker page'],
+    names: /in the link text/,
+    send: ({ marker }) => void Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', textContent: marker }),
+  },
+  'link-file': {
+    reports: ['marker page'],
+    names: /in the link file name/,
+    send: ({ marker }) => void Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', download: `${marker}.txt` }),
+  },
+  'form-name': {
+    reports: ['marker page'],
+    names: /in the form name/,
+    send: ({ marker }) => void Object.assign(document.body.appendChild(document.createElement('form')), { name: marker }),
+  },
+  'form-id': {
+    reports: ['marker page'],
+    names: /in the form id/,
+    send: ({ marker }) => void Object.assign(document.body.appendChild(document.createElement('form')), { id: marker }),
+  },
+  'form-address': {
+    reports: ['marker page'],
+    names: /in the form address/,
+    send: ({ address, marker }) => void Object.assign(document.body.appendChild(document.createElement('form')), { action: `${address}?${marker}` }),
+  },
+  'form-button': {
+    reports: ['marker page'],
+    names: /in the form button/,
+    send: ({ marker }) => void document.body.appendChild(document.createElement('form')).appendChild(document.createElement('button')).append(marker),
+  },
 };
 /** Leaves the page, so it comes after the others. */
 const NAVIGATION: Leak = { reports: PROXY, send: ({ address, marker }) => location.assign(`${address}?${marker}`) };

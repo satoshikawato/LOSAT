@@ -10,7 +10,10 @@
 //   stand-in in the browser (`standIn`), so only the events see it, and none may reach the proxy.
 // - `policy`: the reports of the site's Content-Security-Policy, for the requests that it stops in the browser. They
 //   never leave it, but a page or a worker that tried them is wrong all the same. The proxy asks for the reports: it adds
-//   `report-uri` to the policy of the site's answers, which changes nothing in what the policy stops.
+//   `report-uri` to the policy of the site's answers, which changes nothing in what the policy stops. A file that the
+//   site's service worker answers from a kept release has the headers that the release lists, not those of the proxy
+//   (src/infra/browser/release-store.ts, `storedCopy`): the tests of its routes serve a copy of the build whose own policy
+//   asks for the reports (support/site.ts, `buildWithReports`).
 //
 // What no HTTP proxy sees: WebRTC and WebTransport (UDP), and a name looked up without a request (dns-prefetch,
 // preconnect). The served build's code must not name them (`unseenApis`).
@@ -25,8 +28,8 @@ import { SERVICE_WORKER_PATH } from '../../../src/domain/release';
 import { REPOSITORY } from './harness-server';
 import { E2E_ORIGIN } from './origin';
 
-/** Where the browser sends the reports of the site's policy, as the proxy asks it to. */
-const REPORTS = '/csp-report';
+/** Where the browser sends the reports of the site's policy, as the proxy or the served build asks it to. */
+export const REPORTS = '/csp-report';
 
 /**
  * Every address of `localhost`, as a browser tries them. Where a machine has no IPv6 address but `::1`, Node's own
@@ -101,7 +104,7 @@ interface SentRequest {
   readonly body: Buffer;
 }
 
-/** What is wrong with a request, or with a text that a page put in its title, address or history (`seenBy: 'page'`). */
+/** What is wrong with a request, or with a text of a page that Google's tag reads (`seenBy: 'page'`, `watchPlaces`). */
 export interface Problem {
   readonly check: 'allow-list' | 'marker';
   readonly seenBy: Source | 'page';
@@ -170,9 +173,12 @@ const describe = (sent: SentRequest): string =>
 const endToEnd = (raw: readonly string[]): string[] =>
   raw.filter((_, i) => !/^(?:proxy-connection|connection|keep-alive|transfer-encoding)$/i.test(raw[i - (i % 2)]!));
 
-/** The headers of an answer of the site, as `endToEnd`, whose policy asks for reports. */
+/** The headers of an answer of the site, as `endToEnd`, whose policy asks for reports, where it does not already. */
 const reporting = (raw: readonly string[]): string[] =>
-  endToEnd(raw).map((text, i, all) => (i % 2 === 1 && /^content-security-policy$/i.test(all[i - 1]!) ? `${text}; report-uri ${REPORTS}` : text));
+  endToEnd(raw).map((text, i, all) => {
+    const policy = i % 2 === 1 && /^content-security-policy$/i.test(all[i - 1]!);
+    return policy && !text.includes(`report-uri ${REPORTS}`) ? `${text}; report-uri ${REPORTS}` : text;
+  });
 
 /** The request that a policy's report is about, or undefined where `body` is no such report. */
 function stopped(body: Buffer): SentRequest | undefined {
@@ -188,7 +194,7 @@ export class NetworkLog {
   private readonly sent: SentRequest[] = [];
   /** The requests to another site that a stand-in answered, or that nothing expected, in the order they were made. */
   readonly away: string[] = [];
-  /** document.title, the address and history's entries, each text that they had, with where it was. */
+  /** The texts of the pages that Google's tag reads (`watchPlaces`) and their addresses, each with where it was. */
   private readonly places: string[] = [];
   private readonly standIns = new Map<string, Answer>();
   /** Files that the proxy serves at the site's address (the control test's workers). */
@@ -270,7 +276,7 @@ export class NetworkLog {
   }
 
   /**
-   * Reads the events of `context`: its requests, its WebSockets, and what its pages put in their title, address and history.
+   * Reads the events of `context`: its requests, its WebSockets, and the texts of its pages that Google's tag reads (`watchPlaces`).
    * It routes the context's requests to other sites to their stand-ins, unless `routed` is false: in Chromium any route turns
    * the HTTP cache off, so that every request of a page asks past it (cache mode `reload`), and the site's service worker
    * then leaves all of them to the network (src/infra/service-worker/rules.ts). The routes of the service worker need it
@@ -406,7 +412,11 @@ export class NetworkLog {
   }
 }
 
-/** In each page: every state and address given to history, and every title, go to the test as they are set. */
+/**
+ * In each page, the texts that Google's tag reads (docs/web/analytics.md) go to the test as they are set: every state and
+ * address given to history, every title, each link's address, text and file name (`download`), and each form's name, id,
+ * address and the text of its buttons. The address of the page is in the events (`watch`).
+ */
 function watchPlaces(): void {
   const tell = (globalThis as unknown as { __privacyPlace(text: string): Promise<void> }).__privacyPlace;
   for (const method of ['pushState', 'replaceState'] as const) {
@@ -416,10 +426,32 @@ function watchPlaces(): void {
       original.apply(this, args);
     };
   }
-  let title: string | undefined;
+  const told = new Set<string>();
+  const once = (place: string, text: string | null | undefined): void => {
+    if (text === null || text === undefined || text === '' || told.has(`${place}: ${text}`)) return;
+    told.add(`${place}: ${text}`);
+    void tell(`${place}: ${text}`);
+  };
   new MutationObserver(() => {
-    if (document.title === title) return;
-    title = document.title;
-    void tell(`document.title: ${title}`);
-  }).observe(document, { subtree: true, childList: true, characterData: true });
+    once('document.title', document.title);
+    for (const link of document.querySelectorAll('a[href], area[href]')) {
+      once('link address', link.getAttribute('href'));
+      once('link text', link.textContent);
+      once('link file name', link.getAttribute('download'));
+    }
+    for (const form of document.querySelectorAll('form')) {
+      once('form name', form.getAttribute('name'));
+      once('form id', form.getAttribute('id'));
+      once('form address', form.getAttribute('action'));
+      for (const button of form.querySelectorAll('button, input[type="submit"]')) {
+        once('form button', button.textContent || button.getAttribute('value'));
+      }
+    }
+  }).observe(document, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['href', 'download', 'name', 'id', 'action', 'value'],
+  });
 }

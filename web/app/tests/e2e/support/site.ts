@@ -67,6 +67,21 @@ export function buildWithOtherHeaders(from: string, to: string, host: string): R
   return listAgain(to);
 }
 
+/**
+ * Makes in `to` the site that differs from the one in `from` only in that its Content-Security-Policy asks the browser to
+ * send a report of each request that it stops to `uri`. The release lists the policy with the rest of `_headers`, so a
+ * file that the site's service worker answers from a kept release asks for the reports too.
+ */
+export function buildWithReports(from: string, to: string, uri: string): Release {
+  cpSync(from, to, { recursive: true });
+  const path = join(to, HEADERS);
+  const rules = readFileSync(path, 'utf8');
+  const reporting = rules.replace(/^([ \t]+Content-Security-Policy:.*\S)[ \t]*$/gm, `$1; report-uri ${uri}`);
+  if (reporting === rules) throw new Error(`${path} has no Content-Security-Policy`);
+  writeFileSync(path, reporting);
+  return listAgain(to);
+}
+
 /** Makes in `to` the site that the build in `from` gives with the measurement ID `id` of Google Analytics (build/analytics.ts). */
 export function buildWithAnalytics(from: string, to: string, id: string): Release {
   cpSync(from, to, { recursive: true });

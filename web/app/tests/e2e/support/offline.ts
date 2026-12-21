@@ -1,6 +1,6 @@
-// What the tests of use without a network and of an update (offline.spec.ts, privacy-update.spec.ts) read in the page:
-// the footer's word on use without a network, the notice of a new version, the page's release and the site's service
-// workers in this browser.
+// What the tests of the site's service worker (offline.spec.ts, privacy-update.spec.ts, and privacy.spec.ts for opening the
+// page) read in the page: the footer's word on use without a network, the notice of a new version, the page's release and
+// the site's service workers in this browser.
 import { expect, type Page } from '@playwright/test';
 
 /** Keeping a release: with the engine, 18.5 MB are downloaded, checked and stored. */

@@ -1,10 +1,12 @@
 // V-PRIV (the head of privacy.spec.ts), the routes of the site's service worker: an update, and use without a network.
-// The site is one that the test serves (support/site.ts), behind the proxy of `net`, so that it can deploy another release
-// or be down while the browser still sees it as the site. The browser keeps what the site stores in a profile on disk, as a
-// user's does (offline.spec.ts). Both checks read every request of these routes: those of the site's service worker, of the
+// The site is one that the test serves (support/privacy.ts, `site`), behind the proxy of `net`, so that it can deploy
+// another release or be down while the browser still sees it as the site. The browser keeps what the site stores in a
+// profile on disk, as a user's does (offline.spec.ts). Both checks read, from the sources that the head of privacy.spec.ts
+// names, the requests of the pages and workers that the site's service worker answers, those of that service worker, of the
 // new one that an update installs, and those that the browser sends while the site is down, which the proxy reads before it
-// finds the site gone. The first control shows each check reporting a leak at each of these places; the second, that a
-// leak that a test does not read fails it here too.
+// finds the site gone. The site's build asks for the reports of its policy itself, so that a kept page reports what the
+// policy stops in it as a page from the site does. The first control shows each check reporting a leak at each of these
+// places; the second, that a leak that a test does not read fails it here too.
 import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,18 +18,18 @@ import { KEEP_MS, notice, offered, offlineReady, opened, releaseOf, update, work
 import { downloaded, jobTitle, MARKER, nucleotides, record, test as base } from './support/privacy';
 import { openProfile } from './support/profile';
 import { chooseRun, described, openFiles, paste, program, showOutput, submit, waitStatus } from './support/search';
-import { buildNextRelease, DeployedSite, DIST, releaseIn } from './support/site';
+import { buildNextRelease, releaseIn } from './support/site';
 import { standInWakeLock } from './support/test';
 
 /** Where the service worker that the site deploys in `leaky` sends the marker, when it installs. */
 const INSTALLED = '/leak/new-service-worker/';
 
-const test = base.extend<{ site: DeployedSite; leaky: string }, { next: string }>({
-  /** The folder of the release that the site deploys after the one of `npm run build` (support/site.ts). */
+const test = base.extend<{ leaky: string }, { next: string }>({
+  /** The folder of the release that the site deploys after the one of `reporting` (support/site.ts). */
   next: [
-    async ({}, use) => {
+    async ({ reporting }, use) => {
       const folder = mkdtempSync(join(tmpdir(), 'losat-next-'));
-      buildNextRelease(DIST, join(folder, 'site'));
+      buildNextRelease(reporting, join(folder, 'site'));
       await use(join(folder, 'site'));
       rmSync(folder, { recursive: true, force: true });
     },
@@ -44,13 +46,10 @@ const test = base.extend<{ site: DeployedSite; leaky: string }, { next: string }
     await use(folder);
     rmSync(folder, { recursive: true, force: true });
   },
-  site: async ({ net, next }, use) => {
-    const site = new DeployedSite(DIST);
-    await site.start();
+  site: async ({ site, net, reporting, next }, use) => {
     // The service worker's script is no file of a release's list: the one of `leaky` has the path of the others.
-    net.serveFrom(site.origin, [DIST, next]);
+    net.serveFrom(site.origin, [reporting, next]);
     await use(site);
-    await site.stop();
   },
   // A profile on disk whose every request goes through the proxy; WebKit's wake lock is a stand-in (support/test.ts).
   context: async ({ net, playwright, browserName }, use, testInfo) => {
@@ -105,10 +104,11 @@ test("an update: the site's new service worker installs and takes over, and Upda
   page,
   context,
   site,
+  reporting,
   next,
   net,
 }) => {
-  const first = releaseIn(DIST);
+  const first = releaseIn(reporting);
   const second = releaseIn(next);
   await keep(page);
   expect(net.take()).toEqual([]);
@@ -187,6 +187,7 @@ interface Leak {
 }
 
 const PROXY = ['allow-list proxy', 'marker proxy'];
+const POLICY = ['allow-list policy', 'marker policy'];
 
 /** Requests of a page that the site's service worker answers, with what the user gave in them. */
 const LEAKS: Readonly<Record<string, Leak>> = {
@@ -195,6 +196,8 @@ const LEAKS: Readonly<Record<string, Leak>> = {
   // A GET of a file that no kept release has: the service worker asks the site for it itself.
   path: { reports: PROXY, send: ({ address, marker }) => void fetch(`${address}${marker}`) },
   header: { reports: PROXY, send: ({ address, marker }) => void fetch(address, { headers: { 'X-Note': marker } }) },
+  // Stopped by the policy of the page, which the service worker answers from the kept release when it can.
+  'stopped-fetch': { reports: POLICY, send: ({ address, marker }) => void fetch(`https://example.org${address}?${marker}`).catch(() => undefined) },
   // Each check alone. The site's list of its newest release is always asked of the site.
   unmarked: { reports: ['allow-list proxy'], send: ({ address }) => void fetch(address, { method: 'POST' }) },
   language: {

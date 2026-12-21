@@ -106,7 +106,7 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 
 | NCBI の要素 | LOSAT Web | 採否 | 理由・置き場所 |
 |---|---|---|---|
-| 「Edit Search」 | なし | 後の段階（S15） | Run の入力と条件を検索画面に戻すのは、再現性（再読込とつなぎ直し）の段階で扱う |
+| 「Edit Search」 | 「Edit Search」（`results-edit-search`、「Run」の行で Download All の前。検索の Run だけ） | 採る | Run の program・task・option・Job Title と FASTA の入力を検索画面に戻す。画面に残っていないデータベース、MSA、PSSM は、選び直すものとして画面の上に名前を出す |
 | 「Save Search」「How to read this report?」「BLAST Help Videos」「Back to Traditional Results Page」 | なし | 採らない | NCBI のアカウントと文書 |
 | 「Search Summary」（Search Parameters・Karlin-Altschul statistics・Results Statistics） | タブ「Run details」（`results-view-details`）：CLI のコマンド、RunSnapshot、RunRecord、検証バッジ | 寄せる | 統計の値（Lambda、K、H、有効探索空間）は outfmt 0 の末尾の原文にある（Outputs）。TS で抜き出さない |
 | 「Job Title」 | 「Job Title」（Run の `title`。無ければ行を出さない） | 採る | |

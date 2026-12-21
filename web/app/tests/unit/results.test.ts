@@ -1,11 +1,11 @@
 // The results screen's domain and application parts (S13): the HSP table and its index,
 // sorting and filtering with engine values, the limits and the orientation, the
-// verification badge, and the ResultsBrowser's selection by HSP identity.
-import { describe, expect, it, vi } from 'vitest';
+// approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
+import { describe, expect, it } from 'vitest';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
 import type { AppState, Coordinator, RunView, ToolRunView } from '../../src/application/coordinator';
-import { noHspReason, optionGrammar, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
+import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
@@ -23,16 +23,7 @@ import {
   windowAround,
   type SubjectGroup,
 } from '../../src/domain/result-index';
-import {
-  approvedExceptions,
-  optionKey,
-  toolOptionGrammar,
-  toolOptionKey,
-  verificationBadge,
-  RANGE_VALUE,
-  type BadgeInput,
-  type VerificationTable,
-} from '../../src/domain/verification';
+import { approvedDifference } from '../../src/domain/ncbi-difference';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
@@ -315,129 +306,19 @@ describe('hitLimits', () => {
   });
 });
 
-// --- verification ---------------------------------------------------------------------------
+// --- the approved difference from NCBI BLAST+ of a local subject's genetic code ----------------
 
-const grammar = {
-  takesValue: (flag: string) => ['-task', '-evalue', '-query_loc', '-subject_loc', '-db_gencode', '-penalty'].includes(flag),
-  defaultTask: 'megablast',
-};
-
-describe('optionKey', () => {
-  it('is the same for the same options in any order, with the default task written or not', () => {
-    const a = optionKey(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-evalue', '1e-5', '-lcase_masking'], grammar);
-    const b = optionKey(['-lcase_masking', '-task', 'megablast', '-outfmt', '7', '-evalue', '1e-5', '-num_threads', '4'], grammar);
-    expect(a).toBe(b);
-    expect(a).toBe(JSON.stringify([['-evalue', '1e-5'], ['-lcase_masking', ''], ['-task', 'megablast']]));
-  });
-
-  it('keeps a value that starts with "-", and names a range without its coordinates', () => {
-    expect(optionKey(['-penalty', '-3', '-query_loc', '10-200'], grammar)).toBe(
-      JSON.stringify([['-penalty', '-3'], ['-query_loc', RANGE_VALUE], ['-task', 'megablast']]),
-    );
-  });
-
-  it('reads nothing from words that are not options', () => {
-    expect(optionKey(['-evalue'], grammar)).toBeUndefined();
-    expect(optionKey(['-lcase_masking', 'stray'], grammar)).toBeUndefined();
-  });
-
-  // Line RG E1w-3b: -logfile names a file of the run's messages, as -out names its output; the
-  // outputs do not change with it. -conffile and -dryrun change the run: they stay options, which no
-  // record compares (the engine's describe does not list them).
-  it('leaves -logfile out of the options, as -out, and keeps -conffile and -dryrun', () => {
-    const plain = optionKey(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-evalue', '1e-5'], grammar);
-    expect(optionKey(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-evalue', '1e-5', '-logfile', 'run.log'], grammar)).toBe(plain);
-    expect(optionKey(['blastn', '-logfile=run.log', '-evalue', '1e-5'], grammar)).toBe(plain);
-    expect(optionKey(['blastn', '-evalue', '1e-5', '-dryrun'], grammar)).not.toBe(plain);
-    expect(optionKey(['blastn', '-evalue', '1e-5', '-conffile', 'settings.ini'], grammar)).toBeUndefined();
-  });
-});
-
-describe('verificationBadge', () => {
-  const key = optionKey(['blastn'], grammar)!;
-  const table: VerificationTable = {
-    ncbi: '2.17.0',
-    sources: [],
-    programs: {
-      blastn: {
-        optionSets: { [key]: [0, 6, 7], [optionKey(['-evalue', '1'], grammar)!]: [0, 6] },
-        browser: { formats: [0, 6, 7], paths: ['serial', 'threaded'], threads: [1, 2, 4], browsers: ['Chromium', 'Firefox', 'WebKit'] },
-      },
-    },
-  };
-  const input: BadgeInput = {
-    program: 'blastn',
-    argv: ['blastn', '-query', 'q', '-subject', 's'],
-    formats: [0, 6, 7],
-    runtimePath: 'threaded',
-    threads: 4,
-    grammar,
-  };
-
-  it('supports a run inside a profile, and says what that means', () => {
-    const badge = verificationBadge(input, table);
-    expect(badge.level).toBe('certified');
-    expect(badge.label).toBe('Supported');
-    expect(badge.details.join(' ')).toMatch(/not a comparison of your inputs with NCBI/);
-    // No word of a certification or a verification (DW-36; the maintainer, 2026-11-04): the
-    // badge says that the run is supported.
-    expect(`${badge.label} ${badge.details.join(' ')}`).not.toMatch(/verif|certif/i);
-  });
-
-  it('says why a run is not supported', () => {
-    const reasons = (change: Partial<BadgeInput>) => verificationBadge({ ...input, ...change }, table);
-    expect(reasons({ argv: ['blastn', '-evalue', '1'] }).details.join(' ')).toMatch(/for outfmt 0 and 6, not for outfmt 7/);
-    expect(reasons({ argv: ['blastn', '-evalue', '2'] }).details.join(' ')).toMatch(/were not compared with NCBI BLAST\+ 2\.17\.0/);
-    expect(reasons({ threads: 3 }).details.join(' ')).toMatch(/used 3 threads; the browser runtime was checked with 1, 2 and 4 threads/);
-    expect(reasons({ program: 'tblastx', argv: ['tblastx'] }).details.join(' ')).toMatch(/browser runtime of tblastx was not checked/);
-    expect(reasons({ threads: 3 }).label).toBe('Not yet supported');
-    for (const badge of [reasons({ argv: ['blastn', '-evalue', '1'] }), reasons({ argv: ['blastn', '-evalue', '2'] }), reasons({ threads: 3 }), reasons({ runtimePath: 'fake' })]) {
-      expect(`${badge.label} ${badge.details.join(' ')}`).not.toMatch(/verif|certif/i);
-    }
-    expect(reasons({ runtimePath: 'fake' }).level).toBe('development');
-  });
-
-  // The records compare the formats that every run writes; the output of the run's own -outfmt
-  // with fields is not among them, so such a run is not yet supported, and the reasons say so (W10).
-  it("does not support a run with the output of its -outfmt, and names that output", () => {
-    const badge = verificationBadge({ ...input, argv: [...input.argv, '-outfmt', '6 qseqid sseqid'], custom: '6 qseqid sseqid' }, table);
-    expect(badge.level).toBe('outside');
-    expect(badge.label).toBe('Not yet supported');
-    expect(badge.details).toEqual([
-      'These options were compared with NCBI BLAST+ 2.17.0 for outfmt 0, 6 and 7, not for outfmt 6 qseqid sseqid.',
-      'The browser runtime was not checked for outfmt 6 qseqid sseqid.',
-    ]);
-    // -outfmt itself is not an option of the profile: the same options without it are supported, in either form.
-    expect(verificationBadge({ ...input, argv: [...input.argv, '-outfmt', '7'] }, table).level).toBe('certified');
-    expect(verificationBadge({ ...input, argv: [...input.argv, '-outfmt=7'] }, table).level).toBe('certified');
-  });
-
-  it('supports a thread count only when it was checked in the browser (WA-RS-03)', () => {
-    // Auto picks a count from the user's processors; a count that V-BR did not run is not supported.
-    const level = (change: Partial<BadgeInput>) => verificationBadge({ ...input, ...change }, table).level;
-    expect(level({ threads: 2 })).toBe('certified');
-    expect(level({ runtimePath: 'serial', threads: 1 })).toBe('certified');
-    expect(level({ threads: 3 })).toBe('outside');
-    expect(level({ threads: 8 })).toBe('outside');
-    expect(level({ threads: undefined })).toBe('outside');
-  });
-
-  it('says the thread counts checked as ranges, for the path of the run', () => {
-    const every = Array.from({ length: 32 }, (_, i) => i + 1);
-    const wide: VerificationTable = { ...table, programs: { blastn: { ...table.programs.blastn!, browser: { ...table.programs.blastn!.browser!, threads: every } } } };
-    const details = (change: Partial<BadgeInput>) => verificationBadge({ ...input, ...change }, wide).details.join(' ');
-    expect(details({ threads: 6 })).toMatch(/threaded runtime in the browser was checked against the native engine with 2 to 32 threads in/);
-    expect(details({ runtimePath: 'serial', threads: 1 })).toMatch(/serial runtime in the browser was checked against the native engine with 1 thread in/);
-    expect(details({ threads: 40 })).toMatch(/used 40 threads; the browser runtime was checked with 1 to 32 threads\./);
-    expect(details({ threads: 4 })).not.toMatch(/\b3, 4\b/);
-  });
-
-  it('names the approved exceptions of a non-default subject genetic code', () => {
-    expect(approvedExceptions('tblastn', ['tblastn', '-db_gencode', '4'])[0]).toMatch(/PD-TLOSAN-LOCAL-GENCODE-32.*-db_gencode 4/);
-    expect(approvedExceptions('tblastx', ['tblastx', '-db_gencode', '11'])).toHaveLength(1);
-    expect(approvedExceptions('tblastx', ['tblastx', '-db_gencode', '1'])).toEqual([]);
-    expect(approvedExceptions('blastn', ['blastn', '-db_gencode', '4'])).toEqual([]);
-    expect(approvedExceptions('tblastn', ['tblastn', '-db_gencode', '4']).join(' ')).not.toMatch(/verif|certif/i);
+describe('approvedDifference', () => {
+  it('is said of a local subject searched with a non-default subject genetic code, and of no other search', () => {
+    expect(approvedDifference('tblastn', ['tblastn', '-subject', 's.fa', '-db_gencode', '4'])).toMatch(/PD-TLOSAN-LOCAL-GENCODE-32.*-db_gencode 4/);
+    expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode', '11'])).toMatch(/^Approved exception: LOSAT translates.*-db_gencode 11/);
+    expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode=4'])).toMatch(/-db_gencode 4/);
+    expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode', '1'])).toBeUndefined();
+    expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode=1'])).toBeUndefined();
+    expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa'])).toBeUndefined();
+    expect(approvedDifference('tblastn', ['tblastn', '-db', 'nt', '-db_gencode', '4'])).toBeUndefined();
+    expect(approvedDifference('tblastn', ['tblastn', '-db=nt', '-db_gencode=4'])).toBeUndefined();
+    expect(approvedDifference('blastn', ['blastn', '-subject', 's.fa', '-db_gencode', '4'])).toBeUndefined();
   });
 });
 
@@ -516,7 +397,6 @@ function setup(
     },
     describe: async () => DESCRIPTION,
     runs,
-    verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
   };
   const results = new ResultsBrowser(deps);
   return {
@@ -717,7 +597,6 @@ describe('ResultsBrowser', () => {
     expect(state.detail!.row).toBe('q0\ts1\t99.000\t50\t0\t0\t1\t50\t101\t150\t1e-20\t90\n');
     expect(state.outfmt0Subjects).toBe(2);
     expect(state.atSubjectLimit).toBe(false);
-    expect(state.loaded!.badge!.level).toBe('outside');
   });
 
   it('follows an HSP of another subject, and shows a query without hits', async () => {
@@ -1163,28 +1042,24 @@ describe('ResultsBrowser', () => {
     expect(NO_HSP_TEXT['printed-version']).toBe("This run printed the command line's version and ran no search. The text is in Outputs.");
   });
 
-  // Line WQA's D20, S3-1, 2026-11-23: a run that printed the command line's help or version compared no options: no badge.
-  it('gives no support badge to a run that printed the command line\'s help or version', async () => {
-    for (const prints of ['help', 'version'] as const) {
-      const { results } = setup({ specs: [], snapshot: { prints } });
-      await results.open('r1');
-      expect(results.state.get().phase).toBe('ready');
-      expect(results.state.get().loaded!.badge).toBeUndefined();
-    }
-    const { results } = setup({ specs: [] });
-    await results.open('r1');
-    expect(results.state.get().loaded!.badge).toBeDefined();
+  // A run that printed the command line's help or version has no outputs of the fake engine to mark (line WQA's D20, 2026-11-23).
+  it('marks the outputs that the fake engine wrote as those of the development build, and no others', () => {
+    const run = (options: Parameters<typeof setup>[0]) => setup(options).view;
+    expect(developmentBuildNote(run({ record: { runtimePath: 'fake' } }))).toBe('The fake engine wrote these outputs. They are not search results.');
+    expect(developmentBuildNote(run({}))).toBeUndefined();
+    expect(developmentBuildNote(run({ status: 'failed', record: { runtimePath: 'fake' } }))).toBeUndefined();
+    expect(developmentBuildNote(run({ snapshot: { prints: 'help' }, record: { runtimePath: 'fake' } }))).toBeUndefined();
   });
 
-  // WA-FM-07: the command of a run without results is read with the grammar too.
-  it("gives the grammar of the run's mode, for its command, also for a run without results", async () => {
+  // WA-FM-07: the command of a run without results is read with the engine's options too.
+  it("says which options of the run's mode take a value, for its command, also for a run without results", async () => {
     for (const options of [{ status: 'failed' }, { status: 'completed' }, { unreadable: true }] as const) {
       const { results } = setup(options);
       await results.open('r1');
       await settle();
-      const grammar = results.state.get().grammar;
-      expect(grammar?.takesValue('-max_hsps'), JSON.stringify(options)).toBe(true);
-      expect(grammar?.takesValue('-lcase_masking'), JSON.stringify(options)).toBe(false);
+      const { takesValue } = results.state.get();
+      expect(takesValue?.('-max_hsps'), JSON.stringify(options)).toBe(true);
+      expect(takesValue?.('-lcase_masking'), JSON.stringify(options)).toBe(false);
     }
   });
 
@@ -1430,11 +1305,9 @@ describe('ResultsBrowser', () => {
     expect(none.results.state.get().loaded!.task).toBeUndefined();
   });
 
-  it('gives no tool badge when describeTool rejects or is absent, and shows Supported once describeTool succeeds', async () => {
-    // cases.tsv k_obinary_file argv: Supported with -xmlhelp grammar, no key with fallback grammar.
+  it('reads the command of a tool run with the options that the engine describes, and asks again when it could not', async () => {
     const argv = ['windowmasker', '-mk_counts', '-in', 'genome.fa', '-unit', '5', '-sformat', 'obinary', '-out', 'c.counts'];
     const description = await new FakeEngine().describeTool('windowmasker');
-    const key = toolOptionKey(argv, toolOptionGrammar(description))!;
     const toolRun: ToolRunView = {
       snapshot: {
         kind: 'tool',
@@ -1450,13 +1323,6 @@ describe('ResultsBrowser', () => {
       record: { runtimePath: 'serial', exitStatus: 0 },
     };
     const runs = new Store<AppState>({ runs: [toolRun] });
-    const table: VerificationTable = {
-      ncbi: '2.17.0',
-      sources: [],
-      programs: {},
-      tools: { windowmasker: { optionSets: [key] } },
-    };
-    const verification = async () => table;
     const data: ResultsDeps['data'] = {
       readHitTable: async () => hspTable([]),
       readOutput: async () => new Uint8Array(),
@@ -1474,270 +1340,29 @@ describe('ResultsBrowser', () => {
         return description;
       },
       runs,
-      verification,
     });
 
-    // Rejected describeTool: fallback grammar formats CommandText, but no badge is shown and the rejection is not cached.
+    // The engine could not describe the tool: the options of every tool only, and the answer is not kept.
     await results.open('t1');
     await settle();
     expect(results.state.get().phase).toBe('ready');
-    expect(results.state.get().grammar).toBeDefined();
-    expect(results.state.get().toolBadge).toBeUndefined();
+    expect(results.state.get().takesValue?.('-logfile')).toBe(true);
+    expect(results.state.get().takesValue?.('-unit')).toBe(false);
 
-    // Opening again asks describeTool again; once it resolves with -xmlhelp, the badge is Supported.
+    // Opening the run again asks the engine again.
     await results.open('t1');
     await settle();
     expect(describeCalls).toBe(2);
-    expect(results.state.get().toolBadge).toMatchObject({ level: 'certified', label: 'Supported' });
+    expect(results.state.get().takesValue?.('-unit')).toBe(true);
+    expect(results.state.get().takesValue?.('-mk_counts')).toBe(false);
 
-    // Without describeTool at all, no badge is shown either.
     const noDescribe = new ResultsBrowser({
       data,
       describe: async () => DESCRIPTION,
       runs,
-      verification,
     });
     await noDescribe.open('t1');
     await settle();
-    expect(noDescribe.state.get().grammar).toBeDefined();
-    expect(noDescribe.state.get().toolBadge).toBeUndefined();
-  });
-});
-
-// The support table loads apart from the page's first code (composition.ts): a loader in place of the table.
-const MOCK_DESCRIPTION: ProgramDescription = {
-  program: 'blastn',
-  formats: [0, 6, 7],
-  outfmts: [0, 6, 7],
-  fields: [['qseqid', 'query id']],
-  delimiter: true,
-  parameters: [
-    { flag: '-task', help: 'Task', takesValue: true, defaultValue: 'megablast' },
-    { flag: '-evalue', help: 'E-value', takesValue: true, defaultValue: '10' },
-  ],
-};
-
-function makeTable(toolKey = ''): VerificationTable {
-  const defaultBlastnKey = optionKey(['blastn', '-query', 'q.fa', '-subject', 's.fa'], optionGrammar(MOCK_DESCRIPTION))!;
-  return {
-    ncbi: '2.17.0',
-    sources: [{ path: 'fixture.tsv', sha256: '0'.repeat(64), optionSets: 1 }],
-    programs: {
-      blastn: {
-        optionSets: {
-          [defaultBlastnKey]: [0, 6, 7],
-        },
-        browser: { formats: [0, 6, 7], paths: ['serial'], threads: [1], browsers: ['Chromium'] },
-      },
-    },
-    tools: {
-      windowmasker: {
-        optionSets: toolKey === '' ? [] : [toolKey],
-      },
-    },
-  };
-}
-
-function makeSnapshot(runId: string, number: number, argv: readonly string[] = ['blastn', '-query', 'q.fa', '-subject', 's.fa']): RunSnapshot {
-  const input = (id: string) => ({
-    name: `${id}.fa`,
-    bytes: new Uint8Array(),
-    sha256: '0',
-    revisionIds: [],
-    records: [{ id, length: 60 }],
-  });
-  return {
-    runId,
-    number,
-    program: 'blastn',
-    argv: [...argv],
-    query: input('q1'),
-    subject: input('s1'),
-    requestedThreads: 1,
-    queuedAt: 1000 + number,
-  };
-}
-
-function makeSearchRun(runId: string, number: number, argv?: readonly string[]): RunView {
-  return {
-    snapshot: makeSnapshot(runId, number, argv),
-    status: 'completed',
-    record: { runtimePath: 'serial', threads: 1, messages: 'diagnostics' },
-  };
-}
-
-function makeToolRun(runId: string, number: number, argv: readonly string[]): ToolRunView {
-  return {
-    snapshot: {
-      kind: 'tool',
-      runId,
-      number,
-      tool: 'windowmasker',
-      stage: 'mk_counts',
-      argv: [...argv],
-      directory: [{ name: 'genome.fa', size: 100, origin: { kind: 'pasted' } }],
-      queuedAt: 2000 + number,
-    },
-    status: 'completed',
-    record: { runtimePath: 'serial', exitStatus: 0 },
-  };
-}
-
-function makeResultsBrowser(
-  runs: Store<AppState>,
-  verification: ResultsDeps['verification'],
-  describeTool?: ResultsDeps['describeTool'],
-): ResultsBrowser {
-  const out6 = new TextEncoder().encode('q1\ts1\t100.000\t20\t0\t0\t1\t20\t1\t20\t1e-5\t40.0\n');
-  const table = hspTable([
-    {
-      index: 0,
-      q_idx: 0,
-      s_idx: 0,
-      rank: 0,
-      raw_score: 40,
-      bit_score: 40,
-      e_value: 1e-5,
-      q_start: 1,
-      q_end: 20,
-      s_start: 1,
-      s_end: 20,
-      query_frame: 1,
-      subject_frame: 1,
-      query_length: 60,
-      subject_length: 60,
-      out6: [0, out6.length - 1],
-      out0: null,
-      out0_subject: null,
-      round: 0,
-    },
-  ]);
-  return new ResultsBrowser({
-    data: {
-      readHitTable: async () => table,
-      readOutput: async () => out6,
-      readOutputRange: async () => new Uint8Array(),
-      readDiagnostics: async () => '',
-    },
-    describe: async () => MOCK_DESCRIPTION,
-    ...(describeTool === undefined ? {} : { describeTool }),
-    runs,
-    verification,
-  });
-}
-
-function deferredTable() {
-  let resolve!: (value: VerificationTable) => void;
-  const loader = vi.fn(
-    () =>
-      new Promise<VerificationTable>((done) => {
-        resolve = done;
-      }),
-  );
-  return { loader, resolve: (value: VerificationTable) => resolve(value) };
-}
-
-function runsStore(...items: AppState['runs'][number][]): Store<AppState> {
-  return new Store<AppState>({ runs: items });
-}
-
-describe('the support table, loaded apart from the page\'s first code (ResultsBrowser)', () => {
-  it('defers loading until open(), and loads the table once', async () => {
-    const table = makeTable();
-    const runs = runsStore(makeSearchRun('r1', 1), makeSearchRun('r2', 2));
-    const loader = vi.fn(async () => table);
-
-    const lazy = makeResultsBrowser(runs, loader);
-
-    // Construction never invokes the loader.
-    expect(loader).not.toHaveBeenCalled();
-
-    await lazy.open('r1');
-    expect(lazy.state.get().phase).toBe('ready');
-    expect(loader.mock.calls.length).toBe(1);
-    expect(lazy.state.get().loaded?.badge?.label).toBe('Supported');
-
-    // Subsequent opens reuse the cached table without calling the loader again.
-    await lazy.open('r2');
-    expect(loader).toHaveBeenCalledTimes(1);
-    expect(lazy.state.get()).toMatchObject({ phase: 'ready', runId: 'r2' });
-  });
-
-  it('ignores stale open() completions when another run opens while the lazy loader is in flight', async () => {
-    const table = makeTable();
-    const runs = runsStore(makeSearchRun('r1', 1), makeSearchRun('r2', 2, ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-evalue', '0.5']));
-    const deferred = deferredTable();
-
-    const browser = makeResultsBrowser(runs, deferred.loader);
-    const first = browser.open('r1');
-    const second = browser.open('r2');
-    expect(deferred.loader.mock.calls.length).toBe(1);
-    deferred.resolve(table);
-    await Promise.all([first, second]);
-
-    expect(browser.state.get()).toMatchObject({ phase: 'ready', runId: 'r2' });
-    expect(browser.state.get().loaded?.run.snapshot.runId).toBe('r2');
-    expect(browser.state.get().loaded?.badge?.label).toBe('Not yet supported');
-  });
-
-  it('shows the results without the badge when the table cannot be loaded, and asks again on the next open()', async () => {
-    const table = makeTable();
-    const runs = runsStore(makeSearchRun('r1', 1));
-    let attempts = 0;
-    const loader = vi.fn(async () => {
-      attempts += 1;
-      if (attempts === 1) throw new Error('chunk fetch failed');
-      return table;
-    });
-
-    const browser = makeResultsBrowser(runs, loader);
-    await browser.open('r1');
-    // The results show without their badge; the table is asked for again with the next results.
-    expect(browser.state.get().phase).toBe('ready');
-    expect(browser.state.get().loaded?.badge).toBeUndefined();
-
-    await browser.open('r1');
-    expect(attempts).toBe(2);
-    expect(browser.state.get().phase).toBe('ready');
-    expect(browser.state.get().loaded?.badge?.label).toBe('Supported');
-  });
-
-  it('lazily loads the table for a completed tool run and guards against stale token updates', async () => {
-    const argv = ['windowmasker', '-mk_counts', '-in', 'genome.fa', '-unit', '5', '-sformat', 'obinary', '-out', 'c.counts'];
-    const description = await new FakeEngine().describeTool('windowmasker');
-    const key = toolOptionKey(argv, toolOptionGrammar(description))!;
-    const table = makeTable(key);
-    const runs = runsStore(makeToolRun('t1', 1, argv), makeToolRun('t2', 2, ['windowmasker', '-mk_counts', '-in', 'genome.fa']));
-    const deferred = deferredTable();
-
-    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-    const browser = makeResultsBrowser(runs, deferred.loader, async () => description);
-    await browser.open('t1');
-    await flush();
-    expect(deferred.loader).toHaveBeenCalledTimes(1);
-    expect(browser.state.get().toolBadge).toBeUndefined();
-    expect(browser.state.get().phase).not.toBe('failed');
-
-    deferred.resolve(table);
-    await flush();
-    expect(browser.state.get().toolBadge?.label).toBe('Supported');
-
-    // Switching to another tool run uses the cached table synchronously.
-    await browser.open('t2');
-    expect(deferred.loader.mock.calls).toHaveLength(1);
-    expect(browser.state.get().runId).toBe('t2');
-    expect(browser.state.get().toolBadge?.label).toBe('Not yet supported');
-  });
-  it('starts loading the table on preload(), once, so that the first results do not wait for it', async () => {
-    const table = makeTable();
-    const loader = vi.fn(async () => table);
-    const browser = makeResultsBrowser(runsStore(makeSearchRun('r1', 1)), loader);
-    browser.preload();
-    browser.preload();
-    expect(loader).toHaveBeenCalledTimes(1);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await browser.open('r1');
-    expect(loader).toHaveBeenCalledTimes(1);
-    expect(browser.state.get().loaded?.badge?.label).toBe('Supported');
+    expect(noDescribe.state.get().takesValue?.('-logfile')).toBe(true);
   });
 });

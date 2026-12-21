@@ -24,6 +24,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
+import { expectNoMarkWords } from './support/marks';
 import { NATIVE, nativeFolder } from './support/native';
 import { asNative, downloadAll, maskedFiles, nativeRun } from './support/makeblastdb-native';
 import { checked, described, openSearch, openToolTab, waitStatus } from './support/search';
@@ -406,8 +407,7 @@ test.describe('Masking tab: each tool run, its output, and its mask data in make
       await expect(page.getByTestId('results-program')).toHaveText(
         { dustmasker: 'DustMasker', segmasker: 'SegMasker', convert2blastmask: 'convert2blastmask' }[c.tool],
       );
-      // Supported runs hide the verification badge (each case's options are in a set that NCBI froze, WW4c).
-      if (real) await expect(page.getByTestId('verification-badge')).toHaveCount(0);
+      await expectNoMarkWords(page, c.tool);
       // The -out file's tab: the option and the name of the file that the run made.
       if (outFile !== undefined) await expect(page.getByTestId('tool-tab-file-0')).toHaveText(`-out ${outFile}`);
       await page.getByTestId(outFile === undefined ? 'tool-tab-stdout' : 'tool-tab-file-0').click();

@@ -13,6 +13,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
+import { expectRunMarks } from './support/marks';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { checked, described, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
 import { fullPageScreenshot } from './support/screenshot';
@@ -284,9 +285,7 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
     await resetDesktopViewport(page);
   }
 
-  // Supported runs hide the verification badge on Run details.
-  await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('verification-badge')).toHaveCount(0);
+  await expectRunMarks(page, 'blast_formatter');
 
   // 2. Local -db archive (db.asn + in/db/s3.*) with -out report.json.
   await clickBfTab(page);

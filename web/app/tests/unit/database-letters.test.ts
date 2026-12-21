@@ -67,13 +67,13 @@ describe('the runs of blastdbcmd for the letters of a database', () => {
     const part = (from: number, to: number) => ({ oid: 0, interval: { from, to } });
     expect(databaseRuns([short, long, { ...short, oid: 2 }], 10)).toEqual([
       { sequences: [{ oid: 1, length: 10, id: 'a' }], wanted: [{ oid: 1, interval: { from: 1, to: 10 } }] },
-      // 3 to 12 are 10 letters; 13 would be the 11th.
+      // 3 to 12 are 10 letters; 13 would be the 11th. The ranges after the first are later ones, whose titles the first gives.
       { ...only, range: { from: 3, to: 12 }, wanted: [part(3, 4), part(11, 12)] },
-      { ...only, range: { from: 13, to: 13 }, wanted: [part(13, 13)] },
+      { ...only, range: { from: 13, to: 13 }, wanted: [part(13, 13)], laterRange: true },
       // 25 letters: 10, 10 and 5, and the 5 letters after them.
-      { ...only, range: { from: 40, to: 49 }, wanted: [part(40, 49)] },
-      { ...only, range: { from: 50, to: 59 }, wanted: [part(50, 59)] },
-      { ...only, range: { from: 60, to: 69 }, wanted: [part(60, 64), part(65, 69)] },
+      { ...only, range: { from: 40, to: 49 }, wanted: [part(40, 49)], laterRange: true },
+      { ...only, range: { from: 50, to: 59 }, wanted: [part(50, 59)], laterRange: true },
+      { ...only, range: { from: 60, to: 69 }, wanted: [part(60, 64), part(65, 69)], laterRange: true },
       { sequences: [{ oid: 2, length: 10, id: 'a' }], wanted: [{ oid: 2, interval: { from: 1, to: 10 } }] },
     ]);
   });

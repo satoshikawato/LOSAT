@@ -31,7 +31,8 @@ function noneWhereRefused(error: unknown): undefined {
 }
 
 /**
- * What `run` is made for. `checkOpen` lets no other blastdbcmd begin in a turn of the engine that has ended. `listed`: the list of
+ * What `run` is made for: its letters, and the titles of its sequences but for a `laterRange`, whose sequence's titles the run
+ * of its first range gave (blastdbcmd is not asked for them once per range). `checkOpen` lets no other blastdbcmd begin in a turn of the engine that has ended. `listed`: the list of
  * the search (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine said (`RunRecord.databaseListApplied`), which
  * decides the title of a sequence with a definition line without an ID (`titlesAlone`).
  */
@@ -47,7 +48,7 @@ export async function readDatabaseRun(run: DatabaseRun, output: DatabaseOutput, 
   const written = await ask(run, 'fasta').catch(noneWhereRefused);
   const fasta = written === undefined ? undefined : databaseFasta(run, written);
   const letters = fasta?.letters ?? (await lettersAlone(run, ask));
-  const titles = await titlesAlone(run.sequences, ask, fasta?.definitions, listed);
+  const titles = run.laterRange ? new Map<number, Uint8Array>() : await titlesAlone(run.sequences, ask, fasta?.definitions, listed);
   return { letters: wantedLetters(run, letters), titles };
 }
 

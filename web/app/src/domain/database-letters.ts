@@ -27,6 +27,8 @@ export interface DatabaseRun {
    * one that starts after the end of a sequence gives the whole of it, without an error.
    */
   readonly range?: Interval;
+  /** A range of its sequence after the first (`ranges`): the run of the first gives the sequence's titles, so this one has none. */
+  readonly laterRange?: true;
   /** What is wanted of the letters, in the order in which it was asked for. */
   readonly wanted: ReadonlyArray<{ readonly oid: number; readonly interval: Interval }>;
 }
@@ -89,7 +91,12 @@ function ranges({ oid, length, id, intervals }: DatabaseRead, maxLetters: number
       } else parts.push({ range: interval, wanted: [interval] });
     }
   }
-  return parts.map(({ range, wanted }) => ({ sequences: [{ oid, length, id }], range, wanted: wanted.map((interval) => ({ oid, interval })) }));
+  return parts.map(({ range, wanted }, k) => ({
+    sequences: [{ oid, length, id }],
+    range,
+    wanted: wanted.map((interval) => ({ oid, interval })),
+    ...(k > 0 && { laterRange: true as const }),
+  }));
 }
 
 /** The start of the alias files' names, which no file of the run's directory has: an alias's name is this and its OID. */
@@ -190,7 +197,7 @@ export const databaseLengths = (run: DatabaseRun): string => run.sequences.map((
 export interface DatabaseSequences {
   /** The letters that the run was made for, those of each of its `wanted` one after another. */
   readonly letters: Uint8Array;
-  /** The title of each of its sequences, by OID; none (no bytes) where the definition line has only an ID. */
+  /** The title of each of its sequences, by OID; none (no bytes) where the definition line has only an ID. Empty for a `laterRange`. */
   readonly titles: ReadonlyMap<number, Uint8Array>;
 }
 

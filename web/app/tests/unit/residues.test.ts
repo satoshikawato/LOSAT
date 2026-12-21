@@ -571,7 +571,7 @@ describe('the letters of the subjects of a -db run', () => {
     await expect(text(read()([subject(failed, 0, [1, 4])]))).rejects.toThrow('the files of the database that the run searched are not kept');
   });
 
-  it('asks blastdbcmd for the length of a sequence that is read by ranges before each of them, but for no letters once the reading has ended', async () => {
+  it('asks blastdbcmd for the length of a sequence that is read by ranges before each of them and for its titles with the first only, but for no letters once the reading has ended', async () => {
     const { coordinator, engine, read, data } = setup();
     const runId = await search(coordinator, databaseSearch);
     const length = DATABASE_RUN_LETTERS + 1;
@@ -591,7 +591,8 @@ describe('the letters of the subjects of a -db run', () => {
     expect(letters).toBe('M*-K');
     // Once, though the sequence has two ranges, and before its letters.
     expect(titles).toEqual([[0, '0: long']]);
-    expect(asked.splice(0)).toEqual(['whole %o %l', '1-2 %f', `whole ${TITLES}`, 'whole %o %l', `${length - 1}-${length} %f`, `whole ${TITLES}`]);
+    // %t with the first range only.
+    expect(asked.splice(0)).toEqual(['whole %o %l', '1-2 %f', `whole ${TITLES}`, 'whole %o %l', `${length - 1}-${length} %f`]);
     says = `0 ${length - 1}\n`;
     await expect(text(read()([long]))).rejects.toThrow('blastdbcmd gave another length of the sequence: the database is not the one that was searched');
     expect(asked.splice(0)).toEqual(['whole %o %l']);

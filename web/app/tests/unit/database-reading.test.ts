@@ -2,7 +2,7 @@
 // (application/database-reading.ts).
 import { describe, expect, it } from 'vitest';
 import { BlastdbcmdRefusal, readDatabaseRun, type DatabaseOutput } from '../../src/application/database-reading';
-import type { DatabaseForm, DatabaseRun } from '../../src/domain/database-letters';
+import { databaseRuns, type DatabaseForm, type DatabaseRun } from '../../src/domain/database-letters';
 
 /** A sequence of a database: its letters, and its definition lines, `[accession, title]`. */
 interface Entry {
@@ -96,6 +96,20 @@ describe('the reading of a run of a database\'s sequences', () => {
     const refusing = standIn(database, (form) => (form === 'fasta' ? 'no' : undefined));
     expect(await read(run, refusing.output)).toEqual({ letters: 'VL*-', titles: { 7: 'one' } });
     expect(refusing.asked).toEqual(['length 7', 'fasta 7', 'lines 7', 'longIds 7', 'titles 7']);
+  });
+
+  it('asks for the titles of a sequence read by ranges with its first range only, also where the FASTA is refused', async () => {
+    const database: Database = { 7: { letters: 'MKVLAA*-', lines: [['A1.1', 'one'], ['B1.1', 'two']] } };
+    const runs = databaseRuns([{ oid: 7, length: 8, id: 'B1.1', intervals: [{ from: 1, to: 8 }] }], 3);
+    expect(runs.map(({ range }) => range)).toEqual([{ from: 1, to: 3 }, { from: 4, to: 6 }, { from: 7, to: 8 }]);
+    for (const refuses of [() => undefined, (form: DatabaseForm) => (form === 'fasta' ? 'no' : undefined)]) {
+      const { asked, output } = standIn(database, refuses);
+      const given = [];
+      for (const run of runs) given.push(await read(run, output));
+      // One %t for the 3 ranges, not one for each.
+      expect(asked.filter((each) => each.startsWith('titles'))).toEqual(['titles 7']);
+      expect(given).toEqual([{ letters: 'MKV', titles: { 7: 'two' } }, { letters: 'LAA', titles: {} }, { letters: '*-', titles: {} }]);
+    }
   });
 
   it('gives the letters and the titles of every sequence where the FASTA is refused for one of them', async () => {

@@ -62,7 +62,7 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
           for (const run of databaseRuns(together.map(({ position, length, id, intervals }) => ({ oid: position, length, id, intervals })))) {
             const { letters, titles } = await (await (turn ??= sources.lettersTurn(runId, signal))).read(runId, run);
             signal?.throwIfAborted();
-            // The runs have the requests in their order; a request of a long sequence has several runs.
+            // The runs have the requests in their order; a request of a long sequence has several runs, and its title comes with the first.
             for (; titled < together.length && titles.has(together[titled]!.position); titled++) titleOf(titled, titles.get(together[titled]!.position)!);
             yield letters;
           }

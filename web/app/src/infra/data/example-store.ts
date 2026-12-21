@@ -5,7 +5,7 @@
 // removed by the next save. Saves and removals of a set hold the Web Lock
 // `losat-web:example:<example-id>`, so two tabs never write one copy. It writes with
 // synchronous access handles, which exist only in dedicated workers: it runs in the Data worker.
-import type { ExampleId } from '../../domain/examples';
+import type { DownloadId } from '../../domain/examples';
 import type { ExampleCopy, ExampleStore, SavedExample } from '../../ports/example';
 import { isStorageFull, StorageFullError } from './block-store';
 import { ignoreNotFound, readText, removeEntry, writeFile } from './opfs-files';
@@ -25,7 +25,7 @@ export class OpfsExampleStore implements ExampleStore {
     private readonly locks: SessionLocks,
   ) {}
 
-  async readExample(id: ExampleId, url: string): Promise<SavedExample | undefined> {
+  async readExample(id: DownloadId, url: string): Promise<SavedExample | undefined> {
     let directory: FileSystemDirectoryHandle;
     try {
       directory = await this.root.getDirectoryHandle(id);
@@ -63,11 +63,11 @@ export class OpfsExampleStore implements ExampleStore {
     });
   }
 
-  async deleteExample(id: ExampleId): Promise<void> {
+  async deleteExample(id: DownloadId): Promise<void> {
     await this.locked(id, () => removeEntry(this.root, id));
   }
 
-  private locked<T>(id: ExampleId, task: () => Promise<T>): Promise<T> {
+  private locked<T>(id: DownloadId, task: () => Promise<T>): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       this.locks
         .request(EXAMPLE_LOCK_PREFIX + id, {}, async () => {
@@ -90,7 +90,7 @@ export async function opfsExampleStore(locks: SessionLocks): Promise<OpfsExample
   return new OpfsExampleStore(root, locks);
 }
 
-async function readCopy(directory: FileSystemDirectoryHandle, id: ExampleId): Promise<ExampleCopy | undefined> {
+async function readCopy(directory: FileSystemDirectoryHandle, id: DownloadId): Promise<ExampleCopy | undefined> {
   const text = await readText(directory, META_NAME);
   if (text === undefined) return undefined;
   try {

@@ -1,7 +1,7 @@
 // "Make database" on the Subject FASTA (line WUX, WUX-1b, 2026-12-01): a BLAST database of the subject, made in the browser by
 // makeblastdb, the engine of Tools > makeblastdb, and put into the form's Database field through the hand-over of "Use as Database
-// (-db)" (coordinator.madeDatabase, SearchDraft.setSubjectDatabaseFiles). Pressed only: no size rule, no suggestion, never
-// switched by itself. The database replaces the subject only when the run completes with the subject the press made it of
+// (-db)" (coordinator.madeDatabase, SearchDraft.setSubjectDatabaseFiles). Pressed only, never switched by itself: no size rule
+// among the inputs that can be searched as FASTA, and a suggestion only on one that is too large for it (DW-62). The database replaces the subject only when the run completes with the subject the press made it of
 // (sameSubject); otherwise it stays in Results ("Use as Database (-db)"). Removing an input of the subject cancels the run; any
 // other change lets it end.
 
@@ -10,7 +10,8 @@ import { buildMakeblastdbArgv } from '../domain/tool-argv';
 import { seqdbNameList } from '../domain/list-flags';
 import { isTerminal, type ToolRunRecord } from '../domain/run';
 import { failureSentence } from './availability';
-import { isToolRun, type AppState, type EnqueueResult, type MadeDatabase, type ToolRequest } from './coordinator';
+import type { AppState, EnqueueResult, MadeDatabase, ToolRequest } from './coordinator';
+import { isToolRun } from './run-kept';
 import { sameSubject, subjectForDatabase, type SearchDraft, type SubjectDatabaseInput, type SubjectForDatabase } from './draft';
 import { Store } from './store';
 

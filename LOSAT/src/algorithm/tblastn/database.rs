@@ -107,7 +107,7 @@ impl TblastnDatabase {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -660,11 +660,13 @@ pub(super) struct CallReads<'a> {
     excluded: Option<shared::FetchExcluded<'a>>,
     notes: BTreeMap<usize, crate::seqdb::Utf8Reads>,
     utf8: shared::CallUtf8,
-    /// NCBI's posts of the titles that each batch's Seq-aligns read, by the batch's first query
-    /// (`shared::seq_align_title_posts`, `take_title_posts`).
-    titled: std::sync::Mutex<Vec<(usize, crate::report::diag_log::Posts)>>,
+    /// NCBI's posts of the titles that each batch's Seq-aligns read, then those of its
+    /// prefetch's loads, by the batch's first query (`shared::batch_title_posts_before_loads`,
+    /// `take_title_posts`; a batch whose prefetch stops, `stop_titles`).
+    titled: std::sync::Mutex<Vec<(usize, shared::TitlePosts)>>,
     /// Those of the failed batch, by its first query, which its Seq-aligns read before the
-    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`).
+    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), or all of them where its
+    /// prefetch stops (`stop_titles`).
     failed_titled: std::sync::Mutex<Option<(usize, crate::report::diag_log::Posts)>>,
     /// Whether each batch's prefetch loads its subjects where LOSAT writes the call's reads of
     /// their titles (`shared::TitleReads::Prefetched`; `titles`).
@@ -707,13 +709,35 @@ impl<'a> CallReads<'a> {
     /// NCBI's posts of the titles that the batches' Seq-aligns read (`titles`), each with the
     /// batch's first query: they follow the batch's request posts and its warning of a UTF8String
     /// header, before its prefetch (`query_warnings::query_posts`, before the prefetches' posts).
-    pub(super) fn take_title_posts(&self) -> Vec<(usize, crate::report::diag_log::Posts)> {
+    pub(super) fn take_title_posts(&self) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         std::mem::take(
             &mut *self
                 .titled
                 .lock()
                 .expect("the title posts are not poisoned"),
         )
+        .into_iter()
+        .map(|(first, posts)| Ok((first, posts.joined()?)))
+        .collect()
+    }
+
+    /// The prefetch of the batch of the queries `span` stops: the posts of the titles that its
+    /// Seq-aligns read are the failed batch's (`write_failed`), without those of its prefetch's
+    /// loads, which come after the stop (`shared::TitlePosts`).
+    #[cold]
+    pub(super) fn stop_titles(&self, span: &std::ops::Range<usize>) {
+        let mut titled = self
+            .titled
+            .lock()
+            .expect("the title posts are not poisoned");
+        let posts = match titled.iter().position(|(first, _)| *first == span.start) {
+            Some(index) => titled.swap_remove(index).1.seq_aligns,
+            None => Default::default(),
+        };
+        *self
+            .failed_titled
+            .lock()
+            .expect("the title posts are not poisoned") = Some((span.start, posts));
     }
 
     /// The fetches of the batch of the queries `range` (`stage_d_pipeline::BatchFetches`).
@@ -803,7 +827,9 @@ impl<'a> CallReads<'a> {
                     self.title_prefetch,
                     PROGRAM,
                 )?;
-                if !posts.is_empty() {
+                if !(posts.seq_aligns.is_empty()
+                    && posts.loads.as_ref().is_ok_and(|loads| loads.is_empty()))
+                {
                     self.titled
                         .lock()
                         .expect("the title posts are not poisoned")
@@ -1603,8 +1629,9 @@ impl RunPrefetch {
     }
 }
 
-/// A TBLASTN run's formats `all` with their prefetch `prefetch` (`RunPrefetch`), made where each
-/// batch's check (`tblastn_app::FoundCheck`) and the reports (`ReportReading`) read them.
+/// A TBLASTN run's formats `all` with their prefetch `prefetch` (`RunPrefetch`), made where the
+/// reports (`ReportReading`) read them; each batch's check (`tblastn_app::FoundCheck`) reads the
+/// prefetch and gets the formats apart (their refusals, line RG item X7-2h).
 #[derive(Clone, Copy)]
 pub(super) struct RunFormats<'a, 'f> {
     pub(super) all: &'a [crate::api::local_blast::FormatOutput<'f>],

@@ -1,12 +1,14 @@
 //! The runs of the command line's tools besides the searches (`losat_web2_tool`, docs/web/abi_v2.md
 //! §4, §5; line NP WW3a, 2026-11-22; line RG-F3p7; line NP WW4b1, 2026-11-27; line NP WW4c,
 //! 2026-11-28; line WPUB item S14, 2026-12-21): `windowmasker`, `blast_formatter`, `makeblastdb`,
-//! `dustmasker`, `segmasker`, `convert2blastmask` and `blastdbcmd`, with the command line's words, in the run's working directory (`run::enter_run_directory`), whose files they read by name as the command line reads
-//! them in its directory. Standard input is the null device (empty), standard output goes to
-//! stream 11 and standard error to stream 3, then the exit status goes to stream 2
-//! (`{"status":N}`).
+//! `dustmasker`, `segmasker`, `convert2blastmask` and `blastdbcmd`, with the command line's words,
+//! in the run's working directory (`run::enter_run_directory`), whose files they read by name as
+//! the command line reads them in its directory. Standard input is the null device (empty),
+//! standard output goes to stream 11 and standard error to stream 3, then the exit status goes to
+//! stream 2 (`{"status":N}`).
 //!
-//! `windowmasker`, `blast_formatter`, `blastdbcmd` and the masking tools write their files (`-out FILE`, `-logfile FILE`) to stream
+//! `windowmasker`, `blast_formatter`, `blastdbcmd` and the masking tools write their files
+//! (`-out FILE`, `-logfile FILE`) to stream
 //! 12, each as it is written, so that no output is held whole (D-WW3-6: human counts are 724 MB, a
 //! genome masked as FASTA 3.1 GB): each write at its offset, as the system writes a file that a run
 //! opens twice (`-out x -logfile x`, D-WW3-9). `makeblastdb` writes, reads back, renames and

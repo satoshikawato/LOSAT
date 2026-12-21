@@ -4598,9 +4598,11 @@ pub(crate) mod tests {
     // `-db` ends with whether its list restricted the database, as the search that applied the
     // list knows it (`SeqDb::is_restricted`), from each program's producer of
     // `FormatObserver::database_subjects`. A list that gives no id restricts nothing, as NCBI then
-    // searches the whole database: an empty list file, and `-taxids` without
-    // `-no_taxid_expansion` where no taxonomy4blast.sqlite3 is found (row db.tf.bp.nosql.6); a list
-    // that keeps no sequence was still applied. A run of `-subject` sends no such response.
+    // searches the whole database: a list file of comments only (row db.sl.bp.comment.6), and
+    // `-taxids` without `-no_taxid_expansion` where no taxonomy4blast.sqlite3 is found (row
+    // db.tf.bp.nosql.6); a list that keeps no sequence was still applied (row db.ec.bp.sl.6). An
+    // empty list file is NCBI's error (row db.sl.bp.empty.6): the run ends before its reports,
+    // without the response. A run of `-subject` sends no such response.
     #[test]
     fn a_database_run_says_whether_its_list_restricted_the_database() {
         let tfp = "tests/db_search/taxfilter/tfp";
@@ -4651,7 +4653,7 @@ pub(crate) mod tests {
                 true,
             ),
             (
-                "blastp -seqidlist of an empty file",
+                "blastp -seqidlist of a file of comments only",
                 &[
                     "blastp",
                     "-db",
@@ -4659,10 +4661,24 @@ pub(crate) mod tests {
                     "-query",
                     "q",
                     "-seqidlist",
-                    "tests/db_search/seqidlist/sl_empty.txt",
+                    "tests/db_search/seqidlist/sl_comment.txt",
                 ],
                 protein,
                 false,
+            ),
+            (
+                "blastp -seqidlist that keeps no sequence",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-seqidlist",
+                    "tests/db_search/seqidlist/sl_none.txt",
+                ],
+                protein,
+                true,
             ),
             (
                 "blastp -taxids without the taxonomy file",
@@ -4726,6 +4742,21 @@ pub(crate) mod tests {
                 "{label}"
             );
         }
+        // An empty list file: NCBI's error, so the run sends no response.
+        let empty = database_streams(
+            &[
+                "blastp",
+                "-db",
+                tfp,
+                "-query",
+                "q",
+                "-seqidlist",
+                "tests/db_search/seqidlist/sl_empty.txt",
+            ],
+            protein,
+        )
+        .unwrap_err();
+        assert!(empty.contains("Failed to map seqidlist file"), "{empty}");
         // A run of -subject: no database, no such response.
         // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1).
         let protein = fasta(b">q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n");

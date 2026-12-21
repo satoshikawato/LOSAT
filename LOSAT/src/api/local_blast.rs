@@ -1111,9 +1111,9 @@ pub trait FormatObserver {
     /// names, by that index, and whether the command line's list restricted the database
     /// (`listed`: `DbFilterArgs::resolve` gave a list, which the search applied,
     /// `SeqDb::is_restricted`; `false` without a list option and for a list that resolved to none,
-    /// as an empty list file or `-taxids` without the taxonomy file, where NCBI searches the whole
-    /// database). The call comes once, with `ReportOutputs::hits` only (the program does not make
-    /// these values otherwise).
+    /// as a list file of comments only or `-taxids` without the taxonomy file, where NCBI searches
+    /// the whole database). The call comes once, with `ReportOutputs::hits` only (the program does
+    /// not make these values otherwise).
     fn database_subjects(&mut self, _subjects: Vec<ReportedSubject>, _listed: bool) {}
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842

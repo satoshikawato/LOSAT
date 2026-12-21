@@ -1795,6 +1795,41 @@ pub(crate) fn apply(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:128-133
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:913-929
+/// [`apply`] of a command line, at the start of its run. NCBI reads the strategy inside `Run`, so
+/// an error of the import ends as the run's later errors end: with `-outfmt 11`, the error
+/// archive of the posts until then and of the error (`PrintErrorArchive`) is the output. (The run
+/// of an import that is done saves the import's warnings itself, [`before_database`].)
+pub(crate) fn apply_in_run(
+    command: Commands,
+    diagnostics: &mut (dyn std::io::Write + Send),
+) -> Result<Commands> {
+    use crate::report::archive::{
+        options::OptionInputs, write_run_error_archive, writes_error_archive, ArchiveHandle,
+        DiagTee, OptionsHandle,
+    };
+    let Some((program, arguments)) = arguments(&command) else {
+        return Ok(command);
+    };
+    let outfmt = arguments.outfmt.to_os_string();
+    let text = crate::utils::os_bytes::os_str_bytes(&outfmt);
+    if !writes_error_archive(&text) {
+        return apply(command, None, diagnostics);
+    }
+    let out = arguments.out.map(Path::to_path_buf);
+    let app = program.ncbi_name();
+    let handle = ArchiveHandle::for_program(
+        &OptionInputs::new(program, app),
+        None,
+        &OptionsHandle::default(),
+    );
+    let mut diagnostics = DiagTee::new(diagnostics, handle.clone());
+    apply(command, None, &mut diagnostics).inspect_err(|error| {
+        write_run_error_archive(Some(&handle), error, out.as_deref(), app, &outfmt);
+    })
+}
+
 /// Whether the command line of the program named `name` (NCBI's name) imports the strategy of its
 /// `-import_search_strategy` ([`apply`]'s programs; the parsers of psiblast, rpsblast and
 /// rpstblastn refuse the option).
@@ -1805,13 +1840,22 @@ pub(crate) fn imports_strategies(name: &str) -> bool {
 /// Whether the arguments `command` give a strategy that is not imported yet ([`apply`] imports
 /// it).
 pub(crate) fn imports(command: &Commands) -> bool {
+    arguments(command).is_some()
+}
+
+/// The running program of the arguments `command` and what it takes of them before the database
+/// arguments, where they give a strategy that is not imported yet.
+fn arguments(command: &Commands) -> Option<(Program, EarlyArguments<'_>)> {
+    fn of<A: StrategyArgs>(args: &A) -> Option<(Program, EarlyArguments<'_>)> {
+        args.imports().then(|| (A::PROGRAM, args.early()))
+    }
     match command {
-        Commands::Blastn(args) => args.imports(),
-        Commands::Blastp(args) => args.imports(),
-        Commands::Blastx(args) => args.imports(),
-        Commands::Tblastn(args) => args.imports(),
-        Commands::Tblastx(args) => args.imports(),
-        _ => false,
+        Commands::Blastn(args) => of(args),
+        Commands::Blastp(args) => of(args),
+        Commands::Blastx(args) => of(args),
+        Commands::Tblastn(args) => of(args),
+        Commands::Tblastx(args) => of(args),
+        _ => None,
     }
 }
 

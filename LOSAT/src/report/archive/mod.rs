@@ -1276,6 +1276,43 @@ pub fn write_error_archive_after_post(
     write_error_archive(handle, lines, sink)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:913-929
+/// The error archive of a command line run that stopped in `Run` with `error` before its search
+/// wrote anything, when NCBI writes one (`PrintErrorArchive`): into `out` (`-out`; `None` or `-`
+/// is the standard output), or nothing when that cannot be opened (NCBI's call swallows that).
+/// `app` is the running application and `outfmt` its `-outfmt` text, which `handle` has too
+/// (`ArchiveHandle::with_outfmt_text`: `-outfmt "11 qseqid"` stops NCBI's call at the number,
+/// before it opens `-out`).
+pub(crate) fn write_run_error_archive(
+    handle: Option<&ArchiveHandle>,
+    error: &anyhow::Error,
+    out: Option<&std::path::Path>,
+    app: &'static str,
+    outfmt: &std::ffi::OsStr,
+) {
+    let Some(handle) = handle.filter(|handle| handle.error_archive_enabled()) else {
+        return;
+    };
+    let Some(lines) = error_lines(error, true) else {
+        return;
+    };
+    let out_file = match out.filter(|path| path.as_os_str() != "-") {
+        Some(path) => match crate::cli::create_out_file(path) {
+            Ok(file) => Some(file),
+            Err(_) => return,
+        },
+        None => None,
+    };
+    let mut report = crate::cli::ReportStream::of_cli(
+        out_file,
+        app,
+        crate::utils::os_bytes::os_str_bytes(outfmt),
+        None,
+    );
+    let _ = write_error_archive_after_post(handle, error, &lines, &mut report);
+    let _ = report.finish(Ok(()));
+}
+
 /// A diagnostics stream that saves what it writes as the messages of the next archive.
 pub struct DiagTee<'a> {
     inner: &'a mut (dyn Write + Send),

@@ -73,7 +73,7 @@ export class SearchSettingsFiles {
     try {
       const settings = this.deps.draft.settings();
       this.deps.downloader.save(settingsFileName(settings.program), writeSettings(settings), SETTINGS_MIME);
-      this.state.set({ busy: false });
+      this.update(false);
     } catch (error) {
       this.fail('file', `The settings could not be saved: ${failureText(error).message}`);
     }
@@ -128,13 +128,19 @@ export class SearchSettingsFiles {
   }
 
   private async ask(question: ReplaceQuestion): Promise<boolean> {
-    const before = this.state.get();
     const answer = new Promise<boolean>((resolve) => (this.answered = resolve));
-    this.state.set({ ...before, question });
+    this.state.set({ ...this.state.get(), question });
     const replace = await answer;
     delete this.answered;
-    this.state.set(before);
+    const { busy, message } = this.state.get();
+    this.state.set({ busy, ...(message === undefined ? {} : { message }) });
     return replace;
+  }
+
+  /** Shows `busy` and `message`. A question stays until it is answered: a database that the form was reading can end a message meanwhile. */
+  private update(busy: boolean, message?: SettingsMessage): void {
+    const { question } = this.state.get();
+    this.state.set({ busy, ...(message === undefined ? {} : { message }), ...(question === undefined ? {} : { question }) });
   }
 
   /** The form has the inputs of these roles: they are not asked for any more. */
@@ -144,21 +150,21 @@ export class SearchSettingsFiles {
     const inputs = this.asked.inputs.filter(({ role }) => !roles.includes(role));
     if (inputs.length === this.asked.inputs.length) return;
     this.asked = { ...this.asked, inputs };
-    const left = editMessage(this.asked);
-    this.state.set({ busy, ...(left === undefined ? {} : { message: left }) });
+    this.update(busy, editMessage(this.asked));
   }
 
   /** Takes the message away: the search that it is about was started. */
   dismiss(): void {
-    if (this.state.get().message !== undefined) this.state.set({ busy: this.state.get().busy });
+    const { message, busy } = this.state.get();
+    if (message !== undefined) this.update(busy);
   }
 
   private async work(from: SettingsMessage['from'], failed: string, make: () => Promise<SettingsMessage | undefined>): Promise<boolean> {
     if (this.state.get().busy) return false;
-    this.state.set({ busy: true });
+    this.update(true);
     try {
       const message = await make();
-      this.state.set({ busy: false, ...(message === undefined ? {} : { message }) });
+      this.update(false, message);
       return message?.kind !== 'error';
     } catch (error) {
       return this.notLoaded(from, failed, error);
@@ -171,7 +177,7 @@ export class SearchSettingsFiles {
   }
 
   private fail(from: SettingsMessage['from'], text: string): void {
-    this.state.set({ busy: false, message: { kind: 'error', from, text, notApplied: [] } });
+    this.update(false, { kind: 'error', from, text, notApplied: [] });
   }
 }
 

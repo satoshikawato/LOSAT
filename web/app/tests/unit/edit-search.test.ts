@@ -33,6 +33,10 @@ function replace(form: SettingsForm, role: 'query' | 'subject', ...files: File[]
   form.draft.addFiles(role, files);
 }
 
+/** Chooses a folder with a database for the subject. */
+const pick = (form: SettingsForm, folder: string, name: string, bytes = 'data') =>
+  form.draft.setSubjectDatabaseFiles([folderFile(`${folder}/${name}.nin`, bytes)]);
+
 /** "Edit Search" of a run in a form with an input that no run has searched, and "Replace": the question. */
 async function editAndReplace(form: SettingsForm, run: RunSnapshot): Promise<string | undefined> {
   const editing = form.files.edit(run);
@@ -282,9 +286,6 @@ describe('Edit Search of a run with FASTA', () => {
 });
 
 describe('Edit Search of a run with a file that a run does not keep', () => {
-  const pick = (form: SettingsForm, folder: string, name: string, bytes = 'data') =>
-    form.draft.setSubjectDatabaseFiles([folderFile(`${folder}/${name}.nin`, bytes)]);
-
   it('keeps the database that the form still has, with the filters of the run', async () => {
     const { form } = await searched();
     await pick(form, 'mydb', 'nt');
@@ -514,6 +515,27 @@ describe('the question of Edit Search', () => {
     expect(names(form, 'query')).toEqual(['q.fasta']);
   });
 
+  it('stays until it is answered where the database that an earlier message asks for arrives meanwhile', async () => {
+    const { form, run } = await searched();
+    await pick(form, 'mydb', 'nt');
+    await form.draft.idle();
+    const [withDatabase] = await form.search();
+    form.draft.clearSubjectDatabase();
+    await form.files.edit(withDatabase!);
+    expect(message(form)?.text).toBe('Loaded Run 2. Choose the database mydb/nt again.');
+    form.draft.setPaste('query', PASTED);
+    const editing = form.files.edit(run);
+    const question = await asked(form);
+    form.files.given(['subject']);
+    expect(message(form)).toBeUndefined();
+    expect(form.files.state.get().question).toEqual(question);
+    form.files.answer(false);
+    expect(await editing).toBe(false);
+    expect(form.files.state.get()).toEqual({ busy: false });
+    // The next press asks again.
+    expect(await editAndReplace(form, run)).toBe(question.text);
+  });
+
   it('names what no run has searched, and nothing else', async () => {
     const { form, run } = await searched();
     const text = async (): Promise<string> => {
@@ -590,17 +612,16 @@ describe('the question of Edit Search', () => {
 
   it('is not asked for a database or a query file that was searched', async () => {
     const { form, run } = await searched();
-    const pickDatabase = (folder: string) => form.draft.setSubjectDatabaseFiles([folderFile(`${folder}/nt.nin`, folder)]);
     const runs: RunSnapshot[] = [];
     for (const folder of ['one', 'another']) {
-      await pickDatabase(folder);
+      await pick(form, folder, 'nt', folder);
       await form.draft.idle();
       runs.push(...(await form.search()));
     }
     expect(await form.files.edit(runs[0]!)).toBe(true);
     expect(message(form)!.text).toBe('Loaded Run 2. Choose the database one/nt again.');
     // The run with FASTA leaves the database that the form holds.
-    await pickDatabase('third');
+    await pick(form, 'third', 'nt', 'third');
     expect(await form.files.edit(run)).toBe(true);
     expect(form.draft.state.get().database.selected).toBe('third/nt');
   });

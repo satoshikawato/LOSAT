@@ -1,6 +1,6 @@
 // "Save settings", "Load settings…" and "Edit Search" (line WPUB, S15B; REQ-15) through the real application: the search
 // conditions of the form as a file, those of a file back in a new tab, a file that is not one, and a run's search back in the
-// form with its inputs. The tests run with the FakeEngine build and with the engine build (LOSAT_WEB_REACTORS).
+// form with its inputs, after a question where the form holds an input that was not searched. The tests run with the FakeEngine build and with the engine build (LOSAT_WEB_REACTORS).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
@@ -15,6 +15,7 @@ const SCREENS = process.env['LOSAT_WEB_SCREENS'];
 const QUERY = '>q1 first\nTTGACCGATCAAGGCATTCGGATCCATGCAAGTTCGACCTGAAGTCCATTGACGGTACCA\n>q2 second\nGGCATTCGGATCCATGCAAGTTCGACCTGAAG\n';
 const SUBJECT = '>s1\nACGTTTGACCGATCAAGGCATTCGGATCCATGCAAGTTCGACCTGAAGTCCATTGACGGTACCATTGG\n';
 const PROTEIN_QUERY = '>p1\nTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV\n';
+const OTHER_PROTEIN = '>p2\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK\n';
 const DATABASE = 'cpXg';
 const DATABASE_FILES = ['phr', 'pin', 'psq', 'pdb', 'pog', 'pos', 'pot', 'ptf', 'pto'].map((extension) => ({
   name: `${DATABASE}.${extension}`,
@@ -53,19 +54,35 @@ async function runOptions(page: Page, run: number): Promise<string> {
   return ((await page.getByTestId('results-run-options').textContent()) ?? '').replace(/\s+/g, ' ').trim();
 }
 
+/** "Edit Search" of a run: the form comes into view at once, without the question. */
 async function editSearch(page: Page, run: number): Promise<void> {
   await pickRun(page, run);
   await page.getByTestId('results-edit-search').click();
+  await searchShown(page);
+}
+
+async function searchShown(page: Page): Promise<void> {
   await expect(page.getByTestId('tab-search')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('tab-search')).toBeFocused();
+  await expect(replaceDialog(page)).toBeHidden();
+}
+
+const replaceDialog = (page: Page) => page.getByTestId('replace-input-dialog');
+
+/** The question of "Edit Search", with the focus on the choice that keeps the form. */
+async function asks(page: Page, title: string, text: string): Promise<void> {
+  await expect(replaceDialog(page)).toBeVisible();
+  await expect(replaceDialog(page).getByRole('heading')).toHaveText(title);
+  await expect(page.getByTestId('replace-input-message')).toHaveText(text);
+  await expect(page.getByTestId('replace-input-cancel')).toBeFocused();
 }
 
 /** The page at 1280 and 390 px: no wider than the window, nothing for axe; a picture where LOSAT_WEB_SCREENS names a folder. */
-async function look(page: Page, name: string, target: string): Promise<void> {
+async function look(page: Page, name: string, target: string, part = 'main'): Promise<void> {
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width} px`).toBeLessThanOrEqual(0);
-    expect(await axeViolations(page, ['main']), `axe: ${name} at ${width} px`).toEqual([]);
+    expect(await axeViolations(page, [part]), `axe: ${name} at ${width} px`).toEqual([]);
     if (SCREENS !== undefined) {
       await page.getByTestId(target).scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(SCREENS, `${name}-${width}.png`) });
@@ -146,6 +163,66 @@ test('Load settings names each option that the form did not take, and refuses a 
   await expect(message(page)).toHaveCount(0);
 });
 
+test('Edit Search asks before it replaces a query or a subject that was not searched; Cancel leaves the form as it was', async ({ page }) => {
+  await openSearch(page);
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', SUBJECT);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  // The form holds what the run read: there is nothing to ask.
+  await editSearch(page, 1);
+
+  // A search that is not started yet.
+  await page.getByTestId('subject-input').fill('');
+  await program(page, 'blastp');
+  await paste(page, 'query', PROTEIN_QUERY);
+  await openFiles(page, 'subject', [{ name: 'my proteins.faa', text: OTHER_PROTEIN }]);
+  await page.getByTestId('job-title').fill('Not started');
+  await openParameters(page);
+  await page.getByTestId('param-evalue').fill('0.5');
+  const { bytes } = await saveSettings(page);
+  const edit = page.getByTestId('results-edit-search');
+  const question = [
+    'Replace the query and the subject with those of Run 1?',
+    'The query (1 pasted sequence) and the subject (my proteins.faa) in the form have not been searched. This cannot be undone.',
+  ] as const;
+  await pickRun(page, 1);
+  await edit.click();
+  await asks(page, ...question);
+  await look(page, 'question', 'replace-input-dialog', '[data-testid="replace-input-dialog"]');
+  await page.getByTestId('replace-input-cancel').click();
+  await expect(replaceDialog(page)).toBeHidden();
+  await expect(edit).toBeFocused();
+  // The keyboard alone: Escape, and Enter on Cancel.
+  for (const key of ['Escape', 'Enter']) {
+    await page.keyboard.press('Enter');
+    await asks(page, ...question);
+    await page.keyboard.press(key);
+    await expect(replaceDialog(page)).toBeHidden();
+    await expect(edit).toBeFocused();
+    await expect(page.getByTestId('tab-results')).toHaveAttribute('aria-selected', 'true');
+  }
+  await page.getByTestId('tab-search').click();
+  await expect(page.getByTestId('program-blastp')).toBeChecked();
+  await expect(page.getByTestId('query-input')).toHaveValue(PROTEIN_QUERY);
+  await expect(page.getByTestId('subject-source-0')).toContainText('my proteins.faa');
+  await expect(page.getByTestId('job-title')).toHaveValue('Not started');
+  await expect(message(page)).toHaveCount(0);
+  expect((await saveSettings(page)).bytes.equals(bytes)).toBe(true);
+
+  // Once it was searched there is nothing to ask.
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  await editSearch(page, 1);
+  await expect(page.getByTestId('program-blastn')).toBeChecked();
+  await settled(page, 'subject');
+  await expect(page.getByTestId('query-source-0')).toContainText('2 records');
+  await editSearch(page, 2);
+  await expect(page.getByTestId('program-blastp')).toBeChecked();
+  await expect(page.getByTestId('job-title')).toHaveValue('Not started');
+  await expect(page.getByTestId('subject-source-0')).toContainText('my proteins.faa');
+});
+
 test('Edit Search gives a FASTA run back to the form, with the inputs that the form no longer has', async ({ page }) => {
   await openSearch(page);
   await openFiles(page, 'query', [{ name: 'reads.fna', text: QUERY }]);
@@ -166,7 +243,14 @@ test('Edit Search gives a FASTA run back to the form, with the inputs that the f
   await paste(page, 'query', PROTEIN_QUERY);
   await page.getByTestId('job-title').fill('Other');
 
-  await editSearch(page, 1);
+  await pickRun(page, 1);
+  await page.getByTestId('results-edit-search').click();
+  await asks(page, 'Replace the query with that of Run 1?', 'The query (1 pasted sequence) in the form has not been searched. This cannot be undone.');
+  // "Replace" is before "Cancel".
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('replace-input-confirm')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await searchShown(page);
   await expect(page.getByTestId('program-blastn')).toBeChecked();
   await described(page);
   await expect(page.getByTestId('job-title')).toHaveValue('First look');

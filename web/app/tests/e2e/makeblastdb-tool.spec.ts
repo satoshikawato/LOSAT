@@ -37,7 +37,7 @@ import {
   treeOf,
   type Written,
 } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON } from './support/native';
+import { NATIVE, NO_NATIVE_REASON, zoneVariable } from './support/native';
 import { checked, described, openSearch, openToolTab, paste, pickRun, result, waitStatus } from './support/search';
 import { fullPageScreenshot } from './support/screenshot';
 import { test } from './support/test';
@@ -470,7 +470,7 @@ function nativeAbove(argv: readonly string[], inputs: ReadonlyMap<string, Buffer
       mkdirSync(dirname(join(folder, name)), { recursive: true });
       writeFileSync(join(folder, name), bytes);
     }
-    const run = spawnSync(NATIVE!, argv, { cwd: folder, env: { ...process.env, TZ: ZONE }, maxBuffer: 1 << 28 });
+    const run = spawnSync(NATIVE!, argv, { cwd: folder, env: { ...process.env, TZ: zoneVariable(ZONE) }, maxBuffer: 1 << 28 });
     if (run.status !== 0) throw new Error(`native ${argv.join(' ')} exited ${run.status}: ${run.stderr.toString()}`);
     return new Map([...treeOf(parent)].filter(([name]) => !name.startsWith('run/')));
   } finally {

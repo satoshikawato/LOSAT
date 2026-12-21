@@ -23,7 +23,7 @@ import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { nativeRun, type Written } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON } from './support/native';
+import { NATIVE, NO_NATIVE_REASON, zoneVariable } from './support/native';
 import { fullPageScreenshot } from './support/screenshot';
 import { checked, described, openParameters, openSearch, openToolTab, paste, pickRun, program, result, submit, waitStatus } from './support/search';
 import { test } from './support/test';
@@ -63,7 +63,7 @@ const filesOf = (dir: string, prefix: string) => readdirSync(dir).filter((name) 
 
 /** The native command line's run of `args` in `cwd`: its exit status and streams. */
 function native(args: readonly string[], cwd: string): { readonly status: number; readonly stdout: string; readonly stderr: string } {
-  const run = spawnSync(NATIVE!, args, { cwd, maxBuffer: 1 << 28, env: { ...process.env, TZ: ZONE } });
+  const run = spawnSync(NATIVE!, args, { cwd, maxBuffer: 1 << 28, env: { ...process.env, TZ: zoneVariable(ZONE) } });
   if (run.error) throw run.error;
   return { status: run.status ?? -1, stdout: run.stdout.toString('utf8'), stderr: run.stderr.toString('utf8') };
 }
@@ -322,12 +322,14 @@ test.describe('real engine: database names with a space are the native command l
       }
 
       // 4. Help with a database that -db cannot name (WW4d R2, L1): the words print the command line's help, which reads
-      // no database, as `losat blastn -db 'q"d/nslice' -help` does.
+      // no database, as `losat blastn -db 'q"d' -help` does.
       await page.getByTestId('param-filtering_db').uncheck();
-      copyInto(dbSearch, nslice, join(work, 'q"d'));
+      // The database is opened as files: no folder of Windows has a double quote in its name.
       await page.getByTestId('subject-source-database').check();
-      await page.getByTestId('subject-db-folder-input').setInputFiles(join(work, 'q"d'));
-      const dbRefused = `A database named "q"d/nslice" cannot be in -db: ${REASON}.`;
+      await page
+        .getByTestId('subject-db-files-input')
+        .setInputFiles(nslice.map((name) => ({ name: name.replace('nslice', 'q"d'), mimeType: 'application/octet-stream', buffer: readFileSync(join(dbSearch, name)) })));
+      const dbRefused = `A database named "q"d" cannot be in -db: ${REASON}.`;
       await expect(page.getByTestId('subject-db-refused')).toHaveText(dbRefused);
       await expect(page.getByTestId('argv-validation')).toHaveText(dbRefused);
       await page.getByTestId('param-extra').fill('-help');
@@ -337,9 +339,9 @@ test.describe('real engine: database names with a space are the native command l
       await pickRun(page, 4);
       await page.getByTestId('results-view-outputs').click();
       const [printed] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-printed').click()]);
-      const helpNative = native(['blastn', '-db', 'q"d/nslice', '-help'], work);
+      const helpNative = native(['blastn', '-db', 'q"d', '-help'], work);
       expect(helpNative.status).toBe(0);
-      expect(readFileSync((await printed.path())!).toString('utf8'), 'blastn -db \'q"d/nslice\' -help').toBe(helpNative.stdout);
+      expect(readFileSync((await printed.path())!).toString('utf8'), 'blastn -db \'q"d\' -help').toBe(helpNative.stdout);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

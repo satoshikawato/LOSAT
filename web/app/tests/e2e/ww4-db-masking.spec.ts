@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
@@ -572,7 +572,7 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
       ]);
       const gm2Args = ['-in', 'nucl.fa', '-dbtype', 'nucl', '-parse_seqids', '-mask_data', 'dust10_nucl.asnb', '-gi_mask', '-gi_mask_name', 'gm2', '-out', 'x'];
       for (const path of nativeMakeblastdb(join(work, 'gm2made'), gm2Inputs, gm2Args)) {
-        const name = path.slice(path.lastIndexOf('/') + 1);
+        const name = basename(path);
         if (name.startsWith('gm2.')) copyFileSync(path, join(work, 'proj', name));
       }
       const alias = join(work, 'proj/dbs/mydb.nal');

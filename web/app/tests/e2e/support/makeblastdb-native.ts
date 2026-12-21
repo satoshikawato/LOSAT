@@ -5,6 +5,9 @@
 // MM/DD/YYYY HH:MM:SS, and the elapsed time) masked; and the browser's run equal to the native run just before it or
 // just after it, so that the minute of the index file's date and of the metadata file's time stays compared (a minute
 // may pass between two runs, never two).
+// The page writes the files of makeblastdb on Linux x86-64 on every system; the native LOSAT writes those of makeblastdb on
+// its own (LOSAT/src/writedb/platform.rs). Both are compared byte for byte on Linux, elsewhere in a form without what
+// makeblastdb takes from the system (`withoutSystem`).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -12,7 +15,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { REPOSITORY } from './harness-server';
-import { NATIVE } from './native';
+import { isLmdb, lmdbEntries } from './lmdb';
+import { NATIVE, SYSTEM, zoneVariable } from './native';
 
 /** What a run wrote: its exit status, its streams and the files of its folder that it made or changed, by name. */
 export interface Written {
@@ -44,21 +48,29 @@ export function folderOf(files: ReadonlyMap<string, Buffer>): string {
 }
 
 /**
- * The native command line's run of `argv` (the words after `losat`: the tool, then its words) in a folder of `inputs` with
- * `TZ=zone`, its paths written as `/work`.
+ * The native command line's run of `argv` (the words after `losat`: the tool, then its words) in a folder of `inputs`, in
+ * the time zone `zone`, its paths written as `/work`.
  */
 export function nativeRun(argv: readonly string[], inputs: ReadonlyMap<string, Buffer>, zone: string): Written {
   const folder = folderOf(inputs);
   try {
-    const run = spawnSync(NATIVE!, argv, { cwd: folder, env: { ...process.env, TZ: zone }, maxBuffer: 1 << 28 });
+    const run = spawnSync(NATIVE!, argv, { cwd: folder, env: { ...process.env, TZ: zoneVariable(zone) }, maxBuffer: 1 << 28 });
     if (run.error) throw run.error;
     const place = (bytes: Buffer) => Buffer.from(bytes.toString('latin1').split(folder).join('/work'), 'latin1');
+    const said = (bytes: Buffer) => (SYSTEM === 'win32' ? Buffer.from(unixPaths(place(bytes).toString('latin1')), 'latin1') : place(bytes));
     const files = new Map<string, Buffer>();
     for (const [name, bytes] of treeOf(folder)) if (!inputs.get(name)?.equals(bytes)) files.set(name, place(bytes));
-    return { status: run.status ?? -1, stdout: place(run.stdout), stderr: place(run.stderr), files };
+    return { status: run.status ?? -1, stdout: said(run.stdout), stderr: said(run.stderr), files };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+}
+
+/** The paths under `/work` in `text` with `/` between their folders, and the folders that a database was searched in with `:` between them, as Unix writes both. */
+function unixPaths(text: string): string {
+  return text
+    .replace(/\/work[^\s\];]*/g, (path) => path.replaceAll('\\', '/'))
+    .replace(/(?<=in search path \[)[^\]]*/g, (folders) => folders.replaceAll(';', ':'));
 }
 
 /** The bytes with the seconds of the times that makeblastdb prints and stores (MM/DD/YYYY HH:MM:SS) and its elapsed time masked. */
@@ -69,9 +81,53 @@ export function withoutSeconds(bytes: Buffer): string {
     .replace(/( sequences? in )[0-9.e+-]+( seconds)/g, '$1#$2');
 }
 
-/** Each file as its name and the SHA-256 of its bytes `withoutSeconds`, in the order of the names. */
+/**
+ * A version 5 index file (.nin/.pin) without the NULs after its date, which fill its header to a multiple of 8 bytes: how
+ * many there are follows the size of the system's C `long` (4 bytes on Windows, 8 elsewhere).
+ */
+function withoutPadding(index: Buffer): Buffer {
+  if (index.readUInt32BE(0) !== 5) return index;
+  // The version, the type and the volume, then three texts, each after its length: the title, the LMDB file and the date.
+  let at = 12;
+  for (let text = 0; text < 2; text += 1) at += 4 + index.readUInt32BE(at);
+  const end = at + 4 + index.readUInt32BE(at);
+  return Buffer.concat([index.subarray(0, at), Buffer.from(index.subarray(at + 4, end).toString('latin1').replace(/\0+$/, ''), 'latin1'), index.subarray(end)]);
+}
+
+/**
+ * The metadata file `name` (.njs/.pjs) with, in place of the two sums of file sizes it holds, what they say more than the
+ * sizes of `files` that they are the sums of: 0 bytes.
+ */
+function withoutSizes(text: string, name: string, files: ReadonlyMap<string, Buffer>): string {
+  const folder = name.slice(0, name.lastIndexOf('/') + 1);
+  const sizes = (JSON.parse(text) as { readonly files: readonly string[] }).files.map((file) => ({ file, size: files.get(folder + file)!.length }));
+  const sum = (kept: (file: string) => boolean) => sizes.reduce((all, { file, size }) => (kept(file) ? all + size : all), 0);
+  return text
+    .replace(/("bytes-total": )(\d+)/, (_all, key: string, bytes: string) => `${key}${Number(bytes) - sum(() => true)}`)
+    .replace(/("bytes-to-cache": )(\d+)/, (_all, key: string, bytes: string) => `${key}${Number(bytes) - sum((file) => /\.[np](in|sq)$/.test(file))}`);
+}
+
+/**
+ * The file `name` of `files` without what makeblastdb takes from the system it runs on: the entries of an LMDB file, whose
+ * pages have the size of the system's and whose length on Windows is its map's; the ends of the lines of an alias and of a
+ * metadata file (CRLF on Windows); the sizes and the padding that follow from these.
+ */
+function withoutSystem(name: string, files: ReadonlyMap<string, Buffer>): Buffer {
+  const bytes = files.get(name)!;
+  if (isLmdb(bytes)) return Buffer.from(lmdbEntries(bytes).join('\n'), 'latin1');
+  if (/\.[np]in$/.test(name)) return withoutPadding(bytes);
+  if (!/\.[np](al|js)$/.test(name)) return bytes;
+  const text = bytes.toString('latin1').replaceAll('\r\n', '\n');
+  return Buffer.from(name.endsWith('js') ? withoutSizes(text, name, files) : text, 'latin1');
+}
+
+/**
+ * Each file as its name and the SHA-256 of its bytes `withoutSeconds`, in the order of the names; for a native LOSAT that is
+ * not on Linux, of its bytes `withoutSystem`.
+ */
 export function maskedFiles(files: ReadonlyMap<string, Buffer>): string[] {
-  return [...files].map(([name, bytes]) => `${name} ${createHash('sha256').update(withoutSeconds(bytes), 'latin1').digest('hex')}`).sort();
+  const compared = (name: string, bytes: Buffer) => withoutSeconds(SYSTEM === 'linux' ? bytes : withoutSystem(name, files));
+  return [...files].map(([name, bytes]) => `${name} ${createHash('sha256').update(compared(name, bytes), 'latin1').digest('hex')}`).sort();
 }
 
 /** A run as its exit status, its streams `withoutSeconds` and `maskedFiles`. */

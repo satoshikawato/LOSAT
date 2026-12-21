@@ -14,9 +14,11 @@ import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
 import { ResultsBrowser } from './application/results';
+import { SearchSettingsFiles } from './application/search-settings';
 import { SessionFiles } from './application/session-files';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
+import { threadLimit } from './domain/settings-file';
 import type { Downloader } from './ports/download';
 import { BrowserAccessionFetcher } from './infra/browser/accession-fetcher';
 import { browserCountsChanges } from './infra/browser/counts-changes';
@@ -33,6 +35,8 @@ export interface App {
   readonly coordinator: Coordinator;
   /** The job being edited on the search screen. */
   readonly draft: SearchDraft;
+  /** "Save settings", "Load settings…" and "Edit Search": the draft's search conditions as a file, and those of a file or a run (S15B). */
+  readonly searchSettings: SearchSettingsFiles;
   /** The WindowMasker job being edited on the WindowMasker tab. */
   readonly toolDraft: ToolDraft;
   /** The dustmasker, segmasker or convert2blastmask job being edited on the Masking tab (WW4c). */
@@ -90,10 +94,11 @@ export function createApp(options: AppOptions = {}): App {
     ENGINE_ASSETS === null
       ? { path: 'fake' as const, engineBuild: 'fake-engine' }
       : { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS.serial) };
+  const downloader = options.downloader ?? browserDownloader;
   const coordinator = new Coordinator({
     engine,
     data,
-    downloader: options.downloader ?? browserDownloader,
+    downloader,
     now: () => Date.now(),
     newRunId: () => crypto.randomUUID(),
     digest: sha256Hex,
@@ -113,6 +118,7 @@ export function createApp(options: AppOptions = {}): App {
     databaseMemory: browserDatabaseMemory(),
     now: () => performance.now(),
   });
+  const searchSettings = new SearchSettingsFiles({ draft, downloader, maxThreads: () => threadLimit(navigator.hardwareConcurrency) });
   const counts = new CountsLoader({
     downloader: new BrowserCountsDownloader({ store: data }),
     store: data,
@@ -198,6 +204,7 @@ export function createApp(options: AppOptions = {}): App {
   return {
     coordinator,
     draft,
+    searchSettings,
     toolDraft,
     maskingDraft,
     blastFormatterDraft,

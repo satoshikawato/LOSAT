@@ -1559,6 +1559,31 @@ details > summary {
   margin: 8px 0 0;
 }
 
+.parameters-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+/* What "Load settings…" and "Edit Search" say (SettingsMessage). */
+.settings-message {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.search-panel > .settings-message {
+  margin: 0 0 10px;
+}
+
+.settings-message > p {
+  margin: 0;
+}
+
+.settings-message > ul {
+  margin: 2px 0 0;
+  padding-left: 20px;
+}
+
 .parameters-note {
   margin: 0;
   padding: 3px 10px;

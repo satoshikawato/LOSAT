@@ -19,7 +19,7 @@ import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
-import { isTerminal, runInputRecords } from '../domain/run';
+import { isTerminal, runInputRecords, type RunSnapshot } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
 import { showSupportBadge } from '../domain/verification';
@@ -48,13 +48,21 @@ import VerificationBadge from './VerificationBadge.vue';
 
 export type ResultsView = 'hits' | 'outputs' | 'details';
 
-const props = defineProps<{ coordinator: Coordinator; results: ResultsBrowser; runs: readonly AnyRunView[]; counts?: CountsLoader | undefined }>();
+const props = defineProps<{
+  coordinator: Coordinator;
+  results: ResultsBrowser;
+  runs: readonly AnyRunView[];
+  counts?: CountsLoader | undefined;
+  /** The search form cannot take a run now (AppView). */
+  editBusy: boolean;
+}>();
 /**
- * "Run a search" of the empty results page, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
+ * "Run a search" of the empty results page, "Edit Search" of a search run, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
  * Database (-db)", "Use as Repeats database (-filtering_db)", "Use as -mask_data in makeblastdb").
  */
 const emit = defineEmits<{
   search: [];
+  'edit-search': [run: RunSnapshot];
   'use-in-blastn': [file: File];
   'use-taxid-in-blastn': [taxid: number];
   'mask-with-counts': [entry: SessionCountsEntry];
@@ -386,6 +394,17 @@ function clearFilters(): void {
                 </option>
               </select>
             </label>
+            <!-- NCBI's words; its page has them at the top left, over the Job Title. -->
+            <button
+              v-if="selectedSearch"
+              type="button"
+              class="link"
+              data-testid="results-edit-search"
+              :aria-disabled="editBusy || undefined"
+              @click="emit('edit-search', selectedSearch.snapshot)"
+            >
+              Edit Search
+            </button>
             <button
               v-if="state.phase === 'ready' && loaded"
               ref="downloadsButton"

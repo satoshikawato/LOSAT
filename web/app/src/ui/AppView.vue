@@ -27,7 +27,9 @@ import type { ExampleLoader } from '../application/examples';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { MaskingDraft } from '../application/masking-draft';
 import type { ResultsBrowser } from '../application/results';
+import type { SearchSettingsFiles } from '../application/search-settings';
 import type { ToolDraft } from '../application/tool-draft';
+import type { RunSnapshot } from '../domain/run';
 import { useStore } from './useStore';
 import LiveAnnouncer from './LiveAnnouncer.vue';
 import LosatLoader from './LosatLoader.vue';
@@ -47,6 +49,7 @@ import TabList from './TabList.vue';
 const props = defineProps<{
   coordinator: Coordinator;
   draft: SearchDraft;
+  searchSettings: SearchSettingsFiles;
   toolDraft: ToolDraft;
   maskingDraft: MaskingDraft;
   blastFormatterDraft: BlastFormatterDraft;
@@ -116,6 +119,10 @@ const FormatArchivePanel = lazyPanel('blast_formatter', () => import('./FormatAr
 const state = useStore(props.coordinator.state);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
+const draftState = useStore(props.draft.state);
+const settingsState = useStore(props.searchSettings.state);
+/** The form is being filled, or its search is starting: "Edit Search" waits, so that it changes neither. */
+const editBusy = computed(() => draftState.value.submitting || settingsState.value.busy);
 /**
  * What of LOSAT could not be loaded or stopped, else a part of the page whose code could not be loaded, and the remedy,
  * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results of this session, which the page
@@ -279,6 +286,19 @@ async function showSearch(): Promise<void> {
   tab.value = 'search';
   await nextTick();
   mainTabs.value?.focus();
+}
+
+/**
+ * "Edit Search" on a run: the form, from its top, with the run's search in it. It is shown at once, and not once the run's
+ * inputs are read; the focus goes to the Search tab, as the button that was pressed is hidden now.
+ */
+async function editSearch(run: RunSnapshot): Promise<void> {
+  if (editBusy.value) return;
+  void props.searchSettings.edit(run);
+  tab.value = 'search';
+  await nextTick();
+  window.scrollTo(0, 0);
+  mainTabs.value?.focus({ preventScroll: true });
 }
 
 /**
@@ -483,6 +503,7 @@ onUnmounted(() => {
         role="tabpanel"
         :aria-labelledby="MAIN_TABS[0].id"
         :draft="draft"
+        :settings="searchSettings"
         :examples="examples"
         :counts="counts"
         :subject-database="subjectDatabase"
@@ -502,7 +523,9 @@ onUnmounted(() => {
         :results="results"
         :runs="state.runs"
         :counts="counts"
+        :edit-busy="editBusy"
         @search="showSearch"
+        @edit-search="editSearch"
         @use-in-blastn="useCountsInBlastn"
         @use-taxid-in-blastn="useTaxidInBlastn"
         @mask-with-counts="maskWithCounts"

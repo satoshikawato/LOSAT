@@ -448,6 +448,29 @@ test.describe("the page's own words and its helps", () => {
         }
       }
     },
+    'tab-candidates': async (page) => {
+      await expect(page.getByTestId('candidates-empty')).toBeVisible();
+      await expectWholeWords(page, 'Candidates, none');
+      // Those of the search (run 1): the list, both parts of its form, the file that was saved, and the runs.
+      await page.getByTestId('tab-results').click();
+      await pickRun(page, 1);
+      await page.getByTestId('results-view-hits').click();
+      await page.getByTestId('alignments-add-subject').click();
+      await page.getByTestId('tab-candidates').click();
+      await expect(page.getByTestId('candidate-1')).toBeVisible();
+      await expectWholeWords(page, 'Candidates');
+      await page.getByTestId('extract-role-query').check();
+      await page.getByTestId('extract-flank-left').fill('x');
+      await expect(page.getByTestId('extract-flank-error')).toBeVisible();
+      await expectWholeWords(page, 'Candidates, a flank that is not a number');
+      // A flank longer than the sequence: the page lists where the ends cut it.
+      await page.getByTestId('extract-flank-left').fill('1000');
+      const saved = page.waitForEvent('download');
+      await page.getByTestId('extract-download').click();
+      await saved;
+      await expect(page.getByTestId('fasta-clipped').first()).toBeVisible();
+      await expectWholeWords(page, 'Candidates, a file saved');
+    },
     'tab-tools': async (page) => {
       const toolTabs = await page
         .getByRole('tablist', { name: 'Tools' })

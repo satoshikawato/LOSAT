@@ -7,26 +7,33 @@
 // and Run details are tabs beside Hits. A run that has not finished shows its status here
 // (RunStatus) until it completes. Every view follows one selection, held by the HSP's identity
 // (application/results.ts).
-import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { runFileOption } from 'losat/domain';
 import type { AnyRunView, Coordinator, MadeDatabase, MaskDataHandover, RunView, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { CountsLoader } from '../application/counts';
+import { candidateKey, type Candidates } from '../application/candidates';
 import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
-import type { HspId, ResultsBrowser } from '../application/results';
+import { sameHsp, type HspId, type ResultsBrowser } from '../application/results';
 import { archiveOf, isToolRun, keptOutputOf, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
+import { hspLabel } from '../domain/extraction';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecords } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
 import { showSupportBadge } from '../domain/verification';
+import type { FastaFiles } from './fasta-files';
+import type { SubjectMarks } from './subject-marks';
+import { useOpenList } from './useOpenList';
 import { useStore } from './useStore';
+import { announce } from './announcer';
 import AlignmentsView from './AlignmentsView.vue';
 import CommandText from './CommandText.vue';
 import DotPlot from './DotPlot.vue';
+import { filterTexts } from './filter-text';
 import { formatCount } from './format';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
@@ -48,7 +55,14 @@ import VerificationBadge from './VerificationBadge.vue';
 
 export type ResultsView = 'hits' | 'outputs' | 'details';
 
-const props = defineProps<{ coordinator: Coordinator; results: ResultsBrowser; runs: readonly AnyRunView[]; counts?: CountsLoader | undefined }>();
+const props = defineProps<{
+  coordinator: Coordinator;
+  results: ResultsBrowser;
+  candidates: Candidates;
+  files: FastaFiles;
+  runs: readonly AnyRunView[];
+  counts?: CountsLoader | undefined;
+}>();
 /**
  * "Run a search" of the empty results page, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
  * Database (-db)", "Use as Repeats database (-filtering_db)", "Use as -mask_data in makeblastdb").
@@ -65,6 +79,11 @@ const emit = defineEmits<{
 }>();
 /** The tab shown. The main view keeps it, so that another run, or the results shown again, open on the same tab. */
 const view = defineModel<ResultsView>('view', { default: 'hits' });
+/** The subjects marked in the Descriptions, kept by the main view as the tab is. */
+const marks = defineModel<SubjectMarks>('marks', { required: true });
+const candidatesState = useStore(props.candidates.state);
+/** The keys of the HSPs that the candidates have ("In candidates"). */
+const inCandidates = computed<ReadonlySet<string>>(() => new Set(candidatesState.value.candidates.map((candidate) => candidateKey(candidate.id))));
 const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
@@ -194,10 +213,10 @@ const downloadsAsked = ref<readonly string[]>([]);
 const downloadJobs = computed(() =>
   (app.value.formats ?? []).filter((job) => job.runId === loaded.value?.run.snapshot.runId && downloadsAsked.value.includes(`${job.runId}:${job.value}`)),
 );
-const downloadsOpen = ref(false);
 const downloadsId = useId();
 const downloadsButton = ref<HTMLButtonElement>();
 const downloadsList = ref<HTMLElement>();
+const downloadsOpen = useOpenList(downloadsButton, downloadsList);
 const saver = new OutputSaver(props.coordinator);
 const downloadProblem = useStore(saver.problem);
 
@@ -217,29 +236,7 @@ function download(item: DownloadItem): void {
   else void saver.saveRunFile(run, item.runFile);
 }
 
-/** Escape closes the list, and the focus goes back to its button (Safari does not focus a clicked button). */
-function onDownloadsKey(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || !downloadsOpen.value || event.defaultPrevented) return;
-  event.preventDefault();
-  downloadsOpen.value = false;
-  downloadsButton.value?.focus();
-}
-
-/** A press outside the list and its button closes the list. */
-function onPointerDown(event: PointerEvent): void {
-  const target = event.target as Node | null;
-  if (!downloadsOpen.value || downloadsList.value?.contains(target) || downloadsButton.value?.contains(target)) return;
-  downloadsOpen.value = false;
-}
-onMounted(() => {
-  document.addEventListener('pointerdown', onPointerDown);
-  document.addEventListener('keydown', onDownloadsKey);
-});
-onUnmounted(() => {
-  document.removeEventListener('pointerdown', onPointerDown);
-  document.removeEventListener('keydown', onDownloadsKey);
-  stopDotPlotTriggers();
-});
+onUnmounted(stopDotPlotTriggers);
 
 /**
  * Brings the panel's heading into view and moves the focus to it (a search just started).
@@ -249,7 +246,28 @@ function showHeading(): void {
   heading.value?.scrollIntoView({ block: 'start' });
   heading.value?.focus({ preventScroll: true });
 }
-defineExpose({ showHeading });
+
+/** Which view filters were cleared, as they hid the HSP that a candidate's "Show in results" asked for; until another HSP is selected. */
+const filtersCleared = ref<string>();
+/** Selects an HSP of the run shown and brings its Range into view, whatever the filters hide. */
+async function showHsp(id: HspId): Promise<void> {
+  view.value = 'hits';
+  props.results.selectHsp(id);
+  const { ranges, queries, filters } = state.value;
+  // The list of queries has a filter of its own: a query that it hides is brought back too.
+  const hidden = !ranges.some((range) => sameHsp(range.id, id)) || !queries.some((query) => query.qIdx === id.qIdx);
+  if (hidden) {
+    clearFilters();
+    props.results.selectHsp(id);
+  }
+  await toAlignments(id);
+  if (!hidden) return;
+  const round = id.round === 0 ? '' : `, round ${id.round},`;
+  filtersCleared.value = `The view filters hid HSP ${hspLabel(id.qIdx, id.rank)}${round} of run ${loaded.value?.run.snapshot.number}, so these were cleared: ${filterTexts(filters).join(', ')}.`;
+  announce(filtersCleared.value);
+}
+watch([() => state.value.hsp, () => state.value.filters], () => (filtersCleared.value = undefined));
+defineExpose({ showHeading, showHsp });
 
 /** Every run of the working session, newest first: a run without results says why. */
 const choices = computed(() => [...props.runs].reverse());
@@ -575,6 +593,7 @@ function clearFilters(): void {
         <!-- A dry run (-dryrun), and a run that printed the command line's help or version, searched no query: its notice says so. -->
         <QueryPicker v-if="multiQuery && !loaded.run.snapshot.dryRun && !loaded.run.snapshot.prints" :results="results" :state="state" />
         <ResultNotices :state="state" @clear="clearFilters" />
+        <p v-if="filtersCleared" class="notice" data-testid="results-filters-cleared">{{ filtersCleared }}</p>
 
         <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
@@ -587,11 +606,19 @@ function clearFilters(): void {
             </section>
             <section class="hits-section" data-testid="section-descriptions">
               <h3 class="section-heading">Descriptions</h3>
-              <SubjectTable :results="results" :state="state" />
+              <SubjectTable
+                v-model:marks="marks"
+                :results="results"
+                :state="state"
+                :candidates="candidates"
+                :candidates-state="candidatesState"
+                :in-candidates="inCandidates"
+                :files="files"
+              />
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
-              <AlignmentsView ref="alignments" :results="results" :state="state" />
+              <AlignmentsView ref="alignments" :results="results" :state="state" :candidates="candidates" :in-candidates="inCandidates" />
             </section>
             <section
               v-if="state.hsps.length > 0"
@@ -601,7 +628,14 @@ function clearFilters(): void {
               data-testid="results-dotplot"
             >
               <h3 class="section-heading">Dot Plot</h3>
-              <DotPlot v-if="dotPlotMounted" :results="results" :state="state" @show-alignment="toAlignments" />
+              <DotPlot
+                v-if="dotPlotMounted"
+                :results="results"
+                :state="state"
+                :candidates="candidates"
+                :in-candidates="inCandidates"
+                @show-alignment="toAlignments"
+              />
             </section>
           </template>
         </div>

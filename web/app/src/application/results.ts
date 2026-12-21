@@ -664,15 +664,22 @@ export class ResultsBrowser {
   }
 
   /**
-   * Every HSP of a subject in the selected query and round, in the engine's order, whatever the view filters show: a
-   * subject taken as candidates is taken whole. None for a subject without HSPs there.
+   * Every HSP of the subjects in the selected query and round, whatever the view filters show: a subject taken as
+   * candidates is taken whole. The subjects in the order given, the HSPs of each in the engine's order; none for a
+   * subject without HSPs there. One pass over the query's subjects, however many are asked for.
    */
-  hspIdsOfSubject(sIdx: number): readonly HspId[] {
+  hspIdsOfSubjects(sIdxs: readonly number[]): readonly HspId[] {
     const { loaded, qIdx, round } = this.state.get();
     if (loaded === undefined || qIdx === undefined) return [];
     const { table } = loaded.index;
-    const subject = queryRound(loaded.index.queries.get(qIdx), round)?.subjects.find((each) => each.sIdx === sIdx);
-    return (subject?.rows ?? []).map((row) => ({ runId: loaded.run.snapshot.runId, qIdx, round: table.round[row]!, rank: table.rank[row]! }));
+    const { runId } = loaded.run.snapshot;
+    const groups = new Map(queryRound(loaded.index.queries.get(qIdx), round)?.subjects.map((subject) => [subject.sIdx, subject.rows]));
+    return sIdxs.flatMap((sIdx) => (groups.get(sIdx) ?? []).map((row) => ({ runId, qIdx, round: table.round[row]!, rank: table.rank[row]! })));
+  }
+
+  /** `hspIdsOfSubjects` of one subject. */
+  hspIdsOfSubject(sIdx: number): readonly HspId[] {
+    return this.hspIdsOfSubjects([sIdx]);
   }
 
   /**

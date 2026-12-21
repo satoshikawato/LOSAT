@@ -492,7 +492,8 @@ web-wait	web/app/tests/e2e/announce.spec.ts	waitForTimeout	1	1
 web-wait	web/app/tests/e2e/dotplot-touch.spec.ts	waitForTimeout	5	5	
 web-wait	web/app/tests/e2e/results.spec.ts	waitForTimeout	3	3	
 web-wait	web/app/tests/e2e/screens.spec.ts	waitForTimeout	2	2	
-web-wait	web/app/tests/e2e/search.spec.ts	waitForTimeout	2	2	
+web-wait	web/app/tests/e2e/search.spec.ts	waitForTimeout	1	1	
+web-wait	web/app/tests/e2e/support/stored-results.ts	waitForTimeout	1	1	
 web-wait	web/app/tests/e2e/unavailable.spec.ts	waitForTimeout	4	4	
 web-wait	web/app/tests/e2e/walk/steps.ts	settle-helper	1	1	
 web-wait	web/app/tests/unit/availability.test.ts	settle-helper	2	2	

@@ -1,4 +1,4 @@
-// WA2-AX-12 (W7): the tabs that look like tabs are tabs in ARIA's pattern: Search / Results, the
+// WA2-AX-12 (W7): the tabs that look like tabs are tabs in ARIA's pattern: Search / Results / Candidates / Tools, the
 // results' views (Hits, Dot Plot, Run details, Outputs) and the Outputs' formats. A tablist of
 // tabs, the chosen one aria-selected and the only Tab stop of its list, each controlling a
 // tabpanel that the chosen tab labels; Left and Right (around the ends), Home and End choose (the
@@ -37,18 +37,21 @@ async function press(page: Page, key: string, chosen: string): Promise<void> {
   expect(await focused(page)).toBe(chosen);
 }
 
-const MAIN = ['tab-search', 'tab-results', 'tab-tools'];
+const MAIN = ['tab-search', 'tab-results', 'tab-candidates', 'tab-tools'];
 const TOOLS = ['tab-windowmasker', 'tab-masking', 'tab-makeblastdb', 'tab-blast-formatter'];
 const VIEWS = ['results-view-hits', 'results-view-outputs', 'results-view-details'];
 const PROTEIN = 'MKLVVLAAGGHHKLMKLVVLAAGGHHKLMSTNPKPQRKTKRNTNRRPQDVKFPGG';
 
-test('Search, Results, Tools and its sub-tabs, and the results views are tabs that the arrow keys reach; the output format is a select', async ({ page }) => {
+test('Search, Results, Candidates, Tools and its sub-tabs, and the results views are tabs that the arrow keys reach; the output format is a select', async ({ page }) => {
   await openSearch(page);
   await expectTabs(page, 'Main', MAIN, 'tab-search');
   await page.getByTestId('tab-search').focus();
   await press(page, 'ArrowRight', 'tab-results');
   await expectTabs(page, 'Main', MAIN, 'tab-results');
   await expect(page.getByTestId('results-panel')).toBeVisible();
+  await press(page, 'ArrowRight', 'tab-candidates');
+  await expectTabs(page, 'Main', MAIN, 'tab-candidates');
+  await expect(page.getByTestId('candidates')).toBeVisible();
   await press(page, 'ArrowRight', 'tab-tools');
   await expectTabs(page, 'Main', MAIN, 'tab-tools');
   await expectTabs(page, 'Tools', TOOLS, 'tab-windowmasker');

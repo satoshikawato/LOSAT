@@ -4,17 +4,37 @@
 // the values (docs/web/ncbi_ui_mapping.md "Descriptions"): the values of the subject's first HSP as
 // outfmt 6 wrote them (the HSP whose score outfmt 0's description table shows), the title of its
 // outfmt 0 heading, counts, and the subject's ID last (NCBI's Accession). Sorting uses the
-// engine's values; ties keep the engine's order.
-import { computed, onMounted, ref, watch } from 'vue';
+// engine's values; ties keep the engine's order. A check box marks a subject, as NCBI's, for the band's "Download" (the
+// subjects' sequences as FASTA) and "Add to candidates"; both take every HSP of a marked subject that the table lists,
+// also those that a view filter hides.
+import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
+import type { Candidates, CandidatesState } from '../application/candidates';
 import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
+import type { ExtractionRegion } from '../domain/extraction';
+import { exportPrefix } from '../domain/output-format';
 import type { SubjectSortKey } from '../domain/result-index';
-import { formatCount } from './format';
+import { addToCandidates, allInCandidates } from './add-to-candidates';
+import { announce } from './announcer';
+import type { FastaFiles } from './fasta-files';
+import FastaFileStatus from './FastaFileStatus.vue';
+import { formatCount, formatCounted } from './format';
 import SortButton from './SortButton.vue';
+import { subjectList, type SubjectMarks } from './subject-marks';
+import { useOpenList } from './useOpenList';
 import { focusPressed } from './useSideScroll';
 import VirtualRows from './VirtualRows.vue';
 
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
+const props = defineProps<{
+  results: ResultsBrowser;
+  state: ResultsState;
+  candidates: Candidates;
+  candidatesState: CandidatesState;
+  /** The keys of the HSPs that the candidates have. */
+  inCandidates: ReadonlySet<string>;
+  files: FastaFiles;
+}>();
+const marks = defineModel<SubjectMarks>('marks', { required: true });
 const ROW_PX = 28;
 const MAX_ROWS = 10;
 const selectedPosition = computed(() => props.state.subjects.findIndex((subject) => subject.sIdx === props.state.sIdx));
@@ -24,6 +44,68 @@ const gutter = ref(0);
 
 function sortBy(key: SubjectSortKey, descending: boolean): void {
   props.results.setSubjectSort({ key, descending });
+}
+
+const list = computed(() => subjectList(props.state));
+const marksHere = computed<ReadonlySet<number>>(() => (marks.value.list === list.value ? marks.value.sIdxs : new Set()));
+/** The marked subjects that the table lists, in its order: a filter that hides one takes it out of the count and of the files. */
+const marked = computed(() => props.state.subjects.filter((subject) => marksHere.value.has(subject.sIdx)));
+const markedText = computed(() => `${formatCounted(marked.value.length, 'sequence')} selected`);
+const allMarked = computed(() => props.state.subjects.length > 0 && marked.value.length === props.state.subjects.length);
+
+function mark(sIdxs: readonly number[], on: boolean): void {
+  const next = new Set(marksHere.value);
+  for (const sIdx of sIdxs) {
+    if (on) next.add(sIdx);
+    else next.delete(sIdx);
+  }
+  marks.value = { list: list.value, sIdxs: next };
+}
+async function markAll(on: boolean): Promise<void> {
+  mark(
+    props.state.subjects.map((subject) => subject.sIdx),
+    on,
+  );
+  // The main view has the marks: the count follows once it has given them back.
+  await nextTick();
+  announce(markedText.value);
+}
+
+/** Every HSP of the marked subjects. */
+const markedHsps = computed(() => props.results.hspIdsOfSubjects(marked.value.map((subject) => subject.sIdx)));
+const allAdded = computed(() => allInCandidates(props.inCandidates, markedHsps.value));
+/** Why the candidates did not take the HSPs, until the marks change. */
+const addProblem = ref<string>();
+watch(marked, () => (addProblem.value = undefined));
+function addMarked(): void {
+  if (marked.value.length === 0 || allAdded.value) return;
+  addProblem.value = addToCandidates(props.candidates, props.results, markedHsps.value);
+}
+
+/** NCBI's items of "Download" above its Descriptions. */
+const FILES: readonly { readonly label: string; readonly name: string; readonly region: ExtractionRegion; readonly testid: string }[] = [
+  { label: 'FASTA (complete sequence)', name: 'sequences', region: { kind: 'whole' }, testid: 'subject-download-complete' },
+  { label: 'FASTA (aligned sequences)', name: 'aligned', region: { kind: 'hit' }, testid: 'subject-download-aligned' },
+];
+const downloadId = useId();
+const downloadButton = ref<HTMLButtonElement>();
+const downloadList = ref<HTMLElement>();
+const downloadOpen = useOpenList(downloadButton, downloadList);
+const downloadable = computed(() => marked.value.length > 0 && props.candidatesState.busy === undefined);
+watch(downloadable, (now) => {
+  if (!now) downloadOpen.value = false;
+});
+function download({ name, region }: (typeof FILES)[number]): void {
+  downloadOpen.value = false;
+  // The chosen item leaves the page with the list; the focus stays on "Download".
+  downloadButton.value?.focus();
+  const run = props.state.loaded?.run;
+  if (run === undefined) return;
+  props.files.extract(list.value, {
+    sources: props.results.candidateSources(markedHsps.value),
+    region,
+    fileName: `${exportPrefix(run.snapshot)}.${name}.fa`,
+  });
 }
 
 // The descriptions are read from outfmt 0 for the subjects in view (and a screenful more).
@@ -86,6 +168,42 @@ function description(sIdx: number, inOutfmt0: boolean): string {
         Sequences producing significant alignments
         <span class="muted small" data-testid="subject-count">{{ formatCount(state.subjects.length) }} shown</span>
       </h3>
+      <div class="band-tools">
+        <label class="check">
+          <input
+            type="checkbox"
+            :checked="allMarked"
+            :indeterminate="marked.length > 0 && !allMarked"
+            data-testid="subject-mark-all"
+            @change="markAll(($event.target as HTMLInputElement).checked)"
+          />
+          select all
+        </label>
+        <span class="muted" data-testid="subject-marked">{{ markedText }}</span>
+        <span class="band-buttons">
+          <button
+            ref="downloadButton"
+            type="button"
+            :aria-expanded="downloadOpen"
+            :aria-controls="downloadId"
+            :aria-disabled="!downloadable || undefined"
+            data-testid="subject-download"
+            @click="downloadOpen = downloadable && !downloadOpen"
+          >
+            Download
+          </button>
+          <button type="button" :aria-disabled="marked.length === 0 || allAdded || undefined" data-testid="subject-add" @click="addMarked">
+            {{ allAdded ? 'In candidates' : 'Add to candidates' }}
+          </button>
+        </span>
+        <ul v-if="downloadOpen" :id="downloadId" ref="downloadList" class="download-list" data-testid="subject-download-menu">
+          <li v-for="file in FILES" :key="file.name">
+            <button type="button" :data-testid="file.testid" @click="download(file)">{{ file.label }}</button>
+          </li>
+        </ul>
+      </div>
+      <p v-if="addProblem" class="error" data-testid="subject-add-problem">{{ addProblem }}</p>
+      <FastaFileStatus :files="files" :state="candidatesState" :place="list" @focus-lost="downloadButton?.focus()" />
     </div>
     <div
       ref="scroller"
@@ -96,6 +214,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
       :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth }"
     >
       <div class="table-head subject-grid" role="row" aria-rowindex="1">
+        <span data-col="mark" role="columnheader"><span class="visually-hidden">Select</span></span>
         <SortButton class="num-head" data-col="order" label="#" sort-key="order" :sort="state.subjectSort" scope="subject" @sort="sortBy" />
         <span data-col="description" role="columnheader">Description</span>
         <SortButton
@@ -158,6 +277,19 @@ function description(sIdx: number, inOutfmt0: boolean): string {
             @mousedown="focusPressed"
             @click="results.selectSubject(subject.sIdx)"
           >
+            <span role="gridcell" data-field="mark" @click.stop @mousedown.stop>
+              <label class="row-mark">
+                <input
+                  type="checkbox"
+                  :checked="marksHere.has(subject.sIdx)"
+                  :tabindex="tabindex"
+                  :aria-label="`Select ${subject.first.sseqid}`"
+                  data-row-control="mark"
+                  :data-testid="`subject-mark-${subject.sIdx}`"
+                  @change="mark([subject.sIdx], ($event.target as HTMLInputElement).checked)"
+                />
+              </label>
+            </span>
             <span role="gridcell" class="num" data-field="order" :title="String(subject.order)">{{ subject.order }}</span>
             <span
               role="gridcell"

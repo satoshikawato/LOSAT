@@ -17,6 +17,7 @@
 // gathered and drawn once per animation frame. A TBLASTN or BLASTX plot counts 3 nt per aa for its
 // proportions (S13b decision 26).
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch } from 'vue';
+import type { Candidates } from '../application/candidates';
 import { sameHsp, type HspEntry, type HspId, type ResultsBrowser, type ResultsState } from '../application/results';
 import { runInputRecords } from '../domain/run';
 import {
@@ -38,12 +39,16 @@ import {
 } from '../domain/plot-geometry';
 import { axisTicks, axisUnit, identityClass, IDENTITY_CLASSES, tickLabel, type AxisTicks } from '../domain/plot-scale';
 import { withUnit } from '../domain/units';
+import { addToCandidates, allInCandidates } from './add-to-candidates';
 import { formatCount, formatCounted, framesLabel, framesPhrase, framesText } from './format';
 import { keepInPlace, NOWHERE, preferPlace } from './keep-in-place';
 
 const props = defineProps<{
   results: ResultsBrowser;
   state: ResultsState;
+  candidates: Candidates;
+  /** The keys of the HSPs that the candidates have. */
+  inCandidates: ReadonlySet<string>;
 }>();
 const emit = defineEmits<{ 'show-alignment': [id: HspId] }>();
 
@@ -712,6 +717,13 @@ function showAlignment(): void {
   emit('show-alignment', hsp.id);
 }
 
+const selectedAdded = computed(() => selected.value !== undefined && allInCandidates(props.inCandidates, [selected.value.id]));
+/** Adds the selected HSP to the candidates; the popup stays open. */
+function addSelected(): void {
+  const hsp = selected.value;
+  if (hsp !== undefined && !selectedAdded.value) addToCandidates(props.candidates, props.results, [hsp.id]);
+}
+
 /**
  * Puts the popup right of the plot level with the middle of the selected line's part in the frame
  * (a line out of view counts as the point of the frame nearest to its middle), within the canvas's
@@ -933,6 +945,9 @@ function pickSubject(event: Event): void {
           </div>
           <div class="plot-popup-actions">
             <button type="button" data-testid="dotplot-popup-alignment" @click="showAlignment">Show alignment</button>
+            <button type="button" :aria-disabled="selectedAdded || undefined" data-testid="dotplot-popup-add" @click="addSelected">
+              {{ selectedAdded ? 'In candidates' : 'Add to candidates' }}
+            </button>
             <button type="button" data-testid="dotplot-popup-close" @click="closePopup(true)">Close</button>
           </div>
         </dialog>

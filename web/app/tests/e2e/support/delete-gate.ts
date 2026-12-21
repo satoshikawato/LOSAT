@@ -28,19 +28,22 @@ export async function holdDeletes(page: Page): Promise<void> {
 }
 
 /** Holds, or releases, the removal of the entry `name`; resolves once the Data worker has done so. */
-export async function deletes(page: Page, what: 'hold' | 'release', name: string): Promise<void> {
+export const deletes = (page: Page, what: 'hold' | 'release', name: string): Promise<void> => tellGate(page, DELETE_GATE, { what, name });
+
+/** Sends `message` to the gate of a worker that listens on `channelName`; resolves once the worker has answered it. */
+export async function tellGate(page: Page, channelName: string, message: { readonly what: string; readonly name: string }): Promise<void> {
   await page.evaluate(
-    ([channelName, message]) =>
+    ([name, sent]) =>
       new Promise<void>((resolve) => {
-        const channel = new BroadcastChannel(channelName);
+        const channel = new BroadcastChannel(name);
         channel.onmessage = ({ data }: MessageEvent<{ done: string; name: string }>) => {
-          if (data.done !== message.what || data.name !== message.name) return;
+          if (data.done !== sent.what || data.name !== sent.name) return;
           channel.close();
           resolve();
         };
-        channel.postMessage(message);
+        channel.postMessage(sent);
       }),
-    [DELETE_GATE, { what, name }] as const,
+    [channelName, message] as const,
   );
 }
 

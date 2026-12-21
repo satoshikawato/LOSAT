@@ -6,7 +6,7 @@
 import type { RecordKey, ShownIds } from '../../domain/dataset.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { DirectoryFile, MessagePlace, RegistryFile, RunFile } from '../../domain/run-files.js';
-import type { ToolFrame } from '../../domain/tool-frames.js';
+import type { DirectoryFrame, ToolFrame } from '../../domain/tool-frames.js';
 import type { EnginePhase, ToolValidation } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage } from '../../ports/run-output.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
@@ -28,10 +28,12 @@ export interface LoaderCommand {
 }
 
 /**
- * The loader's answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then
- * fetches and compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
+ * What the loader says: that its script runs, before any command (module-loader.ts starts the next loader then); and its
+ * answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then fetches and
+ * compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
  */
 export type LoaderAnswer =
+  | { readonly type: 'started' }
   | { readonly type: 'loaded'; readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
   | { readonly type: 'checked' }
   | { readonly type: 'failed'; readonly name: string; readonly message: string };
@@ -289,6 +291,8 @@ export type EngineEvent =
     }
   /** A frame of a file that a tool writes (stream 12), posted as it arrives, with its bytes transferred. */
   | { readonly type: 'tool-file'; readonly generation: number; readonly runId: string; readonly frame: ToolFrame }
+  /** A frame of a file that a tool writes in its directory (run-directory.ts), posted as it is filled, with its bytes transferred. */
+  | { readonly type: 'tool-directory-file'; readonly generation: number; readonly runId: string; readonly frame: DirectoryFrame }
   /** A new whole percent of a tool run's input read (`WorkerTool.input`), posted by the read that reaches it. */
   | { readonly type: 'tool-input-read'; readonly generation: number; readonly runId: string; readonly percent: number }
   /**

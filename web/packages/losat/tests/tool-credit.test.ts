@@ -2,8 +2,8 @@
 // the engine's call while the bytes that it posted and the page has not taken are above the limit. The wait is real, and it
 // is the code of the Engine worker: a worker thread of Node runs `toolPosts` (the function that engine-worker.ts gives the
 // engine) with a small limit and stays blocked in `Atomics.wait` until the main thread takes bytes (a slice of 10 minutes, so
-// that only the main thread's notify can wake it within the test's time) or closes the run. A test fails if either `wait()` of
-// tool-posts.ts is removed (the chunk's or the file frame's), or if the run's credit is not given to the posts.
+// that only the main thread's notify can wake it within the test's time) or closes the run. A test fails if a `wait()` of
+// tool-posts.ts is removed (the chunk's, the file frame's or the directory frame's), or if the run's credit is not given to the posts.
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 /** Starts the fixture worker thread and collects the steps that it reports. */
-function start(buffer: SharedArrayBuffer, options: { limit?: number; sliceMs?: number; steps: { kind: 'chunk' | 'file'; size: number }[] }) {
+function start(buffer: SharedArrayBuffer, options: { limit?: number; sliceMs?: number; steps: { kind: 'chunk' | 'file' | 'directory'; size: number }[] }) {
   const steps: string[] = [];
   const worker = new Worker(new URL('./support/credit-worker.ts', import.meta.url), {
     workerData: { buffer, ...options },
@@ -61,6 +61,17 @@ describe('the credit of a tool run', () => {
     page.close();
     await until(() => expect(steps).toContain('done'));
     expect(steps).toEqual(['posted 1', 'after 1', 'posted 2', 'after 2', 'posted 3', 'after 3', 'done']);
+  });
+
+  it("blocks the worker over the limit in the post of a frame of the run's directory", async () => {
+    const buffer = new SharedArrayBuffer(8);
+    const page = new ToolCreditPage(buffer);
+    const { steps } = start(buffer, { limit: 10, sliceMs: 600_000, steps: [{ kind: 'directory', size: 16 }] });
+    await until(() => expect(steps).toContain('posted 1'));
+    await pause(300);
+    expect(steps).toEqual(['posted 1']);
+    page.take(6);
+    await until(() => expect(steps).toEqual(['posted 1', 'after 1', 'done']));
   });
 
   it('waits above 64 MiB and not at it, with the limit that the Engine worker has', async () => {
@@ -117,9 +128,15 @@ describe('the posts of a tool run in the Engine worker', () => {
     posts.file({ number: 0, kind: 'bytes', offset: 0, bytes: new Uint8Array(1000) });
     posts.file({ number: 0, kind: 'truncate', length: 0 });
     posts.file({ number: 0, kind: 'end' });
+    posts.directory({ number: 0, kind: 'begin' });
+    const block = new Uint8Array(3000);
+    posts.directory({ number: 0, kind: 'bytes', offset: 0, bytes: block });
+    // Its buffer moved with the post.
+    expect(block.length).toBe(0);
+    posts.directory({ number: 0, kind: 'end', name: 'db.nsq' });
     posts.inputRead(40);
-    expect(cell[0]).toBe(1120);
-    expect(posted.map((event) => event.type)).toEqual(['tool-chunk', 'tool-chunk', 'tool-file', 'tool-file', 'tool-file', 'tool-file', 'tool-input-read']);
+    expect(cell[0]).toBe(4120);
+    expect(posted.map((event) => event.type)).toEqual(['tool-chunk', 'tool-chunk', 'tool-file', 'tool-file', 'tool-file', 'tool-file', 'tool-directory-file', 'tool-directory-file', 'tool-directory-file', 'tool-input-read']);
     expect(posted.at(-1)).toEqual({ type: 'tool-input-read', generation: 4, runId: 'r', percent: 40 });
     expect(posted[0]).toMatchObject({ generation: 4, runId: 'r', stream: 'stdout' });
     // The page counts the same bytes of the same frames when it takes them (the buffer survived the transfer there).

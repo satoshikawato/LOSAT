@@ -7,6 +7,7 @@ import { findReactors, losatEngine } from './build/reactors.ts';
 import { losatVerification } from './build/verification.ts';
 import { losatNotices } from './build/notices.ts';
 import { losatRelease } from './build/release.ts';
+import { losatAnalytics } from './build/analytics.ts';
 
 const headers = siteHeaders();
 const rules = parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'));
@@ -58,6 +59,7 @@ export default defineConfig({
     losatEngine({ reactors }),
     losatVerification(),
     notices.site,
+    losatAnalytics(),
     losatRelease({ workerPlugins: () => [notices.worker()] }),
   ],
   define: { __LOSAT_TEST_HOOKS__: 'false' },

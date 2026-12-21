@@ -22,6 +22,8 @@
 //   7. A file that the site loads by itself carries a digest of its content in its name, so that no page can
 //      load a file of another release under a name of its own. The exceptions are the icons and the manifest
 //      that `index.html` links.
+//   8. `index.html` names the path of the usage statistics' event only as a build that measures writes it
+//      (app/build/analytics.ts), or not at all.
 
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -29,6 +31,7 @@ import { dirname, extname, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Script } from 'node:vm';
 import { gunzipSync } from 'node:zlib';
+import { analyticsTagError } from '../app/build/analytics.ts';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
 import { filesUnder, OUTSIDE_THE_LIST, releaseErrors } from '../app/build/release-list.ts';
 
@@ -372,6 +375,12 @@ export function checkWebDist(distDir, options = {}) {
     for (const { rel, text } of texts) {
       if (namesFile(text, file.rel)) errors.push(`${rel} loads ${file.rel}, whose name carries no digest of its content`);
     }
+  }
+
+  // 8. The usage statistics' tag.
+  if (has('index.html')) {
+    const wrong = analyticsTagError(readFileSync(join(distDir, 'index.html'), 'utf8'));
+    if (wrong !== undefined) errors.push(`index.html ${wrong}`);
   }
 
   return {

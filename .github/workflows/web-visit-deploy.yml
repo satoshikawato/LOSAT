@@ -1,0 +1,134 @@
+name: Web visit counter deploy
+
+# Deploys the visit counter of LOSAT Web (web/visit/): the small Cloudflare Worker `losat-web-visit` on the
+# one route `losat.app/api/visit`, which forwards the page's usage event to Google Analytics
+# (docs/web/analytics.md). It is not part of the site, which web-deploy.yml deploys: neither deployment
+# changes the other.
+#
+# Strictly manual (`workflow_dispatch`), like web-deploy.yml, and needed only when web/visit/ or
+# web/app/src/domain/analytics.ts or release.ts changes. Its tests run in web.yml (the Worker) and in
+# web-deploy.yml (this file, the configuration and the check of the live route).
+#  - `target: dry-run` (default): bundles the Worker with `wrangler deploy --dry-run` and uploads nothing.
+#  - `target: production`: allowed only on `main` or a `v*` release tag; deploys the Worker with its route
+#    and checks the live route (check_visit_counter.mjs, which never posts a valid event).
+#
+# Required repository secrets for `production` (those of web-deploy.yml):
+#   - `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit, Account Settings: Read, and for the zone losat.app
+#     Workers Routes: Edit)
+#   - `CLOUDFLARE_ACCOUNT_ID`
+# The Worker's own two secrets, GA4_MEASUREMENT_ID and GA4_API_SECRET, are set in Cloudflare and never here.
+# A deployment leaves them as they are, and the Worker works, forwarding nothing, until they are set.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Deploy target (dry-run bundles the Worker without uploading; production requires main or a v* tag)"
+        type: choice
+        options:
+          - dry-run
+          - production
+        default: dry-run
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WRANGLER_VERSION: "4.176.0"
+  WRANGLER_SEND_METRICS: "false"
+  WRANGLER_SEND_ERROR_REPORTS: "false"
+
+jobs:
+  build:
+    name: bundle the visit counter
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Guard production ref
+        env:
+          DEPLOY_TARGET: ${{ inputs.target }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$DEPLOY_TARGET" = "production" ]; then
+            case "$GITHUB_REF_FULL" in
+              refs/heads/main|refs/tags/v*) ;;
+              *)
+                echo "::error::target=production is allowed only on main or a v* release tag (got $GITHUB_REF_FULL)"
+                exit 1
+                ;;
+            esac
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Run deploy tooling tests
+        run: node --test web/tools/test_web_deploy_tools.js
+
+      - name: Install pinned wrangler
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/wrangler" --no-save "wrangler@${WRANGLER_VERSION}"
+          "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" --version
+
+      - name: Bundle without uploading
+        working-directory: web/visit
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" deploy --dry-run --outdir "$RUNNER_TEMP/visit"
+
+  deploy:
+    name: deploy the visit counter to Cloudflare Workers
+    needs: [build]
+    if: inputs.target == 'production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Check credentials
+        env:
+          HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          HAS_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_TOKEN" != "true" ] || [ "$HAS_ACCOUNT" != "true" ]; then
+            echo "::error::Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in repository Secrets before deploying."
+            exit 1
+          fi
+
+      - name: Install pinned wrangler
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/wrangler" --no-save "wrangler@${WRANGLER_VERSION}"
+          "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" --version
+
+      - name: Deploy the Worker and its route
+        working-directory: web/visit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" deploy
+
+      - name: Check the live route (never posts a valid event)
+        run: |
+          set -euo pipefail
+          node web/tools/check_visit_counter.mjs | tee -a "$GITHUB_STEP_SUMMARY"

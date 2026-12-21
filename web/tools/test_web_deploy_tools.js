@@ -3,14 +3,16 @@
 //   - web/deploy/cloudflare.config.ts
 //   - web/tools/check_web_dist.mjs
 //   - web/tools/check_deploy_headers.mjs
-//   - .github/workflows/web-deploy.yml static safety invariants
+//   - web/visit/wrangler.json and web/tools/check_visit_counter.mjs (the visit counter; the Worker's own tests are
+//     web/app/tests/unit/visit-worker.test.ts)
+//   - .github/workflows/web-deploy.yml and web-visit-deploy.yml static safety invariants
 //
 // Run with: node --test web/tools/test_web_deploy_tools.js
 
 const assert = require('node:assert/strict');
 const { execFile, spawnSync } = require('node:child_process');
 const { createHash, randomBytes } = require('node:crypto');
-const { appendFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { appendFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { extname, join, resolve } = require('node:path');
@@ -22,7 +24,7 @@ const execFileAsync = promisify(execFile);
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
-const WORKFLOW_PATH = join(REPO_ROOT, '.github', 'workflows', 'web-deploy.yml');
+const WORKFLOWS = join(REPO_ROOT, '.github', 'workflows');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const BUNDLE = 'assets/index-B2QqZQDy.js';
@@ -36,6 +38,8 @@ const distToolPromise = import('./check_web_dist.mjs');
 const deployToolPromise = import('./check_deploy_headers.mjs');
 const reactorsToolPromise = import('../app/build/reactors.ts');
 const releaseToolPromise = import('../app/build/release-list.ts');
+const visitToolPromise = import('./check_visit_counter.mjs');
+const analyticsPromise = import('../app/src/domain/analytics.ts');
 
 /** The build's reactorFile (app/build/reactors.ts), set before the tests. */
 let buildReactorFile;
@@ -603,6 +607,32 @@ test('checkWebDist wants a digest in the name of a file that the site loads by i
   });
 });
 
+test('checkWebDist takes the usage statistics tag only as the build writes it, once, or none', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const page = readFileSync(join(distDir, 'index.html'), 'utf8');
+    const tag = '<meta name="losat-analytics" content="/api/visit">';
+    const errorsWith = (tags) => {
+      writeFileSync(join(distDir, 'index.html'), page.replace('</head>', `${tags}</head>`));
+      listRelease(distDir);
+      return checkWebDist(distDir, { headersPath: SOURCE_HEADERS }).errors;
+    };
+    assertErrors(errorsWith(''), []);
+    assertErrors(errorsWith(tag), []);
+    const wrong = `index.html may name the usage statistics' path only once, as ${tag}`;
+    for (const tags of [
+      `${tag}${tag}`,
+      '<meta name="losat-analytics" content="">',
+      '<meta name="losat-analytics" content="/api/other">',
+      '<meta name="losat-analytics" content="https://www.google-analytics.com/mp/collect">',
+      "<meta name='losat-analytics' content='/api/visit'>",
+    ]) {
+      assertErrors(errorsWith(tags), [wrong]);
+    }
+  });
+});
+
 test('preview JSON parsing and production URL resolution handle domain, workers.dev, and empty stdout', async () => {
   const { extractCfPreviewUrl, parseCfPreviewJson, resolveProductionUrl, resolveTargetUrlFromCli } = await deployToolPromise;
 
@@ -1161,20 +1191,125 @@ test('checkDeployedSite CLI passes in production --url mode without --cf-json', 
   });
 });
 
-test('web-deploy.yml follows workflow security and pinning invariants', () => {
-  const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
+test('the visit counter is one Worker on the one route of the event, and stores no request', async () => {
+  const { VISIT_PATH } = await analyticsPromise;
+  const { visitUrl } = await visitToolPromise;
+  const { main, ...config } = JSON.parse(readFileSync(join(REPO_ROOT, 'web', 'visit', 'wrangler.json'), 'utf8'));
+  // The whole configuration: a new key (a variable, a declared secret, a second route, a log) is a decision.
+  assert.deepEqual(config, {
+    name: 'losat-web-visit',
+    compatibility_date: '2026-11-26',
+    routes: [{ pattern: `losat.app${VISIT_PATH}`, zone_name: 'losat.app' }],
+    workers_dev: false,
+    preview_urls: false,
+    observability: { enabled: false, logs: { enabled: false, invocation_logs: false }, traces: { enabled: false } },
+    send_metrics: false,
+  });
+  assert.ok(existsSync(join(REPO_ROOT, 'web', 'visit', main)));
+  assert.equal(visitUrl(), `https://losat.app${VISIT_PATH}`);
+});
+
+test('checkVisitCounter waits for the visit counter on its route, and never posts a valid event', async () => {
+  const { checkVisitCounter } = await visitToolPromise;
+  const { parseVisitBody } = await analyticsPromise;
+  const requests = [];
+  /** The answers of the host, by method: the site's until `turns` requests came, then `answers`. */
+  let turns = 0;
+  let answers;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push({ method: req.method, path: req.url, origin: req.headers.origin, type: req.headers['content-type'], body });
+    const [status, headers] = requests.length <= turns ? [404, {}] : answers[req.method];
+    res.writeHead(status, headers).end();
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const check = (options) => checkVisitCounter(`${origin}/api/visit`, { retryDelayMs: 1, ...options });
+  const RIGHT = { GET: [405, { Allow: 'POST' }], POST: [400, {}] };
+  try {
+    answers = RIGHT;
+    turns = 4;
+    assert.deepEqual(await check({ retries: 3 }), []);
+    assert.equal(requests.length, 6);
+    for (const { method, path, origin: from, type, body } of requests) {
+      assert.equal(path, '/api/visit');
+      if (method === 'GET') continue;
+      assert.deepEqual([method, from, type], ['POST', origin, 'application/json']);
+      assert.equal(parseVisitBody(body), undefined, body);
+    }
+
+    // The site still answers: the route is not there.
+    turns = Infinity;
+    assert.deepEqual(await check({ retries: 2 }), [
+      'GET: status 404, expected 405',
+      'POST of a body that is no event: status 404, expected 400',
+    ]);
+    turns = 0;
+    answers = { GET: [405, {}], POST: [204, {}] };
+    assert.deepEqual(await check({ retries: 1 }), [
+      'GET: Allow is null, expected "POST"',
+      'POST of a body that is no event: status 204, expected 400',
+    ]);
+    // A redirect is an answer of the host, not of the visit counter.
+    answers = { ...RIGHT, GET: [301, { Location: '/' }] };
+    assert.deepEqual(await check({ retries: 1 }), ['GET: status 301, expected 405']);
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+  const unanswered = await check({ retries: 1 });
+  assert.equal(unanswered.length, 2);
+  for (const error of unanswered) assert.match(error, /: no answer \(.+\)$/);
+});
+
+/** What holds for each workflow that deploys (its text is `workflow`). */
+function assertDeployInvariants(workflow) {
   assert.doesNotMatch(workflow, /^\s*ref:\s*\$\{\{\s*inputs\./m, 'must never check out an input ref');
   assert.match(workflow, /^permissions:\s*\n\s+contents:\s*read\b/m, 'top-level permissions must be contents: read');
+  assert.equal(workflow.match(/\bpermissions:/g).length, 1, 'no job may widen the permissions');
   for (const match of workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)) {
     const ref = match[1];
     if (ref.startsWith('./')) continue;
     assert.match(ref, /@[0-9a-f]{40}$/, `action must be pinned by full 40-char commit SHA: ${ref}`);
   }
   assert.doesNotMatch(workflow, /\brun:[^\n]*\$\{\{\s*inputs\./, 'inputs must pass via env:, not inline in run:');
+  assert.match(
+    workflow,
+    /"\$DEPLOY_TARGET" = "production" \]; then\n\s+case "\$GITHUB_REF_FULL" in\n\s+refs\/heads\/main\|refs\/tags\/v\*\) ;;\n\s+\*\)\n[^\n]*\n\s+exit 1/,
+    'production must be refused outside main and v* tags',
+  );
+  assert.match(workflow, /^\s+default: dry-run$/m, 'a run that names no target must deploy nothing');
+}
+
+test('web-deploy.yml follows workflow security and pinning invariants', () => {
+  const workflow = readFileSync(join(WORKFLOWS, 'web-deploy.yml'), 'utf8');
+  assertDeployInvariants(workflow);
   assert.doesNotMatch(
     workflow,
     /deploy\s+\.\.\/app\/dist\s*>/,
     'production cf deploy writes no JSON to stdout and must not be redirected to a JSON file',
   );
   assert.match(workflow, /--url\s+"\$PROD_URL"/, 'production post-deploy check must pass --url directly');
+  assert.match(
+    workflow,
+    /^\s+LOSAT_WEB_ANALYTICS_ENDPOINT: \$\{\{ vars\.LOSAT_WEB_ANALYTICS_ENDPOINT \}\}$/m,
+    'only the repository variable may turn usage statistics on',
+  );
+});
+
+test('web-visit-deploy.yml follows the invariants of web-deploy.yml, and starts only by hand', () => {
+  const workflow = readFileSync(join(WORKFLOWS, 'web-visit-deploy.yml'), 'utf8');
+  assertDeployInvariants(workflow);
+  const [, triggers] = /^on:\n((?:[ \t]+.*\n|\n)*)/m.exec(workflow);
+  assert.deepEqual(triggers.match(/^ {2}\S+/gm), ['  workflow_dispatch:'], 'workflow_dispatch must be the only trigger');
+  assert.match(workflow, /^ {2}WRANGLER_VERSION: "\d+\.\d+\.\d+"$/m, 'wrangler must be pinned to an exact version');
+  assert.match(workflow, /"wrangler@\$\{WRANGLER_VERSION\}"/);
+  const [build, deploy, ...others] = workflow.slice(workflow.indexOf('\njobs:\n')).split(/^ {2}(?=[a-z]+:$)/m).slice(1);
+  assert.deepEqual(others, []);
+  assert.match(build, /\.bin\/wrangler" deploy --dry-run /);
+  assert.doesNotMatch(build, /secrets\./, 'the dry run needs no credentials');
+  assert.match(deploy, /^ {4}needs: \[build\]\n {4}if: inputs\.target == 'production'$/m);
+  assert.match(deploy, /\.bin\/wrangler" deploy\n/);
+  assert.match(deploy, /node web\/tools\/check_visit_counter\.mjs/, 'the live route must be checked after the deployment');
+  assert.doesNotMatch(workflow.replace(/^\s*#.*$/gm, ''), /GA4_/, 'the secrets of Google Analytics are set in Cloudflare only');
 });

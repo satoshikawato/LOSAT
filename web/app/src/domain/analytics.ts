@@ -1,11 +1,11 @@
 // Usage statistics (docs/web/analytics.md): the one event that LOSAT Web sends after consent, and the choice that the
-// browser keeps. The page posts the event to its own site, whose Worker (web/deploy/worker.ts) forwards it to Google
-// Analytics (the GA4 Measurement Protocol); no page loads a Google script. The event says only that LOSAT Web was opened
-// and which release; it never holds research data. The build, the tools of web/tools and the Worker read this module too,
-// as Node runs it.
+// browser keeps. The page posts the event to its own site, where the visit counter (web/visit/worker.ts) forwards it to
+// Google Analytics (the GA4 Measurement Protocol); no page loads a Google script. The event says only that LOSAT Web was opened
+// and which release; it never holds research data. The build, the tools of web/tools and the visit counter read this
+// module too, as Node runs it.
 import { RELEASE_ID_PATTERN } from './release.ts';
 
-/** The path of the site that takes the event: the only one that the Worker answers itself. */
+/** The path of the site that takes the event: the only one that the visit counter answers. */
 export const VISIT_PATH = '/api/visit';
 /** The name of index.html's `<meta>` that holds VISIT_PATH, in a build that measures; any other build has no such tag. */
 export const ANALYTICS_META = 'losat-analytics';

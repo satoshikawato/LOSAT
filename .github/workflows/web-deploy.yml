@@ -26,18 +26,26 @@ name: Web deploy
 #   - `LOSAT_WEB_WORKERS_DEV` (`true` to keep `workers.dev` active alongside custom domains)
 #   - `LOSAT_WEB_WORKERS_DEV_URL` (production `https://<worker>.<subdomain>.workers.dev` URL
 #     used for post-deploy checks when `LOSAT_WEB_DOMAINS` is unset; `cf deploy` writes no JSON)
+#   - `LOSAT_WEB_ANALYTICS_ENDPOINT` (`/api/visit` for a site that asks for consent to usage statistics
+#     and sends them, docs/web/analytics.md; unset for a site without them. Any other value fails the
+#     build. The visit counter behind that path has its own workflow, web-visit-deploy.yml)
 
 on:
   pull_request:
     paths:
       - ".github/workflows/web-deploy.yml"
+      - ".github/workflows/web-visit-deploy.yml"
       - "web/deploy/**"
+      - "web/visit/**"
       - "web/tools/check_web_dist.mjs"
       - "web/tools/check_deploy_headers.mjs"
+      - "web/tools/check_visit_counter.mjs"
       - "web/tools/test_web_deploy_tools.js"
+      - "web/app/build/analytics.ts"
       - "web/app/build/headers.ts"
       - "web/app/build/reactors.ts"
       - "web/app/build/release-list.ts"
+      - "web/app/src/domain/analytics.ts"
       - "web/app/src/domain/release.ts"
       - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
@@ -45,13 +53,18 @@ on:
     branches: [dev, main]
     paths:
       - ".github/workflows/web-deploy.yml"
+      - ".github/workflows/web-visit-deploy.yml"
       - "web/deploy/**"
+      - "web/visit/**"
       - "web/tools/check_web_dist.mjs"
       - "web/tools/check_deploy_headers.mjs"
+      - "web/tools/check_visit_counter.mjs"
       - "web/tools/test_web_deploy_tools.js"
+      - "web/app/build/analytics.ts"
       - "web/app/build/headers.ts"
       - "web/app/build/reactors.ts"
       - "web/app/build/release-list.ts"
+      - "web/app/src/domain/analytics.ts"
       - "web/app/src/domain/release.ts"
       - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
@@ -142,6 +155,8 @@ jobs:
 
       - name: Build LOSAT Web static assets
         working-directory: web
+        env:
+          LOSAT_WEB_ANALYTICS_ENDPOINT: ${{ vars.LOSAT_WEB_ANALYTICS_ENDPOINT }}
         run: |
           set -euo pipefail
           npm ci

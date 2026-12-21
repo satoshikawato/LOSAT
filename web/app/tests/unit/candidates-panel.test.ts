@@ -407,6 +407,15 @@ describe('the files of the selected candidates', () => {
     expect(extract).toHaveBeenCalledTimes(1);
   });
 
+  it('says how the letters are written: the direction and T for U only where a sequence is of nucleotides', async () => {
+    const words = async (made: ReturnType<typeof tab>) => /data-testid="extract-letters"[^>]*>([^<]*)</.exec(await made.html())?.[1];
+    const nucleotide = 'Sequences are in the direction of their records, for hits on the minus strand too. Letters are in upper case, and U of a nucleotide sequence is written as T.';
+    expect(await words(three())).toBe(nucleotide);
+    const protein = { subject: { unit: 'aa' } } as const;
+    expect(await words(tab([RUN], hsp(RUN, { rank: 0, ...protein })))).toBe('Letters are in upper case.');
+    expect(await words(tab([RUN], hsp(RUN, { rank: 0, ...protein }), hsp(RUN, { rank: 1 })))).toBe(nucleotide);
+  });
+
   it('takes an empty flank as 0 and a long one as it is: the ends of a record stop it', () => {
     const { panel } = shown(three());
     panel.flanks.left = '';

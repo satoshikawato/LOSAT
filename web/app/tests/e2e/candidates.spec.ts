@@ -194,9 +194,13 @@ const notWhole = (page: Page, longest: boolean) =>
 
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
+/** The titles of the records of SUBJECTS and QUERIES that have one. */
+const TITLES: Readonly<Record<string, string>> = { s1: 'first subject', s3: 'third subject', q1: 'first query' };
 /** The header of a sequence of run 1 (src/domain/extraction.ts), without its `>`. */
 const header = (id: string, from: number, to: number, role: string, k: number, length: number, hsps: string, strand: string, requested = '') =>
-  `${id}:${from}-${to} run=1 ${role}_record=${k} length=${length} unit=nt hsps=${hsps} hit_strand=${strand}${requested === '' ? '' : ` requested=${requested}`}`;
+  [`${id}:${from}-${to} run=1 ${role}_record=${k} length=${length} unit=nt hsps=${hsps} hit_strand=${strand}`, requested === '' ? '' : `requested=${requested}`, TITLES[id] ?? '']
+    .filter((part) => part !== '')
+    .join(' ');
 
 function expectRecords(text: string, expected: readonly { readonly header: string; readonly letters: string }[]): void {
   const records = parseFasta(text);
@@ -536,7 +540,9 @@ test.describe('FakeEngine build', () => {
     await button.click();
     file = await saved(page, 'subject-download-aligned');
     expect(file.name).toMatch(/^losat-run1-blastn-\S+\.aligned\.fa$/);
-    expectRecords(file.text, Q1_HITS.slice(0, 3));
+    // The hit on the minus strand is written as its reverse complement.
+    const [first, second, minus] = Q1_HITS;
+    expectRecords(file.text, [first!, second!, { header: minus!.header.replace('s2:2-19 ', 's2:c19-2 '), letters: reverseComplement(minus!.letters) }]);
     // The result is of this list of subjects: the Candidates tab does not show it, and it is here again on return.
     await addAllOfQuery(page, 4);
     await openCandidates(page, 4);
@@ -699,7 +705,7 @@ test.describe('FakeEngine build', () => {
     await expect(row(page, 1).locator('.candidate-id')).toHaveText('db_seq_1');
     const letters = [databaseLetters(0, 500), databaseLetters(1, 320)] as const;
     const oid = (n: number, from: number, to: number, hsp: string, strand: string) => ({
-      header: `db_seq_${n + 1}:${from}-${to} run=1 subject_oid=${n} length=${letters[n]!.length} unit=nt hsps=${hsp} hit_strand=${strand}`,
+      header: `db_seq_${n + 1}:${from}-${to} run=1 subject_oid=${n} length=${letters[n]!.length} unit=nt hsps=${hsp} hit_strand=${strand} sequence ${n + 1} of the FAKE database`,
       letters: slice(letters[n]!, from, to),
     });
     const expected = [oid(0, 1, 250, '1.1', 'plus'), oid(1, 1, 160, '1.2', 'plus'), oid(1, 2, 161, '1.3', 'minus')];

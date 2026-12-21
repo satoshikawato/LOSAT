@@ -2419,6 +2419,10 @@ label.inline {
   margin: 2px 0 4px 24px;
 }
 
+.extract-letters {
+  margin: 0 0 10px;
+}
+
 /* #, Bit score, E value, Identity, Length, Mismatches, Gap opens, Query, Subject, [Frames],
    Orientation, outfmt 0. The columns are 5 px apart (W4b). Identity holds "100.000" and
    Orientation "Not in the record" (13.3ch in Inter's italic) whole; the ranges give them the room

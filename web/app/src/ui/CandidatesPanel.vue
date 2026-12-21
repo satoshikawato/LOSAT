@@ -174,6 +174,12 @@ const flankUnit = computed(() => {
   const units = new Set(chosen.value.map((candidate) => candidate[role.value].unit));
   return units.size === 1 ? [...units][0]! : 'nt or aa';
 });
+/** How the letters of the sequences are written; a file of proteins has no strands and no `U` for `T`. */
+const letterWords = computed(() =>
+  flankUnit.value === 'aa'
+    ? 'Letters are in upper case.'
+    : 'Sequences are in the direction of their records, for hits on the minus strand too. Letters are in upper case, and U of a nucleotide sequence is written as T.',
+);
 /** The candidates whose sequences cannot be written, and why, before a file is asked. */
 const notWritten = computed(() => sequencesNotWritten(chosen.value, role.value));
 const noSequences = computed(() => notWritten.value.reduce((sum, entry) => sum + entry.hsps.length, 0) === chosen.value.length);
@@ -389,6 +395,7 @@ const origins = computed(() => {
             <label class="radio"><input v-model="join" type="radio" value="spanning" data-testid="extract-join-spanning" /> One region spanning them</label>
           </fieldset>
         </div>
+        <p class="muted small extract-letters" data-testid="extract-letters">{{ letterWords }}</p>
         <p v-for="(entry, i) in notWritten.slice(0, 5)" :key="i" class="notice" data-testid="extract-not-written">
           Run {{ entry.runNumber }}, {{ formatCounted(entry.hsps.length, 'candidate') }}: {{ entry.reason }}
         </p>

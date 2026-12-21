@@ -27,9 +27,9 @@ const STDERR_BYTES = 4096;
 /**
  * What the page shows of `Make database`: nothing (`idle`), a database being made of `subject` (`runId` once it is queued,
  * `queued` while its run waits for the engine), or why the last one was not made. The page shows a job only beside the
- * subject it is for (sameSubject), and says what a queued one waits for from the coordinator's state (`runs`) by
- * ui/run-phase.ts `waitingFor`, as a waiting run and output say it: a run, an output being made from an archive, or the
- * self-test.
+ * subject it is for (sameSubject), and says what it waits for from the coordinator's state (`runs`) by ui/run-phase.ts
+ * `makeDatabaseWaiting`, as a waiting run and output say it: a run, an output being made from an archive, or the self-test,
+ * while its run is queued and before it has one.
  */
 export type SubjectDatabaseState =
   | { readonly status: 'idle' }
@@ -77,7 +77,7 @@ export class SubjectDatabase {
 
   constructor(private readonly deps: SubjectDatabaseDeps) {}
 
-  /** The coordinator's state (`SubjectDatabaseDeps.runs`): what has the engine while the job's run is queued. */
+  /** The coordinator's state (`SubjectDatabaseDeps.runs`): what has the engine while the job waits for it. */
   get runs(): Pick<Store<AppState>, 'get' | 'subscribe'> {
     return this.deps.runs;
   }

@@ -46,3 +46,17 @@ export function waitingFor(runs: readonly AnyRunView[], formats: readonly Format
   const run = runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');
   return run === undefined ? undefined : `Waiting for run ${run.snapshot.number}`;
 }
+
+/**
+ * What `Make database` waits for (MakeDatabase.vue), else undefined ("Making the database…"): what has the engine
+ * (`waitingFor`) while the job's run is queued, and also from the press, before the job has a run, since a run asked for while
+ * anything has the engine is queued (`Coordinator.enqueueTool`). Once its run has the engine, it waits for nothing.
+ */
+export function makeDatabaseWaiting(
+  job: { readonly runId?: string; readonly queued?: true },
+  app: Pick<AppState, 'runs' | 'formats' | 'selfTest'>,
+): string | undefined {
+  if (job.queued !== true && job.runId !== undefined) return undefined;
+  const words = waitingFor(app.runs, app.formats, app.selfTest);
+  return job.queued === true ? (words ?? 'Waiting') : words;
+}

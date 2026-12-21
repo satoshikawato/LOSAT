@@ -14,13 +14,24 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { waitingFor } from '../../src/ui/run-phase';
+import { makeDatabaseWaiting } from '../../src/ui/run-phase';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
 import { until } from './support/wait';
 
 const PROTEIN = '>p1 first\nMKVLAAGIVGLLLAAACSSQ\n>p2 second\nMSTNPKPQRKTKRNTNRRPQ\n>p3 third\nMADEEKLPPGWEKRMSRSSG\n';
 const NUCLEOTIDE = '>n1\nACGTACGTACGTACGTACGTACGT\n>n2\nGGGCCCAAATTTGGGCCCAAATTT\n';
+
+/** blast_formatter (an output made from a run's archive) waits until the test lets it go. */
+class HeldFormatter extends FakeEngine {
+  release!: () => void;
+  private readonly held = new Promise<void>((resolve) => (this.release = resolve));
+
+  override async runTool(argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
+    if (argv[0] === 'blast_formatter') await this.held;
+    return super.runTool(argv, options);
+  }
+}
 
 /** makeblastdb ends with status 1 and these words on its standard error (or none). */
 class FailingMakeblastdb extends FakeEngine {
@@ -127,11 +138,25 @@ const runOf = (ctx: ReturnType<typeof setup>, runId: string) => ctx.coordinator.
 /** The run of the request that `Make database` queued last. */
 const lastRunId = (ctx: ReturnType<typeof setup>) => ctx.coordinator.state.get().runs.at(-1)!.snapshot.runId;
 const offerOf = (ctx: ReturnType<typeof setup>) => subjectForDatabase(ctx.draft.state.get());
-/** What MakeDatabase.vue says that a queued job waits for, from the state that the job gives the page. */
+/** What MakeDatabase.vue says that the job waits for (makeDatabaseWaiting), from the state that the job gives the page. */
 const waitingWords = (ctx: ReturnType<typeof setup>) => {
-  const app = ctx.service.runs.get();
-  return waitingFor(app.runs, app.formats, app.selfTest);
+  const job = ctx.service.state.get();
+  return job.status === 'making' ? makeDatabaseWaiting(job, ctx.service.runs.get()) : undefined;
 };
+/**
+ * Every line that MakeDatabase.vue shows while the job makes its database, in order and once each time it changes, from
+ * the press on (each change of the job or of the coordinator's state): what it waits for, else "Making the database".
+ */
+function linesShown(ctx: ReturnType<typeof setup>): { readonly lines: readonly string[]; readonly stop: () => void } {
+  const lines: string[] = [];
+  const look = () => {
+    if (ctx.service.state.get().status !== 'making') return;
+    const line = waitingWords(ctx) ?? 'Making the database';
+    if (lines.at(-1) !== line) lines.push(line);
+  };
+  const stops = [ctx.service.state.subscribe(look), ctx.coordinator.state.subscribe(look)];
+  return { lines, stop: () => stops.forEach((stop) => stop()) };
+}
 const expectNoSubs = (ctx: ReturnType<typeof setup>) => expect(ctx.activeSubs()).toEqual({ draft: 0, runs: 0 });
 const expectIdle = (ctx: ReturnType<typeof setup>) => expect(ctx.service.state.get()).toEqual({ status: 'idle' });
 const expectFasta = (ctx: ReturnType<typeof setup>) => expect(ctx.draft.state.get().subjectSource).toBe('fasta');
@@ -456,13 +481,16 @@ describe('Make database: the hand-over', () => {
       argv: ['makeblastdb', '-in', 'other.fa', '-dbtype', 'prot'],
       directory: [{ name: 'other.fa', file: new Blob([PROTEIN]), origin: { kind: 'pasted' } }],
     });
+    const shown = linesShown(ctx);
     const made = ctx.service.make();
     await until(() => {
       const state = ctx.service.state.get();
       return state.status === 'making' && state.queued === true;
     });
-    expect(waitingWords(ctx)).toBe('Waiting for run 1');
+    // From the press, also while the job reads the subject before its run is queued.
+    expect(shown.lines).toEqual(['Waiting for run 1']);
     expect(await made).toBe(true);
+    shown.stop();
     expect(runOf(ctx, first.runId!)?.status).toBe('completed');
     expect(ctx.draft.state.get().database.selected).toBe('run2/subject.fa');
   });
@@ -476,6 +504,7 @@ describe('Make database: the hand-over', () => {
       onStart();
       await ended;
     });
+    const shown = linesShown(ctx);
     const made = ctx.service.make();
     await until(() => {
       const state = ctx.service.state.get();
@@ -483,12 +512,38 @@ describe('Make database: the hand-over', () => {
     });
     // Before, only a run ahead was looked for: none is, so the page said "Making the database…" while the self-test searched.
     expect(ctx.service.state.get()).toMatchObject({ status: 'making', queued: true });
-    expect(waitingWords(ctx)).toBe('Waiting for the self-test');
+    // From the press: the words came only once the run was queued, after "Making the database…" while the job read the subject.
+    expect(shown.lines).toEqual(['Waiting for the self-test']);
+    shown.stop();
     end();
     expect(await selfTest).toBe(true);
     expect(await made).toBe(true);
     expect(ctx.service.state.get()).toEqual({ status: 'idle' });
     expect(ctx.draft.state.get().database.selected).toBe('run1/subject.fa');
+  });
+
+  it("says that it waits for an output being made from a run's archive, and makes the database when the output is made", async () => {
+    const engine = new HeldFormatter();
+    const ctx = setup(engine);
+    const search = (await ctx.coordinator.enqueue({ program: 'blastp', query: { text: '>q\nMKVLAAGIVGLLLAAACSSQ\n' }, subject: { text: '>s\nMKVLAAGIVGLLLAAACSSQ\n' }, parameters: [], requestedThreads: 'auto' })).runId!;
+    expect((await runEnd(ctx.coordinator, search)).status).toBe('completed');
+    const output = ctx.coordinator.format(search, '5');
+    await until(() => (ctx.coordinator.state.get().formats ?? []).some((job) => job.startedAt !== undefined));
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const shown = linesShown(ctx);
+    const made = ctx.service.make();
+    await until(() => {
+      const state = ctx.service.state.get();
+      return state.status === 'making' && state.runId !== undefined;
+    });
+    // Before, only a run ahead was looked for: none is, so the page said "Making the database…" while the output was made.
+    expect(ctx.service.state.get()).toMatchObject({ status: 'making', queued: true });
+    expect(shown.lines).toEqual(['Waiting for outfmt 5 of run 1']);
+    shown.stop();
+    engine.release();
+    expect((await output).kind).toBe('made');
+    expect(await made).toBe(true);
+    expect(ctx.draft.state.get().database.selected).toBe('run2/subject.fa');
   });
 });
 

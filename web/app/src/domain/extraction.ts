@@ -25,9 +25,10 @@
 //   end kept: the direction of the search):
 //
 //     >{qid}:{q_start}-{q_end} run={N}[ round={R}] query_record={K} hsp={Q.R} aligned[ frame={f}]
-//     >{sid}:{s_start}-{s_end} run={N}[ round={R}] subject_record={K} hsp={Q.R} aligned[ frame={f}]
+//     >{sid}:{s_start}-{s_end} run={N}[ round={R}] subject_record={K}[ found_as=query_record_{F}] hsp={Q.R} aligned[ frame={f}]
 //
-//   `frame` only for a translated sequence. An HSP whose record has no aligned rows is reported.
+//   `frame` only for a translated sequence; `found_as` as above, `found_as=unknown` where the run's queries do not tell
+//   which one it is. An HSP whose record has no aligned rows has no alignment to write.
 //
 // Letters are wrapped at 60 per line. `extractionFasta` writes the sequences as it reads the letters: each record is
 // read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not
@@ -93,7 +94,7 @@ export interface ShownRecord {
   readonly id: string;
   /** The length that the results show (`subjectLength`); the HSP's coordinates are within it. */
   readonly length: number;
-  /** For a subject that the run found as a query: that query's position in the run's query input (`foundQuery`). */
+  /** For a subject that the run found as a query: that query's position in the run's query input (`foundQueries`). */
   readonly foundAs?: number;
 }
 
@@ -184,15 +185,27 @@ export function recordLabel(id: string, place: Pick<ExtractionPiece, 'role' | 'p
 }
 
 /**
- * The query record whose letters the results show for subject record `index`: undefined where the run did not find the
- * subject as a query, null where it did and its queries do not tell which one (none, or several, of the shown ID and
- * length), so that the subject's letters cannot be extracted.
+ * Tells, of each subject record of a run, the query record whose letters the results show for it: undefined where the
+ * run did not find the subject as a query, null where it did and its queries do not tell which one (none, or several,
+ * of the shown ID and length), so that the subject's letters cannot be extracted. The queries are looked through once.
  */
-export function foundQuery(index: number, queries: readonly RecordKey[], shown: ShownIds | undefined): number | null | undefined {
-  const length = shown?.subjectLengths?.[index];
-  if (shown === undefined || length === undefined) return undefined;
-  const found = shown.query.flatMap((id, q) => (id === shown.subject[index] && queries[q]?.length === length ? [q] : []));
-  return found.length === 1 ? found[0]! : null;
+export function foundQueries(queries: readonly RecordKey[], shown: ShownIds | undefined): (subject: number) => number | null | undefined {
+  const lengths = shown?.subjectLengths;
+  if (shown === undefined || lengths === undefined) return () => undefined;
+  const nameOf = (id: string | undefined, length: number | undefined): string => `${length} ${id}`;
+  let found: Map<string, number | null> | undefined;
+  return (subject) => {
+    const length = lengths[subject];
+    if (length === undefined) return undefined;
+    if (found === undefined) {
+      found = new Map();
+      for (const [q, id] of shown.query.entries()) {
+        const name = nameOf(id, queries[q]?.length);
+        found.set(name, found.has(name) ? null : q);
+      }
+    }
+    return found.get(nameOf(shown.subject[subject], length)) ?? null;
+  };
 }
 
 /** A record in a sentence, as the headers count it: "query record 3", "subject OID 40312". */
@@ -424,10 +437,13 @@ function checkCount(count: number, expected: number): void {
   if (count !== expected) throw new Error(`the records gave ${count > expected ? 'more than ' : ''}${Math.min(count, expected)} of the ${expected} letters of the extraction`);
 }
 
+const foundAsText = (foundAs: number | null | undefined): string =>
+  foundAs === undefined ? '' : ` found_as=${foundAs === null ? 'unknown' : `query_record_${foundAs + 1}`}`;
+
 /** The tokens of a header that say which record of which result list a sequence is of. */
-function placeText(piece: Pick<ExtractionPiece, 'runNumber' | 'round' | 'role' | 'position' | 'source' | 'foundAs'>): string {
+function placeText(piece: Pick<ExtractionPiece, 'runNumber' | 'round' | 'role' | 'position' | 'source'> & { readonly foundAs?: number | null }): string {
   const record = piece.source === 'database' ? `subject_oid=${piece.position}` : `${piece.role}_record=${piece.position + 1}`;
-  return `run=${piece.runNumber}${piece.round === 0 ? '' : ` round=${piece.round}`} ${record}${piece.foundAs === undefined ? '' : ` found_as=query_record_${piece.foundAs + 1}`}`;
+  return `run=${piece.runNumber}${piece.round === 0 ? '' : ` round=${piece.round}`} ${record}${foundAsText(piece.foundAs)}`;
 }
 
 /** The header line of a sequence (without `>` and the line end); see the file comment. */
@@ -440,21 +456,28 @@ export function sequenceHeader(piece: ExtractionPiece): string {
   );
 }
 
+/** The IDs that the results show for an HSP's records, and the query that its subject was found as (`foundQueries`). */
+export interface AlignedIds {
+  readonly query: string;
+  readonly subject: string;
+  readonly foundAs?: number | null;
+}
+
 /** The header lines (without `>`) of an HSP's two aligned rows; see the file comment. */
 export function alignmentHeaders(
   run: RunRef,
   hsp: AlignedHsp,
-  ids: { readonly query: string; readonly subject: string },
+  ids: AlignedIds,
 ): { readonly query: string; readonly subject: string } {
   const program = programById(run.program);
-  const line = (role: InputRole, id: string, position: number, start: number, end: number, frame: number | null) => {
-    const place = { runNumber: run.number, round: hsp.round ?? 0, role, position, source: sourceOf(run, role) };
+  const line = (role: InputRole, id: string, position: number, start: number, end: number, frame: number | null, foundAs?: number | null) => {
+    const place = { runNumber: run.number, round: hsp.round ?? 0, role, position, source: sourceOf(run, role), ...(foundAs === undefined ? {} : { foundAs }) };
     const shown = translates(run.program, sequenceKind(program, role)) && frame !== null && frame !== 0 ? ` frame=${frame}` : '';
     return `${recordLabel(id, place)}:${start}-${end} ${placeText(place)} hsp=${hspLabel(hsp.q_idx, hsp.rank)} aligned${shown}`;
   };
   return {
     query: line('query', ids.query, hsp.q_idx, hsp.q_start, hsp.q_end, hsp.query_frame),
-    subject: line('subject', ids.subject, hsp.s_idx, hsp.s_start, hsp.s_end, hsp.subject_frame),
+    subject: line('subject', ids.subject, hsp.s_idx, hsp.s_start, hsp.s_end, hsp.subject_frame, ids.foundAs),
   };
 }
 
@@ -462,7 +485,7 @@ export function alignmentHeaders(
  * The two FASTA records of an HSP's gapped alignment, from its record's aligned rows as written;
  * undefined when the record has no aligned rows (nothing is invented).
  */
-export function alignmentFasta(run: RunRef, hsp: AlignedHsp, ids: { readonly query: string; readonly subject: string }): Uint8Array | undefined {
+export function alignmentFasta(run: RunRef, hsp: AlignedHsp, ids: AlignedIds): Uint8Array | undefined {
   if (hsp.query_aligned === null || hsp.subject_aligned === null) return undefined;
   const headers = alignmentHeaders(run, hsp, ids);
   return joined([
@@ -471,12 +494,6 @@ export function alignmentFasta(run: RunRef, hsp: AlignedHsp, ids: { readonly que
     headerLine(headers.subject),
     fastaLines(encoder.encode(hsp.subject_aligned)),
   ]);
-}
-
-/** Why an HSP has no gapped alignment to write (one sentence, for the extraction's notes). */
-export function missingAlignmentNote(run: RunRef, hsp: AlignedHsp): string {
-  const round = (hsp.round ?? 0) === 0 ? '' : `round ${hsp.round} of `;
-  return `HSP ${hspLabel(hsp.q_idx, hsp.rank)} of ${round}run ${run.number} has no aligned sequences in its HSP record, so it has no gapped alignment to write.`;
 }
 
 const encoder = new TextEncoder();

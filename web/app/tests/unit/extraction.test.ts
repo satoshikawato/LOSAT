@@ -7,9 +7,8 @@ import {
   alignmentFasta,
   alignmentHeaders,
   extractionTarget,
-  foundQuery,
+  foundQueries,
   hspLabel,
-  missingAlignmentNote,
   planExtraction,
   recordLabel,
   residueRequests,
@@ -214,17 +213,17 @@ describe('subjects of a database, and subjects found as a query', () => {
       { id: 'q2', length: 300 },
     ];
     const shown = { query: ['q1', 'q2', 'q2', 'q2'], subject: ['s1', 'q2', 'q2', 'q9', 'q1'], subjectLengths: { 1: 200, 2: 300, 3: 100, 4: 200 } };
-    expect(shown.subject.map((_, index) => foundQuery(index, queries, shown))).toEqual([
+    expect(shown.subject.map((_, index) => index).map(foundQueries(queries, shown))).toEqual([
       undefined, // Not found as a query: its own record.
       1, // One query of this ID and length.
       null, // Two of them.
       null, // No query of this ID.
       null, // The ID, with another length.
     ]);
-    expect(foundQuery(0, queries, undefined)).toBeUndefined();
-    expect(foundQuery(1, queries, { query: shown.query, subject: shown.subject })).toBeUndefined();
+    expect(foundQueries(queries, undefined)(0)).toBeUndefined();
+    expect(foundQueries(queries, { query: shown.query, subject: shown.subject })(1)).toBeUndefined();
     // The shown ID, not the ID of the record table, which can be another with -parse_deflines.
-    expect(foundQuery(0, [{ id: 'gb|A1.1|', length: 9 }], { query: ['A1.1'], subject: ['A1.1'], subjectLengths: { 0: 9 } })).toBe(0);
+    expect(foundQueries([{ id: 'gb|A1.1|', length: 9 }], { query: ['A1.1'], subject: ['A1.1'], subjectLengths: { 0: 9 } })(0)).toBe(0);
   });
 });
 
@@ -286,11 +285,18 @@ describe('gapped alignment FASTA', () => {
     expect(alignmentHeaders(PSIBLAST, round, { query: 'p', subject: 's' }).query).toBe('p:1-30 run=7 round=3 query_record=1 hsp=1.2 aligned');
   });
 
-  it('reports an HSP without aligned rows instead of inventing them', () => {
+  it('says that the coordinates of a subject found as a query are on that query, as the header of its sequence does', () => {
+    const hsp = record({ q_idx: 0, s_idx: 1, rank: 0, q_start: 1, q_end: 9, s_start: 3, s_end: 11 });
+    const headers = alignmentHeaders(BLASTN, hsp, { query: 'q1', subject: 'q4', foundAs: 3 });
+    expect(headers.subject).toBe('q4:3-11 run=3 subject_record=2 found_as=query_record_4 hsp=1.1 aligned');
+    expect(headers.query).toBe('q1:1-9 run=3 query_record=1 hsp=1.1 aligned');
+    // Several queries, or none, have the shown ID and length: the aligned rows are written, and the header does not choose.
+    expect(alignmentHeaders(BLASTN, hsp, { query: 'q1', subject: 'q4', foundAs: null }).subject).toBe('q4:3-11 run=3 subject_record=2 found_as=unknown hsp=1.1 aligned');
+  });
+
+  it('gives nothing for an HSP without aligned rows instead of inventing them', () => {
     const hsp = record({ rank: 2, q_start: 1, q_end: 9, s_start: 1, s_end: 9 });
     expect(alignmentFasta(BLASTN, hsp, { query: 'q', subject: 's' })).toBeUndefined();
     expect(alignmentFasta(BLASTN, { ...hsp, query_aligned: 'ACGT' }, { query: 'q', subject: 's' })).toBeUndefined();
-    expect(missingAlignmentNote(BLASTN, hsp)).toBe('HSP 1.3 of run 3 has no aligned sequences in its HSP record, so it has no gapped alignment to write.');
-    expect(missingAlignmentNote(PSIBLAST, { ...hsp, round: 2 })).toMatch(/^HSP 1\.3 of round 2 of run 7 has no aligned sequences/);
   });
 });

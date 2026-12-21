@@ -320,7 +320,7 @@ export interface AppState {
 export interface CoordinatorDeps {
   readonly engine: EngineGateway & Partial<ToolEngine>;
   readonly data: DataGateway;
-  readonly downloader: Downloader;
+  readonly downloader: Pick<Downloader, 'save' | 'saveBlob'>;
   readonly now: () => number;
   readonly newRunId: () => string;
   /** The lower-case hex SHA-256 of bytes (the package's `sha256Hex`), for the registry file of a snapshot. */

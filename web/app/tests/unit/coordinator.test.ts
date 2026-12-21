@@ -33,6 +33,7 @@ import {
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
 import {
   Coordinator,
+  type CoordinatorDeps,
   formatCommand,
   madeFormat,
   sessionArchiveOf,
@@ -92,7 +93,7 @@ function setup(
     newToken: () => `token-${++token}`,
   });
   const saved: Array<{ fileName: string; text: string; type: string }> = [];
-  const downloader: Downloader = {
+  const downloader: CoordinatorDeps['downloader'] = {
     save: (fileName, bytes, type) => saved.push({ fileName, text: new TextDecoder().decode(bytes), type }),
   };
   let id = 0;
@@ -1706,7 +1707,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     // The browser's downloader saves a Blob as it is, with its type (infra/browser/platform.ts).
     const saved: Array<{ fileName: string; text: string; type: string }> = [];
     const blobs: Promise<void>[] = [];
-    (coordinator as unknown as { deps: { downloader: Downloader } }).deps.downloader.saveBlob = (fileName, blob) => {
+    (coordinator as unknown as { deps: { downloader: Pick<Downloader, 'save' | 'saveBlob'> } }).deps.downloader.saveBlob = (fileName, blob) => {
       blobs.push(blob.text().then((text) => void saved.push({ fileName, text, type: blob.type })));
     };
     const runId = (await coordinator.enqueue(request)).runId!;

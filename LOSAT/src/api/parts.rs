@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use super::input::Inputs;
-use super::local_blast::ReportedSubject;
+use super::local_blast::{FoundSubject, ReportedSubject};
 use super::program::Program;
 use super::run::{query_ordinal, records, HspRecord, QueryRounds, QueryStats};
 use crate::blastinput::seq_range::SequenceRange;
@@ -30,6 +30,9 @@ struct Part {
     query_stats: Vec<Option<QueryStats>>,
     /// The sequences that a database search's hit list names, by the call's ranks.
     database_subjects: Option<Vec<ReportedSubject>>,
+    /// The subjects of the call's hit list that the scope finds as queries
+    /// (`FormatObserver::found_subjects`); `None` for a call without them.
+    found_subjects: Option<Vec<FoundSubject>>,
     /// PHI-BLAST's pattern occurrence of each HSP of the call's hit list
     /// (`FormatObserver::phi_occurrences`); `None` for a call without a pattern.
     occurrences: Option<Vec<u32>>,
@@ -42,6 +45,7 @@ impl Part {
             query,
             query_stats: Vec::new(),
             database_subjects: None,
+            found_subjects: None,
             occurrences: None,
         }
     }
@@ -116,6 +120,14 @@ impl Parts {
             .database_subjects = Some(subjects);
     }
 
+    /// `FormatObserver::found_subjects`.
+    pub(super) fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
+        self.parts
+            .last_mut()
+            .expect("a search has a part")
+            .found_subjects = Some(subjects);
+    }
+
     /// `FormatObserver::rounds_converged`.
     pub(super) fn rounds_converged(&mut self, query: usize) {
         self.converged.push(query);
@@ -177,7 +189,10 @@ impl Parts {
                 list,
                 query_range,
                 ordinals,
-                part.database_subjects.as_deref(),
+                (
+                    part.database_subjects.as_deref(),
+                    part.found_subjects.as_deref(),
+                ),
                 part.query,
             );
             for (at, record) in records.iter_mut().enumerate() {

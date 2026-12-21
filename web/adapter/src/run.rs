@@ -976,8 +976,8 @@ fn started_command(
     // the error in the file of `-logfile`. The engine checks the thread count after those, where
     // the command line checks it before them and writes no archive: that error ends the run here,
     // as do `validate`'s errors and an error before a refusal of `-outfmt` that ends it here.
-    let threads_refused = early.is_err()
-        && losat::web_adapter::validate_threads(num_threads(&command)).is_err();
+    let threads_refused =
+        early.is_err() && losat::web_adapter::validate_threads(num_threads(&command)).is_err();
     match (early, read_outfmt(words, program, command, imported)) {
         (Ok(()), parsed) => parsed.map(|parsed| Next::Search(Box::new(parsed), strategy)),
         (Err(_), Ok(parsed)) if to_log && !threads_refused => {

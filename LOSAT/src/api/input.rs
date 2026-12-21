@@ -150,10 +150,7 @@ pub(super) fn check_archive_inputs(
     inputs: Inputs<'_>,
 ) -> Result<(), (Error, Role)> {
     match ranged_input(inputs.query, inputs.subject) {
-        Some(role) => Err((
-            Error::search(&ranged_refusal(program, role)),
-            role,
-        )),
+        Some(role) => Err((Error::search(&ranged_refusal(program, role)), role)),
         None => Ok(()),
     }
 }

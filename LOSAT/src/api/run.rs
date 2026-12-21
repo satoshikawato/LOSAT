@@ -1246,6 +1246,7 @@ fn searches(
 ) -> Result<(Vec<Vec<usize>>, usize, Vec<i32>), Error> {
     use super::error::chain_bytes;
     use crate::blastinput::app::parse_formatting_string;
+    use crate::utils::threading::validate_threads;
     if formats.is_empty() {
         return Err(Error::Argv("no output format was requested".into()));
     }
@@ -1287,7 +1288,7 @@ fn searches(
                     let _ = written(log);
                     return Err(refusal);
                 }
-                Err(error) if crate::utils::threading::validate_threads(num_threads(command)).is_err() => {
+                Err(error) if validate_threads(num_threads(command)).is_err() => {
                     let _ = written(log);
                     return Err(log.failed(&error));
                 }

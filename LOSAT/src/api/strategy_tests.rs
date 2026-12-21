@@ -208,7 +208,11 @@ fn a_refusal_of_a_strategys_records_comes_after_the_lines_before_the_inputs() {
         )
         .unwrap_err();
         let report = String::from_utf8(report).unwrap();
-        (String::from_utf8(diagnostics).unwrap(), error.to_string(), report)
+        (
+            String::from_utf8(diagnostics).unwrap(),
+            error.to_string(),
+            report,
+        )
     };
     let archive = |report: &str, error: &str, len: usize| {
         assert!(report.starts_with("Blast4-archive ::= {"), "{report}");

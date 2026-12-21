@@ -11,16 +11,25 @@ interface StoredFile {
   readonly headers: readonly (readonly [string, string])[];
 }
 
+const bytesOf = (files: ReadonlyMap<string, StoredFile>) => [...files.values()].reduce((sum, { bytes }) => sum + bytes.byteLength, 0);
+
 /** Cache Storage: the files by cache name and path. */
 export class FakeCaches {
   readonly stored = new Map<string, Map<string, StoredFile>>();
   /** The bytes that fit; QuotaExceededError beyond. */
   quota = Number.POSITIVE_INFINITY;
+  /** The bytes of the deleted caches: still in use, as in Chromium while something refers to them. */
+  private deletedBytes = 0;
   /** What every call is refused with. */
   refusal: DOMException | undefined;
 
   private check(): void {
     if (this.refusal !== undefined) throw this.refusal;
+  }
+
+  /** The bytes in use. */
+  get used(): number {
+    return this.deletedBytes + [...this.stored.values()].map(bytesOf).reduce((sum, bytes) => sum + bytes, 0);
   }
 
   async open(name: string): Promise<Cache> {
@@ -30,12 +39,12 @@ export class FakeCaches {
     const cache = {
       put: async (path: string, response: Response) => {
         const bytes = await response.arrayBuffer();
-        const used = [...this.stored.values()].flatMap((each) => [...each.values()]).reduce((sum, file) => sum + file.bytes.byteLength, 0);
-        if (used + bytes.byteLength > this.quota) throw new DOMException('no space', 'QuotaExceededError');
+        if (this.used + bytes.byteLength > this.quota) throw new DOMException('no space', 'QuotaExceededError');
         // Into this cache, also when it was deleted meanwhile: then nobody finds the file, as in a browser.
         files.set(path, { bytes, headers: [...response.headers] });
       },
       keys: () => Promise.resolve([...files.keys()].map((path) => ({ url: ORIGIN + path }))),
+      delete: (file: string | { readonly url: string }) => Promise.resolve(files.delete(typeof file === 'string' ? file : new URL(file.url).pathname)),
     };
     return cache as unknown as Cache;
   }
@@ -58,6 +67,7 @@ export class FakeCaches {
 
   async delete(name: string): Promise<boolean> {
     this.check();
+    this.deletedBytes += bytesOf(this.stored.get(name) ?? new Map());
     return this.stored.delete(name);
   }
 }

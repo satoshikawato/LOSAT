@@ -189,7 +189,9 @@ export class ReleaseStore implements ReleasePort {
       if (id === pinned || id === filling) continue;
       // Refused while a page of that release is open, this one too.
       await locks.request(releaseCacheName(id), { ifAvailable: true }, async (unused) => {
-        if (unused !== null && (await caches.delete(releaseCacheName(id)))) deleted = true;
+        if (unused === null) return;
+        await deleteRelease(caches, id);
+        deleted = true;
       });
     }
     return deleted;
@@ -239,7 +241,7 @@ export class ReleaseStore implements ReleasePort {
       });
     } catch (error) {
       // Its space is needed, or the site no longer has the rest of it. What cannot be deleted now goes at a page start.
-      await caches.delete(releaseCacheName(release.id)).catch(() => false);
+      await deleteRelease(caches, release.id).catch(() => undefined);
       throw error;
     }
   }
@@ -330,6 +332,19 @@ export class ReleaseStore implements ReleasePort {
 
 async function isKept(caches: CacheStorage, id: string): Promise<boolean> {
   return (await keptList(caches, id)) !== undefined;
+}
+
+/**
+ * Deletes what is kept of the release `id`, file by file: Chromium frees the space of a deleted file at once, but that of
+ * a deleted cache later, once nothing in the browser refers to it any more. The list goes first, as it says that the
+ * release is whole.
+ */
+async function deleteRelease(caches: CacheStorage, id: string): Promise<void> {
+  const cacheName = releaseCacheName(id);
+  const cache = await caches.open(cacheName);
+  await cache.delete(RELEASE_LIST_PATH);
+  for (const file of await cache.keys()) await cache.delete(file);
+  await caches.delete(cacheName);
 }
 
 /** The files of `release` that its cache does not have, and the kept release that has the same file, if one does. */

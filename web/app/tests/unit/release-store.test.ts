@@ -344,12 +344,30 @@ describe('cleanUp', () => {
     answer(new Response(FILES_B['/']));
     expect((await keeping).ok).toBe(true);
   });
+
+  it('that ends in the middle leaves no release that looks whole, and the next one deletes the rest', async () => {
+    const { browser, tab, b } = await updated();
+    await tab.store.keep(b);
+    tab.close();
+    browser.now += OPENING_MS;
+    const openCache = browser.caches.open.bind(browser.caches);
+    browser.caches.open = async (name) => {
+      const cache = await openCache(name);
+      const remove = cache.delete.bind(cache);
+      let calls = 0;
+      cache.delete = (file) => ((calls += 1) === 1 ? remove(file) : Promise.reject(new DOMException('disk', 'UnknownError')));
+      return cache;
+    };
+    const { store } = browser.tab(ID_B);
+    expect(await store.cleanUp()).toEqual({ ok: false, why: 'storage' });
+    browser.caches.open = openCache;
+    expect(browser.files(A)?.slice().sort()).toEqual(Object.keys(FILES_A).sort());
+    expect(await store.cleanUp()).toEqual({ ok: true, value: true });
+    expect(browser.files(A)).toBeUndefined();
+  });
 });
 
 describe('an update that has no space beside the old release', () => {
-  /** The bytes of the files stored under all cache names. */
-  const used = ({ caches }: FakeBrowser) => [...caches.stored.values()].flatMap((files) => [...files.values()]).reduce((sum, { bytes }) => sum + bytes.byteLength, 0);
-
   /** Release B, just pinned; A, which only a page that still loads can need; and a release C whose app is large. */
   async function twoReleases() {
     const { browser, tab, b } = await updated();
@@ -365,7 +383,7 @@ describe('an update that has no space beside the old release', () => {
   it('deletes that release, also in its ten minutes, and downloads nothing twice', async () => {
     const { browser, next, c } = await twoReleases();
     // C fits in the place of A and not beside it.
-    browser.caches.quota = used(browser) + ENGINE.length + 1000;
+    browser.caches.quota = browser.caches.used + ENGINE.length + 1000;
     const progress: DownloadProgress[] = [];
     expect(await next.store.keep(c, { onProgress: (each) => progress.push(each) })).toEqual({ ok: true, value: undefined });
     expect([...browser.caches.stored.keys()].sort()).toEqual([B, C, PIN_CACHE].sort());
@@ -382,7 +400,7 @@ describe('an update that has no space beside the old release', () => {
   it('fails when a tab runs that release, whose files stay', async () => {
     const { browser, next, c } = await twoReleases();
     await browser.tab(ID_A).store.hold();
-    browser.caches.quota = used(browser) + ENGINE.length + 1000;
+    browser.caches.quota = browser.caches.used + ENGINE.length + 1000;
     expect(await next.store.keep(c)).toEqual({ ok: false, why: 'full' });
     expect([A, B, C].map((name) => browser.files(name)?.length)).toEqual([6, 6, undefined]);
     expect(await pin(browser)).toBe(ID_B);
@@ -391,10 +409,14 @@ describe('an update that has no space beside the old release', () => {
 
   it('fails when the space is still not enough, and keeps the pinned release', async () => {
     const { browser, next, c } = await twoReleases();
-    browser.caches.quota = used(browser);
+    const kept = browser.caches.used;
+    const bytesOfA = [...browser.caches.stored.get(A)!.values()].reduce((sum, { bytes }) => sum + bytes.byteLength, 0);
+    browser.caches.quota = kept;
     expect(await next.store.keep(c)).toEqual({ ok: false, why: 'full' });
     expect([A, B, C].map((name) => browser.files(name)?.length)).toEqual([undefined, 6, undefined]);
     expect(await next.store.pinned()).toEqual({ ok: true, value: ID_B });
+    // Neither what it stored nor the old release takes space any more.
+    expect(browser.caches.used).toBe(kept - bytesOfA);
   });
 
   it('that fails for another reason deletes nothing else', async () => {

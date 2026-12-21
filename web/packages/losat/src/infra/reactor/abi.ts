@@ -16,7 +16,7 @@ import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
 export const ABI_VERSION = 21;
-/** Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, letters_end, inflate_begin, start and file_end. */
+/** Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end. */
 export const RESPONSE_STREAM = 2;
 /** Stream 5: the inflated bytes of inflate_chunk and inflate_end. */
 export const INFLATED_STREAM = 5;
@@ -48,7 +48,7 @@ export const PRINTED_STREAM = 11;
  * each as it is written: every `emit` is one frame (domain/tool-frames.ts, `parseToolFrame`).
  */
 export const TOOL_FILES_STREAM = 12;
-/** Stream 14: the letters of letters_chunk and letters_end (ABI v2 §5, version 20). */
+/** Stream 14: the letters of letters_chunk and letters_end, each `emit` a record's number (u32 LE), then letters of it (ABI v2 §5, version 20). */
 export const LETTERS_STREAM = 14;
 /** The place "nowhere" in the signals of streams 9 and 10 (ABI v2 §5): TBLASTX's `-logfile ""` or `-logfile /dev/null`. */
 export const PLACE_NOWHERE = 0xffff_ffff;
@@ -492,24 +492,33 @@ export class ReactorAbi {
     return this.response();
   }
 
-  /** Starts the reading of the letters of record `record` (from 0) of the bytes given next, with the engine's reader `reader` (ABI v2 §4, version 20). */
-  lettersBegin(reader: FastaReader, record: number): number {
-    // The engine's record number is a 32-bit unsigned number: another one would wrap.
-    if (!isCount(record) || record > 0xffff_ffff) throw new EngineCallError(`there is no record ${record}`);
-    return this.check(this.call(this.exports.losat_web2_letters_begin, [...readerArguments(reader), record]));
+  /**
+   * Starts the reading of the letters of the records `records` (numbers from 0, rising) of the bytes given next, with the
+   * engine's reader `reader` (ABI v2 §4, version 20).
+   */
+  lettersBegin(reader: FastaReader, records: readonly number[]): number {
+    const numbers = new DataView(new ArrayBuffer(4 * records.length));
+    for (const [at, record] of records.entries()) {
+      // The engine's record number is a 32-bit unsigned number: another one would wrap.
+      if (!isCount(record) || record > 0xffff_ffff) throw new EngineCallError(`there is no record ${record}`);
+      numbers.setUint32(4 * at, record, true);
+    }
+    return this.check(this.call(this.exports.losat_web2_letters_begin, [...readerArguments(reader), new Uint8Array(numbers.buffer)]));
   }
 
-  /** Reads the next bytes; the letters go to `sink` during the call. Returns whether the record has ended: no more bytes are needed. */
-  lettersChunk(reading: number, bytes: Uint8Array, sink: (bytes: Uint8Array) => void): boolean {
-    return this.receiving(LETTERS_STREAM, sink, () => this.check(this.call(this.exports.losat_web2_letters_chunk, [reading, bytes]))) === 1;
+  /** Reads the next bytes; the letters go to `sink` during the call. Returns whether the last record has ended: no more bytes are needed. */
+  lettersChunk(reading: number, bytes: Uint8Array, sink: (record: number, letters: Uint8Array) => void): boolean {
+    return this.receivingLetters(sink, this.exports.losat_web2_letters_chunk, [reading, bytes]) === 1;
   }
 
-  /** Ends the bytes: the letters that are left go to `sink`; returns the record's number of letters, or throws in the reader's words. */
-  lettersEnd(reading: number, sink: (bytes: Uint8Array) => void): number {
-    this.receiving(LETTERS_STREAM, sink, () => this.check(this.call(this.exports.losat_web2_letters_end, [reading])));
-    const { length } = (this.response() ?? {}) as { length?: unknown };
-    if (!isCount(length)) throw new EngineCallError('the engine sent letters without their number');
-    return length;
+  /** Ends the bytes: the letters that are left go to `sink`; throws in the reader's words, or where the bytes lack a record. */
+  lettersEnd(reading: number, sink: (record: number, letters: Uint8Array) => void): void {
+    this.receivingLetters(sink, this.exports.losat_web2_letters_end, [reading]);
+  }
+
+  private receivingLetters(sink: (record: number, letters: Uint8Array) => void, letters: Export, args: readonly (number | Uint8Array)[]): number {
+    const frame = (bytes: Uint8Array) => sink(new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true), bytes.subarray(4));
+    return this.receiving(LETTERS_STREAM, frame, () => this.check(this.call(letters, args)));
   }
 
   /** Starts a named input file of `size` bytes; returns its handle. `name` is the value the argv gives its option. */

@@ -39,6 +39,8 @@ import ParameterForm from './ParameterForm.vue';
 const props = defineProps<{
   draft: SearchDraft;
   examples: ExampleLoader;
+  /** Whether runs hold results, which a reload loses. */
+  resultsHeld: boolean;
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
   attention: Attention;
@@ -227,7 +229,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       </label>
     </fieldset>
     <p class="program-summary" data-testid="program-summary">{{ program.summary }}</p>
-    <ExampleLine :examples="examples" :program="state.program" />
+    <ExampleLine :examples="examples" :program="state.program" :results-held="resultsHeld" />
 
     <InputPanel v-for="role in roles" :key="role" :draft="draft" :state="state" :role="role" :subject-database="subjectDatabase" />
 

@@ -266,7 +266,7 @@ class Reactor {
   take() {
     const result = new Map();
     for (const [stream, chunks] of this.streams) result.set(stream, Buffer.concat(chunks));
-    this.chunks = new Map(this.streams); // the emits of the last call, one entry each (the frames of stream 12)
+    this.chunks = new Map(this.streams); // the emits of the last call, one entry each (the frames of streams 12 and 14)
     this.streams.clear();
     return result;
   }
@@ -1062,35 +1062,46 @@ function checkSurface(reactor, native) {
   checkFiles(reactor);
 }
 
-// The letters of one record (`losat_web2_letters_begin` / `_chunk` / `_end`, ABI version 20; line WPUB item S14,
-// 2026-12-21) against letters written out here, read from the record's own bytes or, where the input has both a CR
-// without its LF and an LF, from the whole input; their number is the scan's `length`.
+// The letters of records (`losat_web2_letters_begin` / `_chunk` / `_end`, ABI version 20; line WPUB item S14,
+// 2026-12-21) against letters written out here, read from a record's own bytes or, where the input has both a CR
+// without its LF and an LF, from one reading of the whole input; their number is the scan's `length`.
 function checkLetters(reactor) {
-  const read = (reader, input, record, size) => {
-    const handle = reactor.call("losat_web2_letters_begin", ...reader, record).status;
+  // The letters of the records `wanted` of `input`, in the order of `wanted`, or the error of the reading.
+  const read = (reader, input, wanted, size) => {
+    const numbers = Buffer.alloc(4 * wanted.length);
+    wanted.forEach((record, at) => numbers.writeUInt32LE(record, 4 * at));
+    const handle = reactor.call("losat_web2_letters_begin", ...reader, numbers).status;
     assert.ok(handle > 0);
-    const letters = [];
+    const texts = wanted.map(() => "");
+    // Every emit of the last call is one frame: the record's number, then letters of it, at most 1 MiB in all.
+    const take = () => {
+      let last = 0;
+      for (const frame of reactor.chunks.get(14) ?? []) {
+        const at = wanted.indexOf(frame.readUInt32LE(0));
+        assert.ok(at >= last && frame.length > 4 && frame.length <= 1048576, "a frame of a wanted record, in order");
+        last = at;
+        texts[at] += frame.toString("latin1", 4);
+      }
+    };
     for (let at = 0; at < input.length; at += size) {
       const chunk = reactor.call("losat_web2_letters_chunk", handle, input.subarray(at, at + size));
-      if (chunk.streams.has(14)) letters.push(chunk.streams.get(14));
-      if (chunk.status !== 0) {
-        if (chunk.status < 0) return chunk.error;
-        break;
-      }
+      if (chunk.status < 0) return chunk.error;
+      take();
+      if (chunk.status !== 0) break;
     }
     const end = reactor.call("losat_web2_letters_end", handle);
     if (end.status !== 0) return end.error;
-    if (end.streams.has(14)) letters.push(end.streams.get(14));
-    const text = Buffer.concat(letters).toString();
-    assert.deepEqual(JSON.parse(end.streams.get(2).toString()), { length: text.length });
-    return [text];
+    take();
+    return texts;
   };
   const nucleotide = ["blastn", 1, 1, 0], protein = ["blastp", 0, 1, 0];
-  for (const [label, reader, input, want] of [
+  for (const [label, reader, input, want, whole] of [
     ["LF, lower case, U", nucleotide, ">a\nacgu\nRYN\n\n>b x\n;c\nGG\n", ["ACGTRYN", "GG"]],
     ["CRLF", nucleotide, ">a\r\nAC\r\nGT\r\n>b\r\nTT", ["ACGT", "TT"]],
     ["a gap line", nucleotide, ">a\nAC\n>?5\nGT\n>b\n>?unk100\nA\n", ["ACNNNNNGT", "N".repeat(100) + "A"]],
     ["a gap line, protein", protein, ">a\nMK\n>?3\nLV*\n>b\nUOJ\n", ["MKXXXLV*", "UOJ"]],
+    ["a file of CR joined with a file of LF", nucleotide, ">a\rAC\rGT\r>b\rGG\r>c x\nTT\nCC\n>d\nA\n", ["ACGT", "GG", "TTCC", "A"], "whole"],
+    ["lines that end in CR CR LF", nucleotide, ">a\r\r\nAC\r\r\nGT\r\r\n>b\r\r\nGG\r\r\n>c\r\r\n>d\r\r\nTT\r\r\n", ["ACGT", "GG", "", "TT"], "whole"],
   ]) {
     const bytes = Buffer.from(input);
     const begun = reactor.call("losat_web2_scan_begin", ...reader).status;
@@ -1100,22 +1111,26 @@ function checkLetters(reactor) {
     for (const size of [1, 7, bytes.length]) {
       want.forEach((letters, record) => {
         const { header_offset: from, end_offset: to } = records[record];
-        assert.deepEqual(read(reader, bytes.subarray(from, to), 0, size), [letters], `letters, ${label}, record ${record}, its bytes`);
-        assert.deepEqual(read(reader, bytes, record, size), [letters], `letters, ${label}, record ${record}, the input`);
+        if (whole === undefined) assert.deepEqual(read(reader, bytes.subarray(from, to), [0], size), [letters], `letters, ${label}, record ${record}, its bytes`);
+        assert.deepEqual(read(reader, bytes, [record], size), [letters], `letters, ${label}, record ${record}, the input`);
       });
-      assert.equal(read(reader, bytes, 2, size), "record 2 is not in the input, which has 2 records");
+      assert.deepEqual(read(reader, bytes, [...want.keys()], size), want, `letters, ${label}, the records of one reading`);
+      const last = want.length - 1;
+      assert.deepEqual(read(reader, bytes, [0, last], size), [want[0], want[last]], `letters, ${label}, the first record and the last`);
+      assert.equal(read(reader, bytes, [0, last + 1], size), `record ${last + 1} is not in the input, which has ${last + 1} records`);
     }
   }
   // Molecules of -parse_deflines: the letters are as many as the scan with the same reader counts.
   for (const [program, file, lengths] of [["blastn", "s_sp_nucx_bn.fa", [300]], ["blastp", "s_ti_prot.fa", [107, 110]]]) {
     const bytes = fs.readFileSync(path.join(ROOT, "LOSAT/tests/fasta/outfmt0/pd_mol", file));
-    lengths.forEach((length, record) => assert.equal(read([program, 1, 1, 1], bytes, record, 64)[0].length, length, `letters, ${file}`));
+    lengths.forEach((length, record) => assert.equal(read([program, 1, 1, 1], bytes, [record], 64)[0].length, length, `letters, ${file}`));
   }
-  // More than one chunk of 1 MiB from one call.
-  assert.deepEqual(read(nucleotide, Buffer.from(">a\n>?3000000\nAC\n"), 0, 64), ["N".repeat(3000000) + "AC"]);
+  // More than one frame of 1 MiB from one call.
+  assert.deepEqual(read(nucleotide, Buffer.from(">a\n>?3000000\nAC\n"), [0], 64), ["N".repeat(3000000) + "AC"]);
   // The reader's words, the arguments, and a handle that is not open.
-  assert.match(read(protein, Buffer.from("2HHB\nMK\n"), 0, 64), /^the first line of the query \("2HHB"\) is not a defline /);
-  assert.match(reactor.call("losat_web2_letters_begin", "blastp", 2, 1, 0, 0).error, /^unknown input role 2$/);
+  assert.match(read(protein, Buffer.from("2HHB\nMK\n"), [0], 64), /^the first line of the query \("2HHB"\) is not a defline /);
+  assert.match(reactor.call("losat_web2_letters_begin", "blastp", 2, 1, 0, Buffer.alloc(4)).error, /^unknown input role 2$/);
+  assert.match(reactor.call("losat_web2_letters_begin", ...protein, Buffer.alloc(8)).error, /^the records to read are not in rising order: 0 comes after 0$/);
   assert.match(reactor.call("losat_web2_letters_chunk", 999999, Buffer.from("A")).error, /^unknown letter reading 999999$/);
   assert.match(reactor.call("losat_web2_letters_end", 999999).error, /^unknown letter reading 999999$/);
 }

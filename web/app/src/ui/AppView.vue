@@ -116,6 +116,8 @@ const FormatArchivePanel = lazyPanel('blast_formatter', () => import('./FormatAr
 const state = useStore(props.coordinator.state);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
+/** Whether runs hold results, which a reload loses. */
+const resultsHeld = computed(() => state.value.runs.some(holdsResults));
 /**
  * What of LOSAT could not be loaded or stopped, else a part of the page whose code could not be loaded, and the remedy,
  * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results of this session, which the page
@@ -124,7 +126,7 @@ const availabilityState = useStore(props.availability.state);
 const unavailable = computed(() => {
   const { problem, missingPart } = availabilityState.value;
   const message = problem ?? missingPart;
-  return message === undefined ? undefined : withRemedy(message, state.value.runs.some(holdsResults));
+  return message === undefined ? undefined : withRemedy(message, resultsHeld.value);
 });
 type ToolTab = Exclude<MainTab, 'search' | 'results'>;
 type TopTab = 'search' | 'results' | 'tools';
@@ -484,6 +486,7 @@ onUnmounted(() => {
         :aria-labelledby="MAIN_TABS[0].id"
         :draft="draft"
         :examples="examples"
+        :results-held="resultsHeld"
         :counts="counts"
         :subject-database="subjectDatabase"
         :attention="attention"

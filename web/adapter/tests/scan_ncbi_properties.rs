@@ -7,8 +7,9 @@
 //! reader's records); scanning in chunks of any size gives the same result as scanning at
 //! once; and the *scan* JSON is byte for byte the one written from a 256-entry count array per
 //! record, while a record keeps one count per letter it has. The letters of every record
-//! (`LetterReading`) are those of the engine's reader of the whole input, read from the record's
-//! bytes alone where the host gives those, `-parse_deflines` on and off.
+//! (`LetterReading`) are those of the engine's reader of the whole input, read with any others from
+//! the whole input, and from the record's bytes alone where the host gives those,
+//! `-parse_deflines` on and off.
 //!
 //! Inputs cover LF, CRLF, CR only and mixed line ends (a CR inside an LF file, an LF
 //! inside a CR file, the tail that a file loses after a second pushback), no final line
@@ -1297,6 +1298,8 @@ struct LetterCoverage {
     whole: usize,
     /// Of those, the records whose own bytes give other letters.
     joined: usize,
+    /// Readings of several of an input's records, some left out.
+    several: usize,
     /// Records with a gap line in their bytes.
     gap: usize,
     /// Records whose Seq-id names the other molecule than the program's input.
@@ -1304,36 +1307,48 @@ struct LetterCoverage {
 }
 
 /// Whether the input has a CR that no LF follows and an LF: the host then gives the reader the
-/// whole input (`recordReading` of web/packages/losat states the same rule).
+/// whole input (`recordReadings` of web/packages/losat states the same rule).
 fn mixes_line_ends(input: &[u8]) -> bool {
     let lone_cr =
         (0..input.len()).any(|at| input[at] == b'\r' && input.get(at + 1) != Some(&b'\n'));
     lone_cr && input.contains(&b'\n')
 }
 
-/// The letters of record `record` of `input`, given in pieces of up to `piece` bytes until the
-/// record has ended.
+/// The letters of the records `records` of `input`, given in pieces of up to `piece` bytes until
+/// the last of these records has ended.
 fn letters_of(
     input: &[u8],
     config: ReaderConfig,
-    record: usize,
+    records: Vec<u32>,
     piece: usize,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<Vec<u8>>, String> {
     EMITTED.with(|emitted| emitted.borrow_mut().clear());
-    let mut reading = LetterReading::begin(config, record as u32);
+    let mut letters = vec![Vec::new(); records.len()];
+    let mut reading = LetterReading::begin(config, records.clone())?;
     for piece in input.chunks(piece) {
         if reading.chunk(piece)? {
             break;
         }
     }
-    let length = reading.end()?;
-    let mut letters = Vec::new();
-    for (stream, chunk) in EMITTED.with(|emitted| std::mem::take(&mut *emitted.borrow_mut())) {
+    reading.end()?;
+    let mut last = 0;
+    for (stream, frame) in EMITTED.with(|emitted| std::mem::take(&mut *emitted.borrow_mut())) {
         assert_eq!(stream, STREAM_LETTERS);
-        letters.extend_from_slice(&chunk);
+        let number = u32::from_le_bytes(frame[..4].try_into().unwrap());
+        let at = records.binary_search(&number).unwrap();
+        assert!(
+            at >= last,
+            "the frames of a record come before the next one's"
+        );
+        last = at;
+        letters[at].extend_from_slice(&frame[4..]);
     }
-    assert_eq!(length, letters.len() as u64);
     Ok(letters)
+}
+
+/// The letters of the first record of `own`.
+fn first_letters(own: &[u8], config: ReaderConfig, piece: usize) -> Result<Vec<u8>, String> {
+    letters_of(own, config, vec![0], piece).map(|mut letters| letters.remove(0))
 }
 
 /// The letters of every record of `input` are those that the engine's reader of the whole input
@@ -1346,20 +1361,35 @@ fn check_letters(input: &[u8], random: &mut Random, context: &str, coverage: &mu
         let (records, _) = engine(input, config);
         let scanned = scan_ncbi(input, config).unwrap().records;
         assert!(scanned.len() >= records.len(), "{context}");
-        for (index, (record, place)) in records.iter().zip(&scanned).enumerate() {
+        let want: Vec<Vec<u8>> = records
+            .iter()
+            .map(|record| record.sequence.to_ascii_uppercase())
+            .collect();
+        // One reading of the whole input, whatever its line ends, gives all the records, and any
+        // of them.
+        let all: Vec<u32> = (0..want.len() as u32).collect();
+        let some: Vec<u32> = all.iter().copied().filter(|_| random.chance(50)).collect();
+        for wanted in [&all, &some] {
+            let piece = 1 + random.below(9000) as usize;
+            let got = letters_of(input, config, wanted.clone(), piece).unwrap();
+            let want = wanted.iter().map(|&at| &want[at as usize]);
+            assert!(got.iter().eq(want), "{context}: records {wanted:?}");
+        }
+        coverage.several += usize::from(some.len() > 1);
+        for (index, (want, place)) in want.iter().zip(&scanned).enumerate() {
             let context = format!("{context} record {index}");
             let own = &input[place.header_offset as usize..place.end_offset as usize];
             let piece = 1 + random.below(9000) as usize;
-            let want = record.sequence.to_ascii_uppercase();
             assert_eq!(place.length, want.len() as u64, "{context}: length");
-            let alone = letters_of(own, config, 0, piece);
+            let alone = first_letters(own, config, piece);
             if whole {
-                let got = letters_of(input, config, index, piece).unwrap();
-                assert!(got == want, "{context}: letters from the whole input");
                 coverage.whole += 1;
-                coverage.joined += usize::from(alone.as_ref() != Ok(&want));
+                coverage.joined += usize::from(alone.as_ref() != Ok(want));
             } else {
-                assert!(alone == Ok(want), "{context}: letters from its own bytes");
+                assert!(
+                    alone.as_ref() == Ok(want),
+                    "{context}: letters from its own bytes"
+                );
                 coverage.alone += 1;
             }
             coverage.records += 1;
@@ -1372,7 +1402,7 @@ fn check_letters(input: &[u8], random: &mut Random, context: &str, coverage: &mu
 
 /// The number of letters of the record of `own` without `-parse_deflines` (0 when it is refused).
 fn config_letters(own: &[u8], protein: bool) -> u64 {
-    letters_of(own, config(protein, false), 0, own.len().max(1))
+    first_letters(own, config(protein, false), own.len().max(1))
         .map_or(0, |letters| letters.len() as u64)
 }
 
@@ -1398,6 +1428,7 @@ fn letters_are_those_of_the_reader_of_the_whole_input() {
             && coverage.alone >= 1000
             && coverage.whole >= 1000
             && coverage.joined >= 50
+            && coverage.several >= 1000
             && coverage.gap >= 100
             && coverage.other_molecule >= 100,
         "{coverage:?}"

@@ -80,7 +80,7 @@ fn words(argv: &str) -> Vec<&str> {
 /// The version of ABI v2 (docs/web/abi_v2.md §10): 21 since a run gives the values of NCBI's
 /// description table of each subject of its HSP records on stream 15
 /// (`emit::STREAM_SUBJECT_SCORES`; line WPUB, 2026-12-21); 20 since `losat_web2_letters_begin`, `_chunk` and
-/// `_end`, which give the letters of one record of a FASTA input on stream 14
+/// `_end`, which give the letters of records of a FASTA input on stream 14
 /// (`emit::STREAM_LETTERS`), and since `losat_web2_tool` and `losat_web2_validate` run and check
 /// `blastdbcmd` (line WPUB item S14, 2026-12-21); 19 since every run that searches writes its
 /// BLAST archive (the command line's `-outfmt 11`) on stream 13 (`emit::STREAM_ARCHIVE`), unless its
@@ -431,9 +431,10 @@ fn letter_readings() -> &'static Mutex<(u32, HashMap<u32, letters::LetterReading
     READINGS.get_or_init(Mutex::default)
 }
 
-/// Starts the reading of the letters of one record of `program`'s input of `role`, with the reader
-/// that `losat_web2_scan_begin` takes with the same arguments: record `record` (0-based) of the
-/// bytes that the host gives next (docs/web/abi_v2.md §9 says which bytes). Returns its handle.
+/// Starts the reading of the letters of records of `program`'s input of `role`, with the reader
+/// that `losat_web2_scan_begin` takes with the same arguments: the records whose numbers `records`
+/// lists (0-based, each an unsigned 32-bit little-endian number above the one before it) in the
+/// bytes that the host gives next (docs/web/abi_v2.md §4 says which bytes). Returns its handle.
 ///
 /// # Safety
 /// The pointer arguments must describe readable buffers of the given lengths.
@@ -444,11 +445,18 @@ pub unsafe extern "C" fn losat_web2_letters_begin(
     role: u32,
     data_loaders: u32,
     parse_deflines: u32,
-    record: u32,
+    records_ptr: *const u8,
+    records_len: usize,
 ) -> i32 {
     guarded(|| {
         let program = text(program_ptr, program_len, "program")?;
         let config = input_reader(program, role, data_loaders, parse_deflines)?;
+        let (records, rest) = bytes(records_ptr, records_len).as_chunks();
+        if !rest.is_empty() {
+            return Err("the records to read are not 32-bit numbers".to_string());
+        }
+        let records = records.iter().copied().map(u32::from_le_bytes).collect();
+        let reading = letters::LetterReading::begin(config, records)?;
         let mut readings = letter_readings().lock().expect("letter readings");
         let id = readings
             .0
@@ -456,17 +464,16 @@ pub unsafe extern "C" fn losat_web2_letters_begin(
             .filter(|id| i32::try_from(*id).is_ok())
             .ok_or_else(|| "letter reading handle space exhausted".to_string())?;
         readings.0 = id;
-        readings
-            .1
-            .insert(id, letters::LetterReading::begin(config, record));
+        readings.1.insert(id, reading);
         Ok(id as i32)
     })
 }
 
-/// Reads the next bytes of the input; the record's letters go out on stream 14. Returns `1` once
-/// the record has ended (the host needs to give no more bytes), else `0`. An input that the reader
-/// refuses, or whose record it fails on, fails with the reader's words, and its handle is dropped:
-/// the host drops the letters that it received.
+/// Reads the next bytes of the input; the letters of the wanted records go out on stream 14.
+/// Returns `1` once the last of these records has ended (the host needs to give no more bytes),
+/// else `0`. An input that the reader refuses, or that it fails on at that record or before it,
+/// fails with the reader's words, and its handle is dropped: the host drops the letters that it
+/// received.
 ///
 /// # Safety
 /// The pointer arguments must describe readable buffers of the given lengths.
@@ -490,10 +497,9 @@ pub unsafe extern "C" fn losat_web2_letters_chunk(handle: u32, ptr: *const u8, l
     })
 }
 
-/// Ends the input: the letters that are left go out on stream 14, then the *letters* JSON
-/// (`{"length":N}`, the number of letters sent) on stream 2; or the call fails with the reader's
-/// words, or because the input has no such record. The handle is dropped either way; a host that
-/// stops before the record's end calls this and ignores the result.
+/// Ends the input: the letters that are left go out on stream 14, or the call fails with the
+/// reader's words, or because the input lacks a wanted record. The handle is dropped either way; a
+/// host that stops before the last record's end calls this and ignores the result.
 #[no_mangle]
 pub extern "C" fn losat_web2_letters_end(handle: u32) -> i32 {
     guarded(|| {
@@ -503,12 +509,7 @@ pub extern "C" fn losat_web2_letters_end(handle: u32) -> i32 {
             .1
             .remove(&handle)
             .ok_or_else(|| format!("unknown letter reading {handle}"))?;
-        let length = reading.end()?;
-        emit(
-            STREAM_RESPONSE,
-            format!("{{\"length\":{length}}}").as_bytes(),
-        );
-        Ok(0)
+        reading.end().map(|()| 0)
     })
 }
 

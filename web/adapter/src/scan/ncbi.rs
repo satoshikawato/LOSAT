@@ -631,8 +631,8 @@ impl Tally {
 }
 
 /// What takes the records that the record reader closes and the letters that it stores: the index
-/// scan keeps every record and no letter (`Vec<ScanRecord>`), the reading of one record's letters
-/// (`letters.rs`) keeps that record's letters and no other record.
+/// scan keeps every record and no letter (`Vec<ScanRecord>`), the reading of records' letters
+/// (`letters.rs`) keeps the wanted records' letters and no record.
 pub trait Sink {
     /// `count` letters `letter`, the next that the reader stores in the record being read.
     fn letters(&mut self, letter: u8, count: u32);

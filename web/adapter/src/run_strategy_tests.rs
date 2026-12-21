@@ -1131,6 +1131,9 @@ impl Drop for RunFolder {
     }
 }
 
+/// The bytes of a psiblast run's `-query` and `-subject`, as `psiblast_run` takes them.
+type PsiblastInputs<'a> = (Option<&'a [u8]>, Option<&'a [u8]>);
+
 /// The result of `run` of the psiblast argv `words` and the bytes of each stream that it emitted,
 /// joined: `query` the bytes of its `-query` (`None`: `-in_pssm` or `-in_msa`), `subject` of its
 /// `-subject` (`None`: `-db`).
@@ -1219,13 +1222,12 @@ fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
     let subjects = ["-subject", "in/s.faa"];
     let fasta_argv = [&["-query", "in/q.faa"][..], &subjects].concat();
     let db_argv = ["-query", "q.faa", "-db", db, "-seqidlist", &list];
-    let mut cases: Vec<(Vec<String>, Option<&[u8]>, Option<&[u8]>, String)> = Vec::new();
+    let mut cases: Vec<(Vec<String>, PsiblastInputs, String)> = Vec::new();
     for name in ["in/q.faa", "./in/q.faa", "in/../in/q.faa", "in/s.faa"] {
         for rounds in [&rounds, &one_round] {
             cases.push((
                 of(&fasta_argv, rounds),
-                Some(&query),
-                Some(&subject),
+                (Some(&query), Some(&subject)),
                 name.to_string(),
             ));
         }
@@ -1233,8 +1235,7 @@ fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
     let conf_argv = [&fasta_argv[..], &["-conffile", &conffile]].concat();
     cases.push((
         of(&conf_argv, &rounds),
-        Some(&query),
-        Some(&subject),
+        (Some(&query), Some(&subject)),
         conffile.clone(),
     ));
     // A subject that the alignment finds: one of its own sequences.
@@ -1251,15 +1252,14 @@ fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
     ] {
         cases.push((
             of(&[&[option, name][..], &subjects].concat(), &rounds),
-            None,
-            Some(subject),
+            (None, Some(subject)),
             name.clone(),
         ));
     }
     for name in database.iter().chain([&list]) {
-        cases.push((of(&db_argv, &rounds), Some(&db_query), None, name.clone()));
+        cases.push((of(&db_argv, &rounds), (Some(&db_query), None), name.clone()));
     }
-    for (argv, query, subject, name) in &cases {
+    for (argv, (query, subject), name) in &cases {
         for option in ["-out_pssm", "-out_ascii_pssm"] {
             let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
             let on_disk = std::fs::read(name).ok();

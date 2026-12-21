@@ -112,6 +112,13 @@ fn databases(folder: &std::path::Path) -> Vec<(&'static str, &'static str, Strin
         ),
         ("two nucleotide names", "nucl", two("nz_n", "nz_nc"), 8, 4),
         (
+            "the two in the other order",
+            "nucl",
+            two("nz_nc", "nz_n"),
+            8,
+            4,
+        ),
+        (
             "the volumes of makeblastdb, version 4",
             "nucl",
             volumes(folder, "4"),

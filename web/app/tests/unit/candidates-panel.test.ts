@@ -409,10 +409,10 @@ describe('the files of the selected candidates', () => {
 
   it('says how the letters are written: the direction and T for U only where a sequence is of nucleotides', async () => {
     const words = async (made: ReturnType<typeof tab>) => /data-testid="extract-letters"[^>]*>([^<]*)</.exec(await made.html())?.[1];
-    const nucleotide = 'Sequences are in the direction of their records, for hits on the minus strand too. Letters are in upper case, and U of a nucleotide sequence is written as T.';
+    const nucleotide = 'Download FASTA writes the sequences in the direction of their records, for hits on the minus strand too, in upper case, with T for U.';
     expect(await words(three())).toBe(nucleotide);
     const protein = { subject: { unit: 'aa' } } as const;
-    expect(await words(tab([RUN], hsp(RUN, { rank: 0, ...protein })))).toBe('Letters are in upper case.');
+    expect(await words(tab([RUN], hsp(RUN, { rank: 0, ...protein })))).toBe('Download FASTA writes the letters in upper case.');
     expect(await words(tab([RUN], hsp(RUN, { rank: 0, ...protein }), hsp(RUN, { rank: 1 })))).toBe(nucleotide);
   });
 

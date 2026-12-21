@@ -174,11 +174,11 @@ const flankUnit = computed(() => {
   const units = new Set(chosen.value.map((candidate) => candidate[role.value].unit));
   return units.size === 1 ? [...units][0]! : 'nt or aa';
 });
-/** How the letters of the sequences are written; a file of proteins has no strands and no `U` for `T`. */
+/** How "Download FASTA" writes the letters (the gapped alignments are as the search gives them); a file of proteins has no strands and no `U`. */
 const letterWords = computed(() =>
   flankUnit.value === 'aa'
-    ? 'Letters are in upper case.'
-    : 'Sequences are in the direction of their records, for hits on the minus strand too. Letters are in upper case, and U of a nucleotide sequence is written as T.',
+    ? 'Download FASTA writes the letters in upper case.'
+    : 'Download FASTA writes the sequences in the direction of their records, for hits on the minus strand too, in upper case, with T for U.',
 );
 /** The candidates whose sequences cannot be written, and why, before a file is asked. */
 const notWritten = computed(() => sequencesNotWritten(chosen.value, role.value));

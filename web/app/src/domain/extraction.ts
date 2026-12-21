@@ -197,7 +197,7 @@ export const hspLabel = (qIdx: number, rank: number): string => `${qIdx + 1}.${r
 
 /**
  * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
- * `Query_K` or `Subject_K` as in NCBI's tabular outputs, `gnl|BL_ORD_ID|OID` in a database.
+ * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
  */
 export function recordLabel(id: string, place: Pick<ExtractionPiece, 'role' | 'position' | 'source'>): string {
   if (id !== '') return id.replace(/\p{Cc}/gu, ' ');

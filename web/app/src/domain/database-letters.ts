@@ -3,7 +3,8 @@
 // own tool. No entry names a sequence by its OID in every database (`gnl|BL_ORD_ID|n` finds nothing in a version 5 one,
 // NCBI BLAST+ 2.17.0), so each sequence gets a small alias file that has it alone (`databaseAliases`), and one -db names
 // several of them. Here are the runs of blastdbcmd that some intervals need, its words, and the reading of its standard
-// output, of which every line must say the OID and the length that were asked for.
+// output, of which every line must say the OID and the length that were asked for. A line does not tell a protein's stops from
+// its gaps, which its FASTA does (`withStopsAndGaps`).
 import { intervalLength, intervalText, type Interval } from './coordinates';
 import { seqdbNameList } from './list-flags';
 import type { DatabaseSnapshot } from './run';
@@ -110,19 +111,23 @@ export function databaseAliases(database: Pick<DatabaseSnapshot, 'name' | 'kind'
 
 /**
  * blastdbcmd's argv for a run on its alias files: a line for each sequence with its OID in the database, its whole length
- * and its letters. -dbtype is said, since a folder can hold a protein and a nucleotide database of one name.
+ * and its letters (`lines`), or its FASTA, whose letters are on one line (`fasta`). -dbtype is said, since a folder can hold
+ * a protein and a nucleotide database of one name.
  */
-export function databaseLettersArgv(database: Pick<DatabaseSnapshot, 'kind'>, run: DatabaseRun, prefix: string): readonly string[] {
+export function databaseLettersArgv(database: Pick<DatabaseSnapshot, 'kind'>, run: DatabaseRun, prefix: string, form: 'lines' | 'fasta' = 'lines'): readonly string[] {
   return [
     ...['blastdbcmd', '-db', seqdbNameList('-db', run.sequences.map(({ oid }) => `${prefix}${oid}`))],
     ...['-dbtype', database.kind === 'protein' ? 'prot' : 'nucl', '-entry', 'all'],
     ...(run.range === undefined ? [] : ['-range', intervalText(run.range)]),
-    ...['-outfmt', '%o %l %s'],
+    ...(form === 'lines' ? ['-outfmt', '%o %l %s'] : ['-outfmt', '%f', '-line_length', String(Math.max(...run.sequences.map(({ length }) => givenLetters(run, length))))]),
   ];
 }
 
 const encoder = new TextEncoder();
 const LF = 0x0a;
+/** What a line has for a stop and for a gap of a protein: `%s` writes IUPACaa, which has no letter for either; FASTA has `*` and `-`. */
+const NO_LETTER = 0xff;
+const [STOP, GAP, DEFLINE] = encoder.encode('*->');
 export const NOT_THE_DATABASE = 'the database is not the one that was searched';
 
 const lineHead = ({ oid, length }: { readonly oid: number; readonly length: number }): string => `${oid} ${length} `;
@@ -162,4 +167,35 @@ export function databaseLetters(run: DatabaseRun, output: Uint8Array): readonly 
     const start = starts.get(oid)! - first;
     return output.slice(start + interval.from, start + interval.to + 1);
   });
+}
+
+/** Whether letters of a run have a stop or a gap that its lines do not tell (`withStopsAndGaps`). */
+export const hasStopOrGap = (letters: readonly Uint8Array[]): boolean => letters.some((part) => part.includes(NO_LETTER));
+
+/**
+ * The standard output of a run's blastdbcmd (`lines`, which `databaseLetters` has read) with the stops and the gaps that the
+ * `fasta` of the same run gives. Throws where the two are not the same letters otherwise.
+ */
+export function withStopsAndGaps(run: DatabaseRun, lines: Uint8Array, fasta: Uint8Array): Uint8Array {
+  const whole = lines.slice();
+  let line = 0;
+  let at = 0;
+  for (const sequence of run.sequences) {
+    const first = line + lineHead(sequence).length;
+    const count = givenLetters(run, sequence.length);
+    const start = fasta.indexOf(LF, at) + 1;
+    let same = fasta[at] === DEFLINE && start > 0 && fasta[start + count] === LF;
+    for (let i = 0; same && i < count; i++) {
+      const letter = fasta[start + i]!;
+      if (lines[first + i] === NO_LETTER) {
+        same = letter === STOP || letter === GAP;
+        whole[first + i] = letter;
+      } else same = letter === lines[first + i];
+    }
+    if (!same) throw new Error(`blastdbcmd gave other letters in the FASTA of the sequence of OID ${sequence.oid}: ${NOT_THE_DATABASE}`);
+    line = first + count + 1;
+    at = start + count + 1;
+  }
+  if (at !== fasta.length) throw new Error(`blastdbcmd gave more than the sequences asked for: ${NOT_THE_DATABASE}`);
+  return whole;
 }

@@ -1,6 +1,7 @@
 // The visit counter (web/visit/worker.ts) with a fake `fetch`. This import also puts the Worker under the type check.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import worker, { handleVisit, MEASUREMENT_PROTOCOL_URL, type VisitEnv } from '../../../visit/worker';
+import worker, * as workerModule from '../../../visit/worker';
+import type { VisitEnv } from '../../../visit/worker';
 import { visitBody } from '../../src/domain/analytics';
 
 const SITE = 'https://losat.example';
@@ -10,19 +11,26 @@ const SECRETS: VisitEnv = { GA4_MEASUREMENT_ID: 'G-TEST000000', GA4_API_SECRET: 
 
 interface Call {
   readonly response: Response;
+  /** What the Worker sent, to the fake `fetch`. */
   readonly forwarded: Request[];
+  /** What the Worker left to be done after its answer. */
+  readonly pending: Promise<unknown>[];
 }
 
-async function call(init: RequestInit, env: VisitEnv = SECRETS, path = '/api/visit'): Promise<Call> {
+/** The Worker's answer to a request of the site; `send` answers what the Worker sends. */
+async function call(
+  init: RequestInit,
+  { env = SECRETS, path = '/api/visit', send = async () => new Response(null, { status: 204 }) }: { env?: VisitEnv; path?: string; send?: () => Promise<Response> } = {},
+): Promise<Call> {
   const forwarded: Request[] = [];
   const pending: Promise<unknown>[] = [];
-  const request = new Request(`${SITE}${path}`, init);
-  const response = await handleVisit(request, env, { waitUntil: (promise) => pending.push(promise) }, async (outgoing) => {
+  vi.stubGlobal('fetch', (outgoing: Request) => {
     forwarded.push(outgoing);
-    return new Response(null, { status: 204 });
+    return send();
   });
+  const response = await worker.fetch(new Request(`${SITE}${path}`, init), env, { waitUntil: (promise) => pending.push(promise) });
   await Promise.all(pending);
-  return { response, forwarded };
+  return { response, forwarded, pending };
 }
 
 const headers = (extra: Record<string, string> = {}) => ({ Origin: SITE, 'Content-Type': 'application/json', ...extra });
@@ -34,19 +42,21 @@ afterEach(() => {
 
 describe('the visit counter', () => {
   it('answers 204 to the exact event and forwards only its two IDs to the Measurement Protocol', async () => {
-    const { response, forwarded } = await call(
+    const { response, forwarded, pending } = await call(
       post(visitBody(RELEASE, CLIENT), { Cookie: 'a=b', Referer: `${SITE}/?q=x`, 'User-Agent': 'probe', 'CF-Connecting-IP': '192.0.2.1' }),
     );
     expect(response.status).toBe(204);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(forwarded).toHaveLength(1);
+    // The answer does not wait for Google.
+    expect(pending).toHaveLength(1);
     const outgoing = forwarded[0]!;
     expect(outgoing.method).toBe('POST');
     const url = new URL(outgoing.url);
-    expect(`${url.origin}${url.pathname}`).toBe(MEASUREMENT_PROTOCOL_URL);
+    expect(`${url.origin}${url.pathname}`).toBe('https://www.google-analytics.com/mp/collect');
     expect(Object.fromEntries(url.searchParams)).toEqual({ measurement_id: 'G-TEST000000', api_secret: 'test-secret' });
-    // Nothing of the visitor's request: only the content type.
-    expect([...outgoing.headers.keys()]).toEqual(['content-type']);
+    // Nothing of the visitor's request: the content type, and the Worker's address in place of the visitor's.
+    expect(Object.fromEntries(outgoing.headers)).toEqual({ 'cf-connecting-ip': '2a06:98c0:3600::103', 'content-type': 'application/json' });
     expect(await outgoing.json()).toEqual({
       client_id: CLIENT,
       non_personalized_ads: true,
@@ -62,7 +72,7 @@ describe('the visit counter', () => {
 
   it('forwards nothing without both secrets, and still answers 204', async () => {
     for (const env of [{}, { GA4_MEASUREMENT_ID: 'G-TEST000000' }, { GA4_API_SECRET: 'test-secret' }, { GA4_MEASUREMENT_ID: '', GA4_API_SECRET: '' }]) {
-      const { response, forwarded } = await call(post(visitBody(RELEASE, CLIENT)), env);
+      const { response, forwarded } = await call(post(visitBody(RELEASE, CLIENT)), { env });
       expect(response.status, JSON.stringify(env)).toBe(204);
       expect(forwarded).toEqual([]);
     }
@@ -109,40 +119,29 @@ describe('the visit counter', () => {
   });
 
   it('a failing Measurement Protocol request changes nothing for the page', async () => {
-    const request = new Request(`${SITE}/api/visit`, post(visitBody(RELEASE, CLIENT)));
-    const pending: Promise<unknown>[] = [];
-    const response = await handleVisit(request, SECRETS, { waitUntil: (promise) => pending.push(promise) }, () => Promise.reject(new Error('down')));
+    const { response, forwarded, pending } = await call(post(visitBody(RELEASE, CLIENT)), { send: () => Promise.reject(new Error('down')) });
     expect(response.status).toBe(204);
+    expect(forwarded).toHaveLength(1);
     await expect(Promise.all(pending)).resolves.toEqual([undefined]);
   });
 
   it('answers 404 to any other path, and forwards nothing', async () => {
     for (const path of ['/', '/api/visit/', '/api/visits', '/api/other', '/release.json']) {
-      const { response, forwarded } = await call(post(visitBody(RELEASE, CLIENT)), SECRETS, path);
+      const { response, forwarded } = await call(post(visitBody(RELEASE, CLIENT)), { path });
       expect(response.status, path).toBe(404);
       expect(forwarded, path).toEqual([]);
     }
   });
 
   it('reads the event, whatever the query of its URL', async () => {
-    const { response, forwarded } = await call(post(visitBody(RELEASE, CLIENT)), SECRETS, '/api/visit?x=1');
+    const { response, forwarded } = await call(post(visitBody(RELEASE, CLIENT)), { path: '/api/visit?x=1' });
     expect(response.status).toBe(204);
-    expect(forwarded.map((outgoing) => outgoing.url)).toEqual([`${MEASUREMENT_PROTOCOL_URL}?measurement_id=G-TEST000000&api_secret=test-secret`]);
+    expect(forwarded.map((outgoing) => outgoing.url)).toEqual(['https://www.google-analytics.com/mp/collect?measurement_id=G-TEST000000&api_secret=test-secret']);
   });
 
-  it('is the Worker, which sends with `fetch` and waits for it after the answer', async () => {
-    const sent: Request[] = [];
-    vi.stubGlobal('fetch', async (outgoing: Request) => {
-      sent.push(outgoing);
-      return new Response(null, { status: 204 });
-    });
-    const pending: Promise<unknown>[] = [];
-    const response = await worker.fetch(new Request(`${SITE}/api/visit`, post(visitBody(RELEASE, CLIENT))), SECRETS, {
-      waitUntil: (promise) => pending.push(promise),
-    });
-    expect(response.status).toBe(204);
-    expect(pending).toHaveLength(1);
-    await Promise.all(pending);
-    expect(sent.map((outgoing) => new URL(outgoing.url).origin)).toEqual(['https://www.google-analytics.com']);
+  // Cloudflare takes every export of a Worker's module for a handler; the runtime refused to start this Worker while the
+  // module exported a string ("Incorrect type for map entry ...").
+  it('has no export but its handler', () => {
+    expect(Object.keys(workerModule)).toEqual(['default']);
   });
 });

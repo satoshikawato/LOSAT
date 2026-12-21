@@ -7,6 +7,9 @@
 // nothing of the visitor's request: no header, address, cookie or referrer. It keeps and logs nothing. Without the two
 // secrets, which the maintainer sets in Cloudflare and never in the repository, it forwards nothing and still answers 204;
 // wrangler.json does not declare them, because a declared secret that is not set stops a deployment.
+//
+// The default export must stay the only one: Cloudflare takes every export of this module for a handler, and the Worker does
+// not start with one that is a string.
 import { parseVisitBody, VISIT_BODY_MAX_BYTES, VISIT_PATH, type VisitEvent } from '../app/src/domain/analytics.ts';
 
 /** The Worker's secrets; both are needed to forward. */
@@ -20,7 +23,14 @@ export interface VisitContext {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-export const MEASUREMENT_PROTOCOL_URL = 'https://www.google-analytics.com/mp/collect';
+const MEASUREMENT_PROTOCOL_URL = 'https://www.google-analytics.com/mp/collect';
+
+/**
+ * The address that Cloudflare itself gives for a Worker in place of a visitor's (its documentation of HTTP headers,
+ * "CF-Connecting-IP in Worker subrequests"). That page does not say what a host outside Cloudflare gets in this header when
+ * the Worker does not set it, only that the Worker can; so the Worker sets it, and Google never gets the visitor's address.
+ */
+const WORKER_ADDRESS = '2a06:98c0:3600::103';
 
 /** The headers of every answer (the site's `_headers` does not reach them): never cached, readable only by the site itself. */
 const HEADERS = {
@@ -64,11 +74,11 @@ async function readBody(request: Request): Promise<string | undefined> {
 }
 
 /** The Measurement Protocol request of an event: its IDs, and nothing of the visitor's request. */
-export function measurementRequest(event: VisitEvent, measurementId: string, apiSecret: string): Request {
+function measurementRequest(event: VisitEvent, measurementId: string, apiSecret: string): Request {
   const query = new URLSearchParams({ measurement_id: measurementId, api_secret: apiSecret });
   return new Request(`${MEASUREMENT_PROTOCOL_URL}?${query}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': WORKER_ADDRESS },
     body: JSON.stringify({
       client_id: event.client,
       non_personalized_ads: true,
@@ -77,13 +87,8 @@ export function measurementRequest(event: VisitEvent, measurementId: string, api
   });
 }
 
-/** Checks a request and forwards its event; `send` is `fetch` (tests give a fake). */
-export async function handleVisit(
-  request: Request,
-  env: VisitEnv,
-  context: VisitContext,
-  send: (request: Request) => Promise<unknown>,
-): Promise<Response> {
+/** Checks a request and forwards its event. */
+async function handleVisit(request: Request, env: VisitEnv, context: VisitContext): Promise<Response> {
   const { origin, pathname } = new URL(request.url);
   if (pathname !== VISIT_PATH) return answer(404);
   if (request.method !== 'POST') return answer(405, { Allow: 'POST' });
@@ -96,7 +101,7 @@ export async function handleVisit(
   if (measurementId !== '' && apiSecret !== '') {
     // After the answer; a failure is dropped (no retry, no report).
     context.waitUntil(
-      send(measurementRequest(event, measurementId, apiSecret)).then(
+      fetch(measurementRequest(event, measurementId, apiSecret)).then(
         () => undefined,
         () => undefined,
       ),
@@ -105,8 +110,4 @@ export async function handleVisit(
   return answer(204);
 }
 
-export default {
-  fetch(request: Request, env: VisitEnv, context: VisitContext): Promise<Response> {
-    return handleVisit(request, env, context, (outgoing) => fetch(outgoing));
-  },
-};
+export default { fetch: handleVisit };

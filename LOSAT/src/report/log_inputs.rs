@@ -668,8 +668,8 @@ pub(crate) fn tool_read_files<S: AsRef<OsStr> + Clone>(
 /// none (`FileReceiver::read_files` and `output_read_files`), for a program that opens `-out`
 /// before its inputs (blastdbcmd). The command line's check of `-logfile` decides both
 /// ([`matches_any_input`]); the registry files, read before `-out` is opened, count for `-logfile`
-/// alone. A file that the walk of a directory would find ([`DirWalk::finds`]) counts too: the
-/// command line's run lists the database that it is.
+/// alone. A file that the walk of a directory would find ([`DirWalk::lists_one_of`]) counts too:
+/// the command line's run lists the database that it is.
 pub(crate) fn outputs_read_back<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],
@@ -698,7 +698,10 @@ pub(crate) fn outputs_read_back<S: AsRef<OsStr> + Clone>(
         let candidates: Vec<LogTarget> = paths.iter().cloned().map(LogTarget::new).collect();
         let reads = !candidates.is_empty()
             && (matches_any_input(program, &candidates, inputs, &start, &mut None)
-                || inputs.walk.as_ref().is_some_and(|walk| walk.finds(&paths)));
+                || inputs
+                    .walk
+                    .as_ref()
+                    .is_some_and(|walk| walk.lists_one_of(&paths)));
         reads
             .then(|| name.as_encoded_bytes().to_vec())
             .into_iter()
@@ -1018,7 +1021,7 @@ fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
 impl DirWalk {
     /// Whether the walk finds a database of one of the files `created`, which the run makes before
     /// it.
-    fn finds(&self, created: &[PathBuf]) -> bool {
+    fn lists_one_of(&self, created: &[PathBuf]) -> bool {
         let found = find(&self.dir, &self.dbtype, self.recursive, created);
         found.walk(false, created).dbs.len() > found.walk(false, &[]).dbs.len()
     }

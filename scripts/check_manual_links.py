@@ -298,7 +298,7 @@ def _table_rows(lines: list[tuple[int, str]], quote_markers: re.Pattern[str]) ->
                     found.add(row_number)
                     last = row_number
                     k += 1
-                # Read the last line again: it can be the header of a deeper table. The table
+                # Read the last line again: it can be the header of the next table. The table
                 # took two lines or more, so the scan still moves on.
                 k -= 1
                 continue

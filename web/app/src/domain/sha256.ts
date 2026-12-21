@@ -15,6 +15,13 @@ const K = new Int32Array([
 
 const INITIAL = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 
+/**
+ * The bytes that one call of `blocks` takes at most (1,024 blocks). Chromium's engine compiles a function at full speed only
+ * after it has been called a number of times: a part of 8 MiB in one call left a new worker's hash at a third of its speed
+ * for the first eight parts, about 0.4 s more for each download of 800 MB (S15B32). Firefox is the same either way.
+ */
+const SLICE = 64 * 1024;
+
 /** The SHA-256 of the bytes given to `update`, in their order. */
 export class Sha256 {
   private readonly h = new Int32Array(INITIAL);
@@ -61,7 +68,7 @@ export class Sha256 {
       this.restLength = 0;
     }
     const whole = at + ((bytes.length - at) & ~63);
-    this.blocks(bytes, at, whole);
+    for (let from = at; from < whole; from += SLICE) this.blocks(bytes, from, Math.min(from + SLICE, whole));
     this.rest.set(bytes.subarray(whole), 0);
     this.restLength = bytes.length - whole;
     return this;

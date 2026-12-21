@@ -39,6 +39,13 @@ describe('Sha256', () => {
     },
   );
 
+  // A part longer than one call of the rounds takes (64 KiB), after bytes that left a block unfinished.
+  it('gives the SHA-256 of a part of several 64 KiB slices that comes after an unfinished block', () => {
+    const bytes = bytesOf(37 + 3 * 65_536 + 1_000, 21);
+    const hash = new Sha256().update(bytes.subarray(0, 37)).update(bytes.subarray(37));
+    expect(hash.digest()).toBe(expected(bytes));
+  });
+
   it('gives the same digest however the bytes are split into parts, empty parts too', () => {
     const bytes = bytesOf(100_003, 5);
     for (const [largest, seed] of [[1, 1], [63, 2], [65, 3], [1000, 4], [70_000, 5]] as const) {

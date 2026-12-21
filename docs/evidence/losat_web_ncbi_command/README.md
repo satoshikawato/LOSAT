@@ -22,14 +22,17 @@ second line of `results.tsv`): 38 commands of 19 searches, 0 unexpected.
   results in files (`-outfmt 13 -out`), WindowMasker counts by file and by taxonomy ID, taxonomy ID lists, a database in a
   folder with a space on `BLASTDB`, a PSSM and an MSA.
 - `tblastn -db_gencode 4` and `tblastx -db_gencode 5` with a local subject: BLAST+ accepts both commands and gives other lines.
-  This is the approved difference of [PD-TBLASTX-LOCAL-SUBJECT-GENCODE](../../product_decisions/PD-TBLASTX-LOCAL-SUBJECT-GENCODE.md),
+  These are the approved differences of [PD-TLOSAN-LOCAL-GENCODE-32](../../product_decisions/PD-TLOSAN-LOCAL-GENCODE-32.md)
+  (TBLASTN) and [PD-TBLASTX-LOCAL-SUBJECT-GENCODE](../../product_decisions/PD-TBLASTX-LOCAL-SUBJECT-GENCODE.md) (TBLASTX),
   which the run's difference line already names.
 - `tblastn -db_gencode 32`: BLAST+ refuses it, as the page expects (below), and LOSAT searches.
 
 What the page says beside the command, and why
 
 - BLAST+ does not read compressed files, which LOSAT does: the command has the name of the decompressed file, and one sentence
-  names the file to decompress.
+  names the file to decompress and the name to decompress it to (`zstd -d Q.FA.ZST` does not know the suffix, `bunzip2 Q.FA.BZ2`
+  writes `Q.FA.BZ2.out`). Where that name is the other input's (`x.fa.gz` and `x.fa`), the file gets another one (`x_1.fa`):
+  under one name, BLAST+ would search one of the two files twice.
 - `tblastn -db_gencode 32` ([PD-TLOSAN-LOCAL-GENCODE-32](../../product_decisions/PD-TLOSAN-LOCAL-GENCODE-32.md)): BLAST+ ends
   with an argument error, so there is no command.
 - `-window_masker_taxid <n>`: BLAST+ and LOSAT read `<n>/wmasker.obinary` in the folder of `WINDOW_MASKER_PATH`, or in the

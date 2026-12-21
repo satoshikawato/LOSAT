@@ -2399,7 +2399,7 @@ pre.subject-heading {
   gap: 4px 16px;
 }
 
-/* The Range that is moved to stops at its block's upper line (AlignmentsView.vue, reveal). */
+/* The label of the Range that is moved to stops 8 px below the window's edge, inside its own block (AlignmentsView.vue, reveal). */
 .range-label {
   margin: 0;
   font-size: 0.95em;

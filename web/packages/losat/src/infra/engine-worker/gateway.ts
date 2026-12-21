@@ -647,6 +647,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       active.tool?.frame(event.frame);
       return;
     }
+    if (event.type === 'tool-directory-file') {
+      active.tool?.directoryFrame(event.frame);
+      return;
+    }
     if (event.type === 'tool-input-read') {
       active.input?.onRead(event.percent);
       return;

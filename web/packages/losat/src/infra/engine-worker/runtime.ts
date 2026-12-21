@@ -27,7 +27,7 @@ import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase
 import { DIAGNOSTICS_STREAM, isStoredOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { StoredOutput } from '../../domain/output-format.js';
-import { ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
+import { type DirectoryFrame, ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import {
   discardSignal,
   DISCARD_STREAM,
@@ -88,6 +88,8 @@ export interface RuntimeOptions {
 export interface ToolPosts {
   chunk(stream: 'stdout' | 'stderr', bytes: Uint8Array): void;
   file(frame: ToolFrame): void;
+  /** A frame of a file that the run writes in its directory, posted while the run goes on (run-directory.ts). */
+  directory(frame: DirectoryFrame): void;
   /** A new whole percent of the input that the run has read (`WorkerTool.input`). */
   inputRead(percent: number): void;
 }
@@ -214,8 +216,9 @@ export class EngineRuntime {
    * `request.files` makes (as a search of -db has it), and gives its standard output, standard error and the frames of its
    * files to `posts` as the engine emits them: nothing of them is held here (D-WW3-6). The directory is writable for the
    * run (version 17; line NP WW4b1, D-WW4b-1, 2026-11-27): the files that the tool writes with the command line's file
-   * calls (makeblastdb's database) are held in it, and those that the run left there go to `posts` after the engine's
-   * call, by name in byte order, as frames of files numbered after those of stream 12, each chunk given up as it goes.
+   * calls (makeblastdb's database) go to `posts` as frames numbered apart from those of stream 12: the bytes of a large
+   * file while the run writes them, and, after the engine's call, the rest of the files that the run left there with
+   * their names, by name in byte order (run-directory.ts).
    * The instance's retained subject and counts file are released first, so that the memory and the names of the instance
    * are the tool's, and the files go back to nothing after the run. Resolves with the exit status, which the engine
    * returns for every status; an error is the engine's (a name that is not a tool) or a stop of the instance, which the
@@ -232,32 +235,18 @@ export class EngineRuntime {
         writable: true,
         ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
         ...(request.input === undefined ? {} : { share: new InputShare(files, request.input, (percent) => posts.inputRead(percent)) }),
+        give: (frame) => posts.directory(frame),
       });
       // The engine's standard error of this run only, for a stop message.
       loaded.instance.wasi.clear();
       const linearBytesBefore = abi.memoryBytes();
-      let nextFile = 0;
       phase('running');
       const status = abi.tool(request.argv, {
         stdout: (bytes) => posts.chunk('stdout', bytes.slice()),
         stderr: (bytes) => posts.chunk('stderr', bytes.slice()),
-        file: (frame) => {
-          nextFile = Math.max(nextFile, frame.number + 1);
-          posts.file(ownedFrame(frame));
-        },
+        file: (frame) => posts.file(ownedFrame(frame)),
       });
-      for (const file of loaded.directory.takeWritten()) {
-        const number = nextFile++;
-        posts.file({ number, kind: 'begin', name: file.name });
-        let offset = 0;
-        for (const bytes of file.pieces()) {
-          // The post transfers the chunk's buffer, which leaves `bytes` empty: its length is read first.
-          const length = bytes.length;
-          posts.file({ number, kind: 'bytes', offset, bytes });
-          offset += length;
-        }
-        posts.file({ number, kind: 'end' });
-      }
+      loaded.directory.giveWritten();
       loaded.runs++;
       return {
         status,

@@ -12,7 +12,8 @@ import { join } from 'node:path';
 import { expect, type BrowserContext, type JSHandle, type Page } from '@playwright/test';
 import type { ReleaseState, ReleaseUpdates } from '../../src/application/release';
 import { isNamedByContent, type Release, type ReleaseFile } from '../../src/domain/release';
-import { PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-worker/release-caches';
+import { OPENING_MS } from '../../src/infra/browser/release-store';
+import { newPin, PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-worker/release-caches';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { navigate, reload } from './support/navigate';
 import { checked, chooseRun, described, openToolTab, paste, program, showOutput, submit, waitStatus } from './support/search';
@@ -97,6 +98,16 @@ const kept = (page: Page) =>
     }
     return all;
   });
+
+/** As if the pin had changed OPENING_MS ago: from then on a page start deletes the releases that no tab uses. */
+async function afterOpeningTime(page: Page): Promise<void> {
+  const id = (await pinned(page))!;
+  const { headers } = newPin({ id, at: Date.now() - OPENING_MS });
+  await page.evaluate(
+    async ([cacheName, path, id, headers]) => (await caches.open(cacheName)).put(path, new Response(id, { headers })),
+    [PIN_CACHE, PIN_PATH, id, Object.fromEntries(headers)] as const,
+  );
+}
 
 const keptCaches = (page: Page) => page.evaluate(async () => (await caches.keys()).sort());
 
@@ -271,12 +282,14 @@ test('another release on the site changes nothing until the user updates, which 
   // Only the new files were downloaded, each once.
   const wanted = newFiles(second, first).map((file) => file.path);
   expect(site.asked.filter((path) => path !== '/release.json' && path !== '/sw.js').sort()).toEqual([...wanted].sort());
-  // No tab is on the old release any more.
-  await expect.poll(() => keptCaches(tab)).toEqual([PIN_CACHE, releaseCacheName(second.id)]);
   expect((await kept(tab))[releaseCacheName(second.id)]).toMatchObject(filesOf(second));
+  // No tab is on the old release any more, but one that was opened from it may still load.
+  expect(await keptCaches(tab)).toEqual([PIN_CACHE, ...[first.id, second.id].map(releaseCacheName)].sort());
+  await afterOpeningTime(tab);
 
   await site.stop();
   await openAgain(tab);
+  await expect.poll(() => keptCaches(tab)).toEqual([PIN_CACHE, releaseCacheName(second.id)]);
   expect(await releaseOf(tab)).toBe(second.id);
   await search(tab, 1);
 });
@@ -350,8 +363,9 @@ test('two tabs of two releases both work, and the old release goes only when its
   await mask(visit, 2);
   for (const path of await scripts(old)) expect(paths(second).filter(isScript)).not.toContain(path);
   for (const path of await scripts(visit)) expect(paths(first).filter(isScript)).not.toContain(path);
-  await openAgain(await open(site, context));
-  await offlineReady(visit);
+  await afterOpeningTime(visit);
+  // A page start deletes before it finds that it is ready.
+  await offlineReady(await open(site, context));
   expect(await keptCaches(visit)).toEqual(both);
 
   await old.close();

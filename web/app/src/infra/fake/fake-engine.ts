@@ -50,6 +50,34 @@ import SEGMASKER_XMLHELP_DOC from './segmasker-xmlhelp.json';
 import WINDOWMASKER_XMLHELP_DOC from './windowmasker-xmlhelp.json';
 import { fakeReaderError, fakeRecordKeys } from './fake-fasta';
 
+/** The sequences of the database that the fake's `-db` runs search, whatever its files; an OID is a place in them. */
+const FAKE_DATABASE: readonly RecordKey[] = [
+  { id: 'db_seq_1', length: 500 },
+  { id: 'db_seq_2', length: 320 },
+];
+
+/** The letters of a sequence of FAKE_DATABASE: `FAKE` again and again, or `ACGT` of a nucleotide database, from the letter of its OID. */
+export function fakeDatabaseLetters(oid: number, protein: boolean): string {
+  const word = protein ? 'FAKE' : 'ACGT';
+  return Array.from({ length: FAKE_DATABASE[oid]!.length }, (_, at) => word[(oid + at) % word.length]).join('');
+}
+
+const batchText = async (argv: readonly string[], directory: ToolRunOptions['directory']): Promise<string> =>
+  (await directory?.find((file) => file.name === toolOptionValue(argv, '-entry_batch'))?.file.text()) ?? '';
+
+/** What the fake's blastdbcmd writes for `-entry_batch` lines `gnl|BL_ORD_ID|<oid> <from>-<to>` with `-outfmt '%l %s'`, the only ones it reads. */
+function fakeDatabaseLines(argv: readonly string[], batch: string): { readonly lines: string; readonly errors: string } {
+  let lines = '';
+  let errors = '';
+  for (const line of batch.split('\n').filter((each) => each !== '')) {
+    const [, oid, from, to] = /^gnl\|BL_ORD_ID\|(\d+) (\d+)-(\d+)$/.exec(line) ?? [];
+    const record = oid === undefined ? undefined : FAKE_DATABASE[Number(oid)];
+    if (record === undefined) errors += `Error: [blastdbcmd] Skipped ${line.split(' ')[0]}\n`;
+    else lines += `${record.length} ${fakeDatabaseLetters(Number(oid), toolOptionValue(argv, '-dbtype') === 'prot').slice(Number(from) - 1, Number(to))}\n`;
+  }
+  return { lines, errors };
+}
+
 /**
  * Each tool's `-xmlhelp`, as the engine prints it (file snapshots of tests/unit/engine-runtime.test.ts:
  * compared with the reactor when one is built, and written again with `vitest -u`).
@@ -278,6 +306,13 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       if (options.sinks?.onStderr !== undefined) await options.sinks.onStderr(bytes);
       else stderrParts.push(bytes);
     };
+    if (argv[0] === 'blastdbcmd') {
+      const { lines, errors } = fakeDatabaseLines(argv, await batchText(argv, options.directory));
+      await writeStdout(lines);
+      if (errors !== '') await writeStderr(errors);
+      return finish(errors === '' ? 0 : 1);
+    }
+
     const verdict = await this.validateTool(argv);
     if (!verdict.ok) {
       await writeStderr(`${verdict.message}\n`);
@@ -552,10 +587,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     const subjects =
       request.subject !== undefined
         ? fakeRecordKeys(request.subject.bytes, programOf(request), 'subject').slice(0, 3)
-        : [
-            { id: 'db_seq_1', length: 500 },
-            { id: 'db_seq_2', length: 320 },
-          ];
+        : FAKE_DATABASE;
     const nucleotide = { query: ['blastn', 'blastx', 'tblastx'].includes(program), subject: ['blastn', 'tblastn', 'tblastx'].includes(program) };
     const translated = { query: program === 'blastx' || program === 'tblastx', subject: program === 'tblastn' || program === 'tblastx' };
     let out0 = `${FAKE_MARKER}\nProgram: ${program}\n`;

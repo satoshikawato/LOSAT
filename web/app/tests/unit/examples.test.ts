@@ -118,14 +118,14 @@ describe('Example table', () => {
 
   it('says the terms that the sets of a mode share once', () => {
     const refseq = 'NCBI places no restrictions on the use of RefSeq (ncbi.nlm.nih.gov/home/about/policies).';
-    expect(PROGRAMS.map(({ id }) => [id, exampleTerms(id)])).toEqual([
-      ['blastn', [refseq]],
-      ['blastp', []],
-      ['blastx', []],
-      ['psiblast', []],
-      ['tblastn', [refseq]],
-      ['tblastx', [refseq]],
-    ]);
+    expect(Object.fromEntries(PROGRAMS.map(({ id }) => [id, exampleTerms(id)]))).toEqual({
+      blastn: [refseq],
+      blastp: [],
+      blastx: [],
+      psiblast: [],
+      tblastn: [refseq],
+      tblastx: [refseq],
+    });
     for (const set of EXAMPLE_SETS) expect(set.provenance, set.id).not.toContain('no restrictions');
   });
 

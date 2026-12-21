@@ -6,6 +6,7 @@
 // output texts that scroll are Tab stops, also in WebKit. WA2-AX-13: the hidden file input is not
 // a second button.
 import { expect, type Locator, type Page } from '@playwright/test';
+import { tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
@@ -38,7 +39,7 @@ async function start(page: Page): Promise<void> {
 /** Presses Tab until the element with test ID `testid` has the focus; false if it never does. */
 async function tabTo(page: Page, testid: string, most = 60): Promise<boolean> {
   for (let i = 0; i < most; i++) {
-    await page.keyboard.press('Tab');
+    await tabForward(page);
     if ((await focused(page)) === testid) return true;
   }
   return false;
@@ -128,7 +129,7 @@ test('a cancelled run is told; Cancel leaves the focus on the Results heading, a
   await expect.poll(() => told(page, 'status')).toContainEqual('Run 1 was cancelled. A cancelled run keeps no results.');
   expect((await told(page)).filter((text) => /\d:\d\d/.test(text))).toEqual([]);
   expect(await focused(page)).toBe('results-heading');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(await focused(page)).toBe('results-run');
 });
 
@@ -458,7 +459,7 @@ test('"Show all" of the Graphic Summary moves the focus to the first subject tha
   // The keyboard reaches the button, as a keyboard user's does. Firefox gives the plot :focus-visible
   // (and so tells its subject) only when the button's focus came from a key, not from focus().
   await canvas.focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(await focused(page)).toBe('graphic-show-all');
   await forget(page);
   await page.keyboard.press('Enter');

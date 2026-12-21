@@ -2308,9 +2308,10 @@ impl FileReceiver for Queries {
 }
 
 /// A PSSM file may have the name of a file that the run reads (`-query`, a list): NCBI BLAST+
-/// 2.17.0 replaces the file when it writes the PSSM, after every read of it. It is the run's file
-/// of the path, under the command line's name, whichever way the name is typed. The other files of
-/// the run still refuse such a name (`OpenFiles::create`, `RunFiles::strategy_target`).
+/// 2.17.0 removes the file and makes a new one for the PSSM, and reads what it has open on from the
+/// removed file. It is the run's file of the path, under the command line's name, whichever way the
+/// name is typed. The other files of the run still refuse such a name (`OpenFiles::create`,
+/// `RunFiles::strategy_target`).
 #[test]
 fn a_pssm_file_takes_the_name_of_a_file_that_the_run_reads() {
     let files = Queries::run_files("q.fa");

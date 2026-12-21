@@ -1203,12 +1203,14 @@ fn psiblast_run(
     (result.unwrap(), streams)
 }
 
-/// psiblast's `-out_pssm` and `-out_ascii_pssm` with the name of a file that the run reads: NCBI
-/// BLAST+ 2.17.0 has read every input when it replaces the file, so its report and its PSSM are
-/// those of the run with another name (line WPUB's probes `eng1_probe.py` and `eng1b_probe.py`:
-/// each of these inputs, exit status, standard output and error and the PSSM's bytes). LOSAT Web's
-/// run is that run too, its check of the argv accepts it, and the PSSM is the run's file (stream 8)
-/// under the command line's name; the input that the run was given stays as it is.
+/// psiblast's `-out_pssm` and `-out_ascii_pssm` with the name of a file that the run reads, but for
+/// those of its database and the taxonomy (the next test): NCBI BLAST+ 2.17.0 removes the file and
+/// makes a new one, and reads what it has open on from the removed file, so its report and its PSSM
+/// are those of the run with another name (line WPUB's probes `eng1_probe.py` and `eng1b_probe.py`:
+/// the query, the subject, `-in_pssm`, `-in_msa`, `-conffile` and an ID list; exit status, standard
+/// output and error and the PSSM's bytes). LOSAT Web's run is that run too, its check of the argv
+/// accepts it, and the PSSM is the run's file (stream 8) under the command line's name; the input
+/// that the run was given stays as it is.
 #[test]
 fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
     let folder = RunFolder::new("pssm-name");

@@ -31,7 +31,7 @@ import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
-import { settle } from './support/wait';
+import { hasSettled, settle } from './support/wait';
 
 const HUMAN = 9606;
 const LAST_MODIFIED = 'Thu, 01 Oct 2026 08:00:00 GMT';
@@ -1908,18 +1908,6 @@ describe('OpfsCountsStore', () => {
     return { start, held, answer, most: () => most, closed: () => closed };
   }
   const stateAt = (bytes: number) => new Sha256().update(COUNTS.bytes.subarray(0, bytes)).state();
-  /** Whether `promise` has settled by now. */
-  const settled = (promise: Promise<unknown>) => {
-    let done = false;
-    promise.then(
-      () => (done = true),
-      () => (done = true),
-    );
-    return async () => {
-      await settle();
-      return done;
-    };
-  };
 
   it("writes a part while the SHA-256 of the one before is taken, and gives the parts their place in meta.json in their order as their states come back", async () => {
     const opfs = new MemoryOpfs();
@@ -1933,7 +1921,7 @@ describe('OpfsCountsStore', () => {
     expect(meta()).toMatchObject({ savedBytes: 0, complete: false });
     expect(meta().hashState).toBeUndefined();
     // The second part is written while the first is hashed, and waits for the first.
-    const second = settled(store.appendCounts(token, COUNTS.bytes.slice(1000, 3000)));
+    const second = hasSettled(store.appendCounts(token, COUNTS.bytes.slice(1000, 3000)));
     expect(opfs.read(['9606', 'wmasker.obinary'])).toEqual(COUNTS.bytes.subarray(0, 3000));
     expect(hashing.held.map((part) => part.bytes)).toEqual([1000, 3000]);
     expect(await second()).toBe(false);
@@ -1947,7 +1935,7 @@ describe('OpfsCountsStore', () => {
     // A third part, and the end of the writing: Close waits for its state, and Continue goes on from it.
     await store.appendCounts(token, COUNTS.bytes.slice(3000, 4000));
     expect(meta()).toMatchObject({ savedBytes: 3000, hashState: stateAt(3000) });
-    const close = settled(store.closeCounts(token));
+    const close = hasSettled(store.closeCounts(token));
     expect(await close()).toBe(false);
     hashing.answer(4000);
     expect(await close()).toBe(true);
@@ -1955,7 +1943,7 @@ describe('OpfsCountsStore', () => {
     expect(hashing.closed()).toBe(1);
     const rest = (await store.beginCounts(HUMAN, start(4000)))!;
     await store.appendCounts(rest, COUNTS.bytes.slice(4000));
-    const finish = settled(store.finishCounts(rest));
+    const finish = hasSettled(store.finishCounts(rest));
     expect(await finish()).toBe(false);
     hashing.answer(5000);
     expect(await finish()).toBe(true);

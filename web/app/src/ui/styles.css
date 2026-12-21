@@ -543,6 +543,29 @@ input[type='radio'] {
   padding-left: 20px;
 }
 
+/* The question about usage statistics (AnalyticsChoice.vue), in the notice above the tabs and in the footer. */
+.analytics-consent {
+  margin: 8px 0;
+}
+
+.analytics-consent h2 {
+  margin: 0 0 4px;
+  font-size: 1em;
+}
+
+.analytics-consent p,
+.analytics-choice p {
+  margin: 4px 0;
+}
+
+/* Two buttons of one size. */
+.analytics-answers {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 4px 0;
+}
+
 /* One column, as NCBI's pages: the search form or the results take the width, and LOSAT's
    notes (leaving the tab, temporary storage) are a row under them (the queue's column went
    with the queue, Owner 2026-11-02). */

@@ -35,6 +35,13 @@ export function browserAnalytics(): AnalyticsPort {
       }
     },
 
+    watchChoice(changed) {
+      // Only the other tabs get this event; its key is null when the whole storage was cleared.
+      window.addEventListener('storage', ({ key }) => {
+        if (key === ANALYTICS_STORAGE_KEY || key === null) changed();
+      });
+    },
+
     async sendVisit(endpoint, body) {
       try {
         await fetch(endpoint, {

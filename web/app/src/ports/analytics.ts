@@ -12,6 +12,8 @@ export interface AnalyticsPort {
   readChoice(): AnalyticsChoice | undefined;
   /** Stores a choice, or removes it (undefined); false when storage fails. */
   writeChoice(choice: AnalyticsChoice | undefined): boolean;
+  /** Calls `changed` each time another tab of the site has stored or removed the choice. */
+  watchChoice(changed: () => void): void;
   /**
    * Posts the event's body to the same-origin `endpoint` once: no retry, no queue, no
    * credentials, no referrer. Never rejects; a failure changes nothing.

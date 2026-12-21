@@ -16,6 +16,7 @@ import {
   type Ref,
   type VNodeArrayChildren,
 } from 'vue';
+import type { Analytics } from '../application/analytics';
 import { holdsResults, type Attention } from '../application/attention';
 import { withRemedy, type Availability, type PagePart } from '../application/availability';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
@@ -30,6 +31,8 @@ import type { ReleaseUpdates } from '../application/release';
 import type { ResultsBrowser } from '../application/results';
 import type { ToolDraft } from '../application/tool-draft';
 import { useStore } from './useStore';
+import AnalyticsConsent from './AnalyticsConsent.vue';
+import AnalyticsSetting from './AnalyticsSetting.vue';
 import LiveAnnouncer from './LiveAnnouncer.vue';
 import LosatLoader from './LosatLoader.vue';
 import LosatLogo from './LosatLogo.vue';
@@ -60,6 +63,7 @@ const props = defineProps<{
   attention: Attention;
   availability: Availability;
   releases: ReleaseUpdates;
+  analytics: Analytics;
   /** The version of the engine (LOSAT/Cargo.toml). */
   version: string;
   usesFakeEngine: boolean;
@@ -270,14 +274,18 @@ async function openResults(runId: string): Promise<void> {
 }
 
 /**
- * "Dismiss" leaves the page with its notice: the focus goes to the tab shown, the next control
+ * A button that was pressed leaves the page with its notice: the focus goes to the tab shown, the next control
  * (WA2-AX-04), and not to the page's body, from where Tab would start again at the top.
  */
-async function dismissResume(): Promise<void> {
-  props.attention.dismissResume();
+async function focusAfterNotice(): Promise<void> {
   await nextTick();
   const active = document.activeElement;
   if (active === null || active === document.body || !active.isConnected) mainTabs.value?.focus();
+}
+
+function dismissResume(): Promise<void> {
+  props.attention.dismissResume();
+  return focusAfterNotice();
 }
 
 /** "Run a search" of the empty Results tab leaves with the tab: the focus goes to the Search tab (WA2-AX-04). */
@@ -494,6 +502,7 @@ onUnmounted(() => {
       @later="releases.later()"
     />
   </div>
+  <AnalyticsConsent :analytics="analytics" @answered="focusAfterNotice" />
   <!-- The tabs stay in the page's navigation landmark, which they were before they were tabs (WA2-AX-12). -->
   <nav aria-label="Main">
     <TabList ref="mainTabs" v-model="topTab" class="main-tabs" label="Main" :tabs="MAIN_TABS" />
@@ -597,6 +606,8 @@ onUnmounted(() => {
       <StorageStatus :storage="state.storage" />
     </div>
   </main>
-  <PageFooter :version="version" :release="releaseState.own" :offline="releaseState.offline" @try-again="releases.tryAgain()" />
+  <PageFooter :version="version" :release="releaseState.own" :offline="releaseState.offline" @try-again="releases.tryAgain()">
+    <AnalyticsSetting :analytics="analytics" />
+  </PageFooter>
   <LiveAnnouncer />
 </template>

@@ -3,6 +3,7 @@ import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeEngine } from 'virtual:losat-fake-engine';
 import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
 import type { EngineGateway, ToolEngine } from 'losat/ports';
+import { Analytics } from './application/analytics';
 import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
 import { Availability, SUPPORT_STATUS } from './application/availability';
@@ -20,6 +21,7 @@ import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
 import type { Downloader } from './ports/download';
 import { BrowserAccessionFetcher } from './infra/browser/accession-fetcher';
+import { browserAnalytics } from './infra/browser/analytics';
 import { browserCountsChanges } from './infra/browser/counts-changes';
 import { browserCountsLocks } from './infra/browser/counts-locks';
 import { BrowserCountsDownloader } from './infra/browser/counts-downloader';
@@ -57,6 +59,8 @@ export interface App {
   readonly availability: Availability;
   /** Use without a network, and the update to a new version of LOSAT (application/release.ts). */
   readonly releases: ReleaseUpdates;
+  /** Usage statistics after consent, in a build that measures (application/analytics.ts). */
+  readonly analytics: Analytics;
   /** True while the engine is the FakeEngine; the UI shows a warning banner. */
   readonly usesFakeEngine: boolean;
 }
@@ -223,6 +227,7 @@ export function createApp(options: AppOptions = {}): App {
     attention,
     availability,
     releases,
+    analytics: new Analytics({ port: browserAnalytics(), newClientId: () => crypto.randomUUID() }),
     usesFakeEngine: ENGINE_ASSETS === null,
   };
 }

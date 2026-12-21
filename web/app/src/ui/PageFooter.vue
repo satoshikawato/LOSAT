@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The page's footer: the version of LOSAT that this tab runs, its use without a network (requirement REQ-17), and the
-// licenses. The release's id is cut to 8 digits; a press shows it whole, as touch screens show no title.
+// licenses; the slot holds the page's settings. The release's id is cut to 8 digits; a press shows it whole, as touch
+// screens show no title.
 import { computed, nextTick, ref, watch } from 'vue';
 import type { OfflineState } from '../application/release';
 import { announce } from './announcer';
@@ -55,6 +56,7 @@ watch(
         Try again
       </button>
     </p>
+    <slot />
     <details data-testid="licenses">
       <summary>Licenses</summary>
       <ul>

@@ -1,5 +1,5 @@
-// Usage statistics: the event, the stored choice (domain/analytics.ts), and when the application sends and asks
-// (application/analytics.ts).
+// Usage statistics: the event, the stored choice (domain/analytics.ts), when the application sends and asks
+// (application/analytics.ts), and what the page shows (ui/AnalyticsConsent.vue, ui/AnalyticsSetting.vue).
 import { describe, expect, it, vi } from 'vitest';
 import { Analytics } from '../../src/application/analytics';
 import {
@@ -10,6 +10,9 @@ import {
   type AnalyticsChoice,
 } from '../../src/domain/analytics';
 import type { AnalyticsPort } from '../../src/ports/analytics';
+import AnalyticsConsent from '../../src/ui/AnalyticsConsent.vue';
+import AnalyticsSetting from '../../src/ui/AnalyticsSetting.vue';
+import { renderHtml } from './support/ssr';
 
 const RELEASE = '0123456789abcdef';
 const CLIENT = '3f2b8c1e-5d4a-4b7c-9e1f-0a2b3c4d5e6f';
@@ -68,11 +71,14 @@ interface FakePort extends AnalyticsPort {
   stored: AnalyticsChoice | undefined;
   /** Makes every write fail, as a storage that throws. */
   failWrites: boolean;
+  /** What another tab does: stores its answer, or removes the stored one. */
+  answerElsewhere(choice: AnalyticsChoice | undefined): void;
   readonly sent: { endpoint: string; body: string }[];
 }
 
 /** The port of a page that measures; it keeps the choice in memory and records the requests. */
 function fakePort(initial?: AnalyticsChoice): FakePort {
+  let changed = (): void => undefined;
   const port: FakePort = {
     endpoint: '/api/visit',
     release: RELEASE,
@@ -84,6 +90,11 @@ function fakePort(initial?: AnalyticsChoice): FakePort {
       if (port.failWrites) return false;
       port.stored = choice;
       return true;
+    },
+    watchChoice: (listener) => (changed = listener),
+    answerElsewhere: (choice) => {
+      port.stored = choice;
+      changed();
     },
     sendVisit: async (endpoint, body) => {
       port.sent.push({ endpoint, body });
@@ -106,7 +117,7 @@ describe('Analytics', () => {
       const a = analytics(port);
       a.start();
       a.allow();
-      a.change();
+      port.answerElsewhere({ consent: 'granted', client: CLIENT });
       expect(a.state.get()).toEqual({ available: false, on: false, asking: false, unsaved: false });
       expect(readChoice).not.toHaveBeenCalled();
       expect(port.sent).toEqual([]);
@@ -126,7 +137,7 @@ describe('Analytics', () => {
     }
   });
 
-  it('asks before anything is sent, and sends nothing after "Don\'t allow"', () => {
+  it('asks before anything is sent, and sends nothing after "Do not allow"', () => {
     const port = fakePort();
     const a = analytics(port);
     a.start();
@@ -150,10 +161,9 @@ describe('Analytics', () => {
     expect(a.state.get()).toEqual({ available: true, on: true, asking: false, unsaved: false });
     expect(port.stored).toEqual({ consent: 'granted', client: CLIENT });
     expect(port.sent).toEqual([{ endpoint: '/api/visit', body: visitBody(RELEASE, CLIENT) }]);
-    // "Allow" again from the reopened notice sends nothing more and keeps the client ID.
-    a.change();
-    expect(a.state.get().asking).toBe(true);
+    // "Allow" again, in the footer, sends nothing more and keeps the client ID.
     a.allow();
+    expect(port.stored).toEqual({ consent: 'granted', client: CLIENT });
     expect(port.sent).toHaveLength(1);
     const next = analytics(port);
     next.start();
@@ -169,19 +179,34 @@ describe('Analytics', () => {
     const a = analytics(port);
     a.start();
     expect(port.sent).toHaveLength(1);
-    a.change();
     a.deny();
     expect(port.stored).toEqual({ consent: 'denied' });
-    expect(a.state.get().on).toBe(false);
+    expect(a.state.get()).toEqual({ available: true, on: false, asking: false, unsaved: false });
     const second = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
     const next = analytics(port, second);
     next.start();
     expect(port.sent).toHaveLength(1);
-    next.change();
     next.allow();
     expect(port.stored).toEqual({ consent: 'granted', client: second });
     expect(port.sent).toHaveLength(2);
     expect(port.sent[1]!.body).toBe(visitBody(RELEASE, second));
+  });
+
+  it('follows the answer given in another tab, and sends nothing for it', () => {
+    const port = fakePort();
+    const a = analytics(port, '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d');
+    a.start();
+    port.answerElsewhere({ consent: 'granted', client: CLIENT });
+    expect(a.state.get()).toEqual({ available: true, on: true, asking: false, unsaved: false });
+    // The visitor stays one: no second client ID.
+    a.allow();
+    expect(port.stored).toEqual({ consent: 'granted', client: CLIENT });
+    port.answerElsewhere({ consent: 'denied' });
+    expect(a.state.get()).toEqual({ available: true, on: false, asking: false, unsaved: false });
+    // The site's data was cleared.
+    port.answerElsewhere(undefined);
+    expect(a.state.get().asking).toBe(true);
+    expect(port.sent).toEqual([]);
   });
 
   it('when storage fails, sends nothing, says so, and asks again next visit', () => {
@@ -192,12 +217,50 @@ describe('Analytics', () => {
     a.allow();
     expect(a.state.get()).toEqual({ available: true, on: false, asking: false, unsaved: true });
     expect(port.sent).toEqual([]);
-    a.change();
     a.deny();
     expect(a.state.get()).toEqual({ available: true, on: false, asking: false, unsaved: true });
     const next = analytics(port);
     next.start();
     expect(next.state.get().asking).toBe(true);
     expect(port.sent).toEqual([]);
+  });
+});
+
+describe('the page', () => {
+  /** The words of the notice and of the footer's line, one after the other, without tags. */
+  async function shown(a: Analytics): Promise<{ notice: string; setting: string }> {
+    const words = async (component: typeof AnalyticsConsent | typeof AnalyticsSetting) =>
+      (await renderHtml(component, { analytics: a })).replace(/<!--.*?-->/gs, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    return { notice: await words(AnalyticsConsent), setting: await words(AnalyticsSetting) };
+  }
+
+  it('shows nothing in a build that does not measure', async () => {
+    const port = fakePort({ consent: 'granted', client: CLIENT });
+    port.endpoint = undefined;
+    const a = analytics(port);
+    a.start();
+    expect(await shown(a)).toEqual({ notice: '', setting: '' });
+  });
+
+  it('asks in the notice until there is an answer, and then in the footer, which says it', async () => {
+    const port = fakePort();
+    const a = analytics(port);
+    a.start();
+    const question =
+      'May LOSAT count your visits? If you allow it, each time you open this page it sends three things through this site to Google Analytics: that the page was opened, its version, and a random number that this browser keeps, so that your visits count as those of one visitor. Your inputs, your results and the names of your files are never part of it. Allow Do not allow';
+    expect(await shown(a)).toEqual({
+      notice: `Usage statistics ${question} You can change your answer at any time at the bottom of this page.`,
+      setting: '',
+    });
+    a.allow();
+    expect(await shown(a)).toEqual({ notice: '', setting: `Usage statistics: on ${question}` });
+    a.deny();
+    expect(await shown(a)).toEqual({ notice: '', setting: `Usage statistics: off ${question}` });
+    port.failWrites = true;
+    a.allow();
+    expect(await shown(a)).toEqual({
+      notice: '',
+      setting: `Usage statistics: off. This browser could not keep your answer, so LOSAT will ask again at your next visit. ${question}`,
+    });
   });
 });

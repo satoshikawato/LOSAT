@@ -7,8 +7,10 @@ import { createApp as createVueApp } from 'vue';
 import AppView from './ui/AppView.vue';
 import { createApp } from './composition';
 
-const { coordinator, draft, toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft, examples, counts, subjectDatabase, results, attention, availability, releases, usesFakeEngine } =
+const { coordinator, draft, toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft, examples, counts, subjectDatabase, results, attention, availability, releases, analytics, usesFakeEngine } =
   createApp();
+// Before the page is drawn, so that its notice is there from the first paint and moves nothing.
+analytics.start();
 createVueApp(AppView, {
   coordinator,
   draft,
@@ -23,6 +25,7 @@ createVueApp(AppView, {
   attention,
   availability,
   releases,
+  analytics,
   version: __LOSAT_VERSION__,
   usesFakeEngine,
 }).mount('#app');

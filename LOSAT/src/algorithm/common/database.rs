@@ -1024,10 +1024,10 @@ impl XChecked {
 /// error of the read), so the search fails the query batch that the copy would fail, with the same
 /// text. Of several defects the check names the first in the order of the scan; the copy took the
 /// lengths of a block after the scan's checks of the excluded OIDs that follow it. The other
-/// sequences' bytes are read once, by the threads that search them: an error of the system in the
+/// sequences' bytes are read only by the threads that search them: an error of the system in the
 /// middle of a file, which this check does not see, is met there (`x_db_stream::XReadError`; a file
-/// that cannot be read at all fails where it is opened), and a later volume's defect that the check
-/// sees comes before it. The ambiguity data are not decoded either, as NCBI
+/// that cannot be read at all fails where it is opened), unless the check sees a defect further on,
+/// in the same volume or a later one, which is then the run's error. The ambiguity data are not decoded either, as NCBI
 /// reads them only where it fetches a sequence with hits (`AmbiguityFetch`). The lengths are summed
 /// up (`XChecked`), not kept, and the count is that of the sequences before the scan's stop, the
 /// subjects the search reads.

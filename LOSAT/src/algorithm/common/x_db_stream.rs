@@ -66,8 +66,8 @@
 //! file (a file that cannot be read at all fails where it is opened) comes in the search's read of
 //! the sequence and not in the check. In TBLASTN and TBLASTX it fails the batch that the check
 //! failed, the first one with a valid context, with the same text, the same output before it and the
-//! same exit status. Only where a later volume has a defect too (a file missing or cut), which the
-//! check sees, is that defect the run's error now, and not the system's.
+//! same exit status. Where the check sees a defect further on, in the same file or in a later volume
+//! (a file missing or cut, for example), that defect is the run's error now, and not the system's.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:374-376 (the sequence of
 //! the search is the mapped volume's bytes, not a copy)

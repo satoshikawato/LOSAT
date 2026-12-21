@@ -843,12 +843,17 @@ fn initialize_exp_num_observations(background: &[f64; 20]) -> [f64; MAX_IND_OBSE
     expno
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:3135-3175
-// The distribution of a column whose extent was set holds one count per column of the extent
-// (`_PSICalculateNormalizedSequenceWeights`), at least `halfNumColumns`, so `k` stays at 0 or
-// above. The loop's `k >= 0` stands for NCBI's `ASSERT` of the same test, which only debug builds
-// check: a release build of NCBI would read before the row there; LOSAT stops instead (not
-// reached).
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:3135-3175, 1580-1616
+// The distribution of a column that `_PSIComputeSequenceWeights` fills holds one count per
+// column of the extent (`_PSICalculateNormalizedSequenceWeights`), at least `halfNumColumns`, so
+// `k` stays at 0 or above there. A column it skips (`blast_psi_priv.c:1583-1593`: one matching
+// sequence or none) keeps a row of zeros and a `posNumParticipating` of 0, while the extent that
+// another sequence's aligned run gave it stays set (a lower-case master residue, which the MSA
+// reader leaves unaligned, under such a run: row db.ps.inmsa.r.lower.q). There NCBI's walk
+// passes `k = 0` and reads before the row (its check that `k` stays at 0 or above, :3152, is
+// compiled only into debug builds), and returns 0 whatever it reads: `MIN` with the participating count of 0 and
+// `MAX(0, indep - 1)` (:3173-3174). The loop's `k >= 0` stops LOSAT at the row's start; the
+// result is the same 0 (`0 / 0` is NaN, and `NaN < 0.0` is false).
 fn effective_observations(
     align_blk: &AlignedBlock,
     seq_weights: &SequenceWeights,

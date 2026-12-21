@@ -11,9 +11,7 @@ use crate::blastinput::app::{
     formatting_handler_check_with, options_error, output_format, parse_formatting_string,
     FormatChoice,
 };
-use crate::blastinput::report_counts::{
-    kept_hitlist_counts, report_counts_from, FormattingArgs, ReportCounts,
-};
+use crate::blastinput::report_counts::{report_counts_from, FormattingArgs, ReportCounts};
 
 use super::Options;
 
@@ -25,9 +23,8 @@ pub(crate) struct Formatting {
     pub(crate) choice: FormatChoice,
     /// The hit list size (`opt.SetHitlistSize`) and the numbers of descriptions and alignments.
     pub(crate) counts: ReportCounts,
-    /// `m_LineLength`, `m_HitsSortOption` and `m_HspsSortOption` as the handler keeps them: the
-    /// line length and the sort of the hits for the formats up to 4, the sort of the HSPs for
-    /// format 0, none when the handler kept the object's hit list size (`kept_hitlist_counts`).
+    /// `m_LineLength`, `m_HitsSortOption` and `m_HspsSortOption` as the handler leaves them for
+    /// the output format (`FormattingArgs::of_format`).
     pub(crate) formatting: FormattingArgs,
     /// `-show_gis` and `-html` (`m_ShowGis`, `m_Html`).
     pub(crate) show_gis: bool,
@@ -47,55 +44,32 @@ pub(crate) struct Formatting {
 /// formatting and its warnings.
 pub(crate) fn extract_formatting(
     options: &Options,
-    hitlist_size: usize,
+    hitlist_size: i32,
 ) -> anyhow::Result<Formatting> {
     let choice = parse_formatting_string(&options.outfmt)?;
     formatting_handler_check_with(&choice, true)?;
     let outfmt = choice.number;
-    let (show_gis, html) = (options.show_gis, options.html);
-    if let Some(counts) = kept_hitlist_counts(
-        hitlist_size,
-        outfmt,
-        options.num_descriptions.is_some(),
-        options.num_alignments.is_some(),
-    ) {
-        return Ok(Formatting {
-            choice,
-            counts,
-            formatting: FormattingArgs::default(),
-            show_gis,
-            html,
-            warnings: Vec::new(),
-        });
-    }
+    let given = FormattingArgs {
+        line_length: options.line_length,
+        sort_hits: options.sort_hits,
+        sort_hsps: options.sort_hsps,
+        hitlist_start: Some(hitlist_size),
+        counts_given: options.num_descriptions.is_some() || options.num_alignments.is_some(),
+    };
     let counts = report_counts_from(
-        hitlist_size,
+        given.hitlist_start_count(),
         outfmt,
         options.max_target_seqs,
         options.num_descriptions,
         options.num_alignments,
     );
-    let given = FormattingArgs {
-        line_length: options.line_length,
-        sort_hits: options.sort_hits,
-        sort_hsps: options.sort_hsps,
-        hitlist_start: None,
-    };
     let warnings = counts.posted_warnings(None, outfmt, options.num_descriptions.is_some(), &given);
-    let pairwise_family = outfmt <= output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES;
     Ok(Formatting {
         choice,
         counts,
-        formatting: FormattingArgs {
-            line_length: given.line_length.filter(|_| pairwise_family),
-            sort_hits: given.sort_hits.filter(|_| pairwise_family),
-            sort_hsps: given
-                .sort_hsps
-                .filter(|_| outfmt == output_format::PAIRWISE),
-            hitlist_start: None,
-        },
-        show_gis,
-        html,
+        formatting: given.of_format(outfmt),
+        show_gis: options.show_gis,
+        html: options.html,
         warnings,
     })
 }

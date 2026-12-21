@@ -5,7 +5,9 @@
 // (windowmasker/<taxid>/wmasker.obinary, docs/web/abi_v2.md §4). A directory holds the file
 // `wmasker.obinary` and `meta.json`; the body is appended to the file part by part (the file of a
 // human is 724 MB: it is never held in memory), and the meta file is rewritten after each part
-// with the bytes that are saved, which is where "Continue" starts. A writing holds the Web Lock
+// with the bytes that are saved, which is where "Continue" starts. Both files stay open from
+// `beginCounts` to the writing's end: each is opened once per writing, not once per part (in a
+// loaded Firefox an open and a close took up to 2.6 s and 1.8 s). A writing holds the Web Lock
 // `losat-web:windowmasker:<taxid>` from `beginCounts` to its end (or the tab's), so two tabs never
 // write one file. It writes with synchronous access handles, which exist only in dedicated
 // workers: it runs in the Data worker.
@@ -24,7 +26,7 @@ import {
   type SavedCountsOrigin,
 } from '../../ports/counts';
 import { isStorageFull, StorageFullError } from './block-store';
-import { ignoreNotFound, openSyncHandle, readText, removeEntry, writeAt, writeFile, type SyncAccessHandle } from './opfs-files';
+import { ignoreNotFound, openSyncHandle, readText, removeEntry, writeAt, type SyncAccessHandle } from './opfs-files';
 import type { SessionLocks } from './session';
 
 /** The OPFS directory of the saved counts. Shared by every release. */
@@ -38,11 +40,11 @@ type IterableDirectoryHandle = FileSystemDirectoryHandle & {
   entries?: () => AsyncIterableIterator<[string, FileSystemHandle]>;
 };
 
-/** A file being written: the handle, the next byte, and the lock to let go. */
+/** A file being written: its handle and the meta file's, the next byte, and the lock to let go. */
 interface Writing {
   readonly taxid: number;
-  readonly directory: FileSystemDirectoryHandle;
   readonly handle: SyncAccessHandle;
+  readonly meta: SyncAccessHandle;
   readonly start: CountsStart;
   readonly release: () => void;
   offset: number;
@@ -58,6 +60,11 @@ export class OpfsCountsStore implements CountsStore {
     private readonly now: () => number = () => Date.now(),
     /** The browser's estimate for the site (`navigator.storage.estimate`), read before a made copy is written. */
     private readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>,
+    /**
+     * Whether the working session keeps its data here (saved-store.ts, `kept`): a look-up can come before the session's
+     * check of the storage, and deletes an interrupted made copy only once this is true.
+     */
+    private readonly kept: Promise<boolean> = Promise.resolve(true),
   ) {}
 
   async readCounts(taxid: number): Promise<SavedCounts | undefined> {
@@ -70,9 +77,11 @@ export class OpfsCountsStore implements CountsStore {
     }
     let copy = await readCopy(directory, taxid);
     if (copy === undefined) return undefined;
-    // An interrupted made copy cannot be continued: delete it once no writer holds the ID's lock.
+    // An interrupted made copy cannot be continued: delete it once no writer holds the ID's lock, and once the session
+    // keeps its data here: a session that falls back to memory deletes nothing (saved-store.ts).
     const incompleteMade = (entry: CountsCopy): boolean => entry.made !== undefined && !entry.complete;
     if (incompleteMade(copy)) {
+      if (!(await this.kept)) return undefined;
       let release: (() => void) | undefined;
       try {
         release = await this.acquire(taxid, true);
@@ -135,6 +144,7 @@ export class OpfsCountsStore implements CountsStore {
   async beginCounts(taxid: number, start: CountsStart): Promise<string> {
     const release = await this.acquire(taxid);
     let handle: SyncAccessHandle | undefined;
+    let meta: SyncAccessHandle | undefined;
     try {
       let directory: FileSystemDirectoryHandle;
       if (start.made !== undefined) {
@@ -170,18 +180,18 @@ export class OpfsCountsStore implements CountsStore {
           }
         }
       }
+      meta = await openSyncHandle(directory, META_NAME);
       if (start.made !== undefined || start.from === 0) {
         // Meta first: a copy that is begun again is never read as the whole file of before.
-        await writeMeta(directory, metaOf(taxid, start, 0, false, this.now()));
+        writeMeta(meta, metaOf(taxid, start, 0, false, this.now()));
       }
       handle = await openSyncHandle(directory, DATA_NAME);
       handle.truncate(start.from);
       const token = this.newToken();
-      this.writings.set(token, { taxid, directory, handle, start, release, offset: start.from });
+      this.writings.set(token, { taxid, handle, meta, start, release, offset: start.from });
       return token;
     } catch (error) {
-      handle?.close();
-      release();
+      closeAndRelease([handle, meta], release);
       throw refusal(error);
     }
   }
@@ -192,7 +202,7 @@ export class OpfsCountsStore implements CountsStore {
       writeAt(writing.handle, bytes, writing.offset);
       writing.handle.flush();
       writing.offset += bytes.length;
-      await writeMeta(writing.directory, metaOf(writing.taxid, writing.start, writing.offset, false, this.now()));
+      writeMeta(writing.meta, metaOf(writing.taxid, writing.start, writing.offset, false, this.now()));
     } catch (error) {
       throw refusal(error);
     }
@@ -202,7 +212,7 @@ export class OpfsCountsStore implements CountsStore {
     const writing = this.writing(token);
     try {
       if (writing.offset !== writing.start.size) throw new Error('the file is not whole');
-      await writeMeta(writing.directory, metaOf(writing.taxid, writing.start, writing.offset, true, this.now()));
+      writeMeta(writing.meta, metaOf(writing.taxid, writing.start, writing.offset, true, this.now()));
     } catch (error) {
       throw refusal(error);
     }
@@ -261,14 +271,10 @@ export class OpfsCountsStore implements CountsStore {
     return writing;
   }
 
-  /** Closes the file and lets the lock go. */
+  /** Closes the file and the meta file, and lets the lock go. */
   private end(token: string, writing: Writing): void {
     this.writings.delete(token);
-    try {
-      writing.handle.close();
-    } finally {
-      writing.release();
-    }
+    closeAndRelease([writing.handle, writing.meta], writing.release);
   }
 
   /**
@@ -304,15 +310,20 @@ export class OpfsCountsStore implements CountsStore {
   }
 }
 
-/** The saved counts in this origin's OPFS (windowmasker/). Rejects when this browser has no usable OPFS. */
+/**
+ * The saved counts in this origin's OPFS (windowmasker/). Rejects when this browser has no usable OPFS. `kept` is the
+ * session's verdict (saved-store.ts) and has no default here, so that a store opened without it is a type error: the
+ * constructor's default (true) would let a look-up delete an interrupted made copy before the session's check.
+ */
 export async function opfsCountsStore(
   locks: SessionLocks,
+  kept: Promise<boolean>,
   estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>,
 ): Promise<OpfsCountsStore> {
   const storage = (globalThis.navigator as Navigator | undefined)?.storage;
   if (typeof storage?.getDirectory !== 'function') throw new Error('this browser has no Origin Private File System');
   const root = await (await storage.getDirectory()).getDirectoryHandle(COUNTS_DIRECTORY, { create: true });
-  return new OpfsCountsStore(root, locks, undefined, undefined, estimate);
+  return new OpfsCountsStore(root, locks, undefined, undefined, estimate, kept);
 }
 
 function metaOf(taxid: number, start: CountsStart, savedBytes: number, complete: boolean, savedAt: number): CountsCopy {
@@ -322,8 +333,22 @@ function metaOf(taxid: number, start: CountsStart, savedBytes: number, complete:
   return { taxid, url: start.url, lastModified: start.lastModified, size: start.size, savedBytes, complete, savedAt };
 }
 
-function writeMeta(directory: FileSystemDirectoryHandle, copy: CountsCopy): Promise<void> {
-  return writeFile(directory, META_NAME, new Blob([JSON.stringify(copy)]));
+/** Closes the handles, then lets the lock go, also when a close throws: its error comes once the rest are done. */
+function closeAndRelease(handles: readonly (SyncAccessHandle | undefined)[], release: () => void): void {
+  const [first, ...rest] = handles;
+  try {
+    first?.close();
+  } finally {
+    if (rest.length > 0) closeAndRelease(rest, release);
+    else release();
+  }
+}
+
+/** Replaces meta.json's content through the writing's handle (open from `beginCounts` to the end). */
+function writeMeta(handle: SyncAccessHandle, copy: CountsCopy): void {
+  handle.truncate(0);
+  writeAt(handle, new TextEncoder().encode(JSON.stringify(copy)), 0);
+  handle.flush();
 }
 
 const whole = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;

@@ -2297,9 +2297,11 @@ label.inline {
   align-items: center;
 }
 
-/* # has room for the table's last number (--n-digits, by SubjectTable and CandidatesPanel), and --n-least at least. A digit
-   of tabular-nums is a little wider than 1ch, and a whole pixel wider where the browser rounds a letter's width (Chromium). */
+/* # has room for the table's last number (--n-digits, by SubjectTable, HspTable and CandidatesPanel), and --n-least at
+   least. A digit of tabular-nums is a little wider than 1ch, and a whole pixel wider where the browser rounds a letter's
+   width (Chromium). */
 .subject-grid,
+.hsp-grid,
 .candidate-grid {
   --n-least: 4ch;
   --n-width: max(var(--n-least), var(--n-digits, 1) * (1ch + 1px));
@@ -2441,12 +2443,13 @@ label.inline {
    (WA2-OP-01: they were cut to "100.0…" and "Not in the …"). A table with frames has no "Not in
    the record", so its Orientation stays 9.5ch. */
 .hsp-grid {
+  --n-least: 3.5ch;
   column-gap: 5px;
-  grid-template-columns: 3.5ch 9.5ch 9.5ch 8ch 6ch 9.75ch 5.25ch minmax(11ch, 1fr) minmax(11ch, 1fr) 14ch 8.25ch;
+  grid-template-columns: var(--n-width) 9.5ch 9.5ch 8ch 6ch 9.75ch 5.25ch minmax(11ch, 1fr) minmax(11ch, 1fr) 14ch 8.25ch;
 }
 
 .hsp-grid.framed {
-  grid-template-columns: 3.5ch 9.5ch 9.5ch 8ch 6ch 9.75ch 5.25ch minmax(11ch, 1fr) minmax(11ch, 1fr) 6ch 9.5ch 8.25ch;
+  grid-template-columns: var(--n-width) 9.5ch 9.5ch 8ch 6ch 9.75ch 5.25ch minmax(11ch, 1fr) minmax(11ch, 1fr) 6ch 9.5ch 8.25ch;
 }
 
 /* The header's columns are the rows' columns: the same borders, and room for the rows'
@@ -2930,11 +2933,11 @@ pre.range-text > .output-chunk {
      Mismatches, Gap opens, outfmt 0. The frames come before the ranges, so that a phone shows
      them (W4 screen review middle 2: the screen ended inside the subject range). */
   .hsp-grid {
-    grid-template-columns: 3.5ch 9.5ch 9.5ch 11ch 11ch 14ch 8ch 6ch 9.75ch 5.25ch 8.25ch;
+    grid-template-columns: var(--n-width) 9.5ch 9.5ch 11ch 11ch 14ch 8ch 6ch 9.75ch 5.25ch 8.25ch;
   }
 
   .hsp-grid.framed {
-    grid-template-columns: 3.5ch 9.5ch 9.5ch 6ch 11ch 11ch 9.5ch 8ch 6ch 9.75ch 5.25ch 8.25ch;
+    grid-template-columns: var(--n-width) 9.5ch 9.5ch 6ch 11ch 11ch 9.5ch 8ch 6ch 9.75ch 5.25ch 8.25ch;
   }
 
   .hsp-grid > [data-col='frames'],

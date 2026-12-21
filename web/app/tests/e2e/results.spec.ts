@@ -2555,15 +2555,19 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await expect(byOrder(509)).toBeInViewport();
 });
 
-test('the Descriptions and HSP tables have room for the longest bit scores and E values', async ({ page }) => {
-  /** What of BLAST's longest values, of 9 characters, is cut in a copy of the table's first row, or runs past its column. */
+test('the Descriptions and HSP tables have room for the longest bit scores and E values, and for the # of thousands of rows', async ({ page }) => {
+  /**
+   * What of BLAST's longest values, of 9 characters, and of a # of 4 digits in a table of thousands of rows (before, HSP 1000
+   * was cut to 3 digits), is cut in a copy of the table's first row, or runs past its column.
+   */
   const cut = (table: 'subject-table' | 'hsp-table') =>
-    tableLocator(page, table).locator('.table-row').first().evaluate((row) => {
+    tableLocator(page, table).locator('.table-row').first().evaluate((row, number) => {
       const out: string[] = [];
       for (const [bitscore, evalue] of [['1.234e+05', '0.0'], ['88888', '8.88e-180'], ['482', '4.43e-134']] as const) {
         const copy = row.cloneNode(true) as HTMLElement;
+        copy.style.setProperty('--n-digits', '4');
         row.after(copy);
-        for (const [field, value] of Object.entries({ bitscore, evalue })) {
+        for (const [field, value] of Object.entries({ bitscore, evalue, [number]: '8888' })) {
           const cell = copy.querySelector(`[data-field="${field}"]`)!;
           cell.textContent = value;
           const text = document.createRange();
@@ -2574,7 +2578,7 @@ test('the Descriptions and HSP tables have room for the longest bit scores and E
         copy.remove();
       }
       return out;
-    });
+    }, table === 'hsp-table' ? 'rank' : 'order');
   // BLASTN's tables have an orientation, TBLASTX's the frames; each has other columns at 800 px and below.
   for (const [i, id] of (['blastn', 'tblastx'] as const).entries()) {
     const c = PROGRAM_CASES.find((programCase) => programCase.id === id)!;

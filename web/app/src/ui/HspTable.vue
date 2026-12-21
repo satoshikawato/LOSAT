@@ -24,6 +24,8 @@ const framesHead = computed(() => (props.state.hsps[0] === undefined ? '' : (fra
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 const scroller = ref<HTMLElement>();
 const gutter = ref(0);
+/** The digits of the last HSP's number, for the width of # (styles.css, --n-width). */
+const lastDigits = computed(() => String(props.state.hsps.reduce((last, { id }) => Math.max(last, id.rank + 1), 1)).length);
 
 function sortBy(key: HspSortKey, descending: boolean): void {
   props.results.setHspSort({ key, descending });
@@ -55,7 +57,7 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
       role="grid"
       aria-label="HSPs"
       :aria-rowcount="state.hsps.length + 1"
-      :style="{ '--row-gutter': `${gutter}px` }"
+      :style="{ '--row-gutter': `${gutter}px`, '--n-digits': lastDigits }"
     >
       <div class="table-head hsp-grid" :class="{ framed }" role="row" aria-rowindex="1">
         <SortButton class="num-head" data-col="rank" label="#" sort-key="rank" :sort="state.hspSort" scope="hsp" @sort="sortBy" />

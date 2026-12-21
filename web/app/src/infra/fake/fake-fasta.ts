@@ -244,8 +244,10 @@ function finish(builder: Builder, index: number, end: number): IndexedRecord {
  * without the engine.
  */
 export class FakeInputChecker implements InputChecker {
-  async check({ program, role }: FastaReader, input: Uint8Array | InputPieces): Promise<InputCheck> {
-    const bytes = input instanceof Uint8Array ? input : concatBytes([...input.pieces]);
+  async check({ program, role }: FastaReader, input: Uint8Array | InputPieces<AsyncIterable<Uint8Array>>): Promise<InputCheck> {
+    const pieces: Uint8Array[] = [];
+    if (!(input instanceof Uint8Array)) for await (const piece of input.pieces) pieces.push(piece);
+    const bytes = input instanceof Uint8Array ? input : concatBytes(pieces);
     let scanned: ScanResponse;
     try {
       scanned = fakeScan(bytes, program, role);

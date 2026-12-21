@@ -8,7 +8,7 @@
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
-import { blobPieces, fileReaderSync, isOutOfMemory, RunOutputReceiver, type BlobReader } from 'losat';
+import { isOutOfMemory, pieceRanges, RunOutputReceiver } from 'losat';
 import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
@@ -105,11 +105,6 @@ export interface DataServiceDeps {
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
   /** Largest range read from a source at once (a range of the scan, a piece of the check); 8 MiB by default. */
   readonly readChunkBytes?: number;
-  /**
-   * The synchronous read of a range of a source, by which checkInput gives the engine an input in pieces when it asks for
-   * them; the worker's FileReaderSync (losat's fileReaderSync) by default.
-   */
-  readonly readBlob?: BlobReader;
   /** The most bytes of text of one input; MAX_FASTA_BYTES by default. */
   readonly maxInputBytes?: number;
 }
@@ -223,7 +218,6 @@ export class DataService implements DataGateway {
   private readonly sessionFiles = new Map<string, { readonly prefix: string; readonly path: string }>();
   private readonly chunkBytes: number;
   private readonly maxInputBytes: number;
-  private readonly readBlob: BlobReader | undefined;
   private cleanup: CleanupState = { state: 'pending' };
   /** The session's storage, once it has opened (`opened`). */
   private session: SessionStorage | undefined;
@@ -236,7 +230,6 @@ export class DataService implements DataGateway {
   constructor(private readonly deps: DataServiceDeps) {
     this.chunkBytes = deps.readChunkBytes ?? 8 * 1024 * 1024;
     this.maxInputBytes = deps.maxInputBytes ?? MAX_FASTA_BYTES;
-    this.readBlob = deps.readBlob ?? fileReaderSync();
     const { session } = deps;
     if ('then' in session) {
       this.opened = session.then((storage) => this.open(storage));
@@ -397,26 +390,34 @@ export class DataService implements DataGateway {
 
   /**
    * The engine's check of the run input of the revisions: its bytes (assembleRunInput's) go to the engine in pieces read
-   * from the sources when it asks for them (runInputPieces), so that the page holds no copy of the whole input beside the
-   * engine's (line WPUB-BIGFA, 2026-12-22).
+   * from the sources as it takes them (runInputPieces), so that the page holds no copy of the whole input beside the
+   * engine's (line WPUB-BIGFA, 2026-12-22). A check that fails before it has taken them all reads the rest, one piece at a
+   * time, and ends with the first error of those reads (a read's, or the line ends that take the input over the limit),
+   * else with its own: as when the input was read whole before the engine started.
    */
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
-    return withinMemory(async () => this.deps.checker.check(reader, this.runInputPieces(revisionIds)));
+    return withinMemory(async () => {
+      const input = this.runInputPieces(revisionIds);
+      try {
+        return await this.deps.checker.check(reader, input);
+      } catch (error) {
+        for await (const piece of input.pieces) void piece;
+        throw error;
+      }
+    });
   }
 
   /**
-   * The bytes of the run input of the revisions, exactly those of assembleRunInput, as pieces of at most `chunkBytes` read
-   * (`readBlob`) when they are asked for: the ranges of each part, and between two parts the line end that assembleRunInput
-   * puts there, decided from the bytes given before it, so that nothing is read twice. Refuses by their sizes what
+   * The bytes of the run input of the revisions, exactly those of assembleRunInput, as pieces of at most `chunkBytes`, each
+   * read when it is asked for (readPiece, as a scan reads its ranges): the ranges of each part, and between two parts the line
+   * end that assembleRunInput puts there, decided from the bytes given before it, so that nothing is read twice. Refuses by their sizes what
    * checkRunInputBytes refuses; the pieces end with InputTooLargeError(true) where the line ends added between the parts take
    * the input over the limit, and with InputMemoryError at a range that the page has no memory for (pageMemory). `size`, the
    * engine's memory for them, is their sum with a line end at each joint, at most the limit.
    */
-  private runInputPieces(revisionIds: readonly string[]): InputPieces {
+  private runInputPieces(revisionIds: readonly string[]): InputPieces<AsyncGenerator<Uint8Array>> {
     if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
     this.checkRunInputBytes(revisionIds);
-    const read = this.readBlob;
-    if (read === undefined) throw new Error('the check of an input needs a synchronous read of its file (FileReaderSync), which only a worker has');
     const parts: Array<{ readonly file: Blob; readonly ranges: ReadonlyArray<readonly [number, number]> }> = [];
     let sum = 0;
     for (const revisionId of revisionIds) {
@@ -430,17 +431,10 @@ export class DataService implements DataGateway {
       }
       if (revision.readerError !== undefined) break;
     }
-    const readPiece: BlobReader = (blob, start, end) => {
-      try {
-        return read(blob, start, end);
-      } catch (error) {
-        throw pageMemory(error);
-      }
-    };
     const { chunkBytes, maxInputBytes } = this;
     return {
       size: Math.min(maxInputBytes, sum + Math.max(0, parts.length - 1)),
-      pieces: (function* () {
+      pieces: (async function* () {
         let given = 0;
         const joints = new PartJoints();
         for (const [index, { file, ranges }] of parts.entries()) {
@@ -453,7 +447,8 @@ export class DataService implements DataGateway {
           // No joint follows the last part.
           const more = index < parts.length - 1;
           for (const [start, end] of ranges) {
-            for (const piece of blobPieces(file, start, end, readPiece, chunkBytes)) {
+            for (const [from, to] of pieceRanges(start, end, chunkBytes)) {
+              const piece = await readPiece(file, from, to);
               if (given + piece.length > maxInputBytes) throw new InputTooLargeError(true);
               given += piece.length;
               joints.saw(piece, more);
@@ -1208,12 +1203,9 @@ async function* readChunks(
   onRead?: (read: number, size: number) => void,
   signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array> {
-  for (let offset = 0; offset < file.size; offset += chunkBytes) {
+  for (const [start, end] of pieceRanges(0, file.size, chunkBytes)) {
     signal?.throwIfAborted();
-    const end = Math.min(file.size, offset + chunkBytes);
-    yield readRange(file, offset, end).catch((error: unknown) => {
-      throw pageMemory(error);
-    });
+    yield readPiece(file, start, end);
     onRead?.(end, file.size);
   }
 }
@@ -1233,6 +1225,13 @@ function runInputRanges(revision: DatasetRevision, size: number): ReadonlyArray<
 
 async function readRange(file: Blob, start: number, end: number): Promise<Uint8Array> {
   return new Uint8Array(await file.slice(start, end).arrayBuffer());
+}
+
+/** A range of a source that a scan or a check reads: InputMemoryError where the page has no memory for it (pageMemory). */
+async function readPiece(file: Blob, start: number, end: number): Promise<Uint8Array> {
+  return readRange(file, start, end).catch((error: unknown) => {
+    throw pageMemory(error);
+  });
 }
 
 /**

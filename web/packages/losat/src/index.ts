@@ -50,7 +50,7 @@ export { ReactorLetterReader } from './infra/reactor/letters.js';
 export { fileReaderSync, RunDirectory, TABLE_BYTES, type BlobReader } from './infra/reactor/run-directory.js';
 export { ReactorScanner } from './infra/reactor/scanner.js';
 export { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type RuntimeEnd, type WasmEngineOptions } from './infra/engine-worker/gateway.js';
-export { blobPieces } from './infra/engine-worker/input-pieces.js';
+export { pieceRanges } from './infra/engine-worker/input-pieces.js';
 export { DEFAULT_RENEWAL, type RenewalLimits } from './infra/engine-worker/policy.js';
 export { RunOutputReceiver, type RunOutputResult } from './infra/run-output/receiver.js';
 export { RunOutputWriter } from './infra/run-output/writer.js';

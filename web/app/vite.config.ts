@@ -76,7 +76,5 @@ export default defineConfig({
   test: {
     include: ['tests/unit/**/*.test.ts'],
     environment: 'node',
-    // The Data worker's FileReaderSync, which Node lacks (tests/unit/support/file-reader-sync.ts).
-    setupFiles: ['tests/unit/support/file-reader-sync.ts'],
   },
 });

@@ -148,9 +148,12 @@ jobs:
       options: --ipc=host --init --security-opt seccomp=unconfined
       # The `.bz2` E2E test packs its file with the bzip2 command (Node has no bzip2 encoder),
       # which the image lacks; the runner's own (same Ubuntu 24.04) is mounted, not installed
-      # with apt.
+      # with apt. So are the time zones' rules (tzdata), which the native `losat` reads where a test
+      # runs it in the browser's zone (`TZ`): the image lacks them from v1.66.0 on, and makeblastdb
+      # then writes its times in UTC.
       volumes:
         - /usr/bin/bzip2:/usr/local/bin/bzip2:ro
+        - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
     env:
       # Firefox refuses a HOME that root does not own, and the runner sets /github/home in a container.
       HOME: /root
@@ -171,6 +174,13 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # Tests map NCBI's frozen bytes to LOSAT's words with LOSAT/tests/losat_wording.py. The image has
+      # no Python from v1.66.0 on (before, it came with the image's Node package): this one is the
+      # runner's own, from its tool cache.
+      - &container-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - run: npm ci
       - run: npm run check
         if: matrix.project == 'chromium'
@@ -480,6 +490,7 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - *container-python
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: reactors

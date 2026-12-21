@@ -1,0 +1,140 @@
+name: Auto-merge recheck
+
+# Turns auto-merge off on a pull request whose `.github/` files changed after auto-merge was turned
+# on (Owner 2026-12-21). auto-merge.yml leaves a pull request that changes `.github/` to the
+# maintainer, but it looks at the files only when it turns auto-merge on; a push after that is
+# looked at here. The maintainer reviews the change and turns auto-merge on again.
+#
+# - It runs when a run of ci.yml starts, except for a push run (dev and main only). No head merges
+#   without such a run, as the rulesets of dev and main require ci.yml's `rust`, which ends many
+#   minutes after this job.
+# - It compares the pull request's own `.github/` files (those that differ from the merge base with
+#   the base branch) at its head and at the commit that was the head when auto-merge was turned on
+#   (the repository's activity log has each push with its time). Nothing changes when they are the
+#   same: a maintainer's auto-merge on a pull request that changes `.github/` stays on after a push
+#   of other files, and after a merge of the base branch that brings the base's own changes.
+#   A merge that changes a file which the pull request changes too counts as a change.
+# - It turns auto-merge off when that earlier commit cannot be read and the pull request changes
+#   `.github/`. It never turns auto-merge on.
+# - workflow_run always runs main's copy of this file, so it takes effect when main has it. The job
+#   reads git objects through the API, checks nothing out, runs nothing of the pull request, and
+#   has no secret but its own token.
+# - A push to a fork by someone without write access turns auto-merge off by GitHub's own rule.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [requested]
+
+permissions:
+  contents: read
+
+jobs:
+  recheck:
+    name: recheck .github files
+    if: >-
+      github.event.workflow_run.event != 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Turn auto-merge off when .github files changed since it was turned on
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: '1'
+          REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import time
+          from urllib.parse import quote
+
+          REPO = os.environ["REPO"]
+          BRANCH = os.environ["HEAD_BRANCH"]
+          OPEN_PULLS = """
+          query($owner: String!, $name: String!, $branch: String!) {
+            repository(owner: $owner, name: $name) {
+              pullRequests(states: OPEN, headRefName: $branch, first: 50) {
+                nodes { number baseRefName headRefOid isCrossRepository autoMergeRequest { enabledAt } }
+              }
+            }
+          }
+          """
+
+          def api(*args: str):
+              for wait in (5, 15, None):
+                  run = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
+                  if run.returncode == 0:
+                      return json.loads(run.stdout)
+                  print(f"gh api {args[0]}: {run.stderr.strip()}")
+                  if wait is None:
+                      run.check_returncode()
+                  time.sleep(wait)
+
+          def github_files(commit: str) -> dict[str, tuple[str, str]]:
+              """Mode and blob of every file under .github/ at a commit."""
+              root = api(f"repos/{REPO}/git/trees/{commit}")["tree"]
+              tree = next((e["sha"] for e in root if e["path"] == ".github" and e["type"] == "tree"), None)
+              if tree is None:
+                  return {}
+              listing = api(f"repos/{REPO}/git/trees/{tree}?recursive=1")
+              if listing["truncated"]:
+                  raise RuntimeError(f"the file list of .github at {commit} is truncated")
+              return {e["path"]: (e["mode"], e["sha"]) for e in listing["tree"] if e["type"] != "tree"}
+
+          def differing(a: dict, b: dict) -> set[str]:
+              return {path for path in a.keys() | b.keys() if a.get(path) != b.get(path)}
+
+          def own_github_files(base: str, head: str) -> tuple[dict, set[str]]:
+              """The files under .github/ at head, and the paths of those that the branch changes."""
+              # The list of changed files, which can be long, is on page 1 only.
+              compared = api(f"repos/{REPO}/compare/{quote(base, safe='')}...{head}?per_page=1&page=2")
+              files = github_files(head)
+              return files, differing(files, github_files(compared["merge_base_commit"]["sha"]))
+
+          def head_at(when: str) -> str | None:
+              """The branch's head just before a time; a push in the same second counts as later."""
+              pushes = api(f"repos/{REPO}/activity?ref={quote('refs/heads/' + BRANCH, safe='')}&per_page=100")
+              return max(
+                  ((p["timestamp"], p["after"]) for p in pushes if p["timestamp"] < when),
+                  default=(None, None),
+                  key=lambda push: push[0],
+              )[1]
+
+          def changed_since(base: str, head: str, when: str) -> set[str]:
+              files, own = own_github_files(base, head)
+              if not own:
+                  return set()
+              try:
+                  earlier = head_at(when)
+                  if earlier is None:
+                      raise LookupError(f"no push of {BRANCH} before {when} in the activity log")
+                  files_then, own_then = own_github_files(base, earlier)
+              except (LookupError, subprocess.CalledProcessError) as error:
+                  print(f"The head at {when} cannot be read ({error}).")
+                  return own
+              return differing(files, files_then) & (own | own_then)
+
+          owner, name = REPO.split("/", 1)
+          found = api("graphql", "-f", f"query={OPEN_PULLS}", "-f", f"owner={owner}", "-f", f"name={name}",
+                      "-f", f"branch={BRANCH}")
+          for pull in found["data"]["repository"]["pullRequests"]["nodes"]:
+              number, armed = pull["number"], pull["autoMergeRequest"]
+              if pull["isCrossRepository"] or armed is None:
+                  print(f"PR #{number}: auto-merge is not on, or the branch is another repository's.")
+                  continue
+              changed = changed_since(pull["baseRefName"], pull["headRefOid"], armed["enabledAt"])
+              if not changed:
+                  print(f"PR #{number}: no change of .github/ since auto-merge was turned on ({armed['enabledAt']}).")
+                  continue
+              subprocess.run(["gh", "pr", "merge", "--disable-auto", "--repo", REPO, str(number)], check=True)
+              print(
+                  f"::notice::Auto-merge is off on PR #{number}: .github/ changed after it was turned on "
+                  f"({', '.join(sorted(changed))}). A maintainer reviews the change and turns it on again."
+              )
+          PY

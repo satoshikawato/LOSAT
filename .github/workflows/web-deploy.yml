@@ -8,7 +8,7 @@ name: Web deploy
 #  - `target: dry-run` (default): builds the real Wasm reactors and `web/app/dist/`, runs the
 #    pre-deploy bundle checks (`check_web_dist.mjs`: both engine modules present as
 #    `engine/*.wasm.gzip` that decompress to the named module, < 25 MiB per stored file, `_headers`
-#    sync, no build-machine path leaks), and uploads nothing.
+#    sync, `release.json` complete, no build-machine path leaks), and uploads nothing.
 #  - `target: preview`: runs the same build and checks, deploys an isolated Worker Preview with
 #    `cf previews deploy ../app/dist --preview-name <preview_name>`, and runs post-deploy HTTP
 #    and `304 Not Modified` header checks (`check_deploy_headers.mjs --expect-noindex`) against
@@ -37,6 +37,8 @@ on:
       - "web/tools/test_web_deploy_tools.js"
       - "web/app/build/headers.ts"
       - "web/app/build/reactors.ts"
+      - "web/app/build/release-list.ts"
+      - "web/app/src/domain/release.ts"
       - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
   push:
@@ -49,6 +51,8 @@ on:
       - "web/tools/test_web_deploy_tools.js"
       - "web/app/build/headers.ts"
       - "web/app/build/reactors.ts"
+      - "web/app/build/release-list.ts"
+      - "web/app/src/domain/release.ts"
       - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
   workflow_dispatch:

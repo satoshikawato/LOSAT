@@ -45,27 +45,31 @@ export async function deletes(page: Page, what: 'hold' | 'release', name: string
 }
 
 /**
- * The blank height under a line's rows: the line's height less that of its rows, from its top to its lowest child's
- * bottom. A line that keeps a least height taller than its rows has one (review r4 L2 of #2023).
+ * The blank height under a line's rows: the line's height less that of its rows, from its top to its lowest item's
+ * bottom. A line that keeps a least height taller than its rows has one (review r4 L2 of #2023). An Example set's words
+ * and links are in a child that has no box of its own (`display: contents`) and stands for them.
  */
 export function bandBelow(line: Locator): Promise<number> {
   return line.evaluate((element) => {
+    const items = [...element.children].flatMap((child) => (getComputedStyle(child).display === 'contents' ? [...child.children] : [child]));
     const box = element.getBoundingClientRect();
-    return box.bottom - Math.max(box.top, ...[...element.children].map((child) => child.getBoundingClientRect().bottom));
+    return box.bottom - Math.max(box.top, ...items.map((item) => item.getBoundingClientRect().bottom));
   });
 }
 
-/** Whether the line's sentence (its first child that is not a button) is on a row below the button before it. */
+/** Whether the line's sentence, its second item, is on a row below the button, its first (items as in bandBelow). */
 export function sentenceBelow(line: Locator): Promise<boolean> {
   return line.evaluate((element) => {
-    const sentence = [...element.children].find((child) => !child.matches('button'))!;
-    return sentence.getBoundingClientRect().top >= sentence.previousElementSibling!.getBoundingClientRect().bottom;
+    const items = [...element.children].flatMap((child) => (getComputedStyle(child).display === 'contents' ? [...child.children] : [child]));
+    const [button, sentence] = items;
+    if (!button?.matches('button') || sentence === undefined) throw new Error('the line has no button before its sentence');
+    return sentence.getBoundingClientRect().top >= button.getBoundingClientRect().bottom;
   });
 }
 
 /**
  * Narrows the page to the widest at which the line's sentence is on the row below its button, and returns that width: the
- * shorter words of the line's next state have the most room beside the button there, whatever the system's fonts are.
+ * shorter words of the line's next state have the most room beside the button there, however the system draws the font.
  */
 export async function narrowUntilBelow(page: Page, line: Locator): Promise<number> {
   let below = 320;

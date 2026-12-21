@@ -35,6 +35,7 @@ WebKit opens for most tests keep them in memory.
 ## Not tested
 
 - Safari itself, and any iPhone or iPad.
+- On Windows and macOS: the small examples and offline use, which came after the commit of the run.
 - Any real phone or tablet: the phone sizes and touches in the tests are made by a desktop browser.
 - Windows 10 and 11, Windows on Arm, Macs with an Intel processor, and other versions of macOS and Linux.
 - Older browser versions.
@@ -50,7 +51,7 @@ The lowest versions that have what the code needs, from MDN's browser compatibil
 | any search | 97 | 114 | 16.4 | Chrome, Edge: `'wasm-unsafe-eval'` in the Content-Security-Policy; Firefox: module workers; Safari: `DecompressionStream`, WebAssembly SIMD |
 | a search on several threads | 97 | 145 | 16.4 | `Atomics.waitAsync` (Chrome, Edge: from 90) |
 | results on disk | 108 | 114 | 16.4 | `FileSystemSyncAccessHandle` with synchronous methods (Firefox: from 111) |
-| sequences by accession, the larger example sets, the download of WindowMasker counts | 100 | 114 | 16.4 | `AbortSignal.throwIfAborted` (Firefox: from 97; Safari: from 15.4) |
+| sequences by accession, the larger example sets, the download of WindowMasker counts, offline use | 100 | 114 | 16.4 | `AbortSignal.throwIfAborted` (Firefox: from 97; Safari: from 15.4) |
 | the form's layout | 117 | 121 | 16.4 | CSS `subgrid` (Chrome, Edge), `:has()` (Firefox) |
 
 Without the features for several threads a search runs on one thread, and Run details gives the reason. Without those for results on

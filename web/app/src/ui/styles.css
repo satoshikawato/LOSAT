@@ -3,7 +3,7 @@
    white groups on a grey-blue page, with Okabe–Ito's accent and status colours. */
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-400-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-400-normal.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -12,7 +12,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-500-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-500-normal.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -21,7 +21,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-600-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-600-normal.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -30,7 +30,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-700-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-700-normal.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -39,7 +39,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-ext-400-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-ext-400-normal.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -48,7 +48,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-ext-500-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-ext-500-normal.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -57,7 +57,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-ext-600-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-ext-600-normal.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -66,7 +66,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-ext-700-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-ext-700-normal.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -511,6 +511,38 @@ input[type='radio'] {
   box-shadow: none;
 }
 
+/* A new version of LOSAT (UpdateNotice.vue): its words, then its buttons, on one line where they fit. */
+.update-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 8px 0;
+}
+
+/* The version, use without a network and the licenses, under the page. */
+.page-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 24px;
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.88em;
+}
+
+.page-footer > p {
+  margin: 0;
+  min-width: 0;
+}
+
+.page-footer ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
 /* One column, as NCBI's pages: the search form or the results take the width, and LOSAT's
    notes (leaving the tab, temporary storage) are a row under them (the queue's column went
    with the queue, Owner 2026-11-02). */
@@ -638,10 +670,28 @@ input[type='radio'] {
 .example-sets li {
   display: flex;
   flex-wrap: wrap;
-  /* The height a row keeps while its Delete runs (ExampleLine.vue, keptStyle) stays below its rows, as in .counts-line. */
+  /* The height a row keeps while it waits for its next answer (ExampleLine.vue, kept) stays below its rows, as in
+     .counts-line. */
   align-content: flex-start;
   align-items: baseline;
   gap: 4px 10px;
+}
+
+/* A set's words and links are items of its row, beside its button. */
+.example-answer {
+  display: contents;
+}
+
+/* The words' first line is as high as a link (button.link: this empty box has its height and its font size, which .hint
+   makes 0.88 times), beside one or not: they stay where they are as Cancel, or Save and Delete, come and go on their row
+   (3.8 px on a phone). The second `content` gives the box an empty text for screen readers. */
+.example-answer > .hint::before {
+  content: '\200b';
+  content: '\200b' / '';
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-size: calc(1em / 0.88);
 }
 
 .example-line > .error,
@@ -1493,7 +1543,7 @@ details > summary {
   display: flex;
   flex: 1 0 100%;
   flex-wrap: wrap;
-  /* The height kept while a typed ID is looked up (CountsLine.vue, keptStyle) stays below the rows: stretched rows moved
+  /* The height kept while a typed ID is looked up (CountsLine.vue, keptBox) stays below the rows: stretched rows moved
      the sentence down 10 px at 390 px. A line with no kept height has no room to give. */
   align-content: flex-start;
   align-items: baseline;
@@ -1507,18 +1557,25 @@ details > summary {
   margin: 0;
 }
 
-/* While the storage looks a typed ID up, the button of the line's last answer (Download or Continue) is not offered but
-   keeps its place, so that the sentence after it does not move as each digit is typed (CountsLine.vue, kept; the line
-   keeps its box too, keptStyle). Hidden, it can be neither pressed nor focused. */
-.counts-line > .counts-place {
-  visibility: hidden;
+/* A counts line or an Example set's row that waits for its next answer keeps its sentence, and the links after it, on
+   the row under the button where the last answer had it (answer-box.ts, sentenceWrapped). */
+.counts-line > .own-row,
+.example-sets li > .own-row {
+  flex-basis: 100%;
 }
 
-/* The sentence of a line that waits for its next answer keeps the row it had: below the button, where the answer's longer
-   words wrapped to, though the wait's fit beside the button (answer-box.ts, boxStyle). */
-.counts-line > .hint-line,
-.example-sets li > .hint {
-  flex-basis: var(--sentence-basis, auto);
+.example-sets li > .own-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: inherit;
+}
+
+/* While the storage looks a typed ID up, the button of the line's last answer (Download or Continue) is not offered but
+   keeps its place, so that the sentence after it does not move as each digit is typed (CountsLine.vue, kept; the line
+   keeps its height too, keptBox). Hidden, it can be neither pressed nor focused. */
+.counts-line > .counts-place {
+  visibility: hidden;
 }
 
 .file-missing {

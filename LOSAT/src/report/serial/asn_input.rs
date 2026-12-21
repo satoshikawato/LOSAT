@@ -374,11 +374,13 @@ pub(crate) enum StringPost<'a> {
     /// objistrasnb.cpp:296-305; [`utf8_tag_message`]).
     Utf8Tag,
     /// `ReplaceVisibleChar`'s post of a byte read as `#`: where, the byte, and the string (or
-    /// piece of it) that the message quotes.
+    /// piece of it) that the message quotes, one copy for the posts of a string, with the bytes at
+    /// its start that the reader had read as `#` before this post (`encoder::ReplacedChar::fixed`).
     BadChar {
         position: StreamPosition,
         byte: u8,
-        string: &'a [u8],
+        string: &'a std::sync::Arc<[u8]>,
+        fixed: usize,
     },
 }
 
@@ -1227,7 +1229,8 @@ impl<S: AsnSource> TextInput<S> {
                 posts(StringPost::BadChar {
                     position: StreamPosition::Line(line as u64),
                     byte,
-                    string: piece,
+                    string: &piece.into(),
+                    fixed: 0,
                 })
             },
         );

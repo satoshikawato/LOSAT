@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { toProgramDescription } from 'losat';
-import { REGION_FLAG, type ProgramId } from 'losat/domain';
+import { REGION_FLAG, type ProgramId, type SequenceKind } from 'losat/domain';
 import { duplicateIds } from '../../src/domain/dataset';
 import { geneticCodeLabel } from '../../src/domain/genetic-codes';
 import {
@@ -33,6 +33,7 @@ import {
   fastaParser,
   MATRICES,
   programById,
+  programForDatabase,
   PROGRAMS,
   PROTEIN_GAP_COSTS,
   PROTEIN_WORD_SIZES,
@@ -792,6 +793,27 @@ describe('printSummaryParts', () => {
     expect(text(printSummaryParts(programById('blastn'), 'help'))).toBe("Print the command line's help for BLASTN. No search runs.");
     expect(text(printSummaryParts(programById('tblastx'), 'version'))).toBe("Print the command line's version for TBLASTX. No search runs.");
     expect(printSummaryParts(programById('blastp'), 'help').filter((part) => part.strong).map((part) => part.text)).toEqual(['help', 'BLASTP']);
+  });
+});
+
+describe('programForDatabase: the program of "Use as Database (-db)"', () => {
+  // What Search shows after "Use as Database (-db)" on a makeblastdb run's database, from each program of the form.
+  const shown: Readonly<Record<ProgramId, Readonly<Record<SequenceKind, ProgramId>>>> = {
+    blastn: { nucleotide: 'blastn', protein: 'blastp' },
+    blastp: { nucleotide: 'blastn', protein: 'blastp' },
+    blastx: { nucleotide: 'blastn', protein: 'blastx' },
+    psiblast: { nucleotide: 'blastn', protein: 'psiblast' },
+    tblastn: { nucleotide: 'tblastn', protein: 'blastp' },
+    tblastx: { nucleotide: 'tblastx', protein: 'blastp' },
+  };
+  const kinds: readonly SequenceKind[] = ['nucleotide', 'protein'];
+
+  it.each(PROGRAMS.flatMap((program) => kinds.map((kind) => [program.id, kind] as const)))('%s, a %s database', (current, kind) => {
+    const program = programForDatabase(current, kind);
+    expect(program).toBe(shown[current][kind]);
+    // The program searches subjects of the database's kind, and the one chosen stays when it does already.
+    expect(programById(program).subject).toBe(kind);
+    expect(program === current).toBe(programById(current).subject === kind);
   });
 });
 

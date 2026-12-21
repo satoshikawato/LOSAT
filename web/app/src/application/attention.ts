@@ -18,8 +18,9 @@ import { failureText } from 'losat/domain';
 import type { StoredResultsCheck } from '../ports/data';
 import type { PagePort, WakeLockHandle } from '../ports/page';
 import type { RunStatus } from '../domain/run';
-import { isToolRun, type AnyRunView, type AppState } from './coordinator';
-import { holdsInputs, type DraftState } from './draft';
+import type { AnyRunView, AppState } from './coordinator';
+import { isToolRun } from './run-kept';
+import { holdsInputs, holdsOptions, type DraftState } from './draft';
 import { Store } from './store';
 import type { ToolForm } from './tool-draft-core';
 
@@ -51,6 +52,12 @@ export interface AttentionState {
   readonly active: boolean;
   /** A run is active or queued; leaving the page would end it. */
   readonly busy: boolean;
+  /**
+   * Reloading the page would end a search or lose results, inputs, options or a Job Title: the page asks before it
+   * reloads for a new version (application/release.ts). The leave guard, the browser's question to a user who leaves or
+   * reloads the page, is not for options alone: there the user acts, and here the page.
+   */
+  readonly workOpen: boolean;
   readonly resume?: ResumeReport;
 }
 
@@ -90,6 +97,8 @@ export class Attention {
   private hidden: { readonly at: number; readonly runs: ReadonlyMap<string, { number: number; status: RunStatus }> } | undefined;
   private probeGeneration = 0;
   private leaveGuard: boolean | undefined;
+  /** The user agreed to lose what this tab holds (`reload`): the browser must not ask again. */
+  private leaving = false;
 
   constructor(private readonly deps: AttentionDeps) {
     this.state = new Store<AttentionState>({
@@ -98,6 +107,7 @@ export class Attention {
       handheld: deps.page.handheld,
       active: false,
       busy: false,
+      workOpen: false,
     });
     deps.runs.subscribe(() => this.update());
     deps.draft?.subscribe(() => this.updateLeaveGuard());
@@ -116,6 +126,13 @@ export class Attention {
     this.set({ resume: undefined });
   }
 
+  /** Reloads the page without the browser's question: for a user who already agreed to lose what this tab holds. */
+  reload(): void {
+    this.leaving = true;
+    this.deps.page.setLeaveGuard(false);
+    this.deps.page.reload();
+  }
+
   private update(): void {
     const runs = this.deps.runs.get().runs;
     const active = runs.some((run) => ACTIVE.has(run.status));
@@ -128,17 +145,22 @@ export class Attention {
     // A report whose runs have all finished keeps its numbers: they describe the past.
   }
 
-  /** On while leaving would end a search or lose results or inputs. */
+  /** The leave guard, on while leaving would end a search or lose results or inputs, and `workOpen`. */
   private updateLeaveGuard(): void {
+    if (this.leaving) return;
     const draft = this.deps.draft?.get();
+    const { tools = [] } = this.deps;
     const on =
       this.state.get().busy ||
       this.deps.runs.get().runs.some(holdsResults) ||
       (draft !== undefined && holdsInputs(draft)) ||
-      (this.deps.tools ?? []).some((tool) => tool.holdsInputs());
-    if (on === this.leaveGuard) return;
-    this.leaveGuard = on;
-    this.deps.page.setLeaveGuard(on);
+      tools.some((tool) => tool.holdsInputs());
+    if (on !== this.leaveGuard) {
+      this.leaveGuard = on;
+      this.deps.page.setLeaveGuard(on);
+    }
+    const workOpen = on || (draft !== undefined && holdsOptions(draft)) || tools.some((tool) => tool.holdsOptions());
+    if (workOpen !== this.state.get().workOpen) this.set({ workOpen });
   }
 
   private updateWakeLock(): void {

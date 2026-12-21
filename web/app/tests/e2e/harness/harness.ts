@@ -14,7 +14,7 @@ import * as engine from './engine';
 import type { StorageBackend } from '../../../src/ports/data';
 import { resultLine, runCases, type CaseResult } from '../../contract/contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../../contract/run-output.contract';
-import { pageUnavailable, type BlockStorePageMessage, type BlockStoreWorkerMessage, type EngineDoubleCommand, type EngineDoubleReply } from './protocol';
+import { FULL_QUOTA, pageUnavailable, type BlockStorePageMessage, type BlockStoreWorkerMessage, type EngineDoubleCommand, type EngineDoubleReply } from './protocol';
 
 export interface Harness {
   blockStore(backend: 'opfs' | 'memory'): Promise<CaseResult[]>;
@@ -33,17 +33,19 @@ declare global {
   }
 }
 
-/**
- * Makes the origin's storage refuse more data. The quota is set to zero rather than to
- * the current usage, because `navigator.storage.estimate()` can lag behind the usage that
- * Chromium checks, which would leave room for more data.
- */
+/** Makes the origin's storage refuse more data. */
 async function exhaust(): Promise<void> {
-  await window.setStorageQuota!(0);
+  await window.setStorageQuota!(FULL_QUOTA);
 }
 
 function logResult(label: string, result: CaseResult): void {
   console.log(resultLine(label, result));
+}
+
+/** A quota of about `bytes` more than the origin uses now (its estimate may lag: RunOutputEnv `limit`). */
+async function limit(bytes: number): Promise<void> {
+  const { usage = 0 } = await navigator.storage.estimate();
+  await window.setStorageQuota!(usage + bytes);
 }
 
 async function restore(): Promise<void> {
@@ -66,7 +68,8 @@ function blockStore(backend: 'opfs' | 'memory'): Promise<CaseResult[]> {
         logResult(backend, message.result);
         return;
       }
-      void (message.type === 'exhaust' ? exhaust() : restore()).then(() => post({ type: 'done', id: message.id }));
+      const change = message.type === 'quota' ? window.setStorageQuota!(message.bytes) : message.type === 'exhaust' ? exhaust() : restore();
+      void change.then(() => post({ type: 'done', id: message.id }));
     };
     post({ type: 'start', backend, unavailable: pageUnavailable() });
   });
@@ -143,6 +146,7 @@ async function runOutput(): Promise<{ backend: StorageBackend; results: CaseResu
         writer: (output: RunOutputSink) => engine.writer(output),
         usage: async () => (await data.storageInfo()).sessionBytes,
         exhaust,
+        limit,
         restore,
       }),
       { onResult: (result) => logResult('run output', result), unavailable: pageUnavailable() },

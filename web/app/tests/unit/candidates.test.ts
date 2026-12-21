@@ -269,13 +269,13 @@ describe('what the results give the candidates', () => {
   it('gives the records as the engine read them, where it read them otherwise than the files alone', async () => {
     const { sources } = setup([{
       ...{ runId: 'm', number: 1, queries: [['a', 200], ['b', 100], ['c', 90]], subjects: [['x', 40], ['y', 100]] },
-      readRecords: { query: [['a', 300], ['c', 90]] },
+      readRecords: { query: [['a', 300], ['c', 90]], subject: [['x', 45], ['y', 100]] },
       shownIds: { query: ['a', 'c'], subject: ['x', 'c'], subjectLengths: { 1: 90 } },
       hsps: [{ q: 1, s: 1, coords: [1, 9, 1, 9] }, { q: 0, s: 0, coords: [250, 258, 1, 9] }],
     }]);
     expect((await sources('m')).map(({ query, subject }) => [query.position, query.id, query.length, subject.id, subject.length, subject.foundAs])).toEqual([
       [1, 'c', 90, 'c', 90, 1],
-      [0, 'a', 300, 'x', 40, undefined],
+      [0, 'a', 300, 'x', 45, undefined],
     ]);
   });
 

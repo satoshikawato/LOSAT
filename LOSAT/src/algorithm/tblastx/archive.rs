@@ -102,6 +102,10 @@ pub(crate) fn option_inputs(args: &TblastxArgs) -> OptionInputs {
     inputs.query_gencode = i32::from(args.query_gencode);
     inputs.db_gencode = i32::from(args.db_gencode);
     inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
+    inputs.imported_subjects = args
+        .import
+        .as_ref()
+        .and_then(|run| run.subject_bioseqs.clone());
     inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:957
     // The argument has a default, so the list always holds it; a value other than 0 stops the run

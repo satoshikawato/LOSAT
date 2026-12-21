@@ -158,6 +158,15 @@ pub struct ArchiveRequest {
     /// `subject database "<-db as typed>"`; `None` for `-subject` (the sequences are written
     /// from the records).
     pub database: Option<Vec<u8>>,
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:359-366
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1077-1086
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:101-105
+    /// `subject sequences` of a run whose subjects are an imported strategy's: its Bioseqs as
+    /// read, one for each subject. NCBI adds them to the scope as they are and its archive takes
+    /// them from there, whatever `-parse_deflines` says and whatever descriptors and letter
+    /// coding they have, while the search reads them as `-subject` records. `None`: the
+    /// Bioseqs are made from the records.
+    pub(crate) subjects: Option<Arc<Vec<crate::report::serial::asn_types::Value>>>,
     /// The `Web_StepNumber` format option: psiblast's `-num_iterations` with `-db`, when it is not
     /// 0 (the search strategy's; psiblast's archive of a round has the round's number,
     /// `writer::ArchiveRound`).
@@ -183,6 +192,7 @@ impl ArchiveRequest {
             service: options::service(inputs.kind, &inputs.task),
             algorithm: options::algorithm_options(inputs),
             database: database.map(<[u8]>::to_vec),
+            subjects: inputs.imported_subjects.clone(),
             step_number,
         }
     }

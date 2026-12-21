@@ -103,6 +103,10 @@ pub(crate) fn option_inputs(args: &BlastpArgs) -> OptionInputs {
         crate::report::archive::options::seg_filter(crate::utils::os_bytes::os_str_bytes(v))
     });
     inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
+    inputs.imported_subjects = args
+        .import
+        .as_ref()
+        .and_then(|run| run.subject_bioseqs.clone());
     inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
     inputs.hitlist_size = hitlist_size;
     if let Ok((mode, unified_p)) = crate::blastinput::app::parse_comp_based_stats(

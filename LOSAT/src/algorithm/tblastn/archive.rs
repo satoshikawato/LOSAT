@@ -102,6 +102,10 @@ pub(crate) fn option_inputs(args: &TblastnArgs) -> OptionInputs {
     inputs.max_intron_length = args.max_intron_length.unwrap_or(0);
     inputs.db_gencode = i32::from(args.db_gencode);
     inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
+    inputs.imported_subjects = args
+        .import
+        .as_ref()
+        .and_then(|run| run.subject_bioseqs.clone());
     inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
     inputs.hitlist_size = args
         .max_target_seqs

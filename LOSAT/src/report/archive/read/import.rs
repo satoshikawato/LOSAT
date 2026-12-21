@@ -690,6 +690,9 @@ pub(crate) struct ImportRun {
     /// The strategy's subject Bioseqs as FASTA text (`queries::render_subjects`), read in place
     /// of `-subject` and named in no report (`User specified sequence set.`).
     pub(crate) subjects: Option<std::sync::Arc<StrategyText>>,
+    /// The strategy's subject Bioseqs as read, for the archive's request
+    /// (`archive::ArchiveRequest::subjects`), where the run may write one (`import_into`).
+    pub(crate) subject_bioseqs: Option<std::sync::Arc<Vec<Value>>>,
     /// `RecoverSearchStrategy`'s warnings, posted before the program's own.
     pub(crate) warnings: Vec<String>,
     /// `x_IssueWarningsForIgnoredOptions`' warnings, posted after the formatting handler's.
@@ -933,14 +936,16 @@ impl Start {
     /// The run state of the import: the subjects rendered for a reader with or without
     /// `-parse_deflines`, the strategy's query range unless the command line gives `-query_loc`
     /// (`query_loc`), the queries moved in (no copy), and the warnings of the options for the
-    /// strategy's program and task.
+    /// strategy's program and task; with `archive`, the subject Bioseqs too (moved).
     pub(crate) fn run(
         &mut self,
         parse_deflines: bool,
         query_loc: Option<&std::ffi::OsStr>,
+        archive: bool,
         program: &str,
     ) -> Result<ImportRun> {
-        let subjects = match &self.imported.subject {
+        let mut subject_bioseqs = None;
+        let subjects = match &mut self.imported.subject {
             Some(ImportedSubject::Sequences(bioseqs)) => {
                 let values: Vec<V<'_>> = bioseqs
                     .iter()
@@ -952,6 +957,7 @@ impl Start {
                     strategy_text(self.imported.to_files, "subject")?,
                 )
                 .map_err(|error| render_error(error, program))?;
+                subject_bioseqs = archive.then(|| std::sync::Arc::new(std::mem::take(bioseqs)));
                 Some(std::sync::Arc::new(StrategyText::new(text)))
             }
             _ => None,
@@ -965,6 +971,7 @@ impl Start {
                 .take()
                 .map(|text| std::sync::Arc::new(StrategyText::new(text))),
             subjects,
+            subject_bioseqs,
             warnings: self.imported.warnings.clone(),
             option_warnings: ignored_option_warnings(
                 &self.arguments,
@@ -1885,8 +1892,15 @@ fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Com
     let query_loc = kept.query_loc.clone();
     let database = kept.database.take();
     let mb_index = std::mem::replace(&mut kept.mb_index, MbIndexRequest::None);
+    // A command line writes the archive with `-outfmt 11` only; a caller that gives the strategy's
+    // bytes names its formats at the run (`api::local_blast::ReportOutputs`).
+    let archive = !start.imported.to_files
+        || crate::blastinput::app::parse_formatting_string(crate::utils::os_bytes::os_str_bytes(
+            &kept.outfmt,
+        ))
+        .is_ok_and(|choice| choice.number == crate::blastinput::app::output_format::ARCHIVE_FORMAT);
     out.keep(kept)?;
-    let mut run = start.run(parse_deflines, query_loc.as_deref(), program)?;
+    let mut run = start.run(parse_deflines, query_loc.as_deref(), archive, program)?;
     let fields = out.fields();
     *fields.import_search_strategy = Some(path);
     // `CBlastDatabaseArgs` of the command line when it gives the database or the subjects, else

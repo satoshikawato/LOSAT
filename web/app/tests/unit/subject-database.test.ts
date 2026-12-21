@@ -162,7 +162,7 @@ describe('Make database: the makeblastdb request', () => {
     await subjectOf(ctx, 'blastp', [plain]);
     await ctx.service.make();
     expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', 'pdbaa', '-dbtype', 'prot']);
-    expect(ctx.requests[0]!.directory).toEqual([{ name: 'pdbaa', file: expect.any(File), origin: { kind: 'picked' } }]);
+    expect(ctx.requests[0]!.directory).toEqual([{ name: 'pdbaa', file: plain, asRead: { file: plain, blocks: expect.anything() }, origin: { kind: 'picked' } }]);
     expect(await textOf(ctx.requests[0]!.directory[0]!.file)).toBe(PROTEIN);
 
     const gz = new File([gzipSync(PROTEIN)], 'prot.fa.gz');
@@ -443,13 +443,16 @@ describe('Make database: a failed run', () => {
     }
   });
 
-  it('makes the database of the file of the click when the file changes while its run waits', async () => {
+  it('makes none of a file that changes while its run waits, and says so on the card', async () => {
     const ctx = setup();
     const file = new DiskFile(PROTEIN, 'prots.fa');
     await subjectOf(ctx, 'blastp', [file]);
     ctx.hooks.onEnqueue = () => (file.now = `${PROTEIN}>p4\nMKVLAAG\n`);
-    expect(await ctx.service.make()).toBe(true);
-    expect(await textOf(ctx.requests[0]!.directory[0]!.file)).toBe(PROTEIN);
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('prots.fa', 'card') });
+    expect(runOf(ctx, lastRunId(ctx))).toMatchObject({ status: 'failed', record: { error: changedFileMessage('prots.fa', 'card') } });
+    expectFasta(ctx);
+    expectNoSubs(ctx);
   });
 
   it('refuses a file name containing a double quote before enqueuing', async () => {

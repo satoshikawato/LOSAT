@@ -1,10 +1,11 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { sha256Hex } from 'losat';
+import { blockDigest, sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
 import { ChangedFileError, changedFileMessage, currentFile } from '../../src/domain/chosen-file';
 import { withUnit } from '../../src/domain/units';
 import { DataService } from '../../src/infra/data/data-service';
+import { SourceFile } from '../../src/infra/data/source-file';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { DiskFile } from './support/disk-file';
@@ -27,6 +28,11 @@ function service(readChunkBytes?: number): DataService {
   });
 }
 
+/** The check of a run input that is used again: at the press, then beside the run. */
+const recheck = async (data: DataService, revisionIds: readonly string[]): Promise<void> => data.checkFiles(await data.checkRunInput(revisionIds));
+/** `Make database`: at the press, then beside the run. */
+const given = async (data: DataService, sourceId: string): Promise<void> => data.checkFiles([await data.givenFile(sourceId)]);
+
 const OLD = '>a\nACGTACGT\n>b\nGGCC\n>c\nTTTT\n';
 const CHANGES = {
   'the same names and lengths': '>a\nTTTTACGT\n>b\nGGCC\n>c\nTTTT\n',
@@ -45,10 +51,14 @@ describe.each([
     const { sourceId } = await data.addSource(file);
     const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
     expect(decoder.decode((await data.buildRunInput([revisionId])).bytes)).toBe(OLD);
-    await data.checkRunInput([revisionId]);
+    await recheck(data, [revisionId]);
+    await given(data, sourceId);
+    const before = await data.givenFile(sourceId);
     file.now = text;
-    await expect(data.checkRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
-    await expect(data.givenFile(sourceId)).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(recheck(data, [revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    // The change came after the press.
+    await expect(data.checkFiles([before])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
     await expect(data.buildRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
     await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toBeInstanceOf(ChangedFileError);
     // A browser cuts the blocks of a longer file at the size that it had: its record table is then the one before.
@@ -56,7 +66,42 @@ describe.each([
     // The edit undone: the file is the one that was read.
     file.now = OLD;
     expect(decoder.decode((await data.buildRunInput([revisionId])).bytes)).toBe(OLD);
-    await data.checkRunInput([revisionId]);
+    await recheck(data, [revisionId]);
+    await given(data, sourceId);
+  });
+
+  it('is checked at the press by its first block, whole where that is all of it', async () => {
+    const data = service(blockBytes);
+    const file = new DiskFile(OLD, 'q.fa');
+    const { sourceId } = await data.addSource(file);
+    const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
+    const blocks = (bytes: number) => Array.from({ length: Math.ceil(OLD.length / bytes) }, (_, i) => blockDigest(new TextEncoder().encode(OLD.slice(i * bytes, (i + 1) * bytes))));
+    const read = { file, blocks: { blockBytes: blockBytes ?? 8 * 1024 * 1024, digests: blocks(blockBytes ?? OLD.length) } };
+    expect(await data.givenFile(sourceId)).toEqual(read);
+    expect(await data.checkRunInput([revisionId])).toEqual(blockBytes === undefined ? [] : [read]);
+    for (const [name, text, seen] of [
+      ['in the first block', OLD.replace('>a', '>x'), true],
+      ['after it', OLD.replace('TTTT', 'AAAA'), blockBytes === undefined],
+      ['longer', `${OLD}>d\nACGT\n`, blockBytes === undefined],
+    ] as const) {
+      file.now = text;
+      for (const press of [data.checkRunInput([revisionId]), data.givenFile(sourceId)]) {
+        if (seen) await expect(press, name).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+        else await press;
+      }
+    }
+  });
+
+  it('is given with the digests of blocks that nobody has read yet', async () => {
+    const data = service(blockBytes);
+    const file = new DiskFile(OLD, 'q.fa');
+    const { sourceId } = await data.addSource(file);
+    const { blocks } = await data.givenFile(sourceId);
+    expect(blocks.digests).toHaveLength(Math.ceil(OLD.length / blocks.blockBytes));
+    await data.indexSource(sourceId, NUCLEOTIDE);
+    expect((await data.givenFile(sourceId)).blocks).toEqual(blocks);
+    file.now = CHANGES['the same names and lengths'];
+    await expect(data.indexSource(sourceId, PARSED)).rejects.toBeInstanceOf(ChangedFileError);
   });
 
   it('says the same where the browser refuses to read it', async () => {
@@ -77,8 +122,8 @@ describe.each([
     const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
     file.refuse = 'whole';
     await expect(data.buildRunInput([revisionId])).rejects.toThrow(`The browser could not read the whole file q.fa (${withUnit(OLD.length, 'bytes')}): The object can not be found here.`);
-    // The check of a run input that was built before reads the file in parts.
-    await data.checkRunInput([revisionId]);
+    // The check of a run input that was built before reads a large file in parts (the browsers read one of one block whole).
+    if (blockBytes !== undefined) await recheck(data, [revisionId]);
   });
 
   it("gives the browser's reason for a file that was never read", async () => {
@@ -98,7 +143,10 @@ describe.each([
     expect(decoder.decode((await data.buildRunInput([kept.revisionId])).bytes)).toBe('>a\nACGTACGT\n>c\nTTTT\n');
     file.now = CHANGES['the same names and lengths'];
     await expect(data.buildRunInput([kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
-    await expect(data.checkRunInput([kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
+    await expect(recheck(data, [kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
+    // The last record is in the blocks after the left-out one.
+    file.now = OLD.replace('TTTT', 'AAAA');
+    await expect(recheck(data, [kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
   });
 
   it('checks the records that are kept again by the blocks that hold them, as a run input reads them', async () => {
@@ -112,22 +160,23 @@ describe.each([
     const read = async (): Promise<string> => decoder.decode((await data.buildRunInput([kept.revisionId])).bytes);
     if (blockBytes === undefined) {
       await expect(read()).rejects.toBeInstanceOf(ChangedFileError);
-      await expect(data.checkRunInput([kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
+      await expect(recheck(data, [kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
     } else {
       expect(await read()).toBe('>a\nACGTACGT\n');
-      await data.checkRunInput([kept.revisionId]);
+      await recheck(data, [kept.revisionId]);
     }
   });
 
-  it('is given to makeblastdb as a copy of what was read, which a later change does not reach', async () => {
+  it('is still checked beside the run once its card is gone', async () => {
     const data = service(blockBytes);
     const file = new DiskFile(OLD, 'q.fa');
     const { sourceId } = await data.addSource(file);
     await data.indexSource(sourceId, NUCLEOTIDE);
-    const given = await data.givenFile(sourceId);
-    file.now = CHANGES.longer;
-    expect([given.name, given.size, given.lastModified]).toEqual(['q.fa', OLD.length, 1]);
-    expect([await given.text(), await given.slice(3, 11).text()]).toEqual([OLD, 'ACGTACGT']);
+    const asRead = await data.givenFile(sourceId);
+    await data.dropSource(sourceId);
+    await data.checkFiles([asRead]);
+    file.now = CHANGES['longer, after the records that were read'];
+    await expect(data.checkFiles([asRead])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
   });
 
   it('a .gz is searched as it was when it was unpacked, and given to makeblastdb only while it is that file', async () => {
@@ -136,18 +185,36 @@ describe.each([
     const { sourceId, name } = await data.addSource(file);
     expect(name).toBe('q.fa');
     const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
-    const given = await data.givenFile(sourceId);
-    expect([given.name, new Uint8Array(await given.arrayBuffer())]).toEqual(['q.fa.gz', new Uint8Array(gzipSync(OLD))]);
+    const asRead = await data.givenFile(sourceId);
+    expect(asRead.file).toBe(file);
+    await data.checkFiles([asRead]);
     file.now = gzipSync(CHANGES.longer);
     expect(decoder.decode((await data.buildRunInput([revisionId])).bytes)).toBe(OLD);
-    await data.checkRunInput([revisionId]);
-    await expect(data.givenFile(sourceId)).rejects.toThrow(changedFileMessage('q.fa.gz', 'card'));
+    expect(await data.checkRunInput([revisionId])).toEqual([]);
+    await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage('q.fa.gz', 'card'));
   });
 });
 
 it('the sentence for a changed file says what to do where the form keeps it', () => {
   expect(changedFileMessage('q.fa', 'card')).toBe('The file q.fa was changed, moved or deleted after it was chosen. Remove it and choose it again.');
   expect(changedFileMessage('ids.txt', 'field')).toBe('The file ids.txt was changed, moved or deleted after it was chosen. Choose it again.');
+});
+
+it('a large file is read one block ahead of its reader', async () => {
+  const file = new DiskFile(OLD, 'q.fa');
+  const starts: Array<number | undefined> = [];
+  const slice = file.slice.bind(file);
+  file.slice = (start, end) => {
+    starts.push(start);
+    return slice(start, end);
+  };
+  const seen: string[] = [];
+  const read: number[] = [];
+  for await (const block of new SourceFile(file, 10, true).blocks((bytes) => read.push(bytes))) {
+    seen.push(decoder.decode(block));
+    expect(starts).toEqual([0, 10, 20].slice(0, seen.length + 1));
+  }
+  expect([seen.join(''), read]).toEqual([OLD, [10, 20, OLD.length]]);
 });
 
 describe('currentFile', () => {

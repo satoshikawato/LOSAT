@@ -5,6 +5,7 @@ import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   OUTPUT_FORMATS,
+  type DirectoryFile,
   type MessagePlace,
   type OutputFormat,
   type OutputPlace,
@@ -15,6 +16,7 @@ import {
 import {
   DIAGNOSTICS_STREAM,
   RunCancelledError,
+  RunFileChangedError,
   runOutputFailedOf,
   UnavailableError,
   withRunFiles,
@@ -26,8 +28,10 @@ import {
   type RuntimeInfo,
   type StartInfo,
   type StartResult,
+  type ToolEngine as ToolPort,
   type ToolRunOptions,
   type ToolRunResult,
+  type ToolValidation,
   type ValidationResult,
 } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
@@ -43,7 +47,7 @@ import {
 } from '../../src/application/coordinator';
 import { formatChoices } from '../../src/application/format-choices';
 import { isToolRun } from '../../src/application/run-kept';
-import { changedFileMessage } from '../../src/domain/chosen-file';
+import { changedFileMessage, type FileAsRead } from '../../src/domain/chosen-file';
 import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/counts';
 import { archiveFileName, archiveMediaType, archiveOutput, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
@@ -59,6 +63,7 @@ import type { Downloader } from '../../src/ports/download';
 import { DiskFile } from './support/disk-file';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
+import { until } from './support/wait';
 
 const request: SearchRequest = {
   program: 'blastn',
@@ -81,6 +86,7 @@ function setup(
   wrap: (data: DataService) => DataGateway = (d) => d,
   dataWorkerEnded?: Promise<Error>,
   countsLocks?: CountsLocks,
+  readChunkBytes?: number,
 ) {
   const store = new MemoryBlockStore();
   let token = 0;
@@ -91,6 +97,7 @@ function setup(
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
+    ...(readChunkBytes === undefined ? {} : { readChunkBytes }),
   });
   const saved: Array<{ fileName: string; text: string; type: string }> = [];
   const downloader: Downloader = {
@@ -2130,5 +2137,229 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     expect(before.argv).toEqual(['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '10 delim=; qseqid evalue', '-max_target_seqs', '3']);
     expect(made.command).toEqual(before.command);
     expect(formatCommand(snapshot, made)).toEqual(before.command);
+  });
+});
+
+describe('Coordinator: a file of a run that is read again beside it', () => {
+  const FASTA = '>s1\nACGT\n>s2\nGGCC\n';
+  const CHANGED = changedFileMessage('s.fa', 'card');
+
+  /** Searches of a subject file of several blocks, whose first search has read it. `gate`, once set, holds the check of the rest. */
+  async function searched(engine = new ManualEngine()) {
+    const checks: (readonly FileAsRead[])[] = [];
+    const held: { gate?: Promise<void> } = {};
+    const { coordinator, data } = setup(
+      engine,
+      (d) => {
+        const gateway = Object.create(d) as DataGateway;
+        gateway.checkFiles = async (files) => {
+          checks.push(files);
+          await held.gate;
+          return d.checkFiles(files);
+        };
+        return gateway;
+      },
+      undefined,
+      undefined,
+      8,
+    );
+    const file = new DiskFile(FASTA, 's.fa');
+    const { sourceId } = await data.addSource(file);
+    const subject = (await data.indexSource(sourceId, { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false })).revisionId;
+    const one: SearchRequest = { ...request, subject: { dataset: { name: 's.fa', revisionIds: [subject] } } };
+    const run = async (): Promise<string> => {
+      const runId = (await coordinator.enqueue(one)).runId!;
+      await until(() => engine.started.includes(runId));
+      return runId;
+    };
+    const first = await run();
+    engine.finish(first);
+    await waitFor(coordinator, first, 'completed');
+    expect(checks).toEqual([]);
+    return { coordinator, data, engine, file, sourceId, one, run, checks, held };
+  }
+  const gate = () => {
+    let open!: () => void;
+    return { closed: new Promise<void>((resolve) => (open = resolve)), open: () => open() };
+  };
+
+  it('is queued before the whole file is read, and has no result before that has ended', async () => {
+    const { coordinator, engine, run, checks, held, data, sourceId } = await searched();
+    const { closed, open } = gate();
+    held.gate = closed;
+    const runId = await run();
+    expect(checks.map((files) => files.map(({ file, blocks }) => [file.name, blocks.digests.length]))).toEqual([[['s.fa', 3]]]);
+    // The card may go meanwhile.
+    await data.dropSource(sourceId);
+    engine.finish(runId, [logFile('log')]);
+    await tick();
+    await tick();
+    expect(viewOf(coordinator, runId)).toMatchObject({ status: 'running' });
+    expect(viewOf(coordinator, runId)!.record.runFiles).toBeUndefined();
+    open();
+    await waitFor(coordinator, runId, 'completed');
+    expect(await coordinator.readOutput(runId, 6)).toBe(`${runId}\n`);
+    expect(viewOf(coordinator, runId)!.record.runFiles).toHaveLength(1);
+  });
+
+  it('fails with the sentence, and at once, when the file changed after its first block; the next one is refused in the form', async () => {
+    const { coordinator, engine, file, one, run } = await searched();
+    for (const text of [`${FASTA}>s3\nTTTT\n`, FASTA.replace('GGCC', 'TTTT')]) {
+      file.now = text;
+      const runId = (await coordinator.enqueue(one)).runId!;
+      // The search goes on until it is stopped: nothing ends it here.
+      await waitFor(coordinator, runId, 'failed');
+      expect(viewOf(coordinator, runId)).toMatchObject({ record: { error: CHANGED } });
+      expect(viewOf(coordinator, runId)!.result).toBeUndefined();
+      expect(engine.cancelled).toContain(runId);
+      expect(await coordinator.enqueue(one)).toMatchObject({ ok: false, message: `Subject FASTA: ${CHANGED}` });
+      // The edit undone: the file is read whole for this search.
+      file.now = FASTA;
+      const again = await run();
+      engine.finish(again);
+      await waitFor(coordinator, again, 'completed');
+    }
+  });
+
+  it('keeps nothing that the search made or left when the file turns out changed after the search ended', async () => {
+    const { coordinator, data, engine, file, run, held } = await searched();
+    for (const end of ['finished', 'failed'] as const) {
+      const { closed, open } = gate();
+      held.gate = closed;
+      const runId = await run();
+      if (end === 'finished') engine.finish(runId, [logFile('log')]);
+      else engine.fail(runId, 'No sequence input was provided', [logFile('log')], 'Warning: one\n', false, { output: 0, text: 'BLASTN\n' });
+      await tick();
+      expect(statusOf(coordinator, runId)).toBe('running');
+      file.now = `${FASTA}>s3\nTTTT\n`;
+      open();
+      await waitFor(coordinator, runId, 'failed');
+      const view = viewOf(coordinator, runId)!;
+      expect(view.record.error).toBe(CHANGED);
+      expect([view.result, view.record.runFiles, view.record.diagnostics]).toEqual([undefined, undefined, undefined]);
+      await expect(data.readOutput(runId, 6)).rejects.toThrow();
+      file.now = FASTA;
+      const again = await run();
+      engine.finish(again);
+      await waitFor(coordinator, again, 'completed');
+    }
+  });
+
+  it('keeps what a failed search left once the file is known to be the same', async () => {
+    const { coordinator, engine, run } = await searched();
+    const runId = await run();
+    engine.fail(runId, 'No sequence input was provided', [logFile('log')], 'Warning: one\n', false, { output: 0, text: 'BLASTN\n' });
+    await waitFor(coordinator, runId, 'failed');
+    expect(viewOf(coordinator, runId)).toMatchObject({ record: { error: 'No sequence input was provided', diagnostics: 'Warning: one\n' } });
+    expect(await coordinator.readOutput(runId, 0)).toBe('BLASTN\n');
+  });
+
+  it('reads the file once for the searches of one press, and a cancelled one leaves the next alone', async () => {
+    const { coordinator, engine, file, one, checks, held } = await searched();
+    const { closed, open } = gate();
+    held.gate = closed;
+    const [a, b] = (await coordinator.enqueueAll([one, one])).runIds! as [string, string];
+    // A search of pasted text behind them has no file to read again.
+    const pasted = (await coordinator.enqueue(request)).runId!;
+    await until(() => engine.started.includes(a));
+    engine.finish(a);
+    await tick();
+    coordinator.cancel(a);
+    await waitFor(coordinator, a, 'cancelled');
+    expect(viewOf(coordinator, a)!.result).toBeUndefined();
+    await until(() => engine.started.includes(b));
+    coordinator.cancel(b);
+    await until(() => engine.started.includes(pasted));
+    file.now = `${FASTA}>s3\nTTTT\n`;
+    open();
+    await tick();
+    await tick();
+    expect(statusOf(coordinator, pasted)).toBe('running');
+    engine.finish(pasted);
+    await waitFor(coordinator, pasted, 'completed');
+    expect(checks).toHaveLength(1);
+  });
+
+  describe('a tool run', () => {
+    /** A run of makeblastdb on a file of several blocks as the page read it. `end` ends the engine's run. */
+    async function made(validate: () => Promise<ToolValidation> = async () => ({ ok: true })) {
+      const engine: EngineGateway & Partial<ToolPort> = new FakeEngine();
+      const given: (readonly DirectoryFile[] | undefined)[] = [];
+      let end!: { resolve: (status: number) => void; reject: (error: Error) => void };
+      engine.validateTool = (_, options) => {
+        given.push(options?.directory);
+        return validate();
+      };
+      engine.runTool = async (_, options = {}) => {
+        given.push(options.directory);
+        const ended = new Promise<number>((resolve, reject) => (end = { resolve, reject }));
+        options.onStart?.();
+        await options.sinks?.onStdout?.(new TextEncoder().encode('Adding sequences\n'));
+        return { status: await ended, stdout: new Blob([]), stderr: new Blob([]), files: [] };
+      };
+      const { closed, open } = gate();
+      const { coordinator, data } = setup(
+        engine,
+        (d) => {
+          const gateway = Object.create(d) as DataGateway;
+          gateway.checkFiles = async (files) => {
+            await closed;
+            return d.checkFiles(files);
+          };
+          return gateway;
+        },
+        undefined,
+        undefined,
+        8,
+      );
+      const file = new DiskFile(FASTA, 's.fa');
+      const { sourceId } = await data.addSource(file);
+      const asRead = await data.givenFile(sourceId);
+      const queued = await coordinator.enqueueTool({
+        tool: 'makeblastdb',
+        stage: 'build',
+        argv: ['makeblastdb', '-in', 's.fa', '-dbtype', 'nucl'],
+        directory: [{ name: 's.fa', file: asRead.file, asRead, origin: { kind: 'picked' } }],
+      });
+      const view = () => coordinator.state.get().runs.find((run) => run.snapshot.runId === queued.runId)!;
+      return { coordinator, file, asRead, queued, view, given, open, ended: () => end };
+    }
+
+    it('gives the engine what the page read of the file, and has no result before the whole file is read again', async () => {
+      const { coordinator, file, asRead, queued, view, given, open, ended } = await made();
+      const runId = queued.runId!;
+      await waitFor(coordinator, runId, 'running');
+      expect(given).toEqual([[{ name: 's.fa', file, blocks: asRead.blocks }], [{ name: 's.fa', file, blocks: asRead.blocks }]]);
+      ended().resolve(0);
+      await tick();
+      await tick();
+      expect(view().status).toBe('running');
+      open();
+      await waitFor(coordinator, runId, 'completed');
+    });
+
+    it.each([0, 1])('that ended with status %i keeps nothing of a file that grew meanwhile', async (status) => {
+      const { coordinator, file, queued, view, open, ended } = await made();
+      const runId = queued.runId!;
+      await waitFor(coordinator, runId, 'running');
+      file.now = `${FASTA}>s3\nTTTT\n`;
+      ended().resolve(status);
+      await tick();
+      open();
+      await waitFor(coordinator, runId, 'failed');
+      expect(view().record).toMatchObject({ error: CHANGED });
+      expect(view().record).not.toHaveProperty('stdout');
+      await expect(coordinator.readToolOutputPreview(runId, 'stdout', 10)).rejects.toThrow('the run has no outputs');
+    });
+
+    it("says the sentence for the engine's refusal of a block, at its start and in its run", async () => {
+      const run = await made();
+      await waitFor(run.coordinator, run.queued.runId!, 'running');
+      run.ended().reject(new RunFileChangedError('s.fa'));
+      await waitFor(run.coordinator, run.queued.runId!, 'failed');
+      expect(run.view().record).toMatchObject({ error: CHANGED });
+      const refused = await made(() => Promise.reject(new RunFileChangedError('s.fa')));
+      expect(refused.queued).toMatchObject({ ok: false, message: CHANGED });
+    });
   });
 });

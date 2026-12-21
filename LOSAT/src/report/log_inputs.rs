@@ -670,7 +670,7 @@ pub(crate) fn tool_read_files<S: AsRef<OsStr> + Clone>(
 /// ([`matches_any_input`]); the registry files, read before `-out` is opened, count for `-logfile`
 /// alone. A file that the walk of a directory would find ([`DirWalk::finds`]) counts too: the
 /// command line's run lists the database that it is.
-pub(crate) fn outputs_read_back<S: AsRef<OsStr>>(
+pub(crate) fn outputs_read_back<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],
 ) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
@@ -678,7 +678,9 @@ pub(crate) fn outputs_read_back<S: AsRef<OsStr>>(
     let mut out = None;
     scan_argv_kinds(program, words, |name, _, value| {
         if name == "out" {
-            out = value.filter(|value| !value.is_empty() && *value != "-");
+            out = value
+                .filter(|value| !value.is_empty() && *value != "-")
+                .map(OsStr::to_os_string);
         }
     });
     if log.is_none() && out.is_none() {
@@ -708,7 +710,7 @@ pub(crate) fn outputs_read_back<S: AsRef<OsStr>>(
     let registry = start.registry_inputs();
     inputs.files.retain(|file| !registry.contains(file));
     let for_out = out.map_or_else(Vec::new, |name| {
-        read(&inputs, name, vec![PathBuf::from(name)])
+        read(&inputs, &name, vec![PathBuf::from(&name)])
     });
     (for_log, for_out)
 }

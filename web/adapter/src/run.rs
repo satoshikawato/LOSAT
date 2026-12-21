@@ -932,9 +932,9 @@ enum Next {
 /// arguments. `lines` gets the warnings, which the command line has written before any error from
 /// there on: a run that goes on writes them itself, a run that ends here writes them to its messages
 /// and posts NCBI's error after them (`run_started`, `StartError`), and `validate` puts them in
-/// front of its error (`after_lines`). `run` ends here
-/// only for an error of the thread count or one before a refusal of `-outfmt`: its search meets the
-/// others of the import where the command line does, with what it writes for them.
+/// front of its error (`after_lines`). `run` ends here only for an error of the thread count or one
+/// before a refusal of `-outfmt`: its search meets the others of the import where the command line
+/// does, with what it writes for them.
 fn started_command(
     words: &[&str],
     started: &mut CallerStart,
@@ -989,13 +989,15 @@ fn started_command(
 }
 
 /// The error that ends a run at its start (`started_command`): the run's error, as the command line
-/// gives it, and NCBI's message where the error is one (`native_text`), which the command line also
-/// writes to the file of `-logfile` when the run's messages go there, as for an error of its search
-/// (`run_started`, `CallerStart::post`; review 4 of line WPUB's strategy errors, S-a: an error of
-/// `-outfmt`, of `-export_search_strategy` or of an import's `-query_loc` left TBLASTX's file
-/// empty). `None` for LOSAT's own errors, which the command line writes to its standard error
-/// whatever `-logfile` is, and for the parser's errors, whose posts went there already
-/// (`parse_printing`).
+/// gives it, and NCBI's message where the engine's error is one (`StartError::of`, `native_text`),
+/// which the command line also writes to the file of `-logfile` when the run's messages go there,
+/// as for an error of its search (`run_started`, `CallerStart::post`; review 4 of line WPUB's
+/// strategy errors, S-a: an error of `-outfmt`, of `-export_search_strategy` or of an import's
+/// `-query_loc` was missing from TBLASTX's file). `None` for LOSAT's own errors, which the command
+/// line writes to its standard error whatever `-logfile` is; for the argument parser's errors,
+/// whose posts went there already (`try_parse_cli` in `parse_printing`); and for the other errors
+/// of `parse_printing` (a strategy file that is not registered, or that the engine cannot import),
+/// which come as their text alone (`From<String>`).
 struct StartError {
     message: String,
     native: Option<Vec<u8>>,
@@ -1016,7 +1018,7 @@ impl StartError {
 }
 
 impl From<String> for StartError {
-    /// LOSAT's own error, or the parser's.
+    /// LOSAT's own error, the argument parser's, or another error of `parse_printing`.
     fn from(message: String) -> Self {
         Self {
             message,

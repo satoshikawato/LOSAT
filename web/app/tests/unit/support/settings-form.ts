@@ -25,8 +25,8 @@ export interface SettingsFormOptions {
   readonly maxThreads?: number;
   /** The taxonomy ID whose WindowMasker counts are being downloaded. */
   readonly downloading?: () => number | undefined;
-  /** Whether a part of a stopped download is saved. */
-  readonly savedPart?: () => boolean;
+  /** Whether a part of a stopped download is saved; a promise while the download reads it back. */
+  readonly savedPart?: () => boolean | Promise<boolean>;
 }
 
 export function settingsForm(options: SettingsFormOptions = {}) {
@@ -88,7 +88,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
     runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
     downloader: { save: (name, bytes, mime) => void saved.push({ name, bytes, mime }) },
     maxThreads: () => options.maxThreads ?? 8,
-    counts: { downloading: () => options.downloading?.(), savedPart: async () => options.savedPart?.() ?? false },
+    counts: { downloading: () => options.downloading?.(), savedPart: async () => (await options.savedPart?.()) ?? false },
   });
 
   /** "Save settings": the file that the browser saves. */

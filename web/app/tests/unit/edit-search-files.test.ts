@@ -625,6 +625,44 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     }
   });
 
+  it('takes a file chosen while the stopped download reads back what it saved, and leaves the message away once a search starts', async () => {
+    let downloading: number | undefined;
+    let readBack: (saved: boolean) => void = () => undefined;
+    const form = nucleotide({ downloading: () => downloading, savedPart: () => new Promise<boolean>((resolve) => (readBack = resolve)) });
+    form.draft.setRepeats('file');
+    form.draft.setFile(COUNTS, new File(['1111'], 'c.obinary', { lastModified: T }));
+    const run = await search(form, 'with a file');
+    /** "Edit Search" of the run, whose file the browser reads no more, while 9606 downloads: what the edit says first. */
+    const editWhileReadBack = async (): Promise<{ readonly editing: Promise<unknown> }> => {
+      cannotBeRead(chosen(form, COUNTS) as File);
+      form.draft.setRepeats('taxid');
+      form.draft.setTaxid('9606');
+      downloading = 9606;
+      const editing = edit(form, run);
+      const said = { kind: 'partial', from: 'run', text: `Loaded Run 1. ${STOPPED}`, notApplied: [`${COUNTS} c.obinary (choose the file)`] };
+      await vi.waitFor(() => expect(message(form)).toEqual(said));
+      expect(form.files.state.get().busy).toBe(false);
+      return { editing };
+    };
+
+    const { editing } = await editWhileReadBack();
+    // The form takes the file chosen meanwhile.
+    const before = form.draft.state.get();
+    form.draft.setFile(COUNTS, new File(['1111'], 'c.obinary', { lastModified: T + 1000 }));
+    form.files.given([], givenOptions(before, form.draft.state.get()));
+    expect(message(form)).toEqual({ kind: 'info', from: 'run', text: `Loaded Run 1. ${STOPPED}`, notApplied: [] });
+    readBack(true);
+    await editing;
+    expect(message(form)).toEqual({ kind: 'info', from: 'run', text: `Loaded Run 1. ${STOPPED} What was saved stays for Continue.`, notApplied: [] });
+
+    // "Run LOSAT" before the download has read back: the message does not come back.
+    const again = await editWhileReadBack();
+    form.files.dismiss();
+    readBack(true);
+    await again.editing;
+    expect(message(form)).toBeUndefined();
+  });
+
   it('says that a settings file stopped the download, unless the file has its taxonomy ID', async () => {
     const { form, start } = await whileDownloading(true);
     const of562 = form.save();

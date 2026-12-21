@@ -73,6 +73,8 @@ export class SearchSettingsFiles {
 
   /** What the message says of the settings that came into the form. */
   private loaded?: LoadedSettings;
+  /** Counts the settings that came into the form: what is learnt of one later (`savedPart`) is not said of another. */
+  private loads = 0;
   /** Takes the answer to the question that the state shows. */
   private answered?: (replace: boolean) => void;
 
@@ -93,14 +95,17 @@ export class SearchSettingsFiles {
 
   /** "Load settings": a settings file's conditions into the form; a file that is not one changes nothing. */
   async load(file: File): Promise<void> {
+    let stopped: number | undefined;
     await this.work('file', `${file.name} was not loaded: `, async () => {
       const read: SettingsRead =
         file.size > SETTINGS_MAX_BYTES ? { ok: false, message: tooLarge(file.size) } : readSettings(new Uint8Array(await file.arrayBuffer()));
       if (!read.ok) return { kind: 'error', from: 'file', text: `${file.name} was not loaded. ${read.message}`, notApplied: [] };
       const applied = await this.deps.draft.applySettings(read.settings, this.applyOptions());
-      this.loaded = { from: 'file', name: file.name, inputs: [], notApplied: applied.notApplied, stopped: await this.stoppedText(applied) };
+      stopped = applied.stopped;
+      this.loaded = { from: 'file', name: file.name, inputs: [], notApplied: applied.notApplied, stopped: stoppedText(stopped) };
       return loadedMessage(this.loaded);
     });
+    if (stopped !== undefined) await this.savedPart(stopped);
   }
 
   /**
@@ -127,35 +132,46 @@ export class SearchSettingsFiles {
       void asking;
       this.state.set(rest);
     }
+    let stopped: number | undefined;
     const work = this.work('run', failed, async () => {
       const applied = await this.deps.draft.applySettings(settingsOfArgv(run.program, run.argv, run.requestedThreads), {
         ...this.applyOptions(),
         run,
         inputs,
       });
+      stopped = applied.stopped;
       this.loaded = {
         from: 'run',
         name: `Run ${run.number}`,
         inputs: inputsToChoose(run, applied.missing),
         notApplied: applied.notApplied,
-        stopped: await this.stoppedText(applied),
+        stopped: stoppedText(stopped),
       };
       return loadedMessage(this.loaded);
     });
     // "Run LOSAT" of the form that is shown waits for the settings that are on their way.
     show();
-    return work;
+    const loaded = await work;
+    if (stopped !== undefined) await this.savedPart(stopped);
+    return loaded;
   }
 
   private applyOptions() {
     return { maxThreads: this.deps.maxThreads(), downloading: () => this.deps.counts.downloading() };
   }
 
-  /** What the message says of a download that the settings stopped. */
-  private async stoppedText({ stopped: taxid }: AppliedSettings): Promise<string | undefined> {
-    if (taxid === undefined) return undefined;
-    const saved = await this.deps.counts.savedPart(taxid);
-    return `The download of the counts for ${taxid} was stopped.${saved ? ' What was saved stays for Continue.' : ''}`;
+  /**
+   * Adds to the message of the settings that stopped the download of `taxid` that a part of it is saved, once that is known (the
+   * download reads back what it saved). The form is not busy meanwhile: a file chosen is taken off the message, and a search
+   * started takes the message away for good.
+   */
+  private async savedPart(taxid: number): Promise<void> {
+    const load = this.loads;
+    if (!(await this.deps.counts.savedPart(taxid)) || load !== this.loads || this.loaded?.stopped === undefined) return;
+    const { message, busy } = this.state.get();
+    if (message === undefined || message.kind === 'error' || message.saved === true) return;
+    this.loaded = { ...this.loaded, stopped: `${this.loaded.stopped} What was saved stays for Continue.` };
+    this.update(busy, loadedMessage(this.loaded));
   }
 
   /** The user's answer to `question`: "Replace" or "Cancel". */
@@ -204,6 +220,7 @@ export class SearchSettingsFiles {
 
   private async work(from: SettingsMessage['from'], failed: string, make: () => Promise<SettingsMessage | undefined>): Promise<boolean> {
     if (this.state.get().busy) return false;
+    this.loads += 1;
     this.update(true);
     try {
       const message = await make();
@@ -232,6 +249,11 @@ interface LoadedSettings {
   readonly inputs: ReadonlyArray<{ readonly role: InputRole; readonly text: string }>;
   readonly notApplied: readonly LeftOut[];
   readonly stopped: string | undefined;
+}
+
+/** What the message says of a download that the settings stopped; that a part of it is saved is added when known (`savedPart`). */
+function stoppedText(taxid: number | undefined): string | undefined {
+  return taxid === undefined ? undefined : `The download of the counts for ${taxid} was stopped.`;
 }
 
 function inputsToChoose(run: RunSnapshot, missing: AppliedSettings['missing']): LoadedSettings['inputs'] {

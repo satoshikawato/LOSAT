@@ -1032,6 +1032,16 @@ fn push_named_database(
     }
 }
 
+/// The names that the databases of a search and the taxonomy files may have, as its argv and its
+/// registry tell them (`web_adapter::search_database_names`).
+#[derive(Clone, Debug, Default)]
+pub struct DatabaseNames {
+    /// The databases' paths without extension (`FileReceiver::database_bases`).
+    pub bases: Vec<Vec<u8>>,
+    /// The paths of the taxonomy files (`FileReceiver::database_files`).
+    pub taxonomy: Vec<Vec<u8>>,
+}
+
 /// The databases of a LOSAT Web search whose files `web_adapter::search_database_read_files`
 /// names (line WQA D19b; line RG-F item F2f).
 #[derive(Clone, Copy, Debug, Default)]

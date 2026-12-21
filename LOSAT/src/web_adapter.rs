@@ -117,7 +117,7 @@ pub fn side_file_base(out: &str, number: u32) -> String {
     String::from_utf8_lossy(&base).into_owned()
 }
 
-pub use crate::report::log_inputs::SearchDatabases;
+pub use crate::report::log_inputs::{DatabaseNames, SearchDatabases};
 
 /// The registry's `[BLAST] BLASTDB` of a search of `program` with `arguments`, whose registry files
 /// are `registry`: the part of the search path that its databases are looked for along
@@ -136,16 +136,6 @@ fn registry_blastdb(
     .settings()
     .ok()
     .and_then(|settings| settings.blastdb)
-}
-
-/// The names that the databases of a search and the taxonomy files may have, as its argv and its
-/// registry tell them ([`search_database_names`]).
-#[derive(Clone, Debug, Default)]
-pub struct DatabaseNames {
-    /// The databases' paths without extension (`FileReceiver::database_bases`).
-    pub bases: Vec<Vec<u8>>,
-    /// The paths of the taxonomy files (`FileReceiver::database_files`).
-    pub taxonomy: Vec<Vec<u8>>,
 }
 
 /// The names that the databases `dbs` (`-db`) of a search of `program` with `arguments` and the

@@ -5,9 +5,10 @@ import { UnavailableError, type WholeFileInflater } from 'losat/ports';
 import { siteHeaders } from '../../build/headers';
 import type { AvailabilityState } from '../../src/application/availability';
 import { SearchDraft } from '../../src/application/draft';
-import { ExampleLoader, type ExamplesState } from '../../src/application/examples';
+import { ExampleLoader, failedSentence, type ExamplesDeps, type ExamplesState } from '../../src/application/examples';
 import { Store } from '../../src/application/store';
-import { EXAMPLE_BYTE_LIMIT, EXAMPLE_SETS, exampleById, exampleHost, exampleQuery, exampleQuerySources, examplesFor } from '../../src/domain/examples';
+import { EXAMPLE_BYTE_LIMIT, EXAMPLE_SETS, exampleById, exampleHost, exampleName, exampleQuery, exampleQuerySources, examplesFor, exampleTerms } from '../../src/domain/examples';
+import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import { PROGRAMS, programById, sequenceKind } from '../../src/domain/programs';
 import { BrowserFileDownloader } from '../../src/infra/browser/example-downloader';
 import { DataService } from '../../src/infra/data/data-service';
@@ -49,6 +50,7 @@ function setup(
     wrapStore?: (store: MemoryExampleStore) => ExampleStore;
     saver?: FakeFileSaver;
     availability?: ReturnType<typeof heldAvailability>;
+    bundled?: ExamplesDeps['bundled'];
   } = {},
 ) {
   let token = 0;
@@ -72,6 +74,7 @@ function setup(
   const downloader = new FakeFileDownloader(options.files ?? { [SIXTEEN_S.url]: SET_16S });
   const store = options.store ?? new MemoryExampleStore({ persistent: options.persistent ?? true, now: () => Date.UTC(2026, 10, 3) });
   const examples = new ExampleLoader({
+    bundled: options.bundled ?? (async () => SMALL_EXAMPLES),
     downloader,
     store: options.wrapStore?.(store) ?? store,
     draft,
@@ -113,10 +116,24 @@ describe('Example table', () => {
     expect(exampleQuerySources('blastp')).toEqual(['UniProtKB P16971 (UniProt, CC BY 4.0)']);
   });
 
+  it('says the terms that the sets of a mode share once', () => {
+    const refseq = 'NCBI places no restrictions on the use of RefSeq (ncbi.nlm.nih.gov/home/about/policies).';
+    expect(Object.fromEntries(PROGRAMS.map(({ id }) => [id, exampleTerms(id)]))).toEqual({
+      blastn: [refseq],
+      blastp: [],
+      blastx: [],
+      psiblast: [],
+      tblastn: [refseq],
+      tblastx: [refseq],
+    });
+    for (const set of EXAMPLE_SETS) expect(set.provenance, set.id).not.toContain('no restrictions');
+  });
+
   it('downloads only from hosts that the CSP names, over HTTPS, without anything of the user in the URL', () => {
     const csp = siteHeaders()['Content-Security-Policy'] ?? '';
     const connect = csp.split(';').find((directive) => directive.trim().startsWith('connect-src'))!.trim().split(/\s+/);
     for (const set of EXAMPLE_SETS) {
+      if (set.kind !== 'download') continue;
       expect(new URL(set.url).protocol).toBe('https:');
       expect(connect, set.id).toContain(`https://${exampleHost(set)}`);
       expect(set.fileName.endsWith('.gz')).toBe(false);
@@ -301,7 +318,7 @@ describe('ExampleLoader', () => {
       },
     };
     const store = new MemoryExampleStore({ persistent: true, now: () => 0 });
-    const examples = new ExampleLoader({ downloader, store, draft, availability });
+    const examples = new ExampleLoader({ bundled: async () => SMALL_EXAMPLES, downloader, store, draft, availability });
     examples.load('refseq-16s-bacteria');
     availability.answer();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -615,6 +632,97 @@ describe('ExampleLoader', () => {
     expect(store.copies.size).toBe(0);
     expect(examples.state.get().saved['refseq-16s-bacteria']).toBeNull();
     expect(draft.state.get().subject.sources.map((s) => s.name)).toEqual(['mine.fa']);
+  });
+});
+
+describe('The small examples, which are part of the site', () => {
+  const NULL_COPIES = { 'refseq-16s-bacteria': null, 'refseq-its-fungi': null };
+
+  it('come first in every mode, with the number of their sequences, and name every record in the help', () => {
+    for (const { id: mode } of PROGRAMS) {
+      const [first, ...rest] = examplesFor(mode);
+      expect(first?.kind, mode).toBe('bundled');
+      expect(rest.map((set) => set.kind), mode).not.toContain('bundled');
+      if (first?.kind !== 'bundled') continue;
+      const ids = [...SMALL_EXAMPLES[first.id].matchAll(/^>(\S+)/gm)].map((match) => match[1]!);
+      expect(ids.length, mode).toBe(first.sequences);
+      for (const id of ids) expect(first.provenance, mode).toContain(id.startsWith('sp|') ? id.split('|')[1]! : id.split(':')[0]!);
+    }
+  });
+
+  it('load the query and the subject set without a request, keep no copy, and are named without "Example" when they load', async () => {
+    const { draft, examples, downloader, store, settle } = setup();
+    examples.refresh();
+    examples.load('small-16s');
+    await settle();
+    const state = draft.state.get();
+    expect(state.query.paste).toBe(exampleQuery(exampleById('small-16s'), 'blastn'));
+    expect(state.subject.sources.map((s) => [s.name, s.example, s.status, s.base?.records.length])).toEqual([
+      ['16S_rRNA.fasta', 'small-16s', 'ready', 6],
+    ]);
+    expect(downloader.requests).toEqual([]);
+    expect(store.copies.size).toBe(0);
+    expect(examples.state.get()).toEqual({ saved: NULL_COPIES, deleting: {}, loaded: { id: 'small-16s', count: 1 } });
+    expect(exampleName(exampleById('small-16s'))).toBe('Small example');
+    expect(exampleName(SIXTEEN_S)).toBe('Example 16S rRNA (bacteria)');
+  });
+
+  it('say so when their module could not be loaded, leave the draft as it was, and load when pressed again', async () => {
+    let broken = true;
+    const { draft, examples, settle } = setup({
+      bundled: () => (broken ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(SMALL_EXAMPLES)),
+    });
+    draft.setPaste('query', '>old\nACGT\n');
+    examples.load('small-16s');
+    await settle();
+    const { load } = examples.state.get();
+    expect(load?.id).toBe('small-16s');
+    if (load?.progress.state !== 'failed') throw new Error('the load did not fail');
+    const says = 'The small example could not be loaded. Press Small example again. If that does not help, reload the page';
+    expect(failedSentence(load.progress, false)).toBe(`${says}.`);
+    expect(failedSentence(load.progress, true)).toBe(`${says}; the results of this session are then lost.`);
+    expect(draft.state.get().query.paste).toBe('>old\nACGT\n');
+    expect(draft.state.get().subject.sources).toEqual([]);
+    broken = false;
+    examples.load('small-16s');
+    await settle();
+    expect(examples.state.get().load).toBeUndefined();
+    expect(draft.state.get().subject.sources.map((source) => source.name)).toEqual(['16S_rRNA.fasta']);
+  });
+
+  it('put nothing in the inputs after Cancel, while their module loads', async () => {
+    let arrive: () => void = () => undefined;
+    const { draft, examples, settle } = setup({
+      bundled: () => new Promise((resolve) => (arrive = () => resolve(SMALL_EXAMPLES))),
+    });
+    draft.setPaste('query', '>old\nACGT\n');
+    examples.load('small-16s');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(examples.state.get().load).toEqual({ id: 'small-16s', progress: { state: 'asking' } });
+    examples.cancel();
+    arrive();
+    await settle();
+    expect(draft.state.get().query.paste).toBe('>old\nACGT\n');
+    expect(draft.state.get().subject.sources).toEqual([]);
+    expect(examples.state.get().load).toBeUndefined();
+    expect(examples.state.get().loaded).toBeUndefined();
+  });
+
+  it('end at a mode that has no button for them, while their module loads', async () => {
+    let arrive: () => void = () => undefined;
+    const { draft, examples, settle } = setup({
+      bundled: () => new Promise((resolve) => (arrive = () => resolve(SMALL_EXAMPLES))),
+    });
+    examples.load('small-16s');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(examples.state.get().load).toEqual({ id: 'small-16s', progress: { state: 'asking' } });
+    draft.setProgram('blastp');
+    examples.refresh();
+    expect(examples.state.get().load).toBeUndefined();
+    arrive();
+    await settle();
+    expect(draft.state.get().subject.sources).toEqual([]);
+    expect(examples.state.get().loaded).toBeUndefined();
   });
 });
 

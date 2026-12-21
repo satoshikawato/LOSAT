@@ -138,13 +138,26 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    |---|---|---|---|---|
    | BLASTN | 16S rRNA (bacteria) | NCBI FTP `refseq/TargetedLoci/Bacteria/bacteria.16SrRNA.fna.gz`（8.0 MB） | 41.8 MB、26,888 本 | NR_102783.2（B. subtilis 168 の 16S） |
    | BLASTN | ITS (fungi) | NCBI FTP `refseq/TargetedLoci/Fungi/fungi.ITS.fna.gz`（3.0 MB） | 13.9 MB、20,390 本 | NR_111007.1（S. cerevisiae の ITS） |
-   | BLASTP / BLASTX | E. coli K-12 proteins (UniProt reviewed) | UniProt REST `uniprotkb/stream?query=reviewed:true+AND+organism_id:83333&format=fasta&compressed=true`（0.98 MB） | 1.9 MB、4,531 本 | P16971（B. subtilis RecA）/ その CDS AL009126.3:1764645-1765691 |
-   | BLASTP / BLASTX | PDB proteins (pdbaa) | NCBI FTP `blast/db/FASTA/pdbaa.gz`（36.8 MB） | 101 MB、156,894 本 | 同上 |
+   | BLASTP / BLASTX / PSI-BLAST | E. coli K-12 proteins (UniProt reviewed) | UniProt REST `uniprotkb/stream?query=reviewed:true+AND+organism_id:83333&format=fasta&compressed=true`（0.98 MB） | 1.9 MB、4,531 本 | P16971（B. subtilis RecA）、BLASTX はその CDS AL009126.3:1764645-1765691 |
+   | BLASTP / BLASTX / PSI-BLAST | PDB proteins (pdbaa) | NCBI FTP `blast/db/FASTA/pdbaa.gz`（36.8 MB） | 101 MB、156,894 本 | 同上 |
    | TBLASTN / TBLASTX | E. coli K-12 genome | NCBI FTP `genomes/all/GCF/000/005/845/GCF_000005845.2_ASM584v2/…_genomic.fna.gz`（1.4 MB） | 4.7 MB、1 本 | 同上（TBLASTN は RecA、TBLASTX は CDS） |
 
    query は表に埋め込む（数百 B〜1.6 kB）。1 回の操作で送る要求は 1 つで、その場の一文が名乗る host だけになる。§3 のファージ（efetch）は
    accession を 3 つ eutils へ送り、Content-Length も無いので、固定の版の E. coli K-12 のゲノムにした。話は 1 本：B. subtilis 168 の
    16S・RecA を RefSeq と E. coli K-12 に当てる（RecA の CDS の翻訳は P16971 と一致、単体試験で確かめる）。
+
+   **小さな例題**（2026-12-21、REQ-19）。各 mode の行の最初のボタン「Small example」は、subject もサイトに含む（表の `kind` が
+   `bundled`、上の表の組は `download`）。取得も保存もしないので、その場の一文は「6 sequences, no download」だけで、Save と Delete は
+   出ない。FASTA（合わせて 20 kB）は `domain/small-examples.ts` にあり、押したときに読み込む。
+
+   | mode | 組 | 配列（2026-12-21 に取得） | query |
+   |---|---|---|---|
+   | BLASTN | `small-16s` | 細菌の 16S rRNA 6 本（RefSeq）。1 本は megablast で当たらない | NR_102783.2 |
+   | BLASTP / BLASTX / PSI-BLAST | `small-proteins` | RecA 3 本、RadA、RAD51、DMC1、当たらないリゾチーム（UniProtKB/Swiss-Prot 2026_04） | P16971、BLASTX はその CDS |
+   | TBLASTN / TBLASTX | `small-reca-regions` | 3 つの細菌の recA とその両側の約 500 nt、当たらない thyA（RefSeq） | 同上（TBLASTN は P16971、TBLASTX は CDS） |
+
+   既定の option での `-outfmt 6` は NCBI BLAST+ 2.17.0 の出力とバイト単位で一致する：`web/app/scripts/small-example-digests.mjs` が
+   NCBI の実行ファイルから行数と SHA-256 の表を作り、`tests/e2e/small-examples.spec.ts` がエンジン入りの build で比べる。
 2. **SHA-256 は表に持たない**。RefSeq Targeted Loci は release ごとに変わり（Last-Modified 2026-10-27）、UniProt も release ごとに
    変わる（2026_03）ので、固定した hash は次の release で Example を壊す。表は URL、その場の一文の大きさ（「Downloads 8.0 MB from
    ftp.ncbi.nlm.nih.gov」、実測の値）、ファイル名、出典と利用条件だけ。保存した写しが来たものを記録する：URL、版（FTP は

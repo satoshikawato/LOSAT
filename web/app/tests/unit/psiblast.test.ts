@@ -17,7 +17,7 @@ import { MODE_TABS, modeTabOf, programById, querySourcesOf } from '../../src/dom
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import SearchPanel from '../../src/ui/SearchPanel.vue';
 import { runEnd } from './support/run-end';
 import { NodeInflater } from './support/node-inflater';
@@ -30,6 +30,7 @@ function makeHarness() {
     session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     inflater: new NodeInflater(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,

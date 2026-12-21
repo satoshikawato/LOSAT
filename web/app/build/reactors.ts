@@ -111,8 +111,8 @@ export function losatEngine(options: { readonly reactors?: Reactors | undefined;
       if (id === RESOLVED_FAKE_DATA_ID) {
         if (reactors !== undefined) return 'export const createFakeDataParts = null;\n';
         return (
-          `import { FakeInputChecker, FakeScanner } from ${JSON.stringify(FAKE_FASTA_MODULE)};\n` +
-          'export const createFakeDataParts = () => ({ scanner: new FakeScanner(), checker: new FakeInputChecker() });\n'
+          `import { FakeInputChecker, FakeLetterReader, FakeScanner } from ${JSON.stringify(FAKE_FASTA_MODULE)};\n` +
+          'export const createFakeDataParts = () => ({ scanner: new FakeScanner(), checker: new FakeInputChecker(), letters: new FakeLetterReader() });\n'
         );
       }
       if (id !== RESOLVED_ID) return undefined;

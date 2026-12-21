@@ -22,6 +22,7 @@ import {
   type ToolControl,
 } from 'losat';
 import type { FileInflater, InputChecker, RecordScanner, WholeFileInflater } from 'losat/ports';
+import type { RecordLetterReader } from '../../ports/letters';
 import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
@@ -38,6 +39,7 @@ let scanner: RecordScanner;
 let inflater: FileInflater;
 let whole: WholeFileInflater;
 let checker: InputChecker;
+let letters: RecordLetterReader;
 let control: EngineControl & ToolControl;
 if (ENGINE_ASSETS === null) {
   // A build without the engine (build/reactors.ts): the development build's fakes. Without the
@@ -49,6 +51,7 @@ if (ENGINE_ASSETS === null) {
   inflater = { open: async () => undefined };
   whole = { inflateFile: () => Promise.reject(new Error('this build has no engine')) };
   checker = fake.checker;
+  letters = fake.letters;
   control = {
     describe: () => Promise.reject(new Error('this build has no engine')),
     describeTool: () => Promise.reject(new Error('this build has no engine')),
@@ -80,6 +83,8 @@ if (ENGINE_ASSETS === null) {
   // A downloaded Example set takes the path of a source (inflate.ts), on an instance of its own.
   whole = { inflateFile: (file, maxBytes) => inflateFile(file, reactorInflater, maxBytes) };
   checker = new ReactorInputChecker(reactor);
+  // The package's ReactorLetterReader (ABI version 20) takes this place; no screen asks for letters before it.
+  letters = { letters: () => { throw new Error('this engine does not give the letters of a record'); } };
   // A validation with the registry file of -conffile takes an instance of its own, as an inflation does.
   control = reactorControl(reactor, instantiate);
 }
@@ -90,7 +95,7 @@ if (ENGINE_ASSETS === null) {
 // session has reached the storage, before the check of its own directory (session-parts.ts, saved-store.ts).
 const parts = sessionParts(
   beginDataSession({ token, locks, opfs: opfsAccess }),
-  { scanner, inflater, checker, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
+  { scanner, inflater, checker, letters, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
   {
     examples: () => opfsExampleStore(heldLocks()),
     counts: (kept) => opfsCountsStore(heldLocks(), kept, estimateStorage),

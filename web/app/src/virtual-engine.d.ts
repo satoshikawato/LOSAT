@@ -11,5 +11,5 @@ declare module 'virtual:losat-fake-engine' {
 // The Data worker's fake readers of a build without the engine modules (build/reactors.ts); null in a build with them.
 declare module 'virtual:losat-fake-data' {
   import type { InputChecker, RecordScanner } from 'losat/ports';
-  export const createFakeDataParts: (() => { readonly scanner: RecordScanner; readonly checker: InputChecker }) | null;
+  export const createFakeDataParts: (() => { readonly scanner: RecordScanner; readonly checker: InputChecker; readonly letters: import('./ports/letters').RecordLetterReader }) | null;
 }

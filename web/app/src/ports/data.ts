@@ -7,6 +7,7 @@
 // to the Data worker itself (data-worker/gateway.ts).
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
 import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
+import type { Interval } from '../domain/coordinates';
 import type { DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import { withUnit } from '../domain/units';
@@ -26,11 +27,28 @@ export interface RunInput {
   readonly sha256: string;
   /** ID and length of each record from the per-file record tables, in order. */
   readonly records: readonly RecordKey[];
+  /** Where each of `records` starts and ends in `bytes`: the byte of its `>`, and the byte after its last line. */
+  readonly recordStarts: Float64Array;
+  readonly recordEnds: Float64Array;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Absent for a single unmodified source.
    */
   readonly assembled?: boolean;
+}
+
+/** One record to read, and the intervals of it whose letters to give (`openResidues`). */
+export interface ResidueRead {
+  /** The engine's reader of the input that the record is of. */
+  readonly reader: FastaReader;
+  /** Bytes that the reader reads the record from: the record's own (`InputSnapshot.recordStarts`), or more of its input. */
+  readonly bytes: Blob;
+  /** Which record of `bytes` it is, from 0. */
+  readonly record: number;
+  /** The record's length in the record table, which the reading must find. */
+  readonly length: number;
+  /** Positions of the record, ascending and without overlap (`covered`, domain/coordinates.ts). */
+  readonly intervals: readonly Interval[];
 }
 
 export interface DatasetStore {
@@ -68,6 +86,17 @@ export interface DatasetStore {
    * rejects only when the check itself cannot run.
    */
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
+  /**
+   * Begins a reading of records with the engine's reader, for the extraction of sequences (domain/extraction.ts):
+   * `nextResidues` gives, in parts of about 1 MiB, the letters of the intervals one after another, in the order of
+   * `reads`, and undefined at the end. Each record is read once, from its first byte to its last, whatever its
+   * intervals, and nothing is read ahead of the calls. A record that the reader does not read as its `length` says
+   * rejects `nextResidues`, and ends the reading. `closeResidues` ends it early; an unknown or ended reading is ignored.
+   * `residues` (below) wraps the three.
+   */
+  openResidues(reads: readonly ResidueRead[]): Promise<string>;
+  nextResidues(reading: string): Promise<Uint8Array | undefined>;
+  closeResidues(reading: string): Promise<void>;
   /** The first `maxBytes` bytes of a source, for its preview. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
   /**
@@ -76,6 +105,16 @@ export interface DatasetStore {
    * (src/application/source-refs.ts). An unknown id is ignored.
    */
   dropSource(sourceId: string): Promise<void>;
+}
+
+/** The letters of `reads` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends the reading. */
+export async function* residues(store: DatasetStore, reads: readonly ResidueRead[]): AsyncGenerator<Uint8Array, void, void> {
+  const reading = await store.openResidues(reads);
+  try {
+    for (let part = await store.nextResidues(reading); part !== undefined; part = await store.nextResidues(reading)) yield part;
+  } finally {
+    await store.closeResidues(reading);
+  }
 }
 
 export interface ResultSetRef {
@@ -172,6 +211,11 @@ export interface RunStore {
   /** Bytes [start, end) of one output of a committed run (an HSP's row or section). */
   readOutputRange(runId: string, output: RunOutput, start: number, end: number): Promise<Uint8Array>;
   readHits(runId: string): Promise<readonly HspRecord[]>;
+  /**
+   * The HSP records of a committed run with these indices (`HspRecord.index`, any order, repeats allowed), in that order,
+   * with their aligned sequences. It reads the lines of those records only, once it has found where the run's lines are.
+   */
+  readHspRecords(runId: string, indices: readonly number[]): Promise<readonly HspRecord[]>;
   /**
    * The HSP records of a committed run as columns, without the aligned sequences
    * (domain/hsp-table.ts). The Data worker builds it, so the records never cross to the

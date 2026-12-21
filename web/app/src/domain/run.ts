@@ -53,6 +53,12 @@ export interface InputSnapshot {
   /** ID and length of each record from the per-file record tables; the engine checks them at `register`. */
   readonly records: readonly RecordKey[];
   /**
+   * Where each of `records` starts and ends in `bytes` (`header_offset` and `end_offset` of the index scan, in `bytes`),
+   * to read its letters after the run (domain/extraction.ts). Absent for an input without FASTA records.
+   */
+  readonly recordStarts?: Float64Array;
+  readonly recordEnds?: Float64Array;
+  /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Absent for a single unmodified source.
    */

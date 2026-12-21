@@ -49,14 +49,14 @@ watch(
       Release {{ release }}
     </details>
     <p v-else>LOSAT {{ version }}</p>
+    <!-- What else the page has here ("Test this browser"), before the line that comes late and would move it under a press. -->
+    <slot />
     <p v-if="text !== ''" ref="state" class="offline-state" tabindex="-1" data-testid="offline-state">
       {{ text }}
       <button v-if="canTry || (trying && offline.kind === 'preparing')" ref="button" type="button" class="link" :aria-disabled="!canTry" data-testid="offline-try-again" @click="tryAgain">
         Try again
       </button>
     </p>
-    <!-- What else the page has here ("Test this browser"). -->
-    <slot />
     <details data-testid="licenses">
       <summary>Licenses</summary>
       <ul>

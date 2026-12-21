@@ -235,6 +235,13 @@ for (const width of [1280, 390]) {
     await expect(page.getByTestId('getting-started-panel')).toHaveCount(0);
     await expect(panel(page)).toHaveCount(0);
     await expectClean(page);
+    // The line about working offline comes some time after the page, and does not move the footer's button under a press.
+    const offline = page.getByTestId('offline-state');
+    await expect(offline).toBeVisible();
+    const place = await page.getByTestId('self-test').boundingBox();
+    await offline.evaluate((line) => line.style.setProperty('display', 'none'));
+    expect(await page.getByTestId('self-test').boundingBox()).toEqual(place);
+    await offline.evaluate((line) => line.style.removeProperty('display'));
     await button.focus();
     await page.keyboard.press('Enter');
     const tutorial = page.getByRole('region', { name: TUTORIAL_TITLE });

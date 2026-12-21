@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { findReactors, losatEngine } from './build/reactors.ts';
 import { losatNotices } from './build/notices.ts';
 import { losatRelease } from './build/release.ts';
+import { losatAnalytics } from './build/analytics.ts';
 import { engineVersion } from '../packages/losat/build/build.ts';
 
 const headers = siteHeaders();
@@ -57,6 +58,7 @@ export default defineConfig({
     vue(),
     losatEngine({ reactors }),
     notices.site,
+    losatAnalytics(),
     losatRelease({ workerPlugins: () => [notices.worker()] }),
   ],
   define: { __LOSAT_TEST_HOOKS__: 'false', __LOSAT_VERSION__: JSON.stringify(engineVersion()) },

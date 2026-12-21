@@ -24,7 +24,7 @@ import { resultLine, runCases, type CaseResult } from '../../contract/contract';
 import { ENGINE_INPUT_CASES } from '../../contract/engine-input.contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../../contract/run-output.contract';
 import { EngineSignals, SIGNAL_BYTES } from '../../../../packages/losat/src/infra/engine-worker/signals';
-import { pageUnavailable, type HighMemoryEvent, type HighMemoryRequest, type HighMemoryResult, type HighMemorySearch, type StrategySearch, type StrategySearchEvent, type StrategySearchResult } from './protocol';
+import { FULL_QUOTA, pageUnavailable, type HighMemoryEvent, type HighMemoryRequest, type HighMemoryResult, type HighMemorySearch, type StrategySearch, type StrategySearchEvent, type StrategySearchResult } from './protocol';
 import { beginSearch, beginWait, EngineSteps, waitFor, type RunProgress } from './watch';
 
 export { progress } from './watch';
@@ -922,7 +922,7 @@ export async function runOutputEngine(): Promise<{ backend: string; results: Cas
         data,
         writer,
         usage: async () => (await data.storageInfo()).sessionBytes,
-        exhaust: () => quota(0),
+        exhaust: () => quota(FULL_QUOTA),
         limit: async (bytes) => quota(((await navigator.storage.estimate()).usage ?? 0) + bytes),
         restore: () => quota(null),
       }),

@@ -264,6 +264,11 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     return state.fastaPaste.trim() !== '' || state.fastaFiles.length > 0 || state.runFiles.length > 0;
   }
 
+  /** Whether the Input name was typed, for an input that is not FASTA. */
+  protected holdsInputName(state: S): boolean {
+    return typedName(state);
+  }
+
   /**
    * The inputs of the runs of a submit: the `-in` name (a BLAST database, whose files are files of
    * the run), or the FASTA inputs: one, one for each (Separate), or `combined_input.fa` (Combined).

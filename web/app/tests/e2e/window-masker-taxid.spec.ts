@@ -257,10 +257,11 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   expect(typed.slice(1).every((state) => state.place)).toBe(true);
   expect(typed.slice(2).map((state) => state.text)).toContain(LOOKING);
   expectSteady(typed.slice(1));
-  // At 390 px an answer's words wrap to two rows and the look-up's take one: the line keeps the height of its last answer
-  // while the next digit is looked up, so that the form below it does not rise and fall at each digit (round 3 of #2023).
+  // At 412 px an answer's words take two rows under the button and the look-up's would fit beside it: the line keeps the
+  // height of its last answer while the next digit is looked up, so that the form below it does not rise and fall at each
+  // digit (round 3 of #2023), and the words keep their row, where they went up and came back down at each digit.
   const wide = page.viewportSize()!;
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 412, height: 844 });
   await field.fill('');
   await expect(page.getByTestId('counts-line')).toHaveCount(0);
   // IDs that this page has not looked up yet (an ID is looked up once).

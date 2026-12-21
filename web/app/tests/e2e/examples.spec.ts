@@ -130,16 +130,18 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   await expect(page.getByTestId('example-refseq-16s-bacteria-delete')).toHaveCount(0);
 });
 
-// Review r3 L2 of #2023: a set pressed while its Delete ran said "Opening the saved copy…" of the copy being removed (dev
-// too), with Save and Delete still offered. While a Delete runs the row says so and offers neither. At 390 px the saved
-// set's row wraps: it keeps its height while the Delete runs, so that the rows below do not rise at the Delete and fall
-// back at its answer; that height holds only at the width it was taken at (review r4 L2: a page turned during a Delete
-// kept a blank band under the row). The set's button cannot be pressed meanwhile: pressed, it showed "Deleting the saved
-// copy…" with a Cancel that stopped the press, not the Delete (review r4 L1).
+// Review r3 L2 of #2023: a set pressed while its Delete ran said "Opening the saved copy…" of the copy being removed
+// (dev too), with Save and Delete still offered. While a Delete runs the row says so and offers neither. At 412 px the
+// saved set's row wraps: it keeps its height while the Delete runs, so that the rows below do not rise at the Delete
+// and fall back at its answer; that height holds only at the width it was taken at (review r4 L2: a page turned during
+// a Delete kept a blank band under the row). The words keep their row too: in pages of 410 to 520 px "Deleting the
+// saved copy…" fits beside the set's button and the saved copy's sentence does not, and the words went up. The set's
+// button cannot be pressed meanwhile: pressed, it showed "Deleting the saved copy…" with a Cancel that stopped the
+// press, not the Delete (review r4 L1).
 test('while its Delete runs, a set cannot be pressed and never says that it opens the copy being removed', async ({ page }) => {
   await holdDeletes(page);
   const away = await stubHosts(page);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 412, height: 844 });
   await openSearch(page);
   test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
   const id = SIXTEEN_S.id;
@@ -159,17 +161,17 @@ test('while its Delete runs, a set cannot be pressed and never says that it open
   await expect(page.getByTestId(`example-${id}-save`)).toHaveCount(0);
   await expect(page.getByTestId(`example-${id}-delete`)).toHaveCount(0);
   const deleting = (await row.boundingBox())!.height;
-  console.log(`the row at 390 px: ${answer} px with the saved copy, ${deleting} px while its Delete runs`);
+  console.log(`the row at 412 px: ${answer} px with the saved copy, ${deleting} px while its Delete runs`);
   expect(Math.abs(deleting - answer)).toBeLessThan(1);
-  // The words stay where the saved copy's stood, also where they would fit beside the set's button (answer-box.ts, ownRow).
+  // The words stay where the saved copy's stood (answer-box.ts, ownRow).
   const words = (await note.boundingBox())!;
   expect(Math.abs(words.x - place.x), `${words.x} for ${place.x}`).toBeLessThan(1);
   expect(Math.abs(words.y - place.y), `${words.y} for ${place.y}`).toBeLessThan(2);
 
-  // Turned to 1280 px, the row is one row high with no blank band under it; back at 390 px it keeps the answer's height.
+  // Turned to 1280 px, the row is one row high with no blank band under it; back at 412 px it keeps the answer's height.
   await page.setViewportSize({ width: 1280, height: 844 });
   await expect.poll(() => bandBelow(row), { message: 'the blank band under the row at 1280 px' }).toBeLessThan(1);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 412, height: 844 });
   await expect.poll(async () => Math.abs((await row.boundingBox())!.height - answer)).toBeLessThan(1);
 
   // Pressed, with the mouse or the keyboard, the set does nothing: no load, no Cancel.

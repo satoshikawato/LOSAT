@@ -20,7 +20,7 @@ Blast4-archive ::= {
                   }
                 }
               },
-              title "qx1 plus strand gene"
+              title "lcl|Query_1 qx1 plus strand gene"
             },
             inst {
               repr raw,
@@ -44,7 +44,7 @@ F1E7A50404EEFA7BC4C0'H
                   }
                 }
               },
-              title "qx2 minus strand gene"
+              title "lcl|Query_2 qx2 minus strand gene"
             },
             inst {
               repr raw,
@@ -68,7 +68,7 @@ F1E7A50404EEFA7BC4C0'H
                   }
                 }
               },
-              title "qx3 no hits"
+              title "lcl|Query_3 qx3 no hits"
             },
             inst {
               repr raw,
@@ -96,9 +96,7 @@ F1E7A50404EEFA7BC4C0'H
                 }
               }
             },
-            molinfo {
-              biomol genomic
-            },
+            region "a region",
             create-date std {
               year 2020,
               month 2,

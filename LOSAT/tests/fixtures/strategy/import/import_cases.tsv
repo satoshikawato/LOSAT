@@ -910,19 +910,19 @@ O.tblastx.sub.out.nosubject.f11	tblastx	-import_search_strategy {ss}/tblastx.sub
 O.tblastx.sub.out.noquery	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out}	1	absent	c3fff9cd5f33c63f
 O.tblastx.sub.out.noquery.f11	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out} -outfmt 11	1	f1f97cbb013f5b81	c3fff9cd5f33c63f
 D.blastn.sub.pd	blastn	-import_search_strategy {ss}/blastn.sub.ss -outfmt 11 -parse_deflines	0	54497b71e83d0e92	c7d9e175b47ef7bc
-D.blastn.subown	blastn	-import_search_strategy {ss}/blastn.subown.ss -outfmt 11	0	2e3bd8a567c4996f	c7d9e175b47ef7bc
-D.blastn.subown.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -outfmt 11 -parse_deflines	0	bc2e102cfad04027	c7d9e175b47ef7bc
+D.blastn.subown	blastn	-import_search_strategy {ss}/blastn.subown.ss -outfmt 11	0	3a83ecaa0273ca71	c7d9e175b47ef7bc
+D.blastn.subown.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -outfmt 11 -parse_deflines	0	4bd0a3de8c8746c5	c7d9e175b47ef7bc
 D.blastp.sub.pd	blastp	-import_search_strategy {ss}/blastp.sub.ss -outfmt 11 -parse_deflines	0	867dd718747d0010	1fc42b53917c7075
-D.blastp.subown	blastp	-import_search_strategy {ss}/blastp.subown.ss -outfmt 11	0	0f87e851924a4af9	1fc42b53917c7075
-D.blastp.subown.pd	blastp	-import_search_strategy {ss}/blastp.subown.ss -outfmt 11 -parse_deflines	0	d0e92be5d9a94187	1fc42b53917c7075
+D.blastp.subown	blastp	-import_search_strategy {ss}/blastp.subown.ss -outfmt 11	0	85579150e0e66a0b	1fc42b53917c7075
+D.blastp.subown.pd	blastp	-import_search_strategy {ss}/blastp.subown.ss -outfmt 11 -parse_deflines	0	1430c90b1b737155	1fc42b53917c7075
 D.blastx.sub.pd	blastx	-import_search_strategy {ss}/blastx.sub.ss -outfmt 11 -parse_deflines	0	7f80ec218f7c28b8	570c01346c395517
-D.blastx.subown	blastx	-import_search_strategy {ss}/blastx.subown.ss -outfmt 11	0	969333afdcceaa38	570c01346c395517
-D.blastx.subown.pd	blastx	-import_search_strategy {ss}/blastx.subown.ss -outfmt 11 -parse_deflines	0	8f2d9dc2e4a9c3f6	570c01346c395517
+D.blastx.subown	blastx	-import_search_strategy {ss}/blastx.subown.ss -outfmt 11	0	e8505537eb90d55e	570c01346c395517
+D.blastx.subown.pd	blastx	-import_search_strategy {ss}/blastx.subown.ss -outfmt 11 -parse_deflines	0	bf257f84fab38fe9	570c01346c395517
 D.tblastn.sub.pd	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -outfmt 11 -parse_deflines	0	eb6da6392d505a8b	ce435f6509352102
-D.tblastn.subown	tblastn	-import_search_strategy {ss}/tblastn.subown.ss -outfmt 11	0	99d95df6cf98b8f1	ce435f6509352102
-D.tblastn.subown.pd	tblastn	-import_search_strategy {ss}/tblastn.subown.ss -outfmt 11 -parse_deflines	0	c42b1e7b091c48cb	ce435f6509352102
+D.tblastn.subown	tblastn	-import_search_strategy {ss}/tblastn.subown.ss -outfmt 11	0	3fc0d61eefc71edf	ce435f6509352102
+D.tblastn.subown.pd	tblastn	-import_search_strategy {ss}/tblastn.subown.ss -outfmt 11 -parse_deflines	0	bd2274e8befce3d2	ce435f6509352102
 D.tblastx.sub.pd	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -outfmt 11 -parse_deflines	0	23e2c239d4327e03	d6dbca01209bf9a6
-D.tblastx.subown	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11	0	7d9be86640976fb9	d6dbca01209bf9a6
-D.tblastx.subown.pd	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11 -parse_deflines	0	38fae5c8b612b733	d6dbca01209bf9a6
-D.blastn.subown.found.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.fna -outfmt 11 -parse_deflines	0	be026be7f80bc76d	5fb617f6dbc5f542
-D.blastp.subown.found.pd	blastp	-import_search_strategy {ss}/blastp.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.faa -outfmt 11 -parse_deflines	0	70c1f8f9bf5bbf10	e5bce639ec191b67
+D.tblastx.subown	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11	0	43bdffb2c0d23b3f	d6dbca01209bf9a6
+D.tblastx.subown.pd	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11 -parse_deflines	0	cf4026fc5e13b845	d6dbca01209bf9a6
+D.blastn.subown.found.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.fna -outfmt 11 -parse_deflines	0	6a643ccee00a5b44	5fb617f6dbc5f542
+D.blastp.subown.found.pd	blastp	-import_search_strategy {ss}/blastp.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.faa -outfmt 11 -parse_deflines	0	59ac2375132bd724	e5bce639ec191b67

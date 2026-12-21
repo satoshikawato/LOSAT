@@ -77,7 +77,7 @@ EB5B560FF6AD058140'H
         }
       }
     },
-    subject sequences { { id { local str "Subject_1" }, descr { title "gi|12345|ref|NM_000001.2| first", user { type str "CFastaReader", data { { label str "DefLine", data str ">another line  " } } }, molinfo { biomol genomic }, create-date std { year 2020, month 2, day 3 } }, inst { repr raw, mol na, length 218, topology linear, seq-data ncbi4na '82481444184284148422882814824421214248888111442248488242248214424811448218441841222111118214141244422218442448818411144284441111881884284422142111818482884411148288118411481841488882482241218221822412212814112814122121'H } }, { id { local str "Subject_2" }, inst {           repr raw,
+    subject sequences { { id { local str "Subject_1" }, descr { title "gi|12345|ref|NM_000001.2| first", user { type str "CFastaReader", data { { label str "DefLine", data str ">another line  " } } }, region "a region", create-date std { year 2020, month 2, day 3 } }, inst { repr raw, mol na, length 218, topology linear, seq-data ncbi4na '82481444184284148422882814824421214248888111442248488242248214424811448218441841222111118214141244422218442448818411144284441111881884284422142111818482884411148288118411481841488882482241218221822412212814112814122121'H } }, { id { local str "Subject_2" }, inst {           repr raw,
           mol na,
           length 208,
           seq-data ncbi2na '7687CAC5E73F04AD4F8F13A3A3968F8074CFD3C21389E13BD9

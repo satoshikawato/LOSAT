@@ -54,7 +54,7 @@ FHYMVGHGRTASEG"
         }
       }
     },
-    subject sequences { { id { local str "Subject_1" }, descr { title "sp|P01234|ABC_HUMAN first", user { type str "CFastaReader", data { { label str "DefLine", data str ">another line  " } } }, molinfo { biomol peptide }, create-date std { year 2020, month 2, day 3 } }, inst { repr raw, mol aa, length 137, topology linear, seq-data iupacaa "MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFEKLKILHHMVGHGRTASEG" } }, { id { local str "Subject_2" }, inst {           repr raw,
+    subject sequences { { id { local str "Subject_1" }, descr { title "sp|P01234|ABC_HUMAN first", user { type str "CFastaReader", data { { label str "DefLine", data str ">another line  " } } }, region "a region", create-date std { year 2020, month 2, day 3 } }, inst { repr raw, mol aa, length 137, topology linear, seq-data iupacaa "MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHWEINTDANFEKLKILHHMVGHGRTASEG" } }, { id { local str "Subject_2" }, inst {           repr raw,
           mol aa,
           length 142,
           seq-data ncbieaa "YWMEHSVLKADQLQLRKVMDDPKIRDGPMAVMKVWESYCFILHSIANMSA

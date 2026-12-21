@@ -75,9 +75,7 @@ Blast4-archive ::= {
                 }
               }
             },
-            molinfo {
-              biomol genomic
-            },
+            region "a region",
             create-date std {
               year 2020,
               month 2,

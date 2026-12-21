@@ -13,12 +13,11 @@
 //! of a round serially (no `LOSAT_X_PAIRWISEPAR` pieces).
 
 use super::{
-    alignment_id_local, database_description_label, shown_hsp, table_scores,
-    write_blastp_subject_part, write_description_row_start, write_description_table,
-    write_no_hits_found, write_query_footer, write_query_preamble, write_spaces,
-    write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery, BlastpPairwiseReport,
-    HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit, PairwiseView,
-    RowDecoration,
+    alignment_id_local, shown_hsp, table_scores, write_blastp_subject_part,
+    write_description_row_start, write_description_table, write_no_hits_found, write_query_footer,
+    write_query_preamble, write_spaces, write_tblastn_unsearched_query_footer_spacing,
+    BlastpPairwiseQuery, BlastpPairwiseReport, HtmlRowMasks, HtmlRows, PairwiseConfig,
+    PairwiseDatabase, PairwiseHit, PairwiseView, RowDecoration,
 };
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
@@ -194,10 +193,11 @@ impl<'a> RoundSections<'a> {
         let parsed =
             self.found
                 .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
-        database_description_label(
+        super::subject_description_label(
             title,
             super::stored_source(self.subject_sources, s_idx),
-            super::parsed_subject(&parsed, s_idx),
+            &parsed,
+            s_idx,
             true,
             // In the scope of the query's batch (line DBID hlb).
             self.loads

@@ -17,7 +17,7 @@ export function inputPieces(bytes: Uint8Array, pieceBytes: number = INPUT_PIECE_
 
 /**
  * The pieces that a message moved here, for the one call that puts them into the engine's memory. The memory of each is given
- * back once the call has copied it (`ArrayBuffer.transfer`; a browser without it, Safari before 17.4, frees it when the message
+ * back once the call has copied it (`ArrayBuffer.transfer`; an older browser without it frees it when the message
  * goes), so that the input is not held a second time during the search.
  */
 export function takePieces(pieces: readonly Uint8Array[]): InputPieces {

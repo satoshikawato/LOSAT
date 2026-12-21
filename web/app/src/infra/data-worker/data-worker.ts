@@ -2,10 +2,10 @@
 // and the temporary storage of one working session, and it outlives Engine workers. It also
 // keeps the saved copies of Example sets (OPFS examples/, line WF-2).
 // Only this worker uses OPFS synchronous access handles. It holds its own instance of the
-// serial reactor, separate from the Engine worker's, for the index scan, the input check and the
-// engine's describe/start/validate (web/packages/losat/src/infra/reactor/control.ts); the inflation of compressed sources
-// and of downloaded Example sets (the package's src/infra/reactor/inflater.ts) runs on an instance of its own
-// for each file, dropped at its end. This module is the worker's composition root.
+// serial reactor, separate from the Engine worker's, for the index scan and the engine's
+// describe/start/validate (web/packages/losat/src/infra/reactor/control.ts); each check of an input (checker.ts there)
+// and each inflation of a compressed source or a downloaded Example set (inflater.ts there) runs on an instance of its
+// own, dropped at its end. This module is the worker's composition root.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeDataParts } from 'virtual:losat-fake-data';
 import {

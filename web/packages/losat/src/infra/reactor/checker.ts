@@ -5,14 +5,15 @@
 //
 // Each check runs on an instance of its own, dropped when it ends, as each inflation does (inflater.ts): the linear memory
 // holds the text and its records, about twice the input, and cannot shrink. On the session's shared instance a checked
-// input of 2.1 GB left 4 GiB in the Data worker, beside the 4 GiB of the search that followed.
+// input of 2.1 GB left 4 GiB in the Data worker, beside the 4 GiB of the search that followed. The handle is released all
+// the same, for a caller of this package whose function gives one instance to every check.
 import type { FastaReader } from '../../domain/dataset.js';
 import { isInstanceOf } from '../../domain/failure.js';
 import type { InputCheck, InputChecker } from '../../ports/input-check.js';
 import { EngineAllocationError, EngineCallError, ROLE_QUERY, ROLE_SUBJECT, type ReactorAbi } from './abi.js';
 
 export class ReactorInputChecker implements InputChecker {
-  /** `instantiate` opens a new instance of the serial module; each check takes one. */
+  /** `instantiate` opens an instance of the serial module for each check. */
   constructor(private readonly instantiate: () => Promise<ReactorAbi>) {}
 
   async check(reader: FastaReader, bytes: Uint8Array): Promise<InputCheck> {
@@ -32,6 +33,7 @@ export class ReactorInputChecker implements InputChecker {
       if (isInstanceOf(error, EngineCallError)) return { ok: false, message: error.message };
       throw error;
     }
+    abi.release(registered.handle);
     const { readerError } = registered;
     return { ok: true, records: registered.records, ...(readerError === undefined ? {} : { readerError }) };
   }

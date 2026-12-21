@@ -18,6 +18,7 @@ import { programById, querySourcesOf, sequenceKind } from '../domain/programs';
 import type { RegionText } from '../domain/region';
 import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
 import { isRunDatabase, isRunOrigin } from '../domain/run-file';
+import type { CountsOrigin } from '../domain/counts';
 import { cutText, readOptions, type ArgvOption, type SearchSettings } from '../domain/settings-file';
 import { CONFFILE_FLAG, STRATEGY_FLAG } from './conffile';
 import type { ApplyOptions, DatabasePickDraft, DraftState, QuerySource, RunInputs, SavedCountsFile, SubjectSource } from './draft';
@@ -68,6 +69,20 @@ export interface LeftOut {
   readonly text: string;
   /** Its flag, where only its file, its database or its taxonomy ID has to be given again. */
   readonly toChoose?: string;
+  /** Of the run's taxonomy ID whose counts are no longer kept: where they came from (`stillLeftOut`). */
+  readonly countsOf?: CountsOrigin;
+}
+
+/**
+ * Whether an item of "Not applied" still holds while the form keeps `counts`, after it got a file, a database or a taxonomy ID
+ * for the options `given` (`givenOptions`). The counts of a run are kept again once a download of its ID ends with the same
+ * file of the site.
+ */
+export function stillLeftOut({ toChoose, countsOf }: LeftOut, given: readonly string[], counts: DraftState['counts']): boolean {
+  if (toChoose !== undefined && given.includes(toChoose)) return false;
+  if (countsOf === undefined) return true;
+  const kept = counts[countsOf.taxid];
+  return kept === undefined || !isRunOrigin(kept.origin, countsOf);
 }
 
 /** `state` is the draft with the settings' program chosen, and `run` the run whose settings they are. */
@@ -242,7 +257,8 @@ export function planSettings(
     seen.add(option.flag);
     if (why === undefined) continue;
     const text = `${cutText(shellWords(option.words))} (${why})`;
-    notApplied.push(toChoose.includes(why) ? { text, toChoose: option.flag } : { text });
+    const countsOf = run !== undefined && why === countsGone(run) ? run.windowMasker?.origin : undefined;
+    notApplied.push({ text, ...(toChoose.includes(why) ? { toChoose: option.flag } : {}), ...(countsOf === undefined ? {} : { countsOf }) });
   }
   const threads = settings.threads === 'auto' || settings.threads <= maxThreads ? settings.threads : 'auto';
   if (threads !== settings.threads) notApplied.push({ text: `${settings.threads} threads (this browser has ${maxThreads})` });

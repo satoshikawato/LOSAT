@@ -109,7 +109,7 @@ import type { AccessionFetcher, FetchResult } from '../ports/fetch';
 import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyNameOf, unreadableFile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
 import { afterChange, unansweredPress } from './press-message';
-import { planSettings, type LeftOut } from './settings-plan';
+import { planSettings, stillLeftOut, type LeftOut } from './settings-plan';
 import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
@@ -1850,7 +1850,7 @@ export class SearchDraft {
     const now = this.state.get();
     const given = givenOptions(loaded, now);
     return {
-      notApplied: notApplied.filter(({ toChoose }) => toChoose === undefined || !given.includes(toChoose)),
+      notApplied: notApplied.filter((item) => stillLeftOut(item, given, now.counts)),
       missing: plan.missing.filter((role) => !hasInput(now, role)),
       ...(stops ? { stopped: downloading } : {}),
     };

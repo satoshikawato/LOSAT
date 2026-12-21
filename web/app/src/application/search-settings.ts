@@ -20,7 +20,7 @@ import { failureSentence } from './availability';
 import type { RunView } from './coordinator';
 import type { CountsLoader } from './counts';
 import type { AppliedSettings, RunInputs, SearchDraft, UnsearchedInput } from './draft';
-import type { LeftOut } from './settings-plan';
+import { stillLeftOut, type LeftOut } from './settings-plan';
 import { Store } from './store';
 
 /** The most options and inputs that a message names; the others are counted. */
@@ -58,7 +58,7 @@ export interface SearchSettingsState {
 }
 
 export interface SearchSettingsDeps {
-  readonly draft: Pick<SearchDraft, 'settings' | 'notInSettings' | 'applySettings' | 'inputsFor'>;
+  readonly draft: Pick<SearchDraft, 'state' | 'settings' | 'notInSettings' | 'applySettings' | 'inputsFor'>;
   /** The searches of the session. */
   readonly runs: () => readonly RunView[];
   readonly downloader: Pick<Downloader, 'save'>;
@@ -181,12 +181,16 @@ export class SearchSettingsFiles {
     this.state.set({ ...rest, busy, ...(message === undefined ? {} : { message }) });
   }
 
-  /** The form has the inputs of these roles, and got a file or a database for these options: they are not asked for any more. */
+  /**
+   * The form has the inputs of these roles, and got a file or a database for these options: they are not asked for any more. Nor
+   * are the counts of a run once the form keeps them again (`stillLeftOut`).
+   */
   given(roles: readonly InputRole[], options: readonly string[]): void {
     const { message, busy } = this.state.get();
     if (busy || message === undefined || message.kind === 'error' || message.saved === true || this.loaded === undefined) return;
     const inputs = this.loaded.inputs.filter(({ role }) => !roles.includes(role));
-    const notApplied = this.loaded.notApplied.filter(({ toChoose }) => toChoose === undefined || !options.includes(toChoose));
+    const { counts } = this.deps.draft.state.get();
+    const notApplied = this.loaded.notApplied.filter((item) => stillLeftOut(item, options, counts));
     if (inputs.length === this.loaded.inputs.length && notApplied.length === this.loaded.notApplied.length) return;
     this.loaded = { ...this.loaded, inputs, notApplied };
     this.update(busy, loadedMessage(this.loaded));

@@ -532,6 +532,50 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     expect(form.draft.state.get().values.blastn[COUNTS_ID]).toBe(true);
   });
 
+  it.each<[string, CountsOrigin]>([
+    ['the same file of the site', downloaded(OCTOBER)],
+    ['those of the same WindowMasker run', made(3, T)],
+  ])('no longer says that the counts of the run are gone once the form keeps %s again', async (_, origin) => {
+    let downloading: number | undefined;
+    const { form, run } = await searched(origin, { downloading: () => downloading });
+    form.draft.setCounts(562, undefined);
+    downloading = 562;
+    await edit(form, run);
+    expect(message(form)?.notApplied).toEqual([`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`]);
+
+    const before = form.draft.state.get();
+    keeps(form, '1111', { ...origin });
+    downloading = undefined;
+    // The box keeps its ID: no option got anything new.
+    expect(givenOptions(before, form.draft.state.get())).toEqual([]);
+    form.files.given([], givenOptions(before, form.draft.state.get()));
+    expect(message(form)).toBeUndefined();
+    await form.draft.idle();
+    expect((await search(form, 'again')).argv).toEqual(run.argv);
+  });
+
+  it('does not say that the counts of the run are gone when their download ends while the form takes the run', async () => {
+    let downloading: number | undefined;
+    let ends: (() => void) | undefined;
+    const { form, run } = await searched(downloaded(OCTOBER), {
+      downloading: () => {
+        // The settings are planned with the download running; it ends before the form has read its inputs.
+        if (ends !== undefined) queueMicrotask(ends);
+        ends = undefined;
+        return downloading;
+      },
+    });
+    form.draft.setCounts(562, undefined);
+    downloading = 562;
+    ends = () => {
+      keeps(form, '1111', downloaded(OCTOBER));
+      downloading = undefined;
+    };
+    await edit(form, run);
+    expect(ends).toBeUndefined();
+    expect(message(form)).toBeUndefined();
+  });
+
   const STOPPED = 'The download of the counts for 9606 was stopped.';
   /** The form downloads the counts of 9606, of which `saved` says whether a part is saved. */
   const whileDownloading = async (saved: boolean) => {

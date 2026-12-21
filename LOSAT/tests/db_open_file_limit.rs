@@ -157,11 +157,12 @@ fn a_blastp_search_of_many_databases_opens_the_header_files_of_its_hits_alone() 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
 /// With a hit in 29 of 30 databases a limit of 75 lets every index and sequence file open, and not
 /// every header file of the hits. Without a list a report reads the headers: NCBI BLAST+ 2.17.0
-/// ends with its database error, exit status 2, under limits of 64 to 93, and LOSAT with the same.
+/// ends with its database error, exit status 2, under limits of 64 to 92, and LOSAT with the same.
 /// Under a negative seqid list the search reads them: in the traceback (blastp) that is the same
-/// error (NCBI, which holds the list's 30 LMDB files too, gives it under 93 to 121, and under 64 to
+/// error (NCBI, which holds the list's 30 LMDB files too, gives it under 93 to 121, and under 65 to
 /// 92 the engine error of a sequence file); in the preliminary stage (tblastx) it is the engine
-/// error, exit status 3, NCBI's under 64 to 121.
+/// error, exit status 3, NCBI's under 65 to 121. Under 64 NCBI's blastp and tblastx with the list
+/// end with exit status 255.
 #[test]
 fn a_header_file_past_the_limit_of_open_files_is_ncbis_error() {
     let database_error = format!("database error: {TOO_MANY}");
@@ -186,6 +187,54 @@ fn a_header_file_past_the_limit_of_open_files_is_ncbis_error() {
             assert_fails(&dir, Some(75), &words, code, error);
         }
     }
+}
+
+/// TBLASTN and TBLASTX start their pool of threads after their database files are open. A build
+/// with the `blastx-worker-probe` feature (the `--all-features` tests) writes a line to its log
+/// when the pool starts: under every limit of open files the search ends as one without the probe,
+/// with exit status 0 or NCBI's text, never with a panic of the probe (exit status 101), because the
+/// log opens before the run's files.
+#[test]
+fn a_search_with_threads_ends_with_ncbis_text_under_every_limit_of_open_files() {
+    let dir = unique_dir("db_open_file_limit_pool");
+    let names = databases(&dir, "nucl", b"ACGT", &[], 1);
+    std::fs::write(
+        dir.join("hit.faa"),
+        format!(">protein\n{}\n", letters(33, RESIDUES, 130)),
+    )
+    .unwrap();
+    let ends = [
+        format!("LOSAT database error: {TOO_MANY}"),
+        format!("LOSAT engine error: {TOO_MANY}"),
+    ];
+    let mut other = Vec::new();
+    for (program, query) in [("tblastx", "hit.fa"), ("tblastn", "hit.faa")] {
+        let words = [
+            program,
+            "-query",
+            query,
+            "-db",
+            &names,
+            "-outfmt",
+            "6",
+            "-num_threads",
+            "4",
+        ];
+        for limit in 40..=80 {
+            let run = losat(&dir, Some(limit), &words);
+            let shown = String::from_utf8_lossy(&run.stderr);
+            let last = shown.lines().last().unwrap_or_default();
+            let ended = match run.status.code() {
+                Some(0) => true,
+                Some(2 | 3) => ends.iter().any(|end| end == last),
+                _ => false,
+            };
+            if !ended {
+                other.push(format!("{program} {limit}: {:?} {last}", run.status.code()));
+            }
+        }
+    }
+    assert!(other.is_empty(), "{other:#?}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:240-251

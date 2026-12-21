@@ -54,6 +54,9 @@ fn run_main_entry() -> Result<()> {
     // Diagnostic (LOSAT_TIMING): the clock of `since_start` (utils/xtiming.rs). No NCBI
     // counterpart; it reads the clock only with LOSAT_TIMING.
     crate::utils::xtiming::start();
+    // Diagnostic: the log of the `blastx-worker-probe` feature opens before any file of the run.
+    #[cfg(feature = "blastx-worker-probe")]
+    crate::utils::threading::probe_open();
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3719-3725
     // NCBI file readers resolve lexical filenames against the caller's cwd.
     // WASI starts at /; the existing command host supplies its cwd in PWD.

@@ -427,21 +427,45 @@ fn probe_lifecycle(event: &str, index: usize) {
 #[cfg(feature = "blastx-worker-probe")]
 pub(crate) fn probe_write(message: String) {
     use std::io::Write;
-    // The log opens once, for the first line, which the caller writes before it starts a thread:
-    // a thread that starts while the search holds as many files as the process may open (its
-    // databases under `ulimit -n`) has its line written too.
-    static LOG: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
-    let mut log = LOG.get_or_init(|| {
+    // The log stays open from its first opening (`probe_open`, else the first line): a thread that
+    // starts while the search holds as many files as the process may open (its databases under
+    // `ulimit -n`) has its line written too.
+    let mut log = PROBE_LOG.get_or_init(|| {
         let path = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
             .expect("diagnostic probe requires LOSAT_BLASTX_WORKER_LOG");
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .expect("diagnostic worker log must be writable")
+        open_probe_log(path).expect("diagnostic worker log must be writable")
     });
     log.write_all(message.as_bytes())
         .expect("diagnostic worker log write");
+}
+
+/// The log of the diagnostic probe (`LOSAT_BLASTX_WORKER_LOG`), open from its first opening to the
+/// end of the process.
+#[cfg(feature = "blastx-worker-probe")]
+static PROBE_LOG: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+#[cfg(feature = "blastx-worker-probe")]
+fn open_probe_log(path: std::ffi::OsString) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+}
+
+// No NCBI counterpart: the diagnostic probe's log, which only a build with the
+// `blastx-worker-probe` feature has.
+/// Opens the log of the diagnostic probe where the environment names one, before the run opens a
+/// file of its own (the command line's entry calls it first). Else a program that starts its pool
+/// after its database files are open (TBLASTN, TBLASTX) would open the log for the pool's first
+/// line where the run may hold as many files as the process may open, and end in a panic. A log
+/// that does not open here is left to the first line, which fails as before.
+#[cfg(feature = "blastx-worker-probe")]
+pub(crate) fn probe_open() {
+    if let Some(log) =
+        std::env::var_os("LOSAT_BLASTX_WORKER_LOG").and_then(|path| open_probe_log(path).ok())
+    {
+        let _ = PROBE_LOG.set(log);
+    }
 }
 
 // No NCBI counterpart: scheduling wakeup for a pool worker waiting in `blastx::native::x_flow`.

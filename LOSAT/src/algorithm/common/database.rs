@@ -2435,16 +2435,20 @@ impl<'a> FetchExcluded<'a> {
         Ok((FetchMarks(excluded), reads))
     }
 
-    /// LOSAT's refusal (in `program`'s name) of a search of `db` whose redo fetches the sequence
-    /// `ordinal`, whose header cannot be read (`FetchedReads::unreadable`): `refusal` of the
-    /// error of a new read of it.
+    /// The error of a search of `db` whose redo fetches the sequence `ordinal`, whose header
+    /// cannot be read (`FetchedReads::unreadable`): `refusal` of the error of a new read of it
+    /// (NCBI's error where the header file does not open, else LOSAT's refusal in `program`'s
+    /// name).
     #[cold]
     #[inline(never)]
     pub(crate) fn refusal_at(db: &SeqDb, ordinal: u32, program: &str) -> anyhow::Error {
         match db.line_read(ordinal) {
             Err(error) => Self::refusal((ordinal, read_error(db, ordinal, error)), program),
-            // Not met: the reader keeps no state of a read that failed, and a search closes no
-            // file of its database, so that a file which did not open does not open now.
+            // Not met in any run found: the reader keeps no state of a read that failed, and a
+            // header file that did not open (missing, or past the limit of open files) does not
+            // open at the second read, as what runs between the two (the reports of the batches
+            // before) keeps the header files it opens and closes its LMDB files again. Where it
+            // does open, LOSAT refuses the search.
             Ok(_) => FetchRefusal(
                 refusal(
                     &format!(

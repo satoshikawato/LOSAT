@@ -3896,8 +3896,10 @@ fn has_parsed_seqids_leaves_no_header_file_open() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
 /// Threads that read a volume first at the same time open its header file once, and its sequence
-/// file once (`Volume::lazy_file`): a search with threads needs no higher limit of open files than
-/// one without.
+/// file once (`Volume::lazy_file`), as NCBI's do; before, such a search could fail at a limit of
+/// open files that holds each file once. With threads, NCBI and LOSAT open the sequence file of
+/// every volume of the range that a thread takes, also of one that a negative seqid list leaves out
+/// whole, so such a search can still need more open files than one with one thread.
 #[cfg(target_os = "linux")]
 #[test]
 fn threads_that_read_a_volume_first_open_its_files_once() {

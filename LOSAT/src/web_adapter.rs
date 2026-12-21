@@ -1038,10 +1038,9 @@ pub use crate::report::tabular::field_names;
 // The archive that a run does not ask for is read with the run's reader, which keeps the deflines
 // for it and does not refuse its records: LOSAT's refusal of those records in the archive
 // (`archive_records_refusal`) fails it alone.
-// `read_search_inputs`' error, whose text tells NCBI's message from LOSAT's own (`InputError::text`).
 pub use crate::api::input::{
     archive_records_refusal, parse_deflines_of, read_query_records, read_search_inputs,
-    set_id_scope, InputError, RecordFiles,
+    set_id_scope, RecordFiles,
 };
 // The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
 // run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).

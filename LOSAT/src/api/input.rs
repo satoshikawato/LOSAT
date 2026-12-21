@@ -634,7 +634,7 @@ fn strand_of(command: &Commands) -> Option<&str> {
 /// `data_loaders` is whether NCBI's data loaders are on (`ApplicationSettings::data_loaders` of
 /// the search's start; the library reads with them on, `CallStart::settings`), under which the
 /// reader refuses a first line that NCBI would fetch as a Seq-id and without which it reads that
-/// line as data. A subject's reader error is the command line's ([`InputError`]); the
+/// line as data. A subject's reader error is the command line's (`InputError`); the
 /// query keeps the records read before its reader's error and the error (`QueryEnd`), which the
 /// search meets in its batch, as the command line's batches read the queries
 /// (`read_query_records`). The one reading of `read_input_records` and LOSAT Web's

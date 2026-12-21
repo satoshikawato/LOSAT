@@ -323,6 +323,24 @@ describe('Edit Search of a run with FASTA', () => {
     expect([again!.query.sha256, again!.subject.sha256]).toEqual([run.query.sha256, run.subject.sha256]);
   });
 
+  it("takes away a file after the one that the reader of the run ended with an error, which the run did not read", async () => {
+    const form = settingsForm();
+    form.draft.addFiles('query', [fasta('bad.fa', '>a\nACGTACGTACGT\n>b\n$$$$\n')]);
+    form.draft.addFiles('subject', [fasta('s.fasta', S)]);
+    await form.draft.idle();
+    form.draft.setRegion('query', { start: '3', stop: '12' });
+    await form.draft.idle();
+    const [run] = await form.search();
+    form.draft.addFiles('query', [fasta('after.fa', TWO)]);
+    await form.draft.idle();
+    expect(await editAndReplace(form, run!)).toBe('The query (after.fa) in the form has not been searched. This cannot be undone.');
+    expect(names(form, 'query')).toEqual(['bad.fa']);
+    expect(message(form)).toBeUndefined();
+    const [again] = await form.search();
+    expect(again!.argv).toEqual(run!.argv);
+    expect(again!.query.sha256).toBe(run!.query.sha256);
+  });
+
   it('waits for an input that is still being read', async () => {
     const { form, run } = await searched();
     replace(form, 'query', fasta('q.fasta', Q));
@@ -344,6 +362,42 @@ describe('Edit Search of a run with FASTA', () => {
     });
     expect(again!.argv).toEqual(run.argv);
     expect(again!.query.sha256).toBe(run.query.sha256);
+  });
+
+  it('leaves the search that Run LOSAT started while the inputs were compared as the form had it', async () => {
+    const { form, run } = await searched();
+    form.draft.setField('-evalue', '3');
+    form.draft.setTitle('mine');
+    await form.draft.idle();
+    // The comparison reads the query, and ends while the engine still checks the options of the search.
+    let compared!: () => void;
+    let checked!: () => void;
+    const comparing = new Promise<void>((resolve) => (compared = resolve));
+    const checking = new Promise<void>((resolve) => (checked = resolve));
+    const { buildRunInput } = form.data;
+    form.data.buildRunInput = async (of) => {
+      form.data.buildRunInput = buildRunInput;
+      await comparing;
+      return buildRunInput.call(form.data, of);
+    };
+    const { validate } = form.engine;
+    form.engine.validate = async (...asked) => {
+      await checking;
+      return validate(...asked);
+    };
+    let shown!: () => void;
+    const loading = new Promise<void>((resolve) => (shown = resolve));
+    const editing = form.files.edit(run, shown);
+    form.draft.setField('-evalue', '4');
+    const mine = form.search();
+    compared();
+    await loading;
+    checked();
+    const [started] = await mine;
+    expect(started).toMatchObject({ title: 'mine', argv: expect.arrayContaining(['-evalue', '4']) });
+    expect(await editing).toBe(true);
+    expect(form.draft.state.get()).toMatchObject({ title: 'first', values: { blastn: { '-evalue': '1e-5' } } });
+    await searchesAs(form, run);
   });
 });
 

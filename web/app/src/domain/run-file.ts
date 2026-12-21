@@ -43,16 +43,16 @@ export function databaseMarks({ files }: BlastDbDiscovery): readonly DatabaseFil
 }
 
 /**
- * Whether the files chosen for a database are those that a run read as `of`: the same names, sizes and times. The files of a
- * database that a makeblastdb run made are told by that run.
+ * Whether the files chosen for a database are those that a run read as `of`: the same names (with the folder chosen), sizes and
+ * times. The files of a database that a makeblastdb run made are told by that run.
  */
 export function isRunDatabase(
   pick: { readonly discovery?: BlastDbDiscovery; readonly madeBy?: number },
-  of: { readonly folder?: string; readonly files: readonly DatabaseFileMark[]; readonly madeBy?: number },
+  of: { readonly files: readonly DatabaseFileMark[]; readonly madeBy?: number },
 ): boolean {
   if (pick.discovery === undefined || pick.madeBy !== of.madeBy) return false;
   if (of.madeBy !== undefined) return true;
-  if (pick.discovery.folder !== of.folder || pick.discovery.files.length !== of.files.length) return false;
+  if (pick.discovery.files.length !== of.files.length) return false;
   const read = new Map(of.files.map((file) => [file.name, file]));
   return databaseMarks(pick.discovery).every(({ name, size, lastModified }) => {
     const file = read.get(name);

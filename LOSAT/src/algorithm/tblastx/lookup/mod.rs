@@ -92,6 +92,31 @@ pub(crate) fn compute_backbone_size(
     backbone_size + 1
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:327-329 (NCBI's
+// `(backbone_size >> PV_ARRAY_BTS) + 1` entries)
+// No NCBI counterpart for the entries past NCBI's: NCBI reads the entry of a word without a check
+// (blast_lookup.h:55-57), and a letter code above 27 puts its high bits into the word's index.
+/// The presence-vector entries of a lookup table of `backbone_size` cells whose word indices are
+/// masked by `mask`: NCBI's `(backbone_size >> PV_ARRAY_BTS) + 1`, or one entry per 32 words the
+/// mask allows where that is more, so the reference scans read the entry of every masked word
+/// without a check (`blast_aascan.rs`, `XScanCells`). Every builder of a `BlastAaLookupTable`
+/// sizes its presence vector here. No bit past NCBI's entries is ever set, and no word of letters
+/// below 28 reads them.
+#[inline]
+pub(crate) fn x_pv_words(backbone_size: usize, mask: usize) -> usize {
+    x_pv_ncbi_words(backbone_size).max((mask >> PV_ARRAY_BTS) + 1)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:327-329
+/// NCBI's presence-vector entries of a table of `backbone_size` cells,
+/// `(backbone_size >> PV_ARRAY_BTS) + 1`: every bit a builder sets lies in them. The builders set
+/// their bits through these entries and the readers of the whole vector read only these, so the
+/// entries `x_pv_words` adds past them cost neither a bounds check nor a read.
+#[inline]
+pub(crate) fn x_pv_ncbi_words(backbone_size: usize) -> usize {
+    (backbone_size >> PV_ARRAY_BTS) + 1
+}
+
 #[cfg(test)]
 #[inline(always)]
 pub(crate) fn encode_kmer_3(aa0: usize, aa1: usize, aa2: usize, charsize: usize) -> usize {

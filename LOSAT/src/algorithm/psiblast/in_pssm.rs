@@ -9,6 +9,7 @@ use anyhow::{bail, Result};
 
 use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::pssm_search::PsiSearch;
+use crate::api::local_blast::FormatOutput;
 use crate::blastinput::app::CompositionMode;
 
 /// The warnings of `PsiBlastSetupScoreBlock` for a PSSM search in the composition-based mode
@@ -82,13 +83,15 @@ pub(crate) fn position_based_mode(mode: CompositionMode) -> CompositionMode {
 /// A run that NCBI stops before the search (`PsiSearch::stop_before_search`: the search strategy's
 /// "Remote PSI-BL2SEQ" with `-subject`, NCBI's check of the PSSM, the PSSM engine's scores) writes
 /// the prolog and NCBI's error, whatever its format or query (line RG F1b-2, review 4 R5-6): these
-/// refusals of the search's results do not apply to it. `outfmts` are the numbers of the requested
-/// formats: the command line's one, or each of the records' entries (the library API), checked as
-/// the command line checks it alone.
+/// refusals of the search's results do not apply to it. `formats` are the requested formats: the
+/// command line's one, or each of the records' entries (the library API), checked as the command
+/// line checks it alone; the refusals of the archive's report go to its `FormatRefusal::check`
+/// (the command line's format fails the call, a format that fails alone leaves the others to the
+/// search).
 pub(crate) fn check_in_pssm_options(
     args: &ResolvedBlastpArgs,
     psi: &Arc<PsiSearch>,
-    outfmts: &[i32],
+    formats: &mut [FormatOutput<'_>],
 ) -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 537 (cited at
     // `PsiSearch::write_annot_posts`: the prolog, then the query's Bioseq joins the scope)
@@ -110,36 +113,49 @@ pub(crate) fn check_in_pssm_options(
     // through `Traced`, which ends with NCBI's exception where NCBI's read of it fails (line
     // RG-F3 item O-2), but not where LOSAT's reader does not report that read as NCBI's
     // (`report::archive::pssm_unwritten`; the later rounds' PSSMs keep its query).
-    if outfmts.contains(&crate::blastinput::app::output_format::ARCHIVE_FORMAT) {
-        if let (Some(handle), Some(pssm)) = (args.archive.as_ref(), psi.archive_pssm.as_deref()) {
-            // NCBI's stream stops at the matrix name that a PSSM of frequency ratios only lacks,
-            // in every encoding that writes (`InPssmFile::matrix_name_unwritable`, which
-            // `-out_pssm` refuses too; a value of `ARCHIVE_FORMAT` that NCBI writes nothing for
-            // has no stream to stop). With `-subject` NCBI's archive stops earlier, at the
-            // PSSM round's empty database reference (rc 3), which LOSAT answers as it does.
-            if psi.archive_matrix_name_unwritable
-                && args.db.is_some()
-                && handle.encoding() != crate::report::archive::ArchiveEncoding::Nothing
-            {
-                bail!(
-                    "{}",
-                    super::in_pssm_files::matrix_name_refusal("in the archive of -outfmt 11")
-                );
-            }
-            if let Some(gap) = crate::report::archive::pssm_unwritten(handle.encoding(), pssm) {
-                let what = gap.what();
-                let stream = match handle.encoding() {
-                    crate::report::archive::ArchiveEncoding::Xml => "XML (ARCHIVE_FORMAT=xml)",
-                    crate::report::archive::ArchiveEncoding::Text => {
-                        "ASN.1 text (no ARCHIVE_FORMAT)"
-                    }
-                    _ => "ASN.1 binary (ARCHIVE_FORMAT=bin)",
-                };
-                bail!(
-                    "-outfmt 11 in {stream} with a PSSM whose members hold {what} is not supported by LOSAT's PSIBLAST yet"
-                );
-            }
-        }
+    let (Some(handle), Some(pssm)) = (args.archive.as_ref(), psi.archive_pssm.as_deref()) else {
+        return Ok(());
+    };
+    for format in formats.iter_mut().filter(|format| format.is_archive()) {
+        format
+            .refusal
+            .check(archive_pssm_check(args, psi, handle, pssm))?;
+    }
+    Ok(())
+}
+
+/// The refusal of the archive's report (`check_in_pssm_options`) with the archive's `handle` and
+/// the PSSM that its request holds.
+fn archive_pssm_check(
+    args: &ResolvedBlastpArgs,
+    psi: &PsiSearch,
+    handle: &crate::report::archive::ArchiveHandle,
+    pssm: &crate::report::serial::pssm::PssmWithParameters,
+) -> Result<()> {
+    // NCBI's stream stops at the matrix name that a PSSM of frequency ratios only lacks, in every
+    // encoding that writes (`InPssmFile::matrix_name_unwritable`, which `-out_pssm` refuses too; a
+    // value of `ARCHIVE_FORMAT` that NCBI writes nothing for has no stream to stop). With
+    // `-subject` NCBI's archive stops earlier, at the PSSM round's empty database reference
+    // (rc 3), which LOSAT answers as it does.
+    if psi.archive_matrix_name_unwritable
+        && args.db.is_some()
+        && handle.encoding() != crate::report::archive::ArchiveEncoding::Nothing
+    {
+        bail!(
+            "{}",
+            super::in_pssm_files::matrix_name_refusal("in the archive of -outfmt 11")
+        );
+    }
+    if let Some(gap) = crate::report::archive::pssm_unwritten(handle.encoding(), pssm) {
+        let what = gap.what();
+        let stream = match handle.encoding() {
+            crate::report::archive::ArchiveEncoding::Xml => "XML (ARCHIVE_FORMAT=xml)",
+            crate::report::archive::ArchiveEncoding::Text => "ASN.1 text (no ARCHIVE_FORMAT)",
+            _ => "ASN.1 binary (ARCHIVE_FORMAT=bin)",
+        };
+        bail!(
+            "-outfmt 11 in {stream} with a PSSM whose members hold {what} is not supported by LOSAT's PSIBLAST yet"
+        );
     }
     Ok(())
 }

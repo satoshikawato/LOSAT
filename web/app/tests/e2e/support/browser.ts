@@ -4,9 +4,8 @@
 import { expect, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
-import { siteHeaders } from '../../../build/headers';
+import { pathHeaders, siteHeaders } from '../../../build/headers';
 import { findReactors, losatEngine, type Reactors } from '../../../build/reactors';
-import { losatVerification } from '../../../build/verification';
 import { SESSION_LOCK_PREFIX, TMP_DIRECTORY } from '../../../src/infra/data/session';
 import { BUILD_TIMEOUT } from './build-timeout';
 import { navigate } from './navigate';
@@ -153,14 +152,12 @@ const TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.map': 'application/json',
-  '.wasm': 'application/wasm',
 };
 
 /**
  * Builds tests/e2e/harness in memory with Vite; the application build is not touched. The
- * harness build has the engine modules of LOSAT_WEB_REACTORS and the verification table (the
- * composition root imports both), as the application build does, and the test hooks of the
- * Engine worker (`__LOSAT_TEST_HOOKS__`). `reactors` replaces the modules of
+ * harness build has the engine modules of LOSAT_WEB_REACTORS, as the application build does, and
+ * the test hooks of the Engine worker (`__LOSAT_TEST_HOOKS__`). `reactors` replaces the modules of
  * LOSAT_WEB_REACTORS (a measurement of another form of the same modules). The hook or test
  * that calls it gets at least `BUILD_TIMEOUT`, or the test's own limit if longer.
  */
@@ -173,7 +170,7 @@ export async function buildHarness(reactors: Reactors | undefined = REACTORS): P
     configFile: false,
     publicDir: false,
     logLevel: 'warn',
-    plugins: [losatEngine({ reactors }), losatVerification()],
+    plugins: [losatEngine({ reactors })],
     define: { __LOSAT_TEST_HOOKS__: 'true' },
     worker: { format: 'es', plugins: () => [losatEngine({ reactors, emit: false })] },
     build: { write: false, target: 'es2022', minify: false, modulePreload: false },
@@ -185,7 +182,8 @@ export async function buildHarness(reactors: Reactors | undefined = REACTORS): P
       const extension = item.fileName.slice(item.fileName.lastIndexOf('.'));
       files.set(item.fileName, {
         body: item.type === 'chunk' ? item.code : item.source,
-        type: TYPES[extension] ?? 'application/octet-stream',
+        // The engine files (engine/*.wasm.gzip) get the type of their rule in `_headers`, as on the site.
+        type: TYPES[extension] ?? pathHeaders(`/${item.fileName}`)['Content-Type'] ?? 'application/octet-stream',
       });
     }
   }

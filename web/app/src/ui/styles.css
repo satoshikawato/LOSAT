@@ -2297,16 +2297,22 @@ label.inline {
   align-items: center;
 }
 
+/* # has room for the table's last number (--n-digits, by SubjectTable and CandidatesPanel), and --n-least at least. A digit
+   of tabular-nums is a little wider than 1ch, and a whole pixel wider where the browser rounds a letter's width (Chromium). */
+.subject-grid,
+.candidate-grid {
+  --n-least: 4ch;
+  --n-width: max(var(--n-least), var(--n-digits, 1) * (1ch + 1px));
+}
+
 /* The E value and bit score columns are 9.5ch: in Inter a value of 9 characters ("1.21e-102", "1.234e+05") is 9.4ch
    wide, wider than the 8.25ch and 9ch that fitted the system font, and it ran past its header. */
 
 /* The mark, then NCBI's order (W4b): #, Description, Score (bits), E value, HSPs, Length, Subject ID. The Subject
    ID column is as wide as its longest value (--id-width, measured by SubjectTable), within 10ch
    and 24ch, and starts 12 px further from the right-aligned lengths; the Description has the rest
-   (W4b screen review L8). # has room for the number of the last subject (--n-digits, by SubjectTable); a digit of
-   tabular-nums is wider than 1ch, by up to an eighth where the browser rounds a letter's width to whole pixels. */
+   (W4b screen review L8). */
 .subject-grid {
-  --n-width: max(4ch, var(--n-digits, 1) * 1.1ch);
   grid-template-columns: 24px var(--n-width) minmax(12ch, 1fr) 9.5ch 9.5ch 7ch 8.25ch calc(clamp(10ch, var(--id-width, 24ch), 24ch) + 12px);
 }
 
@@ -2335,9 +2341,8 @@ label.inline {
 
 /* The candidates: the mark, #, subject and query, subject range, strand, bit score, E value, run and mode, note, buttons.
    The E value has the width of the other tables, and the bit score the same, for "1.213e+06"; the range holds
-   "123456789 to 234567890", and # the number of the last candidate (--n-digits, by CandidatesPanel). */
+   "123456789 to 234567890". */
 .candidate-grid {
-  --n-width: max(4ch, var(--n-digits, 1) * 1.1ch);
   display: grid;
   gap: 6px;
   align-items: center;
@@ -2801,8 +2806,12 @@ pre.range-text > .output-chunk {
     container-type: inline-size;
   }
 
+  .subject-grid,
+  .candidate-grid {
+    --n-least: 3ch;
+  }
+
   .subject-grid {
-    --n-width: max(3ch, var(--n-digits, 1) * 1.1ch);
     gap: 4px;
     grid-template-columns:
       24px var(--n-width) minmax(clamp(8ch, 100cqi - 24px - var(--n-width) - 2 * 9.5ch - 4 * 4px - 4px - 1px, 12ch), 1fr) 9.5ch 9.5ch 6ch 8.25ch minmax(16ch, 2fr);
@@ -2848,7 +2857,7 @@ pre.range-text > .output-chunk {
      run; note; buttons. The range reaches over the column that takes what is left, so its length does not push the
      E value out of the card. */
   .candidate-grid.table-row {
-    grid-template-columns: 24px 3ch auto minmax(0, 1fr) auto;
+    grid-template-columns: 24px var(--n-width) auto minmax(0, 1fr) auto;
     grid-template-rows: 58px 20px 18px 18px 40px 36px;
     gap: 2px 8px;
     align-items: center;

@@ -160,14 +160,14 @@ async function order(page: Page): Promise<string[]> {
 /**
  * What of the candidates' rows is not whole at the page's width: a value that its cell cuts, a button or a note's box outside
  * its row. With `longest`, a copy of a row has the longest values: BLAST's E value and bit score of 9 characters (they come
- * together with none), and a range on a chromosome of 9 digits.
+ * together with none), a range on a chromosome of 9 digits, and the number of the last of thousands of candidates.
  */
 const notWhole = (page: Page, longest: boolean) =>
   rows(page).evaluateAll((elements, long) => {
     const out: string[] = [];
     const look = (line: Element) => {
       const { right, bottom } = line.getBoundingClientRect();
-      for (const cell of line.querySelectorAll<HTMLElement>('[data-field="range"], [data-field="strand"], [data-field="bitscore"], [data-field="evalue"]')) {
+      for (const cell of line.querySelectorAll<HTMLElement>('[data-field="n"], [data-field="range"], [data-field="strand"], [data-field="bitscore"], [data-field="evalue"]')) {
         if (cell.scrollWidth > cell.clientWidth) out.push(`${cell.dataset['field']} "${cell.textContent}" ${cell.scrollWidth} > ${cell.clientWidth}`);
       }
       for (const control of line.querySelectorAll('button, input')) {
@@ -180,6 +180,8 @@ const notWhole = (page: Page, longest: boolean) =>
       for (const [bitscore, evalue] of [['1.234e+05', '0.0'], ['88888', '8.88e-180'], ['482', '4.43e-134']] as const) {
         const copy = elements[0].cloneNode(true) as HTMLElement;
         const set = (name: string, text: string) => [...copy.querySelector(`[data-field="${name}"]`)!.childNodes].findLast((node) => node.nodeType === Node.TEXT_NODE)!.nodeValue = text;
+        copy.style.setProperty('--n-digits', '4');
+        set('n', '8888');
         set('range', '888888888 to 999999999');
         set('strand', 'minus');
         set('bitscore', bitscore);
@@ -891,7 +893,7 @@ test.describe('engine build', () => {
     return { id: id!, from: Number(from), to: Number(to), run: Number(run), role: role!, k: Number(k), length: Number(length), unit: unit!, hsps: hsps!, strand: strand! };
   }
 
-  test("a candidate's range, bit score and E value are whole, and its buttons inside its row, from a phone's width to a desktop's", async ({ page }) => {
+  test("a candidate's number, range, bit score and E value are whole, and its buttons inside its row, from a phone's width to a desktop's", async ({ page }) => {
     // Matches of several lengths, so E values of every form.
     const query = dna(61, 700);
     const matches = [700, 262, 150, 40, 25, 18, 14];

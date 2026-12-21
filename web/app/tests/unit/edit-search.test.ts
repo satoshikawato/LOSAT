@@ -966,6 +966,20 @@ describe('the question of Edit Search', () => {
     expect(names(form, 'query')).toEqual(['q.fasta']);
   });
 
+  it('is not taken for the empty input of a run where the form leaves every record out', async () => {
+    const { form } = await searched();
+    replace(form, 'query', fasta('empty.fasta', ''));
+    await form.draft.idle();
+    const [run] = await form.search();
+    replace(form, 'query', fasta('q.fasta', Q));
+    await form.draft.idle();
+    const [source] = form.sources('query');
+    form.draft.setIncluded('query', source!.key, source!.base!.records.map((_, i) => i), false);
+    await form.draft.idle();
+    await form.files.edit(run!);
+    expect(names(form, 'query')).toEqual(['empty.fasta']);
+  });
+
   it('leaves the form as it is where a part of LOSAT fails while the inputs are compared', async () => {
     const { form, run } = await searched();
     replace(form, 'query', fasta('q.fasta', '>q1\nACGTACGTACGTACGTACGTACGTAAAA\n'));

@@ -22,6 +22,7 @@ import {
   REGION_FLAG,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
+  type CountsUse,
   type DirectoryFile,
   type FastaParserKind,
   type FastaReader,
@@ -84,7 +85,7 @@ import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
 import { currentFile } from '../domain/chosen-file';
-import { databaseMarks, isRunDatabase, isRunFile, markOf, type FileMark } from '../domain/run-file';
+import { databaseMarks, isRunCounts, isRunDatabase, isRunFile, isRunOrigin, markOf, type FileMark } from '../domain/run-file';
 import {
   endsInput,
   excludedIndicesFor,
@@ -208,6 +209,11 @@ export interface RunInputs {
   readonly unsearched: readonly UnsearchedInput[];
   /** The files that the form has for the run's options (its lists too) and that are the ones that the run read. */
   readonly files: ReadonlySet<File>;
+  /**
+   * The WindowMasker counts that the run read: those that the browser keeps for its taxonomy ID, else the form's counts file or
+   * the run's own; undefined where none of them has the run's bytes any more.
+   */
+  readonly counts?: File;
   /** The inputs of the form that this was decided for (`inputsOf`). */
   readonly of: readonly unknown[];
 }
@@ -1808,18 +1814,24 @@ export class SearchDraft {
       if (region !== undefined && problem !== undefined) notApplied.push({ text: `${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${problem})` });
       if (fasta && !replaced) this.setRegion(role, problem === undefined ? region : undefined);
     }
-    return { notApplied, missing: plan.missing };
+    // What the user chose while the inputs were read is not asked for any more.
+    const now = this.state.get();
+    const given = givenOptions(loaded, now);
+    return {
+      notApplied: notApplied.filter(({ toChoose }) => toChoose === undefined || !given.includes(toChoose)),
+      missing: plan.missing.filter((role) => !hasInput(now, role)),
+    };
   }
 
   /**
    * What `applySettings` with `run` does with the inputs of the form: which roles keep their FASTA and which options their files,
    * because they are what the run read, and what goes for good, which none of `runs`, the searches of the session, has read (a
-   * run gives back what it read). An input that cannot be read (a file that changed on the disk) is neither. Rejects where a
-   * part of LOSAT fails.
+   * run gives back what it read). An input that cannot be read (a file that changed on the disk) is neither. `counts` is what
+   * the engine says of the counts that the run read (`RunRecord.windowMasker`). Rejects where a part of LOSAT fails.
    */
-  async inputsFor(run: RunSnapshot, runs: readonly RunSnapshot[]): Promise<RunInputs> {
+  async inputsFor(run: RunSnapshot, runs: readonly RunSnapshot[], counts?: CountsUse): Promise<RunInputs> {
     // A run that printed the help or the version read no input, so the form keeps its own.
-    if (run.prints !== undefined) return { kept: ROLES, unsearched: [], files: await this.filesOf(run), of: inputsOf(this.state.get()) };
+    if (run.prints !== undefined) return { kept: ROLES, unsearched: [], ...(await this.filesOf(run, counts)), of: inputsOf(this.state.get()) };
     await this.databasesRead();
     const inputs = [...new Map([run, ...runs].flatMap(({ query, subject }) => [query, subject]).map((input) => [input.sha256, input])).values()].sort(
       (a, b) => a.bytes.length - b.bytes.length,
@@ -1842,14 +1854,15 @@ export class SearchDraft {
       } else parts = await this.unsearchedSources(state[role], inputs);
       if (parts.length > 0) unsearched.push({ role, parts });
     }
-    const files = await this.filesOf(run);
+    const files = await this.filesOf(run, counts);
     const of = inputsOf(state);
     // What came into the form meanwhile has not been looked at.
-    return isSame(of, inputsOf(this.state.get())) ? { kept, unsearched, files, of } : this.inputsFor(run, runs);
+    return isSame(of, inputsOf(this.state.get())) ? { kept, unsearched, ...files, of } : this.inputsFor(run, runs, counts);
   }
 
-  /** The files that the form has for the options of a run's program and that are the ones that the run read (`isRunFile`). */
-  private async filesOf({ program, queryFile, conffile, strategy, database }: RunSnapshot): Promise<ReadonlySet<File>> {
+  /** The files that the form has for the options of a run's program and that are the ones that the run read, and its counts. */
+  private async filesOf(run: RunSnapshot, read: CountsUse | undefined): Promise<Pick<RunInputs, 'files' | 'counts'>> {
+    const { program, queryFile, conffile, strategy, database } = run;
     const state = this.state.get();
     const named = (of: NamedFileSnapshot | undefined) => of && { name: of.fileName, sha256: of.sha256 };
     const chosen: ReadonlyArray<readonly [File | undefined, Pick<FileMark, 'name' | 'sha256'> | undefined]> = [
@@ -1864,7 +1877,27 @@ export class SearchDraft {
         return mark !== undefined && isRunFile(mark, of!) ? [file!] : [];
       }),
     );
-    return new Set(own.flat());
+    const counts = await this.countsOf(run, read);
+    return { files: new Set(own.flat()), ...(counts === undefined ? {} : { counts }) };
+  }
+
+  /** The WindowMasker counts of a run, where they are still to be had (`RunInputs.counts`). */
+  private async countsOf({ program, windowMasker: of }: RunSnapshot, read: CountsUse | undefined): Promise<File | undefined> {
+    if (of === undefined) return undefined;
+    const { counts, files } = this.state.get();
+    if (of.origin !== undefined) {
+      const kept = counts[of.origin.taxid];
+      if (kept === undefined || kept.file === of.file || isRunOrigin(kept.origin, of.origin)) return kept?.file;
+      // Downloaded or made anew: the same counts if the bytes are the same.
+      const mark = read === undefined ? undefined : await this.markIfReadable(kept.file);
+      return mark !== undefined && isRunFile(mark, { name: mark.name, sha256: read!.sha256 }) ? kept.file : undefined;
+    }
+    const own = of.file instanceof File ? of.file : new File([of.file], of.name, { lastModified: of.lastModified });
+    for (const file of new Set([files[program][WINDOW_MASKER_FLAG], own])) {
+      const mark = file === undefined ? undefined : await this.markIfReadable(file);
+      if (mark !== undefined && isRunCounts(file!, mark, of, read)) return file;
+    }
+    return undefined;
   }
 
   /** The mark of a chosen file as it is now; undefined for one that cannot be read any more, which is no run's. */
@@ -1891,6 +1924,8 @@ export class SearchDraft {
     const read = sources.flatMap((source) => readBy(source, parser, sources.length === 1) ?? []);
     if (read.length < sources.length) return false;
     const searched = readSources(read);
+    // Nor does one whose every record is left out, though it has as many bytes as an empty file.
+    if (read.some((source) => source.excluded.length > 0 && includedOf(source).length === 0)) return false;
     // A file after one that the reader ends the input in is not read: the run did not have it.
     if (searched.length < sources.length) return false;
     // Sources joined have a line end between them where one has none at its end.
@@ -3350,9 +3385,10 @@ function unsearchedDatabase({ database: pick }: DraftState, runs: readonly RunSn
 }
 
 /** What the form has chosen for the options that take a file or a database, by option; none for an option that has none. */
-export function chosenFor({ program, files, conffiles, strategies, querySource, queryFile, database, filteringDb }: DraftState): Readonly<Record<string, unknown>> {
+export function chosenFor({ program, values, files, conffiles, strategies, querySource, queryFile, database, filteringDb }: DraftState): Readonly<Record<string, unknown>> {
   return {
     ...files[program],
+    [WINDOW_MASKER_TAXID_FLAG]: parseTaxid(String(values[program][WINDOW_MASKER_TAXID_FLAG] ?? '')),
     ...database.filterFiles,
     [CONFFILE_FLAG]: conffiles[program],
     [STRATEGY_FLAG]: strategies[program],
@@ -3360,6 +3396,17 @@ export function chosenFor({ program, files, conffiles, strategies, querySource, 
     [DB_FLAG]: database.selected === undefined ? undefined : database.discovery,
     [FILTERING_DB_FLAG]: filteringDb.selected === undefined ? undefined : filteringDb.discovery,
   };
+}
+
+/** The options that got a file, a database or a taxonomy ID between two states of the form, or another one. */
+export function givenOptions(before: DraftState, now: DraftState): readonly string[] {
+  const had = chosenFor(before);
+  return Object.entries(chosenFor(now)).flatMap(([option, chosen]) => (chosen !== undefined && chosen !== had[option] ? [option] : []));
+}
+
+/** Whether the form has the PSSM, the alignment or the database of a role, or searches FASTA for it. */
+export function hasInput({ querySource, queryFile, subjectSource, database }: DraftState, role: InputRole): boolean {
+  return role === 'query' ? querySource === 'fasta' || queryFile.file !== undefined : subjectSource === 'fasta' || database.selected !== undefined;
 }
 
 /**

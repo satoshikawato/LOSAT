@@ -10,7 +10,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
 import type { Attention, AttentionState } from '../application/attention';
-import { chosenFor, type SearchDraft } from '../application/draft';
+import { givenOptions, hasInput, type SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
 import type { ExampleLoader } from '../application/examples';
 import { leftOutWords, type SearchSettingsFiles, type SettingsMessage as SettingsMessageText } from '../application/search-settings';
@@ -206,17 +206,7 @@ watch(
   },
 );
 // What "Edit Search" asked for is not asked for once it is chosen.
-watch(
-  () => [
-    state.value.querySource === 'fasta' || state.value.queryFile.file !== undefined,
-    state.value.subjectSource === 'fasta' || state.value.database.selected !== undefined,
-  ],
-  (given) => props.settings.given(roles.filter((_, i) => given[i]), []),
-);
-watch(
-  () => chosenFor(state.value),
-  (now, before) => props.settings.given([], Object.keys(now).filter((option) => now[option] !== undefined && now[option] !== before[option])),
-);
+watch(state, (now, before) => props.settings.given(roles.filter((role) => hasInput(now, role)), givenOptions(before, now)));
 // Another program's form: what was said of the last one is over.
 watch(
   () => state.value.program,

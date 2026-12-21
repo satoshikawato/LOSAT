@@ -127,7 +127,7 @@ export function createApp(options: AppOptions = {}): App {
   });
   const searchSettings = new SearchSettingsFiles({
     draft,
-    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run.snapshot])),
+    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
     downloader,
     maxThreads: () => threadLimit(navigator.hardwareConcurrency),
   });

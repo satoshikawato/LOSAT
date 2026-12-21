@@ -1,7 +1,8 @@
 // "Edit Search" (line WPUB, S15B): which file and which database of the form are those of the run (domain/run-file.ts). A run
 // keeps no file that the user chose for an option, only what tells it from another one of its name.
-import { describe, expect, it } from 'vitest';
-import { chosenFor } from '../../src/application/draft';
+import { describe, expect, it, vi } from 'vitest';
+import { chosenFor, givenOptions } from '../../src/application/draft';
+import type { CountsOrigin } from '../../src/domain/counts';
 import type { RunSnapshot } from '../../src/domain/run';
 import { fasta, folderFile, settingsForm, type SettingsForm, type SettingsFormOptions } from './support/settings-form';
 
@@ -262,4 +263,244 @@ it('Edit Search tells a database that a makeblastdb run made by that run', async
   await edit(form, run);
   expect(message(form)!.text).toBe('Loaded Run 1. Choose the database db (made by run 7) again.');
   expect(form.draft.state.get().database.selected).toBeUndefined();
+});
+
+const COUNTS = '-window_masker_db';
+const COUNTS_ID = '-window_masker_taxid';
+
+/** A file that the browser reads as `text` from now on: Firefox does so with one that changed on the disk, name, size and time as before. */
+const changesTo = (file: File, text: string): void => {
+  file.arrayBuffer = () => Promise.resolve(new TextEncoder().encode(text).buffer);
+};
+const cannotBeRead = (file: File): void => {
+  file.arrayBuffer = () => Promise.reject(new Error('The requested file could not be read'));
+};
+
+describe(`Edit Search of a run with ${COUNTS}`, () => {
+  const file = (text: string, name = 'c.obinary', lastModified = T) => new File([text], name, { lastModified });
+  const ASKED = { kind: 'partial', text: 'Loaded Run 1.', notApplied: [`${COUNTS} c.obinary (choose the file)`] };
+  /** What the engine read for the option in a new search of the form. */
+  const readNow = async (form: SettingsForm): Promise<string> => {
+    await search(form, 'again');
+    return form.engineRuns.at(-1)!.windowMasker!.file.text();
+  };
+
+  it.each<[string, File]>([
+    ['another one of that name, size and time', file('2222')],
+    ['one of another name', file('1111', 'd.obinary')],
+  ])('gives the file of the run back where the form has %s', async (_, other) => {
+    const form = nucleotide();
+    form.draft.setFile(COUNTS, file('1111'));
+    const run = await search(form, 'first');
+    form.draft.setFile(COUNTS, other);
+    await search(form, 'second');
+    await edit(form, run);
+    expect(message(form)).toBeUndefined();
+    expect(form.draft.state.get().values.blastn[COUNTS]).toBe('c.obinary');
+    expect(await readNow(form)).toBe('1111');
+  });
+
+  it.each<[string, (mine: File) => void]>([
+    ['the browser reads it as it is now', (mine) => changesTo(mine, '2222')],
+    ['the browser reads it no more', cannotBeRead],
+  ])('asks for the file where it changed on the disk and %s', async (_, change) => {
+    const form = nucleotide();
+    const mine = file('1111');
+    form.draft.setFile(COUNTS, mine);
+    const run = await search(form, 'first');
+    change(mine);
+    await edit(form, run);
+    expect(message(form)).toMatchObject(ASKED);
+    expect(chosen(form, COUNTS)).toBeUndefined();
+    await form.draft.idle();
+    expect(await form.draft.submit()).toEqual({ ok: false, message: 'Choose the WindowMasker counts file.' });
+
+    form.draft.setFile(COUNTS, file('1111', 'c.obinary', T + 1000));
+    form.files.given([], [COUNTS]);
+    expect(message(form)).toBeUndefined();
+    expect(await readNow(form)).toBe('1111');
+
+    // The copy with another time is the run's file too.
+    await edit(form, run);
+    expect(message(form)).toBeUndefined();
+    expect(await readNow(form)).toBe('1111');
+  });
+
+  it('tells the file of a run that has not ended by its name, size and time', async () => {
+    const form = nucleotide();
+    const mine = file('1111');
+    form.draft.setFile(COUNTS, mine);
+    form.engine.run = () => Promise.reject(new Error('out of memory'));
+    const run = await search(form, 'first');
+    expect(form.coordinator.state.get().runs[0]).toMatchObject({ status: 'failed' });
+    const again = file('1111');
+    form.draft.setFile(COUNTS, again);
+    cannotBeRead(mine);
+    await edit(form, run);
+    expect(message(form)).toBeUndefined();
+    expect(chosen(form, COUNTS)).toBe(again);
+    for (const other of [file('1111', 'c.obinary', T + 1000), file('11111'), file('1111', 'd.obinary')]) {
+      form.draft.setFile(COUNTS, other);
+      await edit(form, run);
+      expect(message(form)).toMatchObject(ASKED);
+    }
+  });
+});
+
+describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
+  const downloaded = (lastModified: string): CountsOrigin => ({ kind: 'downloaded', taxid: 562, url: 'https://ftp.ncbi.nlm.nih.gov/562', lastModified });
+  const made = (run: number, madeAt: number): CountsOrigin => ({ kind: 'made', taxid: 562, made: { run, madeAt, argv: [], inputs: [], engineBuild: 'e' } });
+  const keeps = (form: SettingsForm, text: string, origin: CountsOrigin): File => {
+    const file = new File([text], 'wmasker.obinary');
+    form.draft.setCounts(562, { file, origin });
+    return file;
+  };
+  const OCTOBER = 'Thu, 01 Oct 2026 08:00:00 GMT';
+  const DECEMBER = 'Fri, 11 Dec 2026 08:00:00 GMT';
+  const searched = async (origin: CountsOrigin) => {
+    const form = nucleotide();
+    keeps(form, '1111', origin);
+    form.draft.setRepeats('taxid');
+    form.draft.setTaxid('562');
+    const run = await search(form, 'first');
+    expect(run.windowMasker?.origin).toEqual(origin);
+    return { form, run };
+  };
+
+  it.each<[string, CountsOrigin, string, CountsOrigin]>([
+    ['downloaded anew', downloaded(OCTOBER), '1111', downloaded(DECEMBER)],
+    ['downloaded anew from a site that names no time', downloaded(''), '1111', downloaded('')],
+    ['made in this browser', downloaded(OCTOBER), '1111', made(3, T)],
+  ])('takes counts with the same bytes that were %s', async (_, before, text, origin) => {
+    const { form, run } = await searched(before);
+    keeps(form, text, origin);
+    await edit(form, run);
+    expect(message(form)).toBeUndefined();
+    expect(form.draft.state.get().values.blastn[COUNTS_ID]).toBe('562');
+    expect((await search(form, 'again')).argv).toEqual(run.argv);
+  });
+
+  it.each<[string, CountsOrigin]>([
+    ['the same file of the site', downloaded(OCTOBER)],
+    ['those of the same WindowMasker run', made(3, T)],
+  ])('does not read %s to tell them', async (_, origin) => {
+    const { form, run } = await searched(origin);
+    // The page opens the copy again (another tab changed it back, or the line was looked up anew).
+    const read = vi.spyOn(keeps(form, '1111', { ...origin }), 'arrayBuffer');
+    await edit(form, run);
+    expect(message(form)).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, CountsOrigin, (form: SettingsForm) => void]>([
+    ['the site has other ones', downloaded(OCTOBER), (form) => keeps(form, '2222', downloaded(DECEMBER))],
+    ['the site has other ones and names no time', downloaded(''), (form) => keeps(form, '2222', downloaded(''))],
+    ['other ones were made', downloaded(OCTOBER), (form) => keeps(form, '2222', made(3, T))],
+    ['another WindowMasker run made them', made(3, T), (form) => keeps(form, '2222', made(4, T))],
+    ['they were made in another session', made(3, T), (form) => keeps(form, '2222', made(3, T + 1))],
+    ['they were deleted', downloaded(OCTOBER), (form) => form.draft.setCounts(562, undefined)],
+  ])('says that its counts are gone where %s, and waits for a taxonomy ID', async (_, origin, change) => {
+    const { form, run } = await searched(origin);
+    change(form);
+    await edit(form, run);
+    expect(message(form)).toEqual({ kind: 'partial', from: 'run', text: 'Loaded Run 1.', notApplied: [`${COUNTS_ID} 562 (its counts are no longer kept)`] });
+    await form.draft.idle();
+    expect(form.draft.readiness()).toBe('Enter a taxonomy ID.');
+    expect(await form.draft.submit()).toEqual({ ok: false, message: 'Enter a taxonomy ID.' });
+
+    const before = form.draft.state.get();
+    form.draft.setTaxid('562');
+    form.files.given([], givenOptions(before, form.draft.state.get()));
+    expect(message(form)).toBeUndefined();
+  });
+
+  it('says it where the counts are replaced while Edit Search asks about the inputs', async () => {
+    const { form, run } = await searched(downloaded(OCTOBER));
+    form.draft.addFiles('query', [fasta('new.fasta', '>n\nACGTACGTAAAACCCC\n')]);
+    await form.draft.idle();
+    const stop = form.files.state.subscribe(({ question }) => {
+      if (question === undefined) return;
+      stop();
+      keeps(form, '2222', downloaded(DECEMBER));
+      queueMicrotask(() => form.files.answer(true));
+    });
+    expect(await form.files.edit(run)).toBe(true);
+    expect(message(form)).toMatchObject({ notApplied: [`${COUNTS_ID} 562 (its counts are no longer kept)`] });
+  });
+});
+
+it('Edit Search does not ask for a file that was chosen while it read the inputs, and still names the others', async () => {
+  const form = nucleotide();
+  await form.draft.setSubjectDatabaseFiles([folderFile('mydb/nt.nin')]);
+  const list = (text: string) => new File([text], 'taxa.txt', { lastModified: T });
+  form.draft.setDatabaseFilterFile('-taxidlist', list('9606'));
+  form.draft.setFile(COUNTS, list('1111'));
+  const run = await search(form, 'first');
+  form.draft.setDatabaseFilterFile('-taxidlist', undefined);
+  cannotBeRead(form.engineRuns.at(-1)!.windowMasker!.file as File);
+  form.draft.clearSubjectDatabase();
+  for (const { key } of form.sources('query')) form.draft.removeSource('query', key);
+  await form.draft.idle();
+  const stop = form.draft.state.subscribe(() => {
+    if (form.sources('query')[0]?.name !== 'q.fasta') return;
+    stop();
+    queueMicrotask(() => {
+      form.draft.setDatabaseFilterFile('-taxidlist', list('9606'));
+      void form.draft.setSubjectDatabaseFiles([folderFile('mydb/nt.nin')]);
+    });
+  });
+  await edit(form, run);
+  expect(message(form)).toMatchObject({ kind: 'partial', text: 'Loaded Run 1.', notApplied: [`${COUNTS} taxa.txt (choose the file)`] });
+});
+
+it('Edit Search of a run that printed the help keeps the registry file that it was given', async () => {
+  const form = nucleotide({
+    validate: (argv) => (argv.includes('-help') ? { ok: true, dataLoaders: true, parseDeflines: false } : undefined),
+    start: (argv) =>
+      argv.includes('-help')
+        ? { ok: true, start: { conffile: 'my.txt', logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: 'help', database: false } }
+        : undefined,
+  });
+  form.draft.setExtra('-help -conffile my.txt');
+  const registry = new File(['[BLAST]'], 'my.txt', { lastModified: T });
+  form.draft.setConffile(registry);
+  const run = await search(form, 'first');
+  expect(run).toMatchObject({ prints: 'help', conffile: { name: 'my.txt' } });
+  await edit(form, run);
+  expect(message(form)).toBeUndefined();
+  expect(chosen(form, '-conffile')).toBe(registry);
+});
+
+it('a file that is chosen after Save settings leaves what it said of the saved file', async () => {
+  const form = nucleotide();
+  form.draft.setFile(COUNTS, new File(['1111'], 'c.obinary', { lastModified: T }));
+  const run = await search(form, 'first');
+  cannotBeRead(form.engineRuns.at(-1)!.windowMasker!.file as File);
+  await edit(form, run);
+  form.files.save();
+  const saved = message(form);
+  expect(saved).toMatchObject({ saved: true, notApplied: [`${COUNTS} (no file chosen)`] });
+  form.files.given([], [COUNTS]);
+  expect(message(form)).toBe(saved);
+});
+
+it('a settings file with a subrange puts it on the input that the user opens while the form reads', async () => {
+  const form = nucleotide();
+  await form.draft.idle();
+  const settings = new File(
+    [JSON.stringify({ format: 'LOSAT Web search settings', schema: 1, program: 'blastn', threads: 'auto', options: ['-query_loc', '3-12'] })],
+    's.json',
+  );
+  const stop = form.draft.state.subscribe(() => {
+    if (form.sources('query').length !== 1) return;
+    stop();
+    queueMicrotask(() => {
+      for (const { key } of form.sources('query')) form.draft.removeSource('query', key);
+      form.draft.addFiles('query', [fasta('mine.fa', '>m\nGGGGCCCCGGGGCCCCGGGG\n')]);
+    });
+  });
+  await form.files.load(settings);
+  expect(form.sources('query').map(({ name }) => name)).toEqual(['mine.fa']);
+  expect(message(form)).toMatchObject({ kind: 'info', notApplied: [] });
+  expect(form.draft.region('query')).toEqual({ start: '3', stop: '12' });
 });

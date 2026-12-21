@@ -81,7 +81,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
   const saved: Array<{ readonly name: string; readonly bytes: Uint8Array; readonly mime: string }> = [];
   const files = new SearchSettingsFiles({
     draft,
-    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run.snapshot])),
+    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
     downloader: { save: (name, bytes, mime) => void saved.push({ name, bytes, mime }) },
     maxThreads: () => options.maxThreads ?? 8,
   });

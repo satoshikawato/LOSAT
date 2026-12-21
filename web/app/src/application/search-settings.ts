@@ -17,6 +17,7 @@ import {
 } from '../domain/settings-file';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
+import type { RunView } from './coordinator';
 import type { AppliedSettings, RunInputs, SearchDraft, UnsearchedInput } from './draft';
 import type { LeftOut } from './settings-plan';
 import { Store } from './store';
@@ -49,6 +50,8 @@ export interface SearchSettingsState {
   readonly message?: SettingsMessage;
   /** A file is being read, or the form filled. */
   readonly busy: boolean;
+  /** An "Edit Search" reads what of the form it would replace, which takes a second for hundreds of MB, or waits for the answer. */
+  readonly asking?: true;
   /** "Edit Search" waits for the answer (`answer`). */
   readonly question?: ReplaceQuestion;
 }
@@ -56,7 +59,7 @@ export interface SearchSettingsState {
 export interface SearchSettingsDeps {
   readonly draft: Pick<SearchDraft, 'settings' | 'notInSettings' | 'applySettings' | 'inputsFor'>;
   /** The searches of the session. */
-  readonly runs: () => readonly RunSnapshot[];
+  readonly runs: () => readonly RunView[];
   readonly downloader: Pick<Downloader, 'save'>;
   /** The most threads that the form offers in this browser (`threadLimit`). */
   readonly maxThreads: () => number;
@@ -69,8 +72,6 @@ export class SearchSettingsFiles {
   private loaded?: LoadedSettings;
   /** Takes the answer to the question that the state shows. */
   private answered?: (replace: boolean) => void;
-  /** An "Edit Search" looks for what it would replace, or waits for the answer. */
-  private asking = false;
 
   constructor(private readonly deps: SearchSettingsDeps) {}
 
@@ -106,18 +107,22 @@ export class SearchSettingsFiles {
    * whether the form has the search.
    */
   async edit(run: RunSnapshot, show: () => void = () => undefined): Promise<boolean> {
-    if (this.asking || this.state.get().busy) return false;
+    if (this.state.get().asking === true || this.state.get().busy) return false;
     const failed = `Run ${run.number} was not loaded: `;
-    this.asking = true;
+    this.state.set({ ...this.state.get(), asking: true });
     let inputs: RunInputs;
     try {
-      inputs = await this.deps.draft.inputsFor(run, this.deps.runs());
+      const runs = this.deps.runs();
+      const counts = runs.find(({ snapshot }) => snapshot.runId === run.runId)?.record.windowMasker;
+      inputs = await this.deps.draft.inputsFor(run, runs.map(({ snapshot }) => snapshot), counts);
       if (inputs.unsearched.length > 0 && !(await this.ask(replaceQuestion(run, inputs.unsearched)))) return false;
     } catch (error) {
       show();
       return this.notLoaded('run', failed, error);
     } finally {
-      this.asking = false;
+      const { asking, ...rest } = this.state.get();
+      void asking;
+      this.state.set(rest);
     }
     const work = this.work('run', failed, async () => {
       const applied = await this.deps.draft.applySettings(settingsOfArgv(run.program, run.argv, run.requestedThreads), {
@@ -143,15 +148,17 @@ export class SearchSettingsFiles {
     this.state.set({ ...this.state.get(), question });
     const replace = await answer;
     delete this.answered;
-    const { busy, message } = this.state.get();
-    this.state.set({ busy, ...(message === undefined ? {} : { message }) });
+    const { question: ended, ...rest } = this.state.get();
+    void ended;
+    this.state.set(rest);
     return replace;
   }
 
   /** Shows `busy` and `message`. A question stays until it is answered: a database that the form was reading can end a message meanwhile. */
   private update(busy: boolean, message?: SettingsMessage): void {
-    const { question } = this.state.get();
-    this.state.set({ busy, ...(message === undefined ? {} : { message }), ...(question === undefined ? {} : { question }) });
+    const { message: before, ...rest } = this.state.get();
+    void before;
+    this.state.set({ ...rest, busy, ...(message === undefined ? {} : { message }) });
   }
 
   /** The form has the inputs of these roles, and got a file or a database for these options: they are not asked for any more. */

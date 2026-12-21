@@ -3,7 +3,7 @@
 // reason ("Not applied"). The words of a run came from this form, so the ones that it does not know stay as they are; those of
 // a file are not trusted: only options of the program are taken, and a file or a database that an option names is one that the
 // form (or the run) already holds.
-import { REGION_FLAG, WINDOW_MASKER_FLAG, type InputRole } from 'losat/domain';
+import { REGION_FLAG, WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG, type InputRole } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
 import { optionValue, refusedWord, shellWords, splitOptions } from '../domain/argv';
 import {
@@ -16,7 +16,7 @@ import { seqdbNames } from '../domain/list-flags';
 import { describedSections, normalizeBooleanDefault, type FieldValue, type FormValues } from '../domain/parameters';
 import { programById, querySourcesOf, sequenceKind } from '../domain/programs';
 import type { RegionText } from '../domain/region';
-import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
+import type { DatabaseSnapshot } from '../domain/run';
 import { isRunDatabase } from '../domain/run-file';
 import { cutText, readOptions, type ArgvOption, type SearchSettings } from '../domain/settings-file';
 import { CONFFILE_FLAG, STRATEGY_FLAG } from './conffile';
@@ -25,6 +25,10 @@ import type { ApplyOptions, DatabasePickDraft, DraftState, QuerySource, SubjectS
 const FILE_QUERY: Readonly<Record<string, Exclude<QuerySource, 'fasta'>>> = { '-in_pssm': 'pssm', '-in_msa': 'msa' };
 const CHOOSE_FILE = 'choose the file';
 const CHOOSE_DATABASE = 'choose the database';
+/** Of a taxonomy ID: the browser keeps no counts for it any more, or others. */
+const COUNTS_GONE = 'its counts are no longer kept';
+/** The reasons that end once the form has a file, a database or an ID for the option (`LeftOut.toChoose`). */
+const TO_CHOOSE: readonly string[] = [CHOOSE_FILE, CHOOSE_DATABASE, COUNTS_GONE];
 const MSA_MASTER = '-msa_master_idx';
 const MSA_IGNORE = '-ignore_msa_master';
 /** The options that every program reads and the engine's `describe` does not list, and whether they take a value. */
@@ -64,7 +68,7 @@ export interface SettingsPlan {
 export interface LeftOut {
   /** The option as it is written (a long one cut), with the reason. */
   readonly text: string;
-  /** Its flag, where only its file or its database has to be chosen. */
+  /** Its flag, where only its file, its database or its taxonomy ID has to be given again. */
   readonly toChoose?: string;
 }
 
@@ -171,11 +175,23 @@ export function planSettings(
     if (field !== undefined) {
       if (field.kind === 'flag') values[flag] = true;
       else if (field.kind === 'file') {
-        const file = flag === WINDOW_MASKER_FLAG ? countsFile(run) : undefined;
-        const held = file ?? state.files[settings.program][flag];
-        if (held === undefined || !isNamed(held, text)) return CHOOSE_FILE;
+        const file = state.files[settings.program][flag];
+        const held = flag === WINDOW_MASKER_FLAG && run?.windowMasker !== undefined ? inputs?.counts : isNamed(file, text) ? file : undefined;
+        if (held === undefined) {
+          // As with a list: "Run LOSAT" of a run's search waits for the file.
+          if (run !== undefined) values[flag] = true;
+          return CHOOSE_FILE;
+        }
         files[flag] = held;
         values[flag] = held.name;
+      } else if (flag === WINDOW_MASKER_TAXID_FLAG && run?.windowMasker?.origin !== undefined) {
+        const kept = state.counts[run.windowMasker.origin.taxid]?.file;
+        if (kept === undefined || kept !== inputs?.counts) {
+          // The box waits for an ID: the counts that it has then are the user's choice.
+          values[flag] = true;
+          return COUNTS_GONE;
+        }
+        values[flag] = text;
       } else if (field.kind === 'database') {
         const [name, ...more] = seqdbNames(text);
         if (name === undefined || more.length > 0 || !holdsDatabase(state.filteringDb, name, field.database!.kind, run?.filteringDb)) {
@@ -225,7 +241,7 @@ export function planSettings(
     seen.add(option.flag);
     if (why === undefined) continue;
     const text = `${cutText(shellWords(option.words))} (${why})`;
-    notApplied.push(why === CHOOSE_FILE || why === CHOOSE_DATABASE ? { text, toChoose: option.flag } : { text });
+    notApplied.push(TO_CHOOSE.includes(why) ? { text, toChoose: option.flag } : { text });
   }
   const threads = settings.threads === 'auto' || settings.threads <= maxThreads ? settings.threads : 'auto';
   if (threads !== settings.threads) notApplied.push({ text: `${settings.threads} threads (this browser has ${maxThreads})` });
@@ -271,11 +287,4 @@ function namesInExtra(state: DraftState, flag: string, name: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** The counts file that a run with `-window_masker_db` keeps, as the form's file. */
-function countsFile(run: RunSnapshot | undefined): File | undefined {
-  const counts = run?.windowMasker;
-  if (counts === undefined || counts.origin !== undefined) return undefined;
-  return counts.file instanceof File ? counts.file : new File([counts.file], counts.name, { lastModified: counts.lastModified });
 }

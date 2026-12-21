@@ -127,8 +127,8 @@ const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
 const draftState = useStore(props.draft.state);
 const settingsState = useStore(props.searchSettings.state);
-/** The form is being filled, or its search is starting: "Edit Search" waits, so that it changes neither. */
-const editBusy = computed(() => draftState.value.submitting || settingsState.value.busy);
+/** The form is being filled or read, or its search is starting: "Edit Search" waits, so that it changes neither. */
+const editBusy = computed(() => draftState.value.submitting || settingsState.value.busy || settingsState.value.asking === true);
 const releaseState = useStore(props.releases.state);
 /** Whether runs hold results, which a reload loses. */
 const resultsHeld = computed(() => state.value.runs.some(holdsResults));

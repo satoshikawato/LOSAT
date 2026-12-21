@@ -1748,7 +1748,7 @@ def blastdbcmd() -> list[dict]:
     """The runs of `blastdbcmd` (`"tool": "run"`) and the checks of its argv (`"tool": "validate"`), compared with the
     command line's run of the same words in a folder of the same files (line WPUB item S14, 2026-12-21): one sequence by
     its number, which LOSAT Web asks for a hit of a `-db` search (an alias file `one.<nal|pal>` with `FIRST_OID` and
-    `LAST_OID`, over the `-db` words of the search), the batch forms, `-info`, `-list`, `-out` and `-logfile`, the
+    `LAST_OID`, over the `-db` words of the search), the batch forms, `-info`, `-metadata`, `-list`, `-out` and `-logfile`, the
     errors. `"expect"` as in `tool`."""
     tests = REPO / "LOSAT/tests"
     directory = REPO / "LOSAT/target/v_abi_blastdbcmd"
@@ -1762,8 +1762,9 @@ def blastdbcmd() -> list[dict]:
         source.write_text(f"TITLE one\nDBLIST {databases}\nFIRST_OID {oid + 1}\nLAST_OID {oid + 1}\n")
         files[source.name] = str(source)
         aliases[name] = kind
-    (directory / "batch.txt").write_text("gnl|BL_ORD_ID|1\n")
-    files["batch.txt"] = str(directory / "batch.txt")
+    for name, oid in (("first.txt", 0), ("second.txt", 1)):
+        (directory / name).write_text(f"gnl|BL_ORD_ID|{oid}\n")
+        files[name] = str(directory / name)
     rows: list[dict] = []
 
     def add(case_id: str, words: str, expect: str | None = None, kind: str = "run") -> None:
@@ -1782,8 +1783,11 @@ def blastdbcmd() -> list[dict]:
             add(f"{name}.minus", f"{one} -range 3-11 -strand minus -outfmt %s")
     add("info", "-db tm -dbtype prot -info")
     add("metadata", "-db ndbp -dbtype nucl -metadata")
-    add("batch.v4", "-db nz_n -dbtype nucl -entry_batch batch.txt -outfmt %s", "failure")
-    add("batch.v5", "-db ndbp -dbtype nucl -entry_batch batch.txt -outfmt %s", "failure")
+    # By `gnl|BL_ORD_ID|<number>` NCBI finds a sequence of a version 4 database but its first, and none of a version 5 one.
+    add("batch.v4.first", "-db nz_n -dbtype nucl -entry_batch first.txt -outfmt %s", "failure")
+    add("batch.v4.second", "-db nz_n -dbtype nucl -entry_batch second.txt -outfmt %s")
+    add("batch.v5.second", "-db ndbp -dbtype nucl -entry_batch second.txt -outfmt %s", "failure")
+    add("list", "-list . -list_outfmt '%f %p %t %n %l'")
     add("out", "-db ndbp -dbtype nucl -entry all -out all.fa")
     add("out.logfile", "-db nz_n -dbtype nucl -info -out info.txt -logfile run.log")
     add("missing", "-db none -dbtype nucl -info", "failure")

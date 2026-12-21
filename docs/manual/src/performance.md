@@ -1,286 +1,189 @@
 # Threads, speed and memory
 
-LOSAT writes the output of NCBI BLAST+ 2.17.0 in less time and with less memory. In the v0.2.0
-benchmarks:
+LOSAT writes the output of NCBI BLAST+ 2.17.0, apart from [listed differences](differences.md), in less time and with less memory:
 
-- At 16 threads LOSAT was faster in all twelve search modes: `1.02×` on `psiblast`, `1.7×` to
-  `18.3×` on ten other modes, and `629×` on `tblastx`, using `4.1% (1/24.6)` to `77% (1/1.3)` of
-  BLAST+'s peak resident memory.
-- LOSAT's output does not change with `-num_threads`, and LOSAT uses every thread for `-subject`
-  searches too.
-- On NCBI's `core_nt` database (319.4 GB), LOSAT's resident memory peaked at 407 MiB where NCBI
-  BLAST+ peaked at 257.4 GiB.
+- At 16 threads, LOSAT was faster than BLAST+ in all 12 search modes measured, from 1.5× on `psiblast` to 85× on `tblastn`.
+- Its peak memory in those searches was 1.4% (1/70) to 87% (1/1.2) of BLAST+'s; the fraction is the same share.
+- The output is the same at every `-num_threads`, and LOSAT also uses all threads in `-subject` searches, which BLAST+ runs on one.
+- On NCBI's `core_nt` database (319 GB), LOSAT's peak memory was 393 MiB and BLAST+'s 245 GiB, nearly all of it database pages mapped from disk.
 
-This page gives the numbers for each program, explains how LOSAT performs inside published tools and
-across threads and memory, shows how LOSAT compares against heuristic aligners (DIAMOND, MMseqs2,
-vsearch), and summarizes the WebAssembly build. The
-[v0.2.0 benchmark report](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/benchmarks/v0.2.0/README.md)
-has the full inputs, commands, TSV snapshots, and reproduction scripts for all six figures (see also
-[Coming from LOSAT v0.1.0](from-losat-v0-1.md) for the v0.1.0 to v0.2.0 comparison).
+Inputs, commands and tables: [v0.2.0 benchmark report](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/benchmarks/v0.2.0/README.md). LOSAT v0.1.0 against v0.2.0: [Coming from LOSAT v0.1.0](from-losat-v0-1.md).
 
 ## How the numbers were measured
 
-- **Builds.** LOSAT commit `93ca2f652` (the v0.2.0 release candidate), unless a section names a
-  development build, against NCBI BLAST+ 2.17.0 and NCBI `rpsbproc` 0.5.1.
-- **Machine.** Two Intel Xeon Gold 6338 CPUs (64 cores across 2 NUMA nodes), Linux. Programs ran in
-  alternation on the same pinned cores.
-- **Time and memory comparisons.** Wall-time speedup is `BLAST+ ÷ LOSAT` from medians: `3.9×` means
-  NCBI BLAST+ took 3.9 times as long as LOSAT (above `1×` = LOSAT faster). Memory comparisons are
-  LOSAT's share of BLAST+'s peak memory (below `100%` = LOSAT smaller), written as percent first
-  with the same share as a fraction in parentheses — for example `44% (1/2.3)`, where `N` is
-  `BLAST+ ÷ LOSAT` (tight inside-plot labels show `1/N` alone).
-- **Memory.** Peak resident memory of the process (`max RSS`), plus anonymous heap (`RssAnon`) where
-  measured. NCBI BLAST+ maps database files into memory (`mmap`), so on a large `-db` search its
-  `max RSS` includes file-backed database pages that the OS kernel can drop and reload rather than
-  heap alone. "Warm" means database files were read once before timed runs; "cold" means page-cache
-  entries were dropped before each run.
-- **Same output.** Byte-identical SHA-256 of the output file.
+LOSAT v0.2.0 (`6739af03d`), BLAST+ 2.17.0 and NCBI `rpsbproc` 0.5.1 ran on a Linux computer with two Intel Xeon Gold 6338 processors (64 cores), in turn on the same cores; the report names the exceptions.
+
+Speedup is BLAST+'s time divided by LOSAT's: above `1×`, LOSAT is faster. Peak memory is the largest resident memory, given as LOSAT's share of BLAST+'s: `25% (1/4)` means a quarter of BLAST+'s memory.
+
+BLAST+ maps database files into memory, so its peak memory includes database pages that the system can drop and read again. In a "warm" run the database was already in the computer's file cache; in a "cold" run it was read from disk. Values are medians: 3 runs for Figure 1's searches, 1 to 3 elsewhere. "Same output" means the same bytes apart from the version line. In the figures, both programs searched a database (`-db`), except in Figure 2, where each tool decides, and in [Figure 6](from-losat-v0-1.md), where LOSAT ran with `-subject`.
 
 ## Speed and memory by program
 
-For a FASTA subject, LOSAT ran `-subject FILE` and NCBI BLAST+ ran `-db` on a database made from the
-same FASTA, because NCBI BLAST+ ignores `-num_threads` with `-subject`. All searches wrote
-`-outfmt 6`.
+<img class="figure-for-light" src="images/fig1_suite_overview.png" alt="Speedup and peak memory of LOSAT versus BLAST+ across 12 modes and utilities" width="100%">
+<img class="figure-for-dark" src="images/fig1_suite_overview_dark.png" alt="Speedup and peak memory of LOSAT versus BLAST+ across 12 modes and utilities" width="100%">
 
-| Search | Form: LOSAT / BLAST+ | Time, 1t | Time, 16t | 16t: LOSAT / BLAST+ (s) | LOSAT max RSS, 16t (share of BLAST+) |
+**Figure 1.** Speed and peak memory of LOSAT `6739af03d` compared with BLAST+ 2.17.0 in 12 search modes, `makeblastdb` and `rpsbproc`. **a**, Speedup, faster to the right: orange points are searches, filled at 16 threads and open at 1 thread; teal points are `makeblastdb` and `rpsbproc` at 1 thread. **b**, LOSAT's peak memory as a share of BLAST+'s (the full grey bar), at 16 threads for the searches and 1 thread for the others.
+
+| Program | Query | Database | 1 thread: LOSAT / BLAST+ | Speedup | 16 threads: LOSAT / BLAST+ | Speedup | LOSAT memory, 16 threads | Share of BLAST+'s |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `blastn -task megablast` | 210 bacterial contigs | `ref_prok_rep_genomes` | 478 / 824 s | 1.7× | 29.1 / 47.5 s | 1.6× | 364 MiB | 1.4% (1/70) |
+| `blastn -task dc-megablast` | 2,000 mouse cDNAs | GRCh38 | 229 / 1,175 s | 5.1× | 31.7 / 120 s | 3.8× | 2.5 GiB | 87% (1/1.2) |
+| `blastn -task blastn` | 100 16S amplicons | SILVA 144 | 655 / 1,506 s | 2.3× | 41.7 / 98.7 s | 2.4× | 45.4 MiB | 10% (1/9.7) |
+| `blastn -task blastn-short` | 1,000 miRNAs and sgRNAs | GRCh38 | 624 / 698 s | 1.1× | 39.9 / 59.9 s | 1.5× | 813 MiB | 52% (1/1.9) |
+| `blastp` | 250 human proteins | Swiss-Prot | 321 / 938 s | 2.9× | 20.2 / 67.6 s | 3.3× | 123 MiB | 26% (1/3.9) |
+| `blastp -task blastp-fast` | 3,000 human proteins | Swiss-Prot | 206 / 895 s | 4.3× | 13.2 / 58.8 s | 4.4× | 310 MiB | 39% (1/2.6) |
+| `blastx` | 250 human cDNAs | Swiss-Prot | 793 / 1,964 s | 2.5× | 48.9 / 126 s | 2.6× | 56.0 MiB | 17% (1/5.8) |
+| `tblastn` | 50 human proteins | GRCh38 | 529 / 11,731 s | 22× | 33.7 / 2,876 s | 85× | 2.0 GiB | 29% (1/3.4) |
+| `tblastx` | 20 fly cDNAs | zebrafish cDNA | 71.7 / 144 s | 2.0× | 5.06 / 9.74 s | 1.9× | 31.2 MiB | 31% (1/3.3) |
+| `psiblast` | 100 *E. coli* proteins, 3 iterations | Swiss-Prot | 553 / 778 s | 1.4× | 49.0 / 71.9 s | 1.5× | 35.8 MiB | 8.6% (1/12) |
+| `rpsblast` | 4,300 *E. coli* proteins | CDD v3.22 | 440 / 614 s | 1.4× | 31.3 / 88.2 s | 2.8× | 287 MiB | 14% (1/7.0) |
+| `rpstblastn` | 100 pieces of 5 kb | CDD v3.22 | 253 / 294 s | 1.2× | 15.4 / 40.6 s | 2.6× | 229 MiB | 12% (1/8.3) |
+
+LOSAT was faster and used less memory than BLAST+ in every mode, at 1 and at 16 threads. Its output was the same as BLAST+'s in all 24 searches, and the same at 1 and at 16 threads.
+
+`rpsbproc` wrote the same report as NCBI's; `makeblastdb` databases were not compared here.
+
+| Program | Input | LOSAT / BLAST+ | Speedup | LOSAT memory | Share of BLAST+'s |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `blastn -task megablast` | `-subject` / `-db` | 1.8× | 2.5× | 4.20 / 10.30 | 44% (1/2.3) |
-| `blastn -task dc-megablast` | `-subject` / `-db` | 3.3× | 2.4× | 1.31 / 3.12 | 16% (1/6.4) |
-| `blastn -task blastn` | `-subject` / `-db` | 4.8× | 3.9× | 4.67 / 18.37 | 4.1% (1/24.6) |
-| `blastn -task blastn-short` | `-subject` / `-db` | 1.1× | 18.3× | 1.59 / 29.09 | 24% (1/4.2) |
-| `blastp` | `-subject` / `-db` | 3.1× | 3.1× | 2.87 / 9.02 | 36% (1/2.8) |
-| `blastp -task blastp-fast` | `-subject` / `-db` | 4.1× | 3.5× | 4.20 / 14.65 | 19% (1/5.4) |
-| `blastx` | `-db` / `-db` | 2.4× | 3.2× | 0.51 / 1.64 | 18% (1/5.4) |
-| `tblastn` | `-db` / `-db` | 3.7× | 4.4× | 0.90 / 3.99 | 13% (1/8.0) |
-| `tblastx` | `-subject` / `-db` | 104× | 629× | 4.72 / 2,970.75 | 77% (1/1.3) |
-| `psiblast`, 3 iterations | `-db` / `-db` | 1.4× | 1.02× | 15.95 / 16.33 | 10% (1/9.7) |
-| `rpsblast` | `-db` / `-db` | 1.2× | 1.7× | 3.77 / 6.49 | 15% (1/6.7) |
-| `rpstblastn` | `-db` / `-db` | 1.1× | 2.4× | 18.00 / 42.90 | 16% (1/6.4) |
+| `makeblastdb` | 28,036 16S rRNAs | 0.22 / 0.92 s | 4.1× | 11.0 MiB | 19% (1/5.3) |
+| `makeblastdb` | GRCh38, 194 sequences (3.1 Gb) | 6.16 / 37.1 s | 6.0× | 192 MiB | 19% (1/5.3) |
+| `makeblastdb` | 575,748 Swiss-Prot proteins | 2.72 / 10.4 s | 3.8× | 45.0 MiB | 34% (1/3.0) |
+| `makeblastdb` | 38.8 million UniRef50 proteins | 66.3 / 586 s | 8.8× | 452 MiB | 64% (1/1.6) |
+| `rpsbproc` | `rpsblast` XML of 4,300 *E. coli* proteins against CDD | 0.84 / 2.72 s | 3.2× | 61.0 MiB | 18% (1/5.4) |
 
-Time ratios are `BLAST+ ÷ LOSAT`; max RSS is LOSAT's share of BLAST+. LOSAT `93ca2f652` against NCBI BLAST+ 2.17.0; medians of 8 rounds at
-16 threads after a discarded warm-up round (`psiblast`, `rpsblast`, `rpstblastn`: 3 rounds; NCBI
-BLAST+ `tblastx`: one run), and of 5 LOSAT runs and one NCBI BLAST+ run at 1 thread (`psiblast`,
-`rpsblast`: 3 each; `rpstblastn`: one each).
+## Many searches, one mode at a time
 
-- At 16 threads LOSAT was faster in all twelve modes: `1.02×` on `psiblast` (15.95 s vs. 16.33 s),
-  `1.7×` to `18.3×` on ten modes, and `629×` on `tblastx`. At 1 thread the range is `1.1×`
-  (`blastn-short`, `rpstblastn`) to `4.8×` (`blastn`), and `104×` on `tblastx` (62.35 s vs.
-  6,493.88 s).
-- At 16 threads, LOSAT's max RSS was `4.1% (1/24.6)` (`blastn`) to `77% (1/1.3)` (`tblastx`) of
-  NCBI BLAST+'s.
-- LOSAT wrote NCBI BLAST+'s output (apart from the version line, which names LOSAT) in every search
-  but `blastp` and `blastp-fast`. There a `-db` search and a `-subject` search give different
-  statistics in NCBI BLAST+ too; compared form by form at 1 thread, LOSAT `-subject` wrote the bytes
-  of NCBI BLAST+ `-subject`, and LOSAT `-db` those of NCBI BLAST+ `-db`.
-- Each LOSAT search wrote the same bytes at 1 and at 16 threads.
+<img class="figure-for-light" src="images/fig7_distribution.png" alt="Per-mode speedup and memory distributions and read-identity sweep for LOSAT versus BLAST+" width="100%">
+<img class="figure-for-dark" src="images/fig7_distribution_dark.png" alt="Per-mode speedup and memory distributions and read-identity sweep for LOSAT versus BLAST+" width="100%">
 
-<img class="figure-for-light" src="images/fig1_suite_overview.png" alt="Wall-time speedup (16 and 1 threads) and peak memory as LOSAT's share of BLAST+ for LOSAT 93ca2f652 vs NCBI BLAST+ 2.17.0 across all 12 search modes and 3 utilities" width="100%">
-<img class="figure-for-dark" src="images/fig1_suite_overview_dark.png" alt="Wall-time speedup (16 and 1 threads) and peak memory as LOSAT's share of BLAST+ for LOSAT 93ca2f652 vs NCBI BLAST+ 2.17.0 across all 12 search modes and 3 utilities (dark theme)" width="100%">
+**Figure 7.** Speedup and memory of LOSAT `6739af03d` compared with BLAST+ 2.17.0 in 126 searches at 16 threads, grouped by mode. **a**, Speedup and **b**, LOSAT's share of BLAST+'s peak memory. Each circle is one search, coloured by kind of query and sized by database; the diamond is the mode's search in Figure 1, the grey bar the middle half of the searches, and the tick the median. **c**, Speedup for simulated reads 70% to 100% identical to the searched genome, one line per mode; the level dashed line at `1×` is BLAST+'s speed.
 
-**Figure 1.** All 12 search modes and 3 single-threaded utilities (`makeblastdb`, `rpsbproc`), LOSAT
-`93ca2f652` vs. NCBI BLAST+ 2.17.0 and `rpsbproc` 0.5.1. **a**, combined 16-thread (filled) and
-1-thread (open) wall-time speedup lollipops, plus 1-thread utilities; **b**, 16-thread peak resident
-memory as LOSAT's share of BLAST+ (percent and fraction `1/N`; shorter bars indicate smaller memory;
-1 thread for utilities).
+Figure 1 has one search per mode; Figure 7 shows how much the gain varies. Across all 126 searches, the median speedup was 3.1×; LOSAT was slower in 1: `rpstblastn`, 1 genome segment vs CDD (0.6×), and used more memory in 2: `blastp`, 10,000 proteins vs Swiss-Prot (153%); `blastp-fast`, 23,879 proteins vs Swiss-Prot (301%). Speedup ranged from 0.6× (`rpstblastn`, 1 genome segment vs CDD) to 178× (`tblastn`, 20 proteins vs GRCh38).
 
-## Database construction and domain reports
+LOSAT's output was the same as BLAST+'s in every search of the figure. Left out are one search that BLAST+ had not finished after 12.4 hours (LOSAT: 62.0 s) and four `-subject` searches, which BLAST+ runs on one thread. In one of these, `tblastx` with genetic code 4, the outputs differ on purpose, because BLAST+ translates `-subject` sequences with code 1 ([Differences](differences.md#a-local--subject-search-of-tblastx-and-tblastn-uses--db_gencode)).
 
-One thread, LOSAT `93ca2f652` against NCBI BLAST+ 2.17.0 and NCBI `rpsbproc` 0.5.1, medians of 3
-alternated runs (also shown at the bottom of Figure 1):
-
-| Program and input | Time: LOSAT / NCBI (s) | NCBI ÷ LOSAT | Max RSS: LOSAT / NCBI (MiB) | LOSAT max RSS as share of NCBI |
-| --- | ---: | ---: | ---: | ---: |
-| `makeblastdb -dbtype nucl`, RefSeq 16S rRNA (28,036 sequences) | 0.193 / 0.691 | 3.6× | 9.0 / 52.0 | 17% (1/5.8) |
-| `makeblastdb -dbtype prot`, UniProtKB/Swiss-Prot (575,748 sequences) | 2.197 / 8.537 | 3.9× | 16.0 / 58.4 | 27% (1/3.6) |
-| `rpsbproc -t both -m rep -f`, `rpsblast` XML of 4,300 *E. coli* proteins against CDD v3.22 | 1.309 / 2.610 | 2.0× | 62.0 / 331.0 | 19% (1/5.3) |
-
-`rpsbproc` wrote the same report as NCBI's. The databases from `makeblastdb` were not compared in
-this benchmark.
+In Figure 7**c**, LOSAT was faster at every read identity, from 8.8× (`megablast` at 75%) to 23× (`blastn` at 100%), and wrote the same output.
 
 ## Inside published tools
 
-A tool that calls NCBI BLAST+ by its program names runs LOSAT without changes once the names are
-installed (see [Coming from NCBI BLAST+](from-ncbi-blast.md)). The benchmark ran unmodified BLAST
-commands from 28 published tools (ABRicate, AMRFinderPlus, Bakta, Biopython, BlobToolKit, BRIG,
-BUSCO, CheckV, ECTyper, Easyfig, Galaxy, Kaptive, MAKER, mlst, MOB-suite, nf-core/blast,
-OrthoFinder, Prokka, pyani ANIb, QIIME 2, rBLAST, ResFinder/PlasmidFinder, RGI, Roary, SISTR,
-Trinotate, Unicycler, and ViPTreeGen) plus 9 large reference workflows (`core_nt`,
-`ref_prok_rep_genomes`, UniRef50, QIIME 2 10k/100k amplicons, Trinotate proteome/transcripts, and
-1M reads from a query file and piped through `stdin`).
+Many tools call BLAST+ programs by name. Once the names made by `losat --install-shims` come first on `PATH`, they run LOSAT without any change ([Coming from NCBI BLAST+](from-ncbi-blast.md)).
 
-- **Output.** In every compared run LOSAT wrote NCBI BLAST+ 2.17.0's output (apart from the version
-  line in formats that have one). In BUSCO and QIIME 2, NCBI BLAST+'s multi-thread output differs
-  from its 1-thread output; there LOSAT's output at every thread count equals NCBI BLAST+'s 1-thread
-  output.
-- **Speed and memory.** Figure 2 plots only workloads where NCBI BLAST+ took at least 1 s per BLAST
-  invocation (excluding `< 1 s/run` start-up-dominated test suites, which remain listed in
-  `snapshot/downstream_tools.tsv`). On large reference workflows (panel a), LOSAT ran `1.4×` to
-  `5.0×` faster across the 8 query-file workflows (`3.0×` on 1M reads from a file, consistent with
-  Figure 3c's `3.3×` on release candidate `93ca2f652`) and `40.5×` faster when piping those 1M reads
-  through `stdin` — where NCBI BLAST+ takes `15.9×` longer than from a file (`174.53 s` vs.
-  `10.98 s`) while LOSAT takes `1.19×` (`4.31 s` vs. `3.63 s`) — using `0.15% (1/647)` to
-  `87% (1/1.1)` of BLAST+'s peak RSS (`5.6% (1/17.7)` on the 1M-read query file, `69% (1/1.4)` via
-  `stdin`). Across the `≥ 1 s/run` multi-thread tool runs (panel b), LOSAT ran `2.0×` (BUSCO) to
-  `20×` (AMRFinderPlus) faster using `12% (1/8.3)` to `79% (1/1.3)` of BLAST+'s peak RSS; across
-  the 7 `≥ 1 s/run` single-thread-only suites (panel c), `1.8×` to `3.4×` faster using
-  `4.4% (1/22.5)` to `75% (1/1.3)` of BLAST+'s peak RSS. Single-thread timings for the
-  multi-thread tool rows (e.g. AMRFinderPlus `4.88×`, BRIG `3.24×`, Prokka `2.77×`) remain in
-  `snapshot/downstream_tools.tsv`.
+<img class="figure-for-light" src="images/fig2_real_pipelines.png" alt="Run time and peak memory of published tools using LOSAT or BLAST+" width="100%">
+<img class="figure-for-dark" src="images/fig2_real_pipelines_dark.png" alt="Run time and peak memory of published tools using LOSAT or BLAST+" width="100%">
 
-<img class="figure-for-light" src="images/fig2_real_pipelines.png" alt="Wall-time speedup and peak memory as LOSAT's share of BLAST+ for large reference workflows and published bioinformatics tools taking at least 1 second per run" width="100%">
-<img class="figure-for-dark" src="images/fig2_real_pipelines_dark.png" alt="Wall-time speedup and peak memory as LOSAT's share of BLAST+ for large reference workflows and published bioinformatics tools taking at least 1 second per run (dark theme)" width="100%">
+**Figure 2.** Time and peak memory of 14 published tools in 21 complete runs, with BLAST+ 2.17.0 and with LOSAT `6739af03d` in its place. **a**, Time of the whole run, on separate axes for long and short runs. The upper, dark bar is BLAST+ and the lower, orange bar LOSAT; solid is time inside BLAST calls, pale the rest. Below the dotted lines, BLAST+ took under 1 s per call. **b**, LOSAT's peak memory as a share of BLAST+'s (grey bar), teal when smaller, amber when not. Dots (upper BLAST+, lower LOSAT) are filled when the peak fell inside a BLAST call, open when outside.
 
-**Figure 2.** Drop-in speed and memory gains on real workloads taking ≥ 1 s per BLAST run (wall-time
-speedup alongside LOSAT's peak memory as a share of BLAST+ max RSS, labeled as percent and fraction
-`1/N`; shorter = smaller). **a**,
-9 large reference workflows at 16 threads (earlier development build `095ff0c16`; warm
-`ref_prok_rep_genomes` on release candidate `93ca2f652` is shown in Figure 3a–b); piping 1M reads
-via `stdin` slows NCBI BLAST+ `15.9×` (`174.53 s` vs. `10.98 s`) versus `1.19×` for LOSAT
-(`4.31 s` vs. `3.63 s`). **b**, multi-thread published tools (LOSAT `095ff0c16`). **c**,
-single-thread-only published tools (LOSAT `e04e79480`, `d9527a7da`, `1855cad86`). Plotted times for
-multi-call tools are summed over the BLAST calls in each workflow. `†` marks runs where NCBI BLAST+
-multi-thread output drifts from its 1-thread output.
+| Tool and data | Threads | LOSAT / BLAST+ | Whole tool | BLAST step | Time in BLAST | Memory, share of BLAST+'s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AMRFinderPlus (full E. coli) | 16 | 1.38 / 28.7 s | 21× | 30× | 98% | 30% (1/3.4) |
+| OrthoFinder (3 eukaryotes) | 16 | 68.4 / 205 s | 3.0× | 3.7× | 91% | 99.9% |
+| Kaptive (2 Klebsiella) | 16 | 9.02 / 22.1 s | 2.4× | 2.8× | 90% | 64% (1/1.6) |
+| pyani ANIb (4 genomes) | 12 | 54.7 / 94.7 s | 1.7× | 2.5× | 72% | 93% (1/1.1) |
+| MOB-suite (mob_recon) | 16 | 14.3 / 24.3 s | 1.7× | 3.0× | 61% | 49% (1/2.0) |
+| Prokka (E. coli MG1655) | 16 | 49.1 / 74.7 s | 1.5× | 2.7× | 53% | 100.4% |
+| OrthoFinder (ExampleData) | 16 | 13.4 / 19.9 s | 1.5× | 2.9× | 47% | 91% (1/1.1) |
+| BUSCO (S. cerevisiae R64) | 16 | 339 / 348 s | 1.03× | 3.6× | 2.5% | 99% (1/1.01) |
+| ABRicate (9 DBs) | 8 | 8.19 / 16.6 s | 2.0× | – | 83% | 47% (1/2.1) |
+| BUSCO (test eukaryota) | 16 | 38.9 / 39.6 s | 1.02× | – | 2.0% | 99.8% |
+| AMRFinderPlus (test DNA) | 16 | 0.81 / 2.47 s | 3.0× | 3.9× | 87% | 54% (1/1.8) |
+| AMRFinderPlus (test prot) | 16 | 1.37 / 2.89 s | 2.1× | 5.2× | 64% | 70% (1/1.4) |
+| Biopython (blastx + XML) | 1 | 6.06 / 11.1 s | 1.8× | 1.9× | 97% | 18% (1/5.7) |
+| mlst (4 E. coli genomes) | 16 | 6.15 / 10.3 s | 1.7× | 2.7× | 68% | 51% (1/2.0) |
+| ECTyper (E. coli Sakai) | 16 | 6.81 / 8.95 s | 1.3× | 1.9× | 48% | 98% (1/1.02) |
+| mlst (3 test genomes) | 16 | 1.08 / 2.31 s | 2.1× | – | 68% | 44% (1/2.3) |
+| ABRicate (ncbi DB) | 8 | 1.12 / 2.24 s | 2.0× | – | 84% | 38% (1/2.6) |
+| SISTR (Salmonella 00_0163) | 16 | 7.76 / 10.5 s | 1.3× | – | 44% | 91% (1/1.1) |
+| ViPTreeGen (Begomovirus 40) | 16 | 4.60 / 5.04 s | 1.1× | – | 9.2% | 30% (1/3.4) |
+| ViPTreeGen (ssDNA 8) | 16 | 3.87 / 4.09 s | 1.1× | – | 4.5% | 61% (1/1.6) |
+| Easyfig (E. coli phage ex2) | 1 | 3.91 / 3.98 s | 1.02× | – | 2.1% | 65% (1/1.5) |
+
+Every run was faster with LOSAT, but BLAST's part of the run sets the limit. In BUSCO on the yeast genome, the BLAST step was 3.6× faster but only 2.5% of the run, so the whole run was 1.03× faster. Peak memory was lower with LOSAT in every run except Prokka (E. coli MG1655), at 100.4% of BLAST+'s, where another step set the peak.
+
+With dates, folder names, version lines and OrthoFinder's orthogroup numbers masked, the tools' results were the same as with BLAST+ in all 21 runs. During development, LOSAT also matched BLAST+ in the BLAST steps of [28 tools](https://github.com/satoshikawato/LOSAT/blob/ba5e3891d8/benchmarks/v0.2.0/snapshot/downstream_tools.tsv); in BUSCO and QIIME 2, where BLAST+'s output varies with threads, LOSAT wrote BLAST+'s 1-thread output.
 
 ## Threads
 
-Every search program takes `-num_threads N` (default 1). LOSAT uses the threads for both kinds of
-search:
+Every search program takes `-num_threads N` (default `1`), and LOSAT uses the threads for `-db` and `-subject` searches alike. BLAST+ runs a `-subject` search on one thread and prints `'num_threads' is currently ignored when 'subject' is specified.` With 16 threads and the same output, LOSAT was 21× faster than BLAST+ in `blastn -subject` of two *E. coli* genomes and 46× faster in `blastp -subject` of 3,000 human against 6,600 yeast proteins.
 
-- **`-db`**: the database is searched in parallel, as in NCBI BLAST+.
-- **`-subject`**: LOSAT also searches FASTA subjects with `N` threads. NCBI BLAST+ runs a
-  `-subject` search on one thread and prints
-  `'num_threads' is currently ignored when 'subject' is specified.`, so with LOSAT a pairwise
-  comparison of two genomes uses every thread you give it.
+LOSAT's output does not depend on `-num_threads`: it is that of BLAST+ 2.17.0 with one thread, apart from the version line (tested at 1, 2 and 4 threads on the release test set and up to 16 here). You can raise `-num_threads` without checking results again.
 
-The output does not depend on the thread count: the same command writes the same bytes with any
-`-num_threads`, and on the release test set those are the bytes of NCBI BLAST+ 2.17.0 run with one
-thread (apart from the version line, which names LOSAT). The release tests compare 1, 2 and 4
-threads, and the benchmarks on this page up to 16. You can raise `-num_threads` without checking the
-results again.
+`-mt_mode` is accepted for compatibility and does not change the output either. `blastn`, `blastp`, `blastx` and `tblastn` take `0` (auto), `1` (split by queries) or `2` (split by database); `rpsblast` and `rpstblastn` take `0` (split by database volumes) or `1` (split by queries); `tblastx` and `psiblast` have no `-mt_mode`, as in BLAST+.
 
-`-mt_mode` is accepted for compatibility, and the output does not depend on it either. `blastn`,
-`blastp`, `blastx` and `tblastn` take 0 (auto), 1 (split by queries) or 2 (split by database).
-`rpsblast` and `rpstblastn` take 0 (split by database volumes) or 1 (split by queries). `tblastx`
-and `psiblast` have no `-mt_mode`, as in NCBI BLAST+ 2.17.0.
+BLAST+ lowers `-num_threads` to the number of CPUs with a warning; LOSAT does neither. The number of physical cores is a good start; more threads rarely help.
 
-LOSAT does not lower `-num_threads` to the number of CPUs, and it prints no warning about it. NCBI
-BLAST+ does both. Asking for more threads than the machine has cores rarely helps; a value up to the
-number of physical cores is a good start.
+With 16 threads instead of 1, LOSAT ran 11× (`psiblast`) to 16× (`megablast`) faster, and BLAST+ 4.1× to 17× (Figure 3**e**). At equal numbers of threads, LOSAT was 1.2× to 85× faster than BLAST+.
 
-From 1 to 16 threads, LOSAT's wall time fell `11.8×` in `blastn`, `14.9×` in `blastp`, and `13.6×`
-in `tblastn` (Figure 3d). At every thread count from 1 to 16, NCBI BLAST+ took `3.1×` to `4.9×` as
-long as LOSAT in these three searches.
+<img class="figure-for-light" src="images/fig3_scaling.png" alt="LOSAT and BLAST+ memory and wall time across database size, queries, and threads" width="100%">
+<img class="figure-for-dark" src="images/fig3_scaling_dark.png" alt="LOSAT and BLAST+ memory and wall time across database size, queries, and threads" width="100%">
 
-<img class="figure-for-light" src="images/fig3_scaling.png" alt="Scaling of peak memory and wall time with database size up to 319 GB core_nt, query volume up to 1M reads, 1 to 16 threads, and 1t to 16t peak memory across all 12 modes" width="100%">
-<img class="figure-for-dark" src="images/fig3_scaling_dark.png" alt="Scaling of peak memory and wall time with database size up to 319 GB core_nt, query volume up to 1M reads, 1 to 16 threads, and 1t to 16t peak memory across all 12 modes (dark theme)" width="100%">
-
-**Figure 3.** Scaling across database size, query volume, threads, and modes (LOSAT circles, NCBI
-BLAST+ 2.17.0 diamonds). **a**, peak memory and **b**, warm-cache (filled) and cold-cache (open)
-wall time of `megablast` of 210 draft contigs against databases from 0.16 MB (`abr_genes`) to NCBI's
-`core_nt` (319.4 GB) at 16 threads. **c**, wall time and peak memory of `megablast` from 10,000 to
-1,000,000 reads of 150 nt against RefSeq 16S rRNA at 16 threads. **d**, multi-core speed efficiency
-(1 to 16 cores vs. ideal linear diagonal) and **e**, peak memory curves (1 to 16 cores; solid =
-LOSAT, dashed = BLAST+) for `blastn`, `blastp`, and `tblastn`. **f**, 1-thread (open) to 16-thread
-(filled) peak memory shift across all 12 search modes. In a–c both programs ran `-db`; LOSAT
-`93ca2f652`, except `core_nt` and cold-cache runs (`095ff0c16`).
+**Figure 3.** Peak memory and time of LOSAT `6739af03d` (orange, filled) and BLAST+ 2.17.0 (grey, open, dashed). **a**, Memory and **b**, time against database size at 16 threads, warm; circles are `megablast`, diamonds `blastp` and squares `blastx`. Lines join parts of one database, from 1/128 to all of it; single points are other databases; the box gives cold times. **c**, `megablast` and **d**, `blastp` with more queries: time above, memory below. **e**, Speedup over the same program's 1-thread run (dotted: ideal) and **f**, memory, at 1 to 16 threads in 9 modes.
 
 ## Memory
 
-Memory use grows with the size of the query batch, the database volume being searched and the number
-of threads. With more than 64 threads, a search in which NCBI BLAST+'s memory does not grow with
-`-num_threads` (a `-subject` search, which it runs on one thread) can use more memory in LOSAT than
-in NCBI BLAST+: up to 1.44 times at 128 threads in the v0.2.0 tests of the development build
-`ff07c6a7d` (see [Threads with `-subject`](differences.md#threads-with--subject)). If a large search
-runs out of memory:
+Memory grows with the size of the query batch, the size of a database volume and `-num_threads`. Above 64 threads, a `-subject` search can use more memory than in BLAST+, which runs it on one thread ([Threads with `-subject`](differences.md#threads-with--subject)). When memory runs out, a LOSAT search aborts, where BLAST+ ends with exit status `4` ([Differences](differences.md#a-write-that-fails-a-closed-pipe-memory)). Then lower `-num_threads` or split the query file.
 
-- lower `-num_threads`: memory use rises with the thread count;
-- split a very large query file into several runs.
+LOSAT's memory grows little with the database (Figure 3**a**). From 1/128 of `ref_prok_rep_genomes` to all of it, 133× as much data, its peak memory in `megablast` grew 1.6×; BLAST+'s, with its mapped pages, grew 60×. The number of queries matters more (Figure 3**c**): `megablast` needed 28.5 MiB for 1,000 reads and 750 MiB for 10,000,000. LOSAT's output was BLAST+'s in every search of Figure 3.
 
-When memory runs out, a LOSAT search program aborts; NCBI BLAST+ reports it with exit status 4 (see
-[Differences from NCBI BLAST+](differences.md#a-write-that-fails-a-closed-pipe-memory)).
+## LOSAT or a faster aligner
 
-In the benchmarks, LOSAT's max RSS remained small on large databases and query sets (Figure 3a–c;
-16 threads, both programs `-db`, warm cache):
+LOSAT is made to give BLAST+'s result: the same options, scores, E-values, hits and [output formats](output-formats.md). DIAMOND, MMseqs2 and vsearch use methods of their own, made for speed on many queries, and report fewer or other hits.
 
-- `megablast` of 210 draft contigs against NCBI's `core_nt` (319.4 GB): LOSAT peaked at 407 MiB vs.
-  NCBI BLAST+'s 263,594 MiB / 257.4 GiB (`0.15% (1/647)` of BLAST+'s max RSS). Warm wall time:
-  391.74 s vs. 542.14 s (`1.4×`); cold cache: 491.16 s vs. 775.83 s (`1.6×`, 409 MiB peak). LOSAT
-  development build `095ff0c16`.
-- The same contigs against RefSeq `ref_prok_rep_genomes` (26.8 GB): LOSAT 358 MiB, NCBI BLAST+
-  25,580 MiB (`1.4% (1/71.4)` of BLAST+'s max RSS). Warm wall time: 29.37 s vs. 47.28 s (`1.6×`);
-  cold cache: 44.96 s vs. 87.22 s (`1.9×`). LOSAT `93ca2f652` (cold: `095ff0c16`).
-- `megablast` of 1,000,000 reads of 150 nt against RefSeq 16S rRNA: LOSAT 302 MiB, NCBI BLAST+
-  5,145 MiB (`5.9% (1/17.0)` of BLAST+'s max RSS). Wall time: 3.60 s vs. 12.01 s (`3.3×`). LOSAT
-  `93ca2f652`.
+<img class="figure-for-light" src="images/fig4_vs_heuristics.png" alt="LOSAT, BLAST+, DIAMOND, MMseqs2, and vsearch on SCOPe40, UniRef50, and SILVA 144" width="100%">
+<img class="figure-for-dark" src="images/fig4_vs_heuristics_dark.png" alt="LOSAT, BLAST+, DIAMOND, MMseqs2, and vsearch on SCOPe40, UniRef50, and SILVA 144" width="100%">
 
-## When to choose LOSAT vs. heuristic aligners
+**Figure 4.** LOSAT `6739af03d` (orange circles), BLAST+ 2.17.0 (grey squares), DIAMOND 2.2.9 (blue triangles), MMseqs2 20.ae60e (purple diamonds) and vsearch 2.32.0 (green crosses). **a**, SCOPe40, 32 threads: more sensitive (AUC1) to the right, faster per query upwards. Dotted lines join LOSAT to BLAST+ in the same mode. Runs used 10,000 queries or the number in brackets; dashed arrows start at the same setting's result for 10,000. **b**, UniRef50, 32 threads: time, and memory and hits found as shares of BLAST+ `blastp`'s, for 100 queries (open) and 1,000 (filled). **c**, SILVA 144, 16 threads: time and memory, better to the left.
 
-LOSAT is built for **exact NCBI BLAST+ 2.17.0 drop-in compatibility**: the same CLI options,
-E-values, bit scores, coordinates, and [output formats](output-formats.md) across nucleotide,
-translated, PSI-BLAST, RPS-BLAST, and CDD workflows.
+SCOPe40 tests sensitivity with proteins of known families (Figure 4**a**). AUC1 is the share of a query's family found before the first wrong hit, averaged over queries. LOSAT's output, and so its AUC1, was the same as BLAST+'s: 0.617 with `blastp`, 3.9× faster, and 0.477 with `blastp-fast`, 5.7× faster. DIAMOND and MMseqs2 can be far faster: DIAMOND's default ran 3,338× faster than BLAST+ `blastp`, with AUC1 0.279. Small differences in AUC1 mean nothing, because the programs ran different numbers of queries.
 
-Heuristic aligners such as **DIAMOND**, **MMseqs2**, and **vsearch** use different seeding,
-indexing, or prefiltering algorithms and report their own scores, E-value calibrations, and hit
-sets. Figure 4 compares these trade-offs directly on two large public databases on the same machine:
+On UniRef50 (Figure 4**b**), LOSAT's output was the same as BLAST+'s in both modes. Read the times together with the last column, the share of BLAST+ `blastp`'s hits found:
 
-- **Protein search on UniRef50 (38.8M sequences, 32 threads; Figure 4a–b).** `LOSAT blastp` matched
-  NCBI `blastp` byte-for-byte (`100%` hit recall) in `407 s` (100 queries) and `3,874 s` (1,000
-  queries) using `0.11–0.33 GiB` max RSS (`2.6×`–`2.8×` faster, using `0.83% (1/121)` to
-  `2.0% (1/49)` of NCBI `blastp`'s max RSS). `LOSAT blastp-fast` matched NCBI `blastp-fast` byte-for-byte in `28 s` / `214 s`
-  (`0.14–0.35 GiB` RSS, `89.1%` / `86.2%` of full `blastp` hits) — faster than DIAMOND
-  `--more-sensitive` (`163 s` / `221 s`, `7.6–9.0 GiB`) and unindexed MMseqs2 (`245–349 s`,
-  `95–117 GiB`) at comparable recall. Without requiring BLAST+ equivalence on the 1,000-query batch,
-  DIAMOND `default` ran in `52 s` (`59.2%` recall) and MMseqs2 with a prebuilt `101 GiB` index ran
-  in `30–171 s` (`103–200 GiB` RSS).
-- **16S rRNA search on SILVA 144 NR99 (905k sequences, 16 threads; Figure 4c).** On 1M shotgun reads
-  (`megablast`), LOSAT ran in `23.3 s` / `600 MiB` vs. NCBI's `59.1 s` / `5.7 GiB` (`2.5×` faster,
-  `10% (1/9.7)` of NCBI's max RSS). Under QIIME 2 amplicon settings, LOSAT ran 1k amplicons in `115 s` / `91 MiB`
-  max RSS vs. NCBI's `180 s` / `532 MiB` and vsearch's `349 s` / `15.1 GiB` (`--maxrejects 0`; 56%
-  hit overlap with BLAST+); on 10k amplicons, NCBI's 16-thread output drifted by 5 rows while LOSAT
-  matched 1-thread NCBI byte-for-byte in `1,173 s` / `100 MiB` max RSS. On those amplicon runs,
-  NCBI's max RSS is mostly memory-mapped database pages (`RssAnon` `20.8 MiB`), while LOSAT's
-  anonymous heap is larger (`90.9 MiB` at 1k, `98.8 MiB` at 10k).
+| Program and setting | 100 queries | 1,000 queries | Memory, 1,000 queries | BLAST+ hits found, 1,000 queries |
+| --- | ---: | ---: | ---: | ---: |
+| BLAST+ `blastp` | 1,068 s | 10,692 s | 16 GiB | 100% |
+| LOSAT `blastp` | 379 s | 3,621 s | 0.30 GiB | 100% |
+| BLAST+ `blastp-fast` | 91.7 s | 860 s | 16 GiB | 86.2% |
+| LOSAT `blastp-fast` | 24.9 s | 207 s | 0.30 GiB | 86.2% |
+| DIAMOND default | 44.0 s | 59.7 s | 5.5 GiB | 59.2% |
+| DIAMOND `--more-sensitive` | 182 s | 249 s | 7.4 GiB | 85.7% |
+| DIAMOND `--ultra-sensitive` | 964 s | 1,758 s | 5.5 GiB | 90.4% |
+| MMseqs2 `-s 5.7` (no index) | 236 s | 249 s | 103 GiB | 81.8% |
+| MMseqs2 `-s 7.5` (no index) | 260 s | 341 s | 117 GiB | 85.8% |
+| MMseqs2 `-s 5.7` (precomputed index) | 13.4 s | 26.8 s | 103 GiB | 81.8% |
+| MMseqs2 `-s 7.5` (precomputed index) | 90.8 s | 173 s | 200 GiB | 85.8% |
 
-<img class="figure-for-light" src="images/fig4_vs_heuristics.png" alt="Speed, sensitivity, and memory trade-offs of LOSAT vs NCBI BLAST+, DIAMOND, MMseqs2 on UniRef50, and vsearch on SILVA 144" width="100%">
-<img class="figure-for-dark" src="images/fig4_vs_heuristics_dark.png" alt="Speed, sensitivity, and memory trade-offs of LOSAT vs NCBI BLAST+, DIAMOND, MMseqs2 on UniRef50, and vsearch on SILVA 144 (dark theme)" width="100%">
+On SILVA 144 (Figure 4**c**), LOSAT's output was the same as BLAST+'s for the reads and the 1,000 amplicons, and the same for the 10,000 amplicons. `vsearch` found 56% of BLAST+'s hits on the 1,000 amplicons:
 
-**Figure 4.** Exact NCBI BLAST+ parity vs. heuristic aligners. **a, b**, UniRef50 (38.8M proteins,
-32 threads; one round per arm; LOSAT `995281681`, NCBI BLAST+ 2.17.0, DIAMOND 2.2.8, MMseqs2
-18.8cc5c) for 100 and 1,000 queries; bubble area scales with the square root of peak `max RSS` (with
-a minimum size; key at lower right of panel a). **c**, SILVA 144 NR99 (905k rRNAs, 16 threads; mean
-of 2 runs, `vsearch`: 1 run; LOSAT `dde737f18`, NCBI BLAST+ 2.17.0, vsearch 2.32.0): horizontal
-dumbbells for wall time (top) and memory (bottom; open marker = `max RSS`, solid marker = `RssAnon`).
+| Search against SILVA 144 | Program | Time | Memory |
+| --- | --- | ---: | ---: |
+| 1M shotgun reads (megablast) | LOSAT | 16.8 s | 298 MiB |
+| 1M shotgun reads (megablast) | BLAST+ | 59.3 s | 5.7 GiB |
+| 1,000 amplicons (QIIME 2) | LOSAT | 437 s | 48.5 MiB |
+| 1,000 amplicons (QIIME 2) | BLAST+ | 1,006 s | 533 MiB |
+| 1,000 amplicons (QIIME 2) | vsearch | 348 s | 15 GiB |
+| 10,000 amplicons (QIIME 2) | LOSAT | 4,407 s | 59.2 MiB |
+| 10,000 amplicons (QIIME 2) | BLAST+ | 10,024 s | 582 MiB |
 
-Choose **DIAMOND**, **MMseqs2**, or **vsearch** when heuristic alignment suffices and BLAST+ output
-equivalence is not required. Choose **LOSAT** when pipelines, downstream parsers, or scientific
-protocols expect NCBI BLAST+ 2.17.0 options, semantics, or output formats with lower runtime and
-memory.
+Choose DIAMOND or MMseqs2 for very many protein queries, or vsearch where your amplicon workflow uses it, if you do not need BLAST+'s exact hits. Choose LOSAT when a pipeline, protocol or comparison needs them.
 
 ## WebAssembly
 
-The serial WASI build (`wasm32-wasip1`) matches NCBI BLAST+ 2.17.0 on the release test set (apart
-from the version line, which names LOSAT), with the same bytes as the Linux x64 native binary. The
-threaded WASI build (`wasm32-wasip1-threads`) takes `-num_threads` like the native program; it is
-tested in CI, outside the release's NCBI parity claim. Both run slower than the native program,
-because WebAssembly's vector instructions are narrower than those of current CPUs. See
-[Platforms and WebAssembly](platforms.md).
+The serial build (`wasm32-wasip1`) writes the same bytes as the native Linux x64 program, so it matches BLAST+ 2.17.0 on the release test set apart from the version line. The threaded build (`wasm32-wasip1-threads`) takes `-num_threads`; it is tested in CI, but the release does not claim BLAST+'s output for it. Both are slower than native LOSAT, partly because WebAssembly's vector instructions are narrower ([Platforms and WebAssembly](platforms.md)).
 
-In the benchmarks (estimated times for development build `7f7db49c`, scaled from measured build
-`6a0a8719` via a side-by-side ratio run), the threaded build run by Node.js reached `63%` to `80%`
-of native LOSAT speed at 1 thread (`1.25×` to `1.59×` overhead) and `42%` to `68%` at 16 threads
-(`1.47×` to `2.36×` overhead). Under those estimated times at 16 threads, WebAssembly LOSAT was
-faster than native C++ NCBI BLAST+ 2.17.0 in 7 of 8 modes (`1.33×` on `blastx` to `12.3×` on
-`blastn-short`) and about equal on `dc-megablast` (`3.06 s` vs. `3.111 s`, `1.02×` / 1.7%
-difference; Figure 5 marks estimates within ±5% as `~equal`). At 1 thread it is estimated faster in 7 of 8 modes
-(`1.34×` on `megablast` to `3.08×` on `blastn`) and slower on `blastn-short` (`0.83×`). Peak memory
-at 16 threads stayed below native BLAST+ in 4 of 8 modes. The serial build was not timed.
+<img class="figure-for-light" src="images/fig5_webassembly.png" alt="Wall time and peak memory of native LOSAT, WebAssembly LOSAT, and BLAST+" width="100%">
+<img class="figure-for-dark" src="images/fig5_webassembly_dark.png" alt="Wall time and peak memory of native LOSAT, WebAssembly LOSAT, and BLAST+" width="100%">
 
-<img class="figure-for-light" src="images/fig5_webassembly.png" alt="Physical-scale wall time (16 and 1 threads), Wasm-to-native efficiency, and 16-thread peak memory for native LOSAT, threaded WebAssembly, and native NCBI BLAST+ 2.17.0" width="100%">
-<img class="figure-for-dark" src="images/fig5_webassembly_dark.png" alt="Physical-scale wall time (16 and 1 threads), Wasm-to-native efficiency, and 16-thread peak memory for native LOSAT, threaded WebAssembly, and native NCBI BLAST+ 2.17.0 (dark theme)" width="100%">
+**Figure 5.** Time and peak memory of LOSAT in WebAssembly (`wasm32-wasip1-threads` in Node.js, teal triangles), native LOSAT (orange circles), both build `6739af03d`, and native BLAST+ 2.17.0 (grey diamonds) in 9 searches of Figure 1; better to the left. **a**, Time at 16 threads and **b**, at 1 thread, with WebAssembly's speed as a percentage of native LOSAT's. **c**, Peak memory at 16 threads.
 
-**Figure 5.** Physical-scale comparison (left = faster / smaller) of native LOSAT, threaded WASI
-WebAssembly (`wasm32-wasip1-threads`, Node.js), and native NCBI BLAST+ 2.17.0 on the searches in
-[Speed and memory by program](#speed-and-memory-by-program) (estimated times for development build
-`7f7db49c`, derived from measured build `6a0a8719` via a side-by-side ratio run). **a**, 16-thread
-wall time (s) and `Wasm / native %`; **b**, 1-thread wall time (s) and `Wasm / native %`; **c**,
-16-thread peak memory (MiB). NCBI BLAST+ `tblastx` was not measured in this set.
+`psiblast`, `rpsblast` and `rpstblastn` were not run as WebAssembly. Of the other 9 modes, the threaded build was faster than native BLAST+ in 6 at 16 threads (not in `megablast`, `blastx`, `tblastx`) and 7 at 1 thread, and used less memory in 5 (16 threads):
+
+| Search | 1 thread: WebAssembly / native / BLAST+ | Of native speed | 16 threads: WebAssembly / native / BLAST+ | Of native speed |
+| --- | ---: | ---: | ---: | ---: |
+| `megablast` | 1,767 / 542 / 943 s | 31% | 74.4 / 29.3 / 47.5 s | 39% |
+| `dc-megablast` | 378 / 231 / 1,175 s | 61% | 41.9 / 32.5 / 121 s | 77% |
+| `blastn` | 880 / 643 / 1,506 s | 73% | 96.5 / 41.5 / 98.7 s | 43% |
+| `blastn-short` | 838 / 609 / 694 s | 73% | 56.0 / 40.5 / 59.9 s | 72% |
+| `blastp` | 454 / 324 / 938 s | 71% | 32.1 / 20.4 / 67.6 s | 64% |
+| `blastp-fast` | 347 / 198 / 854 s | 57% | 38.3 / 13.3 / 58.8 s | 35% |
+| `blastx` | 1,107 / 798 / 1,964 s | 72% | 172 / 49.5 / 126 s | 29% |
+| `tblastn` | 805 / 534 / 11,731 s | 66% | 52.5 / 33.9 / 2,876 s | 64% |
+| `tblastx` | 110 / 74.6 / 149 s | 68% | 52.7 / 5.06 / 9.74 s | 10% |

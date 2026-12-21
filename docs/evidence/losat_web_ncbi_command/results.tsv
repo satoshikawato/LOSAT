@@ -1,5 +1,5 @@
 # NCBI blastn: 2.17.0+
-# LOSAT sha256 8a024da6f18b6f97951db403fe859cc6c8d4d80872cc7235a9dd82fd89a24f69
+# LOSAT sha256 514f3a04cd9c68eefc5a567dab88ca6c20fe80f750be90556a1f73d1185037d3
 # blastn: 60 options, not in BLAST+: none
 # blastp: 54 options, not in BLAST+: none
 # blastx: 58 options, not in BLAST+: none
@@ -13,6 +13,8 @@ blastn.options	own	accepted		0	0	207	dd00f7fb02317a5ae10295573f36a53cc997a75029b
 blastn.options	tabular	same		0	0	4	ea0a538b65b816da0a7ef2fdadd93238948db24b30a3ae0e4eb1deab33a2097b	ea0a538b65b816da0a7ef2fdadd93238948db24b30a3ae0e4eb1deab33a2097b	losat blastn -query losat-run3-blastn-megablast-20261123T101530Z.query.fa -subject losat-run3-blastn-megablast-20261123T101530Z.subject.fa -task blastn -reward 2 -penalty -3 -dust '20 64 1' -strand plus -lcase_masking -outfmt 6	blastn -query losat-run3-blastn-megablast-20261123T101530Z.query.fa -subject losat-run3-blastn-megablast-20261123T101530Z.subject.fa -task blastn -reward 2 -penalty -3 -dust '20 64 1' -strand plus -lcase_masking -outfmt 6
 blastn.compressed	own	accepted	the compressed file as given: NCBI exit status 1	0	0	20	dc29d6e8de554270df1db71eb059d4101372f31d3152b24605a0b94f52c96aab	5e152334ba0fab0853f4121d595bbacda19d2b6fea1cb2776e39279713728712	losat blastn -query q.fa.gz -subject s.fa -outfmt '7 std qcovs'	blastn -query q.fa -subject s.fa -outfmt '7 std qcovs'
 blastn.compressed	tabular	same	the compressed file as given: NCBI exit status 1	0	0	5	a9e55cc52c8e829d88cc1382624cfc6e16a60c0aabdfdf82675289213e41dace	a9e55cc52c8e829d88cc1382624cfc6e16a60c0aabdfdf82675289213e41dace	losat blastn -query q.fa.gz -subject s.fa -outfmt 6	blastn -query q.fa -subject s.fa -outfmt 6
+blastn.clash	own	accepted		0	0	253	4db642ad9e429a24fdce183dd8be213556fb4e03d731942b06d981654c7e8b8d	06237d2b8853390437a289efcb12742537861d9af17f5f2a51c352dcb4e4cb85	losat blastn -query x.fa.gz -subject x.fa -outfmt 0	blastn -query x_1.fa -subject x.fa -outfmt 0
+blastn.clash	tabular	same		0	0	5	a9e55cc52c8e829d88cc1382624cfc6e16a60c0aabdfdf82675289213e41dace	a9e55cc52c8e829d88cc1382624cfc6e16a60c0aabdfdf82675289213e41dace	losat blastn -query x.fa.gz -subject x.fa -outfmt 6	blastn -query x_1.fa -subject x.fa -outfmt 6
 blastn.sam	own	accepted		0	0	9	a93d4305e1a108a84131e90eebe4387225d72ebeaf01b4a39b1f6576227eacc7	147ff1aa79290558fb08695a7e18567ed1dc7dfd1b881891ea07b6b84252559f	losat blastn -query q.fa -subject s.fa '-outfmt=17 SQ'	blastn -query q.fa -subject s.fa '-outfmt=17 SQ'
 blastn.sam	tabular	same		0	0	5	a9e55cc52c8e829d88cc1382624cfc6e16a60c0aabdfdf82675289213e41dace	a9e55cc52c8e829d88cc1382624cfc6e16a60c0aabdfdf82675289213e41dace	losat blastn -query q.fa -subject s.fa -outfmt 6	blastn -query q.fa -subject s.fa -outfmt 6
 blastn.window_masker_db	own	accepted		0	0	2249	95bbe8eab2901a551b7cb2908770166daf9e50e0fdb8dde52442bd52303c02c1	d92b1cd93fb02df723c6cf0a2594b8adf6c591c00d4eea9bec80c93e7b701ecd	losat blastn -query q.fa -subject s.fa -task blastn -window_masker_db 'my counts.obinary' -outfmt 0	blastn -query q.fa -subject s.fa -task blastn -window_masker_db 'my counts.obinary' -outfmt 0

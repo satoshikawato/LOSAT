@@ -13,14 +13,15 @@ line against the official NCBI BLAST+ 2.17.0 binaries.
 What it shows
 
 Run on 2026-12-22 with the official NCBI BLAST+ 2.17.0 and a release build of LOSAT from this branch (its SHA-256 is the
-second line of `results.tsv`): 38 commands of 19 searches, 0 unexpected.
+second line of `results.tsv`): 40 commands of 20 searches, 0 unexpected.
 
 - Options: BLAST+ 2.17.0 has every option that the page knows (blastn 60, blastp 54, blastx 58, tblastn 56, tblastx 49,
   psiblast 62), so no option is left out of the NCBI command.
-- 16 searches: BLAST+ accepts the command with the run's own output and writes the same files, and its `-outfmt 6` lines are
-  LOSAT's byte for byte. Among them: names with a space and a quote, a compressed query (under its plain name), SAM output,
-  results in files (`-outfmt 13 -out`), WindowMasker counts by file and by taxonomy ID, taxonomy ID lists, a database in a
-  folder with a space on `BLASTDB`, a PSSM and an MSA.
+- 17 searches: BLAST+ accepts the command with the run's own output and writes the same files, and its `-outfmt 6` lines are
+  LOSAT's byte for byte. Among them: names with a space and a quote, a compressed query (under its plain name), a compressed
+  query whose plain name is the subject's (under a name of its own), SAM output, results in files (`-outfmt 13 -out`),
+  WindowMasker counts by file and by taxonomy ID, taxonomy ID lists, a database in a folder with a space on `BLASTDB`, a PSSM
+  and an MSA.
 - `tblastn -db_gencode 4` and `tblastx -db_gencode 5` with a local subject: BLAST+ accepts both commands and gives other lines.
   These are the approved differences of [PD-TLOSAN-LOCAL-GENCODE-32](../../product_decisions/PD-TLOSAN-LOCAL-GENCODE-32.md)
   (TBLASTN) and [PD-TBLASTX-LOCAL-SUBJECT-GENCODE](../../product_decisions/PD-TBLASTX-LOCAL-SUBJECT-GENCODE.md) (TBLASTX),

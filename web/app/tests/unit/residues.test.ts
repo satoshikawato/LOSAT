@@ -423,6 +423,24 @@ describe('the letters of the subjects of a -db run', () => {
     expect(engine.order).toEqual(['blastdbcmd', 'blastdbcmd', next]);
   });
 
+  it('shows that LOSAT works from the start of its first blastdbcmd to the end of the file', async () => {
+    const { coordinator, engine, open } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    engine.holdTools = true;
+    const file = open();
+    const reading = text(file.read([subject(runId, 0, [1, 4])]));
+    await vi.waitFor(() => expect(engine.tools).toHaveLength(1));
+    // The engine has not started it: its file may still not download.
+    expect([coordinator.isBusy(), coordinator.hasStarted()]).toEqual([true, false]);
+    engine.holdTools = false;
+    engine.release();
+    expect(await reading).toBe('FAKE');
+    expect([coordinator.isBusy(), coordinator.hasStarted()]).toEqual([true, true]);
+    file.close();
+    await vi.waitFor(() => expect(coordinator.isBusy()).toBe(false));
+    expect(coordinator.hasStarted()).toBe(false);
+  });
+
   it('takes no turn of the engine for a file that reads no database', async () => {
     const { coordinator, open } = setup();
     const runId = await search(coordinator, databaseSearch);

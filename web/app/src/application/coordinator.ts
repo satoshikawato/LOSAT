@@ -438,7 +438,7 @@ export class Coordinator {
   /** The releases of the saved-counts locks that each queued or running run holds (holdCounts), by run. */
   private readonly countsHolds = new Map<string, () => void>();
   private active: string | undefined;
-  /** The job that the engine started last: the active one, once the engine is loaded for it. */
+  /** The job of the queue that the engine started last: the active one, once the engine is loaded for it. */
   private started: string | undefined;
   /**
    * Ends the active run's wait for the staging of its outputs, for its search or for the commit of its results with an
@@ -1778,6 +1778,8 @@ export class Coordinator {
     stopped.catch(() => undefined);
     const controller = new AbortController();
     this.toolAbort = controller;
+    // Not `id`: a turn for letters (`lettersTurn`) runs each of its blastdbcmds under an id of its own.
+    const job = this.active;
     let staged = false;
     let committing = false;
     let sink: ToolStorageSink | undefined;
@@ -1793,7 +1795,7 @@ export class Coordinator {
         directory,
         ...options,
         onStart: () => {
-          this.started = id;
+          this.started = job;
           phase('running');
         },
         sinks: sink.sinks,

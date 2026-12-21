@@ -8,6 +8,7 @@ import { isToolRun } from '../../src/application/run-kept';
 import { holdsInputs, SearchDraft } from '../../src/application/draft';
 import type { ExampleLoader, ExamplesState } from '../../src/application/examples';
 import { ResultsBrowser } from '../../src/application/results';
+import type { SearchSettingsFiles, SearchSettingsState } from '../../src/application/search-settings';
 import { Store } from '../../src/application/store';
 import type { SubjectDatabase } from '../../src/application/subject-database';
 import { buildArgv } from '../../src/domain/argv';
@@ -84,6 +85,7 @@ function searchPanelProps(draft: SearchDraft): Record<string, unknown> {
   const attentionState: AttentionState = { keepAwake: false, wakeLock: 'unsupported', handheld: false, active: false, busy: false };
   return {
     draft,
+    settings: { state: new Store<SearchSettingsState>({ busy: false }) } as unknown as SearchSettingsFiles,
     examples: { state: new Store<ExamplesState>({ saved: {}, deleting: {} }), refresh: () => undefined } as unknown as ExampleLoader,
     counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [] }) } as unknown as CountsLoader,
     subjectDatabase: { state: new Store({ phase: 'idle' }) } as unknown as SubjectDatabase,

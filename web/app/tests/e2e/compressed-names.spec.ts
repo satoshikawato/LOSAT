@@ -155,7 +155,8 @@ test("a compressed query whose decompressed name is the subject's gets a name of
 // Two files of one name as query and subject (x.fa from two folders): NCBI BLAST+'s command was `-query x.fa -subject x.fa`, which
 // reads one file for both. What the two hold tells them apart: the subject gets a name of its own and the line says to copy it there;
 // one file given twice keeps its name and has no line. Run in a folder with the query and the subject copied as the line says, the
-// command reads what the run read: the native CLI, in place of BLAST+, writes the stored outfmt 0.
+// command reads what the run read: the native CLI, in place of BLAST+, writes the stored outfmt 0 but for the name of the subject
+// set's file, which outfmt 0 prints.
 test("two files of one name as query and subject get two names in NCBI BLAST+'s command, one file given twice one name", async ({ page }) => {
   const query: UserFile = { name: 'x.fa', bytes: fasta('outfmt0/multi_query.fasta') };
   const subject: UserFile = { name: 'x.fa', bytes: fasta('outfmt0/multi_subject.fasta') };
@@ -184,7 +185,15 @@ test("two files of one name as query and subject get two names in NCBI BLAST+'s 
     expect(run.status, run.stderr.toString('utf8')).toBe(0);
     const stored = (await storedOutputs(page, 1)).outputs;
     expect(stored[0].length).toBeGreaterThan(0);
-    expect(run.stdout.equals(stored[0]), `${words.join(' ')}: the native CLI's standard output`).toBe(true);
+    // Outfmt 0 of a subject set names the file that the command read: "Database: User specified sequence set (Input: x_1.fa)."
+    // where the run read x.fa. That line, at the top and in the footer, is the one difference the copy makes; every other line
+    // is the same.
+    const input = (name: string): string => `Database: User specified sequence set (Input: ${name}).`;
+    const native = run.stdout.toString('utf8').split('\n');
+    const copied = native.filter((text) => text.trimStart() === input(to!));
+    expect(copied.length, `${words.join(' ')}: outfmt 0 names the subject set's file`).toBeGreaterThan(0);
+    const asRead = native.map((text) => (text.trimStart() === input(to!) ? text.replace(input(to!), input(subject.name)) : text));
+    expect(asRead, `${words.join(' ')}: the native CLI's standard output`).toEqual(stored[0].toString('utf8').split('\n'));
   }
   // One file as query and subject: one name, as the user has it, and no line.
   await page.getByTestId('tab-search').click();

@@ -7,7 +7,7 @@
 // - each page holds the lock of its release (named as its cache) in shared mode for its life, and a release is deleted
 //   only under that lock in exclusive mode: a tab keeps its files after another tab updated. A page takes the lock once
 //   its script runs, so nothing is deleted either until OPENING_MS after the pin changed: until then a page that was
-//   opened from the release pinned before may still load;
+//   opened from the release pinned before may still load. Only an update that finds no space does not wait (`fill`);
 // - one tab at a time keeps or deletes releases (WORK_LOCK). A second tab that prepares the same release waits and then
 //   finds it kept, instead of downloading it too, or of losing it when the first one fails and deletes what is incomplete.
 import { failureName, isInstanceOf } from 'losat/domain';

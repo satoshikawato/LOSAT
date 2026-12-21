@@ -59,7 +59,8 @@ export interface ReleasePort {
   toDownload(release: Release): Promise<number>;
   /**
    * Keeps every file of `release`, each checked against its SHA-256 before it is stored, and pins the release: from then
-   * on a visit opens it. On a failure nothing is pinned and an incomplete release is deleted. Tabs do this in turn.
+   * on a visit opens it. On a failure nothing is pinned and an incomplete release is deleted. Tabs do this in turn. When
+   * the space runs out, the releases that are neither pinned nor in use go at once, and what is missing is stored again.
    */
   keep(release: Release, options?: KeepOptions): Promise<Outcome>;
   /**

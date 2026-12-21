@@ -248,11 +248,13 @@ test('while its Delete runs, a set cannot be pressed and never says that it open
   expect(away).toEqual([SIXTEEN_S.url]);
 });
 
-// From a press or a Delete to the answer, the row keeps its place and only grows, for a sentence longer than the ones
-// before it (ExampleLine.vue, kept). On dev (2026-12-21) the words went up beside the button and back at 412 px, and at
-// 600 px the whole list went up beside "Example" and back under it: at a press of a saved set, twice in a second.
+// From a press or a Delete to the answer, the row only grows, for a sentence longer than the ones before it
+// (ExampleLine.vue, kept): nothing moves while a saved copy is opened or deleted, and at 412 px the words of a download
+// stay where they are too (at 600 px its longer sentences still move the list under "Example", once). On dev (2026-12-21)
+// the words went up beside the button and back at 412 px, and at 600 px the whole list went up beside "Example" and back
+// under it: at a press of a saved set, twice in a second.
 for (const width of [412, 600]) {
-  test(`until a set's answer, its words stay where they are and the list never shrinks (${width} px)`, async ({ page }) => {
+  test(`until a set's answer its row never shrinks, and nothing moves while a saved copy is opened or deleted (${width} px)`, async ({ page }) => {
     await holdDeletes(page);
     await stubHosts(page);
     await page.setViewportSize({ width, height: 844 });

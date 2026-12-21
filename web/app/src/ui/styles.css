@@ -650,14 +650,16 @@ input[type='radio'] {
   display: contents;
 }
 
-/* The words' first line is as high as a link (button.link, whose size and font this empty box has), beside one or not:
-   they stay where they are as Cancel, or Save and Delete, come and go on their row (3.8 px on a phone). */
+/* The words' first line is as high as a link (button.link: this empty box has its height and its font size, which .hint
+   makes 0.88 times), beside one or not: they stay where they are as Cancel, or Save and Delete, come and go on their row
+   (3.8 px on a phone). The second `content` gives the box an empty text for screen readers. */
 .example-answer > .hint::before {
   content: '\200b';
+  content: '\200b' / '';
   display: inline-flex;
   align-items: center;
   min-height: 24px;
-  font-size: 1rem;
+  font-size: calc(1em / 0.88);
 }
 
 .example-line > .error,

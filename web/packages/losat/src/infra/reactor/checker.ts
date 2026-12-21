@@ -11,13 +11,15 @@ import type { FastaReader } from '../../domain/dataset.js';
 import { isInstanceOf } from '../../domain/failure.js';
 import type { InputCheck, InputChecker } from '../../ports/input-check.js';
 import { EngineAllocationError, EngineCallError, ROLE_QUERY, ROLE_SUBJECT, type ReactorAbi } from './abi.js';
+import { openInstance } from './instance.js';
 
 export class ReactorInputChecker implements InputChecker {
   /** `instantiate` opens an instance of the serial module for each check. */
   constructor(private readonly instantiate: () => Promise<ReactorAbi>) {}
 
   async check(reader: FastaReader, bytes: Uint8Array): Promise<InputCheck> {
-    const abi = await this.instantiate();
+    // An instance that cannot be opened is LOSAT's failure, not the input's.
+    const abi = await openInstance(this.instantiate);
     let registered;
     try {
       registered = abi.register(

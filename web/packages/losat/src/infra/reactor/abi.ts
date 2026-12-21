@@ -1,7 +1,7 @@
 // The ABI v2 binding (docs/web/abi_v2.md) over one reactor instance: memory for the
 // arguments (§6), the error text of a failed call (§4), and the `losat_host.emit` stream
-// receiver (§5). The Engine worker (searches) and the Data worker (index scan,
-// describe, validate, and one instance for each check of an input and each inflation) both use it.
+// receiver (§5). The Engine worker (searches) and the Data worker (describe, validate and the name rule of compressed files
+// on a shared instance, and one instance for each index scan, each check of an input and each inflation) both use it.
 //
 // Pointers and lengths are unsigned 32-bit values (ABI v2 §6). JavaScript receives a Wasm
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer
@@ -153,19 +153,19 @@ export interface ToolSink {
 
 /** An export returned -1; the message is the engine's error text (ABI v2 §4). */
 export class EngineCallError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
     this.name = 'EngineCallError';
   }
 }
 
 /**
  * The host could not place an input in the instance's memory (`losat_web2_alloc` returned
- * 0). The engine did not read the input, so this is not the engine's verdict on it.
+ * 0), or could not hold the engine's answer about it (`response`). This is not the engine's verdict on the input.
  */
 export class EngineAllocationError extends EngineCallError {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
     this.name = 'EngineAllocationError';
   }
 }
@@ -176,10 +176,23 @@ export class EngineAllocationError extends EngineCallError {
  * again.
  */
 export class EngineStoppedError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
+  /** The instance stopped because it could not get the memory that it asked for (`stopMessage` says so too). */
+  readonly outOfMemory: boolean;
+
+  constructor(message: string, options?: { cause?: unknown; outOfMemory?: boolean }) {
     super(message, options);
     this.name = 'EngineStoppedError';
+    this.outOfMemory = options?.outOfMemory === true;
   }
+}
+
+/**
+ * Whether a call of an instance failed for want of memory: the engine's 32-bit memory was full (or the browser had no more to
+ * give it), or the browser could not hold what the engine answered. On an instance of its own a call fails so for its own
+ * input, not for another's.
+ */
+export function isOutOfMemory(error: unknown): boolean {
+  return isInstanceOf(error, EngineAllocationError) || (isInstanceOf(error, EngineStoppedError) && error.outOfMemory);
 }
 
 export interface RegisteredInput {
@@ -304,7 +317,10 @@ interface Placed {
 
 export class ReactorAbi {
   private sink: StreamSink | undefined;
+  /** The parts of the response of the last call, its size, and why a part could not be kept, if one could not. */
   private responses: Uint8Array[] = [];
+  private responseBytes = 0;
+  private unheld: { readonly cause: unknown } | undefined;
   private stopped: EngineStoppedError | undefined;
 
   /**
@@ -320,9 +336,27 @@ export class ReactorAbi {
   /** The `losat_host.emit` import of the instance. */
   readonly emit = (stream: number, ptr: number, len: number): void => {
     const view = new Uint8Array(this.exports.memory.buffer, ptr >>> 0, len >>> 0);
-    if (stream === RESPONSE_STREAM) this.responses.push(view.slice());
+    if (stream === RESPONSE_STREAM) this.keepResponse(view);
     else this.sink?.(stream, view);
   };
+
+  /** Copies a part of a response. It is called from within the engine's call, so it never throws (that would stop the instance). */
+  private keepResponse(part: Uint8Array): void {
+    this.responseBytes += part.length;
+    if (this.unheld !== undefined) return;
+    try {
+      this.responses.push(part.slice());
+    } catch (error) {
+      this.responses = [];
+      this.unheld = { cause: error };
+    }
+  }
+
+  private dropResponse(): void {
+    this.responses = [];
+    this.responseBytes = 0;
+    this.unheld = undefined;
+  }
 
   /** The error that stopped the instance, if it stopped. */
   get stoppedBy(): EngineStoppedError | undefined {
@@ -399,7 +433,7 @@ export class ReactorAbi {
     // The *validation* comes before the option checks, so a refused argv may have it too (line WQA's D13 round 3, L1):
     // it is read before the error, whose call drops the responses.
     const known =
-      status < 0 && this.responses.length === 0
+      status < 0 && this.responseBytes === 0
         ? undefined
         : (this.response() as { data_loaders: boolean; parse_deflines?: boolean });
     if (status < 0) {
@@ -556,9 +590,15 @@ export class ReactorAbi {
     try {
       return body();
     } catch (error) {
-      this.stopped = new EngineStoppedError(stopMessage(error, this.output()), { cause: error });
-      throw this.stopped;
+      throw this.stop(error);
     }
+  }
+
+  /** Notes that `error` stopped the instance: nothing is called on it again. */
+  private stop(error: unknown): EngineStoppedError {
+    const output = this.output();
+    this.stopped = new EngineStoppedError(stopMessage(error, output), { cause: error, outOfMemory: ranOutOfMemory(output) });
+    return this.stopped;
   }
 
   /** The next bytes of a file, in order, at most `buffer.capacity` of them. */
@@ -624,7 +664,7 @@ export class ReactorAbi {
     } finally {
       this.sink = undefined;
     }
-    if (this.responses.length === 0) return [];
+    if (this.responseBytes === 0) return [];
     const { subjects } = (this.response() ?? {}) as { subjects?: unknown };
     if (!Array.isArray(subjects)) throw new EngineCallError('the engine sent a found response without subjects');
     return Object.freeze(
@@ -680,19 +720,30 @@ export class ReactorAbi {
   /**
    * The stream 2 response of the last call. The adapter sends every stream in chunks of
    * at most 1 MiB (ABI v2 §5), so a large response (the scan of thousands of records)
-   * arrives in several `emit` calls.
+   * arrives in several `emit` calls. A response that the browser cannot hold is an EngineAllocationError. So is one longer
+   * than a string of the browser may be (Chromium: 536,870,888 characters, the scan of about 3 million reads or 1.8 million
+   * proteins, as a record takes 170 to 305; Firefox: about 2^30): Chromium's decoder gives an empty text for it, Firefox's throws.
    */
   private response(): unknown {
-    const chunks = this.responses;
-    this.responses = [];
-    if (chunks.length === 0) throw new EngineCallError('the engine sent no response');
-    const bytes = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
+    const { responses, responseBytes: size, unheld } = this;
+    this.dropResponse();
+    if (size === 0) throw new EngineCallError('the engine sent no response');
+    try {
+      if (unheld !== undefined) throw unheld.cause;
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const part of responses) {
+        bytes.set(part, offset);
+        offset += part.length;
+      }
+      const text = new TextDecoder().decode(bytes);
+      if (text === '') throw new Error('the decoder gave an empty text');
+      return JSON.parse(text) as unknown;
+    } catch (error) {
+      // An answer that is no JSON is a fault of the engine; anything else is the browser's memory.
+      if (isInstanceOf(error, SyntaxError)) throw error;
+      throw new EngineAllocationError(`the browser could not hold the engine's answer of ${size} bytes`, { cause: error });
     }
-    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   }
 
   private lastError(): string {
@@ -709,7 +760,7 @@ export class ReactorAbi {
   private call(fn: Export, args: ReadonlyArray<number | Uint8Array | InputPieces | Placed>): number {
     if (this.stopped !== undefined) throw this.stopped;
     // A response belongs to the call that sends it.
-    this.responses = [];
+    this.dropResponse();
     const allocations: Array<readonly [number, number]> = [];
     try {
       const flat: number[] = [];
@@ -744,8 +795,7 @@ export class ReactorAbi {
         for (const [ptr, len] of allocations) this.exports.losat_web2_dealloc(ptr, len);
         throw error;
       }
-      this.stopped = new EngineStoppedError(stopMessage(error, this.output()), { cause: error });
-      throw this.stopped;
+      throw this.stop(error);
     }
   }
 }
@@ -810,6 +860,14 @@ export async function loadFile(
 }
 
 /**
+ * Whether the engine's standard error says that it could not get memory: Rust's words for an allocation that failed, and for
+ * one that a 32-bit memory cannot hold at all.
+ */
+function ranOutOfMemory(output: string): boolean {
+  return /memory allocation of \d+ bytes failed|\bcapacity overflow\b/.test(output);
+}
+
+/**
  * The message of an instance that stopped: the trap and the last line the engine wrote. Never throws: a trap whose
  * message cannot be read gives failureText's fixed words, so a thread's fault is always reported (thread-worker.ts).
  */
@@ -817,6 +875,6 @@ export function stopMessage(error: unknown, output: string): string {
   const trap = failureText(error).message;
   const lines = output.split('\n').map((line) => line.trim()).filter((line) => line !== '');
   const last = lines[lines.length - 1];
-  const memory = /memory allocation of \d+ bytes failed/.test(output) ? ' (it ran out of memory)' : '';
+  const memory = ranOutOfMemory(output) ? ' (it ran out of memory)' : '';
   return `The engine stopped${memory}: ${last === undefined ? trap : `${last} (${trap})`}`;
 }

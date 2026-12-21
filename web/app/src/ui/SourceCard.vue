@@ -60,13 +60,21 @@ const NO_SEQUENCE_TEXT = {
   excluded:
     'Only records without a sequence are included, so this input adds nothing to the search, and the run may end with an error. Include a record that has a sequence, or remove this input.',
 } as const;
+/** Why the engine cannot hold the input though its records were read, and what to do (`SourceCheck`'s `tooLarge`). */
+const uncheckedLarge = computed(() =>
+  props.source.check?.state === 'error' && props.source.check.tooLarge === true ? props.source.check.message : undefined,
+);
 /**
  * A subject too large to be searched as FASTA, on a card without `Make database` (several inputs, which one database is not made
- * of while one of them cannot be read): the card says where a database of it is made instead. Not for a file that does not start
+ * of while one of them cannot be read or checked): the card says where a database of it is made instead. Not for a file that does not start
  * as FASTA, whose card says what it is.
  */
 const largeElsewhere = computed(
-  () => props.source.tooLarge === true && props.source.lead === undefined && props.role === 'subject' && props.databaseOffer === undefined,
+  () =>
+    (props.source.tooLarge === true || uncheckedLarge.value !== undefined) &&
+    props.source.lead === undefined &&
+    props.role === 'subject' &&
+    props.databaseOffer === undefined,
 );
 const title = computed(() => (props.source.origin === 'paste' ? `Pasted sequences (${props.source.name})` : props.source.name));
 /** The role's sources when one Combined input reads them in turn (else none). */
@@ -288,6 +296,7 @@ const verdict = computed(() => {
       parts.push(noSequence.value ? NO_SEQUENCE_TEXT[noSequence.value] : `Accepted by the ${programLabel.value} engine: ${recordsText(check.records)}`);
     }
     else if (check.state === 'refused') parts.push(`The ${programLabel.value} engine refuses this input: ${check.message}`);
+    else if (uncheckedLarge.value !== undefined) parts.push(uncheckedLarge.value, ...(largeElsewhere.value ? [MAKE_IN_TOOLS] : []));
     else if (check.state === 'error') parts.push(check.unavailable === true ? UNCHECKED : `The input could not be checked here (${check.message}).`);
     parts.push(...hints);
     if (otherKind.value > 0) {
@@ -418,6 +427,10 @@ watch(verdict, (now) => {
       <p v-else-if="source.check?.state === 'error' && source.check.unavailable" class="muted" :data-testid="`${testid}-check`" data-check="error">
         {{ UNCHECKED }}
       </p>
+      <template v-else-if="uncheckedLarge !== undefined">
+        <p class="error" :data-testid="`${testid}-check`" data-check="error" data-too-large>{{ uncheckedLarge }}</p>
+        <p v-if="largeElsewhere" class="hint" :data-testid="`${testid}-large-hint`">{{ MAKE_IN_TOOLS }}</p>
+      </template>
       <p v-else-if="source.check?.state === 'error'" class="error" :data-testid="`${testid}-check`" data-check="error">
         The input could not be checked here ({{ source.check.message }}).
       </p>

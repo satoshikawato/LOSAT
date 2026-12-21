@@ -471,7 +471,7 @@ describe("the Data worker's validate with the registry file of -conffile", () =>
   it('keeps the file away from every call of the shared instance, also from calls that wait with it for one opening of that instance', async () => {
     const log: string[] = [];
     const shared = fakeInstance('shared', log);
-    // The shared instance opens (or reopens after a trap) while every call waits for it (scanner.ts, `reopening`).
+    // The shared instance opens (or reopens after a trap) while every call waits for it (instance.ts, `reopening`).
     const opening = reopening(async () => {
       await pause(5);
       return shared;

@@ -193,7 +193,7 @@ fn run_inner(
     // Diagnostic (LOSAT_TIMING): the clock of the run (x_timing.rs). No NCBI counterpart.
     let x_t_run = super::x_timing::lap();
     use super::x_timing::Run as XRun;
-    use crate::blastinput::app::{self, Program};
+    use crate::blastinput::app;
     let RunSetup {
         choice,
         archive,

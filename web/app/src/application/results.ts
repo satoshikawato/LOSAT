@@ -10,6 +10,7 @@ import { recordName, subjectLength } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
 import { customOutfmt } from '../domain/output-format';
+import { translates } from '../domain/coordinates';
 import { programById, residueUnit } from '../domain/programs';
 import {
   buildResultIndex,
@@ -840,9 +841,9 @@ export class ResultsBrowser {
     const { table } = loaded.index;
     // Frames belong to the translated roles only (docs/web/results_columns.md "Frames": TBLASTN
     // and TBLASTX): the engine's BLASTP records carry frame 1 for both sequences.
-    const translated = (kind: SequenceKind) => kind === 'nucleotide' && loaded.run.snapshot.program !== 'blastn';
-    const queryFrame = translated(loaded.kinds.query) ? frame(table.queryFrame, row) : undefined;
-    const subjectFrame = translated(loaded.kinds.subject) ? frame(table.subjectFrame, row) : undefined;
+    const { program } = loaded.run.snapshot;
+    const queryFrame = translates(program, loaded.kinds.query) ? frame(table.queryFrame, row) : undefined;
+    const subjectFrame = translates(program, loaded.kinds.subject) ? frame(table.subjectFrame, row) : undefined;
     return {
       row,
       id: { runId: loaded.run.snapshot.runId, qIdx: table.qIdx[row]!, round: table.round[row]!, rank: table.rank[row]! },

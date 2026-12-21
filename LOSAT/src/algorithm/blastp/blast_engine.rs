@@ -8355,6 +8355,11 @@ fn search(
         // queries, as the search of all queries makes it.
         let x_want_records = hits.is_some();
         let mut x_records: Option<Vec<PairwiseHit>> = x_want_records.then(Vec::new);
+        // The values of the blocks' subjects (`FormatObserver::subject_scores`), handed over with
+        // the records: a subject's values read its own query's HSPs only.
+        let mut x_scores =
+            crate::api::local_blast::wants_subject_scores(x_want_records, observer.as_deref())
+                .then(Vec::new);
         // EXPERIMENT (LOSAT_X_BPQBLOCK): the framing state that the blocks of an outfmt 13 to 16
         // run hand on (such a run has one output, `x_query_block_plan`).
         let x_xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
@@ -8534,6 +8539,7 @@ fn search(
                         inner,
                         base: x_hsps_before,
                         first_query: block.start,
+                        subject_scores: x_scores.as_mut(),
                     });
                     let mut block_outputs = ReportOutputs {
                         other_outfmts,
@@ -8638,6 +8644,9 @@ fn search(
             // EXPERIMENT (LOSAT_X_BPQBLOCK): the hit records of all queries, once.
             if let (Some(sink), Some(records)) = (hits.as_mut(), x_records.take()) {
                 sink(std::sync::Arc::new(records));
+            }
+            if let (Some(observer), Some(scores)) = (observer.as_deref_mut(), x_scores) {
+                observer.subject_scores(scores);
             }
             return Ok(());
         }
@@ -14442,6 +14451,30 @@ fn prefetch_call<'a>(
             });
             if !subjects.is_empty() {
                 observer.found_subjects(subjects);
+            }
+        }
+        if let (Some(observer), None) = (outputs.observer.as_deref_mut(), phi_call.as_ref()) {
+            if observer.wants_subject_scores() {
+                let placements = &ranges.query_input.placements;
+                let records: Vec<usize> = query_lengths
+                    .iter()
+                    .enumerate()
+                    .map(|(q_idx, &length)| placements.length(q_idx, length))
+                    .collect();
+                let lengths =
+                    crate::blastinput::query_batch::shown_lengths(reports.query_scopes, &records);
+                observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
+                    pairwise_hits,
+                    &crate::report::subject_scores::TableReport {
+                        sort: args.sort,
+                        tblastx: false,
+                        reads: crate::report::subject_scores::RowReads::All,
+                        parsed: listed_titles
+                            .as_ref()
+                            .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice()),
+                    },
+                    |q_idx| lengths[q_idx],
+                ));
             }
         }
     }

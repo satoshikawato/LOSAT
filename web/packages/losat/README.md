@@ -12,7 +12,7 @@ TypeScript host that runs them. LOSAT Web runs its searches through this package
   needs memory that is shared between threads, which a browser allows only on a cross-origin
   isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 19, `docs/web/abi_v2.md` in the repository). A search
+The two builds speak the same ABI (ABI v2 at version 20, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory). It writes outfmt 0, 6 and 7 byte for byte
 as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, the search's BLAST archive (its `-outfmt 11`, unless that is the argv's own format), and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
@@ -29,7 +29,7 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.2.0 | 0.2.0 | 19 |
+| 0.2.0 | 0.2.0 | 20 |
 
 `losat/reactors/artifacts.json` is the record of the build of the two modules: how they were built
 and the SHA-256 of each as it was built. The threaded module in the package is that build with a guard
@@ -86,7 +86,19 @@ const engine = new WasmEngine({ assets: ENGINE_ASSETS, control });
 `engine.validate(argv)` checks an argv the way the command line checks it. `engine.run(request,
 output, onPhase)` runs one search. The outputs arrive at `output` (a `RunOutputSink`) as chunks of
 each stream; a `RunOutputReceiver` is one, and reads them. The page gives each message on from the
-engine's worker; no port is moved between threads. `EngineInput.records`
+engine's worker; no port is moved between threads.
+
+Two streams hold JSON Lines, which the host joins before it reads them. Stream 1 (`HITS_STREAM`)
+holds one object per HSP (`HspRecord`; `parseHitLines` reads the text). Stream 15
+(`SUBJECT_SCORES_STREAM`) holds one object per subject of a query (`SubjectScores`;
+`parseSubjectScores`), and per round of `psiblast`: the Max Score, Total Score, Query Cover, E value
+and Per. Ident of NCBI's description table, as numbers to sort by and, in `text`, as NCBI writes
+them. A host shows `text` and calculates none of them from the HSPs. One case is not NCBI's: with
+`-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the sort
+brings next to each other keep a row each, where NCBI joins them into one row (`docs/web/abi_v2.md`
+§8).
+
+`EngineInput.records`
 holds the ID and length of every record of the input. `ReactorScanner` produces them, and the
 engine checks them before it searches. When the reader fails on a query record, the scan ends there:
 its records are those before it, and `reader_error` gives the command line's message, the offset

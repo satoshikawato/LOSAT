@@ -25,6 +25,9 @@ import {
 import {
   DIAGNOSTICS_STREAM,
   HITS_STREAM,
+  parseHitLines,
+  parseSubjectScores,
+  SUBJECT_SCORES_STREAM,
   type FileInflater,
   type HspRecord,
   type InputCheck,
@@ -32,6 +35,7 @@ import {
   type OutputStream,
   type RecordScanner,
   type RunOutputSink,
+  type SubjectScores,
 } from 'losat/ports';
 import { includedRecords, normalizeExclusion, recordKey, type DatasetRecord, type DatasetRevision } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
@@ -99,6 +103,7 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
   [CUSTOM_OUTPUT]: 'outcustom',
   [ARCHIVE_STREAM]: 'arch',
   [HITS_STREAM]: 'hits',
+  [SUBJECT_SCORES_STREAM]: 'scores',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
 const LF = 0x0a;
@@ -106,7 +111,7 @@ const CR = 0x0d;
 const NEWLINE = new Uint8Array([LF]);
 const CR_NEWLINE = new Uint8Array([CR]);
 
-/** The bytes of each stream of a run: those of its outputs (`openRun`), the HSP records and the diagnostics. */
+/** The bytes of each stream of a run: those of its outputs (`openRun`), the HSP records, the subjects' values and the diagnostics. */
 type Lengths = Partial<Record<OutputStream, number>>;
 
 /** What `checkStoredResults` found for a run. */
@@ -350,7 +355,7 @@ export class DataService implements DataGateway {
     if (this.runs.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     const writers = new Map<OutputStream, BlockWriter>();
-    const streams: readonly OutputStream[] = [...new Set([...OUTPUT_FORMATS, ...outputs]), HITS_STREAM, DIAGNOSTICS_STREAM];
+    const streams: readonly OutputStream[] = [...new Set([...OUTPUT_FORMATS, ...outputs]), HITS_STREAM, SUBJECT_SCORES_STREAM, DIAGNOSTICS_STREAM];
     try {
       for (const stream of streams) writers.set(stream, await this.storage.store.create(blockPath(token, stream)));
     } catch (error) {
@@ -513,6 +518,10 @@ export class DataService implements DataGateway {
 
   async readHitTable(runId: string): Promise<HspTable> {
     return hspTable(await this.readHits(runId));
+  }
+
+  async readSubjectScores(runId: string): Promise<readonly SubjectScores[]> {
+    return parseSubjectScores(new TextDecoder().decode(await this.readStream(runId, SUBJECT_SCORES_STREAM)));
   }
 
   async readDiagnostics(runId: string): Promise<string> {
@@ -967,15 +976,6 @@ export class DataService implements DataGateway {
     if (revision === undefined) throw new Error(`unknown dataset revision ${revisionId}`);
     return revision;
   }
-}
-
-/** Decodes the HSP records of ABI stream 1 (JSON Lines, docs/web/abi_v2.md §8). */
-export function parseHitLines(text: string): readonly HspRecord[] {
-  const records: HspRecord[] = [];
-  for (const line of text.split('\n')) {
-    if (line.trim() !== '') records.push(JSON.parse(line) as HspRecord);
-  }
-  return Object.freeze(records);
 }
 
 function runPrefix(token: string): string {

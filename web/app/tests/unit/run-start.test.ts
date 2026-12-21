@@ -16,6 +16,7 @@ import {
   DIAGNOSTICS_STREAM,
   FileReadError,
   HITS_STREAM,
+  SUBJECT_SCORES_STREAM,
   isFileReadError,
   runFilesOf,
   runOutputFailedOf,
@@ -1229,7 +1230,7 @@ describe("the run's archive (stream 13) on the way from the engine to the Data w
     expect(await receiver.finished).toEqual({ state: 'failed' });
     expect(chunks).toEqual([[ARCHIVE_STREAM, encode('archive')]]);
     expect(discards).toEqual([[ARCHIVE_STREAM, 'run']]);
-    for (const stream of [HITS_STREAM, DIAGNOSTICS_STREAM]) {
+    for (const stream of [HITS_STREAM, SUBJECT_SCORES_STREAM, DIAGNOSTICS_STREAM]) {
       const broken = new RunOutputReceiver(
         () => undefined,
         () => undefined,

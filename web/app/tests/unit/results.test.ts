@@ -537,6 +537,27 @@ function setup(
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+// The results of a run with a search strategy file are of the program that its report names (`searchedProgram`).
+describe('a run with a search strategy file', () => {
+  const strategy = { name: 's.asn', fileName: 'my.ss', size: 1, sha256: '0' };
+  const loaded = async (options: Parameters<typeof setup>[0]) => {
+    const { results } = setup(options);
+    await results.open('r1');
+    return results.state.get().loaded!;
+  };
+  it('has the kinds of the program that searched, and no limits from the command', async () => {
+    const argv = ['blastx', '-query', 'q.fa', '-subject', 's.fa', '-max_target_seqs', '5'];
+    const plain = await loaded({ argv, snapshot: { program: 'blastx' } });
+    expect(plain.kinds).toEqual({ query: 'nucleotide', subject: 'protein' });
+    expect(plain.limits).toEqual({ maxTargetSeqs: 5 });
+    const other = await loaded({ argv, snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } });
+    expect(other.kinds).toEqual({ query: 'nucleotide', subject: 'nucleotide' });
+    expect(other.limits).toEqual({});
+    // The report named no program: the command's stands.
+    expect((await loaded({ argv, snapshot: { program: 'blastx', strategy } })).kinds).toEqual({ query: 'nucleotide', subject: 'protein' });
+  });
+});
+
 // WUX-3 design §5.3 (review r6 L-r6-1): the one rule of whether a run's archive can be read, and from which output.
 describe('archiveOf', () => {
   const own11 = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '11'];

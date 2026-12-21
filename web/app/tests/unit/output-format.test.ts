@@ -6,6 +6,7 @@ import {
   customOutfmt,
   FORMAT_NAMES,
   formatFileName,
+  inputFileName,
   formatMediaType,
   formatLabel,
   formatNumber,
@@ -122,6 +123,16 @@ describe('outputFileName', () => {
     }
     // A program without tasks, and a run queued while the engine could not give its task: no task in the name.
     expect(archiveFileName({ number: 3, program: 'tblastx', queuedAt: run.queuedAt })).toBe('losat-run3-tblastx-20251104T111640Z.outfmt11.asn');
+  });
+
+  // The program and the task of a run with a search strategy file are the file's, which nothing tells when the run's inputs are named.
+  it('names every file of a run with a search strategy file after the strategy, not after the program of its command', () => {
+    const strategy = { ...run, strategy: { name: 's.asn', fileName: 'my.ss' } };
+    const start = 'losat-run3-search-strategy-20251104T111640Z';
+    expect(inputFileName(strategy, 'query')).toBe(`${start}.query.fa`);
+    expect(outputFileName({ ...strategy, argv: argv() }, 6)).toBe(`${start}.outfmt6.txt`);
+    expect(formatFileName(strategy, '5')).toBe(`${start}.outfmt5.xml`);
+    expect(archiveFileName(strategy)).toBe(`${start}.outfmt11.asn`);
   });
 
   // W11: each format's extension (NCBI's Web BLAST downloads), "-custom" where words follow the number.

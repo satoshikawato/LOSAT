@@ -36,6 +36,7 @@ import {
   Coordinator,
   formatCommand,
   madeFormat,
+  outfmtsOfRun,
   sessionArchiveOf,
   type MadeOutput,
   type RunView,
@@ -48,7 +49,7 @@ import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/c
 import { archiveFileName, archiveMediaType, archiveOutput, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
-import type { RunStatus } from '../../src/domain/run';
+import { searchedProgram, type RunStatus } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, FAKE_MARKER } from '../../src/infra/fake/fake-engine';
@@ -139,6 +140,8 @@ class ManualEngine implements EngineGateway {
   /** The registry files that `validate` was given, in order. */
   readonly registries: Array<RegistryFile | undefined> = [];
   readonly strategies: Array<StrategyFile | undefined> = [];
+  /** The reports (outfmt 0 and 7) that the runs write. */
+  readonly reports: { 0?: string; 7?: string } = {};
   /** What the engine's start reads of every argv, or its message. */
   startResult: StartResult = { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } };
   private readonly pending = new Map<
@@ -185,6 +188,7 @@ class ManualEngine implements EngineGateway {
         resolve: (runFiles) => {
           const writer = new RunOutputWriter(output);
           writer.write(6, new TextEncoder().encode(`${req.runId}\n`));
+          for (const format of [0, 7] as const) if (this.reports[format] !== undefined) writer.write(format, new TextEncoder().encode(this.reports[format]));
           writer.write(DIAGNOSTICS_STREAM, new TextEncoder().encode(`Warning: ${req.runId}\n`));
           if (this.archiveDiscard !== undefined) writer.discard(ARCHIVE_STREAM, this.archiveDiscard);
           else if (this.archive !== '' && archiveOutput(req.argv) === ARCHIVE_STREAM) writer.write(ARCHIVE_STREAM, new TextEncoder().encode(this.archive));
@@ -742,6 +746,53 @@ describe('Coordinator', () => {
       reason: 'argv',
       message: 'The file chosen for -import_search_strategy s.asn (gone.asn) could not be read: The file could not be read. Choose it again.',
     });
+  });
+
+  // The strategy's program searches: the run's own report names it (outfmt 7's first line, else outfmt 0's), and the results,
+  // the formats and Format Archive are that program's. Where no report tells it the run completes and names none.
+  it('reads the program of a run with a search strategy file from its report', async () => {
+    const engine = new ManualEngine();
+    let unreadable = false;
+    const { coordinator } = setup(engine, (data) => {
+      const read = data.readOutputRange.bind(data);
+      data.readOutputRange = (...args) => (unreadable ? Promise.reject(new Error('the stored output is gone')) : read(...args));
+      return data;
+    });
+    const strategy = new File(['Blast4-request ::= {}\n'], 'my.ss');
+    const extra = ['-import_search_strategy', 's.asn'];
+    const run = async (reports: ManualEngine['reports'], more: Partial<SearchRequest> = { extra, strategy }) => {
+      delete engine.reports[0];
+      delete engine.reports[7];
+      Object.assign(engine.reports, reports);
+      const id = (await coordinator.enqueue({ ...request, program: 'blastx', ...more })).runId!;
+      await waitFor(coordinator, id, 'running');
+      expect(searchedProgram(viewOf(coordinator, id)!)).toBe(more.strategy === undefined ? 'blastx' : undefined);
+      engine.finish(id);
+      await waitFor(coordinator, id, 'completed');
+      return viewOf(coordinator, id)!;
+    };
+    const outfmts = { blastx: { fields: [['x', 'x']] }, tblastx: { fields: [['t', 't']] } } as unknown as NonNullable<Parameters<typeof outfmtsOfRun>[0]>;
+    const seven = await run({ 0: 'BLASTN (LOSAT 0.2.0)\n', 7: '# TBLASTX (LOSAT 0.2.0)\n# Query: q\n' });
+    expect(seven.record.program).toBe('tblastx');
+    expect(seven.snapshot.program).toBe('blastx');
+    expect(outfmtsOfRun(outfmts, seven)).toBe(outfmts.tblastx);
+    expect(sessionArchiveOf(seven)).toMatchObject({ program: 'tblastx', name: expect.stringMatching(/^losat-run1-search-strategy-\d+T\d+Z\.outfmt11\.asn$/) });
+    expect((await run({ 0: '\n<b>TBLASTX (LOSAT 0.2.0)</b>\n' })).record.program).toBe('tblastx');
+
+    // A report that names no program, and one that cannot be read.
+    const none = await run({ 7: '# Query: q\n' });
+    expect('program' in none.record).toBe(false);
+    expect(searchedProgram(none)).toBeUndefined();
+    expect(outfmtsOfRun(outfmts, none)).toBe(outfmts.blastx);
+    expect(sessionArchiveOf(none)!.program).toBeUndefined();
+    unreadable = true;
+    expect('program' in (await run({ 7: '# TBLASTX (LOSAT 0.2.0)\n' })).record).toBe(false);
+    unreadable = false;
+
+    // A run without a strategy file is the command's program's, and its report is not read for it.
+    const plain = await run({ 7: '# TBLASTX (LOSAT 0.2.0)\n' }, {});
+    expect('program' in plain.record).toBe(false);
+    expect(searchedProgram(plain)).toBe('blastx');
   });
 
   // NCBI's application start (line RG E1w-3b): the engine's start of the argv names the registry

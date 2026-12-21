@@ -1481,6 +1481,16 @@ details > summary {
   min-width: 0;
 }
 
+/* What a chosen file does, under it (NamedFileRow.vue): the row's label stays beside the file. */
+.parameter-form .param-control > p.param-hint {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.parameter-form .param-row:has(> .param-control > p.param-hint) {
+  align-items: baseline;
+}
+
 .file-name,
 .file-missing {
   overflow-wrap: anywhere;

@@ -150,6 +150,7 @@ test('while its Delete runs, a set cannot be pressed and never says that it open
   await settled(page, 'subject');
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
   const answer = (await row.boundingBox())!.height;
+  const place = (await note.boundingBox())!;
 
   await deletes(page, 'hold', id);
   await page.evaluate(noteRecorder, `example-${id}-note`);
@@ -160,6 +161,10 @@ test('while its Delete runs, a set cannot be pressed and never says that it open
   const deleting = (await row.boundingBox())!.height;
   console.log(`the row at 390 px: ${answer} px with the saved copy, ${deleting} px while its Delete runs`);
   expect(Math.abs(deleting - answer)).toBeLessThan(1);
+  // The words stay where the saved copy's stood, also where they would fit beside the set's button (answer-box.ts, ownRow).
+  const words = (await note.boundingBox())!;
+  expect(Math.abs(words.x - place.x), `${words.x} for ${place.x}`).toBeLessThan(1);
+  expect(Math.abs(words.y - place.y), `${words.y} for ${place.y}`).toBeLessThan(2);
 
   // Turned to 1280 px, the row is one row high with no blank band under it; back at 390 px it keeps the answer's height.
   await page.setViewportSize({ width: 1280, height: 844 });

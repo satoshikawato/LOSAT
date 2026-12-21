@@ -13,6 +13,14 @@ export function pageUnavailable(): Partial<Record<Need, string>> {
     : {};
 }
 
+/**
+ * A quota (bytes) under which Chromium refuses every write to the origin's storage: less than the origin ever holds.
+ * It is not zero, which Chromium 160 (Playwright 1.66) no longer applies to a write of a synchronous access handle, and
+ * not the current usage, because `navigator.storage.estimate()` can lag behind the usage that Chromium checks, which
+ * would leave room for more data. Chromium refuses a new file under it too, so a case opens its blocks before.
+ */
+export const FULL_QUOTA = 1;
+
 export type BlockStoreWorkerMessage =
   | { readonly type: 'exhaust' | 'restore'; readonly id: number }
   | { readonly type: 'quota'; readonly id: number; readonly bytes: number }

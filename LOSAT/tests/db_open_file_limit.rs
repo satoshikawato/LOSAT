@@ -1,7 +1,7 @@
 //! A `-db` of many names under the process's limit of open files (`ulimit -n`): a search holds the
 //! index and the sequence file of every volume and, with parsed Seq-ids, its LMDB file, as NCBI
 //! BLAST+ 2.17.0 does, but the header file of a volume with a hit alone. With 30 databases of one
-//! sequence, one of them with a hit, NCBI's blastn needs a limit of 66 and its blastp (databases
+//! sequence, one of them with a hit, NCBI's blastn needs a limit of 65 and its blastp (databases
 //! made with `-parse_seqids`) one of 100; a LOSAT that kept every volume's header file open after
 //! the check of the Seq-ids (`SeqDb::has_parsed_seqids`) needed 93 and 123. The limits here lie
 //! between the two, so that a few files which the test's own process leaves to its children do not

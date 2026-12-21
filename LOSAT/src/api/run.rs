@@ -990,13 +990,12 @@ fn run_local_entry(
             run_local_blastp(args, query, end, subject, "", "", outputs)
         }
         Commands::Tblastn(mut args) => {
-            // The file of an ungapped search's `-matrix` that NCBI's tables do not have, first,
-            // as the command line's `run_io` looks it up (`TblastnArgs::find_matrix_file`).
+            // The file of an ungapped search's `-matrix` that NCBI's tables do not have, looked up
+            // at the entry, as on the command line (`TblastnArgs::matrix_search`).
             if args.unknown_matrix_name()
                 == Some(crate::algorithm::tblastx::args::TblastxMatrix::Unknown)
             {
-                let settings = start.settings();
-                args.find_matrix_file(&settings.matrix_search)?;
+                args.matrix_search = Some(start.settings().matrix_search);
             }
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Tblastn);
             run_local_tblastn(args, query, end, subject, outputs)
@@ -1028,11 +1027,10 @@ fn run_local_entry(
             run_local_blastn(args, query, end, subject, outputs)
         }
         Commands::Tblastx(mut args) => {
-            // The file of a `-matrix` that NCBI's tables do not have, first, as the command
-            // line's `run` looks it up (with the call's settings; `TblastxArgs::find_matrix_file`).
+            // The file of a `-matrix` that NCBI's tables do not have, looked up at the entry, as
+            // on the command line (`TblastxArgs::matrix_search`).
             if args.scoring_matrix() == crate::algorithm::tblastx::args::TblastxMatrix::Unknown {
-                let settings = start.settings();
-                args.find_matrix_file(&settings.matrix_search)?;
+                args.matrix_search = Some(start.settings().matrix_search);
             }
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Tblastx);
             run_local_tblastx(args, query, end, subject, outputs)

@@ -475,6 +475,22 @@ export interface ToolFile {
   readonly file: Blob;
 }
 
+/** The share of a tool run's input that the run has read (`ToolRunOptions.input`). */
+export interface ToolInputShare {
+  /**
+   * The names of the files of `directory` that are the input. The share is true for files that the tool reads once, from
+   * the start to the end (the `-in` of `makeblastdb` for FASTA): name none that it reads in parts (a BLAST database) or
+   * several times (`windowmasker -mk_counts`), whose share would stand still or be whole after the first time.
+   */
+  readonly names: readonly string[];
+  /**
+   * Called when the whole percent of the bytes read, of all these files together, changes: 0 with the first read, never
+   * less than before, and 100 once every byte has been read, which is before the run ends. A compressed file counts in its
+   * own bytes.
+   */
+  readonly onRead: (percent: number) => void;
+}
+
 export interface ToolRunOptions {
   /**
    * The files of the run's working directory that the words of the tool name (`-in`, `-ustat`, `-fa_list` and the files it
@@ -494,6 +510,8 @@ export interface ToolRunOptions {
    */
   readonly blastdb?: string;
   readonly sinks?: ToolSinks;
+  /** Tells how much of the run's input the tool has read. */
+  readonly input?: ToolInputShare;
   /** Aborting it cancels the run: the promise rejects with a RunCancelledError. */
   readonly signal?: AbortSignal;
 }

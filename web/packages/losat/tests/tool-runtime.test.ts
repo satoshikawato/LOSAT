@@ -47,13 +47,14 @@ const corpus = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/
  * What a run posted. The bytes are taken as the Engine worker's posts take them (tool-posts.ts): their buffer is transferred
  * (here to a copy that the test keeps), which leaves the runtime's array empty, as the main thread's receipt of a post does.
  */
-function posts(): ToolPosts & { stdout: Uint8Array[]; stderr: Uint8Array[]; frames: ToolFrame[] } {
-  const posted = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[], frames: [] as ToolFrame[] };
+function posts(): ToolPosts & { stdout: Uint8Array[]; stderr: Uint8Array[]; frames: ToolFrame[]; percents: number[] } {
+  const posted = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[], frames: [] as ToolFrame[], percents: [] as number[] };
   const taken = (bytes: Uint8Array) => structuredClone(bytes, { transfer: [bytes.buffer as ArrayBuffer] });
   return {
     ...posted,
     chunk: (stream, bytes) => posted[stream].push(taken(bytes)),
     file: (frame) => posted.frames.push(frame.kind === 'bytes' ? { ...frame, bytes: taken(frame.bytes) } : frame),
+    inputRead: (percent) => posted.percents.push(percent),
   };
 }
 const joined = (chunks: Uint8Array[]) => Buffer.concat(chunks);

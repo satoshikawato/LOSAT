@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Runs the two commands that Run details of LOSAT Web show for a search, LOSAT's and NCBI BLAST+'s.
+
+The commands are those of the fixed searches of web/app/tests/unit/ncbi-command.test.ts, which writes them as the page does
+(`commandWords` and `ncbiCommandWords`, web/app/src/domain/argv.ts). Each command runs with `bash -c` in a folder of its own
+that holds the small files named in FILES under the names of the command.
+
+1. Options: every option that the engine describes to the page (web/app/src/infra/fake/describe.json, the engine's answer) is
+   in `<program> -xmlhelp` of NCBI BLAST+ 2.17.0, so that no option of the page has to be left out of its command.
+2. Commands: for each search, NCBI BLAST+ accepts the command of the run's own output (exit status 0) and writes the same
+   files, and its -outfmt 6 lines equal LOSAT's byte for byte (those of an own -outfmt 6 too).
+
+Statuses: `same`; `accepted` (an own output that is not tabular: LOSAT writes its own name and version there); `approved
+exception` (a local subject with a genetic code other than 1, AGENTS.md: the lines may differ); `refused` (the page shows no
+NCBI command: BLAST+ must refuse the words and LOSAT must search); `UNEXPECTED` for everything else, with exit status 1.
+
+Usage, from the repository root:
+  (cd web/app && LOSAT_WEB_COMMANDS_OUT=<commands.json> npx vitest run tests/unit/ncbi-command.test.ts)
+  python3 docs/evidence/losat_web_ncbi_command/check_commands.py --losat <native losat> --ncbi-bin <BLAST+ 2.17.0 bin> \\
+      --commands <commands.json> --work <new folder> --out <results.tsv>
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import shutil
+import subprocess
+import xml.etree.ElementTree as ElementTree
+from pathlib import Path
+
+REPOSITORY = Path(__file__).resolve().parents[3]
+TESTS = REPOSITORY / 'LOSAT' / 'tests'
+DESCRIBE = REPOSITORY / 'web' / 'app' / 'src' / 'infra' / 'fake' / 'describe.json'
+
+MADE = 'losat-run3-blastn-megablast-20261123T101530Z'
+MULTI = ('fasta/outfmt0/multi_query.fasta', 'fasta/outfmt0/multi_subject.fasta')
+PROTEINS = {'q.faa': 'fasta/outfmt0/e2d_p_q.faa', 's.faa': 'fasta/outfmt0/e2d_p_s3.faa'}
+TRANSLATED_SUBJECT = {'q.faa': 'fasta/outfmt0/e2d_t_pq.faa', 's.fa': 'fasta/outfmt0/e2d_t_ts.fa'}
+TRANSLATED_QUERY = {'q.fa': 'fasta/outfmt0/twidth_s.fna', 's.faa': 'fasta/outfmt0/twidth_q.faa'}
+BOTH_TRANSLATED = {'q.fa': 'fasta/outfmt0/e2d_x_q.fa', 's.fa': 'fasta/outfmt0/e2d_t_ts.fa'}
+TAXONOMY = {
+    'tfp.*': 'db_search/taxfilter/tfp.*',
+    'taxonomy4blast.sqlite3': 'db_search/taxfilter/taxonomy4blast.sqlite3',
+    'taxdb.bti': 'seqdb/taxdb/good/taxdb.bti',
+    'taxdb.btd': 'seqdb/taxdb/good/taxdb.btd',
+}
+
+# The files of each case: the name in the command's folder, and the file under LOSAT/tests (`*`: all of a database).
+FILES: dict[str, dict[str, str]] = {
+    'blastn.default': {'my query.fa': MULTI[0], "it's.fa": MULTI[1]},
+    'blastn.options': {f'{MADE}.query.fa': MULTI[0], f'{MADE}.subject.fa': MULTI[1]},
+    'blastn.compressed': {'q.fa.gz': MULTI[0], 's.fa': MULTI[1]},
+    'blastn.sam': {'q.fa': MULTI[0], 's.fa': MULTI[1]},
+    'blastn.window_masker_db': {'q.fa': MULTI[0], 's.fa': MULTI[1], 'my counts.obinary': 'winmask/counts/mg1655_u9.obinary'},
+    'blastn.window_masker_taxid': {'q.fa': MULTI[0], 's.fa': MULTI[1], 'wm/9606/wmasker.obinary': 'winmask/counts/mg1655_u9.obinary'},
+    'blastp.default': PROTEINS,
+    'blastp.options': PROTEINS,
+    'blastp.taxids': {'q.faa': 'db_search/taxfilter/q.faa', **{f'protdb/{name}': file for name, file in TAXONOMY.items()}},
+    'blastp.negative_taxidlist': {
+        'q.faa': 'db_search/taxfilter/q.faa',
+        'taxids.txt': 'db_search/taxfilter/tl_neg.txt',
+        **{f'my dbs/{name}': file for name, file in TAXONOMY.items()},
+    },
+    'blastx.default': TRANSLATED_QUERY,
+    'blastx.files': TRANSLATED_QUERY,
+    'tblastn.default': TRANSLATED_SUBJECT,
+    'tblastn.in_pssm': {'q.asn': 'fixtures/db_search/db.ps.asn.rnd.6.asn', 's.fa': 'fasta/outfmt0/e2d_t_ts.fa'},
+    'tblastn.db_gencode4': TRANSLATED_SUBJECT,
+    'tblastn.db_gencode32': TRANSLATED_SUBJECT,
+    'tblastx.default': BOTH_TRANSLATED,
+    'tblastx.db_gencode5': BOTH_TRANSLATED,
+    'psiblast.in_msa': {'q.aln': 'fixtures/msa/ps6_b_db_0.aln', 'my dbs/paja.*': 'db_search/paja.*'},
+}
+APPROVED = {'tblastn.db_gencode4', 'tblastx.db_gencode5'}
+COLUMNS = ['case', 'output', 'status', 'detail', 'losat_exit', 'ncbi_exit', 'lines', 'losat_sha256', 'ncbi_sha256', 'losat_command', 'ncbi_command']
+TIMEOUT_S = 300
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def stage(case: str, folder: Path, decompressed: bool) -> None:
+    """Puts the case's files in the folder; a compressed one as the user has it, or decompressed as the page says for BLAST+."""
+    for name, file in FILES[case].items():
+        sources = sorted(TESTS.glob(file))
+        if not sources:
+            raise SystemExit(f'{case}: no file {file}')
+        for source in sources:
+            target = folder / (name if len(sources) == 1 else str(Path(name).parent / source.name))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not name.endswith('.gz'):
+                shutil.copyfile(source, target)
+            elif decompressed:
+                shutil.copyfile(source, target.with_suffix(''))
+            else:
+                target.write_bytes(gzip.compress(source.read_bytes(), mtime=0))
+
+
+def run(command: str, folder: Path, path: str) -> tuple[int, bytes, bytes, list[str]]:
+    """The command's exit status, standard output, standard error and the files that it made."""
+    before = {str(file.relative_to(folder)) for file in folder.rglob('*')}
+    # -window_masker_taxid reads <taxid>/wmasker.obinary under WINDOW_MASKER_PATH, a variable of BLAST+ that LOSAT reads too.
+    env = {'PATH': path, 'HOME': str(folder), 'LC_ALL': 'C', 'BLAST_USAGE_REPORT': 'false', 'WINDOW_MASKER_PATH': str(folder / 'wm')}
+    done = subprocess.run(['bash', '-c', command], cwd=folder, env=env, capture_output=True, timeout=TIMEOUT_S, check=False)
+    made = sorted({str(file.relative_to(folder)) for file in folder.rglob('*')} - before)
+    return done.returncode, done.stdout, done.stderr, made
+
+
+def last_line(text: bytes) -> str:
+    lines = [line for line in text.decode('utf-8', 'replace').splitlines() if line.strip()]
+    return lines[-1].strip() if lines else ''
+
+
+def check(case: dict, output: str, work: Path, path: str) -> dict:
+    commands = case[output]
+    folders = {program: work / case['id'] / output / program for program in ('losat', 'ncbi', 'ncbi_as_given')}
+    stage(case['id'], folders['losat'], False)
+    stage(case['id'], folders['ncbi'], True)
+    losat = run(commands['losat'], folders['losat'], path)
+    ncbi = run(commands['ncbi'], folders['ncbi'], path)
+    tabular = output == 'tabular' or '-outfmt \'6 ' in commands['ncbi']
+    accepted = losat[0] == 0 and ncbi[0] == 0 and losat[3] == ncbi[3]
+    same = losat[1] == ncbi[1]
+    detail = f"files: {', '.join(ncbi[3])}" if ncbi[3] else ''
+    if case['refused']:
+        status = 'refused' if losat[0] == 0 and ncbi[0] != 0 else 'UNEXPECTED'
+        detail = last_line(ncbi[2])
+    elif not accepted or losat[2] != ncbi[2] and tabular:
+        status, detail = 'UNEXPECTED', f'LOSAT: {last_line(losat[2])} {losat[3]}; NCBI: {last_line(ncbi[2])} {ncbi[3]}'
+    elif case['id'] in APPROVED:
+        status, detail = 'approved exception', 'the same lines' if same else 'other lines' if tabular else 'accepted'
+    elif tabular:
+        status = 'same' if same and losat[1] else 'UNEXPECTED'
+        detail = detail if losat[1] else 'no line to compare'
+    else:
+        status = 'accepted'
+    if case['id'] == 'blastn.compressed':
+        # What the page says of the file: BLAST+ does not read it as it is.
+        stage(case['id'], folders['ncbi_as_given'], False)
+        given = run(commands['losat'].replace('losat ', '', 1), folders['ncbi_as_given'], path)
+        detail = f'the compressed file as given: NCBI exit status {given[0]}'
+        if given[0] == 0 and given[1] == ncbi[1]:
+            status = 'UNEXPECTED'
+    return {
+        'case': case['id'], 'output': output, 'status': status, 'detail': detail, 'losat_exit': losat[0], 'ncbi_exit': ncbi[0],
+        'lines': losat[1].count(b'\n'), 'losat_sha256': sha256(losat[1]), 'ncbi_sha256': sha256(ncbi[1]),
+        'losat_command': commands['losat'], 'ncbi_command': commands['ncbi'],
+    }
+
+
+def options(ncbi_bin: Path) -> tuple[list[str], bool]:
+    """One line for each program: how many of the options that the page knows are options of BLAST+, and which are not."""
+    lines, good = [], True
+    for program, description in json.loads(DESCRIBE.read_text()).items():
+        flags = {parameter['flag'].lstrip('-') for parameter in description['parameters']}
+        help_text = subprocess.run([str(ncbi_bin / program), '-xmlhelp'], capture_output=True, check=True).stdout
+        known = {element.attrib['name'] for element in ElementTree.fromstring(help_text).iter() if 'name' in element.attrib}
+        unknown = sorted(flags - known)
+        good = good and not unknown and bool(flags)
+        lines.append(f"{program}: {len(flags)} options, not in BLAST+: {', '.join(unknown) if unknown else 'none'}")
+    return lines, good
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--losat', required=True, type=Path, help='the native LOSAT')
+    parser.add_argument('--ncbi-bin', required=True, type=Path, help='the bin folder of NCBI BLAST+ 2.17.0')
+    parser.add_argument('--commands', required=True, type=Path, help='the JSON of tests/unit/ncbi-command.test.ts')
+    parser.add_argument('--work', required=True, type=Path, help='a new folder for the runs')
+    parser.add_argument('--out', required=True, type=Path, help='the TSV of the results')
+    args = parser.parse_args()
+
+    work = args.work.resolve()
+    work.mkdir(parents=True)
+    (work / 'bin').mkdir()
+    (work / 'bin' / 'losat').symlink_to(args.losat.resolve())
+    path = f"{work / 'bin'}:{args.ncbi_bin.resolve()}:/usr/bin:/bin"
+    version = subprocess.run([str(args.ncbi_bin / 'blastn'), '-version'], capture_output=True, text=True, check=True).stdout.splitlines()[0]
+    if '2.17.0' not in version:
+        raise SystemExit(f'NCBI BLAST+ 2.17.0 expected, found {version!r}')
+    lines, good = options(args.ncbi_bin)
+    cases = json.loads(args.commands.read_text())
+    if sorted(case['id'] for case in cases) != sorted(FILES):
+        raise SystemExit('the cases of the JSON are not those of FILES')
+    rows = [check(case, output, work, path) for case in cases for output in ('own', 'tabular')]
+    with args.out.open('w', encoding='utf-8') as out:
+        out.write(f'# NCBI {version}\n# LOSAT sha256 {sha256(args.losat.read_bytes())}\n')
+        out.writelines(f'# {line}\n' for line in lines)
+        out.write('\t'.join(COLUMNS) + '\n')
+        out.writelines('\t'.join(str(row[column]) for column in COLUMNS) + '\n' for row in rows)
+    print('\n'.join(lines))
+    for row in rows:
+        print(f"{row['case']}\t{row['output']}\t{row['status']}\t{row['lines']} lines\t{row['detail']}")
+    unexpected = sum(row['status'] == 'UNEXPECTED' for row in rows)
+    print(f"{len(rows)} commands of {len(cases)} searches, {unexpected} unexpected")
+    return 0 if good and unexpected == 0 else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
